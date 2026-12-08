@@ -923,7 +923,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
         // A course of kerb stones along each edge, a metre long, with one seam inside it.
         const kerb = hermite(d, edge - 1.12, 1 / 0.12).mul(invHermite(d, edge - 0.04, 1 / 0.16)).toVar()
-        const kerbJoint = invHermite(sin(along.x.mul(8)).abs(), 0.03, 1 / 0.11).mul(along.y)
+        const kerbJoint = float(0).toVar()
+        If(kerb.greaterThan(0.001).and(along.y.greaterThan(0.001)), () => {
+          kerbJoint.assign(invHermite(sin(along.x.mul(8)).abs(), 0.03, 1 / 0.11).mul(along.y))
+        })
         const kerbSeam = invHermite(d.sub(edge - 1.06).abs(), 0.02, 20).mul(seen(foot, 0.5))
         out.assign(vec4(
           toneVal,
@@ -970,12 +973,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const shoulder = hermite(d.add(m), edge - 3.2, 1 / 2.6).mul(invHermite(d.add(m.mul(0.8)), edge + 1.0, 1 / 2.6))
           const cob = cells(q, COBBLE).toVar()
           // Which cells hold a stone, and how big: more and bigger on the shoulders.
-          const holds = step(mix(float(0.93), float(0.52), shoulder), cob.z)
-          // Broken stone is angular: the cell itself, set back from its borders by a varying margin.
-          const margin = cob.z.mul(7.3).fract().mul(0.07).add(0.035).toVar()
-          const edgeW = max(float(0.015), foot.mul(0.7))
-          const stone = smoothstep(margin, margin.add(edgeW), cob.y).mul(holds).mul(cobSeen)
-          stoneShade.assign(stone.mul(cob.z.mul(3.7).fract().mul(0.5).add(0.5)))
+          // Guard margin fract() and smoothstep() behind holds > 0.5 (skips 52-93% of cobble pixels).
+          const holds = step(mix(float(0.93), float(0.52), shoulder), cob.z).toVar()
+          If(holds.greaterThan(0.5), () => {
+            // Broken stone is angular: the cell itself, set back from its borders by a varying margin.
+            const margin = cob.z.mul(7.3).fract().mul(0.07).add(0.035).toVar()
+            const edgeW = max(float(0.015), foot.mul(0.7))
+            const stone = smoothstep(margin, margin.add(edgeW), cob.y).mul(cobSeen)
+            stoneShade.assign(stone.mul(cob.z.mul(3.7).fract().mul(0.5).add(0.5)))
+          })
         })
         const ruts = invHermite(d.sub(1.55).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45).mul(nearTex).mul(rutFade)
         out.assign(vec4(
@@ -1029,9 +1035,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // against the kerb only.
         const drift = hermite(d.add(m.mul(0.9)), edge - 1.5, 1 / 1.7)
         const snow = hermite(sn.mul(drift), 0.3, 2.5).toVar()
-        // A flush lozenge in the kerb every 8 m.
-        const marker = invHermite(sin(along.x).abs(), 0.035, 40).mul(along.y)
-          .mul(invHermite(d.sub(edge - 0.6).abs(), 0.06, 25)).mul(seen(foot, 0.3))
+        // A flush lozenge in the kerb every 8 m: narrow 0.2 m kerb strip skips sin() + seen() on ~98% of Decking road pixels.
+        const marker = float(0).toVar()
+        const markerDist = d.sub(edge - 0.6).abs().toVar()
+        If(markerDist.lessThan(0.1).and(along.y.greaterThan(0.001)), () => {
+          marker.assign(invHermite(sin(along.x).abs(), 0.035, 40).mul(along.y).mul(invHermite(markerDist, 0.06, 25)).mul(seen(foot, 0.3)))
+        })
         out.assign(vec4(rough, snow, marker.mul(float(1).sub(snow)), trough))
       }).Else(() => {
         const rough = mix(mix(mix(float(0.94), float(0.84), pat.w), float(0.66).sub(damp.mul(0.14)), pat.x), float(0.72), step(0.01, pat.y))
