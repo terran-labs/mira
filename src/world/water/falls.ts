@@ -378,7 +378,15 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
     float(1).sub(hermite(x, e1, invSpan))
   const rope = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); return r.mul(r).mul(r) }
   // Pack linear travel coordinate and distance fade for the fine 17/m rope octave into one vertex varying.
-  const vFall = vec2(p.y.sub(time.mul(1.2)), invHermite(positionView.length(), 80, 1 / 70)).toVarying('vFall')
+  const vFall = Fn(() => {
+    const d2 = positionView.dot(positionView).toVar()
+    const f = float(0).toVar()
+    If(d2.lessThan(22500), () => {
+      If(d2.lessThanEqual(6400), () => { f.assign(1) })
+        .Else(() => { f.assign(invHermite(d2.sqrt(), 80, 1 / 70)) })
+    })
+    return vec2(p.y.sub(time.mul(1.2)), f)
+  })().toVarying('vFall')
   const travel = vFall.x
   // Since 0.2 < 0.5, smoothstep(0, 0.2, x) * (1 - smoothstep(0.8, 1, x)) === smoothstep(0, 0.2, min(x, 1 - x)).
   // Merge edge, 3D Perlin noise octaves, and foam Hermite into one guarded block so border pixels skip all noise
@@ -399,7 +407,8 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
           coarse.assign(max(baseCoarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
         })
         If(coarse.greaterThan(0.3), () => {
-          out.y.assign(hermite(coarse, 0.3, 1 / 0.45))
+          If(coarse.lessThan(0.75), () => { out.y.assign(hermite(coarse, 0.3, 1 / 0.45)) })
+            .Else(() => { out.y.assign(1) })
         })
       })
     })

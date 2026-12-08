@@ -829,10 +829,19 @@ export class AbyssalFauna {
     // Two numbers that are the creature's own (0..1), for its tempo and for how often it pulses.
     const own1 = pose.z.mul(7.13).add(0.17).fract(), own2 = pose.z.mul(13.7).add(0.61).fract()
     /** A front at `at` moving along `x`: brightest at the front, with a tail fading behind it. */
-    const front = (x: Node, at: Node, tail: number): Node => {
-      const fade = hermite(x, at.sub(tail), 1 / tail).toVar()
-      return invHermite(x, at, 1 / 0.06).mul(fade).mul(fade)
-    }
+    const front = (x: Node, at: Node, tail: number): Node => Fn(() => {
+      const out = float(0).toVar()
+      const lo = at.sub(tail).toVar()
+      If(x.greaterThan(lo).and(x.lessThan(at.add(0.06))), () => {
+        If(x.lessThan(at), () => {
+          const fade = hermite(x, lo, 1 / tail).toVar()
+          out.assign(fade.mul(fade))
+        }).Else(() => {
+          out.assign(invHermite(x, at, 1 / 0.06))
+        })
+      })
+      return out
+    })()
     // A second colour a step round the wheel, for gradients along a tentacle or a wing.
     const hue2 = vec3(hue.z.mul(0.6).add(hue.x.mul(0.45)), hue.x.mul(0.3).add(hue.y.mul(0.5)), hue.y.mul(0.35).add(hue.z.mul(0.75)))
     // Faint by day, alive from dusk. The eye's exposure opens up in the dark, so a little light
@@ -846,7 +855,13 @@ export class AbyssalFauna {
     // camera never fills the view. A flared creature can be brighter than white, which bloom
     // turns into a starburst: its light is capped, and dimmed near the lens with its opacity.
     const range = positionWorld.sub(cameraPosition).length().toVar()
-    const close = hermite(range, 1, 1 / 3).toVar()
+    const close = Fn(() => {
+      const c = float(1).toVar()
+      If(range.lessThan(4), () => {
+        If(range.greaterThan(1), () => { c.assign(hermite(range, 1, 1 / 3)) }).Else(() => { c.assign(0) })
+      })
+      return c
+    })().toVar()
     const through = range.mul(negInvRange).exp().mul(close)
     // From the air only their light comes up through the surface, dimmer the deeper they swim.
     // Uniform-guard air-view depth extinction exp() so underwater camera views (wet == 1) skip it on every vertex.
@@ -935,7 +950,9 @@ export class AbyssalFauna {
             const toCam = cameraPosition.sub(positionWorld).toVar()
             const invDist = inverseSqrt(toCam.dot(toCam).max(1e-8))
             const graze = float(1).sub(attribute('normal', 'vec3').dot(toCam).abs().mul(invDist)).toVar(), rim = graze.mul(graze).toVar()
-            const canal = hermite(sin(part.y.mul(Math.PI * 16)).abs(), 0.78, 1 / 0.22).toVar()
+            const canalIn = sin(part.y.mul(Math.PI * 16)).abs().toVar()
+            const canal = float(0).toVar()
+            If(canalIn.greaterThan(0.78), () => { canal.assign(hermite(canalIn, 0.78, 1 / 0.22)) })
             // Crown (along < 0.45) and margin (along > 0.8) never overlap: skip both Hermites across the mid-bell.
             const margin = float(0).toVar()
             const crown = float(0).toVar()
@@ -1007,11 +1024,22 @@ export class AbyssalFauna {
       const bx = lx.mul(cb).sub(ly.mul(sb)).toVar(), by = lx.mul(sb).add(ly.mul(cb))
       m.positionNode = vec3(at.x.add(bx.mul(ch)).add(lz.mul(sh)), at.y.add(by), at.z.sub(bx.mul(sh)).add(lz.mul(ch)))
       // Seen from below it shows its pale belly, from above its dark back; hoist smooth vertex skin + close.
-      const belly = hermite(positionWorld.y.sub(cameraPosition.y), -0.3, 1 / 0.6).toVar()
+      const belly = Fn(() => {
+        const dy = positionWorld.y.sub(cameraPosition.y).toVar()
+        const b = float(0).toVar()
+        If(dy.greaterThan(-0.3), () => {
+          If(dy.lessThan(0.3), () => { b.assign(hermite(dy, -0.3, 1 / 0.6)) }).Else(() => { b.assign(1) })
+        })
+        return b
+      })().toVar()
       const skin = vec3(0.03, 0.055, 0.1).mul(float(1).sub(belly)).add(vec3(0.12, 0.17, 0.2).mul(belly)).mul(float(1).sub(span.mul(0.35))).mul(lit)
       const vMantaSkinClose = vec4(skin.mul(wet), close).toVarying('vMantaSkinClose')
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
-      const edge = invHermite(inside, 0, 1 / 0.16).mul(float(1).sub(isTail.mul(0.65)))
+      const edge = Fn(() => {
+        const e = float(0).toVar()
+        If(inside.lessThan(0.16), () => { e.assign(invHermite(inside, 0, 1 / 0.16).mul(float(1).sub(isTail.mul(0.65)))) })
+        return e
+      })()
       // The pulses keep the manta's own tempo, and swell and sink on a slow period that is its
       // own too (30 to 50 seconds): half strength between swells, full at the top of one or woken.
       const tide = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5).toVar()
@@ -1028,7 +1056,17 @@ export class AbyssalFauna {
         const em = hue.mul(edge.mul(run.mul(0.45).add(0.22))).toVar()
         const washOut = vec3(0, 0, 0).toVar()
         If(isTail.lessThan(0.5), () => {
-          const ray = invHermite(chord.mul(5).fract().sub(0.5).abs(), 0.02, 1 / 0.07).mul(hermite(span, 0.1, 1 / 0.25))
+          const ray = float(0).toVar()
+          If(span.greaterThan(0.1), () => {
+            const rOff = chord.mul(5).fract().sub(0.5).abs().toVar()
+            If(rOff.lessThan(0.09), () => {
+              const rW = float(1).toVar()
+              If(rOff.greaterThan(0.02), () => { rW.assign(invHermite(rOff, 0.02, 1 / 0.07)) })
+              const sW = float(1).toVar()
+              If(span.lessThan(0.35), () => { sW.assign(hermite(span, 0.1, 1 / 0.25)) })
+              ray.assign(rW.mul(sW))
+            })
+          })
           const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035))
           em.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))))
           washOut.assign(wash.mul(emissionBase))
