@@ -280,14 +280,14 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
-  'water.seabedLife': [0, 0, 0.25, 0.35, 0.75, D],
-  'terrain.lodRadius': [32, 32, 32, 40, 64, 80],
+  'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
+  'terrain.lodRadius': [32, 32, 32, 40, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
   'post.temporal': [false, false, false, false, false, true],
-  'post.taauScale': [0.65, 0.7, 0.75, 0.75, 0.8, 0.85],
+  'post.taauScale': [0.65, 0.7, 0.75, 0.85, 0.85, 0.9],
   'post.ao': [0, 0, 0, 0, 0, D],
   'post.contact': [0, 0, 0, 0, 0, D],
   'post.clouds': [0, 0, 0, 0, D, D],
@@ -295,7 +295,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.cloudSteps': [12, 12, 12, 12, 12, 16],
   'post.cloudLightTaps': [2, 2, 2, 2, 2, 3],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
-  'post.motionBlur': [0, 0, 0, 0, D, D],
+  'post.motionBlur': [0, 0, 0, 0, 0, D],
   'post.volumetricFog': [0, 0, 0, 0, 0, 0],
   // Issue 445: a phone's High was carrying beta previews the desktop table places there, and its
   // Medium saved almost nothing over High, so a level drop bought no headroom for resolution.
@@ -307,8 +307,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.shafts': [D, D, 0, D, D, D],
   'lava.bankRocks': [0, 0, 0.45, 0.7, D, D],
   'lava.bankEmbers': [0, 0, 0.35, 0.6, D, D],
-  'cover.density': [0, 0.2, 0.35, 0.45, 0.85, 1],
-  'cover.reach': [0, 0.35, 0.45, 0.55, 0.85, 1],
+  'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
+  'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
 }
 function legacyTerrainPreset(id: string): boolean {

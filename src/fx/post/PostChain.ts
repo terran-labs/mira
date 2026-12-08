@@ -1558,9 +1558,15 @@ export class PostChain {
         disposables.push(marched, cloudHistory)
       } else if (cloudLook) {
         const averaged: N = filterCloudVolume(marched, depth, u.projInv, cloudScale)
-        volume = filterCloudVolume(averaged, depth, u.projInv, cloudScale, 'cross')
-        disposables.push(marched, averaged)
-        cloudPasses.push(averaged, volume)
+        if (cloudScale <= 0.25) {
+          volume = averaged
+          disposables.push(marched)
+          cloudPasses.push(volume)
+        } else {
+          volume = filterCloudVolume(averaged, depth, u.projInv, cloudScale, 'cross')
+          disposables.push(marched, averaged)
+          cloudPasses.push(averaged, volume)
+        }
       }
       cloudCover = volume
       // Capture the scene camera, not the fullscreen pass camera used by the composite.
