@@ -228,9 +228,10 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   const clampF = (i: number) => (i < 0 ? 0 : i >= nf ? nf - 1 : i)
   const inside = (x: number, z: number) => Math.abs(x) <= half - EDGE_MARGIN && Math.abs(z) <= half - EDGE_MARGIN
 
-  // Gradient of the last `stand` call, read by the cross slope cost.
-  let gradX = 0
-  let gradZ = 0
+  // Gradient of the last `stand` call (x, z), read by the cross slope cost. In a typed array, not
+  // two captured variables: a fractional number stored into a closure is boxed, and stand runs
+  // thousands of times a second while bots plan routes. The same doubles either way.
+  const grad = new Float64Array(2)
 
   function ensureObstacles(): void {
     if (groundObs !== null) return
@@ -268,7 +269,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     return false
   }
 
-  /** True when the profile may stand at fine node (fx, fz). Leaves the surface gradient in gradX, gradZ. */
+  /** True when the profile may stand at fine node (fx, fz). Leaves the surface gradient in grad. */
   function stand(fx: number, fz: number, L: Limits): boolean {
     const x = -half + fx * FINE
     const z = -half + fz * FINE
@@ -285,15 +286,16 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     const z0 = fz > 0 ? fz - 1 : 0
     const z1 = fz + 1 < nf ? fz + 1 : nf - 1
     const row = fz * nf
-    gradX = (surface(row + x1, L.mode) - surface(row + x0, L.mode)) * (x1 - x0 === 2 ? INV_TWO_FINE : INV_FINE)
-    gradZ = (surface(z1 * nf + fx, L.mode) - surface(z0 * nf + fx, L.mode)) * (z1 - z0 === 2 ? INV_TWO_FINE : INV_FINE)
-    return gradX * gradX + gradZ * gradZ <= L.slopeSq
+    const gx = (surface(row + x1, L.mode) - surface(row + x0, L.mode)) * (x1 - x0 === 2 ? INV_TWO_FINE : INV_FINE)
+    const gz = (surface(z1 * nf + fx, L.mode) - surface(z0 * nf + fx, L.mode)) * (z1 - z0 === 2 ? INV_TWO_FINE : INV_FINE)
+    grad[0] = gx; grad[1] = gz
+    return gx * gx + gz * gz <= L.slopeSq
   }
 
   /** Grade factor for travel along (ux, uz) at grade `grade`, using the gradient from the last `stand`. */
   function factor(grade: number, ux: number, uz: number, L: Limits): number {
     if (grade > L.climb || -grade > L.descent) return Infinity
-    const cross = Math.abs(gradX * uz - gradZ * ux)
+    const cross = Math.abs(grad[0] * uz - grad[1] * ux)
     if (cross > L.slope) return Infinity
     const c = grade > 0 ? grade * L.invClimb : 0
     const d = grade < 0 ? grade * L.invDescent : 0

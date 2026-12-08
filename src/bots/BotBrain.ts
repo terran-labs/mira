@@ -619,7 +619,7 @@ export class BotBrain implements System {
     if (this.raceGoal && this.mind && canMove) {
       if (this.raceGoal.countdown) { input.brakes = true; return }
       if (!this.racing) { this.mind.hold(this.raceGoal.destination, Math.max(1, this.raceGoal.destination.radius / 2), 125); this.racing = true }
-      this.roam(dt, input, this.vehicle.body.translation()); return
+      this.roam(dt, input, this.vehicle.state.translation()); return
     }
     if (this.racing) { this.mind?.reset(); this.racing = false; this.moodTime = 0 }
     if (this.directive && this.mind && canMove && this.steerByDirective(dt, input)) { this.clearZorb(); return }
@@ -635,8 +635,10 @@ export class BotBrain implements System {
     let cachedThere: { x: number; y: number; z: number } | undefined
     let cachedTarget: Vehicle | null = null
     if (this.mind && canMove) {
-      const here = cachedHere = this.vehicle.body.translation()
-      const there = this.target ? (cachedTarget = this.target, cachedThere = this.imageOf(this.target.body.translation(), here)) : undefined
+      // Snapshot reads (bodyState.ts), as below: nothing here moves a body before `here` and
+      // `there` are last read (a rescue returns at once), and neither is written to.
+      const here = cachedHere = this.vehicle.state.translation()
+      const there = this.target ? (cachedTarget = this.target, cachedThere = this.imageOf(this.target.state.translation(), here)) : undefined
       const match = this.match
       if (match?.mode === 'hill' && match.zone) {
         if (this.hunting) {
@@ -670,7 +672,7 @@ export class BotBrain implements System {
           // It: hunt whoever is nearest, relentlessly, until someone else is it.
           this.mood = 'chase'; this.moodTime = Math.max(this.moodTime, 1); this.target = this.nearestOther(here) ?? this.target
         } else {
-          const t = match.it.body.translation(), wrap = this.terrain.wrapSize
+          const t = match.it.state.translation(), wrap = this.terrain.wrapSize
           const closeIt = flatDistSq(here.x, here.z, t.x, t.z, wrap) < 4900
           if (closeIt || this.mind.activity.kind === 'flee') {
             if (this.mind.activity.kind !== 'flee') this.mind.flee(match.it, 10)
@@ -692,11 +694,11 @@ export class BotBrain implements System {
         for (let ci = 0; ci < count; ci++) {
           const cand = this.targets.length ? this.targets[ci] : this.localPlayer
           if (cand === this.vehicle || cand.botDriven || cand.kind !== 'jet' || !cand.body.isValid()) continue
-          const tv = cand.body.linvel()
+          const tv = cand.state.linvel()
           const tSpeedSq = tv.x * tv.x + tv.z * tv.z
           const winged = (cand as { wingsOpen?: boolean }).wingsOpen === true || tSpeedSq > 576
           if (!winged || tSpeedSq <= 400) continue
-          const tp = cand.body.translation()
+          const tp = cand.state.translation()
           const dSq = flatDistSq(here.x, here.z, tp.x, tp.z, wrap)
           if (dSq > bestDistSq) continue
           const liq = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(tp.x, tp.z) ? -Infinity : (this.terrain.liquidHeightAt?.(tp.x, tp.z) ?? -Infinity)
@@ -728,8 +730,8 @@ export class BotBrain implements System {
       if (this.mood === 'roam' || !this.target || !wheeled) { this.roam(dt, input, here); return }
     }
     if (!this.target) return
-    const here = cachedHere ?? this.vehicle.body.translation()
-    const there = cachedTarget === this.target && cachedThere ? cachedThere : this.imageOf(this.target.body.translation(), here)
+    const here = cachedHere ?? this.vehicle.state.translation()
+    const there = cachedTarget === this.target && cachedThere ? cachedThere : this.imageOf(this.target.state.translation(), here)
     // Snapshot reads (bodyState.ts): neither this vehicle nor its target is moved during drive.
     const r = this.vehicle.state.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
     this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
