@@ -196,7 +196,7 @@ export const postFroxelFog = defineParam({ id: 'post.froxelFog', label: 'Headlig
 /** Slabs of depth in the froxel volume. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
 export const postFroxelSlices = defineParam({ id: 'post.froxelSlices', label: 'Froxel volume depth slices (0 off)', group: g, scope: c, default: 48, min: 0, max: 64, step: 8, deferred: true })
 /** How bright a lamp's beam is in the mist, on top of the lamp's own brightness. */
-export const postFroxelLampGain = defineParam({ id: 'post.froxelLampGain', label: 'Froxel volume: beam brightness in mist', group: g, scope: c, default: 250, min: 0, max: 400, step: 1 })
+export const postFroxelLampGain = defineParam({ id: 'post.froxelLampGain', label: 'Froxel volume: beam brightness in mist', group: g, scope: c, default: 140, min: 0, max: 400, step: 1 })
 /** How much brighter a beam is seen looking back along it toward the lamp than from the side or behind (0 the same). */
 export const postFroxelLampForward = defineParam({ id: 'post.froxelLampForward', label: 'Froxel volume: forward scattering', group: g, scope: c, default: 0.5, min: 0, max: 0.95, step: 0.05 })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })

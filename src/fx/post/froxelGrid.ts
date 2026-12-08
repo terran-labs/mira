@@ -137,3 +137,8 @@ export function lampShare(lamp: FroxelLamp, px: number, py: number, pz: number):
 export const LAMP_ROOT = 0.25
 /** How much of the beam's thinning with distance is kept: all of it and the far beam is invisible in thin mist. */
 export const LAMP_SPREAD_KEEP = 0.65
+/**
+ * How far a lamp's light carries in the volume, as a multiple of its simulated cone's length: the
+ * cone was kept short so its shell stayed near the vehicle; light in the air has no shell.
+ */
+export const LAMP_REACH_SCALE = 2.5

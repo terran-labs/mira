@@ -172,6 +172,7 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 
 - A beam is bright where the mist is thick (a fog bank, valley mist, the night's haze), thin in clear air and gone in none. Mist between the eye and the beam dims it.
 - It is brightest looking back along it toward the lamp, and it thins as the beam widens.
+- A beam carries two and a half times the length of the simulated cone, and is not cut where the cone met the road: light in the air is hidden by whatever stands in front of it, pixel by pixel.
 - The simulated cones (the owner's choice of 18 November 2026, `src/vehicles/effects/cones.ts`) go dark while the volume draws the beams, so a beam is never drawn twice. Below Cinematic, and with the switch off, the cones are as shipped.
 - A swinging beam leaves no trail: the volume's blend with its last frame is let go where the light changed.
 - The volume ends 600 m from the camera and fades out over its last fifth.

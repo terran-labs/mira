@@ -29,6 +29,7 @@ import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
+import { LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
 
 type N = any // TSL node
 
@@ -302,7 +303,10 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     // Not the cone's own fade for a camera inside it: the volume has no shell to hide.
     // The cone's base is at z = -1 (coneGeometry), so the beam runs against the matrix's third column.
     const light = brightness * boost.gain, il = -1 / length
-    addFroxelLamp(pe[12], pe[13], pe[14], se[8] * il, se[9] * il, se[10] * il, length, slope, colour.r * light, colour.g * light, colour.b * light)
+    // Its reach is the beam's own, not the cone's length: the cone is cut where it meets the road so its
+    // shell does not pass through the ground, but light in the air is hidden by whatever stands in front of
+    // it, pixel by pixel, when the volume is looked up. And a real beam carries well past the simulated one.
+    addFroxelLamp(pe[12], pe[13], pe[14], se[8] * il, se[9] * il, se[10] * il, pose.reach * boost.reach * LAMP_REACH_SCALE, slope, colour.r * light, colour.g * light, colour.b * light)
   }
   lampEye.needsUpdate = true
   if (lampWater) lampWater.needsUpdate = true
