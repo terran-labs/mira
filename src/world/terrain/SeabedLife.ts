@@ -22,7 +22,6 @@ import {
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
-import { nearestImage } from '../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
@@ -1659,7 +1658,7 @@ export class SeabedLife implements System {
 
   ventAcceleration(x: number, y: number, z: number): number {
     if (!thermalVents.value || y >= this.builtSea) return 0
-    const size = this.sampler.data.size, half = size * 0.5
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     const depth = this.builtSea - y
     const sites = this.sites
     for (let i = 0; i < sites.length; i++) {
@@ -1667,10 +1666,10 @@ export class SeabedLife implements System {
       const aboveBed = y - site.y
       if (!(aboveBed > 0 && aboveBed < 12)) continue
       let dx = site.x - x
-      if (dx > half || dx < -half) dx = wrapDelta(site.x, x, size)
+      if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
       if (dx >= 3 || dx <= -3) continue
       let dz = site.z - z
-      if (dz > half || dz < -half) dz = wrapDelta(site.z, z, size)
+      if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
       if (dz >= 3 || dz <= -3) continue
       const lift = ventLift(dx, dz, aboveBed, depth)
       if (lift) return lift
@@ -1684,23 +1683,24 @@ export class SeabedLife implements System {
   private lastDensity = -1
   private anchorX = Infinity
   private anchorZ = Infinity
+  private readonly colPos = { x: 0, y: 0, z: 0 }
 
   interact(body: RAPIER.RigidBody, dt: number): void {
     if (this.holdfasts.size === 0) return
     const p = body.translation()
     // Kelp grows strictly below builtSea: skip linvel and holdfast scans on dry land or above surface.
     if (p.y > this.builtSea + 1.5) return
-    const size = this.sampler.data.size, half = size * 0.5
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     let v: { x: number; y: number; z: number } | null = null
     for (const plant of this.holdfasts.keys()) {
       if (p.y < plant.y || p.y > plant.y + plant.height + 1) continue
       const radius = 0.5 * plant.girth
       const maxR = radius + 8
       let dx = p.x - plant.x
-      if (dx > half || dx < -half) dx = p.x - nearestImage(plant.x, p.x, size)
+      if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
       if (dx > maxR || dx < -maxR) continue
       let dz = p.z - plant.z
-      if (dz > half || dz < -half) dz = p.z - nearestImage(plant.z, p.z, size)
+      if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
       if (dz > maxR || dz < -maxR || dx * dx + dz * dz > maxR * maxR) continue
       if (!v) v = body.linvel()
       const force = vehicleContact(body, SceneryCatalog.kelp.parts.stipes, plant.girth, dx, dz, radius, v.x, v.z, dt)
@@ -1716,17 +1716,20 @@ export class SeabedLife implements System {
     this.anchorX = px
     this.anchorZ = pz
     const size = this.sampler.data.size
+    const half = size * 0.5
+    const invSize = 1 / size
+    const colPos = this.colPos
     // 1. Prune active kelp holdfasts that moved outside 65 m or below active density.
     for (const [plant, existing] of this.holdfasts) {
-      const x = nearestImage(plant.x, px, size), z = nearestImage(plant.z, pz, size)
-      const dx = x - px, dz = z - pz
+      let dx = plant.x - px, dz = plant.z - pz
+      if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+      if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
       if (density < this.visibleFrom.get(plant)! || dx * dx + dz * dz > 4225) {
         this.world.removeCollider(existing, true)
         this.holdfasts.delete(plant)
       }
     }
     if (!this.kelpBuckets.length) return
-    const half = size * 0.5
     const invCell = PATCHES / size
     let minIx = Math.floor((px - 65 + half) * invCell)
     let maxIx = Math.floor((px + 65 + half) * invCell)
@@ -1744,16 +1747,21 @@ export class SeabedLife implements System {
         for (let b = 0; b < bucket.length; b++) {
           const plant = bucket[b]
           if (density < this.visibleFrom.get(plant)!) continue
-          const x = nearestImage(plant.x, px, size), z = nearestImage(plant.z, pz, size)
-          const dx = x - px, dz = z - pz
+          let dx = plant.x - px, dz = plant.z - pz
+          if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+          if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
           if (dx * dx + dz * dz > 4225) continue
+          const x = px + dx, z = pz + dz
           const existing = this.holdfasts.get(plant)
           const radius = 0.25 * plant.girth
           const halfH = Math.max(0, 0.08 * plant.height - radius / 2)
           const y = plant.y + halfH
           if (existing) {
             const old = existing.translation()
-            if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) existing.setTranslation({ x, y, z })
+            if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) {
+              colPos.x = x; colPos.y = y; colPos.z = z
+              existing.setTranslation(colPos)
+            }
           } else {
             const desc = RAPIER.ColliderDesc.capsule(halfH, radius).setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             this.holdfasts.set(plant, this.world.createCollider(desc))
@@ -2085,13 +2093,17 @@ export class SeabedLife implements System {
         const w = float(0).toVar()
         If(kelpMorphU.z.greaterThan(0.5), () => {
           const middle = modelWorldMatrix.mul(vec4(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z, 1)).xyz
-          w.assign(hermite(middle.sub(cameraPosition).length(), kelpMorphU.x, kelpMorphU.y))
+          const dVec = middle.sub(cameraPosition).toVar()
+          const dSq = dVec.dot(dVec).toVar()
+          If(dSq.greaterThan(kelpMorphU.x.mul(kelpMorphU.x)), () => {
+            w.assign(hermite(dSq.sqrt(), kelpMorphU.x, kelpMorphU.y))
+          })
         })
         return w
       })().toVar() : float(0)
       const local: N = morphs ? Fn(() => {
         const out = vec3(positionLocal).toVar()
-        If(kelpMorphU.z.greaterThan(0.5), () => {
+        If(toPlain.greaterThan(0.001), () => {
           out.addAssign(attribute('floraMorphPos', 'vec3').mul(toPlain))
         })
         return out
@@ -2136,7 +2148,7 @@ export class SeabedLife implements System {
       mat.positionNode = floraPos
       const fnAttr: N = morphs ? Fn(() => {
         const out = vec3(attribute('normal', 'vec3')).toVar()
-        If(kelpMorphU.z.greaterThan(0.5), () => {
+        If(toPlain.greaterThan(0.001), () => {
           out.addAssign(attribute('floraMorphNor', 'vec3').mul(toPlain))
         })
         return out
@@ -2149,7 +2161,7 @@ export class SeabedLife implements System {
       mat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(syL, FLORA_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vFloraNormal'))
       const painted: N = morphs ? Fn(() => {
         const out = vec3(attribute('color', 'vec3')).toVar()
-        If(kelpMorphU.z.greaterThan(0.5), () => {
+        If(toPlain.greaterThan(0.001), () => {
           out.addAssign(attribute('floraMorphCol', 'vec3').mul(toPlain))
         })
         return out
@@ -2266,7 +2278,9 @@ export class SeabedLife implements System {
           const distSq = levelSq.add(awayY2).toVar()
           If(distSq.lessThan(49.0), () => {
             const invLevel = inverseSqrt(max(levelSq, 0.09))
-            const shy = invHermite(distSq.sqrt(), 1.5, 1 / 5.5).mul(2.4).mul(invLevel).toVar()
+            const sW = float(1).toVar()
+            If(distSq.greaterThan(2.25), () => { sW.assign(invHermite(distSq.sqrt(), 1.5, 1 / 5.5)) })
+            const shy = sW.mul(2.4).mul(invLevel).toVar()
             out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
           })
         })
@@ -2698,7 +2712,9 @@ export class SeabedLife implements System {
     const wasDisplaced=shoal.displaced
     let displaced=false
     let centerX=Infinity, centerZ=Infinity, sourceY=p.y, speed=this.fishSpeed
-    let dx=0, dz=0, distXZSq=Infinity
+    let dx=0, dz=0, distXZSq=Infinity, school=0, school17=0
+    const half=size*0.5, invSize=1/size
+    const t023=t*0.23, t031=t*0.31, t09=t*0.9
     const beam=this.schoolBeam.copy(fishLamp)
     const vehicles=shoalTraffic.vehicles
     for (let i=0;i<shoal.fish.length;i++) {
@@ -2706,17 +2722,24 @@ export class SeabedLife implements System {
       if (f.cx!==centerX || f.cz!==centerZ) {
         centerX=f.cx
         centerZ=f.cz
+        school=f.cx*0.37+f.cz*0.21
+        school17=school*1.7
         sourceY=p.y
         speed=this.fishSpeed
         beam.copy(fishLamp)
-        dx=wrapDelta(p.x,f.cx,size)
-        dz=wrapDelta(p.z,f.cz,size)
+        dx=p.x-f.cx
+        if (dx>half || dx<-half) dx-=size*Math.round(dx*invSize)
+        dz=p.z-f.cz
+        if (dz>half || dz<-half) dz-=size*Math.round(dz*invSize)
         distXZSq=dx*dx+dz*dz
         const pdy=p.y-f.cy
         let nearest=distXZSq+pdy*pdy
         for (let vi=0;vi<vehicles.length;vi++) {
           const v=vehicles[vi]
-          const vdx=wrapDelta(v.x,f.cx,size), vdz=wrapDelta(v.z,f.cz,size)
+          let vdx=v.x-f.cx
+          if (vdx>half || vdx<-half) vdx-=size*Math.round(vdx*invSize)
+          let vdz=v.z-f.cz
+          if (vdz>half || vdz<-half) vdz-=size*Math.round(vdz*invSize)
           const vxz=vdx*vdx+vdz*vdz
           const vdy=v.y-f.cy
           const d=vxz+vdy*vdy
@@ -2735,10 +2758,9 @@ export class SeabedLife implements System {
       // Reject the whole orbit before evaluating it. The school's course is the same loop
       // as swimAt in the vertex shader, sampled once per nearby fish rather than per vertex.
       if (inRange) {
-        const turn=f.phase+t*f.speed+Math.sin(t*0.23+f.phase*3.1)*0.3
-        const school=f.cx*0.37+f.cz*0.21
-        const r=f.radius*(1+Math.sin(turn*2+school)*0.16+Math.sin(t*0.31+f.phase*7)*0.08)
-        const y=(Math.sin(turn+school*1.7)*0.6+Math.sin(t*0.9+f.phase*2.3)*0.4)*f.bobAmp
+        const turn=f.phase+t*f.speed+Math.sin(t023+f.phase*3.1)*0.3
+        const r=f.radius*(1+Math.sin(turn*2+school)*0.16+Math.sin(t031+f.phase*7)*0.08)
+        const y=(Math.sin(turn+school17)*0.6+Math.sin(t09+f.phase*2.3)*0.4)*f.bobAmp
         fishSeparation(dx+Math.cos(turn)*r,f.cy+y-sourceY,dz+Math.sin(turn)*r*0.75,speed,beam,out)
       }
       const i2=i*2

@@ -171,14 +171,18 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
           const reachSq: N = dot(dImpact, dImpact).toVar()
           const ringRadius: N = age.mul(RING_SPEED).toVar()
           const ringOuter: N = ringRadius.add(MAX_RING_OFFSET).toVar()
-          // exp(-12) < 6.2e-6: skip sqrt/exp outside the ring outer sphere, and evaluate flash from reachSq directly.
+          const ringInner: N = ringRadius.sub(MAX_RING_OFFSET).toVar()
+          // exp(-12) < 6.2e-6: skip sqrt/exp outside the ring outer sphere and inside the expanding ring hollow,
+          // and evaluate flash from reachSq directly only within its 12-e-fold radius squared (14.52 m^2).
           const hitLight = float(0).toVar()
-          If(reachSq.lessThan(ringOuter.mul(ringOuter)), () => {
+          const inRingBand: N = reachSq.lessThan(ringOuter.mul(ringOuter))
+            .and(ringInner.lessThanEqual(0).or(reachSq.greaterThan(ringInner.mul(ringInner))))
+          If(inRingBand, () => {
             const dr: N = reachSq.sqrt().sub(ringRadius).mul(INV_RING_WIDTH).toVar()
             const ringArg: N = dr.mul(dr).add(age.mul(INV_RING_FADE)).toVar()
             If(ringArg.lessThan(12.0), () => { hitLight.addAssign(exp(ringArg.negate())) })
           })
-          If(age.lessThan(MAX_FLASH_AGE), () => {
+          If(age.lessThan(MAX_FLASH_AGE).and(reachSq.lessThan(14.52)), () => {
             const flashArg: N = reachSq.mul(INV_FLASH_REACH_SQ).add(age.mul(INV_FLASH_FADE)).toVar()
             If(flashArg.lessThan(12.0), () => { hitLight.addAssign(exp(flashArg.negate()).mul(1.8)) })
           })

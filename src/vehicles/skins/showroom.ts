@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt, length,
+  Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
   select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -400,7 +400,7 @@ const scale = (p: N, lean: number): N => Fn(() => {
   const c = hexCell(p).toVar()
   const lip = float(1).toVar()
   If(c.x.lessThan(.13), () => { lip.assign(hermite(c.x, 0, 1 / .13)) })
-  return lip.mul(float(1).add(c.y.mul(lean * 2)))
+  return lean === 0 ? lip : lip.mul(float(1).add(c.y.mul(lean * 2)))
 })()
 
 /**
@@ -408,14 +408,15 @@ const scale = (p: N, lean: number): N => Fn(() => {
  * needs no UV unwrap and stays fixed to the body. Height is metres of relief. The relief fades
  * out as a scale shrinks toward a pixel, which is what stops distant paint from shimmering.
  */
-function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N, activeMask: N | null): ScaleField {
+function scaleHeight(cell: number, relief: number, lean: number, posFwSq: N, activeMask: N | null): ScaleField {
   const { size, invSize, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(1 / cell)
-  const footprint = posFootprint.mul(invSpan).toVar()
-  // Full relief down to about three pixels per scale, gone at about one and a half.
+  const fpSq = posFwSq.mul(invSpan.mul(invSpan)).toVar()
+  // Full relief down to about three pixels per scale, gone at about one and a half;
+  // compare squared footprint to skip sqrt() on both close-up and distant vehicle pixels.
   const fade = Fn(() => {
     const f = float(0).toVar()
-    If(footprint.lessThan(.7), () => {
-      If(footprint.greaterThan(.3), () => { f.assign(invHermite(footprint, .3, 2.5)) }).Else(() => { f.assign(1) })
+    If(fpSq.lessThan(.49), () => {
+      If(fpSq.greaterThan(.09), () => { f.assign(invHermite(fpSq.sqrt(), .3, 2.5)) }).Else(() => { f.assign(1) })
     })
     return f
   })().toVar()
@@ -435,7 +436,8 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
   // pattern, so paint too far away to resolve its scales keeps the same overall tone.
   const lit = Fn(() => {
     const out = float(.88).toVar()
-    If(fade.greaterThan(0.001), () => {
+    const runLit: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
+    If(runLit, () => {
       const lh = float(1).toVar()
       If(h.lessThan(.45), () => { lh.assign(hermite(h, 0, 1 / .45)) })
       out.assign(mix(.88, lh, fade))
@@ -453,11 +455,12 @@ function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
   const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar(), invRSafe = inverseSqrt(r2.max(0.0025)).toVar()
-  const footprint = length(fwidth(positionGeometry)).mul(invRSafe).mul(1 / .12).toVar()
+  const fw = fwidth(positionGeometry)
+  const fpSq = dot(fw, fw).mul(invRSafe.mul(invRSafe)).mul(1 / .0144).toVar()
   const fade = Fn(() => {
     const f = float(0).toVar()
-    If(footprint.lessThan(.6), () => {
-      If(footprint.greaterThan(.15), () => { f.assign(invHermite(footprint, .15, 1 / .45)) }).Else(() => { f.assign(1) })
+    If(fpSq.lessThan(.36), () => {
+      If(fpSq.greaterThan(.0225), () => { f.assign(invHermite(fpSq.sqrt(), .15, 1 / .45)) }).Else(() => { f.assign(1) })
     })
     return f
   })().toVar()
@@ -619,7 +622,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     })
   }
   const hasScale = roles.some(r => LOOK[r].cell > 0)
-  const posFootprint: N | null = (hasScale || tier === 3) ? length(fwidth(positionLocal)).toVar() : null
+  const posFw: N | null = (hasScale || tier === 3) ? fwidth(positionLocal) : null
+  const posFwSq: N | null = posFw ? dot(posFw, posFw).toVar() : null
   let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
   // 1 everywhere except in the seams between scales.
@@ -673,7 +677,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       roughnessAdd = roughnessAdd ? roughnessAdd.add(tr) : tr
     } else if (look.cell > 0) {
       const key = `${look.cell}`
-      if (!scales.has(key)) { const field = scaleHeight(look.cell, look.relief, look.lean, posFootprint!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
+      if (!scales.has(key)) { const field = scaleHeight(look.cell, look.relief, look.lean, posFwSq!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
       const field = scales.get(key)!
       height = height.add(field.height.mul(mask))
       lit = lit.sub(float(1).sub(field.lit).mul(mask))
@@ -712,10 +716,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     normal = Fn(([base, amt]: [N, N]) => {
       const out = vec3(base).toVar()
       If(amt.greaterThan(0.001), () => {
-        const fp = posFootprint!.mul(400).toVar()
-        If(fp.lessThan(.9), () => {
+        const fpSq = posFwSq!.mul(160000).toVar()
+        If(fpSq.lessThan(.81), () => {
           const w = amt.toVar()
-          If(fp.greaterThan(.25), () => { w.mulAssign(invHermite(fp, .25, 1 / .65)) })
+          If(fpSq.greaterThan(.0625), () => { w.mulAssign(invHermite(fpSq.sqrt(), .25, 1 / .65)) })
           const cell = floor(positionLocal.mul(400))
           out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.34).mul(w))))
         })
@@ -856,7 +860,8 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   } else {
     // Keep fwidth outside non-uniform control flow for WGSL derivative rules.
     const invCanopyCell = 1 / CANOPY_CELL
-    const footprint = length(fwidth(positionLocal)).mul(invCanopyCell).toVar()
+    const invCanopyCellSq = invCanopyCell * invCanopyCell
+    const canopyFw = fwidth(positionLocal)
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
     strength = Fn(() => {
@@ -866,9 +871,10 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
         const rBase = float(1).sub(facing).toVar()
         const rim = rBase.mul(rBase).mul(rBase.sqrt())
         const latticeBand = float(0).toVar()
-        If(footprint.lessThan(.7), () => {
+        const fpSq = dot(canopyFw, canopyFw).mul(invCanopyCellSq).toVar()
+        If(fpSq.lessThan(.49), () => {
           const latticeFade = float(1).toVar()
-          If(footprint.greaterThan(.3), () => { latticeFade.assign(invHermite(footprint, .3, 2.5)) })
+          If(fpSq.greaterThan(.09), () => { latticeFade.assign(invHermite(fpSq.sqrt(), .3, 2.5)) })
           const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
           const p = positionLocal.mul(invCanopyCell).toVar()
           const edge = float(0).toVar()
