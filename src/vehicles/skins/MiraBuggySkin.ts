@@ -552,24 +552,30 @@ export class MiraBuggySkin implements BuggySkin {
     const shadows:THREE.Mesh[]=[];this.object.traverse(o=>{if(o instanceof THREE.Mesh&&o.castShadow)shadows.push(o)})
     let lastDetail: 0 | 1 | 2 = 0
     let prevDetail: -1 | 0 | 1 | 2 = -1
-    let prevSubDetail: boolean | null = null
+    let prevStruts: boolean | null = null
+    let prevFineSub: boolean | null = null
     let prevCast: boolean | null = null
+    let prevTyreCast: boolean | null = null
     this.detachDetail=registerVehicleDetail(this.object,(distance,remote,level)=>{
+      this.isRemote = remote
       lastDetail = detailLevel(distance, remote, lastDetail)
       const near = lastDetail === 0, mid = lastDetail === 1
       const isMobile = resolvedQualityProfile() === 'mobile'
-      // Interior wheel-hub stators, shocks, and suspension arms are sub-pixel beyond 16 m (mobile) / 30 m (desktop) on remote buggies.
-      const subDetail = near && (!remote || distance < (isMobile ? 16 : 30))
+      // Suspension arms are sub-pixel beyond 12 m (mobile) / 30 m (desktop) on remote buggies;
+      // coil shocks and interior wheel-hub stators drop even earlier (8 m on mobile).
+      const showStruts = near && (!remote || distance < (isMobile ? 12 : 30))
+      const showFineSub = near && (!remote || distance < (isMobile ? 8 : 30))
       const showMidArms = mid && (!remote || !isMobile)
-      const detailChanged = lastDetail !== prevDetail || subDetail !== prevSubDetail
+      const detailChanged = lastDetail !== prevDetail || showStruts !== prevStruts || showFineSub !== prevFineSub
       if (detailChanged) {
         prevDetail = lastDetail
-        prevSubDetail = subDetail
+        prevStruts = showStruts
+        prevFineSub = showFineSub
         staticBody.visible = canopy.visible = wingGroup.visible = near
         this.tyreBatch!.visible = near
-        this.struts!.visible = subDetail
-        if (this.shocks) this.shocks.visible = subDetail
-        for (let i = 0; i < this.stators.length; i++) this.stators[i].visible = subDetail && i === 0
+        this.struts!.visible = showStruts
+        if (this.shocks) this.shocks.visible = showFineSub
+        for (let i = 0; i < this.stators.length; i++) this.stators[i].visible = showFineSub && i === 0
         midBody.visible = this.midTyres!.visible = mid
         this.midArms!.visible = showMidArms
         farBody.visible = lastDetail === 2
@@ -578,10 +584,14 @@ export class MiraBuggySkin implements BuggySkin {
 
       // Sparks are a close-up detail; other players' buggies only show them nearby.
       this.sparksAllowed=!remote||distance<(isMobile?14:level===2?40:20)
-      const cast=!remote||distance<(level===2?20:0)
-      if (cast !== prevCast) {
+      const cast=!remote||distance<(level===2?(isMobile?14:20):0)
+      const tyreCast = cast && (!remote || !isMobile)
+      if (cast !== prevCast || tyreCast !== prevTyreCast) {
         prevCast = cast
-        for (let i = 0; i < shadows.length; i++) shadows[i].castShadow = cast
+        prevTyreCast = tyreCast
+        for (let i = 0; i < shadows.length; i++) {
+          shadows[i].castShadow = shadows[i] === this.tyreBatch ? tyreCast : cast
+        }
       }
     })
     const reduced = [midBody, farBody, this.midTyres, this.midArms]
@@ -610,14 +620,17 @@ export class MiraBuggySkin implements BuggySkin {
     this.syncAllWheels()
   }
 
+  private isRemote = false
+
   setWheel(index: number, localPosition: THREE.Vector3, steerAngle: number, spinAngle: number, force = false): void {
     const wheel = this.wheels[index]
     if (!wheel) throw new RangeError('Wheel index must be 0 to 3')
     const pOff = index * 5
     const lp = this.lastWheelPose
-    const posChanged = force || lp[pOff] !== localPosition.x || lp[pOff + 1] !== localPosition.y || lp[pOff + 2] !== localPosition.z
-    const steerChanged = force || lp[pOff + 3] !== steerAngle
-    const spinChanged = force || lp[pOff + 4] !== spinAngle
+    const eps = this.isRemote ? 1e-4 : 1e-5
+    const posChanged = force || Math.abs(lp[pOff] - localPosition.x) > eps || Math.abs(lp[pOff + 1] - localPosition.y) > eps || Math.abs(lp[pOff + 2] - localPosition.z) > eps
+    const steerChanged = force || Math.abs(lp[pOff + 3] - steerAngle) > eps
+    const spinChanged = force || Math.abs(lp[pOff + 4] - spinAngle) > eps
     const scaleChanged = force || wheel.scale.x !== this.tyreScale.x || wheel.scale.y !== this.tyreScale.y || wheel.scale.z !== this.tyreScale.z
     if (!posChanged && !steerChanged && !spinChanged && !scaleChanged) {
       this.spinRate[index] = 0

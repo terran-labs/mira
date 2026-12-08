@@ -56,5 +56,7 @@ export function froxelLampsNow(): { lamps: readonly FroxelLamp[]; count: number 
 const state = { active: 0 }
 /** Set by the volume each frame it draws the beams, and to 0 when it stops. */
 export function setFroxelLampsActive(on: boolean): void { state.active = on ? 1 : 0 }
+/** Whether the froxel volume is actively drawing the lamps' beams (simulated cones are redundant). */
+export function isFroxelLampsActive(): boolean { return state.active > 0 }
 /** 1 while the froxel volume is drawing the lamps' beams. */
 export const froxelLampsActive: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => state.active)

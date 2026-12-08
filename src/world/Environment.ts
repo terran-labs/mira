@@ -232,7 +232,7 @@ class QualitySunShadow extends CSMShadowNode {
     const sunY = (this.light as THREE.DirectionalLight).position.y
     if (!(Math.abs(sunY - this.lastSunY) < 2)) { forceFar = true; this.lastSunY = sunY }
     const cadenceParam = Math.round(Number(P.shadowFarCadence.value))
-    const farCadence = cadenceParam > 0 ? cadenceParam : (resolvedQualityProfile() === 'mobile' ? 2 : 1)
+    const farCadence = cadenceParam > 0 ? cadenceParam : (resolvedQualityProfile() === 'mobile' ? 3 : 1)
     const lights = this.lights
     for (let i = 0; i < lights.length; i++) {
       const sh = lights[i].shadow
@@ -240,7 +240,12 @@ class QualitySunShadow extends CSMShadowNode {
       if (flashSwitches.shadowOnce) sh.autoUpdate = n === 0
       else if (flashSwitches.shadowEvery2) sh.autoUpdate = n % 2 === 0
       else if (i === 0 || forceFar || farCadence <= 1) sh.autoUpdate = true
-      else sh.autoUpdate = n % farCadence === 0
+      else {
+        // Stagger far cascades across frames (cascade 1 every farCadence frames, cascade 2+ at 2x)
+        // so multiple far cascades never spike the same frame.
+        const period = i >= 2 ? farCadence * 2 : farCadence
+        sh.autoUpdate = (n + i) % period === 0
+      }
     }
     if (!this.stabilizeSun) return super.updateBefore(frame)
     // CSM reads local positions synchronously. Only its placeholder lights

@@ -311,8 +311,9 @@ export class Volcanics implements System {
   private readonly group = new THREE.Group()
   // Both looks of the sea are built once and swapped, so changing the sea is instant.
   private readonly lavaSea = createLavaMaterial({ shoreline: true, far: true, clipmap: true })
-  private readonly lavaStill = createLavaMaterial({ shoreline: true })
+  // Still lava lakes/pools carry settled confluence=(1,1) attributes and share the river material/pipeline.
   private readonly lavaRiver = createLavaMaterial({ river: true, shoreline: true, confluence: true })
+  private readonly lavaStill = this.lavaRiver
   /** Where the lava rivers, pools and lake are, for everything that shades their banks (lavaBanks.ts, issue 401). */
   readonly banks = new LavaBankField()
   private banksEver = false
@@ -343,10 +344,10 @@ export class Volcanics implements System {
   get banksWanted(): boolean {
     return this.banksEver ||= this.banks.active && bankStyleNow() > 0
   }
-  // The sea/still/river water material in three modes.
+  // Sea water and unified inland water (still lakes/pools carry settled confluence=(1,1) attributes).
   private readonly newSea = createWaterSurface('sea')
-  private readonly newStill = createWaterSurface('still')
   private readonly newRiver = createWaterSurface('river')
+  private readonly newStill = this.newRiver
   /** The height field under every water surface, rebuilt with the terrain. */
   private bed: WaterBed | null = null
   private builtGravity = worldGravity.value
@@ -433,8 +434,7 @@ export class Volcanics implements System {
     private readonly skipVisual?: () => boolean,
   ) {
     this.group.name = 'volcanics'
-    this.newStill.material.name = 'Inland standing water'
-    this.newRiver.material.name = 'River water'
+    this.newRiver.material.name = 'Inland water'
     this.fallMaterial.name = 'Waterfall sheet'
     scene.add(this.group)
     this.emitters = new Emitters(scene)
@@ -531,13 +531,13 @@ export class Volcanics implements System {
         grid[row + gx] = minH
       }
     }
-    for (const w of [this.newSea, this.newStill, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
+    for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is
     // drawn are the same surface. Lava has one field everywhere.
-    for (const l of [this.lavaSea, this.lavaStill, this.lavaRiver]) { l.setBed(this.bed); l.setWaveSource(() => liquidWaves(LAVA_BODY)) }
+    for (const l of [this.lavaSea, this.lavaRiver]) { l.setBed(this.bed); l.setWaveSource(() => liquidWaves(LAVA_BODY)) }
     this.newSea.setWaveSource(() => { SEA_BODY.frozen = waterSeaFrozen.value; return liquidWaves(SEA_BODY) })
-    for (const w of [this.newStill, this.newRiver]) w.setWaveSource(() => liquidWaves(INLAND_BODY))
+    this.newRiver.setWaveSource(() => liquidWaves(INLAND_BODY))
     const seaMaterial = this.seaMaterial()
     // A dry world (the Moon) drains its sea below every valley: draw none of it.
     if (!data.settings.dry) {
@@ -858,7 +858,6 @@ export class Volcanics implements System {
     // Covered draws skip the simulation update. Bind the same sky capture the water will use in play.
     const env = this.scene.environment
     this.newSea.setEnvironment(env)
-    this.newStill.setEnvironment(env)
     this.newRiver.setEnvironment(env)
   }
 
@@ -936,20 +935,15 @@ export class Volcanics implements System {
         if (this.sunDirtyMask & 1) { this.newSea.setSun(this.sunDirScratch, this.sunColScratch); this.sunDirtyMask &= ~1 }
         this.newSea.update(level)
       }
-      if (stillWaterActive) {
-        if (this.sunDirtyMask & 2) { this.newStill.setSun(this.sunDirScratch, this.sunColScratch); this.sunDirtyMask &= ~2 }
-        this.newStill.update(0)
-      }
-      if (riverWaterActive) {
-        if (this.sunDirtyMask & 4) { this.newRiver.setSun(this.sunDirScratch, this.sunColScratch); this.sunDirtyMask &= ~4 }
+      if (stillWaterActive || riverWaterActive) {
+        if (this.sunDirtyMask & 4) { this.newRiver.setSun(this.sunDirScratch, this.sunColScratch); this.sunDirtyMask &= ~6 }
         this.newRiver.update(0)
       }
     }
     if (!this.cameraLed) this.syncDrawnSea(level)
     if (this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
     if (flowsAreLava) {
-      if (this.hasStillMesh) this.lavaStill.update(dt, 0, dim, crustDim)
-      if (this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
+      if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
     }
     if (this.camera) { this.emitters.listener.x = this.camera.position.x; this.emitters.listener.y = this.camera.position.y; this.emitters.listener.z = this.camera.position.z }
     this.emitters.update(dt)
@@ -1038,7 +1032,7 @@ export class Volcanics implements System {
     this.bankRocks?.dispose()
     this.bankEmbers?.dispose()
     this.scene.remove(this.group)
-    for (const l of [this.lavaSea, this.lavaStill, this.lavaRiver, this.newSea, this.newStill, this.newRiver]) l.material.dispose()
+    for (const l of [this.lavaSea, this.lavaRiver, this.newSea, this.newRiver]) l.material.dispose()
     this.seaIce.dispose()
     this.seaIceClip.dispose()
   }

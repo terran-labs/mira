@@ -359,6 +359,29 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
   return index
 }
 
+/**
+ * Push a vehicle's front lamps into the froxel volume directly without touching the simulated
+ * cone geometry buffers or ground-hit raymarches (used while froxel fog draws the beams).
+ */
+export function writeVehicleFroxelLamps(object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, pose: LampPose, depths?: readonly number[]): void {
+  if (!object.visible || !(brightness > 0)) return
+  for (let i = 0, k = 0; i < points.length; i += 2, k++) {
+    const pe = points[i].matrixWorld.elements
+    const depth = depths?.[k] ?? lampDepth(pe[13])
+    const pitch = -lampPitch(pose, lampRangeScale(depth))
+    if (pitch !== cachedPitch) { cachedPitch = pitch; cachedPitchCos = Math.cos(pitch); cachedPitchSin = Math.sin(pitch) }
+    const cp = cachedPitchCos, sp = cachedPitchSin
+    const boost = underwaterBeam(depth)
+    const spreadAngle = Math.min(MAX_SPREAD, pose.spread * boost.spread)
+    if (spreadAngle !== cachedSpreadAngle) { cachedSpreadAngle = spreadAngle; cachedSpreadTan = Math.tan(spreadAngle) }
+    const dx = pe[4] * sp - pe[8] * cp
+    const dy = pe[5] * sp - pe[9] * cp
+    const dz = pe[6] * sp - pe[10] * cp
+    const light = brightness * boost.gain
+    addFroxelLamp(pe[12], pe[13], pe[14], dx, dy, dz, pose.reach * boost.reach * LAMP_REACH_SCALE, cachedSpreadTan, colour.r * light, colour.g * light, colour.b * light)
+  }
+}
+
 const inverse = new T.Matrix4(), local = new T.Vector3()
 function insideFadeLocal(radius: number, length: number): number {
   const along = -local.z

@@ -682,7 +682,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             sum.addAssign(u.w.mul(hermite(len, s3, invS2)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
           })
         }
-        out.assign(sum.add(detailHeight(w, spacing, undefined, s3, invS2).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), settle))).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal))
+        out.assign(sum.add(detailHeight(w, spacing, undefined, s3, invS2).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), settle))).add(mode === 'still' ? rippleField.rippleLift(w) : rippleField.rippleLift(w).mul(settle)).mul(shoal))
       })
       return out
     })()
@@ -1735,6 +1735,16 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geometry.setAttribute('groundHeight', new THREE.Float32BufferAttribute(bed, 1))
+  // Settled inland attributes so still lakes and pools share the river water and lava pipelines.
+  const confluence = new Float32Array(vertCount * 2)
+  confluence.fill(1)
+  const edge = new Float32Array(vertCount)
+  edge.fill(1e4)
+  geometry.setAttribute('confluence', new THREE.BufferAttribute(confluence, 2))
+  geometry.setAttribute('flowSpeed', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
+  geometry.setAttribute('slope', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
+  geometry.setAttribute('churn', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
+  geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
   geometry.setIndex(index)
   geometry.computeBoundingSphere()
   return geometry

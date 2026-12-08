@@ -2,8 +2,8 @@ import { headlightLevel } from '../../world/headlightDaylight'
 import { underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness} from './headlights'
-import {beginFroxelLamps} from '../../fx/post/froxelLamps'
-import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones} from './cones'
+import {beginFroxelLamps,isFroxelLampsActive} from '../../fx/post/froxelLamps'
+import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
 import {HeadlampBatch,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
@@ -371,11 +371,19 @@ class EffectWorld implements System {
     const terrain=this.terrain
     if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround)}
     const poolsOn=this.pools.drawn>0
-    const waterSplit=(conesOn||poolsOn)?mayHaveWaterSplit():false
-    this.cones.visible=conesOn
+    const froxelBeams=conesOn && isFroxelLampsActive()
+    if(froxelBeams){
+      const gain=headlightCones.value*headlightBrightness.value
+      const eye=this.game.camera.position
+      beginFroxelLamps(eye.x,eye.y,eye.z)
+      for(let i=0;i<list.length;i++)list[i].writeFroxelLamps(list[i].coneLevel*gain)
+    }
+    const drawCones=conesOn && !froxelBeams
+    const waterSplit=(drawCones||poolsOn)?mayHaveWaterSplit():false
+    this.cones.visible=drawCones
     // The far half of the beams draws only while a beam drawn last frame reaches past the sea from
     // the camera's side (each fragment picks its half by unbent world position, inside its cone).
-    this.conesBeyond.visible=conesOn && waterSplit && farHalfWanted(this.coneExtent)
+    this.conesBeyond.visible=drawCones && waterSplit && farHalfWanted(this.coneExtent)
     this.pools.mesh.visible=poolsOn
     this.pools.beyond.visible=poolsOn && waterSplit
     this.stats.pools=this.pools.drawn
@@ -697,6 +705,18 @@ class VehicleEffects {
       this.coneWater[k*2]=wet;this.coneWater[k*2+1]=sea?1:0
     }
     return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,this.lampMatrix,camera,pose,this.coneLengths,this.coneWater,this.coneDepths)
+  }
+  writeFroxelLamps(night:number){
+    if(night<=0||!hasCone(this.vehicle.kind)||this.vehicle.zorbed||!this.vehicle.object.visible)return
+    const brightness=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
+    if(!(brightness>0))return
+    this.root.updateWorldMatrix(true,true)
+    const pose=lampPoseFor(this.vehicle.kind)
+    for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
+      this.lampPoints[i].getWorldPosition(coneOrigin)
+      this.coneDepths[k]=this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z)
+    }
+    writeVehicleFroxelLamps(this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,pose,this.coneDepths)
   }
   /** Where the lamp points were last put, at the design size: the jet's move with the headlamp preview (lamps.ts JET_POD_POSE). */
   private readonly lampAt=new T.Vector3()
