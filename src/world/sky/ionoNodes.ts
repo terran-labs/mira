@@ -6,7 +6,7 @@
  * Both families of sheets ride in one vec2 through the whole march.
  */
 import { Vector4, type Node } from 'three/webgpu'
-import { Break, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, inverseSqrt, max, min, mix, select, sign, sin, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, inverseSqrt, max, min, mix, select, sign, sin, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
 import { atmoU } from './atmoNodes'
 import {
   IONO_CURVED_REACH, IONO_FLAT_STEP, IONO_HEM, IONO_HIGH_FROM, IONO_HIGH_GAIN, IONO_HIGH_TO, IONO_LAYER_LIMIT, IONO_PIECES, IONO_POLE_REACH, IONO_RAY_FADE_FROM, IONO_RAY_FADE_TO,
@@ -57,6 +57,112 @@ export function createIonoUniforms() {
 export type IonoUniforms = ReturnType<typeof createIonoUniforms>
 
 const WAVE_SCALES = IONO_WAVES.map((_, index) => TAU / IONO_WARP_WAVELENGTH[index])
+
+// Pure typed WGSL functions shared across every aurora boundary/family call so ionoAuroraNode
+// emits each helper once instead of expanding reach/part 12x/8x inline into AlienSkyMesh main().
+const ionoWaveAtFn: N = Fn(([rho, in0, inR, ph0, phR, bDir, bend, warp]: [N, N, N, N, N, N, N, N]) => {
+  const inner = in0.add(inR.mul(rho)).toVar() as N
+  const phase = ph0.add(phR.mul(rho)).add(sin(inner).mul(bend)).toVar() as N
+  const slopeVal = float(0.0).toVar() as N
+  If(warp.greaterThan(1e-4), () => {
+    slopeVal.assign(cos(phase).mul(cos(inner).mul(bDir).add(phR)))
+  })
+  return vec2(sin(phase), slopeVal)
+}).setLayout({
+  name: 'ionoWaveAt',
+  type: 'vec2',
+  inputs: [
+    { name: 'pRho', type: 'float' }, { name: 'pIn0', type: 'float' }, { name: 'pInR', type: 'float' },
+    { name: 'pPh0', type: 'float' }, { name: 'pPhR', type: 'float' }, { name: 'pBDir', type: 'float' },
+    { name: 'pBend', type: 'float' }, { name: 'pWarp', type: 'float' },
+  ],
+})
+
+const ionoLevelFn: N = Fn(([kf, levelScale]: [N, N]) => {
+  const v = clamp(kf.sub(1.0).mul(levelScale), 0.0, 1.0).toVar() as N
+  return select(kf.lessThan(0.5), 0.0, v.mul(sqrt(v)).mul(1 - IONO_HEM).add(IONO_HEM))
+}).setLayout({
+  name: 'ionoLevel',
+  type: 'float',
+  inputs: [{ name: 'pKf', type: 'float' }, { name: 'pScale', type: 'float' }],
+})
+
+const ionoCurvedMomentsFn: N = Fn(([u0, slope, curve, width, invWidth]: [N, N, N, N, N]) => {
+  const sum = vec3(0.0).toVar() as N
+  const slope2 = slope.mul(slope).toVar() as N
+  const curve4 = curve.mul(4.0).toVar() as N
+  const invCurve2 = float(0.0).toVar() as N
+  const turn = float(1.0).toVar() as N
+  If(abs(curve).greaterThan(1e-9), () => {
+    invCurve2.assign(float(1.0).div(curve.mul(2.0)))
+    turn.assign(clamp(slope.negate().mul(invCurve2), 0.0, 1.0))
+  })
+  // Loop the two monotonic halves [0, turn] and [turn, 1] and the two/three sub-steps inside so
+  // ionoCurvedMoments stays a single-level WGSL function (deterministic emit order, 1x codegen).
+  Loop(2, ({ i: halfIdx }: N) => {
+    const pFrom = select(halfIdx.equal(0), float(0.0), turn).toVar() as N
+    const pTo = select(halfIdx.equal(0), turn, float(1.0)).toVar() as N
+    If(pTo.greaterThan(pFrom), () => {
+      const uFrom = u0.add(slope.add(curve.mul(pFrom)).mul(pFrom)).toVar() as N
+      const uTo = u0.add(slope.add(curve.mul(pTo)).mul(pTo)).toVar() as N
+      const loU = min(uFrom, uTo), hiU = max(uFrom, uTo)
+      If(hiU.greaterThan(width.negate()).and(loU.lessThan(width)), () => {
+        const way = select(uTo.greaterThanEqual(uFrom), 1.0, -1.0).toVar() as N
+        const rFirst = float(pFrom).toVar() as N
+        const rMid = float(pFrom).toVar() as N
+        const rLast = float(pFrom).toVar() as N
+        Loop(3, ({ i: rIdx }: N) => {
+          const lv = select(rIdx.equal(0), way.mul(width).negate(), select(rIdx.equal(1), float(0.0), way.mul(width))).toVar() as N
+          const rOut = float(pFrom).toVar() as N
+          If(way.mul(lv.sub(uFrom)).greaterThan(0.0), () => {
+            If(way.mul(lv.sub(uTo)).greaterThanEqual(0.0), () => {
+              rOut.assign(pTo)
+            }).Else(() => {
+              const root = sqrt(max(0.0, slope2.sub(curve4.mul(u0.sub(lv))))).toVar() as N
+              If(slope.mul(way).greaterThanEqual(0.0), () => {
+                const under = slope.add(way.mul(root)).toVar() as N
+                rOut.assign(clamp(lv.sub(u0).mul(2.0).div(select(abs(under).lessThan(1e-9), 1e-9, under)), pFrom, pTo))
+              }).Else(() => {
+                rOut.assign(clamp(way.mul(root).sub(slope).mul(invCurve2), pFrom, pTo))
+              })
+            })
+          })
+          If(rIdx.equal(0), () => { rFirst.assign(rOut) })
+            .ElseIf(rIdx.equal(1), () => { rMid.assign(rOut) })
+            .Else(() => { rLast.assign(rOut) })
+        })
+        Loop(2, ({ i: partIdx }: N) => {
+          const a = select(partIdx.equal(0), rFirst, rMid).toVar() as N
+          const b = select(partIdx.equal(0), rMid, rLast).toVar() as N
+          const pSide = select(partIdx.equal(0), way.negate(), way).toVar() as N
+          const h = b.sub(a).toVar() as N
+          If(h.greaterThan(0.0), () => {
+            const scale = pSide.mul(invWidth).toVar() as N
+            const h2 = h.mul(h).toVar() as N
+            const atA = u0.add(slope.add(curve.mul(a)).mul(a))
+            const a0 = max(0.0, float(1.0).sub(scale.mul(atA))).toVar() as N
+            const a1 = scale.mul(slope.add(curve.mul(a).mul(2.0))).mul(h).negate().toVar() as N
+            const a2 = scale.mul(curve).mul(h2).negate().toVar() as N
+            const k0 = a0.mul(a0).toVar() as N, k1 = a0.mul(a1).mul(2.0).toVar() as N, k2 = a1.mul(a1).add(a0.mul(a2).mul(2.0)).toVar() as N
+            const k3 = a1.mul(a2).mul(2.0).toVar() as N, k4 = a2.mul(a2).toVar() as N
+            const i0 = k0.add(k1.mul(0.5)).add(k2.mul(1 / 3)).add(k3.mul(0.25)).add(k4.mul(0.2)).toVar() as N
+            const i1 = k0.mul(0.5).add(k1.mul(1 / 3)).add(k2.mul(0.25)).add(k3.mul(0.2)).add(k4.mul(1 / 6)).toVar() as N
+            const i2 = k0.mul(1 / 3).add(k1.mul(0.25)).add(k2.mul(0.2)).add(k3.mul(1 / 6)).add(k4.mul(1 / 7))
+            sum.addAssign(vec3(i0, a.mul(i0).add(h.mul(i1)), a.mul(a).mul(i0).add(a.mul(h).mul(i1).mul(2.0)).add(h2.mul(i2))).mul(h))
+          })
+        })
+      })
+    })
+  })
+  return sum
+}).setLayout({
+  name: 'ionoCurvedMoments',
+  type: 'vec3',
+  inputs: [
+    { name: 'pU0', type: 'float' }, { name: 'pSlope', type: 'float' }, { name: 'pCurve', type: 'float' },
+    { name: 'pWidth', type: 'float' }, { name: 'pInvW', type: 'float' },
+  ],
+})
 
 /** Copy a state to the uniforms. `on` false leaves the shell undrawn (layers 0). */
 export function writeIonoUniforms(u: IonoUniforms, s: IonoState, on: boolean): void {
@@ -164,94 +270,17 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
     /** ionosphere.ionoWaves projected onto hDir: (value, directional slope along ray) at arc distance rho. */
     const waveAt = (rho: N, index: number): N => {
       const wr = waveRays[index]
-      const inner = wr.in0.add(wr.inR.mul(rho)).toVar() as N
-      const phase = wr.ph0.add(wr.phR.mul(rho)).add(sin(inner).mul(wr.bend)).toVar() as N
-      const slopeVal = float(0.0).toVar() as N
-      // Directional slope is multiplied by warp; skip 2 cos() evaluations when warp is off.
-      If(warp.greaterThan(1e-4), () => {
-        slopeVal.assign(cos(phase).mul(cos(inner).mul(wr.bDir).add(wr.phR)))
-      })
-      return vec2(sin(phase), slopeVal).toVar() as N
+      return ionoWaveAtFn(rho, wr.in0, wr.inR, wr.ph0, wr.phR, wr.bDir, float(wr.bend), warp).toVar() as N
     }
     /** ionosphere.ionoLevel. */
-    const level = (k: N): N => {
-      const kf = k.toVar() as N
-      const v = clamp(kf.sub(1.0).mul(levelScale), 0.0, 1.0).toVar() as N
-      return select(kf.lessThan(0.5), 0.0, v.mul(sqrt(v)).mul(1 - IONO_HEM).add(IONO_HEM))
-    }
+    const level = (k: N): N => ionoLevelFn(k, levelScale)
 
     /**
      * ionosphere.curvedMoments for one family: the pulse's three means along the fold curve
      * u0 + slope s + curve s squared, as (mean, with s, with s squared).
      */
-    const curvedMoments = (u0: N, slope: N, curve: N, width: N, invWidth: N): N => {
-      const sum = vec3(0.0).toVar() as N
-      const at = (v: N): N => u0.add(slope.add(curve.mul(v)).mul(v))
-      const slope2 = slope.mul(slope).toVar() as N
-      const curve4 = curve.mul(4.0).toVar() as N
-      const invCurve2 = float(0.0).toVar() as N
-      const turn = float(1.0).toVar() as N
-      If(abs(curve).greaterThan(1e-9), () => {
-        invCurve2.assign(float(1.0).div(curve.mul(2.0)))
-        turn.assign(clamp(slope.negate().mul(invCurve2), 0.0, 1.0))
-      })
-      /** The pulse's side `side` (-1 under the sheet's line, 1 over it) between two points of the piece. */
-      const part = (from: N, to: N, side: N): void => {
-        const h = to.sub(from).toVar() as N
-        If(h.greaterThan(0.0), () => {
-          // In the part's own span 0 to 1, so its numbers stay near 1 in single precision.
-          const scale = side.mul(invWidth).toVar() as N
-          const h2 = h.mul(h).toVar() as N
-          const a0 = max(0.0, float(1.0).sub(scale.mul(at(from)))).toVar() as N
-          const a1 = scale.mul(slope.add(curve.mul(from).mul(2.0))).mul(h).negate().toVar() as N
-          const a2 = scale.mul(curve).mul(h2).negate().toVar() as N
-          const k0 = a0.mul(a0).toVar() as N, k1 = a0.mul(a1).mul(2.0).toVar() as N, k2 = a1.mul(a1).add(a0.mul(a2).mul(2.0)).toVar() as N
-          const k3 = a1.mul(a2).mul(2.0).toVar() as N, k4 = a2.mul(a2).toVar() as N
-          const i0 = k0.add(k1.mul(0.5)).add(k2.mul(1 / 3)).add(k3.mul(0.25)).add(k4.mul(0.2)).toVar() as N
-          const i1 = k0.mul(0.5).add(k1.mul(1 / 3)).add(k2.mul(0.25)).add(k3.mul(0.2)).add(k4.mul(1 / 6)).toVar() as N
-          const i2 = k0.mul(1 / 3).add(k1.mul(0.25)).add(k2.mul(0.2)).add(k3.mul(1 / 6)).add(k4.mul(1 / 7))
-          sum.addAssign(vec3(i0, from.mul(i0).add(h.mul(i1)), from.mul(from).mul(i0).add(from.mul(h).mul(i1).mul(2.0)).add(h2.mul(i2))).mul(h))
-        })
-      }
-      /** A run where the curve only rises or only falls. */
-      const run = (from: N, to: N): void => {
-        If(to.greaterThan(from), () => {
-          const uFrom = at(from).toVar() as N, uTo = at(to).toVar() as N
-          const loU = min(uFrom, uTo), hiU = max(uFrom, uTo)
-          // Monotonic segment completely outside [-width, +width] contributes zero pulse area;
-          // skips 3x reach() quadratic roots and 2x part() integrals on ~80%+ of aurora pieces.
-          If(hiU.greaterThan(width.negate()).and(loU.lessThan(width)), () => {
-            const way = select(uTo.greaterThanEqual(uFrom), 1.0, -1.0).toVar() as N
-            /** Where the run reaches `level`, held to the run. */
-            const reach = (lvl: N): N => {
-              const lv = lvl.toVar() as N
-              const out = float(from).toVar() as N
-              If(way.mul(lv.sub(uFrom)).greaterThan(0.0), () => {
-                If(way.mul(lv.sub(uTo)).greaterThanEqual(0.0), () => {
-                  out.assign(to)
-                }).Else(() => {
-                  const root = sqrt(max(0.0, slope2.sub(curve4.mul(u0.sub(lv))))).toVar() as N
-                  // The root on this run: branch by curve direction so the unused formula skips GPU division.
-                  If(slope.mul(way).greaterThanEqual(0.0), () => {
-                    const under = slope.add(way.mul(root)).toVar() as N
-                    out.assign(clamp(lv.sub(u0).mul(2.0).div(select(abs(under).lessThan(1e-9), 1e-9, under)), from, to))
-                  }).Else(() => {
-                    out.assign(clamp(way.mul(root).sub(slope).mul(invCurve2), from, to))
-                  })
-                })
-              })
-              return out
-            }
-            const first = reach(way.mul(width).negate()), line = reach(float(0.0)), last = reach(way.mul(width))
-            part(first, line, way.negate())
-            part(line, last, way)
-          })
-        })
-      }
-      run(float(0.0), turn)
-      run(turn, float(1.0))
-      return sum
-    }
+    const curvedMoments = (u0: N, slope: N, curve: N, width: N, invWidth: N): N =>
+      ionoCurvedMomentsFn(u0, slope, curve, width, invWidth)
 
     /**
      * ionoMarch's `stretch`: the light of the piece between two points, as (lower colour, upper

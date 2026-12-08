@@ -344,39 +344,41 @@ const cometGlowFn = Fn(([dir, headVec, tailVec]: [N, N, N]) => {
   return out
 }, { dir: 'vec3', headVec: 'vec4', tailVec: 'vec4', return: 'vec3' })
 
-const legacyAuroraFn = Fn(([dir, colA, colB, curtainTime]: [N, N, N, N]) => {
-  const out = vec3(0.0).toVar()
-  const skyXZ = dir.xz.mul(float(1.0).div(dir.y.add(0.18))).toVar() as N
-  const t1 = curtainTime.mul(0.032).toVar()
-  const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6)))).toVar()
-  const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9)))).toVar()
-  const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
-  const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
-  const r1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5).toVar()
-  const ridge1 = float(0.0).toVar()
-  If(r1.greaterThan(0.05), () => {
-    const r1_2 = r1.mul(r1).toVar()
-    ridge1.assign(r1_2.mul(r1_2).mul(r1.sqrt()))
-  })
-  const r2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5).toVar()
-  const r2_2 = r2.mul(r2).toVar()
-  const ridge2 = r2_2.mul(r2_2).mul(r2).toVar()
-  If(ridge1.add(ridge2).greaterThan(0.001), () => {
-    const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2)).toVar()
-    const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
-    const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
-    const hMask = float(1).toVar()
-    If(dir.y.lessThan(0.18), () => { hMask.assign(hermite(dir.y, 0.04, 1 / 0.14)) })
-      .ElseIf(dir.y.greaterThan(0.32), () => { hMask.assign(invHermite(dir.y, 0.32, 2)) })
-    const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
-    const cT = float(0).toVar()
-    If(dir.y.greaterThan(0.12), () => {
-      If(dir.y.lessThan(0.56), () => { cT.assign(hermite(dir.y, 0.12, 1 / 0.44)) }).Else(() => { cT.assign(1) })
+function legacyAurora(dir: N, colA: N, colB: N, curtainTime: N): N {
+  return Fn(() => {
+    const out = vec3(0.0).toVar()
+    const skyXZ = dir.xz.mul(float(1.0).div(dir.y.add(0.18))).toVar() as N
+    const t1 = curtainTime.mul(0.032).toVar()
+    const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6)))).toVar()
+    const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9)))).toVar()
+    const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
+    const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
+    const r1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5).toVar()
+    const ridge1 = float(0.0).toVar()
+    If(r1.greaterThan(0.05), () => {
+      const r1_2 = r1.mul(r1).toVar()
+      ridge1.assign(r1_2.mul(r1_2).mul(r1.sqrt()))
     })
-    out.assign(mix(colA, colB, cT).mul(bandMask))
-  })
-  return out
-}, { dir: 'vec3', colA: 'vec3', colB: 'vec3', curtainTime: 'float', return: 'vec3' })
+    const r2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5).toVar()
+    const r2_2 = r2.mul(r2).toVar()
+    const ridge2 = r2_2.mul(r2_2).mul(r2).toVar()
+    If(ridge1.add(ridge2).greaterThan(0.001), () => {
+      const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2)).toVar()
+      const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
+      const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
+      const hMask = float(1).toVar()
+      If(dir.y.lessThan(0.18), () => { hMask.assign(hermite(dir.y, 0.04, 1 / 0.14)) })
+        .ElseIf(dir.y.greaterThan(0.32), () => { hMask.assign(invHermite(dir.y, 0.32, 2)) })
+      const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
+      const cT = float(0).toVar()
+      If(dir.y.greaterThan(0.12), () => {
+        If(dir.y.lessThan(0.56), () => { cT.assign(hermite(dir.y, 0.12, 1 / 0.44)) }).Else(() => { cT.assign(1) })
+      })
+      out.assign(mix(colA, colB, cT).mul(bandMask))
+    })
+    return out
+  })()
+}
 
 const lowSunGradedFn = Fn(([b, g, tint]: [N, N, N]) => {
   const out = vec3(b).toVar()
@@ -1146,7 +1148,7 @@ export class AlienSkyMesh extends Mesh {
           const aGate = this.aurora.gate as N
           If(aGate.greaterThan(0.001), () => {
             const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
-            texColor.addAssign(legacyAuroraFn(direction, this.auroraColorA as N, this.auroraColorB as N, curtainTime).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
+            texColor.addAssign(legacyAurora(direction, this.auroraColorA as N, this.auroraColorB as N, curtainTime).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
           })
         })
 
