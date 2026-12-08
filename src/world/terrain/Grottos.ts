@@ -348,7 +348,6 @@ export class Grottos implements System {
       const d = onDome.toVar()
       If(d.greaterThan(0.001), () => {
         const grain = mx_noise_float(positionGeometry.add(vec3(pattern.x, pattern.x.mul(0.37), pattern.x.mul(-0.71))).mul(4.2)).toVar()
-        const angle = atan(bio.w, bio.y.add(1e-5)).toVar()
         const m0 = hermite(grain, 0.16, 1 / 0.14).mul(marking.x)
         const m1 = float(0).toVar()
         const m2 = float(0).toVar()
@@ -357,15 +356,22 @@ export class Grottos implements System {
           const across = vec2(bio.y, bio.w).length()
           m1.assign(hermite(sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x)), 0.15, 1 / 0.65).mul(marking.y).mul(0.7))
         })
-        If(marking.z.greaterThan(0.001), () => {
-          m2.assign(hermite(sin(angle.mul(pattern.z).add(grain.mul(0.7))), -0.1, 1).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone)))
+        const needM2 = marking.z.greaterThan(0.001).and(zone.lessThan(4.95)).toVar()
+        const needStreak = zone.lessThan(5.0).toVar()
+        If(needM2.or(needStreak), () => {
+          const angle = atan(bio.w, bio.y.add(1e-5)).toVar()
+          If(needM2, () => {
+            m2.assign(hermite(sin(angle.mul(pattern.z).add(grain.mul(0.7))), -0.1, 1).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone)))
+          })
+          If(needStreak, () => {
+            out.y.assign(sin(angle.mul(37).add(grain.mul(5))).mul(0.07).mul(d).mul(fall(4.4, 5, zone)))
+          })
         })
         If(marking.w.greaterThan(0.001), () => {
           m3.assign(hermite(mx_noise_float(positionGeometry.mul(11)), 0.42, 1 / 0.28).mul(marking.w).mul(0.55))
         })
         const m = max(max(m0, m1), max(m2, m3))
         out.x.assign(m.mul(d))
-        out.y.assign(sin(angle.mul(37).add(grain.mul(5))).mul(0.07).mul(d).mul(fall(4.4, 5, zone)))
       })
       return out
     })().toVar()
@@ -434,16 +440,18 @@ export class Grottos implements System {
             const turns = atan(bio.w, bio.y.add(1e-5)).mul(1 / (Math.PI * 2))
             const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
             const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
-            const forkW = hermite(out, 0.45, 1 / 0.3).toVar()
             const pattern = float(fine).toVar()
-            // Skip forked-gill sin() across the inner 45% of every mushroom cap.
-            If(forkW.greaterThan(0.001), () => {
+            // Skip forkW Hermite and forked-gill sin() across the inner 45% of every mushroom cap.
+            If(out.greaterThan(0.45), () => {
+              const forkW = hermite(out, 0.45, 1 / 0.3)
               const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
               pattern.assign(mix(fine, max(fine, forked.mul(0.85)), forkW))
             })
             const gills = hermite(pattern, 0.3, 1 / 0.65)
             const pool = float(1).sub(out).pow(1.7)
-            gillTerm.assign(pool.mul(0.42).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(fall(0.78, 1.0, out))))
+            const gillFade = float(1).toVar()
+            If(out.greaterThan(0.78), () => { gillFade.assign(fall(0.78, 1.0, out)) })
+            gillTerm.assign(pool.mul(0.42).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(gillFade)))
           })
           gillLight.assign(u.mul(float(0.06).add(gillTerm)).mul(vGrottoEmber.w))
         })
