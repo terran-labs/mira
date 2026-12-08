@@ -455,10 +455,10 @@ export function frameCapHz(): number { const hz = Number(frameCap.value); return
 export function frameCapMs(hz = frameCapHz()): number { return hz > 0 ? 1000 / hz * 0.9 : 0 }
 /**
  * The highest render scale the governor may climb to on its own, as a pixel ratio; the display's
- * own ratio still caps it. 1.5 on phones and tablets (on a Galaxy Z Fold8 the step from 1.25 to
- * 1.5 cost 12 ms at High; anything above is unpayable), 2 on desktops.
+ * own ratio still caps it. 1 on phones and tablets (on a Galaxy Z Fold8 the step from 1.0 to 1.25
+ * added +56% pixels and +3 to 6 ms GPU, heating Chrome into thermal throttling), 2 on desktops.
  */
-export function defaultMaxPixelRatio(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 2 : 1.5 }
+export function defaultMaxPixelRatio(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 2 : 1 }
 export const maxPixelRatio = defineParam({ id: 'gfx.maxPixelRatio', label: 'Highest automatic render scale (pixel ratio)', group: 'Graphics', scope: 'client', default: defaultMaxPixelRatio(), min: 0.6, max: 3, step: 0.05 })
 export const MAX_RATIO_KEY = 'mira.graphics.maxPixelRatio'
 /**
