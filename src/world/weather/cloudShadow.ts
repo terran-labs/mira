@@ -135,6 +135,7 @@ const u = {
 const INV_SHADOW_SPAN = 1 / (2 * SHADOW_SOFT)
 const INV_SHADOW_NEAR_DECK = 1 / SHADOW_NEAR_DECK
 const uShade = uniform(new Vector3(0, 0, 0)).setGroup(renderGroup) as N
+const uSpeedRate = uniform(0).setGroup(renderGroup) as N
 let weatherNode: N = null, shapeNode: N = null
 let shadeFn: N = null
 
@@ -167,15 +168,18 @@ export function cloudShade(): N {
         const uvNoise = place.mul(u.tileScale).add(u.drift)
         const noise = shapeNode.sample(vec3(
           uvNoise.x,
-          u.slice.add((time as N).mul(u.speed).mul(300 * 0.004)),
+          u.slice.add((time as N).mul(uSpeedRate)),
           uvNoise.y,
         )).level(float(0)).r
         const tCloud = clamp(noise.sub(need).mul(INV_SHADOW_SPAN).add(0.5), 0, 1).toVar()
-        const cloud = tCloud.mul(tCloud).mul(float(3).sub(tCloud.mul(2)))
-        // Climbing into the deck, its shade gives way to the cloud itself.
-        const tRise = clamp(rise.mul(INV_SHADOW_NEAR_DECK), 0, 1).toVar()
-        const riseFade = tRise.mul(tRise).mul(float(3).sub(tRise.mul(2)))
-        light.assign(float(1).sub(cloud.mul(u.strength).mul(riseFade)))
+        // Skip cloud Hermite and deck-rise fade on open sunlit gaps between clouds (~70-85% of lit pixels).
+        If(tCloud.greaterThan(0), () => {
+          const cloud = tCloud.mul(tCloud).mul(float(3).sub(tCloud.mul(2)))
+          // Climbing into the deck, its shade gives way to the cloud itself.
+          const tRise = clamp(rise.mul(INV_SHADOW_NEAR_DECK), 0, 1).toVar()
+          const riseFade = tRise.mul(tRise).mul(float(3).sub(tRise.mul(2)))
+          light.assign(float(1).sub(cloud.mul(u.strength).mul(riseFade)))
+        })
       })
     })
     return light
@@ -211,14 +215,16 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
   if (!(strength > 0)) return
   cloudShadowReach(f.light, _reach)
   ;(u.reach.value as Vector2).set(_reach.x, _reach.z)
-  const tiles = atlasTiles(f.cells), tileScale = tiles / Math.max(1, f.worldSize)
+  const invWorld = 1 / Math.max(1, f.worldSize)
+  const tiles = atlasTiles(f.cells), tileScale = tiles * invWorld
   u.deckHeight.value = f.base + f.thickness * SHADOW_DECK_SHARE
-  u.invSize.value = 1 / Math.max(1, f.worldSize)
+  u.invSize.value = invWorld
   u.tileScale.value = tileScale
   const perCell = tiles / Math.max(1, f.cells)
   ;(u.drift.value as Vector2).set(f.driftX * perCell, f.driftZ * perCell)
   u.slice.value = f.thickness * SHADOW_DECK_SHARE * tileScale
   u.speed.value = f.speed
+  uSpeedRate.value = f.speed * (300 * 0.004)
   const weatherAmount = Math.max(0, Math.min(1, f.weatherAmount))
   u.cover.value = f.cover
   u.planetCover.value = f.planetCover
