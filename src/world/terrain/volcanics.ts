@@ -203,7 +203,13 @@ class GeyserPlume {
         const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
         return s.mul(s).mul(float(3).sub(s.mul(2)))
       }
-      const fade = hermite(age, 0, 1 / 0.12).mul(invHermite(age, 1, 1 / 0.55))
+      // Rise [0, 0.12] and fall [0.45, 1.0] never overlap: skip both Hermites across middle 33% of life.
+      const fade = Fn(() => {
+        const f = float(1).toVar()
+        If(age.lessThan(0.12), () => { f.assign(hermite(age, 0, 1 / 0.12)) })
+          .ElseIf(age.greaterThan(0.45), () => { f.assign(invHermite(age, 1, 1 / 0.55)) })
+        return f
+      })()
       const active = this.intensity.max(this.telegraph.mul(0.42))
       const gColor = smoke
         ? mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), hermite(age, 0.05, 1 / 0.45)).mul(this.dim)
@@ -213,9 +219,12 @@ class GeyserPlume {
         const out = float(0).toVar()
         const pUv = uv().sub(0.5).toVar()
         const r2 = pUv.dot(pUv).toVar()
-        If(r2.lessThan(0.25), () => {
-          const t = r2.sqrt().sub(0.06).mul(1 / 0.44).clamp(0, 1).toVar()
-          const d = float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))).toVar()
+        If(vCA.w.greaterThan(0.001).and(r2.lessThan(0.25)), () => {
+          const d = float(1).toVar()
+          If(r2.greaterThan(0.0036), () => {
+            const t = r2.sqrt().sub(0.06).mul(1 / 0.44).clamp(0, 1).toVar()
+            d.assign(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))))
+          })
           out.assign(d.mul(d))
         })
         return out
