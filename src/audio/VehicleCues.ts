@@ -11,19 +11,26 @@ const MATERIALIZE_PARTIALS: readonly (readonly [number, number])[] = [[196, .6],
 const ZORB_PARTIALS: readonly (readonly [number, number, number])[] = [[105, .3, .29], [420, .09, .38]]
 
 export function synthMaterialize(
-  context: BaseAudioContext, output: AudioNode, noise: AudioBuffer, onEnd: () => void = NOOP,
+  context: BaseAudioContext, output: AudioNode, noise: AudioBuffer, onEnd: (expired?: boolean) => void = NOOP,
+  holdSeconds = 3,
 ): MaterializeVoice {
   const start = context.currentTime, gather = .2, gather65 = gather * .65, gather35 = gather * .35
+  // The release callback follows the simulation. A blocked frame must never hold the chord
+  // at full volume: allow one short scheduling margin, then let the audio clock close it.
+  const fadeAt = Math.max(gather, Number.isFinite(holdSeconds) ? holdSeconds : 3) + .15
+  const fadeLength = .24, silenceAt = start + fadeAt + fadeLength
   const nodes: AudioNode[] = [], sources: AudioScheduledSourceNode[] = []
-  let ended = false, released = false
+  let ended = false, released = false, stopDrop: (() => void) | undefined
   const keep = <T extends AudioNode>(node: T): T => { nodes.push(node); return node }
-  const stop = () => {
+  const finish = (expired = false) => {
     if (ended) return
     ended = true
     for (let i = 0; i < sources.length; i++) { try { sources[i].stop() } catch { /* Already ended. */ } }
     for (let i = 0; i < nodes.length; i++) nodes[i].disconnect()
-    onEnd()
+    stopDrop?.()
+    onEnd(expired)
   }
+  const stop = () => finish()
   const gain = (level: number, destination = output) => {
     const node = keep(context.createGain()); node.gain.value = level; node.connect(destination); return node
   }
@@ -35,21 +42,23 @@ export function synthMaterialize(
   shimmer.gain.setValueAtTime(0, start); shimmer.gain.linearRampToValueAtTime(.11, start + gather)
   air.gain.setValueAtTime(0, start); air.gain.linearRampToValueAtTime(.13, start + gather65)
   air.gain.linearRampToValueAtTime(.055, start + gather)
+  shimmer.gain.setValueAtTime(.11, start + fadeAt); shimmer.gain.linearRampToValueAtTime(0, silenceAt)
+  air.gain.setValueAtTime(.055, start + fadeAt); air.gain.linearRampToValueAtTime(0, silenceAt)
   // Nearby frequencies beat slowly: a held electric shimmer, without a looping asset.
   const holding: AudioScheduledSourceNode[] = []
   for (let i = 0; i < MATERIALIZE_PARTIALS.length; i++) {
     const [frequency, level] = MATERIALIZE_PARTIALS[i]
-    const osc = tone(frequency * .6, gain(level, shimmer), start, start + 30)
+    const osc = tone(frequency * .6, gain(level, shimmer), start, silenceAt)
     osc.frequency.exponentialRampToValueAtTime(frequency, start + gather)
     holding.push(osc)
   }
-  // A bounded audio-clock failsafe also works while the context is suspended.
-  holding[0].onended = () => { if (!released) stop() }
+  // No simulation callback is needed to stop and disconnect the expired charge.
+  holding[0].onended = () => { if (!released) finish(true) }
   const band = keep(context.createBiquadFilter()); band.type = 'bandpass'; band.Q.value = .8
   band.frequency.setValueAtTime(280, start); band.frequency.exponentialRampToValueAtTime(2300, start + gather)
   band.connect(air)
   const hiss = keep(context.createBufferSource()); hiss.buffer = noise; hiss.loop = true; hiss.connect(band)
-  sources.push(hiss); holding.push(hiss); hiss.start(start); hiss.stop(start + 30)
+  sources.push(hiss); holding.push(hiss); hiss.start(start); hiss.stop(silenceAt)
   return {
     stop,
     release() {
@@ -57,26 +66,43 @@ export function synthMaterialize(
       released = true
       const at = context.currentTime, elapsed = at > start ? at - start : 0
       // Cancel future gather ramps as well, so an immediate drop cannot swell afterward.
-      const airLevel = elapsed < gather65 ? .13 * elapsed / gather65
-        : elapsed < gather ? .13 + (.055 - .13) * (elapsed - gather65) / gather35 : .055
-      const shimmerLevel = .11 * (elapsed < gather ? elapsed / gather : 1)
+      const tail = Math.max(0, Math.min(1, (silenceAt - at) / fadeLength))
+      const airLevel = (elapsed < gather65 ? .13 * elapsed / gather65
+        : elapsed < gather ? .13 + (.055 - .13) * (elapsed - gather65) / gather35 : .055) * tail
+      const shimmerLevel = .11 * (elapsed < gather ? elapsed / gather : 1) * tail
       shimmer.gain.cancelScheduledValues(at); shimmer.gain.setValueAtTime(shimmerLevel, at)
       shimmer.gain.linearRampToValueAtTime(0, at + .24)
       air.gain.cancelScheduledValues(at); air.gain.setValueAtTime(airLevel, at)
       air.gain.linearRampToValueAtTime(0, at + .24)
       for (let i = 0; i < holding.length; i++) holding[i].stop(at + .26)
-      const lowGain = gain(0)
-      lowGain.gain.setValueAtTime(0, at); lowGain.gain.linearRampToValueAtTime(.24, at + .008)
-      lowGain.gain.exponentialRampToValueAtTime(.0001, at + .3)
-      const low = tone(145, lowGain, at, at + .32)
-      low.frequency.exponentialRampToValueAtTime(48, at + .22)
-      const bellGain = gain(0)
-      bellGain.gain.setValueAtTime(0, at); bellGain.gain.linearRampToValueAtTime(.075, at + .008)
-      bellGain.gain.exponentialRampToValueAtTime(.0001, at + .6)
-      const bell = tone(784, bellGain, at, at + .65)
-      bell.onended = stop
+      stopDrop = synthMaterializeDrop(context, output, stop)
     },
   }
+}
+
+/** The landing answers the real release, even when the held chord already expired during loading. */
+export function synthMaterializeDrop(context: BaseAudioContext, output: AudioNode, onEnd: () => void): () => void {
+  const at = context.currentTime
+  const partial = (hz: number, level: number, decay: number, end: number) => {
+    const osc = context.createOscillator(), gain = context.createGain()
+    osc.frequency.setValueAtTime(hz, at)
+    gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(level, at + .008)
+    gain.gain.exponentialRampToValueAtTime(.0001, at + decay)
+    osc.connect(gain).connect(output); osc.start(at); osc.stop(at + end)
+    return { osc, gain }
+  }
+  const low = partial(145, .24, .3, .32), bell = partial(784, .075, .6, .65)
+  low.osc.frequency.exponentialRampToValueAtTime(48, at + .22)
+  let ended = false
+  const stop = () => {
+    if (ended) return
+    ended = true
+    low.osc.stop(); bell.osc.stop()
+    low.osc.disconnect(); low.gain.disconnect(); bell.osc.disconnect(); bell.gain.disconnect()
+    onEnd()
+  }
+  bell.osc.onended = stop
+  return stop
 }
 
 /** One elastic pressure pulse for a Zorb hop; no engine or tyre layer accompanies it. */

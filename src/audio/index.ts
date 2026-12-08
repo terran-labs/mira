@@ -24,7 +24,7 @@ const WHEEL_SPLASH_GAP=.2,WHEELS_SPLASH_GAP=.06
 const EMERGE_UNDER=1.3,EMERGE_RISE=.3
 import { CONTACT_FLOOR, ContactLimiter, CrashWatcher, ScrapeVoice, contactStrength, createImpactCeiling, impactStrength, synthImpact, type ImpactKind } from './Impacts'
 const UI_CUES = new Set<Cue>(['click', 'capture', 'win', 'tag', 'tick', 'join', 'leave', 'contested', 'lost'])
-import { synthMaterialize, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
+import { synthMaterialize, synthMaterializeDrop, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
 import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
@@ -84,6 +84,9 @@ const RETIRED_TRACK_KEY = 'mira.musicTrack'
 export class GameAudio implements System {
   private context?: AudioContext
   private master?: GainNode
+  private loadingGain?: GainNode
+  private loadingHolds = 0
+  private readonly loadingListeners = new Set<(held: boolean) => void>()
   private worldOut?: GainNode
   private music?: GainNode
   private effects?: GainNode
@@ -121,6 +124,7 @@ export class GameAudio implements System {
   private readonly wheelHeard = new WeakMap<Vehicle,{seq:Uint32Array;at:Float64Array;any:number}>()
   private readonly wheelPoint = new THREE.Vector3()
   private readonly materializing = new Map<object, MaterializeVoice>()
+  private readonly expiredCharges = new WeakSet<object>()
   private readonly crashes = new CrashWatcher()
   private impactSeed = 0
   private readonly contacts = new ContactLimiter()
@@ -314,7 +318,9 @@ export class GameAudio implements System {
     this.meter = context.createAnalyser(); this.meter.fftSize = 2048; this.meterData = new Float32Array(this.meter.fftSize)
     // Silent until the arrival fade raises it (start). The graph may be built on a clock that is
     // already running (a key or tap during loading), and nothing may sound at full level meanwhile.
-    this.master = context.createGain(); this.master.gain.value = 0; this.master.connect(limiter).connect(ceiling).connect(context.destination); ceiling.connect(this.meter)
+    this.master = context.createGain(); this.master.gain.value = 0
+    this.master.connect(limiter).connect(ceiling)
+    this.connectLoadingOutput(context, ceiling, this.meter)
     this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
     this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT); this.music.connect(this.worldOut)
     this.effects = context.createGain(); this.effects.connect(this.worldOut)
@@ -336,6 +342,11 @@ export class GameAudio implements System {
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
   private dropGraph(): void {
+    if (this.loadingGain) {
+      this.loadingGain.context.removeEventListener('statechange', this.onLoadingClockChange)
+      this.loadingGain.disconnect()
+      this.loadingGain = undefined
+    }
     this.ambience?.dispose(); this.ambience = undefined
     for (const voice of [...this.materializing.values()]) voice.stop()
     for (const source of this.voices) source.stop()
@@ -354,6 +365,49 @@ export class GameAudio implements System {
   async ready(): Promise<void> { await this.unlocking }
   /** The score plays in the lobby and in play alike; it hears which through `enabled`. */
   setLobbyVisible(_visible: boolean): void {}
+  /** Fade every speaker path, including the score's sustained oscillators, before world loading can block frames. */
+  holdLoadingAudio(): () => void {
+    if (++this.loadingHolds === 1) {
+      this.fadeLoadingOutput(0, .12)
+      this.sweepScrapes(true)
+      for (const listener of this.loadingListeners) listener(true)
+    }
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (--this.loadingHolds === 0) {
+        this.fadeLoadingOutput(1, .45)
+        for (const listener of this.loadingListeners) listener(false)
+      }
+    }
+  }
+  /** HTML media speakers used for voice diagnostics bypass the game mix and must follow the same hold. */
+  onLoadingAudioChange(listener: (held: boolean) => void): () => void {
+    this.loadingListeners.add(listener)
+    listener(this.loadingHolds > 0)
+    return () => this.loadingListeners.delete(listener)
+  }
+  private connectLoadingOutput(context: AudioContext, mix: AudioNode, meter: AnalyserNode): void {
+    const output = this.loadingGain = context.createGain()
+    output.gain.value = this.loadingHolds > 0 ? 0 : 1
+    mix.connect(output)
+    output.connect(context.destination)
+    output.connect(meter)
+    context.addEventListener('statechange', this.onLoadingClockChange)
+  }
+  // A clock suspended midway through the fade must resume silently while the hold still owns the output.
+  private readonly onLoadingClockChange = (): void => {
+    if (this.loadingHolds > 0) this.fadeLoadingOutput(0, 0)
+  }
+  private fadeLoadingOutput(level: number, seconds: number): void {
+    const output = this.loadingGain
+    if (!output) return
+    const now = output.context.currentTime
+    holdGain(output.gain, now)
+    if (seconds === 0 || (level === 0 && output.context.state !== 'running')) output.gain.setValueAtTime(level, now)
+    else output.gain.linearRampToValueAtTime(level, now + seconds)
+  }
   private paused = false
   private pauseTimer?: ReturnType<typeof setTimeout>
   /**
@@ -543,7 +597,7 @@ export class GameAudio implements System {
    * `options.seconds` stretches the building swoosh to the length of the spawn hold.
    */
   play(sound: Sound, position?: Position, options?: CueOptions): void {
-    if (this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    if (this.loadingHolds > 0 || this.context?.state !== 'running' || this.cueStops.size >= 32) return
     // A tag beam near the listener is what the score hears as a chase. A tag counts for more.
     if (this.enabled && sound !== 'materialize') {
       let near = 1
@@ -572,16 +626,26 @@ export class GameAudio implements System {
     this.cueStops.add(stop)
   }
   /** Follow the switch lifecycle; cancellation must not sound like a successful drop. */
-  materialize(cue: 'materializeStart' | 'materializeRelease' | 'materializeCancel', position: Position, vehicle: object): void {
+  materialize(cue: 'materializeStart' | 'materializeRelease' | 'materializeCancel', position: Position, vehicle: object, holdSeconds?: number): void {
     const previous = this.materializing.get(vehicle)
+    const expired = this.expiredCharges.delete(vehicle)
     if (cue === 'materializeCancel') { previous?.stop(); return }
-    if (cue === 'materializeRelease') { previous?.release(); return }
+    if (cue === 'materializeRelease' && !expired) { previous?.release(); return }
     previous?.stop()
     if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= 32) return
     const output = this.output(position)
-    const voice = synthMaterialize(this.context, output.node, this.engine!.noise, () => {
+    if (cue === 'materializeRelease') {
+      const stop = synthMaterializeDrop(this.context, output.node, () => {
+        this.materializing.delete(vehicle); this.cueStops.delete(stop); output.dispose()
+      })
+      this.materializing.set(vehicle, { release() {}, stop })
+      this.cueStops.add(stop)
+      return
+    }
+    const voice = synthMaterialize(this.context, output.node, this.engine!.noise, expired => {
+      if (expired) this.expiredCharges.add(vehicle)
       this.materializing.delete(vehicle); this.cueStops.delete(voice.stop); output.dispose()
-    })
+    }, holdSeconds)
     this.materializing.set(vehicle, voice); this.cueStops.add(voice.stop)
   }
   /**
@@ -831,7 +895,7 @@ export class GameAudio implements System {
   }
   fixedUpdate(): void {
     // A landing flag may clear before the next rendered frame on a slow device.
-    if(!this.context || this.disposed || this.paused)return
+    if(!this.context || this.disposed || this.paused || this.loadingHolds > 0)return
     this.eventsTicked = true
     const now = this.context.currentTime
     if(this.scrapes.size)this.sweepScrapes(!this.enabled)
@@ -864,7 +928,7 @@ export class GameAudio implements System {
   private readonly nearestDist = new Float64Array(4)
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
-    if (!this.context || this.disposed || this.paused || this.hushed) return
+    if (!this.context || this.disposed || this.paused || this.hushed || this.loadingHolds > 0) return
     const runEvents = !this.eventsTicked
     this.eventsTicked = false
     const now = this.context.currentTime
@@ -991,6 +1055,7 @@ export class GameAudio implements System {
     } else { l.setPosition(p.x,p.y,p.z); l.setOrientation(f.x,f.y,f.z,u.x,u.y,u.z) }
   }
   dispose(): void {
+    this.loadingListeners.clear()
     this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility)
     cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
     this.dropGraph()

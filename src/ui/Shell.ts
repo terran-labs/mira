@@ -1346,12 +1346,16 @@ export class Shell implements System {
     this.unlockAudio()
     const join = () => { this.begin(); this.onPlay?.({ timeOfDay }) }
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
-    this.galaxy?.setSurfaceWorld(galaxyId)
-    join(); void this.enterWithoutFlight()
+    const releaseAudio = this.audio.holdLoadingAudio()
+    try {
+      this.galaxy?.setSurfaceWorld(galaxyId)
+      // A direct join publishes its world before covered preparation stages any terrain.
+      join(); void this.enterWithoutFlight()
+    } finally { releaseAudio() }
   }
   /** Audio may only start inside a tap or a key press: call this from one. */
   private unlockAudio(): void {
-    void this.audio.unlock().then(async () => { await this.audio.ready(); this.audio.play('materialize') }).catch(() => this.toast('Audio is unavailable. You can still play.'))
+    void this.audio.unlock().catch(() => this.toast('Audio is unavailable. You can still play.'))
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
   private begin(): void {
@@ -1406,9 +1410,12 @@ export class Shell implements System {
       if (changed || this.canSwitchPublicPlanet(id)) void this.enterWithoutFlight(() => { if (!this.onSwitchPublicWorld?.(id, timeOfDay)) this.applyGalaxyWorld(galaxyId, timeOfDay) })
       else this.closeMenu()
     } else {
-      if (changed) this.applyGalaxyWorld(galaxyId, timeOfDay)
-      if (timeOfDay !== undefined && !changed) this.applyGalaxyTime(timeOfDay)
-      this.play(false, false, timeOfDay, galaxyId)
+      const releaseAudio = this.audio.holdLoadingAudio()
+      try {
+        if (changed) this.applyGalaxyWorld(galaxyId, timeOfDay)
+        if (timeOfDay !== undefined && !changed) this.applyGalaxyTime(timeOfDay)
+        this.play(false, false, timeOfDay, galaxyId)
+      } finally { releaseAudio() }
     }
   }
   /** True from a drop's tap until the player is on the ground. */
@@ -1452,7 +1459,7 @@ export class Shell implements System {
 
   private async warmEntryGraphics() {
     const progress = document.createElement('div')
-    progress.className = 'entry-warm-progress'
+    progress.className = 'entry-warm-progress liquid-glass'
     progress.setAttribute('role', 'status')
     progress.textContent = 'Preparing world'
     // The lobby controls are inert during entry. Keep the status accessible outside them, in the
@@ -1468,6 +1475,7 @@ export class Shell implements System {
   /** Reduced motion, direct play and autoplay use the same covered production draws. */
   private async enterWithoutFlight(changeWorld?: () => void) {
     if (this.dropping) return
+    const releaseAudio = this.audio.holdLoadingAudio()
     this.dropping = true
     this.game.holdDraws = true
     this.overlay.inert = true
@@ -1485,8 +1493,10 @@ export class Shell implements System {
       if (ground) ground.staged = staged
       this.game.holdDraws = false
       this.dropping = false
-      this.onPrepareWorldArrival?.()
-      this.closeMenu(); startHudReveal(this.element)
+      try {
+        this.onPrepareWorldArrival?.()
+        this.closeMenu(); startHudReveal(this.element)
+      } finally { releaseAudio() }
       this.onWorldArrival?.()
       this.showHelp(false)
     }
@@ -1505,6 +1515,7 @@ export class Shell implements System {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
+    const releaseAudio = this.audio.holdLoadingAudio()
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
     const skipping = new AbortController()
@@ -1555,7 +1566,6 @@ export class Shell implements System {
       const settleBy = performance.now() + 1200
       while (view && end && !skip && view.position.distanceTo(end) >= 0.15 && performance.now() < settleBy) await frame()
       if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.8)
-      this.onWorldArrival?.()
       landed = true
     } catch (error) {
       console.warn('World descent failed', error)
@@ -1570,8 +1580,11 @@ export class Shell implements System {
       this.overlay.style.removeProperty('transition'); this.overlay.style.removeProperty('opacity'); root.classList.remove('is-descending')
       if (game) { game.style.removeProperty('transition'); game.style.removeProperty('filter'); game.style.removeProperty('visibility') }
       this.dropping = false; this.enteringByGesture = false
-      if (this.started && covered) { this.closeMenu(); startHudReveal(this.element); this.showHelp(false) }
-      else if (!this.abort.signal.aborted) { cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
+      try {
+        if (this.started && covered) { this.closeMenu(); startHudReveal(this.element); this.showHelp(false) }
+        else if (!this.abort.signal.aborted) { cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
+      } finally { releaseAudio() }
+      if (landed) this.onWorldArrival?.()
     }
   }
   /**
@@ -2400,7 +2413,7 @@ export class Shell implements System {
   private async enterSavedWorld(entry: SavedWorld): Promise<void> {
     if (this.dropping || this.savedEntering) return
     this.savedOutcomeStop?.()
-    let applied = false, deferred = false, release: (() => void) | undefined
+    let applied = false, deferred = false, release: (() => void) | undefined, releaseAudio: (() => void) | undefined
     try {
       // Read again: another tab may have deleted or changed the record after rendering it.
       const latest = this.savedWorlds.read().entries.find(saved => saved.id === entry.id)
@@ -2410,6 +2423,7 @@ export class Shell implements System {
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
       if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) { deferred = true; return }
       this.savedEntering = true
+      releaseAudio = this.audio.holdLoadingAudio()
       if (!this.started) recordStartupPlayRequest()
       this.stopAttract()
       this.suspendCustomRefresh = true; clearTimeout(this.customMapTimer)
@@ -2419,19 +2433,23 @@ export class Shell implements System {
         if (!this.started) { this.begin(); this.onPlay?.() }
       }
       this.requestEntryCursor()
+      if (!this.started) this.unlockAudio()
+      let arrival: Promise<void>
       if (!this.galaxy?.live || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        apply(); await this.enterWithoutFlight()
+        apply(); arrival = this.enterWithoutFlight()
       } else {
-        if (!this.started) this.unlockAudio()
         release = this.galaxy.savedWorldTarget(latest.recipeId, latest.seed, plan, latest.id)
         await this.panels.show('index', true); this.galaxyFor('index')
-        await this.descent(latest.recipeId, apply)
+        arrival = this.descent(latest.recipeId, apply)
       }
+      // Both entry paths now hold their own gate through the visible arrival.
+      releaseAudio(); releaseAudio = undefined
+      await arrival
       if (applied) this.reportSavedOutcome(plan)
     } catch (error) { this.say(`Saved world was not entered. ${error instanceof Error ? error.message : 'Please try again.'}`) }
     finally {
       if (!deferred && !this.started) cancelStartupPlayRequest()
-      release?.(); this.savedEntering = false
+      releaseAudio?.(); release?.(); this.savedEntering = false
     }
   }
   /** A room welcome can replace a local plan. Never claim a restore until authority settles. */
@@ -4219,14 +4237,15 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
   const shell = new Shell(game, audio, entryName)
   const stack = shell.bottomStack
   const line = document.createElement('div')
-  line.className = 'entry-warm-progress entry-wait'
+  line.className = 'entry-warm-progress entry-wait liquid-glass'
   line.setAttribute('role', 'status')
   const text = document.createElement('span')
   const retry = document.createElement('button')
-  retry.type = 'button'; retry.className = 'entry-wait-retry'; retry.textContent = 'Try again now'; retry.hidden = true
+  retry.type = 'button'; retry.className = 'entry-wait-retry liquid-glass'; retry.textContent = 'Try again now'; retry.hidden = true
   retry.addEventListener('click', () => gate.retryNow())
   line.append(text, retry)
   let pending: (() => void) | undefined, countdown: ReturnType<typeof setInterval> | undefined
+  let releasePendingAudio: (() => void) | undefined
   const events = new AbortController()
 
   // Keep lobby settings and generated score ticking while Game.init awaits physics and renderer.
@@ -4294,7 +4313,10 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
   }
   const stopGate = gate.onChange(show)
   shell.deferEntry = enter => {
-    if (!pending) recordStartupPlayRequest()
+    if (!pending) {
+      releasePendingAudio = audio.holdLoadingAudio()
+      recordStartupPlayRequest()
+    }
     void audio.unlock().catch(() => {})
     pending = enter
     show()
@@ -4306,7 +4328,7 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
       stopPreLoop(); stopGate(); events.abort(); shell.deferEntry = undefined
       const enter = pending
       pending = undefined; show()
-      enter?.()
+      try { enter?.() } finally { releasePendingAudio?.(); releasePendingAudio = undefined }
     },
     dispose() {
       stopPreLoop(); stopGate(); events.abort(); clearInterval(countdown); line.remove(); resetStackLayout()

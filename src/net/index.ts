@@ -113,6 +113,7 @@ export interface NetAudio {
   voiceContext?: AudioContext
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
+  onLoadingAudioChange?: GameAudio['onLoadingAudioChange']
   play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }): void
   impact(strength: number, position?: { x: number; y: number; z: number }): void
   /**
@@ -374,7 +375,11 @@ export class NetClient implements System {
         switches: this.ctx.voiceSwitches ?? { elementVoice: false, listenOnly: false, echoCancellation: true, relayOnly: false },
         name: peer => this.displayName(peer),
         otherHumans: () => [...this.players.values()].filter(p => !p.bot && p.id !== this.id).length,
-        audio: { get voiceContext() { return audio.voiceContext }, unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio) },
+        audio: {
+          get voiceContext() { return audio.voiceContext },
+          unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio),
+          onLoadingAudioChange: audio.onLoadingAudioChange?.bind(audio),
+        },
         send: msg => this.send(msg), isHost: () => this.isHost,
         muted: peer => this.chat.muted.has(peer),
         mutedIds: () => [...this.chat.muted],

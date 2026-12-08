@@ -329,7 +329,7 @@ async function main(): Promise<void> {
   // The HUD bridge, hints and the engine voice follow the slot.
   slot.onChange(setPlayer)
   // A vehicle arriving by a switch hangs in a small glowing cloud for a second, then drops.
-  const materialize = game.add(new Materialize(game, terrain, { onCue: (cue, position, _hold, vehicle) => audio.materialize(cue, position, vehicle) }), 'Vehicle materialization')
+  const materialize = game.add(new Materialize(game, terrain, { onCue: (cue, position, holdSeconds, vehicle) => audio.materialize(cue, position, vehicle, holdSeconds) }), 'Vehicle materialization')
   // Bots arrive one at a time once the player has entered a world (never before first entry,
   // while transitioning, or behind the initial lobby where nobody sees or shares that world).
   game.isPreEntry = () => !shell.hasEnteredWorld
