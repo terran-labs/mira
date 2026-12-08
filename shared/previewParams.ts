@@ -688,3 +688,14 @@ export const weatherUnifiedFog = defineParam<number>({
   id: 'weather.unifiedFog', label: 'One fog for land, sea and sky (preview)',
   group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Baked cavity light on the land (issue 428, src/world/terrain/cavity.ts). 1 darkens hollows,
+ * canyon floors and crater bowls by an occlusion baked from the heights, on every graphics
+ * level, and lets crevices hold a little shade while crests wear paler. 0 is the shipped land,
+ * exactly. Each player's own: it changes only the picture.
+ */
+export const terrainCavityAO = defineParam<number>({
+  id: 'terrain.cavityAO', label: 'Baked shade in the land\'s hollows (preview)',
+  group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

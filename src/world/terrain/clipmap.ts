@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxStep } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
-import { clipmapSpacing, microDisplacement, microDisplacementScale } from '../../../shared/previewParams'
+import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
@@ -78,6 +78,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.finest.value = finest
     field.microGain.value = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
     field.sea.value = seaLevel()
+    field.setCavity(terrainCavityAO.value > 0.5)
     group.userData.radius = radius
     group.userData.maxStep = cap
     group.userData.morphStart = cutover.start
