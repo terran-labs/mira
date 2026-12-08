@@ -11,11 +11,16 @@
  * a still frame is repeatable and a spray costs one draw.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cos, dot, float, fract, mix, normalView, positionViewDirection, pow, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, clamp, cos, dot, float, fract, mix, normalView, positionViewDirection, sin, uniform, uv, vec2, vec3 } from 'three/tsl'
 import type { HoverSubMaterials } from './materials'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+const hermite = (x: N, edge0: number, invSpan: number): THREE.Node<'float'> => {
+  const t = clamp(edge0 === 0 ? x.mul(invSpan) : x.sub(edge0).mul(invSpan), 0, 1)
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
 
 const PI = Math.PI
 
@@ -46,8 +51,9 @@ export function hoverSubEffects(m: HoverSubMaterials) {
   const cushionMat = light()
   {
     const r = uv().sub(.5).length().mul(2)
-    const rings = pow(sin(r.mul(17).sub(clock.mul(3.2))).mul(.5).add(.5), 3)
-    const body = float(1).sub(smoothstep(.1, 1, r)).pow(1.6)
+    const ringWave = sin(r.mul(17).sub(clock.mul(3.2))).mul(.5).add(.5)
+    const rings = ringWave.mul(ringWave).mul(ringWave)
+    const body = float(1).sub(hermite(r, .1, 1 / .9)).pow(1.6)
     cushionMat.colorNode = (accent as N).mul(body).mul(rings.mul(.55).add(.45)).mul(air).mul(.55)
   }
   const disc = keep(new THREE.CircleGeometry(.5, 48).rotateX(-PI / 2))
@@ -56,7 +62,9 @@ export function hoverSubEffects(m: HoverSubMaterials) {
   const columnMat = light()
   {
     const v = uv().y
-    const streak = pow(sin(v.mul(22).add(clock.mul(7))).mul(.5).add(.5), 4)
+    const streakWave = sin(v.mul(22).add(clock.mul(7))).mul(.5).add(.5)
+    const streak2 = streakWave.mul(streakWave)
+    const streak = streak2.mul(streak2)
     columnMat.colorNode = (accent as N).mul(through(1.6)).mul(v.mul(.7).add(.3)).mul(streak.mul(.6).add(.4)).mul(air).mul(.2)
   }
   // Unit height, its top (the pad) at y = 0 and its foot spreading on the floor.
@@ -67,16 +75,19 @@ export function hoverSubEffects(m: HoverSubMaterials) {
   {
     const v = uv().y
     const along = float(1).sub(v).pow(1.7)
-    const diamonds = pow(sin(v.mul(24).sub(clock.mul(2.4))).mul(.5).add(.5), 2).mul(.45).add(.55)
+    const diamondWave = sin(v.mul(24).sub(clock.mul(2.4))).mul(.5).add(.5)
+    const diamonds = diamondWave.mul(diamondWave).mul(.45).add(.55)
     const flicker = sin(clock.mul(31)).mul(.05).add(sin(clock.mul(17.3)).mul(.04)).add(.91)
-    flameMat.colorNode = mix(accent as N, vec3(1, 1, 1), along.pow(3)).mul(through(1.3)).mul(along).mul(diamonds).mul(flicker).mul(air).mul(throttle.mul(.5).add(.5)).mul(.9)
+    flameMat.colorNode = mix(accent as N, vec3(1, 1, 1), along.mul(along).mul(along)).mul(through(1.3)).mul(along).mul(diamonds).mul(flicker).mul(air).mul(throttle.mul(.5).add(.5)).mul(.9)
   }
   // The wash a propulsor leaves in water: rings that travel aft, widen and fade.
   const washMat = light()
   {
     const v = uv().y
-    const rings = pow(sin(v.mul(15).sub(clock.mul(5.5))).mul(.5).add(.5), 7)
-    washMat.colorNode = vec3(.45, .92, 1).mul(through(1.2)).mul(float(1).sub(v).pow(1.3)).mul(smoothstep(0, .05, v)).mul(rings.mul(.85).add(.1)).mul(wet).mul(throttle.mul(.5).add(.5)).mul(.5)
+    const ringWave = sin(v.mul(15).sub(clock.mul(5.5))).mul(.5).add(.5)
+    const ring2 = ringWave.mul(ringWave)
+    const rings = ring2.mul(ring2).mul(ring2).mul(ringWave)
+    washMat.colorNode = vec3(.45, .92, 1).mul(through(1.2)).mul(float(1).sub(v).pow(1.3)).mul(hermite(v, 0, 20)).mul(rings.mul(.85).add(.1)).mul(wet).mul(throttle.mul(.5).add(.5)).mul(.5)
   }
   // Unit cones along +z from the nozzle at the origin: the flame narrows, the wash widens.
   const cone = (far: number) => keep(new THREE.CylinderGeometry(far, 1, 1, 28, 12, true).translate(0, .5, 0).rotateX(PI / 2))
@@ -95,7 +106,7 @@ export function hoverSubEffects(m: HoverSubMaterials) {
     const mat = keep(new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: kind === 'dust' ? THREE.NormalBlending : THREE.AdditiveBlending }))
     mat.fog = false
     const d = uv().sub(.5).length()
-    const soft = float(1).sub(smoothstep(.05, .5, d))
+    const soft = float(1).sub(hermite(d, .05, 1 / .45))
     if (kind === 'dust') {
       // Blown out along the floor from under the hull's edge, rising a little as it slows.
       const life = fract(clock.mul(seed.y.mul(.25).add(.3)).add(seed.z))
@@ -104,7 +115,7 @@ export function hoverSubEffects(m: HoverSubMaterials) {
       const size = life.mul(.55).add(.16)
       mat.scaleNode = vec2(size, size.mul(.6))
       mat.colorNode = mix(vec3(.74, .72, .68) as N, accent as N, .12)
-      mat.opacityNode = soft.pow(1.6).mul(smoothstep(0, .12, life)).mul(float(1).sub(life).pow(1.4)).mul(air).mul(.14)
+      mat.opacityNode = soft.pow(1.6).mul(hermite(life, 0, 1 / .12)).mul(float(1).sub(life).pow(1.4)).mul(air).mul(.14)
     } else if (kind === 'sparks') {
       // Hot flecks carried down the flame.
       const life = fract(clock.mul(seed.y.mul(.9).add(1.1)).add(seed.z))
@@ -113,7 +124,7 @@ export function hoverSubEffects(m: HoverSubMaterials) {
       const size = seed.x.mul(.02).add(.014)
       mat.scaleNode = vec2(size, size)
       mat.colorNode = mix(vec3(1, 1, 1), accent as N, life.pow(.6))
-      mat.opacityNode = soft.pow(2).mul(float(1).sub(life).pow(1.5)).mul(air).mul(throttle.mul(.5).add(.5))
+      mat.opacityNode = soft.mul(soft).mul(float(1).sub(life).pow(1.5)).mul(air).mul(throttle.mul(.5).add(.5))
     } else {
       // Bubbles shed by the propulsor: carried aft, then rising, wobbling as they go.
       const life = fract(clock.mul(seed.y.mul(.22).add(.28)).add(seed.z))
@@ -122,9 +133,9 @@ export function hoverSubEffects(m: HoverSubMaterials) {
       const size = seed.x.mul(.035).add(.014).mul(life.mul(.6).add(.7))
       mat.scaleNode = vec2(size, size)
       // A bubble is a bright rim round a faint body.
-      const rim = smoothstep(.28, .44, d).mul(float(1).sub(smoothstep(.44, .5, d)))
+      const rim = hermite(d, .28, 1 / .16).mul(float(1).sub(hermite(d, .44, 1 / .06)))
       mat.colorNode = vec3(.72, .95, 1)
-      mat.opacityNode = rim.add(soft.mul(.22)).mul(smoothstep(0, .06, life)).mul(float(1).sub(smoothstep(.75, 1, life))).mul(wet).mul(.8)
+      mat.opacityNode = rim.add(soft.mul(.22)).mul(hermite(life, 0, 1 / .06)).mul(float(1).sub(hermite(life, .75, 4))).mul(wet).mul(.8)
     }
     const o = mesh(g, mat, kind === 'dust' ? 'Dust' : kind === 'sparks' ? 'Sparks' : 'Bubbles')
     return o

@@ -15,11 +15,16 @@
  * then take a moving caustic net on their upward faces, and light beams show in the water.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, dot, float, length, max, mix, normalView, normalWorld, positionLocal, positionViewDirection, positionWorld, pow, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, clamp, dot, float, length, max, mix, normalView, normalWorld, positionLocal, positionViewDirection, positionWorld, sin, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { caustic } from '../underwater'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+const hermite = (x: N, edge0: number, invSpan: number): THREE.Node<'float'> => {
+  const t = clamp(edge0 === 0 ? x.mul(invSpan) : x.sub(edge0).mul(invSpan), 0, 1)
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
 
 export interface GlowHandle {
   material: THREE.MeshStandardNodeMaterial
@@ -56,7 +61,8 @@ export function hoverSubMaterials(paintColor: THREE.ColorRepresentation, accentC
   // The organic shell: a soft pearl, not a hard metal, with a faint sheen of the accent where it
   // turns away from the eye (the owner, 6 December 2026: playful contrast against how hard and
   // metallic the other vehicles are).
-  const sheen = mix(accentTint as N, vec3(1, .86, .95), .45).mul(float(1).sub(abs(dot(normalView, positionViewDirection))).pow(3)).mul(.16)
+  const sheenRim = float(1).sub(abs(dot(normalView, positionViewDirection)))
+  const sheen = mix(accentTint as N, vec3(1, .86, .95), .45).mul(sheenRim.mul(sheenRim).mul(sheenRim)).mul(.16)
   const pearl = lit({ name: 'Pearl', color: paintColor, metalness: .25, roughness: .34 }, sheen)
   // The hull's own skin: the same pearl, with the shell's marking (hull.ts paints it on as `tone`).
   const shellTint = uniform(new THREE.Color(paintColor)), stripeTint = uniform(new THREE.Color(0x7a3b1e)), stripe = uniform(1)
@@ -78,8 +84,8 @@ export function hoverSubMaterials(paintColor: THREE.ColorRepresentation, accentC
   // middle of each mouth: the lab's stand-in for the game's pad fields and thrust plume.
   const lift = uniform(1), thrust = uniform(1)
   const mouth = (level: N, centre: N, rx: number, ry: number) => {
-    const d = length(centre.div(vec2(rx, ry)))
-    return accentTint.mul(level).mul(float(1).sub(smoothstep(.15, 1, d))).mul(2.4)
+    const d = length(centre.mul(vec2(1 / rx, 1 / ry)))
+    return accentTint.mul(level).mul(float(1).sub(hermite(d, .15, 1 / .85))).mul(2.4)
   }
   /** Port faces are posed about their own centre, so the local position is the offset from it. */
   const port = lit({ name: 'Lift port', color: 0x171c24, metalness: .3, roughness: .6 }, mouth(lift, positionLocal.xz, .15, .2))
@@ -95,9 +101,11 @@ export function hoverSubMaterials(paintColor: THREE.ColorRepresentation, accentC
   const glow = (color: THREE.ColorRepresentation, o: { to?: THREE.ColorRepresentation; seed?: number; reveal?: boolean; accentBase?: boolean; strength?: number; pulse?: number } = {}): GlowHandle => {
     const level = uniform(0), seed = o.seed ?? 0
     const a = new THREE.Color(color), b = new THREE.Color(o.to ?? color)
-    const grade = mix(uniform(a), uniform(b), smoothstep(-1.6, 1.8, positionWorld.z))
+    const grade = mix(uniform(a), uniform(b), hermite(positionWorld.z, -1.6, 1 / 3.4))
     // A slow swell that travels aft, raised to a power so it is at rest most of the time.
-    const swell = pow(sin(positionWorld.z.mul(.9).sub(clock.mul(o.pulse ?? .55)).add(seed * 2.4)).mul(.5).add(.5), 5)
+    const swellWave = sin(positionWorld.z.mul(.9).sub(clock.mul(o.pulse ?? .55)).add(seed * 2.4)).mul(.5).add(.5)
+    const swell2 = swellWave.mul(swellWave)
+    const swell = swell2.mul(swell2).mul(swellWave)
     const breath = sin(clock.mul(.31).add(seed * 5.1)).mul(.08).add(.92)
     const m = lit({ name: 'Glow', color: o.accentBase ? accentColor : 0x0c1216, metalness: o.accentBase ? 0 : .2, roughness: o.accentBase ? .4 : .35 }, grade.mul(level).mul(breath.mul(.55).add(swell.mul(.75))).mul(o.strength ?? 1.3))
     if (o.accentBase) accentLike.push(m.color)
@@ -123,7 +131,7 @@ export function hoverSubMaterials(paintColor: THREE.ColorRepresentation, accentC
     const m = keep(new THREE.MeshBasicNodeMaterial({ name: 'Drive aura', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }))
     m.fog = false
     const r = uv().sub(.5).length().mul(2)
-    const body = float(1).sub(smoothstep(0, 1, r)).pow(2.6)
+    const body = float(1).sub(hermite(r, 0, 1)).pow(2.6)
     const dance = sin(r.mul(7).sub(clock.mul(1.7)).add(seed * 3)).mul(.18).add(.82)
     m.colorNode = vec3(c.r, c.g, c.b).mul(body).mul(dance).mul(level).mul(.5)
     return { material: m, level }
@@ -138,10 +146,13 @@ export function hoverSubMaterials(paintColor: THREE.ColorRepresentation, accentC
     const a = new THREE.Color(color), b = new THREE.Color(to)
     const m = keep(new THREE.MeshStandardNodeMaterial({ name: 'Membrane', color: 0x0d2a30, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: .25, metalness: 0 }))
     m.forceSinglePass = true
-    const edge = smoothstep(.15, 1, uv().x)
-    const rim = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(2)
-    const swell = pow(sin(positionWorld.z.mul(1.3).sub(clock.mul(.7)).add(seed * 2.4)).mul(.5).add(.5), 4)
-    const grade = mix(vec3(a.r, a.g, a.b), vec3(b.r, b.g, b.b), smoothstep(-1.4, 1.6, positionWorld.z))
+    const edge = hermite(uv().x, .15, 1 / .85)
+    const rimF = float(1).sub(abs(dot(normalView, positionViewDirection)))
+    const rim = rimF.mul(rimF)
+    const swellWave = sin(positionWorld.z.mul(1.3).sub(clock.mul(.7)).add(seed * 2.4)).mul(.5).add(.5)
+    const swell2 = swellWave.mul(swellWave)
+    const swell = swell2.mul(swell2)
+    const grade = mix(vec3(a.r, a.g, a.b), vec3(b.r, b.g, b.b), hermite(positionWorld.z, -1.4, 1 / 3))
     m.emissiveNode = grade.mul(level).mul(edge.mul(.9).add(rim.mul(.5)).add(.12)).mul(swell.mul(.9).add(.5)).mul(2.3)
     m.opacityNode = level.mul(mix(float(.34), float(.78), edge))
     return { material: m, level }
@@ -157,7 +168,7 @@ export function hoverSubMaterials(paintColor: THREE.ColorRepresentation, accentC
     m.fog = false
     const c = new THREE.Color(color)
     const through = abs(dot(normalView, positionViewDirection)).pow(2.2)
-    const along = float(1).sub(uv().y).pow(1.6).mul(smoothstep(0, .06, uv().y))
+    const along = float(1).sub(uv().y).pow(1.6).mul(hermite(uv().y, 0, 1 / .06))
     // Slow drifting unevenness, as silt in the beam.
     const silt = sin(positionWorld.x.mul(3.1).add(positionWorld.z.mul(2.3)).add(clock.mul(.4))).mul(.12).add(.88)
     m.colorNode = vec3(c.r, c.g, c.b).mul(through).mul(along).mul(silt).mul(level).mul(mix(float(.03), float(.15), water))

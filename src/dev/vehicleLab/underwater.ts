@@ -8,10 +8,15 @@
  *   the surface and deep below, and silt hanging in the volume, which shows depth and scale.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cos, float, fract, length, mix, positionLocal, pow, sin, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, clamp, cos, float, fract, length, mix, positionLocal, pow, sin, time, uv, vec2, vec3 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+const hermite = (x: N, edge0: number, invSpan: number): THREE.Node<'float'> => {
+  const t = clamp(edge0 === 0 ? x.mul(invSpan) : x.sub(edge0).mul(invSpan), 0, 1)
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}
 
 /**
  * A caustic net over the plane position `p` (metres), 0 in the dark cells and 1 on the lines.
@@ -29,9 +34,12 @@ function net(p: N): N {
   for (let n = 0; n < 4; n++) {
     const t = time.mul(.42).mul(1 - 3.5 / (n + 1))
     i = q.add(vec2(cos(t.sub(i.x)).add(sin(t.add(i.y))), sin(t.sub(i.y)).add(cos(t.add(i.x)))))
-    c = c.add(float(1).div(length(vec2(q.x.div(sin(i.x.add(t)).div(.005)), q.y.div(cos(i.y.add(t)).div(.005))))))
+    c = c.add(float(1).div(length(vec2(q.x.div(sin(i.x.add(t)).mul(200)), q.y.div(cos(i.y.add(t)).mul(200))))))
   }
-  return pow(abs(float(1.17).sub(pow(c.div(4), 1.4))), 8)
+  const base = abs(float(1.17).sub(pow(c.mul(0.25), 1.4)))
+  const b2 = base.mul(base)
+  const b4 = b2.mul(b2)
+  return b4.mul(b4)
 }
 
 /** Colours of the water: far below, level with the eye, and up toward the surface. */
@@ -50,11 +58,11 @@ export class WaterAmbience {
     // Backdrop: a shell round the camera, graded by height, with the surface's light dancing overhead.
     const shell = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false })
     shell.fog = false
-    const h = positionLocal.y.div(100)
+    const h = positionLocal.y.mul(0.01)
     const c = (hex: number) => { const k = new THREE.Color(hex); return vec3(k.r, k.g, k.b) }
     // Level with the eye it is exactly the fog's colour, so the seabed meets it without a line.
-    const body = mix(mix(c(WATER.deep), c(WATER.level), smoothstep(-.45, 0, h)), c(WATER.high), smoothstep(0, .95, h).pow(1.6))
-    const overhead = caustic(positionLocal.xz.mul(.035)).mul(smoothstep(.45, 1, h)).mul(.3)
+    const body = mix(mix(c(WATER.deep), c(WATER.level), hermite(h, -.45, 1 / .45)), c(WATER.high), hermite(h, 0, 1 / .95).pow(1.6))
+    const overhead = caustic(positionLocal.xz.mul(.035)).mul(hermite(h, .45, 1 / .55)).mul(.3)
     shell.colorNode = body.add(vec3(.6, 1, .95).mul(overhead))
     this.backdrop = new THREE.Mesh(new THREE.SphereGeometry(100, 40, 20), shell)
     this.backdrop.frustumCulled = false
@@ -81,9 +89,9 @@ export class WaterAmbience {
     speck.positionNode = cell.sub(vec3(.5, 0, .5)).mul(vec3(20, 7, 20)).add(sway).add(vec3(0, .15, 0))
     const size = float(.018).add(seed.w.mul(.035))
     speck.scaleNode = vec2(size, size)
-    const disc = float(1).sub(smoothstep(.12, .5, uv().sub(.5).length()))
+    const disc = float(1).sub(hermite(uv().sub(.5).length(), .12, 1 / .38))
     // Each speck fades in and out at the box's top and bottom, so none pops as it wraps.
-    const wrap = smoothstep(0, .08, cell.y).mul(float(1).sub(smoothstep(.9, 1, cell.y)))
+    const wrap = hermite(cell.y, 0, 1 / .08).mul(float(1).sub(hermite(cell.y, .9, 10)))
     const twinkle = sin(time.mul(1.1).add(seed.y.mul(40))).mul(.3).add(.7)
     speck.colorNode = vec3(.62, .95, .92)
     speck.opacityNode = disc.mul(wrap).mul(twinkle).mul(.5)
