@@ -781,7 +781,7 @@ export function cloudVolumeStrata(
           const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(here.ambient)
           // The horizon's haze lies under the layer: none of it is in the way from above.
           const baseCol = direct.add(ambient).mul(albedo).toVar()
-          const colour = vec3(baseCol).toVar()
+          const colour: N = vec3(baseCol).toVar()
           If(hazeMix.greaterThan(0.001), () => {
             const hm = float(1).toVar()
             If(origin.y.greaterThan(altitude.mul(0.5)), () => { hm.assign(invHermite(origin.y, altitude.mul(0.5), invHazeSpan)) })
