@@ -88,9 +88,10 @@ export interface System {
   drawCoveredMinimal?(draw: () => void): void
   /** Submit registered equipment geometry on an alternate covered render target. */
   drawCoveredGear?(draw: () => void): void
-  /** Attach retained player models for the existing Medium to Low preview draw. */
+  /** Expose arrivals and departures on the destination quality level. */
   drawReliefEffects?(level: number, draw: () => void): void
-  drawReliefFleet?(allLooks: boolean, draw: () => void): void
+  /** Submit each synchronized pose with the real bot roots attached for that draw. */
+  drawReliefFleet?(allLooks: boolean, draw: (roots: readonly THREE.Object3D[]) => void): void
   /** After a climb outside play: draw every distance look of the parked bot models, unseen, around `draw`. */
   drawClimbFleet?(draw: () => void): void
   /**
@@ -1377,20 +1378,21 @@ export class Game {
     const effects = this.systems.find(system => system.drawReliefEffects)
     const gear = this.systems.find(system => system.drawCoveredGear)
     const withGear = (submit: () => void) => gear?.drawCoveredGear ? gear.drawCoveredGear(submit) : submit()
-    const drawFleet = (level: number, allLooks: boolean, submit: () => void) => {
+    const drawFleet = (level: number, allLooks: boolean, submit: () => void, nextPose?: (roots: readonly THREE.Object3D[]) => void) => {
       if (!bots?.drawReliefFleet) return submit()
       let firstPose = true
-      bots.drawReliefFleet(allLooks, () => {
-        if (firstPose && effects?.drawReliefEffects) {
+      bots.drawReliefFleet(allLooks, roots => {
+        if (firstPose) {
           firstPose = false
-          effects.drawReliefEffects(level, submit)
-        } else submit()
+          if (effects?.drawReliefEffects) effects.drawReliefEffects(level, submit)
+          else submit()
+        } else if (nextPose) nextPose(roots)
+        else submit()
       })
     }
     const sweep = async () => {
       const chain = this.postChain
       const governor = this.quality?.governor
-      let reduced: AdjacentRenderPreset | undefined
       if (chain?.warmCovered && governor?.auto) {
         // Bind the full target with its dormant effects before preparing the reduced one.
         // A slow entry can reach its deadline before the later scenery and vehicle sweeps.
@@ -1398,8 +1400,22 @@ export class Game {
         const full = this.quality.renderPreset(governor.level, true)
         const shed = this.quality.renderPreset(governor.level, true, true)
         if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
-          reduced = shed
-          await chain.warmCovered({ yieldFrame, draw: () => withGear(() => draw(undefined, 'quality')) }, shed)
+          // The fleet is already parked. On this target the first pose includes the
+          // whole world, gear and arrival effects. Gear changes and LODs after it
+          // only require the selected actors on the same normals and beauty passes.
+          const fullDraw = () => draw(undefined, 'quality')
+          const nextPose = (roots: readonly THREE.Object3D[]) => {
+            check()
+            let submitted = false
+            const pose = () => { submitted = this.drawVehicleLook(16, undefined, undefined, roots) }
+            if (batch) batch.run(discover, pose)
+            else pose()
+            if (!submitted) { fullDraw(); return }
+            if (!discover) confirmationDraws++
+            progress?.()
+          }
+          await chain.warmCovered({ yieldFrame, draw: () => withGear(() =>
+            drawFleet(shed.level, true, fullDraw, chain.drawCoveredVehicle ? nextPose : undefined)) }, shed)
         }
       }
       if (discover) {
@@ -1439,12 +1455,6 @@ export class Game {
           recordEntryWarmIssue('System warm-up failed', index + 1)
           console.warn('Covered system warm-up failed', systemName(system), error)
         }
-      }
-      // The full and reduced passes can use different sample counts. Now that the parked models
-      // exist, draw their actual poses into the reduced target before any bot arrives.
-      if (reduced && bots && chain?.warmCovered) {
-        const level = reduced.level
-        await chain.warmCovered({ yieldFrame, draw: () => withGear(() => drawFleet(level, true, () => draw(undefined, 'quality'))) }, reduced)
       }
       // Match the destination pass for the visible room, reserved bots and departures.
       // Use exact destination targets, including the direct-to-canvas Minimal path.
@@ -1666,17 +1676,22 @@ export class Game {
   private startupWarmPasses = 0
   private lobbyWarm?: LobbyWarm
 
-  private drawVehicleLook(frameMs: number, kind?: string, root?: THREE.Object3D, parts: readonly THREE.Object3D[] = []): void {
+  private drawVehicleLook(frameMs: number, kind?: string, root?: THREE.Object3D, parts: readonly THREE.Object3D[] = []): boolean {
     const start = performance.now()
     // A newly attached buggy skin can supply fresh materialization fixtures. The
     // water manager and volcano batches already ran for the ordinary covered draw.
     for (const system of this.systems) if (system.precompileVehicleMeshes) system.prepareCoveredDraw?.()
+    let submitted = false
     try {
       this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
       drawLobbyLook(this.scene, root, parts, () => runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-        if (this.postChain?.drawCoveredVehicle) this.postChain.drawCoveredVehicle(this.renderer, this.scene, this.camera)
-        else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+        if (this.postChain?.drawCoveredVehicle) submitted = this.postChain.drawCoveredVehicle(this.renderer, this.scene, this.camera)
+        else {
+          drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+          submitted = true
+        }
       }))
+      return submitted
     } finally {
       this.postChain?.setCovered?.(false)
       if (kind) recordCoveredVehicleDraw(kind, performance.now() - start)

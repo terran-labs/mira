@@ -276,7 +276,10 @@ pass (issues #398 and #399, 6 December 2026).
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
   destination's actual rendering layout. Each covered vehicle pose uses the retained
   scene target and its normals and depth prepass where present. Ordinary covered world
-  draws prepare scenery and screen-space effects. Quality changes use the settings veil
+  draws prepare scenery and screen-space effects. When Auto can reduce the post budget
+  within the current level, the first bot pose on that target includes the world, gear
+  and arrival effects. Later poses submit only the vehicles on that target. Pinning the
+  level still permits this post change. Manual level changes use the settings veil
   (`src/core/Game.ts`, issue #408, 7 December 2026).
 - Covered entry allows 15 seconds without progress. It submits the available vehicles and
   their equipment before scenery and alternate quality levels. The scenery and quality

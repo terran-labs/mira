@@ -188,6 +188,45 @@ it('prepares a real idle look while the first world pipelines are pending and co
   expect(game.confirmedVehicleLooks().has('player:jet')).toBe(true)
 })
 
+it.each([true, false])('prepares every bot pose on the reachable reduced target of a pinned tier (geometry pass available: %s)', async geometryAvailable => {
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => frame())
+  const game = flightGame(), terrain = new Mesh(), vehicle = new Mesh()
+  game.scene.add(terrain, vehicle)
+  game.renderer.backend = {}
+  game.quality.governor = { level: 2, levelPinned: true, auto: true }
+  game.quality.renderPreset = (level: number, _auto: boolean, shed = false) => ({ level, shed })
+  const renders: string[] = []
+  let reduced = false
+  game.postChain = {
+    coveredVariantKey: (preset: { shed: boolean }) => preset.shed ? 'reduced' : 'full',
+    async warmCovered(warm: { draw(): void }, preset: { level: number; shed: boolean }) {
+      expect(preset).toEqual({ level: 2, shed: true })
+      reduced = true
+      try { warm.draw() } finally { reduced = false }
+    },
+    render() {
+      expect(terrain.layers.mask).not.toBe(0)
+      if (reduced) renders.push('world')
+    },
+    drawCoveredVehicle() {
+      expect(reduced).toBe(true)
+      expect(terrain.layers.mask).toBe(0)
+      expect(vehicle.layers.mask).not.toBe(0)
+      renders.push('vehicle')
+      return geometryAvailable
+    },
+  }
+  const arrivals = vi.fn((_level: number, draw: () => void) => draw())
+  game.systems = [{ drawReliefEffects: arrivals, drawReliefFleet(all: boolean, submit: (roots: Mesh[]) => void) {
+    expect(all).toBe(true)
+    submit([vehicle]); submit([vehicle]); submit([vehicle])
+  } }]
+  await game.warmEntry(new AbortController().signal, () => Infinity)
+  expect(arrivals).toHaveBeenCalledOnce()
+  expect(renders).toEqual(geometryAvailable ? ['world', 'vehicle', 'vehicle'] : ['world', 'vehicle', 'world', 'vehicle', 'world'])
+  expect(terrain.layers.mask).not.toBe(0)
+})
+
 it('releases an unfinished skin load on a planet tap without submitting its stale draw', async () => {
   lobbyVehiclePreload.value = true
   vi.useFakeTimers()

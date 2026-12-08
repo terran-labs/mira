@@ -298,12 +298,14 @@ export class BotRenderWarm {
   }
 
   /** Include the distant plain models when the destination target needs their pipelines too. */
-  drawReliefFleet(allLooks: boolean, submit: () => void): void {
+  drawReliefFleet(allLooks: boolean, submit: (roots: readonly Object3D[]) => void): void {
     // Each kind's reserve, else a parked model of it.
     const actors = VEHICLE_KINDS.map(({ kind }) => this.reserve.get(kind) ?? this.parked.get(kind)?.[0]?.vehicle).filter((v): v is Vehicle => !!v)
-    if (!actors.length) { submit(); return }
+    if (!actors.length) { submit([]); return }
+    const roots = actors.map(vehicle => vehicle.object)
+    const jetRoots = actors.filter(vehicle => vehicle instanceof Jet).map(vehicle => vehicle.object)
     const drawPose = (index: number, pose: Look, jetOnly: boolean): void => {
-      if (index === actors.length) { submit(); return }
+      if (index === actors.length) { submit(jetOnly ? jetRoots : roots); return }
       const vehicle = actors[index]
       const next = () => drawPose(index + 1, pose, jetOnly)
       if (jetOnly && !(vehicle instanceof Jet)) next()

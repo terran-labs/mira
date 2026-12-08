@@ -41,6 +41,13 @@ it('submits the close-up of every playable bot before secondary looks and skips 
     confirmed.delete(near[near.length - 1]); submitted.length = 0
     await pool.warmEntryFleet(warm)
     expect(submitted).toEqual(near.slice(-1))
+    const selected: Object3D[][] = []
+    pool.drawReliefFleet(true, roots => {
+      expect(roots.every(root => root.parent === scene)).toBe(true)
+      selected.push([...roots])
+    })
+    expect(selected[0]).toHaveLength(vehicles.VEHICLE_KINDS.length)
+    expect(selected.some(roots => roots.length === 1 && selected[0].includes(roots[0]))).toBe(true)
   } finally { pool.dispose(); factory.mockRestore(); world.free() }
 })
 

@@ -162,7 +162,7 @@ export class BotManager implements System {
     if (this.roomBotCap < asked && this.roomBotCap <= qualityLimit) return { reason: 'room', limit: this.roomBotCap }
     return { reason: 'quality', limit: wanted }
   }
-  drawReliefFleet(allLooks: boolean, draw: () => void): void { this.covered.drawReliefFleet(allLooks, draw) }
+  drawReliefFleet(allLooks: boolean, draw: (roots: readonly Object3D[]) => void): void { this.covered.drawReliefFleet(allLooks, draw) }
   drawClimbFleet(draw: () => void): void { this.covered.drawClimbFleet(draw) }
 
   warmCovered(warm: CoveredWarm): Promise<void> { return this.covered.warm(warm) }
