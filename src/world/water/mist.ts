@@ -315,11 +315,15 @@ export class WaterfallMist {
         const lifeFade: N = float(1).toVar()
         If(age.lessThan(0.16), () => { lifeFade.assign(hermite(age, 0, 1 / 0.16)) })
           .ElseIf(age.greaterThan(0.38), () => { lifeFade.assign(invHermite(age, 0.38, 1 / 0.62)) })
-        const nearFade = hermite(dist, 2, 1 / 5)
-        const farFade = invHermite(dist, 130, 1 / 110)
-        const fwdDot = view.negate().dot(light.sunDir).max(0).toVar()
-        const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
-        out.assign(vec2(lifeFade.mul(nearFade).mul(farFade).mul(config.z).mul(this.strength), forwardScatter))
+        // nearFade [2, 7] and farFade [130, 240] are disjoint: skip both Hermites across [7, 130] m and skip outside (2, 240).
+        If(dist.greaterThan(2).and(dist.lessThan(240)), () => {
+          const distFade = float(1).toVar()
+          If(dist.lessThan(7), () => { distFade.assign(hermite(dist, 2, 1 / 5)) })
+            .ElseIf(dist.greaterThan(130), () => { distFade.assign(invHermite(dist, 130, 1 / 110)) })
+          const fwdDot = view.negate().dot(light.sunDir).max(0).toVar()
+          const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
+          out.assign(vec2(lifeFade.mul(distFade).mul(config.z).mul(this.strength), forwardScatter))
+        })
       })
       return out
     })()
@@ -347,9 +351,10 @@ export class WaterfallMist {
           vAge.mul(0.55).add(random.x.mul(19.1)),
         )
         const coarse = mx_fractal_noise_float(noiseCoord, 2, 2, 0.5).mul(0.5).add(0.5).toVar()
-        const radialDist = r2.sqrt().add(coarse.sub(0.5).mul(0.42))
-        const sd = invHermite(radialDist, 0.08, 1 / 0.9).max(0).toVar()
-        If(sd.greaterThan(0.001), () => {
+        const radialDist = r2.sqrt().add(coarse.sub(0.5).mul(0.42)).toVar()
+        If(radialDist.lessThan(0.98), () => {
+          const sd = float(1).toVar()
+          If(radialDist.greaterThan(0.08), () => { sd.assign(invHermite(radialDist, 0.08, 1 / 0.9)) })
           const fine = float(0.5).toVar()
           // Skip fine 2-octave FBM past 110 m where high-frequency mist detail falls below a pixel.
           If(vDist.lessThan(110), () => {
@@ -364,7 +369,10 @@ export class WaterfallMist {
           If(fbm.greaterThan(0.18), () => {
             const sdPow = float(1).toVar()
             If(sd.lessThan(0.999), () => { sdPow.assign(sd.pow(0.7)) })
-            wispMask.assign(hermite(fbm.mul(sdPow), 0.18, 1 / 0.6))
+            const wIn = fbm.mul(sdPow).toVar()
+            If(wIn.greaterThan(0.18), () => {
+              If(wIn.lessThan(0.78), () => { wispMask.assign(hermite(wIn, 0.18, 1 / 0.6)) }).Else(() => { wispMask.assign(1) })
+            })
           })
           const zBulge = float(0.28284271).toVar()
           const invNorm = float(1).toVar()
@@ -376,8 +384,11 @@ export class WaterfallMist {
             invNorm.assign(inverseSqrt(r2.add(0.08)))
           })
           const nLocal = vec3(q.x, q.y, zBulge).mul(invNorm).toVar()
-          const ndotl = nLocal.dot(vMistSunDots).clamp(-1, 1)
-          const wrapDiffuse = hermite(ndotl, -0.35, 1 / 1.2)
+          const ndotl = nLocal.dot(vMistSunDots).clamp(-1, 1).toVar()
+          const wrapDiffuse = float(0).toVar()
+          If(ndotl.greaterThan(-0.35), () => {
+            If(ndotl.lessThan(0.85), () => { wrapDiffuse.assign(hermite(ndotl, -0.35, 1 / 1.2)) }).Else(() => { wrapDiffuse.assign(1) })
+          })
           const normalY = nLocal.dot(vMistYBasis)
           const hemiFactor = normalY.mul(0.5).add(0.5)
           const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
