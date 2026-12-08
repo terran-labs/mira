@@ -463,7 +463,9 @@ export class Grottos implements System {
       || treatment !== this.builtTreatment
       || Math.round(worldGrottoSeed.value) !== this.builtGrottoSeed
       || worldGrottoDensity.value !== this.builtDensity
-      || seaKey !== this.builtSeaQ
+      // Object.is: until the sea has first come to rest both are NaN, and NaN !== NaN is always true.
+      // Made while the sea was still moving (entering the Moon), that rebuilt without end (issue 419).
+      || !Object.is(seaKey, this.builtSeaQ)
   }
 
   private recordBuiltSettings(): void {
@@ -493,8 +495,20 @@ export class Grottos implements System {
     this.lastUpdX = NaN
   }
 
+  /**
+   * True while a rebuild is under way. A rebuild ends by calling update, and update rebuilds when
+   * a setting has changed: without this, a setting that never reads the same twice (a number
+   * that is not a number, issue 419) had the two call each other until the stack ran out.
+   */
+  private rebuilding = false
   /** The terrain or a grotto setting changed: plant for the world as it is now. */
   rebuild(): void {
+    if (this.rebuilding) return
+    this.rebuilding = true
+    try { this.plant() } finally { this.rebuilding = false }
+  }
+
+  private plant(): void {
     this.clear()
     this.recordBuiltSettings()
     this.syncX = this.syncZ = NaN
@@ -679,7 +693,7 @@ export class Grottos implements System {
   private lastUpdSeaA = NaN
 
   update(): void {
-    if (this.settingsChanged()) { this.rebuild(); return }
+    if (!this.rebuilding && this.settingsChanged()) { this.rebuild(); return }
     if (!this.stands.length) return
     const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const c = this.camera?.position, size = this.sampler.data.size

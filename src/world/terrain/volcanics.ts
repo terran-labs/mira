@@ -756,7 +756,7 @@ export class Volcanics implements System {
     // Gravity, river speed and a settled sea level are baked into the rivers and pools; the
     // clipmap's layout follows the quality level.
     if (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
-      (level !== this.builtSea && seaSettled()) || Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuild()
+      (!Object.is(level, this.builtSea) && seaSettled()) || Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuild()
   }
 
   prepareWorldDraw(): void {
