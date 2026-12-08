@@ -399,7 +399,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   let source: WaveSource | null = null
   /** Total geometric amplitude, for normalising crest height. */
   const ampTotal = uniform(0).setGroup(renderGroup)
-  const invAmpTotal = uniform(1000)
+  const invAmpTotal = uniform(1000).setGroup(renderGroup)
 
   const shallowColour = uniform(new THREE.Color(SHALLOW))
   const deepColour = uniform(new THREE.Color(DEEP))

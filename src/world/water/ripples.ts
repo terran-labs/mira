@@ -49,8 +49,10 @@ export class Ripples {
   private pulses = new RipplePulses()
   /** Simulation passes rendered since creation: evidence that an undisturbed field costs none. */
   readonly stats = { passes: 0 }
-  private origin = uniform(new T.Vector2())
-  private center = uniform(new T.Vector2(64, 64))
+  // The field's corner and centre follow the camera, set once in update() before the simulation
+  // passes and never inside them: one shared copy per pass, not one per water mesh.
+  private origin = uniform(new T.Vector2()).setGroup(renderGroup)
+  private center = uniform(new T.Vector2(64, 64)).setGroup(renderGroup)
   private shift = uniform(new T.Vector2())
   private extent = uniform(128)
   private halfExtent = uniform(64)

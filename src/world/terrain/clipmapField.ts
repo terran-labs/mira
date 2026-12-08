@@ -58,7 +58,8 @@ export function packClipmap(data: TerrainData): Float32Array {
 
 export class ClipmapField {
   readonly atlas = new T.DataTexture(new Float32Array(4), 1, 1, T.RGBAFormat, T.FloatType)
-  readonly eye = uniform(new T.Vector2())
+  /** The camera's ground position, set once a frame by the clipmap update; one shared copy per pass, not one per ring. */
+  readonly eye = uniform(new T.Vector2()).setGroup(renderGroup)
   readonly period = uniform(1)
   readonly invPeriod = uniform(1)
   readonly halfPeriod = uniform(0.5)

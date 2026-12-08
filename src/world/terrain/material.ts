@@ -13,7 +13,7 @@ import * as THREE from 'three/webgpu'
 import {
   Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap, mx_noise_float,
   normalGeometry, normalView, positionView, positionWorld, select, sin, smoothstep, step, texture, time,
-  uniform, vec2, vec3, vec4,
+  renderGroup, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
@@ -480,8 +480,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const snowLine = uniform(1e6)
   const alpine = uniform(0)
   const snowColour = U(0xeef2f6)
-  const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7))
-  const sunDaylight = uniform(1)
+  // setSun writes these once a frame for every terrain ring: one shared copy per pass, not one per ring.
+  const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7)).setGroup(renderGroup)
+  const sunDaylight = uniform(1).setGroup(renderGroup)
   const gloss = uniform(0)
   const seam = U(0)
   const hasSeam = uniform(0)

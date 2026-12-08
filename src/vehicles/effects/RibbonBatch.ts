@@ -41,7 +41,8 @@ const invHermite=(x:any,hi:number,invSpan:number):T.Node<'float'>=>{
 export class RibbonBatch {
   readonly mesh:T.Mesh<T.BufferGeometry,T.MeshBasicNodeMaterial|T.MeshStandardNodeMaterial>
   readonly beyond:T.Mesh<T.BufferGeometry,T.MeshBasicNodeMaterial|T.MeshStandardNodeMaterial>
-  readonly clock=uniform(0)
+  /** Set once a frame by the effects update; shared render group, so one copy per pass rather than per mesh. */
+  readonly clock=uniform(0).setGroup(renderGroup)
   /** Tyre marks: multiplies every alpha (markParams.ts). */
   readonly strength=uniform(1)
   /** Tyre marks: share of each side that fades to nothing. */

@@ -1,6 +1,6 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,sin,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,renderGroup,sin,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {applyFireBlend,particleSeed,unlitShadeNode,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 
@@ -62,7 +62,8 @@ export interface ParticleMotion {
 export class ParticleBatch {
   readonly mesh:T.Mesh<T.InstancedBufferGeometry,T.SpriteNodeMaterial>
   readonly beyond:T.Mesh<T.InstancedBufferGeometry,T.SpriteNodeMaterial>
-  readonly clock=uniform(0)
+  /** Set once a frame by the effects update; shared render group, so one copy per pass rather than per mesh. */
+  readonly clock=uniform(0).setGroup(renderGroup)
   /** Multiplies every particle's opacity, for an owner that fades a whole batch (fireworks smoke by daylight). */
   readonly opacity=uniform(1)
   private octaves = 0

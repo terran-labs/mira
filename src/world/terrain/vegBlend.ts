@@ -25,7 +25,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, diffuseColor, float, normalView, positionViewDirection, texture, uniform, vec2, vec3,
+  Fn, If, diffuseColor, float, normalView, positionViewDirection, renderGroup, texture, uniform, vec2, vec3,
 } from 'three/tsl'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
 
@@ -210,7 +210,9 @@ for (let i = 0; i <= PUDDLE_LUT_STEPS; i++) {
 }
 
 /** x: how deep the shade is (0 while off, or while nothing has been drawn), yz: the map's centre in the world. */
-const puddleU = uniform(new THREE.Vector3(0, 1e9, 1e9))
+// Shared render group, not the per-object default: the puddle map's centre moves with the camera
+// and is read by every groundcover and terrain mesh, each of which re-uploaded its own copy per pass.
+const puddleU = uniform(new THREE.Vector3(0, 1e9, 1e9)).setGroup(renderGroup)
 
 /**
  * A map of the shade plants leave on the ground round the camera, one byte a texel. It is
