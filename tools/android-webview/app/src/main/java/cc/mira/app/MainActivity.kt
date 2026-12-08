@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.os.PowerManager
 import android.provider.MediaStore
@@ -20,12 +22,19 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.window.OnBackInvokedDispatcher
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.Executors
 
 
 /** Fullscreen shell for the flavor's Mira site. */
@@ -34,8 +43,14 @@ class MainActivity : Activity() {
     private var power: PowerManager? = null
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var chooserRequest = 0
+    private var dismissPopup: (() -> Unit)? = null
+    private var reportPort: WebMessagePort? = null
+    private val reportWorker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val reportScript by lazy { resources.openRawResource(R.raw.report_bridge).bufferedReader().use { it.readText() } }
 
-    /** What the page may ask the host. Write methods run on caller-specified threads without blocking the UI thread. */
+    /** Read-only telemetry. Android injects this interface into every document frame. */
     inner class MiraNative {
         /** Android's thermal status: 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown. */
         @JavascriptInterface fun thermalStatus(): Int = power?.currentThermalStatus ?: 0
@@ -46,26 +61,58 @@ class MainActivity : Activity() {
         /** Game Mode the system runs us in: 0 unsupported, 1 standard, 2 performance, 3 battery, 4 custom. */
         @JavascriptInterface fun gameMode(): Int = getSystemService(GameManager::class.java)?.gameMode ?: 0
         @JavascriptInterface fun version(): String = "mira-android ${BuildConfig.VERSION_NAME}"
-        /** Open an http/https link in the system browser instead of inside the game WebView. */
-        @JavascriptInterface fun openExternal(url: String): Boolean {
-            val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-            if (parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return false
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) openExternalUrl(parsed)
-            }
-            return true
-        }
-        /** Save a base64-encoded PNG screenshot into Pictures/Mira via MediaStore. */
-        @JavascriptInterface fun saveImage(base64Png: String, fileName: String): Boolean =
-            savePngToPictures(base64Png, fileName)
     }
 
     private fun isMiraUrl(url: Uri): Boolean =
         url.scheme == "https" && url.host in setOf("mira.cc", "beta.mira.cc") &&
             url.port in setOf(-1, 443) && url.userInfo == null
 
+    /** Only the top document of this exact HTTPS origin receives the privileged port. */
+    private fun connectReports(url: Uri) {
+        if (!isMiraUrl(url) || reportPort != null) return
+        val origin = Uri.parse("https://${url.host}")
+        val handshake = UUID.randomUUID().toString()
+        val (host, page) = web.createWebMessageChannel()
+        reportPort = host
+        host.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+            override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                val data = message.data ?: return
+                if (reportPort !== port) return
+                val separator = data.indexOf('\n')
+                if (separator < 0) return
+                fun args() = runCatching { JSONArray(data.substring(separator + 1)) }.getOrNull()
+                fun reply(id: Long, ok: Boolean) {
+                    if (reportPort === port) port.postMessage(WebMessage("[$id,$ok]"))
+                }
+                when (data.substring(0, separator)) {
+                    "openExternal" -> {
+                        val args = args() ?: return
+                        reply(args.optLong(0), openExternalUrl(Uri.parse(args.optString(1))))
+                    }
+                    "saveImage" -> reportWorker.execute {
+                        val args = args() ?: return@execute
+                        val saved = savePngToPictures(args.optString(1), args.optString(2))
+                        main.post { reply(args.optLong(0), saved) }
+                    }
+                }
+            }
+        })
+        web.evaluateJavascript("$reportScript(${JSONObject.quote(origin.toString())},${JSONObject.quote(handshake)})") { ready ->
+            if (ready == "true" && reportPort === host) web.postWebMessage(WebMessage(handshake, arrayOf(page)), origin)
+            else {
+                page.close()
+                if (reportPort === host) disconnectReports()
+            }
+        }
+    }
+
+    private fun disconnectReports() {
+        reportPort?.close()
+        reportPort = null
+    }
+
     private fun openExternalUrl(url: Uri): Boolean {
-        if (url.scheme !in setOf("http", "https")) return false
+        if (url.scheme !in setOf("http", "https") || url.host.isNullOrBlank() || url.userInfo != null) return false
         val browserIntent = Intent(Intent.ACTION_VIEW, url).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -73,23 +120,13 @@ class MainActivity : Activity() {
                 addCategory(Intent.CATEGORY_BROWSABLE)
             }
         }
-        try {
-            startActivity(browserIntent)
-            return true
-        } catch (_: ActivityNotFoundException) {
-            // Fall through to generic ACTION_VIEW when no app matches the HTTPS browser selector.
-        } catch (_: SecurityException) {
-            // Fall through if the device restricts selector matching.
-        }
-        val fallbackIntent = Intent(Intent.ACTION_VIEW, url).apply {
-            addCategory(Intent.CATEGORY_BROWSABLE)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
         return try {
-            startActivity(fallbackIntent)
+            startActivity(browserIntent)
             true
         } catch (_: ActivityNotFoundException) {
             Log.w(TAG, "No browser available for external link")
+            false
+        } catch (_: SecurityException) {
             false
         }
     }
@@ -102,7 +139,7 @@ class MainActivity : Activity() {
         } catch (_: IllegalArgumentException) {
             return false
         }
-        if (bytes.isEmpty()) return false
+        if (bytes.size < PNG_SIGNATURE.size || PNG_SIGNATURE.indices.any { bytes[it] != PNG_SIGNATURE[it] }) return false
         val cleaned = rawName.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[^A-Za-z0-9._-]"), "-")
             .trim('-', '.')
@@ -113,7 +150,7 @@ class MainActivity : Activity() {
         } else {
             cleaned
         }
-        val safeName = "$baseName.png"
+        val safeName = "${baseName.take(180)}.png"
         val resolver = contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
@@ -128,7 +165,7 @@ class MainActivity : Activity() {
             stream.use { it.write(bytes) }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(row, values, null, null)
+            check(resolver.update(row, values, null, null) == 1)
             true
         } catch (error: Exception) {
             row?.let { runCatching { resolver.delete(it, null, null) } }
@@ -139,6 +176,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        chooserRequest = savedInstanceState?.getInt("chooserRequest") ?: 0
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         power = getSystemService(PowerManager::class.java)
@@ -154,7 +192,6 @@ class MainActivity : Activity() {
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
-        web.settings.javaScriptCanOpenWindowsAutomatically = true
         web.settings.setSupportMultipleWindows(true)
         web.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(
@@ -163,26 +200,26 @@ class MainActivity : Activity() {
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
+                if (!isUserGesture) return false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                dismissPopup?.invoke()
                 val popup = WebView(this@MainActivity)
                 var handled = false
                 lateinit var cleanup: Runnable
-                val finishPopup = {
-                    popup.removeCallbacks(cleanup)
+                fun finishPopup() {
+                    if (handled) return
+                    handled = true
+                    dismissPopup = null
+                    main.removeCallbacks(cleanup)
                     popup.stopLoading()
-                    popup.post { popup.destroy() }
+                    main.post { popup.destroy() }
                 }
-                cleanup = Runnable {
-                    if (!handled) {
-                        handled = true
-                        finishPopup()
-                    }
-                }
+                cleanup = Runnable { finishPopup() }
+                dismissPopup = { finishPopup() }
                 fun routeTarget(target: Uri?): Boolean {
                     val urlText = target?.toString() ?: return false
                     if (urlText == "about:blank") return false
                     if (handled) return true
-                    handled = true
                     if (isMiraUrl(target)) {
                         web.post { web.loadUrl(urlText) }
                     } else {
@@ -193,14 +230,14 @@ class MainActivity : Activity() {
                 }
                 popup.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(popupView: WebView, request: WebResourceRequest): Boolean =
-                        routeTarget(request.url)
+                        !request.isForMainFrame || routeTarget(request.url)
 
                     override fun onPageStarted(popupView: WebView?, url: String?, favicon: Bitmap?) {
                         val target = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
                         if (target != null) routeTarget(target)
                     }
                 }
-                popup.postDelayed(cleanup, 10_000)
+                main.postDelayed(cleanup, 10_000)
                 transport.webView = popup
                 resultMsg.sendToTarget()
                 return true
@@ -211,8 +248,11 @@ class MainActivity : Activity() {
                 callback: ValueCallback<Array<Uri>>?,
                 params: FileChooserParams?
             ): Boolean {
+                if (callback == null) return false
                 filePathCallback?.onReceiveValue(null)
-                filePathCallback = callback ?: return false
+                filePathCallback = callback
+                // A superseded picker's result can arrive after the next one has opened.
+                chooserRequest = chooserRequest % 65534 + 1
                 val intent = (params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
@@ -220,27 +260,42 @@ class MainActivity : Activity() {
                     if (params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                     }
-                    val acceptTypes = params?.acceptTypes.orEmpty().map { it.trim() }.filter { it.contains('/') }.distinct()
+                    val acceptTypes = params?.acceptTypes.orEmpty().flatMap { it.split(',') }.mapNotNull {
+                        val type = it.trim().lowercase()
+                        when {
+                            '/' in type -> type
+                            type.startsWith('.') -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.drop(1))
+                            else -> null
+                        }
+                    }.distinct()
                     if (acceptTypes.isNotEmpty()) {
-                        if (type.isNullOrBlank()) type = if (acceptTypes.size == 1) acceptTypes[0] else "*/*"
+                        type = if (acceptTypes.size == 1) acceptTypes[0] else "*/*"
                         if (acceptTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
                     } else if (type.isNullOrBlank()) {
                         type = "*/*"
                     }
                 }
-                return try {
+                try {
                     @Suppress("DEPRECATION")
-                    startActivityForResult(intent, FILE_CHOOSER_REQUEST)
-                    true
+                    startActivityForResult(intent, chooserRequest)
                 } catch (_: ActivityNotFoundException) {
                     filePathCallback?.onReceiveValue(null)
                     filePathCallback = null
-                    false
+                } catch (_: SecurityException) {
+                    filePathCallback?.onReceiveValue(null)
+                    filePathCallback = null
                 }
+                return true
             }
         }
         web.addJavascriptInterface(MiraNative(), "MiraNative")
         web.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                disconnectReports()
+            }
+            override fun onPageFinished(view: WebView, url: String) {
+                if (view.url == url) connectReports(Uri.parse(url))
+            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 if (isMiraUrl(url)) return false
@@ -290,7 +345,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != FILE_CHOOSER_REQUEST) return
+        if (requestCode != chooserRequest) return
         val callback = filePathCallback ?: return
         filePathCallback = null
         if (resultCode != RESULT_OK || data == null) {
@@ -310,10 +365,18 @@ class MainActivity : Activity() {
         } else {
             WebChromeClient.FileChooserParams.parseResult(resultCode, data)
         }
-        callback.onReceiveValue(parsed)
+        callback.onReceiveValue(parsed?.filter { it.scheme == "content" }?.takeIf { it.isNotEmpty() }?.toTypedArray())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("chooserRequest", chooserRequest)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
+        dismissPopup?.invoke()
+        disconnectReports()
+        reportWorker.shutdown()
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         thermalListener?.let { power?.removeThermalStatusListener(it) }
@@ -322,6 +385,6 @@ class MainActivity : Activity() {
 
     companion object {
         const val TAG = "Mira"
-        private const val FILE_CHOOSER_REQUEST = 1001
+        private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
     }
 }
