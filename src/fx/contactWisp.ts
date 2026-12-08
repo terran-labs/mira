@@ -14,7 +14,8 @@
  * above that as lava.contactGasHeight and lava.flameHeight say. Both are uniforms, so tuning
  * them builds no shader.
  */
-import { Fn, If, float, renderGroup, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
+import type { Node } from 'three/webgpu'
+import { Fn, If, float, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
 import { fireBody, type Sprite } from '../vehicles/effects/sprites'
 import { flameWisp, wispOutput } from './material'
 import { contactGasHeight, flameHeight, flameTurbulence } from './params'
@@ -33,6 +34,15 @@ export const wispCentre = (quad: number, sink = 0.12): number => -WISP_ROOT * qu
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const hermite = (x: N, lo: number, invSpan: number): Node<'float'> => {
+  const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
+const invHermite = (x: N, hi: number, invSpan: number): Node<'float'> => {
+  const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
 let shared: { turbulence: N; invRise: N } | null = null
 const live = (read: () => number): N => (uniform(read()) as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => number): N } }).setGroup(renderGroup).onRenderUpdate(read)
 
@@ -51,9 +61,9 @@ export const contactWispSprite: Sprite = (p, seed, age, _octaves, life = float(0
     If(qy.greaterThan(0).and(qy.lessThan(1)).and(qv.x.abs().lessThan(1.3)), () => {
       // Nothing above the wisp's top or below its root: the envelope is zero there already, and this
       // keeps the noise outside it from leaking through the haze. (0.04 < 0.5 => single smoothstep on min).
-      const inside = smoothstep(0, 0.04, qy.min(float(1).sub(qy)))
+      const inside = hermite(qy.min(float(1).sub(qy)), 0, 25)
       // It swells in and sinks back slowly, as the surface gases do; the batch adds its own short fade.
-      const breath = smoothstep(0, 0.25, life).mul(float(1).sub(smoothstep(0.55, 1, life)))
+      const breath = hermite(life, 0, 4).mul(invHermite(life, 1, 1 / 0.45))
       const str = breath.mul(inside).toVar()
       // Skip multi-octave flameWisp FBM and wispOutput whenever combined strength is below wispOutput's 0.001 gate.
       If(str.greaterThan(0.001), () => {
