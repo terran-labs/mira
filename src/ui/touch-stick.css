@@ -259,8 +259,13 @@ html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle {
   writing-mode: horizontal-tb; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 7px;
   width: 100%; min-width: 0; height: var(--thumb-size); min-height: var(--thumb-size); padding: 0 8px;
   border-radius: var(--glass-radius, 999px); border-right-width: revert;
-  font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap;
+  font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .12em; text-transform: uppercase; white-space: nowrap;
 }
+/* The grid's small sizes (56 px buttons, a 120 px pill): tighter type, so the word with a chat
+   count ("Controls · 99+") stays inside the pill. Measured in Chrome at 844 x 390, 8 December 2026:
+   at 12 px and .14em it ran 6.5 px past each edge. */
+@media (max-width: 350px) { html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle { gap: 6px; font-size: 11px; letter-spacing: .08em; } }
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) { html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle { gap: 6px; font-size: 11px; letter-spacing: .08em; } }
 /* The pill is as tall as a thumb button (the owner, 8 December 2026, issue 454), so the drawn
    pill is the whole of the finger's target and nothing reaches into the gap to TAG and WINGS. */
 html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle::after { content: ""; position: absolute; inset: 0; background: none; box-shadow: none; }
