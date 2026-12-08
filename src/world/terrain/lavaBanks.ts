@@ -131,15 +131,18 @@ const NO_HIT = 1e9
  */
 export function bankAt(sources: BankSources, x: number, z: number, reach: number, out: BankHit): boolean {
   out.distance = NO_HIT; out.dirX = 0; out.dirZ = 0; out.surface = 0
-  const size = sources.worldSize, invSize = size > 0 ? 1 / size : 0
+  const size = sources.worldSize, halfSize = size * 0.5, invSize = size > 0 ? 1 / size : 0
   let best = reach
   const discs = sources.discs
   for (let di = 0; di < discs.length; di++) {
     const disc = discs[di]
-    let dx = disc.x - x, dz = disc.z - z
-    if (invSize > 0) { dx -= size * Math.round(dx * invSize); dz -= size * Math.round(dz * invSize) }
+    let dx = disc.x - x
+    if (invSize > 0 && (dx > halfSize || dx < -halfSize)) dx -= size * Math.round(dx * invSize)
     const span = best + disc.radius
-    if (dx >= span || dx <= -span || dz >= span || dz <= -span) continue
+    if (dx >= span || dx <= -span) continue
+    let dz = disc.z - z
+    if (invSize > 0 && (dz > halfSize || dz < -halfSize)) dz -= size * Math.round(dz * invSize)
+    if (dz >= span || dz <= -span) continue
     const c2 = dx * dx + dz * dz
     if (c2 >= span * span) continue
     const centre = Math.sqrt(c2), d = centre > disc.radius ? centre - disc.radius : 0
@@ -155,14 +158,21 @@ export function bankAt(sources: BankSources, x: number, z: number, reach: number
       const a = pts[i], c = pts[i + 1]
       const sx = c.x - a.x, sz = c.z - a.z, len2 = sx * sx + sz * sz
       if (len2 < 1e-12) continue
-      let ax = a.x - x, az = a.z - z
+      let ax = a.x - x
       if (invSize > 0) {
-        ax -= size * Math.round((ax + sx * 0.5) * invSize)
-        az -= size * Math.round((az + sz * 0.5) * invSize)
+        const mx = ax + sx * 0.5
+        if (mx > halfSize || mx < -halfSize) ax -= size * Math.round(mx * invSize)
       }
       const span = best + halfW
-      const bx = ax + sx, bz = az + sz
-      if ((ax < bx ? ax : bx) > span || (ax > bx ? ax : bx) < -span || (az < bz ? az : bz) > span || (az > bz ? az : bz) < -span) continue
+      const bx = ax + sx
+      if ((ax < bx ? ax : bx) > span || (ax > bx ? ax : bx) < -span) continue
+      let az = a.z - z
+      if (invSize > 0) {
+        const mz = az + sz * 0.5
+        if (mz > halfSize || mz < -halfSize) az -= size * Math.round(mz * invSize)
+      }
+      const bz = az + sz
+      if ((az < bz ? az : bz) > span || (az > bz ? az : bz) < -span) continue
       let t = -(ax * sx + az * sz) / len2
       if (t < 0) t = 0
       else if (t > 1) t = 1
@@ -267,11 +277,22 @@ class BankWindow {
     // Sources within reach of the rectangle, so a texel asks only those.
     const local = nearSources(sources, (ix0 + ix1 + 1) * 0.5 * cell, (iz0 + iz1 + 1) * 0.5 * cell, (ix1 - ix0 + 1) * 0.5 * cell + reach, (iz1 - iz0 + 1) * 0.5 * cell + reach)
     const none = local.strips.length === 0 && local.discs.length === 0
+    if (none) {
+      const far = this.far
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (iz & FIELD_MASK) * FIELD_N
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const o = (row + (ix & FIELD_MASK)) * 4
+          d[o] = far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0
+        }
+      }
+      return (ix1 - ix0 + 1) * (iz1 - iz0 + 1)
+    }
     for (let iz = iz0; iz <= iz1; iz++) {
       const row = (iz & FIELD_MASK) * FIELD_N, wz = (iz + 0.5) * cell
       for (let ix = ix0; ix <= ix1; ix++) {
         const o = (row + (ix & FIELD_MASK)) * 4
-        if (none || !bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) { d[o] = this.far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; continue }
+        if (!bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) { d[o] = this.far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; continue }
         d[o] = half(hit.distance); d[o + 1] = half(hit.dirX); d[o + 2] = half(hit.dirZ); d[o + 3] = half(hit.surface)
       }
     }
@@ -440,10 +461,19 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     })
     return out
   })().toVar()
-  const basalt = vec3(0.021, 0.017, 0.016).mul(shares.w.mul(0.7).add(0.3))
-  const ashen = mix(basalt, vec3(0.05, 0.044, 0.041), shares.z)
-  const crust = vec3(...BANK_CRUST_RGB).mul(shares.w.mul(0.5).add(0.55))
-  const scorched: N = mix(mix(vec3(colour), ashen, shares.x), crust, shares.y).toVar()
+  // Skip scorch/crust colour and roughness blending across the ~98% of terrain pixels with no lava bank effect.
+  const scorchSurface = Fn(() => {
+    const out = vec4(vec3(colour), float(roughness)).toVar()
+    If(shares.x.add(shares.y).greaterThan(0.001), () => {
+      const basalt = vec3(0.021, 0.017, 0.016).mul(shares.w.mul(0.7).add(0.3))
+      const ashen = mix(basalt, vec3(0.05, 0.044, 0.041), shares.z)
+      const crust = vec3(...BANK_CRUST_RGB).mul(shares.w.mul(0.5).add(0.55))
+      out.xyz.assign(mix(mix(vec3(colour), ashen, shares.x), crust, shares.y))
+      out.w.assign(mix(mix(float(roughness), float(0.82), shares.x), float(0.55), shares.y))
+    })
+    return out
+  })().toVar()
+  const scorched: N = scorchSurface.xyz
   const light = Fn(() => {
     const out = vec3(0).toVar()
     If(bankHit.x.greaterThanEqual(0), () => {
@@ -487,7 +517,7 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
   })()
   return {
     colour: scorched,
-    roughness: mix(mix(float(roughness), float(0.82), shares.x), float(0.55), shares.y),
+    roughness: scorchSurface.w,
     light,
   }
 }

@@ -217,11 +217,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // the same ones.
   const toCam = positionWorld.sub(cameraPosition).toVar()
   const distSq = toCam.dot(toCam).toVar()
-  const distance = distSq.sqrt().toVar()
+  // Defer distSq.sqrt() to the active fade band (250..1400 m) on horizon seas, skipping sqrt on near, far, and all pools/rivers.
   const farFade = (o.far ? Fn(() => {
     const f = float(0).toVar()
-    If(distance.greaterThan(250), () => {
-      If(distance.lessThan(1400), () => { f.assign(hermite(distance, 250, 1 / 1150)) })
+    If(distSq.greaterThan(62500), () => {
+      If(distSq.lessThan(1960000), () => { f.assign(hermite(distSq.sqrt(), 250, 1 / 1150)) })
         .Else(() => { f.assign(1) })
     })
     return f
@@ -402,16 +402,16 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const q = coordinates.add(warp).sub(offset).toVar()
     const a = noise(q).toVar(), b = noise(q.mul(2.17).add(offset.mul(0.43))).toVar()
     // A third, finer layer so the surface still has detail when a vehicle is sitting in it.
-    // On the horizon lava sea, fade out this sub-pixel 6.3x octave past 80..140 m to skip 4 sin hashes.
+    // On the horizon lava sea, fade out this sub-pixel 6.3x octave past 80..140 m to skip 4 sin hashes; test distSq before sqrt.
     const c = o.far
       ? Fn(() => {
         const out = float(0.5).toVar()
-        If(distance.lessThan(140), () => {
+        If(distSq.lessThan(19600), () => {
           const n63 = noise(q.mul(6.3).sub(offset.mul(1.7)))
-          If(distance.lessThanEqual(80), () => {
+          If(distSq.lessThanEqual(6400), () => {
             out.assign(n63)
           }).Else(() => {
-            out.assign(mix(float(0.5), n63, invHermite(distance, 80, 1 / 60)))
+            out.assign(mix(float(0.5), n63, invHermite(distSq.sqrt(), 80, 1 / 60)))
           })
         })
         return out
@@ -518,15 +518,26 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const maxRim = max(rim, hullRim).toVar()
     const crustMix = skin.mul(float(1).sub(maxRim))
 
-    // The melt's colour by temperature: dull red where it has cooled, the molten colour in the
-    // body, yellow white only in the hottest threads and upwellings.
+    // The melt's colour by temperature: disjoint ramps [0,0.34], [0.34,0.62], [0.62,0.86], [0.88,1.0]
+    // evaluate only the single active interval instead of all 4 Hermites and 4 vec3 mixes per pixel.
     const heat = max(max(melt, bubble.mul(0.95)), maxRim).clamp(0, 1).toVar()
     const hStep = (lo: number, invSpan: number) => {
       const t = (lo === 0 ? heat.mul(invSpan) : heat.sub(lo).mul(invSpan)).clamp(0, 1).toVar()
       return t.mul(t).mul(float(3).sub(t.mul(2)))
     }
-    const body = mix(mix(mix(hotCol.mul(0.1), hotCol.mul(0.5), hStep(0, 1 / 0.34)), hotCol, hStep(0.34, 1 / 0.28)), amberCol, hStep(0.62, 1 / 0.24))
-    const lit = mix(body, whiteCol, max(hStep(0.88, 1 / 0.12).mul(0.8), hullCore.mul(0.9))).toVar()
+    const lit = vec3(amberCol).toVar()
+    If(heat.lessThan(0.34), () => {
+      lit.assign(hotCol.mul(hStep(0, 1 / 0.34).mul(0.4).add(0.1)))
+    }).ElseIf(heat.lessThan(0.62), () => {
+      lit.assign(hotCol.mul(hStep(0.34, 1 / 0.28).mul(0.5).add(0.5)))
+    }).ElseIf(heat.lessThan(0.86), () => {
+      lit.assign(mix(hotCol, amberCol, hStep(0.62, 1 / 0.24)))
+    })
+    If(heat.greaterThan(0.88).or(hullCore.greaterThan(0.001)), () => {
+      const wMix = float(0).toVar()
+      If(heat.greaterThan(0.88), () => { wMix.assign(hStep(0.88, 1 / 0.12).mul(0.8)) })
+      lit.assign(mix(lit, whiteCol, max(wMix, hullCore.mul(0.9))))
+    })
     // Skip crust ember noise + pow(5) on open glowing melt pixels where crustMix is 0.
     const out = vec3(lit).toVar()
     const cm = crustMix.toVar()
