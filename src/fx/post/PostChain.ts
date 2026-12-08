@@ -254,6 +254,10 @@ interface Built {
   /** Both blur passes sleep when the lens is wholly in air. */
   focusHorizontal: N | null
   focusTex: N | null
+  /** Volumetric fog march and bilateral filters: sleep underwater, on airless worlds, or when faded out. */
+  fogMarched: N | null
+  fogAveraged: N | null
+  fogVolume: N | null
   /** Ambient occlusion and contact shadow nodes, for their live settings. */
   aoNode: N | null
   sssNode: N | null
@@ -720,8 +724,8 @@ export class PostChain {
     const focusAmount = spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
     u.optics.value = effects ? submergedOptics(lens?.kind, lens?.depth ?? 0) * underwaterOptics.value * fade : 0
     u.focus.value = focusAmount
-    // Volumetric fog is light through air: gone with the lens in water or lava, as the sun rays are.
-    u.fog.value = spec.fogSteps > 0 ? volumetricFogAmount(1, fade, cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0) : 0
+    // Volumetric fog is light through air: gone with the lens in water or lava, or on airless worlds.
+    u.fog.value = spec.fogSteps > 0 && air > 0 ? volumetricFogAmount(1, fade, cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0) : 0
     u.focusSplit.value = cover === 'split' ? 1 : 0
     const focusNear = P.postUnderwaterFocusNear.value
     const focusFar = Math.max(P.postUnderwaterFocusFar.value, focusNear + 1)
@@ -761,16 +765,20 @@ export class PostChain {
     const built = b
     const sunLit = sunVis > 0.001
     const debugView = Math.round(P.postDebug.value)
-    if (built.maskTex) built.maskTex.autoUpdate = sunLit && (shaftAmount > 0 || debugView === 3)
-    if (built.sunSeenTex) built.sunSeenTex.autoUpdate = sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3)
-    if (built.raysTex) built.raysTex.autoUpdate = sunLit && shaftAmount > 0
-    if (built.raysFirstTex) built.raysFirstTex.autoUpdate = sunLit && shaftAmount > 0
+    updateFocusPass(built.maskTex, sunLit && (shaftAmount > 0 || debugView === 3) ? 1 : 0)
+    updateFocusPass(built.sunSeenTex, sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0)
+    updateFocusPass(built.raysTex, sunLit && shaftAmount > 0 ? 1 : 0)
+    updateFocusPass(built.raysFirstTex, sunLit && shaftAmount > 0 ? 1 : 0)
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
     // The active and manually pinned levels prepare through ordinary covered draws.
     // Only neighbouring presets necessarily pass through renderCovered.
     const focusPassStrength = this.covered ? 1 : focusAmount
     updateFocusPass(built.focusHorizontal, focusPassStrength)
     updateFocusPass(built.focusTex, focusPassStrength)
+    const fogPassStrength = this.covered ? 1 : u.fog.value
+    updateFocusPass(built.fogMarched, fogPassStrength)
+    updateFocusPass(built.fogAveraged, fogPassStrength)
+    updateFocusPass(built.fogVolume, fogPassStrength)
     this.setVolumetricCloudsActive(built.clouds)
     this.drewGraph = true
     try {
@@ -980,6 +988,7 @@ export class PostChain {
     const xrEnabled = renderer.xr?.enabled
     const maskUpdate = graph.maskTex?.autoUpdate
     const raysUpdate = graph.raysTex?.autoUpdate
+    const raysFirstUpdate = graph.raysFirstTex?.autoUpdate
     const seenUpdate = graph.sunSeenTex?.autoUpdate
     // Drawn here so its pipeline exists before the first dive, whatever the lens is in now.
     const horizontalUpdate = graph.focusHorizontal?.autoUpdate
@@ -987,9 +996,17 @@ export class PostChain {
     const focusUpdate = graph.focusTex?.autoUpdate
     const focusStrength = this.u.focus.value
     if (graph.focusTex) { graph.focusTex.autoUpdate = true; this.u.focus.value = 1 }
+    const fogMarchedUpdate = graph.fogMarched?.autoUpdate
+    const fogAveragedUpdate = graph.fogAveraged?.autoUpdate
+    const fogVolumeUpdate = graph.fogVolume?.autoUpdate
+    const fogStrength = this.u.fog.value
+    if (graph.fogMarched) { graph.fogMarched.autoUpdate = true; this.u.fog.value = 1 }
+    if (graph.fogAveraged) graph.fogAveraged.autoUpdate = true
+    if (graph.fogVolume) graph.fogVolume.autoUpdate = true
     if (graph.maskTex) graph.maskTex.autoUpdate = true
     if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = true
     if (graph.raysTex) graph.raysTex.autoUpdate = true
+    if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = true
     let drew = false
     try {
       this.setVolumetricCloudsActive(graph.clouds)
@@ -1012,9 +1029,13 @@ export class PostChain {
       this.setVolumetricCloudsActive(clouds)
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
+      if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = raysFirstUpdate
       if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
       if (graph.focusHorizontal) graph.focusHorizontal.autoUpdate = horizontalUpdate
       if (graph.focusTex) { graph.focusTex.autoUpdate = focusUpdate; this.u.focus.value = focusStrength }
+      if (graph.fogMarched) { graph.fogMarched.autoUpdate = fogMarchedUpdate; this.u.fog.value = fogStrength }
+      if (graph.fogAveraged) graph.fogAveraged.autoUpdate = fogAveragedUpdate
+      if (graph.fogVolume) graph.fogVolume.autoUpdate = fogVolumeUpdate
       if (active) {
         // A same-graph draw can contain parked actors. Discard its history before gameplay.
         graph.cloudHistory?.resetHistory()
@@ -1266,6 +1287,9 @@ export class PostChain {
     let sunSeenRef: N = null
     let horizontalRef: N = null
     let focusRef: N = null
+    let fogMarchedRef: N = null
+    let fogAveragedRef: N = null
+    let fogVolumeRef: N = null
     // The volumetric cloud layer when it runs (its alpha is cover), for the shaft mask.
     let cloudCover: N = null
     const isTaau = aaMode === 1 || aaMode === 3
@@ -1570,12 +1594,18 @@ export class PostChain {
       averaged.renderTarget!.texture.name = 'Fog radiance and opacity, filtered'
       volume.renderTarget!.texture.name = 'Fog radiance and opacity, smoothed'
       disposables.push(marched, averaged, volume)
+      fogMarchedRef = marched; fogAveragedRef = averaged; fogVolumeRef = volume
       // At a surface the fog stops per pixel at the waterline, as the clouds do.
+      // Uniform-guard against u.fog <= 0.001 so sleeping fog passes are never read stale and skip screenMedium + 5 depth taps.
       const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
-      const visibility = float(1).sub(screenMedium(uv(), u.projInv, u.camWorld, wholeLens))
       const compositeMist = Fn(([inHdr]: [N]) => {
-        const mist = sampleCompositeFog(volume, depth, u.projInv, visibility).toVar()
-        return inHdr.mul(float(1).sub(mist.a)).add(mist.rgb)
+        const out = vec3(inHdr).toVar()
+        If(u.fog.greaterThan(0.001), () => {
+          const visibility = float(1).sub(screenMedium(uv(), u.projInv, u.camWorld, wholeLens))
+          const mist = sampleCompositeFog(volume, depth, u.projInv, visibility).toVar()
+          out.assign(inHdr.mul(float(1).sub(mist.a)).add(mist.rgb))
+        })
+        return out
       })
       hdr = compositeMist(hdr)
     }
@@ -2194,7 +2224,7 @@ export class PostChain {
     registerCoveredPassNode(pipeline)
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, cloudHistory, clouds: cloudsOn, scenePass: scenePass as never }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, cloudHistory, clouds: cloudsOn, scenePass: scenePass as never }
   }
 }
 

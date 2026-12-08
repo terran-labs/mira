@@ -44,8 +44,8 @@
  */
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
 import {
-  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, pow, renderGroup, rtt, screenCoordinate,
-  texture, uniform, uv, vec2, vec3, vec4,
+  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, renderGroup, rtt, screenCoordinate,
+  texture, uniform, uniformArray, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { nightAmount } from '../../world/sky/skyMath'
@@ -220,11 +220,17 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
         If(allSky, () => {
           out.assign(quick.mul(visibility))
         }).Else(() => {
-          // Sky samples (d >= 0.99995) always clamp to reach: skip getViewPosition mat4*vec4 + length().
+          // Sky samples (d >= 0.99995) and distant geometry (vSq >= reach^2) always clamp to reach:
+          // skip getViewPosition on sky and skip sqrt() on all distant terrain/ocean past reach.
+          const reachSq = reach.mul(reach).toVar()
           const within = (at: N, d: N): N => Fn(() => {
             const dist = reach.toVar()
             If(d.lessThan(0.99995), () => {
-              dist.assign(getViewPosition(at, d, projInv).length().min(reach))
+              const v = getViewPosition(at, d, projInv).toVar()
+              const vSq = dot(v, v).toVar()
+              If(vSq.lessThan(reachSq), () => {
+                dist.assign(vSq.sqrt())
+              })
             })
             return dist
           })()
@@ -289,6 +295,8 @@ export function volumetricFog(
     trough: 1, troughMost: FOG_SHADE_MOST, rays: 0, open: 1, phaseCap: FOG_PHASE_CAP, near: 1, tint: new Vector3(1, 1, 1),
     g: 0, invPeak: 1, sea: 0, hazeDensity: 0, hazeInvHeight: 1 / 70, valleySlope: -1 / 12, invR: 0, radius: 1e6,
   }
+  const stepShareValues = Array.from({ length: marchSteps }, (_, i) => (i + 1) / marchSteps)
+  let lastNearForShares = 1
   const sync = (frame?: { renderId?: number }) => {
     const id = frame?.renderId ?? -2
     if (id === syncedRender) return
@@ -320,7 +328,13 @@ export function volumetricFog(
     paramsState.rays = Math.min(1, Math.max(0, look.rays))
     paramsState.open = Math.min(1, Math.max(0, look.open))
     paramsState.phaseCap = Math.min(FOG_PHASE_CAP, Math.max(0.05, look.phaseCap))
-    paramsState.near = Math.min(3, Math.max(1, postVolumetricFogNear.value))
+    const nearVal = Math.min(3, Math.max(1, postVolumetricFogNear.value))
+    paramsState.near = nearVal
+    if (nearVal !== lastNearForShares) {
+      lastNearForShares = nearVal
+      const invSteps = 1 / marchSteps
+      for (let i = 0; i < marchSteps; i++) stepShareValues[i] = Math.pow((i + 1) * invSteps, nearVal)
+    }
     paramsState.tint.set(look.tint[0], look.tint[1], look.tint[2])
     const gv = Math.max(-0.95, Math.min(0.95, postVolumetricFogAnisotropy.value + look.forward))
     paramsState.g = gv
@@ -357,7 +371,7 @@ export function volumetricFog(
   const fill = synced(1, () => paramsState.fill)
   const g = synced(0, () => paramsState.g)
   const invPeak = synced(1, () => paramsState.invPeak)
-  const near = synced(1, () => paramsState.near)
+  const stepSharesNode: N = (uniformArray(stepShareValues, 'float') as N).setGroup(renderGroup).onRenderUpdate((frame: { renderId?: number }) => { sync(frame); return stepShareValues })
   const tint = synced(paramsState.tint, () => paramsState.tint)
   const sea = synced(0, () => paramsState.sea)
   // The scene's own height haze, as its fog node reads it (weather/fog.ts hazeNow).
@@ -432,10 +446,10 @@ export function volumetricFog(
       // Step boundaries at end * (i / steps) ^ near: short steps by the camera, long ones far off.
       // Each step is sampled at a point inside it that differs from pixel to pixel.
       const offset = marchOffset().toVar()
-      const from = float(0).toVar(), index = float(0).toVar()
-      Loop(marchSteps, () => {
-        index.addAssign(1)
-        const to = end.mul(pow(index.mul(1 / marchSteps), near)).toVar()
+      const from = float(0).toVar()
+      // Precomputed CPU step shares eliminate marchSteps (16-24) GPU pow() calls per pixel.
+      Loop({ start: 0, end: marchSteps, type: 'int' }, ({ i }: N) => {
+        const to = end.mul(stepSharesNode.element(i)).toVar()
         const step = to.sub(from).toVar()
         const distance = from.add(step.mul(offset)).toVar()
         // Where this step stands in the world the shadow maps were drawn in. A round planet is
@@ -527,7 +541,7 @@ export function volumetricFog(
           })
         })
         if (banks && banksActive && negInvBankHeight) {
-          If(banksActive, () => {
+          If(banksActive.and(banks.weights.y.greaterThan(1e-5).or(above.mul(negInvBankHeight).greaterThan(-12))), () => {
             const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0)).toVar()
             const w1 = banks.weights.x.mul(bank.r).toVar()
             If(w1.greaterThan(1e-5), () => {
