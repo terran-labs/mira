@@ -106,7 +106,8 @@ void main() {
   vec2 px = vec2(gl_FragCoord.x - uOrigin.x, uTarget.y - (gl_FragCoord.y - uOrigin.y));
   // Deep space as on the icon: a blue haze around the mark, near black at the corners.
   float far = length((px - uBox.xy) / max(uTarget.x, uTarget.y));
-  vec3 c = mix(vec3(0.075, 0.12, 0.22), vec3(0.012, 0.022, 0.045), smoothstep(0.0, 0.75, far));
+  float farT = clamp(far * (4.0 / 3.0), 0.0, 1.0);
+  vec3 c = mix(vec3(0.075, 0.12, 0.22), vec3(0.012, 0.022, 0.045), farT * farT * (3.0 - 2.0 * farT));
   vec2 cell = floor(px / max(2.0, uBox.z * 0.012));
   float star = step(0.9965, hash(vec3(cell, uSeed)));
   if (star > 0.0) {
@@ -151,7 +152,8 @@ void main() {
   float falloff = exp(-1.8 * d) * (1.0 - d * d * (3.0 - 2.0 * d));
   float a = clamp(uStrength * falloff * mix(0.3, 1.0, b), 0.0, 1.0) * uOpacity;
   // Warm corona with blue highlights near the letters, warming toward the outer edge.
-  vec3 c = mix(mix(uGlow, vec3(0.5607843, 0.8901961, 1.0), 0.25), uGlowEdge, smoothstep(0.0, 0.6, d));
+  float dt = clamp(d * (1.0 / 0.6), 0.0, 1.0);
+  vec3 c = mix(mix(uGlow, vec3(0.5607843, 0.8901961, 1.0), 0.25), uGlowEdge, dt * dt * (3.0 - 2.0 * dt));
   color = vec4(c * a, a);
 }`
 
