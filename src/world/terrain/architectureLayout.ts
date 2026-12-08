@@ -467,7 +467,7 @@ function shapeApron(data: TerrainData, site: ArchitecturePlacement | MonumentPla
       const along = Math.abs(dx * site.dirX + dz * site.dirZ)
       const across = Math.abs(dx * site.dirZ - dz * site.dirX)
       const blend = typeof site.kind === "number"
-        ? 1 - smoothstep(site.radius * 0.6, reach, Math.hypot(dx, dz))
+        ? 1 - smoothstep(site.radius * 0.6, reach, Math.sqrt(dx * dx + dz * dz))
         : (1 - smoothstep(site.radius, reach, along)) * (1 - smoothstep(5, 13, across))
       const period = resolution - 1
       const row = (iz + period) % period, col = (ix + period) % period

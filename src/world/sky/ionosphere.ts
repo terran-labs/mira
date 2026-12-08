@@ -484,7 +484,7 @@ export function ionoMarch(dir: readonly [number, number, number], altitude: numb
   out.evaluations = 0
   if (!(s.gain > 0.001) || s.layers < 1) return out
   const R = s.radius, rc = R + altitude, mu = dir[1], thick = s.top - s.base, invThick = 1 / thick
-  const horizontal = Math.hypot(dir[0], dir[2]), inv = 1 / Math.max(horizontal, 1e-5)
+  const horizontal = Math.sqrt(dir[0] * dir[0] + dir[2] * dir[2]), inv = 1 / Math.max(horizontal, 1e-5)
   const hx = dir[0] * inv, hz = dir[2] * inv
   const toward = hx * s.poleHeading[0] + hz * s.poleHeading[1]
   const impact = rc * horizontal

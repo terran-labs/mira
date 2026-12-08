@@ -233,7 +233,8 @@ export function buildCaveHoodGeometry(
 
       // Outer hillside rock hood vertices with compact portal shoulders buried into the slope
       const backButtress = 1 - smoothstep(0.35, 0.95, rt)
-      const sideFlare = Math.pow(1 - sinA, 2.0) * 5.0 * backButtress
+      const oneMinusSinA = 1 - sinA
+      const sideFlare = oneMinusSinA * oneMinusSinA * 5.0 * backButtress
       const oCrag = caveReliefNoise(cosA * 1.9 + rt * 1.4 + 3.1, sinA * 1.7, rt * 1.8, cave.seed + 13)
       const wThick = cave.wallThick * outerThickScale + sideFlare
       const ox = cosA * (cave.halfWidth + wThick + oCrag * 0.9 * (isFoot ? 0.4 : 1))

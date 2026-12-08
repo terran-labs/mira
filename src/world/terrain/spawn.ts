@@ -8,12 +8,13 @@ const SPACING = 7
 // fill outward so a small room stays together and every slot clears the bank.
 const arrivalSlots: { x: number; z: number }[] = []
 const usableRadius = SPAWN_FLAT_RADIUS - 6
+const usableRadiusSq = usableRadius * usableRadius
 const rowHeight = SPACING * Math.sqrt(3) / 2
 for (let row = -Math.floor(usableRadius / rowHeight); row <= Math.floor(usableRadius / rowHeight); row++) {
   for (let col = -Math.ceil(usableRadius / SPACING); col <= Math.ceil(usableRadius / SPACING); col++) {
     const x = (col + Math.abs(row % 2) / 2) * SPACING
     const z = row * rowHeight
-    if (Math.hypot(x, z) <= usableRadius) arrivalSlots.push({ x, z })
+    if (x * x + z * z <= usableRadiusSq) arrivalSlots.push({ x, z })
   }
 }
 arrivalSlots.sort((a, b) => (a.x * a.x + a.z * a.z) - (b.x * b.x + b.z * b.z))
@@ -97,7 +98,9 @@ export interface MaterializationSpotOptions {
 
 /** Horizontal distance on XZ, respecting wrapping worlds when `wrapSize > 0`. */
 export function flatDistXZ(ax: number, az: number, bx: number, bz: number, wrapSize = 0): number {
-  return wrapSize > 0 ? wrapDistance(ax, az, bx, bz, wrapSize) : Math.hypot(ax - bx, az - bz)
+  if (wrapSize > 0) return wrapDistance(ax, az, bx, bz, wrapSize)
+  const dx = ax - bx, dz = az - bz
+  return Math.sqrt(dx * dx + dz * dz)
 }
 
 function withinDistXZ(ax: number, az: number, bx: number, bz: number, radius: number, wrapSize: number): boolean {

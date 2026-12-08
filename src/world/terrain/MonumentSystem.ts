@@ -333,7 +333,7 @@ export class Monument implements System {
       const height = site.y + shape.position[i + 1] - this.sampler.heightAt(x, z)
       // Keep the engraved courtyard readable. Soil creeps across its outer paving.
       const edge = typeof site.kind === "number" && shape.normal[i + 1] > 0.8
-        ? THREE.MathUtils.smoothstep(Math.hypot(lx, lz), site.radius * 0.52, site.radius * 0.9) : 1
+        ? THREE.MathUtils.smoothstep(Math.sqrt(lx * lx + lz * lz), site.radius * 0.52, site.radius * 0.9) : 1
       const contact = edge * (1 - THREE.MathUtils.smoothstep(height, 0, 1.2))
       if (contact === 0) continue
       shape.color[i] = THREE.MathUtils.lerp(shape.color[i], soil.r, contact)
