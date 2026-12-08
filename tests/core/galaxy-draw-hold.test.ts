@@ -4,6 +4,8 @@ import { Game } from '../../src/core/Game'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
 import { lobbyVehiclePreload } from '../../src/core/quality'
 import { defaultForChannel } from '../../shared/params'
+import { drawLobbyLook } from '../../src/core/lobbyWarm'
+import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
 
 afterEach(() => {
   lobbyVehiclePreload.value = lobbyVehiclePreload.def.default
@@ -131,6 +133,23 @@ it('leaves vehicle work under cover when the driver lacks parallel compilation',
   expect(system.warmCovered).not.toHaveBeenCalled()
   expect(game.renderer.render).not.toHaveBeenCalled()
   expect(game.confirmedVehicleLooks().size).toBe(0)
+})
+
+it('draws the real hover plume beyond the water plane before a swap, even if the parked craft was prepared on dry land', () => {
+  const scene = new Scene(), plume = new Mesh(), beyond = new Mesh(), hiddenGear = new Mesh()
+  scene.add(plume)
+  plume.add(hiddenGear)
+  const detach = attachWaterHalf(plume, beyond, 0, 10)
+  beyond.visible = hiddenGear.visible = false
+  try {
+    drawLobbyLook(scene, plume, [], () => {
+      expect(beyond.visible).toBe(true)
+      expect(beyond.frustumCulled).toBe(false)
+      expect(hiddenGear.visible).toBe(false)
+    })
+    expect(beyond.visible).toBe(false)
+    expect(beyond.frustumCulled).toBe(true)
+  } finally { detach() }
 })
 
 it('prepares a real idle look while the first world pipelines are pending and confirms it only after readiness', async () => {

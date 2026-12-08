@@ -20,14 +20,23 @@ export function tracksLobbyLook(root?: Object3D, parts: readonly Object3D[] = []
 export function drawLobbyLook(scene: Object3D, root: Object3D | undefined, parts: readonly Object3D[], draw: () => void): void {
   const keep = new Set<Object3D>()
   const unculled: Object3D[] = []
+  const waterHalves: Object3D[] = []
   const include = (object: Object3D) => {
     keep.add(object)
     if (object.frustumCulled) { unculled.push(object); object.frustumCulled = false }
+    // The real far-side plume can first become visible after swapping to a craft
+    // near water, even if its body was prepared on a dry planet or above the sea.
+    if (object.userData.splitAcrossWater) for (const child of object.children) {
+      if (child.userData.splitAcrossWater && !child.visible) {
+        waterHalves.push(child)
+        child.visible = true
+      }
+    }
   }
-  root?.traverseVisible(include)
-  for (const part of parts) part.traverseVisible(include)
   const masked: Object3D[] = [], masks: number[] = []
   try {
+    root?.traverseVisible(include)
+    for (const part of parts) part.traverseVisible(include)
     scene.traverseVisible(object => {
       if (!('material' in object) || keep.has(object) || !object.layers.mask) return
       masked.push(object); masks.push(object.layers.mask)
@@ -37,6 +46,7 @@ export function drawLobbyLook(scene: Object3D, root: Object3D | undefined, parts
   } finally {
     for (let i = 0; i < masked.length; ++i) masked[i].layers.mask = masks[i]
     for (const object of unculled) object.frustumCulled = true
+    for (const half of waterHalves) half.visible = false
   }
 }
 
