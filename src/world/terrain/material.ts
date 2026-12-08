@@ -22,7 +22,11 @@ import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { defineParam, params } from '../../../shared/params'
-import { alpineRoadLook } from '../../../shared/previewParams'
+import { alpineRoadLook, terrainMacroNormalsAA } from '../../../shared/previewParams'
+import {
+  BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
+  STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
+} from './macroRelief'
 import { daylightAt } from '../sky/terminatorNodes'
 import { SNOW_SHARE, SNOW_TINT, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -515,6 +519,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uAccent = uniform(terrainAccent.value)
   const uRelief = uniform(terrainRelief.value)
   const uCliffRelief = uniform(terrainCliffRelief.value)
+  /** Far rock relief and specular anti-aliasing (issue 431, macroRelief.ts): 1 on, 0 the ground as shipped. */
+  const uFarRelief = uniform(terrainMacroNormalsAA.value > 0 ? 1 : 0)
   // Blend widths are uniforms: moving a slider never compiles a shader.
   const uBlend = uniform(terrainBlendWidth.value)
   const uBlendParams = uniform(new THREE.Vector4(0.16, 1 / 0.22, 2, 1 / 6))
@@ -1562,11 +1568,25 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return s
   })().toVar()
 
+  /**
+   * Specular anti-aliasing (macroRelief.ts widenedRoughness): the roughness widened by what one
+   * pixel spans of the finished shading normal. `normalView` here, outside the normal's own
+   * build, is that finished normal. A glint (`sharp`) is meant to be a point and is left alone.
+   * With the preview off the roughness passes through untouched.
+   */
+  const steadyHighlight = (roughness: GroundNode, sharp?: GroundNode): GroundNode => {
+    const nx = normalView.dFdx(), ny = normalView.dFdy()
+    let kernel: GroundNode = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_GAIN).min(SPECULAR_AA_CAP)
+    if (sharp) kernel = kernel.mul(float(1).sub(sharp.clamp(0, 1)))
+    const r = float(roughness).toVar()
+    const alpha = r.mul(r)
+    return select(uFarRelief.greaterThan(0.5), alpha.mul(alpha).add(kernel).sqrt().sqrt().min(1), r)
+  }
   const buildRoughness = () => {
     const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
     const wetted = (r: GroundNode): GroundNode => mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
-    if (!rich) return wetted(plain.sub(gloss))
+    if (!rich) return steadyHighlight(wetted(plain.sub(gloss)))
     const shoreGloss = Fn(() => {
       const g = float(0).toVar()
       If(glow.greaterThan(0.001).and(aboveSea.lessThan(12)), () => {
@@ -1600,7 +1620,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return z
     })()
-    return wetted(mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08))
+    return steadyHighlight(wetted(mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08)), spark)
   }
 
   const buildNormal = (richSurface: boolean) => Fn(() => {
@@ -1697,6 +1717,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         height.addAssign(cliffH.mul(cliffAmount).mul(cliffFade).mul(2.4))
       })
     })
+    // Far relief (issue 431, macroRelief.ts): past the reach of the grain above, steep rock keeps its
+    // ledges and crags out to MACRO_TO, from the two slow fields the colour already computed. It fades in
+    // as the close relief fades out, with the rock mask (so level ground and roads stay clean), and each
+    // part leaves before it is finer than a pixel.
+    If(uFarRelief.greaterThan(0.5).and(dist.greaterThan(MACRO_FROM)).and(dist.lessThan(MACRO_TO)).and(cliffAmount.greaterThan(0.01)), () => {
+      const share = hermite(dist, MACRO_FROM, 1 / (MACRO_FULL - MACRO_FROM)).mul(invHermite(dist, MACRO_FADE, 1 / (MACRO_TO - MACRO_FADE)))
+      const strata = sin(p.y.mul(STRATA_RATE).add(bigN.mul(STRATA_BIG)).add(midN.mul(STRATA_MID))).abs().mul(STRATA_HEIGHT).mul(resolved(STRATA_FREQUENCY))
+      const crags = midN.mul(CRAG_HEIGHT).add(bigN.mul(BUTTRESS_HEIGHT)).mul(resolved(CRAG_FREQUENCY))
+      height.addAssign(strata.add(crags).mul(cliffAmount).mul(float(1).sub(paved)).mul(share).mul(MACRO_GAIN))
+    })
     const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief).toVar()
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
@@ -1756,6 +1786,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const stopMaterialSettings = params.onChange((id) => {
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
+    if (id === terrainMacroNormalsAA.def.id) { uFarRelief.value = terrainMacroNormalsAA.value > 0 ? 1 : 0; return }
     if (id === terrainBlendWidth.def.id) { uBlend.value = terrainBlendWidth.value; applyBlendAndSnow(); return }
     if (id === terrainScree.def.id) { uScree.value = terrainScree.value; return }
     if (id === terrainPadFeather.def.id || id === terrainPadShoulder.def.id) { applyPadEdge(); return }
