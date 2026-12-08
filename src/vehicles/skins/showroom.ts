@@ -726,23 +726,21 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     const cr = cr0.mul(w0).add(cr1.mul(w1)).add(cr2.mul(w2)).toVar()
     const em = em0.mul(w0).add(em1.mul(w1)).add(em2.mul(w2)).toVar()
     const ct = ct0.mul(w0).add(ct1.mul(w1)).add(ct2.mul(w2)).toVar()
-    const vCF: N = vec4(cr.xyz, ct.z).toVarying('vShowCF')
-    color = vCF.xyz
-    flake = vCF.w
+    color = cr.xyz
+    flake = ct.z
     flip = flake
     hasEmission = true
-    emission = em.xyz.toVarying('vShowEmit')
-    const vMat: N = vec4(cr.w, em.w, ct.x, ct.y).toVarying('vShowMat')
-    metalness = vMat.y
-    coat = vMat.z
-    coatRoughness = vMat.w
+    emission = em.xyz
+    metalness = em.w
+    coat = ct.x
+    coatRoughness = ct.y
     if (hasScale) {
       const sc0 = uniform(scMats[0]).onObjectUpdate(() => scMats[0])
       const sc1 = uniform(scMats[1]).onObjectUpdate(() => scMats[1])
       const sc2 = uniform(scMats[2]).onObjectUpdate(() => scMats[2])
-      const vScale: N = sc0.mul(w0).add(sc1.mul(w1)).add(sc2.mul(w2)).toVarying('vShowScale')
+      const sc: N = sc0.mul(w0).add(sc1.mul(w1)).add(sc2.mul(w2)).toVar()
       const { size, invSize, depth } = paintControls()
-      const cellV: N = vScale.x, invCellV: N = vScale.y, reliefV: N = vScale.z, leanV: N = vScale.w
+      const cellV: N = sc.x, invCellV: N = sc.y, reliefV: N = sc.z, leanV: N = sc.w
       const spanV: N = size.mul(cellV), invSpanV: N = invSize.mul(invCellV)
       const fpSqV: N = posFwSq!.mul(invSpanV.mul(invSpanV)).toVar()
       const scaleOut: N = Fn(() => {
@@ -761,11 +759,11 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       })().toVar()
       height = scaleOut.x
       lit = scaleOut.y
-      roughness = vMat.x.add(scaleOut.z)
+      roughness = cr.w.add(scaleOut.z)
       heights.set('palette', height)
       scales.set('palette', { height, lit, fade: float(1) })
     } else {
-      roughness = vMat.x
+      roughness = cr.w
     }
   } else {
   sources.forEach((source, i) => {
