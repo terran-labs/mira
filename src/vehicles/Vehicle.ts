@@ -1,4 +1,5 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
+import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
 import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
@@ -295,6 +296,8 @@ export abstract class Vehicle implements System {
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
     this.object.userData.vehicleHeat=this.liquidState
     this.object.userData.rigidCurveRoot = true
+    // Walked for the curve only when a part or material under it changes (curve.ts markWatchedCurveTree).
+    markWatchedCurveTree(this.object)
     this.object.userData.vehicleColors=this.liveColors
     // How the grass reads this vehicle (src/world/terrain/groundcover.ts): what it is and
     // how it touches the ground. A function, so a userData copy (JSON) leaves it out.

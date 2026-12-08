@@ -483,6 +483,82 @@ export interface CurveNodeLike {
   material?: Material | Material[]
   frustumCulled?: boolean
   userData: Record<string, unknown>
+  addEventListener?(type: string, listener: () => void): void
+}
+
+/**
+ * Mark a subtree that changes at run time but seldom: a vehicle, whose materials change with its
+ * shading tier, detail model, gear pose or arrival look, and which gains parts. It is walked in
+ * full only when something under it changed, so its materials are bent and its culling set on
+ * the frame the change shows, and every other frame only a flat list of its drawn nodes is
+ * checked. Nothing has to report a change:
+ * - a node added to or removed from it fires three's childadded or childremoved on its parent,
+ *   which every node in the subtree listens to after a walk (add, attach, remove and clear all
+ *   fire them);
+ * - a material swapped on a node, or a culling flag set back, is seen by comparing each drawn
+ *   node with what the last walk left (an array of materials element by element).
+ */
+export function markWatchedCurveTree(root: { userData: Record<string, unknown> }): void {
+  root.userData.watchedCurveTree = true
+}
+
+interface CurveWatch {
+  /** Every node with a material, as the last walk left it, and that material (a copy for an array). */
+  nodes: CurveNodeLike[]
+  materials: (Material | Material[] | undefined)[]
+  round: boolean
+  dirty: boolean
+  readonly markDirty: () => void
+}
+const watches = new WeakMap<object, CurveWatch>()
+const listening = new WeakSet<object>()
+/** For tests and diagnostics: full walks of watched subtrees, and frames one was found unchanged. */
+export const curveWatchCounts = { walks: 0, skips: 0 }
+
+/** Whether a watched subtree is exactly as its last walk left it, for this `round`. */
+function watchSteady(w: CurveWatch, round: boolean): boolean {
+  if (w.dirty || w.round !== round) return false
+  const nodes = w.nodes, materials = w.materials
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i], m = n.material, was = materials[i]
+    if (m !== was) {
+      if (!Array.isArray(m) || !Array.isArray(was) || m.length !== was.length) return false
+      for (let k = 0; k < m.length; k++) if (m[k] !== was[k]) return false
+    }
+    // The walk turns culling off on a round world and back on a flat one; anything that undid it needs another.
+    if (round ? n.frustumCulled === true : n.userData.flatCulled === true) return false
+  }
+  return true
+}
+
+/** The per-node work of walkCurve, which also records the subtree for its watch. */
+function walkWatched(node: CurveNodeLike, round: boolean, skip: ((node: unknown) => boolean) | undefined, w: CurveWatch): number {
+  if (skip?.(node)) return 0
+  if (!listening.has(node) && node.addEventListener) {
+    listening.add(node)
+    node.addEventListener('childadded', w.markDirty)
+    node.addEventListener('childremoved', w.markDirty)
+  }
+  let visited = 1
+  const u = node.userData, m = node.material
+  if (m) {
+    if (round) {
+      if (Array.isArray(m)) {
+        for (let i = 0; i < m.length; i++) applyCurve(m[i])
+      } else {
+        applyCurve(m)
+      }
+    }
+    if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+    else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
+    w.nodes.push(node)
+    w.materials.push(Array.isArray(m) ? m.slice() : m)
+  }
+  const children = node.children
+  if (children) {
+    for (let i = 0; i < children.length; i++) visited += walkWatched(children[i], round, skip, w)
+  }
+  return visited
 }
 
 /**
@@ -499,6 +575,17 @@ export function markStaticCurveTree(group: { userData: Record<string, unknown> }
 function walkCurve(node: CurveNodeLike, round: boolean, skip?: (node: unknown) => boolean): number {
   if (skip?.(node)) return 0
   const u = node.userData
+  if (u.watchedCurveTree === true) {
+    let w = watches.get(node)
+    if (w && watchSteady(w, round)) { curveWatchCounts.skips++; return 0 }
+    if (!w) {
+      const watch: CurveWatch = { nodes: [], materials: [], round, dirty: false, markDirty: () => { watch.dirty = true } }
+      watches.set(node, w = watch)
+    }
+    w.nodes.length = 0; w.materials.length = 0; w.dirty = false; w.round = round
+    curveWatchCounts.walks++
+    return walkWatched(node, round, skip, w)
+  }
   const ver = typeof u.curveVersion === 'number' ? u.curveVersion : 0
   if (u.staticCurveTree === true && u.curveSyncedRound === round && u.curveSyncedVersion === ver) {
     return 0
