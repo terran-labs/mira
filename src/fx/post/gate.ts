@@ -95,3 +95,36 @@ export function lowSunAmount(sunY: number): number {
   const t = (sunY - 0.08) * INV_LOW_SUN_SPAN
   return 1 - t * t * (3 - 2 * t)
 }
+
+/** How a graph anti-aliases its scene and at what share of the canvas it draws it. */
+export interface Antialiasing {
+  /** 0 none, 1 temporal upscaling, 2 edge smoothing, 3 the level's own upscaler (post.taauPreset). */
+  aaMode: number
+  /** The scene's render scale, each way: 1 the whole canvas. */
+  taauScale: number
+  /** A temporal pass runs. */
+  temporalOn: boolean
+}
+
+/**
+ * The anti-aliasing of a graph. `effects` is whether its tier draws effects; `shedOfEffects` that
+ * it is a level's effects shed by the governor (tier 'base' on a level whose own tier draws them).
+ *
+ * A shed keeps the level's anti-aliasing and render scale (issue 445). They used to go with the
+ * effects: a phone drawing its scene at 0.75 of the canvas through the upscaler was sent, by the
+ * very step meant to relieve it, to the whole canvas with no anti-aliasing at all: 78% more pixels
+ * shaded, and every edge a staircase. A shed must never shade more pixels than what it sheds from.
+ */
+export function antialiasFor(input: { effects: boolean; shedOfEffects: boolean; debug: number; aaMode: number; temporal: boolean; taauPreset: boolean; taauScale: number }): Antialiasing {
+  const on = (input.effects || input.shedOfEffects) && input.debug === 0
+  const raw = on ? Math.max(0, Math.min(3, Math.round(Number(input.aaMode) || 0))) : 0
+  const presetTaau = raw === 0 && on && !input.temporal && input.taauPreset
+  const aaMode = presetTaau ? 3 : raw
+  const isTaau = aaMode === 1 || aaMode === 3
+  const scale = Number(input.taauScale)
+  const taauScale = isTaau ? Math.max(0.5, Math.min(1, Math.round((Number.isFinite(scale) ? scale : 1) * 20) / 20)) : 1
+  return { aaMode, taauScale, temporalOn: on && (isTaau || (aaMode === 0 && input.temporal)) }
+}
+
+/** Pixels the scene pass shades, as a share of the canvas's: the render scale squared. */
+export const scenePixelShare = (aa: Antialiasing): number => aa.taauScale * aa.taauScale
