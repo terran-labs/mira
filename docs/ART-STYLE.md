@@ -84,6 +84,13 @@ surface (6 December 2026, #372).
 
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
+**The lobby's holograms form and go in place, and the system holds still to be read (the owner, 8 December 2026, `#446`).**
+
+- A planet card and the Mira name never slide. They appear and go where they stand, by a holographic scan: a ragged, turbulent front, scan lines, and a bright cyan-white seam with sparks along it. A level cut that sweeps a panel reads as a slide and is not used (`src/ui/galaxy/planet-tooltip.css`, `cardScan` in `PlanetTooltip.ts`).
+- The name stands at its resting height whichever side of the galactic plane the camera is on, and plays the same dissolve going down as coming back up, and on the return from a world (`chaseWipe` in `src/ui/galaxy/Galaxy.ts`).
+- While a pointer rests on a planet or a tap holds its card open, the orbits and the view's slow drift ease to a stop, and ease back when it leaves. The worlds carry on from where they stood: they never jump (`motionGoal`, `stepMotionScale`).
+- Under reduced motion there is no scan and no easing: things are there or not.
+
 **Far land takes the colour of its planet's air (the owner, 8 December 2026, from 408 m over the Desert in clear weather, `#427`; beta preview `weather.aerialScattering`).** "Even without any fog, shouldn't distant mountainsides right near the horizon be much more blue than close ones? You need to simulate planetary atmospheric Mie scattering in a way that is realistic to the atmosphere of each planet."
 
 - With the preview on, the air between the camera and a surface is the sky's own (`src/world/sky/aerialPerspective.ts`): the same Rayleigh and Mie settings, round the same sphere, so distance is blue on the Desert, Alpine, Archipelago and Ice, rust on Volcanic and the Badlands, violet on Obsidian, green on the Mire, and nothing at all on the Moon.

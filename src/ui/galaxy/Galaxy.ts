@@ -522,6 +522,40 @@ export function pickWorld(screen: readonly { id: string; x: number; y: number; r
  *  - the held planet again: enter it;
  *  - another planet: its card takes the first one's place, nothing is entered.
  */
+/**
+ * Reading a planet holds the system still (issue 446). While a pointer rests on a planet or a
+ * tap holds its card open, the orbits and the view's own slow drift ease to a stop, so the
+ * planet and its card stand still to be read; they ease back when the pointer leaves.
+ * `motionGoal` is the share of motion wanted (0 held, 1 free): never held during a drag or once
+ * a world has been chosen, and the Sun is not a planet to read.
+ */
+export function motionGoal(pointed: string | undefined, pinned: string | undefined, dragging: boolean, chosen: number): 0 | 1 {
+  if (dragging || chosen >= 0) return 1
+  return (pointed !== undefined && pointed !== 'sun') || pinned !== undefined ? 0 : 1
+}
+/** How quickly the motion eases to rest and back, seconds (an exponential's time constant), and how near counts as there. */
+export const MOTION_EASE_STOP = 0.12, MOTION_EASE_GO = 0.15, MOTION_SNAP = 0.002
+/** The share of motion one frame on: toward `goal` exponentially, exact at any frame rate, and exactly `goal` once within MOTION_SNAP. */
+export function stepMotionScale(scale: number, goal: number, elapsed: number): number {
+  const from = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : goal
+  const dt = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0
+  const next = goal + (from - goal) * Math.exp(-dt / (goal < from ? MOTION_EASE_STOP : MOTION_EASE_GO))
+  return Math.abs(next - goal) < MOTION_SNAP ? goal : next
+}
+/**
+ * The wordmark's dissolve follows the camera's height through the galactic plane, a little
+ * behind (issue 446): eased, so the full dissolve plays in place going down and coming back up
+ * alike, however fast the camera crosses. Exact at any frame rate; `snap` (reduced motion, a
+ * held system) is there at once.
+ */
+export const MARK_WIPE_EASE = 0.12
+export function chaseWipe(shown: number, target: number, elapsed: number, snap = false): number {
+  const to = Math.min(1, Math.max(0, Number.isFinite(target) ? target : 1))
+  if (snap || !Number.isFinite(shown)) return to
+  const dt = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0
+  const next = to + (Math.min(1, Math.max(0, shown)) - to) * Math.exp(-dt / MARK_WIPE_EASE)
+  return Math.abs(next - to) < 0.002 ? to : next
+}
 export function touchTap(pinned: string | undefined, found: string | undefined, opensCard: boolean): { pinned: string | undefined; enter: boolean } {
   if (found === undefined) return { pinned: undefined, enter: false }
   if (!opensCard || found === pinned) return { pinned: undefined, enter: true }
@@ -1436,6 +1470,18 @@ export class Galaxy {
   // Seconds of orbit shown. It advances only while the system is not held still.
   private clock = dayNow()
   /**
+   * Where the worlds stand in their orbits (issue 446). It runs with the day's clock until a planet
+   * is being read, then eases to a stop and back (motionScale), so it falls behind the day by however
+   * long was spent reading: the worlds carry on from where they stood and never jump. `clock` stays the
+   * room's own day, which the worlds' hours are told by.
+   */
+  private orbitClock = dayNow()
+  /** The share of orbital motion and of the view's drift now: 1 free, 0 held for reading. */
+  private motionScale = 1
+  private motionEasing = false
+  /** The wordmark's dissolve as drawn: it chases the camera's height through the plane (chaseWipe). */
+  private markWipe = NaN
+  /**
    * The time the lobby's motion is drawn against (presentClock.ts): the orbits, the view's swing,
    * the flights, the return home and the name's fades. A late frame moves them by about one
    * ordinary frame, never by the whole delay.
@@ -1765,7 +1811,7 @@ export class Galaxy {
     const yaw = this.yaw
     this.diveLook = look ?? this.lookOf(this.options.worlds[index])
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
-    const place = this.places(this.clock)[index]
+    const place = this.places(this.orbitClock)[index]
     // Start where the descent ends: on the world, in its air.
     this.target = [...place.position]; this.reach = place.radius * 1.03; this.dive = 1
     this.flightDone = false
@@ -2228,7 +2274,14 @@ export class Galaxy {
     // The live system follows room UTC. Captures may hold a particular orbital alignment.
     if (!this.clockHold) this.clock = dayNow()
     if (still !== this.holding) this.wake = 2
-    const time = this.clock; this.holding = still
+    // Reading a planet: the orbits and the drift ease to rest and back (motionGoal). A capture's held
+    // clock places the worlds itself; otherwise the orbits run on their own clock at the eased share.
+    const motion = motionGoal(this.pointed, this.pinned, this.drag !== null, this.chosen)
+    this.motionScale = this.reduced.matches ? motion : stepMotionScale(this.motionScale, motion, elapsed)
+    this.motionEasing = this.motionScale !== motion
+    if (this.clockHold) this.orbitClock = this.clock
+    else this.orbitClock += Math.max(0, Math.min(0.25, elapsed)) * this.motionScale
+    const time = this.orbitClock; this.holding = still
     // The view keeps a little of the last drag's swing, and drifts very slowly when left alone.
     // Not during the opening: it lands on the fresh-load pose (freshPose), the pose a return
     // from a world eases to, and the drift and the resting tilt take over only once it has.
@@ -2306,7 +2359,7 @@ export class Galaxy {
     this.markView = view; this.markPlaced = mark.placement
     this.markShown = mark.placement ? mark.opacity * mark.wipe * reveal.mark * (1 - this.dive) : 0
     // Held still, draw only while something is moving; the last frame stays on the canvas.
-    const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || framingMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
+    const moving = glowMoving || this.opening !== null || this.returning !== null || (this.leaving !== null && this.present.now - this.leaving < LEAVING_SECONDS * 1000 + 100) || mark.moving || this.resting || this.motionEasing || framingMoves || !this.facingSettled || this.dim !== this.backdrop || this.worldsShown !== this.worlds || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.diving || this.dive > 0 || (this.chosen >= 0 && !this.arrived) || !this.settled
     const glassBackdrop = !!this.glass?.available && liquidSelected()
     const glassChanged = glassBackdrop !== this.drewGlassBackdrop
     const twinsVisible = !!this.twinRenderer && this.controllable && !veiled() && this.opening === null
@@ -2414,7 +2467,10 @@ export class Galaxy {
       if (mark.placement) {
         const p = mark.placement
         gl.uniform3f(u.uMarkCentre, p.centre[0], p.centre[1], p.centre[2]); gl.uniform3f(u.uMarkRight, p.right[0], p.right[1], p.right[2]); gl.uniform3f(u.uMarkUp, p.up[0], p.up[1], p.up[2])
-        gl.uniform1f(u.uMarkOpacity, mark.opacity * reveal.mark * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance); gl.uniform1f(u.uMarkWipe, mark.wipe)
+        // Back from a world the name returns by its dissolve, not a plain fade (issue 446): the return's own
+        // 0 to 1 drives the wipe, and the opacity stays whole. The opening keeps its fade.
+        const backFromWorld = (this.returnTo !== null && !this.returnTo.framing) || this.returning !== null
+        gl.uniform1f(u.uMarkOpacity, mark.opacity * (backFromWorld ? 1 : reveal.mark) * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance); gl.uniform1f(u.uMarkWipe, mark.wipe * (backFromWorld ? reveal.mark : 1))
         gl.uniform4f(u.uMarkShape, p.shape.kind, p.shape.radius, p.shape.bearing, p.shape.size); gl.uniform4f(u.uMarkShape2, p.shape.offset, p.shape.flip, p.shape.axisX, p.shape.axisZ)
         bindField()
       }
@@ -2672,19 +2728,23 @@ export class Galaxy {
     const lift = this.liftShown * this.liftShown * (3 - 2 * this.liftShown)
     const markView = poseView(this.markRig.pose!, VIEW_TAN)
     const correction = mode === 7 && outer ? this.restMarkRise(system, outer) : 0
-    const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction * Math.max(0, planeSide(markView)))
+    // The name stands at its resting height whatever the view's side of the plane (issue 446): it no longer
+    // slides down to the plane and back up. It goes and comes by its dissolve alone (the wipe below).
+    const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction)
     const placement = this.aimLift(liftPlacement(base, lift), markView, lift)
     // Holographic vertical dissolve is a direct function of the live camera's height around the
     // galactic plane (y = 0): solid above +logoPlaneFade, mid-dissolve at 0, invisible below -logoPlaneFade.
     const eyeLen = Math.sqrt(view.eye[0] * view.eye[0] + view.eye[1] * view.eye[1] + view.eye[2] * view.eye[2])
-    const wipe = mode >= 4 ? planeWipeAtHeight(view.eye[1], eyeLen, logoPlaneFade.value) : 1
+    // Chased, not read straight off the camera: a quick crossing either way still plays the whole dissolve in place.
+    const wipeGoal = mode >= 4 ? planeWipeAtHeight(view.eye[1], eyeLen, logoPlaneFade.value) : 1
+    const wipe = this.markWipe = chaseWipe(this.markWipe, wipeGoal, elapsed, held)
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
     // The opening and a return carry their own fade (opening.ts); otherwise (a placement
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
-    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity, wipe, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal, layout }
+    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity, wipe, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal || wipe !== wipeGoal, layout }
   }
   private restMarkCache?: { key: string; rise: number }
   /** Solve once in the arrival view so a camera drag cannot pin the name to the screen. */
@@ -2798,7 +2858,7 @@ export class Galaxy {
     if (r?.framing && f && !now) {
       v = poseView({ yaw: r.to.yaw, pitch: r.to.pitch, reach: r.to.distance, target: [0, 0, 0] }, VIEW_TAN)
       const lift = this.markLift > 0 ? 1 : 0
-      p = this.aimLift(liftPlacement(raisePlacement(placeWordmark(f.mode, v, f.screen, f.system), f.correction * Math.max(0, planeSide(v))), lift), v, lift)
+      p = this.aimLift(liftPlacement(raisePlacement(placeWordmark(f.mode, v, f.screen, f.system), f.correction), lift), v, lift)
     }
     const width = this.hostWidth, height = this.hostHeight, short = Math.min(width, height) * this.framing[2]
     const line = (along: number) => Array.from({ length: steps + 1 }, (_, i): [number, number] => {
@@ -2818,7 +2878,7 @@ export class Galaxy {
     // The name goes the way it came, from this instant: see leavingMark.
     this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.chrome(null)
     // Settle on the lit side, a quarter turn off the sun, on whichever side the view is now.
-    const at = this.places(this.clock)[index].position, sun = Math.atan2(-at[0], -at[2])
+    const at = this.places(this.orbitClock)[index].position, sun = Math.atan2(-at[0], -at[2])
     const settle = approach(sun, this.spin(index, this.clock), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
     // Its full-size map, ahead of anything else waiting, for the close view and the dive.
     const world = this.options.worlds[index]
@@ -2859,7 +2919,8 @@ export class Galaxy {
     // A flight or the settle round a chosen world writes the view itself; adopt() hands it over.
     this.adopt()
     // Left alone, the view drifts very slowly round, aim and view together.
-    if (drift) { const turn = 0.018 * Math.min(0.1, elapsed); this.swingYaw.aim += turn; this.swingYaw.view += turn }
+    // (Held still with the orbits while a planet is being read: motionScale.)
+    if (drift) { const turn = 0.018 * Math.min(0.1, elapsed) * this.motionScale; this.swingYaw.aim += turn; this.swingYaw.view += turn }
     const dt = Math.min(0.25, elapsed), held = this.drag !== null
     // Left alone on the whole system, the tilt settles to the resting view: aim and view
     // together, as the drift moves them, so the spring stays at rest and nothing fights.

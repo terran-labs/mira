@@ -11,9 +11,9 @@
  * A tail on the card's edge points at its planet (issue #420), on whichever side the card stands.
  *
  * Motion: it follows its planet with no easing of its own and nothing slides. It appears and
- * goes by the lobby wordmark's own holographic dissolve (issue #420; cardDissolve below, drawn
- * by planet-tooltip.css): the card is cut by a level line that sweeps it, with a bright scan
- * edge at the cut, rising to show it and falling to take it away. Under reduced motion there is
+ * goes by a holographic scan (issues #420 and #446; cardDissolve and cardScan below, drawn by
+ * planet-tooltip.css): a ragged, turbulent front passes down the card where it stands, with a
+ * bright seam and sparks along it and scan lines over the part still forming. Under reduced motion there is
  * no sweep: it is there or it is not. It is cut at once when a descent begins.
  * Everything is CSS and inline SVG: no image is requested.
  *
@@ -71,6 +71,22 @@ export function cardDissolve(wipe: number, show: boolean, elapsedMs: number, red
   const dt = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0
   return show ? Math.min(1, from + dt / CARD_DISSOLVE_IN_MS) : Math.max(0, from - dt / CARD_DISSOLVE_OUT_MS)
 }
+/**
+ * The holographic scan (issue 446): what the card's dissolve looks like at `wipe`. The owner: the
+ * straight level cut read as "a boring vertical slide". Nothing moves: a ragged, turbulent front
+ * passes down the card where it stands, with a bright seam and sparks along it and scan lines
+ * over the part still forming.
+ *  - `front`: how far down the card the front stands, 0 to 1, eased at both ends (a smoothstep of
+ *    `wipe`), so it starts and lands softly whichever way it runs;
+ *  - `glow`: the seam's and the sparks' brightness: nothing at rest at either end, most half way;
+ *  - `lines`: how strongly the scan lines show over the card: most as it starts to form, gone as it settles.
+ */
+export function cardScan(wipe: number): { front: number; glow: number; lines: number } {
+  const w = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0))
+  return { front: w * w * (3 - 2 * w), glow: 4 * w * (1 - w), lines: w > 0 && w < 1 ? 1 - w * w : 0 }
+}
+/** The front is this ragged, px: the band over which the turbulent edge breaks up, and how far the seam and sparks reach past the card each side. */
+export const SCAN_BAND = 34, SCAN_REACH = 14
 /** The scan edge's brightness for a sweep at `wipe`: nothing at rest at either end, most half way. */
 export const cardScanGlow = (wipe: number): number => { const w = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0)); return 4 * w * (1 - w) }
 
@@ -185,6 +201,7 @@ export class PlanetTooltip {
   private readonly history: HTMLElement
   private readonly facts: HTMLElement
   private readonly enter: HTMLButtonElement
+  private readonly holo: HTMLElement
   /** The card is held open by a finger's tap: beside its planet, with the button. */
   private held = false
   private pointed: string | undefined
@@ -210,6 +227,12 @@ export class PlanetTooltip {
       if (this.held && this.pointed !== undefined) this.options.onEnter?.(this.pointed)
     })
     host.append(el)
+    // The scan's light: the seam and its sparks, drawn outside the card's own cut so the cut cannot hide them.
+    const holo = this.holo = document.createElement('div')
+    holo.className = 'planet-card-holo'
+    holo.setAttribute('aria-hidden', 'true')
+    holo.innerHTML = '<span class="pch-seam"></span><span class="pch-sparks"></span>'
+    host.append(holo)
     const query = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined
     this.reduced = options.reducedMotion ?? (() => !!query?.matches)
     this.clock = options.now ?? (() => performance.now())
@@ -262,7 +285,9 @@ export class PlanetTooltip {
     const avoid = held ? this.options.avoid?.() : undefined
     const at = placePlanetCard(this.at, { width: this.host.clientWidth, height: this.host.clientHeight }, this.box, coarse, avoid)
     this.cover(held && cardCovers(at, this.box, avoid))
-    this.element.style.transform = `translate3d(${Math.round(at.x)}px, ${Math.round(at.y)}px, 0)`
+    // Placed at its anchor and nowhere else: the dissolve never moves it (issue 446).
+    this.element.style.transform = this.holo.style.transform = `translate3d(${Math.round(at.x)}px, ${Math.round(at.y)}px, 0)`
+    this.holo.style.width = `${this.box.width}px`; this.holo.style.height = `${this.box.height}px`
     this.element.dataset.side = at.side
     const tail = planetCardTail(this.at, at, this.box)
     this.element.dataset.tail = coarse ? 'none' : tail.edge
@@ -271,6 +296,7 @@ export class PlanetTooltip {
   }
 
   private write(card: PlanetCard): void {
+    this.holo.style.setProperty('--pc-land', hex(card.swatch[0])); this.holo.style.setProperty('--pc-sea', hex(card.swatch[1]))
     this.eyebrow.textContent = 'Planetary record'
     this.name.textContent = card.name
     this.history.textContent = card.history
@@ -293,6 +319,7 @@ export class PlanetTooltip {
   /** `cut` drops it with no sweep: a descent has begun. Called every frame, so it also steps the dissolve. */
   private show(on: boolean, cut: boolean): void {
     this.element.classList.toggle('is-cut', cut)
+    if (cut) this.holo.classList.toggle('is-scanning', false)
     const now = this.clock()
     const next = cardDissolve(this.wipe, on, Number.isFinite(this.steppedAt) ? now - this.steppedAt : 0, this.reduced(), cut)
     this.steppedAt = now
@@ -300,6 +327,15 @@ export class PlanetTooltip {
       this.wipe = next
       this.element.style.setProperty('--pc-wipe', next.toFixed(4))
       this.element.style.setProperty('--pc-scan', cardScanGlow(next).toFixed(3))
+      // The scan front, eased, in px down the card (the mask's ragged band is placed by it), and the seam's light.
+      const scan = cardScan(next), y = scan.front * (this.box.height + SCAN_BAND) - SCAN_BAND
+      for (const el of [this.element, this.holo]) {
+        el.style.setProperty('--pc-front', scan.front.toFixed(4))
+        el.style.setProperty('--pc-front-px', `${y.toFixed(1)}px`)
+        el.style.setProperty('--pc-glow', scan.glow.toFixed(3))
+        el.style.setProperty('--pc-lines', scan.lines.toFixed(3))
+      }
+      this.holo.classList.toggle('is-scanning', next > 0 && next < 1)
       // Drawn while any of it is uncovered; resting (all of it, or none) it carries no mask at all.
       this.element.classList.toggle('is-drawn', next > 0)
       this.element.classList.toggle('is-dissolving', next > 0 && next < 1)
@@ -316,5 +352,5 @@ export class PlanetTooltip {
   /** How much of the card the dissolve has uncovered now, 0 to 1. */
   get uncovered(): number { return this.wipe }
 
-  dispose(): void { this.cover(false); this.element.remove() }
+  dispose(): void { this.cover(false); this.element.remove(); this.holo.remove() }
 }

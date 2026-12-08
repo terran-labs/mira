@@ -185,7 +185,9 @@ function placeInSystem(mode: number, view: View, system: number, below: boolean,
   // Seen from below the plane the name no longer hangs below it: it stays at the plane and fades
   // out there (Galaxy, the plane test; the owner, 25 November 2026). `below` gives where it would
   // have gone, for that test.
-  const level = below ? planeSide(view) : Math.max(0, planeSide(view))
+  // (Issue 446: it no longer slides down to the plane as the camera nears it either. It stands at its
+  // resting height and its dissolve alone takes it away and brings it back, the same both ways.)
+  const level = below ? planeSide(view) : 1
   const panel = (centre: Vec3, size: number): Placement => ({ centre, right: scale(sideways, size), up: scale(up, size), sunDistance: len3(centre), shape: FLAT })
   if (mode === 4) {
     // Rays, far: a distant structure well behind the sun, its foot a little off the plane.
