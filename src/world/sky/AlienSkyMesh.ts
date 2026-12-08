@@ -912,7 +912,10 @@ export class AlienSkyMesh extends Mesh {
             const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2)).toVar()
             const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
             const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
-            const hMask = hermite(direction.y, 0.04, 1 / 0.14).mul(invHermite(direction.y, 0.32, 2))
+            // Rise [0.04, 0.18] and fall [0.32, 0.82] never overlap: skip both Hermites across [0.18, 0.32].
+            const hMask = float(1).toVar()
+            If(direction.y.lessThan(0.18), () => { hMask.assign(hermite(direction.y, 0.04, 1 / 0.14)) })
+              .ElseIf(direction.y.greaterThan(0.32), () => { hMask.assign(invHermite(direction.y, 0.32, 2)) })
             const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
             const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, hermite(direction.y, 0.12, 1 / 0.44))
             texColor.addAssign(curtainColor.mul(bandMask).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
@@ -930,8 +933,15 @@ export class AlienSkyMesh extends Mesh {
             const perpSq = max(relSq.sub(along.mul(along)), 0.0)
             const invTailLen = vCometTail.w
             const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048)).toVar()
-            const coma = exp(relSq.mul(-24000.0)).mul(0.55)
-            const nucleus = exp(relSq.mul(-260000.0)).mul(2.1)
+            // exp(-12) < 6.2e-6: skip coma and nucleus exp() on >99.4% of the comet cone (relSq >= 5e-4).
+            const coma = float(0.0).toVar()
+            const nucleus = float(0.0).toVar()
+            If(relSq.lessThan(5e-4), () => {
+              coma.assign(exp(relSq.mul(-24000.0)).mul(0.55))
+              If(relSq.lessThan(5e-5), () => {
+                nucleus.assign(exp(relSq.mul(-260000.0)).mul(2.1))
+              })
+            })
             const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
             const tailMask = hermite(along, -0.002, 125)
               .mul(invHermite(along.mul(invTailLen), 0.35, 1 / 0.65))
