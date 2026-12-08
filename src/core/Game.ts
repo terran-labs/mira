@@ -1504,9 +1504,10 @@ export class Game {
           console.warn('Covered system warm-up failed', systemName(system), error)
         }
       }
-      // The full and reduced passes can use different sample counts. Now that the parked models
-      // exist, draw their actual poses into the reduced target before any bot arrives.
-      if (reduced && bots && chain?.warmCovered) {
+      // The full and reduced passes can use different sample counts (4x MSAA base vs 1x TAAU) or MRTs
+      // (Velocity MRT at Cinematic/Ultra). On single-sample Zero-MRT levels (<= 3 with renderer.samples === 0),
+      // full and reduced share the exact same scene target so line 1469 already warmed the reduced composite.
+      if (reduced && bots && chain?.warmCovered && (this.renderer.samples > 0 || governor.level > 3)) {
         const level = reduced.level
         await chain.warmCovered({ yieldFrame, draw: () => drawFleet(level, true, () => draw(undefined, 'quality')) }, reduced)
       }
