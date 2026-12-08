@@ -35,6 +35,7 @@
 import { defineParam, params, type LobbySettingsGroup } from '../../../shared/params'
 import { Composer, levels, seeded, unit, type Mood, type Role } from './Composer'
 import { ScoreSynth } from './ScoreSynth'
+import { deviceClassSync } from '../../core/device'
 import { OPENS, intensityCeiling, leadPresence, roleOpen, worldHour } from './arc'
 import { leadDaylight, leadLobby, leadVolume, scoreBuildTime } from '../params'
 
@@ -59,8 +60,14 @@ export const lobbyPluck = tune('lobbyPluck', 'Lobby: plucked string, bell and be
  * it itself when the browser reports the audio thread falling behind.
  */
 export const scoreLite = defineParam({ id: 'audio.score.lite', label: 'Lighter score (for phones)', group: 'Adaptive score', scope: 'client', default: false })
-/** The feedback-delay-network hall in place of the convolution: about a quarter of the cost. The lighter tier always uses it. */
-export const scoreNetworkHall = defineParam({ id: 'audio.score.networkHall', label: 'Algorithmic hall (cheaper)', group: 'Adaptive score', scope: 'client', default: false })
+/**
+ * The feedback-delay-network hall (hall.worklet.js) in place of the 5.5 s convolution. The
+ * lighter tier always uses it. On by default for phones and tablets since 7 December 2026: every
+ * instrument stays, and offline at 48 kHz on a desktop the full score goes from 96 to 60 ms of
+ * render per audio second (38 per cent less; the lighter tier is 46). The convolver's FFTs are
+ * slower still on Android. Desktops keep the convolution.
+ */
+export const scoreNetworkHall = defineParam({ id: 'audio.score.networkHall', label: 'Algorithmic hall (cheaper)', group: 'Adaptive score', scope: 'client', default: deviceClassSync() !== 'desktop' })
 const option = (id: string, label: string) => defineParam({ id: `audio.score.${id}`, label, group: 'Adaptive score', scope: 'client', default: true })
 /** Tag beams near you become notes: each lands on the next sixteenth, pitched from the chord, climbing as they come. */
 export const scoreTagNotes = option('tagNotes', 'Plasma Tag plays notes')
