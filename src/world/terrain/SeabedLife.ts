@@ -2444,7 +2444,19 @@ export class SeabedLife implements System {
     }
   }
 
+  /**
+   * True while a rebuild is under way. A rebuild ends by calling update, and update rebuilds when
+   * a setting has changed: without this, a setting that never reads the same twice (a number
+   * that is not a number, issue 419) had the two call each other until the stack ran out.
+   */
+  private rebuilding = false
   rebuild(): void {
+    if (this.rebuilding) return
+    this.rebuilding = true
+    try { this.plant() } finally { this.rebuilding = false }
+  }
+
+  private plant(): void {
     this.clear()
     const data = this.sampler.data
     this.worldSizeVal = data.size
@@ -2744,7 +2756,8 @@ export class SeabedLife implements System {
     const sea = seaLevel()
     const seaKind = worldSeaKind.value as number
     const frozen = seaFrozen()
-    if (!this.built || seaKind !== this.builtSeaKind || frozen !== this.builtFrozen || (sea !== this.builtSea && seaSettled())) {
+    // Never from inside a rebuild, and never because the sea's level is not a number both times (issue 419).
+    if (!this.rebuilding && (!this.built || seaKind !== this.builtSeaKind || frozen !== this.builtFrozen || (!Object.is(sea, this.builtSea) && seaSettled()))) {
       this.rebuild()
       return
     }
