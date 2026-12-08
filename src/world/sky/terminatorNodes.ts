@@ -116,9 +116,12 @@ export function ambientScaleAt(h: N): N {
   return Fn(([height]: [N]) => {
     const hs = softened(height).toVar()
     const k = terminatorU.ambient
-    const lum = select(hs.lessThan(AMBIENT_HEIGHTS[1]),
-      mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2))),
-      mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1]))))
+    const lum = float(0).toVar()
+    If(hs.lessThan(AMBIENT_HEIGHTS[1]), () => {
+      lum.assign(mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2))))
+    }).Else(() => {
+      lum.assign(mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1]))))
+    })
     return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), near(height))
   })(h)
 }
@@ -147,12 +150,14 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
     If(terminatorOn, () => {
       const hv = h.toVar()
       // Round the camera the layer keeps its own light (the cirrus holds the sunset longest).
-      let remote = lightAt(hv)
+      const remote = vec3(lightAt(hv)).toVar()
       // The lookup describes light on the ground. A distant cloud scatters only a
       // fraction of the moonlight, just like the cloud beside the camera.
       if (fullNightMoon !== undefined) {
         const hs = softened(hv).toVar()
-        remote = remote.mul(select(hs.greaterThan(SUN_SET_HEIGHT), float(1), mix(float(1), fullNightMoon, invHermite(hs, -0.2, 5))))
+        If(hs.lessThanEqual(SUN_SET_HEIGHT), () => {
+          remote.mulAssign(mix(float(1), fullNightMoon, invHermite(hs, -0.2, 5)))
+        })
       }
       out.assign(mix(remote, sunlight, near(hv)))
     })
@@ -173,7 +178,12 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
     If(terminatorOn, () => { out.assign(ambientScaleAt(h)) })
     return out
   })()
-  return { sunlight: light, toward: dir, ambient, night: nightAtNode(h) }
+  const night = Fn(() => {
+    const out = float(0).toVar()
+    If(terminatorOn, () => { out.assign(nightAtNode(h)) })
+    return out
+  })()
+  return { sunlight: light, toward: dir, ambient, night }
 }
 
 /**
