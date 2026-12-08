@@ -186,9 +186,14 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true, p
   const sunDir = s.sunDirection as N, vBetaR = s.betaR as N, vBetaM = s.betaM as N, vSunE = s.sunE as N, g = s.mieDirectionalG as N
 
   // Optical length; the cutoff at 90 degrees avoids the formula's singularity.
-  const cosZenith = max(0.0, direction.y).toVar() as N
-  const zenithAngle = acos(cosZenith) as N
-  const inverse = float(1.0).div(cosZenith.add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(RAD_TO_DEG)), -1.253)))).toVar()
+  // Below the horizon (direction.y <= 0), cosZenith == 0 gives the exact constant optical length; skip acos/pow/div.
+  const HORIZON_INVERSE = 1 / (0.15 * Math.pow(93.885 - 90, -1.253))
+  const inverse = float(HORIZON_INVERSE).toVar() as N
+  If(direction.y.greaterThan(0.0), () => {
+    const cosZenith = direction.y
+    const zenithAngle = acos(cosZenith) as N
+    inverse.assign(float(1.0).div(cosZenith.add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(RAD_TO_DEG)), -1.253)))))
+  })
   const sR = float(RAYLEIGH_ZENITH_LENGTH).mul(inverse)
   const sM = float(MIE_ZENITH_LENGTH).mul(inverse)
   const Fex = exp(mul(vBetaR, sR).add(mul(vBetaM, sM)).negate()).toVar() as N
@@ -671,9 +676,16 @@ export class AlienSkyMesh extends Mesh {
             scattered.mulAssign(warm)
           })
           // Deep air glows pale: the light scattered more than once that single scattering leaves out.
-          const deep = hermite(ray.column, 1.0, 1 / (ATMO_DEEP_COLUMN - 1.0)).toVar()
-          const scLum = dot(scattered, vec3(0.2126, 0.7152, 0.0722)).toVar()
-          const lit = mix(scattered, vec3(scLum), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(grade))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
+          // When ray.column <= 1.0 (upper/overhead sky), deep == 0 so lit === scattered: skip Hermite, luminance dot, and mix.
+          const lit = vec3(scattered).toVar() as N
+          If(ray.column.greaterThan(1.0), () => {
+            const deep = float(1.0).toVar()
+            If(ray.column.lessThan(ATMO_DEEP_COLUMN), () => {
+              deep.assign(hermite(ray.column, 1.0, 1 / (ATMO_DEEP_COLUMN - 1.0)))
+            })
+            const scLum = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
+            lit.assign(mix(scattered, vec3(scLum), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(grade))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0)))
+          })
           const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(air))
           graded.assign(lowSunGraded(base, grade, this.glowTint as N))
           Fex.assign(ray.through)
@@ -781,7 +793,9 @@ export class AlienSkyMesh extends Mesh {
           })
           If(hasTwi, () => {
             const c = cosTheta.mul(0.5).add(0.5).toVar()
-            nightBase.addAssign(twiColor.mul(c.mul(c).mul(c).mul(exp(max(skyY, 0.0).mul(-6.0)))))
+            const twiFall = float(1.0).toVar()
+            If(skyY.greaterThan(0.0), () => { twiFall.assign(exp(skyY.mul(-6.0))) })
+            nightBase.addAssign(twiColor.mul(c.mul(c).mul(c).mul(twiFall)))
           })
           night.assign(nightBase.mul(air))
         })
@@ -977,25 +991,31 @@ export class AlienSkyMesh extends Mesh {
             const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
             const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
             const r1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5).toVar()
-            const r1_2 = r1.mul(r1).toVar()
-            const ridge1 = r1_2.mul(r1_2).mul(r1.sqrt())
+            const ridge1 = float(0.0).toVar()
+            If(r1.greaterThan(0.05), () => {
+              const r1_2 = r1.mul(r1).toVar()
+              ridge1.assign(r1_2.mul(r1_2).mul(r1.sqrt()))
+            })
             const r2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5).toVar()
             const r2_2 = r2.mul(r2).toVar()
-            const ridge2 = r2_2.mul(r2_2).mul(r2)
-            const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2)).toVar()
-            const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
-            const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
-            // Rise [0.04, 0.18] and fall [0.32, 0.82] never overlap: skip both Hermites across [0.18, 0.32].
-            const hMask = float(1).toVar()
-            If(direction.y.lessThan(0.18), () => { hMask.assign(hermite(direction.y, 0.04, 1 / 0.14)) })
-              .ElseIf(direction.y.greaterThan(0.32), () => { hMask.assign(invHermite(direction.y, 0.32, 2)) })
-            const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
-            const cT = float(0).toVar()
-            If(direction.y.greaterThan(0.12), () => {
-              If(direction.y.lessThan(0.56), () => { cT.assign(hermite(direction.y, 0.12, 1 / 0.44)) }).Else(() => { cT.assign(1) })
+            const ridge2 = r2_2.mul(r2_2).mul(r2).toVar()
+            // Skip 2 ray sin(), 2 elevation Hermites, and colour mix in dark inter-curtain gaps.
+            If(ridge1.add(ridge2).greaterThan(0.001), () => {
+              const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2)).toVar()
+              const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
+              const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
+              // Rise [0.04, 0.18] and fall [0.32, 0.82] never overlap: skip both Hermites across [0.18, 0.32].
+              const hMask = float(1).toVar()
+              If(direction.y.lessThan(0.18), () => { hMask.assign(hermite(direction.y, 0.04, 1 / 0.14)) })
+                .ElseIf(direction.y.greaterThan(0.32), () => { hMask.assign(invHermite(direction.y, 0.32, 2)) })
+              const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
+              const cT = float(0).toVar()
+              If(direction.y.greaterThan(0.12), () => {
+                If(direction.y.lessThan(0.56), () => { cT.assign(hermite(direction.y, 0.12, 1 / 0.44)) }).Else(() => { cT.assign(1) })
+              })
+              const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, cT)
+              texColor.addAssign(curtainColor.mul(bandMask).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
             })
-            const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, cT)
-            texColor.addAssign(curtainColor.mul(bandMask).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
           })
         })
 
@@ -1047,16 +1067,27 @@ export class AlienSkyMesh extends Mesh {
               // Guard both meteor exp() calls to the ~0.5% sky cone around the active streak (max tailLen 0.073).
               If(relSq.lessThan(0.012), () => {
                 const along = dot(rel, m.tan.xyz).toVar()
-                const perpSq = max(0.0, relSq.sub(along.mul(along)))
+                const perpSq = max(0.0, relSq.sub(along.mul(along))).toVar()
                 const invSizeSq = m.pack.x
                 const invTailLen = m.tan.w
-                const behind = clamp(along.negate().mul(invTailLen), 0.0, 1.0).toVar()
-                const inSpan = invHermite(along, 0, 250).mul(invHermite(behind, 0.75, 4))
-                const headGlow = exp(relSq.mul(-95000.0).mul(invSizeSq))
-                const trail = exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind))
-                const streakLum = headGlow.mul(m.pack.y).add(trail.mul(m.pack.z)).mul(hermite(direction.y, 0.05, 1 / 0.07))
-                const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), m.pack.w)
-                texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
+                const headGlow = float(0.0).toVar()
+                If(relSq.mul(invSizeSq).lessThan(1.5e-4), () => {
+                  headGlow.assign(exp(relSq.mul(-95000.0).mul(invSizeSq)))
+                })
+                const trail = float(0.0).toVar()
+                If(along.lessThan(0.004).and(perpSq.mul(invSizeSq).lessThan(3.5e-5)), () => {
+                  const behind = clamp(along.negate().mul(invTailLen), 0.0, 1.0).toVar()
+                  If(behind.lessThan(1.0), () => {
+                    const inSpan = invHermite(along, 0, 250).mul(invHermite(behind, 0.75, 4))
+                    trail.assign(exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind)))
+                  })
+                })
+                const streakRaw = headGlow.mul(m.pack.y).add(trail.mul(m.pack.z)).toVar()
+                If(streakRaw.greaterThan(1e-6), () => {
+                  const streakLum = streakRaw.mul(hermite(direction.y, 0.05, 1 / 0.07))
+                  const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), m.pack.w)
+                  texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
+                })
               })
             })
           }
@@ -1119,23 +1150,30 @@ export class AlienSkyMesh extends Mesh {
               const beer = exp(depth.mul(-4.0)).toVar() as N
               const powder = sub(1.0, beer.mul(beer))
               const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0)).toVar()
-              const sd = max(sub(1.49, cosTheta.mul(1.4)), 0.05)
-              const invSqrtSd = inverseSqrt(sd).toVar()
-              const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
               const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0).toVar()
-
-              const dayCloud = skyAmbient.add(sunColor.mul(shade)).add(sunColor.mul(silver).mul(edge).mul(0.6)).mul(max(dayFactor, 0.02)).toVar()
+              // Skip inverseSqrt silver-lining phase on opaque cloud interiors where edge == 0.
+              const dayLight = sunColor.mul(shade).toVar()
+              If(edge.greaterThan(0.001), () => {
+                const sd = max(sub(1.49, cosTheta.mul(1.4)), 0.05)
+                const invSqrtSd = inverseSqrt(sd).toVar()
+                const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
+                dayLight.addAssign(sunColor.mul(silver).mul(edge).mul(0.6))
+              })
+              const dayCloud = skyAmbient.add(dayLight).mul(max(dayFactor, 0.02)).toVar()
               const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
               const cloudColor = vec3(dayCloud).toVar() as N
               // Uniform guard skips moon silver-lining and night cloud lighting on daytime skies.
               If(nightWeight.greaterThan(0.001), () => {
-                const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
-                const moonCos = dot(direction, moonDir)
-                const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
-                const invSqrtMd = inverseSqrt(md).toVar()
-                const moonSilver = invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5)
+                const moonEdge = float(0.0).toVar()
+                If(edge.greaterThan(0.001), () => {
+                  const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
+                  const moonCos = dot(direction, moonDir)
+                  const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
+                  const invSqrtMd = inverseSqrt(md).toVar()
+                  moonEdge.assign(invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5).mul(edge).mul(0.55))
+                })
                 const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength).toVar()
-                const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25).add(moonSilver.mul(edge).mul(0.55))))
+                const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25).add(moonEdge)))
                 cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))
               })
 
@@ -1147,8 +1185,9 @@ export class AlienSkyMesh extends Mesh {
         })
 
         // The horizon's haze band, after the clouds so a cloud low on the horizon fades too.
+        // Skip skyHazeDepth/directional colour completely on orbital rays through space (air == 0).
         const haze = this.haze as Record<string, N>
-        If(haze.strength.greaterThan(0.0).and(direction.y.lessThan(SKY_HAZE_TOP)), () => {
+        If(haze.strength.greaterThan(0.0).and(direction.y.lessThan(SKY_HAZE_TOP)).and(terminatorOn.not().or(air.greaterThan(1e-6))), () => {
           const tau = skyHazeDepth(direction, haze as never).toVar()
           If(tau.greaterThan(1e-5), () => {
             const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount, haze.tintNorm)
