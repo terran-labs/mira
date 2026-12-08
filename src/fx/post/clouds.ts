@@ -8,7 +8,7 @@ import { Vector2, Vector3, type Node } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
   interleavedGradientNoise, inverseSqrt, max, min, mix, renderGroup, rtt,
-  screenCoordinate, select, sqrt, time, uniform, uv, vec2, vec3, vec4,
+  screenCoordinate, select, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
@@ -24,13 +24,12 @@ type N = any
 export const CLOUD_STEPS = 24
 
 const hermite = (x: N, e0: N | number, invSpan: number): Node<'float'> => {
-  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
-  return t.mul(t).mul(float(3).sub(t.mul(2)))
+  if (typeof e0 === 'number' && invSpan > 0) return smoothstep(e0, e0 + 1 / invSpan, x)
+  const shifted = e0 === 0 ? x : x.sub(e0)
+  return smoothstep(0, 1, invSpan === 1 ? shifted : shifted.mul(invSpan))
 }
-const invHermite = (x: N, e1: number, invSpan: number): Node<'float'> => {
-  const t = clamp(float(e1).sub(x).mul(invSpan), 0, 1).toVar()
-  return t.mul(t).mul(float(3).sub(t.mul(2)))
-}
+const invHermite = (x: N, e1: number, invSpan: number): Node<'float'> =>
+  float(1).sub(smoothstep(e1 - 1 / invSpan, e1, x))
 
 /** Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba). */
 export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility: N = float(1)): N {

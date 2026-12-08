@@ -6,7 +6,7 @@
  * Both families of sheets ride in one vec2 through the whole march.
  */
 import { Vector4, type Node } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, inverseSqrt, max, min, mix, select, sign, sin, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, inverseSqrt, max, min, mix, select, sign, sin, smoothstep, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
 import { atmoU } from './atmoNodes'
 import {
   IONO_CURVED_REACH, IONO_FLAT_STEP, IONO_HEM, IONO_HIGH_FROM, IONO_HIGH_GAIN, IONO_HIGH_TO, IONO_LAYER_LIMIT, IONO_PIECES, IONO_POLE_REACH, IONO_RAY_FADE_FROM, IONO_RAY_FADE_TO,
@@ -17,22 +17,14 @@ import {
 type N = any
 const TAU = Math.PI * 2
 
-const hermite = (x: N, lo: number, invSpan: number): Node<'float'> => {
-  const s = clamp((lo === 0 ? x : x.sub(lo)).mul(invSpan), 0.0, 1.0).toVar()
-  return s.mul(s).mul(float(3.0).sub(s.mul(2.0)))
-}
-const invHermite = (x: N, hi: number, invSpan: number): Node<'float'> => {
-  const s = clamp(float(hi).sub(x).mul(invSpan), 0.0, 1.0).toVar()
-  return s.mul(s).mul(float(3.0).sub(s.mul(2.0)))
-}
-const hermite2 = (x: N, lo: number, invSpan: number): Node<'vec2'> => {
-  const s = clamp(x.sub(vec2(lo)).mul(invSpan), vec2(0.0), vec2(1.0)).toVar()
-  return s.mul(s).mul(vec2(3.0).sub(s.mul(2.0)))
-}
-const invHermite2 = (x: N, hi: number, invSpan: number): Node<'vec2'> => {
-  const s = clamp(vec2(hi).sub(x).mul(invSpan), vec2(0.0), vec2(1.0)).toVar()
-  return s.mul(s).mul(vec2(3.0).sub(s.mul(2.0)))
-}
+const hermite = (x: N, lo: number, invSpan: number): Node<'float'> =>
+  smoothstep(lo, lo + 1 / invSpan, x)
+const invHermite = (x: N, hi: number, invSpan: number): Node<'float'> =>
+  float(1.0).sub(smoothstep(hi - 1 / invSpan, hi, x))
+const hermite2 = (x: N, lo: number, invSpan: number): Node<'vec2'> =>
+  smoothstep(vec2(lo), vec2(lo + 1 / invSpan), x)
+const invHermite2 = (x: N, hi: number, invSpan: number): Node<'vec2'> =>
+  vec2(1.0).sub(smoothstep(vec2(hi - 1 / invSpan), vec2(hi), x))
 
 /**
  * What the sky shader reads, written each frame by Environment from an IonoState.

@@ -96,8 +96,9 @@ import * as P from './params'
 type N = any // TSL node
 
 const hermite = (x: N, e0: number | N, invSpan: number | N): THREE.Node<'float'> => {
-  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
-  return t.mul(t).mul(float(3).sub(t.mul(2)))
+  if (typeof e0 === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(e0, e0 + 1 / invSpan, x)
+  const shifted = e0 === 0 ? x : x.sub(e0)
+  return smoothstep(0, 1, invSpan === 1 ? shifted : shifted.mul(invSpan))
 }
 const invHermite = (x: N, e1: number | N, invSpan: number | N): THREE.Node<'float'> =>
   float(1).sub(hermite(x, e1, invSpan))

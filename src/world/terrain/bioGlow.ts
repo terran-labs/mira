@@ -27,7 +27,7 @@
  */
 import { Vector4 } from 'three/webgpu'
 import {
-  Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, mx_noise_float, refract, renderGroup, sin, time, uniform, vec3,
+  Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, mx_noise_float, refract, renderGroup, sin, smoothstep, time, uniform, vec3,
 } from 'three/tsl'
 import { crystalClarity, crystalDrift, crystalLight } from '../../../shared/previewParams'
 import { liquidDaylight } from '../water/daylight'
@@ -62,9 +62,9 @@ export const nightBloomNode = uniform(1).setGroup(renderGroup).onRenderUpdate(()
 
 const unit = (s: N): N => s.mul(0.5).add(0.5)
 const hermite = (x: N, lo: number | N, invSpan: number): N => {
+  if (typeof lo === 'number' && invSpan > 0) return smoothstep(lo, lo + 1 / invSpan, x)
   const shifted = lo === 0 ? x : x.sub(lo)
-  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
-  return u.mul(u).mul(float(3).sub(u.mul(2)))
+  return smoothstep(0, 1, invSpan === 1 ? shifted : shifted.mul(invSpan))
 }
 const invHermite = (x: N, lo: number | N, invSpan: number): N => float(1).sub(hermite(x, lo, invSpan))
 /** 1 below `lo`, 0 above `hi`. */

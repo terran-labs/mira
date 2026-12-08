@@ -19,7 +19,7 @@ import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts } from './seaShaft'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, clamp, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
-  screenCoordinate, select, sin, step, time, uniform, vec2, vec3, vec4,
+  screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/quality'
@@ -1889,8 +1889,9 @@ export class SeabedLife implements System {
       return band > 0 ? kelpMorphAt.set(reach - band, 1 / band, 1) : kelpMorphAt.set(0, 1, 0)
     })
     const hermite = (x: N, e0: number | N, invSpan: number | N): THREE.Node<'float'> => {
-      const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
-      return t.mul(t).mul(float(3).sub(t.mul(2)))
+      if (typeof e0 === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(e0, e0 + 1 / invSpan, x)
+      const shifted = e0 === 0 ? x : x.sub(e0)
+      return smoothstep(0, 1, invSpan === 1 ? shifted : shifted.mul(invSpan))
     }
     const invHermite = (x: N, e1: number | N, invSpan: number | N): THREE.Node<'float'> =>
       float(1).sub(hermite(x, e1, invSpan))

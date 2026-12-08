@@ -22,7 +22,7 @@ import { auroraNoise as unit } from './auroraNoise'
  * lowest graphics levels.
  */
 import { Vector2 } from 'three/webgpu'
-import { Fn, If, abs, clamp, dot, exp, float, mix, normalize, sin, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, clamp, dot, exp, float, mix, normalize, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
 const S = { group: 'Sky', scope: 'world' } as const
@@ -137,10 +137,7 @@ type N = any
  */
 export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, noise: (p: N) => N, moonDir: N): N {
   return Fn(() => {
-    const hermite = (x: N, lo: number, invSpan: number): N => {
-      const s = clamp((lo === 0 ? x : x.sub(lo)).mul(invSpan), 0.0, 1.0).toVar() as N
-      return s.mul(s).mul(float(3.0).sub(s.mul(2.0)))
-    }
+    const hermite = (x: N, lo: number, invSpan: number): N => smoothstep(lo, lo + 1 / invSpan, x)
     const t = u.clock as N
     // Elevation in the display's own terms. Defer plane projection, normalize, and pole dot inside active branches.
     const y = direction.y.mul(u.invHeight as N).toVar() as N
