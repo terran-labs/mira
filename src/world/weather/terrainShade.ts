@@ -46,7 +46,7 @@
  */
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
-import { Fn, clamp, float, mix, positionWorld, renderGroup, texture, uniform } from 'three/tsl'
+import { Fn, If, clamp, float, mix, positionWorld, renderGroup, texture, uniform } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import { curveFactor } from '../curve'
@@ -164,22 +164,39 @@ export const landShadowNow: N = landAmount
 export function landSunlight(world: N): N {
   return float(1).sub(landAmount.mul(landShadeOf(landCellNow(landMap.sample(world.xz.mul(landInvSize).add(0.5)).level(float(0))), world.y)))
 }
+const landShadeFn = Fn(([cellTop, cellEdge, height, soft, invSoft, invSpan]: [N, N, N, N, N, N]) => {
+  const out = float(0).toVar()
+  const e = clamp(cellEdge.mul(invSpan).sub(LAND_EDGE_FROM).mul(LAND_EDGE_INV_SPAN), 0, 1).toVar()
+  // Skip clearance Hermite on open sunlit cells (~80% of daytime terrain).
+  If(e.greaterThan(0.001), () => {
+    const edge = float(1).toVar()
+    If(e.lessThan(1), () => { edge.assign(e.mul(e).mul(float(3).sub(e.mul(2)))) })
+    const u = clamp(cellTop.add(soft).sub(height).mul(invSoft), 0, 1).toVar()
+    const under = float(1).toVar()
+    If(u.lessThan(1), () => { under.assign(u.mul(u).mul(float(3).sub(u.mul(2)))) })
+    out.assign(edge.mul(under))
+  })
+  return out
+}, { cellTop: 'float', cellEdge: 'float', height: 'float', soft: 'float', invSoft: 'float', invSpan: 'float', return: 'float' })
+
 /**
  * 0 in sunlight to 1 in shade, from the shadow now (its top, its edge field) and a height
  * (landSunlightAt, in the shader). The top is the ground and the clearance together, so a point
  * at or under the coarse ground reads as on it, as landSunlightAt has it.
  */
-const landShadeOf = Fn(([now, height]: [N, N]) => {
-  const u = clamp(now.x.add(landSoft).sub(height).mul(landInvSoft), 0, 1).toVar()
-  const under = u.mul(u).mul(float(3).sub(u.mul(2)))
-  const e = clamp(now.y.mul(landInvSpan).sub(LAND_EDGE_FROM).mul(LAND_EDGE_INV_SPAN), 0, 1).toVar()
-  return e.mul(e).mul(float(3).sub(e.mul(2))).mul(under)
-})
+const landShadeOf = (now: N, height: N): N => landShadeFn(now.x, now.y, height, landSoft, landInvSoft, landInvSpan)
 
 // The same lookup at the surface being drawn, as one node: the sun's shadow and the sky's light
-// both read it, and a shader that uses both reads the texture once.
-const landCellHere = landCellNow(landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0)))
-const landShadeHere = landShadeOf(landCellHere, positionWorld.y)
+// both read it, and a shader that uses both reads the texture once. Guarded behind landAmount /
+// landSky so night frames and presets without land shadows skip the texture read completely.
+const landShadeHere = Fn(() => {
+  const shade = float(0).toVar()
+  If(landAmount.greaterThan(0.001).or(landSky.greaterThan(0.001)), () => {
+    const cell = landCellNow(landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))).toVar()
+    shade.assign(landShadeOf(cell, positionWorld.y))
+  })
+  return shade
+})().toVar()
 /** Share of the sun reaching the surface being drawn, for the sun's shadow node. */
 export const landSunlightHere: N = float(1).sub(landAmount.mul(landShadeHere))
 /** Share of the sky's light reaching the surface being drawn, for the hemisphere light. */

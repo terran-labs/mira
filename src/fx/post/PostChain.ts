@@ -1852,25 +1852,29 @@ export class PostChain {
         const centreLenSq = dot(u.focusSubject.xyz, u.focusSubject.xyz).toVar()
         const gather = (count: number, split: boolean) => {
           const invSamples = 1 / (count * count)
-          for (let y = 0; y < count; y++) for (let x = 0; x < count; x++) {
-            const offset = vec2((x + 0.5) / count - 0.5, (y + 0.5) / count - 0.5)
-            const at = p.add(footprint.mul(offset))
-            // At the waterline, classify the texel before interpolating any sky colour.
-            const q = (split ? at.mul(size).floor().add(0.5).mul(invSize) : at).toVar()
-            if (split) {
-              If(screenMedium(q, u.projInv, u.camWorld, float(1)).greaterThanEqual(0.999), () => {
+          const invCount = 1 / count
+          Loop(count, ({ i: yi }) => {
+            const oy = float(yi).add(0.5).mul(invCount).sub(0.5).toVar()
+            Loop(count, ({ i: xi }) => {
+              const offset = vec2(float(xi).add(0.5).mul(invCount).sub(0.5), oy)
+              const at = p.add(footprint.mul(offset))
+              // At the waterline, classify the texel before interpolating any sky colour.
+              const q = (split ? at.mul(size).floor().add(0.5).mul(invSize) : at).toVar()
+              if (split) {
+                If(screenMedium(q, u.projInv, u.camWorld, float(1)).greaterThanEqual(0.999), () => {
+                  const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
+                  If(w.greaterThan(0), () => {
+                    sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
+                  })
+                })
+              } else {
                 const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
                 If(w.greaterThan(0), () => {
                   sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
                 })
-              })
-            } else {
-              const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
-              If(w.greaterThan(0), () => {
-                sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
-              })
-            }
-          }
+              }
+            })
+          })
         }
         const width = Math.ceil(1 / focusScale)
         If(u.focusSplit.greaterThan(0.5), () => gather(width, true))

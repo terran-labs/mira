@@ -1203,8 +1203,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   material.colorNode = Fn(() => {
     // Anchor shared wave/foam/lighting vars at top-level flow before any faceDirection branch so
     // colorNode, opacityNode, normalNode, roughnessNode, emissiveNode, and refractThrough reuse one
-    // evaluation instead of re-emitting swellSum/windDetail inside each channel's If() block.
-    const anchor = upNormal.x.add(lost).add(crestN).add(foam).add(shoreClear).add(rx).mul(0)
+    // evaluation instead of re-emitting swellSum/windDetail/farNoise inside each channel's If() block.
+    const anchor = upNormal.x.add(lost).add(crestN).add(foam).add(shoreClear).add(rx).add(farNoise.x).mul(0)
     const out = vec3(anchor, anchor, anchor).toVar()
     // The water takes no cast shadows, so the sun's light on its body cannot be shaded on its
     // own. A cloud's shadow takes WATER_BODY_SUN of its shade off the body's colour instead: the

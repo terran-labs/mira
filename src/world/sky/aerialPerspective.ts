@@ -236,6 +236,81 @@ export const aerialOn: N = U.shape.w.greaterThan(0.5)
 
 export interface AerialNodes { through: N; light: N }
 
+const aerialPointsFn = Fn(([height, chord, shape, grade, entry]: [N, N, N, N, N]) => {
+  const out = vec4(0.0).toVar() as N
+  If(shape.w.greaterThan(0.5), () => {
+    const rc = shape.x, h0 = shape.y, invHr = shape.z
+    const L = max(chord, 1e-3).toVar() as N
+    const b2 = height.sub(h0).mul(height.add(h0).add(grade.z)).sub(L.mul(L)).div(L).toVar() as N
+    const t0 = float(0.0).toVar() as N
+    If(entry.x.greaterThan(0.5), () => {
+      const hb = b2.mul(0.5).toVar() as N
+      const disc = hb.mul(hb).sub(entry.y).toVar() as N
+      t0.assign(L)
+      If(disc.greaterThan(0.0), () => { t0.assign(clampNode(hb.negate().sub(sqrt(disc)), 0.0, L)) })
+    })
+    const span = L.sub(t0).toVar() as N
+    const rc2 = rc.mul(rc).toVar() as N
+    const tA = t0.add(span.mul(AERIAL_GAUSS_A)).toVar() as N
+    const qA = tA.mul(tA.add(b2)).toVar() as N
+    const eA: N = exp(max(0.0, h0.add(qA.div(sqrt(max(rc2.add(qA), 0.0)).add(rc)))).mul(invHr).negate())
+    const tB = t0.add(span.mul(AERIAL_GAUSS_B)).toVar() as N
+    const qB = tB.mul(tB.add(b2)).toVar() as N
+    const eB: N = exp(max(0.0, h0.add(qB.div(sqrt(max(rc2.add(qB), 0.0)).add(rc)))).mul(invHr).negate())
+    out.assign(vec4(eA, eB, span, 0.0))
+  })
+  return out
+}, { height: 'float', chord: 'float', shape: 'vec4', grade: 'vec4', entry: 'vec4', return: 'vec4' })
+
+const aerialThroughFn = Fn(([pts, shape, tauR, tauM]: [N, N, N, N]) => {
+  const out = vec3(1.0).toVar() as N
+  If(shape.w.greaterThan(0.5).and(pts.z.greaterThan(0.0)), () => {
+    const unitR = pts.z.mul(shape.z).toVar() as N
+    const totR = unitR.mul(0.5).mul(pts.x.add(pts.y))
+    const eA2 = pts.x.mul(pts.x).toVar() as N, eB2 = pts.y.mul(pts.y).toVar() as N
+    const totM = unitR.mul(MIE_PER_RAYLEIGH * 0.5).mul(eA2.mul(eA2).add(eB2.mul(eB2)))
+    out.assign(exp(tauR.mul(totR).add(tauM.mul(totM)).negate()))
+  })
+  return out
+}, { pts: 'vec4', shape: 'vec4', tauR: 'vec3', tauM: 'vec3', return: 'vec3' })
+
+const aerialLightFn = Fn(([pts, through, cosTheta, litVal, place, shape, sun, grade, tauR, tauM, warm, ambient]: [N, N, N, N, N, N, N, N, N, N, N, N]) => {
+  const out = vec3(0.0).toVar() as N
+  If(shape.w.greaterThan(0.5).and(pts.z.greaterThan(0.0)), () => {
+    const eA = pts.x as N, eB = pts.y as N, e0 = grade.w as N
+    const eA2 = eA.mul(eA).toVar() as N, mA = eA2.mul(eA2).toVar() as N
+    const eB2 = eB.mul(eB).toVar() as N, mB = eB2.mul(eB2).toVar() as N
+    const e02 = e0.mul(e0).toVar() as N, m0 = e02.mul(e02).toVar() as N
+    const unitR = pts.z.mul(shape.z).toVar() as N, unitM = unitR.mul(MIE_PER_RAYLEIGH).toVar() as N
+    const cAR = unitR.mul(AERIAL_GAUSS_A * 0.5).mul(e0.add(eA)).toVar() as N
+    const cBR = cAR.add(unitR.mul(GAUSS_GAP * 0.5).mul(eA.add(eB))).toVar() as N
+    const totR = unitR.mul(0.5).mul(eA.add(eB)).toVar() as N
+    const cAM = unitM.mul(AERIAL_GAUSS_A * 0.5).mul(m0.add(mA)).toVar() as N
+    const cBM = cAM.add(unitM.mul(GAUSS_GAP * 0.5).mul(mA.add(mB))).toVar() as N
+    const c = cosTheta.mul(0.5).add(0.5).toVar() as N
+    const rPhase = float(THREE_OVER_SIXTEENPI).mul(c.mul(c).add(1.0)).toVar() as N
+    const g = sun.z as N, g2 = g.mul(g).toVar() as N
+    const invSqrtM = inverseSqrt(max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))).toVar() as N
+    const mPhase = float(ONE_OVER_FOURPI).mul(float(1.0).sub(g2)).mul(invSqrtM).mul(invSqrtM).mul(invSqrtM).mul(litVal).toVar() as N
+    const srcR = tauR.mul(rPhase.mul(unitR).mul(0.5)).toVar() as N, srcM = tauM.mul(mPhase.mul(unitM).mul(0.5)).toVar() as N
+    const atA = srcR.mul(eA).add(srcM.mul(mA)).mul(exp(tauR.mul(cAR.add(sun.x.mul(eA))).add(tauM.mul(cAM.add(sun.y.mul(mA)))).negate()))
+    const atB = srcR.mul(eB).add(srcM.mul(mB)).mul(exp(tauR.mul(cBR.add(sun.x.mul(eB))).add(tauM.mul(cBM.add(sun.y.mul(mB)))).negate()))
+    const raw = max(atA.add(atB), vec3(0.0)).toVar() as N
+    const deepIn = totR.mul(grade.y).toVar() as N
+    const scattered = raw.mul(sqrt(raw)).mul(sun.w).mul(vec3(1.0).add(warm.mul(min(deepIn.mul(1 / ATMO_DUSK_COLUMN), 1.0)))).toVar() as N
+    const dT = clampNode(deepIn.sub(1.0).mul(1 / (ATMO_DEEP_COLUMN - 1)), 0.0, 1.0).toVar() as N
+    const deep = dT.mul(dT).mul(float(3.0).sub(dT.mul(2.0))).toVar() as N
+    const grey = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
+    const graded = scattered.add(vec3(grey).sub(scattered).mul(grade.x.mul(deep))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
+    out.assign(graded.add(ambient.mul(vec3(1.0).sub(through))).mul(place))
+  })
+  return out
+}, {
+  pts: 'vec4', through: 'vec3', cosTheta: 'float', litVal: 'float', place: 'float',
+  shape: 'vec4', sun: 'vec4', grade: 'vec4', tauR: 'vec3', tauM: 'vec3', warm: 'vec3', ambient: 'vec3',
+  return: 'vec3',
+})
+
 /**
  * aerialPerspective as nodes, for a surface at flat world height `height`, `chord` metres from
  * the camera along the unit sight line `dir`. `sunDir` is the sun's direction, `lit` builds the
@@ -243,73 +318,15 @@ export interface AerialNodes { through: N; light: N }
  * camera's sky light. Off, `through` is exactly 1 and `light` exactly 0. No texture is read.
  */
 export function aerialScatteringNode(height: N, chord: N, dir: N, sunDir: N, lit: (() => N) | undefined, place: N): AerialNodes {
-  const rc = U.shape.x as N, h0 = U.shape.y as N, invHr = U.shape.z as N
-  // (density at the first point, at the second, metres of the chord inside the air, 0).
-  const points = Fn(() => {
-    const out = vec4(0.0).toVar() as N
-    If(aerialOn, () => {
-      const L = max(chord, 1e-3).toVar() as N
-      const b2 = height.sub(h0).mul(height.add(h0).add(U.grade.z)).sub(L.mul(L)).div(L).toVar() as N
-      const t0 = float(0.0).toVar() as N
-      If(U.entry.x.greaterThan(0.5), () => {
-        const hb = b2.mul(0.5).toVar() as N
-        const disc = hb.mul(hb).sub(U.entry.y).toVar() as N
-        t0.assign(L)
-        If(disc.greaterThan(0.0), () => { t0.assign(clampNode(hb.negate().sub(sqrt(disc)), 0.0, L)) })
-      })
-      const span = L.sub(t0).toVar() as N
-      const rc2 = rc.mul(rc).toVar() as N
-      const density = (share: number): N => {
-        const t = t0.add(span.mul(share)).toVar() as N
-        const q = t.mul(t.add(b2)).toVar() as N
-        return exp(max(0.0, h0.add(q.div(sqrt(max(rc2.add(q), 0.0)).add(rc)))).mul(invHr).negate())
-      }
-      out.assign(vec4(density(AERIAL_GAUSS_A), density(AERIAL_GAUSS_B), span, 0.0))
-    })
-    return out
-  })().toVar() as N
-  const fourth = (e: N): N => { const e2 = e.mul(e).toVar() as N; return e2.mul(e2) }
-  const through = Fn(() => {
-    const out = vec3(1.0).toVar() as N
-    If(aerialOn.and(points.z.greaterThan(0.0)), () => {
-      const unitR = points.z.mul(invHr).toVar() as N
-      const totR = unitR.mul(0.5).mul(points.x.add(points.y))
-      const totM = unitR.mul(MIE_PER_RAYLEIGH * 0.5).mul(fourth(points.x).add(fourth(points.y)))
-      out.assign(exp(U.tauR.mul(totR).add(U.tauM.mul(totM)).negate()))
-    })
-    return out
-  })().toVar() as N
+  const points = aerialPointsFn(height, chord, U.shape, U.grade, U.entry).toVar() as N
+  const through = aerialThroughFn(points, U.shape, U.tauR, U.tauM).toVar() as N
   const light = Fn(() => {
     const out = vec3(0.0).toVar() as N
     If(aerialOn.and(points.z.greaterThan(0.0)), () => {
-      const eA = points.x as N, eB = points.y as N, e0 = U.grade.w as N
-      const mA = fourth(eA).toVar() as N, mB = fourth(eB).toVar() as N, m0 = fourth(e0).toVar() as N
-      const unitR = points.z.mul(invHr).toVar() as N, unitM = unitR.mul(MIE_PER_RAYLEIGH).toVar() as N
-      const cAR = unitR.mul(AERIAL_GAUSS_A * 0.5).mul(e0.add(eA)).toVar() as N
-      const cBR = cAR.add(unitR.mul(GAUSS_GAP * 0.5).mul(eA.add(eB))).toVar() as N
-      const totR = unitR.mul(0.5).mul(eA.add(eB)).toVar() as N
-      const cAM = unitM.mul(AERIAL_GAUSS_A * 0.5).mul(m0.add(mA)).toVar() as N
-      const cBM = cAM.add(unitM.mul(GAUSS_GAP * 0.5).mul(mA.add(mB))).toVar() as N
       const cosTheta = dot(dir, sunDir).toVar() as N
-      const c = cosTheta.mul(0.5).add(0.5).toVar() as N
-      const rPhase = float(THREE_OVER_SIXTEENPI).mul(c.mul(c).add(1.0)).toVar() as N
-      const g = U.sun.z as N, g2 = g.mul(g).toVar() as N
-      const invSqrtM = inverseSqrt(max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))).toVar() as N
-      const mPhase = float(ONE_OVER_FOURPI).mul(float(1.0).sub(g2)).mul(invSqrtM).mul(invSqrtM).mul(invSqrtM).toVar() as N
-      // The Mie lobe lies in the surface's own shade along a sunward sight line (Environment's airLit).
-      if (lit) If(cosTheta.greaterThan(AERIAL_LIT_FROM), () => { mPhase.mulAssign(clampNode(lit(), 0.0, 1.0)) })
-      const tauR = U.tauR as N, tauM = U.tauM as N
-      const srcR = tauR.mul(rPhase.mul(unitR).mul(0.5)).toVar() as N, srcM = tauM.mul(mPhase.mul(unitM).mul(0.5)).toVar() as N
-      const at = (e: N, m: N, colR: N, colM: N): N =>
-        srcR.mul(e).add(srcM.mul(m)).mul(exp(tauR.mul(colR.add(U.sun.x.mul(e))).add(tauM.mul(colM.add(U.sun.y.mul(m)))).negate()))
-      const raw = max(at(eA, mA, cAR, cAM).add(at(eB, mB, cBR, cBM)), vec3(0.0)).toVar() as N
-      const deepIn = totR.mul(U.grade.y).toVar() as N
-      const scattered = raw.mul(sqrt(raw)).mul(U.sun.w).mul(vec3(1.0).add(U.warm.mul(min(deepIn.mul(1 / ATMO_DUSK_COLUMN), 1.0)))).toVar() as N
-      const dT = clampNode(deepIn.sub(1.0).mul(1 / (ATMO_DEEP_COLUMN - 1)), 0.0, 1.0).toVar() as N
-      const deep = dT.mul(dT).mul(float(3.0).sub(dT.mul(2.0))).toVar() as N
-      const grey = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
-      const graded = scattered.add(vec3(grey).sub(scattered).mul(U.grade.x.mul(deep))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
-      out.assign(graded.add(U.ambient.mul(vec3(1.0).sub(through))).mul(place))
+      const litVal = float(1.0).toVar() as N
+      if (lit) If(cosTheta.greaterThan(AERIAL_LIT_FROM), () => { litVal.assign(clampNode(lit(), 0.0, 1.0)) })
+      out.assign(aerialLightFn(points, through, cosTheta, litVal, place, U.shape, U.sun, U.grade, U.tauR, U.tauM, U.warm, U.ambient))
     })
     return out
   })().toVar() as N
