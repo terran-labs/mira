@@ -1,4 +1,4 @@
-import { Group, Mesh, PerspectiveCamera, Scene, type Object3D, type WebGPURenderer } from 'three/webgpu'
+import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, type Object3D, type WebGPURenderer } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { coverPose, warmCoveredFleet } from '../../src/core/coveredFleet'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
@@ -11,7 +11,7 @@ import { warmGear } from '../../src/weapons/warm'
 it('submits independent actors, gear and shields together and retries only unconfirmed poses', async () => {
   const scene = new Scene(), camera = new PerspectiveCamera(), systems: System[] = []
   const game = { scene, camera, add: (s: System) => systems.push(s), remove() {} } as unknown as Game
-  const player = new Mesh(), bot = new Mesh(), gear = new Mesh(), held = new Set<string>()
+  const player = new Mesh(), bot = new Mesh(), gear = new Mesh(undefined, new MeshBasicMaterial()), held = new Set<string>()
   const release = warmGear(game, [[gear.geometry, gear.material]])
   const shields = warmZorbShields(game)
   const info = { render: { drawCalls: 0 } }
