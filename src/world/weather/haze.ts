@@ -20,7 +20,7 @@
  * for the fog node and the sky band, so the two can never drift apart.
  */
 import { defineParam } from '../../../shared/params'
-import { Fn, If, dot, exp, float, max, min, mix, pow, select, smoothstep, sqrt, vec2, vec3 } from 'three/tsl'
+import { Fn, If, dot, exp, float, max, min, mix, pow, select, sqrt, vec2, vec3 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -78,12 +78,13 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
     const viewV = vec3(view).toVar() as N
     if (!u.mid) return evalHorizon(viewV)
     const res = vec3(0).toVar() as N
-    // Above view.y >= 0.35 smoothstep(0.03, 0.35, y) == 1, so skip directional dot and pow().
+    // Above view.y >= 0.35 the horizon-to-mid ramp is 1, so skip directional dot and pow().
     If(viewV.y.greaterThanEqual(0.35), () => {
       res.assign(u.mid)
     }).Else(() => {
       const horizon = evalHorizon(viewV)
-      res.assign(mix(horizon, u.mid, smoothstep(0.03, 0.35, viewV.y)))
+      const t = viewV.y.sub(0.03).mul(1 / 0.32).clamp(0, 1).toVar()
+      res.assign(mix(horizon, u.mid, t.mul(t).mul(float(3).sub(t.mul(2)))))
     })
     return res
   })() as N
