@@ -2050,21 +2050,10 @@ export class GroundCover implements System {
     puddles.end()
   }
 
-  /** Night life meshes plus one cover mesh per unique material so empty batches still warm up under cover. */
+  /** Night life meshes: revealed during covered entry so their transparent shaders compile up front. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.group.visible) return
-    const seenMat = new Set<THREE.Material | THREE.Material[]>()
-    for (const layer of this.layers) {
-      if (layer.kind === 'motes') {
-        yield* layer.meshes
-        continue
-      }
-      for (const mesh of layer.meshes) {
-        if (seenMat.has(mesh.material)) continue
-        seenMat.add(mesh.material)
-        yield mesh
-      }
-    }
+    for (const layer of this.layers) if (layer.kind === 'motes') yield* layer.meshes
   }
 
   /** The sliders that decide what is planted, as one value to compare. */
