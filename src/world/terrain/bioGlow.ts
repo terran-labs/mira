@@ -105,7 +105,13 @@ export function bioSwell(seed: N, lag: N | number = 0): N {
       const t = time.sub(lag).toVar()
       const fast = sin(t.mul(a.mul(0.09).add(0.09)).add(a.mul(TAU * 7)))
       const slow = sin(t.mul(b.mul(0.04).add(0.04)).add(b.mul(TAU * 11)))
-      out.assign(still(hermite(fast.mul(0.6).add(slow.mul(0.4)), 0.2, 1 / 0.72), 0.35))
+      const sw = fast.mul(0.6).add(slow.mul(0.4)).toVar()
+      const swH = float(0).toVar()
+      If(sw.greaterThan(0.2), () => {
+        If(sw.lessThan(0.92), () => { swH.assign(hermite(sw, 0.2, 1 / 0.72)) })
+          .Else(() => { swH.assign(1) })
+      })
+      out.assign(still(swH, 0.35))
     })
     return out
   })()
@@ -511,9 +517,13 @@ export function mineralGlow(o: MineralInputs): N {
       If(o.vent.lessThan(0.5), () => {
         // Thin sheets where the noise crosses zero, a quarter of a metre in, plus a deeper sheet.
         const near = o.world.add(o.sight.mul(0.26))
-        const seam = fall(0.0, 0.13, abs(mx_noise_float(near.mul(vec3(1.7, 0.42, 1.7)))))
+        const nearN = abs(mx_noise_float(near.mul(vec3(1.7, 0.42, 1.7)))).toVar()
+        const seam = float(0).toVar()
+        If(nearN.lessThan(0.13), () => { seam.assign(fall(0.0, 0.13, nearN)) })
         const deepAt = o.world.add(o.sight.mul(0.8)).mul(vec3(1.1, 0.34, 1.1))
-        const deep = fall(0.0, 0.22, abs(mx_noise_float(deepAt))).toVar()
+        const deepN = abs(mx_noise_float(deepAt)).toVar()
+        const deep = float(0).toVar()
+        If(deepN.lessThan(0.22), () => { deep.assign(fall(0.0, 0.22, deepN)) })
         const into = o.facing.clamp(0, 1).toVar()
         const core = into.mul(into).mul(o.along.mul(0.6).add(0.4))
         const charge = swellLevel(rise).toVar()
@@ -682,14 +692,27 @@ export function crystalOpacityNode(o: { facing: N; around: N; along: N; near: N 
     const out = float(1).toVar()
     // Solid foot (along <= footSolid) and zero clarity skip all ridge fract/smoothstep work.
     If(crystalClarityNode.greaterThan(0.001).and(o.along.greaterThan(CRYSTAL.footSolid)), () => {
-      const foot = hermite(o.along, CRYSTAL.footSolid, 1 / (CRYSTAL.footClear - CRYSTAL.footSolid))
+      const foot = float(1).toVar()
+      If(o.along.lessThan(CRYSTAL.footClear), () => {
+        foot.assign(hermite(o.along, CRYSTAL.footSolid, 1 / (CRYSTAL.footClear - CRYSTAL.footSolid)))
+      })
       const ridge = float(0).toVar()
       const near = o.near.toVar()
       If(near.greaterThan(0.001), () => {
         const f = fract(o.around.mul(CRYSTAL.sides)).toVar()
-        const edge = fall(0.02, 0.13, min(f, float(1).sub(f)))
+        const fEdge = min(f, float(1).sub(f)).toVar()
+        const edge = float(0).toVar()
+        If(fEdge.lessThan(0.13), () => {
+          If(fEdge.greaterThan(0.02), () => { edge.assign(fall(0.02, 0.13, fEdge)) })
+            .Else(() => { edge.assign(1) })
+        })
         const a = o.along.mul(3).toVar()
-        const crease = fall(0.01, 0.05, abs(a.sub(floor(a.add(0.5)))))
+        const aCrease = abs(a.sub(floor(a.add(0.5)))).toVar()
+        const crease = float(0).toVar()
+        If(aCrease.lessThan(0.05), () => {
+          If(aCrease.greaterThan(0.01), () => { crease.assign(fall(0.01, 0.05, aCrease)) })
+            .Else(() => { crease.assign(1) })
+        })
         ridge.assign(max(edge, crease.mul(0.7)).mul(near))
       })
       const g = float(1).sub(o.facing.clamp(0, 1)).toVar()
@@ -709,7 +732,9 @@ export function crystalGlow(o: CrystalInputs): N {
       const climbed = time.mul(crystalRiseNode).toVar()
       const lean = vec3(climbed.mul(CRYSTAL.lean[0]), climbed.negate(), climbed.mul(CRYSTAL.lean[1])).toVar()
       // Thin sheets where the noise crosses zero, a third of a metre in.
-      const seam = fall(0.0, 0.13, abs(mx_noise_float(o.world.add(ray.mul(CRYSTAL.veinDepth)).add(lean).mul(vec3(1.7, 0.42, 1.7))))).toVar()
+      const seamN = abs(mx_noise_float(o.world.add(ray.mul(CRYSTAL.veinDepth)).add(lean).mul(vec3(1.7, 0.42, 1.7)))).toVar()
+      const seam = float(0).toVar()
+      If(seamN.lessThan(0.13), () => { seam.assign(fall(0.0, 0.13, seamN)) })
       // The spire's own charge, as `mineralGlow` works it out; skip all 4 sin() when bioPulseNode == 0.
       const organ = o.organ.toVar()
       const a = float(0).toVar(), b = float(0).toVar()
@@ -733,7 +758,9 @@ export function crystalGlow(o: CrystalInputs): N {
       const near = o.near.toVar()
       If(near.greaterThan(0.001), () => {
         const deepAt = o.world.add(ray.mul(CRYSTAL.waveDepth)).toVar()
-        const deep = fall(0.0, 0.22, abs(mx_noise_float(deepAt.add(lean.mul(CRYSTAL.deepRise)).mul(vec3(1.1, 0.34, 1.1))))).toVar()
+        const deepN = abs(mx_noise_float(deepAt.add(lean.mul(CRYSTAL.deepRise)).mul(vec3(1.1, 0.34, 1.1)))).toVar()
+        const deep = float(0).toVar()
+        If(deepN.lessThan(0.22), () => { deep.assign(fall(0.0, 0.22, deepN)) })
         If(deep.greaterThan(0.001), () => {
           const riseDeep = float(0.35).toVar()
           If(bioPulseNode.greaterThan(0.001), () => {

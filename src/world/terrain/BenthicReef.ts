@@ -115,7 +115,15 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const aDx: N = at.dFdx().toVar(), aDy: N = at.dFdy().toVar()
   const footprint: N = max(aDx.dot(aDx), aDy.dot(aDy)).sqrt().mul(scale).toVar()
   /** 1 while a feature of `frequency` to the metre is wider than a pixel, 0 once it is not. */
-  const resolved = (frequency: number): N => invHermite(footprint.mul(frequency), 0.25, 2)
+  const resolved = (frequency: number): N => Fn(() => {
+    const w = float(0).toVar()
+    const fp = footprint.mul(frequency).toVar()
+    If(fp.lessThan(0.75), () => {
+      If(fp.greaterThan(0.25), () => { w.assign(invHermite(fp, 0.25, 2)) })
+        .Else(() => { w.assign(1) })
+    })
+    return w
+  })()
 
   const hasBedding = bedding > 0
   let b: N = float(0), bed: N = float(0), through: N = float(0), edge: N = float(0.5), bedPixel: N = float(0), bedSeen: N = float(0)
@@ -131,7 +139,14 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     edge = min(through, float(1).sub(through)).toVar()
     // Beds thinner than a couple of pixels are one calm tone, not a moire.
     bedPixel = max(abs(b.dFdx()), abs(b.dFdy())).toVar()
-    bedSeen = invHermite(bedPixel, 0.25, 1 / 0.35).mul(bedding).toVar()
+    bedSeen = Fn(() => {
+      const s = float(0).toVar()
+      If(bedPixel.lessThan(0.6), () => {
+        If(bedPixel.greaterThan(0.25), () => { s.assign(invHermite(bedPixel, 0.25, 1 / 0.35).mul(bedding)) })
+          .Else(() => { s.assign(bedding) })
+      })
+      return s
+    })().toVar()
   }
   const hardOf = (id: N): N => sin(id.mul(BED.hardK).add(BED.hardP)).mul(0.5).add(0.5)
   const castOf = (id: N): N => sin(id.mul(1.3).add(2.1))
@@ -146,7 +161,11 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       out.x.assign(mx_noise_float(q.mul(1.7)).mul(wLump))
       const wPit = resolved(3.1).toVar()
       If(wPit.greaterThan(0.001), () => {
-        out.y.assign(hermite(mx_noise_float(q.mul(3.1).add(31)), 0.42, 1 / 0.32).mul(wPit))
+        const pitN = mx_noise_float(q.mul(3.1).add(31)).toVar()
+        If(pitN.greaterThan(0.42), () => {
+          If(pitN.lessThan(0.74), () => { out.y.assign(hermite(pitN, 0.42, 1 / 0.32).mul(wPit)) })
+            .Else(() => { out.y.assign(wPit) })
+        })
         const wGrit = resolved(6.5).toVar()
         If(wGrit.greaterThan(0.001), () => {
           out.z.assign(mx_noise_float(q.mul(6.5)).mul(wGrit))
@@ -221,20 +240,51 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     })
     return out
   })().toVar() : float(0)
-  const patina: N = hermite(broad.add(lump.mul(0.25)), 0.1, 1 / 0.45).toVar()
+  const patina: N = Fn(() => {
+    const p = float(0).toVar()
+    const x = broad.add(lump.mul(0.25)).toVar()
+    If(x.greaterThan(0.1), () => {
+      If(x.lessThan(0.55), () => { p.assign(hermite(x, 0.1, 1 / 0.45)) })
+        .Else(() => { p.assign(1) })
+    })
+    return p
+  })().toVar()
   const silt: N = siltShare > 0
-    ? hermite(up.add(lump.mul(0.22)).add(grit.mul(0.08)), 0.5, 1 / 0.45).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare).toVar()
+    ? Fn(() => {
+      const s = float(0).toVar()
+      const x = up.add(lump.mul(0.22)).add(grit.mul(0.08)).toVar()
+      If(x.greaterThan(0.5), () => {
+        const sh = float(1).toVar()
+        If(x.lessThan(0.95), () => { sh.assign(hermite(x, 0.5, 1 / 0.45)) })
+        s.assign(sh.mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare))
+      })
+      return s
+    })().toVar()
     : float(0)
 
   const castSeen: N = hasBedding ? cast.mul(bedSeen).toVar() : float(0)
+  const bedFootAO: N = hasBedding ? Fn(() => {
+    const ao = float(1).toVar()
+    If(bedSeen.greaterThan(0.001).and(edge.lessThan(0.3)), () => {
+      ao.assign(mix(float(1), hermite(edge, 0, 1 / 0.3).mul(0.24).add(0.76), bedSeen))
+    })
+    return ao
+  })() : float(1)
+  const upAO: N = Fn(() => {
+    const ao = float(1).toVar()
+    If(up.lessThan(0.1), () => {
+      ao.assign(hermite(up, -1.0, 1 / 1.1).mul(0.24).add(0.76))
+    })
+    return ao
+  })()
   const shade: N = float(1)
     .add(hasBedding ? tone.sub(0.5).mul(0.42).mul(bedSeen) : float(0))
     .add(hasBedding ? laminae.mul(0.04) : float(0))
     .add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
     // Partings and pits hold no light; nor does the foot of a bed, or an overhang.
     .mul(hasBedding ? float(1).sub(parting.mul(0.6)) : float(1)).mul(float(1).sub(pit.mul(0.17)))
-    .mul(hasBedding ? mix(float(1), hermite(edge, 0, 1 / 0.3).mul(0.24).add(0.76), bedSeen) : float(1))
-    .mul(hermite(up, -1.0, 1 / 1.1).mul(0.24).add(0.76))
+    .mul(bedFootAO)
+    .mul(upAO)
   // Each bed has its own cast, warm to cool; patina warms and darkens what it stains.
   const hue: N = hasBedding
     ? mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
