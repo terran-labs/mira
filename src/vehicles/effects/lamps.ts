@@ -58,12 +58,16 @@ const SPREAD = Math.PI / 6
  *   - tank: the middle pair of the Sherpa's six nose lamps (tank/kit.ts panelHull headlamps),
  *     raised by the model's offset (Tank.ts GROUND). It had borrowed the buggy's point,
  *     2 m inside the hull.
+ *   - omega: the squared lamp each side of the lit bar on its nose (omega/omegaBody.ts
+ *     headlamps), on the standard build's 0.95 m stance. A lifted build's lamps sit higher by
+ *     its lift, and its beam lands that much further out.
  */
-export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank', LampPose>> = {
+export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'omega', LampPose>> = {
   buggy: { x: .6, y: .36, z: -1.74, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
   hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 },
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
   tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
+  omega: { x: .84, y: .06, z: -2.52, restHeight: 1.01, landing: 9, spread: SPREAD, reach: 55 },
 }
 
 /**
@@ -84,7 +88,7 @@ export function lampPoseFor(kind: string): LampPose {
     return cachedBuggyPose
   }
   if (kind === 'jet' && Number(headlampOptics.value) > 0) return JET_POD_POSE
-  return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' ? LAMP_POSES[kind] : LAMP_POSES.buggy
+  return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' || kind === 'omega' ? LAMP_POSES[kind] : LAMP_POSES.buggy
 }
 
 /** The axis's angle below the vehicle's forward direction, radians. */

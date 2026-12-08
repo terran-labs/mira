@@ -13,6 +13,11 @@
  *             are scaled to the game's mass units, where the truck weighs MASS.
  *   Steering  omegaChassis.ts `omegaSteering`: fronts, rears against them when slow, and crab
  *             steer on Q and E, where every wheel turns the same way.
+ *   Looks     The body takes the player's paint (Neptune Blue until they choose), its lamps
+ *             follow the shared headlight level and the brake, and other players see it at
+ *             three detail levels. Every build's running gear is kept, hidden, under the
+ *             vehicle, so the entry warm-up compiles all of them and a change of build in
+ *             play builds nothing in view.
  *   Roof      Space takes the four roof panels off and puts them back (`roofOpen`, 0 to 1).
  *             `wingsOpen` stays false: other systems read it as flight.
  *   Water     No reserve lift (buoyancy.ts `water.omega.buoyancy`, 0): it sinks to the bed,
@@ -30,9 +35,12 @@ import { gripAt } from '../surfaceGrip'
 import { Vehicle, type WheelEffect, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 import { applyShowroom } from '../skins/showroom'
+import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
+import { sampleBodyHeadlight } from '../effects/headlights'
+import { headlightLevel } from '../../world/headlightDaylight'
 import { vehicleDecoration } from '../skins/decoration'
-import { OMEGA, OMEGA_EYE, OmegaBody } from './omegaBody'
-import { OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaSteering, wheelZ, type OmegaBuild, type OmegaSteer, type OmegaSteerLimits } from './omegaChassis'
+import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
+import { OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaSteering, wheelZ, type OmegaBuild, type OmegaSteer, type OmegaSteerLimits } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
@@ -110,6 +118,9 @@ export class Omega extends Vehicle {
   private readonly lastDrop: number[]
   private readonly lastSteer: number[]
   private readonly lastSpin: number[]
+  /** How far each track pod has run over the ground, metres: its belt's place. Doubles: it only grows. */
+  readonly run: Float64Array
+  private readonly lastRun: Float64Array
   private readonly windS: number[]
   private readonly windF: number[]
   private readonly wheelEffects: readonly WheelEffect[]
@@ -131,6 +142,14 @@ export class Omega extends Vehicle {
   private bump = 0
   private sentRoof = NaN
   private detachShowroom: (() => void) | undefined
+  private detachDetail: () => void = () => {}
+  /** The other builds' running gear: never shown in play, there so every look is compiled before it can be needed. */
+  private readonly spares: OmegaWheels[] = []
+  private level: 0 | 1 | 2 = 0
+  private lastBrakes: boolean | null = null
+  private lastHeadOn: boolean | null = null
+  private lastHeadLevel = NaN
+  private lastNight = NaN
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0, config = 0) {
     super(game, terrain, position, heading)
@@ -141,6 +160,7 @@ export class Omega extends Vehicle {
     const zeros = () => build.wheels.map(() => 0)
     this.steer = zeros(); this.spin = zeros(); this.load = zeros(); this.windS = zeros(); this.windF = zeros()
     this.lastSteer = zeros(); this.lastSpin = zeros()
+    this.run = new Float64Array(n); this.lastRun = new Float64Array(n)
     this.drop = build.wheels.map(() => build.travel / 2); this.lastDrop = [...this.drop]
     this.wheelEffects = createWheelEffects(n)
     this.tyre = build.tyre * omegaTireScale.value
@@ -169,20 +189,41 @@ export class Omega extends Vehicle {
     this.body.setLinearDamping(0.02)
     this.body.setAngularDamping(0.6)
 
-    this.craft = new OmegaBody({ is6x6: build.is6x6 })
+    this.craft = new OmegaBody({
+      is6x6: build.is6x6,
+      wheels: { radius: this.wheelRadius, width: OMEGA.wheelWidth * build.width, hubX: this.hubX, hubY: HUB_Y - this.lift, pods: build.gear === 'tracks' },
+    })
     this.object.add(this.craft.object)
     this.gear = new OmegaWheels(build.gear, n)
     this.object.add(this.gear.object)
+    for (const other of OMEGA_BUILDS) {
+      if (other.gear === build.gear || this.spares.some(spare => spare.gear === other.gear)) continue
+      const spare = new OmegaWheels(other.gear, 1)
+      spare.object.visible = false
+      this.spares.push(spare)
+      this.object.add(spare.object)
+    }
     this.ridePosition.position.set(...OMEGA_EYE)
     this.object.add(this.ridePosition)
     // A cabin modelled to be sat in, and lamps that are faces of the body.
     this.object.userData.cockpit = true
     this.object.userData.ownLamps = true
+    // Neptune Blue until whoever spawns it gives it its player's paint.
+    this.setColors(OMEGA_COLOURS.paint, this.colors.accent)
     if (typeof window !== 'undefined') this.detachShowroom = applyShowroom(this.object, vehicleDecoration)
+    // Other players' trucks step down with distance; a player's own is always the close build.
+    this.detachDetail = registerVehicleDetail(this.craft.object, (distance, remote) => {
+      const next = detailLevel(distance, remote, this.level)
+      if (next === this.level) return
+      this.level = next
+      this.craft.setLevel(next)
+      this.gear.object.visible = next === 0
+    })
     this.placeWheels(1)
   }
 
   protected override bodyMass(): number { return this.massUnits }
+  protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent) }
 
   /** A wheel's radius now; for a track pod, from its hub down to the bottom of its belt. */
   get wheelRadius(): number { return (this.build.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * this.tyre }
@@ -201,10 +242,17 @@ export class Omega extends Vehicle {
     return this.drawnCentre(alpha, out).add(this.noseLocal(NOSE).applyQuaternion(this.object.quaternion))
   }
 
-  /** Draw with every roof panel in place and the driver showing, for a covered warm-up. */
+  /**
+   * Draw with every roof panel in place, the driver showing and every build's running gear
+   * out, for a covered warm-up: after it, taking the roof off or changing build compiles nothing.
+   */
   drawCoveredGear(draw: () => void): void {
     const restore = this.craft.exposeAllForWarm()
-    try { draw() } finally { restore() }
+    for (const spare of this.spares) spare.object.visible = true
+    try { draw() } finally {
+      for (const spare of this.spares) spare.object.visible = false
+      restore()
+    }
   }
 
   private cast(maxDist: number): RAPIER.RayColliderIntersection | null {
@@ -216,7 +264,7 @@ export class Omega extends Vehicle {
   protected applyForces(dt: number): void {
     const b = this.body, build = this.build, n = this.wheelCount
     const driven = !(this.stepPreReady ? this.stepKinematic : b.isKinematic())
-    for (let i = 0; i < n; i++) { this.lastDrop[i] = this.drop[i]; this.lastSteer[i] = this.steer[i]; this.lastSpin[i] = this.spin[i] }
+    for (let i = 0; i < n; i++) { this.lastDrop[i] = this.drop[i]; this.lastSteer[i] = this.steer[i]; this.lastSpin[i] = this.spin[i]; this.lastRun[i] = this.run[i] }
 
     // Space takes the roof off and puts it back. Read before the Zorb's hold, which rests the mechanisms.
     this.roofOpen = moveToward(this.roofOpen, this.input.special && !this.zorbed ? 1 : 0, dt / ROOF_TIME)
@@ -301,7 +349,7 @@ export class Omega extends Vehicle {
       if (!touching) {
         // Off the ground the wheel hangs, and keeps turning with the motor.
         this.drop[i] += (travel - this.drop[i]) * Math.min(1, dt * 8)
-        if (pods) this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6)
+        if (pods) { this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6); this.run[i] += throttle * top * dt }
         else this.spin[i] -= throttle * top / radius * dt
         this.load[i] = 0; this.windS[i] = this.windF[i] = 0
         eff.grounded = false; eff.slip = 0
@@ -331,7 +379,8 @@ export class Omega extends Vehicle {
       const vS = cvx * SIDE.x + cvy * SIDE.y + cvz * SIDE.z
       const vN = cvx * NORMAL.x + cvy * NORMAL.y + cvz * NORMAL.z
       eff.slip = Math.abs(vS)
-      if (pods) this.spin[i] += (rock - this.spin[i]) * Math.min(1, dt * 12)
+      // A pod rocks to lie along the ground and its belt runs with the ground under it; a wheel turns.
+      if (pods) { this.spin[i] += (rock - this.spin[i]) * Math.min(1, dt * 12); this.run[i] += vF * dt }
       else this.spin[i] -= vF / radius * dt
       if (!driven) continue
 
@@ -400,7 +449,8 @@ export class Omega extends Vehicle {
       const drop = this.lastDrop[i] + (this.drop[i] - this.lastDrop[i]) * alpha
       const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * alpha
       const spin = this.lastSpin[i] + (this.spin[i] - this.lastSpin[i]) * alpha
-      this.gear.set(i, wheel.side * hubX, bumpY - drop, wheelZ(wheel), steer, spin, this.tyre, width)
+      const run = this.lastRun[i] + (this.run[i] - this.lastRun[i]) * alpha
+      this.gear.set(i, wheel.side * hubX, bumpY - drop, wheelZ(wheel), steer, spin, this.tyre, width, run)
     }
     this.gear.commit()
   }
@@ -411,6 +461,13 @@ export class Omega extends Vehicle {
     this.placeWheels(alpha)
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
+    // The lamps on the body: the shared headlight level (dusk to dawn, with its fade), off in a Zorb; tail lamps brighten under the brake.
+    const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene)
+    const headLevel = sampleBodyHeadlight(this.object, dt) ?? night
+    if (brakes !== this.lastBrakes || headOn !== this.lastHeadOn || headLevel !== this.lastHeadLevel || night !== this.lastNight) {
+      this.lastBrakes = brakes; this.lastHeadOn = headOn; this.lastHeadLevel = headLevel; this.lastNight = night
+      this.craft.setLights(brakes, headOn, night, headLevel)
+    }
   }
 
   override teleport(position: THREE.Vector3, heading = 0): void {
@@ -422,7 +479,9 @@ export class Omega extends Vehicle {
   }
 
   override dispose(): void {
+    this.detachDetail()
     this.detachShowroom?.()
+    for (const spare of this.spares) spare.dispose()
     this.gear.dispose()
     this.craft.dispose()
     super.dispose()

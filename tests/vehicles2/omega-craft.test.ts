@@ -26,7 +26,14 @@ function finite(root: T.Object3D) {
     expect(a.count % 3, mesh.name).toBe(0)
   }
 }
-const box = (root: T.Object3D) => { root.updateMatrixWorld(true); return new T.Box3().setFromObject(root) }
+/** The box round what is shown under an object: a hidden group (a distant build) is left out. */
+const box = (root: T.Object3D) => {
+  root.updateMatrixWorld(true)
+  const out = new T.Box3()
+  const walk = (o: T.Object3D) => { if (!o.visible) return; if (o instanceof T.Mesh) { o.geometry.computeBoundingBox(); out.union(o.geometry.boundingBox!.clone().applyMatrix4(o.matrixWorld)) } for (const c of o.children) walk(c) }
+  walk(root)
+  return out
+}
 const ROLES = ['paint', 'accent', 'chrome', 'frame', 'canopy', 'glass', 'glow', 'tyre', 'track', 'lamp', 'trim']
 /** Every surface a craft was built from, by its material's name: merged draws carry the materials they were merged from. */
 function surfaces(root: T.Object3D): Map<string, T.MeshStandardMaterial> {
@@ -37,8 +44,13 @@ function surfaces(root: T.Object3D): Map<string, T.MeshStandardMaterial> {
   }
   return out
 }
-/** Draws: one a mesh. */
-const draws = (root: T.Object3D) => meshes(root).length
+/** Draws: one a mesh that is shown (a hidden group hides what is under it, as the distant builds are until used). */
+const draws = (root: T.Object3D) => {
+  let n = 0
+  const walk = (o: T.Object3D) => { if (!o.visible) return; if (o instanceof T.Mesh) n++; for (const child of o.children) walk(child) }
+  walk(root)
+  return n
+}
 
 describe('the gecko driver', () => {
   it('is finite geometry within its budget, in few draws, with no texture', () => {
@@ -119,6 +131,14 @@ describe('the Omega', () => {
     // Nothing of the body hangs as low as the ground the wheels stand on: it has clearance.
     expect(low).toBeGreaterThan(OMEGA.groundY + 0.3)
     for (const m of surfaces(omega.object).values()) { expect(m.map).toBeNull(); expect(m.normalMap).toBeNull(); expect(ROLES).toContain(roleOf(m)) }
+    // The distant builds (PATTERN.md rule 4): at most 2,500 triangles in 3 draws, then at most 500 in 1.
+    const shown = () => { let n = 0; const walk = (o: T.Object3D) => { if (!o.visible) return; if (o instanceof T.Mesh) n += o.geometry.attributes.position.count / 3; for (const c of o.children) walk(c) }; walk(omega.object); return n }
+    omega.setLevel(1)
+    expect(draws(omega.object)).toBeLessThanOrEqual(3); expect(shown()).toBeLessThanOrEqual(2500); expect(shown()).toBeGreaterThan(300)
+    omega.setLevel(2)
+    expect(draws(omega.object)).toBe(1); expect(shown()).toBeLessThanOrEqual(500); expect(shown()).toBeGreaterThan(50)
+    omega.setLevel(0)
+    expect(draws(omega.object)).toBeLessThanOrEqual(12)
     omega.dispose()
   })
 
@@ -151,7 +171,7 @@ describe('the Omega', () => {
     const omega = new OmegaBody()
     expect(omega.lightbar.name).toBe('omega-lightbar')
     const lamp = omega.lightbar.material as T.MeshStandardMaterial
-    expect(roleOf(lamp)).toBe('lamp'); expect(lamp.emissiveIntensity).toBeGreaterThan(1)
+    expect(roleOf(lamp)).toBe('lamp'); expect(lamp.emissive.r * lamp.emissiveIntensity).toBeGreaterThan(1)
     expect(OMEGA_WORD).toBe('OMEGA')
     const cells = [...OMEGA_WORD].reduce((sum, letter) => sum + OMEGA_LETTERS[letter].join('').split('#').length - 1, 0)
     // A box a lit cell: 12 triangles each.

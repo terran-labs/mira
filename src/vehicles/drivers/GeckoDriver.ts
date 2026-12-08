@@ -30,6 +30,26 @@ export interface GeckoOptions {
 /** Heights from the seat, metres: the collar, and the middle and top of the head. */
 export const GECKO = { collar: 0.5, head: 0.74, top: 0.845, snout: 0.2, shoulder: 0.19 } as const
 
+/** Triangles `addGeckoSilhouette` adds, at most. */
+export const GECKO_SILHOUETTE_TRIANGLES = 200
+
+/**
+ * The driver at a distance, for a vehicle's middle detail level (PATTERN.md rule 4): a torso, a
+ * head with its snout and a cape, as plain shapes in the caller's batch, seated at `at`. Its
+ * own build, not the close driver thinned: nothing here turns or sways. Too far to be seen as
+ * more than a shape, the furthest level leaves the driver out.
+ */
+export function addGeckoSilhouette(b: Batch, at: readonly [number, number, number]): void {
+  const suit = craftMaterial('trim', GECKO_COLOURS.suit, { roughness: 0.42, metalness: 0.15 }); suit.name = 'suit'
+  const skin = craftMaterial('trim', GECKO_COLOURS.skin, { roughness: 0.55 }); skin.name = 'skin'
+  const cloth = craftMaterial('trim', GECKO_COLOURS.cape, { roughness: 0.85 }); cloth.name = 'cape'
+  const [x, y, z] = at
+  b.add(suit, new T.SphereGeometry(0.2, 8, 5), [x, y + 0.25, z + 0.02], [0, 0, 0], [1.2, 1.35, 0.85])
+  b.add(skin, new T.SphereGeometry(0.115, 8, 5), [x, y + GECKO.head, z], [0, 0, 0], [1.22, 0.9, 1.1])
+  b.add(skin, new T.SphereGeometry(0.085, 6, 4), [x, y + GECKO.head - 0.025, z - 0.095], [0, 0, 0], [1.25, 0.72, 1.1])
+  b.box(cloth, [0.5, 0.56, 0.03], [x, y + 0.2, z + 0.17], [0.12, 0, 0])
+}
+
 export class GeckoDriver {
   readonly object = new T.Group()
   /** Turns into corners. */

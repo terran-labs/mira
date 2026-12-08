@@ -27,6 +27,10 @@ import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { LocalRescue } from '../../src/modes/Koth'
 import { BoundsGuard } from '../../src/modes/Tag'
 import { Omega } from '../../src/vehicles/omega/Omega'
+import { OMEGA_COLOURS } from '../../src/vehicles/omega/omegaBody'
+import { BELT_LINKS, beltAt } from '../../src/vehicles/omega/omegaWheels'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { LAMP_POSES, lampPoseFor } from '../../src/vehicles/effects/lamps'
 import { OMEGA_BUILDS, OMEGA_KIND, omegaSteering, type OmegaSteer } from '../../src/vehicles/omega/omegaChassis'
 import { harness } from './harness'
 
@@ -34,6 +38,24 @@ beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
 
 const BUILDS = OMEGA_BUILDS.map(b => [b.name, b.id] as const)
+
+/** Draws: one a mesh that is shown (a hidden group hides what is under it). */
+function shownDraws(root: THREE.Object3D): number {
+  let n = 0
+  const walk = (o: THREE.Object3D) => { if (!o.visible) return; if (o instanceof THREE.Mesh) n++; for (const child of o.children) walk(child) }
+  walk(root)
+  return n
+}
+/** A surface of the truck by its material's name, wherever it was merged to. */
+function surface(root: THREE.Object3D, name: string): THREE.MeshStandardMaterial[] {
+  const found = new Set<THREE.MeshStandardMaterial>()
+  root.traverse(o => {
+    if (!(o instanceof THREE.Mesh)) return
+    const material = o.material as THREE.Material
+    for (const m of mergedSurfaces.get(material) ?? [material as THREE.MeshStandardMaterial]) if (m.name === name) found.add(m)
+  })
+  return [...found]
+}
 
 function truck(config: number, y = 2, setup?: (h: ReturnType<typeof harness>) => void) {
   const h = harness()
@@ -131,10 +153,8 @@ describe('the Omega\'s builds', () => {
 
   it.each(BUILDS)('%s is drawn in few draws, within the triangle budget, wheels and all', (_name, config) => {
     const { v } = truck(config)
-    let draws = 0
-    v.object.traverse(o => { if (o instanceof THREE.Mesh) draws++ })
     // The body's twelve (omega-craft.test.ts) and two for every wheel together: the rubber and the metal.
-    expect(draws).toBeLessThanOrEqual(14)
+    expect(shownDraws(v.object)).toBeLessThanOrEqual(14)
     expect(v.gear.meshes).toHaveLength(2)
     expect(v.craft.triangles + v.gear.triangles).toBeLessThanOrEqual(12000)
     for (const mesh of v.gear.meshes) {
@@ -321,4 +341,117 @@ describe('the Omega in water and lava', () => {
       expect(writes).toEqual([])
     })
   }
+})
+
+describe('the Omega\'s looks', () => {
+  it('wears Neptune Blue until it is given a player\'s paint, on the close build and the distant ones alike', () => {
+    const { v } = truck(0)
+    const paint = surface(v.object, 'paint')
+    // One paint surface, shared by every detail level.
+    expect(paint).toHaveLength(1)
+    expect(paint[0].color.getHex()).toBe(OMEGA_COLOURS.paint)
+    v.setColors('#c81e1e', '#22cc44')
+    expect(paint[0].color.getHexString()).toBe('c81e1e')
+    expect(surface(v.object, 'hook')[0].color.getHexString()).toBe('22cc44')
+  })
+
+  it('another player\'s truck steps down with distance, in few draws, and comes back', () => {
+    const { h, v } = truck(1)
+    v.isLocal = false
+    const camera = { position: new THREE.Vector3(0, 2, 0) }
+    ;(h.game as unknown as { camera: typeof camera }).camera = camera
+    v.update(0.02, 1)
+    expect(v.craft.level).toBe(0)
+    camera.position.set(0, 2, 80)
+    v.update(0.02, 1)
+    expect(v.craft.level).toBe(1)
+    expect(v.gear.object.visible).toBe(false)
+    expect(shownDraws(v.object)).toBeLessThanOrEqual(3)
+    camera.position.set(0, 2, 900)
+    v.update(0.02, 1)
+    expect(v.craft.level).toBe(2)
+    expect(shownDraws(v.object)).toBe(1)
+    camera.position.set(0, 2, 5)
+    v.update(0.02, 1)
+    expect(v.craft.level).toBe(0)
+    expect(v.gear.object.visible).toBe(true)
+    // The player's own truck never steps down.
+    v.isLocal = true
+    camera.position.set(0, 2, 900)
+    v.update(0.02, 1)
+    expect(v.craft.level).toBe(0)
+  })
+
+  it('its lamps follow the night and the brake, and are dark in a Zorb', () => {
+    const { h, v, input } = truck(0)
+    h.step(v, 50)
+    const head = surface(v.object, 'head')[0], tail = surface(v.object, 'tail')[0]
+    v.update(0.02, 1)
+    // By day the headlamps are off.
+    expect(head.emissive.r).toBe(0)
+    h.game.scene.userData.headlightLevel = 1
+    v.update(0.02, 1)
+    expect(head.emissive.r).toBeGreaterThan(1)
+    const idle = tail.emissive.r
+    Object.assign(input.state, { brakes: true })
+    h.step(v, 2)
+    v.update(0.02, 1)
+    expect(tail.emissive.r).toBeGreaterThan(idle)
+    Object.assign(input.state, { brakes: false, zorb: true })
+    h.step(v, 50)
+    v.update(0.02, 1)
+    expect(head.emissive.r).toBe(0)
+  })
+
+  it('its beam leaves the lamps on its nose', () => {
+    expect(lampPoseFor('omega')).toBe(LAMP_POSES.omega)
+    const { v } = truck(0)
+    v.craft.object.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(v.craft.object)
+    expect(Math.abs(LAMP_POSES.omega.z - box.min.z)).toBeLessThan(0.15)
+    expect(LAMP_POSES.omega.x).toBeLessThan(box.max.x)
+    // Its height over the ground is the lamp's on the standard stance.
+    expect(LAMP_POSES.omega.restHeight).toBeCloseTo(v.restHeight() + LAMP_POSES.omega.y, 1)
+  })
+
+  it.each(BUILDS)('%s shows every build\'s running gear in a covered warm-up, and hides the others again', (_name, config) => {
+    const { v } = truck(config)
+    const gears = () => { const out = new Set<string>(); v.object.traverse(o => { if (o.name.startsWith('omega-') && ['omega-road', 'omega-offroad', 'omega-tracks'].includes(o.name) && o.visible) out.add(o.name) }); return [...out].sort() }
+    expect(gears()).toEqual([`omega-${v.build.gear}`])
+    let during: string[] = []
+    v.drawCoveredGear(() => { during = gears() })
+    expect(during).toEqual(['omega-offroad', 'omega-road', 'omega-tracks'])
+    expect(gears()).toEqual([`omega-${v.build.gear}`])
+  })
+})
+
+describe('the Omega\'s tracks', () => {
+  it('the belt is a closed run of links, and the links on the ground run back as the pod travels forward', () => {
+    const place = { y: 0, z: 0, turn: 0 }
+    let low = Infinity, lowAt = 0, length = 0
+    for (let s = 0; s < 6; s += 0.01) { const at = beltAt(s, place); expect([at.y, at.z, at.turn].every(Number.isFinite)).toBe(true); if (at.y < low - 1e-9 && Math.abs(at.z) < 0.2) { low = at.y; lowAt = s } }
+    // Closed: some distance on, it is back where it started.
+    const start = { ...beltAt(0, place) }
+    for (let s = 2; s < 5 && !length; s += 0.001) { const at = beltAt(s, place); if (Math.hypot(at.y - start.y, at.z - start.z) < 0.002) length = s }
+    expect(length).toBeGreaterThan(2)
+    // A link under the hub: travel forward (run grows, so its place on the belt falls) and it moves toward the back (+Z).
+    const before = beltAt(lowAt, place).z, after = beltAt(lowAt - 0.05, place).z
+    expect(after).toBeGreaterThan(before)
+  })
+
+  it('driving runs every pod\'s belt, with nothing non-finite', () => {
+    const { h, v, input } = truck(2)
+    h.step(v, 150)
+    v.update(0.02, 1)
+    const belt = v.gear.meshes[0]
+    expect(belt.count).toBe(v.wheelCount * BELT_LINKS)
+    const parked = Array.from(belt.instanceMatrix.array)
+    Object.assign(input.state, { y: 1 })
+    h.step(v, 150)
+    v.update(0.02, 1)
+    for (const run of v.run) expect(run).toBeGreaterThan(1)
+    const moving = Array.from(belt.instanceMatrix.array)
+    expect(moving.every(Number.isFinite)).toBe(true)
+    expect(moving.some((value, i) => Math.abs(value - parked[i]) > 1e-3)).toBe(true)
+  })
 })
