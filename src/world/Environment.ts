@@ -189,20 +189,41 @@ class QualitySunShadow extends CSMShadowNode {
     })()
   }
 
-  /** Frames this shadow has been asked to update, for ?shadowUpdate=2. */
+  /** Frames this shadow has been asked to update, for ?shadowUpdate=2 and far-cascade staggering. */
   private updates = 0
+  private lastCamX = NaN
+  private lastCamZ = NaN
+  private lastSunY = NaN
   stabilizeSun = false
+  resetCadence(): void { this.updates = 0; this.lastCamX = NaN }
   override updateBefore(frame: THREE.NodeFrame) {
     if (!this.enabled.value) return
     // ?shadowUpdate=once or =2 (core/flashSwitches.ts): which frames draw the cascades' maps.
     // Once: the first frame only (a level change asks again through needsUpdate, buildLight).
-    // The cascade frusta still follow the camera every frame.
+    // Without a switch, mobile/tablet profiles stagger far cascades (index > 0) every second
+    // frame while keeping cascade 0 near the vehicle at full frame rate. Three's ShadowNode only
+    // updates shadow.matrix inside renderShadow(), so skipped far cascades stay locked in world
+    // space with zero shadow swimming.
     const n = this.updates++
-    const redraw = flashSwitches.shadowOnce ? n === 0 : flashSwitches.shadowEvery2 ? n % 2 === 0 : true
+    let forceFar = n === 0
+    const cam = frame.camera
+    if (cam) {
+      const dx = cam.position.x - this.lastCamX, dz = cam.position.z - this.lastCamZ
+      if (!(dx * dx + dz * dz < 400)) forceFar = true
+      this.lastCamX = cam.position.x; this.lastCamZ = cam.position.z
+    }
+    const sunY = (this.light as THREE.DirectionalLight).position.y
+    if (!(Math.abs(sunY - this.lastSunY) < 2)) { forceFar = true; this.lastSunY = sunY }
+    const cadenceParam = Math.round(Number(P.shadowFarCadence.value))
+    const farCadence = cadenceParam > 0 ? cadenceParam : (resolvedQualityProfile() === 'mobile' ? 2 : 1)
     const lights = this.lights
     for (let i = 0; i < lights.length; i++) {
       const sh = lights[i].shadow
-      if (sh) sh.autoUpdate = redraw
+      if (!sh) continue
+      if (flashSwitches.shadowOnce) sh.autoUpdate = n === 0
+      else if (flashSwitches.shadowEvery2) sh.autoUpdate = n % 2 === 0
+      else if (i === 0 || forceFar || farCadence <= 1) sh.autoUpdate = true
+      else sh.autoUpdate = n % farCadence === 0
     }
     if (!this.stabilizeSun) return super.updateBefore(frame)
     // CSM reads local positions synchronously. Only its placeholder lights
@@ -314,6 +335,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const land = landInGraph()
     if (csm && cascades === cascadeCount && csm.land === land) {
       csm.enabled.value = enabled
+      csm.resetCadence()
       for (const cascade of csm.lights) if (cascade.shadow) setMap(cascade.shadow)
       return
     }

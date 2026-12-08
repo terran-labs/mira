@@ -88,6 +88,14 @@ export const shadowQuality = defineParam({
   id: 'gfx.shadowQuality', label: 'Shadow quality', group: 'Graphics', scope: 'client',
   default: touch ? 1 : 2, min: 0, max: 3, step: 1, deferred: true,
 })
+/**
+ * How often far sun shadow cascades (cascade 2+) redraw: 0 Auto (every frame on desktop, every
+ * second frame on mobile), or 1 to 4 frames. Cascade 1 near the vehicle always updates every frame.
+ */
+export const shadowFarCadence = defineParam({
+  id: 'gfx.shadowFarCadence', label: 'Far shadow cascade cadence (0 Auto, 1 every frame)', group: 'Graphics', scope: 'client',
+  default: 0, min: 0, max: 4, step: 1,
+})
 /** UI action: 1 to 4 applies a preset from presets.ts, 0 does nothing. Personal, never sent. */
 export const skyPresetPicker = defineParam({
   id: 'sky.preset', label: 'Preset 1 Mars 2 Earth 3 Green 4 Violet 5 Glacial', group: 'Sky', scope: 'client',
