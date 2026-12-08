@@ -24,7 +24,7 @@ the full camera transform, so a camera pitched down also yaws the ball a little.
 
 ## Behaviour
 
-- The ball appears at once.
+- The collider starts growing on the first physics step after the toggle.
 - The ball centre sits .35 m above the vehicle's centre of mass. On the pivot, the buggy's mass
   .2 m ahead of it swung the car about 70 degrees nose down at rest.
 - Switching off shrinks the ball (ramping to 4 m/s, slower than gravity) and sets the car down
@@ -39,16 +39,18 @@ the full camera transform, so a camera pitched down also yaws the ball a little.
 
 ## Fast morph (`zorb.morph`, #226)
 
-`zorb.morph` 0 is the transition above. 1 to 3 open and close the ball in `zorb.morphTime`
-(default 0.25 s) and draw it with the morph shell, one material with three looks picked by a
+`zorb.morph` 0 selects the classic look. Styles 1 to 3 use `zorb.morphTime`
+(default 0.60 s) and draw the morph shell with one material and three looks picked by a
 uniform: 1 meridian fold, 2 lattice bloom, 3 petal unfurl. `zorb.morphGlow` and
 `zorb.morphDetail` tune the shell's brightness and pattern density.
 
-- The radius eases out (quick away, slow into its end). A part-way reversal starts from the
-  radius it has and takes its share of the time, never under 30 percent.
-- Each opening step checks how large the sphere can grow at its next position. Under a roof
-  or beside another hull, the physical shell and its drawn surface pause at the size that
-  fits. The driver can close it there or roll clear to finish opening.
+- With the beta world setting `zorb.constantOpening` enabled, the radius grows by the same
+  amount each fixed step until it reaches its target. A fresh classic opening takes one
+  second. The other styles take `zorb.morphTime`. Beside a cliff, the expanding sphere
+  pushes the vehicle away from the rock. The lattice scan continues through contact.
+- With the preview disabled, the fast opening eases out. It checks fixed terrain and
+  structures before each increase and can pause under a low roof. Other vehicle hulls can
+  move under contact as the ball expands (#307).
 - On ground, structures or a liquid surface, the changing radius raises or lowers the car
   through its vertical velocity. When a closing ball loses support, the car gives back the
   downward speed supplied by the morph and keeps its own fall. Opening and closing entirely
