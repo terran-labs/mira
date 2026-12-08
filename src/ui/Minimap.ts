@@ -439,7 +439,8 @@ export class Minimap {
       north.style.transform = turned
       this.width = width
       this.labelY = label.top + label.height / 2 - box.top - box.height / 2
-      this.labelRadius = Math.hypot(label.left + label.width / 2 - box.left - width / 2, this.labelY)
+      const labelX = label.left + label.width / 2 - box.left - width / 2
+      this.labelRadius = Math.sqrt(labelX * labelX + this.labelY * this.labelY)
       this.northR = label.width > 0 ? Math.max(label.width, label.height) / 2 * k : 0
       // The N's offset depends on the size just measured: let the next draw place it again.
       this.turned = ''

@@ -778,7 +778,8 @@ export class Shell implements System {
       swallow(event)
       // The click that follows is swallowed too; then the next touch starts fresh.
       setTimeout(() => { outside = null }, 0)
-      if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) < 12 && performance.now() - tap.at < 600) this.returnToDriving()
+      const tdx = event.clientX - tap.x, tdy = event.clientY - tap.y
+      if (tdx * tdx + tdy * tdy < 144 && performance.now() - tap.at < 600) this.returnToDriving()
     }, { capture: true, signal })
     window.addEventListener('pointercancel', () => { outside = null }, { capture: true, signal })
     // Exit world asks first (the owner, 15 November 2026): one stray click on the panels must
@@ -2878,10 +2879,16 @@ export class Shell implements System {
       // A planet that leapt (the clock set, a resize, the galaxy reframed) is a teleport, not an
       // orbit: its name goes straight to its new place, with no glide, hold or wait to return.
       const leapt = new Set<string>()
+      const leapSq = CAPTION_TELEPORT_PX * CAPTION_TELEPORT_PX
       for (const place of places) {
         const last = this.planetDrawn.get(place.id)
-        if (last && Math.hypot(place.x - last.x, place.y - last.y) > CAPTION_TELEPORT_PX) leapt.add(place.id)
-        this.planetDrawn.set(place.id, { x: place.x, y: place.y })
+        if (last) {
+          const pdx = place.x - last.x, pdy = place.y - last.y
+          if (pdx * pdx + pdy * pdy > leapSq) leapt.add(place.id)
+          last.x = place.x; last.y = place.y
+        } else {
+          this.planetDrawn.set(place.id, { x: place.x, y: place.y })
+        }
       }
       for (const place of places) {
         const chip = chips.get(place.id)!
@@ -3174,7 +3181,7 @@ export class Shell implements System {
     // A glide that would carry it over a nearer globe ends at once.
     if ((glide.x || glide.y) && !clear({ left: placement.box.left + glide.x, right: placement.box.right + glide.x, top: placement.box.top + glide.y, bottom: placement.box.bottom + glide.y })) glide.x = glide.y = 0
     // Ease the offset away: exponentially when it is small, at the glide speed when it is large.
-    const left = Math.hypot(glide.x, glide.y)
+    const left = Math.sqrt(glide.x * glide.x + glide.y * glide.y)
     if (left > 0) {
       const step = Math.min(left, left * (1 - Math.exp(-dt / CAPTION_GLIDE_SECONDS)), CAPTION_GLIDE_SPEED * dt)
       const keep = (left - step) / left

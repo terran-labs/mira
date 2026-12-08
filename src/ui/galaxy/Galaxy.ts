@@ -212,7 +212,7 @@ export function planetSolarHour(position: readonly [number, number, number], spi
   const cs = Math.cos(spin), ss = Math.sin(spin)
   const lx = cs * l1x + ss * l1z
   const lz = -ss * l1x + cs * l1z
-  if (Math.hypot(lx, lz) < 1e-6) return 12
+  if (lx * lx + lz * lz < 1e-12) return 12
   const angle = Math.atan2(lx, lz)
   const raw = ((12 - (angle / (Math.PI * 2)) * 24) % 24 + 24) % 24
   return raw
@@ -392,7 +392,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
           const ct = Math.cos(TILT), st = Math.sin(TILT)
           const z = st * p[1] + ct * p[2]
           const phase = Math.PI - phaseOfOrbit
-          const angle = Math.atan2(p[0], z) - phase - Math.asin(d * Math.sin(phase) / Math.hypot(p[0], z))
+          const angle = Math.atan2(p[0], z) - phase - Math.asin(d * Math.sin(phase) / Math.sqrt(p[0] * p[0] + z * z))
           const dz = d * Math.cos(angle)
           return [p[0] + d * Math.sin(angle), p[1] + st * dz, p[2] + ct * dz]
         }
@@ -432,9 +432,20 @@ export function bodyOf(world: GalaxyWorld): OrbitBody {
  * a generous margin on small screens picks the closest edge.
  */
 export function pickWorld(screen: readonly { id: string; x: number; y: number; radius: number; visible: boolean; depth: number }[], x: number, y: number, margin = 22): string | undefined {
-  const shown = screen.filter(s => s.visible).map(s => ({ s, d: Math.hypot(s.x - x, s.y - y) - s.radius }))
-  const on = shown.filter(e => e.d < 0).sort((a, b) => a.s.depth - b.s.depth)[0]
-  return (on ?? shown.filter(e => e.d < margin).sort((a, b) => a.d - b.d)[0])?.s.id
+  let onId: string | undefined, onDepth = Infinity
+  let nearId: string | undefined, nearDist = margin
+  for (let i = 0; i < screen.length; i++) {
+    const s = screen[i]
+    if (!s.visible) continue
+    const dx = s.x - x, dy = s.y - y
+    const d = Math.sqrt(dx * dx + dy * dy) - s.radius
+    if (d < 0) {
+      if (s.depth < onDepth) { onDepth = s.depth; onId = s.id }
+    } else if (d < nearDist) {
+      nearDist = d; nearId = s.id
+    }
+  }
+  return onId ?? nearId
 }
 /** Captions beat globe padding. A nearer disc owns its pixels if it crosses the button’s padding. */
 export function pickLobbyTarget(screen: readonly LabelPlace[], sun: ScreenDisc, x: number, y: number, margin: number, caption?: string, portal = false): string | undefined {
@@ -2098,7 +2109,8 @@ export class Galaxy {
           place.position = [(px * cF - pz * sF) * f, py * f, (px * sF + pz * cF) * f]
         }
         // Bright while it travels, gone as it lands: by how far it moved in the trail's span.
-        const moved = Math.hypot(place.position[0] - fx, place.position[1] - fy, place.position[2] - fz)
+        const mdx = place.position[0] - fx, mdy = place.position[1] - fy, mdz = place.position[2] - fz
+        const moved = Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz)
         const o = i * 4
         trailBuf[o] = fx; trailBuf[o + 1] = fy; trailBuf[o + 2] = fz
         trailBuf[o + 3] = Math.min(1, moved / Math.max(0.05, place.radius * 1.5))
@@ -2558,7 +2570,7 @@ export class Galaxy {
     // stays strictly positive as d increases, so it converges cleanly from either side of goal.
     let d = 0, y = top(p)
     if (Math.abs(y - goal) < 0.05) return p
-    const eps = Math.max(0.2, Math.hypot(...p.up) * 0.2)
+    const eps = Math.max(0.2, Math.sqrt(p.up[0] * p.up[0] + p.up[1] * p.up[1] + p.up[2] * p.up[2]) * 0.2)
     for (let i = 0; i < 8 && Math.abs(y - goal) > 0.5; i++) {
       const y1 = top(raisePlacement(p, d + eps))
       const slope = (y - y1) / eps
@@ -2780,7 +2792,7 @@ export class Galaxy {
       this.pull = { pitch: edge + rubberPull(pitch.aim - edge), yaw: 0 }
       this.trail = [{ t: event.timeStamp, yaw: 0, pitch: this.pull.pitch }]
     }
-    else if (this.pointers.size === 2) { const [a, b] = [...this.pointers.values()]; this.pinch = Math.hypot(a.x - b.x, a.y - b.y); this.drag = null; this.settleTilt() }
+    else if (this.pointers.size === 2) { const [a, b] = [...this.pointers.values()]; const pdx = a.x - b.x, pdy = a.y - b.y; this.pinch = Math.sqrt(pdx * pdx + pdy * pdy); this.drag = null; this.settleTilt() }
   }
   private move(event: PointerEvent): void {
     const point = this.pointers.get(event.pointerId); if (!point) return
@@ -2788,12 +2800,13 @@ export class Galaxy {
     this.wake = 2; this.handled = performance.now()
     const dx = event.clientX - point.x, dy = event.clientY - point.y; point.x = event.clientX; point.y = event.clientY
     if (this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()], gap = Math.hypot(a.x - b.x, a.y - b.y)
+      const [a, b] = [...this.pointers.values()], pdx = a.x - b.x, pdy = a.y - b.y, gap = Math.sqrt(pdx * pdx + pdy * pdy)
       if (this.pinch > 0 && this.chosen < 0) this.distance = Math.min(this.farthest, Math.max(6, this.distance * this.pinch / Math.max(1, gap)))
       this.pinch = gap; return
     }
     if (!this.drag || this.drag.id !== event.pointerId) return
-    if (Math.hypot(event.clientX - this.drag.x, event.clientY - this.drag.y) > 7) this.drag.moved = true
+    const ddx = event.clientX - this.drag.x, ddy = event.clientY - this.drag.y
+    if (ddx * ddx + ddy * ddy > 49) this.drag.moved = true
     if (!this.drag.moved) return
     this.adopt()
     const yaw = this.swingYaw, pitch = this.swingPitch, turn = -dx * 0.006, tilt = dy * 0.005
@@ -2817,7 +2830,8 @@ export class Galaxy {
       const inside = pitch.aim <= PITCH_HIGH && pitch.aim >= PITCH_LOW
       pitch.aimSpeed = inside ? Math.max(-4, Math.min(4, pitchSpeed * 0.7)) : 0
     }
-    if (drag.moved || !tap || Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 7) {
+    const udx = event.clientX - drag.x, udy = event.clientY - drag.y
+    if (drag.moved || !tap || udx * udx + udy * udy > 49) {
       this.skipped = null
       return
     }
