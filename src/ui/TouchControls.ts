@@ -295,20 +295,24 @@ export class TouchControls {
         ? `polygon(evenodd, 0 0, ${w}px 0, ${w}px ${w}px, 0 ${w}px, 0 0, ${l}px ${t}px, ${l + r.width}px ${t}px, ${l + r.width}px ${t + r.height}px, ${l}px ${t + r.height}px, ${l}px ${t}px)`
         : ''
     }
-    const release = () => {
-      if (pointer !== null && base.hasPointerCapture?.(pointer)) try { base.releasePointerCapture(pointer) } catch { /* Already gone. */ }
-      pending = null; pointer = null; input.external.x = 0; input.external.y = 0; base.classList.remove('is-active')
+    const release = (timeMs?: number) => {
+      const captured = pointer
+      pending = null; pointer = null
+      if (captured !== null && base.hasPointerCapture?.(captured)) try { base.releasePointerCapture(captured) } catch { /* Already gone. */ }
+      input.external.x = 0
+      input.sampleTouchDrive(0, timeMs)
+      base.classList.remove('is-active')
     }
     this.cancelDriveCandidate = () => { pending = null }
-    const interrupt = () => {
+    const interrupt = (timeMs?: number) => {
       if (pointer !== null && this.kind !== 'jet') input.cancelThrottle()
-      release()
+      release(timeMs)
     }
     this.resetters.push(interrupt)
-    const drive = (x: number, y: number) => {
+    const drive = (x: number, y: number, timeMs: number) => {
       stickVector(origin, x, y, radius, vector)
       input.external.x = stickResponse(vector.x)
-      input.external.y = stickResponse(-vector.y)
+      input.sampleTouchDrive(stickResponse(-vector.y), timeMs)
       knob.style.transform = `translate3d(${vector.x * radius}px,${vector.y * radius}px,0)`
     }
     const start = (event: PointerEvent) => {
@@ -329,13 +333,13 @@ export class TouchControls {
     addEventListener('pointermove', (event) => {
       const id = event.pointerId
       if (id === pending) { if (!isDrag(down.x, down.y, event.clientX, event.clientY)) return; start(event) }
-      if (id === pointer) { event.preventDefault(); drive(event.clientX, event.clientY) }
+      if (id === pointer) { event.preventDefault(); drive(event.clientX, event.clientY, event.timeStamp) }
     }, { capture: true, signal })
     const end = (event: PointerEvent) => {
       if (event.pointerId === pending) pending = null
       if (event.pointerId !== pointer) return
-      if (event.type === 'pointerup') release()
-      else interrupt()
+      if (event.type === 'pointerup') release(event.timeStamp)
+      else interrupt(event.timeStamp)
     }
     for (const name of ['pointerup', 'pointercancel'] as const) addEventListener(name, end, { capture: true, signal })
     base.addEventListener('lostpointercapture', end, { signal })

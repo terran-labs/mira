@@ -1,8 +1,8 @@
 /** The floating thumb stick's maths: deflection, dead zone, fixed base and drag threshold. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Input } from '../../src/core/Input'
-import { ThrottleLatch } from '../../src/core/ThrottleLatch'
-import { bindThrottleButton, DRAG_THRESHOLD, STICK_DEAD_ZONE, isDrag, stickRadius, stickResponse, stickVector } from '../../src/ui/TouchControls'
+import { jetDoubleTap, ThrottleLatch } from '../../src/core/ThrottleLatch'
+import { TouchControls, bindThrottleButton, DRAG_THRESHOLD, STICK_DEAD_ZONE, isDrag, stickRadius, stickResponse, stickVector } from '../../src/ui/TouchControls'
 
 it.each([1, -1] as const)('treats overlapping fingers as one THR press and ignores lost capture after release (%s)', direction => {
   const input = new Input(new EventTarget() as Window)
@@ -32,6 +32,53 @@ it.each([1, -1] as const)('treats overlapping fingers as one THR press and ignor
     expect(latch.value).toBeNull()
     expect(input.external.z).toBe(0)
   }
+})
+
+it('recognizes two full drive strokes between polls and discards interrupted or late strokes', () => {
+  const events = new EventTarget(), lifetime = new AbortController()
+  const input = new Input(events as Window), latch = new ThrottleLatch()
+  const base = Object.assign(new EventTarget(), {
+    style: {}, offsetWidth: 100, classList: { add() {}, remove() {} },
+    setPointerCapture() {}, querySelector: () => ({ style: {} }),
+  })
+  // Install TouchControls' actual stick listeners. Hit testing and layout need a browser.
+  const controls = Object.assign(Object.create(TouchControls.prototype), {
+    input, active: true, driven: true, kind: 'buggy', resetters: [],
+    gestures: { claimed: () => false }, role: () => 'drive', element: { querySelector: () => base },
+  })
+  const send = (type: string, clientY: number, timeStamp: number) => {
+    const event = Object.assign(new Event(type), { pointerType: 'touch', pointerId: 1, clientX: 100, clientY })
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+    const target = type === 'lostpointercapture' ? base : events
+    target.dispatchEvent(event)
+  }
+  const stroke = (start: number, end = 'pointerup') => {
+    send('pointerdown', 100, start)
+    send('pointermove', 50, start + 1)
+    send(end, 50, start + 2)
+  }
+  const poll = () => {
+    const command = { ...input.poll() }
+    latch.apply(input, command, false, 1 / 60)
+    return command.y
+  }
+  try {
+    vi.stubGlobal('addEventListener', events.addEventListener.bind(events))
+    vi.stubGlobal('document', { querySelector: () => null })
+    controls.stick(lifetime.signal)
+    stroke(10); send('lostpointercapture', 50, 13); stroke(30)
+    expect(input.external.y).toBe(0)
+    expect(poll()).toBe(1)
+    for (const [start, end] of [[50, 'pointercancel'], [90, 'lostpointercapture']] as const) {
+      stroke(start, end); stroke(start + 20)
+      expect(poll()).toBe(0)
+      expect(latch.value).toBeNull()
+    }
+    const later = 1000 + jetDoubleTap.value * 1000 + 1
+    stroke(1000); stroke(later)
+    expect(poll()).toBe(0)
+    expect(latch.value).toBeNull()
+  } finally { lifetime.abort(); vi.unstubAllGlobals() }
 })
 
 describe('touch stick maths', () => {

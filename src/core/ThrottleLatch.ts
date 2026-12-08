@@ -32,6 +32,11 @@ export class ThrottleLatch {
       return
     }
     if (edges) for (const edge of edges) {
+      if (edge.source === 'disconnectedPad') {
+        if (this.firstSource === 'triggers' || this.firstSource === 'dpad' ||
+            this.firstSource === 'rightStick' || this.firstSource === 'driveStick') this.reset()
+        continue
+      }
       // A jet uses its left stick for pitch. RT/LT keep their normal y axis, but
       // two full trigger strokes also operate the shared throttle latch.
       if (jet && (edge.source === 'driveStick' || edge.source === 'touchDrive' || edge.source === 'driveKeys')) continue

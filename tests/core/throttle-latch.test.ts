@@ -69,7 +69,7 @@ function controls(jet = true) {
     latch.apply(input, command, jet, 1/60)
     return command
   }
-  return { input, latch, key, tap, frame, wait: (ms: number) => { time += ms } }
+  return { target, input, latch, key, tap, frame, wait: (ms: number) => { time += ms } }
 }
 
 it('requires two separate short presses of the same control', () => {
@@ -171,3 +171,71 @@ it('does not carry an analog stroke held through a modal into the next tap', () 
   input.external.y = 1; frame()
   expect(latch.value).toBeNull()
 })
+
+it.each([1, -1])('captures two complete touch drive strokes between polls (%i)', direction => {
+  const { input, latch, frame } = controls(false)
+  for (const at of [1000, 1150]) {
+    input.sampleTouchDrive(direction, at)
+    input.sampleTouchDrive(0, at + 40)
+  }
+  expect(input.external.y).toBe(0)
+  frame()
+  expect(latch.value).toBe(Number(direction > 0))
+})
+
+it('uses pointer timestamps and counts a held stroke only once across polls', () => {
+  const { input, latch, frame } = controls(false)
+  input.sampleTouchDrive(1, 1000)
+  frame(); frame()
+  input.sampleTouchDrive(0, 1020)
+  input.sampleTouchDrive(1, 1800)
+  frame()
+  expect(latch.value).toBeNull()
+  input.sampleTouchDrive(0, 1820)
+  input.sampleTouchDrive(1, 1900)
+  expect(frame().y).toBe(1)
+  expect(latch.value).toBe(1)
+})
+
+it('discards a cancelled pointer stroke before polling', () => {
+  const { input, latch, frame } = controls(false)
+  input.sampleTouchDrive(1, 1000)
+  input.cancelThrottle()
+  input.sampleTouchDrive(0, 1020)
+  input.sampleTouchDrive(1, 1150)
+  input.sampleTouchDrive(0, 1170)
+  frame()
+  expect(latch.value).toBeNull()
+})
+
+it.each(['missing', 'replacement', 'same-slot reconnect'] as const)(
+  'clears only pad-owned gestures when the controller is %s', loss => {
+    const { target, input, latch, tap, frame } = controls()
+    const axes = [0, 0, 0, 0]
+    let pad = { connected: true, index: 0, id: 'first', axes, buttons: [] }
+    vi.stubGlobal('navigator', { getGamepads: () => pad.connected ? [pad] : [] })
+    const stroke = () => { axes[3] = -1; frame(); axes[3] = 0; frame() }
+    const lose = () => {
+      if (loss === 'missing') { pad.connected = false; frame(); pad.connected = true }
+      if (loss === 'replacement') pad = { ...pad, id: pad.id + ' replacement' }
+      if (loss === 'same-slot reconnect') {
+        target.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), { gamepad: pad }))
+        pad = { ...pad }
+      }
+      frame()
+    }
+    try {
+      stroke(); stroke()
+      expect(latch.value).toBe(1)
+      lose()
+      expect(latch.value).toBeNull()
+      stroke(); lose(); stroke()
+      expect(latch.value).toBeNull()
+      tap('KeyE'); tap('KeyE'); frame(); lose()
+      expect(latch.value).toBe(1)
+      input.pressThrottle(-1); input.releaseThrottle(-1)
+      input.pressThrottle(-1); input.releaseThrottle(-1)
+      frame(); lose()
+      expect(latch.value).toBe(0)
+    } finally { vi.unstubAllGlobals() }
+  })

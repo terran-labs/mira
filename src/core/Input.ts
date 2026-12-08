@@ -53,10 +53,10 @@ class ThrottleAxis {
 
   constructor(readonly name: string) {}
 
-  sample(value: number, input: Input): void {
+  sample(value: number, input: Input, timeMs?: number): void {
     const direction = Math.abs(value) > NEUTRAL ? Math.sign(value) : 0
     if (!direction) {
-      if (this.direction && !this.full) input.throttleEdge(this.name, 0, 'cancel')
+      if (this.direction && !this.full) input.throttleEdge(this.name, 0, 'cancel', timeMs)
       this.direction = 0
       this.full = this.waitForNeutral = false
       return
@@ -64,16 +64,16 @@ class ThrottleAxis {
     if (this.waitForNeutral) return
     if (direction !== this.direction) {
       if (this.direction) {
-        input.throttleEdge(this.name, 0, 'cancel')
+        input.throttleEdge(this.name, 0, 'cancel', timeMs)
         this.waitForNeutral = true
         return
       }
       this.direction = direction
-      input.throttleEdge(this.name, direction, 'move')
+      input.throttleEdge(this.name, direction, 'move', timeMs)
     }
     if (!this.full && Math.abs(value) >= FULL_STROKE) {
       this.full = true
-      input.throttleEdge(this.name, direction, 'press')
+      input.throttleEdge(this.name, direction, 'press', timeMs)
     }
   }
 }
@@ -121,6 +121,17 @@ export class Input {
   private readonly touchDrive = new ThrottleAxis('touchDrive')
   private readonly externalThrottle = new ThrottleAxis('externalThrottle')
   private readonly throttleAxes = [this.triggers, this.rightStick, this.dpad, this.driveStick, this.touchDrive, this.externalThrottle]
+  private throttlePad: Gamepad | null = null
+  private forgetThrottlePad(): void {
+    this.throttlePad = null
+    this.throttleEdge('disconnectedPad', 0, 'cancel')
+    for (const axis of [this.triggers, this.rightStick, this.dpad, this.driveStick]) {
+      axis.direction = 0
+      axis.full = false
+      axis.waitForNeutral = true
+    }
+    this.opposedPad = false
+  }
   private opposedPad = false
 
   cancelThrottle(): void {
@@ -139,6 +150,11 @@ export class Input {
     this.throttleButtons.add(source)
     if (overlap) this.cancelThrottle()
     else this.throttleEdge(source, direction, 'press', timeMs)
+  }
+  /** Pointer strokes can start and end between polls. Both paths sample the same axis. */
+  sampleTouchDrive(value: number, timeMs?: number): void {
+    this.external.y = value
+    this.touchDrive.sample(value, this, timeMs)
   }
   pressThrottle(direction: number, timeMs = performance.now()): void {
     this.throttleDown(direction > 0 ? 'touchUp' : 'touchDown', direction, timeMs)
@@ -183,6 +199,12 @@ export class Input {
       }
       if (e.code === 'KeyX') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
+    })
+    target.addEventListener('gamepaddisconnected', event => {
+      // A replacement can occupy the same slot with the same model before the next poll.
+      if (this.throttlePad?.index === event.gamepad.index && this.throttlePad?.id === event.gamepad.id) {
+        this.forgetThrottlePad()
+      }
     })
     target.addEventListener('keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code) })
     target.addEventListener('blur', () => { this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle() })
@@ -254,6 +276,10 @@ export class Input {
       const p = pads[i]
       if (p && p.connected) { pad = p; break }
     }
+    if (this.throttlePad && (!pad || this.throttlePad.index !== pad.index || this.throttlePad.id !== pad.id)) {
+      this.forgetThrottlePad()
+    }
+    this.throttlePad = pad
     const rt = pad?.buttons[7]?.value ?? 0, lt = pad?.buttons[6]?.value ?? 0
     const up = !!pad?.buttons[12]?.pressed, down = !!pad?.buttons[13]?.pressed
     const bothTriggers = rt > NEUTRAL && lt > NEUTRAL
