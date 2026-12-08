@@ -108,6 +108,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `terrain.lodRadius` | 32 | 32 | 48 | 64 | 80 | 96 |
 | `terrain.lodMaxStep` | 0 | 0 | 64 | 32 | 16 | 16 |
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0.65 | 1 |
+| `terrain.cliffGeologyDetail` | 0 | 0 | 1 | 2 | 2 | 2 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
@@ -195,6 +196,8 @@ The froxel volume (`post.froxelSlices`, setting `post.froxelFog`, issue #403 sta
 Stage 2b (8 December 2026) uses the same three atlas targets and preset slice counts. With both `post.froxelFog` and `post.froxelSun` enabled, the injection pass also lights occupied cells from the sky and the active sun or moon. It reads the existing terrain shadow ceiling, sun cascades and cloud shadow inputs in the post pass. Terrain and sky materials gain no bindings. The combined path omits the separate sunlight march and its two filter targets. In air with mist the atlas runs even with the lamps off. In a vacuum its materials can warm behind the entry cover, then skip both draws during play. A world change invalidates the accumulated light in place.
 
 On 8 December 2026, native Chrome on the M2 Max drew both Ultra Volcanic sky fragment variants with four sampled textures and four samplers. Terrain fragment variants used either 14 or 16 of each. With the same production build command on the base and candidate, the game entry grew by 5,967 bytes raw and 1,880 bytes gzip. The matched Cinematic captures established the lighting change; they did not establish a GPU frame-time delta.
+
+Cliff geology (`terrain.cliffGeology`, beta preview, issue #448, 8 December 2026; `src/world/terrain/cliffGeology.ts`) adds no texture, sampler, draw or pass to the ground, and no noise call: its beds are sines of the position and the slow noise the colour already computes, and its grain is the three close octaves the normal already computed. `terrain.cliffGeologyDetail` sets what a level draws (0 none at Minimal and Low, 1 beds at Medium, 2 everything from High); it is a uniform, so a change builds nothing. Every part is skipped past 320 m, off rock, and where a bed is under two pixels thick. Its frame cost has not been measured.
 
 When the governor sheds every post effect on a level that draws the cloud volume, the volume stays (issue #433, 8 December 2026): a quarter resolution, twelve steps, no temporal pass and no full-resolution high layers, in the shed graph the level already prepares. Inside cloud the march stops at 2 percent transmission, leaves out the far shadow tap where under a quarter of the light still reaches the eye, and uses one tap in the thinnest wisps. Its frame cost, in cloud and out, has not been measured: the attempt on 8 December 2026 ran beside other lanes' jobs and read 60 to 85 ms a frame on both the old build and the new.
 
