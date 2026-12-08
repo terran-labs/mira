@@ -337,7 +337,8 @@ function approachRoads(data: TerrainData, s: HeightSampler, foot: Road): Road[] 
   const roads: Road[] = []
   for (let i = 1; i < L.routeAnchors.length; i++) {
     const p = L.routeAnchors[i]
-    const padR = Math.hypot(p.x, p.z - L.volcano.z)
+    const pz = p.z - L.volcano.z
+    const padR = Math.sqrt(p.x * p.x + pz * pz)
     const points: RoadPoint[] = []
     // `a` is the distance inward from the pad centre. The centreline follows the same
     // meander the shape pass keeps clear of mountains.
@@ -1053,7 +1054,8 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   // Sample cubic spans on the generator's normal road grid. Coordinates are in
   // metres along and across the gentle axis, before the shared projection above.
   function curve(u1: number, w1: number, u2: number, w2: number, endU: number, endW: number) {
-    const length = Math.hypot(u1 - u, w1 - w) + Math.hypot(u2 - u1, w2 - w1) + Math.hypot(endU - u2, endW - w2)
+    const du1 = u1 - u, dw1 = w1 - w, du2 = u2 - u1, dw2 = w2 - w1, du3 = endU - u2, dw3 = endW - w2
+    const length = Math.sqrt(du1 * du1 + dw1 * dw1) + Math.sqrt(du2 * du2 + dw2 * dw2) + Math.sqrt(du3 * du3 + dw3 * dw3)
     const count = Math.max(1, Math.ceil(length / STEP))
     for (let j = 1; j <= count; j++) {
       const t = j / count, q = 1 - t

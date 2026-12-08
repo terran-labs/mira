@@ -140,7 +140,7 @@ export function placePeaks(seed: number, count: number, size: number, look: numb
   const centreZ = keep.centreZ ?? 0
   const padInfo = keep.pads.map((p) => {
     const padZ = p.z - centreZ
-    const len = Math.hypot(p.x, padZ)
+    const len = Math.sqrt(p.x * p.x + padZ * padZ)
     return { x: p.x, z: p.z, padZ, len }
   })
   const maxTries = count * 200
