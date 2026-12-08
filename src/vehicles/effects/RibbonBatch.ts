@@ -124,9 +124,14 @@ export class RibbonBatch {
               const filtered=float(.7).toVar()
               const rim=float(0).toVar()
               // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
+              // Within 20 m (~60% of visible tracks), fade70 == 0: skip Hermite and blend mix.
               If(viewDist.lessThan(70),()=>{
-                const fade70=hermite(viewDist,20,0.02).toVar()
-                filtered.assign(fade70.mix(mark(u.x,u.y,tint.w,viewDist),float(.7)))
+                const fade70=float(0).toVar()
+                If(viewDist.greaterThan(20),()=>{
+                  fade70.assign(hermite(viewDist,20,0.02))
+                })
+                const pattern=mark(u.x,u.y,tint.w,viewDist)
+                filtered.assign(fade70.greaterThan(0).select(fade70.mix(pattern,float(.7)),pattern))
                 rim.assign(body.mul(markShoulder(nodeOps,u.x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
               })
               const amount=body.mul(markAcross(nodeOps,u.x,this.softness)).mul(filtered).clamp(0,1).mul(s)
@@ -157,8 +162,17 @@ export class RibbonBatch {
         const vTrail=Fn(()=>{
           const out=vec4(0,0,0,0).toVar()
           If(trailAlive,()=>{
-            const base=d.z.mul(invHermite(trailAge,1,additive?1:1/0.35))
-            const a=this.side?base.mul(hermite(this.clock.sub(d.x),0,this.invFadeIn)):base
+            const lifeFade=float(1).toVar()
+            if(additive){
+              lifeFade.assign(invHermite(trailAge,1,1))
+            }else{
+              If(trailAge.greaterThan(0.65),()=>{ lifeFade.assign(invHermite(trailAge,1,1/0.35)) })
+            }
+            const a=d.z.mul(lifeFade).toVar()
+            if(this.side){
+              const elapsed=this.clock.sub(d.x).toVar()
+              If(elapsed.lessThan(this.fadeIn),()=>{ a.mulAssign(hermite(elapsed,0,this.invFadeIn)) })
+            }
             out.assign(vec4(tint.xyz.mul(additive?hotExposureNode():unlitShadeNode()),a))
           })
           return out
