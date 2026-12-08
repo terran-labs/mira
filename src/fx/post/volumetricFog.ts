@@ -461,7 +461,14 @@ export function volumetricFog(
           if (shade) {
             const ceiling = shade.map.sample(world.xz.mul(shade.invSize).add(0.5)).level(float(0)).r.toVar()
             const soft = max(float(TERRAIN_SHADE_SOFT), step.mul(FOG_SHADE_STEP_SOFT)).toVar()
-            lit.assign(smoothstep(ceiling.sub(soft), ceiling.add(soft), world.y))
+            // Most march steps lie completely above the ridge shadow (lit stays 1) or deep below it (lit = 0).
+            If(world.y.lessThan(ceiling.add(soft)), () => {
+              If(world.y.greaterThan(ceiling.sub(soft)), () => {
+                lit.assign(smoothstep(ceiling.sub(soft), ceiling.add(soft), world.y))
+              }).Else(() => {
+                lit.assign(0)
+              })
+            })
           }
           // Skip all 4 shadow-cascade matrix transforms and texture compares when terrain shade is already 0.
           If(lit.greaterThan(0.001), () => {
@@ -517,8 +524,15 @@ export function volumetricFog(
         glowAll.addAssign(glowing)
         // Only what is in shadow counts toward the dark ray and the trough.
         If(lit.lessThan(0.999), () => {
-          const outT = litSoFar.mul(invRayLitFirst).clamp(0, 1).toVar()
-          const outside = outT.mul(outT).mul(float(3).sub(outT.mul(2))).mul(1 - FOG_RAY_INSIDE).add(FOG_RAY_INSIDE)
+          const outside = float(1).toVar()
+          const outT = litSoFar.mul(invRayLitFirst).toVar()
+          If(outT.lessThan(1), () => {
+            If(outT.greaterThan(0), () => {
+              outside.assign(outT.mul(outT).mul(float(3).sub(outT.mul(2))).mul(1 - FOG_RAY_INSIDE).add(FOG_RAY_INSIDE))
+            }).Else(() => {
+              outside.assign(FOG_RAY_INSIDE)
+            })
+          })
           const litInv = lit.oneMinus().toVar()
           farShaded.addAssign(glowing.mul(litInv).mul(outside))
           shaded.addAssign(litInv.mul(drawn.add(sigma)).mul(step))
@@ -532,8 +546,16 @@ export function volumetricFog(
       })
       // The sunlit air's glow: all of it where the sight line also crosses shadow, a look's open share where it does not.
       If(hasShadow.and(glowLit.greaterThan(1e-6)), () => {
-        const crossed = float(1).sub(glowLit.div(glowAll.max(1e-6))).clamp(0, 1)
-        radiance.addAssign(sunTerm.mul(glowLit).mul(open.add(open.oneMinus().mul(hermite(crossed, 0, 1 / FOG_BEAM_KNEE)))))
+        const share = open.toVar()
+        If(glowLit.lessThan(glowAll), () => {
+          const crossed = float(1).sub(glowLit.div(glowAll.max(1e-6))).toVar()
+          If(crossed.greaterThanEqual(FOG_BEAM_KNEE), () => {
+            share.assign(1)
+          }).Else(() => {
+            share.assign(open.add(open.oneMinus().mul(hermite(crossed, 0, 1 / FOG_BEAM_KNEE))))
+          })
+        })
+        radiance.addAssign(sunTerm.mul(glowLit).mul(share))
       })
       // Shadowed air takes back sunlight the sky and the scene's haze were drawn with: most toward
       // the sun, where that light is strongest, and never all of it.
@@ -547,8 +569,23 @@ export function volumetricFog(
         })
         const ray = float(0).toVar()
         If(hasShadow.and(rays.greaterThan(0.001)).and(farShaded.greaterThan(1e-6)), () => {
-          const onSky = hermite(viewLen, reach.mul(0.95), invReach55).mul(1 - FOG_RAY_ON_SURFACE).add(FOG_RAY_ON_SURFACE)
-          ray.assign(hermite(farShaded.div(glowAll.max(1e-6)), FOG_RAY_FROM, 1 / (FOG_RAY_TO - FOG_RAY_FROM)).mul(rays).mul(sunShare).mul(onSky))
+          const rayFrac = farShaded.div(glowAll.max(1e-6)).toVar()
+          If(rayFrac.greaterThan(FOG_RAY_FROM), () => {
+            const onSky = float(FOG_RAY_ON_SURFACE).toVar()
+            const skyLo = reach.mul(0.95).toVar()
+            If(viewLen.greaterThan(skyLo), () => {
+              If(viewLen.lessThan(reach.mul(1.5)), () => {
+                onSky.assign(hermite(viewLen, skyLo, invReach55).mul(1 - FOG_RAY_ON_SURFACE).add(FOG_RAY_ON_SURFACE))
+              }).Else(() => {
+                onSky.assign(1)
+              })
+            })
+            const rayFade = float(1).toVar()
+            If(rayFrac.lessThan(FOG_RAY_TO), () => {
+              rayFade.assign(hermite(rayFrac, FOG_RAY_FROM, 1 / (FOG_RAY_TO - FOG_RAY_FROM)))
+            })
+            ray.assign(rayFade.mul(rays).mul(sunShare).mul(onSky))
+          })
         })
         darken.assign(troughTerm.add(ray).mul(shadeDepth).mul(lightUp).clamp(0, troughMost))
       })

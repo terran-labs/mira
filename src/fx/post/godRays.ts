@@ -349,18 +349,35 @@ export function writeGodRayFrame(u: GodRayUniforms, frame: GodRayFrame, taps: nu
 
 /** How open a pixel is past a cloud of this opacity (a node of `cloudTransmittance`). */
 export function godRayCloudOpen(opacity: N, g: GodRayUniforms): N {
-  return max(float(1).sub(opacity), 0).pow(g.shape.y)
+  return Fn(() => {
+    const op = float(opacity).toVar()
+    const out = float(1).toVar()
+    // Clear sky (op <= 0) returns 1 and solid clouds (op >= 1) return 0 without calling pow().
+    If(op.greaterThan(0.0005), () => {
+      If(op.lessThan(0.9995), () => {
+        out.assign(float(1).sub(op).pow(g.shape.y))
+      }).Else(() => {
+        out.assign(0)
+      })
+    })
+    return out
+  })()
 }
 
 /** The emitter toward a direction whose cosine with the sun is `cosAngle`, before openness. */
 export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
-  // Small angles: the chord is the angle, without acos.
-  const cosVal = cosAngle.toVar()
-  const angle = sqrt(max(float(1).sub(cosVal), 0).mul(2)).toVar()
-  const invSqrtDen = inverseSqrt(max(g.mie.z.sub(g.mie.y.mul(cosVal)), 1e-6)).toVar()
-  return g.corona.x.mul(exp(angle.mul(g.corona.y)))
-    .add(g.corona.z.mul(exp(angle.mul(g.corona.w))))
-    .add(g.mie.x.mul(invSqrtDen).mul(invSqrtDen).mul(invSqrtDen))
+  return Fn(() => {
+    // Small angles: the chord is the angle, without acos.
+    const cosVal = float(cosAngle).toVar()
+    const angle = sqrt(max(float(1).sub(cosVal), 0).mul(2)).toVar()
+    const invSqrtDen = inverseSqrt(max(g.mie.z.sub(g.mie.y.mul(cosVal)), 1e-6)).toVar()
+    const out = g.mie.x.mul(invSqrtDen).mul(invSqrtDen).mul(invSqrtDen).toVar()
+    const coreArg = angle.mul(g.corona.y).toVar()
+    If(coreArg.greaterThan(-12), () => { out.addAssign(g.corona.x.mul(exp(coreArg))) })
+    const wideArg = angle.mul(g.corona.w).toVar()
+    If(wideArg.greaterThan(-12), () => { out.addAssign(g.corona.z.mul(exp(wideArg))) })
+    return out
+  })()
 }
 
 /**
@@ -423,8 +440,11 @@ export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle:
     const out = vec3(colour).toVar()
     // Skip darkening Hermite when blurred.g >= 0.999 or cosVal <= 0.35.
     If(g.light.y.greaterThan(0.0005).and(blurred.g.lessThan(0.999)).and(cosVal.greaterThan(0.35)), () => {
-      const nearT = clamp(cosVal.sub(0.35).mul(INV_NEAR_SPAN), 0, 1).toVar()
-      const near = nearT.mul(nearT).mul(float(3).sub(nearT.mul(2)))
+      const near = float(1).toVar()
+      If(cosVal.lessThan(0.98), () => {
+        const nearT = cosVal.sub(0.35).mul(INV_NEAR_SPAN).toVar()
+        near.assign(nearT.mul(nearT).mul(float(3).sub(nearT.mul(2))))
+      })
       const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(shareVal))
       out.mulAssign(dark)
     })
@@ -433,8 +453,12 @@ export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle:
       const streakMul = float(1).toVar()
       const swingVal = swing.toVar()
       If(g.shape.x.greaterThan(0.0005).and(swingVal.abs().greaterThan(0.0005)), () => {
-        const streakT = clamp(sqrt(max(float(1).sub(cosVal), 0).mul(2)).sub(STREAK_FROM).mul(INV_STREAK_SPAN), 0, 1).toVar()
-        const streaked = streakT.mul(streakT).mul(float(3).sub(streakT.mul(2)))
+        // Beyond STREAK_FULL (0.24 rad => cos <= 1 - 0.5*0.24^2 = 0.9712, >96% of screen), streaked == 1: skip sqrt + Hermite.
+        const streaked = float(1).toVar()
+        If(cosVal.greaterThan(1 - 0.5 * STREAK_FULL * STREAK_FULL), () => {
+          const streakT = clamp(sqrt(max(float(1).sub(cosVal), 0).mul(2)).sub(STREAK_FROM).mul(INV_STREAK_SPAN), 0, 1).toVar()
+          streaked.assign(streakT.mul(streakT).mul(float(3).sub(streakT.mul(2))))
+        })
         streakMul.assign(max(swingVal.mul(streaked).mul(g.shape.x).add(1), STREAK_FLOOR))
       })
       const x = blurred.r.mul(streakMul).mul(shareVal).mul(g.light.x).toVar()
