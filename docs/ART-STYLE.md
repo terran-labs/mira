@@ -65,6 +65,8 @@ On 6 December 2026 the owner rejected a volcano with uniform switchbacks on one 
 
 - **Sea plants give way where they are touched (owner, 7 December 2026, `#417`; beta preview `water.shaftContact`):** the owner asked for "more of the sea vegetables" to "have more flexible colliders higher up their shafts". With the preview on, kelp, seaweed and lantern plumes answer a vehicle at any height (`src/world/terrain/seaShaft.ts`). A shaft curves aside at the height it is brushed: upright where it leaves the bed, out to the full push at the touch, trailing a little back above it. It never leans as one stiff rod from its root. The push on the vehicle is soft and weakens up the shaft, the root firm and the top nearly water. A plant parts round a moving hull and never stands against it: it turns a vehicle a little and slows it, and never lifts it, throws it or holds it.
 
+- **Hovercraft jump wash** (owner, 8 December 2026, #436). The jump pushes grass outward from the skirt in one expanding pulse. As the cushion lifts, the grass settles back to its ordinary hover footprint. `hover.jumpGrassRadius` tunes the extra reach of the `hover.jumpFeedback` preview.
+
 ### Underwater schools, vents and surfacing (5 December 2026)
 
 The approved underwater preview gives shoals room to part around a hull and its headlights.

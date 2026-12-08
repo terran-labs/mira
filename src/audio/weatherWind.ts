@@ -25,6 +25,8 @@ import type * as THREE from 'three/webgpu'
 import { atmosphereValue } from '../world/weather/params'
 import { FULL_STRENGTH, windDrift } from '../world/weather/wind'
 import { seamlessBuffer, unit } from './Engine'
+import { airGain } from './atmoAcoustics'
+import { AirLevel } from './airLevel'
 import { windVolume } from './params'
 import { atmoLive } from '../world/sky/planetaryAtmo'
 import { kRate } from './kRate'
@@ -50,7 +52,7 @@ const INV_HALF_U32 = 1 / 2147483648
 export const OWN_MOTION = 0.35
 
 /** Loudness 0..1, body cutoff and whistle frequency (Hz) and whistle level for an airspeed. */
-export function windVoice(airspeed: number, air: number, out = { level: 0, body: 0, whistle: 0, whistleLevel: 0 }) {
+export function windVoice(airspeed: number, air: number, out = { level: 0, body: 0, whistle: 0, whistleLevel: 0 }, atmospheric = false) {
   const airScale = 1 / (1 + Math.max(0, air - 1) * 0.25)
   if (!(airspeed > WIND_QUIET)) {
     out.level = 0
@@ -60,10 +62,11 @@ export function windVoice(airspeed: number, air: number, out = { level: 0, body:
     return out
   }
   const s = unit((airspeed - WIND_QUIET) * INV_WIND_SPAN)
-  out.level = unit(air) * s * Math.sqrt(s)
-  out.body = (160 + 2600 * (s > 0 ? s ** 1.2 : 0)) * airScale
-  out.whistle = 320 + 1300 * s
-  out.whistleLevel = 0.3 * s * s
+  const transmission = atmospheric ? airGain(air) : 1
+  out.level = (atmospheric ? transmission : unit(air)) * s * Math.sqrt(s)
+  out.body = (160 + 2600 * transmission * (s > 0 ? s ** 1.2 : 0)) * airScale
+  out.whistle = 320 + 1300 * transmission * s
+  out.whistleLevel = 0.3 * transmission * s * s
   return out
 }
 
@@ -92,7 +95,7 @@ export class WeatherWind {
   private readonly rel = { x: 0, y: 0, z: 0 }
   private readonly right = { x: 1, y: 0, z: 0 }
   private readonly voiceScratch = { level: 0, body: 0, whistle: 0, whistleLevel: 0 }
-  private lastLevel = NaN
+  private readonly airLevel = new AirLevel()
   private lastBody = NaN
   private lastWhistle = NaN
   private lastWhistleGain = NaN
@@ -126,7 +129,7 @@ export class WeatherWind {
    * Once per rendered frame with the camera's world position and rotation. Returns the wind
    * strength at the camera, 0 calm to 1 gale, for the score's `wind` input.
    */
-  update(position: THREE.Vector3, rotation: THREE.Quaternion, now: number, enabled: boolean): number {
+  update(position: THREE.Vector3, rotation: THREE.Quaternion, now: number, enabled: boolean, density?: number): number {
     if (this.disposed) return 0
     const last = this.last, v = this.velocity
     const dt = last.t < 0 ? 0 : now - last.t
@@ -148,12 +151,13 @@ export class WeatherWind {
     const relZ = rel.z = w.z - v.z * OWN_MOTION
     const relSq = relX * relX + relY * relY + relZ * relZ
     this.airspeed = relSq > 0 ? Math.sqrt(relSq) : 0
-    const air = atmoLive.on ? atmoLive.air : atmosphereValue()
-    const voice = windVoice(this.airspeed, air, this.voiceScratch)
+    const air = density ?? (atmoLive.on ? atmoLive.air : atmosphereValue())
+    const voice = windVoice(this.airspeed, air, this.voiceScratch, density !== undefined)
     const levelTarget = enabled ? voice.level * windVolume.value : 0
-    if (!(Math.abs(levelTarget - this.lastLevel) <= 1e-4)) { this.lastLevel = levelTarget; this.level.gain.setTargetAtTime(levelTarget, now, 0.25) }
+    const airUnit = density === undefined ? unit(air) : airGain(air)
+    this.airLevel.update(this.level.gain, levelTarget, now, .25, density !== undefined && airUnit === 0)
     // Skip filter/whistle/pan AudioParam updates when wind voice is silent.
-    if (levelTarget > 1e-4 || this.lastLevel > 1e-4) {
+    if (levelTarget > 1e-4) {
       // Camera right: (1, 0, 0) rotated by the camera's quaternion.
       const q = rotation
       this.right.x = 1 - 2 * (q.y * q.y + q.z * q.z)
@@ -165,7 +169,6 @@ export class WeatherWind {
       const panTarget = windPan(rel, this.right, this.airspeed)
       if (!(Math.abs(panTarget - this.lastPan) <= 1e-3)) { this.lastPan = panTarget; this.pan.pan.setTargetAtTime(panTarget, now, 0.4) }
     }
-    const airUnit = unit(air)
     if (airUnit <= 0 || (w.x === 0 && w.z === 0)) return 0
     return unit(Math.sqrt(w.x * w.x + w.z * w.z) * INV_FULL_STRENGTH) * airUnit
   }

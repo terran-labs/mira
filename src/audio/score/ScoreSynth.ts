@@ -22,6 +22,13 @@
  */
 import { midiHz, seeded, unit, type Levels, type Step } from './Composer'
 import { kRate } from '../kRate'
+import { AirLevel } from '../airLevel'
+
+/** The weather sidechain already includes listener transmission. A falling wind must never
+ * raise the score's environmental hiss on a climb into vacuum. */
+export function scoreAirShare(air: number, wind: number): number {
+  return Math.max(.2 * air, air - .8 * unit(wind))
+}
 
 const BRAAM_RATIOS = [1, 1.5, 1, 2] as const
 const GLASS_PARTIALS = [[1, 1, 0], [1, 0.55, 6], [2, 0.3, -3], [3, 0.06, 0]] as const
@@ -85,6 +92,9 @@ export class ScoreSynth {
   convoy: readonly { level: number; pan: number }[] | null = null
   /** 0 calm to 1 gale, from the game's weather. The score's own wind layer gives way to the real one, so two winds never blow at once. */
   wind = 0
+  /** Transmission for the environmental noise layer. Pitched instruments stay onboard. */
+  air = 1
+  private readonly airLevel = new AirLevel()
   /** Pitch ratio applied to the telemetry beep: above 1 when something is closing on the listener. */
   doppler = 1
   /** Resolves when the worklets (plucked strings, sung choir, shimmer) have loaded or failed to; the score plays without them meanwhile. */
@@ -525,7 +535,8 @@ export class ScoreSynth {
     // The lead's bus. `arc.lead` (time of day, the lobby) scales it; when it may sing at all it
     // keeps a floor, so a night theme over a moving mix is distant rather than lost.
     this.glide(24, this.leadBus.gain, Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2 * trim.theremin * unit(arc.lead ?? 1), now, 1)
-    this.glide(25, this.airBus.gain, level.air * 0.1 * trim.air * (1 - 0.8 * unit(this.wind)), now, 2)
+    const airShare = scoreAirShare(this.air, this.wind)
+    this.airLevel.update(this.airBus.gain, level.air * .1 * trim.air * airShare, now, this.air < 1 ? .15 : 2, this.air === 0)
     this.glide(26, this.pluckBus.gain, 0.5 * trim.pluck * (lobby ? lobby.pluck : 1), now)
     this.glide(27, this.glassBus.gain, 0.5 * trim.pluck * (lobby?.glass ?? 1), now, 1)
     this.glide(28, this.brassBus.gain, 0.45 * trim.brass * carried1, now)

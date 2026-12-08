@@ -18,8 +18,8 @@
  *   3 overtone sines  -> weights ----------------------> shimmer -------+
  *   flutter sine (4.3 Hz) -> depth -> shimmer.gain
  *
- * `output` is the World ambience bus, so that slider, the master volume, the mute and the
- * underwater lowpass all apply. Silent when `world.monumentEffect` is 0, outside the game (the
+ * The chord and thunder follow World volume, master volume, mute and the underwater lowpass.
+ * Silent when `world.monumentEffect` is 0, outside the game (the
  * lobby), and when the landmark is out of range.
  */
 import { BREATH_RATE, type LandmarkResonance } from '../world/terrain/landmarkResonance'
@@ -190,6 +190,9 @@ export class LandmarkVoice {
   private readonly flutter: GainNode
   private readonly pan: StereoPannerNode
   private thunder: GainNode | null = null
+  private thunderLevel?: GainNode
+  private thunderUntil = 0
+  private lastThunderLevel = NaN
   private striking = false
   private readonly right = { x: 1, y: 0, z: 0 }
   private chordKind = NaN
@@ -217,7 +220,6 @@ export class LandmarkVoice {
     if (monumentPhenomena.value) {
       this.thunder = own(context.createGain())
       this.thunder.gain.value = 0
-      this.thunder.connect(this.pan)
       for (const hz of [37, 43, 59, 83, 139]) {
         const rumble = osc(hz)
         rumble.type = hz > 100 ? 'sawtooth' : 'triangle'
@@ -260,11 +262,13 @@ export class LandmarkVoice {
    * Once per rendered frame with the shared landmark state, the listener's world position and
    * its rotation, and whether the game is in play (false in the lobby).
    */
-  update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean, knownNow?: number): LandmarkMix {
+  update(s: LandmarkResonance, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }, enabled: boolean, knownNow?: number, worldLevel = 1, transmission = 1): LandmarkMix {
     if (this.disposed) return this.last
+    const now = knownNow ?? this.context.currentTime
+    if (this.thunderLevel && now >= this.thunderUntil) this.disconnectThunder()
     const visit = sanctuaryVisit
     const phenomena = monumentPhenomena.value
-    if ((!s.active || !enabled) && this.lastGain === 0 && this.lastShimmer === 0 && !this.striking && !(phenomena && (visit.effect === 3 || visit.effect === 5 || visit.charge > 0))) {
+    if ((!s.active || !enabled) && this.lastGain === 0 && this.lastShimmer === 0 && !this.thunderLevel && !this.striking && !(phenomena && (visit.effect === 3 || visit.effect === 5 || visit.charge > 0))) {
       this.last.gain = 0; this.last.cutoff = 420; this.last.shimmer = 0; this.last.pan = 0
       return this.last
     }
@@ -278,10 +282,20 @@ export class LandmarkVoice {
     this.right.y = 2 * (q.x * q.y + q.w * q.z)
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
     const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last)
-    const now = knownNow ?? this.context.currentTime
     const strike = Boolean(enabled && phenomena && visit.effect === 3 && visit.elapsed < 0.5)
     if (strike && !this.striking && this.thunder) {
+      if (!this.thunderLevel) {
+        this.thunderLevel = this.context.createGain()
+        this.thunder.connect(this.thunderLevel).connect(this.pan)
+      }
+      this.thunderLevel.gain.value = this.lastThunderLevel = worldLevel * transmission
+      this.thunderUntil = now + 2.45
       scheduleSanctuaryThunder(this.thunder.gain, now)
+    }
+    const thunderLevel = enabled ? worldLevel * transmission : 0
+    if (this.thunderLevel && this.lastThunderLevel !== thunderLevel) {
+      this.lastThunderLevel = thunderLevel
+      this.thunderLevel.gain.setTargetAtTime(thunderLevel, now, .03)
     }
     this.striking = strike
     if (phenomena && visit.charge > 0) {
@@ -292,6 +306,8 @@ export class LandmarkVoice {
       mix.gain *= 1 + visit.strength
       mix.shimmer *= 1 + 3 * visit.strength
     }
+    mix.gain *= worldLevel
+    mix.shimmer *= worldLevel
     const audible = mix.gain > 1e-4 || this.lastGain > 1e-4 || mix.shimmer > 1e-4 || this.lastShimmer > 1e-4 || this.striking
     if (!(Math.abs(mix.gain - this.lastGain) <= 1e-4)) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
     if (!(Math.abs(mix.shimmer - this.lastShimmer) <= 1e-4)) {
@@ -306,10 +322,17 @@ export class LandmarkVoice {
     return mix
   }
 
+  private disconnectThunder(): void {
+    this.thunder?.disconnect()
+    this.thunderLevel?.disconnect()
+    this.thunderLevel = undefined
+  }
+
   /** Stop and release every node. */
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.disconnectThunder()
     for (let i = 0; i < this.sources.length; i++) { try { this.sources[i].stop() } catch { /* never started */ } }
     for (let i = 0; i < this.nodes.length; i++) this.nodes[i].disconnect()
     this.nodes.length = 0

@@ -139,8 +139,8 @@ const GLASS_FREQS: readonly number[] = [2300, 3650, 5100, 6900]
  * Play one impact into `output`. A bounded one-shot: every node is stopped and disconnected
  * when it ends, and `onEnd` is called. The returned function ends it at once.
  */
-export function synthImpact(context: BaseAudioContext, output: AudioNode, impact: Impact, onEnd: () => void = () => {}, options?: { sharedCeiling?: boolean }): () => void {
-  const now = context.currentTime, s = unit(impact.strength), level = 0.22 + 0.78 * s
+export function synthImpact(context: BaseAudioContext, output: AudioNode, impact: Impact, onEnd: () => void = () => {}, options?: { sharedCeiling?: boolean; level?: number }): () => void {
+  const now = context.currentTime, s = unit(impact.strength), level = (0.22 + 0.78 * s) * (options?.level ?? 1)
   const nodes: AudioNode[] = [], sources: AudioScheduledSourceNode[] = []
   let seed = (impact.seed ?? 1) * 2654435761 >>> 0, end = now, lastSource: AudioScheduledSourceNode | undefined
   /** Remember which source stops last: when it ends, the whole impact has. */

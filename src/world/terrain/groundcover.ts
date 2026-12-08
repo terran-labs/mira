@@ -61,7 +61,7 @@ import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, type Footprint } from './swish'
 import { retire } from '../../core/retire'
-import { fireflyGlades, vegContactShade, wildflowers } from '../../../shared/previewParams'
+import { fireflyGlades, hoverJumpGrassRadius, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
   PUDDLE_DEPTH, PUDDLE_REACH, type PuddleField, blendU, clumpShadeNode, puddleShadeNode, puddles, rootMixNode, seatDropNode,
   syncVegBlend, usePlantLighting,
@@ -2088,8 +2088,10 @@ export class GroundCover implements System {
         if (ground !== 'wash') continue
         // A hovercraft's or a jet's wash flutters the grass: wheels press hardest; a
         // hovercraft a metre or two up still flattens it with its wash, over a wider
-        // circle; nothing higher than about 6 m reaches the ground.
-        const w = Math.max(0, Math.min(1, 1 - (clearance - 1.5) * (1 / 4.5)))
+        // circle. A jump briefly carries that wash farther from the skirt and down to the ground.
+        const wash = o.userData.hoverJumpWash ?? 0
+        const jump = wash > 0 ? Math.sin(Math.min(1, (1 - wash) * 3.5) * Math.PI / 2) * wash : 0
+        const w = Math.max(0, Math.min(1, 1 - (clearance - 1.5) / (4.5 + 4.5 * jump)))
         if (w <= 0) continue
         // Keep the four nearest, nearest first.
         let i = slots.length - 1
@@ -2097,7 +2099,11 @@ export class GroundCover implements System {
         const spare = slots[i]
         while (i > 0 && slots[i - 1].d2 > d2) { slots[i] = slots[i - 1]; i-- }
         slots[i] = spare
-        spare.x = x; spare.z = z; spare.r = 1.7 + 0.7 * clearance + (o.userData.repulsorLoad ?? 0); spare.w = w * (1 + .35 * (o.userData.repulsorLoad ?? 0)); spare.d2 = d2; spare.o = o
+        const load = o.userData.repulsorLoad ?? 0
+        spare.x = x; spare.z = z; spare.d2 = d2; spare.o = o
+        spare.r = 1.7 + 0.7 * clearance + load + hoverJumpGrassRadius.value * jump
+        const strength = w * (1 + 0.35 * (load + jump))
+        spare.w = jump > 0 ? Math.min(1.35, strength) : strength
       }
     }
     let activeBenders = false

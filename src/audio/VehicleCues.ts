@@ -106,3 +106,68 @@ export function synthZorbPulse(context: BaseAudioContext, output: AudioNode, onE
   sources[sources.length - 1].onended = stop
   return stop
 }
+
+/** One air-cushion discharge. The local hull can still carry the spring note without an atmosphere. */
+export function synthHoverJump(
+  context: BaseAudioContext, airOutput: AudioNode, hullOutput: AudioNode, noise: AudioBuffer,
+  onEnd: () => void = NOOP, level = 1,
+): () => void {
+  const at = context.currentTime, end = at + 0.58
+  const trim = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0
+  const air = context.createGain(), band = context.createBiquadFilter(), skirt = context.createBiquadFilter()
+  const hiss = context.createBufferSource(), tail = context.createGain()
+  const sources: AudioScheduledSourceNode[] = [hiss]
+  const nodes: AudioNode[] = [hiss, band, skirt, air, tail]
+  let ended = false
+  const stop = () => {
+    if (ended) return
+    ended = true
+    for (const source of sources) { try { source.stop() } catch { /* Already ended. */ } }
+    for (const node of nodes) node.disconnect()
+    onEnd()
+  }
+
+  hiss.buffer = noise
+  hiss.loop = true
+  band.type = 'bandpass'
+  band.Q.value = 1.15
+  band.frequency.setValueAtTime(220, at)
+  band.frequency.exponentialRampToValueAtTime(1450, at + 0.065)
+  band.frequency.exponentialRampToValueAtTime(310, at + 0.48)
+  skirt.type = 'lowpass'
+  skirt.frequency.setValueAtTime(520, at)
+  skirt.frequency.exponentialRampToValueAtTime(180, end)
+  tail.gain.value = 0.35
+  air.gain.setValueAtTime(0, at)
+  air.gain.linearRampToValueAtTime(0.5 * trim, at + 0.035)
+  air.gain.linearRampToValueAtTime(0.16 * trim, at + 0.22)
+  air.gain.linearRampToValueAtTime(0, end)
+  hiss.connect(band).connect(air)
+  hiss.connect(skirt).connect(tail).connect(air)
+  air.connect(airOutput)
+  hiss.onended = stop
+  hiss.start(at)
+  hiss.stop(end)
+
+  for (const ratio of [1, 2.01]) {
+    const osc = context.createOscillator(), gain = context.createGain()
+    const peak = trim * (ratio === 1 ? 0.28 : 0.075)
+    const hullEnd = ratio === 1 ? 0.46 : 0.26
+    osc.frequency.setValueAtTime(78 * ratio, at)
+    osc.frequency.exponentialRampToValueAtTime(185 * ratio, at + 0.045)
+    osc.frequency.exponentialRampToValueAtTime(108 * ratio, at + 0.14)
+    osc.frequency.exponentialRampToValueAtTime(142 * ratio, at + 0.22)
+    osc.frequency.exponentialRampToValueAtTime(68 * ratio, at + 0.46)
+    gain.gain.setValueAtTime(0, at)
+    gain.gain.linearRampToValueAtTime(peak, at + 0.014)
+    gain.gain.linearRampToValueAtTime(peak * 0.24, at + 0.16)
+    gain.gain.linearRampToValueAtTime(peak * 0.41, at + 0.21)
+    gain.gain.linearRampToValueAtTime(0, at + hullEnd)
+    osc.connect(gain).connect(hullOutput)
+    sources.push(osc)
+    nodes.push(osc, gain)
+    osc.start(at)
+    osc.stop(at + hullEnd)
+  }
+  return stop
+}
