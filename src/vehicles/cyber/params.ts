@@ -72,3 +72,21 @@ export const cyberThrusterSteer = defineParam({
   id: 'cyber.thrusterSteer', label: 'Cold-gas flight steering', group: 'Cyber', scope: 'world',
   default: 1, min: 0, max: 2.5, step: 0.05,
 })
+
+/** Sealed stainless hull buoyancy over weight on water (> 1 floats cleanly at rest as a boat). */
+export const cyberWaterBuoyancy = defineParam({
+  id: 'cyber.waterBuoyancy', label: 'Boat buoyancy / weight', group: 'Cyber', scope: 'world',
+  default: 1.85, min: 0.5, max: 3.5, step: 0.05,
+})
+
+/** Wheel-paddle boat propulsion on water (m/s^2 at full throttle). */
+export const cyberWaterPaddle = defineParam({
+  id: 'cyber.waterPaddle', label: 'Boat water propulsion (m/s²)', group: 'Cyber', scope: 'world',
+  default: 7.5, min: 1, max: 20, step: 0.5,
+})
+
+/** Boat steering authority on water (steered wheel paddles + hull rudder). */
+export const cyberWaterSteer = defineParam({
+  id: 'cyber.waterSteer', label: 'Boat water steering', group: 'Cyber', scope: 'world',
+  default: 1.15, min: 0.2, max: 2.5, step: 0.05,
+})

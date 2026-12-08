@@ -433,3 +433,61 @@ describe('Cyber cold-gas thrusters (Q / E)', () => {
     expect(cmdR.y).toBe(1)
   })
 })
+
+describe('Cyber sealed hull floats and drives on water as a passable boat', () => {
+  it.each([
+    ['Standard 4x4', CYBER_CONFIG.standard],
+    ['Leviathan 6x6', CYBER_CONFIG.leviathan],
+  ])('%s floats cleanly on deep water at rest without sinking, paddles forward and steers', (_label, cfg) => {
+    const surface = 20
+    const h = harness()
+    h.terrain.liquidHeightAt = () => surface
+    h.terrain.liquidKindAt = () => 'water'
+    const input = new Input(new EventTarget() as unknown as Window)
+    ;(h.game as unknown as { input: Input }).input = input
+    const v = createVehicle(h.game, h.terrain, 'cyber', new THREE.Vector3(0, surface + 0.5, 0), 0, cfg) as Cyber
+    v.isLocal = true
+    const up = () => { const r = v.body.rotation(); return 1 - 2 * (r.x * r.x + r.z * r.z) }
+    // Hands off at rest for 20 seconds: sealed stainless hull stays afloat on the surface, never sinks.
+    h.step(v, 1000)
+    expect(v.body.translation().y).toBeGreaterThan(surface - 0.9)
+    expect(v.body.translation().y).toBeLessThan(surface + 1.5)
+    expect(up()).toBeGreaterThan(0.85)
+    // Wheel-paddle boat drive forward across open water.
+    const z0 = v.body.translation().z
+    input.state.y = 1
+    h.step(v, 300)
+    expect(v.body.translation().z).toBeLessThan(z0 - 10)
+    // Boat steering turns cleanly in water.
+    const heading = () => { const q = v.body.rotation(); return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x)) }
+    const h0 = heading()
+    input.state.x = 1
+    h.step(v, 150)
+    expect(Math.abs(heading() - h0)).toBeGreaterThan(0.2)
+    expect(v.body.translation().y).toBeGreaterThan(surface - 1.2)
+  })
+
+  it.each([
+    ['Standard 4x4 water shore', CYBER_CONFIG.standard, 'water' as const],
+    ['Leviathan 6x6 water shore', CYBER_CONFIG.leviathan, 'water' as const],
+    ['Leviathan 6x6 lava pool', CYBER_CONFIG.leviathan, 'lava' as const],
+  ])('%s leaves a 4 m pool and climbs onto dry land under its own power', (_label, cfg, liquid) => {
+    const depth = 4, radius = 20
+    const h = harness()
+    h.terrain.liquidHeightAt = (x, z) => Math.hypot(x, z) < radius ? depth : -Infinity
+    h.terrain.liquidKindAt = (x, z) => Math.hypot(x, z) < radius ? liquid : null
+    const input = new Input(new EventTarget() as unknown as Window)
+    ;(h.game as unknown as { input: Input }).input = input
+    const v = createVehicle(h.game, h.terrain, 'cyber', new THREE.Vector3(0, depth + 0.8, 0), 0, cfg) as Cyber
+    v.isLocal = true
+    h.step(v, 100)
+    input.state.y = 1
+    let escaped = false
+    for (let i = 0; i < 1200; i++) {
+      h.step(v, 1)
+      const p = v.body.translation()
+      if (Math.hypot(p.x, p.z) > radius + 1) { escaped = true; break }
+    }
+    expect(escaped).toBe(true)
+  })
+})
