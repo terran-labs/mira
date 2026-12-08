@@ -456,14 +456,6 @@ export class Volcanics implements System {
     this.makeBankDress()
     if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
     if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
-    // Lake, pool, river, and waterfall meshes are horizon/camera-culled in play: warm one per material up front.
-    const seenMat = new Set<THREE.Material | THREE.Material[]>()
-    for (let i = 0; i < this.meshes.length; i++) {
-      const m = this.meshes[i].mesh
-      if (seenMat.has(m.material)) continue
-      seenMat.add(m.material)
-      yield m
-    }
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -472,10 +464,12 @@ export class Volcanics implements System {
   precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   prepareCoveredDraw(): void {
-    // Entry skips renderUpdate. Plant pending vents and select the lava sea's real
-    // instance counts before discovery, without ticking particles or starting an eruption.
+    // Entry skips renderUpdate. Plant pending vents, select the lava sea's real instance counts,
+    // and ensure horizon-culled lake/pool/river/waterfall meshes are visible so covered discovery
+    // compiles every liquid material up front.
     this.emitters.prepareBatches()
     this.ambient.prepareBatches(this.seaIsLava && !this.sampler.data.settings.dry)
+    for (let i = 0; i < this.meshes.length; i++) this.meshes[i].mesh.visible = true
   }
 
   /** True when the sea is lava (world.seaKind 0). */
