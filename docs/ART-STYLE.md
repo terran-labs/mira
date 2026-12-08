@@ -84,6 +84,8 @@ surface (6 December 2026, #372).
 
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
+**Water lets light through and takes colour with depth (issue `#442`, 8 December 2026; beta preview `water.opticalLook`).** With the preview on, a wave's crest glows the water's own shallow colour where the view looks across the waves toward a low sun, and not from any other side, at night, under a high sun or in shade (`src/world/water/opticalLook.ts`). Where the water draws the bed itself, the bed loses its colours at different rates with depth: the one the planet's deep water is strongest in as it shipped, the others faster, so a sandy shelf runs through aquamarine to the sea's blue, and the Mire's keeps its green. Nothing is ever brighter than it shipped. Where the bed shows by plain blending (WebGL 2, phones, Low) the colour loss cannot act.
+
 **Far land takes the colour of its planet's air (the owner, 8 December 2026, from 408 m over the Desert in clear weather, `#427`; beta preview `weather.aerialScattering`).** "Even without any fog, shouldn't distant mountainsides right near the horizon be much more blue than close ones? You need to simulate planetary atmospheric Mie scattering in a way that is realistic to the atmosphere of each planet."
 
 - With the preview on, the air between the camera and a surface is the sky's own (`src/world/sky/aerialPerspective.ts`): the same Rayleigh and Mie settings, round the same sphere, so distance is blue on the Desert, Alpine, Archipelago and Ice, rust on Volcanic and the Badlands, violet on Obsidian, green on the Mire, and nothing at all on the Moon.
