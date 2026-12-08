@@ -897,12 +897,22 @@ export class PostChain {
     const focusOn = effects && vPostUnderwaterFocus > 0
     const giOn = effects && vPostGI > 0
     const clouds = this.sun.clouds
-    const cloudsOn = effects && vPostClouds > 0 && !!clouds
-    const cloudScale = cloudsOn ? Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20)) : 0.5
-    const cloudSteps = cloudsOn ? Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)) : 24
+    // The governor shedding every effect (tier 'base' on a level whose own tier draws effects) used to
+    // take the cloud volume with it: the sky's flat layer came back in one frame, and since flying into a
+    // cloud is what costs the frames, punching through one turned it from a volume into a shell (the
+    // owner, v26.12.800, issue 433). The volume is kept through a shed, at its cheapest: a quarter
+    // resolution and twelve steps, with no temporal pass and no full resolution high layers.
+    // The same answer for the live frame and for the shed graph prepared under cover (a preset marked shed),
+    // or the kept volume would be a graph nobody prepared, built in view at the first shed.
+    const cloudsKept = !effects && tier === 'base' && (preset
+      ? preset.shed === true && Boolean(postValue(P.postOn, preset)) && drawsEffects(preset.tier)
+      : P.postOn.value && drawsEffects(this.host.quality.postTier ?? 'full'))
+    const cloudsOn = (effects || cloudsKept) && vPostClouds > 0 && !!clouds
+    const cloudScale = cloudsOn ? (cloudsKept ? 0.25 : Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20))) : 0.5
+    const cloudSteps = cloudsOn ? (cloudsKept ? 12 : Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4))) : 24
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
-    const cloudHighRes = !!cloudLook && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
-    const cloudTemporal = !!cloudLook && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
+    const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
+    const cloudTemporal = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     // The level gives the steps (PRESET_TABLE: 0 below Cinematic); post.volumetricFog is the preview switch.
     const fog = effects && Number(vPostVolumetricFog) > 0 && Number(vPostVolumetricFogSteps) > 0

@@ -39,38 +39,47 @@ export interface CloudSky {
   twilight: RGB
   /** Diffuse sky radiance from the aurora, in the same linear units as zenith. */
   aurora: RGB
+  /**
+   * The night's own fill on a cloud top, already times the night's share: what lights the land at
+   * night (Environment's hemisphere light, issue 334), so a cloud is not left darker than the
+   * ground under it (issue 434). Absent reads as none.
+   */
+  nightFill?: RGB
 }
 
 /** Overhead light incident on a cloud top, including the diffuse auroral tint. */
 export function cloudZenith(sky: CloudSky, out: RGB): RGB {
-  out[0] = sky.zenith[0] + 0.6 * sky.aurora[0]
-  out[1] = sky.zenith[1] + 0.6 * sky.aurora[1]
-  out[2] = sky.zenith[2] + 0.6 * sky.aurora[2]
+  const fill = sky.nightFill
+  out[0] = sky.zenith[0] + 0.6 * sky.aurora[0] + (fill ? fill[0] : 0)
+  out[1] = sky.zenith[1] + 0.6 * sky.aurora[1] + (fill ? fill[1] : 0)
+  out[2] = sky.zenith[2] + 0.6 * sky.aurora[2] + (fill ? fill[2] : 0)
   return out
 }
 
 /** Fraction of surface moonlight scattered by the cloud at full night, near or far. */
 export function fullNightMoonShare(glow: number): number {
-  return 0.1 * Math.max(0, Math.min(2, glow))
+  return 0.38 * Math.max(0, Math.min(2, glow))
+}
+
+/**
+ * The share of the sky's light a cloud takes at full night. The owner, 8 December 2026 (issue
+ * 434): "Clouds at night are much, much too dark. They look weird and ominous." It was 0.1 to
+ * 0.5, which with the night sky's own dimness left a cloud near black against moonlit land.
+ */
+export function nightAmbientShare(glow: number): number {
+  // 0.35 with the dial at 0, 0.65 at its default of 1, and 0.95 at its most: always under the day's share.
+  return 0.35 + 0.3 * Math.max(0, Math.min(2, glow))
 }
 
 /** Night clouds scatter a fraction of the sky and the surface's moonlight. The glow
- * dial controls moonlit detail; at zero the cloud still silhouettes the sky behind it. */
+ * dial controls moonlit detail. */
 export function cloudNightScattering(sunY: number, glow: number, out = { ambient: 1, moon: 1, night: 0 }) {
   const night = nightAmount(sunY)
   const strength = Math.max(0, Math.min(2, glow))
-  out.ambient = (1 - night) + night * (0.1 + 0.2 * strength)
+  out.ambient = (1 - night) + night * nightAmbientShare(strength)
   out.moon = (1 - night) + night * fullNightMoonShare(strength)
   out.night = night
   return out
-}
-
-/** Gain on premultiplied RGBA when a complete column of transmission T is seen at eight
- * times its optical depth. (1 − T⁸)/(1 − T) factors without a division at clear sky.
- * The same product evaluates on numbers or builds the TSL expression once. */
-export function nightColumnGain<T>(t: T, addOne: (a: T) => T, multiply: (a: T, b: T) => T): T {
-  const t2 = multiply(t, t), t4 = multiply(t2, t2)
-  return multiply(multiply(addOne(t), addOne(t2)), addOne(t4))
 }
 
 export const NO_CLOUDS: Readonly<CloudStrata> = Object.freeze({ cumulus: 0, billow: 0, anvil: 0, mid: 0, lens: 0, cirrus: 0, ash: 0, tint: [1, 1, 1] as RGB })
