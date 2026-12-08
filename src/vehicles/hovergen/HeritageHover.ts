@@ -1,3 +1,4 @@
+import { silhouettePaint } from '../skins/wetSurface'
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { bodyRings, loft, type Mat } from '../jetgen/shapes'
@@ -14,7 +15,7 @@ export class HeritageHover {
   readonly thruster = new T.Group()
   readonly ports: [number, number, number][]
   readonly cockpitClearance: number
-  private readonly paint: T.MeshStandardMaterial
+  private readonly paint: T.MeshStandardMaterial | T.MeshStandardNodeMaterial
   private readonly accent: T.MeshStandardMaterial
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xd8e4ff, emissive: 0xe8f4ff }), 'lamp')
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x400808, emissive: 0xff1605 }), 'lamp')
@@ -29,7 +30,8 @@ export class HeritageHover {
    * The lab leaves it false and gets the shading at once, with no game passes.
    */
   constructor(readonly design: HeritageDesign, readonly level: 0 | 1 | 2, private readonly game = false) {
-    this.paint = setRole(new T.MeshStandardMaterial({ color: design.paint, metalness: .8, roughness: .24 }), 'paint')
+    const detailPaint = level === 2 && game ? null : new T.MeshStandardMaterial({ color: design.paint, metalness: .8, roughness: .24 })
+    this.paint = setRole(detailPaint ?? silhouettePaint(design.paint, .24), 'paint')
     this.accent = setRole(new T.MeshStandardMaterial({ color: design.accent, roughness: .4 }), 'accent')
     this.glow = setRole(new T.MeshStandardMaterial({ color: design.accent, emissive: design.accent, emissiveIntensity: 2, transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending }), 'glow')
     this.glow.forceSinglePass = true
@@ -54,7 +56,7 @@ export class HeritageHover {
     const frame = setRole(new T.MeshStandardMaterial({ color: 0x171c24, metalness: .3, roughness: .6 }), 'frame')
     const trim = setRole(new T.MeshStandardMaterial({ color: 0x161c22, roughness: .8 }), 'trim')
     this.sources.push(canopy, chrome, frame, trim)
-    const materials: Record<Mat, T.MeshStandardMaterial> = { paint: this.paint, panel: this.paint, accent: this.accent, chrome, dark: frame, glass: canopy, trim, glow: this.glow }
+    const materials: Record<Mat, T.MeshStandardMaterial> = { paint: detailPaint!, panel: detailPaint!, accent: this.accent, chrome, dark: frame, glass: canopy, trim, glow: this.glow }
     if (level === 0) {
       // Seat and low dashboard remain below the forward sightline. The kit owns the tub.
       addHeritageBox(b, 'trim', [.48, .06, .43], [0, .17, -.51])

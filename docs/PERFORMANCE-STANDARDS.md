@@ -301,6 +301,8 @@ pass (issues #398 and #399, 6 December 2026).
 
 ## 6. Shaders, materials and assets
 
+The `vehicle.wetBounce` preview uses per-vehicle values on shared materials. Water contact supplies the wet line, and the local terrain palette supplies the reflected ground colour. Neither needs a texture lookup in the vehicle shader. Dry vehicles skip the wetness calculations. Ground bounce can still colour a dry underbody close to the ground. The frame-time delta has not been measured (issue #443, 8 December 2026).
+
 - **Nothing is built in view.** During the first 26 seconds of play, the probe counts native
   shader and pipeline creation on WebGPU and shader and program creation on WebGL 2.
   Enforced by `tools/gl-error-probe.mjs`, one of the release

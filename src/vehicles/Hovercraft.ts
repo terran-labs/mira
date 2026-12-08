@@ -1,3 +1,4 @@
+import type { VehicleSurfaceResponse } from './wetBounce'
 import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
@@ -260,6 +261,13 @@ export class Hovercraft extends Vehicle {
       .setTranslation(e.x+e.w/2,(e.y0+e.y1)/2,e.z+e.l/2).setDensity(0).setFriction(.1).setRestitution(bounce).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.configureMass()
     this.applyColors()
+  }
+
+  protected override sampleWetFootprint(response: VehicleSurfaceResponse) {
+    for (const pad of this.pads) response.sample(pad.x, pad.y, pad.z)
+    const bounds = this.study.bounds
+    response.sample(0, bounds.min.y, 0)
+    response.sample(0, bounds.max.y, 0)
   }
 
   /** Mass, centre and inertia; the mass and centre height are on the registry, so follow both. */

@@ -82,6 +82,8 @@ A vehicle skimming across water leaves successive V-shaped waves spreading behin
 The owner chose the full wake and approved the existing splash when a vehicle breaks the
 surface (6 December 2026, #372).
 
+When a buggy, jet or hovercraft leaves open water, keep the wet line on the vehicle as it drives away. Tyres and matte trim below that line darken and catch narrow highlights. Feather the line and let the sheen dry gradually. The underside also picks up a faint colour from the surface close beneath it, including red clay, snow and sand (owner direction, 8 December 2026, #443).
+
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
 **Far land takes the colour of its planet's air (the owner, 8 December 2026, from 408 m over the Desert in clear weather, `#427`; beta preview `weather.aerialScattering`).** "Even without any fog, shouldn't distant mountainsides right near the horizon be much more blue than close ones? You need to simulate planetary atmospheric Mie scattering in a way that is realistic to the atmosphere of each planet."
