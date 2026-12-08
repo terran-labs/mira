@@ -1228,7 +1228,8 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
           If(d2.lessThan(12.25), () => { edge.assign(exp(d2.negate())) })
           const behind: N = max(front.sub(at), 0).toVar()
           const trail: N = float(0).toVar()
-          If(covered.greaterThan(0.001), () => { trail.assign(exp(behind.mul(-3.5))) })
+          // exp(-12.25) < 5e-6: skip exp() once well behind the morph front.
+          If(covered.greaterThan(0.001).and(behind.lessThan(3.5)), () => { trail.assign(exp(behind.mul(-3.5))) })
           const fresh = () => {
             const fVal: N = float(0).toVar()
             If(covered.greaterThan(0.001).and(behind.lessThan(1.4)), () => { fVal.assign(exp(behind.mul(-9))) })
@@ -1261,20 +1262,31 @@ function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
           // 2. Lattice bloom: height from the belt, either way.
           const b = sweep(abs(dir.y), 1)
           const bloom: N = float(0).toVar()
-          // Skip triplanar hexCell evaluations on uncovered sphere regions ahead of the morph front.
+          // Skip triplanar hexCell evaluations on uncovered sphere regions ahead of the morph front,
+          // and when both sub-pixel lattice fade and panel flash have vanished.
           If(b.edge.greaterThan(0.001).or(b.covered.greaterThan(0.001)), () => {
-            const aDir: N = abs(dir).toVar()
-            const n2: N = aDir.mul(aDir).toVar()
-            const n4: N = n2.mul(n2).toVar(), tri: N = n4.mul(float(1).div(n4.x.add(n4.y).add(n4.z))).toVar()
-            const cell: N = dir.mul(detail.mul(MORPH_CELLS)).toVar()
-            const wall = float(0).toVar()
-            If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })
-            If(tri.y.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xz).x.mul(tri.y)) })
-            If(tri.z.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xy).x.mul(tri.z)) })
             const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS)
-            const lattice: N = zorbInvHermite(wall, 0, 1 / 0.085).mul(zorbInvHermite(footprint, 0.3, 2.5)).toVar()
-            // A cell flashes whole as the front reaches it, then only its walls stay lit.
-            const panel: N = zorbHermite(wall, 0.02, 1 / 0.28).mul(b.fresh()).mul(0.5)
+            const footFade: N = zorbInvHermite(footprint, 0.3, 2.5).toVar()
+            const freshVal: N = b.fresh().toVar()
+            const lattice: N = float(0).toVar()
+            const panel: N = float(0).toVar()
+            If(footFade.greaterThan(0.001).or(freshVal.greaterThan(0.001)), () => {
+              const aDir: N = abs(dir).toVar()
+              const n2: N = aDir.mul(aDir).toVar()
+              const n4: N = n2.mul(n2).toVar(), tri: N = n4.mul(float(1).div(n4.x.add(n4.y).add(n4.z))).toVar()
+              const cell: N = dir.mul(detail.mul(MORPH_CELLS)).toVar()
+              const wall = float(0).toVar()
+              If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })
+              If(tri.y.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xz).x.mul(tri.y)) })
+              If(tri.z.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xy).x.mul(tri.z)) })
+              If(footFade.greaterThan(0.001), () => {
+                lattice.assign(zorbInvHermite(wall, 0, 1 / 0.085).mul(footFade))
+              })
+              // A cell flashes whole as the front reaches it, then only its walls stay lit.
+              If(freshVal.greaterThan(0.001), () => {
+                panel.assign(zorbHermite(wall, 0.02, 1 / 0.28).mul(freshVal).mul(0.5))
+              })
+            })
             bloom.assign(b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04))))
           })
           pat.assign(vec2(b.edge, bloom))
