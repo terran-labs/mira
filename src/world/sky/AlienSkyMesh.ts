@@ -29,6 +29,7 @@ import {
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
+import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraConfluence } from '../../../shared/previewParams'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
@@ -309,6 +310,8 @@ export class AlienSkyMesh extends Mesh {
     return Math.max(0, Math.min(1, h2 * h2 * h1))
   })
   readonly showSunDisc = uniform(1)
+  /** The night's fill on the flat cloud layer, linear rgb: what lights the land at night, by the night's share (Environment). */
+  readonly cloudNightFill = uniform(new Vector3())
   /** Night sky radiance (already scaled by night amount). */
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
@@ -1054,7 +1057,9 @@ export class AlienSkyMesh extends Mesh {
                 const invSqrtMd = inverseSqrt(md).toVar()
                 const moonSilver = invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5)
                 const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength).toVar()
-                const nightCloud = skyAmbient.mul(0.75).add(moonLight.mul(shade.mul(0.6).add(0.25).add(moonSilver.mul(edge).mul(0.55))))
+                // The flat layer is lit at night as the volume is (issues 434 and 438): the night's own fill
+                // that lights the land, and more of the moon, so a level that draws no volume has no black clouds.
+                const nightCloud = skyAmbient.mul(0.75).add(this.cloudNightFill.mul(shade.mul(0.5).add(0.5))).add(moonLight.mul(FLAT_CLOUD_MOON).mul(shade.mul(0.6).add(0.25).add(moonSilver.mul(edge).mul(0.55))))
                 cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))
               })
 

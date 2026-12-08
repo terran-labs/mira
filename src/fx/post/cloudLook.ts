@@ -71,6 +71,13 @@ export function nightAmbientShare(glow: number): number {
   return 0.35 + 0.3 * Math.max(0, Math.min(2, glow))
 }
 
+/**
+ * The flat cloud layer the sky draws where there is no volume (Minimal to Medium): how much more of
+ * the moon it takes at night than it did, and the share of the night's fill a flat cloud shows.
+ * Chosen so its night clouds sit with the volume's (issues 434 and 438).
+ */
+export const FLAT_CLOUD_MOON = 2, FLAT_CLOUD_FILL = 0.6
+
 /** Night clouds scatter a fraction of the sky and the surface's moonlight. The glow
  * dial controls moonlit detail. */
 export function cloudNightScattering(sunY: number, glow: number, out = { ambient: 1, moon: 1, night: 0 }) {
