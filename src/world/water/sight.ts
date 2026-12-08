@@ -111,7 +111,8 @@ export function groundSeenThroughWaterNode(): N {
         const above = float(1).toVar()
         If(belowRaw.greaterThan(0.001), () => {
           const below = belowRaw.min(1e3)
-          const absY = viewY.abs().div(distance.max(1e-5))
+          // viewY is already d.y * invDist (unit sight-line Y); reuse directly instead of dividing by distance again.
+          const absY = viewY.abs()
           const column = below.mul(float(1.9).sub(absY.mul(0.6)))
           above.assign(exp(column.mul(colLoss.mul(COLUMN_SCATTER)).negate()))
         })
