@@ -40,7 +40,6 @@ import {
   int,
   ivec2,
   max,
-  min,
   mix,
   passTexture,
   texture,
@@ -387,15 +386,29 @@ export class TAAUNode extends Node {
         }
 
         If(validUv.greaterThan(0.5), () => {
-          // Compute motion only for valid on-screen reprojections, skipping dot+sqrt on disoccluded borders.
+          // Compute motion only for valid on-screen reprojections, skipping dot+sqrt on disoccluded borders
+          // and skipping sqrt on stationary (velSq <= 1e-8) or clamped (velSq >= 1.0) pixels.
           const motion = float(0).toVar()
+          const velDotSq = velUv.dot(velUv).toVar()
           if (this.velocityNode) {
-            const velScaled = velUv.mul(this._outputSizeOver64).toVar()
-            motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
-          } else {
-            If(this._stationary.lessThan(0.5), () => {
+            If(velDotSq.greaterThan(1e-10), () => {
               const velScaled = velUv.mul(this._outputSizeOver64).toVar()
-              motion.assign(min(velScaled.dot(velScaled), float(1.0)).sqrt())
+              const velSq = velScaled.dot(velScaled).toVar()
+              If(velSq.greaterThanEqual(1.0), () => {
+                motion.assign(1.0)
+              }).ElseIf(velSq.greaterThan(1e-8), () => {
+                motion.assign(velSq.sqrt())
+              })
+            })
+          } else {
+            If(this._stationary.lessThan(0.5).and(velDotSq.greaterThan(1e-10)), () => {
+              const velScaled = velUv.mul(this._outputSizeOver64).toVar()
+              const velSq = velScaled.dot(velScaled).toVar()
+              If(velSq.greaterThanEqual(1.0), () => {
+                motion.assign(1.0)
+              }).ElseIf(velSq.greaterThan(1e-8), () => {
+                motion.assign(velSq.sqrt())
+              })
             })
           }
           if (!this.velocityNode) {
@@ -428,9 +441,11 @@ export class TAAUNode extends Node {
           if (this.renderScale < 0.999) {
             const hOut = vec3(0).toVar()
             const flatSigma = sigma.x.add(sigma.y).add(sigma.z)
+            // Zero-velocity pixels (player vehicle moving with camera, stationary frames) reproject to
+            // exact output texel centers where 5-tap Catmull-Rom collapses identically to 1-tap bilinear.
             const needCatmull = this.velocityNode
-              ? flatSigma.greaterThan(0.003)
-              : this._stationary.lessThan(0.5).and(flatSigma.greaterThan(0.003))
+              ? velDotSq.greaterThan(1e-10).and(flatSigma.greaterThan(0.003))
+              : this._stationary.lessThan(0.5).and(velDotSq.greaterThan(1e-10)).and(flatSigma.greaterThan(0.003))
             If(needCatmull, () => {
               hOut.assign(sampleHistoryCatmullRom(historyUv))
             }).Else(() => {

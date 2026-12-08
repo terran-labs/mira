@@ -68,10 +68,14 @@ export class CloudTemporal extends Node {
     const renderer = frame.renderer
     renderer.getDrawingBufferSize(this.size)
     const w = Math.max(1, Math.floor(this.size.x * this.scale)), h = Math.max(1, Math.floor(this.size.y * this.scale))
+    let resized = false
     for (const rt of this.targets) {
-      if (rt.width !== w || rt.height !== h) { rt.setSize(w, h); this.resetHistory() }
+      if (rt.width !== w || rt.height !== h) { rt.setSize(w, h); resized = true }
     }
-    ;(this.invSize.value as Vector2).set(1 / w, 1 / h)
+    if (resized) {
+      this.resetHistory()
+      ;(this.invSize.value as Vector2).set(1 / w, 1 / h)
+    }
     const previous = this.targets[this.read], next = this.targets[1 - this.read]
     const strata = strataFor(this.clouds.look ?? 2, this.clouds.atmosphere)
     this.altitude.value = postCloudBase.value * (0.5 + this.clouds.elevation)
@@ -107,10 +111,12 @@ export class CloudTemporal extends Node {
         const viewRay = viewPos.mul(invSceneDist).toVar()
         const worldY = this.camera.camWorld.mul(vec4(viewRay, 0)).y.toVar()
         const distance = sceneDistance.min(10000).toVar()
+        const reusedScenePos = sceneDistance.lessThanEqual(10000).select(float(1), float(0)).toVar()
         If(abs(worldY).greaterThan(0.001), () => {
           const planeDistance = this.altitude.sub(this.camera.camPos.y).div(worldY).toVar()
-          If(planeDistance.greaterThan(1), () => {
-            distance.assign(min(distance, planeDistance))
+          If(planeDistance.greaterThan(1).and(planeDistance.lessThan(distance)), () => {
+            distance.assign(planeDistance)
+            reusedScenePos.assign(0)
           })
         })
         const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()
@@ -118,7 +124,12 @@ export class CloudTemporal extends Node {
         const validUv = prevUv.x.greaterThanEqual(0).and(prevUv.y.greaterThanEqual(0))
           .and(prevUv.x.lessThanEqual(1)).and(prevUv.y.lessThanEqual(1))
         If(clip.w.greaterThan(0).and(validUv), () => {
-          const expected = min(this.camera.prevClipFromView.mul(vec4(viewPos, 1)).w, depthRange)
+          // On ground/terrain pixels closer than the cloud deck (~50-70% of screen), viewRay * distance === viewPos,
+          // so clip.w is already the expected previous depth without a second mat4 * vec4 multiply.
+          const expected = min(clip.w, depthRange).toVar()
+          If(reusedScenePos.lessThan(0.5), () => {
+            expected.assign(min(this.camera.prevClipFromView.mul(vec4(viewPos, 1)).w, depthRange))
+          })
           const previous = this.historyDepth.sample(prevUv).level(0).r.mul(depthRange)
           If(compatibleCloudDepth(previous, expected), () => {
             const step = this.invSize
