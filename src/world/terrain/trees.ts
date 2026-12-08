@@ -14,7 +14,6 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
  */
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
@@ -429,15 +428,14 @@ export class Trees implements System {
     this.lastZ = pz
     const { trees, size, seed } = this.sampler.data
     const half = size * 0.5
+    const invSize = 1 / size
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
     if (this.capsules.size > 0) {
       for (const [i, existing] of this.capsules) {
         const k = i * TREE_STRIDE
-        const tx = trees[k], tz = trees[k + 2]
-        const rdx = tx - px, rdz = tz - pz
-        const x = rdx <= half && rdx >= -half ? tx : nearestImage(tx, px, size)
-        const z = rdz <= half && rdz >= -half ? tz : nearestImage(tz, pz, size)
-        const dx = x - px, dz = z - pz
+        let dx = trees[k] - px, dz = trees[k + 2] - pz
+        if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+        if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
         if (dx * dx + dz * dz > 4225) {
           this.world.removeCollider(existing.collider, true)
           this.capsules.delete(i)
@@ -469,12 +467,11 @@ export class Trees implements System {
           const species = trees[k + 4]
           const stem = stems[species]
           if (!stem) continue
-          const tx = trees[k], tz = trees[k + 2]
-          const rdx = tx - px, rdz = tz - pz
-          const x = rdx <= half && rdx >= -half ? tx : nearestImage(tx, px, size)
-          const z = rdz <= half && rdz >= -half ? tz : nearestImage(tz, pz, size)
-          const dx = x - px, dz = z - pz
+          let dx = trees[k] - px, dz = trees[k + 2] - pz
+          if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+          if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
           if (dx * dx + dz * dz > 4225) continue
+          const x = px + dx, z = pz + dz
           const existing = this.capsules.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
           const scale = trees[k + 3], hash = hash2(i, 7, seed)

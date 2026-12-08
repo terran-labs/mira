@@ -1475,6 +1475,17 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   material.name = 'groundcover'
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wind = windDir as any
+  // Compute yaw-rotated local offset once per visible vertex so worldPos and vegBlend vSoil share cos/sin.
+  const turned = Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    const sz = size.toVar()
+    If(sz.greaterThan(0.001), () => {
+      const c = cos(param.x).toVar()
+      const s = sin(param.x).toVar()
+      out.assign(vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz))
+    })
+    return out
+  })().toVar()
   // Culled grass tufts (behind camera, outside horizontal cone, or past drawn reach — >60%
   // of the 360-degree treadmill) collapse to origin with zero scale. Guarding yaw trig, wind,
   // vehicle benders, swish track texture fetch, and vertex soil noise skips all of that ALU per vertex.
@@ -1482,11 +1493,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const out = vec3(origin).toVar()
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
-      const c = cos(param.x).toVar()
-      const s = sin(param.x).toVar()
-      const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz).toVar()
       // Clump lean: the whole plant shears sideways with height.
-      const up = local.y.mul(sz).toVar()
+      const up = turned.y.toVar()
       const lean = vec3(param.z, 0, param.w).mul(up)
       // Wind: a slow gust front crossing the world plus each plant's own flutter, bending the
       // tips and leaving the roots still. Skip wind trig on root vertices where tipness == 0.
@@ -1619,13 +1627,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
       // Where this vertex stands: with the preview on, its own place, so a wide plant's roots
-      // follow the ground's colour across it; off, the plant's foot, skipping yaw cos/sin.
+      // follow the ground's colour across it; reuse yaw-rotated `turned` to skip duplicate cos/sin.
       const at = vec3(origin).toVar()
       If(blendU.x.greaterThan(0.5), () => {
-        const c = cos(param.x).toVar()
-        const s = sin(param.x).toVar()
-        const off = vec2(local.x.mul(c).add(local.z.mul(s)), local.z.mul(c).sub(local.x.mul(s))).mul(sz).mul(blendU.x).toVar()
-        at.assign(vec3(origin.x.add(off.x), origin.y, origin.z.add(off.y)))
+        at.assign(vec3(origin.x.add(turned.x.mul(blendU.x)), origin.y, origin.z.add(turned.z.mul(blendU.x))))
       })
       const surface = look
         ? look.groundSurface(at, groundAttr.y, groundAttr.w)

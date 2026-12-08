@@ -98,79 +98,97 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   const invHermite = (x: Node, e1: number | Node, invSpan: number | Node): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpan))
   const drawnReachShared = reachScale.mul(reach).toVar()
+  // Compute emergence, weather flight gate, h1, and goneAt once per vertex so flyState and flyLook
+  // share them instead of repeating fract hashes and both Hermite ramps per firefly vertex.
+  const flyPrep = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar() // (emerge, flying, goneAt, h1)
+    If(f.night.greaterThan(0.001).and(param.y.greaterThan(0.001)), () => {
+      const emerge = float(1).toVar()
+      If(f.night.lessThan(0.999), () => {
+        emerge.assign(hermite(f.night, fract(turn.mul(11.9)).mul(0.5), 2))
+      })
+      If(emerge.greaterThan(0.001), () => {
+        const flying = float(1).toVar()
+        If(f.out.lessThan(0.999), () => {
+          flying.assign(invHermite(fract(turn.mul(5.39)), f.out, 1 / 0.06))
+        })
+        If(flying.greaterThan(0.001), () => {
+          // Tighten coarse origin reject to each fly's own goneAt + wander + scare margin before 4x wander trig + 6-scare loop.
+          const h1 = fract(turn.mul(1.37)).toVar()
+          const oRel = origin.sub(cameraPosition).toVar()
+          const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReachShared).toVar()
+          const maxReach: Node = goneAt.add(f.wander).add(8).toVar()
+          If(oRel.dot(oRel).lessThan(maxReach.mul(maxReach)), () => {
+            out.assign(vec4(emerge, flying, goneAt, h1))
+          })
+        })
+      })
+    })
+    return out
+  })().toVar()
   // Keep fireflies in the draw list by day (zero-size quads, precompiled pipeline) while
   // skipping wander trig, the 6-vehicle scare loop, and blink math on daytime vertices,
   // empty treadmill cells, un-emerged dusk flies, storm-grounded flies, and out-of-reach cells.
   const flyState = Fn(() => {
     // Sentinel w = -1 marks culled/daytime/empty flies so flyLook skips duplicate reach & emergence checks.
     const out = vec4(origin, float(-1)).toVar()
-    If(f.night.greaterThan(0.001).and(param.y.greaterThan(0.001)), () => {
-      const emerge = float(1).toVar()
-      If(f.night.lessThan(0.999), () => {
-        emerge.assign(hermite(f.night, fract(turn.mul(11.9)).mul(0.5), 2))
-      })
-      const flying = float(1).toVar()
-      If(f.out.lessThan(0.999), () => {
-        flying.assign(invHermite(fract(turn.mul(5.39)), f.out, 1 / 0.06))
-      })
-      // Tighten coarse origin reject to each fly's own goneAt + wander + scare margin before 4x wander trig + 6-scare loop.
-      const h1 = fract(turn.mul(1.37)).toVar()
-      const oRel = origin.sub(cameraPosition).toVar()
-      const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReachShared)
-      const maxReach: Node = goneAt.add(f.wander).add(8).toVar()
-      If(emerge.greaterThan(0.001).and(flying.greaterThan(0.001)).and(oRel.dot(oRel).lessThan(maxReach.mul(maxReach))), () => {
-        const h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar()
-        const t = time
+    If(flyPrep.x.greaterThan(0.001), () => {
+      const emerge = flyPrep.x
+      const h1 = flyPrep.w
+      const h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar()
+      const t = time
 
-        // Wandering: about 0.2 m/s on the slow sine and 0.3 on the quick one at the default radius.
-        const f1 = h2.mul(0.09).add(0.11).toVar(), f2 = h3.mul(0.14).add(0.27).toVar()
-        const wx = sin(t.mul(f1).add(turn)).mul(0.62).add(sin(t.mul(f2).add(turn.mul(2.3))).mul(0.38))
-        const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
-        // Branch firefly vs ember displacement so embers skip bob sin() and fireflies skip ember age math.
-        const clustered = float(param.w.greaterThan(0)).toVar()
-        const atOff = vec2(0, 0).toVar()
-        const upVal = float(0).toVar()
-        If(ember.lessThan(0.5), () => {
-          const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
-          const heightScale = mix(h1.mul(0.9).add(0.35), param.w, clustered)
-          atOff.assign(vec2(wx, wz).mul(f.wander))
-          upVal.assign(f.height.mul(heightScale).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge)))
-        }).Else(() => {
-          const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1)).toVar()
-          atOff.assign(vec2(wx, wz).mul(f.wander.mul(0.3)).add(f.wind.mul(age).mul(4)))
-          upVal.assign(age.mul(h3.mul(2).add(2.5)).add(0.15))
+      // Wandering: about 0.2 m/s on the slow sine and 0.3 on the quick one at the default radius.
+      const f1 = h2.mul(0.09).add(0.11).toVar(), f2 = h3.mul(0.14).add(0.27).toVar()
+      const wx = sin(t.mul(f1).add(turn)).mul(0.62).add(sin(t.mul(f2).add(turn.mul(2.3))).mul(0.38))
+      const wz = cos(t.mul(f1.mul(0.83)).add(turn.mul(1.7))).mul(0.62).add(sin(t.mul(f2.mul(1.21)).add(turn.mul(0.6))).mul(0.38))
+      // Branch firefly vs ember displacement so embers skip bob sin() and fireflies skip ember age math.
+      const clustered = float(param.w.greaterThan(0)).toVar()
+      const atOff = vec2(0, 0).toVar()
+      const upVal = float(0).toVar()
+      If(ember.lessThan(0.5), () => {
+        const bob = sin(t.mul(0.5).add(turn.mul(3.1))).mul(0.22)
+        const heightScale = mix(h1.mul(0.9).add(0.35), param.w, clustered)
+        atOff.assign(vec2(wx, wz).mul(f.wander))
+        upVal.assign(f.height.mul(heightScale).mul(mix(float(0.12), float(1), emerge)).add(bob.mul(emerge)))
+      }).Else(() => {
+        const age = fract(t.mul(h2.mul(0.03).add(0.035)).add(h1)).toVar()
+        atOff.assign(vec2(wx, wz).mul(f.wander.mul(0.3)).add(f.wind.mul(age).mul(4)))
+        upVal.assign(age.mul(h3.mul(2).add(2.5)).add(0.15))
+      })
+      let at: Node = vec2(origin.x, origin.z).add(atOff).toVar()
+      let up: Node = upVal
+
+      // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
+      // at the edge, gently enough that flies never cross over one another even where a vehicle's
+      // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
+      // Uniform-guard the entire 6-vehicle scare block when no vehicle scare is active.
+      const fear: Node = float(0).toVar(), push: Node = vec2(0, 0).toVar()
+      const anyScare: Node = f.scare[0].w.add(f.scare[1].w).add(f.scare[2].w).add(f.scare[3].w).add(f.scare[4].w).add(f.scare[5].w)
+      If(anyScare.greaterThan(0.001), () => {
+        const calm = float(1).toVar()
+        If(clustered.greaterThan(0.5), () => {
+          calm.assign(invHermite(up, GLADE_SCARE_HEIGHT.full, 1 / (GLADE_SCARE_HEIGHT.calm - GLADE_SCARE_HEIGHT.full)).mul(0.65))
         })
-        let at: Node = vec2(origin.x, origin.z).add(atOff).toVar()
-        let up: Node = upVal
-
-        // Away from vehicles. The push falls from SCARE_PUSH of the radius at the centre to nothing
-        // at the edge, gently enough that flies never cross over one another even where a vehicle's
-        // two scares coincide: a clear ring opens round it and the displaced flies crowd its rim.
-        // Uniform-guard the entire 6-vehicle scare block when no vehicle scare is active.
-        const fear: Node = float(0).toVar(), push: Node = vec2(0, 0).toVar()
-        const anyScare: Node = f.scare[0].w.add(f.scare[1].w).add(f.scare[2].w).add(f.scare[3].w).add(f.scare[4].w).add(f.scare[5].w)
-        If(anyScare.greaterThan(0.001), () => {
-          const calm = mix(float(1), invHermite(up, GLADE_SCARE_HEIGHT.full, 1 / (GLADE_SCARE_HEIGHT.calm - GLADE_SCARE_HEIGHT.full)).mul(0.65), clustered).toVar()
-          const radiusScale = mix(float(1), float(0.72), clustered).toVar()
-          for (const s of f.scare) {
-            If(s.w.greaterThan(0.001), () => {
-              const d = at.sub(vec2(s.x, s.y)).toVar()
-              const radius = s.z.mul(radiusScale).toVar()
-              const d2 = d.dot(d).toVar()
-              If(d2.lessThan(radius.mul(radius)), () => {
-                const invLen = inverseSqrt(d2.max(1e-6)).toVar()
-                const len = d2.mul(invLen)
-                const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm).toVar()
-                push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).mul(invLen.min(5))))
-                If(w.greaterThan(fear), () => { fear.assign(w) })
-              })
+        const radiusScale = mix(float(1), float(0.72), clustered).toVar()
+        for (const s of f.scare) {
+          If(s.w.greaterThan(0.001), () => {
+            const d = at.sub(vec2(s.x, s.y)).toVar()
+            const radius = s.z.mul(radiusScale).toVar()
+            const d2 = d.dot(d).toVar()
+            If(d2.lessThan(radius.mul(radius)), () => {
+              const invLen = inverseSqrt(d2.max(1e-6)).toVar()
+              const len = d2.mul(invLen)
+              const w = smoothstep(radius, radius.mul(0.25), len).mul(s.w).mul(calm).toVar()
+              push.addAssign(d.mul(w.mul(s.z).mul(SCARE_PUSH).mul(invLen.min(5))))
+              If(w.greaterThan(fear), () => { fear.assign(w) })
             })
-          }
-        })
-        at = at.add(push).toVar()
-        up = up.add(fear.mul(0.7))
-        out.assign(vec4(at.x, origin.y.add(up), at.y, fear))
+          })
+        }
       })
+      at = at.add(push).toVar()
+      up = up.add(fear.mul(0.7))
+      out.assign(vec4(at.x, origin.y.add(up), at.y, fear))
     })
     return out
   })().toVar()
@@ -179,29 +197,21 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     const out = vec2(0, 0).toVar()
     // Fast-exit on any fly already culled by flyState (daytime, empty, un-emerged, grounded, or out of reach).
     If(flyState.w.greaterThanEqual(0), () => {
-      const h1 = fract(turn.mul(1.37)).toVar()
+      const goneAt = flyPrep.z
       const relCam = centre.sub(cameraPosition).toVar()
       const distSq: Node = relCam.dot(relCam).toVar()
-      const goneAt: Node = h1.mul(0.45).add(0.5).mul(drawnReachShared).toVar()
-      // Skip fract hashes, emergence smoothsteps, sqrt, and firefly blink trig for fireflies beyond their fade radius.
+      // Skip fract hashes, sqrt, and firefly blink trig for fireflies beyond their fade radius.
       If(distSq.lessThan(goneAt.mul(goneAt)), () => {
+        const h1 = flyPrep.w
         const h2 = fract(turn.mul(7.13)).toVar(), h3 = fract(turn.mul(3.71)).toVar()
         const t = time
-        const emerge = float(1).toVar()
-        If(f.night.lessThan(0.999), () => {
-          emerge.assign(hermite(f.night, fract(turn.mul(11.9)).mul(0.5), 2))
-        })
         const dist = distSq.sqrt().toVar()
         const fadeStart = goneAt.sub(drawnReachShared.mul(0.2)).toVar()
         const inReach = float(1).toVar()
         If(dist.greaterThan(fadeStart), () => {
           inReach.assign(invHermite(dist, fadeStart, float(5).div(drawnReachShared.max(1e-4))))
         })
-        const flying = float(1).toVar()
-        If(f.out.lessThan(0.999), () => {
-          flying.assign(invHermite(fract(turn.mul(5.39)), f.out, 1 / 0.06))
-        })
-        const shown = emerge.mul(inReach).mul(flying).toVar()
+        const shown = flyPrep.x.mul(flyPrep.y).mul(inReach).toVar()
         If(shown.greaterThan(0.001), () => {
           const light = float(0).toVar()
           // Branch firefly vs ember light so fireflies skip ember sin() and embers skip 4x sync/blink trig.
