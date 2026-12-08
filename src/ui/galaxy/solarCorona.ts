@@ -28,6 +28,7 @@ float hermite(float x, float e0, float invSpan) { float t = clamp((x - e0) * inv
 float invHermite(float x, float e1, float invSpan) { float t = clamp((e1 - x) * invSpan, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 void main() {
   float t = travel;
+  if (t >= 1.0) { result = vec4(1.0, 0.976, 0.924, 1.0); return; }
   vec2 pixel = gl_FragCoord.xy / size;
   vec2 centre = mix(origin,vec2(.5),hermite(t,0.0,1.0/0.7));
   vec2 ray = (pixel-centre)*size/min(size.x,size.y);

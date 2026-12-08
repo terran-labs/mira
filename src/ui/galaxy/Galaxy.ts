@@ -736,6 +736,20 @@ void main() {
   vec2 toSun = q * 0.5 - sunP.xy * 0.5;
   float toSunLen = length(toSun);
   float sunDistance = sunP.z > 0.0 ? toSunLen : 9.0;
+#ifdef MARK_ONLY
+  // Early-out empty pixels in the full-res crisp wordmark pass BEFORE 3-octave shaft noise and 12-planet shadow loop
+  // (after the orbit loop so fwidth(pr) stays in uniform control flow).
+  float earlyClear = markAt.z < nearest ? 1.0 : 1.0 - uWorlds;
+  float earlyWipeW = clamp(uMarkWipe, 0.0, 1.0);
+  vec2 earlyMarkUv = (markAt.xy - uFieldBounds.xy) / uFieldBounds.zw;
+  bool earlyInMark = uMarkMode > 0 && markAt.z > 0.0
+    && all(greaterThanEqual(earlyMarkUv, vec2(0.0))) && all(lessThanEqual(earlyMarkUv, vec2(1.0)))
+    && earlyClear > 0.0 && earlyWipeW > 0.001 && markW < 0.12 && sunDistance < uRevealMark;
+  if (!earlyInMark) { color = vec4(0.0); return; }
+  float earlyD = wordmarkDistance(markAt.xy);
+  float earlyCoverBase = wordmarkCoverage(earlyD, markW) * uMarkOpacity;
+  if (earlyCoverBase <= 0.0) { color = vec4(0.0); return; }
+#endif
   vec2 sunDirection = toSun / max(toSunLen, 0.00001);
   // The opening (opening.ts): the sun grows from a point, flaring a little past itself.
   // As a point it matches the loading veil's point of light (index.html), in pixels.
@@ -750,53 +764,61 @@ void main() {
   // still has the sun in front of it, but must not have the whole glow painted over it.
   vec3 sunHaze = mix(WARM, ACCENT_B, 0.35) * exp(-sunDistance * 2.8) * 0.22 * sunGrown;
   // The pop's soft round burst: a warm ring rolling out from the sun and fading, never a flash.
-  if (uBurst.y > 0.0) { float bd = (sunDistance - uBurst.x) / (0.05 + 0.08 * uBurst.x); sunHaze += mix(WARM, vec3(1.0, 0.9, 0.75), 0.5) * uBurst.y * exp(-(bd * bd)); }
+  if (uBurst.y > 0.0) { float bd = (sunDistance - uBurst.x) / (0.05 + 0.08 * uBurst.x); float bd2 = bd * bd; if (bd2 < 12.25) sunHaze += mix(WARM, vec3(1.0, 0.9, 0.75), 0.5) * uBurst.y * exp(-bd2); }
+  // The shafts burst outward from the sun as the opening's front passes.
+  float sunReachFront = sunDistance > 0.015 && sunDistance < uReveal.y && sunFlare > 0.0
+    ? (sunDistance < 0.14 ? hermite(sunDistance, 0.015, 1.0 / 0.125) : 1.0)
+      * (sunDistance > uReveal.y - 0.35 ? invHermite(sunDistance, uReveal.y, 1.0 / 0.35) : 1.0) * sunFlare
+    : 0.0;
   float shafts = 0.0;
-  if (uRays > 0.001) {
+  float shade = 1.0;
+  if (uRays > 0.001 && sunReachFront > 0.0001) {
     float sn1 = noise(vec3(sunDirection * 2.4, uTime * 0.09));
     float sn2 = noise(vec3(sunDirection * 6.5 + 3.0, uTime * 0.15));
     float sn3 = noise(vec3(sunDirection * 17.0 + 9.0, uTime * 0.24));
     float sn3_2 = sn3 * sn3;
     shafts = (sn1 * sn1) * 0.9 + (sn2 * sn2 * sn2) * 0.8 + (sn3_2 * sn3_2) * 0.6;
+    // Each world stands in the light: behind it, as seen from the sun, the shafts are cut.
+    // Every edge of the cut is a ramp, never a switch: it starts across the world's limb along
+    // the ray, its sides soften with distance, and it fades out as the world slides over the
+    // sun, where the direction from the sun to the world means nothing and would flip.
+    if (uShed.x < 1.0 && uWorlds > 0.001) {
+      for (int i = 0; i < ${MAX}; i++) {
+        if (i >= uCount) break;
+        if (uArrive[i] < 0.01) continue;                       // not yet arrived (the opening)
+        vec3 w = toScreen(uWorld[i].xyz);
+        if (w.z <= 0.0) continue;
+        vec2 centre = w.xy * 0.5 - sunP.xy * 0.5;                // from the sun, on screen
+        float along = dot(centre, sunDirection), size = uWorld[i].w / (w.z * uTan) * 0.5, past = toSunLen - along;
+        // Most pixels lie where every ramp below is exactly zero: skip them, as cheaply as the old
+        // hard gate did, without making an edge (the skipped value is the computed one).
+        bool far = dot(centre, centre) >= size * size * 2.56;
+        if (far && (along <= 0.0 || past <= -size)) continue;
+        // Distance from this pixel's ray (from the sun outward) to the world: the ray starts at
+        // the sun, so on the far side of the sun it is the distance to the sun itself.
+        float off = length(centre - sunDirection * max(along, 0.0));
+        float behind = max(past, 0.0), soft = clamp(behind * 1.5, 0.0, 1.0);
+        // The shadow widens a little with distance behind the world, and its sides soften.
+        float spread = size * (1.0 + behind * 0.6);
+        if (far && off >= spread * mix(1.25, 1.7, soft)) continue;
+        float invSize = 1.0 / max(size, 1e-6);
+        float cut = (1.0 - smoothstep(spread * mix(0.7, 0.35, soft), spread * mix(1.25, 1.7, soft), off))
+          * hermite(past, -size, 0.5 * invSize)                  // in across the limb, not at its centre line
+          * hermite(along, 0.0, invSize);                        // only on the world's side of the sun
+        // Over the sun the cut gives way to an even dimming of every shaft, for a world in front.
+        // When far is true (|centre| >= 1.6 * size), clear is identically 1.0: skip sqrt + hermite.
+        if (!far) {
+          float clear = hermite(length(centre), size * 0.5, (1.0 / 1.1) * invSize);
+          cut = mix(0.45 * clamp((sunP.z - w.z) / uWorld[i].w * 0.5 + 0.5, 0.0, 1.0), cut, clear);
+        }
+        // An arriving world's shadow comes in with it.
+        shade *= 1.0 - cut * 0.85 * (1.0 - uShed.x) * (uArrive[i] < 1.0 ? hermite(uArrive[i], 0.3, 1.0 / 0.7) : 1.0) * uWorlds;
+      }
+    }
   }
-  // The shafts burst outward from the sun as the opening's front passes.
-  float sunReachFront = hermite(sunDistance, 0.015, 1.0 / 0.125) * invHermite(sunDistance, uReveal.y, 1.0 / 0.35) * sunFlare;
 #ifndef MARK_ONLY
   float reach = exp(-sunDistance * 1.7) * sunReachFront;
 #endif
-  // Each world stands in the light: behind it, as seen from the sun, the shafts are cut.
-  // Every edge of the cut is a ramp, never a switch: it starts across the world's limb along
-  // the ray, its sides soften with distance, and it fades out as the world slides over the
-  // sun, where the direction from the sun to the world means nothing and would flip.
-  float shade = 1.0;
-  for (int i = 0; i < ${MAX}; i++) {
-    if (i >= uCount || uShed.x >= 1.0) break;
-    if (uArrive[i] < 0.01) continue;                       // not yet arrived (the opening)
-    vec3 w = toScreen(uWorld[i].xyz);
-    if (w.z <= 0.0) continue;
-    vec2 centre = w.xy * 0.5 - sunP.xy * 0.5;                // from the sun, on screen
-    float along = dot(centre, sunDirection), size = uWorld[i].w / (w.z * uTan) * 0.5, past = toSunLen - along;
-    // Most pixels lie where every ramp below is exactly zero: skip them, as cheaply as the old
-    // hard gate did, without making an edge (the skipped value is the computed one).
-    bool far = dot(centre, centre) >= size * size * 2.56;
-    if (far && (along <= 0.0 || past <= -size)) continue;
-    // Distance from this pixel's ray (from the sun outward) to the world: the ray starts at
-    // the sun, so on the far side of the sun it is the distance to the sun itself.
-    float off = length(centre - sunDirection * max(along, 0.0));
-    float behind = max(past, 0.0), soft = clamp(behind * 1.5, 0.0, 1.0);
-    // The shadow widens a little with distance behind the world, and its sides soften.
-    float spread = size * (1.0 + behind * 0.6);
-    if (far && off >= spread * mix(1.25, 1.7, soft)) continue;
-    float invSize = 1.0 / max(size, 1e-6);
-    float cut = (1.0 - smoothstep(spread * mix(0.7, 0.35, soft), spread * mix(1.25, 1.7, soft), off))
-      * hermite(past, -size, 0.5 * invSize)                  // in across the limb, not at its centre line
-      * hermite(along, 0.0, invSize);                        // only on the world's side of the sun
-    // Over the sun the cut gives way to an even dimming of every shaft, for a world in front.
-    float clear = hermite(length(centre), size * 0.5, (1.0 / 1.1) * invSize);
-    cut = mix(0.45 * clamp((sunP.z - w.z) / uWorld[i].w * 0.5 + 0.5, 0.0, 1.0), cut, clear);
-    // An arriving world's shadow comes in with it.
-    shade *= 1.0 - cut * 0.85 * (1.0 - uShed.x) * hermite(uArrive[i], 0.3, 1.0 / 0.7) * uWorlds;
-  }
   // uRays: the shafts' strength (lobby.sunRays). The name catching them keeps its own aspect-balanced shafts.
 #ifndef MARK_ONLY
   vec3 sunShafts = mix(vec3(1.0, 0.86, 0.66), WARM, 0.3) * shafts * reach * uRays * shade;
@@ -855,6 +877,7 @@ void main() {
     float spin = uKind[found].z; g = vec3(cos(spin) * g.x + sin(spin) * g.z, g.y, -sin(spin) * g.x + cos(spin) * g.z);
     vec4 rot = uMapRotation[found];
     g += 2.0 * cross(rot.xyz, cross(rot.xyz, g) + rot.w * g);
+    float gFoot = length(fwidth(g));
     vec3 surface; float wet = 0.0; float molten = 0.0; vec4 look = uLook[found], airOf = uAir[found];
     if (uKind[found].x > 1.5) {
       // A world still forming: plates of dark crust drifting on magma, never the same twice.
@@ -867,8 +890,7 @@ void main() {
       vec4 m = mapAt(found, vec2(atan(g.x, g.z) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.y, -1.0, 1.0)) / 3.1415927));
       surface = m.rgb; wet = 1.0 - m.a;
       // Close up, ground finer than the map: seeded grain that fades out before it can alias.
-      float footprint = length(fwidth(g));
-      if (footprint < 0.006) surface *= 1.0 + (fbm(g * 220.0 + uKind[found].w) - 0.5) * 0.22 * invHermite(footprint, 0.006, 250.0) * (1.0 - wet);
+      if (gFoot < 0.006) surface *= 1.0 + (fbm(g * 220.0 + uKind[found].w) - 0.5) * 0.22 * invHermite(gFoot, 0.006, 250.0) * (1.0 - wet);
     } else {
       // Until the map is painted: the biome's own palette as a soft ball, its land share true.
       float h = fbm(g * 2.1 + uKind[found].w), detail = fbm(g * 7.0);
@@ -890,12 +912,12 @@ void main() {
     // the surface faces the viewer, as starlight and light off the rest of the system would give,
     // and a terminator a little wider, fading into the dark. Only where the sun does not reach,
     // so the day side is as it was.
-    float night = invHermite(facing, 0.12, 1.0 / 0.14);
+    float night = facing >= 0.12 ? 0.0 : (facing <= -0.02 ? 1.0 : invHermite(facing, 0.12, 1.0 / 0.14));
     float tail = 0.0;
     if (facing > -0.28 && facing < 0.12) {
       tail = uNight * 0.05 * (facing < 0.0 ? hermite(facing, -0.28, 1.0 / 0.28) : invHermite(facing, 0.12, 1.0 / 0.12));
     }
-    vec3 fill = vec3(0.72, 0.82, 1.0) * uNight * 0.075 * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * night;
+    vec3 fill = night > 0.0 ? vec3(0.72, 0.82, 1.0) * uNight * 0.075 * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * night : vec3(0.0);
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
     float shine = wet * (uKind[found].x > 0.5 ? 0.0 : 0.55) + look.y * (1.0 - wet) * 0.8;
     float glint = 0.0;
@@ -908,19 +930,22 @@ void main() {
     vec3 world = mix(ground, uCloud[found] * (0.04 + 1.0 * day), cloud);
     world += mix(surface, uCloud[found], cloud) * (fill + vec3(tail));
     // Night side: lava glows through its crust; a wetland's glowcaps make a faint green shimmer.
-    float dark = invHermite(facing, 0.25, 1.0 / 0.3);
+    float dark = facing >= 0.25 ? 0.0 : (facing <= -0.05 ? 1.0 : invHermite(facing, 0.25, 1.0 / 0.3));
     if (look.z > 0.5 && look.z < 1.5) world += surface * wet * (0.35 + 0.55 * dark) * (1.0 - cloud * 0.6);
     if (look.z > 1.5 && uShed.y < 1.0 && dark > 0.001) { float gn = noise(g * 140.0); float gn2 = gn * gn; world += vec3(0.25, 0.9, 0.55) * (gn2 * gn2 * gn2) * (1.0 - wet) * dark * 0.35 * (1.0 - cloud) * (1.0 - uShed.y); }
     world += surface * molten * 0.9;                                              // and magma lights itself
     // A short, emissive line centered on the seeded materialization pad.
+    // Squared-distance gate skips normalize, divide, and 2x exp() on >98% of every planet's surface.
     vec4 site = uSite[found];
     if (site.w > 0.0) {
       vec3 delta = g - site.xyz;
-      vec3 east = normalize(vec3(site.z, 0.0, -site.x));
-      vec3 stroke = delta - east * clamp(dot(delta, east), -0.022, 0.022);
-      float width = max(0.004, min(0.018, length(fwidth(g)) * 0.55));
-      float dist = dot(stroke, stroke) / (width * width);
-      world += vec3(0.65, 0.94, 1.0) * site.w * (exp(-dist) + 0.18 * exp(-0.14 * dist));
+      if (dot(delta, delta) < 0.16) {
+        vec3 east = normalize(vec3(site.z, 0.0, -site.x));
+        vec3 stroke = delta - east * clamp(dot(delta, east), -0.022, 0.022);
+        float width = max(0.004, min(0.018, gFoot * 0.55));
+        float dist = dot(stroke, stroke) / (width * width);
+        if (dist < 100.0) world += vec3(0.65, 0.94, 1.0) * site.w * (exp(-dist) + 0.18 * exp(-0.14 * dist));
+      }
     }
     float airEdge = 1.0 - clamp(dot(normal, -ray), 0.0, 1.0);
     world += airOf.rgb * (airEdge * airEdge * airEdge) * (0.1 + 0.75 * day) * min(airOf.w, 1.3);
@@ -975,7 +1000,11 @@ void main() {
         wipeSeam = exp(-(wSeamT * wSeamT)) * wipeActive * wipeFade;
         holoSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(wSparkT * wSparkT)) * wipeActive * wipeFade;
       }
+#ifdef MARK_ONLY
+      float d = earlyD, cover = earlyCoverBase * wipeMask * resolved * clear;
+#else
       float d = wordmarkDistance(markAt.xy), cover = wordmarkCoverage(d, markW) * uMarkOpacity * wipeMask * resolved * clear;
+#endif
       vec3 at = uEye + ray * markAt.z;
 #ifndef MARK_ONLY
       // A quiet cousin of the flat logo's plasma: a warm halo on the plane round the letters,
@@ -1002,7 +1031,10 @@ void main() {
             if (i >= uCount) break;
             vec3 oc = uWorld[i].xyz - at; float along = dot(oc, l);
             if (along <= 0.0 || along >= far) continue;
-            shadow *= mix(1.0, smoothstep(uWorld[i].w * 0.85, uWorld[i].w * 1.25, length(oc - l * along)), uWorlds);
+            vec3 perp = oc - l * along;
+            float rHi = uWorld[i].w * 1.25;
+            float perp2 = dot(perp, perp);
+            if (perp2 < rHi * rHi) shadow *= mix(1.0, smoothstep(uWorld[i].w * 0.85, rHi, sqrt(perp2)), uWorlds);
           }
           // A dark face with a warm sheen, so the pale edge line carries the name. Lit by the
           // rays (3), the letters are a veil that catches the shafts and haze passing in front.
