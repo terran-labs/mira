@@ -1943,16 +1943,24 @@ export class NetClient implements System {
       }
       r.touching = touching
     }
-    // On the host, our own bots against each other: only we can see that contact. Reported for
-    // the rammer bot, edge-triggered per pair, and only to a room that understands it (an older
-    // room would credit our own player).
+    // On the host, our own bots against each other and against our player: share one live-bot list.
     if (this.isHost && this.bots) {
-      const live = liveBots(this.bots.vehicles, this.ctx.game.world).map(([id, v]) => { const l = v.body.linvel(); return [id, v, Math.sqrt(l.x * l.x + l.z * l.z)] as const })
-      for (const r of this.botRams.step(now, live, (a, b) => this.touching(a, b))) this.send({ type: 'ram', other: r.other, bot: r.bot })
-    }
-    // On the host, our own player against our own bots: both are simulated here.
-    if (this.isHost && this.bots) {
-      liveBots(this.bots.vehicles, this.ctx.game.world).forEach(([id, bot]) => {
+      const live = liveBots(this.bots.vehicles, this.ctx.game.world)
+      if (this.botRams.enabled && live.length > 1) {
+        const entries = this.botRamEntries
+        entries.length = live.length
+        for (let i = 0; i < live.length; i++) {
+          const [id, v] = live[i]
+          const l = v.body.linvel()
+          const speed = Math.sqrt(l.x * l.x + l.z * l.z)
+          const row = entries[i]
+          if (row) { row[0] = id; row[1] = v; row[2] = speed }
+          else entries[i] = [id, v, speed]
+        }
+        for (const r of this.botRams.step(now, entries, this.touchingBound)) this.send({ type: 'ram', other: r.other, bot: r.bot })
+      }
+      for (let i = 0; i < live.length; i++) {
+        const [id, bot] = live[i]
         const touching = this.touching(this.ctx.player, bot)
         if (touching) this.ctx.audio?.vehicleRub?.(bot)
         const key = bot as Vehicle & { __netTouching?: boolean; __netRamAt?: number }
@@ -1961,12 +1969,19 @@ export class NetClient implements System {
           this.onContact(id, bot)
         }
         key.__netTouching = touching
-      })
+      }
     }
   }
 
+  private readonly botRamEntries: [number, Vehicle, number][] = []
+  private readonly touchingBound = (a: Vehicle, b: Vehicle) => this.touching(a, b)
+
   private touching(a: Vehicle, b: Vehicle): boolean {
     if (materializing(a) || materializing(b)) return false
+    const ap = a.object.position, bp = b.object.position
+    const dx = ap.x - bp.x, dy = ap.y - bp.y, dz = ap.z - bp.z
+    // Largest vehicle/Zorb bounding radius is < 5 m; even at 100 m/s a 1/60 s step is 1.7 m.
+    if (dx * dx + dy * dy + dz * dz > 225) return false
     const world = this.ctx.game.world
     let touching = false
     for (let i = 0; i < a.body.numColliders() && !touching; i++) {
