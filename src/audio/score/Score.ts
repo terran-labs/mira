@@ -440,5 +440,9 @@ export class Score {
     }
   }
 
+/** The dive into a world: see ScoreSynth.beginDescent. */
+  beginDescent(seconds: number): void { this.synth.beginDescent(seconds) }
+  resetDescent(): void { this.synth.resetDescent() }
+  get descending(): boolean { return this.synth.descending }
   dispose(): void { this.active = false; this.synth.dispose() }
 }

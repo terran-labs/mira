@@ -256,6 +256,12 @@ const BUGSHOT_ICON = "M3 8h4l2-3h6l2 3h4v12H3ZM9 12a3 3 0 0 1 6 0v2a3 3 0 0 1-6 
 const ULTRASHOT_ICON = 'M12 3a9 9 0 1 0 9 9M7 5l6 10m-8-4h12m-9 8 6-10m4-8 1.1 3.9L23 6l-3.9 1.1L18 11l-1.1-3.9L13 6l3.9-1.1Z'
 const SHOT_ICON = 'M4.5 8.6A1.6 1.6 0 0 1 6.1 7h2.1l1.4-2h4.8l1.4 2h2.1a1.6 1.6 0 0 1 1.6 1.6v8.8a1.6 1.6 0 0 1-1.6 1.6H6.1a1.6 1.6 0 0 1-1.6-1.6ZM12 16.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z'
 const SAVED_ICON = 'M6 12.5l4 4 8-9'
+/**
+ * Seconds the music takes to slow and fade as a dive begins (issue 453): a first dive
+ * (2.4 s of flight) and a quicker later one (1.7 s). Both end before the cloud covers the view,
+ * so the world's building, which can block frames, starts in silence.
+ */
+const DESCENT_AUDIO_FIRST = 1.65, DESCENT_AUDIO_QUICK = 1.35
 const pauseIcon = (path: string) => `<svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
 const railIcon = (path: string) => `<svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
 const switchHtml = (className: string, text: string, inputAttributes = '') => `<label class="s3-switch-field ${className}"><span class="s3-switch-text">${text}</span><input type="checkbox"${inputAttributes}><span class="s3-switch-word" aria-hidden="true">off</span></label>`
@@ -1557,18 +1563,19 @@ export class Shell implements System {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
-    const releaseAudio = this.audio.holdLoadingAudio()
+    let seen = 0
+    try { seen = Number(localStorage.getItem('mira.descents')) || 0; localStorage.setItem('mira.descents', String(seen + 1)) } catch { /* Storage is optional. */ }
+    // The music slows and fades over the dive (issue 453), ending before the cloud covers the view.
+    const releaseAudio = this.audio.holdLoadingAudio({ descentSeconds: seen > 0 ? DESCENT_AUDIO_QUICK : DESCENT_AUDIO_FIRST })
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
     const skipping = new AbortController()
     let covered = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
     try {
-      let seen = 0
-      try { seen = Number(localStorage.getItem('mira.descents')) || 0; localStorage.setItem('mira.descents', String(seen + 1)) } catch { /* Storage is optional. */ }
       let skip = false
       // Listen from the next frame, so the tap that started the drop does not also end it.
-      requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent() }, { signal: skipping.signal, capture: true }) })
+      requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent(); this.audio.cutLoadingFade() }, { signal: skipping.signal, capture: true }) })
       covered = await galaxy.descend(galaxyId, seen > 0)
       if (!covered) return
       galaxy.setSurfaceWorld(galaxyId)
@@ -2472,7 +2479,9 @@ export class Shell implements System {
       if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) { deferred = true; return }
       this.skyTooltip?.hide()
       this.savedEntering = true
-      releaseAudio = this.audio.holdLoadingAudio()
+      // Only the entry without a flight is cut here: a dive holds the sound itself and fades it over its length (issue 453).
+      const flight = !!this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (!flight) releaseAudio = this.audio.holdLoadingAudio()
       if (!this.started) recordStartupPlayRequest()
       this.stopAttract()
       this.suspendCustomRefresh = true; clearTimeout(this.customMapTimer)
@@ -2484,15 +2493,15 @@ export class Shell implements System {
       this.requestEntryCursor()
       if (!this.started) this.unlockAudio()
       let arrival: Promise<void>
-      if (!this.galaxy?.live || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (!flight) {
         apply(); arrival = this.enterWithoutFlight()
       } else {
-        release = this.galaxy.savedWorldTarget(latest.recipeId, latest.seed, plan, latest.id)
+        release = this.galaxy!.savedWorldTarget(latest.recipeId, latest.seed, plan, latest.id)
         await this.panels.show('index', true); this.galaxyFor('index')
         arrival = this.descent(latest.recipeId, apply)
       }
       // Both entry paths now hold their own gate through the visible arrival.
-      releaseAudio(); releaseAudio = undefined
+      releaseAudio?.(); releaseAudio = undefined
       await arrival
       if (applied) this.reportSavedOutcome(plan)
     } catch (error) { this.say(`Saved world was not entered. ${error instanceof Error ? error.message : 'Please try again.'}`) }
