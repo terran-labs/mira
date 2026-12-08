@@ -12,6 +12,8 @@ import {buggyHeadlights,HeadlightFade,headlightFadeIn,headlightFadeOut,headlight
 import {headlightCones} from '../../src/vehicles/effects/cones'
 import {qualityLevel} from '../../src/core/quality'
 import {params} from '../../shared/params'
+import {tyreMarkStrength} from '../../src/vehicles/effects/markParams'
+import {resetWaterSplitSurface,setWaterSplitSurface,syncWaterHalves} from '../../src/world/water/sideOfSurface'
 
 /** Effects that follow the player across a world seam. */
 const TILE=400
@@ -76,6 +78,52 @@ function scene(){
  const world=()=>systems[0] as unknown as {marks:RibbonBatch,dust:ParticleBatch,update(dt:number):void}
  return {game,terrain,systems,effects,world}
 }
+
+it('prepares sleeping tyre marks under cover and draws the same halves when the wheels lay a strip', ({onTestFinished}) => {
+ const s=scene(),buggy=stand(),strength=tyreMarkStrength.value
+ params.set(tyreMarkStrength.def.id,0)
+ setWaterSplitSurface(true,0,true)
+ const detach=attachVehicleEffects(s.game,s.terrain,buggy as unknown as Vehicle,{local:true})
+ onTestFinished(()=>{detach();resetWaterSplitSurface();params.set(tyreMarkStrength.def.id,strength)})
+ const {marks}=s.world(), halves=[marks.mesh,marks.beyond]
+ const visibility=()=>halves.map(mesh=>mesh.visible)
+ const tick=()=>{buggy.drive(.1);s.world().update(.1);syncWaterHalves(5)}
+ tick()
+ expect(visibility()).toEqual([false,false])
+ const prepared=new Map<T.Mesh,T.Material|T.Material[]>()
+ const warm=s.systems.find(system=>system.drawCoveredGear)!
+ warm.drawCoveredGear!(()=>{
+  s.game.scene.traverseVisible(object=>{
+   if(object instanceof T.Mesh && (object===marks.mesh||object===marks.beyond)){
+    expect(object.geometry.drawRange.count).toBeGreaterThan(0)
+    prepared.set(object,object.material)
+   }
+  })
+ })
+ expect(prepared.size).toBe(2)
+ expect(visibility()).toEqual([false,false])
+ expect(marks.mesh.geometry.drawRange.count).toBe(0)
+ params.set(tyreMarkStrength.def.id,1)
+ tick()
+ expect(marks.used).toBe(0)
+ expect(visibility()).toEqual([false,false])
+ tick()
+ expect(marks.used).toBeGreaterThan(0)
+ expect(visibility()).toEqual([true,true])
+ for(const mesh of halves)expect(prepared.get(mesh)).toBe(mesh.material)
+ params.set(tyreMarkStrength.def.id,0)
+ tick()
+ expect(marks.used).toBeGreaterThan(0)
+ expect(visibility()).toEqual([false,false])
+ // A distant vehicle stops emitting. Its existing strips still belong to the world.
+ s.game.camera.position.x=1e6
+ params.set(tyreMarkStrength.def.id,1)
+ tick()
+ expect(visibility()).toEqual([true,true])
+ setWaterSplitSurface(false,0,false)
+ tick()
+ expect(visibility()).toEqual([true,false])
+})
 
 describe('shared vehicle headlight fade', () => {
  it('reverses from its current level, settles exactly, and advances only once per frame', ({onTestFinished}) => {
