@@ -465,31 +465,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     return t * t * (3 - 2 * t)
   })
   const distCam = fogLength as N
-  // Typed WGSL helper (invoked inside sunward guards in fogColor and heightFog.sunGlow)
-  // so ~70% of pixels looking away from the sun skip normalWorld dot and smoothsteps completely
-  // and both call sites share one compact WGSL function instead of inlining twice.
+  // Typed WGSL helper (invoked inside sunward guards in fogColor and heightFog.sunGlow):
+  // branchless native smoothstep matches the clamped Hermite ramps across all sun/distance regimes.
   const airLitHelper = Fn(([sunUpVal, distVal, nWorld, sDir]: [N, N, N, N]) => {
-    const out = float(1).toVar() as N
-    If(sunUpVal.greaterThan(0.001).and(distVal.lessThan(1800)), () => {
-      const sunDot = dot(nWorld, sDir).toVar() as N
-      // Sunlit surfaces (sunDot >= FOG_AIR_SHADE_TO, >65% of fragments) keep out = 1 and skip both Hermites.
-      If(sunDot.lessThan(FOG_AIR_SHADE_TO), () => {
-        const shade = float(0).toVar() as N
-        If(sunDot.greaterThan(FOG_AIR_SHADE_FROM), () => {
-          const shadeT = sunDot.sub(FOG_AIR_SHADE_FROM).mul(1 / (FOG_AIR_SHADE_TO - FOG_AIR_SHADE_FROM)).toVar() as N
-          shade.assign(shadeT.mul(shadeT).mul(float(3).sub(shadeT.mul(2))))
-        })
-        const airLitLocal = mix(float(1), shade, sunUpVal).toVar() as N
-        // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
-        If(distVal.greaterThan(400), () => {
-          const distT = distVal.sub(400).mul(1 / 1400).toVar() as N
-          out.assign(mix(airLitLocal, float(1), distT.mul(distT).mul(float(3).sub(distT.mul(2)))))
-        }).Else(() => {
-          out.assign(airLitLocal)
-        })
-      })
-    })
-    return out
+    const shade = smoothstepNode(float(FOG_AIR_SHADE_FROM), float(FOG_AIR_SHADE_TO), dot(nWorld, sDir))
+    const airLitLocal = mix(float(1), shade, sunUpVal)
+    return mix(airLitLocal, float(1), smoothstepNode(float(400), float(1800), distVal))
   }, { sunUpVal: 'float', distVal: 'float', nWorld: 'vec3', sDir: 'vec3', return: 'float' })
   const airLitFn = () => airLitHelper(sunUp as N, distCam, normalWorld, fogSunDir as N)
   const side = fogSide as N
@@ -537,7 +518,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     })
     return out
   })()
-  const haze = heightFog(fogBaseCol.mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color, place: fogScaleAt(positionWorld), fxColor: fogSide }, banks.input)
+  const fogPlaceScale = fogScaleAt(positionWorld).toVar()
+  const haze = heightFog(fogBaseCol.mul(fogPlaceScale), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color, place: fogPlaceScale, fxColor: fogSide }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------

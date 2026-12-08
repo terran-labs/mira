@@ -875,16 +875,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const padCollar = padSignals.z
   const padSeam = padSignals.w
   // Fade wheel ruts smoothly as roads enter the circular pad apron so no circular rut ring forms.
-  // Branch on padDist < 17.5 so ~99.5% of terrain pixels skip hermite() completely (select evaluates both arms).
-  const rutPadFade = Fn(() => {
-    const f = float(1).toVar()
-    const dPad = padDist.toVar()
-    If(dPad.lessThan(17.5), () => {
-      If(dPad.greaterThan(11.0), () => { f.assign(hermite(dPad, 11.0, 1 / 6.5)) })
-        .Else(() => { f.assign(0) })
-    })
-    return f
-  })().toVar()
+  const rutPadFade = smoothstep(float(11.0), float(17.5), padDist).toVar()
 
   // Skip all road mask smoothsteps, rut noise, and guide channels on ~88% of off-road terrain pixels (roadDist >= 8 m),
   // and uniform-branch made-road (track == 0) vs natural-track (track == 1) paths.
@@ -895,44 +886,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     If(d.lessThan(8.0).and(rf.greaterThan(0.001)), () => {
       const fade = rutPadFade.toVar()
       If(track.lessThan(0.5), () => {
-        const m = float(0).toVar()
-        If(d.lessThan(edge + 0.35), () => {
-          If(d.lessThanEqual(edge - 0.35), () => { m.assign(1) })
-            .Else(() => { m.assign(invHermite(d, edge - 0.35, 1 / 0.7)) })
-        })
+        const m = invHermite(d, edge - 0.35, 1 / 0.7).toVar()
         // Twin recessed composite guide tracks at +/-1.65 m with 0.5 m transverse anti-slip rib texture.
-        const gChannel = float(0).toVar()
-        const gOff = d.sub(1.65).abs().toVar()
-        If(gOff.lessThan(0.65).and(nearRoadFade.greaterThan(0.001)).and(fade.greaterThan(0.001)), () => {
-          const gh = float(1).toVar()
-          If(gOff.greaterThan(0.16), () => { gh.assign(invHermite(gOff, 0.16, 1 / 0.49)) })
-          gChannel.assign(gh.mul(nearRoadFade).mul(fade))
-        })
+        const gOff = d.sub(1.65).abs()
+        const gChannel = invHermite(gOff, 0.16, 1 / 0.49).mul(nearRoadFade).mul(fade)
         out.assign(vec4(m.mul(rf), m, float(0), gChannel))
       }).Else(() => {
         const ragged = d.add(mid.mul(1.2)).add(fine.mul(0.42)).toVar()
         If(ragged.lessThan(5.2), () => {
-          const worn = float(0).toVar()
-          If(ragged.lessThan(4.4), () => {
-            If(ragged.lessThanEqual(1.6), () => { worn.assign(1) })
-              .Else(() => { worn.assign(invHermite(ragged, 1.6, 1 / 2.8)) })
-          })
+          const worn = invHermite(ragged, 1.6, 1 / 2.8)
           const r = float(0).toVar()
           If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
             const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
-            const rOff = d.sub(1.3).add(wobble).abs().toVar()
-            If(rOff.lessThan(0.62), () => {
-              If(rOff.greaterThan(0.12), () => { r.assign(invHermite(rOff, 0.12, 2).mul(fade)) })
-                .Else(() => { r.assign(fade) })
-            })
+            const rOff = d.sub(1.3).add(wobble).abs()
+            r.assign(invHermite(rOff, 0.12, 2).mul(fade))
           })
-          const crown = float(0).toVar()
-          If(d.lessThan(0.75), () => {
-            If(d.lessThanEqual(0.2), () => { crown.assign(1) })
-              .Else(() => { crown.assign(invHermite(d, 0.2, 1 / 0.55)) })
-          })
-          const edgeFade = float(1).toVar()
-          If(ragged.greaterThan(3.6), () => { edgeFade.assign(invHermite(ragged, 3.6, 1 / 1.6)) })
+          const crown = invHermite(d, 0.2, 1 / 0.55)
+          const edgeFade = invHermite(ragged, 3.6, 1 / 1.6)
           const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.55))).mul(0.82).max(r.mul(0.95)).mul(edgeFade)
           out.assign(vec4(trackAmount.mul(rf), float(0), r, float(0)))
         })
@@ -947,29 +917,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const paved = max(roadPaved, padMask).toVar()
 
   // Rise [4.15, 4.85] and fall [5.05, 5.65] never overlap; outside (4.15, 5.65) shoulder bevel is 0.
-  const shoulderBevelNode = () => Fn(() => {
-    const out = float(0).toVar()
-    const d = roadDist.toVar()
-    If(d.greaterThan(4.15).and(d.lessThan(5.65)), () => {
-      const band = float(1).toVar()
-      If(d.lessThan(4.85), () => { band.assign(hermite(d, 4.15, 1 / 0.7)) })
-        .ElseIf(d.greaterThan(5.05), () => { band.assign(invHermite(d, 5.05, 1 / 0.6)) })
-      out.assign(band.mul(nearRoadFade))
-    })
-    return out
-  })()
+  const shoulderBevelNode = () => hermite(roadDist, 4.15, 1 / 0.7).mul(invHermite(roadDist, 5.05, 1 / 0.6)).mul(nearRoadFade)
 
-  // Skip sun dot + snow shadow smoothstep on all snowless worlds, lowlands, and sunlit faces (ndotl >= 0.35).
+  // Skip sun dot + snow shadow smoothstep on all snowless worlds, lowlands, and sunlit faces.
   const snowShadowAmt = Fn(() => {
     const out = float(0).toVar()
     const s = snowAmount.toVar()
     If(s.greaterThan(0.001).and(sunDaylight.greaterThan(0.001)), () => {
-      const ndotl = surfaceNormal.dot(sunDir).toVar()
-      If(ndotl.lessThan(0.35), () => {
-        const snowAway = float(1).toVar()
-        If(ndotl.greaterThan(-0.18), () => { snowAway.assign(invHermite(ndotl, -0.18, 1 / 0.53)) })
-        out.assign(s.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight))
-      })
+      const ndotl = surfaceNormal.dot(sunDir)
+      const snowAway = invHermite(ndotl, -0.18, 1 / 0.53)
+      out.assign(s.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight))
     })
     return out
   })().toVar()
@@ -1005,14 +962,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uLook = select(lookOverride.equal(1), select(weight.greaterThan(0.5), float(1), float(3)), lookOverride.sub(1)).toVar()
   // Gravel fills the gaps as the fitted stones give way to the pass. Both
   // patterns meet at the same aggregate colour and roughness at equal weight.
-  const patternStrength = Fn(() => {
-    const s = float(1).toVar()
-    If(lookOverride.equal(1), () => {
-      const wOff = weight.sub(0.5).abs().toVar()
-      If(wOff.lessThan(0.48), () => { s.assign(hermite(wOff, 0, 1 / 0.48)) })
-    })
-    return s
-  })().toVar()
+  const patternStrength = select(lookOverride.equal(1), smoothstep(float(0), float(0.48), weight.sub(0.5).abs()), float(1)).toVar()
   const uLookOn = uniform(0)
   const uLegacyDetail = uniform(1)
   const uLookSmooth = select(uLook.greaterThan(2.5), float(0.25), float(1)).toVar()
@@ -1026,14 +976,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const hash2 = (g: any) => sin(vec2(g.dot(vec2(127.1, 311.7)), g.dot(vec2(269.5, 183.3)))).mul(43758.5453).fract()
   /** 1 while a pattern of this size (m) covers a few pixels, 0 once it is under about one. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const seen = (foot: any, size: number) => Fn(() => {
-    const w = float(0).toVar()
-    If(foot.lessThan(size * 0.6), () => {
-      If(foot.greaterThan(size * 0.22), () => { w.assign(invHermite(foot, size * 0.22, 1 / (size * 0.38))) })
-        .Else(() => { w.assign(1) })
-    })
-    return w
-  })()
+  const seen = (foot: any, size: number) => float(1).sub(smoothstep(float(size * 0.22), float(size * 0.6), foot))
 
   /**
    * Jittered cells of `size` metres at `at`. x: distance to the nearest point, y: distance from the
@@ -1714,17 +1657,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(footSq.lessThan((0.75 / 45) * (0.75 / 45)), () => {
         const lse = max(snowAmount, accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount))).mul(float(1).sub(paved)).toVar()
         If(lse.greaterThan(0.001), () => {
-          const grainVisibility = float(1).toVar()
-          If(footSq.greaterThan((0.25 / 45) * (0.25 / 45)), () => { grainVisibility.assign(invHermite(footSq.sqrt().mul(45), 0.25, 2)) })
-          const distVis = float(1).toVar()
-          If(dCam.greaterThan(6), () => { distVis.assign(invHermite(dCam, 6, 1 / 29)) })
+          const grainVisibility = invHermite(footSq.sqrt().mul(45), 0.25, 2)
+          const distVis = invHermite(dCam, 6, 1 / 29)
           const amount = lse.mul(grainVisibility).mul(distVis).mul(uResponse).toVar()
           If(amount.greaterThan(0.001), () => {
             const cellAt = p.mul(45).floor().mul(0.731)
             const sn = mx_noise_float(cellAt.add(0.37)).toVar()
             If(sn.greaterThan(0.42), () => {
-              If(sn.lessThan(0.5), () => { s.assign(hermite(sn, 0.42, 12.5).mul(amount)) })
-                .Else(() => { s.assign(amount) })
+              s.assign(hermite(sn, 0.42, 12.5).mul(amount))
             })
           })
         })
@@ -1735,31 +1675,25 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   /**
    * Specular anti-aliasing (macroRelief.ts widenedRoughness): the roughness widened by what one
-   * pixel spans of the finished shading normal. `normalView` here, outside the normal's own
-   * build, is that finished normal. A glint (`sharp`) is meant to be a point and is left alone.
-   * With the preview off the roughness passes through untouched.
+   * pixel spans of the finished shading normal. Passing the shared `shadedNormal` node avoids
+   * Three.js r187 evaluating `buildNormal()` twice (once for Roughness and again for Normal).
+   * A glint (`sharp`) is meant to be a point and is left alone. With the preview off the
+   * roughness passes through untouched.
    */
-  const steadyHighlight = (roughness: GroundNode, sharp?: GroundNode): GroundNode => {
-    const nx = normalView.dFdx(), ny = normalView.dFdy()
+  const steadyHighlight = (roughness: GroundNode, shadedNormal: GroundNode, sharp?: GroundNode): GroundNode => {
+    const nx = shadedNormal.dFdx(), ny = shadedNormal.dFdy()
     let kernel: GroundNode = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_GAIN).min(SPECULAR_AA_CAP)
     if (sharp) kernel = kernel.mul(float(1).sub(sharp.clamp(0, 1)))
     const r = float(roughness).toVar()
     const alpha = r.mul(r)
     return select(uFarRelief.greaterThan(0.5), alpha.mul(alpha).add(kernel).sqrt().sqrt().min(1), r)
   }
-  const buildRoughness = () => {
+  const buildRoughness = (shadedNormal: GroundNode) => {
     const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
     const wetted = (r: GroundNode): GroundNode => mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
-    if (!rich) return steadyHighlight(wetted(plain.sub(gloss)))
-    const shoreGloss = Fn(() => {
-      const g = float(0).toVar()
-      If(glow.greaterThan(0.001).and(aboveSea.lessThan(12)), () => {
-        If(aboveSea.greaterThan(1), () => { g.assign(invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12)) })
-          .Else(() => { g.assign(glow.mul(0.12)) })
-      })
-      return g
-    })()
+    if (!rich) return steadyHighlight(wetted(plain.sub(gloss)), shadedNormal)
+    const shoreGloss = invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12)
     let zoned: GroundNode = mix(float(0.9), float(0.52), rockAmount).sub(shoreGloss)
     zoned = mix(zoned, float(0.8), cliff.mul(float(1).sub(rockAmount)))
     zoned = mix(zoned, float(0.42), snowAmount.mul(float(1).sub(paved)))
@@ -1803,15 +1737,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(wetted(select(uGeology.greaterThan(0.5), withGeology, shipped)), spark)
+    return steadyHighlight(wetted(select(uGeology.greaterThan(0.5), withGeology, shipped)), shadedNormal, spark)
   }
 
   const buildNormal = (richSurface: boolean) => Fn(() => {
     const dist = camDist.toVar()
+    const foot = worldFootprintSq.sqrt().toVar()
+    const resolved = (frequency: number) => float(1).sub(smoothstep(float(0.25), float(0.75), foot.mul(frequency)))
     const height = float(0).toVar()
     If(dist.lessThan(220), () => {
-      const fade = float(1).toVar()
-      If(dist.greaterThan(40), () => { fade.assign(invHermite(dist, 40, 1 / 180)) })
+      const fade = invHermite(dist, 40, 1 / 180)
       // Damp natural macro lumpiness on made composite roads and staging pads so they read smooth and graded.
       const smoothRoadMask = max(made.mul(float(1).sub(track)), padMask.mul(float(1).sub(track).mul(0.6).add(0.35))).mul(roadFade)
       const lumpScale = float(1).sub(smoothRoadMask.mul(0.72).mul(uLookSmooth))
@@ -1854,8 +1789,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const lookRecess = lookPat.y.mul(mix(lookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(lookAux.y))
           roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
         })
-        const closeFade = float(1).toVar()
-        If(dist.greaterThan(6), () => { closeFade.assign(invHermite(dist, 6, 1 / 54)) })
+        const closeFade = invHermite(dist, 6, 1 / 54)
         height.addAssign(close.add(ripple).add(roadMicro).mul(closeFade).mul(uDetail))
       })
     }
@@ -1866,8 +1800,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Nest monotonic cliff resolution octaves (0.5 < 0.68 < 1.8/m) so far cliffs skip cliffFade, sin(), and both noises.
       const rStrat = resolved(0.5).toVar()
       If(rStrat.greaterThan(0.001), () => {
-        const cliffFade = float(1).toVar()
-        If(dist.greaterThan(60), () => { cliffFade.assign(invHermite(dist, 60, 1 / 320)) })
+        const cliffFade = invHermite(dist, 60, 1 / 320)
         const cliffH = sin(p.y.mul(0.95).add(bigN.mul(5.5)).add(midN.mul(2.2))).mul(0.28).mul(rStrat).toVar()
         const rCrag = resolved(0.68).toVar()
         If(rCrag.greaterThan(0.001), () => {
@@ -1914,10 +1847,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       out.assign(out.add(tilt.mul(glint).mul(0.7)).normalize())
     })
     return out
-  })()
+  })().toVar()
 
-  material.roughnessNode = buildRoughness()
-  material.normalNode = buildNormal(rich)
+  let shadedNormal: GroundNode = buildNormal(rich)
+  material.normalNode = shadedNormal
+  material.roughnessNode = buildRoughness(shadedNormal)
   material.emissiveNode = baseEmissive
   // The lava banks (lavaBanks.ts): laid over the finished colour and roughness, with their light
   // added to the emissive. Called after every build of those two from the ground up.
@@ -1938,12 +1872,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.colorNode = saved.colorNode
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
+      shadedNormal = saved.normalNode
       material.emissiveNode = saved.emissiveNode
     } else {
       base = ground(p, surfaceNormal.y, volcanic)
       material.colorNode = buildColour()
-      material.roughnessNode = buildRoughness()
-      material.normalNode = buildNormal(rich)
+      shadedNormal = buildNormal(rich)
+      material.normalNode = shadedNormal
+      material.roughnessNode = buildRoughness(shadedNormal)
       applyBank()
       surfaces.set(rich, snapshot())
     }
@@ -2086,7 +2022,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       banks = true
       surfaces.clear()
       material.colorNode = buildColour()
-      material.roughnessNode = buildRoughness()
+      material.roughnessNode = buildRoughness(shadedNormal)
       applyBank()
       surfaces.set(rich, snapshot())
       material.needsUpdate = true
@@ -2095,7 +2031,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       coverShade = fn
       surfaces.clear()
       material.colorNode = buildColour()
-      material.roughnessNode = buildRoughness()
+      material.roughnessNode = buildRoughness(shadedNormal)
       applyBank()
       surfaces.set(rich, snapshot())
       material.needsUpdate = true
