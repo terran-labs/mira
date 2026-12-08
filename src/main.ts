@@ -41,6 +41,7 @@ import { startFlashCounter } from './ui/flashCounter'
 import { fieldSwitchLine, setFieldSwitchHooks } from './core/fieldSwitches'
 import { diagnosticReport } from './core/diagnosticReport'
 import { refractionState } from './world/water/refraction'
+import { setCutoutSubject } from './world/water/vehicleCutout'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
 import { showStartFailure, startupTiming } from './core/diagnostics'
@@ -259,6 +260,8 @@ async function main(): Promise<void> {
     slot = new PlayerSlot(player)
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
+    // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
+    setCutoutSubject(() => slot.current)
     setReportContext(() => ({ backend: game.backend, vehicle: slot.current.kind, recipe: recipeIdForLook(params.get('terrain.look')?.value) ?? undefined }))
     game.vehicleKind = () => slot.current.kind
     // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The

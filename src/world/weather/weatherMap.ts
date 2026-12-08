@@ -21,6 +21,8 @@ import { params } from '../../../shared/params'
 import { strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
+import { weatherSynoptic } from '../../../shared/previewParams'
+import { placeSystems, sampleSystems } from './synoptic'
 
 /** Cells per side of the map. */
 export const WEATHER_MAP_CELLS = 256
@@ -109,7 +111,12 @@ function blurWrap(v: Float32Array, n: number, r: number): void {
  * Build a world's weather map. `look` is terrain.look (which planet's cloud mix), `sea` the sea
  * level the land is measured from. A pure function of its arguments.
  */
-export function buildWeatherMap(ground: WeatherGround, seed: number, look: number, sea = 0, cells = WEATHER_MAP_CELLS, out?: Uint8Array): WeatherMapData {
+/**
+ * With `synoptic` the cover is laid out in weather systems (synoptic.ts, issue 438): lows, fronts
+ * and storm cells draw the cloud in, highs clear it to nothing, and the old even scatter is what
+ * stands between them, by the planet's own share. The four channels mean what they did.
+ */
+export function buildWeatherMap(ground: WeatherGround, seed: number, look: number, sea = 0, cells = WEATHER_MAP_CELLS, out?: Uint8Array, synoptic = false): WeatherMapData {
   const n = cells, size = ground.size
   const data = out && out.length === n * n * 4 ? out : new Uint8Array(n * n * 4)
   const strata = strataFor(look, 1)
@@ -127,6 +134,11 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
     lift[i] = above
     if (above > highest) highest = above
   }
+  // Where the highest ground stands, for a plume off it.
+  let peakAt = 0
+  if (synoptic) for (let i = 1; i < lift.length; i++) if (lift[i] > lift[peakAt]) peakAt = i
+  const systems = synoptic ? placeSystems(seed, look, highest > WEATHER_MIN_RELIEF ? { x: ((peakAt % gn) + 0.5) / gn, z: (Math.floor(peakAt / gn) + 0.5) / gn } : undefined) : null
+  const weather = { cover: 0, clear: 0, tower: 0, background: 0 }
   const invRelief = 1 / Math.max(highest, WEATHER_MIN_RELIEF)
   for (let i = 0; i < lift.length; i++) lift[i] = smooth(0.35, 0.9, lift[i] * invRelief)
   blurWrap(lift, gn, 1)
@@ -165,6 +177,21 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
       const heaped = ht * ht * (3 - 2 * ht)
       const ct = Math.min(1, Math.max(0, (field + (streets[i] - 0.5) * 0.3 * heaped - 0.22) * invCoverSpan))
       const cover = ct * ct * (3 - 2 * ct)
+      if (systems) {
+        sampleSystems(systems, (x + 0.5) / n, (z + 0.5) / n, weather)
+        // Between the systems, the old scatter by the planet's share; in them, their own cloud, broken a
+        // little by the same scatter so an arm or a front is cloud and not a painted band.
+        const inSystem = weather.cover * (0.7 + 0.3 * field * 2)
+        const between = cover * weather.background
+        const open = 1 - weather.clear
+        // A cap on high ground survives a high, thinner: clear sunlit ridges with banners on the peaks.
+        const laid = Math.min(1, Math.max(inSystem, between) * (1 - 0.35 * up) + up * 0.6 * (1 - 0.6 * weather.clear))
+        data[o] = Math.round(255 * Math.min(1, laid * (up > 0.02 ? Math.max(open, 0.4 * up) : open)))
+        data[o + 1] = Math.round(255 * Math.min(1, Math.max(kind * (1 - 0.5 * weather.cover) , weather.tower * 0.95, kind * 0.5 + weather.tower * 0.5)))
+        data[o + 2] = Math.round(255 * Math.min(1, moist[i] * 0.45 + weather.tower * 0.45 + up * 0.45))
+        data[o + 3] = Math.round(255 * up)
+        continue
+      }
       data[o] = Math.round(255 * Math.min(1, cover * (1 - 0.35 * up) + up * 0.6))
       data[o + 1] = Math.round(255 * kind)
       data[o + 2] = Math.round(255 * Math.min(1, moist[i] * 0.7 + up * 0.45))
@@ -221,13 +248,16 @@ export function createWeatherMap(terrain: Pick<Terrain, 'size' | 'heightAt' | 'o
     if (!(terrain.size > 0)) return
     const from = performance.now()
     const seed = Number(params.get('world.seed')?.value ?? 0), look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
-    map = buildWeatherMap(terrain, seed, look, seaLevel(), WEATHER_MAP_CELLS, data)
+    map = buildWeatherMap(terrain, seed, look, seaLevel(), WEATHER_MAP_CELLS, data, weatherSynoptic.value > 0)
     texture.needsUpdate = true
     buildMs = performance.now() - from
     try { performance.measure('weather-map-build', { start: from, duration: buildMs }) } catch { /* an engine without User Timing */ }
   }
   build()
-  const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
+  const unsubscribeTerrain = terrain.onRegenerate?.(build) ?? (() => {})
+  // The setting lays the same world's weather out again, in place.
+  const unsubscribeSetting = params.onChange(id => { if (id === weatherSynoptic.def.id) build() })
+  const unsubscribe = () => { unsubscribeTerrain(); unsubscribeSetting() }
   return {
     texture,
     get worldSize() { return map.size },

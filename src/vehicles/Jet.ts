@@ -1,4 +1,6 @@
 import { waterSinking } from './buoyancy'
+import { ballast, jetSubMode } from '../../shared/jetSubParams'
+import { JET_WATERLINE, jetSubConfig, SubPhysics } from './hover/subPhysics'
 import { jetHoverBrakeTurn } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
@@ -213,6 +215,8 @@ export class Jet extends Vehicle {
    */
   readonly size: number
   private readonly cachedMass: number
+  private readonly subPhysics = new SubPhysics(jetSubConfig)
+  private readonly cachedInertia = new THREE.Vector3()
   private readonly nozzlePosition: THREE.Vector3
   readonly ridePosition = new THREE.Object3D()
   private readonly model: GameJet
@@ -322,6 +326,11 @@ export class Jet extends Vehicle {
     this.body.recomputeMassPropertiesFromColliders()
     const inertia=new THREE.Vector3().copy(this.body.principalInertia()).multiplyScalar(.75)
     const inertiaFrame=this.body.principalInertiaLocalFrame()
+    // The controller turns about the hull's pitch, yaw and roll axes. Rapier
+    // supplies principal moments in a rotated frame; project them once at spawn.
+    const axes = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().copy(inertiaFrame)).elements
+    const moment = (row: number) => inertia.x * axes[row] ** 2 + inertia.y * axes[row + 4] ** 2 + inertia.z * axes[row + 8] ** 2
+    this.cachedInertia.set(moment(0), moment(1), moment(2))
     collider.setDensity(0)
     const scaledHull=RAPIER.ColliderDesc.convexHull(hullVertices.map(v=>v*size))
     if(!scaledHull) throw new Error('Invalid scaled jet collider')
@@ -382,7 +391,9 @@ export class Jet extends Vehicle {
     this.heldThrottle=NaN
     const kinematic=this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
     const posNow=this.stepPreReady ? this.stepPos : this.body.translation()
-    const submerged=waterSinking.value && this.terrain.liquidKindAt?.(posNow.x,posNow.z)==='water' && (this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity)>posNow.y+.5
+    const surface=waterSinking.value && this.terrain.liquidKindAt?.(posNow.x,posNow.z)==='water'
+      ? this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity : -Infinity
+    const submerged=surface>posNow.y+JET_WATERLINE
     let cachedGroundY = NaN
     const getGroundY = () => (Number.isNaN(cachedGroundY) ? (cachedGroundY = this.terrain.heightAt(posNow.x, posNow.z)) : cachedGroundY)
     if(!submerged)this.neutralThrottle(posNow, kinematic, getGroundY)
@@ -441,7 +452,12 @@ export class Jet extends Vehicle {
     const mass=this.cachedMass
     const weight=Math.max(0,-this.game.world.gravity.y)*mass
     let drag=0,angularDrag=3
-    if(this.hoverMode){
+    if(this.hoverMode && jetSubMode.value>0 && submerged){
+      const forward=this.vBuf1.set(-r02,-r12,-r22), right=this.vBuf4.set(r00,r10,r20)
+      this.subPhysics.apply(this.body,this.input,surface-posNow.y,-this.game.world.gravity.y,
+        mass,this.cachedInertia,forward,right,up,velNow,rawW)
+      angularDrag=0 // The sub controller already damps each rotation axis.
+    }else if(this.hoverMode){
       // Not inside a zorb ball: the hold would thrust along the tumbling jet's up axis and carry
       // the ball off sideways or into the air. Manual throttle still works there.
       // Rapier contacts still describe the previous position on the first step after a teleport.
@@ -469,7 +485,10 @@ export class Jet extends Vehicle {
       // Lift only reduces, from what balances weight toward none; the original's Q was none.
       // It engages on the held key (the raw input), not the smoothed value, which lingers below
       // zero for a moment after Q is released. Hover lift is never negative.
-      if(!submerged&&this.input.z<0&&!this.zorbed){
+      const diving=jetSubMode.value>0 && !submerged && surface>posNow.y-JET_WATERLINE && this.input.z<0
+      if(diving){
+        input.z=0
+      }else if(!submerged&&this.input.z<0&&!this.zorbed){
         const sink=Math.max(-1,input.z)*jetDescentRate.value
         input.z=clamp(.5/Math.max(.3,up.y)-(velNow.y-sink)*.15,0,1)
       }
@@ -478,7 +497,11 @@ export class Jet extends Vehicle {
       const catchLift = jetRepulsors.value * this.catchRemaining / jetCatchDuration.value
       const hoverScale = input.z * 2 * weight
       let fx = up.x * hoverScale, fy = up.y * hoverScale, fz = up.z * hoverScale
-      if (catchLift > 0 && up.y > 0) {
+      if (diving) {
+        // The surface hull still displaces water. Ballast acts straight down
+        // through that support until the submerged controller takes the load.
+        fy += weight * ballast.value * Math.max(-1,this.input.z)
+      } else if (catchLift > 0 && up.y > 0) {
         const cushion = clamp(.08 * weight - velNow.y * mass * 2, 0, weight)
         fy += cushion * catchLift * up.y
       }
@@ -726,9 +749,26 @@ export class Jet extends Vehicle {
         let luz = 2 * (oq.y * oq.z - oq.w * oq.x)
         // A nearly level simulated body can jitter by a fraction of a degree at rest.
         if (luy > 1 - 1e-6) { lux = 0; luz = 0 }
-        wash.pitch = clamp(i.y - luz, -1, 1)
-        wash.rollYaw = clamp(i.x + .5 * i.w + lux, -1, 1)
-        wash.lift = Math.min(1, Math.abs(i.z))
+        if (jetSubMode.value > 0 && waterSinking.value && surface > posNow.y + JET_WATERLINE) {
+          // Match the sub controller's angular demand in hull axes, including
+          // damping. Forward thrust and ballast do not vent through the belly pads.
+          const { controls, attitudeP, attitudeD, yawP } = jetSubConfig
+          const steer = clamp(i.x, -1, 1), trim = clamp(i.z, -1, 1)
+          const rad = THREE.MathUtils.DEG2RAD
+          const pitch = Math.sin(trim * controls.pitch.value * rad)
+          const bank = Math.sin(clamp(-steer * .65 + i.w, -1, 1) * controls.bank.value * rad)
+          const spin = this.vBuf6.copy(this.body.angvel()).applyQuaternion(this.invQ.copy(oq).invert())
+          const damping = attitudeD / attitudeP
+          const yaw = (steer * controls.yaw.value * rad + spin.y) * yawP / attitudeP
+          // A nose-up correction uses the front pad; positive roll uses the left.
+          wash.pitch = clamp(-pitch - luz + spin.x * damping, -1, 1)
+          wash.rollYaw = clamp(lux - bank + spin.z * damping + yaw, -1, 1)
+          wash.lift = 0
+        } else {
+          wash.pitch = clamp(i.y - luz, -1, 1)
+          wash.rollYaw = clamp(i.x + .5 * i.w + lux, -1, 1)
+          wash.lift = Math.min(1, Math.abs(i.z))
+        }
         load = jetRepulsors.value * Math.max(Math.abs(wash.pitch), Math.abs(wash.rollYaw), wash.lift)
       } else if (hoverOpen && !still && (!grounded || wash.lift > .01 || burst > 0)) {
         const clearance = posNow.y - Math.max(groundY, surface)

@@ -1,13 +1,9 @@
 /**
- * Colour looks per planet kind, applied after tone mapping (display values, 0 to 1).
- *
- * A look is five numbers and three colours. `post.look` scales the whole look (0 neutral,
- * 1 as designed, 2 doubled), and the Contrast, Saturation and Warmth sliders sit on top.
- *
- *   volcanic  ember: warm highlights, cool basalt shadows, rich colour, firm contrast.
- *   desert    bleached heat: golden highlights, warm lifted shadows, a little less colour.
- *   alpine    thin cold air: neutral to blue highlights, cool shadows, crisp contrast.
+ * Display-space grades applied after tone mapping. The look amount scales the
+ * planet grade before the player's contrast, saturation and warmth adjustments.
  */
+import { recipeIdForLook, type RecipeId } from '../../../shared/recipes'
+
 export type RGB = [number, number, number]
 
 export interface Look {
@@ -27,9 +23,28 @@ export const LOOKS: Record<'volcanic' | 'desert' | 'alpine', Look> = {
   alpine: { gain: [0.97, 1.0, 1.04], lift: [0.0, 0.006, 0.018], contrast: 0.18, saturation: 1.04 },
 }
 
+/** Biome preview grades for the existing display-space colour controls. */
+export const BIOME_LOOKS: Record<RecipeId, Look> = {
+  volcanic: { gain: [1.035, 1.012, 0.89], lift: [0, 0.002, 0.009], contrast: 0.82, saturation: 1.29 },
+  desert: { gain: [1.085, 1.06, 0.965], lift: [0.005, 0.006, 0.002], contrast: 0.55, saturation: 1.13 },
+  alpine: { gain: [1.034, 1.053, 1.087], lift: [0, 0.003, 0.012], contrast: 0.66, saturation: 1.12 },
+  archipelago: { gain: [0.96, 1.035, 1.025], lift: [0.0, 0.016, 0.018], contrast: 0.12, saturation: 1.09 },
+  ice: { gain: [0.98, 1.015, 1.055], lift: [0.012, 0.022, 0.035], contrast: 0.13, saturation: 0.95 },
+  obsidian: { gain: [1.02, 0.98, 1.035], lift: [0.010, 0.004, 0.018], contrast: 0.23, saturation: 0.96 },
+  badlands: { gain: [1.06, 0.985, 0.94], lift: [0.018, 0.007, 0.003], contrast: 0.19, saturation: 1.07 },
+  moon: { gain: [1.01, 1.01, 1.01], lift: [0.012, 0.012, 0.012], contrast: 0.16, saturation: 0.95 },
+  swamp: { gain: [0.975, 1.04, 0.965], lift: [0.004, 0.017, 0.009], contrast: 0.16, saturation: 1.08 },
+}
+
 /** terrain.kind: 0 volcanic, 1 desert, 2 alpine (src/world/planets.ts). */
 export function lookForKind(kind: unknown): Look {
   return kind === 1 ? LOOKS.desert : kind === 2 ? LOOKS.alpine : LOOKS.volcanic
+}
+
+/** Worlds without a valid visual biome retain their terrain kind's original grade. */
+export function lookForScene(kind: unknown, terrainLook: unknown, biomeLooks: number): Look {
+  const recipe = biomeLooks > 0 ? recipeIdForLook(terrainLook) : null
+  return recipe ? BIOME_LOOKS[recipe] : lookForKind(kind)
 }
 
 export interface Grade { gain: RGB; lift: RGB; contrast: number; saturation: number }

@@ -30,7 +30,7 @@ import { SEA_COMPONENTS as WAVE_COUNT } from './seaWaves'
 import { rippleField } from './ripples'
 import {
   CHOP, WARP, chop, chopPhase0, chopPhase1, chopWeight0, chopWeight1, currentSeaDetailSnapshot, detailHeight, detailOn,
-  gustBandsAt, patchAtWind, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
+  gustBandsAt, patchAtWind, patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
 import {
@@ -44,6 +44,7 @@ import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn } from './refraction'
+import { cutCockpit } from './vehicleCutout'
 import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
@@ -113,6 +114,51 @@ export function shoal(depth: number, f: Pick<WaveField, 'shoalDepth' | 'shoalFlo
 
 /** Chop shorter than this, metres, counts as fine ripples. */
 export const RIPPLE_LENGTH = 1.5
+
+/**
+ * Breaking up the sea's repeating pattern with height and distance (issue 439, water.altitudeBreakup).
+ * A sum of a few sine waves repeats, and from 150 m up the eye finds the lattice. Four things
+ * take it apart, all in the lighting and the colour only (the water's height, and so buoyancy,
+ * is untouched):
+ *  - the swell and the long chop fade as the camera climbs and with distance, and what they lose
+ *    goes into the surface's roughness in full, so the sea keeps its sheen;
+ *  - each wave's phase is pushed by two slow noises with its own pair of weights, so no two
+ *    waves shift together and the lattice cannot survive as a rubber sheet of itself;
+ *  - the crest colour takes the same fade as the slope it belongs to;
+ *  - three bands of noise at lengths in no simple ratio, each stretched along its crests and
+ *    turned its own angle from the wind, carry the far sea's shape where the waves have faded.
+ * 0 leaves the shipped sea, exactly.
+ */
+/** `breakup` starts at these camera heights and distances and is whole at the second of each, metres. */
+export const BREAK_HEIGHT: readonly [number, number] = [25, 155]
+export const BREAK_DISTANCE: readonly [number, number] = [70, 340]
+/** The least of the swell and of the long chop that is ever kept, and how fast each fades. */
+export const SWELL_KEEP_LEAST = 0.08, SWELL_FADE = 0.82, CHOP_KEEP_LEAST = 0.18, CHOP_FADE = 0.75
+const ramp = (x: number, lo: number, hi: number) => { const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo))); return t * t * (3 - 2 * t) }
+/** How far the pattern is broken up for a camera `height` metres over the water looking `distance` metres, at the setting. */
+export function breakupAt(height: number, distance: number, setting = 1): number {
+  if (!Number.isFinite(height + distance + setting)) return 0
+  return Math.max(ramp(Math.max(height, 0), BREAK_HEIGHT[0], BREAK_HEIGHT[1]), ramp(distance, BREAK_DISTANCE[0], BREAK_DISTANCE[1])) * Math.min(2, Math.max(0, setting))
+}
+/** The share of the swell's slope kept at a breakup, and of the long chop's. */
+export const swellKeepAt = (breakup: number): number => Math.max(SWELL_KEEP_LEAST, 1 - Math.min(breakup, 1.25) * SWELL_FADE)
+export const chopKeepAt = (breakup: number): number => Math.max(CHOP_KEEP_LEAST, 1 - Math.min(breakup, 1.1) * CHOP_FADE)
+/** Radians each swell component's phase is pushed by the two slow noises at full breakup: no two alike, none in a simple ratio. */
+export const SWELL_WARP: readonly [number, number][] = [
+  [2.71, -1.83], [-1.97, 2.59], [1.62, 2.93], [-2.87, -1.69], [2.23, -2.41],
+  [-1.71, -2.77], [2.97, 1.77], [-2.53, 2.11], [1.89, -2.99], [-1.67, -2.21],
+]
+/** The same for the long chop. */
+export const CHOP_WARP: readonly [number, number][] = [[2.83, -2.17], [-2.39, 3.11], [3.19, 2.03], [-2.07, -2.91]]
+/**
+ * The far sea's three bands: length (m), turn from the wind (radians) and slope at full breakup.
+ * Lengths in no simple ratio, so the three never line up into a pattern of their own.
+ */
+export const OCEAN_BANDS: readonly [number, number, number][] = [[18, 0.12, 0.05], [58, -0.51, 0.04], [185, 0.89, 0.026]]
+/** A band is this many times finer along its travel than along its crests. */
+export const BAND_STRETCH = 2.2
+/** How much the widest band moves the surface's roughness: slicks and ruffled water, by the wind and its patchiness. */
+export const SLICK_ROUGHNESS = 0.045
 /** Metres from the camera over which fine ripples go from seen one by one to sheen only. */
 const RIPPLE_SEEN: readonly [number, number] = [15, 55]
 /** Radians of the fine noise's bend on each ripple's phase (alternate signs per ripple). */
@@ -604,33 +650,46 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   let sx: Sum = float(0)
   let sz: Sum = float(0)
   let crest: Sum = float(0)
+  let crestFar: Sum = float(0)
   const isSea = mode === 'sea'
+  // Rivers keep their own running texture: the sea and still water (lakes, oases) are broken up.
+  const breaks = mode !== 'river'
   const camAlt = max(cameraPosition.y.sub(level), float(0))
-  const farBreak = (isSea ? max(hermite(camAlt, 55, 1 / 185), hermite(dist, 140, 1 / 480)).mul(altBreakup.min(2)) : float(0)).toVar()
+  const farBreak = (breaks
+    ? max(hermite(camAlt, BREAK_HEIGHT[0], 1 / (BREAK_HEIGHT[1] - BREAK_HEIGHT[0])), hermite(dist, BREAK_DISTANCE[0], 1 / (BREAK_DISTANCE[1] - BREAK_DISTANCE[0]))).mul(altBreakup.min(2))
+    : float(0)).toVar()
   const macroT = seaNoiseTime.mul(0.06)
-  // Guard all 4 far-sea phase-warp 3D Simplex noises behind farBreak > 0.001 so near/mid sea pixels skip them.
-  const farWarp = isSea
+  // Each band's own frame: the wind's, turned by the band's angle. (along its travel, across it).
+  const bandDir = OCEAN_BANDS.map(([, turn]) => {
+    const c = Math.cos(turn), sn = Math.sin(turn)
+    return vec2(seaWindDir.x.mul(c).sub(seaWindDir.y.mul(sn)), seaWindDir.x.mul(sn).add(seaWindDir.y.mul(c)))
+  })
+  const bandCoord = (b: number, shift: THREE.Node<'vec2'> | null = null) => {
+    const d = bandDir[b], f = 1 / OCEAN_BANDS[b][0]
+    const q = shift ? p.xz.add(shift) : p.xz
+    return vec2(q.x.mul(d.x).add(q.y.mul(d.y)).mul(f * Math.sqrt(BAND_STRETCH)), q.y.mul(d.x).sub(q.x.mul(d.y)).mul(f / Math.sqrt(BAND_STRETCH)))
+  }
+  // Two slow noises and an offset twin of each, behind farBreak > 0.001 so the near sea skips them:
+  // (mid, mid twin, wide, wide twin). They push every wave's phase by its own weights, and they are
+  // the two wider bands of the far sea's shape: nothing else is sampled for either.
+  const farNoise = breaks
     ? Fn(() => {
       const out = vec4(0, 0, 0, 0).toVar()
-      const fb = farBreak.toVar()
-      If(fb.greaterThan(0.001), () => {
-        const mQ1 = vec3(p.x.mul(0.0065).add(seaSeedOffset.x), p.z.mul(0.0065).add(seaSeedOffset.y), macroT).toVar()
-        const mQ2 = vec3(p.x.mul(0.017).add(seaSeedOffset.x).add(41.3), p.z.mul(0.017).add(seaSeedOffset.y).add(19.7), macroT.mul(1.7)).toVar()
-        const n1 = mx_noise_float(mQ1).toVar()
-        const n2 = mx_noise_float(mQ2)
-        const n1b = mx_noise_float(mQ1.add(vec3(29.1, 13.7, 5.3))).toVar()
-        const n2b = mx_noise_float(mQ2.add(vec3(11.4, 37.9, 8.1)))
-        const fbClamp = fb.min(1.5).toVar()
-        out.assign(vec4(n1, n1b, n1.mul(22).add(n2.mul(8)).mul(fbClamp), n1b.mul(22).add(n2b.mul(8)).mul(fbClamp)))
+      If(farBreak.greaterThan(0.001), () => {
+        const m = bandCoord(1).toVar(), l = bandCoord(2).toVar()
+        const mQ = vec3(m.x.add(seaSeedOffset.x).add(41.3), m.y.add(seaSeedOffset.y).add(19.7), macroT.mul(1.7)).toVar()
+        const lQ = vec3(l.x.add(seaSeedOffset.x), l.y.add(seaSeedOffset.y), macroT).toVar()
+        out.assign(vec4(mx_noise_float(mQ), mx_noise_float(mQ.add(vec3(11.4, 37.9, 8.1))), mx_noise_float(lQ), mx_noise_float(lQ.add(vec3(29.1, 13.7, 5.3)))))
       })
       return out
     })().toVar()
     : vec4(0, 0, 0, 0)
-  const mN1 = farWarp.x
-  const mN1b = farWarp.y
-  const warpX = farWarp.z
-  const warpZ = farWarp.w
-  const swellKeep = float(1).sub(farBreak.min(1.25).mul(0.58)).max(0.22).toVar()
+  const wMid = farNoise.x, wMidB = farNoise.y, wLo = farNoise.z, wLoB = farNoise.w
+  const breakOn = altBreakup.min(1)
+  const swellKeep = float(1).sub(farBreak.min(1.25).mul(SWELL_FADE)).max(SWELL_KEEP_LEAST).toVar()
+  const chopKeep = float(1).sub(farBreak.min(1.1).mul(CHOP_FADE)).max(CHOP_KEEP_LEAST).toVar()
+  // The phase push at this pixel, per radian of a wave's weight.
+  const pushLo = wLo.mul(farBreak.min(1.5)).toVar(), pushMid = wMid.mul(farBreak.min(1.5)).toVar()
   {
     const swellSum = Fn(() => {
       const sX = float(0).toVar()
@@ -638,8 +697,6 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const cSum = float(0).toVar()
       const lSum = float(0).toVar()
       const shadeDistFade = invHermite(dist, 150, 1 / 750).toVar()
-      const pxUse = (isSea ? p.x.add(warpX) : p.x).toVar()
-      const pzUse = (isSea ? p.z.add(warpZ) : p.z).toVar()
       const aboveWater = faceDirection.greaterThan(0).toVar()
       for (let i = 0; i < WAVE_COUNT; i++) {
         const u = wave[i]
@@ -651,21 +708,24 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const k = meta.y
           const w = resolved(meta.z)
           // Exact collapse: 0.5*ak^2*(1-w^2) + 0.5*(ak*w)^2*(1-swellKeep^2) = 0.5*ak^2*(1 - (w*swellKeep)^2).
-          const wk = (isSea ? w.mul(swellKeep) : w).toVar()
+          const wk = (breaks ? w.mul(swellKeep) : w).toVar()
           const ak = a.mul(k).toVar()
           lSum.addAssign(ak.mul(ak).mul(0.5).mul(float(1).sub(wk.mul(wk))))
           const needCos = wk.greaterThan(0.0001).toVar()
-          const needSin = aboveWater.and(u.w.greaterThan(0.0001)).toVar()
+          // The crest colour fades with the slope it belongs to: unfiltered, it printed the lattice
+          // into the water's colour at every distance. With the setting at 0 it is the shipped one.
+          const crestKeep = (breaks ? mix(float(1), wk, breakOn) : float(1)).toVar()
+          const needSin = aboveWater.and(u.w.greaterThan(0.0001)).and(crestKeep.greaterThan(0.0001)).toVar()
           // Skip phase dot + cos/sin on sub-pixel waves and skip crest sin() on underwater undersides.
           If(needCos.or(needSin), () => {
-            const arg = u.x.mul(pxUse).add(u.y.mul(pzUse)).add(u.z).toVar()
+            const arg = (breaks ? u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z).add(pushLo.mul(SWELL_WARP[i % SWELL_WARP.length][0])).add(pushMid.mul(SWELL_WARP[i % SWELL_WARP.length][1])) : u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z)).toVar()
             If(needCos, () => {
               const c = cos(arg).mul(a).mul(wk).toVar()
               sX.addAssign(c.mul(u.x))
               sZ.addAssign(c.mul(u.y))
             })
             If(needSin, () => {
-              cSum.addAssign(sin(arg).mul(u.w))
+              cSum.addAssign(sin(arg).mul(u.w).mul(crestKeep))
             })
           })
         })
@@ -676,21 +736,45 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     sz = swellSum.y
     crest = swellSum.z
     lost = swellSum.w
-    if (isSea) {
-      const macroSlope = Fn(() => {
-        const out = vec2(0, 0).toVar()
-        const macroScale = farBreak.min(1.2).mul(resolved(float(45))).mul(0.055).toVar()
-        If(macroScale.greaterThan(0.0005), () => {
-          const alongM = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toVar()
-          const acrossM = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toVar()
-          const macroX = mx_noise_float(vec3(alongM.mul(0.007).add(seaSeedOffset.x), acrossM.mul(0.019).add(seaSeedOffset.y), macroT.mul(1.3)))
-          const macroZ = mx_noise_float(vec3(alongM.mul(0.007).add(seaSeedOffset.x).add(23.7), acrossM.mul(0.019).add(seaSeedOffset.y).add(11.9), macroT.mul(1.3).add(4.1)))
-          out.assign(vec2(macroX.mul(macroScale), macroZ.mul(macroScale)))
+    if (breaks) {
+      // The far sea's shape: three bands of noise, each the slope along its own travel and a lesser
+      // one along its crests, turned back from its frame into the world's. What the pixel cannot
+      // resolve of a band goes to the roughness, as a wave's does.
+      const bands = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        const fb = farBreak.min(1.2).toVar()
+        If(fb.greaterThan(0.001), () => {
+          const slopeX = float(0).toVar(), slopeZ = float(0).toVar(), gone = float(0).toVar(), high = float(0).toVar()
+          const put = (b: number, along: THREE.Node<'float'>, across: THREE.Node<'float'>, w: THREE.Node<'float'>) => {
+            const sl = fb.mul(OCEAN_BANDS[b][2] * (isSea ? 1 : 0.45)).toVar()
+            const d = bandDir[b], a = along.mul(sl).mul(w).toVar(), c = across.mul(sl).mul(w).mul(1 / BAND_STRETCH).toVar()
+            slopeX.addAssign(a.mul(d.x).sub(c.mul(d.y)))
+            slopeZ.addAssign(a.mul(d.y).add(c.mul(d.x)))
+            gone.addAssign(sl.mul(sl).mul(0.5).mul(float(1).sub(w.mul(w))))
+          }
+          const w1 = resolved(OCEAN_BANDS[0][0]).toVar(), w2 = resolved(OCEAN_BANDS[1][0]).toVar(), w3 = resolved(OCEAN_BANDS[2][0]).toVar()
+          put(1, wMid, wMidB, w2)
+          put(2, wLo, wLoB, w3)
+          // The finest band has its own two samples, and only where a pixel can show it.
+          If(w1.greaterThan(0.001), () => {
+            const q = bandCoord(0, vec2(wLo.mul(26).add(wMidB.mul(9)), wLoB.mul(26).add(wMid.mul(9)))).toVar()
+            const fine = vec3(q.x.add(seaSeedOffset.x).add(7.9), q.y.add(seaSeedOffset.y).add(53.1), macroT.mul(2.6)).toVar()
+            const n = mx_noise_float(fine).toVar()
+            put(0, n, mx_noise_float(fine.add(vec3(23.7, 11.9, 4.1))), w1)
+            high.addAssign(n.mul(w1))
+          }).Else(() => {
+            const sl = fb.mul(OCEAN_BANDS[0][2] * (isSea ? 1 : 0.45))
+            gone.addAssign(sl.mul(sl).mul(0.5))
+          })
+          // A little of the two finer bands' height for the crest colour: far sunlit crests with no stripes.
+          out.assign(vec4(slopeX, slopeZ, gone, high.add(wMid.mul(w2)).mul(fb).mul(0.12)))
         })
         return out
       })().toVar()
-      sx = sx.add(macroSlope.x)
-      sz = sz.add(macroSlope.y)
+      sx = sx.add(bands.x)
+      sz = sz.add(bands.y)
+      lost = lost.add(bands.z)
+      crestFar = bands.w
     }
     // No steepening with distance: the old far-field boost (up to 2.6 times) printed the
     // swell's interference lattice to the horizon. The far sea reads by its sheen instead.
@@ -718,8 +802,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const driftHere = (mode === 'river' ? seaNoiseTime.mul(0.6) : seaDrift).toVar()
         const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toVar()
         const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toVar()
-        const fb = isSea ? farBreak.min(1).toVar() : null
-        const patch = (fb ? patchAtWind(along.add(mN1.mul(65).mul(fb)), across.add(mN1b.mul(45).mul(fb))) : patchAtWind(along, across)).toVar()
+        // The gust patches are bands 260 m and 155 m long: pushed by the two slow noises, they stop reading as stripes from high up.
+        const fb = breaks ? farBreak.min(1).toVar() : null
+        const patch = (fb ? patchAtWind(along.add(wLo.mul(85).add(wMid.mul(28)).mul(fb)), across.add(wLoB.mul(85).add(wMidB.mul(28)).mul(fb))) : patchAtWind(along, across)).toVar()
         // Strong contrast between sheltered mirror lulls and wind-ruffled gust patches.
         const chopShare = chop.mul(still).mul(float(0.35).add(patch.mul(0.65))).toVar()
         const rippleShare = chop.mul(still).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toVar()
@@ -731,7 +816,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const q = vec3(p.x.mul(0.3).add(seaSeedOffset.x), p.z.mul(0.3).add(seaSeedOffset.y), driftHere).toVar()
           const n1 = mx_noise_float(q).toVar(), n2 = mx_noise_float(q.add(vec3(17.3, 5.1, 0))).toVar()
           const rippleSeen = invHermite(dist, RIPPLE_SEEN[0], 1 / (RIPPLE_SEEN[1] - RIPPLE_SEEN[0])).toVar()
-          nx.assign(n1)
+          // Faded with the longest chop, so the roughness it adds does not snap off where that chop goes sub-pixel.
+          nx.assign(breaks ? n1.mul(mix(float(1), resolved(CHOP[0][0]), breakOn)) : n1)
           const rFpGone = footprint.mul(RIPPLE_FOOTPRINTS[0]).toVar()
           const invRFpSpan = invFootprint.mul(1 / (RIPPLE_FOOTPRINTS[1] - RIPPLE_FOOTPRINTS[0])).toVar()
           const rippleResolved = (length: number) => hermite(float(length), rFpGone, invRFpSpan)
@@ -753,12 +839,14 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
             const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
             const slope = chopShare.mul(steepness).mul(weight).toVar()
-            const keep = resolved(length).mul(facet).toVar()
+            // The long chop fades with height and distance as the swell does; what goes is kept as roughness below.
+            const keep = (breaks ? resolved(length).mul(facet).mul(chopKeep) : resolved(length).mul(facet)).toVar()
             lostDetail.addAssign(slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep))))
             // Skip cos(arg) for sub-pixel chop whose keep weight is zero.
             If(keep.greaterThan(0.001), () => {
               const bend = Math.sqrt(CHOP[0][0] / length)
-              const arg = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend))
+              const local = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend))
+              const arg = breaks ? local.add(pushLo.mul(CHOP_WARP[i % CHOP_WARP.length][0])).add(pushMid.mul(CHOP_WARP[i % CHOP_WARP.length][1])) : local
               const c = cos(arg).mul(slope).mul(keep).toVar()
               cAlong.addAssign(c.mul(cOff))
               cAcross.addAssign(c.mul(sOff))
@@ -866,7 +954,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   material.normalNode = cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
-  const crestN = crest.mul(invAmpTotal).mul(shoalHere).toVar()
+  const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).toVar()
   // What the water itself sends back: the shallow tint where little of it lies along the
   // sight line, the deep colour once the line has crossed about a clarity's worth.
   // A river is a few metres deep at most: it darkens over its own depths, so its pools read deep.
@@ -1173,7 +1261,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const out = float(1).toVar()
     If(faceDirection.greaterThan(0), () => {
       const kernel = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_VARIANCE * 2).min(SPECULAR_AA_MAX)
-      out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)), lost.add(kernel)))
+      // The widest band also moves the roughness a little: wind slicks and ruffled water, by the wind and its patchiness.
+      const slick = breaks ? wLo.mul(farBreak.min(1)).mul(seaWindStrength).mul(patchiness).mul(SLICK_ROUGHNESS) : float(0)
+      out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)).add(slick).max(0.02), lost.add(kernel)))
     })
     return out
   })()
@@ -1195,7 +1285,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
     const out = prevOutput.call(this, builder, output)
-    return select(probeCut, vec4(0, 2.2, 0, 1), out)
+    // Last of all, the dry inside of the player's cockpit: those fragments are not drawn (vehicleCutout.ts).
+    return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }
 
   let wasEmptyField = false

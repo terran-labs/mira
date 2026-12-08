@@ -389,6 +389,9 @@ export function groundTier(share: number): 0 | 1 | 2 {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type GroundNode = any
 
+/** How much a full crevice darkens the ground's colour, and a full crest pales it (baked cavity, issue 428). */
+export const CREVICE_TINT = 0.16, CREST_WEAR = 0.05
+
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
@@ -397,6 +400,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const p = positionWorld
   const volcanicMask = attribute<'float'>('volcanic', 'float')
   const volcanic = clipmap?.volcanic ?? volcanicMask
+  // Baked cavity light (issue 428, cavity.ts): 1 and 0 with terrain.cavityAO off or no clipmap, which change nothing below.
+  const bakedAo: GroundNode = clipmap?.ao ?? float(1)
+  const bakedCavity: GroundNode = clipmap?.cavity ?? float(0)
 
   const roadField = sharedRoadField ?? new RoadField()
   const roadTexActive = uniform(0)
@@ -1212,12 +1218,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return c
     })()
 
+    // Crevices hold a little shade and dust, crests are worn a little paler (baked cavity, issue 428). At 0 this is times 1.
+    const weathered = float(1).sub(bakedCavity.max(0).mul(CREVICE_TINT)).add(bakedCavity.min(0).negate().mul(CREST_WEAR))
     // Fine mineral grit across ground, roads, and pads so close surfaces never look like flat paint.
-    return col.mul(fine.mul(0.08).add(0.96))
+    return col.mul(fine.mul(0.08).add(0.96)).mul(weathered)
   }
 
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
   material.colorNode = buildColour()
+  // The sky's light reaches a hollow less: the baked occlusion, on every level and device. 1 with terrain.cavityAO off.
+  material.aoNode = bakedAo
 
   const shoreGlow = Fn(() => {
     const out = float(0).toVar()
