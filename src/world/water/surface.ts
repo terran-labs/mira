@@ -44,6 +44,7 @@ import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn } from './refraction'
+import { cutCockpit } from './vehicleCutout'
 import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
@@ -1195,7 +1196,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
     const out = prevOutput.call(this, builder, output)
-    return select(probeCut, vec4(0, 2.2, 0, 1), out)
+    // Last of all, the dry inside of the player's cockpit: those fragments are not drawn (vehicleCutout.ts).
+    return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }
 
   let wasEmptyField = false
