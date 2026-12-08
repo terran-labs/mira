@@ -484,7 +484,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const groundSky: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
   // Day and night on the round planet (sky/terminator.ts): scratch for the light each sun height has.
   const hcKey = horizonColors(sun, P.currentSkyParams())
-  const keySun: Vec3 = [0, 1, 0], keyRgb: RGB = [0, 0, 0], keyTint: RGB = [0, 0, 0]
+  const keySun: Vec3 = [0, 1, 0], keyRgb: RGB = [0, 0, 0]
+  const KEY_COS = Float64Array.from({ length: LIGHT_KEYS }, (_, i) => {
+    const y = keyHeight(i)
+    return Math.sqrt(Math.max(0, 1 - y * y))
+  })
+  const AMBIENT_COS = AMBIENT_HEIGHTS.map(y => Math.sqrt(1 - y * y))
   const nightColorScratch = new THREE.Color(), nightDirScratch = new THREE.Vector3()
   let ambientKeyTurn = 0, ambientKeysReady = false
   let reflectionElapsed = 0
@@ -601,6 +606,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let cachedHazeExp = 1, cachedAerExp = 1
   let lastAuroraLook = -1, lastAuroraStorm = false
   let lastIonoOn = true
+  let sunKeysValid = false, lastTermK = NaN, lastTermWarmth = NaN, lastTermBx = NaN, lastTermBz = NaN
+  let lastStarHour = NaN, lastStarLatDeg = NaN, lastStarAz = NaN
+  let starFrameLatDeg = 0, starFrameAz = 0
+  const starFrameDir = (h: number, declination: number, out: Vec3) => sunDirectionAt(h, starFrameLatDeg, starFrameAz, out, declination)
   // The pole side of the sky, by hemisphere alone: near the equator the season would
   // otherwise flip it from one day to the next. It turns over about twenty seconds when
   // the camera crosses the equator, and holds within a few degrees of it.
@@ -698,6 +707,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       cachedNightSky = diffuseSkyLevel(-1, sp) * luminance(cachedNightTint)
       twilightTint(sp, cachedTwilightTint)
       cloudSky.twilight[0] = cachedTwilightTint[0]; cloudSky.twilight[1] = cachedTwilightTint[1]; cloudSky.twilight[2] = cachedTwilightTint[2]
+      sunKeysValid = false
     }
     const sunSpSame = spSame && sun[0] === sunC0 && sun[1] === sunC1 && sun[2] === sunC2
     if (!sunSpSame) {
@@ -834,24 +844,29 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
     // Day and night on the round planet: the light each sun height has, for places far round it.
     terminatorLive.on = terminator ? 1 : 0
+    let termBx = 1, termBz = 0
     if (terminator) {
       const tl = terminatorLive
       tl.camX = camera.x; tl.camZ = camera.z; tl.invR = curveFactor()
       tl.softness = skyTerminatorSoftness.value
       tl.sun[0] = sun[0]; tl.sun[1] = sun[1]; tl.sun[2] = sun[2]
       tl.camLight[0] = sunColor.r; tl.camLight[1] = sunColor.g; tl.camLight[2] = sunColor.b
-      const bearing = Math.hypot(sun[0], sun[2]), bx = bearing > 1e-6 ? sun[0] / bearing : 1, bz = bearing > 1e-6 ? sun[2] / bearing : 0
+      const bearing = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
+      if (bearing > 1e-6) { const invB = 1 / bearing; termBx = sun[0] * invB; termBz = sun[2] * invB }
       const k = P.sunIntensity.value, warmth = skyTerminatorWarmth.value - 1
-      if (warmth !== 0) glowTint(sp, keyTint)
-      for (let i = 0; i < LIGHT_KEYS; i++) {
-        const y = keyHeight(i), c = Math.sqrt(Math.max(0, 1 - y * y))
-        keySun[0] = bx * c; keySun[1] = y; keySun[2] = bz * c
-        sanitizeRGB(sunlightColor(keySun, sp, keyRgb), 1)
-        // sky.terminatorWarmth: above 1 the belt leans further to the planet's sunset colour, below 1 toward grey.
-        const lean = warmth * lowSunGrade(y), L = luminance(keyRgb)
-        for (let j = 0; j < 3; j++) {
-          const toward = lean > 0 ? keyTint[j] * L : L
-          tl.sunKeys[i * 3 + j] = (keyRgb[j] + (toward - keyRgb[j]) * Math.min(1, Math.abs(lean))) * k
+      if (!sunKeysValid || k !== lastTermK || warmth !== lastTermWarmth || termBx !== lastTermBx || termBz !== lastTermBz) {
+        sunKeysValid = true; lastTermK = k; lastTermWarmth = warmth; lastTermBx = termBx; lastTermBz = termBz
+        for (let i = 0; i < LIGHT_KEYS; i++) {
+          const y = keyHeight(i), c = KEY_COS[i]
+          keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
+          sanitizeRGB(sunlightColor(keySun, sp, keyRgb), 1)
+          // sky.terminatorWarmth: above 1 the belt leans further to the planet's sunset colour, below 1 toward grey.
+          const lean = warmth * lowSunGrade(y), L = luminance(keyRgb)
+          const absLean = Math.min(1, Math.abs(lean))
+          for (let j = 0; j < 3; j++) {
+            const toward = lean > 0 ? cachedGlowTint[j] * L : L
+            tl.sunKeys[i * 3 + j] = (keyRgb[j] + (toward - keyRgb[j]) * absLean) * k
+          }
         }
       }
       // A full night's light, by the same sums as the night branch above with the moon fully out.
@@ -881,12 +896,16 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       tl.gradeHeight = sun[1] + (brightestSunHeight(sun[1], atmoLive.altitude, atmo.shape.radius) - sun[1]) * (1 - atmoLive.air) * (1 - 0.8 * smoothstep(-0.1, 0.3, sun[1])) * 0.6
       // The stars turn with the hour and the place, in the frame the sun and the moons are placed in.
       const latitudeDeg = surfaceObserver.latitude * RAD_TO_DEG, azimuth = P.sunAzimuth.value
-      starFrame((h, declination, out) => sunDirectionAt(h, latitudeDeg, azimuth, out, declination), hour, tl.starFrame)
+      if (hour !== lastStarHour || latitudeDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
+        lastStarHour = hour; lastStarLatDeg = latitudeDeg; lastStarAz = azimuth
+        starFrameLatDeg = latitudeDeg; starFrameAz = azimuth
+        starFrame(starFrameDir, hour, tl.starFrame)
+      }
       // Two directions square to the sun's, for the pattern of its rays.
       // Up x sun, or east x sun with the sun overhead.
       const level = Math.abs(sun[1]) < 0.98
       const rx = level ? sun[2] : 0, ry = level ? 0 : -sun[2], rz = level ? -sun[0] : sun[1]
-      const rl = 1 / Math.max(Math.hypot(rx, ry, rz), 1e-9)
+      const rl = 1 / Math.max(Math.sqrt(rx * rx + ry * ry + rz * rz), 1e-9)
       tl.sunRight[0] = rx * rl; tl.sunRight[1] = ry * rl; tl.sunRight[2] = rz * rl
       tl.sunUp[0] = sun[1] * tl.sunRight[2] - sun[2] * tl.sunRight[1]
       tl.sunUp[1] = sun[2] * tl.sunRight[0] - sun[0] * tl.sunRight[2]
@@ -947,11 +966,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       // The sky light's luminance at three sun heights, by the sums above. One a frame: the sky's
       // settings drift slowly, and each costs a handful of sky evaluations.
       const tl = terminatorLive
-      const bearing = Math.hypot(sun[0], sun[2]), bx = bearing > 1e-6 ? sun[0] / bearing : 1, bz = bearing > 1e-6 ? sun[2] / bearing : 0
       for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
         const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
-        const y = AMBIENT_HEIGHTS[i], c = Math.sqrt(1 - y * y)
-        keySun[0] = bx * c; keySun[1] = y; keySun[2] = bz * c
+        const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
+        keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
         horizonColors(keySun, sp, hcKey)
         const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
         const keyMoon = moonAmount(y), keyFill = lowSunGrade(y) * LOW_SUN_FILL * amb
@@ -984,8 +1002,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       // side below the edge of the planet, the exposure is the day's. On the ground it is unchanged.
       const meter = terminatorLive.gradeHeight
       if (meter - sun[1] > 1e-3) {
-        const c = Math.sqrt(Math.max(0, 1 - meter * meter)), bearing = Math.hypot(sun[0], sun[2])
-        keySun[0] = bearing > 1e-6 ? sun[0] / bearing * c : c; keySun[1] = meter; keySun[2] = bearing > 1e-6 ? sun[2] / bearing * c : 0
+        const c = Math.sqrt(Math.max(0, 1 - meter * meter))
+        keySun[0] = termBx * c; keySun[1] = meter; keySun[2] = termBz * c
         horizonColors(keySun, sp, hcKey)
         const share = lowSunGrade(meter) * SUNWARD_ADAPT, kt = sanitizeRGB(hcKey.toward, 50), kz = sanitizeRGB(hcKey.zenith, 50)
         for (let i = 0; i < 3; i++) avgSky[i] = (1 - share) * (0.5 * kz[i] + 0.5 * hcKey.side[i]) + share * kt[i]
