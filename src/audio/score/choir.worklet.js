@@ -30,8 +30,8 @@ class Choir extends AudioWorkletProcessor {
   }
   constructor() {
     super()
-    let seed = 90210
-    const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
+    this.seed = 90210
+    const random = () => { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed * (1 / 4294967296) }
     this.random = random
     this.singers = []
     for (let part = 0; part < 4; part++) for (let n = 0; n < 5; n++) {
@@ -55,7 +55,8 @@ class Choir extends AudioWorkletProcessor {
   shape(coeffs, voice, open) {
     const twoPiInvSr = (2 * Math.PI) / sampleRate
     for (let f = 0; f < 5; f++) {
-      const hz = voice.oo[f] + (voice.ah[f] - voice.oo[f]) * open, w = hz * twoPiInvSr, alpha = Math.sin(w) / (2 * hz / voice.width[f]), invA0 = 1 / (1 + alpha)
+      const hz = voice.oo[f] + (voice.ah[f] - voice.oo[f]) * open, w = hz * twoPiInvSr
+      const alpha = (Math.sin(w) * voice.width[f]) / (2 * hz), invA0 = 1 / (1 + alpha)
       coeffs.b0[f] = alpha * invA0; coeffs.a1[f] = -2 * Math.cos(w) * invA0; coeffs.a2[f] = (1 - alpha) * invA0
       coeffs.gain[f] = voice.ooGain[f] + (voice.ahGain[f] - voice.ooGain[f]) * open
     }
@@ -70,7 +71,9 @@ class Choir extends AudioWorkletProcessor {
       this.shape(this.womenCoeffs, WOMEN, open)
     }
     const sums = this.sums, invSr = 1 / sampleRate, blockRad = (2 * Math.PI * frames) * invSr
-    for (let b = 0; b < 4; b++) sums[b].fill(0, 0, frames)
+    if (men >= 0.0005) { sums[0].fill(0, 0, frames); sums[1].fill(0, 0, frames) }
+    if (women >= 0.0005) { sums[2].fill(0, 0, frames); sums[3].fill(0, 0, frames) }
+    let seed = this.seed
     const singers = this.singers
     for (let si = 0; si < singers.length; si++) {
       const singer = singers[si]
@@ -80,7 +83,8 @@ class Choir extends AudioWorkletProcessor {
       singer.hz += (singer.target - singer.hz) * this.glide
       singer.vibrato += singer.rate * blockRad
       singer.swell += singer.swellRate * blockRad
-      const step = singer.hz * singer.tune * (1 + singer.depth * Math.sin(singer.vibrato) + (this.random() - 0.5) * 0.002) * invSr
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      const step = singer.hz * singer.tune * (1 + singer.depth * Math.sin(singer.vibrato) + (seed * (1 / 4294967296) - 0.5) * 0.002) * invSr
       const loud = 0.75 + 0.25 * Math.sin(singer.swell)
       singer.step = step; singer.loud = loud
       const sum = sums[(singer.part < 2 ? 0 : 2) + singer.side]
@@ -91,27 +95,39 @@ class Choir extends AudioWorkletProcessor {
       }
       singer.phase = phase
     }
+    const breathScale = 0.03 / 4294967296
     for (let b = 0; b < 4; b++) {
       const level = b < 2 ? men : women
       if (level < 0.0005) continue
       const bank = this.banks[b], sum = sums[b], out = b & 1 ? right : left
       const { b0, a1, a2, gain } = bank.coeffs, y1 = bank.y1, y2 = bank.y2
+      // Unroll the 5 formant biquads into local registers to avoid 35 typed-array accesses per sample.
+      const b00 = b0[0], b01 = b0[1], b02 = b0[2], b03 = b0[3], b04 = b0[4]
+      const a10 = a1[0], a11 = a1[1], a12 = a1[2], a13 = a1[3], a14 = a1[4]
+      const a20 = a2[0], a21 = a2[1], a22 = a2[2], a23 = a2[3], a24 = a2[4]
+      const g0 = gain[0], g1 = gain[1], g2 = gain[2], g3 = gain[3], g4 = gain[4]
+      let y10 = y1[0], y11 = y1[1], y12 = y1[2], y13 = y1[3], y14 = y1[4]
+      let y20 = y2[0], y21 = y2[1], y22 = y2[2], y23 = y2[3], y24 = y2[4]
       const scale = level * 0.5
       let x1 = bank.x1, x2 = bank.x2
       for (let i = 0; i < frames; i++) {
         // A little breath in every throat.
-        const x = sum[i] + (this.random() - 0.5) * 0.03
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+        const x = sum[i] + seed * breathScale - 0.015
         const dx = x - x2
-        let y = 0
-        for (let f = 0; f < 5; f++) {
-          const v = b0[f] * dx - a1[f] * y1[f] - a2[f] * y2[f]
-          y2[f] = y1[f]; y1[f] = v; y += v * gain[f]
-        }
+        const v0 = b00 * dx - a10 * y10 - a20 * y20; y20 = y10; y10 = v0
+        const v1 = b01 * dx - a11 * y11 - a21 * y21; y21 = y11; y11 = v1
+        const v2 = b02 * dx - a12 * y12 - a22 * y22; y22 = y12; y12 = v2
+        const v3 = b03 * dx - a13 * y13 - a23 * y23; y23 = y13; y13 = v3
+        const v4 = b04 * dx - a14 * y14 - a24 * y24; y24 = y14; y14 = v4
         x2 = x1; x1 = x
-        out[i] += y * scale
+        out[i] += (v0 * g0 + v1 * g1 + v2 * g2 + v3 * g3 + v4 * g4) * scale
       }
       bank.x1 = x1; bank.x2 = x2
+      y1[0] = y10; y1[1] = y11; y1[2] = y12; y1[3] = y13; y1[4] = y14
+      y2[0] = y20; y2[1] = y21; y2[2] = y22; y2[3] = y23; y2[4] = y24
     }
+    this.seed = seed
     return true
   }
 }
