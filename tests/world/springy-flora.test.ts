@@ -1,6 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { qualityLevel } from '../../src/core/quality'
 import { Trees } from '../../src/world/terrain/trees'
+import { buildGrottoContactShape, GROTTO_HEIGHT } from '../../src/world/terrain/grottoShapes'
+import { Grottos } from '../../src/world/terrain/Grottos'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
@@ -47,6 +50,123 @@ async function crossMushroom(mushroom: MushroomContact, upgraded: boolean, copie
     return { bend, lastBend, rise, turn, kicks, z, rest }
   } finally { mushroomSpringUpgrade.value = old; flora.dispose(); b.dispose(); world.free() }
 }
+
+it('a grounded buggy drives into a planted young cap, leaves the ground and clears the stand', async () => {
+  const { bed, b } = await spawn(), world = bed.game.world
+  const before = mushroomSpringUpgrade.value, previousQuality = qualityLevel.value
+  qualityLevel.value = 5 // Draw every young plant selected by the layout.
+  mushroomSpringUpgrade.value = 1
+  const data = sharedTerrain(1, currentTerrainSettings())
+  // Flat dry ground isolates the response from a terrain jump. Production Grottos
+  // still chooses the sites, plant ages, model variants, species and colliders.
+  const sampler = Object.assign(new HeightSampler(data), {
+    heightAt: () => 0, normalAt: (_x: number, _z: number, out: THREE.Vector3) => out.set(0, 1, 0),
+  })
+  const camera = new THREE.PerspectiveCamera()
+  const grottos = new Grottos(bed.game.scene, world, sampler, camera, () => -10, () => false)
+  try {
+    const sites = grottos.layout()
+    // Enter the stand from outside on its unobstructed side.
+    const site = sites.find(s => s.plants.some(p => p.scale <= .9 && p.z === Math.max(...s.plants.map(p => p.z))))!
+    const plant = site.plants.reduce((front, p) => p.z > front.z ? p : front)
+    expect(plant.scale).toBeLessThanOrEqual(.9)
+    b.isLocal = true
+    b.teleport(new THREE.Vector3(plant.x + .15, 1.5, plant.z + 9), 0)
+    camera.position.set(plant.x, 3, plant.z + 6)
+    grottos.update()
+    bed.run(1, () => grottos.interact(b.body, FIXED_DT))
+    expect(grottos.drawn().plants.some(p => p.x === plant.x && p.z === plant.z)).toBe(true)
+    expect(b.wheelsGrounded).toBe(4)
+    let kick = false, airborne = false, cleared = false
+    bed.game.input.state.y = 1
+    bed.run(3, () => {
+      const prior = b.body.linvel().y, z = b.body.translation().z
+      grottos.interact(b.body, FIXED_DT)
+      if (!cleared && b.body.linvel().y > prior + .01) kick = true
+      if (kick && !b.wheelsGrounded) airborne = true
+      if (z < plant.z - 2) cleared = true
+    })
+    expect({ kick, airborne, cleared }).toEqual({ kick: true, airborne: true, cleared: true })
+  } finally { grottos.dispose(); qualityLevel.value = previousQuality; mushroomSpringUpgrade.value = before; b.dispose(); world.free() }
+})
+
+it("a driven buggy flexes an elder less than a mature stem and stays upright", async () => {
+  const { profile } = buildGrottoContactShape(0, 2, 1)
+  const before = mushroomSpringUpgrade.value
+  const bends: number[] = []
+  try {
+    mushroomSpringUpgrade.value = 1
+    for (const scale of [1.58, 2.58]) {
+      const { bed, b } = await spawn(), world = bed.game.world
+      const flora = new SpringFlora(world, 1024)
+      try {
+        const mushroom = { profile, scale, height: scale * GROTTO_HEIGHT, stem: scale * profile.stemRadius,
+          cap: scale * profile.capRadius, neckHeight: scale * profile.neck[1] }
+        let peak = 0, minimumUp = 1
+        flora.register({ x: 0, y: 0, z: -9, yaw: 0, radius: mushroom.height + mushroom.cap,
+          mushroom, shapes: () => [], visible: () => true,
+          draw(q) { peak = Math.max(peak, 2 * Math.acos(q.w)) } })
+        b.isLocal = true
+        bed.run(1, () => flora.step(b.body, FIXED_DT))
+        expect(b.wheelsGrounded).toBe(4)
+        bed.game.input.state.y = 1
+        bed.run(2, () => {
+          flora.step(b.body, FIXED_DT)
+          const q = b.body.rotation()
+          minimumUp = Math.min(minimumUp, 1 - 2 * (q.x * q.x + q.z * q.z))
+        })
+        expect(peak).toBeGreaterThan(0)
+        expect(minimumUp).toBeGreaterThan(0)
+        bends.push(peak)
+      } finally { flora.dispose(); b.dispose(); world.free() }
+    }
+    expect(bends[1]).toBeLessThan(bends[0])
+  } finally { mushroomSpringUpgrade.value = before }
+})
+
+it('catches a complete fixed-step crossing of a yielding stem and leaves a near miss alone', async () => {
+  const { bed, b } = await spawn(), world = bed.game.world, flora = new SpringFlora(world, 1024)
+  const before = mushroomSpringUpgrade.value
+  try {
+    mushroomSpringUpgrade.value = 1
+    flora.register({ x: 0, y: 0, z: 0, yaw: 0, radius: young.cap + young.height, mushroom: young,
+      shapes: () => [], visible: () => true, draw() {} })
+    const shot = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(2, .8, 3))
+    world.createCollider(RAPIER.ColliderDesc.ball(.1), shot)
+    // Both ends are outside the mushroom. A distance-only test misses the crossing;
+    // a prediction based only on distance would also kick the parallel near miss.
+    for (const x of [2, 0]) {
+      shot.setTranslation({ x, y: .8, z: 3 }, true)
+      shot.setLinvel({ x: 0, y: 0, z: -6 / FIXED_DT }, true)
+      world.propagateModifiedBodyPositionsToColliders()
+      flora.step(shot, FIXED_DT)
+      expect(shot.linvel().y > 0).toBe(x === 0)
+    }
+  } finally { mushroomSpringUpgrade.value = before; flora.dispose(); b.dispose(); world.free() }
+})
+
+it('an elder crown outside the stem arrests a CCD body crossing from above or below', async () => {
+  const { bed, b } = await spawn(), world = bed.game.world
+  try {
+    const { profile } = buildGrottoContactShape(2, 1, 37)
+    const scale = 2.6
+    const m = { profile, scale, height: scale * GROTTO_HEIGHT, stem: scale * profile.stemRadius,
+      cap: scale * profile.capRadius, neckHeight: scale * profile.neck[1] }
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
+    for (const desc of mushroomColliders(m)) world.createCollider(desc, body)
+    const x = m.cap / 2
+    for (const direction of [-1, 1]) {
+      const start = direction < 0 ? m.height + 3 : m.neckHeight - 3
+      const shot = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setTranslation(x, start, 0))
+      world.createCollider(RAPIER.ColliderDesc.ball(.12), shot)
+      shot.setLinvel({ x: 0, y: direction * 12 / FIXED_DT, z: 0 }, true)
+      world.step()
+      const y = shot.translation().y
+      expect(direction < 0 ? y > m.neckHeight : y < m.height).toBe(true)
+      world.removeRigidBody(shot)
+    }
+  } finally { b.dispose(); world.free() }
+})
 
 it('a mature mushroom resists an impact, flexes and springs back', async () => {
   const previous = await crossMushroom(mature, false), current = await crossMushroom(mature, true)
