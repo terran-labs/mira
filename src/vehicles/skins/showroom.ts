@@ -26,6 +26,7 @@ import { defineParam, params } from '../../../shared/params'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
 import { hotExposureNode } from './hotExposure'
 import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
+import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
 
 /**
@@ -159,26 +160,14 @@ export function markReducedShowroomDetail(root: T.Object3D): void {
   root.traverse(object => reducedDetail.add(object))
 }
 
-type CoveredMesh = {
-  scene: T.Scene
-  geometry: T.BufferGeometry
-  material: T.Material
-  version: number
-  receiveShadow: boolean
-  shadowDrawn: boolean
-  quality: ReturnType<typeof effectiveQuality>
-  revision: number
-  level: number
-  environment: T.Texture | null
-}
-const coveredMeshes = new WeakMap<T.Mesh, CoveredMesh>()
 let coveredRevision = 0
 params.onChange(id => { if (id.startsWith('gfx.') || id.startsWith('post.')) coveredRevision++ })
 
 /** Record the real close-up draws while preserving the renderer objects that performed them. */
 export function drawCoveredShowroom(root: T.Object3D, scene: T.Scene, camera: T.Camera, draw: () => void): void {
   const quality = effectiveQuality(), revision = coveredRevision, level = graphicsLevel.value, environment = scene.environment
-  const restore: (() => void)[] = [], submitted = new Map<T.Mesh, CoveredMesh>()
+  const context = { quality, revision, level, environment }
+  const restore: (() => void)[] = [], submitted = new Map<T.Mesh, { geometry: T.BufferGeometry; material: T.Material; shadowDrawn: boolean }>()
   root.traverseVisible(object => {
     if (!(object instanceof T.Mesh) || Array.isArray(object.material) || !paintOf.has(object)) return
     const afterRender = object.onAfterRender, afterShadow = object.onAfterShadow
@@ -193,8 +182,7 @@ export function drawCoveredShowroom(root: T.Object3D, scene: T.Scene, camera: T.
       afterRender.apply(object, args)
       const [, drawnScene, drawnCamera, geometry, material] = args
       if (drawnScene === scene && drawnCamera === camera && material === object.material) {
-        submitted.set(object, { scene, geometry, material, version: material.version,
-          receiveShadow: object.receiveShadow, shadowDrawn, quality, revision, level, environment })
+        submitted.set(object, { geometry, material, shadowDrawn })
       }
     }
     restore.push(() => { object.onAfterRender = afterRender; object.onAfterShadow = afterShadow })
@@ -202,12 +190,7 @@ export function drawCoveredShowroom(root: T.Object3D, scene: T.Scene, camera: T.
   try {
     draw()
     for (const [mesh, state] of submitted) {
-      const previous = coveredMeshes.get(mesh)
-      if (previous?.material === state.material && previous.version === state.version &&
-        previous.geometry === state.geometry && previous.scene === scene && previous.quality === quality &&
-        previous.revision === revision && previous.level === level && previous.environment === environment &&
-        previous.receiveShadow === state.receiveShadow && previous.shadowDrawn) state.shadowDrawn = true
-      coveredMeshes.set(mesh, state)
+      recordShowroomDraw(mesh, state.geometry, state.material, scene, context, state.shadowDrawn)
     }
   } finally {
     for (const reset of restore) reset()
@@ -1079,16 +1062,13 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         }
         const set = tiers[tier]!, group = new T.Group(), seen = new Set<string>()
         group.name = 'Showroom warm'; group.scale.setScalar(WARM_SCALE)
+        const context = { quality, revision: coveredRevision, level, environment: scene.environment }
         const shadowsOn = params.get('gfx.shadowQuality')?.value !== 0
         for (const e of entries) {
           if (reducedDetail.has(e.mesh)) continue
           const material = set.get(e.mesh)
           if (!material) continue
-          const covered = coveredMeshes.get(e.mesh)
-          if (covered?.material === material && covered.version === material.version &&
-            covered.geometry === e.mesh.geometry && covered.scene === scene && covered.quality === quality &&
-            covered.revision === coveredRevision && covered.level === level && covered.environment === scene.environment &&
-            covered.receiveShadow === e.mesh.receiveShadow && (!e.castShadow || !shadowsOn || covered.shadowDrawn)) continue
+          if (hasShowroomDraw(e.mesh, material, scene, context, e.castShadow, shadowsOn)) continue
           // Keep real caster and receiver variants distinct where they share geometry and paint.
           const pair = `${e.mesh.geometry.uuid}:${material.uuid}:${(e.mesh as Partial<T.InstancedMesh>).isInstancedMesh ? 'i' : 'm'}:${e.castShadow}:${e.mesh.receiveShadow}`
           if (seen.has(pair)) continue
@@ -1249,6 +1229,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   coveredShading.set(root, useCoveredVariant)
   climbSets.set(root, climbStandIns)
   return () => {
+    for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
     climbSets.delete(root); releaseClimbKept(climbKept); climbKept = []
     detach(); unsubscribe(); endWarm('cancelled'); releaseKept()

@@ -1,6 +1,6 @@
 import { glassStyle } from '../../ui/inspector/params'
 import { bankShimmerNow } from '../../world/terrain/lavaBanks'
-import { hoverSubMode, monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
+import { monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
 import { submergedOptics } from '../../world/water/opticsMath'
 import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
@@ -262,9 +262,10 @@ interface Built {
   temporalNode: N | null
   hasVelocityMrt: boolean
   cloudHistory?: CloudTemporal
+  cloudPasses: Array<{ autoUpdate: boolean; textureNeedsUpdate: boolean }>
   clouds: boolean
-  /** The scene pass, for its render target's sample count (blank frame report). */
-  scenePass: { renderTarget?: { samples?: number } } | null
+  worldRevision: number
+  scenePass: ReturnType<typeof pass>
   pipeline: THREE.RenderPipeline
   disposables: Array<{ dispose?(): void }>
 }
@@ -289,6 +290,9 @@ export class PostChain {
   private warming = false
   private covered = false
   private warmPreset: PostGraphPreset | undefined
+  /** A successful full draw owns this destination until the current pose callback returns.
+   * Null is a direct canvas destination; undefined has not yet established a target. */
+  private warmGraph: Built | null | undefined
   private volumetricCloudsActive = false
   private coveredDraws = 0
   private activations = 0
@@ -319,6 +323,7 @@ export class PostChain {
   tier: PostTier = 'off'
 
   private readonly u = {
+    cloudActive: uniform(0),
     exposure: uniform(1),
     invExposure: uniform(1),
     aspect: uniform(16 / 9),
@@ -420,8 +425,11 @@ export class PostChain {
   private terrainKindParam: Param<ParamValue> | undefined
   private seaKindParam: Param<ParamValue> | undefined
   private worldSeedParam: Param<ParamValue> | undefined
-  private worldCurveParam: Param<ParamValue> | undefined
-  private planetSizeParam: Param<ParamValue> | undefined
+  // Several settings can change between draws, including a round trip to the same world.
+  private worldRevision = 0
+  private readonly stopWorldHistory = params.onChange(id => {
+    if (id === 'world.seed' || id === 'terrain.kind' || id === 'terrain.planetSize' || id === 'world.curve') this.worldRevision++
+  })
   private cachedSunLight: THREE.DirectionalLight | null = null
   private cachedSunScene: THREE.Scene | null = null
   /** The sky, whose near-sun forward glow the sunburst modulates. */
@@ -451,6 +459,19 @@ export class PostChain {
   drawnSceneTexture(): THREE.Texture | null { return this.drewGraph ? (this.built?.scenePass as { renderTarget?: { texture?: THREE.Texture } } | null)?.renderTarget?.texture ?? null : null }
   /** The graph used for the live scene, excluding parked and warm-up graphs. */
   get activeGraphKey(): string { return this.drewGraph && this.built ? this.built.key : 'off' }
+  /** The actual scene-pass identity used to prepare vehicles. Direct draws use the renderer itself. */
+  get vehicleWarmContext(): object | null { return this.built?.scenePass ?? null }
+  /** A visible vehicle uses render objects owned by the full post graph. Three keys
+   * render contexts on nesting depth as well as camera, attachments and MRT, so
+   * a direct PassNode draw cannot prepare a vehicle for its eventual scene draw. */
+  drawCoveredVehicle(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): boolean {
+    if (this.disposed || (renderer as unknown as GuardedRenderer)._isDeviceLost ||
+        this.scope?.renderer !== renderer || this.scope.scene !== scene || this.scope.camera !== camera ||
+        this.scope.backend !== renderer.backend || this.scope.device !== (renderer.backend as { device?: unknown } | undefined)?.device) return false
+    if (this.warming ? this.warmGraph === undefined : this.tier !== 'off' && !this.drewGraph) return false
+    this.render(renderer, scene, camera)
+    return true
+  }
   private drewGraph = false
   private lastShaftReach = Number.NaN
   private lastGlareReach = Number.NaN
@@ -523,7 +544,11 @@ export class PostChain {
       await warm.yieldFrame('Preparing post effects')
       if (this.disposed || this.generation !== generation) return
       this.warmPreset = preset
-      warm.draw()
+      const drewLive = this.drewGraph
+      try { warm.draw() } finally {
+        this.finishWarmGraph()
+        this.drewGraph = drewLive
+      }
     } finally {
       this.warmPreset = undefined
       this.warming = false
@@ -688,8 +713,9 @@ export class PostChain {
     u.vignette.value = P.postVignette.value
     u.grain.value = P.postGrain.value
     u.seed.value = (u.seed.value + 61.7) % 4096
-    this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     const b = this.built!
+    if (this.updateCloudPasses(b)) this.hasPrev = false
+    this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     if (b.aoNode) { b.aoNode.radius.value = P.postAORadius.value; b.aoNode.scale.value = P.postAO.value * fade }
     if (b.giNode) {
       b.giNode.radius.value = P.postGIRadius.value
@@ -790,6 +816,7 @@ export class PostChain {
         this.restoredTargets += restored
       }
     } catch (error) {
+      this.drewGraph = false
       this.setVolumetricCloudsActive(false)
       throw error
     }
@@ -861,7 +888,7 @@ export class PostChain {
     const focusOn = effects && vPostUnderwaterFocus > 0
     const giOn = effects && vPostGI > 0
     const clouds = this.sun.clouds
-    const cloudsOn = effects && vPostClouds > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
+    const cloudsOn = effects && vPostClouds > 0 && !!clouds
     const cloudScale = cloudsOn ? Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20)) : 0.5
     const cloudSteps = cloudsOn ? Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)) : 24
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
@@ -886,17 +913,7 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    let historyKey = ''
-    if (temporalOn || cloudTemporal) {
-      const cameraModeP = this.cameraModeParam ?? (this.cameraModeParam = params.get('camera.mode'))
-      const worldCurveP = this.worldCurveParam ?? (this.worldCurveParam = params.get('world.curve'))
-      const worldSeedP = this.worldSeedParam ?? (this.worldSeedParam = params.get('world.seed'))
-      const terrainKindP = this.terrainKindParam ?? (this.terrainKindParam = params.get('terrain.kind'))
-      const planetSizeP = this.planetSizeParam ?? (this.planetSizeParam = params.get('terrain.planetSize'))
-      const cameraHistory = hoverSubMode.value ? '' : preset?.value('camera.mode') ?? cameraModeP?.value
-      historyKey = `${preset?.value('world.curve') ?? worldCurveP?.value}|${preset?.value('world.seed') ?? worldSeedP?.value}|${preset?.value('terrain.kind') ?? terrainKindP?.value}|${preset?.value('terrain.planetSize') ?? planetSizeP?.value}|${cameraHistory}`
-    }
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${historyKey}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
@@ -944,11 +961,13 @@ export class PostChain {
     const clouds = this.volumetricCloudsActive
     const tier = this.coveredTier(preset)
     if (tier === 'off') {
+      this.finishWarmGraph()
       this.rememberPreset(preset.level, 'off')
       try {
         this.setVolumetricCloudsActive(false)
         renderer.render(scene, camera)
         this.coveredDraws++
+        this.warmGraph = null
       } finally {
         this.setVolumetricCloudsActive(clouds)
       }
@@ -956,10 +975,11 @@ export class PostChain {
     }
 
     const spec = this.describeGraph(renderer, scene, tier, preset)
+    if (this.warmGraph && this.warmGraph.key !== spec.key) this.finishWarmGraph()
     this.rememberPreset(preset.level, spec.key, preset.shed)
     this.pruneStandby()
     const active = this.built?.key === spec.key
-    let graph = active ? this.built! : this.standby.get(spec.key)
+    let graph = active ? this.built! : this.warmGraph ?? this.standby.get(spec.key)
     if (graph && this.needsCoveredGlass(graph, spec)) {
       const previous = graph
       graph = this.build(renderer, scene, camera, spec)
@@ -970,6 +990,7 @@ export class PostChain {
       this.makeStandbyRoom()
       graph = this.build(renderer, scene, camera, spec)
     }
+    if (!active) this.standby.delete(graph.key)
     const perspective = camera as THREE.PerspectiveCamera
     const cameraView = graph.temporalNode ? {
       aspect: perspective.aspect,
@@ -993,6 +1014,7 @@ export class PostChain {
     if (graph.raysTex) graph.raysTex.autoUpdate = true
     let drew = false
     try {
+      if (this.updateCloudPasses(graph)) this.resetHistory(graph)
       this.setVolumetricCloudsActive(graph.clouds)
       graph.pipeline.render()
       if (graph.glass) this.glass!.render(graph.glass, graph.pipeline, true)
@@ -1016,17 +1038,22 @@ export class PostChain {
       if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
       if (graph.focusHorizontal) graph.focusHorizontal.autoUpdate = horizontalUpdate
       if (graph.focusTex) { graph.focusTex.autoUpdate = focusUpdate; this.u.focus.value = focusStrength }
-      if (active) {
-        // A same-graph draw can contain parked actors. Discard its history before gameplay.
-        graph.cloudHistory?.resetHistory()
-        if (graph.temporalNode) { graph.temporalNode.setSize(1, 1); this.historyResets++ }
-      } else if (drew && this.isNeighborKey(graph.key)) {
-        this.park(graph)
-      } else {
-        this.standby.delete(graph.key)
-        this.disposeGraph(graph)
+      if (drew) this.warmGraph = graph
+      else {
+        this.warmGraph = undefined
+        if (active) this.resetHistory(graph)
+        else this.disposeGraph(graph)
       }
     }
+  }
+
+  private finishWarmGraph(): void {
+    const graph = this.warmGraph
+    this.warmGraph = undefined
+    if (!graph) return
+    if (graph === this.built) this.resetHistory(graph)
+    else if (this.isNeighborKey(graph.key)) this.park(graph)
+    else this.disposeGraph(graph)
   }
 
   private coveredTier(preset: PostGraphPreset): PostTier {
@@ -1088,6 +1115,7 @@ export class PostChain {
   private park(graph: Built): void {
     // Three's render context keys include attachment formats and MRT identity, not dimensions.
     // Shrinking releases full-size backing storage and makes TRAA seed fresh on the next draw.
+    this.resetHistory(graph)
     graph.glass?.blur?.update(1, 1, false)
     for (const target of graph.targets) target.setSize(1, 1)
     this.standby.delete(graph.key)
@@ -1100,7 +1128,29 @@ export class PostChain {
     for (const node of graph.disposables) node.dispose?.()
   }
 
+  private resetHistory(graph: Built): void {
+    graph.cloudHistory?.resetHistory()
+    graph.temporalNode?.resetHistory()
+    if (graph.cloudHistory || graph.temporalNode) this.historyResets++
+  }
+
+  /** World conditions choose which passes draw, independently of their shared scene, MRT and lighting context. */
+  private updateCloudPasses(graph: Built): boolean {
+    const clouds = this.sun.clouds
+    const active = graph.cloudPasses.length > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
+    const changed = graph.worldRevision !== this.worldRevision || graph.clouds !== active
+    graph.worldRevision = this.worldRevision
+    graph.clouds = active
+    for (const pass of graph.cloudPasses) {
+      pass.autoUpdate = active
+      if (!active) pass.textureNeedsUpdate = false
+    }
+    if (graph.cloudHistory) graph.cloudHistory.enabled = active
+    return changed
+  }
+
   private setVolumetricCloudsActive(active: boolean): void {
+    this.u.cloudActive.value = Number(active)
     this.sun.setVolumetricCloudsActive?.(active)
     this.volumetricCloudsActive = active
   }
@@ -1125,6 +1175,7 @@ export class PostChain {
   }
 
   dispose(): void {
+    this.stopWorldHistory()
     this.glass?.dispose()
     this.disposed = true
     this.release()
@@ -1162,17 +1213,12 @@ export class PostChain {
     // and its render targets can be reused for the new view.
     if (!this.cameraModeParam) this.cameraModeParam = params.get('camera.mode')
     const cameraMode = this.cameraModeParam?.value
-    const seatChanged = Boolean(hoverSubMode.value) && cameraMode !== this.prevCameraMode
+    const seatChanged = cameraMode !== this.prevCameraMode
     const jumped = !this.hasPrev || seatChanged || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
     this.prevCameraMode = cameraMode
     // On Zero-MRT tiers (no per-object velocity buffer), a stationary camera has zero motion blur.
     const stillNoMrt = !jumped && !this.built?.hasVelocityMrt && posDeltaSq < 1e-8 && rotDot > 0.9999999
-    if (jumped) this.built?.cloudHistory?.resetHistory()
-    if (jumped && this.built?.temporalNode) {
-      if (hoverSubMode.value) this.built.temporalNode.resetHistory()
-      else this.built.temporalNode.setSize(1, 1)
-      this.historyResets++
-    }
+    if (jumped && this.built) this.resetHistory(this.built)
     this.prevOrientation.copy(camera.quaternion)
     if (jumped) { this.prevView.copy(camera.matrixWorldInverse); this.prevProj.copy(camera.projectionMatrix) }
     ;(u.prevView.value as THREE.Matrix4).copy(this.prevView)
@@ -1420,12 +1466,14 @@ export class PostChain {
       })
     }
 
+    const cloudPasses: Built['cloudPasses'] = []
     let cloudHistory: CloudTemporal | undefined
     let inlineCloud: { volume: N; visibility: N } | null = null
     if (cloudsOn) {
       const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal })
       // The strata preview averages the march's per-pixel offsets over neighbours, at the
       // volume's own resolution, so the offsets leave no pattern (cloudStrata.ts).
+      cloudPasses.push(marched)
       let volume: N = marched
       if (cloudTemporal) {
         cloudHistory = new CloudTemporal(marched, depth, u, cloudScale, this.sun.clouds!)
@@ -1435,6 +1483,7 @@ export class PostChain {
         const averaged: N = filterCloudVolume(marched, depth, u.projInv, cloudScale)
         volume = filterCloudVolume(averaged, depth, u.projInv, cloudScale, 'cross')
         disposables.push(marched, averaged)
+        cloudPasses.push(averaged, volume)
       }
       cloudCover = volume
       // Capture the scene camera, not the fullscreen pass camera used by the composite.
@@ -1533,10 +1582,14 @@ export class PostChain {
     }
     if (inlineCloud) {
       const compositeCloud = Fn(([inHdr]: [N]) => {
-        const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv).toVar()
-        const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }) : deck
-        const cloud = layers.mul(inlineCloud.visibility).toVar()
-        return inHdr.mul(float(1).sub(cloud.a)).add(cloud.rgb)
+        const result = vec3(inHdr).toVar()
+        If(u.cloudActive.greaterThan(0), () => {
+          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv).toVar()
+          const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }) : deck
+          const cloud = layers.mul(inlineCloud.visibility).toVar()
+          result.assign(result.mul(float(1).sub(cloud.a)).add(cloud.rgb))
+        })
+        return result
       })
       hdr = compositeCloud(hdr)
     }
@@ -1746,7 +1799,10 @@ export class PostChain {
       const skyDirection = (p: N) => u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
       const cloudOpen = (p: N, direction: N) => {
-        const cloud = volumeCover ? volumeCover.sample(p).level(float(0)).a : skyCloud ? skyCloudField(direction, skyCloud).opacity : float(0)
+        const cloud = float(0).toVar()
+        if (volumeCover) {
+          If(u.cloudActive.greaterThan(0), () => { cloud.assign(volumeCover.sample(p).level(float(0)).a) })
+        } else if (skyCloud) cloud.assign(skyCloudField(direction, skyCloud).opacity)
         // With the strata preview the thin mid and cirrus layers veil the sun without hiding
         // it (their opacity is capped, cloudStrata.ts THIN_LAYER_CAP): only the low deck's
         // body blocks it outright.
@@ -2125,7 +2181,7 @@ export class PostChain {
     registerCoveredPassNode(pipeline)
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, cloudHistory, clouds: cloudsOn, scenePass: scenePass as never }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 

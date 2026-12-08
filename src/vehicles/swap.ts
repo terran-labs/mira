@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { recordEntryWarmIssue } from '../core/diagnostics'
 import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
+import { coverPose } from '../core/coveredFleet'
 import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
@@ -126,6 +127,8 @@ export function createVehicleSwapper(
       for (const kind of order) {
         if (disposed) return
         const key = canonicalVehicleKind(kind)
+        const look = 'player:' + key
+        if (cache.has(key) && warm.prepared?.(look)) continue
         warmStats.current = kind
         let vehicle = cache.get(key)
         if (!vehicle) {
@@ -148,12 +151,18 @@ export function createVehicleSwapper(
             }
           }
         }
-        if (vehicle instanceof MiraBuggy && !(await vehicle.waitForCoveredBody())) continue
+        if (vehicle instanceof MiraBuggy) {
+          const body = vehicle.waitForCoveredBody()
+          if (!(await (warm.wait ? warm.wait(body) : body))) continue
+        }
         if (disposed) return
         await warm.yieldFrame(`Warming ${kind}`)
         if (disposed) return
         try {
-          drawPlayerVehicleWarm(game, slot.current, vehicle, warm)
+          const model = vehicle
+          coverPose(warm, look, model, draw => {
+            if (!disposed) drawPlayerVehicleWarm(game, slot.current, model, { draw: (kind, root) => draw(kind, root, look) })
+          })
         } catch (error) {
           recordEntryWarmIssue('Player vehicle warm-up failed')
           console.warn('Covered vehicle warm draw failed', kind, error)
@@ -230,7 +239,12 @@ export function createVehicleSwapper(
       detach = () => {}
     },
   }
+  const prepareFleet = (warm: CoveredWarm): Promise<void> => {
+    if (disposed) return Promise.resolve()
+    return warming ??= warmVehicles(warm).finally(() => { warming = null })
+  }
   game.add({
+    warmInLobby: true,
     drawEntrySubmarine(draw: (root: THREE.Object3D) => void) {
       const player = slot.current
       if (hoverSubMode.value && player instanceof Hovercraft) player.drawCoveredSub(() => draw(player.object), true)
@@ -253,10 +267,8 @@ export function createVehicleSwapper(
       }
       submit()
     },
-    warmCovered(warm: CoveredWarm): Promise<void> {
-      if (disposed) return Promise.resolve()
-      return warming ??= warmVehicles(warm).finally(() => { warming = null })
-    },
+    warmEntryFleet: prepareFleet,
+    warmCovered: prepareFleet,
     // The parked player vehicles at a manual climb's new level, as at entry: the first switch to
     // one after a level change otherwise built its pipelines in play.
     warmClimbLooks(warm: CoveredWarm): Promise<void> {

@@ -470,6 +470,13 @@ export function applyCurve(material: Material, batch?: BatchPivot): void {
   m.needsUpdate = true
 }
 
+/** Selected vehicle looks and the live world must compile identical position shaders. */
+export function applyCurveMaterials(material: Material | Material[]): void {
+  if (Array.isArray(material)) {
+    for (const part of material) applyCurve(part)
+  } else applyCurve(material)
+}
+
 export interface CurveNodeLike {
   children?: readonly CurveNodeLike[]
   material?: Material | Material[]
@@ -498,13 +505,7 @@ function walkCurve(node: CurveNodeLike, round: boolean, skip?: (node: unknown) =
   let visited = 1
   const m = node.material
   if (m) {
-    if (round) {
-      if (Array.isArray(m)) {
-        for (let i = 0; i < m.length; i++) applyCurve(m[i])
-      } else {
-        applyCurve(m)
-      }
-    }
+    if (round) applyCurveMaterials(m)
     if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
     else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
   }

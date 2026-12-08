@@ -1,5 +1,6 @@
 import { Mesh, type Object3D, Vector3 } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../core/Game'
+import { coverPose } from '../core/coveredFleet'
 import { recordEntryWarmIssue } from '../core/diagnostics'
 import { RAPIER } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
@@ -33,6 +34,14 @@ const jetLooks: Look[] = [
   far,
 ]
 
+// A newly visible bot can be any playable kind. Submit the real close-up of every
+// kind before spending the entry budget on another gear pose or a distant model.
+const entryFleet = VEHICLE_KINDS.map(({ kind }) => ({ kind, poses: [near] }))
+if (VEHICLE_KINDS.some(({ kind }) => kind === 'jet')) entryFleet.push({ kind: 'jet', poses: [jetLooks[1]] })
+const fullFleet = [...entryFleet, ...VEHICLE_KINDS.map(({ kind }) => ({
+  kind, poses: kind === 'jet' ? jetLooks.slice(2) : looks.slice(1),
+}))]
+
 /** The room can request at most sixteen bots. Retain only the observed concurrency. */
 const MAX_PARKED_PER_KIND = 16
 
@@ -51,7 +60,7 @@ export class BotRenderWarm {
   /**
    * One parked model per kind kept for drawing every look at a quality climb, never lent to a bot:
    * once every kind is on the road the lending pool can be empty, and a climb would draw no look a
-   * bot is not showing at that moment. The model the first warm draws; released with the world.
+   * bot is not showing at that moment. Keep each submitted render graph alive until manager disposal.
    */
   private readonly reserve = new Map<VehicleKind, Vehicle>()
   private readonly checkedOut = new WeakMap<Vehicle, number>()
@@ -69,6 +78,7 @@ export class BotRenderWarm {
   constructor(private readonly game: Game, private readonly terrain: Terrain) {}
 
   worldChanged(): void {
+    // ProceduralTerrain regenerates in place. Reserves still read that same live terrain.
     this.generation++
     this.disposeParked()
   }
@@ -159,58 +169,70 @@ export class BotRenderWarm {
     return run
   }
 
-  warm(warm: CoveredWarm): Promise<void> {
+  warmEntryFleet(warm: CoveredWarm): Promise<void> {
+    return (this.inFlight ?? Promise.resolve()).catch(() => {}).then(() => this.warm(warm, entryFleet))
+  }
+
+  warm(warm: CoveredWarm, fleet = fullFleet): Promise<void> {
     if (this.running || this.disposed) return this.inFlight ?? Promise.resolve()
-    const run = this.warmOnce(warm).finally(() => { if (this.inFlight === run) this.inFlight = null })
+    const run = this.warmOnce(warm, fleet).finally(() => { if (this.inFlight === run) this.inFlight = null })
     this.inFlight = run
     return run
   }
 
-  private async warmOnce(warm: CoveredWarm): Promise<void> {
+  private async warmOnce(warm: CoveredWarm, fleet: typeof fullFleet): Promise<void> {
     this.running = true
     const generation = this.generation
     const current = () => !this.disposed && generation === this.generation
     try {
-      for (const { kind } of VEHICLE_KINDS) {
-        await warm.yieldFrame(`Bot ${kind} setup`)
+      for (const { kind, poses } of fleet) {
+        const key = (look: Look) => `bot:${kind}:${look.name}`
+        if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
         if (!current()) break
-        const vehicle = this.reserve.get(kind) ?? this.takeParked(kind) ?? createVehicle(this.game, this.terrain, kind, this.game.camera.position)
-        vehicle.isLocal = false
-        vehicle.setParked(true)
+        let vehicle = this.reserve.get(kind)
+        if (!vehicle) {
+          await warm.yieldFrame(`Bot ${kind} setup`)
+          if (!current()) break
+          vehicle = this.takeParked(kind) ?? createVehicle(this.game, this.terrain, kind, this.game.camera.position)
+          vehicle.isLocal = false
+          vehicle.setParked(true)
+          this.reserve.set(kind, vehicle)
+        }
         try {
-          if (vehicle instanceof MiraBuggy && !(await vehicle.waitForCoveredBody())) continue
-          for (const look of kind === 'jet' ? jetLooks : looks) {
+          if (vehicle instanceof MiraBuggy && !vehicle.bodyReady) {
+            const body = vehicle.waitForCoveredBody()
+            const ready = await (warm.wait ? warm.wait(body) : body)
+            if (!current()) break
+            if (!ready) continue
+          }
+          for (const look of poses) {
+            const lookKey = key(look)
+            if (warm.prepared?.(lookKey)) continue
             await warm.yieldFrame(`Bot ${kind} ${look.name}`)
             if (!current()) break
             try {
-              this.draw(vehicle, look, warm)
+              const model = vehicle
+              coverPose(warm, lookKey, model, draw => {
+                if (!current()) return
+                try { this.draw(model, look, { ...warm, draw }, lookKey) }
+                finally { if (warm.stage && current()) this.reset(model) }
+              })
             } catch (error) {
               recordEntryWarmIssue('Bot warm draw failed')
               console.warn('Covered bot draw failed', kind, look.name, error)
             }
           }
         } finally {
-          if (!current()) { if (this.reserve.get(kind) === vehicle) this.reserve.delete(kind); vehicle.dispose() }
-          else {
-            try {
-              this.reset(vehicle)
-              // The kind's reserve if it has none yet; otherwise lent out as before.
-              if (!this.reserve.has(kind)) this.reserve.set(kind, vehicle)
-              else if (this.reserve.get(kind) !== vehicle) this.park(vehicle, -Infinity)
-            } catch (error) {
-              if (this.reserve.get(kind) === vehicle) this.reserve.delete(kind)
-              vehicle.dispose()
-              throw error
-            }
-          }
+          if (!this.disposed) this.reset(vehicle)
         }
+        if (!current()) break
       }
     } finally {
       this.running = false
     }
   }
 
-  private draw(vehicle: Vehicle, look: Look, warm: CoveredWarm): void {
+  private draw(vehicle: Vehicle, look: Look, warm: CoveredWarm, lookKey?: string): void {
     const camera = this.game.camera
     const pos = vehicle.object.position, sc = vehicle.object.scale
     const px = pos.x, py = pos.y, pz = pos.z, sx = sc.x, sy = sc.y, sz = sc.z
@@ -261,7 +283,7 @@ export class BotRenderWarm {
           }
         })
       }
-      const draw = () => warm.draw(vehicle.kind, vehicle.object)
+      const draw = () => warm.draw(vehicle.kind, vehicle.object, lookKey)
       if (look.distance === near.distance) {
         const record = () => drawCoveredShowroom(vehicle.object, this.game.scene, camera, draw)
         if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(record)
@@ -282,12 +304,14 @@ export class BotRenderWarm {
   }
 
   /** Include the distant plain models when the destination target needs their pipelines too. */
-  drawReliefFleet(allLooks: boolean, submit: () => void): void {
+  drawReliefFleet(allLooks: boolean, submit: (roots: readonly Object3D[]) => void): void {
     // Each kind's reserve, else a parked model of it.
     const actors = VEHICLE_KINDS.map(({ kind }) => this.reserve.get(kind) ?? this.parked.get(kind)?.[0]?.vehicle).filter((v): v is Vehicle => !!v)
-    if (!actors.length) { submit(); return }
+    if (!actors.length) { submit([]); return }
+    const roots = actors.map(vehicle => vehicle.object)
+    const jetRoots = actors.filter(vehicle => vehicle instanceof Jet).map(vehicle => vehicle.object)
     const drawPose = (index: number, pose: Look, jetOnly: boolean): void => {
-      if (index === actors.length) { submit(); return }
+      if (index === actors.length) { submit(jetOnly ? jetRoots : roots); return }
       const vehicle = actors[index]
       const next = () => drawPose(index + 1, pose, jetOnly)
       if (jetOnly && !(vehicle instanceof Jet)) next()
@@ -319,12 +343,12 @@ export class BotRenderWarm {
   dispose(): void {
     this.disposed = true
     this.disposeParked()
+    for (const vehicle of this.reserve.values()) vehicle.dispose()
+    this.reserve.clear()
   }
 
   private disposeParked(): void {
     for (const entries of this.parked.values()) for (const { vehicle } of entries) vehicle.dispose()
     this.parked.clear()
-    for (const vehicle of this.reserve.values()) vehicle.dispose()
-    this.reserve.clear()
   }
 }

@@ -305,7 +305,8 @@ export class ImpactFx {
     if (this.level !== Number(graphicsLevel.value)) this.rebuild()
     this.clock += Math.min(0.1, dt)
     this.sparks.flush()
-    this.sparks.clock.value = this.clock; this.flash.clock.value = this.clock; this.debris.clock.value = this.clock; this.scorch.clock.value = this.clock
+    this.sparks.clock.value = this.clock; this.flash.clock.value = this.clock; this.debris.clock.value = this.clock
+    this.scorch.update(this.clock)
     this.light.update(dt)
   }
 
