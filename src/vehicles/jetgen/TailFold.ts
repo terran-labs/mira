@@ -196,7 +196,8 @@ export class TailFold {
     // is nothing to cast one, and in flight the body's shadow carries the shape.
     // The meshes carry no name, like the jet's other control surfaces: the shared vehicle shading
     // keys a material by its mesh's name, and a name here would give each part one of its own.
-    const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material) => { const m = new THREE.Mesh(geometry, material); m.castShadow = false; return m }
+    // Like the hull it folds from, the ring takes shadows (glow and glass do not); it casts none.
+    const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material) => { const m = new THREE.Mesh(geometry, material); m.castShadow = false; m.receiveShadow = material !== materials.glow && material !== materials.glass; return m }
     const still = (name: string) => { const group = new THREE.Group(); group.name = name; group.matrixAutoUpdate = false; this.object.add(group); return group }
 
     // Bars: each panel is built in two halves, by the Builder call the design makes for the whole.

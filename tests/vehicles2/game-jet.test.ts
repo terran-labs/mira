@@ -199,6 +199,17 @@ describe('Mk2 moving parts and thrusters', () => {
     jet.dispose(); jetArticulation.value = saved
   })
 
+  it('lets the batched moving parts receive shadows as the parts they replace did', () => {
+    const jet = new GameJet(), controls = new THREE.Vector3()
+    jet.update(1, .5, controls.set(0, 0, 0))
+    const batches: THREE.Mesh[] = []
+    jet.near.object.traverse(o => { if (o instanceof THREE.Mesh && /^jet-.*-batch$/.test(o.name)) batches.push(o) })
+    expect(batches.length).toBeGreaterThanOrEqual(3)
+    // Every batch holds hull, trim or metal parts (never glow or glass), which receive shadows.
+    expect(batches.filter(b => !b.receiveShadow).map(b => b.name)).toEqual([])
+    jet.dispose()
+  })
+
   it('walls every thruster off from the inside of the hull', () => {
     const b = new Builder(.6, true, true); new GameJet().design.build(b)
     const opaque = new THREE.Group(), front = new THREE.MeshBasicMaterial()

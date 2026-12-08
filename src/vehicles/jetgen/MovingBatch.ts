@@ -66,6 +66,8 @@ export class MovingBatch {
     this.norDst = this.norAttr.array as Float32Array
     this.mesh = new THREE.Mesh(geometry, sources[0].material); this.mesh.name = name
     this.mesh.castShadow = sources.some(o => o.castShadow)
+    // As the parts did before they were batched (NextJet: everything but glow and glass).
+    this.mesh.receiveShadow = sources.some(o => o.receiveShadow)
     // The parts move inside one buffer, so a bounding sphere taken now would go stale.
     this.mesh.frustumCulled = false
     root.add(this.mesh)

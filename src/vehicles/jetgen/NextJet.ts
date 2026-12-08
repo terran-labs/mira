@@ -133,7 +133,8 @@ export class NextJet {
         // A slice of a cone, opened out along +Z from the lip and shaped to the nozzle's outline.
         const g = this.own(new THREE.CylinderGeometry(PETAL.exit, 1, length, Math.max(4, Math.round(10 * this.detail)), 1, true, centre - arc / 2, arc))
         g.rotateX(Math.PI / 2); g.translate(0, 0, length / 2); g.scale(halfWidth, halfHeight, 1); g.translate(-px, -py, 0)
-        const mesh = new THREE.Mesh(g, this.petal); mesh.castShadow = false; group.add(mesh)
+        // Like the hull round it, a moving part takes shadows; it casts none of its own.
+        const mesh = new THREE.Mesh(g, this.petal); mesh.castShadow = false; mesh.receiveShadow = true; group.add(mesh)
         this.vanes.push({ group, axis, sign: 0 })
       }
       petal(Math.PI, 0, halfHeight, 'x'); petal(0, 0, -halfHeight, 'x'); petal(Math.PI / 2, halfWidth, 0, 'y'); petal(Math.PI * 1.5, -halfWidth, 0, 'y')
@@ -144,7 +145,7 @@ export class NextJet {
         const group = new THREE.Group(); group.position.set(n.x, n.y, n.z); this.object.add(group)
         const g = this.own(new THREE.CylinderGeometry(n.r * COLLAR.exit, n.r * 1.05, COLLAR.reach + .015, Math.max(6, Math.round(14 * this.detail)), 1, true))
         g.rotateX(Math.PI / 2); g.translate(0, 0, (COLLAR.reach - .015) / 2)
-        const mesh = new THREE.Mesh(g, this.petal); mesh.castShadow = false; group.add(mesh)
+        const mesh = new THREE.Mesh(g, this.petal); mesh.castShadow = false; mesh.receiveShadow = true; group.add(mesh)
         this.pods.push({ group, side: Math.sign(n.x) })
       }
       this.setVector(0, 0)
@@ -153,7 +154,7 @@ export class NextJet {
       const a = new THREE.Vector3(...f.a), axis = new THREE.Vector3(...f.b).sub(a).normalize()
       const group = new THREE.Group(); group.position.copy(a); this.object.add(group)
       f.geometry.translate(-a.x, -a.y, -a.z)
-      const mesh = new THREE.Mesh(this.own(f.geometry), this.materials[f.mat]); mesh.castShadow = false; group.add(mesh)
+      const mesh = new THREE.Mesh(this.own(f.geometry), this.materials[f.mat]); mesh.castShadow = false; mesh.receiveShadow = f.mat !== 'glow' && f.mat !== 'glass'; group.add(mesh)
       // The trailing edge lies toward +Z of the hinge, so turning about the hinge moves it along this.
       this.flaps.push({ group, axis, normal: new THREE.Vector3().crossVectors(axis, new THREE.Vector3(0, 0, 1)).normalize(), side: Math.sign((f.a[0] + f.b[0]) / 2) })
     }
@@ -236,7 +237,7 @@ export class NextJet {
     const [hx, hy, hz] = spec.hinge, total = hy - (GROUND_Y + .042), upper = total * .62, travel = total - upper
     const { paint, chrome, dark } = this.materials
     const pivot = new THREE.Group(); pivot.position.set(hx, hy, hz); this.gear.add(pivot)
-    const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D) => { const o = new THREE.Mesh(this.own(g), m); o.castShadow = false; parent.add(o); return o }
+    const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D) => { const o = new THREE.Mesh(this.own(g), m); o.castShadow = false; o.receiveShadow = m !== this.materials.glow && m !== this.materials.glass; parent.add(o); return o }
     // Small fittings need few sides even in the close view; keep their articulation.
     const radial = Math.max(4, Math.round(8 * Math.min(1, this.detail)))
     const latitude = Math.max(2, Math.round(4 * Math.min(1, this.detail)))
