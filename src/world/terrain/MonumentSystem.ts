@@ -151,7 +151,7 @@ export class Monument implements System {
     const vMonVert = vec3(
       invHermite(positionView.length(), 70, 1 / 70),
       hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72),
-      mix(float(1 / 2.3), float(1).div(this.finish.y.max(0.01)), archV),
+      mix(float(1 / 2.3), this.finish.y, archV),
     ).toVarying('vMonVert')
     const fineFade = vMonVert.x, groundAO = vMonVert.y, invSpacing = vMonVert.z
     const mottleFine = Fn(() => {
@@ -440,7 +440,7 @@ export class Monument implements System {
     this.group.visible = true
 
     const finish = architectureFinish(this.sampler.data.settings.look)
-    this.finish.value.set(finish.polish, finish.courseHeight, finish.rake, finish.patina)
+    this.finish.value.set(finish.polish, 1 / Math.max(finish.courseHeight, 0.01), finish.rake, finish.patina)
     this.archLamp.value.setHex(finish.lamp)
     const accentKind = m ? m.kind : (archs[0]?.look ?? 0)
     this.accent.setHex(MONUMENT_ACCENT_HEX[accentKind] ?? 0x48e8d8)

@@ -98,7 +98,6 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   const invHermite = (x: Node, e1: number | Node, invSpan: number | Node): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpan))
   const drawnReachShared = reachScale.mul(reach).toVar()
-  const invReachBand = float(5).div(drawnReachShared.max(1e-4)).toVar()
   // Keep fireflies in the draw list by day (zero-size quads, precompiled pipeline) while
   // skipping wander trig, the 6-vehicle scare loop, and blink math on daytime vertices,
   // empty treadmill cells, un-emerged dusk flies, storm-grounded flies, and out-of-reach cells.
@@ -185,7 +184,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
         const t = time
         const emerge = hermite(f.night, h4Half, 2)
         const dist = distSq.sqrt().toVar()
-        const inReach = invHermite(dist, goneAt.sub(drawnReachShared.mul(0.2)), invReachBand)
+        const inReach = invHermite(dist, goneAt.sub(drawnReachShared.mul(0.2)), float(5).div(drawnReachShared.max(1e-4)))
         const flying = invHermite(fract(turn.mul(5.39)), f.out, 1 / 0.06)
         const shown = emerge.mul(inReach).mul(flying).toVar()
         If(shown.greaterThan(0.001), () => {
