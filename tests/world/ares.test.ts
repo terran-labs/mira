@@ -13,7 +13,9 @@ import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdenti
 import { generatedWorldName, worldName } from '../../src/world/worldName'
 import { PLANET_LORE } from '../../src/world/planetFacts'
 import { LOOK_NAMES, PALETTES, paletteFor } from '../../src/world/terrain/palettes'
-import { SKY_PRESETS } from '../../src/world/sky/presets'
+import { applySkyPreset, SKY_PRESETS, SKY_PRESET_NAMES } from '../../src/world/sky/presets'
+import { currentSkyParams, skyBlueSunset } from '../../src/world/sky/skyParams'
+import { params } from '../../shared/params'
 import { ICE_BLUE, blueShare, glowTint, luminance, twilightTint, type SkyParams } from '../../src/world/sky/skyMath'
 import { CAPTURED_MOONLETS, moonletCount } from '../../src/world/sky/ephemeris'
 import { BIOME_LOOKS } from '../../src/fx/post/looks'
@@ -90,6 +92,24 @@ describe('its name', () => {
 describe('blue sunsets', () => {
   const dusty = sky(SKY_PRESETS['Mars blue'])
   const warm = { ...dusty, blueSunset: 0 }
+
+  it('restores the selected sky after Mars blue and preserves a custom value on read', () => {
+    const saved = params.snapshot('world')
+    try {
+      for (const name of SKY_PRESET_NAMES) {
+        if (name === 'Mars blue') continue
+        applySkyPreset('Mars blue')
+        expect(currentSkyParams().blueSunset).toBe(1)
+        applySkyPreset(name)
+        expect(currentSkyParams().blueSunset, name).toBe(0)
+      }
+      params.set(skyBlueSunset.def.id, 0.45)
+      expect(currentSkyParams().blueSunset).toBeCloseTo(0.45)
+      expect(skyBlueSunset.value).toBeCloseTo(0.45)
+    } finally {
+      params.applySnapshot(saved)
+    }
+  })
 
   it('are on for Ares IV and for no other world', () => {
     expect(ares.values['sky.blueSunset']).toBe(1)
