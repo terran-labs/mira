@@ -74,9 +74,14 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
         ]
         for (const [tap, td, wx, wy] of taps) {
           const tapDistance = getViewPosition(tap, td, projInv).length()
-          const compatible = invHermite(abs(tapDistance.sub(distance)).mul(invDistance), 0.2, 1 / 0.15)
-          const weight = wx.mul(wy).mul(compatible).toVar()
-          sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
+          const relDiff = abs(tapDistance.sub(distance)).mul(invDistance).toVar()
+          // Skip Hermite on smooth surfaces (relDiff <= 0.05 => 1) and skip volume texture fetch on depth jumps (relDiff >= 0.2 => 0).
+          If(relDiff.lessThan(0.2), () => {
+            const compatible = float(1).toVar()
+            If(relDiff.greaterThan(0.05), () => { compatible.assign(invHermite(relDiff, 0.2, 1 / 0.15)) })
+            const weight = wx.mul(wy).mul(compatible).toVar()
+            sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
+          })
         }
         // The volume is premultiplied: fade its colour and opacity together so submersion
         // cannot leave a bright cloud painted over the water fog.
@@ -242,7 +247,10 @@ export function cloudVolume(
         const approx = oct1.add(0.25).toVar()
         If(approx.greaterThan(threshold), () => {
           const layer = layerAt()
-          result.assign(hermite(approx, threshold, 12.5).mul(layer).mul(density))
+          const da = approx.sub(threshold).toVar()
+          const ah = float(1).toVar()
+          If(da.lessThan(0.08), () => { ah.assign(hermite(da, 0, 12.5)) })
+          result.assign(ah.mul(layer).mul(density))
         })
       }).Else(() => {
         // Exact early-out: octaves 2 + 3 sum to at most 0.5, so empty air skips both octaves.
@@ -256,7 +264,10 @@ export function cloudVolume(
               const layer = layerAt()
               // Sparse coverage must survive integration along a long, grazing ray: a low
               // threshold can fill most of the sky even when each individual sample is sparse.
-              result.assign(hermite(field, threshold, 12.5).mul(layer).mul(density))
+              const df = field.sub(threshold).toVar()
+              const fh = float(1).toVar()
+              If(df.lessThan(0.08), () => { fh.assign(hermite(df, 0, 12.5)) })
+              result.assign(fh.mul(layer).mul(density))
             })
           })
         })
@@ -332,7 +343,14 @@ export function cloudVolume(
         const invSqrtG = inverseSqrt(gDen).toVar()
         const phase = float(0.6975).mul(invSqrtG).mul(invSqrtG).mul(invSqrtG).min(8)
         const air = source.clouds.haze
-        const band = invHermite(direction.y, SKY_HAZE_TOP, 1 / (SKY_HAZE_TOP * 0.65)).toVar()
+        const band = float(0).toVar()
+        If(direction.y.lessThan(SKY_HAZE_TOP), () => {
+          If(direction.y.greaterThan(SKY_HAZE_TOP * 0.35), () => {
+            band.assign(invHermite(direction.y, SKY_HAZE_TOP, 1 / (SKY_HAZE_TOP * 0.65)))
+          }).Else(() => {
+            band.assign(1)
+          })
+        })
         const hasHaze = (air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)).toVar()
         // Skip horizon haze colour, optical depth, and per-step exp() across the upper sky dome and airless worlds.
         const hazeColour = vec3(ambient).toVar()

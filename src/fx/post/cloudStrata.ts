@@ -152,7 +152,11 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
           const weight = float(0).toVar()
           If(sky0.and(td.greaterThanEqual(0.99995)), () => { weight.assign(1) }).Else(() => {
             const tapDistance = getViewPosition(tap, td, projInv).length()
-            weight.assign(invHermite(abs(tapDistance.sub(distance)).mul(invDistance), 0.3, 2.5))
+            const relDiff = abs(tapDistance.sub(distance)).mul(invDistance).toVar()
+            If(relDiff.lessThan(0.7), () => {
+              If(relDiff.greaterThan(0.3), () => { weight.assign(invHermite(relDiff, 0.3, 2.5)) })
+                .Else(() => { weight.assign(1) })
+            })
           })
           sum.addAssign(cloud.mul(weight)); weights.addAssign(weight)
         }

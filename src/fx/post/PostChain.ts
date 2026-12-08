@@ -1465,10 +1465,13 @@ export class PostChain {
       // not count), wobble where this pixel reads from. One extra tap; strength follows heat.
       If(u.heat.greaterThan(0.001), () => {
         const below = color.sample(p.add(vec2(0, 0.025))).rgb.mul(u.exposure).toVar()
-        // Skip redHot Hermite, orange division, and three full-res sines on the ~95% of volcanic pixels not above lava.
-        If(below.r.greaterThan(0.6), () => {
-          const redHot = hermite(below.r, 0.6, 1 / 1.6).toVar()
-          const orange = hermite(below.r.sub(below.b).div(below.r.add(0.001)), 0.25, 1 / 0.35)
+        // Skip redHot Hermite, orange division, and three full-res sines on the ~95% of volcanic pixels not above orange lava.
+        If(below.r.greaterThan(0.6).and(below.r.mul(0.75).sub(below.b).greaterThan(0.00025)), () => {
+          const redHot = float(1).toVar()
+          If(below.r.lessThan(2.2), () => { redHot.assign(hermite(below.r, 0.6, 1 / 1.6)) })
+          const oFrac = below.r.sub(below.b).div(below.r.add(0.001)).toVar()
+          const orange = float(1).toVar()
+          If(oFrac.lessThan(0.6), () => { orange.assign(hermite(oFrac, 0.25, 1 / 0.35)) })
           const hot = redHot.mul(orange).toVar()
           If(hot.greaterThan(0.001), () => {
             const t = u.time
@@ -1499,7 +1502,9 @@ export class PostChain {
         const edgeLo = max(float(0.0312), lMax.mul(0.125)).toVar()
         // Skip edge orientation and blending math on flat sky/ground pixels (~75% of screen).
         If(range.greaterThan(edgeLo), () => {
-          const edge = smoothstep(edgeLo, max(float(0.0625), lMax.mul(0.25)), range)
+          const edgeHi = max(float(0.0625), lMax.mul(0.25)).toVar()
+          const edge = float(1).toVar()
+          If(range.lessThan(edgeHi), () => { edge.assign(smoothstep(edgeLo, edgeHi, range)) })
           const horiz = abs(lN.add(lS).sub(lM.mul(2)))
           const vert = abs(lW.add(lE).sub(lM.mul(2)))
           const avgH = cW.add(cE).mul(0.5)
@@ -2133,7 +2138,9 @@ export class PostChain {
         const q = p.sub(0.5).mul(vec2(max(u.aspect, 1).mul(0.62), 1)).toVar()
         const q2 = dot(q, q).toVar()
         If(q2.greaterThan(0.32 * 0.32), () => {
-          cX.mulAssign(float(1).sub(u.vignette.mul(hermite(q2.sqrt(), 0.32, 1 / 0.58))))
+          const vMask = float(1).toVar()
+          If(q2.lessThan(0.9 * 0.9), () => { vMask.assign(hermite(q2.sqrt(), 0.32, 1 / 0.58)) })
+          cX.mulAssign(float(1).sub(u.vignette.mul(vMask)))
         })
       })
       // Grain: a dither everywhere (no banding in the sky) and a little more in the midtones.
