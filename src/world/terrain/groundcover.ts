@@ -33,9 +33,10 @@ import { forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, renderGroup, sin, texture, time, uniform,
-  varying, vec2, vec3, vec4,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, renderGroup, sin, storage, texture, time, uint,
+  uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex,
 } from 'three/tsl'
+import { markRange } from '../../fx/updateRanges'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
@@ -395,8 +396,21 @@ class Batch {
     G[k4] = sG[s4]; G[k4 + 1] = sG[s4 + 1]; G[k4 + 2] = sG[s4 + 2]; G[k4 + 3] = sG[s4 + 3]
   }
 
+  /**
+   * Set when every batch is drawn by one MergedCover: this batch's own mesh is then never drawn
+   * or uploaded, and each pass's plants are handed to the merged draw instead.
+   */
+  merged: ((batch: Batch) => void) | null = null
+
+  /** Whether the layer is shown (Layer.visible). */
+  get shown(): boolean { return this.layerVisible }
+
+  /** The shape this batch draws (its vertices, colours and aShape). */
+  get shape(): THREE.BufferGeometry { return this.geometry }
+
   setLayerVisible(on: boolean): void {
     this.layerVisible = on
+    if (this.merged) return
     this.mesh.visible = on && this.geometry.instanceCount > 0
   }
 
@@ -404,6 +418,7 @@ class Batch {
   end(): void {
     const count = this.k
     this.geometry.instanceCount = count
+    if (this.merged) { this.merged(this); return }
     this.mesh.visible = this.layerVisible && count > 0
     if (count === 0 && this.lastCount === 0) return
     const first = this.lastCount < 0
@@ -422,6 +437,201 @@ class Batch {
   get drawn(): number { return this.geometry.instanceCount }
 
   dispose(): void { this.geometry.dispose() }
+}
+
+/**
+ * Whether a renderer can draw the cover merged: WebGPU (the WebGL fallback mirrors storage buffers
+ * in textures that partial updates do not refresh) with storage buffers in the vertex stage.
+ */
+export function coverMergeSupported(renderer: { backend?: unknown }): boolean {
+  const backend = renderer.backend as { isWebGPUBackend?: boolean; device?: { limits?: Record<string, number> } } | undefined
+  if (!backend?.isWebGPUBackend) return false
+  const limits = backend.device?.limits
+  if (!limits) return false
+  const vertexStage = limits.maxStorageBuffersInVertexStage
+  return (limits.maxStorageBuffersPerShaderStage ?? 0) >= 2 && (vertexStage === undefined || vertexStage >= 2)
+}
+
+/** Most batches one MergedCover draws: the number of shapes, full and far, of every plant layer of a world. A power of two (the row search halves it). */
+export const MAX_COVER_GROUPS = 32
+/** Floats per plant in the merged plant buffer: origin, param, tint and ground, a vec4 each. */
+const PLANT_FLOATS = 16
+/** Floats per shape vertex in the merged shape buffer: position, colour and aShape, a vec4 each. */
+const SHAPE_FLOATS = 12
+
+/**
+ * Every plant batch of a world in one draw call instead of one per shape: 12 to 17 draws a frame
+ * on the cover's worlds, each costing about 0.2 ms on a phone GPU (measured on a Pixel 11 Pro).
+ *
+ * Instancing draws every instance with the same vertices, so plants of different shapes cannot
+ * share an instanced draw. This one is not instanced: it draws, as one run of vertices, each
+ * batch's plants in turn, each plant as its shape's vertices. A table row per batch (its first
+ * vertex in the run, its first plant in the plant buffer, its shape's vertex count and first
+ * vertex in the shape buffer, and its layer's reach terms) lets the vertex shader find, from
+ * the vertex's index alone, the plant and the shape vertex it draws. The material reads the very
+ * numbers the instanced draws read from their attributes (attributeInputs), so it draws the same
+ * plants, vertex for vertex, as the batches would have.
+ *
+ * Each batch owns a fixed range of the plant buffer, as many plants as it has room for; when a
+ * layer rewrites a batch its plants are copied there and only that range is uploaded, in one
+ * write where the batches drew four. The shapes are uploaded once.
+ */
+export class MergedCover {
+  readonly mesh: THREE.Mesh
+  private readonly geometry = new THREE.BufferGeometry()
+  private readonly batches: Batch[]
+  private readonly plantAt: Int32Array
+  private readonly verts: Int32Array
+  private readonly shapeAt: Int32Array
+  /** Plants each batch had in the table last written (-1 before the first). */
+  private readonly counted: Int32Array
+  private readonly plants: THREE.StorageBufferAttribute
+  private readonly shapes: THREE.StorageBufferAttribute
+  private readonly rows: THREE.Vector4[]
+  private readonly material: THREE.MeshStandardNodeMaterial
+
+  constructor(entries: readonly { batch: Batch; shape: THREE.BufferGeometry; reach: number }[], look: TerrainMaterial | null, coverMap: THREE.Texture | null) {
+    if (entries.length > MAX_COVER_GROUPS) throw new Error(`a world's cover has ${entries.length} shapes; one draw holds ${MAX_COVER_GROUPS}`)
+    const n = entries.length
+    this.batches = entries.map((e) => e.batch)
+    this.plantAt = new Int32Array(n); this.verts = new Int32Array(n); this.shapeAt = new Int32Array(n)
+    this.counted = new Int32Array(n).fill(-1)
+    let plants = 0, shapeVerts = 0
+    for (let i = 0; i < n; i++) {
+      this.plantAt[i] = plants; plants += entries[i].batch.room
+      const g = entries[i].shape
+      this.verts[i] = g.index ? g.index.count : g.getAttribute('position').count
+      this.shapeAt[i] = shapeVerts; shapeVerts += this.verts[i]
+    }
+    this.plants = new THREE.StorageBufferAttribute(new Float32Array(Math.max(1, plants) * PLANT_FLOATS), 4)
+    this.plants.setUsage(THREE.StreamDrawUsage)
+    // Shapes: each vertex's position, colour and aShape, as the batch's draw reads them (a
+    // missing attribute reads as zero there too), indexed shapes written out triangle by triangle.
+    const shapeArr = new Float32Array(Math.max(1, shapeVerts) * SHAPE_FLOATS)
+    for (let i = 0; i < n; i++) {
+      const g = entries[i].shape, index = g.index
+      const pos = g.getAttribute('position'), col = g.getAttribute('color'), sh = g.getAttribute('aShape')
+      for (let v = 0; v < this.verts[i]; v++) {
+        const src = index ? index.getX(v) : v, o = (this.shapeAt[i] + v) * SHAPE_FLOATS
+        shapeArr[o] = pos.getX(src); shapeArr[o + 1] = pos.getY(src); shapeArr[o + 2] = pos.getZ(src)
+        if (col) { shapeArr[o + 4] = col.getX(src); shapeArr[o + 5] = col.getY(src); shapeArr[o + 6] = col.getZ(src) }
+        if (sh) { shapeArr[o + 8] = sh.getX(src); shapeArr[o + 9] = sh.getY(src); shapeArr[o + 10] = sh.getZ(src); shapeArr[o + 11] = sh.getW(src) }
+      }
+    }
+    this.shapes = new THREE.StorageBufferAttribute(shapeArr, 4)
+    // Rows: (first vertex, first plant, vertices per plant, first shape vertex); unused rows
+    // start past any vertex. Reach rows: the layer's reach terms, as attributeInputs makes them.
+    this.rows = Array.from({ length: MAX_COVER_GROUPS }, () => new THREE.Vector4(1e9, 0, 1, 0))
+    const reachRows = Array.from({ length: MAX_COVER_GROUPS }, (_, i) => {
+      const reach = i < n ? entries[i].reach : 1
+      return new THREE.Vector4(reach, 5 / reach, 1 / (0.47 * reach), 0)
+    })
+    // TSL's array elements are dynamically typed, as everywhere the shaders here index one.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rowsNode: any = uniformArray(this.rows, 'vec4')
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const reachNode: any = uniformArray(reachRows, 'vec4')
+    const plantNode = storage(this.plants, 'vec4', this.plants.count).toReadOnly()
+    const shapeNode = storage(this.shapes, 'vec4', this.shapes.count).toReadOnly()
+    // Which batch this vertex belongs to: the last row starting at or before it, by binary
+    // search (row starts never decrease; row 0 starts at 0). A batch with no plants starts where
+    // the next one does, so the next one is found.
+    const found = Fn(() => {
+      const at = float(vertexIndex).toVar()
+      const row = uint(0).toVar()
+      for (let step = MAX_COVER_GROUPS >> 1; step >= 1; step >>= 1) {
+        If(rowsNode.element(row.add(step)).x.lessThanEqual(at), () => { row.addAssign(step) })
+      }
+      return row
+    })().toVar()
+    const rowData = rowsNode.element(found).toVar()
+    const rel = vertexIndex.sub(uint(rowData.x)).toVar()
+    const per = uint(rowData.z).toVar()
+    const plantInRow = rel.div(per).toVar()
+    const plant = uint(rowData.y).add(plantInRow).mul(4).toVar()
+    const vertex = uint(rowData.w).add(rel.sub(plantInRow.mul(per))).mul(3).toVar()
+    const reachRow = reachNode.element(found).toVar()
+    const inputs: CoverInputs = {
+      origin: plantNode.element(plant).xyz as unknown as CoverV3,
+      param: plantNode.element(plant.add(1)) as unknown as CoverV4,
+      plantTint: plantNode.element(plant.add(2)).xyz as unknown as CoverV3,
+      groundAttr: plantNode.element(plant.add(3)) as unknown as CoverV4,
+      local: shapeNode.element(vertex).xyz as unknown as CoverV3,
+      baseColor: shapeNode.element(vertex.add(1)).xyz as unknown as CoverV3,
+      shape: shapeNode.element(vertex.add(2)) as unknown as CoverV4,
+      drawnReach: reachScale.mul(reachRow.x) as unknown as CoverF,
+      invBandReach: invReachScale.mul(reachRow.y) as unknown as CoverF,
+      invFarReach: invReachScale.mul(reachRow.z) as unknown as CoverF,
+    }
+    this.material = coverMaterialFrom(inputs, look, coverMap)
+    this.geometry.setDrawRange(0, 0)
+    this.mesh = new THREE.Mesh(this.geometry, this.material)
+    this.mesh.name = 'groundcover-merged'
+    this.mesh.visible = false
+    this.mesh.frustumCulled = false
+    this.mesh.matrixAutoUpdate = false
+    this.mesh.matrixWorldAutoUpdate = false
+    this.mesh.updateMatrix()
+    this.mesh.matrixWorld.copy(this.mesh.matrix)
+    for (let i = 0; i < n; i++) this.batches[i].merged = (batch) => this.take(i, batch)
+  }
+
+  /** Batch `i` was rewritten: copy its plants into its range and upload that. */
+  private take(i: number, batch: Batch): void {
+    const count = batch.drawn
+    if (count === 0) return
+    const P = this.plants.array as Float32Array, at = this.plantAt[i]
+    const O = batch.originArr, Q = batch.paramArr, T = batch.tintArr, G = batch.groundArr
+    for (let k = 0; k < count; k++) {
+      const o = (at + k) * PLANT_FLOATS, k3 = k * 3, k4 = k * 4
+      P[o] = O[k3]; P[o + 1] = O[k3 + 1]; P[o + 2] = O[k3 + 2]
+      P[o + 4] = Q[k4]; P[o + 5] = Q[k4 + 1]; P[o + 6] = Q[k4 + 2]; P[o + 7] = Q[k4 + 3]
+      P[o + 8] = T[k3]; P[o + 9] = T[k3 + 1]; P[o + 10] = T[k3 + 2]
+      P[o + 12] = G[k4]; P[o + 13] = G[k4 + 1]; P[o + 14] = G[k4 + 2]; P[o + 15] = G[k4 + 3]
+    }
+    markRange(this.plants, at * PLANT_FLOATS, count * PLANT_FLOATS)
+    this.plants.needsUpdate = true
+  }
+
+  /** Once a frame, after the layers: lay the batches' plants out in the vertex run. */
+  sync(): void {
+    const batches = this.batches
+    let changed = false
+    for (let i = 0; i < batches.length; i++) {
+      const b = batches[i], count = b.shown ? b.drawn : 0
+      if (count !== this.counted[i]) { this.counted[i] = count; changed = true }
+    }
+    if (!changed) return
+    let first = 0
+    for (let i = 0; i < batches.length; i++) {
+      this.rows[i].set(first, this.plantAt[i], this.verts[i], this.shapeAt[i])
+      first += this.counted[i] * this.verts[i]
+    }
+    this.geometry.setDrawRange(0, first)
+    this.mesh.visible = first > 0
+  }
+
+  /** Plants drawn, by batch, as they are in the plant buffer: for tests. */
+  plantsOf(i: number): Float32Array {
+    const at = this.plantAt[i] * PLANT_FLOATS
+    return (this.plants.array as Float32Array).subarray(at, at + this.counted[i] * PLANT_FLOATS)
+  }
+
+  /** The vertex shader's lookup, on the CPU: the batch, plant and shape vertex drawn at vertex `v`. For tests. */
+  locate(v: number): { row: number; plant: number; vertex: number } {
+    let row = 0
+    for (let step = MAX_COVER_GROUPS >> 1; step >= 1; step >>= 1) if (this.rows[row + step].x <= v) row += step
+    const r = this.rows[row], rel = v - r.x, k = Math.floor(rel / r.z)
+    return { row, plant: r.y + k, vertex: r.w + (rel - k * r.z) }
+  }
+
+  get drawnVertices(): number { return this.geometry.drawRange.count }
+
+  dispose(): void {
+    for (const b of this.batches) b.merged = null
+    this.geometry.dispose()
+    this.material.dispose()
+  }
 }
 
 class Layer {
@@ -596,6 +806,9 @@ class Layer {
   }
 
   get meshes(): THREE.Mesh[] { return this.batches.flatMap((b) => (b.far ? [b.near.mesh, b.far.mesh] : [b.near.mesh])) }
+
+  /** Every batch, full and far shapes, in drawing order. */
+  get allBatches(): Batch[] { return this.batches.flatMap((b) => (b.far ? [b.near, b.far] : [b.near])) }
 
   /**
    * Bring the slots toward the cells nearest the camera that they stand for, replanting
@@ -1439,14 +1652,43 @@ export function clumpAt(g: Ground, x: number, z: number, period: number, seed: n
 const glowScale = uniform(1).setGroup(renderGroup)
 
 /** Placement, wind and distance thinning in the vertex stage; colour, light and glow after. */
+/**
+ * Where the cover material reads a plant and its shape from: the per-plant instance attributes
+ * and the shape's own vertex attributes of one batch's instanced draw, or the shared buffers of
+ * the one draw that holds every batch (MergedCover). Also the three reach terms, constants of one
+ * layer's material or a row of the merged draw's table: the same numbers either way.
+ */
+type CoverV3 = ReturnType<typeof attribute<'vec3'>>
+type CoverV4 = ReturnType<typeof attribute<'vec4'>>
+const reachTerm = (x: number) => reachScale.mul(x)
+type CoverF = ReturnType<typeof reachTerm>
+interface CoverInputs {
+  origin: CoverV3; param: CoverV4; plantTint: CoverV3; groundAttr: CoverV4; local: CoverV3; baseColor: CoverV3; shape: CoverV4
+  drawnReach: CoverF; invBandReach: CoverF; invFarReach: CoverF
+}
+
+/** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
+function attributeInputs(reach: number): CoverInputs {
+  return {
+    origin: attribute<'vec3'>('aOrigin', 'vec3'),
+    param: attribute<'vec4'>('aParam', 'vec4'),
+    plantTint: attribute<'vec3'>('aPlantTint', 'vec3'),
+    groundAttr: attribute<'vec4'>('aGround', 'vec4'),
+    local: attribute<'vec3'>('position', 'vec3'),
+    baseColor: attribute<'vec3'>('color', 'vec3'),
+    shape: attribute<'vec4'>('aShape', 'vec4'),
+    drawnReach: reachScale.mul(reach),
+    invBandReach: invReachScale.mul(5 / reach),
+    invFarReach: invReachScale.mul(1 / (0.47 * reach)),
+  }
+}
+
 function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
-  const origin = attribute<'vec3'>('aOrigin', 'vec3')
-  const param = attribute<'vec4'>('aParam', 'vec4')
-  const plantTint = attribute<'vec3'>('aPlantTint', 'vec3')
-  const groundAttr = attribute<'vec4'>('aGround', 'vec4')
-  const local = attribute<'vec3'>('position', 'vec3')
-  const baseColor = attribute<'vec3'>('color', 'vec3')
-  const shape = attribute<'vec4'>('aShape', 'vec4')
+  return coverMaterialFrom(attributeInputs(reach), look, coverMap)
+}
+
+function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
+  const { origin, param, plantTint, groundAttr, local, baseColor, shape } = inputs
   const sway = shape.x
   const tintMix = shape.y
   const glow = shape.z
@@ -1458,9 +1700,7 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   const pick = fract(param.x.mul(1.37))
   // Half-space and wide-cone vertex cull BEFORE distance sqrt/smoothstep: collapse grass tufts
   // behind, outside the horizontal cone, or past goneAt to zero size (>60% of the 360-degree treadmill).
-  const drawnReach = reachScale.mul(reach)
-  const invBandReach = invReachScale.mul(5 / reach)
-  const invFarReach = invReachScale.mul(1 / (0.47 * reach))
+  const { drawnReach, invBandReach, invFarReach } = inputs
   const invShadeSpan = invReachScale.mul(1 / (0.45 * SHADE_REACH))
   const sizeDist = Fn(() => {
     const out = vec2(0, 0).toVar()
@@ -1783,6 +2023,8 @@ export class GroundCover implements System {
   private material: THREE.MeshStandardNodeMaterial[] = []
   /** The night life's one material (fireflies.ts), built with the first world that has any and kept. */
   private flyLook: THREE.SpriteNodeMaterial | null = null
+  /** Every plant layer drawn in one call (MergedCover), when mergeDraws is on; null otherwise. */
+  private merged: MergedCover | null = null
   private readonly scare = new FireflyScare()
   private amount = -1
   /** The sliders the planting was last done for: a change in any replants. */
@@ -1838,6 +2080,8 @@ export class GroundCover implements System {
     private readonly exposureOver: () => number = () => 1,
     private readonly look: TerrainMaterial | null = null,
     private readonly mushroomFootprints?: () => SceneryOccupancy | undefined,
+    /** Draw every plant layer in one call (MergedCover): on WebGPU where the vertex stage may read storage buffers (coverMergeSupported). */
+    private readonly mergeDraws = false,
   ) {
     this.group.name = 'groundcover'
     scene.add(this.group)
@@ -2009,9 +2253,21 @@ export class GroundCover implements System {
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
-      this.group.add(...layer.meshes)
+      if (!this.mergeDraws || spec.motes) this.group.add(...layer.meshes)
       return layer
     })
+    if (this.mergeDraws) {
+      const entries: { batch: Batch; shape: THREE.BufferGeometry; reach: number }[] = []
+      this.layers.forEach((layer, i) => {
+        if (layer.kind === 'motes') return
+        const spec = specs[i], reach = spec.n * spec.spacing * 0.5
+        for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach })
+      })
+      if (entries.length > 0) {
+        this.merged = new MergedCover(entries, this.look, this.coverTex)
+        this.group.add(this.merged.mesh)
+      }
+    }
     markStaticCurveTree(this.group)
     this.amount = groundCover.value
     this.plantedCover = groundCover.value
@@ -2077,6 +2333,15 @@ export class GroundCover implements System {
   private lastFootBlend = 0
 
   update(dt = 1 / 60): void {
+    this.updateLayers(dt)
+    // After every layer has written its batches this frame (and whatever the early returns skipped).
+    this.merged?.sync()
+  }
+
+  /** The merged draw, for tests and the lab. */
+  get mergedDraw(): MergedCover | null { return this.merged }
+
+  private updateLayers(dt: number): void {
     this.applyBudget()
     const blended = syncVegBlend()
     if (!(this.budget.density > 0)) { puddles.setDepth(0); return }
@@ -2311,6 +2576,10 @@ export class GroundCover implements System {
   }
 
   private disposeLayers(): void {
+    if (this.merged) {
+      this.group.remove(this.merged.mesh); retire(this.merged.mesh); this.merged.dispose()
+      this.merged = null
+    }
     for (const l of this.layers) {
       if (l.kind === 'motes') for (const mesh of l.meshes) unregisterAcrossWater(mesh)
       this.group.remove(...l.meshes); l.dispose(); retire(...l.meshes)

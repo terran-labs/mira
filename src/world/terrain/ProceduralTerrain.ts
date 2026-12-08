@@ -55,7 +55,7 @@ import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { materializationPointOf, spawnPointAt } from './spawn'
-import { GroundCover } from './groundcover'
+import { GroundCover, coverMergeSupported } from './groundcover'
 import { Grottos } from './Grottos'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
@@ -283,6 +283,7 @@ export class ProceduralTerrain implements Terrain {
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
       this.look,
       () => this.grottos.footprints,
+      coverMergeSupported(game.renderer),
     ), 'Ground cover')
     this.clip?.look.setCoverShade(this.look.coverShade)
     // Every vehicle in the scene (the player, bots and other players) marks its object
