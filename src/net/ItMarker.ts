@@ -13,7 +13,7 @@
  * the chase camera sees it above the car instead of on whoever is ahead (itMarkerRules.ts).
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, min, mix, normalView, positionViewDirection, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, float, min, mix, normalView, positionViewDirection, uniform, vec3, vec4 } from 'three/tsl'
 import type { Game, System } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
@@ -127,7 +127,8 @@ export function buildItMarkerMaterial() {
     If(part.lessThan(0.5), () => {
       // Gem: brightest in the middle of each facet and where it faces you, dark along the edges.
       const facing = normalView.dot(positionViewDirection).abs().toVar()
-      const centre = smoothstep(0, 1, min(mark.x, min(mark.y, mark.z)).mul(3))
+      const ct = min(mark.x, min(mark.y, mark.z)).mul(3).clamp(0, 1).toVar()
+      const centre = ct.mul(ct).mul(float(3).sub(ct.mul(2)))
       const glow = centre.mul(0.55).add(facing.mul(facing).mul(facing).mul(0.6)).mul(mark.w).clamp(0, 1).toVar()
       const invF = float(1).sub(facing).toVar()
       const gem = mix(vec3(GEM_EDGE.r, GEM_EDGE.g, GEM_EDGE.b), vec3(GEM_CORE.r, GEM_CORE.g, GEM_CORE.b), glow.mul(glow))
@@ -143,7 +144,8 @@ export function buildItMarkerMaterial() {
       If(beam.greaterThan(0.001), () => {
         const facing = normalView.dot(positionViewDirection).abs().toVar()
         const along = mark.y
-        const beamAlpha = facing.mul(facing.sqrt()).mul(smoothstep(0, 0.006, along)).mul(float(1).sub(along).pow(2.2)).mul(0.85).mul(beam)
+        const bt = along.mul(1 / 0.006).clamp(0, 1).toVar()
+        const beamAlpha = facing.mul(facing.sqrt()).mul(bt.mul(bt).mul(float(3).sub(bt.mul(2)))).mul(float(1).sub(along).pow(2.2)).mul(0.85).mul(beam)
         out.assign(vec4(BEAM.r, BEAM.g, BEAM.b, beamAlpha))
       })
     })
