@@ -352,24 +352,40 @@ function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
       If(dRatio2.lessThan(float(1)), () => {
         const invDist = inverseSqrt(max(distSq, float(1e-10))).toVar() as N
         const l = toLamp.mul(invDist).toVar() as N
-        const spot = smoothstep(lampA.w, float(1), dot(l.negate(), axisA.xyz)).toVar() as N
-        If(spot.greaterThan(0.001), () => {
-          // A rising slope can face the lamp even above its elevation.
-          const facing = max(l.y.sub(l.x.mul(slope.x)).sub(l.z.mul(slope.y)).mul(inverseSqrt(slope.x.mul(slope.x).add(1).add(slope.y.mul(slope.y)))), float(0)) as N
-          const cutBase = clamp(float(1).sub(dRatio2.mul(dRatio2)), 0, 1).toVar() as N
-          const cutoff = cutBase.mul(cutBase) as N
-          // decay 1, as the player's own spots: a linear fall with distance.
-          // Skip underwater grazing gain and both smoothsteps on dry-land pools (slope.z <= 1).
-          const rangeGain = float(1).toVar() as N
-          If(slope.z.greaterThan(1.001), () => {
-            const farT = clamp(distSq.mul(invDist).sub(3).mul(1 / 9), 0, 1).toVar() as N
-            const far = farT.mul(farT).mul(float(3).sub(farT.mul(2)))
-            const depthT = clamp(slope.z.sub(1).mul(4), 0, 1).toVar() as N
-            const depthMix = depthT.mul(depthT).mul(float(3).sub(depthT.mul(2)))
-            rangeGain.assign(mix(float(1), slope.z, far).pow2().mul(mix(float(1), under, depthMix)))
+        const cosAng = dot(l.negate(), axisA.xyz).toVar() as N
+        // Skip smoothstep division and slope inverseSqrt on bounding-quad corners outside the cone.
+        If(cosAng.greaterThan(lampA.w), () => {
+          const facingNum = l.y.sub(l.x.mul(slope.x)).sub(l.z.mul(slope.y)).toVar() as N
+          If(facingNum.greaterThan(0), () => {
+            const spot = smoothstep(lampA.w, float(1), cosAng) as N
+            // A rising slope can face the lamp even above its elevation.
+            const facing = facingNum.mul(inverseSqrt(slope.x.mul(slope.x).add(1).add(slope.y.mul(slope.y)))) as N
+            const cutBase = float(1).sub(dRatio2.mul(dRatio2)).toVar() as N
+            const cutoff = cutBase.mul(cutBase) as N
+            // decay 1, as the player's own spots: a linear fall with distance.
+            // Skip underwater grazing gain and both smoothsteps on dry-land pools (slope.z <= 1).
+            const rangeGain = float(1).toVar() as N
+            If(slope.z.greaterThan(1.001), () => {
+              const dist = distSq.mul(invDist).toVar() as N
+              const far = float(0).toVar() as N
+              If(dist.greaterThan(3), () => {
+                If(dist.lessThan(12), () => {
+                  const farT = dist.sub(3).mul(1 / 9).toVar() as N
+                  far.assign(farT.mul(farT).mul(float(3).sub(farT.mul(2))))
+                }).Else(() => {
+                  far.assign(1)
+                })
+              })
+              const depthMix = float(1).toVar() as N
+              If(slope.z.lessThan(1.25), () => {
+                const depthT = slope.z.sub(1).mul(4).toVar() as N
+                depthMix.assign(depthT.mul(depthT).mul(float(3).sub(depthT.mul(2))))
+              })
+              rangeGain.assign(mix(float(1), slope.z, far).pow2().mul(mix(float(1), under, depthMix)))
+            })
+            const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(rangeGain).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
+            out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
           })
-          const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(rangeGain).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
-          out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
         })
       })
     })
