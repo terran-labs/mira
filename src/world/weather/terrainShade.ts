@@ -149,6 +149,12 @@ const LAND_EDGE_INV_SPAN = 1 / (LAND_EDGE_TO - LAND_EDGE_FROM)
 /** The shadow now from a texel: x its top, y its edge field. Both change evenly between two sweeps, so the mix is where the shadow is. */
 const landCellNow = (cell: N): N => mix(cell.rg, cell.ba, landBlend)
 
+/** The fog and sky use the same interpolated shadow height from one packed texel. */
+export function terrainShadeCeiling(map: N, uv: N): N {
+  const cell = map.sample(uv).level(float(0)).toVar()
+  return mix(cell.r, cell.b, landBlend)
+}
+
 /** The land shadow's strength now, 0 when off: a uniform for a shader to skip the lookup with. */
 export const landShadowNow: N = landAmount
 /**
@@ -465,8 +471,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
     map,
     invSize,
     ceiling(world: N): N {
-      const cell = map.sample(world.xz.mul(invSize).add(0.5)).level(float(0))
-      return mix(cell.r, cell.b, landBlend)
+      return terrainShadeCeiling(map, world.xz.mul(invSize).add(0.5))
     },
     get sweeps() { return sweeps },
     get state() { return { data, blend, sweeping: stage > 0, work: spent } },

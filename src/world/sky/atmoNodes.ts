@@ -10,6 +10,7 @@
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
 import { Break, Fn, If, Loop, abs, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
+import { terrainShadeCeiling } from '../weather/terrainShade'
 
 type N = any // TSL node
 
@@ -150,8 +151,8 @@ export function spaceSunCrisp(setting: number, air: number): number {
 export const spaceSunU: N = liveU(0, () => atmoShade.crisp)
 
 /**
- * Hand the shader the world's terrain shade and weather map (their textures: red is the
- * shadow's top and the cloud cover). A swap of textures, never a shader build. Null for none.
+ * Hand the shader the world's packed terrain shade and cloud cover maps.
+ * A swap of textures, never a shader build. Null for none.
  */
 export function setAtmoShadeMaps(shade: DataTexture | null, weather: DataTexture | null): void {
   const s = shade ?? blankHalf, w = weather ?? blankByte
@@ -257,7 +258,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
             // Arc length on the sphere is distance on the tile (shaftTile).
             const k = select(flat.greaterThan(1e-4), R.mul(atan(flat.div(py))).div(max(flat, 1e-4)), float(0.0)).toVar() as N
             const xz = vec2(shadeU.z.add(px.mul(k)), shadeU.w.add(pz.mul(k))).toVar() as N
-            const ceiling = shadeNode.sample(xz.mul(shadeU.y).add(0.5)).level(float(0)).r as N
+            const ceiling = terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5))
             const soft = max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N
             const lit = smoothstep(ceiling.sub(soft), ceiling.add(soft), h).toVar() as N
             If(shade2U.y.greaterThan(0.001).and(h.lessThan(shade2U.z)).and(sunDir.y.greaterThan(0.03)), () => {
