@@ -12,13 +12,18 @@
  * In preview behind vehicles.newTrucks (src/vehicles/available.ts): on in beta, off in
  * production until the owner signs it off.
  */
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../../world/Terrain'
 import { MiraBuggy, axlePair, type ChassisSpec, type SkinFactory, type WheelSpec } from '../MiraBuggy'
 import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
-import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT, cyberSuspensionLift, cyberTireScale, type CyberConfigId } from './params'
+import {
+  CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT,
+  cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBurn, cyberThrusterRecharge, cyberThrusterSteer, cyberTireScale,
+  type CyberConfigId,
+} from './params'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape } from './shape'
+import type { CyberSkin } from './CyberSkin'
 
 /** 4x4 layout: front left, front right, rear left, rear right. */
 export const CYBER_WHEELS: readonly WheelSpec[] = [...axlePair(1, true), ...axlePair(-1, false)]
@@ -130,6 +135,19 @@ export class Cyber extends MiraBuggy {
 
   /** Standard, Baja Knobby and Tracks carry cold-gas thrusters; Leviathan 6x6 does not. */
   readonly hasThrusters: boolean
+  /** Cold-gas tank level, 0..1. Recharges automatically when not firing. */
+  thrusterFuel = 1
+  /** Current cold-gas output 0..1, for plumes, audio and HUD. */
+  thrusterActive = 0
+  /** Current thruster firing mode ('launch' on E, 'trim' on Q, 'off' idle). */
+  thrusterMode: 'off' | 'launch' | 'trim' = 'off'
+  private readonly thrustForce = new THREE.Vector3()
+  private readonly thrustWorld = new THREE.Vector3()
+
+  protected override get ownsQE(): boolean { return this.hasThrusters }
+  protected override get freeRoll(): boolean {
+    return this.hasThrusters && !this.zorbed && this.input.w < -0.15 && this.thrusterFuel > 0
+  }
 
   constructor(
     game: Game,
@@ -143,6 +161,123 @@ export class Cyber extends MiraBuggy {
     super(game, terrain, position, heading, 'cyber', skinFactory, { wheels: build.wheels, chassis: build.chassis })
     this.config = build.config
     this.hasThrusters = build.hasThrusters
+  }
+
+  protected override applyExtraForces(dt: number, kinematic: boolean): void {
+    if (!this.hasThrusters || this.zorbed) {
+      this.thrusterActive = 0
+      this.thrusterMode = 'off'
+      this.object.userData.thrusterLoad = 0
+      return
+    }
+    const wCmd = this.input.w
+    const launch = wCmd > 0.15
+    const trim = wCmd < -0.15
+    if (kinematic) {
+      this.thrusterMode = launch ? 'launch' : trim ? 'trim' : 'off'
+      this.thrusterActive = launch ? 1 : trim ? 0.6 : 0
+      this.object.userData.thrusterLoad = this.thrusterActive
+      return
+    }
+    const burn = Math.max(0.2, cyberThrusterBurn.value)
+    const ub = this.ub
+    const mass = ub.mass
+    const g = -ub.world.gravity.y
+    const steerAuth = Math.max(0, cyberThrusterSteer.value)
+    const steerX = THREE.MathUtils.clamp(this.input.x, -1, 1)
+    const steerY = THREE.MathUtils.clamp(this.input.y, -1, 1)
+
+    // Horizontal forward (-Z) and right (+X) in world space from the body's orientation.
+    let fx = -ub.r02, fz = -ub.r22
+    const fLen = Math.hypot(fx, fz)
+    if (fLen > 1e-4) { fx /= fLen; fz /= fLen } else { fx = 0; fz = -1 }
+    const rx = -fz, rz = fx
+
+    if (launch && this.thrusterFuel > 0) {
+      this.thrusterFuel = Math.max(0, this.thrusterFuel - dt / burn)
+      this.thrusterMode = 'launch'
+      this.thrusterActive = 1
+      const tilt = 0.42 * steerAuth
+      let tx = ub.r01 * 0.5 + (fx * steerY + rx * steerX * 0.7) * tilt
+      let ty = Math.max(0.65, ub.r11 * 0.5 + 0.5)
+      let tz = ub.r21 * 0.5 + (fz * steerY + rz * steerX * 0.7) * tilt
+      const len = Math.hypot(tx, ty, tz)
+      const fMag = (mass * cyberThrusterAccel.value) / (len > 1e-4 ? len : 1)
+      ub.addForce(this.thrustForce.set(tx * fMag, ty * fMag, tz * fMag))
+      this.applyThrusterAttitude(dt, steerX, steerY, steerAuth, 1)
+    } else if (trim && this.thrusterFuel > 0) {
+      this.thrusterFuel = Math.max(0, this.thrusterFuel - (0.45 * dt) / burn)
+      this.thrusterMode = 'trim'
+      this.thrusterActive = 0.6
+      if (this.wheelsGrounded === 0) {
+        // Airborne precision cushion / hover trim: damp sink rate and steer gently with WASD.
+        const vy = ub.linvel.y
+        const lift = g * 1.15 + THREE.MathUtils.clamp(-vy * 1.5, -4, 12)
+        const horizY = steerY * 9 * steerAuth
+        const horizX = steerX * 7 * steerAuth
+        ub.addForce(this.thrustForce.set(
+          mass * (fx * horizY + rx * horizX),
+          mass * lift,
+          mass * (fz * horizY + rz * horizX),
+        ))
+        this.applyThrusterAttitude(dt, steerX, steerY, steerAuth, 0.7)
+      } else {
+        // Grounded cold-gas surge boost along the nose with gentle downforce.
+        ub.addForce(this.thrustForce.set(mass * fx * 15, -mass * g * 0.25, mass * fz * 15))
+      }
+    } else {
+      const recharge = Math.max(0.2, cyberThrusterRecharge.value)
+      const rate = (this.wheelsGrounded > 0 ? 1 : 0.45) / recharge
+      this.thrusterFuel = Math.min(1, this.thrusterFuel + dt * rate)
+      this.thrusterMode = 'off'
+      this.thrusterActive = 0
+    }
+    this.object.userData.thrusterLoad = this.thrusterActive
+  }
+
+  /** Keep the truck upright and smoothly responsive to WASD pitch/roll/yaw while thrusting. */
+  private applyThrusterAttitude(dt: number, steerX: number, steerY: number, steerAuth: number, gain: number): void {
+    const ub = this.ub
+    // World up (0,1,0) expressed in body-local right-handed frame = row 1: (r10, r11, r12).
+    // Positive curPitch means nose-down (tail up -> r12 > 0); positive curRoll means roll-left (right up -> r10 > 0).
+    const curPitch = Math.atan2(ub.r12, Math.max(0.15, ub.r11))
+    const curRoll = Math.atan2(ub.r10, Math.max(0.15, ub.r11))
+    const targetPitch = steerY * 0.34 * steerAuth
+    const targetRoll = -steerX * 0.28 * steerAuth
+    const av = ub.angvel
+    // Body-local angular velocity in our native right-handed frame (+X right, +Y up, +Z rear).
+    const wx = av.x * ub.r00 + av.y * ub.r10 + av.z * ub.r20
+    const wy = av.x * ub.r01 + av.y * ub.r11 + av.z * ub.r21
+    const wz = av.x * ub.r02 + av.y * ub.r12 + av.z * ub.r22
+    // Nose-down is negative rotation around +X; yaw-right is negative around +Y; roll-left is positive around +Z.
+    const ax = (-(targetPitch - curPitch) * 14 - wx * 4.5) * gain
+    const ay = (-steerX * 3.2 * steerAuth - wy * 2.4) * gain
+    const az = ((targetRoll - curRoll) * 14 - wz * 4.5) * gain
+    this.thrustWorld.set(
+      ub.r00 * ax + ub.r01 * ay + ub.r02 * az,
+      ub.r10 * ax + ub.r11 * ay + ub.r12 * az,
+      ub.r20 * ax + ub.r21 * ay + ub.r22 * az,
+    )
+    ub.addTorqueAcceleration(this.thrustWorld, dt)
+  }
+
+  override teleport(position: THREE.Vector3, heading = 0): void {
+    super.teleport(position, heading)
+    this.thrusterFuel = 1
+    this.thrusterActive = 0
+    this.thrusterMode = 'off'
+    this.object.userData.thrusterLoad = 0
+  }
+
+  override update(dt: number, alpha: number): void {
+    super.update(dt, alpha)
+    if (this.zorbed || !this.hasThrusters) {
+      this.thrusterActive = 0
+      this.thrusterMode = 'off'
+      this.object.userData.thrusterLoad = 0
+    }
+    const skin = this.currentSkin as CyberSkin | null
+    skin?.setThrusters?.(this.thrusterActive, this.thrusterMode, this.input.x, this.input.y, dt, this.terrain)
   }
 }
 

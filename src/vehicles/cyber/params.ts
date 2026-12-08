@@ -45,3 +45,30 @@ export const cyberSuspensionLift = defineParam({
   id: 'cyber.suspensionLift', label: 'Suspension lift (m)', group: 'Cyber', scope: 'world',
   default: 0, min: -0.1, max: 0.6, step: 0.01,
 })
+
+/**
+ * Cold-gas thruster vertical lift acceleration (m/s^2) on Cyber configs 0..2 (disabled on 6x6
+ * Leviathan). Combined with cyber.thrusterBurn, default 24 m/s^2 for 2.5 s launches ~100 m.
+ */
+export const cyberThrusterAccel = defineParam({
+  id: 'cyber.thrusterAccel', label: 'Cold-gas thruster lift (m/s²)', group: 'Cyber', scope: 'world',
+  default: 24, min: 10, max: 60, step: 1,
+})
+
+/** Full-thrust cold-gas burn duration (seconds) from a full tank. */
+export const cyberThrusterBurn = defineParam({
+  id: 'cyber.thrusterBurn', label: 'Cold-gas burn time (s)', group: 'Cyber', scope: 'world',
+  default: 2.5, min: 0.5, max: 8, step: 0.1,
+})
+
+/** Seconds to recharge the cold-gas tank on the ground (airborne recharges at 45% rate). */
+export const cyberThrusterRecharge = defineParam({
+  id: 'cyber.thrusterRecharge', label: 'Cold-gas recharge time (s)', group: 'Cyber', scope: 'world',
+  default: 4.5, min: 0.5, max: 15, step: 0.25,
+})
+
+/** Thrust-vector steering authority (WASD / arrows) while firing cold-gas thrusters. */
+export const cyberThrusterSteer = defineParam({
+  id: 'cyber.thrusterSteer', label: 'Cold-gas flight steering', group: 'Cyber', scope: 'world',
+  default: 1, min: 0, max: 2.5, step: 0.05,
+})

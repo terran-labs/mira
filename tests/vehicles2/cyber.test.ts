@@ -20,7 +20,10 @@ import { VEHICLE_KINDS, canonicalVehicleKind, createVehicle, isVehicleAvailable 
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import { Cyber, CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
-import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT } from '../../src/vehicles/cyber/params'
+import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT, cyberThrusterAccel, cyberThrusterBurn } from '../../src/vehicles/cyber/params'
+import { COLD_GAS } from '../../src/vehicles/accessories'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { ThrottleLatch } from '../../src/core/ThrottleLatch'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { createVehicleSwapper } from '../../src/vehicles/swap'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
@@ -170,7 +173,17 @@ describe('the Cyber truck\'s generated body', () => {
     const skin = new CyberSkin(CYBER_WHEELS)
     const box = new THREE.Box3()
     skin.object.updateMatrixWorld(true)
-    skin.object.traverse(o => { if (o instanceof THREE.Mesh && !o.parent?.name.startsWith('cyber-wheel-') && !o.parent?.parent?.name.startsWith('cyber-wheel-')) box.expandByObject(o) })
+    skin.object.traverse(o => {
+      if (
+        o instanceof THREE.Mesh
+        && o.name !== 'cyber-cold-gas-plume'
+        && o.parent?.name !== 'cyber-cold-gas-plume'
+        && !o.parent?.name.startsWith('cyber-wheel-')
+        && !o.parent?.parent?.name.startsWith('cyber-wheel-')
+      ) {
+        box.expandByObject(o)
+      }
+    })
     // Lowest drawn body part clears the ground; the roof's peak is where the drawing puts it.
     expect(box.min.y).toBeGreaterThan(-CYBER_REST_HEIGHT + 0.2)
     expect(box.max.y).toBeCloseTo(CYBER_SHAPE.stations[CYBER_SHAPE.cab[1]].top[1] - CYBER_REST_HEIGHT, 2)
@@ -292,5 +305,131 @@ describe('Cyber live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x
     const saved = sanitizeVehicleChoice({ vehicleKind: 'cyber', vehicleConfigs: { cyber: CYBER_CONFIG.leviathan, jet: 0 } })
     expect(vehicleConfigFor(saved, 'cyber')).toBe(CYBER_CONFIG.leviathan)
     expect(vehicleConfigFor(saved, 'jet')).toBe(0)
+  })
+})
+
+describe('Cyber cold-gas thrusters (Q / E)', () => {
+  it('launches Standard, Baja Knobby and Tracks high into the air with E, burns and recharges fuel', () => {
+    const g = 9.81
+    const aNet = Math.max(1, cyberThrusterAccel.value - g)
+    const tBurn = cyberThrusterBurn.value
+    const ballisticPeak = 0.5 * aNet * tBurn * tBurn + (aNet * tBurn) ** 2 / (2 * g)
+    for (const cfg of [CYBER_CONFIG.standard, CYBER_CONFIG.knobby, CYBER_CONFIG.tracks]) {
+      const { h, v, input, finite } = truck(cfg)
+      h.step(v, 100)
+      const y0 = v.body.translation().y
+      input.state.w = 1
+      let peakY = y0
+      let sawActive = false
+      for (let i = 0; i < 360; i++) {
+        h.step(v, 1)
+        if (v.thrusterActive > 0) sawActive = true
+        const y = v.body.translation().y
+        if (y > peakY) peakY = y
+      }
+      expect(sawActive).toBe(true)
+      expect(v.thrusterFuel).toBeLessThan(0.1)
+      expect(peakY - y0).toBeGreaterThan(ballisticPeak * 0.35)
+      expect(finite()).toBe(true)
+      // Releasing E stops firing and recharges the tank.
+      input.state.w = 0
+      const fuelAfter = v.thrusterFuel
+      h.step(v, 100)
+      expect(v.thrusterActive).toBe(0)
+      expect(v.object.userData.thrusterLoad).toBe(0)
+      expect(v.thrusterFuel).toBeGreaterThan(fuelAfter)
+    }
+  })
+
+  it('steers the thrust vector with WASD in flight and does not steer the wheels on E alone', () => {
+    const straight = truck(CYBER_CONFIG.standard)
+    straight.h.step(straight.v, 100)
+    straight.input.state.w = 1
+    straight.h.step(straight.v, 120)
+    expect(Math.abs(straight.v.steer[0])).toBeLessThan(1e-4)
+
+    const pitched = truck(CYBER_CONFIG.standard)
+    pitched.h.step(pitched.v, 100)
+    pitched.input.state.w = 1
+    pitched.input.state.y = 1
+    pitched.input.state.x = 1
+    pitched.h.step(pitched.v, 120)
+    expect(pitched.v.body.translation().z).toBeLessThan(straight.v.body.translation().z - 5)
+    expect(pitched.v.body.translation().x).toBeGreaterThan(straight.v.body.translation().x + 2)
+    expect(pitched.finite()).toBe(true)
+  })
+
+  it('uses Q for a grounded surge boost and an airborne descent cushion', () => {
+    const { h, v, input, finite } = truck(CYBER_CONFIG.standard)
+    h.step(v, 120)
+    const z0 = v.body.translation().z
+    input.state.w = -1
+    h.step(v, 60)
+    expect(v.body.translation().z).toBeLessThan(z0 - 3)
+    expect(v.thrusterMode).toBe('trim')
+    expect(finite()).toBe(true)
+  })
+
+  it('is strictly disabled on Leviathan 6x6 (no lift, no plume, accessory hidden)', () => {
+    const { h, v, input, finite } = truck(CYBER_CONFIG.leviathan)
+    h.step(v, 150)
+    const y0 = v.body.translation().y
+    input.state.w = 1
+    h.step(v, 120)
+    expect(v.thrusterActive).toBe(0)
+    expect(v.object.userData.thrusterLoad).toBe(0)
+    expect(v.body.translation().y).toBeLessThan(y0 + 0.5)
+    expect(COLD_GAS.shown?.(v)).toBe(false)
+    expect(finite()).toBe(true)
+
+    const leviSkin = new CyberSkin(LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan)
+    expect(leviSkin.coveredExtraMeshes).toHaveLength(0)
+    leviSkin.dispose()
+  })
+
+  it('attaches water-ordered cold-gas plumes on configs 0..2 and exposes them during covered warm draws', () => {
+    const std = truck(CYBER_CONFIG.standard)
+    expect(COLD_GAS.shown?.(std.v)).toBe(true)
+    const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
+    expect(skin.coveredExtraMeshes.length).toBe(2)
+    const [near, far] = skin.coveredExtraMeshes
+    expect(far.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+    expect(near.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+    let warmedStrength = 0
+    skin.drawCoveredParts(() => { warmedStrength = (near.userData.plume as THREE.Vector4).w })
+    expect(warmedStrength).toBeGreaterThan(0)
+    expect((near.userData.plume as THREE.Vector4).w).toBe(0)
+    skin.dispose()
+  })
+
+  it('keeps Q/E exclusive to thrusters while ThrottleLatch still listens to R/F', () => {
+    const target = new EventTarget() as unknown as Window
+    const input = new Input(target)
+    const latch = new ThrottleLatch()
+    // Double-tap E with ownsQE=true must NOT latch throttle and must preserve command.w = +1.
+    const fireKey = (type: string, code: string, timeStamp: number) => {
+      const ev = new Event(type)
+      Object.defineProperty(ev, 'code', { value: code })
+      Object.defineProperty(ev, 'repeat', { value: false })
+      Object.defineProperty(ev, 'timeStamp', { value: timeStamp })
+      ;(target as unknown as EventTarget).dispatchEvent(ev)
+    }
+    fireKey('keydown', 'KeyE', 100); fireKey('keyup', 'KeyE', 120)
+    fireKey('keydown', 'KeyE', 200)
+    input.poll()
+    const cmd = { ...input.state }
+    latch.apply(input, cmd, false, 0.02, true)
+    expect(latch.value).toBeNull()
+    expect(cmd.w).toBe(1)
+    fireKey('keyup', 'KeyE', 250)
+
+    // Double-tap R with ownsQE=true still latches throttle cleanly.
+    fireKey('keydown', 'KeyR', 400); fireKey('keyup', 'KeyR', 420)
+    fireKey('keydown', 'KeyR', 500)
+    input.poll()
+    const cmdR = { ...input.state }
+    latch.apply(input, cmdR, false, 0.02, true)
+    expect(latch.value).toBe(1)
+    expect(cmdR.y).toBe(1)
   })
 })

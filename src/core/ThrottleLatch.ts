@@ -16,22 +16,27 @@ export class ThrottleLatch {
     this.value = null
   }
 
-  apply(input: Input, command: InputState, jet: boolean, _dt: number): void {
+  apply(input: Input, command: InputState, jet: boolean, _dt: number, ownsQE = false): void {
     if (this.revision !== input.throttleRevision || this.special !== command.special) this.reset()
     this.revision = input.throttleRevision
     this.special = command.special
-    const up = input.held?.('KeyE') ?? false
-    const down = input.held?.('KeyQ') ?? false
-    if (up || down) command.w = 0
-    if (jet && !input.hoverSubTrim) command.z = Math.max(-1, Math.min(1, command.z + Number(up) - Number(down)))
+    if (!ownsQE) {
+      const up = input.held?.('KeyE') ?? false
+      const down = input.held?.('KeyQ') ?? false
+      if (up || down) command.w = 0
+      if (jet && !input.hoverSubTrim) command.z = Math.max(-1, Math.min(1, command.z + Number(up) - Number(down)))
+    }
 
     const edges = input.takeThrottlePresses?.()
     const manualDrive = !jet && (input.held?.('KeyW') || input.held?.('KeyS') || input.held?.('ArrowUp') || input.held?.('ArrowDown'))
-    if (manualDrive || command.brakes || command.zorb || input.typing || input.suspended || input.throttleBlocked || input.conflictingThrottle?.(jet)) {
+    if (manualDrive || command.brakes || command.zorb || input.typing || input.suspended || input.throttleBlocked || (!ownsQE && input.conflictingThrottle?.(jet))) {
       this.reset()
       return
     }
     if (edges) for (const edge of edges) {
+      // Vehicles with dedicated Q/E actions (Cyber thrusters, Omega crab-walk) reserve Q/E exclusively;
+      // ThrottleLatch still responds to R/F and gamepad controls on those vehicles.
+      if (ownsQE && (edge.source === 'KeyE' || edge.source === 'KeyQ')) continue
       if (edge.source === 'disconnectedPad') {
         if (this.firstSource === 'triggers' || this.firstSource === 'dpad' ||
             this.firstSource === 'rightStick' || this.firstSource === 'driveStick') this.reset()

@@ -19,6 +19,7 @@ import { applyShowroom, setRole } from '../skins/showroom'
 import { vehicleDecoration } from '../skins/decoration'
 import { mergeStatic } from '../skins/mergeStatic'
 import type { WheelSpec } from '../MiraBuggy'
+import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type PlumeShape, type PlumeWater, type ThrusterLook } from '../jetgen/JetPlume'
 import { CYBER_CONFIG } from './params'
 import { CYBER_SHAPE, levelRun, type CyberShape, type Station } from './shape'
 
@@ -181,6 +182,40 @@ function sampleTrackLoop(
 
 const TRACK_CLEAT_COUNT = 10
 
+/**
+ * Cold-gas thruster outlets on Cyber configs 0..2 (omitted on 6x6 Leviathan):
+ * two rear nozzles under the diffuser + four under-sill vertical lift ports.
+ * Reuses JetPlume's shared single thruster shader so zero new shaders compile,
+ * inherits water draw ordering (attachWaterHalf), and emits underwater bubble
+ * streams via submergedThrusters (thrusterOutlets.ts).
+ */
+const CYBER_THRUSTER_FITTINGS: PlumeFittings = {
+  nozzles: [
+    { x: -0.52, y: 0.72 - CYBER_SHAPE.ground, z: CYBER_SHAPE.stations[CYBER_SHAPE.stations.length - 1].z + 0.04, r: 0.13 },
+    { x: 0.52, y: 0.72 - CYBER_SHAPE.ground, z: CYBER_SHAPE.stations[CYBER_SHAPE.stations.length - 1].z + 0.04, r: 0.13 },
+  ],
+  ports: [
+    { x: -0.82, y: CYBER_SHAPE.sill[1] - CYBER_SHAPE.ground - 0.04, z: -1.45, r: 0.16 },
+    { x: 0.82, y: CYBER_SHAPE.sill[1] - CYBER_SHAPE.ground - 0.04, z: -1.45, r: 0.16 },
+    { x: -0.82, y: CYBER_SHAPE.sill[1] - CYBER_SHAPE.ground - 0.04, z: 1.45, r: 0.16 },
+    { x: 0.82, y: CYBER_SHAPE.sill[1] - CYBER_SHAPE.ground - 0.04, z: 1.45, r: 0.16 },
+  ],
+}
+const CYBER_THRUSTER_SHAPE: PlumeShape = { main: 9.5, port: 8.5, ports: 'cone' }
+const CYBER_COLD_GAS_LOOK: ThrusterLook = {
+  hue: 196, length: 1.1, brightness: 1.35, heat: 0.72,
+  diamonds: 5.5, pinch: 0.38, sheath: 0.35, flicker: 1.4,
+  portRings: 3.5, portSpeed: 0, portSolid: 1, portSharp: 9, portFade: 1.35, portPulse: 2.6, portJet: 1,
+}
+let sharedCyberPlumeGeo: T.BufferGeometry | undefined
+function cyberPlumeGeometry(): T.BufferGeometry {
+  if (!sharedCyberPlumeGeo) {
+    sharedCyberPlumeGeo = createPlumeGeometry(CYBER_THRUSTER_FITTINGS, CYBER_THRUSTER_SHAPE)
+    shareable.add(sharedCyberPlumeGeo)
+  }
+  return sharedCyberPlumeGeo
+}
+
 export class CyberSkin implements BuggySkin {
   readonly object = new T.Group()
   readonly ready: Promise<void>
@@ -213,6 +248,9 @@ export class CyberSkin implements BuggySkin {
   private readonly owned: T.BufferGeometry[] = []
   private readonly config: number
   private readonly wheelRadius: number
+  private plume: JetPlume | null = null
+  private lastThrustLevel = 0
+  private lastThrustMode: 'off' | 'launch' | 'trim' = 'off'
   private detach?: () => void
   private lastHead: boolean | null = null
   private lastTail = -1
@@ -288,6 +326,15 @@ export class CyberSkin implements BuggySkin {
     head.solidBox(0, nose.top[1] - 0.03, nose.z - 0.012, nose.top[0] - 0.02, 0.022, 0.014)
     tail.solidBox(0, rear.top[1] - 0.04, rear.z + 0.012, rear.top[0] - 0.03, 0.022, 0.014)
 
+    // Cold-gas thruster housings on configs 0..2 (absent on 6x6 Leviathan).
+    if (this.config !== CYBER_CONFIG.leviathan) {
+      for (const side of [-1, 1]) {
+        frame.solidBox(side * 0.52, 0.72, rear.z + 0.01, 0.14, 0.11, 0.06)
+        frame.solidBox(side * 0.82, sy - 0.03, -1.45, 0.15, 0.05, 0.17)
+        frame.solidBox(side * 0.82, sy - 0.03, 1.45, 0.15, 0.05, 0.17)
+      }
+    }
+
     // The cab: floor, a dash under the screen and a seat back, facing inward, well clear of the eye.
     const front = stations[cab[0]], back = stations[cab[2]]
     const floor = Math.max(front.belt[1], back.belt[1]) + 0.012
@@ -310,6 +357,17 @@ export class CyberSkin implements BuggySkin {
 
     this.setLights(false, false)
     this.detach = applyShowroom(this.object, vehicleDecoration)
+
+    // Attach shared-shader cold-gas Mach-diamond plumes AFTER applyShowroom (plumes use their own TSL shader).
+    if (this.config !== CYBER_CONFIG.leviathan) {
+      const plume = new JetPlume(CYBER_THRUSTER_FITTINGS, cyberPlumeGeometry(), CYBER_THRUSTER_SHAPE)
+      plume.mesh.name = 'cyber-cold-gas-plume'
+      plume.setLook(CYBER_COLD_GAS_LOOK)
+      plume.setLevels(0, 0, 0, 0, 0.6, 0.6)
+      this.object.add(plume.mesh)
+      this.plume = plume
+      this.coveredExtraMeshes.push(plume.mesh, plume.beyond)
+    }
   }
 
   private buildWheels(shape: CyberShape): void {
@@ -421,8 +479,38 @@ export class CyberSkin implements BuggySkin {
   }
   /** A truck has no wings. */
   setWings(): void {}
-  /** Expose any hidden config/thruster sub-parts under cover so zero pipelines compile in play. */
-  drawCoveredParts(draw: () => void): void { draw() }
+  /** Drive cold-gas Mach-diamond plumes and underwater bubble outlets (thrusterOutlets.ts). */
+  setThrusters(level: number, mode: 'off' | 'launch' | 'trim', steerX: number, steerY: number, dt: number, water?: PlumeWater): void {
+    const plume = this.plume
+    if (!plume) return
+    const eased = this.lastThrustLevel + (level - this.lastThrustLevel) * Math.min(1, dt * (level > this.lastThrustLevel ? 22 : 12))
+    this.lastThrustLevel = eased < 1e-3 && level === 0 ? 0 : eased
+    this.lastThrustMode = this.lastThrustLevel > 0 ? mode : 'off'
+    const active = this.lastThrustLevel
+    if (active <= 0) {
+      plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
+      plume.setVector(0, 0, 0)
+    } else if (this.lastThrustMode === 'trim') {
+      plume.setLevels(active * 1.1, active * 1.35, active * 0.55, active * 0.8, 0.85, 0.75)
+      plume.setVector(-steerY * 0.25, -steerX * 0.25, 0)
+    } else {
+      plume.setLevels(active * 0.55, active * 0.85, active * 1.25, active * 1.5, 0.75, 0.95)
+      plume.setVector(-steerY * 0.35, -steerX * 0.3, 0)
+    }
+    if (water && (active > 0 || dt > 0)) plume.setWater(water, dt)
+  }
+  /** Expose cold-gas plumes under cover so zero thruster pipelines compile on first E press. */
+  drawCoveredParts(draw: () => void): void {
+    const plume = this.plume
+    if (!plume) { draw(); return }
+    const prevLevel = this.lastThrustLevel
+    const prevMode = this.lastThrustMode
+    plume.setLevels(1, 1.2, 1.2, 1.4, 0.9, 0.95)
+    try { draw() } finally {
+      if (prevLevel <= 0) plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
+      else this.setThrusters(prevLevel, prevMode, 0, 0, 0)
+    }
+  }
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
     this.paint.color.set(body); this.accent.color.set(accent)
   }
@@ -439,10 +527,17 @@ export class CyberSkin implements BuggySkin {
   }
   triangles(): number {
     let n = 0
-    this.object.traverse(o => { if (o instanceof T.Mesh) { const g = o.geometry as T.BufferGeometry; n += (g.index ? g.index.count : g.getAttribute('position').count) / 3 } })
+    this.object.traverse(o => {
+      if (o instanceof T.Mesh && o !== this.plume?.mesh && o !== this.plume?.beyond) {
+        const g = o.geometry as T.BufferGeometry
+        n += (g.index ? g.index.count : g.getAttribute('position').count) / 3
+      }
+    })
     return n
   }
   dispose(): void {
+    this.plume?.dispose()
+    this.plume = null
     this.detach?.(); this.detach = undefined
     this.object.removeFromParent()
     for (const geometry of this.owned) geometry.dispose()

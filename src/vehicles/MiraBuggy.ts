@@ -466,6 +466,7 @@ export class MiraBuggy extends Vehicle {
 
   // Visuals.
   private skin: BuggySkin | null = null
+  protected get currentSkin(): BuggySkin | null { return this.skin }
   private readonly fallback = new THREE.Group()
   private readonly fbWheels: THREE.Group[] = []
   private readonly fbSpinners: THREE.Object3D[] = []
@@ -727,9 +728,10 @@ export class MiraBuggy extends Vehicle {
   private updateInput(dt: number, speedSq: number): void {
     const i = this.input
     const raw = this.inputRaw.set(i.x, i.y, i.z, i.w)
-    // Me 15-20: with wings shut, the throttle and yaw axes stand in for vertical and horizontal.
+    // Me 15-20: with wings shut, the throttle and yaw axes stand in for vertical and horizontal,
+    // except on vehicles that own Q/E exclusively (e.g. Cyber cold-gas thrusters).
     if (!this.areWingsOpen) {
-      if (raw.x > -0.1 && raw.x < 0.1) raw.x = raw.w
+      if (!this.ownsQE && raw.x > -0.1 && raw.x < 0.1) raw.x = raw.w
       if (raw.y > -0.1 && raw.y < 0.1) raw.y = raw.z
     } else {
       raw.z = (raw.z + 1) * 0.5
@@ -979,6 +981,7 @@ export class MiraBuggy extends Vehicle {
       this.wheelsGrounded = grounded
       // For the brake lamps, which light for regeneration (see update()).
       this.drive = buggyNextGen.value ? this.driveMode(smoothed.y, this.motorSpeed) : 'hold'
+      this.applyExtraForces(dt, true)
       return
     }
 
@@ -1153,8 +1156,14 @@ export class MiraBuggy extends Vehicle {
       const rollRate = ub.angvel.x * ub.r02 + ub.angvel.y * ub.r12 + ub.angvel.z * ub.r22
       ub.addRelativeTorqueAcceleration(0, 0, -80 * lean - 12 * rollRate, dt)
     }
+    this.applyExtraForces(dt, false)
     ub.flush(dt)
   }
+
+  /** True when a vehicle-specific booster (e.g. Cyber Q grounded boost) wants tyres to roll freely instead of parking-hold. */
+  protected get freeRoll(): boolean { return false }
+  /** Subclass hook for vehicle-specific actuators (e.g. Cyber cold-gas thrusters, Omega crab-walk). */
+  protected applyExtraForces(_dt: number, _kinematic: boolean): void {}
 
   /**
    * Ease the tyre size toward buggy.tyreSize at TYRE_GROW_RATE and move the hubs and rays with
@@ -1500,7 +1509,7 @@ export class MiraBuggy extends Vehicle {
   private driveMode(y: number, vf: number): MiraBuggy['drive'] {
     if (this.brakes) return 'hold'
     if (Math.abs(y) <= THROTTLE_DEADZONE) {
-      return buggyIdleHold.value && Math.abs(vf) < HOLD_SPEED && this.wheelsGrounded > 0 ? 'hold' : 'coast'
+      return !this.freeRoll && buggyIdleHold.value && Math.abs(vf) < HOLD_SPEED && this.wheelsGrounded > 0 ? 'hold' : 'coast'
     }
     // Only the reverse key regenerates. The forward key always drives: rolling back down a
     // hill with it held is the moment the motor must pull hardest, not brake gently.

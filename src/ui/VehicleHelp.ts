@@ -6,8 +6,8 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false): string[] {
   if (kind === 'jet') return ['Hold E to lift off and climb · Q: come down', 'W / S: nose down / up · A / D: bank', 'Space: switch hover and flight · in flight E / Q: more / less thrust', 'Shift: brake · X: zorb ball']
   if (kind === 'hovercraft' && hoverSub) return ['W / S: thrust and reverse · A / D: turn', 'Space: switch to sub near water, hop elsewhere', 'In sub mode E / Q: climb / dive · Space: switch to hover', 'Shift: brake · X: zorb ball']
   if (kind === 'hovercraft') return ['W / S: thrust and reverse · A / D: turn', 'Shift: brake · Space: maglev hop · X: zorb ball']
-  // The Cyber truck has no wings.
-  if (kind === 'cyber') return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · X: zorb ball', 'L or click: Plasma Tag']
+  // The Cyber truck has cold-gas thrusters (except 6x6 Leviathan) and no wings.
+  if (kind === 'cyber') return ['W / S or arrows: drive · A / D: steer', 'E: cold-gas thrusters · Q: trim or boost · WASD steers in flight', 'Shift: brake · X: zorb ball · L or click: Plasma Tag']
   return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · Space: force field wings', 'With wings: W / S pitch · A / D roll', 'L or click: Plasma Tag · X: zorb ball']
 }
 /** Shown only while the host allows more than one kind of gear. Wording agreed with the Weapons lane. */
@@ -49,7 +49,7 @@ export function quickHelp(kind: VehicleKind, touch = false, gear = false): strin
   if (touch) return [kind === 'jet' ? 'Hold THR + to lift off' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn' : 'Left thumb: drive and steer']
   if (kind === 'jet') return ['Hold E to lift off · Q: come down', 'W / S: pitch · A / D: bank · Space: hover or cruise', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'hovercraft') return ['W / S: thrust and reverse · A / D: turn · Space: hop · Shift: brake', MOUSE_LOOK, KEYS_LINE(gear)]
-  if (kind === 'cyber') return ['WASD or arrows: drive · Shift: brake', 'L or click: Plasma Tag · X: zorb ball', MOUSE_LOOK, KEYS_LINE(gear)]
+  if (kind === 'cyber') return ['WASD or arrows: drive · E / Q: cold-gas thrusters', 'Shift: brake · L or click: Plasma Tag · X: zorb ball', MOUSE_LOOK, KEYS_LINE(gear)]
   return ['WASD or arrows: drive · Shift: brake', 'Space: wings · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
 }
 /** Words a key name is made of: single keys, named keys and the joins between them. */

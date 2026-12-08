@@ -365,6 +365,8 @@ export abstract class Vehicle implements System {
 
   private readonly throttleGesture = new ThrottleLatch()
   get throttleLatchState(): 0 | 1 | null { return this.throttleGesture.value }
+  /** True on vehicles that reserve Q/E exclusively (Cyber cold-gas thrusters, Omega crab-walk). */
+  protected get ownsQE(): boolean { return false }
   /** True while inside fixedUpdate after preV/preW, pose, and kinematic flag are populated for this step. */
   protected stepPreReady = false
   protected stepKinematic = false
@@ -398,7 +400,7 @@ export abstract class Vehicle implements System {
         controls.takeThrottlePresses?.()
         this.throttleGesture.reset()
       }
-      else this.throttleGesture.apply(controls, this.input, this.kind === 'jet', dt)
+      else this.throttleGesture.apply(controls, this.input, this.kind === 'jet', dt, this.ownsQE)
       this.zorbView = this.game.camera?.quaternion ?? null
       const safety = this.localSafety()
       const flipped = this.game.input.takeFlip?.() ? this.flipUpright() : false

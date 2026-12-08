@@ -829,6 +829,7 @@ export class GameAudio implements System {
     const surface=slide>SLIP_ALLOW?this.terrain?.surfaceAt?.(p.x,p.z):undefined
     out.repulsorLoad=v.object.userData?.repulsorLoad
     out.repulsorBurst=v.object.userData?.repulsorBurst
+    out.thrusterLoad=v.object.userData?.thrusterLoad ?? 0
     out.zorbed=v.zorbed
     out.kind=v.kind
     out.speed=Math.sqrt(velocity.x*velocity.x+velocity.y*velocity.y+velocity.z*velocity.z)
