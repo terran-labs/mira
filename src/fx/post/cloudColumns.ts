@@ -1,0 +1,139 @@
+/**
+ * Where each column of the low deck starts and stops, how its noise is placed so the deck does
+ * not read as a grid of tiles from orbit, and how much of the thin layers a place carries
+ * (issue 438, stage 2).
+ *
+ * Stage 1 arranged the weather into systems but every cloud still sat on one flat base. Here a
+ * column's base and top follow what the weather map says stands there: a moist sheet dips under
+ * the usual base, fair-weather cumulus floats higher where the air is dry, and a tower punches
+ * well over the rest and spreads a shelf at its top.
+ *
+ * These are the shader's formulas (cloudStrata.ts sampleDensityAtlas and shellLayer) as plain
+ * functions: for tests, and so a number here and the picture cannot drift apart.
+ *
+ * Heights are shares of the stage 1 deck's thickness, measured from the stage 1 base: 0 is the
+ * old base and 1 the old top. With every setting at 0 each function returns what stage 1 drew.
+ */
+import { KIND_TOP, MOIST_TOP } from './cloudLook'
+
+const clamp01 = (x: number): number => Math.max(0, Math.min(1, x))
+
+/** How far under the usual base a moist sheet dips, at full spread. */
+export const BASE_DIP = 0.14
+/** How far over the usual base dry fair-weather cumulus floats, at full spread. */
+export const BASE_LIFT = 0.16
+/** How far over the stage 1 deck a tower's top reaches, at full spread. */
+export const TOWER_RISE = 0.45
+/** Where a tower's shelf starts and how far it takes to spread, as stage 1 placed the anvil. */
+export const SHELF_FROM = 0.6, SHELF_SPAN = 0.3
+
+/** How much of a column is sheet, cumulus and tower, from the weather map's kind (0 sheet, 0.5 cumulus, 1 tower). They sum to 1. */
+export function kindShares(kind: number, out: { sheet: number; cumulus: number; tower: number } = { sheet: 0, cumulus: 0, tower: 0 }): typeof out {
+  const k2 = clamp01(kind) * 2
+  out.sheet = 1 - clamp01(k2)
+  out.tower = clamp01(k2 - 1)
+  out.cumulus = 1 - out.sheet - out.tower
+  return out
+}
+
+export interface ColumnSpan {
+  /** The column's base. Negative under the stage 1 base. */
+  base: number
+  /** The column's top. Over 1 above the stage 1 deck. */
+  top: number
+  /** How far a tower's top was raised: its shelf rides up with it. */
+  rise: number
+}
+
+/**
+ * A column's base and top. `kind` and `moisture` are the weather map's G and B there, `spread`
+ * is post.cloudBaseSpread, `moistTop` what a moist column adds to its top (MOIST_TOP times the
+ * weather map's share).
+ */
+export function columnSpan(kind: number, moisture: number, spread: number, moistTop = MOIST_TOP, out: ColumnSpan = { base: 0, top: 0, rise: 0 }): ColumnSpan {
+  const k = clamp01(kind), m = clamp01(moisture), s = clamp01(spread)
+  const k2 = k * 2
+  const sheet = 1 - clamp01(k2), tower = clamp01(k2 - 1), cumulus = 1 - sheet - tower
+  // Stage 1's top, unchanged (cloudLook.ts kindTop).
+  const top0 = Math.min(1, KIND_TOP.sheet + (KIND_TOP.cumulus - KIND_TOP.sheet) * clamp01(k2) + tower * (KIND_TOP.tower - KIND_TOP.cumulus) + m * Math.max(0, moistTop))
+  // The whole column moves: a sheet down into moist air, cumulus up where it is dry.
+  const shift = s * (BASE_LIFT * cumulus * (1 - m) - BASE_DIP * sheet * (0.4 + 0.6 * m))
+  out.rise = s * TOWER_RISE * tower
+  // (+ 0: a product with a zero spread can be -0.)
+  out.base = shift + 0
+  out.top = top0 + shift + out.rise
+  return out
+}
+
+/** The slab the march must cover to hold every column at this spread: [low, high] in the same units. */
+export function deckSlab(spread: number): [number, number] {
+  const s = clamp01(spread)
+  return [-BASE_DIP * s + 0, 1 + TOWER_RISE * s]
+}
+
+/** The most the grid of noise tiles is sheared by the warp: metres across per metre along. */
+export const WARP_SHEAR = 0.28
+/** The warp never moves a place by more than this many tiles. */
+export const WARP_MOST = 0.35
+/** How far the weather map's own pattern moves the noise, in tiles, at full breakup. */
+export const WEATHER_WARP = 0.2
+/** How far the wind carries the top of the stage 1 deck past its base, in tiles along x and z. */
+export const WIND_LEAN = [0.09, 0.035] as const
+/** How much flatter a sheet's noise is than a cumulus head's, and how much taller a tower's. */
+export const SHEET_FLATTEN = 0.3, TOWER_STRETCH = 0.15
+
+/**
+ * The size of the slow warp, in tiles, for a world `tiles` noise tiles across. One wave spans
+ * the world, so the warp wraps where the world does; its size is set so the grid's rows bend by
+ * WARP_SHEAR at most whatever the number of tiles, and close cloud is not smeared.
+ */
+export function warpTiles(tiles: number, breakup: number): number {
+  const t = Math.max(1, tiles)
+  return clamp01(breakup) * Math.min(WARP_MOST, WARP_SHEAR * t / (2 * Math.PI))
+}
+
+/**
+ * How far the noise is moved at a place, in tiles. `u`, `v` are the place as fractions of the
+ * world, `kind` and `moisture` the weather map there, `height` the height over the column's base.
+ */
+export function noiseOffset(u: number, v: number, kind: number, moisture: number, height: number, tiles: number, breakup: number, out: [number, number] = [0, 0]): [number, number] {
+  const b = clamp01(breakup), a = warpTiles(tiles, b), tau = Math.PI * 2
+  out[0] = a * Math.sin(tau * v + 1.7) + b * ((clamp01(kind) - 0.5) * WEATHER_WARP + height * WIND_LEAN[0]) + 0
+  out[1] = a * Math.sin(tau * u + 0.4) + b * ((clamp01(moisture) - 0.5) * WEATHER_WARP + height * WIND_LEAN[1]) + 0
+  return out
+}
+
+/** How much the noise is scaled upward for a kind of cloud: over 1 flattens it (a sheet), under 1 draws it tall (a tower). */
+export function noiseVertical(kind: number, breakup: number): number {
+  const k2 = clamp01(kind) * 2
+  return 1 + clamp01(breakup) * (SHEET_FLATTEN * (1 - clamp01(k2)) - TOWER_STRETCH * clamp01(k2 - 1))
+}
+
+/** How far upwind the mid layer looks for the ground or storm that lifts it, and the cirrus for its storm (near and far), as fractions of the world along x. */
+export const MID_LEE = 0.04, CIRRUS_NEAR = 0.05, CIRRUS_FAR = 0.12
+/** What a place with nothing upwind keeps of each thin layer, at full coupling. */
+export const MID_FLOOR = 0.15, CIRRUS_FLOOR = 0.2
+
+/** A storm's strength in a weather map sample: its cover, where it is a tower. */
+export function stormAt(cover: number, kind: number): number {
+  return clamp01(cover) * clamp01(clamp01(kind) * 2 - 1)
+}
+
+/**
+ * The share of the mid layer a place carries. `lift`, `cover` and `kind` are the weather map
+ * MID_LEE upwind: lens cloud stands in the lee of ground that lifts the air and on a storm's flank.
+ */
+export function midCoupling(lift: number, cover: number, kind: number, amount: number): number {
+  const source = Math.max(clamp01(lift), stormAt(cover, kind))
+  return 1 + clamp01(amount) * (clamp01(MID_FLOOR + 1.7 * source) - 1)
+}
+
+/**
+ * The share of the cirrus a place carries, from the weather map CIRRUS_NEAR and CIRRUS_FAR
+ * upwind: cirrus streams off a storm's top, and thinly off any moist cloud.
+ */
+export function cirrusCoupling(near: { cover: number; kind: number; moisture: number }, far: { cover: number; kind: number; moisture: number }, amount: number): number {
+  const source = (w: { cover: number; kind: number; moisture: number }) => clamp01(w.cover) * Math.max(clamp01(clamp01(w.kind) * 2 - 1), 0.6 * clamp01(w.moisture))
+  const outflow = Math.max(source(near), 0.8 * source(far))
+  return 1 + clamp01(amount) * (clamp01(CIRRUS_FLOOR + 2.2 * outflow) - 1)
+}
