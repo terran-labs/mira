@@ -173,8 +173,14 @@ export class Monument implements System {
       const c = course.toVar()
       If(c.greaterThan(0.001), () => {
         const row = fract(cut.mul(invSpacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
-        out.x.assign(invHermite(row.sub(0.5).abs(), 0.012, 1 / 0.016).mul(c).mul(0.4))
-        out.y.assign(invHermite(fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs(), 0.02, 25).mul(c).mul(0.22))
+        const rowOff = row.sub(0.5).abs().toVar()
+        If(rowOff.lessThan(0.028), () => {
+          out.x.assign(invHermite(rowOff, 0.012, 1 / 0.016).mul(c).mul(0.4))
+        })
+        const bandOff = fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs().toVar()
+        If(bandOff.lessThan(0.06), () => {
+          out.y.assign(invHermite(bandOff, 0.02, 25).mul(c).mul(0.22))
+        })
       })
       return out
     })().toVar()
@@ -283,7 +289,13 @@ export class Monument implements System {
       })
       return out
     }
-    const fade = hermite(age, 0, 1 / 0.18).mul(invHermite(age, 0.55, 1 / 0.45))
+    // Rise [0, 0.18] and fall [0.55, 1.0] never overlap: evaluate only the active Hermite.
+    const fade = Fn(() => {
+      const f = float(1).toVar()
+      If(age.lessThan(0.18), () => { f.assign(hermite(age, 0, 1 / 0.18)) })
+        .ElseIf(age.greaterThan(0.55), () => { f.assign(invHermite(age, 0.55, 1 / 0.45)) })
+      return f
+    })()
     // The foot of a ring is buried: its light fades out before the ground.
     const clear = mix(float(1), hermite(motePos.y, 0.3, 1 / 2.1).mul(0.5), this.ringMode)
     const moteAlpha = fade.mul(0.42).mul(clear).toVarying('vMoteAlpha')
@@ -308,7 +320,8 @@ export class Monument implements System {
       })
       return opacity
     })()
-    fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25)).toVarying('vMonMoteCol')
+    // Uniform per draw: evaluate directly instead of spending a vec3 varying slot.
+    fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
     applyCurve(fxMat)
     this.fxMaterial = fxMat
 
