@@ -87,6 +87,13 @@ surface (6 December 2026, #372).
 - Each planet states how much of its sky's air stands in front of its land (`weather.aerialRayleigh`, `weather.aerialMie`, in `src/world/weather/planetWeather.ts`). The Mire's is lower: at the common share its green hid the volcano from a spawn pad.
 - The sunward glow of the haze stays off a face that is in its own shade, as the fog's has since the owner's note on v26.11.1801 (a hill with a low sun behind it must not glow across its face).
 
+**The sea shows no repeating pattern at any distance (the owner, 8 December 2026, from 148 m over the Desert's lagoon on v26.12.800, `#439`).** "You have repeating wave patterns visible from the surface in this shot. Need to ensure the ocean is equally gorgeous and realistic at all distances."
+
+- A sum of sine waves repeats. Seen from above or far off, the swell and the long chop fade, each wave's phase is pushed by slow noise with weights of its own, and the crest colour fades with its wave (`water.altitudeBreakup`, `src/world/water/surface.ts`; 0 is the sea as it shipped).
+- What a wave loses goes to the surface's roughness in full: the far sea keeps its sheen and never turns to dark glass.
+- The far sea's shape is three bands of noise at lengths in no simple ratio, stretched along their crests and turned from the wind, with wind slicks from the widest. Lakes and oases take the same treatment, more gently.
+- Only the lighting and colour change. The water's height, which vehicles float on, is the same sea.
+
 Recess the jet’s headlights inside the streamlined airframe. Keep the glass flush with the skin and the optics below the pilot’s sightline. Owner direction, 6 December 2026, issue #380.
 
 The underwater depth preview moves from sunlit turquoise through sapphire to dark indigo. Sunlight and ambient light weaken and lose red with depth, including on the sand and nearby vehicles. Headlamps and bioluminescence keep their source brightness. Preserve silhouettes and let the daylight cycle dim the scattered light. Owner direction, 5 December 2026, issue #354.
