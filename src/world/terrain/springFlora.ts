@@ -22,6 +22,9 @@ const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion()
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()
 const tiltMat = new THREE.Matrix4(), tiltQuat = new THREE.Quaternion()
 const hit = new RAPIER.ShapeContact(0, new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3())
+const still = new THREE.Vector3()
+const pose = new THREE.Quaternion()
+// The cast reports a local-space witness; apply the impulse at that chassis point.
 const chassisScratch: RAPIER.Collider[] = []
 
 /** Root-pivoted compound shapes. Only the nearest tile image has a physics body. */
@@ -29,6 +32,7 @@ export class SpringFlora {
   private index: SceneryOccupancy<Plant & { clearance: number; category: string }>
   private active = new Map<Plant, Active>()
   private activeList: Active[] = []
+  private castHit?: RAPIER.ColliderShapeCastHit
   private hasPlants = false
   private readonly halfSize: number
   constructor(private world: RAPIER.World, private size: number) {
@@ -89,7 +93,8 @@ export class SpringFlora {
       if (d2 > 4225 || Math.abs(py - plant.y) > 65 || !plant.visible()) { this.removeAt(k); continue }
       const resistance = mushroom ? mushroomResistance(mushroom, mushroomSpringResistance.value) : 1
       let touching = false
-      const reach = plant.radius + 8
+      const sweep = mushroom ? Math.sqrt(v.x*v.x + v.y*v.y + v.z*v.z) * dt : 0
+      const reach = plant.radius + 8 + sweep
       if (d2 < reach * reach) {
         if (!chassisReady) {
           chassisReady = true
@@ -105,7 +110,19 @@ export class SpringFlora {
         for (let i = 0; i < chassisScratch.length && !touching; i++) {
           const chassis = chassisScratch[i]
           for (let j = 0; j < pcLen; j++) {
-            if (chassis.contactCollider(plantColliders[j], 0.12, hit)) { touching = true; break }
+            const col = plantColliders[j]
+            if (!chassis.contactCollider(col, Math.max(.12, sweep), hit)) continue
+            if (hit.distance > .12) {
+              // Rapier CCD stops a solid cap. Sensors have no solver response, so
+              // sample the same chassis shape along its next fixed-step travel.
+              const crossing = chassis.castCollider(v, col, still, 0, dt, true, this.castHit)
+              if (!crossing) continue
+              this.castHit = crossing
+              point.copy(crossing.witness1).applyQuaternion(chassis.rotation(pose)).add(chassis.translation(impulse))
+              hit.point1.x = point.x; hit.point1.y = point.y; hit.point1.z = point.z
+            }
+            touching = true
+            break
           }
         }
       }
@@ -176,6 +193,7 @@ export class SpringFlora {
     }
   }
   dispose() {
+    this.castHit = undefined
     for (let k = this.activeList.length - 1; k >= 0; k--) this.removeAt(k)
   }
 }
