@@ -107,10 +107,14 @@ export class RingEdges {
           const outer = look.y.add(halfW).toVar()
           const inner = max(float(0), look.y.sub(halfW)).toVar()
           If(rSq.lessThan(outer.mul(outer)).and(rSq.greaterThan(inner.mul(inner))), () => {
-            const d = abs(rSq.sqrt().sub(look.y)).toVar()
-            If(d.lessThan(halfW), () => {
-              const band = float(1).sub(d.div(halfW)).pow(0.7)
-              out.assign(band.mul(fade).mul(EDGE_ALPHA).mul(waterHalfWeight(positionWorld, half)))
+            // Check waterHalfWeight before sqrt/div/pow(0.7) so inactive water half skips all band shaping.
+            const w = waterHalfWeight(positionWorld, half).toVar()
+            If(w.greaterThan(0.001), () => {
+              const d = abs(rSq.sqrt().sub(look.y)).toVar()
+              If(d.lessThan(halfW), () => {
+                const band = float(1).sub(d.div(halfW)).pow(0.7)
+                out.assign(band.mul(fade).mul(EDGE_ALPHA).mul(w))
+              })
             })
           })
         })
