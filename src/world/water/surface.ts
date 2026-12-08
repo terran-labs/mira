@@ -378,15 +378,19 @@ const chopLostBase = uniform(chopLostBaseVec).setGroup(renderGroup).onRenderUpda
 export const WATER_BODY_SUN = 0.5
 
 export function createWaterSurface(mode: WaterMode): WaterSurface {
-  const level = uniform(0)
+  // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
+  // it, and update() writes them once a frame. In the shared render group they are uploaded once
+  // per pass; in the default per-object group every water mesh re-uploaded its own copy of the
+  // moving wave phases in every pass.
+  const level = uniform(0).setGroup(renderGroup)
   // Wave i: (kx, kz, phase, geometric amplitude) and precomputed (shadeAmp, k, 2*PI / max(k, 1e-4)).
-  const wave = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector4()))
-  const waveMeta = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector3(0, 0, Math.PI * 2 / 1e-4)))
+  const wave = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector4()).setGroup(renderGroup))
+  const waveMeta = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector3(0, 0, Math.PI * 2 / 1e-4)).setGroup(renderGroup))
   /** Depth over which waves grow from nothing to full: a tenth of the dominant wavelength. */
-  const shoalDepth = uniform(6)
-  const invShoalDepth = uniform(1 / 6)
-  const shoalFloor = uniform(0)
-  const invShoalLip = uniform(1000)
+  const shoalDepth = uniform(6).setGroup(renderGroup)
+  const invShoalDepth = uniform(1 / 6).setGroup(renderGroup)
+  const shoalFloor = uniform(0).setGroup(renderGroup)
+  const invShoalLip = uniform(1000).setGroup(renderGroup)
   /** The shader's twin of `shoal()`. */
   const shoalNode = (d: THREE.Node<'float'>) => {
     const dv = d.toVar()
@@ -394,7 +398,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   let source: WaveSource | null = null
   /** Total geometric amplitude, for normalising crest height. */
-  const ampTotal = uniform(0)
+  const ampTotal = uniform(0).setGroup(renderGroup)
   const invAmpTotal = uniform(1000)
 
   const shallowColour = uniform(new THREE.Color(SHALLOW))

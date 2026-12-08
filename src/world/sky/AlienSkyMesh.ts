@@ -309,6 +309,9 @@ const STAR_MAX_RADIUS = 0.34
 /** Twinkle speeds, radians a second, slowest to fastest star: a swell every 3 to 10 seconds. */
 const STAR_TWINKLE_RATE = [0.6, 2.0] as const
 
+/** A uniform in the shared render group: one buffer per pass, not one copy per object (see `haze`). */
+const shared = <T extends { setGroup(group: typeof renderGroup): T }>(node: T): T => node.setGroup(renderGroup)
+
 export class AlienSkyMesh extends Mesh {
   /** Unit vector toward the sun. */
   readonly sunDirection = uniform(new Vector3(0, 1, 0))
@@ -406,16 +409,21 @@ export class AlienSkyMesh extends Mesh {
    * The haze band at the horizon (src/world/weather/haze.ts): the haze a sky ray crosses over
    * the curved planet, in the same colour the land's haze takes. Environment writes these
    * each frame. strength 0 draws the sky as it was.
+   *
+   * In the shared render group (`shared`): the land's height fog reads them too, so they are in
+   * nearly every material. In the default per-object group every mesh carried its own copy, and
+   * `mid` changing each frame made every static mesh's uniform buffer dirty and re-uploaded in
+   * every pass. Written once a frame from the main camera, so every pass sees the same values.
    */
   readonly haze = {
-    strength: uniform(0), density: uniform(0), height: uniform(40), aerialDensity: uniform(0), aerialHeight: uniform(1600),
-    camDensity: uniform(0), camAerialDensity: uniform(0),
-    curvedK: uniform(0), aerialCurvedK: uniform(0),
-    uniformDensity: uniform(0),
-    camAbove: uniform(2), invR: uniform(0),
-    mid: uniform(new Vector3()), toward: uniform(new Vector3()), side: uniform(new Vector3()), away: uniform(new Vector3()),
-    towardDelta: uniform(new Vector3()), awayDelta: uniform(new Vector3()),
-    sunXZ: uniform(new Vector2(1, 0)), lobe: uniform(4), tint: uniform(new Vector3(1, 1, 1)), tintNorm: uniform(new Vector3(1, 1, 1)), tintAmount: uniform(0),
+    strength: shared(uniform(0)), density: shared(uniform(0)), height: shared(uniform(40)), aerialDensity: shared(uniform(0)), aerialHeight: shared(uniform(1600)),
+    camDensity: shared(uniform(0)), camAerialDensity: shared(uniform(0)),
+    curvedK: shared(uniform(0)), aerialCurvedK: shared(uniform(0)),
+    uniformDensity: shared(uniform(0)),
+    camAbove: shared(uniform(2)), invR: shared(uniform(0)),
+    mid: shared(uniform(new Vector3())), toward: shared(uniform(new Vector3())), side: shared(uniform(new Vector3())), away: shared(uniform(new Vector3())),
+    towardDelta: shared(uniform(new Vector3())), awayDelta: shared(uniform(new Vector3())),
+    sunXZ: shared(uniform(new Vector2(1, 0))), lobe: shared(uniform(4)), tint: shared(uniform(new Vector3(1, 1, 1))), tintNorm: shared(uniform(new Vector3(1, 1, 1))), tintAmount: shared(uniform(0)),
   }
   raysCamera: Camera | null = null
   private readonly raysOn = uniform(0).setGroup(renderGroup).onRenderUpdate(frame =>
