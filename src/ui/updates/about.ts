@@ -5,7 +5,7 @@
  * Updates fetches the release feed the first time it is opened.
  */
 import { ACCORDION_ARROW } from '../accordionArrow'
-import { DayPager, planUpdates, RELEASES_URL, type DayEntry, type ReleaseEntry } from './days'
+import { DayPager, planUpdates, RELEASES_URL, type DayEntry, type DaySummaries, type ReleaseEntry } from './days'
 import { loadFeedInfo, loadOlder, pinnedVersion, runningVersion, type Release } from './feed'
 import { renderMarkdown } from './markdown'
 import { isNewer } from './version'
@@ -121,8 +121,8 @@ function releaseRow(r: ReleaseEntry): HTMLLIElement {
   return item
 }
 
-/** One day: its date in the display face, a line of headlines and a count; it opens to its releases. */
-function dayEntry(day: DayEntry): HTMLLIElement {
+/** One day: its date, daily summary and release count; it opens to its releases. */
+export function dayEntry(day: DayEntry): HTMLLIElement {
   const item = document.createElement('li'); item.className = 'update-day'; item.dataset.day = day.key
   if (day.playing) item.classList.add('is-playing')
   const heading = document.createElement('h3'); heading.className = 'update-day-heading'
@@ -135,7 +135,11 @@ function dayEntry(day: DayEntry): HTMLLIElement {
   meta.insertAdjacentHTML('beforeend', ACCORDION_ARROW)
   line.append(meta)
   button.append(line)
-  if (day.summary) button.append(text('span', day.summary, 'update-day-summary'))
+  if (day.summary) {
+    const summary = document.createElement('span'); summary.className = 'update-day-summary'
+    for (const paragraph of day.summary.split('\n\n')) summary.append(text('span', paragraph, 'update-day-para'))
+    button.append(summary)
+  }
   heading.append(button)
   const fold = disclosure(button, day.expanded, inner => {
     const list = document.createElement('ol'); list.className = 'update-releases'
@@ -157,8 +161,8 @@ export async function fillUpdates(host: HTMLElement): Promise<void> {
   renderedFeed.set(host, request)
   host.dataset.state = 'loading'
   host.replaceChildren(text('p', 'Loading recent updates…', 'updates-status'))
-  let releases: Release[], older: string | null
-  try { ({ releases, older } = await request) } catch {
+  let releases: Release[], older: string | null, days: DaySummaries
+  try { ({ releases, older, days } = await request) } catch {
     if (renderedFeed.get(host) !== request) return
     host.dataset.state = 'failed'
     const retry = houseButton('Try again', 'updates-retry')
@@ -187,15 +191,15 @@ export async function fillUpdates(host: HTMLElement): Promise<void> {
   }
   const plan = planUpdates(releases, running)
   if (plan.empty) nodes.push(text('p', plan.empty, 'updates-status'))
-  else nodes.push(dayList(releases, older, running))
+  else nodes.push(dayList(releases, older, running, days))
   if (notice) notice.replaceChildren(...notes)
   host.replaceChildren(...nodes)
 }
 
 /** Append older days when the player reaches the end of the visible timeline. */
-function dayList(recent: Release[], olderFile: string | null, running: string | null): HTMLOListElement {
+function dayList(recent: Release[], olderFile: string | null, running: string | null, summaries: DaySummaries): HTMLOListElement {
   const list = document.createElement('ol'); list.className = 'updates-days'
-  const pager = new DayPager(recent, olderFile, running)
+  const pager = new DayPager(recent, olderFile, running, summaries)
   const initialDays = pager.days()
   const frag = document.createDocumentFragment()
   for (let i = 0; i < initialDays.length; i++) frag.append(dayEntry(initialDays[i]))
@@ -212,7 +216,20 @@ function dayList(recent: Release[], olderFile: string | null, running: string | 
     observer.unobserve(more)
     more.textContent = 'Loading older releases…'
     try {
-      if (pager.needsOlder) pager.addOlder(await loadOlder(pager.older!))
+      if (pager.needsOlder) {
+        const history = await loadOlder(pager.older!)
+        const previous = pager.days()
+        pager.addOlder(history.releases, history.days)
+        // A recent file containing just one busy day shows it immediately. Complete that
+        // card in place when older releases from the same day arrive.
+        for (let i = 0; i < pager.shown; i++) {
+          const updated = pager.days()[i], old = previous[i]
+          if (updated.count === old.count && updated.summary === old.summary) continue
+          const item = list.children[i]
+          const expanded = item.querySelector('.update-day-toggle')?.getAttribute('aria-expanded') === 'true'
+          item.replaceWith(dayEntry({ ...updated, expanded }))
+        }
+      }
       more.before(...pager.next().map(dayEntry))
       more.textContent = ''
       if (pager.done) end()

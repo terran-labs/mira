@@ -193,6 +193,59 @@ only, never the notes. A build with `MIRA_RELEASE_VERSION` set (as `tools/releas
 fails unless that version has a digest in this shape, so write and commit the notes and the
 digest before tagging and building a release.
 
+## Day summaries
+
+A day with many releases reads as noise in Updates, so every release day also has one short
+piece written for players, in `release-notes/days/YYYY-MM-DD.md` (Pacific date, as in the
+version). The Updates page shows it above that day's releases.
+
+```markdown
+Lava and water no longer reset you. Fall in and you are in: sink, float, heat up, and drive
+out under your own power. This is a game about exploring.
+```
+
+- Plain paragraphs separated by a blank line. No headings, no bullets, no links.
+- One paragraph for most days. Two or three only for a day with several large features. Never
+  more than three, and none of them long.
+- Write or update the day's file in the same change as each release of that day. The first
+  release of a day creates it; later ones revise it, so it always describes the whole day.
+
+## Writing for players
+
+Set by the owner on 8 December 2026: "Focus on how it impacts the player's experience, not
+just a boring list of technical changes. Make it engaging, snarky, and worth reading. Use the
+tone of our Terran Labs and Freed websites for inspiration." And: "Keep it to 3 paragraphs
+tops, ideally one paragraph for most release days." This holds for day summaries and player
+digests alike.
+
+- **Lead with what the player can now do or will now notice.** "Jets can loop." "Lava and
+  water no longer reset you." What changes when they drive, fly, dive or explore.
+- **Speed work is a sentence, not a list.** Ninety releases that each made something cheaper
+  to draw are one remark about the game running better, and what a player gets from it. Name
+  a number only when a player would feel it (frames a second, seconds to load).
+- **No technical terms.** Nothing about how the picture is drawn or how the program is
+  written: no shaders, buffers, passes, uploads, allocations, caches, or the names of
+  rendering techniques and browser graphics systems. If a player could not point at it or
+  feel it, find the thing they can, or leave it out.
+- **The voice** is the studio's: human first, dry, a little snarky, declarative. Short
+  sentences. Admit what went wrong when it is funny and true (a release withdrawn, a bug that
+  took three days). No hype, no exclamation, no corporate filler, no jokes at a player's or
+  a named person's expense.
+- **True to the day.** Read that day's digests and notes first. Every claim is something
+  that shipped that day. Never invent a feature, a number or a reaction.
+- **Words.** None that `tools/lib/public-words.mjs` bans. No em dashes, en dashes or double
+  hyphens: use a comma, a colon or a full stop. No internal names (Daydream, Inspector, the
+  lanes, issue numbers).
+- **No filler.** No setting up a sentence to knock it down, no summing up at the end, no
+  three-item lists reached for by reflex. Stop on the last thing worth saying.
+- **Each release's own changes are its own.** A digest, and the list of changes shown for a
+  release, cover only what changed since the release or beta immediately before it, never
+  the running total since the last production release.
+
+Checks: every digest has a summary line under 70 characters, a blank line, then two to five
+bullets; every day file has one to three paragraphs and no headings or lists; neither has a
+banned word or a dash. `node tools/release-notes.mjs check <version>` checks a digest.
+
 ## Replacing the first two GitHub releases
 
 The first two GitHub releases were published as v26.11.1400 (release-1) and v26.11.1401
@@ -211,8 +264,9 @@ Then publish v26.11.1400 to v26.11.1413 in order, with `--latest` on v26.11.1413
 
 ## Typical release
 
-0. Write and commit the player digest for the version about to ship (see Player digests);
-   the release build stops without it.
+0. Write and commit the player digest for the version about to ship (see Player digests),
+   and write or update that day's summary (see Day summaries). The release build stops
+   without the digest.
 1. `tools/release.sh <n> "note"` ships the release (with the hook below, it also adds the
    history row, tags the version and drafts the notes).
 2. Rewrite the draft as shipped behaviour and write its story, then commit both files.
