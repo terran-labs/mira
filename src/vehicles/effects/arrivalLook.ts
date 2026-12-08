@@ -139,8 +139,17 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
         If(needCloud, () => {
           // Soft all the way to the rim, so it reads as a cloud and not a ball.
           // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
-          const density = mix(float(.45), float(1), hermite(inflow.mul(.75).add(churn.mul(.35)), -.5, 1)).mul(hermite(facing, .05, 1.25))
-          cloud.assign(density.mul(vVolA.x))
+          If(facing.greaterThan(.05), () => {
+            const cIn = inflow.mul(.75).add(churn.mul(.35)).toVar()
+            const cH = float(0).toVar()
+            If(cIn.greaterThan(-.5), () => {
+              If(cIn.lessThan(.5), () => { cH.assign(hermite(cIn, -.5, 1)) }).Else(() => { cH.assign(1) })
+            })
+            const fH = float(1).toVar()
+            If(facing.lessThan(.85), () => { fH.assign(hermite(facing, .05, 1.25)) })
+            const density = mix(float(.45), float(1), cH).mul(fH)
+            cloud.assign(density.mul(vVolA.x))
+          })
         })
       })
       // Skip 7th-power core on outer rim (0.25^7 < 1e-4) and shell pow(2.5) during the gather phase (release == 0).
@@ -157,7 +166,9 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
       // Mostly the accent; the body colour only shades the deeper folds (churn > 0.1).
       const tint = vec3(u.accent).toVar()
       If(churn.greaterThan(0.1), () => {
-        tint.assign(mix(u.accent, u.body, hermite(churn, .1, 1 / .6).mul(.45)))
+        const chW = float(.45).toVar()
+        If(churn.lessThan(.7), () => { chW.assign(hermite(churn, .1, 1 / .6).mul(.45)) })
+        tint.assign(mix(u.accent, u.body, chW))
       })
       const d = vVolA.w
       out.xyz.assign(tint.mul(cloud.mul(float(1.1).sub(d.mul(.3))).add(float(.35).sub(d.mul(.05)))).add(vec3(1, 1, 1).mul(core.mul(float(1.8).sub(d.mul(.6))))).add(u.accent.mul(shell.mul(2.5))).mul(vVolGain))
@@ -201,8 +212,10 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
         })
       })
       const d = vGndA.w
+      const edgeFade = float(1).toVar()
+      If(r.greaterThan(.95), () => { edgeFade.assign(invHermite(r, .95, 20)) })
       out.xyz.assign(u.accent.mul(pool.mul(float(1.6).sub(d.mul(.7)))).add(mix(u.accent, vec3(1, 1, 1), .35).mul(ring.mul(4))).mul(vGndGain))
-      out.w.assign(clamp(pool.mul(d.mul(.5).add(.7)).add(ring), 0, 1).mul(invHermite(r, .95, 20)).mul(clamp(u.strength, 0, 1)))
+      out.w.assign(clamp(pool.mul(d.mul(.5).add(.7)).add(ring), 0, 1).mul(edgeFade).mul(clamp(u.strength, 0, 1)))
     })
     return out
   })().toVar()
@@ -244,9 +257,17 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
           If(facing.lessThan(0.45), () => { rim.assign(hermite(facing, .15, 1 / .3)) })
             .Else(() => { rim.assign(invHermite(facing, .45, 1 / .35)) })
         })
-        const daytime = u.accent.mul(.22).mul(hermite(facing, .5, 2.5)).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
+        const dayFace = float(0).toVar()
+        If(facing.greaterThan(.5), () => {
+          If(facing.lessThan(.9), () => { dayFace.assign(hermite(facing, .5, 2.5)) }).Else(() => { dayFace.assign(1) })
+        })
+        const daytime = u.accent.mul(.22).mul(dayFace).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
         col.addAssign(daytime.mul(fadeLevel).mul(day))
-        op.assign(mix(lit.mul(.8), fadeLevel.mul(hermite(facing, .1, 4)).mul(1.6), day))
+        const opFace = float(0).toVar()
+        If(facing.greaterThan(.1), () => {
+          If(facing.lessThan(.35), () => { opFace.assign(hermite(facing, .1, 4)) }).Else(() => { opFace.assign(1) })
+        })
+        op.assign(mix(lit.mul(.8), fadeLevel.mul(opFace).mul(1.6), day))
       }).Else(() => {
         op.assign(lit.mul(.8))
       })
@@ -288,7 +309,10 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
         const still = float(1).sub(u.progress)
         const sweep = float(0).toVar()
         If(vGhost.x.greaterThan(0.001), () => {
-          sweep.assign(hermite(y, u.front.sub(.06), 1 / .12))
+          const sLo = u.front.sub(.06).toVar()
+          If(y.greaterThan(sLo), () => {
+            If(y.lessThan(u.front.add(.06)), () => { sweep.assign(hermite(y, sLo, 1 / .12)) }).Else(() => { sweep.assign(1) })
+          })
         })
         unresolved.assign(mix(still, sweep, vGhost.x).mul(rel))
         const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))).toVar()

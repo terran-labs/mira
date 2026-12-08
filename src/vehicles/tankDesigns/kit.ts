@@ -8,8 +8,8 @@
  */
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { dot, normalView, positionViewDirection, sin, time } from 'three/tsl'
-import { abs, float, fract, length, max, min, mix, normalLocal, oneMinus, positionLocal, uniform, vec3 } from 'three/tsl'
+import { Fn, If, dot, normalView, positionViewDirection, sin, time } from 'three/tsl'
+import { abs, float, fract, max, min, mix, normalLocal, oneMinus, positionLocal, uniform, vec3 } from 'three/tsl'
 
 export interface Mats { paint: THREE.Material; accent: THREE.Material; chrome: THREE.Material; tail: THREE.Material; glass: THREE.Material; rubber: THREE.Material; dark: THREE.Material; glow: THREE.Material; /** Body colour, shared by every skin() of one design so a swatch can repaint it. */ paintU: { value: THREE.Color }; /** Headlamp brightness: 1 lit, about 0.3 for an unlit lens. */ lampU: { value: number }; /** Second colour: stripes, ribs, springs, rim rings and the force field. */ accentU: { value: THREE.Color }; /** Force field canopy, in the accent colour. */ field: THREE.Material }
 
@@ -441,10 +441,24 @@ export function skin(m: Mats, l: Livery) {
     const t = float(hi).sub(v).mul(invSpan).clamp(0, 1).toVar()
     return t.mul(t).mul(float(3).sub(t.mul(2)))
   }
-  const inside = (v: N, lo: number, hi: number): N => hermite(v, lo - e, inv2e).mul(invHermite(v, hi + e, inv2e))
+  const inside = (v: N, lo: number, hi: number): N => Fn(() => {
+    const out = float(0).toVar()
+    If(v.greaterThan(lo - e).and(v.lessThan(hi + e)), () => {
+      out.assign(1)
+      If(v.lessThan(lo + e), () => { out.assign(hermite(v, lo - e, inv2e)) })
+      If(v.greaterThan(hi - e), () => { out.mulAssign(invHermite(v, hi + e, inv2e)) })
+    })
+    return out
+  })()
   const mullion = (v: N, pitch: number, gap: number): N => hermite(abs(fract(v.mul(1 / pitch)).sub(.5)).mul(pitch), gap / 2 - e, inv2e)
   const rgb = (hex: number): N => { const c = new THREE.Color(hex); return vec3(c.r, c.g, c.b) }
-  const under: N = invHermite(normalLocal.y, -.2, 4)
+  const under: N = Fn(() => {
+    const u = float(0).toVar()
+    If(normalLocal.y.lessThan(-.2), () => {
+      If(normalLocal.y.greaterThan(-.45), () => { u.assign(invHermite(normalLocal.y, -.2, 4)) }).Else(() => { u.assign(1) })
+    })
+    return u
+  })().toVar()
   let color: N = mix(m.paintU as N, rgb(l.lower), under), rough: N = mix(float(.36), float(l.lowerRough ?? .45), under), metal: N = mix(float(.15), float(l.lowerMetal ?? .2), under)
   let glow: N = vec3(0, 0, 0)
   for (const s of l.stripes ?? []) { const k = invHermite(abs(p.z.sub(s.z)), s.w + e, inv2e).mul(oneMinus(under)); color = mix(color, rgb(s.color), k) }
@@ -461,17 +475,42 @@ export function skin(m: Mats, l: Livery) {
     else put(k, 0x0a1838, .22, .7)
   }
   for (const s of l.spots ?? []) {
-    const k: N = invHermite(length(vec3(ax.sub(s.at[0]), p.y.sub(s.at[1]), p.z.sub(s.at[2]).mul(1 / (s.long ?? 1)))), s.r + e, inv2e)
+    const outerR = s.r + e, innerR = Math.max(0, s.r - e)
+    const k: N = Fn(() => {
+      const out = float(0).toVar()
+      const dv = vec3(ax.sub(s.at[0]), p.y.sub(s.at[1]), p.z.sub(s.at[2]).mul(1 / (s.long ?? 1))).toVar()
+      const d2 = dot(dv, dv).toVar()
+      If(d2.lessThan(outerR * outerR), () => {
+        If(d2.lessThanEqual(innerR * innerR), () => { out.assign(1) })
+          .Else(() => { out.assign(invHermite(d2.sqrt(), outerR, inv2e)) })
+      })
+      return out
+    })()
     if (s.kind === 'glass') put(k, l.glass ?? 0x05070a, .05, .6)
     else if (s.kind === 'dark') put(k, 0x0c0d10, .6, .3)
     else { put(k, 0x111111, .3, 0); glow = max(glow, rgb(s.kind === 'glow' ? 0xfff2d2 : 0xff2414).mul(k)) }
   }
   for (const s of l.lamps ?? []) {
-    const d: N = length(vec3(ax.sub(s.x), p.y.sub(s.y), 0)), on: N = inside(p.z, s.z[0], s.z[1])
+    const outerR = s.r * 1.16 + e
+    const masks: N = Fn(() => {
+      const out = vec3(0, 0, 0).toVar()
+      const on: N = inside(p.z, s.z[0], s.z[1]).toVar()
+      If(on.greaterThan(0.001), () => {
+        const dx = ax.sub(s.x), dy = p.y.sub(s.y)
+        const d2 = dx.mul(dx).add(dy.mul(dy)).toVar()
+        If(d2.lessThan(outerR * outerR), () => {
+          const d: N = d2.sqrt().toVar()
+          out.x.assign(invHermite(d, outerR, inv2e).mul(on))
+          If(d.lessThan(s.r + e), () => { out.y.assign(invHermite(d, s.r + e, inv2e).mul(on)) })
+          If(d.lessThan(s.r * .74 + e), () => { out.z.assign(invHermite(d, s.r * .74 + e, inv2e).mul(on)) })
+        })
+      })
+      return out
+    })().toVar()
     // Chrome halo ring, a dark duct, then the lit lens.
-    put(invHermite(d, s.r * 1.16 + e, inv2e).mul(on), 0xe6e9ee, .1, 1)
-    put(invHermite(d, s.r + e, inv2e).mul(on), 0x0c0d10, .35, .6)
-    const lens: N = invHermite(d, s.r * .74 + e, inv2e).mul(on)
+    put(masks.x, 0xe6e9ee, .1, 1)
+    put(masks.y, 0x0c0d10, .35, .6)
+    const lens: N = masks.z
     put(lens, s.kind === 'head' ? 0xd8dde2 : 0x4a0a06, .12, .2)
     glow = max(glow, s.kind === 'head' ? rgb(0xfff2d2).mul(lens).mul(m.lampU as N).mul(1.6) : rgb(0xff2414).mul(lens))
   }
