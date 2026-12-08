@@ -115,7 +115,7 @@ it('keeps one painted draw and shares the coating graph across the real distant 
 })
 
 it.each([['WGSL', T.WGSLNodeBuilder], ['GLSL', T.GLSLNodeBuilder]] as const)(
-  'builds the coated material in %s with vertex ground lighting, a guarded waterline and no additional texture reads', (_, Builder) => {
+  'builds the coated material in %s with ground lighting, a guarded waterline and no additional texture reads', (_, Builder) => {
     const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
     Object.assign(renderer, { _bindings: undefined })
     Object.assign(renderer.backend, { renderer })
@@ -142,7 +142,7 @@ it.each([['WGSL', T.WGSLNodeBuilder], ['GLSL', T.GLSLNodeBuilder]] as const)(
       const builder = build()
       expect(builder.fragmentShader).toMatch(/if\s*\([^\n]*> 0\.001/)
       expect(builder.fragmentShader).toMatch(/smoothstep\(\s*-0\.12/)
-      expect(builder.vertexShader).toMatch(/smoothstep\(\s*0\.45/)
+      expect(builder.fragmentShader).toMatch(/smoothstep\(\s*0\.45/)
       const samplers = (s: string) => s.match(/\b(?:sampler(?:2D|Cube|Shadow)?|texture_(?:2d|cube)|texture_depth_2d)\b/g) ?? []
       expect(samplers(builder.fragmentShader)).toEqual(samplers(stock.fragmentShader))
       expect(samplers(build([]).fragmentShader)).toEqual(samplers(unlit.fragmentShader))

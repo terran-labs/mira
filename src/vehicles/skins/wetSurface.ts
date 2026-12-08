@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, float, materialColor, materialRoughness, mix, modelNormalMatrix, normalLocal, positionWorld, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, float, materialColor, materialRoughness, mix, normalViewGeometry, positionWorld, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
 import { applyBounce, lightBounce } from '../../world/lightRig'
 import { vehicleWetBounce, type VehicleWetBounceState } from '../wetBounce'
 import { drawOwner } from './lavaGlow'
@@ -83,12 +83,14 @@ function bindings(owner: T.Object3D | null) {
   const delta = Fn(() => {
     const out = vec3(0).toVar()
     If(ground.w.greaterThan(-1e8), () => {
-      const down = modelNormalMatrix.mul(normalLocal).normalize().y.negate().clamp(0, 1)
+      // View-matrix column 1 is world up in view space. Both the geometric
+      // normal and the film's world position already reach the fragment.
+      const down = vec4(normalViewGeometry, 0).mul(cameraViewMatrix).y.negate().clamp(0, 1)
       const near = smoothstep(0.45, 2.8, positionWorld.y.sub(ground.w)).oneMinus()
       out.assign(ground.xyz.mul(down).mul(near))
     })
     return out
-  })().toVarying()
+  })()
   return { film, irradiance: new T.IrradianceNode(delta), colors: new WeakMap<object, Map<N, N>>(), roughnesses: new WeakMap<object, Map<N, N>>() }
 }
 type Bindings = ReturnType<typeof bindings>

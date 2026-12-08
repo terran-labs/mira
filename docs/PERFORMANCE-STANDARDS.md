@@ -303,6 +303,8 @@ pass (issues #398 and #399, 6 December 2026).
 
 The `vehicle.wetBounce` preview uses per-vehicle values on shared materials. Water contact supplies the wet line, and the local terrain palette supplies the reflected ground colour. Neither needs a texture lookup in the vehicle shader. Dry vehicles skip the wetness calculations. Ground bounce can still colour a dry underbody close to the ground. The frame-time delta has not been measured (issue #443, 8 December 2026).
 
+Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
+
 - **Nothing is built in view.** During the first 26 seconds of play, the probe counts native
   shader and pipeline creation on WebGPU and shader and program creation on WebGL 2.
   Enforced by `tools/gl-error-probe.mjs`, one of the release
