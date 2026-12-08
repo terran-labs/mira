@@ -96,7 +96,7 @@ export const LEVELS: readonly LevelBudget[] = [
  * clearcoat vehicles, water detail, and ground cover.
  */
 export const MOBILE_LEVELS: readonly LevelBudget[] = [
-  { name: 'Minimal', pixelRatio: 0.75, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
+  { name: 'Minimal', pixelRatio: 0.8, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
   { name: 'Low', pixelRatio: 0.85, targetFps: 30, shadows: 0, shading: 0, particles: 480, bots: 4, drawDistance: 1000, detail: 0.65, groundCover: true, effectsRate: 0.4, cheapShield: false, uiFrost: true, postTier: 'base' },
   { name: 'Medium', pixelRatio: 0.9, targetFps: 60, shadows: 1, shading: 2, particles: 720, bots: 4, drawDistance: 1200, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'High', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
@@ -297,6 +297,14 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, D, D],
   'post.volumetricFog': [0, 0, 0, 0, 0, 0],
+  // Issue 445: a phone's High was carrying beta previews the desktop table places there, and its
+  // Medium saved almost nothing over High, so a level drop bought no headroom for resolution.
+  // Shafts in the planet's air: up to 12 texture reads a sky pixel. Cinematic and Ultra only.
+  'sky.limbShafts': [0, 0, 0, 0, D, D],
+  // Mountains shading the world: from High, so Medium is cheaper than High in every lit pixel.
+  'light.landShadow': [0, 0, 0, D, D, D],
+  // Sun rays (the mask, the march and their composite): none at Medium.
+  'post.shafts': [D, D, 0, D, D, D],
   'lava.bankRocks': [0, 0, 0.45, 0.7, D, D],
   'lava.bankEmbers': [0, 0, 0.35, 0.6, D, D],
   'cover.density': [0, 0.2, 0.35, 0.45, 0.85, 1],
@@ -495,6 +503,40 @@ export interface RungSettings { kind: RungKind | 'base'; pixelRatio: number; veh
  * ratio capped by gfx.maxPixelRatio; a level says where it starts (LEVELS[].pixelRatio).
  */
 export const RESOLUTION_LADDER = [2, 1.5, 1.25, 1, 0.85, 0.7, 0.6] as const
+/**
+ * The lowest pixel ratio the governor sheds to on a phone or tablet (issue 445). Pixel ratios are
+ * in CSS pixels: on a display of ratio 2.6 to 3, the axis's own floor of 0.6 is a fifth of the
+ * panel's resolution each way, 4 to 5% of its pixels, and the owner's phone was driven there and
+ * left there. Below this a phone drops a level instead: a level sheds real work, and what it
+ * draws stays readable.
+ */
+export const MOBILE_RESOLUTION_FLOOR = 0.8
+/** The lowest pixel ratio the governor sheds to for a profile. */
+export function resolutionFloor(profile: QualityProfile = resolvedQualityProfile()): number {
+  return profile === 'mobile' ? MOBILE_RESOLUTION_FLOOR : RESOLUTION_LADDER.at(-1)!
+}
+/**
+ * How many rungs of what was shed a level drop gives back (issue 445). The lower level is the
+ * relief; arriving in it still pinned to the floor left a phone on Low at the floor for the rest
+ * of the session, since every climb back had to be earned one rung at a time.
+ */
+export const LEVEL_DROP_RESTORE = 2
+/**
+ * How a phone or tablet earns back what it shed (issue 445). The desktop's rules are untouched:
+ * they are tuned against oscillation on displays that hold their rate. A phone's browser does not
+ * hold its rate, and under the desktop's rules the owner's phone never climbed back:
+ *
+ *  - cleanPercentile: the share of a window's frames that must be on time for it to count as
+ *    headroom. At 0.95, three frames of sixty slipping one refresh broke the window, which Chrome
+ *    on Android does with nothing wrong. At 0.93 four may slip; six still make a window slow, and
+ *    five is neither.
+ *  - Headroom leaks away through a window that is neither clean nor slow, and is lost only to a
+ *    slow one. One borderline second used to wipe it.
+ *  - climbMs: resolution comes back after six seconds of headroom, not ten.
+ *  - maxRungBackoff: a rung climb that keeps failing waits at most four times that, 24 seconds,
+ *    not 32 times (over five minutes). A level climb keeps the desktop's backoff: it builds shaders.
+ */
+export const MOBILE_RECOVERY = { cleanPercentile: 0.93, climbMs: 6000, maxRungBackoff: 4 } as const
 /** @deprecated The old relative steps; kept for callers that read them. Resolution is RESOLUTION_LADDER now. */
 export const RESOLUTION_STEPS = [0.85, 0.7] as const
 /**
@@ -648,14 +690,19 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
       push(at(start, 0, 'terrain'))
     }
   }
-  // A chosen render resolution is held: only Auto sheds along the axis.
+  // A chosen render resolution is held: only Auto sheds along the axis, and never under the profile's floor.
   if (renderResolution(resolution) === null) {
-    for (const step of RESOLUTION_LADDER) if (step < start - 1e-9) push(at(step, 0, 'resolution'))
+    const floor = resolutionFloor(profile)
+    for (const step of RESOLUTION_LADDER) if (step < start - 1e-9 && step >= floor - 1e-9) push(at(step, 0, 'resolution'))
+    // The floor itself, where the axis has no step on it.
+    if (floor < start - 1e-9 && (ladder.at(-1)?.pixelRatio ?? 0) > floor + 1e-9) push(at(floor, 0, 'resolution'))
   }
   return ladder
 }
 
-export interface FrameWindow { frames: number; durationMs: number; p10: number; p90: number; p95: number }
+export interface FrameWindow { frames: number; durationMs: number; p10: number; p90: number; p95: number
+  /** The frame time at GOVERNOR.cleanPercentile: what headroom is judged by. */
+  clean: number }
 export type GovernorReason = 'shed' | 'climb' | 'level-drop' | 'level-climb' | 'climb-abandoned' | 'manual' | 'auto-off' | 'auto-on' | 'display' | 'thermal'
 export interface GovernorChange { level: QualityLevel; rung: number; reason: GovernorReason; settings: RungSettings }
 export interface GovernorOptions {
@@ -872,7 +919,12 @@ export class QualityGovernor {
   /** Backoff is kept per rung inside a level, and per level for the climb into it (whatever rung that lands on). */
   private climbKey(up: { level: QualityLevel; rung: number }) { return up.level !== this.level ? `${up.level}:level` : `${up.level}:${up.rung}` }
   /** The timing of a rung's kind; the base rung counts as resolution (leaving it upward enters the boost, downward the post rung speaks for itself). */
-  private timingOf(kind: RungKind | 'base') { return RUNG_TIMING[kind === 'base' ? 'resolution' : kind] }
+  private timingOf(kind: RungKind | 'base') {
+    const timing = RUNG_TIMING[kind === 'base' ? 'resolution' : kind]
+    return this.mobile && (kind === 'base' || kind === 'resolution') ? { shedMs: timing.shedMs, climbMs: MOBILE_RECOVERY.climbMs } : timing
+  }
+  /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). */
+  private get mobile() { return resolvedQualityProfile() === 'mobile' }
   private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.maxRatio, this.terrainAuto) }
   setTerrainAuto(on: boolean) {
     if (this.terrainAuto === on) return
@@ -989,12 +1041,14 @@ export class QualityGovernor {
     if (this.windowMs < GOVERNOR.windowMs) return null
     const sorted = this.window.sort((a, b) => a - b)
     const n = sorted.length, lastIdx = n - 1
+    const mobile = this.mobile
     const w: FrameWindow = {
       frames: n,
       durationMs: this.windowMs,
       p10: sorted[Math.min(lastIdx, Math.floor(0.1 * n))],
       p90: sorted[Math.min(lastIdx, Math.floor(0.9 * n))],
       p95: sorted[Math.min(lastIdx, Math.floor(0.95 * n))],
+      clean: sorted[Math.min(lastIdx, Math.floor((mobile ? MOBILE_RECOVERY.cleanPercentile : 0.95) * n))],
     }
     const physicsBound = this.physicsOverBudget > w.frames / 2
     this.physicsOverBudget = 0
@@ -1005,9 +1059,11 @@ export class QualityGovernor {
     const target = this.targetMs
     const fastDisplay = this.paceMs > 0 && this.paceMs < target * 0.9
     const slow = w.p90 > target * GOVERNOR.slowFactor
-    const clean = w.p95 <= target * (fastDisplay ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
+    const clean = w.clean <= target * (fastDisplay ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
     this.slowMs = slow ? this.slowMs + w.durationMs : 0
-    this.cleanMs = clean ? this.cleanMs + w.durationMs : 0
+    // On a phone headroom leaks away through a window that is neither clean nor slow and is lost only to a
+    // slow one (MOBILE_RECOVERY). Elsewhere any window that is not clean ends it, as before.
+    this.cleanMs = clean ? this.cleanMs + w.durationMs : mobile && !slow ? Math.max(0, this.cleanMs - w.durationMs) : 0
     if (!clean) this.pendingLevel = null
     // Bots come after the post effects and before the resolution: only when they measurably
     // cost frame time, so a device bound by its graphics loses resolution, not company.
@@ -1064,12 +1120,19 @@ export class QualityGovernor {
   }
   private shed(): GovernorChange {
     if (this.probe && this.clock < this.probe.until) {
-      this.backoff.set(this.probe.key, Math.min(GOVERNOR.maxBackoff, (this.backoff.get(this.probe.key) ?? 1) * 2))
+      const most = this.mobile && !this.probe.key.endsWith(':level') ? MOBILE_RECOVERY.maxRungBackoff : GOVERNOR.maxBackoff
+      this.backoff.set(this.probe.key, Math.min(most, (this.backoff.get(this.probe.key) ?? 1) * 2))
     }
     this.probe = null; this.changes++; this.calibrating = false
     if (this.rung + 1 < this.ladder.length) { this.rung++; return this.change('shed') }
     const from = this.settings
-    this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level); this.rung = this.mapRung(from)
+    this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level)
+    // The lower level is the relief, so it gives back some of what was shed to avoid it: up to
+    // LEVEL_DROP_RESTORE rungs toward its own start, never past it. If that is too much the rungs shed
+    // again in two seconds each; kept at the floor they took minutes to earn back, or never came.
+    // On a phone only, and only resolution: the post budget is never restored by a drop.
+    const kept = this.mapRung(from)
+    this.rung = this.mobile ? Math.max(this.ladder.findIndex(r => r.post <= from.post && r.pixelRatio <= this.ladder[this.startRung()].pixelRatio), kept - LEVEL_DROP_RESTORE) : kept
     return this.change('level-drop')
   }
   private climb(): GovernorChange {

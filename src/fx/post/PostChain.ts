@@ -89,7 +89,7 @@ import { params, type Param, type ParamValue } from '../../../shared/params'
 import type { CoveredWarm } from '../../core/Game'
 import type { QualityLevel } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
-import { type PostTier, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
+import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
 import { type Grade, type Look, gradeFor, lookForScene } from './looks'
 import * as P from './params'
 
@@ -915,9 +915,10 @@ export class PostChain {
     // resolution and twelve steps, with no temporal pass and no full resolution high layers.
     // The same answer for the live frame and for the shed graph prepared under cover (a preset marked shed),
     // or the kept volume would be a graph nobody prepared, built in view at the first shed.
-    const cloudsKept = !effects && tier === 'base' && (preset
+    const shedOfEffects = !effects && tier === 'base' && (preset
       ? preset.shed === true && Boolean(postValue(P.postOn, preset)) && drawsEffects(preset.tier)
       : P.postOn.value && drawsEffects(this.host.quality.postTier ?? 'full'))
+    const cloudsKept = shedOfEffects
     const cloudsOn = (effects || cloudsKept) && vPostClouds > 0 && !!clouds
     const cloudScale = cloudsOn ? (cloudsKept ? 0.25 : Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20))) : 0.5
     const cloudSteps = cloudsOn ? (cloudsKept ? 12 : Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4))) : 24
@@ -937,13 +938,14 @@ export class PostChain {
     const glassOnly = !vPostOn && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(vPostToneMap)] ?? renderer.toneMapping
     const debug = Math.round(vPostDebug)
-    const rawAAMode = effects && debug === 0 ? Math.max(0, Math.min(3, Math.round(Number(vPostAAMode)))) : 0
-    const presetTaau = rawAAMode === 0 && effects && debug === 0 && !vPostTemporal && Boolean(vPostTaauPreset)
-    const aaMode = presetTaau ? 3 : rawAAMode
-    const isTaau = aaMode === 1 || aaMode === 3
-    const taauScale = isTaau ? Math.max(0.5, Math.min(1, Math.round(Number(vPostTaauScale) * 20) / 20)) : 1
+    // The upscaler is kept through a shed of the effects too (issue 445, gate.ts antialiasFor): it is the
+    // level's anti-aliasing and its render scale. The same answer for the live frame and the shed graph
+    // prepared under cover, as for the clouds above.
+    const aa = antialiasFor({ effects, shedOfEffects, debug, aaMode: Number(vPostAAMode), temporal: Boolean(vPostTemporal), taauPreset: Boolean(vPostTaauPreset), taauScale: Number(vPostTaauScale) })
+    const rawAAMode = aa.aaMode === 3 ? 0 : aa.aaMode
+    const aaMode = aa.aaMode, taauScale = aa.taauScale
     const sharpenOn = effects && debug === 0 && !(vPostTemporal && rawAAMode === 0) && Number(vPostSharpen) > 0
-    const temporalOn = effects && debug === 0 && (isTaau || (aaMode === 0 && vPostTemporal))
+    const temporalOn = aa.temporalOn
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
@@ -1700,7 +1702,10 @@ export class PostChain {
           const far = depth.sample(p).level(float(0)).r.toVar()
           // Half the sky's share on such an edge pixel: all of it drew a pale rim where none drew a dark one.
           const edge = float(1).toVar()
-          If(far.lessThan(0.99995), () => {
+          // The four neighbour reads are left out of a graph without effects (tier 'base': Low, and a shed):
+          // five full-resolution depth reads a pixel where the budget is tightest (issue 445). A silhouette
+          // against mist keeps its one-pixel line there.
+          if (tier !== 'base') If(far.lessThan(0.99995), () => {
             edge.assign(0.5)
             const t = u.invScreenSize
             far.assign(max(

@@ -206,11 +206,15 @@ const algalBandFn = Fn(([depth]: [N]) => {
   return b
 }, { depth: 'float', return: 'float' })
 
-/** Pure WGSL helper for a single Mire fissure vent wisp (emitted once and called per vent). */
-const mireVentWispFn = Fn(([vent, camPos, view, waterDist, flat, invFlatSq, thick, extinction, tNow]: [N, N, N, N, N, N, N, N, N]) => {
+/**
+ * Pure WGSL helper for a single Mire fissure vent wisp (emitted once and called per vent).
+ * A typed function's parameter names go into the shader as written: none may be a GLSL reserved word.
+ * This one was `flat`, which is one; every WebGL 2 fragment shader carrying it failed to compile (issue 445).
+ */
+const mireVentWispFn = Fn(([vent, camPos, view, waterDist, flatView, invFlatSq, thick, extinction, tNow]: [N, N, N, N, N, N, N, N, N]) => {
   const out = float(0).toVar()
   If(vent.w.greaterThan(0.5), () => {
-    const along = vent.xz.sub(camPos.xz).dot(flat).mul(invFlatSq).clamp(0, waterDist).toVar()
+    const along = vent.xz.sub(camPos.xz).dot(flatView).mul(invFlatSq).clamp(0, waterDist).toVar()
     const at = camPos.add(view.mul(along)).toVar()
     const height = at.y.sub(vent.y).toVar()
     If(height.greaterThan(0).and(height.lessThan(VENT_HEIGHT)), () => {
@@ -234,7 +238,7 @@ const mireVentWispFn = Fn(([vent, camPos, view, waterDist, flat, invFlatSq, thic
     })
   })
   return out
-}, { vent: 'vec4', camPos: 'vec3', view: 'vec3', waterDist: 'float', flat: 'vec2', invFlatSq: 'float', thick: 'float', extinction: 'float', tNow: 'float', return: 'float' })
+}, { vent: 'vec4', camPos: 'vec3', view: 'vec3', waterDist: 'float', flatView: 'vec2', invFlatSq: 'float', thick: 'float', extinction: 'float', tNow: 'float', return: 'float' })
 
 /** Pure WGSL helper for Mire water-column murk, algal bands, bed mist, and underside sheen. */
 const mireWaterGlowFn = Fn(([camPos, view, waterDist, cLevel, kept, extinction, emergesF, isSurf, tNow]: [N, N, N, N, N, N, N, N, N]) => {
