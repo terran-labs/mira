@@ -681,7 +681,11 @@ export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
       If(p.greaterThan(0), () => {
         const over = p.sub(FEATHER_PX).mul(invW).toVar()
         out.x.assign(invHermite(over, 1, 1))
-        out.y.assign(hermite(over, 0.05, 4).mul(invHermite(over, 0.95, 1 / 0.65)))
+        // Sheen rises [0.05, 0.3] and falls [0.3, 0.95] without overlapping; skip inside feather (over <= 0.05).
+        If(over.greaterThan(0.05).and(over.lessThan(0.95)), () => {
+          If(over.lessThan(0.3), () => { out.y.assign(hermite(over, 0.05, 4)) })
+            .Else(() => { out.y.assign(invHermite(over, 0.95, 1 / 0.65)) })
+        })
       }).Else(() => {
         out.x.assign(invHermite(p.negate().mul(invW), FILM_UNDER, 1 / FILM_UNDER))
       })

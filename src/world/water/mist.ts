@@ -312,7 +312,9 @@ export class WaterfallMist {
     const fadeFwd = Fn(() => {
       const out = vec2(0, 0).toVar()
       If(active, () => {
-        const lifeFade = hermite(age, 0, 1 / 0.16).mul(invHermite(age, 0.38, 1 / 0.62))
+        const lifeFade: N = float(1).toVar()
+        If(age.lessThan(0.16), () => { lifeFade.assign(hermite(age, 0, 1 / 0.16)) })
+          .ElseIf(age.greaterThan(0.38), () => { lifeFade.assign(invHermite(age, 0.38, 1 / 0.62)) })
         const nearFade = hermite(dist, 2, 1 / 5)
         const farFade = invHermite(dist, 130, 1 / 110)
         const fwdDot = view.negate().dot(light.sunDir).max(0).toVar()

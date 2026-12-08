@@ -133,8 +133,14 @@ function dropLayer(
       If(distSq.lessThan(rad.mul(rad).mul(1.07)), () => {
         const invRad = float(1).div(rad).toVar()
         const rn = distSq.sqrt().mul(invRad).toVar()
-        const bVal = invHermite(rn, 0.84, 1 / 0.16).toVar()
-        const rVal = hermite(rn, 0.76, 1 / 0.17).mul(invHermite(rn, 0.93, 10))
+        const bVal = float(1).toVar()
+        If(rn.greaterThan(0.84), () => { bVal.assign(invHermite(rn, 0.84, 1 / 0.16)) })
+        // Rim rises [0.76, 0.93] and falls [0.93, 1.03]: skip both Hermites inside core (rn <= 0.76).
+        const rVal = float(0).toVar()
+        If(rn.greaterThan(0.76), () => {
+          If(rn.lessThan(0.93), () => { rVal.assign(hermite(rn, 0.76, 1 / 0.17)) })
+            .Else(() => { rVal.assign(invHermite(rn, 0.93, 10)) })
+        })
 
         const bf = bVal.mul(fade).toVar()
         body.assign(bf)
