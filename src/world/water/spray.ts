@@ -169,8 +169,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const vCover = vGeomRQ.x, vDist = vGeomRQ.y, vRQ = vGeomRQ.zw
   const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3).toVar()
   const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
-  const vShape = vec4(hermite(size, 0.05, 1 / 0.09), lenVert, float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
-  const bigDrop = vShape.x, vLength = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
+  const vShape = vec4(hermite(size, 0.05, 1 / 0.09), hermite(lenVert, 1.3, 1 / 1.7), float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
+  const bigDrop = vShape.x, vStretchMix = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
 
   // Branch strictly by particle kind (mist / wisp / droplet) so each fragment runs only its own
   // noise octaves, pow() shaping, and colour formula instead of evaluating all three and selecting.
@@ -182,15 +182,18 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
       // Skip noise, trig, and pow on near-camera/faded mist and on outer quad corners (qLen >= 1.1045 -> mistEnv == 0).
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(4.0)).and(qLenSq.lessThan(1.22)), () => {
         const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5).toVar()
-        const mistEnv = invHermite(qLenSq.sqrt().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)), 0.04, 1 / 0.88).max(1e-4).pow(1.8)
-        const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
-        const alpha = rawAlpha.mul(hermite(vDist, 4.0, 1 / 6.0))
-        if (lava) {
-          const heat = rawAlpha.clamp(0, 1)
-          out.assign(vec4(mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), puffAlpha.mul(alpha)))
-        } else {
-          out.assign(vec4(mix(tint, vec3(1, 1, 1), .78).mul(1.06), puffAlpha.mul(alpha)))
-        }
+        const mistBase = invHermite(qLenSq.sqrt().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)), 0.04, 1 / 0.88).toVar()
+        If(mistBase.greaterThan(0.001), () => {
+          const mistEnv = mistBase.pow(1.8)
+          const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
+          const alpha = rawAlpha.mul(hermite(vDist, 4.0, 1 / 6.0))
+          if (lava) {
+            const heat = rawAlpha.clamp(0, 1)
+            out.assign(vec4(mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), puffAlpha.mul(alpha)))
+          } else {
+            out.assign(vec4(mix(tint, vec3(1, 1, 1), .78).mul(1.06), puffAlpha.mul(alpha)))
+          }
+        })
       })
     }).ElseIf(wisp, () => {
       const rawAlpha = b.w.sub(4).max(0).toVar()
@@ -214,7 +217,10 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             const cut = ageFrac.mul(.26).add(.26).toVar()
             const lacy = hermite(tex.mul(envelope.max(1e-4).pow(.65)), cut.sub(.14), 1 / 0.36).toVar()
             If(lacy.greaterThan(0.001), () => {
-              const wispAlpha = lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76).toVar()
+              // On the front half of the quad (ahead >= 0 -> fall == 0), (1 - fall)^0.85 == 1: skip pow().
+              const fallFade = float(1).toVar()
+              If(fall.greaterThan(0.001), () => { fallFade.assign(float(1).sub(fall).max(1e-4).pow(.85)) })
+              const wispAlpha = lacy.mul(envelope).mul(fallFade).mul(.76).toVar()
               const alpha = rawAlpha.mul(hermite(vDist, 3.0, 1 / 4.5))
               if (lava) {
                 const heat = rawAlpha.clamp(0, 1).toVar()
@@ -266,7 +272,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const fine = float(0.5).toVar()
           const envelope = float(0).toVar()
           if (lava) {
-            If(vLength.greaterThan(1.3), () => {
+            If(vStretchMix.greaterThan(0.001), () => {
               fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
             })
           } else {
@@ -275,7 +281,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
               envelope.assign(invHermite(radial.add(coarse.sub(.5).mul(.32)), 0.08, 1 / 0.88))
             })
             // Only evaluate fine FBM when either the stretched bead is inside rs < 1 or the wisp envelope is non-zero.
-            const needFine = rs.lessThan(1).and(vLength.greaterThan(1.3)).or(envelope.greaterThan(0.001))
+            const needFine = rs.lessThan(1).and(vStretchMix.greaterThan(0.001)).or(envelope.greaterThan(0.001))
             If(needFine, () => {
               fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
             })
@@ -284,17 +290,19 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const tailFade = float(0).toVar()
           if (lava) {
             core.assign(invHermite(rs, 0, 1).max(1e-4).pow(1.9))
-            tailFade.assign(float(1).sub(fall).max(1e-4).pow(1.6))
+            tailFade.assign(1)
+            If(fall.greaterThan(0.001), () => { tailFade.assign(float(1).sub(fall).max(1e-4).pow(1.6)) })
           } else {
-            // Skip pow(1.6) tailFade on outer large-splash wisp pixels where core and sparkle are both zero.
+            // Skip pow(1.6) tailFade on outer large-splash wisp pixels and on the front half (fall == 0 -> 1).
             If(inBead, () => {
               If(rs.lessThan(1), () => {
                 core.assign(invHermite(rs, 0, 1).max(1e-4).pow(1.9))
               })
-              tailFade.assign(float(1).sub(fall).max(1e-4).pow(1.6))
+              tailFade.assign(1)
+              If(fall.greaterThan(0.001), () => { tailFade.assign(float(1).sub(fall).max(1e-4).pow(1.6)) })
             })
           }
-          const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), hermite(vLength, 1.3, 1 / 1.7))).toVar()
+          const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), vStretchMix)).toVar()
           const nearDrop = hermite(vDist, 1.5, 1 / 3.0).toVar()
           if (lava) {
             const nearFactor = mix(nearDrop, hermite(vDist, 3.0, 1 / 4.5), big)
@@ -323,7 +331,9 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
                 const cut = ageFrac.mul(.26).add(.26).toVar()
                 const lacy = hermite(tex.mul(envelope.max(1e-4).pow(.65)), cut.sub(.14), 1 / 0.36).toVar()
                 If(lacy.greaterThan(0.001), () => {
-                  wispAlpha.assign(lacy.mul(envelope).mul(float(1).sub(fall).max(1e-4).pow(.85)).mul(.76))
+                  const fallFade = float(1).toVar()
+                  If(fall.greaterThan(0.001), () => { fallFade.assign(float(1).sub(fall).max(1e-4).pow(.85)) })
+                  wispAlpha.assign(lacy.mul(envelope).mul(fallFade).mul(.76))
                 })
                 const wispShadow = mix(tint, vec3(.74, .88, .96), .42)
                 wispLit.assign(mix(wispShadow, vec3(1.16, 1.18, 1.2), hermite(lacy.mul(.55).add(uv().y.mul(.45)), 0.22, 1 / 0.6)))
