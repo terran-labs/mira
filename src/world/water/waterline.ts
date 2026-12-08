@@ -166,15 +166,22 @@ function dropLayer(
       })
 
       if (trailScale > 0) {
-        // Skip both trail Hermite curves outside the narrow vertical band behind the drop (~75% of cell area).
+        // Test narrow vertical trail strip (|lx| < 1.15*tRad, ~5% of cell) before rise/fall Hermites and trail sin().
         If(ly.greaterThan(0.02).and(ly.lessThan(0.46)), () => {
-          const behind = hermite(ly, 0.02, 1 / 0.12).mul(invHermite(ly, 0.26, 5)).toVar()
           const tRad = rad.mul(0.22).toVar()
           const absLx = abs(lx).toVar()
-          // Guard trail sin() to the narrow vertical trail strip (~5% of cell area).
-          If(behind.greaterThan(0.001).and(absLx.lessThan(tRad.mul(1.15))), () => {
-            const beadBreak = hermite(sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5), 0.15, 1 / 0.7).mul(0.55).add(0.45)
-            trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
+          If(absLx.lessThan(tRad.mul(1.15)), () => {
+            // Rise [0.02, 0.14] and fall [0.26, 0.46] never overlap: evaluate only the active Hermite.
+            const behind = float(1).toVar()
+            If(ly.lessThan(0.14), () => { behind.assign(hermite(ly, 0.02, 1 / 0.12)) })
+              .ElseIf(ly.greaterThan(0.26), () => { behind.assign(invHermite(ly, 0.26, 5)) })
+            // hermite(sin*0.5 + 0.5, 0.15, 1/0.7) === hermite(sin, -0.7, 1/1.4).
+            const beadBreak = hermite(sin(ly.mul(26).add(hC.mul(6.283))), -0.7, 1 / 1.4).mul(0.55).add(0.45)
+            const across = float(1).toVar()
+            If(absLx.greaterThan(tRad.mul(0.4)), () => {
+              across.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)))
+            })
+            trail.assign(across.mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
           })
         })
       }
