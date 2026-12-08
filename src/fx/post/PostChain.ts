@@ -1589,14 +1589,16 @@ export class PostChain {
         const sum = vec4(0).toVar()
         const footprint = fwidth(p).toVar()
         const size = vec2(color.size()).toVar()
+        const invSize = vec2(1).div(size).toVar()
         const centreLenSq = dot(u.focusSubject.xyz, u.focusSubject.xyz).toVar()
         const gather = (count: number, split: boolean) => {
+          const invSamples = 1 / (count * count)
           for (let y = 0; y < count; y++) for (let x = 0; x < count; x++) {
             const offset = vec2((x + 0.5) / count - 0.5, (y + 0.5) / count - 0.5)
             const at = p.add(footprint.mul(offset))
             // At the waterline, classify the texel before interpolating any sky colour.
-            const q = (split ? at.mul(size).floor().add(0.5).div(size) : at).toVar()
-            const w = softnessHere(q, centreLenSq).div(count * count).toVar()
+            const q = (split ? at.mul(size).floor().add(0.5).mul(invSize) : at).toVar()
+            const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
             if (split) w.mulAssign(step(0.999, screenMedium(q, u.projInv, u.camWorld, float(1))))
             sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
           }
