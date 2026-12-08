@@ -381,22 +381,32 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const vFall = vec2(p.y.sub(time.mul(1.2)), invHermite(positionView.length(), 80, 1 / 70)).toVarying('vFall')
   const travel = vFall.x
   // Since 0.2 < 0.5, smoothstep(0, 0.2, x) * (1 - smoothstep(0.8, 1, x)) === smoothstep(0, 0.2, min(x, 1 - x)).
-  const edge = hermite(p.x.min(float(1).sub(p.x)), 0, 5).toVar()
-  const ropes = Fn(() => {
-    const coarse = float(0).toVar()
-    // Skip both 3D Perlin noise octaves on zero-opacity sheet borders.
-    If(edge.greaterThan(0.001), () => {
-      const baseCoarse = rope(mx_noise_float(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2)))).toVar()
-      coarse.assign(baseCoarse)
-      const w = vFall.y.toVar()
-      // foam = smoothstep(0.3, 0.75, ropes): skip fine 3D Perlin noise when coarse already saturates >= 0.75.
-      If(w.greaterThan(0.001).and(baseCoarse.lessThan(0.75)), () => {
-        coarse.assign(max(baseCoarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
+  // Merge edge, 3D Perlin noise octaves, and foam Hermite into one guarded block so border pixels skip all noise
+  // and middle 60% pixels skip edge Hermite.
+  const fallMask = Fn(() => {
+    const out = vec2(0, 0).toVar() // (edge, foam)
+    const side = p.x.min(float(1).sub(p.x)).toVar()
+    If(side.greaterThan(0.001), () => {
+      const e = float(1).toVar()
+      If(side.lessThan(0.2), () => { e.assign(hermite(side, 0, 5)) })
+      out.x.assign(e)
+      If(e.greaterThan(0.001), () => {
+        const baseCoarse = rope(mx_noise_float(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2)))).toVar()
+        const coarse = float(baseCoarse).toVar()
+        const w = vFall.y.toVar()
+        // foam = smoothstep(0.3, 0.75, ropes): skip fine 3D Perlin noise when coarse already saturates >= 0.75.
+        If(w.greaterThan(0.001).and(baseCoarse.lessThan(0.75)), () => {
+          coarse.assign(max(baseCoarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
+        })
+        If(coarse.greaterThan(0.3), () => {
+          out.y.assign(hermite(coarse, 0.3, 1 / 0.45))
+        })
       })
     })
-    return coarse
-  })()
-  const foam = hermite(ropes, 0.3, 1 / 0.45).toVar()
+    return out
+  })().toVar()
+  const edge = fallMask.x
+  const foam = fallMask.y
   material.colorNode = mix(materialColor.rgb, vec3(.9, .97, 1), foam)
   material.opacityNode = edge.mul(foam.mul(.55).add(.3))
   return material
