@@ -13,7 +13,8 @@
  * nothing on it moves; Escape and the X close it and focus returns to the opener.
  */
 import './report-sheet.css'
-import { copyShotToClipboard, deliverShot, downloadShot, hasNativeExternalOpen, openExternalUrl, saveShotNatively, shareShot, shareableShot } from '../screenshot'
+import { withDeadline } from '../../core/renderOptions'
+import { copyShotToClipboard, deliverShot, downloadShot, hasNativeExternalOpen, openExternalUrl, saveShotNatively } from '../screenshot'
 import { DISCORD_BUG_CHANNEL, DISCORD_INVITE } from './links'
 import { PLAY_VEHICLES } from '../VehicleChoice'
 import { discordMessage, displayVehicles, githubIssueUrl, sanitizeReport, type ReportSecrets } from './reportText'
@@ -69,6 +70,7 @@ export class ReportSheet {
   private blob: Blob | null = null
   private thumbUrl = ''
   private saved = false
+  private posting = false
   private report = ''
   private opener?: HTMLElement
   private generation = 0
@@ -89,15 +91,15 @@ export class ReportSheet {
     const discordBtn = sheet.querySelector<HTMLButtonElement>('.report-discord')!
     sheet.querySelector('.report-close')!.addEventListener('click', () => this.close(), { signal })
     sheet.querySelector('.report-save')!.addEventListener('click', () => { void this.savePicture() }, { signal })
-    discordBtn.addEventListener('click', () => this.postInDiscord(), { signal })
-    sheet.querySelector('.report-github')!.addEventListener('click', () => this.openIssue(), { signal })
+    discordBtn.addEventListener('click', () => { void this.post('Discord') }, { signal })
+    sheet.querySelector('.report-github')!.addEventListener('click', () => { void this.post('GitHub') }, { signal })
     this.whatEl.addEventListener('input', () => this.render(), { signal })
     // Enter in the field is "done", not a submit: it leaves the text as it is.
     this.whatEl.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); discordBtn.focus() } }, { signal })
     // The dialog's own Escape (cancel) and any other close go through close().
     sheet.addEventListener('cancel', event => { event.preventDefault(); this.close() }, { signal })
-    sheet.addEventListener('close', () => this.close(), { signal })
-    signal.addEventListener('abort', () => this.release(), { once: true })
+    sheet.addEventListener('close', () => { if (!sheet.open) this.close() }, { signal })
+    signal.addEventListener('abort', () => { this.generation++; this.release() }, { once: true })
   }
 
   get isOpen(): boolean { return this.element.open }
@@ -108,7 +110,7 @@ export class ReportSheet {
     if (this.isOpen) return
     const generation = ++this.generation
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-    this.release(); this.saved = false; this.whatEl.value = ''; this.say('')
+    this.release(); this.saved = false; this.posting = false; this.whatEl.value = ''; this.say('')
     this.report = displayVehicles(sanitizeReport(this.sources.report() ?? 'Diagnostics were not ready.', this.sources.secrets()), VEHICLE_NAMES)
     const touch = this.sources.touch()
     this.howEl.textContent = touch
@@ -121,7 +123,8 @@ export class ReportSheet {
     // Everything else on screen fades out while the sheet is open (report-sheet.css).
     this.element.parentElement?.classList.add('is-reporting')
     this.headingEl.focus({ preventScroll: true })
-    const blob = await this.sources.capture()
+    const capture = await withDeadline(this.sources.capture(), 10000)
+    const blob = capture.ok ? capture.value : null
     if (generation !== this.generation || !this.isOpen) return
     this.element.classList.remove('is-capturing')
     if (!blob) { this.say('The view could not be captured. The message can still be posted.'); return }
@@ -154,60 +157,75 @@ export class ReportSheet {
   private async savePicture(): Promise<void> {
     if (!this.blob) { this.say('There is no picture to save.'); return }
     const name = this.sources.fileName()
-    const ready = this.sources.touch() ? shareableShot(this.blob, name) : null
-    const { outcome } = ready ? { outcome: await shareShot(ready) } : await deliverShot(this.blob, name, false)
-    if (outcome === 'shared' || outcome === 'saved') { this.saved = true; this.say(outcome === 'shared' ? 'Picture shared.' : 'Picture saved.') }
+    const generation = this.generation
+    const { outcome } = await deliverShot(this.blob, name, this.sources.touch())
+    if (generation !== this.generation || !this.isOpen) return
+    if (outcome === 'saved') { this.saved = true; this.say('Picture saved.') }
+    else if (outcome === 'shared') this.say('Picture shared.')
+    else if (outcome === 'failed') this.say('The picture could not be saved. Try Save picture again.')
     else if (outcome === 'blocked') this.say('Tap Save picture again to share it.')
   }
 
-  /** Copy the message, save the picture on a desktop, open the invite: all inside this one press. */
-  private postInDiscord(): void {
-    const message = discordMessage(this.input())
-    this.textEl.textContent = message
-    const copied = navigator.clipboard?.writeText(message) ?? Promise.reject(new Error('No clipboard'))
-    if (!this.sources.touch() && this.blob && !this.saved) { downloadShot(this.blob, this.sources.fileName()); this.saved = true }
-    openExternalUrl(DISCORD_INVITE)
-    copied.then(
-      () => this.say(`Message copied. Paste it in ${where}${this.blob ? ' and attach the picture' : ''}.`),
-      () => { this.textEl.focus(); const range = document.createRange(); range.selectNodeContents(this.textEl); getSelection()?.removeAllRanges(); getSelection()?.addRange(range); this.say('Copy the message above, then paste it in Discord.') })
+  private async copyMessage(): Promise<boolean> {
+    try { await navigator.clipboard.writeText(this.textEl.textContent ?? ''); return true }
+    catch { return false }
   }
 
-  /** A new GitHub issue with the title and body filled in; copy the picture when possible and save a backup. */
-  private openIssue(): void {
+  private async post(destination: 'GitHub' | 'Discord'): Promise<void> {
+    if (!this.isOpen || this.posting) return
+    if (this.element.classList.contains('is-capturing')) { this.say('Capturing the picture. Tap again when it is ready.'); return }
+    this.posting = true
     const generation = this.generation
-    const url = githubIssueUrl(this.input())
+    const current = () => this.isOpen && generation === this.generation
+    const github = destination === 'GitHub'
+    const native = hasNativeExternalOpen()
+    const url = github ? githubIssueUrl(this.input()) : DISCORD_INVITE
     const blob = this.blob
-    const name = this.sources.fileName()
-    const copied = blob ? copyShotToClipboard(blob) : Promise.resolve(false)
-    let nativeSave: Promise<boolean> = Promise.resolve(false)
-    if (blob && !this.saved) {
-      if (!this.sources.touch()) {
-        downloadShot(blob, name)
-        this.saved = true
-      } else {
-        nativeSave = saveShotNatively(blob, name).then(ok => {
-          if (ok && generation === this.generation) this.saved = true
-          return ok
-        })
+    try {
+      // Start the clipboard request in the original gesture, before opening a new window.
+      const copy = github ? (blob ? copyShotToClipboard(blob) : Promise.resolve(false)) : this.copyMessage()
+      let copied = false
+      const clipboard = copy.then(ok => { copied = ok })
+      let saving: Promise<void> | undefined
+      if (blob && !this.saved) {
+        const name = this.sources.fileName()
+        if (native) {
+          saving = saveShotNatively(blob, name).then(ok => { if (ok && current()) this.saved = true })
+        } else if (!this.sources.touch()) {
+          downloadShot(blob, name)
+          this.saved = true
+        }
       }
+      // Android may background the WebView when it launches the browser. Elsewhere open
+      // the tab before the first await so Safari and popup blockers retain the gesture.
+      const attachments = withDeadline(Promise.all([clipboard, saving]), 600)
+      if (native) await attachments
+      if (!current()) return
+      const opened = await openExternalUrl(url)
+      await attachments
+      if (!current()) return
+      if (github) {
+        if (!blob) this.say('Check the issue, then Submit.')
+        else if (copied) this.say('Picture copied. Paste it into the issue, then Submit.')
+        else if (this.saved) this.say('Attach or drag the saved picture into the issue, then Submit.')
+        else this.say('Save the picture, then attach it to the issue.')
+      } else if (copied) {
+        this.say(`Message copied. Paste it in ${where}${blob ? ' and attach the picture' : ''}.`)
+      } else {
+        this.textEl.focus()
+        const range = document.createRange(); range.selectNodeContents(this.textEl)
+        getSelection()?.removeAllRanges(); getSelection()?.addRange(range)
+        this.say('Copy the message above, then paste it in Discord.')
+      }
+      if (!opened) {
+        const link = document.createElement('a')
+        link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'
+        link.textContent = 'Open ' + destination
+        this.statusEl.textContent += ' '
+        this.statusEl.append(link)
+      }
+    } finally {
+      if (current()) this.posting = false
     }
-    const finish = (didCopy: boolean) => {
-      if (generation !== this.generation || !this.isOpen) return
-      if (!blob) this.say('Check the issue, then Submit.')
-      else if (didCopy) this.say('Picture copied. Paste it into the issue, then Submit.')
-      else if (this.saved) this.say('Attach or drag the saved picture into the issue, then Submit.')
-      else this.say('Save the picture, then attach it to the issue.')
-    }
-    if (hasNativeExternalOpen()) {
-      const settled = Promise.all([copied, nativeSave])
-      const wait = Promise.race([settled.then(() => undefined), new Promise<void>(resolve => setTimeout(resolve, 600))])
-      void wait.then(() => {
-        openExternalUrl(url)
-        void copied.then(finish)
-      })
-      return
-    }
-    openExternalUrl(url)
-    void copied.then(finish)
   }
 }

@@ -10,6 +10,8 @@
  * (phones, where files can be shared) or a download, and nowhere else.
  */
 
+import { withDeadline } from '../core/renderOptions'
+
 /** What a key does on the pause screen. Only while paused; in play none of these apply. */
 export type PausedKeyAction = 'shot' | 'resume' | null
 /** The keys that drive. While paused, all but S resume; S takes the screenshot. */
@@ -60,7 +62,7 @@ export function encodeShot(frame: HTMLCanvasElement, mark?: ShotMark): Promise<B
   return new Promise(resolve => frame.toBlob(blob => resolve(blob), 'image/png'))
 }
 
-export type ShotOutcome = 'shared' | 'saved' | 'cancelled' | 'blocked'
+export type ShotOutcome = 'shared' | 'saved' | 'cancelled' | 'blocked' | 'failed'
 
 /** The picture as a file the share sheet can take, or null where files cannot be shared. */
 export function shareableShot(blob: Blob, name: string): File | null {
@@ -83,8 +85,8 @@ export async function shareShot(file: File): Promise<ShotOutcome> {
 }
 
 interface NativeShotBridge {
-  saveImage?: (base64Png: string, fileName: string) => boolean
-  openExternal?: (url: string) => boolean
+  saveImage?: (base64Png: string, fileName: string) => boolean | Promise<boolean>
+  openExternal?: (url: string) => boolean | Promise<boolean>
 }
 
 const nativeShotBridge = (): NativeShotBridge | undefined =>
@@ -130,25 +132,26 @@ export function hasNativeExternalOpen(): boolean {
   return typeof nativeShotBridge()?.openExternal === 'function'
 }
 
-/** Open an external link in the system browser when available, otherwise in a new tab. */
-export function openExternalUrl(url: string): void {
-  const open = nativeShotBridge()?.openExternal
-  if (typeof open === 'function') {
-    try { if (open(url)) return } catch {}
-  }
-  window.open(url, '_blank', 'noopener,noreferrer')
+/** A regular browser needs window.open in the click handler. A native rejection or lost reply
+ * leaves the sheet in charge of offering a fresh link without launching the browser twice. */
+export async function openExternalUrl(url: string): Promise<boolean> {
+  const bridge = nativeShotBridge()
+  try {
+    if (bridge?.openExternal) {
+      const result = await withDeadline(Promise.resolve(bridge.openExternal(url)), 5000)
+      return result.ok && result.value === true
+    }
+    window.open(url, '_blank', 'noopener,noreferrer')
+    return true
+  } catch { return false }
 }
 
 /** Save a screenshot PNG through the native shell bridge when running inside the Android app. */
 export async function saveShotNatively(blob: Blob, name: string): Promise<boolean> {
-  const save = nativeShotBridge()?.saveImage
-  if (typeof save !== 'function') return false
-  try {
-    const base64 = await blobToBase64(blob)
-    return Boolean(save(base64, name))
-  } catch {
-    return false
-  }
+  const bridge = nativeShotBridge()
+  if (!bridge?.saveImage || !blob.size || blob.size > 8 * 1024 * 1024) return false
+  const result = await withDeadline(blobToBase64(blob).then(bytes => bridge.saveImage!(bytes, name)), 10000)
+  return result.ok && result.value === true
 }
 
 /** Save the picture as a download. */
@@ -170,8 +173,8 @@ export function downloadShot(blob: Blob, name: string): ShotOutcome {
 export async function deliverShot(blob: Blob, name: string, preferShare: boolean): Promise<{ outcome: ShotOutcome; file: File | null }> {
   const file = preferShare ? shareableShot(blob, name) : null
   if (file) return { outcome: await shareShot(file), file }
-  if (typeof nativeShotBridge()?.saveImage === 'function' && await saveShotNatively(blob, name)) {
-    return { outcome: 'saved', file: null }
+  if (nativeShotBridge()) {
+    return { outcome: await saveShotNatively(blob, name) ? 'saved' : 'failed', file: null }
   }
   return { outcome: downloadShot(blob, name), file: null }
 }
