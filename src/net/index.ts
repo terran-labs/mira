@@ -1645,12 +1645,12 @@ export class NetClient implements System {
    * For `audio.setVehicles(() => net.audibleVehicles())`.
    * The returned array is reused between calls.
    */
+  private readonly collectAudible = (r: RemotePlayer, id: number): void => { if (this.shown(id)) this.audible.push(r.vehicle) }
   audibleVehicles(): readonly Vehicle[] {
     const into = this.audible
     into.length = 0
-    for (const [id, r] of this.remotes) {
-      if (this.shown(id)) into.push(r.vehicle)
-    }
+    // forEach, not for-of with destructuring: several systems ask every frame, and each entry was an array.
+    this.remotes.forEach(this.collectAudible)
     if (this.bots && !this.bots.remote) {
       const own = this.bots.vehicles
       const world = this.ctx.game.world

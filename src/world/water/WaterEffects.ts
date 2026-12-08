@@ -22,7 +22,7 @@ import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
 import { camMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, wakePresence } from './waterEffectsMath'
-import { AcrossSurface, trackedAcrossWater } from './acrossSurface'
+import { AcrossSurface, trackedAcrossWater, type AcrossWaterMode } from './acrossSurface'
 import { syncWaterHalves } from './sideOfSurface'
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 import { lensCoverNow } from './drawnSurface'
@@ -539,18 +539,23 @@ export class WaterEffects implements System {
     }
     const sceneChildren=game.scene.children
     for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size,halfSize,invSize))across.visit(o)}
-    const syncedStatic=this.syncedStaticAcross
-    for(const [o,mode] of trackedAcrossWater()){
-      if(!o.parent||!o.visible)continue
-      if(mode==='above'){
-        if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,1,0);syncedStatic.add(o)}}
-        else o.traverseVisible(this.placeAbove)
-      }else if(mode==='below'){
-        if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
-        else o.traverseVisible(this.placeBelow)
-      }else if(mode==='origin'){if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
-      else if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.tree(o)}
-    }
+    // Map.forEach with a bound visitor: the same entries in the same order, without an iterator
+    // and an entry array for every tracked object every frame.
+    const t=this.trackScratch;t.camX=camX;t.camZ=camZ;t.size=size;t.halfSize=halfSize;t.invSize=invSize
+    trackedAcrossWater().forEach(this.sortTracked)
+  }
+  private readonly trackScratch={camX:0,camZ:0,size:0,halfSize:0,invSize:0}
+  private readonly sortTracked=(mode:AcrossWaterMode,o:THREE.Object3D)=>{
+    if(!o.parent||!o.visible)return
+    const across=this.across,syncedStatic=this.syncedStaticAcross,{camX,camZ,size,halfSize,invSize}=this.trackScratch
+    if(mode==='above'){
+      if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,1,0);syncedStatic.add(o)}}
+      else o.traverseVisible(this.placeAbove)
+    }else if(mode==='below'){
+      if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
+      else o.traverseVisible(this.placeBelow)
+    }else if(mode==='origin'){if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
+    else if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.tree(o)}
   }
   private near(o:THREE.Object3D,camX:number,camZ:number,size:number,half=size*0.5,invSize=size>0?1/size:0){
     let x=o.position.x,z=o.position.z
