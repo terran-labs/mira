@@ -563,6 +563,15 @@ export const underwaterOptics = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+export const hoverJumpFeedback = defineParam<boolean>({
+  id: 'hover.jumpFeedback', label: 'Jump sound and grass wash', group: 'Hovercraft',
+  scope: 'client', default: false, betaDefault: true,
+})
+export const hoverJumpGrassRadius = defineParam<number>({
+  id: 'hover.jumpGrassRadius', label: 'Jump wash extra grass radius (m)', group: 'Hovercraft',
+  scope: 'client', default: 4.5, min: 0, max: 12, step: 0.5,
+})
+
 export const hoverStunts = defineParam<number>({
   id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
   scope: 'world', default: 1, min: 0, max: 1, step: 1,

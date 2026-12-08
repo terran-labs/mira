@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../core/physics'
-import { hoverStunts, hoverSubMode, hoverBrakeTurnBank, hoverTurnBank } from '../../shared/previewParams'
+import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverBrakeTurnBank, hoverTurnBank } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle } from './Vehicle'
@@ -221,6 +221,8 @@ export class Hovercraft extends Vehicle {
   private wasZorbed = false
   private jumpCooldown = 0
   private jumpFlare = 0
+  private jumpSeq = 0
+  private remoteJumpWait = 0
   private cliffFlight = false
   private airTime = 0
   private lastRevEngage = 0
@@ -241,6 +243,8 @@ export class Hovercraft extends Vehicle {
     this.ridePosition.position.copy(study.eye)
     // The driver sits in a real cockpit, so the ride camera hides nothing (PATTERN.md rule 3).
     this.object.userData.cockpit=true
+    this.object.userData.hoverJumpSeq = 0
+    this.object.userData.hoverJumpWash = 0
     // The body carries its own lit headlamp bar and tail bars, so the shared effects must not
     // add their white lamp spheres: those sit at points for a generic nose and hung in the air
     // ahead of this one (the owner, 15 Nov 2026: "two balls floating in front of it").
@@ -582,6 +586,7 @@ export class Hovercraft extends Vehicle {
       b.applyImpulse(this.f.copy(up).multiplyScalar(mass * hoverJumpSpeed.value * rootScale), true)
       this.jumpCooldown = hoverJumpCooldown.value
       this.jumpFlare = 1
+      this.startJumpFeedback()
     }
     // Slow-speed precision reverse along the local surface tangent while repulsors lift the nose.
     const cushion=THREE.MathUtils.clamp(total/Math.max(1,mass*g*.35),0,1)
@@ -778,18 +783,27 @@ export class Hovercraft extends Vehicle {
     const rest=this.zorbed
     const activeSub = !!hoverSubMode.value && this.wingsOpen
     const simulated=this.stepPreReady ? !this.stepKinematic : !this.body.isKinematic()
+    this.remoteJumpWait = Math.max(0, this.remoteJumpWait - dt)
     if (!rest) {
       if (!this.remoteSpecialSynced) {
         this.lastRemoteSpecial = this.input.special
         this.remoteSpecialSynced = true
       } else if (!simulated && this.input.special !== this.lastRemoteSpecial) {
         this.lastRemoteSpecial = this.input.special
-        if (!activeSub && !this.lastRenderedSub) this.jumpFlare = 1
+        if (!activeSub && !this.lastRenderedSub) {
+          this.jumpFlare = 1
+          // The streamed jump toggle can arrive after liftoff. The interpolated hull
+          // centre cannot reconstruct the four contact points at the instant it fired.
+          if (this.zorb.followsRemotePose && !this.object.userData.materializing && hoverJumpSpeed.value > 0) this.startJumpFeedback()
+        }
       }
+      if (simulated) this.lastRemoteSpecial = this.input.special
     } else {
       this.remoteSpecialSynced = false
     }
     this.lastRenderedSub = activeSub
+    const data = this.object.userData
+    data.hoverJumpWash = !hoverJumpFeedback.value || rest || activeSub ? 0 : Math.max(0, data.hoverJumpWash - dt / 0.75)
     this.jumpFlare = activeSub ? 0 : Math.max(0, this.jumpFlare - dt * 2.5)
     // Hidden non-local bots skip purely-visual study/pad/plume/water-outlet updates.
     if (!this.object.visible && !this.isLocal) return
@@ -836,7 +850,27 @@ export class Hovercraft extends Vehicle {
     // The base constructor tints before the body exists.
     this.study?.setColors(this.colors.body,this.colors.accent)
   }
+  private startJumpFeedback(): void {
+    if (this.zorb.followsRemotePose) {
+      if (this.remoteJumpWait > 0) return
+      this.remoteJumpWait = hoverJumpCooldown.value
+    }
+    this.object.userData.hoverJumpSeq = ++this.jumpSeq
+    this.object.userData.hoverJumpWash = hoverJumpFeedback.value ? 1 : 0
+  }
+
+  override setParked(parked: boolean): void {
+    super.setParked(parked)
+    if (parked) {
+      this.object.userData.hoverJumpWash = 0
+      this.remoteSpecialSynced = false
+      this.remoteJumpWait = 0
+    }
+  }
+
   private resetTransientState(): void {
+    this.remoteJumpWait = 0
+    this.object.userData.hoverJumpWash = 0
     this.wingsOpen = false
     this.remoteWasSub = false
     this.lastRenderedSub = false

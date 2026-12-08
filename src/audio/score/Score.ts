@@ -96,6 +96,7 @@ export interface ScoreInput {
   /** Sixteen ground heights in metres along the way ahead, nearest first, for terrain as melody. */
   relief?: readonly number[]
   /** Strength of the game's wind at the listener, 0 calm to 1 gale. The score quietens its own wind layer under it, and space weather comes more often in a gust. */
+  air?: number
   wind?: number
 }
 export interface MatchMood { holding: boolean; contested: boolean; /** 0..1 share of the winning score. */ progress: number }
@@ -394,6 +395,7 @@ export class Score {
       this.lastContourOn = contourOn
       this.composer.setContour(contourOn ? this.relief : null)
     }
+    this.synth.air = input.playing ? unit(input.air ?? 1) : 1
     this.synth.wind = follow(this.synth.wind, input.playing ? unit(input.wind ?? 0) : 0, 1, dt)
     this.weather(input, now)
 

@@ -1,7 +1,10 @@
 import { UnderwaterAmbience } from './UnderwaterAmbience'
-import { underwaterAmbience } from '../../shared/previewParams'
+import { hoverJumpFeedback, underwaterAmbience } from '../../shared/previewParams'
 import { holdGain } from './holdGain'
 import { kRate } from './kRate'
+import { airGain, atmoAirDensityNow } from './atmoAcoustics'
+import { AtmosphericMix } from './AtmosphericMix'
+import { audioAtmosphericAcoustics } from './params'
 import { touchdownFall } from '../world/water/spraySim'
 import * as THREE from 'three/webgpu'
 import type { System } from '../core/Game'
@@ -26,6 +29,7 @@ import { CONTACT_FLOOR, ContactLimiter, CrashWatcher, ScrapeVoice, contactStreng
 const UI_CUES = new Set<Cue>(['click', 'capture', 'win', 'tag', 'tick', 'join', 'leave', 'contested', 'lost'])
 import { synthMaterialize, synthMaterializeDrop, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
+import { synthHoverJump } from './VehicleCues'
 import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { Score, scoreConvoy, scoreReportLine, scoreSeed, scoreTerrain, type MatchMood } from './score/Score'
@@ -39,6 +43,8 @@ import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, master
 import { voiceVolume, voiceRange } from '../../shared/params'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
+
+const AIR_CUES = new Set<Cue>(['splash', 'emerge', 'lava', 'thunderFire', 'thunderBurst', 'thunderCrackle', 'yoinkGust'])
 
 export type Sound = 'laserShot' | 'laserHit' | 'materialize'
 export interface Position { x: number; y: number; z: number }
@@ -154,7 +160,7 @@ export class GameAudio implements System {
   private worldExtras?: { waterfall: number; archDraft: number }
   private heardScratch?: {
     playing: boolean; speed: number; throttle: number; airborne: boolean; clearance: number; altitude: number
-    submerged: number; lava: number; convoy: ConvoyVoice[]; relief: number[] | undefined; wind: number
+    submerged: number; lava: number; convoy: ConvoyVoice[]; relief: number[] | undefined; wind: number; air?: number
   }
   private nearestScratch?: Vehicle[]
   private nearestSeen?: Set<Vehicle>
@@ -324,11 +330,12 @@ export class GameAudio implements System {
     this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
     this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT); this.music.connect(this.worldOut)
     this.effects = context.createGain(); this.effects.connect(this.worldOut)
+    this.airMix = new AtmosphericMix(context, this.worldOut)
     this.vehicleImpactCeiling = createImpactCeiling(context, this.effects)
     this.cueBus = context.createGain(); this.cueBus.connect(this.worldOut)
     this.uiCueBus = context.createGain(); this.uiCueBus.connect(this.master)
-    this.worldBus = context.createGain(); this.worldBus.connect(this.worldOut)
-    this.remoteBus = context.createGain(); this.remoteBus.connect(this.worldOut)
+    this.worldBus = context.createGain(); this.worldBus.connect(this.airMix.filter)
+    this.remoteBus = context.createGain(); this.remoteBus.connect(this.airMix.filter)
     // The score first: it is what the lobby plays, so it should be the first thing ready.
     this.score = new Score(context, this.music, scoreSeed.value || worldSeed.value)
     this.score.setMatch(this.match)
@@ -337,7 +344,7 @@ export class GameAudio implements System {
     this.engine = new Engine(context, this.worldOut)
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.weatherWind = new WeatherWind(context, this.worldOut)
-    this.landmark = new LandmarkVoice(context, this.worldBus)
+    this.landmark = new LandmarkVoice(context, this.worldOut)
     this.unlockCost.voices = lap()
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
@@ -359,6 +366,7 @@ export class GameAudio implements System {
     for(const bus of [this.master,this.worldOut,this.music,this.effects,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
     this.master=this.worldOut=this.music=this.effects=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
     this.lastSubmergeDepth = NaN
+    this.airMix?.dispose(); this.airMix = undefined
     this.voices.clear()
   }
   /** Resolves once the first unlock has built the mix. Nothing is downloaded or decoded. */
@@ -761,14 +769,21 @@ export class GameAudio implements System {
     const local=this.local
     this.relief=this.enabled&&scoreTerrain.value&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,knownLocalVel ?? local.body.linvel(),this.readTerrainHeight):undefined
   }
-  cue(cue:Cue,position?:Position,options?:CueOptions):void {
+  cue(cue:Cue,position?:Position,options?:CueOptions,remote=false):void {
     if(this.context?.state!=='running'||this.cueStops.size>=16)return
     if(cue==='tag')this.score?.combat(.5)
     else if(cue==='capture'||cue==='win')this.score?.accent(cue==='win'?1:.6)
-    const bus = !position && UI_CUES.has(cue) ? (this.uiCueBus ?? this.cueBus!) : this.cueBus!
+    const external = audioAtmosphericAcoustics.value && position && (remote || AIR_CUES.has(cue)) && this.airMix
+    const volume = external ? cuesVolume.value : 1
+    if (volume <= 0) return
+    // Gear cues have several independently-shaped envelopes. Trim the completed one-shot,
+    // rather than changing the splash's size or only one of a thunderclap's peaks.
+    const trim = external ? this.context.createGain() : undefined
+    if (trim && external) { trim.gain.value = volume; trim.connect(external.filter) }
+    const bus = trim ?? (!position && UI_CUES.has(cue) ? (this.uiCueBus ?? this.cueBus!) : this.cueBus!)
     const out = position ? this.output(position, bus) : { node: bus, dispose() {} }
     let stop:()=>void
-    stop=synthCue(this.context,out.node,cue,this.engine!.noise,()=>{this.cueStops.delete(stop);out.dispose()},options)
+    stop=synthCue(this.context,out.node,cue,this.engine!.noise,()=>{this.cueStops.delete(stop);out.dispose();trim?.disconnect()},options)
     this.cueStops.add(stop)
   }
   /** The music line of Copy diagnostics. */
@@ -782,6 +797,7 @@ export class GameAudio implements System {
   private lastLisUx = NaN; private lastLisUy = NaN; private lastLisUz = NaN
   private lastCamQx = NaN; private lastCamQy = NaN; private lastCamQz = NaN; private lastCamQw = NaN
   private lastSubmergeDepth = NaN
+  private airMix?: AtmosphericMix
   private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false, saveRemoteVel = false):MotionAudio {
     const velocity=v.body.linvel(),p=v.object.position
     // Only hovercraft engines (ground effect roar) and an airborne local vehicle (score lift) read clearance.
@@ -834,8 +850,19 @@ export class GameAudio implements System {
     const liquidKind=rawKind&&p.y<liquid+1?rawKind:null
     const previous=this.events.get(v)
     if(this.enabled&&!v.zorbed&&previous){
-      if(previous.wings!==v.wingsOpen)this.cue(v.wingsOpen?'deploy':'retract',p)
-      if(v.landedThisStep&&!previous.landed)this.impact(v.landingImpact,p,this.groundImpact(p),v.kind)
+      if(previous.wings!==v.wingsOpen)this.cue(v.wingsOpen?'deploy':'retract',p,undefined,v!==this.local)
+      if(v.landedThisStep&&!previous.landed){
+        const kind = this.groundImpact(p)
+        const other = v !== this.local && audioAtmosphericAcoustics.value ? this.remote.get(v) : undefined
+        if (!other) this.impact(v.landingImpact,p,kind,v.kind)
+        else if (this.context?.state === 'running' && !this.paused && Number.isFinite(v.landingImpact) &&
+                 v.landingImpact > 2 && effectsVolume.value > 0 && this.cueStops.size < 32) {
+          const stop = synthImpact(this.context, other.panner, {
+            kind, hull: v.kind, strength: impactStrength(v.landingImpact), seed: ++this.impactSeed,
+          }, () => this.cueStops.delete(stop), { level: effectsVolume.value })
+          this.cueStops.add(stop)
+        }
+      }
       const entered=liquidKind&&!previous.liquid
       if(entered)this.cue(liquidKind==='lava'?'lava':'splash',p)
       // A skip touching down (src/vehicles/skip.ts): planing again after a moment clear of the
@@ -866,11 +893,30 @@ export class GameAudio implements System {
       under=false;deepest=0
     }
     const nextPlaningAt=planing?now:previous?.planingAt??-Infinity
-    if(previous){
-      previous.wings=v.wingsOpen;previous.landed=v.landedThisStep;previous.liquid=liquidKind
-      previous.planingAt=nextPlaningAt;previous.under=under;previous.deepest=deepest
-    }else{
-      this.events.set(v,{wings:v.wingsOpen,landed:v.landedThisStep,liquid:liquidKind,planingAt:nextPlaningAt,under,deepest})
+    const next = previous ?? {wings:v.wingsOpen,landed:v.landedThisStep,liquid:liquidKind,planingAt:nextPlaningAt,under,deepest}
+    if (previous) {
+      next.wings=v.wingsOpen;next.landed=v.landedThisStep;next.liquid=liquidKind
+      next.planingAt=nextPlaningAt;next.under=under;next.deepest=deepest
+    } else this.events.set(v, next)
+    if (v.kind === 'hovercraft') {
+      // This history belongs to the current listener's vehicle record. A newly audible bot
+      // starts with its present sequence, so a jump from before it entered range stays silent.
+      const jump: typeof next & { sequence?: number; lastJumpAt?: number } = next
+      const seq = v.object.userData.hoverJumpSeq ?? 0
+      const advanced = jump.sequence !== undefined && seq > jump.sequence
+      jump.sequence = seq
+      if (advanced && hoverJumpFeedback.value && this.enabled && !this.paused && !v.zorbed &&
+          this.context?.state === 'running' && effectsVolume.value > 0 && this.cueStops.size < 32 &&
+          now - (jump.lastJumpAt ?? -Infinity) >= .25) {
+        const remote = this.remote.get(v)?.panner
+        const air = v === this.local ? this.airMix?.filter : remote
+        const hull = v === this.local ? this.worldOut : remote
+        if (air && hull && this.engine) {
+          jump.lastJumpAt = now
+          const stop = synthHoverJump(this.context, air, hull, this.engine.noise, () => this.cueStops.delete(stop), effectsVolume.value)
+          this.cueStops.add(stop)
+        }
+      }
     }
   }
   /**
@@ -935,7 +981,6 @@ export class GameAudio implements System {
     if (this.enabled !== this.mixedFor) this.syncMix()
     const localAlive = !!(this.local && alive(this.local))
     if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!,true,now,this.localVel)}
-    this.engine!.update(this.motion, this.enabled, now)
     // Skip matrixWorld.decompose() when the camera sits directly in the scene root.
     if (!this.camera.parent || this.camera.parent.type === 'Scene') {
       this.position.copy(this.camera.position)
@@ -944,6 +989,12 @@ export class GameAudio implements System {
       this.camera.getWorldPosition(this.position)
       this.camera.getWorldQuaternion(this.rotation)
     }
+    const renderedMedium = this.enabled && waterUnderwater.value ? cameraMediumFor(this.camera) : undefined
+    const submerged = !this.enabled ? 0 : renderedMedium ? (renderedMedium.kind ? renderedMedium.depth : 0) : cameraSubmersion(this.position, this.terrain)
+    const density = this.enabled && submerged <= 0 && audioAtmosphericAcoustics.value ? atmoAirDensityNow(this.position.y) : undefined
+    const transmission = density === undefined ? 1 : airGain(density)
+    this.airMix?.update(density, now)
+    this.engine!.update(this.motion, this.enabled, now, transmission)
     const q = this.rotation
     const qx = q.x, qy = q.y, qz = q.z, qw = q.w
     const rotChanged = qx !== this.lastCamQx || qy !== this.lastCamQy || qz !== this.lastCamQz || qw !== this.lastCamQw
@@ -1013,10 +1064,8 @@ export class GameAudio implements System {
     const worldExtras=this.worldExtras??(this.worldExtras={waterfall:0,archDraft:0})
     worldExtras.waterfall=this.waterfallNear;worldExtras.archDraft=archDraft
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
-    this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now)
+    this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
-    const renderedMedium=this.enabled&&waterUnderwater.value?cameraMediumFor(this.camera):undefined
-    const submerged=!this.enabled?0:renderedMedium?(renderedMedium.kind?renderedMedium.depth:0):cameraSubmersion(this.position,this.terrain)
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
     const volume = underwaterAmbience.value * worldVolume.value
     if (volume > 0 || this.ambience) {
@@ -1027,12 +1076,13 @@ export class GameAudio implements System {
       this.ambience?.update(depth, depth > 0 && depth < 15 && this.terrain ? p.y - this.terrain.heightAt(p.x, p.z) : 20, volume)
     }
     if(this.senseFrame++%10===0)this.sense(now,localAlive?this.localVel:undefined)
-    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0)
+    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density)
     // `convoy` and `relief` are optional inputs the score reads only when its toggles are on.
     const heard=this.heardScratch??(this.heardScratch={playing:false,speed:0,throttle:0,airborne:false,clearance:0,altitude:0,submerged:0,lava:0,convoy:this.convoy,relief:undefined,wind:0})
     heard.playing=this.enabled;heard.speed=m.speed;heard.throttle=m.throttle;heard.airborne=m.airborne
     heard.clearance=m.clearance??0;heard.altitude=m.altitude??0;heard.submerged=submerged
     heard.lava=this.lavaNear;heard.convoy=this.convoy;heard.relief=this.relief;heard.wind=submerged>0?0:wind
+    heard.air=transmission
     this.score?.update(heard,now)
     const submergeDepth = this.score?.mood.depth ?? 0
     if (!(Math.abs(submergeDepth - this.lastSubmergeDepth) <= 1e-4)) {

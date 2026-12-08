@@ -79,6 +79,12 @@ Same device, same night, same source. Costs are GPU time unless they say otherwi
 
 ## 3. Budgets the game enforces
 
+Atmospheric acoustics uses one shared low-pass filter and one gain for airborne sound
+(issue #435, 8 December 2026). Remote engines and environmental sounds share that pair.
+The pilot's engine reuses its existing roar filter and gain for hull vibration. A hovercraft
+jump creates its sound sources only on the jump edge and schedules their stops on the audio
+clock. Its grass wash uses the four existing ground-cover bender slots (issue #436).
+
 In code: `LEVELS`, `PRESET_TABLE` and the governor in `src/core/quality.ts`
 (`tests/core/quality.md` explains the design). The tables below are generated from that file.
 

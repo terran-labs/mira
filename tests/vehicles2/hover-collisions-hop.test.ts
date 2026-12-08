@@ -4,7 +4,8 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
+import { hoverJumpFeedback } from '../../shared/previewParams'
 import { params } from '../../shared/params'
 import { createVehicle } from '../../src/vehicles'
 import { Hovercraft, hoverPadDamping, hoverPadStrength } from '../../src/vehicles/Hovercraft'
@@ -101,6 +102,76 @@ describe('hovercraft height, mass, bounce, and Space hop (#108, #109)', () => {
     } finally {
       a.dispose(); b.dispose(); h.world.free()
     }
+  })
+
+  it('reports only accepted jumps and clears their wash when the craft is reset or parked', () => {
+    params.set(hoverJumpFeedback.def.id, true)
+    const h = harness()
+    const craft = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 2, 0))
+    craft.isLocal = false
+    const data = craft.object.userData
+    try {
+      expect(data.hoverJumpSeq).toBe(0)
+      h.step(craft, 240)
+      craft.input.special = true
+      h.step(craft)
+      expect(data.hoverJumpSeq).toBe(1)
+      expect(data.hoverJumpWash).toBe(1)
+      craft.input.special = false
+      h.step(craft)
+      craft.object.visible = false
+      craft.update(0.25, 1)
+      expect(data.hoverJumpSeq).toBe(1)
+      expect(data.hoverJumpWash).toBeGreaterThan(0)
+      expect(data.hoverJumpWash).toBeLessThan(1)
+      craft.teleport(new T.Vector3(0, 1, 0))
+      expect(data.hoverJumpWash).toBe(0)
+      h.step(craft, 240)
+      craft.input.special = true
+      h.step(craft)
+      expect(data.hoverJumpSeq).toBe(2)
+      craft.setParked(true)
+      expect(data.hoverJumpWash).toBe(0)
+      expect(data.hoverJumpSeq).toBe(2)
+    } finally { craft.dispose(); h.world.free() }
+  })
+
+  it('synchronizes a kinematic peer on arrival and shows just one pulse per eligible jump', () => {
+    params.set(hoverJumpFeedback.def.id, true)
+    params.set('hover.subMode', 1)
+    const h = harness()
+    const craft = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 1, 0))
+    craft.isLocal = false
+    craft.zorb.followsRemotePose = true
+    craft.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true)
+    const data = craft.object.userData
+    try {
+      craft.input.special = true
+      craft.update(FIXED_DT, 1)
+      expect(data.hoverJumpSeq).toBe(0)
+      craft.input.special = false
+      craft.update(FIXED_DT, 1)
+      expect(data.hoverJumpSeq).toBe(1)
+      craft.input.special = true
+      craft.update(FIXED_DT, 1)
+      expect(data.hoverJumpSeq).toBe(1)
+      craft.update(1, 1)
+      expect(data.hoverJumpWash).toBe(0)
+      craft.wingsOpen = true
+      craft.input.special = false
+      craft.update(FIXED_DT, 1)
+      craft.wingsOpen = false
+      craft.input.special = true
+      craft.update(FIXED_DT, 1)
+      expect(data.hoverJumpSeq).toBe(1)
+      // A delayed jump edge can arrive after the proxy has already risen clear of its pads.
+      craft.teleport(new T.Vector3(0, 8, 0))
+      craft.update(FIXED_DT, 1)
+      expect(data.hoverJumpSeq).toBe(1)
+      craft.input.special = false
+      craft.update(FIXED_DT, 1)
+      expect(data.hoverJumpSeq).toBe(2)
+    } finally { craft.dispose(); h.world.free() }
   })
 
   it('Space triggers maglev hop with pad glow flare when grounded and suppresses hop on Zorb exit', () => {
