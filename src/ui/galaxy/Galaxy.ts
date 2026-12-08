@@ -21,7 +21,7 @@ import { PresenceFeed, type Populations } from './presence'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
-import { liftPlacement, placementOf, placeWordmark, planeSide, wordmarkRise, wordmarkSize, wordmarkCurvature, planeWipeAtHeight, poseView, raisePlacement, surfacePoint, logoPlaneFade, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
+import { liftPlacement, placementOf, placeWordmark, planeSide, wordmarkRise, wordmarkSize, wordmarkCurvature, planeWipeAtHeight, MARK_PLANE_FEATHER, poseView, raisePlacement, surfacePoint, logoPlaneFade, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
 import { recordStartupLobbyFrame, startupTiming } from '../../core/diagnostics'
@@ -933,14 +933,18 @@ void main() {
         wipeSeam = exp(-(wSeamT * wSeamT)) * wipeActive * wipeFade;
         holoSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(wSparkT * wSparkT)) * wipeActive * wipeFade;
       }
-      float d = wordmarkDistance(markAt.xy), cover = wordmarkCoverage(d, markW) * uMarkOpacity * wipeMask * resolved * clear;
       vec3 at = uEye + ray * markAt.z;
+      // The galactic plane cuts the name (issue 420, planeCutAtHeight in wordmarkScene.ts): nothing of
+      // it is drawn at the plane or below, rising or falling, whatever the sweep above says. The
+      // feather is wholly above the plane. Letters and halo both take it.
+      float planeCut = uMarkMode >= 4 ? hermite(at.y, 0.0, 1.0 / max(${MARK_PLANE_FEATHER.toFixed(3)} * length(uMarkUp), 1e-6)) : 1.0;
+      float d = wordmarkDistance(markAt.xy), cover = wordmarkCoverage(d, markW) * uMarkOpacity * wipeMask * resolved * clear * planeCut;
 #ifndef MARK_ONLY
       // A quiet cousin of the flat logo's plasma: a warm halo on the plane round the letters,
       // flowing slowly, so the letterforms hold against the sky when the shafts move off them.
       if (d < 0.3 && (uMarkSolid > 0.5 || d > 0.0)) {
         float flow = 0.6 + 0.4 * noise(vec3(markAt.xy * vec2(2.2, 3.1), uTime * 0.12));
-        float halo = exp(-max(d, 0.0) / 0.06) * invHermite(d, 0.29, 1.0 / 0.13) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear;
+        float halo = exp(-max(d, 0.0) / 0.06) * invHermite(d, 0.29, 1.0 / 0.13) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear * planeCut;
         vec3 haloTintMark = mix(mix(vec3(1.0, 0.86, 0.66), WARM, 0.3), vec3(0.48, 0.88, 1.0), 0.15 + 0.65 * clamp(wipeSeam + holoZone * 0.4, 0.0, 1.0));
         c += haloTintMark * halo * (uMarkMode == 2 ? 0.5 : 0.38) * (uMarkSolid > 0.5 ? uMetalD.w : 1.0);
         if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; float kt = k / 0.07; c += vec3(1.0, 0.86, 0.66) * halo * 1.6 * (k > 0.0 ? exp(-k / 0.25) : exp(-(kt * kt))); }

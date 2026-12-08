@@ -4,8 +4,14 @@
  * The glass is the shared smoked surface (a dark, blurred pane with a hairline). The hologram is
  * three drawn things and no image: a border whose sheen runs from the planet's land colour to its
  * sea colour (--pc-land, --pc-sea, set per planet), fine scan lines across the pane, and one
- * diagonal glint. Nothing moves but opacity: the card fades in and out, and under reduced motion
- * it does not fade at all. `is-cut` drops it at once when a descent begins.
+ * diagonal glint. A tail on the edge that faces the planet points at it (issue #420).
+ *
+ * It appears and goes by the lobby wordmark's dissolve (issue #420): a level cut sweeps the
+ * card, with a bright scan edge at the cut. PlanetTooltip.ts steps --pc-wipe (0 none of the card
+ * uncovered, 1 all of it) and --pc-scan (the edge's brightness) each frame; here they are a mask
+ * and a line. Nothing slides and nothing else on screen moves. Under reduced motion the script
+ * never sets a value between 0 and 1, so there is no sweep. `is-cut` drops it at once when a
+ * descent begins.
  */
 .planet-card {
   --pc-land: #8fb4c8;
@@ -24,15 +30,62 @@
   backdrop-filter: blur(18px) saturate(1.25);
   box-shadow: 0 18px 44px rgb(0 0 0 / .42), inset 0 0 0 1px rgb(255 255 255 / .06);
   pointer-events: none;
-  opacity: 0;
+  --pc-wipe: 0;
+  --pc-scan: 0;
+  --pc-tail: 50%;
   visibility: hidden;
-  transition: opacity 140ms ease-out, visibility 0s linear 140ms;
-  will-change: opacity, transform;
-  contain: layout paint style;
+  will-change: transform;
+  /* No paint containment: the tail stands outside the card's box. */
+  contain: layout style;
 }
-.planet-card.is-shown { opacity: 1; visibility: visible; transition: opacity 140ms ease-out, visibility 0s; }
+.planet-card.is-drawn { visibility: visible; }
+/* Mid-sweep: everything above the cut is drawn, with a soft edge just over it. The mask reaches
+   12 px past the card each way so the tail is cut by the same line. At rest there is no mask. */
+.planet-card.is-dissolving {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(var(--pc-wipe) * 100% - 10%), transparent calc(var(--pc-wipe) * 100%));
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(var(--pc-wipe) * 100% - 10%), transparent calc(var(--pc-wipe) * 100%));
+  -webkit-mask-size: calc(100% + 24px) calc(100% + 24px);
+  mask-size: calc(100% + 24px) calc(100% + 24px);
+  -webkit-mask-position: -12px -12px;
+  mask-position: -12px -12px;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-clip: no-clip;
+  mask-clip: no-clip;
+}
 .planet-card.is-cut,
-.mira-shell.is-descending .planet-card { opacity: 0; visibility: hidden; transition: none; }
+.mira-shell.is-descending .planet-card { visibility: hidden; }
+
+/* The scan edge at the cut: a line of the planet's two colours with a glow, only while it sweeps. */
+.planet-card .pc-scan {
+  position: absolute; left: 0; right: 0; height: 2px; pointer-events: none; display: none;
+  /* Inside the cut's soft edge, where the card is still most of the way drawn: at the cut itself it would be masked away. */
+  top: calc(var(--pc-wipe) * 100% - 8%);
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--pc-land) 70%, white) 18%, #fff 50%, color-mix(in oklab, var(--pc-sea) 70%, white) 82%, transparent);
+  box-shadow: 0 0 10px 1px color-mix(in oklab, var(--pc-sea) 70%, transparent), 0 0 22px 4px color-mix(in oklab, var(--pc-land) 45%, transparent);
+  opacity: var(--pc-scan);
+  mix-blend-mode: screen;
+}
+.planet-card.is-dissolving .pc-scan { display: block; }
+
+/* The tail: a small point on the edge that faces the planet, at --pc-tail px along that edge. An
+   outer triangle in the edge's colour and an inner one in the pane's, so it reads as the card's
+   own corner drawn out. Drawn with clip-path: no image. */
+.planet-card .pc-tail {
+  position: absolute; width: 10px; height: 18px; pointer-events: none;
+  background: color-mix(in oklab, color-mix(in oklab, var(--pc-land) 60%, var(--pc-sea)) 62%, white);
+  opacity: .9;
+}
+.planet-card .pc-tail::after { content: ''; position: absolute; inset: 0; background: rgb(17 21 27 / .96); }
+.planet-card[data-tail='none'] .pc-tail, .planet-card:not([data-tail]) .pc-tail { display: none; }
+.planet-card[data-tail='left'] .pc-tail { left: -9px; top: calc(var(--pc-tail) - 9px); clip-path: polygon(100% 0, 0 50%, 100% 100%); }
+.planet-card[data-tail='left'] .pc-tail::after { clip-path: polygon(100% 1.5px, 2px 50%, 100% calc(100% - 1.5px)); }
+.planet-card[data-tail='right'] .pc-tail { right: -9px; top: calc(var(--pc-tail) - 9px); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.planet-card[data-tail='right'] .pc-tail::after { clip-path: polygon(0 1.5px, calc(100% - 2px) 50%, 0 calc(100% - 1.5px)); }
+.planet-card[data-tail='top'] .pc-tail { width: 18px; height: 10px; top: -9px; left: calc(var(--pc-tail) - 9px); clip-path: polygon(0 100%, 50% 0, 100% 100%); }
+.planet-card[data-tail='top'] .pc-tail::after { clip-path: polygon(1.5px 100%, 50% 2px, calc(100% - 1.5px) 100%); }
+.planet-card[data-tail='bottom'] .pc-tail { width: 18px; height: 10px; bottom: -9px; left: calc(var(--pc-tail) - 9px); clip-path: polygon(0 0, 50% 100%, 100% 0); }
+.planet-card[data-tail='bottom'] .pc-tail::after { clip-path: polygon(1.5px 0, 50% calc(100% - 2px), calc(100% - 1.5px) 0); }
 
 /* The iridescent edge: a gradient border drawn through a mask, tinted by the planet. */
 .planet-card::before {
@@ -91,8 +144,10 @@
 .planet-card.is-strip .pc-fact small { display: none; }
 .planet-card.is-strip .pc-fact dd { font-size: 11.5px; }
 
+/* Reduced motion: the script steps straight from none to all, and no sweep is drawn even so. */
 @media (prefers-reduced-motion: reduce) {
-  .planet-card, .planet-card.is-shown { transition: none; }
+  .planet-card.is-dissolving { -webkit-mask-image: none; mask-image: none; }
+  .planet-card .pc-scan { display: none !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .planet-card { background: rgb(12 15 20 / .96); -webkit-backdrop-filter: none; backdrop-filter: none; }
