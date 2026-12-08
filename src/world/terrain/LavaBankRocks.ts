@@ -18,7 +18,7 @@
  * beyond (discrete levels of detail, docs/PERFORMANCE-STANDARDS.md).
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, clamp, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, clamp, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { nearestImage } from '../../../shared/wrap'
 import { lavaBankRocks } from '../../../shared/previewParams'
@@ -211,7 +211,8 @@ export class LavaBankRocks {
     // A stone below the share is not drawn: collapsed to a point, in the vertex stage.
     material.positionNode = (positionLocal as N).mul(step(rank, share))
     const p = positionWorld as N
-    const camDist = p.sub(cameraPosition).length()
+    // Cache camDist in a temp variable so bankGround and rockFade share one sqrt() instead of re-evaluating length().
+    const camDist = p.sub(cameraPosition).length().toVar()
     // Cooled basalt: near black, a little iron brown and grey in broad patches, finer mottle on it.
     const broad = (mx_noise_float(p.mul(0.9)) as N).mul(0.5).add(0.5)
     const fine = (mx_noise_float(p.mul(5.3).add(11.1)) as N).mul(0.5).add(0.5)
@@ -221,9 +222,15 @@ export class LavaBankRocks {
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
     // A stone takes a little more of the lava's glow than open ground: it stands up into it.
-    const rockFadeT = clamp(camDist.sub(ROCK_FAR * 0.8).mul(1 / (ROCK_FAR * 0.2)), 0, 1).toVar()
-    const rockFade = float(1).sub(rockFadeT.mul(rockFadeT).mul(float(3).sub(rockFadeT.mul(2))))
-    material.emissiveNode = bank.light.mul(1.15).mul(rockFade)
+    // Skip rockFade Hermite on the nearest 80% of stone draw range (camDist <= ROCK_FAR * 0.8 -> rockFade == 1).
+    material.emissiveNode = Fn(() => {
+      const rockFade = float(1).toVar()
+      If(camDist.greaterThan(ROCK_FAR * 0.8), () => {
+        const rockFadeT = clamp(camDist.sub(ROCK_FAR * 0.8).mul(1 / (ROCK_FAR * 0.2)), 0, 1).toVar()
+        rockFade.assign(float(1).sub(rockFadeT.mul(rockFadeT).mul(float(3).sub(rockFadeT.mul(2)))))
+      })
+      return bank.light.mul(1.15).mul(rockFade)
+    })()
     applyCurve(material)
     this.material = material
   }
