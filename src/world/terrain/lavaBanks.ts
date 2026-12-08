@@ -416,10 +416,25 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
         const n2 = mx_noise_float(vec3(p.x.mul(1.3), p.y.mul(0.9), p.z.mul(1.3)).add(17.3)).toVar()
         const ragged = n1.mul(0.34).add(n2.mul(0.14)).toVar()
         const scorchAt = scorchT.add(ragged).toVar()
-        const char: N = invHermite(scorchAt, 0.34, 1 / 0.66).mul(groundLookA.z).mul(fade)
-        const sinterT: N = away.mul(groundLookB.w).add(ragged.mul(0.9))
-        const sinter: N = invHermite(sinterT, 0.45, 1 / 0.6).mul(fade)
-        const ash: N = hermite(scorchAt, 0.5, 1 / 0.45).mul(groundLookA.w)
+        const charH = float(0).toVar()
+        If(scorchAt.lessThan(1.0), () => {
+          If(scorchAt.greaterThan(0.34), () => { charH.assign(invHermite(scorchAt, 0.34, 1 / 0.66)) })
+            .Else(() => { charH.assign(1) })
+        })
+        const char: N = charH.mul(groundLookA.z).mul(fade)
+        const sinterT: N = away.mul(groundLookB.w).add(ragged.mul(0.9)).toVar()
+        const sinterH = float(0).toVar()
+        If(sinterT.lessThan(1.05), () => {
+          If(sinterT.greaterThan(0.45), () => { sinterH.assign(invHermite(sinterT, 0.45, 1 / 0.6)) })
+            .Else(() => { sinterH.assign(1) })
+        })
+        const sinter: N = sinterH.mul(fade)
+        const ashH = float(0).toVar()
+        If(scorchAt.greaterThan(0.5), () => {
+          If(scorchAt.lessThan(0.95), () => { ashH.assign(hermite(scorchAt, 0.5, 1 / 0.45)) })
+            .Else(() => { ashH.assign(1) })
+        })
+        const ash: N = ashH.mul(groundLookA.w)
         out.assign(vec4(char, sinter, ash, n2.mul(0.5).add(0.5)))
       })
     })
@@ -452,8 +467,10 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       If(shares.y.greaterThan(0.02).and(cameraDistance.lessThan(38)).and(groundLookB.z.greaterThan(0.001)), () => {
         // Cooling cracks: the seams between plates of crust a hand or two across, lit only in the
         // stretches still parting, so most of the contact is dark. Check parting first to skip 9-tap Voronoi crackle.
-        const parting = hermite(mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9)), 0.1, 2.5).toVar()
-        If(parting.greaterThan(0.001), () => {
+        const partN = mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9)).toVar()
+        If(partN.greaterThan(0.1), () => {
+          const parting = float(1).toVar()
+          If(partN.lessThan(0.5), () => { parting.assign(hermite(partN, 0.1, 2.5)) })
           const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35))).toVar()
           // Skip fissure Hermite, pulse sin(), and distance Hermite outside hairline cracks (seam >= 0.05).
           If(seam.lessThan(0.05), () => {

@@ -389,107 +389,85 @@ export function buildSeabedLifeLayout(
     return true
   }
 
+  const grassLookScale = 0.72 * (iceLook ? 0.35 : 1)
+  const weedLookScale = 0.56 * (iceLook ? 0.4 : look === 8 ? 1.35 : look === 2 ? 1.15 : 1)
+  const kelpLookScale = 0.78 * (iceLook ? 0.35 : 1)
+  const lanLookScale = 0.44 * (look === 3 ? 1.25 : look === 8 ? 1.6 : look === 2 ? 1.15 : iceLook ? 0.3 : 0.95)
   for (let cz = 0; cz < cells; cz++) {
     for (let cx = 0; cx < cells; cx++) {
-      const r01 = (k: number) => unit(hash2(cx, cz, seed + k))
-      const x = -half + (cx + 0.12 + 0.76 * r01(0)) * spacing
-      const z = -half + (cz + 0.12 + 0.76 * r01(13)) * spacing
+      const x = -half + (cx + 0.12 + 0.76 * unit(hash2(cx, cz, seed))) * spacing
+      const z = -half + (cz + 0.12 + 0.76 * unit(hash2(cx, cz, seed + 13))) * spacing
       const y = s.heightAt(x, z)
       const depth = sea - y
       if (depth < 0.8 || depth > 34) continue
       const ny = s.normalAt(x, z, n).y
-      if (1 - ny >= 0.5) continue
-      if (!clearOfStructures(x, z, 0)) continue
-
       const slopeDiff = 1 - ny
-      const patch = fbm(x * 0.015, z * 0.015, meadowSeed, 2)
+      if (slopeDiff >= 0.5) continue
+      if (!clearOfStructures(x, z, 0)) continue
 
       // Shallow seagrass and cobbles (up to 16 m depth, gentler slope < 0.45)
       if (depth <= 16 && slopeDiff < 0.45) {
-        const grassRoll = r01(29)
-        const cobbleRoll = r01(47)
-        const grassChance = smoothstepNum(-0.18, 0.25, patch) * 0.72 * (iceLook ? 0.35 : 1) * smoothstepNum(0.8, 2.0, depth) * (1 - 0.55 * smoothstepNum(10, 16, depth))
+        const wantGrass = grass.length < MAX_SEAGRASS
+        const wantCobble = cobbles.length < MAX_COBBLES && depth >= 1.1 && depth <= 9.5
+        if (wantGrass || wantCobble) {
+          const grassRoll = wantGrass ? unit(hash2(cx, cz, seed + 29)) : 1
+          const cobbleRoll = wantCobble ? unit(hash2(cx, cz, seed + 47)) : 1
+          const grassDepthMax = wantGrass ? grassLookScale * smoothstepNum(0.8, 2.0, depth) * (1 - 0.55 * smoothstepNum(10, 16, depth)) : 0
+          const cobbleDepth = wantCobble ? smoothstepNum(9.5, 4.5, depth) : 0
+          const canGrass = grassRoll < grassDepthMax
+          const canCobble = cobbleRoll < 0.48 * cobbleDepth
+          if (canGrass || canCobble) {
+            const patch = fbm(x * 0.015, z * 0.015, meadowSeed, 2)
+            if (canGrass && grassRoll < smoothstepNum(-0.18, 0.25, patch) * grassDepthMax) {
+              const tintShift = unit(hash2(cx, cz, seed + 61))
+              const baseBright = 0.78 + 0.36 * unit(hash2(cx, cz, seed + 73))
+              grass.push({
+                x,
+                y,
+                z,
+                yaw: unit(hash2(cx, cz, seed + 83)) * Math.PI * 2,
+                phase: unit(hash2(cx, cz, seed + 97)) * Math.PI * 2,
+                scale: 0.85 + 0.95 * unit(hash2(cx, cz, seed + 101)),
+                r: baseBright * (tropical ? 0.85 + 0.2 * tintShift : 0.75 + 0.15 * tintShift),
+                g: baseBright * (0.95 + 0.2 * tintShift),
+                b: baseBright * (tropical ? 0.85 + 0.25 * (1 - tintShift) : 0.8 + 0.18 * (1 - tintShift)),
+              })
+            }
 
-        if (grass.length < MAX_SEAGRASS && grassRoll < grassChance) {
-          const tintShift = r01(61)
-          const baseBright = 0.78 + 0.36 * r01(73)
-          grass.push({
-            x,
-            y,
-            z,
-            yaw: r01(83) * Math.PI * 2,
-            phase: r01(97) * Math.PI * 2,
-            scale: 0.85 + 0.95 * r01(101),
-            r: baseBright * (tropical ? 0.85 + 0.2 * tintShift : 0.75 + 0.15 * tintShift),
-            g: baseBright * (0.95 + 0.2 * tintShift),
-            b: baseBright * (tropical ? 0.85 + 0.25 * (1 - tintShift) : 0.8 + 0.18 * (1 - tintShift)),
-          })
-        }
-
-        if (cobbles.length < MAX_COBBLES && depth >= 1.1 && depth <= 9.5) {
-          const cobbleChance = (0.14 + 0.34 * smoothstepNum(0.0, 0.35, -patch)) * smoothstepNum(9.5, 4.5, depth)
-          if (cobbleRoll < cobbleChance) {
-            cobbles.push({
-              x,
-              y,
-              z,
-              yaw: r01(113) * Math.PI * 2,
-              scaleXZ: 0.65 + 0.9 * r01(127),
-              scaleY: 0.5 + 0.55 * r01(139),
-              shade: 0.74 + 0.36 * r01(151),
-            })
+            if (canCobble && cobbleRoll < (0.14 + 0.34 * smoothstepNum(0.0, 0.35, -patch)) * cobbleDepth) {
+              cobbles.push({
+                x,
+                y,
+                z,
+                yaw: unit(hash2(cx, cz, seed + 113)) * Math.PI * 2,
+                scaleXZ: 0.65 + 0.9 * unit(hash2(cx, cz, seed + 127)),
+                scaleY: 0.5 + 0.55 * unit(hash2(cx, cz, seed + 139)),
+                shade: 0.74 + 0.36 * unit(hash2(cx, cz, seed + 151)),
+              })
+            }
           }
         }
       }
 
       // Exotic alien seaweeds (spiraling whips and scalloped lace fans, depth 1.2..24 m)
       if (seaweed.length < MAX_SEAWEED && depth >= 1.2 && depth <= 24 && slopeDiff < 0.48) {
-        const weedGrove = fbm(x * 0.013, z * 0.013, weedSeed, 2)
-        // Mire and Alpine shelves, once carpeted with mushrooms (#186), grow more weed instead.
-        const weedChance = smoothstepNum(-0.22, 0.28, weedGrove) * 0.56 * (iceLook ? 0.4 : look === 8 ? 1.35 : look === 2 ? 1.15 : 1) * smoothstepNum(1.2, 2.6, depth) * (1 - 0.5 * smoothstepNum(16, 24, depth))
-        if (r01(163) < weedChance) {
-          const height = Math.min(depth - 0.6, 1.15 + 2.45 * r01(179))
-          if (height >= 0.65) {
-            const pal = seaweedPalette(look, r01(191), r01(197))
-            seaweed.push({
-              x,
-              y,
-              z,
-              yaw: r01(211) * Math.PI * 2,
-              phase: r01(223) * Math.PI * 2,
-              height,
-              scaleXZ: 0.8 + 0.85 * r01(229),
-              ...pal,
-            })
-          }
-        }
-      }
-
-      // Towering alien kelp forests (ribbon stipes with glowing bladders, depth 3.2..34 m)
-      if (kelp.length < MAX_KELP && depth >= 3.2 && depth <= 34) {
-        const grove = fbm(x * 0.0085, z * 0.0085, kelpSeed, 2)
-        const kelpChance = smoothstepNum(-0.24, 0.16, grove) * 0.78 * (iceLook ? 0.35 : 1) * smoothstepNum(3.2, 6.0, depth) * (1 - 0.4 * smoothstepNum(24, 34, depth))
-        if (r01(241) < kelpChance) {
-          const kx = wrapCoord(x + (r01(251) - 0.5) * spacing * 0.45, data.size)
-          const kz = wrapCoord(z + (r01(257) - 0.5) * spacing * 0.45, data.size)
-          const ky = s.heightAt(kx, kz)
-          const kDepth = sea - ky
-          if (kDepth >= 3.2 && kDepth <= 34 && clearOfStructures(kx, kz, 1)) {
-            const groveWeight = smoothstepNum(-0.18, 0.32, grove)
-            const rawH = 4.2 + 12.6 * (0.35 + 0.65 * groveWeight) * r01(269)
-            const height = Math.min(kDepth - 1.35, rawH)
-            const girth = 0.78 + 0.78 * r01(313)
-            if (height >= 2.1 && clearOfStructures(kx, kz, girth) && !occupancy.overlaps(kx, kz, girth * SceneryCatalog.kelp.radius, SceneryCatalog.kelp.clearance)) {
-              const pal = kelpPalette(look, r01(277), r01(283))
-              occupancy.register({ x: kx, z: kz, radius: girth * SceneryCatalog.kelp.radius, clearance: SceneryCatalog.kelp.clearance, category: 'kelp' })
-              kelp.push({
-                x: kx,
-                y: ky,
-                z: kz,
-                yaw: r01(293) * Math.PI * 2,
-                phase: r01(307) * Math.PI * 2,
+        const weedRoll = unit(hash2(cx, cz, seed + 163))
+        const weedMax = weedLookScale * smoothstepNum(1.2, 2.6, depth) * (1 - 0.5 * smoothstepNum(16, 24, depth))
+        if (weedRoll < weedMax) {
+          const weedGrove = fbm(x * 0.013, z * 0.013, weedSeed, 2)
+          // Mire and Alpine shelves, once carpeted with mushrooms (#186), grow more weed instead.
+          if (weedRoll < smoothstepNum(-0.22, 0.28, weedGrove) * weedMax) {
+            const height = Math.min(depth - 0.6, 1.15 + 2.45 * unit(hash2(cx, cz, seed + 179)))
+            if (height >= 0.65) {
+              const pal = seaweedPalette(look, unit(hash2(cx, cz, seed + 191)), unit(hash2(cx, cz, seed + 197)))
+              seaweed.push({
+                x,
+                y,
+                z,
+                yaw: unit(hash2(cx, cz, seed + 211)) * Math.PI * 2,
+                phase: unit(hash2(cx, cz, seed + 223)) * Math.PI * 2,
                 height,
-                girth,
+                scaleXZ: 0.8 + 0.85 * unit(hash2(cx, cz, seed + 229)),
                 ...pal,
               })
             }
@@ -497,25 +475,63 @@ export function buildSeabedLifeLayout(
         }
       }
 
+      // Towering alien kelp forests (ribbon stipes with glowing bladders, depth 3.2..34 m)
+      if (kelp.length < MAX_KELP && depth >= 3.2 && depth <= 34) {
+        const kelpRoll = unit(hash2(cx, cz, seed + 241))
+        const kelpMax = kelpLookScale * smoothstepNum(3.2, 6.0, depth) * (1 - 0.4 * smoothstepNum(24, 34, depth))
+        if (kelpRoll < kelpMax) {
+          const grove = fbm(x * 0.0085, z * 0.0085, kelpSeed, 2)
+          if (kelpRoll < smoothstepNum(-0.24, 0.16, grove) * kelpMax) {
+            const kx = wrapCoord(x + (unit(hash2(cx, cz, seed + 251)) - 0.5) * spacing * 0.45, data.size)
+            const kz = wrapCoord(z + (unit(hash2(cx, cz, seed + 257)) - 0.5) * spacing * 0.45, data.size)
+            const ky = s.heightAt(kx, kz)
+            const kDepth = sea - ky
+            if (kDepth >= 3.2 && kDepth <= 34 && clearOfStructures(kx, kz, 1)) {
+              const groveWeight = smoothstepNum(-0.18, 0.32, grove)
+              const rawH = 4.2 + 12.6 * (0.35 + 0.65 * groveWeight) * unit(hash2(cx, cz, seed + 269))
+              const height = Math.min(kDepth - 1.35, rawH)
+              const girth = 0.78 + 0.78 * unit(hash2(cx, cz, seed + 313))
+              if (height >= 2.1 && clearOfStructures(kx, kz, girth) && !occupancy.overlaps(kx, kz, girth * SceneryCatalog.kelp.radius, SceneryCatalog.kelp.clearance)) {
+                const pal = kelpPalette(look, unit(hash2(cx, cz, seed + 277)), unit(hash2(cx, cz, seed + 283)))
+                occupancy.register({ x: kx, z: kz, radius: girth * SceneryCatalog.kelp.radius, clearance: SceneryCatalog.kelp.clearance, category: 'kelp' })
+                kelp.push({
+                  x: kx,
+                  y: ky,
+                  z: kz,
+                  yaw: unit(hash2(cx, cz, seed + 293)) * Math.PI * 2,
+                  phase: unit(hash2(cx, cz, seed + 307)) * Math.PI * 2,
+                  height,
+                  girth,
+                  ...pal,
+                })
+              }
+            }
+          }
+        }
+      }
+
       // Luminous sea-pen & pearl-lantern plumes (depth 1.4..30 m)
       if (lanterns.length < MAX_LANTERNS && depth >= 1.4 && depth <= 30 && slopeDiff < 0.48) {
-        const lanScale = look === 3 ? 1.25 : look === 8 ? 1.6 : look === 2 ? 1.15 : iceLook ? 0.3 : 0.95
-        const lanPatch = fbm(x * 0.012 + 19, z * 0.012 - 11, lanternSeed, 2)
-        const lanChance = Math.min(0.9, smoothstepNum(-0.2, 0.28, lanPatch) * 0.44 * lanScale * smoothstepNum(1.4, 3.2, depth) * (1 - 0.4 * smoothstepNum(20, 30, depth)))
-        if (r01(367) < lanChance) {
-          const height = Math.min(depth - 0.7, 0.95 + 3.25 * r01(373))
-          if (height >= 0.85) {
-            const pal = lanternPalette(look, r01(397), r01(401))
-            lanterns.push({
-              x,
-              y,
-              z,
-              yaw: r01(379) * Math.PI * 2,
-              phase: r01(383) * Math.PI * 2,
-              height,
-              scaleXZ: 0.82 + 0.85 * r01(389),
-              ...pal,
-            })
+        const lanRoll = unit(hash2(cx, cz, seed + 367))
+        const lanMax = lanLookScale * smoothstepNum(1.4, 3.2, depth) * (1 - 0.4 * smoothstepNum(20, 30, depth))
+        if (lanRoll < (lanMax < 0.9 ? lanMax : 0.9)) {
+          const lanPatch = fbm(x * 0.012 + 19, z * 0.012 - 11, lanternSeed, 2)
+          const lanChance = Math.min(0.9, smoothstepNum(-0.2, 0.28, lanPatch) * lanMax)
+          if (lanRoll < lanChance) {
+            const height = Math.min(depth - 0.7, 0.95 + 3.25 * unit(hash2(cx, cz, seed + 373)))
+            if (height >= 0.85) {
+              const pal = lanternPalette(look, unit(hash2(cx, cz, seed + 397)), unit(hash2(cx, cz, seed + 401)))
+              lanterns.push({
+                x,
+                y,
+                z,
+                yaw: unit(hash2(cx, cz, seed + 379)) * Math.PI * 2,
+                phase: unit(hash2(cx, cz, seed + 383)) * Math.PI * 2,
+                height,
+                scaleXZ: 0.82 + 0.85 * unit(hash2(cx, cz, seed + 389)),
+                ...pal,
+              })
+            }
           }
         }
       }
@@ -1861,7 +1877,8 @@ export class SeabedLife implements System {
               const vT = clamp(maxVert.sub(dy).div(height.mul(0.33).add(4.0)), 0, 1).toVar()
               inVert.assign(vT.mul(vT).mul(float(3).sub(vT.mul(2))))
             })
-            const inHoriz = invHermite(hDist, 1.3, 1 / 6.7)
+            const inHoriz = float(1).toVar()
+            If(hDist.greaterThan(1.3), () => { inHoriz.assign(invHermite(hDist, 1.3, 1 / 6.7)) })
             const radial = vec2(dx, dz).mul(invHDist)
             const sweep = travel.mul(vec3(radial, 1)).xy.toVar()
             out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
@@ -1904,7 +1921,15 @@ export class SeabedLife implements System {
     // Each cobble in a cluster is a different rock: break the colour up at the scale of a stone,
     // fading out past 50..100 m to skip 3D Simplex noise on distant seabed pebbles.
     // Evaluate the fade in the vertex stage (cobbles are <1 m across) to skip per-fragment length().
-    const varietyW = invHermite(positionView.length(), 50, 0.02).toVarying('vCobbleVar')
+    const varietyW = Fn(() => {
+      const w = float(0).toVar()
+      const d2 = positionView.dot(positionView).toVar()
+      If(d2.lessThan(10000), () => {
+        If(d2.greaterThan(2500), () => { w.assign(invHermite(d2.sqrt(), 50, 0.02)) })
+          .Else(() => { w.assign(1) })
+      })
+      return w
+    })().toVarying('vCobbleVar')
     const variety = Fn(() => {
       const out = float(1).toVar()
       const w = varietyW.toVar()
@@ -1975,8 +2000,10 @@ export class SeabedLife implements System {
     const grassTuftSwell = Fn(() => {
       const out = float(0).toVar()
       If(nightVisNode.greaterThan(0.001), () => {
-        const lit = hermite(gSpin.y.mul(3.7).fract(), 0.62, 10).toVar()
-        If(lit.greaterThan(0.001), () => {
+        const gf = gSpin.y.mul(3.7).fract().toVar()
+        If(gf.greaterThan(0.62), () => {
+          const lit = float(1).toVar()
+          If(gf.lessThan(0.72), () => { lit.assign(hermite(gf, 0.62, 10)) })
           out.assign(lit.mul(float(bioSwell(gSpin.y.mul(0.159))).mul(0.5).add(0.14)))
         })
       })
