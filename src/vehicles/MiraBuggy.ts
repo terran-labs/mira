@@ -1,3 +1,4 @@
+import type { VehicleSurfaceResponse } from './wetBounce'
 import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 /**
@@ -115,6 +116,7 @@ const HULL = [
  * 1.07 m and the side edges at 0.35 to 0.43 m, so the roof spans the cabin's top.
  */
 const HULL_CUT = 0.55
+const roofPeak = Math.max(...HULL.filter((_, i) => i % 3 === 1))
 function splitHull(points: readonly number[], cut: number): { lower: Float32Array; upper: Float32Array } {
   const lower: number[] = [], upper: number[] = []
   const n = points.length / 3
@@ -1626,6 +1628,20 @@ export class MiraBuggy extends Vehicle {
     d.grounded = this.hitDistance[i] !== -1
     d.sliding = this.sliding[i]
     return d
+  }
+
+  protected override sampleWetFootprint(response: VehicleSurfaceResponse) {
+    const q = this.object.quaternion
+    const axleY = Math.min(1, Math.abs(2 * (q.x * q.y + q.w * q.z)))
+    const radius = TYRE_VISUAL_RADIUS * this.tyreSize
+    const reach = radius * Math.sqrt(1 - axleY * axleY) + TYRE_HALF_WIDTH * (1 + (this.tyreSize - 1) * TYRE_WIDTH_RATE) * axleY
+    for (let i = 0; i < 4; i++) {
+      const hit = this.hitDistance[i]
+      const y = WHEEL_POS.y - (hit === -1 ? this.suspensionRange : hit - radius)
+      response.sample(this.hubX * (i % 2 ? 1 : -1), y, this.hubZ * (i < 2 ? -1 : 1), reach)
+    }
+    response.sample(0, SKID_CENTER.y - SKID_HALF.y, SKID_CENTER.z)
+    if (q.x * q.x + q.z * q.z > .5) response.sample(0, roofPeak, 0)
   }
 
   /** Effects consume vehicle-local anchors from the current visible skin geometry. */

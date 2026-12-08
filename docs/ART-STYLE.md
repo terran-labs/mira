@@ -88,6 +88,8 @@ A vehicle skimming across water leaves successive V-shaped waves spreading behin
 The owner chose the full wake and approved the existing splash when a vehicle breaks the
 surface (6 December 2026, #372).
 
+When a buggy, jet or hovercraft leaves open water, keep the wet line on the vehicle as it drives away. Tyres and matte trim below that line darken and catch narrow highlights. Feather the line and let the sheen dry gradually. The underside also picks up a faint colour from the surface close beneath it, including red clay, snow and sand (owner direction, 8 December 2026, #443).
+
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
 **The lobby's holograms form and go in place, and the system holds still to be read (the owner, 8 December 2026, `#446`).**

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Builder, bodyRings, loft, surfRings, type Mat } from './shapes'
 import { SHIPPED_JET } from './shipped'
+import { silhouettePaint } from '../skins/wetSurface'
 import { setRole } from '../skins/showroom'
 
 const SINGLE = [false] as const
@@ -91,11 +92,11 @@ export function jetSilhouetteGeometry(stowed: boolean): THREE.BufferGeometry {
 }
 
 /** One opaque draw beyond 120 metres. The outline is shared and paint belongs to the mesh. */
-export function buildJetSilhouette(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
+export function buildJetSilhouette(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshStandardNodeMaterial> {
   const geometry = jetSilhouetteGeometry(false)
   // The same plain numbers as the closer levels' paint, so the jet does not turn pale when it
   // steps down to the outline at 120 metres.
-  const mesh = new THREE.Mesh(geometry, setRole(new THREE.MeshStandardMaterial({ color: SHIPPED_JET.paint, metalness: .8, roughness: .3 }), 'paint'))
+  const mesh = new THREE.Mesh(geometry, setRole(silhouettePaint(SHIPPED_JET.paint, .3), 'paint'))
   mesh.name = 'jet-silhouette'
   return mesh
 }

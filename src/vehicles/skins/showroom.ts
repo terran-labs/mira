@@ -28,6 +28,7 @@ import { hotExposureNode } from './hotExposure'
 import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
+import { addWetSurface, wetDarkening } from './wetSurface'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
@@ -1019,7 +1020,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   let accent: T.Color | null = null
   for (let o: T.Object3D | null = root; o; o = o.parent) { const c = o.userData.vehicleColors as { accent?: T.Color } | undefined; if (c?.accent) { accent = c.accent; break } }
   // Lava glow coats a vehicle that can be heated; a model with no vehicle (a viewer) is left plain.
-  const heated = Boolean(heatOwner(root))
+  const owner = heatOwner(root)
+  const heated = Boolean(owner)
   for (const e of entries) { const paint = { sources: mergedSurfaces.get(e.source) ?? [e.source], accent }; setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint) }
   // Read before anything is decorated: tier 0 decoration wraps these nodes in place.
   const authored = new Map<T.Material, N | null>()
@@ -1087,6 +1089,10 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         e.mesh.material = variant
       }
       decorate(root)
+      if (owner) for (const { mesh, source } of entries) {
+        const surfaces = mergedSurfaces.get(source) ?? [source]
+        addWetSurface(mesh.material as T.Material, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)))
+      }
       } catch (error) {
         // Part way through: give back what this set took (no tier set holds it, so nothing else
         // would) and put the meshes back as they were, then let the caller see the error.
