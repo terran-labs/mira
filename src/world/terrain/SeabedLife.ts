@@ -1850,6 +1850,10 @@ export class SeabedLife implements System {
     look: TerrainMaterial | null = null,
   ) {
     this.group.name = 'seabed-life'
+    // The group never moves; its meshes keep their own matrices (matrixAutoUpdate false and
+    // updateMatrix() when update() re-seats them across the wrap). With the scene's root static
+    // too (Game.ts), the subtree is no longer recomputed in every scene render.
+    this.group.matrixAutoUpdate = false
     this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
 
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)

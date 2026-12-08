@@ -315,6 +315,9 @@ export class Grottos implements System {
     private readonly wet: (x: number, z: number) => boolean,
   ) {
     this.group.name = 'grottos'
+    // Never moved; each stand's meshes are placed once with updateMatrix(). Kept out of the
+    // per-render matrix walk with the scene's static root (Game.ts).
+    this.group.matrixAutoUpdate = false
     const bio = attribute('bio', 'vec4'), zone = bio.x
     // Where on the mushroom, from the zone: stalk, the underside with its gills, the rolled rim, the dome.
     // Evaluate all three mutually exclusive / narrow zone masks in one branch so flat zones skip all 4 Hermites.

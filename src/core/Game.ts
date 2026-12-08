@@ -111,8 +111,22 @@ const CLIMB_SHARES = 6
 /** Longest the Applying veil stands for a covered climb before the climb is abandoned (CoveredClimbRun). */
 const CLIMB_VEIL_MS = 8_000
 
+/**
+ * The scene never moves, so its own matrix is not recomposed each frame. In three r187 a node that
+ * recomposes its matrix forces its whole subtree to recompute world matrices, and the renderer
+ * walks the scene for every scene render (each shadow cascade, the prepass, the main pass). With
+ * the root auto-updating, every node was multiplied in every one of those walks, including static
+ * subtrees that already keep their own matrices (matrixAutoUpdate false and updateMatrix() when
+ * moved). Nodes under any auto-updating ancestor, such as a vehicle, are unaffected.
+ */
+function staticScene(): THREE.Scene {
+  const scene = new THREE.Scene()
+  scene.matrixAutoUpdate = false
+  return scene
+}
+
 export class Game {
-  readonly scene = new THREE.Scene()
+  readonly scene = staticScene()
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 20000)
   readonly input = new Input()
   renderer!: THREE.WebGPURenderer
