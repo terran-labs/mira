@@ -30,7 +30,7 @@ import { SEA_COMPONENTS as WAVE_COUNT } from './seaWaves'
 import { rippleField } from './ripples'
 import {
   CHOP, WARP, chop, chopPhase0, chopPhase1, chopWeight0, chopWeight1, currentSeaDetailSnapshot, detailHeight, detailOn,
-  gustBandsAt, patchAtWind, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
+  gustBandsAtWind, patchAtWind, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
 import {
@@ -356,7 +356,7 @@ export function hazeCurve(material: THREE.NodeMaterial, sea = false, precomputed
       })
       return t
     })() : float(0)
-    const horizon = mix(eased, layers.hazeColor as THREE.Node<'vec3'>, tangent)
+    const horizon = sea ? mix(eased, layers.hazeColor as THREE.Node<'vec3'>, tangent) : eased
     const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
     // Seen from under the water near its surface, the underside's haze grows with the water the
     // sight line crosses (drawnSurface.ts undersideHaze), so it grades instead of reading as a stripe.
@@ -423,9 +423,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     return out
   })()
   let source: WaveSource | null = null
-  /** Total geometric amplitude, for normalising crest height. */
+  /** Total geometric amplitude, for normalising crest height, and scalar active flag for flat lakes/rivers. */
   const ampTotal = uniform(0)
   const invAmpTotal = uniform(1000)
+  const anyWave = uniform(0)
 
   const shallowColour = uniform(new THREE.Color(SHALLOW))
   const deepColour = uniform(new THREE.Color(DEEP))
@@ -513,7 +514,15 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   /** Rise of the bed per metre across the ground here (texels per metre times rise per texel). */
   const bedSlope = bed.y
   /** Metres from here to the water's edge, the bank taken as a plane at this slope. */
-  const toShore = max(depth, 0).div(bedSlope.max(0.01)).toVar()
+  // On deep open water (depth >= shallowGuard) bedSlope is 1 so toShore === depth; undersides never read toShore.
+  const toShore = Fn(() => {
+    const d = max(depth, 0).toVar()
+    const out = float(d).toVar()
+    If(faceDirection.greaterThan(0).and(d.lessThan(shallowGuard)), () => {
+      out.assign(d.div(bedSlope.max(0.01)))
+    })
+    return out
+  })().toVar()
   const shoalHere = shoalNode(depth).toVar()
 
   const glitter = uniform(waterGlitter.value).setGroup(renderGroup).onRenderUpdate(() => waterGlitter.value)
@@ -563,15 +572,17 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       If(shoal.greaterThan(0.0001), () => {
         const sum = float(0).toVar()
         const c3 = grid.fadeCell.mul(3).toVar(), invCell2 = float(0.5).div(grid.fadeCell.max(1e-5)).toVar()
-        for (let i = 0; i < WAVE_COUNT; i++) {
-          const u = wave[i]
-          const len = waveMeta[i].z
-          // Uniform guard skips inactive fan slots (50% on steady sea) and uses CPU-precomputed wavelength.
-          If(u.w.greaterThan(0.0001), () => {
-            const fade = hermite(len, c3, invCell2)
-            sum.addAssign(u.w.mul(fade).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
-          })
-        }
+        If(anyWave.greaterThan(0.5), () => {
+          for (let i = 0; i < WAVE_COUNT; i++) {
+            const u = wave[i]
+            const len = waveMeta[i].z
+            // Uniform guard skips inactive fan slots (50% on steady sea) and uses CPU-precomputed wavelength.
+            If(u.w.greaterThan(0.0001), () => {
+              const fade = hermite(len, c3, invCell2)
+              sum.addAssign(u.w.mul(fade).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
+            })
+          }
+        })
         // The simulated ripples (vehicle wakes, splashes) and surface detail shoal cleanly with wave height
         // so ripples and noise never lift water mesh above shallow shoreline sandbars.
         out.assign(sum.add(detailHeight(w, grid.fadeCell, undefined, c3, invCell2)).add(rippleField.rippleLift(w)).mul(shoal))
@@ -598,13 +609,15 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       If(shoal.greaterThan(0.0001), () => {
         const sum = float(0).toVar()
         const s3 = spacingParams.y, invS2 = spacingParams.z
-        for (let i = 0; i < WAVE_COUNT; i++) {
-          const u = wave[i]
-          const len = waveMeta[i].z
-          If(u.w.greaterThan(0.0001), () => {
-            sum.addAssign(u.w.mul(hermite(len, s3, invS2)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
-          })
-        }
+        If(anyWave.greaterThan(0.5), () => {
+          for (let i = 0; i < WAVE_COUNT; i++) {
+            const u = wave[i]
+            const len = waveMeta[i].z
+            If(u.w.greaterThan(0.0001), () => {
+              sum.addAssign(u.w.mul(hermite(len, s3, invS2)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
+            })
+          }
+        })
         out.assign(sum.add(detailHeight(w, spacing, undefined, s3, invS2).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), settle))).add(mode === 'still' ? rippleField.rippleLift(w) : float(0)).mul(shoal))
       })
       return out
@@ -693,49 +706,54 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const warpX = farWarp.z
   const warpZ = farWarp.w
   const swellKeep = float(1).sub(farBreak.min(1.25).mul(0.58)).max(0.22).toVar()
+  const windAlong = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toVar()
+  const windAcross = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toVar()
   {
     const swellSum = Fn(() => {
       const sX = float(0).toVar()
       const sZ = float(0).toVar()
       const cSum = float(0).toVar()
       const lSum = float(0).toVar()
-      const shadeDistFade = float(0).toVar()
-      If(dist.lessThan(900), () => {
-        If(dist.lessThanEqual(150), () => { shadeDistFade.assign(1) })
-          .Else(() => { shadeDistFade.assign(invHermite(dist, 150, 1 / 750)) })
-      })
-      const pxUse = (isSea ? p.x.add(warpX) : p.x).toVar()
-      const pzUse = (isSea ? p.z.add(warpZ) : p.z).toVar()
-      const aboveWater = faceDirection.greaterThan(0).toVar()
-      for (let i = 0; i < WAVE_COUNT; i++) {
-        const u = wave[i]
-        const meta = waveMeta[i]
-        // Uniform guard skips inactive wave slots (50% on steady sea, 70-100% on lakes/rivers)
-        // and reuses CPU-precomputed wavenumber k and wavelength 2*PI/k (saves 10 sqrt + 10 div/px).
-        If(meta.x.greaterThan(0.0001).or(u.w.greaterThan(0.0001)), () => {
-          const a = u.w.add(meta.x.sub(u.w).mul(shadeDistFade)).toVar()
-          const k = meta.y
-          const w = resolved(meta.z)
-          // Exact collapse: 0.5*ak^2*(1-w^2) + 0.5*(ak*w)^2*(1-swellKeep^2) = 0.5*ak^2*(1 - (w*swellKeep)^2).
-          const wk = (isSea ? w.mul(swellKeep) : w).toVar()
-          const ak = a.mul(k).toVar()
-          lSum.addAssign(ak.mul(ak).mul(0.5).mul(float(1).sub(wk.mul(wk))))
-          const needCos = wk.greaterThan(0.0001).toVar()
-          const needSin = aboveWater.and(u.w.greaterThan(0.0001)).toVar()
-          // Skip phase dot + cos/sin on sub-pixel waves and skip crest sin() on underwater undersides.
-          If(needCos.or(needSin), () => {
-            const arg = u.x.mul(pxUse).add(u.y.mul(pzUse)).add(u.z).toVar()
-            If(needCos, () => {
-              const c = cos(arg).mul(a).mul(wk).toVar()
-              sX.addAssign(c.mul(u.x))
-              sZ.addAssign(c.mul(u.y))
-            })
-            If(needSin, () => {
-              cSum.addAssign(sin(arg).mul(u.w))
+      // Uniform guard skips all 10 wave slot checks and shadeDistFade on flat lakes, pools, and rivers.
+      If(anyWave.greaterThan(0.5), () => {
+        const shadeDistFade = float(0).toVar()
+        If(dist.lessThan(900), () => {
+          If(dist.lessThanEqual(150), () => { shadeDistFade.assign(1) })
+            .Else(() => { shadeDistFade.assign(invHermite(dist, 150, 1 / 750)) })
+        })
+        const pxUse = (isSea ? p.x.add(warpX) : p.x).toVar()
+        const pzUse = (isSea ? p.z.add(warpZ) : p.z).toVar()
+        const aboveWater = faceDirection.greaterThan(0).toVar()
+        for (let i = 0; i < WAVE_COUNT; i++) {
+          const u = wave[i]
+          const meta = waveMeta[i]
+          // Uniform guard skips inactive wave slots (50% on steady sea, 70-100% on lakes/rivers)
+          // and reuses CPU-precomputed wavenumber k and wavelength 2*PI/k (saves 10 sqrt + 10 div/px).
+          If(meta.x.greaterThan(0.0001).or(u.w.greaterThan(0.0001)), () => {
+            const a = u.w.add(meta.x.sub(u.w).mul(shadeDistFade)).toVar()
+            const k = meta.y
+            const w = resolved(meta.z)
+            // Exact collapse: 0.5*ak^2*(1-w^2) + 0.5*(ak*w)^2*(1-swellKeep^2) = 0.5*ak^2*(1 - (w*swellKeep)^2).
+            const wk = (isSea ? w.mul(swellKeep) : w).toVar()
+            const ak = a.mul(k).toVar()
+            lSum.addAssign(ak.mul(ak).mul(0.5).mul(float(1).sub(wk.mul(wk))))
+            const needCos = wk.greaterThan(0.0001).toVar()
+            const needSin = aboveWater.and(u.w.greaterThan(0.0001)).toVar()
+            // Skip phase dot + cos/sin on sub-pixel waves and skip crest sin() on underwater undersides.
+            If(needCos.or(needSin), () => {
+              const arg = u.x.mul(pxUse).add(u.y.mul(pzUse)).add(u.z).toVar()
+              If(needCos, () => {
+                const c = cos(arg).mul(a).mul(wk).toVar()
+                sX.addAssign(c.mul(u.x))
+                sZ.addAssign(c.mul(u.y))
+              })
+              If(needSin, () => {
+                cSum.addAssign(sin(arg).mul(u.w))
+              })
             })
           })
-        })
-      }
+        }
+      })
       return vec4(sX, sZ, cSum, lSum)
     })().toVar()
     sx = swellSum.x
@@ -745,13 +763,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     if (isSea) {
       const macroSlope = Fn(() => {
         const out = vec2(0, 0).toVar()
-        const macroScale = farBreak.min(1.2).mul(resolved(float(45))).mul(0.055).toVar()
-        If(macroScale.greaterThan(0.0005), () => {
-          const alongM = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toVar()
-          const acrossM = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toVar()
-          const macroX = mx_noise_float(vec3(alongM.mul(0.007).add(seaSeedOffset.x), acrossM.mul(0.019).add(seaSeedOffset.y), macroT.mul(1.3)))
-          const macroZ = mx_noise_float(vec3(alongM.mul(0.007).add(seaSeedOffset.x).add(23.7), acrossM.mul(0.019).add(seaSeedOffset.y).add(11.9), macroT.mul(1.3).add(4.1)))
-          out.assign(vec2(macroX.mul(macroScale), macroZ.mul(macroScale)))
+        If(farBreak.greaterThan(0.001), () => {
+          const macroScale = farBreak.min(1.2).mul(resolved(float(45))).mul(0.055).toVar()
+          If(macroScale.greaterThan(0.0005), () => {
+            const macroX = mx_noise_float(vec3(windAlong.mul(0.007).add(seaSeedOffset.x), windAcross.mul(0.019).add(seaSeedOffset.y), macroT.mul(1.3)))
+            const macroZ = mx_noise_float(vec3(windAlong.mul(0.007).add(seaSeedOffset.x).add(23.7), windAcross.mul(0.019).add(seaSeedOffset.y).add(11.9), macroT.mul(1.3).add(4.1)))
+            out.assign(vec2(macroX.mul(macroScale), macroZ.mul(macroScale)))
+          })
         })
         return out
       })().toVar()
@@ -782,8 +800,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         // not ask how near the shore is: a value first evaluated inside one branch is not there
         // for another, and the river's shore is worked out in its own branch below.)
         const driftHere = (mode === 'river' ? seaNoiseTime.mul(0.6) : seaDrift).toVar()
-        const along = p.x.mul(seaWindDir.x).add(p.z.mul(seaWindDir.y)).toVar()
-        const across = p.z.mul(seaWindDir.x).sub(p.x.mul(seaWindDir.y)).toVar()
+        const along = windAlong
+        const across = windAcross
         const fb = isSea ? farBreak.min(1).toVar() : null
         const patch = (fb ? patchAtWind(along.add(mN1.mul(65).mul(fb)), across.add(mN1b.mul(45).mul(fb))) : patchAtWind(along, across)).toVar()
         // Strong contrast between sheltered mirror lulls and wind-ruffled gust patches.
@@ -913,12 +931,21 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   // The simulated ripples round the camera (water.ripples): vehicle wakes and splashes. Zero
   // outside their window and while they are off. Seen in the lighting, on still water too.
-  // On a river only where it has settled into still water, as that water shows them.
-  {
+  // On a river only where it has settled into still water, so free river stretches skip 4 ripple fetches.
+  if (mode === 'river') {
+    const riverRipple = Fn(() => {
+      const out = vec2(0, 0).toVar()
+      If(settle.greaterThan(0.001), () => {
+        out.assign(rippleField.rippleSlope(p.xz).mul(settle))
+      })
+      return out
+    })().toVar()
+    sx = sx.add(riverRipple.x)
+    sz = sz.add(riverRipple.y)
+  } else {
     const ripple = rippleField.rippleSlope(p.xz)
-    const share = mode === 'river' ? settle : float(1)
-    sx = sx.add(ripple.x.mul(share))
-    sz = sz.add(ripple.y.mul(share))
+    sx = sx.add(ripple.x)
+    sz = sz.add(ripple.y)
   }
   // On a river, the noise is its running texture: features about 2.5 m long.
   if (mode === 'river') {
@@ -1094,7 +1121,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const rough = hermite(ampTotal.mul(2), 0.45, 1 / 1.55).mul(windCap)
         const steepness = slopeSq.sqrt()
         const capBreakup = hermite(breakup, capParams.z, capParams.w)
-        const gustBoost = float(0.6).add(gustBandsAt(p.xz).mul(0.4))
+        const gustBoost = float(0.6).add(gustBandsAtWind(windAlong, windAcross).mul(0.4))
         f.assign(capCrest.mul(max(rough, hermite(steepness, 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(gustBoost).mul(visual.min(1.2)))
       })
       return f
@@ -1390,6 +1417,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         }
         ampTotal.value = 0
         invAmpTotal.value = 1000
+        anyWave.value = 0
         shoalDepth.value = 1
         invShoalDepth.value = 1
         shoalFloor.value = 0
@@ -1397,11 +1425,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         return
       }
       wasEmptyField = false
-      let total = 0
+      let total = 0, hasAnyWave = false
       const comps = field.components
       for (let i = 0; i < WAVE_COUNT; i++) {
         const c = comps[i]
         if (c) {
+          if (c.amplitude > 0.0001) hasAnyWave = true
           const kx = c.kx, kz = c.kz
           const geo = c.active !== false ? c.amplitude : 0
           let k: number, wLen: number
@@ -1424,6 +1453,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       }
       ampTotal.value = total
       invAmpTotal.value = 1 / Math.max(total, 0.001)
+      anyWave.value = hasAnyWave ? 1 : 0
       const sDepth = Math.max(1e-3, field.shoalDepth)
       shoalDepth.value = sDepth
       invShoalDepth.value = 1 / sDepth

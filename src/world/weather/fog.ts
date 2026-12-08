@@ -385,8 +385,13 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
               res.assign(below.add(float(1).sub(below).mul(meanExp(float(0), float(1), aHi))))
             }).Else(() => {
               // Both endpoints lie above the bank top (below == 0): skip invSpan division and below blend.
+              // Above 14 scale heights (exp(-14) < 8.4e-7), skip both exp() calls and meanExp division completely.
               const aLo = lo.sub(topV).mul(invSoft).toVar() as N
-              res.assign(meanExp(aLo, exp(aLo.negate()), aHi))
+              If(aLo.lessThan(14), () => {
+                res.assign(meanExp(aLo, exp(aLo.negate()), aHi))
+              }).Else(() => {
+                res.assign(0)
+              })
             })
           })
           return res
