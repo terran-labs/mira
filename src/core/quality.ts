@@ -30,6 +30,19 @@ export interface AdjacentRenderPreset {
   value(id: string): ParamValue | undefined
 }
 export const qualityLevel = defineParam<number>({ id: 'gfx.quality', label: 'Quality level: 0 Minimal to 5 Ultra', group: 'Graphics', scope: 'client', default: 3, min: 0, max: 5, step: 1 })
+export type QualityProfile = 'mobile' | 'desktop'
+/**
+ * Internal quality profile behind the six player-facing names (Minimal to Ultra):
+ * 0 Auto selects Mobile on phones and tablets and Desktop on desktops; 1 and 2 override it.
+ */
+export const qualityProfile = defineParam<number>({ id: 'gfx.profile', label: 'Quality profile: 0 Auto, 1 Mobile, 2 Desktop', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 2, step: 1 })
+export const PROFILE_KEY = 'mira.graphics.profile'
+export function resolvedQualityProfile(deviceClass: DeviceClass = deviceClassSync()): QualityProfile {
+  const v = Math.round(Number(qualityProfile.value))
+  if (v === 1) return 'mobile'
+  if (v === 2) return 'desktop'
+  return deviceClass === 'desktop' ? 'desktop' : 'mobile'
+}
 /**
  * The three-step value older consumers read (0, 1 or 2). It follows gfx.quality and is kept
  * only until those consumers read the level budget instead. Do not bind new code to it.
@@ -76,6 +89,23 @@ export const LEVELS: readonly LevelBudget[] = [
   { name: 'Cinematic', pixelRatio: 1.5, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: 8, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
   { name: 'Ultra', pixelRatio: 2, targetFps: 60, shadows: 3, shading: 3, particles: 4800, bots: MAX_WORLD_BOTS, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
 ]
+/**
+ * Mobile and tablet budgets behind the same six player-facing names. Tuned from real Galaxy Z Fold 8
+ * thermal Zone 3 measurements (45 C, 461 to 500 MHz GPU, 1.27 GHz CPU, 9 active bots) so High holds
+ * 60+ fps steadily without tripping thermal critical throttling while preserving shadows, bloom,
+ * clearcoat vehicles, water detail, and ground cover.
+ */
+export const MOBILE_LEVELS: readonly LevelBudget[] = [
+  { name: 'Minimal', pixelRatio: 0.7, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
+  { name: 'Low', pixelRatio: 0.85, targetFps: 30, shadows: 0, shading: 0, particles: 480, bots: 4, drawDistance: 1000, detail: 0.65, groundCover: true, effectsRate: 0.4, cheapShield: false, uiFrost: true, postTier: 'base' },
+  { name: 'Medium', pixelRatio: 0.85, targetFps: 60, shadows: 1, shading: 1, particles: 720, bots: 4, drawDistance: 1200, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'High', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'Cinematic', pixelRatio: 1.15, targetFps: 60, shadows: 2, shading: 2, particles: 1600, bots: 8, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'Ultra', pixelRatio: 1.25, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: MAX_WORLD_BOTS, drawDistance: 2600, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
+]
+export function levelsForProfile(profile: QualityProfile = resolvedQualityProfile()): readonly LevelBudget[] {
+  return profile === 'mobile' ? MOBILE_LEVELS : LEVELS
+}
 /** Older name for the level table. */
 export const QUALITY = LEVELS
 const LEGACY_TIERS = [0, 1, 1, 2, 2, 2] as const
@@ -83,7 +113,7 @@ const LEGACY_TO_LEVEL = [0, 2, 4] as const
 export const levelNumber = (value: number): QualityLevel => Math.max(0, Math.min(5, Math.round(Number.isFinite(value) ? value : 0))) as QualityLevel
 /** The three-step value for a level: 0 stays 0, 1 and 2 read as 1, 3 to 5 read as 2. */
 export const legacyTier = (level: QualityLevel): 0 | 1 | 2 => LEGACY_TIERS[level]
-export function qualityBudget(): LevelBudget { return LEVELS[levelNumber(qualityLevel.value)] }
+export function qualityBudget(profile: QualityProfile = resolvedQualityProfile()): LevelBudget { return levelsForProfile(profile)[levelNumber(qualityLevel.value)] }
 // Keep the two parameters in step with or without a controller: tests and tools that still
 // set gfx.level move the real level to the matching budget (0, 2 or 4), and any change of
 // the real level refreshes the older value.
@@ -229,21 +259,61 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
+/**
+ * Mobile and tablet overrides on top of PRESET_TABLE. Every key not listed here inherits its
+ * Desktop PRESET_TABLE row unchanged. On Fold 8 Zone 3 (461 to 500 MHz GPU), raymarched clouds
+ * cost ~2.7 ms GPU and 24 draw calls at High, so Mobile High uses the procedural sky dome clouds
+ * and introduces volumetric raymarched clouds at Cinematic and Ultra.
+ */
+const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  'gfx.shadowQuality': [0, 0, 1, 1, 2, 2],
+  'gfx.vehicleShading': [0, 0, 1, 2, 2, 3],
+  'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
+  'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
+  'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
+  'water.rippleSize': [64, 64, 64, 96, 128, 128],
+  'water.seabedLife': [0, 0, 0.3, 0.5, 0.75, D],
+  'terrain.lodRadius': [32, 32, 40, 48, 64, 80],
+  'terrain.lodMaxStep': [0, 0, 64, 48, 32, 16],
+  'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
+  'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
+  'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
+  'post.temporal': [false, false, false, false, false, true],
+  'post.ao': [0, 0, 0, 0, 0, D],
+  'post.contact': [0, 0, 0, 0, 0, D],
+  'post.clouds': [0, 0, 0, 0, D, D],
+  'post.cloudScale': [0.25, 0.25, 0.25, 0.25, 0.25, 0.35],
+  'post.cloudSteps': [12, 12, 12, 12, 12, 16],
+  'post.cloudLightTaps': [2, 2, 2, 2, 2, 3],
+  'weather.cloudShadows': [0, 0, 0, 0, D, D],
+  'post.motionBlur': [0, 0, 0, 0, D, D],
+  'post.volumetricFog': [0, 0, 0, 0, 0, 0],
+  'lava.bankRocks': [0, 0, 0.45, 0.7, D, D],
+  'lava.bankEmbers': [0, 0, 0.35, 0.6, D, D],
+  'cover.density': [0, 0.2, 0.4, 0.6, 0.85, 1],
+  'cover.reach': [0, 0.35, 0.5, 0.65, 0.85, 1],
+  'cover.detail': [0, 10, 14, 18, 24, 32],
+}
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)
 }
 /** A level's own value for a parameter in the table, or undefined where the level keeps the parameter's default. */
-export function presetCell(id: string, level: QualityLevel): ParamValue | undefined { const cell = PRESET_TABLE[id]?.[level]; return cell === D ? undefined : cell }
+export function presetCell(id: string, level: QualityLevel, profile: QualityProfile = resolvedQualityProfile()): ParamValue | undefined {
+  const row = profile === 'mobile' ? MOBILE_PRESET_OVERRIDES[id] ?? PRESET_TABLE[id] : PRESET_TABLE[id]
+  const cell = row?.[level]
+  return cell === D ? undefined : cell
+}
 /**
  * The values a level sets, for the parameters registered so far. A module that loads later
  * registers its parameters later; the controller applies those when they appear.
  */
-export function presetFor(level: QualityLevel): Record<string, ParamValue> {
+export function presetFor(level: QualityLevel, profile: QualityProfile = resolvedQualityProfile()): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {}
+  const mobile = profile === 'mobile'
   for (const id of PRESET_IDS) {
     const def = params.get(id)?.def
     if (!def || def.scope !== 'client') continue
-    const cell = PRESET_TABLE[id][level]
+    const cell = (mobile ? MOBILE_PRESET_OVERRIDES[id] ?? PRESET_TABLE[id] : PRESET_TABLE[id])[level]
     out[id] = cell === D || legacyTerrainPreset(id) ? def.default : cell
   }
   return out
@@ -535,13 +605,13 @@ export function topRatio(devicePixelRatio = 1, resolution: number | null = null,
   return chosen === null ? round2(Math.min(dpr, Math.max(RESOLUTION_LADDER.at(-1)!, Number(maxRatio) || 2))) : round2(dpr * chosen)
 }
 /** Every level honours a chosen fraction of native resolution. Auto starts at the level's budget. */
-export function startRatio(level: QualityLevel, devicePixelRatio = 1, resolution: number | null = null, maxRatio = maxPixelRatio.value): number {
+export function startRatio(level: QualityLevel, devicePixelRatio = 1, resolution: number | null = null, maxRatio = maxPixelRatio.value, profile: QualityProfile = resolvedQualityProfile()): number {
   const top = topRatio(devicePixelRatio, resolution, maxRatio)
-  return renderResolution(resolution) === null ? Math.min(top, LEVELS[level].pixelRatio) : top
+  return renderResolution(resolution) === null ? Math.min(top, levelsForProfile(profile)[level].pixelRatio) : top
 }
-export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActive = false, resolution: number | null = null, maxRatio = maxPixelRatio.value, terrainAuto = false): RungSettings[] {
-  const budget = LEVELS[level], top = topRatio(devicePixelRatio, resolution, maxRatio), start = startRatio(level, devicePixelRatio, resolution, maxRatio)
-  const baseRadius = Number(PRESET_TABLE['terrain.lodRadius'][level])
+export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActive = false, resolution: number | null = null, maxRatio = maxPixelRatio.value, terrainAuto = false, profile: QualityProfile = resolvedQualityProfile()): RungSettings[] {
+  const budget = levelsForProfile(profile)[level], top = topRatio(devicePixelRatio, resolution, maxRatio), start = startRatio(level, devicePixelRatio, resolution, maxRatio, profile)
+  const baseRadius = Number(presetCell('terrain.lodRadius', level, profile) ?? PRESET_TABLE['terrain.lodRadius'][level])
   // A pinned level can still earn the next prebuilt terrain radius on sustained headroom.
   let terrainRadius = terrainAuto ? TERRAIN_LOD_RADII.find(radius => radius > baseRadius) ?? baseRadius : undefined
   const at = (pixelRatio: number, post: number, kind: RungKind | 'base'): RungSettings => ({ kind, pixelRatio, vehicleShading: budget.shading, particles: budget.particles, shadows: budget.shadows, post, terrainRadius })
@@ -1377,7 +1447,7 @@ export class QualityController implements QualitySource {
     return false
   }
   private tierFor(level: QualityLevel, automatic = true): PostTier {
-    const raw = LEVELS[level].postTier
+    const raw = levelsForProfile()[level].postTier
     const tier = flashPostTier(raw)
     if (raw === 'base' && tier === 'base' && automatic && this.hasManualPostEffects()) return 'lite'
     return tier
@@ -1422,6 +1492,7 @@ export class QualityController implements QualitySource {
     // The frame-rate cap and the highest automatic render scale are kept on the device, like the render resolution.
     const savedCap = Number(storageRead(this.store, FRAME_CAP_KEY)); if (Number.isFinite(savedCap) && savedCap >= 0 && storageRead(this.store, FRAME_CAP_KEY) !== null) this.write(frameCap.def.id, savedCap)
     const savedMax = Number(storageRead(this.store, MAX_RATIO_KEY)); if (savedMax > 0) this.write(maxPixelRatio.def.id, savedMax)
+    const savedProfile = storageRead(this.store, PROFILE_KEY); if (savedProfile !== null && /^[012]$/.test(savedProfile)) this.write(qualityProfile.def.id, Number(savedProfile))
     this.governor = new QualityGovernor({
       level, ceiling: Math.min(this.capability.ceiling, this.crashCap) as QualityLevel, devicePixelRatio: window.devicePixelRatio || 1,
       auto: autoQuality.value, levelPinned: override !== undefined || saved?.pinned === true,
@@ -1455,6 +1526,15 @@ export class QualityController implements QualitySource {
         storageWrite(this.store, MAX_RATIO_KEY, Number(value) === defaultMaxPixelRatio() ? null : String(Number(value)))
         const change = this.governor.setMaxRatio(Number(value))
         if (change) { this.lastReason = change.reason; this.apply() }
+        return
+      }
+      if (id === qualityProfile.def.id) {
+        const v = Math.max(0, Math.min(2, Math.round(Number(value))))
+        storageWrite(this.store, PROFILE_KEY, v === 0 ? null : String(v))
+        this.reapply = true
+        this.governor.reset(this.governor.level, 'manual')
+        this.lastReason = 'manual'
+        this.apply('player')
         return
       }
       if (id === qualityLevel.def.id) this.setLevel(Number(value))
@@ -1588,7 +1668,7 @@ export class QualityController implements QualitySource {
 
   private applySettings(by: 'player' | 'governor' | 'start', covered: boolean) {
     this.history.resetEvidence()
-    const g = this.governor, level = g.level, budget = LEVELS[level]
+    const g = this.governor, level = g.level, budget = levelsForProfile()[level]
     const levelChanged = this.appliedLevel !== level || this.reapply
     this.reapply = false
     if (levelChanged) {
