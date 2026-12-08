@@ -1,5 +1,5 @@
 import { formatInt } from '../formatNumber'
-import { vehicleOption } from '../VehicleChoice'
+import { configOption, vehicleOption } from '../VehicleChoice'
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
 import { setLiveText } from '../liveText'
@@ -78,8 +78,16 @@ export interface InspectorOptions {
    * The vehicles on offer and which is in use, for the picker in the Me card. `pending` is a
    * vehicle being switched to; `note` says why a choice is not available right now.
    */
-  vehicles(): { options: readonly { id: string; label: string; glyph?: string }[]; current: string; pending?: string; note?: string }
+  vehicles(): {
+    options: readonly { id: string; label: string; glyph?: string }[]
+    current: string
+    pending?: string
+    note?: string
+    configs?: readonly { id: number; name: string; about?: string }[]
+    config?: number
+  }
   onVehicle(id: string): void
+  onVehicleConfig?(id: number): void
   /** The player's name, shown in the Me card. */
   playerName?(): string
   /** With this the name can be edited in place; it receives the trimmed new name. */
@@ -748,8 +756,24 @@ export class Inspector {
       event.preventDefault(); event.stopPropagation()
       buttons[to].focus(); choose(buttons[to])
     }, { signal: this.abort.signal })
+    const configGroup = document.createElement('div'); configGroup.className = 'wi-config-picker'; configGroup.setAttribute('role', 'radiogroup'); configGroup.setAttribute('aria-label', 'Vehicle configuration'); configGroup.hidden = true
+    const chooseConfig = (button: HTMLElement | null) => {
+      if (!button?.dataset.segConfig || button.matches('[aria-disabled=true]')) return
+      const id = Number(button.dataset.segConfig)
+      if (Number.isFinite(id)) this.options.onVehicleConfig?.(id)
+    }
+    configGroup.addEventListener('click', event => chooseConfig((event.target as Element).closest<HTMLElement>('.wi-config-option')), { signal: this.abort.signal })
+    configGroup.addEventListener('keydown', event => {
+      const buttons = [...configGroup.querySelectorAll<HTMLElement>('.wi-config-option')], at = buttons.indexOf(document.activeElement as HTMLElement)
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
+      const to = step ? (at + step + buttons.length) % buttons.length : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : -1
+      if (to < 0 || at < 0) return
+      event.preventDefault(); event.stopPropagation()
+      buttons[to].focus(); chooseConfig(buttons[to])
+    }, { signal: this.abort.signal })
+    this.configPicker = configGroup
     const note = document.createElement('p'); note.className = 'wi-vehicle-note'; note.setAttribute('aria-live', 'polite')
-    wrap.append(group, note)
+    wrap.append(group, configGroup, note)
     if (!this.options.colors || !this.options.onColor) return wrap
     // Each swatch opens the platform's own colour picker; the vehicle repaints while it is dragged.
     const tint = document.createElement('div'); tint.className = 'wi-tint'; tint.setAttribute('role', 'group'); tint.setAttribute('aria-label', 'Vehicle colours')
@@ -768,10 +792,21 @@ export class Inspector {
     }
     wrap.append(tint); return wrap
   }
+  private configPicker?: HTMLElement
+  private lastConfigList?: readonly { id: number; name: string; about?: string }[]
+  private lastVehicleConfig = -1
   /** Keep the picker's checked, pending and unavailable states in step with the game. */
   private syncVehicles(): void {
     const vehicles = this.options.vehicles()
-    if (vehicles.current === this.lastVehicleCurrent && vehicles.pending === this.lastVehiclePending && vehicles.note === this.lastVehicleNote) return
+    const configs = vehicles.configs
+    const config = vehicles.config ?? 0
+    if (
+      vehicles.current === this.lastVehicleCurrent &&
+      vehicles.pending === this.lastVehiclePending &&
+      vehicles.note === this.lastVehicleNote &&
+      configs === this.lastConfigList &&
+      config === this.lastVehicleConfig
+    ) return
     this.lastVehicleCurrent = vehicles.current
     this.lastVehiclePending = vehicles.pending
     this.lastVehicleNote = vehicles.note
@@ -789,6 +824,30 @@ export class Inspector {
       const blocked = Boolean(vehicles.note) && !checked
       const isDisabled = button.getAttribute('aria-disabled') === 'true'
       if (isDisabled !== blocked) { if (blocked) button.setAttribute('aria-disabled', 'true'); else button.removeAttribute('aria-disabled') }
+    }
+    if (this.configPicker) {
+      const show = Boolean(configs && configs.length > 1)
+      if (configs !== this.lastConfigList) {
+        this.lastConfigList = configs
+        this.configPicker.replaceChildren()
+        if (show && configs) {
+          for (const item of configs) {
+            const btn = configOption(item, item.id === config)
+            btn.tabIndex = item.id === config ? 0 : -1
+            this.configPicker.append(btn)
+          }
+        }
+      }
+      this.configPicker.hidden = !show
+      this.lastVehicleConfig = config
+      if (show) {
+        for (const button of this.configPicker.querySelectorAll<HTMLElement>('.wi-config-option')) {
+          const checked = Number(button.dataset.segConfig) === config
+          if (button.getAttribute('aria-checked') !== String(checked)) button.setAttribute('aria-checked', String(checked))
+          const tab = checked ? 0 : -1
+          if (button.tabIndex !== tab) button.tabIndex = tab
+        }
+      }
     }
     const note = this.live.vehicleNotes[0], text = vehicles.pending ? 'Switching…' : vehicles.note ?? ''
     if (note.textContent !== text) note.textContent = text

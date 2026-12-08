@@ -1,10 +1,13 @@
 import type { VehicleKind } from '../vehicles'
 import { isVehicleAvailable } from '../vehicles/available'
+import { cleanVehicleConfig } from '../../shared/protocol'
 
 export interface VehicleChoice {
   vehicleKind: VehicleKind
   bodyColor: string
   accentColor: string
+  /** Last chosen configuration per vehicle kind (only non-zero entries stored). */
+  vehicleConfigs?: Record<string, number>
 }
 /**
  * Every vehicle's side view in a 24 by 14 box, one path each, filled with the text colour (no
@@ -48,6 +51,26 @@ export function vehicleOption(option: { id: string; label: string; glyph?: strin
   return button
 }
 
+/** One radio option for a vehicle's live configuration picker (Game card and V switcher). */
+export function configOption(option: { id: number; name: string; about?: string }, selected: boolean): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'wi-config-option'
+  button.setAttribute('role', 'radio')
+  button.setAttribute('aria-checked', String(selected))
+  button.dataset.segConfig = String(option.id)
+  if (option.about) button.dataset.tip = option.about
+  const label = document.createElement('span')
+  label.textContent = option.name
+  button.append(label)
+  return button
+}
+
+/** The saved configuration for a given vehicle kind (0 = standard). */
+export function vehicleConfigFor(choice: Partial<VehicleChoice> | null | undefined, kind: string): number {
+  return cleanVehicleConfig(choice?.vehicleConfigs?.[kind])
+}
+
 const defaults: VehicleChoice = { vehicleKind: 'buggy-syn3h', bodyColor: '#1768b4', accentColor: '#49e6ff' }
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
 
@@ -55,12 +78,29 @@ function validColor(value: unknown, fallback: string): string {
   return typeof value === 'string' && HEX_COLOR_RE.test(value) ? value : fallback
 }
 
+function cleanConfigs(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const out: Record<string, number> = {}
+  let any = false
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const clean = cleanVehicleConfig(v)
+    if (clean > 0) { out[k] = clean; any = true }
+  }
+  return any ? out : undefined
+}
+
 export function sanitizeVehicleChoice(value: Partial<VehicleChoice> | null): VehicleChoice {
   // One design each. Older saved values for the retired buggies, and a saved choice of a
   // vehicle now hidden (the tank), land in the Buggy.
   const requested = value?.vehicleKind
   const kind = requested !== undefined && playVehicles().some(v => v.id === requested) ? requested : 'buggy-syn3h'
-  return { vehicleKind: kind, bodyColor: validColor(value?.bodyColor, defaults.bodyColor), accentColor: validColor(value?.accentColor, defaults.accentColor) }
+  const vehicleConfigs = cleanConfigs(value?.vehicleConfigs)
+  return {
+    vehicleKind: kind,
+    bodyColor: validColor(value?.bodyColor, defaults.bodyColor),
+    accentColor: validColor(value?.accentColor, defaults.accentColor),
+    ...(vehicleConfigs ? { vehicleConfigs } : {}),
+  }
 }
 export function readVehicleChoice(): VehicleChoice {
   try { return sanitizeVehicleChoice(JSON.parse(localStorage.getItem('mira.vehicle') || 'null')) } catch { return { ...defaults } }

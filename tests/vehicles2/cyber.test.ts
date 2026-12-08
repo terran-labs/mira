@@ -18,23 +18,25 @@ import { params } from '../../shared/params'
 import { cleanKind } from '../../shared/protocol'
 import { VEHICLE_KINDS, canonicalVehicleKind, createVehicle, isVehicleAvailable } from '../../src/vehicles'
 import { vehicleConfigs } from '../../src/vehicles/configs'
-import { Cyber, CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
+import { Cyber, CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
-import { CYBER_REST_HEIGHT } from '../../src/vehicles/cyber/params'
-import { CYBER_SHAPE } from '../../src/vehicles/cyber/shape'
+import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT } from '../../src/vehicles/cyber/params'
+import { CYBER_SHAPE, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
+import { createVehicleSwapper } from '../../src/vehicles/swap'
+import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { axlePair } from '../../src/vehicles/MiraBuggy'
 import { roleOf } from '../../src/vehicles/skins/showroom'
-import { PLAY_VEHICLES, playVehicles, sanitizeVehicleChoice } from '../../src/ui/VehicleChoice'
+import { PLAY_VEHICLES, playVehicles, sanitizeVehicleChoice, vehicleConfigFor } from '../../src/ui/VehicleChoice'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
 
-function truck() {
+function truck(config = 0) {
   const h = harness()
   const input = new Input(new EventTarget() as unknown as Window)
   ;(h.game as unknown as { input: Input }).input = input
-  const v = createVehicle(h.game, h.terrain, 'cyber', new THREE.Vector3(0, 1.6, 0)) as Cyber
+  const v = createVehicle(h.game, h.terrain, 'cyber', new THREE.Vector3(0, 1.8, 0), 0, config) as Cyber
   v.isLocal = true
   const up = () => { const r = v.body.rotation(); return 1 - 2 * (r.x * r.x + r.z * r.z) }
   const finite = () => {
@@ -185,5 +187,110 @@ describe('the Cyber truck\'s generated body', () => {
     expect(skin.headGlow.r).toBeGreaterThan(head0)
     expect(skin.tailGlow.r).toBeGreaterThan(tail0)
     skin.dispose()
+  })
+
+  it.each([
+    ['Baja Knobby', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby],
+    ['Tracks', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks],
+    ['Leviathan 6x6', LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan],
+  ])('builds %s whole, tagged with showroom roles and inside the triangle budget', (_label, layout, shape, cfg) => {
+    const skin = new CyberSkin(layout, shape, cfg)
+    for (const m of skin.sources) expect(['paint', 'accent', 'chrome', 'frame', 'canopy', 'tyre', 'lamp', 'trim'], m.name).toContain(m.userData.showroom)
+    const wheels = skin.object.children.filter(c => c.name.startsWith('cyber-wheel-'))
+    expect(wheels).toHaveLength(layout.length)
+    expect(skin.triangles()).toBeLessThan(2500)
+    if (cfg === CYBER_CONFIG.tracks) {
+      const pod = wheels[0].children[0]
+      const cleatBefore = pod.children[3].position.clone()
+      skin.setWheel(0, new THREE.Vector3(-1, 0, -2), 0, 1.5)
+      skin.setPodRock(0, 0.25)
+      expect(pod.rotation.x).toBeCloseTo(0.25, 5)
+      expect(pod.children[3].position.distanceTo(cleatBefore)).toBeGreaterThan(0.05)
+    }
+    skin.dispose()
+  })
+})
+
+describe('Cyber live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x6)', () => {
+  it('registers all four configurations in order, with thrusters disabled only on Leviathan', () => {
+    const cfgs = vehicleConfigs('cyber')
+    expect(cfgs.map(c => [c.id, c.name])).toEqual([
+      [0, 'Standard'],
+      [1, 'Baja Knobby'],
+      [2, 'Tracks'],
+      [3, 'Leviathan'],
+    ])
+    for (const cfg of [0, 1, 2]) expect(truck(cfg).v.hasThrusters).toBe(true)
+    expect(truck(CYBER_CONFIG.leviathan).v.hasThrusters).toBe(false)
+  })
+
+  it('Baja Knobby stands taller on larger tyres than Standard and stays upright', () => {
+    const std = truck(CYBER_CONFIG.standard)
+    const knobby = truck(CYBER_CONFIG.knobby)
+    std.h.step(std.v, 300)
+    knobby.h.step(knobby.v, 300)
+    expect(knobby.finite()).toBe(true)
+    expect(knobby.up()).toBeGreaterThan(0.98)
+    expect(knobby.v.wheelsGrounded).toBe(4)
+    expect(knobby.v.wheelRadius).toBeGreaterThan(std.v.wheelRadius)
+    expect(knobby.v.body.translation().y).toBeGreaterThan(std.v.body.translation().y + 0.25)
+  })
+
+  it('Tracks rests upright on all four corners and drives forward', () => {
+    const { h, v, input, up, finite } = truck(CYBER_CONFIG.tracks)
+    h.step(v, 250)
+    expect(v.wheelsGrounded).toBe(4)
+    expect(up()).toBeGreaterThan(0.98)
+    const z0 = v.body.translation().z
+    Object.assign(input.state, { y: 1 })
+    h.step(v, 150)
+    expect(v.body.translation().z).toBeLessThan(z0 - 1)
+    expect(finite()).toBe(true)
+  })
+
+  it('Leviathan 6x6 rests on all six wheels at its rest height, steers with tandem rear axles and supports Zorb', () => {
+    const { h, v, input, up, finite } = truck(CYBER_CONFIG.leviathan)
+    expect(v.wheelCount).toBe(6)
+    expect(v.getWheelEffects()).toHaveLength(6)
+    h.step(v, 300)
+    expect(finite()).toBe(true)
+    expect(up()).toBeGreaterThan(0.98)
+    expect(v.wheelsGrounded).toBe(6)
+    expect(v.body.translation().y).toBeGreaterThan(LEVIATHAN_REST_HEIGHT - 0.06)
+    expect(v.body.translation().y).toBeLessThan(LEVIATHAN_REST_HEIGHT + 0.06)
+    // Drive and steer: mid tandem axle takes a smaller steering angle than the rear tandem axle.
+    Object.assign(input.state, { y: 0.6, x: 1 })
+    h.step(v, 100)
+    expect(Math.abs(v.steer[0])).toBeGreaterThan(0.05)
+    expect(Math.abs(v.steer[2])).toBeGreaterThan(0.01)
+    expect(Math.abs(v.steer[4])).toBeGreaterThan(Math.abs(v.steer[2]))
+    // Zorb mode enabled on Leviathan.
+    Object.assign(input.state, { y: 0, x: 0, zorb: true })
+    h.step(v, 200)
+    expect(v.zorbed).toBe(true)
+    expect(finite()).toBe(true)
+  })
+
+  it('swaps live across all four Cyber configurations and persists saved config choices', () => {
+    params.set('vehicles.newTrucks', 1)
+    const { h, v } = truck(CYBER_CONFIG.standard)
+    ;(h.game as unknown as { add: () => void; remove: () => void }).add = () => {}
+    ;(h.game as unknown as { add: () => void; remove: () => void }).remove = () => {}
+    const slot = new PlayerSlot(v)
+    const swapper = createVehicleSwapper(h.game, h.terrain, slot, () => () => {})
+    const knobby = swapper.swap('cyber', CYBER_CONFIG.knobby) as Cyber
+    expect(knobby).not.toBe(v)
+    expect(knobby.config).toBe(CYBER_CONFIG.knobby)
+    expect(slot.current).toBe(knobby)
+    const levi = swapper.swap('cyber', CYBER_CONFIG.leviathan) as Cyber
+    expect(levi.config).toBe(CYBER_CONFIG.leviathan)
+    expect(levi.wheelCount).toBe(6)
+    // Swapping back reuses the cached instance.
+    expect(swapper.swap('cyber', CYBER_CONFIG.standard)).toBe(v)
+    swapper.dispose()
+
+    const saved = sanitizeVehicleChoice({ vehicleKind: 'cyber', vehicleConfigs: { cyber: CYBER_CONFIG.leviathan, jet: 0 } })
+    expect(vehicleConfigFor(saved, 'cyber')).toBe(CYBER_CONFIG.leviathan)
+    expect(vehicleConfigFor(saved, 'jet')).toBe(0)
   })
 })

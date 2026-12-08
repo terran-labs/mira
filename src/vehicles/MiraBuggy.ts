@@ -170,6 +170,12 @@ export interface ChassisSpec {
   readonly wings: boolean
   /** Extra suspension travel in metres, live: a lifted truck stands this much taller on longer springs. */
   readonly lift: () => number
+  /** Multiplier on tyre grip (default 1). Tracked and knobby off-road builds raise it. */
+  readonly gripScale?: number
+  /** Multiplier on motor torque and acceleration (default 1). Heavy 6x6 builds raise it. */
+  readonly powerScale?: number
+  /** Base resting height on standard tyres with no lift (defaults to REST_HEIGHT[kind]). */
+  readonly restHeight?: number
 }
 export const BUGGY_CHASSIS: ChassisSpec = {
   mass: MASS, wheelRadius: WHEEL_RADIUS, wheel: WHEEL_POS, hull: HULL, hullCut: HULL_CUT,
@@ -367,21 +373,21 @@ export class MiraBuggy extends Vehicle {
 
   /** The wheel layout a class is built on. A subclass with more axles overrides it (issue 450). */
   static readonly WHEELS: readonly WheelSpec[] = BUGGY_WHEELS
-  /** This vehicle's wheels, from its class. Read first: the per-wheel state below is sized by it. */
-  readonly wheels: readonly WheelSpec[] = (this.constructor as typeof MiraBuggy).WHEELS
-  readonly wheelCount = this.wheels.length
-  /** The chassis a class is built on; a bigger truck overrides it (issue 450). */
+  /** This vehicle's wheels, from its instance spec or class. */
+  readonly wheels: readonly WheelSpec[]
+  readonly wheelCount: number
+  /** The chassis a class is built on; a bigger truck or configuration overrides it (issue 450). */
   static readonly CHASSIS: ChassisSpec = BUGGY_CHASSIS
-  readonly chassis: ChassisSpec = (this.constructor as typeof MiraBuggy).CHASSIS
-  private readonly parts = chassisParts(this.chassis)
+  readonly chassis: ChassisSpec
+  private readonly parts: ChassisParts
   /** One wheel's share of anything the wheels divide between them. */
-  private readonly wheelShare = 1 / this.wheelCount
+  private readonly wheelShare: number
   /** The share of the body one wheel's tyre acts on (see TYRE_DAMP). */
-  private readonly tyreMass = this.chassis.mass / this.wheelCount
-  private readonly invTyreMass = 1 / this.tyreMass
+  private readonly tyreMass: number
+  private readonly invTyreMass: number
   /** The first wheel of each end and of each side, for what reads one wheel as its end's or side's. */
-  private readonly firstFront = Math.max(0, this.wheels.findIndex(w => w.front))
-  private readonly firstRear = Math.max(0, this.wheels.findIndex(w => !w.front))
+  private readonly firstFront: number
+  private readonly firstRear: number
   /** This step's steering angle of each end, before a wheel's own share. */
   private steerFront = 0
   private steerRear = 0
@@ -408,19 +414,21 @@ export class MiraBuggy extends Vehicle {
   /** Shift as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
   handbrake = false
   get handbraking(): boolean { return this.handbrake }
-  readonly hitDistance = this.wheels.map(() => -1)
-  readonly hitCompress = this.wheels.map(() => 0)
-  private readonly suspForce = this.wheels.map(() => 0)
+  readonly hitDistance: number[]
+  readonly hitCompress: number[]
+  private readonly suspForce: number[]
   /** Mount velocity in wheel space, Unity components (z forward). */
-  readonly hitVelocity = this.wheels.map(() => new THREE.Vector3())
+  readonly hitVelocity: THREE.Vector3[]
   /** Steering yaw per wheel, radians about our +Y. */
-  readonly steer = this.wheels.map(() => 0)
+  readonly steer: number[]
+  /** Track pod pitch per wheel, radians about local +X, eased toward the slope under each corner. */
+  readonly podRock: number[]
   /** The counter-steer assist's front-wheel swing, degrees, smoothed (buggy.followSmoothing). */
   private followPast = 0
   /** Next-gen tyres: sliding flag and brush wind up (wheel frame, Unity x lateral, z forward). */
-  readonly sliding = this.wheels.map(() => false)
-  private readonly windX = this.wheels.map(() => 0)
-  private readonly windZ = this.wheels.map(() => 0)
+  readonly sliding: boolean[]
+  private readonly windX: number[]
+  private readonly windZ: number[]
   /** Next-gen drivetrain state this step (see drivetrain()). */
   drive: 'drive' | 'coast' | 'regen' | 'hold' = 'hold'
   private regenForce = 0
@@ -436,24 +444,24 @@ export class MiraBuggy extends Vehicle {
   override readonly ridePosition = new THREE.Object3D()
 
   /** Vehicle.getWheelEffects: one persistent entry per wheel, in layout order, from the last fixed step. */
-  readonly wheelEffects: readonly WheelEffect[] = createWheelEffects(this.wheelCount)
+  readonly wheelEffects: readonly WheelEffect[]
   getWheelEffects(): readonly WheelEffect[] {
     return this.wheelEffects
   }
 
-  private readonly origins = this.wheels.map((wheel) => rayOrigin(wheel, new THREE.Vector3(), this.chassis.wheel.x, this.chassis.wheel.z, 1, this.chassis.wheel.y))
+  private readonly origins: THREE.Vector3[]
   /**
    * Tyre size in effect (buggy.tyreSize, eased toward it; see updateTyres()), its wheel radius,
    * the radius beyond the standard 0.5 m, and the hub positions (half track, half wheelbase).
    */
   tyreSize = 1
-  wheelRadius = this.chassis.wheelRadius
+  wheelRadius: number
   private tyreExtra = 0
-  private hubX = this.chassis.wheel.x
-  private hubZ = this.chassis.wheel.z
+  private hubX: number
+  private hubZ: number
   private readonly inertia: RAPIER.Vector
   private readonly inertiaFrame: RAPIER.Rotation
-  private readonly comLocal = new THREE.Vector3(0, 0, this.chassis.comZ)
+  private readonly comLocal: THREE.Vector3
   private comY = Number.NaN
 
   // Visuals.
@@ -477,9 +485,37 @@ export class MiraBuggy extends Vehicle {
     heading = 0,
     kind: 'buggy' | 'buggy-syn3h' | 'cyber' = 'buggy',
     skinFactory?: SkinFactory,
+    spec?: { wheels?: readonly WheelSpec[]; chassis?: ChassisSpec },
   ) {
     super(game, terrain, position, heading)
     this.kind = kind
+    this.wheels = spec?.wheels ?? (this.constructor as typeof MiraBuggy).WHEELS
+    this.wheelCount = this.wheels.length
+    this.chassis = spec?.chassis ?? (this.constructor as typeof MiraBuggy).CHASSIS
+    this.parts = chassisParts(this.chassis)
+    this.wheelShare = 1 / this.wheelCount
+    this.tyreMass = this.chassis.mass / this.wheelCount
+    this.invTyreMass = 1 / this.tyreMass
+    this.firstFront = Math.max(0, this.wheels.findIndex(w => w.front))
+    this.firstRear = Math.max(0, this.wheels.findIndex(w => !w.front))
+    this.hitDistance = this.wheels.map(() => -1)
+    this.hitCompress = this.wheels.map(() => 0)
+    this.suspForce = this.wheels.map(() => 0)
+    this.hitVelocity = this.wheels.map(() => new THREE.Vector3())
+    this.steer = this.wheels.map(() => 0)
+    this.podRock = this.wheels.map(() => 0)
+    this.sliding = this.wheels.map(() => false)
+    this.windX = this.wheels.map(() => 0)
+    this.windZ = this.wheels.map(() => 0)
+    this.wheelEffects = createWheelEffects(this.wheelCount)
+    this.origins = this.wheels.map((wheel) => rayOrigin(wheel, new THREE.Vector3(), this.chassis.wheel.x, this.chassis.wheel.z, 1, this.chassis.wheel.y))
+    this.worldOrigins = this.wheels.map(() => new THREE.Vector3())
+    this.motorEffort = this.wheels.map(() => 0)
+    this.motorSparks = this.wheels.map(() => 0)
+    this.wheelRadius = this.chassis.wheelRadius
+    this.hubX = this.chassis.wheel.x
+    this.hubZ = this.chassis.wheel.z
+    this.comLocal = new THREE.Vector3(0, 0, this.chassis.comZ)
     const world = game.world
     // Physic material "Vehicle Body": friction 1, bounce 0.5, both Average. The hull is split
     // into a lower body (buggyBodyGrip, 0.6 default) and a grippy roof (buggyRoofGrip, Max rule
@@ -564,11 +600,17 @@ export class MiraBuggy extends Vehicle {
   *precompileQualityMeshes(): Iterable<THREE.Mesh> {
     yield* this.precompileMeshes()
     if (this.skin?.coveredWingMeshes) yield* this.skin.coveredWingMeshes
+    if (this.skin?.coveredExtraMeshes) yield* this.skin.coveredExtraMeshes
   }
   precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileQualityMeshes() }
 
   drawCoveredMotorSparks(draw: () => void): void {
     if (this.skin?.drawCoveredMotorSparks) this.skin.drawCoveredMotorSparks(draw)
+    else draw()
+  }
+
+  drawCoveredParts(draw: () => void): void {
+    if (this.skin?.drawCoveredParts) this.skin.drawCoveredParts(draw)
     else draw()
   }
 
@@ -664,7 +706,7 @@ export class MiraBuggy extends Vehicle {
   private lastRoofGrip = NaN
   private readonly liquidAtBound = (x: number, z: number) => this.liquidAt(x, z)
   private readonly lavaInput = { x: 0, y: 0, wingsOpen: false }
-  private readonly worldOrigins = this.wheels.map(() => new THREE.Vector3())
+  private readonly worldOrigins: THREE.Vector3[]
 
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
   private raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): RAPIER.RayColliderIntersection | null {
@@ -833,7 +875,9 @@ export class MiraBuggy extends Vehicle {
     const vl = ub.inverseTransformDirectionUnity(lv, this.vLocal)
     const wv = ub.angvel
     const yawRate = wv.x * this.up.x + wv.y * this.up.y + wv.z * this.up.z
-    const nextGenGrip = nextGen ? lerp(buggyGrip.value, buggySlide.value, Math.min(1, fast)) : 0
+    const gripScale = this.chassis.gripScale ?? 1
+    const powerScale = this.chassis.powerScale ?? 1
+    const nextGenGrip = nextGen ? lerp(buggyGrip.value, buggySlide.value, Math.min(1, fast)) * gripScale : 0
     const handbrakeEase = this.handbrake ? 1 - buggyHandbrakeEase.value : 1
     if (nextGen) {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
@@ -943,9 +987,9 @@ export class MiraBuggy extends Vehicle {
     const speedRatio = this.motorSpeed * invTop
     this.motorTorque = Math.max(
       1,
-      lerp(buggyPower.value * 5, 0, speedRatio) * Math.abs(this.areWingsOpen ? 0 : smoothed.y),
+      lerp(buggyPower.value * 5 * powerScale, 0, speedRatio) * Math.abs(this.areWingsOpen ? 0 : smoothed.y),
     )
-    this.motorAccel = lerp(MAX_ACCELERATION, 0, speedRatio)
+    this.motorAccel = lerp(MAX_ACCELERATION * powerScale, 0, speedRatio)
     const mass = ub.mass
     if (nextGen) this.drivetrain(dt, smoothed.y, vl.z)
     else {
@@ -986,7 +1030,7 @@ export class MiraBuggy extends Vehicle {
     this.lastSteerQ = NaN
     const damp = TYRE_DAMP / dt
     const invMotorTorque = 1 / this.motorTorque
-    const traction = buggyTraction.value
+    const traction = buggyTraction.value * gripScale
     const landing = Math.min(1, this.landingSlide * INV_LANDING_HALF)
     const freeLongMass = 1 / (this.invTyreMass + this.wheelCount * invMotorTorque)
     const inverted = this.isInverted
@@ -1616,7 +1660,7 @@ export class MiraBuggy extends Vehicle {
 
   /** The standard stance plus the extra tyre radius, so arrival and the height readout follow the tyres. */
   override restHeight(): number {
-    return super.restHeight() + this.tyreExtra + this.chassis.lift()
+    return (this.chassis.restHeight ?? super.restHeight()) + this.tyreExtra + this.chassis.lift()
   }
 
   /**
@@ -1705,9 +1749,9 @@ export class MiraBuggy extends Vehicle {
   private readonly wheelPos = new THREE.Vector3()
   private readonly lastWings = [0, 0, 0]
   /** Smoothed hub motor effort per wheel, for the skin's glow and sparks (visual only). */
-  readonly motorEffort = this.wheels.map(() => 0)
+  readonly motorEffort: number[]
   /** Eased motor spark level per wheel, 0..1 (see motorLoad and sparkLevel; visual only). */
-  readonly motorSparks = this.wheels.map(() => 0)
+  readonly motorSparks: number[]
   private readonly loadIn: MotorLoadInput = { throttle: 0, forwardSpeed: 0, topSpeed: 1, brakes: false, wingsOpen: false, grounded: false, afloat: false }
   private readonly driveIn: MotorDriveInput = {
     throttle: 0, forwardSpeed: 0, motorSpeed: 0, topSpeed: 1, brakes: false, wingsOpen: false, grounded: false, sliding: false,
@@ -1774,6 +1818,7 @@ export class MiraBuggy extends Vehicle {
       l.wingsOpen = this.areWingsOpen
       l.afloat = this.inLiquid
     }
+    const podEase = Math.min(1, dt * 14)
     for (let i = 0; i < this.wheelCount; i++) {
       const d = this.hitDistance[i]
       this.wheelPos.set(
@@ -1781,7 +1826,17 @@ export class MiraBuggy extends Vehicle {
         this.chassis.wheel.y - (d === -1 ? this.suspensionRange : d - visualTyreR),
         -this.hubZ * this.wheels[i].axle,
       )
+      // Articulated track-pod pitch: follow the ground slope under each corner, or droop slightly airborne.
+      let targetRock = 0.12
+      if (d !== -1) {
+        const n = this.wheelEffects[i].normal
+        const localY = n.x * this.ub.r01 + n.y * this.ub.r11 + n.z * this.ub.r21
+        const localZ = n.x * this.ub.r02 + n.y * this.ub.r12 + n.z * this.ub.r22
+        targetRock = THREE.MathUtils.clamp(Math.atan2(localZ, Math.max(0.2, localY)), -0.42, 0.42)
+      }
+      this.podRock[i] += (targetRock - this.podRock[i]) * podEase
       skin?.setWheel(i, this.wheelPos, this.steer[i], this.spin)
+      skin?.setPodRock?.(i, this.podRock[i])
       if (setDrive) {
         const drive = motorDrive(this.motorDriveInput(i), this.driveOut)
         this.motorEffort[i] = smoothEffort(this.motorEffort[i], drive.effort, dt)

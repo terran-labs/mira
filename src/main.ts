@@ -251,7 +251,8 @@ async function main(): Promise<void> {
     const choice = saved ? { vehicleKind: saved.kind, bodyColor: saved.colors.body, accentColor: saved.colors.accent } : readVehicleChoice()
     if (saved) saveVehicleChoice(choice)
     const kind = (query.get('vehicle') ?? choice.vehicleKind ?? 'buggy') as VehicleKind
-    player = createVehicle(game, terrain, kind, spawn.position, spawn.heading)
+    const initialConfig = choice.vehicleConfigs?.[kind] ?? 0
+    player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
     player.setColors?.(choice.bodyColor, choice.accentColor)
     game.add(player, 'Player vehicle')
@@ -467,12 +468,12 @@ async function main(): Promise<void> {
    * pilot), and, once a room is joined, networking, which lets go of the player's gear, rebinds
    * the tag marker, pad guard and lava rescue, and announces the new kind to the room.
    */
-  const swapVehicle = (kind: VehicleKind): Vehicle | null => {
+  const swapVehicle = (kind: VehicleKind, config = 0): Vehicle | null => {
     const previous = slot.current
     try {
       // Cancel any active materialize hold before swap() reads the body's pose/velocity or parks it.
       materialize.cancel(previous)
-      const next = swapper.swap(kind)
+      const next = swapper.swap(kind, config)
       // The new one arrives where the old one was, moving as it moved (swapPlacement in
       // vehicles/swap.ts). Nearly still, the arrival holds it there in its cloud, then lets it
       // go with that same velocity; faster than materialize.movingSpeed it is not held at all
@@ -715,7 +716,7 @@ async function main(): Promise<void> {
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
   params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
-  ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
+  ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()

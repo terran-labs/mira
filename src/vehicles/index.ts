@@ -16,7 +16,7 @@ import { MiraBuggySkin } from './skins'
 import { MiraBuggy } from './MiraBuggy'
 import type { Vehicle } from './Vehicle'
 import { resolveVehicleConfig } from './configs'
-import { Cyber, CYBER_WHEELS } from './cyber/Cyber'
+import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { CyberSkin } from './cyber/CyberSkin'
 
 /**
@@ -66,12 +66,14 @@ export function createVehicle(
   /** The kind's configuration (configs.ts); one it does not offer builds the standard one. */
   config = 0,
 ): Vehicle {
-  const vehicle = buildVehicle(game, terrain, kind, position, heading, resolveVehicleConfig(canonicalVehicleKind(kind), config))
-  vehicle.config = resolveVehicleConfig(vehicle.kind, config)
+  const builtKind = kind === 'cyber' ? 'cyber' : canonicalVehicleKind(kind)
+  const resolvedConfig = resolveVehicleConfig(builtKind, config)
+  const vehicle = buildVehicle(game, terrain, kind, position, heading, resolvedConfig)
+  vehicle.config = resolveVehicleConfig(vehicle.kind, resolvedConfig)
   return vehicle
 }
 
-function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position: THREE.Vector3, heading: number, _config: number): Vehicle {
+function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position: THREE.Vector3, heading: number, config: number): Vehicle {
   const spanStart = longFrames.start()
   try {
     longFrames.event('vehicle.create')
@@ -87,8 +89,10 @@ function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position:
         return new Hovercraft(game, terrain, position, heading)
       // Built whenever it is asked for by name. Whether a player or a remote announcement may
       // ask is decided before this (canonicalVehicleKind, the picker), from vehicles.newTrucks.
-      case 'cyber':
-        return new Cyber(game, terrain, position, heading, hasDom ? () => new CyberSkin(CYBER_WHEELS) : undefined)
+      case 'cyber': {
+        const build = cyberBuildFor(config)
+        return new Cyber(game, terrain, position, heading, hasDom ? () => new CyberSkin(build.wheels, build.shape, build.config) : undefined, build.config)
+      }
       // 'buggy-classic' and anything unknown land here too: see `canonicalVehicleKind`.
       case 'buggy':
       case 'buggy-syn3h':

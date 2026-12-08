@@ -1,10 +1,10 @@
 /**
  * The Cyber truck's drawing (issue 450): the few numbers its folded body is lofted from, with no
  * renderer import, so the physics hull (Cyber.ts) and the drawn body (CyberSkin.ts) are cut from
- * the same sheet. Heights here stand on the ground at y = 0; the body's origin rides
- * CYBER_REST_HEIGHT above it, so both subtract that.
+ * the same sheet. Heights here stand on the ground at y = 0; the body's origin rides `ground`
+ * above it, so both subtract that.
  */
-import { CYBER_REST_HEIGHT } from './params'
+import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT } from './params'
 
 /**
  * A station along the body: z (nose at -Z), and the half-profile's belt and top edges. The sill
@@ -47,6 +47,32 @@ export const CYBER_SHAPE: CyberShape = {
   cab: [2, 3, 4],
   wheelRadius: 0.62, tyreHalfWidth: 0.21, hub: { x: 1.25, z: 2.2 },
   ground: CYBER_REST_HEIGHT,
+}
+
+/**
+ * The Leviathan 6x6 mega-chassis (config 3): 7.15 m long, 2.84 m wide at the belt, 2.16 m to
+ * the roof's peak, with an extended vault bed over two tandem rear axles. Short nose and tail
+ * overhangs with high approach/departure rake so the front tyres always reach a pool lip before
+ * the chin.
+ */
+export const LEVIATHAN_SHAPE: CyberShape = {
+  sill: [1.18, 0.54],
+  stations: [
+    { z: -3.20, belt: [1.31, 1.06], top: [1.16, 1.18], sill: 0.94 },
+    { z: -2.75, belt: [1.35, 1.10], top: [1.18, 1.22] },
+    { z: -1.95, belt: [1.40, 1.18], top: [1.21, 1.27] },
+    { z: -0.55, belt: [1.42, 1.22], top: [0.94, 2.16] },
+    { z: 1.25, belt: [1.42, 1.24], top: [1.12, 1.76] },
+    { z: 3.35, belt: [1.39, 1.24], top: [1.20, 1.44] },
+    { z: 3.95, belt: [1.37, 1.24], top: [1.24, 1.35], sill: 0.90 },
+  ],
+  cab: [2, 3, 4],
+  wheelRadius: 0.76, tyreHalfWidth: 0.27, hub: { x: 1.50, z: 2.65 },
+  ground: LEVIATHAN_REST_HEIGHT,
+}
+
+export function cyberShapeFor(config: number): CyberShape {
+  return config === CYBER_CONFIG.leviathan ? LEVIATHAN_SHAPE : CYBER_SHAPE
 }
 
 /** The level run of the underside: between the stations where the chin and the tail begin to rise. */

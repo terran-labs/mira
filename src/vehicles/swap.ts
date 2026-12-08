@@ -8,6 +8,8 @@ import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
 import { canonicalVehicleKind, createVehicle, isVehicleAvailable, type VehicleKind } from './index'
+import { resolveVehicleConfig, vehicleConfigs } from './configs'
+import { CYBER_CONFIG, LEVIATHAN_REST_HEIGHT } from './cyber/params'
 import type { PlayerSlot } from './PlayerSlot'
 import { REST_HEIGHT, type Vehicle } from './Vehicle'
 import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
@@ -59,7 +61,19 @@ const ZERO_VEC = { x: 0, y: 0, z: 0 }
  *    was lifted out of. Of the spin only the yaw rate carries; the rest belonged to a pose
  *    that was just levelled.
  */
-export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidKindAt'>): SwapPlacement {
+function cacheKey(kind: VehicleKind, config = 0): string {
+  const key = canonicalVehicleKind(kind)
+  const cfg = resolveVehicleConfig(key, config)
+  return cfg ? `${key}:${cfg}` : key
+}
+
+function swapRestHeight(kind: string, config = 0): number {
+  const key = canonicalVehicleKind(kind)
+  if (key === 'cyber' && config === CYBER_CONFIG.leviathan) return LEVIATHAN_REST_HEIGHT
+  return REST_HEIGHT[key] ?? 0.7
+}
+
+export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidKindAt'>, config = 0): SwapPlacement {
   const t = pose.position, r = pose.rotation
   // Heading from the nose projected on the ground; from the roof when the nose points
   // straight up or down. The same rule as Vehicle.uprightRescue.
@@ -72,7 +86,7 @@ export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrai
   const heading = Math.atan2(-fx, -fz)
   const x = finite(t.x), z = finite(t.z)
   const surface = seabedFloor(terrain, x, z, t.y)
-  const floor = surface + (REST_HEIGHT[canonicalVehicleKind(kind)] ?? 0.7) + SWAP_CLEARANCE
+  const floor = surface + swapRestHeight(kind, config) + SWAP_CLEARANCE
   const y = Number.isFinite(t.y) ? Math.max(t.y, floor) : floor
   const lift = Number.isFinite(t.y) ? y - t.y : 0
   const v = pose.linvel, w = pose.angvel
@@ -87,11 +101,12 @@ export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrai
 
 export interface VehicleSwapper {
   /**
-   * Put the player in a `kind` vehicle where they are now. Returns the vehicle now being
-   * driven: a new one, or the current one untouched when it is already that kind.
+   * Put the player in a `kind` vehicle (and optional `config`) where they are now. Returns the
+   * vehicle now being driven: a new one, or the current one untouched when it is already that
+   * kind and configuration.
    */
-  cached(kind: VehicleKind): Vehicle | undefined
-  swap(kind: VehicleKind): Vehicle
+  cached(kind: VehicleKind, config?: number): Vehicle | undefined
+  swap(kind: VehicleKind, config?: number): Vehicle
   /** Release cached vehicles and effects. The active vehicle stays with the game. */
   dispose(): void
 }
@@ -109,7 +124,7 @@ export function createVehicleSwapper(
 ): VehicleSwapper {
   const lights = [0,1].map(() => new HeadlightSpot(new THREE.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2))
   const attachEffects = attach ?? ((vehicle: Vehicle) => attachVehicleEffects(game, terrain, vehicle, { local: true, spots: lights }))
-  const cache = new Map<string, Vehicle>([[canonicalVehicleKind(slot.current.kind), slot.current]])
+  const cache = new Map<string, Vehicle>([[cacheKey(slot.current.kind, slot.current.config), slot.current]])
   let detach = attachEffects(slot.current)
   let disposed = false
   // Read when the swapper is made, after the channel's defaults: a preview kind is warmed only where it is offered.
@@ -125,12 +140,21 @@ export function createVehicleSwapper(
       const order = canonicalVehicleKind(slot.current.kind) === 'hovercraft' && kinds.includes('hovercraft')
         ? ['hovercraft' as const, ...kinds.filter(kind => kind !== 'hovercraft')]
         : kinds
+      const entries: { kind: VehicleKind; config: number }[] = []
       for (const kind of order) {
+        const cfgs = vehicleConfigs(kind)
+        if (cfgs.length > 1) {
+          for (const c of cfgs) entries.push({ kind, config: c.id })
+        } else {
+          entries.push({ kind, config: 0 })
+        }
+      }
+      for (const { kind, config } of entries) {
         if (disposed) return
-        const key = canonicalVehicleKind(kind)
+        const key = cacheKey(kind, config)
         const look = 'player:' + key
         if (cache.has(key) && warm.prepared?.(look)) continue
-        warmStats.current = kind
+        warmStats.current = key
         let vehicle = cache.get(key)
         if (!vehicle) {
           await warm.yieldFrame(`Preparing ${kind}`)
@@ -139,7 +163,7 @@ export function createVehicleSwapper(
           if (!vehicle) {
             const player = slot.current
             try {
-              vehicle = createVehicle(game, terrain, kind, player.object.position, 0)
+              vehicle = createVehicle(game, terrain, kind, player.object.position, 0, config)
               vehicle.setParked(true)
               vehicle.isLocal = true
               vehicle.setColors(player.colors.body, player.colors.accent)
@@ -147,7 +171,7 @@ export function createVehicleSwapper(
             } catch (error) {
               vehicle?.dispose()
               recordEntryWarmIssue('Player vehicle warm-up failed')
-              console.warn('Covered vehicle creation failed', kind, error)
+              console.warn('Covered vehicle creation failed', kind, config, error)
               continue
             }
           }
@@ -166,7 +190,7 @@ export function createVehicleSwapper(
           })
         } catch (error) {
           recordEntryWarmIssue('Player vehicle warm-up failed')
-          console.warn('Covered vehicle warm draw failed', kind, error)
+          console.warn('Covered vehicle warm draw failed', kind, config, error)
         }
       }
     } finally {
@@ -176,13 +200,15 @@ export function createVehicleSwapper(
   }
 
   const swapper: VehicleSwapper = {
-    cached: kind => cache.get(canonicalVehicleKind(kind)),
-    swap(kind) {
+    cached: (kind, config = 0) => cache.get(cacheKey(kind, config)),
+    swap(kind, config = 0) {
       if (disposed) throw new Error('Vehicle swapper disposed')
       const previous = slot.current
       // Aliases and retired names all build the buggy: asking for one while driving it is no change.
-      const key = canonicalVehicleKind(kind)
-      if (key === canonicalVehicleKind(previous.kind)) return previous
+      const baseKind = canonicalVehicleKind(kind)
+      const cfg = resolveVehicleConfig(baseKind, config)
+      const key = cacheKey(kind, cfg)
+      if (baseKind === canonicalVehicleKind(previous.kind) && cfg === previous.config) return previous
       const spanStart = longFrames.start()
       try {
         longFrames.event('vehicle.swap')
@@ -193,10 +219,10 @@ export function createVehicleSwapper(
         const place = swapPlacement({
           position: body.translation(), rotation: body.rotation(),
           linvel: held ? ZERO_VEC : body.linvel(), angvel: held ? ZERO_VEC : body.angvel(),
-        }, key, terrain)
+        }, baseKind, terrain, cfg)
         const { position, heading } = place
 
-        const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, heading)
+        const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, heading, cfg)
         cache.set(key, next)
         next.teleport(position, heading)
         next.setParked(false)
