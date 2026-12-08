@@ -12,6 +12,7 @@ import { Fn, If, atan, attribute, exp, float, mx_noise_float, positionLocal, pos
 import { impactScorchDark } from './params'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
+import { markRange } from '../../fx/updateRanges'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
 const UP = new T.Vector3(0, 0, 1)
@@ -222,9 +223,9 @@ export class ScorchMarks {
     this.place.position.copy(at).addScaledVector(normal, 0.04)
     this.place.quaternion.setFromUnitVectors(UP, normal).multiply(this.turn.setFromAxisAngle(UP, seed * Math.PI * 2))
     this.place.scale.setScalar(size); this.place.updateMatrix()
-    this.mesh.setMatrixAt(i, this.place.matrix); this.mesh.instanceMatrix.addUpdateRange(i * 16, 16); this.mesh.instanceMatrix.needsUpdate = true
-    this.state.setXYZW(i, this.clock.value, life, seed, darkness); this.state.addUpdateRange(i * 4, 4); this.state.needsUpdate = true
-    this.glow.setXYZ(i, glow.r, glow.g, glow.b); this.glow.addUpdateRange(i * 3, 3); this.glow.needsUpdate = true
+    this.mesh.setMatrixAt(i, this.place.matrix); markRange(this.mesh.instanceMatrix, i * 16, 16); this.mesh.instanceMatrix.needsUpdate = true
+    this.state.setXYZW(i, this.clock.value, life, seed, darkness); markRange(this.state, i * 4, 4); this.state.needsUpdate = true
+    this.glow.setXYZ(i, glow.r, glow.g, glow.b); markRange(this.glow, i * 3, 3); this.glow.needsUpdate = true
   }
 
   /** Carry the marks across a world seam. */

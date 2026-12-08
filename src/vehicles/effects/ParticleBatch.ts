@@ -4,6 +4,7 @@ import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,renderGroup,si
 import {applyFireBlend,particleSeed,unlitShadeNode,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
+import { markRange } from '../../fx/updateRanges'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
 
@@ -338,8 +339,9 @@ export class ParticleBatch {
     const ta = tint.array as Float32Array
     ta[o3] = color.r; ta[o3 + 1] = color.g; ta[o3 + 2] = color.b
     // Spelled out: a tuple list here allocated five arrays for every particle born.
-    origin.addUpdateRange(o3,3);origin.needsUpdate=true;motion.addUpdateRange(o3,3);motion.needsUpdate=true
-    settings.addUpdateRange(o4,4);settings.needsUpdate=true;tint.addUpdateRange(o3,3);tint.needsUpdate=true
+    // Neighbouring births share one range, so one upload per attribute (fx/updateRanges.ts).
+    markRange(origin,o3,3);origin.needsUpdate=true;markRange(motion,o3,3);motion.needsUpdate=true
+    markRange(settings,o4,4);settings.needsUpdate=true;markRange(tint,o3,3);tint.needsUpdate=true
   }
   /**
    * Move every stored birth position by (dx, dz), for a world seam: the world is redrawn one

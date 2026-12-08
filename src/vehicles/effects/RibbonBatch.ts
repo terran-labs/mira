@@ -6,6 +6,7 @@ import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unl
 import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
+import {markRange} from '../../fx/updateRanges'
 
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
@@ -263,8 +264,9 @@ export class RibbonBatch {
     runArr[b8+4]=startB;runArr[b8+5]=OPEN_END;runArr[b8+6]=startB;runArr[b8+7]=OPEN_END
     this.expiry[i]=now+life
     this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
-    this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true;this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true
-    this.run.addUpdateRange(b8,8);this.run.needsUpdate=true
+    // Neighbouring quads share one range, so one upload per attribute (fx/updateRanges.ts).
+    markRange(this.position,b12,12);this.position.needsUpdate=true;markRange(this.data,b12,12);this.data.needsUpdate=true;markRange(this.tint,b16,16);this.tint.needsUpdate=true
+    markRange(this.run,b8,8);this.run.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
     return i+this.capacity*serial
   }
@@ -328,8 +330,8 @@ export class RibbonBatch {
     tintArr[b16+12]=cr;tintArr[b16+13]=cg;tintArr[b16+14]=cb;tintArr[b16+15]=1
     this.expiry[i]=now+life
     this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
-    this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true
-    this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true;side.addUpdateRange(b16,16);side.needsUpdate=true
+    markRange(this.position,b12,12);this.position.needsUpdate=true;markRange(this.data,b12,12);this.data.needsUpdate=true
+    markRange(this.tint,b16,16);this.tint.needsUpdate=true;markRange(side,b16,16);side.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
     return i+this.capacity*serial
   }
@@ -349,7 +351,7 @@ export class RibbonBatch {
     const runArr=this.run.array as Float32Array
     const b8=i*8
     runArr[b8+1]=endA;runArr[b8+3]=endA;runArr[b8+5]=endB;runArr[b8+7]=endB
-    this.run.addUpdateRange(b8,8);this.run.needsUpdate=true
+    markRange(this.run,b8,8);this.run.needsUpdate=true
   }
   /**
    * Collapse quads whose life is over, oldest first, so they draw nothing. A quad that outlives
@@ -366,7 +368,7 @@ export class RibbonBatch {
       a[base+3]=x0;a[base+4]=y0;a[base+5]=z0
       a[base+6]=x0;a[base+7]=y0;a[base+8]=z0
       a[base+9]=x0;a[base+10]=y0;a[base+11]=z0
-      this.position.addUpdateRange(base,12);changed=true
+      markRange(this.position,base,12);changed=true
       let next=i+1;if(next===cap)next=0
       this.oldest=next;this.live--
     }
