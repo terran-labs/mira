@@ -43,8 +43,9 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
     if(bestD2<10000)near=unit(1-Math.sqrt(bestD2)*0.01)
   }
   const vents=terrain.vents?.()
-  if(vents){
-    let bestVentD2=4900
+  if(vents&&near<1){
+    const maxVentD=(1-near)*70
+    let bestVentD2=maxVentD*maxVentD
     for(let i=0,n=vents.length;i<n;i++){
       const v=vents[i],dx=v.x-px
       const dx2=dx*dx
@@ -54,7 +55,7 @@ export function lavaProximity(terrain:AudioTerrain,p:{x:number;y:number;z:number
       const dy=v.y-py,d2=h2+dy*dy
       if(d2<bestVentD2)bestVentD2=d2
     }
-    if(bestVentD2<4900){
+    if(bestVentD2<maxVentD*maxVentD){
       const ventNear=unit(1-Math.sqrt(bestVentD2)*INV_70)
       if(ventNear>near)near=ventNear
     }

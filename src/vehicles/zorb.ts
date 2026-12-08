@@ -179,6 +179,7 @@ const PULSE_EASE = 7
 
 type PulseListener = (ball: ZorbBall, centre: THREE.Vector3) => void
 const pulseListeners = new Set<PulseListener>()
+const pulseCentreScratch = new THREE.Vector3()
 /**
  * Called on every hop's pulse, on every client that sees it (the owner, remote copies and
  * bots alike), with the ball and its world centre. For a future pulse sound; nothing listens
@@ -715,7 +716,7 @@ export class ZorbBall {
     this.hopPending = true
     this.hops++
     this.pulse = 1
-    if (pulseListeners.size) { const c = this.centre(new THREE.Vector3()); for (const fn of pulseListeners) fn(this, c) }
+    if (pulseListeners.size) { const c = this.centre(pulseCentreScratch); for (const fn of pulseListeners) fn(this, c) }
     return true
   }
 
