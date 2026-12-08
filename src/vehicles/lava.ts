@@ -1,5 +1,6 @@
 import { buggySkipCoastDrag, hoverSubMode } from '../../shared/previewParams'
 import { jetSubMode } from '../../shared/jetSubParams'
+import { omegaLavaDrag } from '../../shared/omegaParams'
 import { JET_WATERLINE } from './hover/subPhysics'
 /** Indestructible vehicles: viscous lava, cooling paint and legacy water buoyancy. */
 import * as THREE from 'three/webgpu'
@@ -394,6 +395,16 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   // to it by its share. No reserve buoyancy, no planing (the tank).
   state.skipping=applySkip(body,terrain,-world.gravity.y,waterProfileOf(kind).buoyancy.value,planingFactor(kind),undefined,undefined,skipFactors(kind),undefined,undefined,undefined,kind==='jet'?waterJetSkipPitch.value:0,undefined,liquidKnown)
   applyWaterForces(body,world,terrain,kind,dt,0,undefined,1-hullGiveWay(state.skipping),liquidKnown)
+  return
+ }
+ // The Omega has no hull to float on lava (issue 451): it sinks to the bed and wades out on its
+ // tyres. Its own forces stand; the lava only drags on it, by how far in it is.
+ if(lava&&kind==='omega'){
+  if(!immersion||(knownKinematic ?? body.isKinematic()))return
+  const v=body.linvel(),drag=omegaLavaDrag.value*Math.min(1,immersion*2)*(knownMass??body.mass())
+  state.stuck=state.lavaDepth>=.3&&(v.x*v.x+v.z*v.z<2.25)
+  scratchVec.x=-v.x*drag;scratchVec.y=-v.y*drag;scratchVec.z=-v.z*drag
+  body.addForce(scratchVec,true)
   return
  }
  if(!immersion||type==='water')return

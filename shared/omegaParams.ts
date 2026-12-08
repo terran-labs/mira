@@ -1,0 +1,31 @@
+/**
+ * The Omega's live settings (issue 451). World scoped: they change how the truck drives, so
+ * everyone in a room shares them. The truck's own figures (power in kilowatts, weight in
+ * kilograms) are the real ones; Omega.ts scales them to the game's mass units.
+ */
+import { defineParam } from './params'
+
+const omega = (id: string, label: string, initial: number, min: number, max: number, step: number) =>
+  defineParam({ id: `omega.${id}`, label, group: 'Omega', scope: 'world', default: initial, min, max, step })
+
+/** Motor power, all wheels together, in kilowatts (620 kW is about 830 hp). */
+export const omegaPower = omega('power', 'Power, kW', 620, 150, 1200, 10)
+/** Top speed on the standard build's road tyres, m/s. A configuration takes a share of it. */
+export const omegaSpeed = omega('speed', 'Top speed, m/s', 42, 15, 70, 1)
+/** Tyre grip at rest, as a multiple of the load on the tyre. */
+export const omegaGrip = omega('grip', 'Tyre grip', 1.25, 0.4, 2.5, 0.05)
+/** Tyre size, as a multiple of the size the configuration is built on. */
+export const omegaTireScale = omega('tireScale', 'Tyre size', 1, 0.8, 1.6, 0.01)
+/** Extra ride height on top of the configuration's own, in metres. */
+export const omegaSuspensionLift = omega('suspensionLift', 'Suspension lift, m', 0, -0.05, 0.4, 0.01)
+/** Furthest the front wheels turn, in degrees, at walking pace. */
+export const omegaSteerAngle = omega('steerAngle', 'Front steering, degrees', 32, 15, 45, 1)
+/** Furthest the rear wheels turn against the fronts at walking pace, in degrees; it fades out with speed. */
+export const omegaRearSteer = omega('rearSteer', 'Rear steering, degrees', 9, 0, 20, 0.5)
+/** Furthest every wheel turns the same way under crab steer (Q and E), in degrees. */
+export const omegaCrabAngle = omega('crabAngle', 'Crab steer, degrees', 22, 0, 45, 1)
+/**
+ * How hard lava drags on the truck as it wades, 1/s. The Omega has no hull to float on lava: it
+ * sinks to the bed and drives there, and this sets how fast (its pull over this is its pace).
+ */
+export const omegaLavaDrag = omega('lavaDrag', 'Lava drag while wading, 1/s', 3, 0.5, 12, 0.1)
