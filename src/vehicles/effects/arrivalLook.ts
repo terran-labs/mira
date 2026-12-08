@@ -29,6 +29,7 @@ import {Fn,If,abs,clamp,dot,exp,float,mix,mx_fractal_noise_float,normalView,posi
 import {hotExposureNode} from '../skins/hotExposure'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
+import { materializeXray, scanProgress } from './materializeParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
@@ -509,7 +510,8 @@ export class ArrivalLook {
     this.beam.scale.set(beamW, (40 + 20 * distant) * size * sqrtFar, beamW)
     // The scan line climbs from just under the vehicle to just over it during the hold.
     const bottom = this.centre.y + this.low - .2
-    this.u.front.value = bottom + (this.high - this.low + .4) * ease(p)
+    // The vehicle stays wholly light for the X-ray share of the hold first (materialize.xrayShare, issue 423).
+    this.u.front.value = bottom + (this.high - this.low + .4) * ease(scanProgress(p, materializeXray.value))
   }
 
   /** Align the patch edges and diagonals with the visible terrain triangles, including coarser LODs. */

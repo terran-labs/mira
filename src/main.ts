@@ -692,7 +692,7 @@ async function main(): Promise<void> {
     const pad = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
     void materialize.begin(slot.current, { stagedArrival: true, hover: 0, heading: pad.heading })
   }
-  shell.onWorldArrival = () => materialize.revealArrival(slot.current)
+  shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => materialize.cancel(slot.current)
   shell.onPlay = join
   shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number): boolean => {

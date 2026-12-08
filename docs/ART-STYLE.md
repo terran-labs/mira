@@ -284,6 +284,13 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 
 ## 7. Photorealistic FX, Fire, Smoke, Energy, and Geometry-Matched Glows
 
+**A vehicle arrives as light, and stays light a while (owner, 8 December 2026, `#423`; beta preview `materialize.arrivalLead` and `materialize.xrayShare`).** "Also have the player's vehicle start materializing sooner while the camera is still transitioning towards the launch site, and have the vehicle be in an X-ray state longer while it is materializing. It looks super cool, and I want to play into it."
+
+- On entering a world the vehicle's arrival starts while the camera is still on its way down, `materialize.arrivalLead` seconds before it lands, so the glowing silhouette forms in the world as the camera glides in.
+- The arrival's hold is longer by that same time. The vehicle is let go no later than it was; the extra time is spent as light.
+- Through the first `materialize.xrayShare` of any materialization's hold the vehicle is wholly light, its X-ray state; then the scan line climbs and resolves it from the bottom up. It is never let go part resolved.
+
+
 - **Volumetric subtlety over hard silhouettes:** Fire, lava fumes, thermal plumes, smoke, mist, and energy FX must rely on soft volumetric noise wisps, delicate heat distortion or shimmer, and crisp pinpoint embers or floating sparks (`ThermalPlumes.ts`, `fx/`).
 - The owner chose localized thermal pockets on 5 December 2026. Spread what marks them across the radius and height where a vehicle can catch lift.
 - **A thermal is marked by sparkles, never by shapes in the sky (owner, 6 December 2026, `#376`; with `weather.localizedThermals`):** "Your latest particle system to indicate thermals is even worse than the previous one was. These giant squiggles in the sky look ridiculous. You need to make these subtle, elegant, perhaps just like sparkles or shimmers, not like giant blobs in the sky." A localized thermal is a loose column of small motes that rise at about the pace of its lift and turn slowly round its axis. Each is a crisp point with a faint halo and four fine rays, a hand wide, drawn no smaller than a few pixels far off and held to a fleck up close, resting dim and glinting briefly on its own beat. They take the biome's light (warm on the hot and dry worlds, silver on the cold ones, leaning to steam over a hot spring) and are cooler and dimmer at night. No ribbon, wisp, bent quad or anything metres across (`SPARKLE`, `sparkleSize` and `sparkleLight` in `src/world/weather/thermals.ts`; drawn by `src/world/weather/ThermalPlumes.ts`; tuned with `weather.thermalSparkle` and `weather.thermalSparkleSize`).
