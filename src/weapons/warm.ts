@@ -17,6 +17,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { CoveredWarm, Game, System } from '../core/Game'
+import { coverPose } from '../core/coveredFleet'
 import { mayHaveWaterSplit } from '../world/water/sideOfSurface'
 
 /** Proxies sit at the camera, this small: inside the near plane, so nothing is rasterised. */
@@ -131,8 +132,11 @@ class GearWarm implements System {
       if (warm.prepared?.(key)) continue
       await warm.yieldFrame('Preparing gear effects')
       if (!this.looks.has(look)) continue
-      this.draw([look], parts => warm.draw(undefined, undefined, key, parts))
-      this.stats.frames++
+      coverPose(warm, key, look, draw => {
+        if (!this.looks.has(look)) return
+        this.draw([look], parts => draw(undefined, undefined, key, parts))
+        this.stats.frames++
+      })
     }
     this.left = 0
   }

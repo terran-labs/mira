@@ -274,8 +274,11 @@ pass (issues #398 and #399, 6 December 2026).
   player vehicles, bot reserve looks, Zorb shields and weapons one look per available frame.
   With the setting off or parallel compilation unavailable, they prepare under entry cover. A
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
-  destination's actual rendering layout. Each covered vehicle pose uses the retained
-  scene target and its normals and depth prepass where present. Ordinary covered world
+  destination's actual rendering layout. Independent player vehicles, bot models, gear
+  registrations and shield materials share a covered draw. A change of gear or detail on
+  the same model gets a separate draw. Each look's own material must submit before its
+  preparation can be reused. Covered models use the retained scene target and its
+  normals and depth prepass where present. Ordinary covered world
   draws prepare scenery and screen-space effects. When Auto can reduce the post budget
   within the current level, the first bot pose on that target includes the world, gear
   and arrival effects. Later poses submit only the vehicles on that target. Pinning the

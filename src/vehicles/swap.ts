@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { recordEntryWarmIssue } from '../core/diagnostics'
 import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
+import { coverPose } from '../core/coveredFleet'
 import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
@@ -158,7 +159,10 @@ export function createVehicleSwapper(
         await warm.yieldFrame(`Warming ${kind}`)
         if (disposed) return
         try {
-          drawPlayerVehicleWarm(game, slot.current, vehicle, { draw: (kind, root) => warm.draw(kind, root, look) })
+          const model = vehicle
+          coverPose(warm, look, model, draw => {
+            if (!disposed) drawPlayerVehicleWarm(game, slot.current, model, { draw: (kind, root) => draw(kind, root, look) })
+          })
         } catch (error) {
           recordEntryWarmIssue('Player vehicle warm-up failed')
           console.warn('Covered vehicle warm draw failed', kind, error)

@@ -53,6 +53,7 @@ import {
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Game, System } from '../core/Game'
+import { coverPose } from '../core/coveredFleet'
 import { graphicsLevel, levelNumber } from '../core/quality'
 import { type InputState, KEEP_SPECIAL_ON_EXIT, emptyInput } from '../core/Input'
 import type { Terrain } from '../world/Terrain'
@@ -1350,7 +1351,7 @@ export function warmZorbShields(game: Game): System {
   let materials: ReturnType<typeof acquireShared> | undefined = acquireShared()
   const meshes: THREE.Mesh[] = []
   let earlyDraw = true
-  const prepare = (): THREE.Mesh[] => {
+  const prepare = (index?: number): THREE.Mesh[] => {
     if (!materials) return []
     const { geometry } = materials
     // The morph shell is drawn at every graphics level, and `zorb.morph` can be switched in
@@ -1359,7 +1360,9 @@ export function warmZorbShields(game: Game): System {
       ? [materials.cheap, materials.cheapBeyond, materials.morph, materials.morphBeyond]
       : [materials.cheap, materials.cheapBeyond, materials.full, materials.fullBeyond, materials.morph, materials.morphBeyond]
     const forward = game.camera.getWorldDirection(new THREE.Vector3())
-    return variants.map((material, i) => {
+    const selected = index === undefined ? variants : variants.slice(index, index + 1)
+    return selected.map((material, offset) => {
+      const i = (index ?? 0) + offset
       // The first layouts are attached after the covered draw's scene curve sync.
       if (worldCurve.value > 0) applyCurve(material)
       const mesh = meshes[i] ??= new THREE.Mesh(geometry, material)
@@ -1391,14 +1394,14 @@ export function warmZorbShields(game: Game): System {
         const key = `zorb:${variants}:${i}`
         if (warm.prepared?.(key)) continue
         await warm.yieldFrame('Preparing Zorb shields')
-        const mesh = prepare()[i]
-        if (!mesh) return
-        try {
-          mesh.visible = true
-          warm.draw(undefined, mesh, key)
-        } finally {
-          for (const shield of meshes) { shield.visible = false; shield.removeFromParent() }
-        }
+        coverPose(warm, key, key, draw => {
+          const mesh = prepare(i)[0]
+          if (!mesh) return
+          try {
+            mesh.visible = true
+            draw(undefined, mesh, key)
+          } finally { mesh.visible = false; mesh.removeFromParent() }
+        })
       }
     },
     dispose() {

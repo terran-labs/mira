@@ -73,7 +73,8 @@ export class CoveredPipelines {
   }
 
   /** For a tracked look, return true when its selected materials have submitted geometry. */
-  run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean): boolean {
+  run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
+    report?: (object: object, submitted: boolean) => void): boolean {
     const { backend, scene } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
@@ -89,7 +90,7 @@ export class CoveredPipelines {
         // A one-shot texture generator can run inside the traversal. It needs its
         // pixels immediately. Only defer geometry from the world, its caster passes, and registered post passes.
         if (!isDeferred(object)) return create.call(this, object, promises)
-        if (track?.(object.object, object.material)) missing = true
+        if (track?.(object.object, object.material)) { missing = true; report?.(object.object, false) }
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
         batch.needsConfirmation = true
@@ -109,7 +110,8 @@ export class CoveredPipelines {
           if (!previous?.submitted || previous.pipeline !== object.pipeline || previous.geometry !== object.geometry) {
             missing = true
             batch.needsConfirmation = true
-          }
+            report?.(object.object, false)
+          } else report?.(object.object, true)
         }
       }
     } else {
@@ -121,7 +123,7 @@ export class CoveredPipelines {
         const previous = seen.get(object)
         const tracked = track?.(object.object, object.material) === true
         if (previous?.pipeline === object.pipeline && previous.geometry === object.geometry && (!tracked || previous.submitted)) {
-          if (tracked) matched = true
+          if (tracked) { matched = true; report?.(object.object, true) }
           return
         }
         const counts = (args[0] as { render?: { drawCalls: number } } | undefined)?.render
@@ -131,6 +133,7 @@ export class CoveredPipelines {
         if (tracked) {
           matched = true
           if (!submitted) missing = true
+          report?.(object.object, submitted)
         }
         if (previous) {
           previous.submitted = submitted

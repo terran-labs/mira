@@ -1,5 +1,6 @@
 import { Mesh, type Object3D, Vector3 } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../core/Game'
+import { coverPose } from '../core/coveredFleet'
 import { recordEntryWarmIssue } from '../core/diagnostics'
 import { RAPIER } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
@@ -210,7 +211,12 @@ export class BotRenderWarm {
             await warm.yieldFrame(`Bot ${kind} ${look.name}`)
             if (!current()) break
             try {
-              this.draw(vehicle, look, warm, lookKey)
+              const model = vehicle
+              coverPose(warm, lookKey, model, draw => {
+                if (!current()) return
+                try { this.draw(model, look, { ...warm, draw }, lookKey) }
+                finally { if (warm.stage && current()) this.reset(model) }
+              })
             } catch (error) {
               recordEntryWarmIssue('Bot warm draw failed')
               console.warn('Covered bot draw failed', kind, look.name, error)

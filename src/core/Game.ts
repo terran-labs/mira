@@ -1,5 +1,6 @@
 import { CoveredPipelines } from './coveredPipelines'
-import { drawLobbyLook, LobbyWarm, warmVehicleLooks } from './lobbyWarm'
+import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
+import { warmCoveredFleet, type StageCoveredPose } from './coveredFleet'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
 import { flashSwitches } from './flashSwitches'
@@ -43,6 +44,8 @@ import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
   draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D, look?: string, parts?: readonly THREE.Object3D[]): void
+  /** Covered entry can attach independent actual models together before a single draw. */
+  stage?: StageCoveredPose
   yieldFrame(label: string): Promise<void>
   /** True for a real look already confirmed in this scene pass. */
   prepared?(look: string): boolean
@@ -1547,26 +1550,24 @@ export class Game {
       signal.addEventListener('abort', abort, { once: true })
       work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
     })
-    for (const priority of [true, false]) {
-      for (const system of fleet) {
-        const prepare = priority ? system.warmEntryFleet : system.warmCovered
-        if (!prepare) continue
-        if (!priority && system.warmEntryFleet === prepare) continue
+    if (fleet.length) {
+      let fleetDiscovery = false
+      const ok = await warmCoveredFleet(async warm => {
+        for (const priority of [true, false]) for (const system of fleet) {
+          const prepare = priority ? system.warmEntryFleet : system.warmCovered
+          if (!prepare || (!priority && prepare === system.warmEntryFleet)) continue
+          check()
+          await prepare.call(system, warm)
+        }
+      }, this.confirmedVehicleLooks(), CoveredPipelines.forRenderer(this.renderer, this.scene),
+      (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
+      wait, roots => {
         check()
-        const fleetBatch = CoveredPipelines.forRenderer(this.renderer, this.scene)
-        let fleetDiscovery = false
-        const ok = await warmVehicleLooks(warm => prepare.call(system, warm), this.confirmedVehicleLooks(),
-          (label, discovery) => {
-            fleetDiscovery = discovery
-            return yieldFrame(label, discovery)
-          }, wait, fleetBatch, (kind, root, _key, parts) => {
-            check()
-            this.drawVehicleLook(16, kind, root, parts)
-            if (!fleetDiscovery) confirmationDraws++
-            progress?.()
-          }, () => this.startupWarm)
-        if (!ok) recordEntryWarmIssue('Vehicle look did not submit')
-      }
+        this.drawVehicleLook(16, undefined, undefined, roots)
+        if (!fleetDiscovery) confirmationDraws++
+        progress?.()
+      }, () => this.startupWarm)
+      if (!ok) recordEntryWarmIssue('Vehicle look did not submit')
     }
     beginScenery?.()
     await sweep()
