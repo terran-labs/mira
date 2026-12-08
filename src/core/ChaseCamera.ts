@@ -694,7 +694,7 @@ export class ChaseCamera implements System {
       if (!reset && dt > 0 && mode === 0) {
         const dx = this.desired.x - previousLensX, dz = this.desired.z - previousLensZ
         // Limit extrapolation to one arm length on abrupt changes of view or zoom.
-        const look = Math.min(horizon / dt, distance / Math.max(1e-6, Math.hypot(dx, dz)))
+        const look = Math.min(horizon / dt, distance / Math.max(1e-6, Math.sqrt(dx * dx + dz * dz)))
         const ground = ringHeight(this.terrain, this.desired.x + dx * look, this.desired.z + dz * look, 1.2 - close * 0.5)
         wanted = Math.max(wanted, Math.min(10, ground + clearance - this.desired.y))
       }

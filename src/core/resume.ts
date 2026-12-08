@@ -37,7 +37,7 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     if (!Number.isInteger(s.seed) || s.seed < 1 || s.seed > 999999 || (seed !== undefined && s.seed !== seed)) return null
     if (!['buggy', 'buggy-syn3h', 'buggy-classic', 'jet', 'hovercraft', 'tank'].includes(s.kind)) return null
     if (!s.colors || !color(s.colors.body) || !color(s.colors.accent)) return null
-    if (!vector(s.p, 3, 1e6) || !vector(s.q, 4, 1) || Math.abs(Math.hypot(...s.q) - 1) > 0.01 || !vector(s.v, 3, 500) || !vector(s.w, 3, 100)) return null
+    if (!vector(s.p, 3, 1e6) || !vector(s.q, 4, 1) || Math.abs(Math.sqrt(s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]) - 1) > 0.01 || !vector(s.v, 3, 500) || !vector(s.w, 3, 100)) return null
     if (typeof s.wasHost !== 'boolean' || typeof s.wingsOpen !== 'boolean' || typeof s.special !== 'boolean') return null
     if (!finite(s.cameraMode) || s.cameraMode < 0 || s.cameraMode > 4 || !finite(s.timeOfDay) || s.timeOfDay < 0 || s.timeOfDay > 24) return null
     if (s.entrySeed !== undefined && s.entrySeed !== null && !finite(s.entrySeed)) return null

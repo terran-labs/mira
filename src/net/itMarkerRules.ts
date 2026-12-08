@@ -78,12 +78,12 @@ export function markerGap(lift: number, radius: number, screenOf: (height: numbe
   let gap = Infinity
   const p0 = screenOf(lift - MARKER_BOTTOM)
   if (p0) {
-    const c = Math.hypot(p0[0], p0[1]) - radius
+    const c = Math.sqrt(p0[0] * p0[0] + p0[1] * p0[1]) - radius
     if (c < gap) gap = c
   }
   const p1 = screenOf(lift + MARKER_TOP)
   if (p1) {
-    const c = Math.hypot(p1[0], p1[1]) - radius
+    const c = Math.sqrt(p1[0] * p1[0] + p1[1] * p1[1]) - radius
     if (c < gap) gap = c
   }
   return gap
@@ -107,7 +107,7 @@ export function beamShows(lift: number, radius: number, screenOf: (height: numbe
  * centre, as shares of its height.
  */
 export function clearance(x: number, y: number, radius: number): number {
-  return Math.hypot(x, y) - radius
+  return Math.sqrt(x * x + y * y) - radius
 }
 
 /**
