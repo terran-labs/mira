@@ -29,6 +29,8 @@ The round planet keeps its spherical terrain from the ground to orbit. Vehicles,
 
 ## 3. Natural Rocks, Boulders, Cobbles, Arches, and Mountains
 
+**The water's edge is wet (issue `#429`, 8 December 2026; beta preview `terrain.wetShores`).** With the preview on, sand and rock in a ragged band up to 0.9 m above a water sea are darker, richer and glossy, fading to dry (`src/world/terrain/surfaceLook.ts`). Wet ground is never grey and never a mirror. A lava shore, a frozen sea and the bed under the water are left as they are. Lakes, pools and rivers are not wetted yet: the terrain's shader knows the sea's level and no other.
+
 **Hollows hold shade (issue `#428`, 8 December 2026; beta preview `terrain.cavityAO`).** With the preview on, canyon floors, crater bowls, gullies and the feet of cliffs take less of the sky's light, from an occlusion baked out of the heights (`src/world/terrain/cavity.ts`), on every graphics level and every phone. It never goes below 0.35 of the open ground's light: a hollow is shaded, never black. Crevices are tinted a little darker and crests worn a little paler (`CREVICE_TINT`, `CREST_WEAR` in `src/world/terrain/material.ts`).
 
 - **Zero low-poly facets on natural rock:** Boulders, reef outcrops, seabed cobbles, rocky spires, vent chimneys, and natural stone arches must NEVER use flat shading (`flat: true`, flat face-per-triangle normals, or `toNonIndexed()`). Always weld smooth vertex normals across continuous rock surfaces.
@@ -54,6 +56,8 @@ On 6 December 2026 the owner rejected a volcano with uniform switchbacks on one 
 - **Anatomical cascades & physical reactivity:** Animate illumination across distinct anatomical regions in sequence as waves propagate through an organism, and drive ripples and flares from player proximity, physical bumps/contacts, wake turbulence, headlights, and lasers/plasma streaks.
 
 ## 5. Vegetation, Biomes, and Placement
+
+**Canopies, snow and ice take light through them (issue `#430`, 8 December 2026; beta preview `terrain.subsurfaceLook`).** With the preview on, a tree's foliage glows gold-green with the sun behind it, as the grass beside it already does, and its trunk stays opaque: a vertex is foliage by how much greener than red it is. No shipped world grows trees today (`terrain.treeCover` is 0 in every planet's recipe), so the canopy part shows only where plant cover is turned up. Snow and sea ice are lit a little past where they turn from the sun and glow pale where its light skims them; a snowfield facing away from the sun does not glow from within (`src/world/terrain/surfaceLook.ts`).
 
 - **Zero underwater mushrooms:** Keep procedural mushroom shapes and gill-glow shaders for future above-ground mushroom grottos alongside trees and cacti (`#37`); do not spawn mushrooms underwater.
 - **Springy grotto mushrooms (owner, 6 December 2026, issue #388).** The stem stays planted where it meets the soil. The bend grows along the stalk and the cap follows the angle at its tip in elder groves, fairy rings and table stands. Each cross section turns together, including on a slanted stalk. A buggy can make a medium stem deflect and rebound, and a small cap can lift its front wheels.
