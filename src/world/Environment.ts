@@ -52,7 +52,7 @@ import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, ra
 import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
-import { qualityLevel } from '../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../core/quality'
 import { worldSeed } from '../../shared/params'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
@@ -149,6 +149,8 @@ type N = any // TSL node
 
 /** Shadow settings per quality level: [cascades, map size]. Level 0 has no shadows. */
 const QUALITY: Record<number, [number, number]> = { 1: [2, 1024], 2: [3, 2048], 3: [4, 2048] }
+/** Mobile/tablet shadow cascade budgets: keep 2 crisp cascades at 512 px on Medium/High for 4x less shadow depth bandwidth. */
+const MOBILE_QUALITY: Record<number, [number, number]> = { 1: [2, 512], 2: [2, 1024], 3: [3, 1024] }
 /** A sleeping cascade keeps its shader and bindings but samples and draws no shadows. */
 class QualitySunShadow extends CSMShadowNode {
   readonly enabled = uniform(true)
@@ -295,7 +297,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let cascadeCount = 0
   const buildLight = (quality: number) => {
     const enabled = quality > 0
-    const [levelCascades, levelSize] = QUALITY[Math.max(1, Math.round(quality))]
+    const table = resolvedQualityProfile() === 'mobile' ? MOBILE_QUALITY : QUALITY
+    const [levelCascades, levelSize] = table[Math.max(1, Math.round(quality))]
     // ?shadowCascades=1 and ?shadowMap= (core/flashSwitches.ts) override the level for the visit.
     const cascades = flashSwitches.shadowCascades ?? levelCascades, size = flashSwitches.shadowMap ?? levelSize
     const setMap = (shadow: THREE.DirectionalLightShadow) => {

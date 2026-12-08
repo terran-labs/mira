@@ -256,19 +256,21 @@ export class ScoreSynth {
     // a buzzing sawtooth into a string machine.
     this.padFilter = filter('lowpass', 700, 2.2)
     this.padBus = gain(0, this.pump, gain(0.7, reverb))
-    this.padFilter.connect(gain(0.7, this.padBus))
-    for (const [time, rate, depth, side] of [[0.013, 0.31, 0.003, -0.85], [0.019, 0.43, 0.004, 0.85]] as const) {
-      const delay = own(c.createDelay(0.05)); delay.delayTime.value = time
-      osc('sine', rate).connect(gain(depth, delay.delayTime))
-      this.padFilter.connect(delay); delay.connect(pan(side, gain(0.55, this.padBus)))
+    this.padFilter.connect(gain(lite ? 1 : 0.7, this.padBus))
+    if (!lite) {
+      for (const [time, rate, depth, side] of [[0.013, 0.31, 0.003, -0.85], [0.019, 0.43, 0.004, 0.85]] as const) {
+        const delay = own(c.createDelay(0.05)); delay.delayTime.value = time
+        osc('sine', rate).connect(gain(depth, delay.delayTime))
+        this.padFilter.connect(delay); delay.connect(pan(side, gain(0.55, this.padBus)))
+      }
     }
     const spread = [-0.7, 0, 0.7].map(p => pan(p, this.padFilter))
     for (let voice = 0; voice < 4; voice++) {
       const group: OscillatorNode[] = [], drift = gain(6)
       osc('sine', 0.09 + voice * 0.037).connect(drift)
-      for (let i = lite ? 1 : 0; i < 3; i++) {
+      for (let i = lite ? 2 : 0; i < 3; i++) {
         const o = osc('sawtooth'); o.detune.value = (i - 1) * 16 + (voice - 1.5) * 2; drift.connect(o.detune); kRate(o.detune)
-        o.connect(gain(0.1, spread[(i + voice) % 3])); group.push(o)
+        o.connect(gain(lite ? 0.16 : 0.1, spread[(i + voice) % 3])); group.push(o)
       }
       this.padOscs.push(group)
     }

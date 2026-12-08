@@ -59,7 +59,7 @@ export const lobbyPluck = tune('lobbyPluck', 'Lobby: plucked string, bell and be
  * The cheaper instrument set, for phones. The quality system may set it; the score also sets
  * it itself when the browser reports the audio thread falling behind.
  */
-export const scoreLite = defineParam({ id: 'audio.score.lite', label: 'Lighter score (for phones)', group: 'Adaptive score', scope: 'client', default: false })
+export const scoreLite = defineParam({ id: 'audio.score.lite', label: 'Lighter score (for phones)', group: 'Adaptive score', scope: 'client', default: deviceClassSync() !== 'desktop' })
 /**
  * The feedback-delay-network hall (hall.worklet.js) in place of the 5.5 s convolution. The
  * lighter tier always uses it. On by default for phones and tablets since 7 December 2026: every
