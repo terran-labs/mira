@@ -232,6 +232,11 @@ export const zorbMorph = defineParam<number>({
   group: 'Zorb', scope: 'world', default: 2, min: 0, max: 3, step: 1,
 })
 
+export const zorbConstantOpening = defineParam<boolean>({
+  id: 'zorb.constantOpening', label: 'Constant Zorb opening speed', group: 'Zorb',
+  scope: 'world', default: false, betaDefault: true,
+})
+
 /** Full open or close duration. A reversal uses the remaining share, with a 30 percent minimum. */
 export const zorbMorphTime = defineParam<number>({
   id: 'zorb.morphTime', label: 'Open and close time (s), styles 1 to 3',
