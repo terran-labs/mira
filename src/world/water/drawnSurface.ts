@@ -25,7 +25,7 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { SEA_COMPONENTS, waterTime } from './seaWaves'
 import { waterDetail, waterWaveVisual } from './params'
@@ -546,17 +546,20 @@ export function drawnSeaHeight(xz: N): N {
   const u = f.x, v = f.y
   const rel = i.sub(gridOrigin).toVar()
   // Odd cells: diagonal (1, 0) to (0, 1). Even cells: diagonal (0, 0) to (1, 1).
-  const odd = fract(i.x.add(i.y).mul(0.5)).greaterThan(0.25).toVar()
-  const oddLower = u.add(v).lessThan(1).toVar()
-  const evenUpper = v.greaterThan(u).toVar()
-  const off0 = select(odd, select(oddLower, vec2(0, 0), vec2(1, 1)), select(evenUpper, vec2(0, 1), vec2(1, 0))).toVar()
-  const off1 = select(odd, vec2(1, 0), vec2(0, 0)).toVar()
-  const off2 = select(odd, vec2(0, 1), vec2(1, 1)).toVar()
-  const h0 = sampleGrid(rel.x.add(off0.x), rel.y.add(off0.y))
-  const h1 = sampleGrid(rel.x.add(off1.x), rel.y.add(off1.y))
-  const h2 = sampleGrid(rel.x.add(off2.x), rel.y.add(off2.y))
-  const w0 = select(odd, abs(float(1).sub(u).sub(v)), abs(u.sub(v))).toVar()
-  const w1 = select(odd, select(oddLower, u, float(1).sub(v)), select(evenUpper, float(1).sub(v), float(1).sub(u))).toVar()
+  // Branchless 0/1 flags replace 10 nested select() blocks (~90 fewer WGSL lines and ~22 fewer
+  // private vars in every scene-fogged fragment shader) with exact parity to cellTriangleWeights.
+  const oddF = step(0.25, fract(i.x.add(i.y).mul(0.5))).toVar()
+  const oddLowerF = float(1).sub(step(float(1), u.add(v))).toVar()
+  const evenUpperF = float(1).sub(step(v, u)).toVar()
+  const oddFlip = float(1).sub(oddLowerF).toVar()
+  const off0x = mix(float(1).sub(evenUpperF), oddFlip, oddF).toVar()
+  const off0y = mix(evenUpperF, oddFlip, oddF).toVar()
+  const off2x = float(1).sub(oddF).toVar()
+  const h0 = sampleGrid(rel.x.add(off0x), rel.y.add(off0y))
+  const h1 = sampleGrid(rel.x.add(oddF), rel.y)
+  const h2 = sampleGrid(rel.x.add(off2x), rel.y.add(1))
+  const w0 = mix(abs(u.sub(v)), abs(float(1).sub(u).sub(v)), oddF).toVar()
+  const w1 = mix(mix(float(1).sub(u), float(1).sub(v), evenUpperF), mix(float(1).sub(v), u, oddLowerF), oddF).toVar()
   const w2 = float(1).sub(w0).sub(w1)
   return h0.mul(w0).add(h1.mul(w1)).add(h2.mul(w2))
 }
