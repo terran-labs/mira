@@ -1,5 +1,5 @@
 import type { Terrain } from '../world/Terrain'
-import { unit } from './Engine'
+import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
 export type AudioTerrain = Terrain & {
   vents?(): readonly { x: number; y: number; z: number }[]
@@ -74,6 +74,9 @@ export class WorldAudio {
   private readonly archSource:AudioBufferSourceNode
   private readonly archFilter:BiquadFilterNode
   private readonly archGain:GainNode
+  private readonly lavaPlug:IdlePlug
+  private readonly fallsPlug:IdlePlug
+  private readonly archPlug:IdlePlug
   private disposed=false
   private lastLevel=NaN
   private lastProx=NaN
@@ -82,14 +85,17 @@ export class WorldAudio {
   constructor(private readonly context:BaseAudioContext,output:AudioNode,noise:AudioBuffer){
     this.source=context.createBufferSource();this.source.buffer=noise;this.source.loop=true
     this.filter=context.createBiquadFilter();this.filter.type='lowpass';this.filter.frequency.value=135;this.filter.Q.value=1.2
-    this.gain=context.createGain();this.gain.gain.value=0;this.source.connect(this.filter).connect(this.gain).connect(output)
+    this.gain=context.createGain();this.gain.gain.value=0;this.source.connect(this.filter).connect(this.gain)
+    this.lavaPlug=new IdlePlug(this.gain,output,2)
     this.pulse=context.createOscillator();this.pulse.frequency.value=3.7;this.depth=context.createGain();this.depth.gain.value=0;this.pulse.connect(this.depth).connect(this.gain.gain)
     this.fallsSource=context.createBufferSource();this.fallsSource.buffer=noise;this.fallsSource.loop=true
     this.fallsFilter=context.createBiquadFilter();this.fallsFilter.type='bandpass';this.fallsFilter.frequency.value=720;this.fallsFilter.Q.value=0.7
-    this.fallsGain=context.createGain();this.fallsGain.gain.value=0;this.fallsSource.connect(this.fallsFilter).connect(this.fallsGain).connect(output)
+    this.fallsGain=context.createGain();this.fallsGain.gain.value=0;this.fallsSource.connect(this.fallsFilter).connect(this.fallsGain)
+    this.fallsPlug=new IdlePlug(this.fallsGain,output,1.75)
     this.archSource=context.createBufferSource();this.archSource.buffer=noise;this.archSource.loop=true
     this.archFilter=context.createBiquadFilter();this.archFilter.type='bandpass';this.archFilter.frequency.value=340;this.archFilter.Q.value=2.2
-    this.archGain=context.createGain();this.archGain.gain.value=0;this.archSource.connect(this.archFilter).connect(this.archGain).connect(output)
+    this.archGain=context.createGain();this.archGain.gain.value=0;this.archSource.connect(this.archFilter).connect(this.archGain)
+    this.archPlug=new IdlePlug(this.archGain,output,0.5)
     this.source.start();this.pulse.start();this.fallsSource.start();this.archSource.start()
     // Filter and oscillator params glided by update(), once per quantum (kRate.ts). gain.gain stays a-rate: the pulse modulates it.
     kRate(this.filter.frequency,this.filter.Q,this.pulse.frequency,this.fallsFilter.frequency,this.fallsFilter.Q,this.archFilter.frequency,this.archFilter.Q)
@@ -102,8 +108,15 @@ export class WorldAudio {
     const dP=prox-this.lastProx,proxChanged=!(dP<=1e-4&&dP>=-1e-4)
     const dF=falls-this.lastFalls,fallsChanged=!(dF<=1e-4&&dF>=-1e-4)
     const dD=draft-this.lastDraft,draftChanged=!(dD<=1e-4&&dD>=-1e-4)
-    if(!levelChanged&&!proxChanged&&!fallsChanged&&!draftChanged)return
+    if(!levelChanged&&!proxChanged&&!fallsChanged&&!draftChanged){
+      if(this.lavaPlug.connected||this.fallsPlug.connected||this.archPlug.connected){
+        const now=knownNow ?? this.context.currentTime
+        this.lavaPlug.step(level,now);this.fallsPlug.step(falls,now);this.archPlug.step(draft,now)
+      }
+      return
+    }
     const now=knownNow ?? this.context.currentTime
+    this.lavaPlug.step(level,now);this.fallsPlug.step(falls,now);this.archPlug.step(draft,now)
     if(levelChanged){
       this.lastLevel=level
       this.gain.gain.setTargetAtTime(level,now,.4)

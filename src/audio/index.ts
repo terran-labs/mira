@@ -39,6 +39,7 @@ import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, master
 import { voiceVolume, voiceRange } from '../../shared/params'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
+import { deviceClassSync } from '../core/device'
 
 export type Sound = 'laserShot' | 'laserHit' | 'materialize'
 export interface Position { x: number; y: number; z: number }
@@ -896,17 +897,21 @@ export class GameAudio implements System {
         const px=this.position.x,py=this.position.y,pz=this.position.z
         const dists=this.nearestDist
         const vehicles=this.vehicleSource()
+        // Phones and tablets run 2 nearest remote engines within 140 m instead of 4 within 350 m,
+        // cutting bot engine DSP in half while keeping nearby vehicles audible.
+        const mobile=deviceClassSync()!=='desktop'
+        const maxRemote=mobile?2:4,maxDistSq=mobile?19600:122500
         for(let i=0;i<vehicles.length;i++){
           const v=vehicles[i]
           if(v===this.local||seen.has(v)||!alive(v))continue
           seen.add(v)
           const vp=v.object.position,dx=vp.x-px,dy=vp.y-py,dz=vp.z-pz
           const d2=dx*dx+dy*dy+dz*dz
-          if(d2>=122500)continue
+          if(d2>=maxDistSq)continue
           let len=nearest.length
-          if(len===4&&d2>=dists[3])continue
-          let pos=len<4?len:3
-          if(len<4)len++
+          if(len===maxRemote&&d2>=dists[maxRemote-1])continue
+          let pos=len<maxRemote?len:maxRemote-1
+          if(len<maxRemote)len++
           while(pos>0&&d2<dists[pos-1]){
             dists[pos]=dists[pos-1]
             nearest[pos]=nearest[pos-1]
