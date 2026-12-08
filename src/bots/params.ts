@@ -90,6 +90,8 @@ export const jetFormationDist = number('jetFormationDist', 'Bot jet formation ra
 
 /** Whether playful bots occasionally pop into Zorb mode on steep slopes or water approaches. */
 export const botsPlayfulZorb = defineParam({ id: 'bots.playfulZorb', label: 'Playful bots use Zorb mode', group: 'Bots', scope: 'world', default: true })
+/** Whether hovercraft bots in deep water now and then form up under the sea and breach together (issue 455). */
+export const botsPodBreach = defineParam({ id: 'bots.podBreach', label: 'Hovercraft bots breach together', group: 'Bots', scope: 'world', default: true })
 /** Whether feisty jet bots occasionally hoist other bots into the sky with Grapple. */
 export const botsSkyTow = defineParam({ id: 'bots.skyTow', label: 'Feisty bots hoist other bots with Grapple', group: 'Bots', scope: 'world', default: true })
 

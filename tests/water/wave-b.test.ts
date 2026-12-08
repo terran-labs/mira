@@ -11,9 +11,17 @@ import { wrapDelta } from '../../shared/wrap'
 import type { TerrainData } from '../../src/world/terrain/generate'
 
 it('enables the water previews by default', () => {
-  for (const param of [reactiveFauna, surfacingDrops, thermalVents]) {
+  for (const param of [reactiveFauna, thermalVents]) {
 
     expect(param.def.default).toBe(1)
+  }
+})
+
+it('leaves the camera lens free of water drops by default, in production and in the beta (issue 457)', () => {
+  // The owner turned them off: neither kind of drop is on unless a player asks, on either channel.
+  for (const param of [surfacingDrops, waterLensDrops]) {
+    expect(param.def.default, param.def.id).toBe(0)
+    expect(param.def.betaDefault, param.def.id).toBeUndefined()
   }
 })
 
