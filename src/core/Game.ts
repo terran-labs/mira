@@ -12,6 +12,7 @@ import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
 import { curveParam } from '../world/curve'
 import { installLongFrameRenderer } from './longFrameRenderer'
+import { installShaderModuleCache } from './shaderModuleCache'
 import { installUniformBufferSkip } from './uniformBufferSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
 /**
@@ -336,6 +337,7 @@ export class Game {
     installLongFrameRenderer(this.renderer)
     installWebGPUWriteCoalescer(this.renderer)
     installUniformBufferSkip(this.renderer)
+    installShaderModuleCache(this.renderer)
     this.blankFrames = new BlankFrameRecorder(this.renderer as never, {
       level: () => this.quality.governor.level,
       rung: () => this.quality.governor.rung,
