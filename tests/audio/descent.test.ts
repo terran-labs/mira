@@ -35,7 +35,8 @@ function clock(now = 10) {
   const filter = () => node({ type: 'lowpass', frequency: param(350), Q: param(1) })
   const constant = () => node({ offset: param(1), start: vi.fn(), stop: vi.fn() })
   const context = Object.assign(new EventTarget(), {
-    currentTime: now, state: 'running', destination: node({}),
+    currentTime: now, state: 'running', destination: node({}), sampleRate: 8000,
+    createBuffer: (_channels: number, length: number) => { const data = new Float32Array(length); return { length, numberOfChannels: 1, sampleRate: 8000, getChannelData: () => data } },
     createGain: () => { const g = node({ gain: param(1) }); made.gains.push(g); return g },
     createOscillator: () => { const s = source(); made.sources.push(s); return s },
     createBufferSource: () => { const s = source(); made.sources.push(s); return s },
@@ -156,7 +157,7 @@ describe('the loading hold during a dive', () => {
     const context = Object.assign(bare, { close: vi.fn(async () => {}) })
     const output = node({ gain: param(1), context })
     const score = { beginDescent: vi.fn(), resetDescent: vi.fn(), dispose: vi.fn() }
-    Object.assign(audio as unknown as Record<string, unknown>, { context, loadingGain: output, score, engine: { noise: {}, dispose: vi.fn() }, uiCueBus: node({ gain: param(1) }) })
+    Object.assign(audio as unknown as Record<string, unknown>, { context, loadingGain: output, score, uiCueBus: node({ gain: param(1) }) })
     return { audio, context, made, output, score }
   }
 

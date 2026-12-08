@@ -10,7 +10,7 @@ import { touchdownFall } from '../world/water/spraySim'
 import * as THREE from 'three/webgpu'
 import type { System } from '../core/Game'
 import { params, worldGravity, worldSeed } from '../../shared/params'
-import { Engine, SLIP_ALLOW, unit, type MotionAudio } from './Engine'
+import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { synthCue, type Cue, type CueOptions } from './Cues'
 /** Seconds clear of the water before a skip's touchdown splashes again. */
 const SKIP_SPLASH_GAP=.15
@@ -420,9 +420,10 @@ export class GameAudio implements System {
     output.gain.linearRampToValueAtTime(1, Math.max(now, end - .2))
     output.gain.linearRampToValueAtTime(0, end)
     this.score?.beginDescent(seconds)
-    if (this.uiCueBus && this.engine && cuesVolume.value > 0 && this.cueStops.size < 32) {
+    if (this.uiCueBus && cuesVolume.value > 0 && this.cueStops.size < 32) {
       this.descentWhoosh?.stop()
-      const whoosh = this.descentWhoosh = synthDescentWhoosh(context, this.uiCueBus, this.engine.noise, seconds, () => {
+      // White noise: the band sweeps to 2.4 kHz, where the engine's red noise has almost nothing.
+      const whoosh = this.descentWhoosh = synthDescentWhoosh(context, this.uiCueBus, whiteBuffer(context), seconds, () => {
         this.cueStops.delete(whoosh.stop); if (this.descentWhoosh === whoosh) this.descentWhoosh = undefined
       })
       this.cueStops.add(whoosh.stop)

@@ -114,9 +114,9 @@ export const followSlide = (held: number, slip: number, dt: number) => {
 }
 /** The scrub's gain for a `slipVoice` level: on the Tyre slip volume alone, never the Engine volume. */
 export const scrubGain = (level: number) => unit(level) * slipVolume.value * 0.25
-/** White noise for the scrub, one buffer per context: the engine's noise is red and has little above 500 Hz. */
+/** White noise for the scrub and the dive's whoosh (DescentWhoosh.ts), one buffer per context: the engine's noise is red and has little above 500 Hz. */
 const whiteBuffers = new WeakMap<BaseAudioContext, AudioBuffer>()
-function whiteBuffer(context: BaseAudioContext): AudioBuffer {
+export function whiteBuffer(context: BaseAudioContext): AudioBuffer {
   let buffer = whiteBuffers.get(context)
   if (buffer) return buffer
   buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate)
