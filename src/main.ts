@@ -311,6 +311,7 @@ async function main(): Promise<void> {
 
     // The start screen collects the name and unlocks audio. Networking joins on Play so the
     // room sees the chosen name. ?autoplay=1 skips the screen for automated checks.
+    shell.setSkyTooltipSource(terrain, () => environment)
     setPlayer = attachGameShell(game, player, terrain, shell, audio).setPlayer
     worldAttached = true
     game.add({ dispose: materialChanged }, 'Interface material changes')

@@ -1,0 +1,42 @@
+@property --sky-scan-y {
+  syntax: '<percentage>'; inherits: true; initial-value: 100%;
+}
+.mira-shell .sky-planet-tooltip.wi-glass {
+  position: fixed; inset: 0 auto auto 0; z-index: 12; pointer-events: none;
+  width: min(224px, calc(100vw - 24px)); box-sizing: border-box;
+  padding: 11px 14px; border-radius: 10px; overflow: hidden;
+  font: 400 12px/1.35 'Barlow', system-ui, sans-serif;
+}
+.sky-planet-tooltip {
+  /* A single procedural strip supplies both the alpha edge and its light. Black
+     contributes no colour under screen blending. Only the narrow rim is displaced. */
+  --sky-scan-strip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 224 224' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='n' filterUnits='userSpaceOnUse' x='0' y='97' width='224' height='30'%3E%3CfeTurbulence baseFrequency='.095 .21' numOctaves='2' seed='8' result='noise'/%3E%3CfeDisplacementMap in='SourceGraphic' in2='noise' scale='13' xChannelSelector='R' yChannelSelector='G'/%3E%3C/filter%3E%3C/defs%3E%3Cpath d='M0 0h224v101H0z'/%3E%3Cg filter='url(%23n)'%3E%3Cpath d='M-8 87h240v26H-8z'/%3E%3Cpath fill='%2366e7fa' d='M-8 109h240v4H-8z'/%3E%3Cpath fill='%23edffff' d='M-8 111h240v1H-8z'/%3E%3C/g%3E%3C/svg%3E");
+  --sky-scan-y: 100%;
+  mask: var(--sky-scan-strip) center var(--sky-scan-y) / 100% 240% no-repeat;
+  opacity: 0; visibility: hidden;
+  transition: --sky-scan-y 200ms ease-in, opacity 200ms ease-in, visibility 0s 200ms;
+}
+.sky-planet-tooltip.is-visible {
+  --sky-scan-y: 0%; opacity: .91; visibility: visible;
+  transition: --sky-scan-y 240ms ease-out, opacity 240ms ease-out, visibility 0s;
+}
+@starting-style {
+  .sky-planet-tooltip.is-visible { --sky-scan-y: 100%; opacity: 0; }
+}
+.sky-planet-tooltip::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen;
+  background: var(--sky-scan-strip) center var(--sky-scan-y) / 100% 240% no-repeat;
+}
+.sky-planet-tooltip[hidden] { display: none; }
+.sky-planet-role { display: flex; align-items: center; gap: 5px; margin-bottom: 2px; font-size: 9px; text-transform: uppercase; letter-spacing: .09em; }
+.sky-planet-dot { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .28); }
+.sky-planet-tooltip strong, .sky-planet-tooltip small { display: block; }
+.sky-planet-tooltip strong { font-size: 15px; }
+.sky-planet-tooltip small, .sky-planet-tooltip dt { opacity: .72; }
+.sky-planet-tooltip dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 9px; margin: 7px 0 0; }
+.sky-planet-tooltip dd { margin: 0; text-align: right; }
+@media (prefers-reduced-motion: reduce) {
+  .sky-planet-tooltip.wi-glass { transition: none; mask: none; }
+  .sky-planet-tooltip::after { display: none; }
+  @starting-style { .sky-planet-tooltip.is-visible { opacity: .91; } }
+}

@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { skyOrbitalTerminator, skySunLook } from '../../shared/previewParams'
 import type { Game } from '../../src/core/Game'
+import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { createEnvironment } from '../../src/world/Environment'
 import type { Terrain } from '../../src/world/Terrain'
 import { curveFactor, curveOffsetAt, curveParam, curveRadius, updateCurve } from '../../src/world/curve'
@@ -51,6 +52,43 @@ function world(planet: string, hour: number, altitude: number, terminator: numbe
 }
 
 afterEach(() => { curveParam.value = curveParam.def.default; atmoLive.on = 0; atmoLive.local = 0; terminatorLive.on = 0 })
+
+it('exposes the rendered discs to the HUD and clears old targets when the sky changes', () => {
+  const { env, scene, close } = world('moon', 5, ORBIT, 1)
+  const sky = scene.children.find((o): o is AlienSkyMesh => o instanceof AlienSkyMesh)!
+  const bodies = env.celestialBodies
+  const checkDiscs = () => {
+    env.update!(1, 0)
+    expect(env.celestialBodies).toBe(bodies)
+    const disks = sky.bodies.map(slot => slot.disk.value).filter(disk => disk.w > 0)
+    expect(bodies).toHaveLength(disks.length)
+    for (const [i, disk] of disks.entries()) {
+      expect(bodies[i].direction).toEqual([disk.x, disk.y, disk.z])
+      expect(Math.sin(bodies[i].radius)).toBe(disk.w)
+    }
+  }
+  try {
+    params.set('sky.lobbyCelestial', 1)
+    params.set('sky.neighbourWorlds', 1)
+    checkDiscs()
+    const first = bodies[0], ray = first.direction
+    expect(bodies.some(body => body.kind === 'parent')).toBe(true)
+    expect(env.celestialLimb).toBeGreaterThan(0)
+    params.set('sky.lobbyCelestial', 0)
+    env.update!(1, 0)
+    expect(sky.celestialEnabled.value).toBe(0)
+    expect(bodies).toHaveLength(0)
+    applyPlanet('desert', 4)
+    params.set('sky.lobbyCelestial', 1)
+    params.set('sky.neighbourWorlds', 1)
+    params.set('sky.planetaryAtmo', 0)
+    checkDiscs()
+    expect(env.celestialLimb).toBe(0)
+    expect(bodies[0]).toBe(first)
+    expect(bodies[0].direction).toBe(ray)
+    expect(bodies.some(body => body.id === 'desert')).toBe(false)
+  } finally { close() }
+})
 
 describe('with the preview off', () => {
   it('ships off in production and on in the beta', () => {
