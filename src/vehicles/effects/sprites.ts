@@ -349,12 +349,31 @@ export const fireNoise = Fn(([v]: [N]) => valueNoiseGraph(v)) as (v: N) => N
  * with temperature much faster than hue does, as incandescence does.
  */
 export function fireRamp(heat: N): N {
-  const h = heat.clamp(0, 1).toVar()
-  const crimson = vec3(.5, .03, .004), red = vec3(1.35, .16, .01), orange = vec3(2.3, .72, .05), yellow = vec3(3, 1.75, .34), white = vec3(3.4, 2.75, 1.5)
-  const a = mix(crimson.mul(hermite(h, 0, 10)), red, hermite(h, 0.08, 1 / 0.22))
-  const b = mix(a, orange, hermite(h, 0.28, 1 / 0.24))
-  const c = mix(b, yellow, hermite(h, 0.5, 1 / 0.28))
-  return mix(c, white, hermite(h, 0.8, 5))
+  return Fn(() => {
+    const h = heat.clamp(0, 1).toVar()
+    const crimson = vec3(.5, .03, .004), red = vec3(1.35, .16, .01), orange = vec3(2.3, .72, .05), yellow = vec3(3, 1.75, .34), white = vec3(3.4, 2.75, 1.5)
+    const out = vec3(0, 0, 0).toVar()
+    If(h.lessThanEqual(0.08), () => {
+      out.assign(crimson.mul(hermite(h, 0, 10)))
+    }).ElseIf(h.lessThanEqual(0.28), () => {
+      const c0 = vec3(crimson).toVar()
+      If(h.lessThan(0.1), () => { c0.assign(crimson.mul(hermite(h, 0, 10))) })
+      out.assign(mix(c0, red, hermite(h, 0.08, 1 / 0.22)))
+    }).ElseIf(h.lessThanEqual(0.5), () => {
+      const base = vec3(red).toVar()
+      If(h.lessThan(0.3), () => { base.assign(mix(crimson, red, hermite(h, 0.08, 1 / 0.22))) })
+      out.assign(mix(base, orange, hermite(h, 0.28, 1 / 0.24)))
+    }).ElseIf(h.lessThan(0.78), () => {
+      const base = vec3(orange).toVar()
+      If(h.lessThan(0.52), () => { base.assign(mix(red, orange, hermite(h, 0.28, 1 / 0.24))) })
+      out.assign(mix(base, yellow, hermite(h, 0.5, 1 / 0.28)))
+    }).ElseIf(h.lessThanEqual(0.8), () => {
+      out.assign(yellow)
+    }).Else(() => {
+      out.assign(mix(yellow, white, hermite(h, 0.8, 5)))
+    })
+    return out
+  })()
 }
 
 /** What a flame shape hands back: its temperature and how much of the pixel it covers, both 0 to 1. */
@@ -397,12 +416,16 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
         const curl = big.sub(.5).mul(1.7).add(mid.sub(.5).mul(.55)).add(sway).mul(y.pow(1.1)).mul(turbulence)
         const x = p.x.add(curl)
         // Half width up the flame: a belly a fifth of the way up, then a long concave run to the tip.
-        const half = hermite(y, -0.12, 1 / 0.34).mul(.72).mul(oneMinusY.pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
+        const belly = float(1).toVar()
+        If(y.lessThan(0.22), () => { belly.assign(hermite(y, -0.12, 1 / 0.34)) })
+        const half = belly.mul(.72).mul(oneMinusY.pow(1.25)).add(.035).mul(big.mul(.5).add(.75))
         const tongue = float(1).sub(x.abs().div(half)).mul(1.45)
         bodyShape.addAssign(tongue.mul(float(1).sub(sp)))
       })
       If(sp.greaterThan(0.001), () => {
-        const wall = invHermite(absX, 0.6, 2.5).mul(big.mul(1.7).sub(.12)).add(oneMinusY.mul(.4)).sub(y.mul(.75)).mul(1.3)
+        const wallEdge = float(1).toVar()
+        If(absX.greaterThan(0.6), () => { wallEdge.assign(invHermite(absX, 0.6, 2.5)) })
+        const wall = wallEdge.mul(big.mul(1.7).sub(.12)).add(oneMinusY.mul(.4)).sub(y.mul(.75)).mul(1.3)
         bodyShape.addAssign(wall.mul(sp))
       })
       const root = float(0).toVar()
@@ -426,7 +449,9 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
         const r = preFine.sub(fine.mul(.55).mul(tearScale)).mul(env).toVar()
         If(r.greaterThan(0.01), () => {
           const heat = r.min(1).toVar()
-          out.assign(vec2(heat.pow(1.45).mul(mix(float(1.12), float(.5), y)).clamp(0, 1), hermite(heat, 0.01, 1 / 0.19)))
+          const cov = float(1).toVar()
+          If(heat.lessThan(0.2), () => { cov.assign(hermite(heat, 0.01, 1 / 0.19)) })
+          out.assign(vec2(heat.pow(1.45).mul(mix(float(1.12), float(.5), y)).clamp(0, 1), cov))
         })
       })
     })
@@ -455,8 +480,10 @@ export function fireOutput(shape: FlameShape, strength: N, body: N): SpriteLook 
       const solid = float(1).toVar()
       If(h.lessThan(0.3), () => {
         solid.assign(hermite(h, 0.01, 1 / 0.29))
-      }).Else(() => {
+      }).ElseIf(h.lessThan(0.8), () => {
         solid.assign(mix(float(1), float(.82), hermite(h, 0.3, 2)))
+      }).Else(() => {
+        solid.assign(.82)
       })
       res.assign(vec4(light, cov.mul(solid).mul(body).mul(str.min(1)).clamp(0, .96)))
     })
