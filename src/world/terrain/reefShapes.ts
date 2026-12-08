@@ -75,8 +75,8 @@ export interface LoftOptions {
    * against the size of a cap, or a cap folds over.
    */
   warp?: (p: V3, ring: number) => V3
-  /** Overrides the rings' paint: per vertex (ring, k) when smooth, per facet when flat. */
-  paint?: (ring: number, seg: number) => Paint | undefined
+  /** Overrides the rings' paint: per vertex (ring, k, pos) when smooth, per facet when flat. */
+  paint?: (ring: number, seg: number, pos?: V3) => Paint | undefined
   /** What the living glow reads (bioGlow.ts). Each family of formation gives the fields its own meaning. */
   bio?: BioCoords
 }
@@ -147,8 +147,10 @@ export class SolidBuilder {
     this.col.push(c[0], c[1], c[2])
     this.surf.push(glow, gloss)
     const pl = this.plane
-    if (pl) this.bio.push(along, dot(sub(p, pl.o), pl.u), organ, dot(sub(p, pl.o), pl.v))
-    else this.bio.push(along, around, organ, style)
+    if (pl) {
+      const dx = p[0] - pl.o[0], dy = p[1] - pl.o[1], dz = p[2] - pl.o[2]
+      this.bio.push(along, dx * pl.u[0] + dy * pl.u[1] + dz * pl.u[2], organ, dx * pl.v[0] + dy * pl.v[1] + dz * pl.v[2])
+    } else this.bio.push(along, around, organ, style)
     if (p[1] > this.top) this.top = p[1]
   }
 
@@ -183,9 +185,19 @@ export class SolidBuilder {
     }
     this.skin = P
     this.skinSeg = seg
+    const paintFn = opt.paint
+    const ringPaints: { c: RGB; glow: number; gloss: number }[] | null = paintFn ? null : rings.map(g => ({ c: g.c, glow: g.glow ?? 0, gloss: g.gloss ?? 0 }))
+    const vertPaints: ({ c: RGB; glow: number; gloss: number } | undefined)[] | null = paintFn ? new Array(n * seg) : null
     const paintAt = (i: number, k: number): { c: RGB; glow: number; gloss: number } => {
-      const g = rings[i], over = opt.paint?.(i, k)
-      return { c: over?.c ?? g.c, glow: over?.glow ?? g.glow ?? 0, gloss: over?.gloss ?? g.gloss ?? 0 }
+      if (ringPaints) return ringPaints[i]
+      const w = i * seg + k
+      let cached = vertPaints![w]
+      if (!cached) {
+        const g = rings[i], over = paintFn!(i, k, P[w])
+        cached = { c: over?.c ?? g.c, glow: over?.glow ?? g.glow ?? 0, gloss: over?.gloss ?? g.gloss ?? 0 }
+        vertPaints![w] = cached
+      }
+      return cached
     }
     const alongVals = new Float64Array(n)
     const alongFn = opt.bio?.along
@@ -796,42 +808,55 @@ function boulder(b: SolidBuilder, d: Dice, c: V3, rx: number, ry: number, rz: nu
   }
   const rings = lathe(profile, c, [0, 0, rz / rx], [1, 0, 0])
   const lim = 1.08
+  const c0 = c[0], c1 = c[1], c2 = c[2]
+  const invRx = 1 / rx, invRy = 1 / ry, invRz = 1 / rz
+  const cosTilt = Math.cos(tiltAt), sinTilt = Math.sin(tiltAt)
+  const tilt3 = tilt * 3
+  const limSpan = lim - 0.7, invLimSpan = 1 / limSpan
   const warp = (p: V3): V3 => {
     // To the unit ball, shape it there, and back: the same stone whatever its three sizes.
-    let q: V3 = [(p[0] - c[0]) / rx, (p[1] - c[1]) / ry, (p[2] - c[2]) / rz]
-    const len = Math.hypot(q[0], q[1], q[2])
+    const qx0 = (p[0] - c0) * invRx, qy0 = (p[1] - c1) * invRy, qz0 = (p[2] - c2) * invRz
+    const len = Math.sqrt(qx0 * qx0 + qy0 * qy0 + qz0 * qz0)
     if (len < 0.08) return p
-    const dir: V3 = [q[0] / len, q[1] / len, q[2] / len]
-    let k = 1 + 0.22 * fbm3(dir[0] * 1.15 + 3.1, dir[1] * 1.15, dir[2] * 1.15 - 1.7, seed, 4)
-    k += 0.09 * (ridge3(dir[0] * 2.1, dir[1] * 2.1 + tilt * 3 * (dir[0] * Math.cos(tiltAt) + dir[2] * Math.sin(tiltAt)), dir[2] * 2.1, seed + 211) - 0.55)
-    for (const jt of joints) {
-      const facing = dot(dir, jt.n)
+    const invLen = 1 / len
+    const dx = qx0 * invLen, dy = qy0 * invLen, dz = qz0 * invLen
+    let k = 1 + 0.22 * fbm3(dx * 1.15 + 3.1, dy * 1.15, dz * 1.15 - 1.7, seed, 4)
+    k += 0.09 * (ridge3(dx * 2.1, dy * 2.1 + tilt3 * (dx * cosTilt + dz * sinTilt), dz * 2.1, seed + 211) - 0.55)
+    for (let ji = 0; ji < joints.length; ji++) {
+      const jt = joints[ji], jn = jt.n
+      const facing = dx * jn[0] + dy * jn[1] + dz * jn[2]
       if (facing <= 0.05) continue
       // The stone ends at the joint plane where that is nearer than its own skin, blended
       // over a wide band so the edge of the flat is a rounded shoulder.
       const cut = jt.h / facing, w = 0.45
-      const t = clamp01(0.5 + (cut - k) / (2 * w))
+      const t = clamp01(0.5 + (cut - k) * (1 / (2 * w)))
       k = cut + (k - cut) * t - w * t * (1 - t)
     }
-    q = mul(dir, len * k)
+    const lk = len * k
+    const qx = dx * lk, qz = dz * lk
+    let qy = dy * lk
     // Lobes may not lift the crown past its stated height: ease it under a ceiling.
-    if (q[1] > 0.7) q = [q[0], 0.7 + (lim - 0.7) * (1 - Math.exp(-(q[1] - 0.7) / (lim - 0.7))), q[2]]
-    const out: V3 = [c[0] + q[0] * rx, c[1] + q[1] * ry, c[2] + q[2] * rz]
+    if (qy > 0.7) qy = 0.7 + limSpan * (1 - Math.exp(-(qy - 0.7) * invLimSpan))
+    const ox = c0 + qx * rx, oy = c1 + qy * ry, oz = c2 + qz * rz
     // Ledges, cut level about the stone's own axis: hard beds stand proud of their partings.
-    const ledge = 1 + 0.06 * (bedRelief(bedCoord(out[0], out[1], out[2])) - 0.55)
-    return [c[0] + (out[0] - c[0]) * ledge, out[1], c[2] + (out[2] - c[2]) * ledge]
+    const ledge = 1 + 0.06 * (bedRelief(bedCoord(ox, oy, oz)) - 0.55)
+    return [c0 + (ox - c0) * ledge, oy, c2 + (oz - c2) * ledge]
   }
   b.loft(rings, seg, {
     warp,
-    paint: (i, k) => {
-      const a = (k / seg) * TAU
-      const g = rings[i]
-      const at = warp([g.o[0] + g.v[0] * Math.sin(a) * g.r, g.o[1], g.o[2] + g.u[2] * Math.cos(a) * g.r])
+    paint: (i, k, pos) => {
+      let at = pos
+      if (!at) {
+        const a = (k / seg) * TAU
+        const g = rings[i]
+        at = warp([g.o[0] + g.v[0] * Math.sin(a) * g.r, g.o[1], g.o[2] + g.u[2] * Math.cos(a) * g.r])
+      }
       // How far the skin stands out from the plain stone here: hollows hold the dark.
-      const out = Math.hypot((at[0] - c[0]) / rx, (at[1] - c[1]) / ry, (at[2] - c[2]) / rz)
+      const ux = (at[0] - c0) * invRx, uy = (at[1] - c1) * invRy, uz = (at[2] - c2) * invRz
+      const out = Math.sqrt(ux * ux + uy * uy + uz * uz)
       const hollow = smooth(1.02, 0.8, out)
       // Paler toward the crown, darker in hollows and where the stone meets the bed.
-      const tone = mixc(cols[0], cols[1], clamp01(((at[1] - c[1]) / ry + 1) * 0.4 + 0.1 - hollow * 0.3))
+      const tone = mixc(cols[0], cols[1], clamp01((uy + 1) * 0.4 + 0.1 - hollow * 0.3))
       return { c: mul(tone, (0.72 + 0.28 * smooth(-0.4, 1.4, at[1])) * (1 - 0.22 * hollow)) }
     },
   })
