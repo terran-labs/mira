@@ -1544,10 +1544,16 @@ export class PostChain {
     }
     if (inlineCloud) {
       const compositeCloud = Fn(([inHdr]: [N]) => {
-        const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv).toVar()
-        const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }) : deck
-        const cloud = layers.mul(inlineCloud.visibility).toVar()
-        return inHdr.mul(float(1).sub(cloud.a)).add(cloud.rgb)
+        const out = vec3(inHdr).toVar()
+        const vis = inlineCloud.visibility.toVar()
+        // Skip full-res cloud bilateral upsample and full-res high-layer raymarching while submerged underwater.
+        If(vis.greaterThan(0.0005), () => {
+          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv).toVar()
+          const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }) : deck
+          const cloud = layers.mul(vis).toVar()
+          out.assign(inHdr.mul(float(1).sub(cloud.a)).add(cloud.rgb))
+        })
+        return out
       })
       hdr = compositeCloud(hdr)
     }
@@ -1808,7 +1814,10 @@ export class PostChain {
         If(open.greaterThan(0.001), () => {
           const direction = skyDirection(p).toVar()
           open.mulAssign(cloudOpen(p, direction))
-          emit.assign(godRayEmitter(dot(direction, this.burst.sun), this.godRays).mul(open))
+          // Skip godRayEmitter (sqrt, inverseSqrt, 2x exp) on sky pixels completely occluded by thick clouds.
+          If(open.greaterThan(0.0005), () => {
+            emit.assign(godRayEmitter(dot(direction, this.burst.sun), this.godRays).mul(open))
+          })
         })
         return vec4(emit, open, 0, open)
       })
@@ -1940,10 +1949,14 @@ export class PostChain {
                 const invDist = float(1).toVar()
                 const haze = float(CLOUD_AIR_SHARE).toVar()
                 If(solid.greaterThan(0.5), () => {
-                  view.assign(getViewPosition(at, d, u.projInv))
-                  const viewSq = dot(view, view).toVar()
-                  invDist.assign(inverseSqrt(max(viewSq, 1e-10)))
-                  haze.assign(u.shaftHaze.mul(float(1).sub(exp(viewSq.mul(invDist).mul(-1 / SHAFT_HAZE_DEPTH)))))
+                  If(u.shaftHaze.greaterThan(0.001), () => {
+                    view.assign(getViewPosition(at, d, u.projInv))
+                    const viewSq = dot(view, view).toVar()
+                    invDist.assign(inverseSqrt(max(viewSq, 1e-10)))
+                    haze.assign(u.shaftHaze.mul(float(1).sub(exp(viewSq.mul(invDist).mul(-1 / SHAFT_HAZE_DEPTH)))))
+                  }).Else(() => {
+                    haze.assign(0)
+                  })
                 })
                 If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
                   // Four taps half a texel of the quarter-size target apart: the first blur's jitter never shows.
@@ -1967,7 +1980,15 @@ export class PostChain {
                     If(share.greaterThan(0.0005), () => {
                       const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz.toVar()
                       const cosSun = dot(ray, this.burst.sun).toVar()
-                      const lit = godRayLight(out, blurred, share, burstSwing(ray, this.burst, 3), cosSun, u.exposure, u.invExposure, this.godRays)
+                      // Defer 3-octave 24-hash burstSwing until beam light and streak strength are actually active.
+                      const swing = Fn(() => {
+                        const s = float(0).toVar()
+                        If(blurred.r.greaterThan(0.0001).and(this.godRays.light.x.greaterThan(0.0005)).and(this.godRays.shape.x.greaterThan(0.0005)), () => {
+                          s.assign(burstSwing(ray, this.burst, 3))
+                        })
+                        return s
+                      })()
+                      const lit = godRayLight(out, blurred, share, swing, cosSun, u.exposure, u.invExposure, this.godRays)
                       out.assign(max(lit, vec3(0)))
                     })
                   })

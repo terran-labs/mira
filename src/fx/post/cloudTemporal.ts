@@ -132,17 +132,26 @@ export class CloudTemporal extends Node {
           })
           const previous = this.historyDepth.sample(prevUv).level(0).r.mul(depthRange)
           If(compatibleCloudDepth(previous, expected), () => {
-            const step = this.invSize
+            const step = this.invSize.toVar()
+            const uLo = p.x.sub(step.x).toVar(), uHi = p.x.add(step.x).toVar()
+            const vLo = p.y.sub(step.y).toVar(), vHi = p.y.add(step.y).toVar()
+            const xs = [uLo, p.x, uHi] as const
+            const ys = [vLo, p.y, vHi] as const
             const sum = now.toVar(), squares = now.mul(now).toVar()
-            for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
-              if (!x && !y) continue
-              const tap = this.current.sample(p.add(step.mul(vec2(x, y)))).level(0).toVar()
+            for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) {
+              if (x === 1 && y === 1) continue
+              const tap = this.current.sample(vec2(xs[x], ys[y])).level(0).toVar()
               sum.addAssign(tap)
               squares.addAssign(tap.mul(tap))
             }
-            const mean = sum.mul(1 / 9).toVar()
-            const history = clipCloudHistory(this.history.sample(prevUv).level(0), mean, squares.mul(1 / 9))
-            result.assign(mix(now, history, this.weight))
+            // When the 3x3 neighborhood is completely empty (~75-80% of screen: foreground terrain and
+            // clear sky), mean == 0 and sigma == 0 so clipCloudHistory clamps history to 0: skip
+            // history.sample(), vec4 sqrt(), clamp(), and mix().
+            If(max(sum.a, max(sum.r, max(sum.g, sum.b))).greaterThan(0.0001), () => {
+              const mean = sum.mul(1 / 9).toVar()
+              const history = clipCloudHistory(this.history.sample(prevUv).level(0), mean, squares.mul(1 / 9))
+              result.assign(mix(now, history, this.weight))
+            })
           })
         })
       })

@@ -438,8 +438,8 @@ export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle:
     const cosVal = cosAngle.toVar()
     const shareVal = share.toVar()
     const out = vec3(colour).toVar()
-    // Foreground terrain/vehicles have share === 0: skip darkening, streak, luminance dot, and shoulder math.
-    If(shareVal.greaterThan(0.0005), () => {
+    // Foreground terrain/vehicles (share === 0) and night/airless frames skip darkening, streak, luminance, and shoulder math.
+    If(g.light.x.greaterThan(0.0005).or(g.light.y.greaterThan(0.0005)).and(shareVal.greaterThan(0.0005)), () => {
       // Skip darkening Hermite when blurred.g >= 0.999 or cosVal <= 0.35.
       If(g.light.y.greaterThan(0.0005).and(blurred.g.lessThan(0.999)).and(cosVal.greaterThan(0.35)), () => {
         const near = float(1).toVar()
