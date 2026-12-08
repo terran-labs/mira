@@ -589,7 +589,7 @@ const heightAbove = Fn(([p]: [N]) => {
  * the lens looks out from under it. Only meaningful while lensNearSea is 1.
  */
 export function heightAtLens(): N {
-  return heightAbove(nearPlanePoint())
+  return heightAbove(nearPlanePoint().toVar())
 }
 
 /**
@@ -616,7 +616,8 @@ const underAt = Fn(([p, invFeather2]: [N, N]) => {
 const seaUnderAtLens = Fn(() => {
   const under = float(0).toVar()
   If(lensNearSea.greaterThan(0.5), () => {
-    under.assign(underAt(nearPlanePoint(), lensInvFeather2))
+    const p = nearPlanePoint().toVar()
+    under.assign(underAt(p, lensInvFeather2))
   })
   return under
 })()

@@ -177,23 +177,44 @@ export interface FogSun {
  * Mean of exp(-a) between two scaled heights, the closed form shared by both layers. `ec` is
  * exp(-ac): the camera's term, the same for every pixel, so it arrives as a uniform.
  */
-function meanExp(ac: N, ec: N, ap: N): N {
-  const apv = ap.toVar() as N
-  const d = apv.sub(ac).toVar() as N
+const meanExp = Fn(([ac, ec, ap]: [N, N, N]) => {
+  const d = ap.sub(ac).toVar() as N
   const out = float(0).toVar() as N
   // Skip exp(-ap) and division on near-level sight lines (flat plains, roads, sea level)
   // and skip exp(-ap) when ap >= 14 (exp(-14) < 8.4e-7, high peaks or above valley banks).
   If(abs(d).lessThan(1e-3), () => {
     out.assign(ec.mul(float(1).sub(d.mul(0.5))))
-  }).ElseIf(apv.greaterThanEqual(14), () => {
+  }).ElseIf(ap.greaterThanEqual(14), () => {
     If(ec.greaterThan(1e-6), () => {
       out.assign(ec.div(d))
     })
   }).Else(() => {
-    out.assign(ec.sub(exp(apv.negate())).div(d))
+    out.assign(ec.sub(exp(ap.negate())).div(d))
   })
   return out
-}
+}, { ac: 'float', ec: 'float', ap: 'float', return: 'float' })
+
+const bankProfile = Fn(([lo, hi, topV, invSoft]: [N, N, N, N]) => {
+  const res = float(1).toVar() as N
+  // When both ray endpoints lie below the bank top, profile is identically 1; skip div + both exp() calls.
+  If(hi.greaterThan(topV), () => {
+    const aHi = hi.sub(topV).mul(invSoft) as N
+    If(lo.lessThan(topV), () => {
+      const below = clamp(topV.sub(lo).div(max(hi.sub(lo), 1e-3)), 0.0, 1.0).toVar() as N
+      res.assign(below.add(float(1).sub(below).mul(meanExp(float(0), float(1), aHi))))
+    }).Else(() => {
+      // Both endpoints lie above the bank top (below == 0): skip division and below blend.
+      // Above 14 scale heights (exp(-14) < 8.4e-7), skip both exp() calls and meanExp division completely.
+      const aLo = lo.sub(topV).mul(invSoft).toVar() as N
+      If(aLo.lessThan(14), () => {
+        res.assign(meanExp(aLo, exp(aLo.negate()), aHi))
+      }).Else(() => {
+        res.assign(0)
+      })
+    })
+  })
+  return res
+}, { lo: 'float', hi: 'float', topV: 'float', invSoft: 'float', return: 'float' })
 
 /**
  * The scene fog node for a colour and a per channel factor. three's own `fog()` takes one
@@ -368,34 +389,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // soft) above. The ray's height runs linearly from the camera's to the pixel's, so the
         // share of it below the top is exact, and the part above takes meanExp in closed form.
         const lo = min(cam.y, y).toVar() as N, hi = max(cam.y, y).toVar() as N
-        // Defer 1 / max(hi - lo, 1e-3) until a bank sample actually rises above its top.
-        const invSpan = float(-1).toVar() as N
         const invValleySoft = invValleyFalloff as N
-        const profile = (top: N, invSoft: N): N => {
-          const res = float(1).toVar() as N
-          const topV = top.toVar() as N
-          // When both ray endpoints lie below the bank top, profile is identically 1; skip div + both exp() calls.
-          If(hi.greaterThan(topV), () => {
-            const aHi = hi.sub(topV).mul(invSoft) as N
-            If(lo.lessThan(topV), () => {
-              If(invSpan.lessThan(0), () => {
-                invSpan.assign(float(1).div(max(hi.sub(lo), 1e-3)))
-              })
-              const below = clamp(topV.sub(lo).mul(invSpan), 0.0, 1.0).toVar() as N
-              res.assign(below.add(float(1).sub(below).mul(meanExp(float(0), float(1), aHi))))
-            }).Else(() => {
-              // Both endpoints lie above the bank top (below == 0): skip invSpan division and below blend.
-              // Above 14 scale heights (exp(-14) < 8.4e-7), skip both exp() calls and meanExp division completely.
-              const aLo = lo.sub(topV).mul(invSoft).toVar() as N
-              If(aLo.lessThan(14), () => {
-                res.assign(meanExp(aLo, exp(aLo.negate()), aHi))
-              }).Else(() => {
-                res.assign(0)
-              })
-            })
-          })
-          return res
-        }
+        const profile = (top: N, invSoft: N): N => bankProfile(lo, hi, top, invSoft) as N
         // Each sample brings its own valley fog top: a ray over a hollow to a far peak takes the
         // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
         // separately and skip exp() evaluations wherever a sample carries zero bank weight.
