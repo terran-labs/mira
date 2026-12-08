@@ -172,23 +172,29 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       const hard: N = hardOf(bed).toVar()
       // A bed's tone runs into its neighbour's over a few pixels at their boundary, so a parting
       // that has healed leaves a soft change of tone and never a stair of pixels.
-      // Skip neighbour hardOf/castOf (2x sin) on ~85% of bed interior pixels where into == 0.
-      const into: N = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5)).toVar()
+      // Skip smoothstep division and neighbour hardOf/castOf (2x sin) on ~85% of bed interior pixels.
       const tone: N = float(hard).toVar()
       const cast0: N = castOf(bed).toVar()
       const cast: N = float(cast0).toVar()
-      If(into.greaterThan(0.001), () => {
-        const beside: N = bed.add(through.sub(0.5).sign()).toVar()
-        tone.assign(mix(hard, hardOf(beside), into))
-        cast.assign(mix(cast0, castOf(beside), into))
+      const intoW: N = max(float(0.035), bedPixel.mul(1.5)).toVar()
+      If(edge.lessThan(intoW), () => {
+        const into: N = float(0.5).sub(smoothstep(0.0, intoW, edge).mul(0.5)).toVar()
+        If(into.greaterThan(0.001), () => {
+          const beside: N = bed.add(through.sub(0.5).sign()).toVar()
+          tone.assign(mix(hard, hardOf(beside), into))
+          cast.assign(mix(cast0, castOf(beside), into))
+        })
       })
       // A parting is as open as its own number says, and breaks off where the stone has healed.
-      // Skip parting sin() + smoothstep on ~76% of bed interior pixels away from partings.
-      const partBand: N = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
+      // Skip smoothstep division and parting sin() on ~76% of bed interior pixels away from partings.
       const part: N = float(0).toVar()
-      If(partBand.greaterThan(0.001), () => {
-        const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
-        part.assign(partBand.mul(open).mul(hermite(lump, -0.45, 1 / 0.55)).mul(bs))
+      const partW: N = max(float(0.06), bedPixel.mul(2.5)).toVar()
+      If(edge.lessThan(partW), () => {
+        const partBand: N = float(1).sub(smoothstep(0.012, partW, edge)).toVar()
+        If(partBand.greaterThan(0.001), () => {
+          const open: N = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
+          part.assign(partBand.mul(open).mul(hermite(lump, -0.45, 1 / 0.55)).mul(bs))
+        })
       })
       const x: N = through.mul(2).sub(1).toVar(), x2: N = x.mul(x).toVar()
       const nose: N = float(1).sub(x2.mul(x2)).mul(hard.mul(0.55).add(0.45))
@@ -209,7 +215,9 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     const out = float(0).toVar()
     const w = lamWeight.toVar()
     If(w.greaterThan(0.001), () => {
-      out.assign(sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(hermite(edge, 0, 1 / 0.18)).mul(w))
+      const edgeFade = float(1).toVar()
+      If(edge.lessThan(0.18), () => { edgeFade.assign(hermite(edge, 0, 1 / 0.18)) })
+      out.assign(sin(b.mul(31).add(lump.mul(5))).mul(sin(bed.mul(4.1).add(0.3)).mul(0.5).add(0.5)).mul(edgeFade).mul(w))
     })
     return out
   })().toVar() : float(0)
