@@ -127,12 +127,16 @@ export class Ripples {
   rippleHeight(worldXZ:any,lighting=false):any {
     const compute=Fn(([xz]:[any])=>{
       const out=float(0).toVar()
-      // Uniform guard skips tile wrap, smoothsteps, and texture fetch when ripples are asleep.
+      // Uniform guard skips tile wrap, bounds math, smoothsteps, and texture fetch when ripples are asleep or outside the box.
       If(this.active.greaterThan(.5),()=>{
         const delta=xz.sub(this.center).toVar()
-        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta)
-        const p=local.mul(this.invExtent).add(.5).toVar()
-        out.assign(this.sampleCoord(p,lighting))
+        const local: any=this.tileSize.greaterThan(0).select(delta.sub(delta.mul(this.invTileSize).add(.5).floor().mul(this.tileSize)),delta).toVar()
+        const absLocal: any=local.abs().toVar()
+        If(max(absLocal.x,absLocal.y).lessThan(this.halfExtent),()=>{
+          const p=local.mul(this.invExtent).add(.5).toVar()
+          const e2=vec2Hermite0(vec2(.5).sub(absLocal.mul(this.invExtent)), 1 / 0.06).toVar()
+          out.assign(this.sampleHeight(p,lighting).mul(e2.x.mul(e2.y)).mul(this.active))
+        })
       })
       return out
     })
@@ -245,8 +249,13 @@ export class Ripples {
         })
         impulse.assign(sum)
       })
-      const e2=vec2Hermite0(uvCur.min(float(1).sub(uvCur)), 1 / 0.03).toVar()
-      const edge=e2.x.mul(e2.y).toVar()
+      const uvEdge = uvCur.min(float(1).sub(uvCur)).toVar()
+      const edge = float(1).toVar()
+      // 88.4% of simulation texels lie inside [0.03, 0.97]^2 where edge == 1: skip border Hermite there.
+      If(uvEdge.x.lessThan(0.03).or(uvEdge.y.lessThan(0.03)), () => {
+        const e2 = vec2Hermite0(uvEdge, 1 / 0.03).toVar()
+        edge.assign(e2.x.mul(e2.y))
+      })
       const current=baseCur.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge).toVar()
       const prior=basePrior.add(impulse).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX).mul(edge).toVar()
       return vec4(current.x,prior.x,current.y,prior.y)
