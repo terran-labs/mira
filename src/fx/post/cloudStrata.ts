@@ -814,16 +814,29 @@ export function cloudVolumeStrata(
 
       // Check thin-shell intersections up front so foreground terrain/sea/vehicle pixels that
       // never reach any cloud layer skip skyHazeDepth, hazeDirectionalColour, and hazeTinted.
-      const midSeen = select(origin.y.lessThan(midAltitude), invHermite(origin.y, midAltitude.mul(0.35), midShell.z), hermite(origin.y, midAltitude.add(12), 1 / 68)).toVar()
-      const cirrusSeen = select(origin.y.lessThan(cirrusAltitude), invHermite(origin.y, cirrusAltitude.mul(0.35), cirrusShell.z), hermite(origin.y, cirrusAltitude.add(12), 1 / 68)).toVar()
+      // When skipHighLayers is true (deck-only pass), skip all 4 shell visibility Hermites completely.
+      const midSeen = float(0).toVar()
+      const cirrusSeen = float(0).toVar()
       const tMid = float(-1).toVar()
-      if (!options.skipHighLayers) If(midAmount.mul(midSeen).greaterThan(0.001), () => {
-        tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
-      })
       const tCirrus = float(-1).toVar()
-      if (!options.skipHighLayers) If(cirrusAmount.mul(cirrusSeen).greaterThan(0.001), () => {
-        tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
-      })
+      if (!options.skipHighLayers) {
+        If(origin.y.lessThan(midAltitude), () => {
+          midSeen.assign(invHermite(origin.y, midAltitude.mul(0.35), midShell.z))
+        }).Else(() => {
+          midSeen.assign(hermite(origin.y, midAltitude.add(12), 1 / 68))
+        })
+        If(origin.y.lessThan(cirrusAltitude), () => {
+          cirrusSeen.assign(invHermite(origin.y, cirrusAltitude.mul(0.35), cirrusShell.z))
+        }).Else(() => {
+          cirrusSeen.assign(hermite(origin.y, cirrusAltitude.add(12), 1 / 68))
+        })
+        If(midAmount.mul(midSeen).greaterThan(0.001), () => {
+          tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
+        })
+        If(cirrusAmount.mul(cirrusSeen).greaterThan(0.001), () => {
+          tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
+        })
+      }
       const deckHits = inlineDeck ? inlineDeck.a.greaterThan(0) : end.greaterThan(start).toVar()
       const midHits = tMid.greaterThan(0).and(tMid.lessThan(stop)).toVar()
       const cirrusHits = tCirrus.greaterThan(0).and(tCirrus.lessThan(stop)).toVar()
@@ -878,41 +891,59 @@ export function cloudVolumeStrata(
             ? deck.sunlight.mul(mix(float(1), float(1 / SUN_GAIN), select(terminatorOn, deck.night, night))).toVar()
             : deck.sunlight.toVar()
           const deckDir = deck.toward.toVar()
-          const cos = dot(direction, deckDir).toVar()
-          // Light scattered once keeps its direction: the forward lobe and the silver lining
-          // reach the eye only through thin cloud (Beer's law alone). Light scattered many times
-          // has lost its direction and comes out of deep cloud too: the backward lobe and the
-          // even floor take the deep share and the powder term.
-          // Toward the sun the powder term would dull the silver lining: take it looking away.
-          const powderShare = powder.mul(invHermite(cos, -0.3, 1)).toVar()
-          // A low sun's light crosses the deck at a slant: the shadow samples reach further.
-          // The step is cached per frame for the camera's own light; a place far round the planet has its own slant.
-          const lightStep = select(terminatorOn, thickness.mul(0.25).div(abs(deckDir.y).max(0.35)), lightStepUniform).toVar()
-          const lightVec = deckDir.mul(lightStep).toVar()
-          const lightTapVecs = taps.map(([at, share]) => [lightVec.mul(at).toVar(), share] as const)
-          const lightK = select(terminatorOn, lightStep.mul(SUN_EXTINCTION), lightKUniform).toVar()
-          const lightKMarch = atlasLook ? lightK.mul(SHADOW_GAIN).toVar() : lightK
+          const hasLowSun = max(deckSun.r, max(deckSun.g, deckSun.b)).greaterThan(0.001).toVar()
+          const powderShare = float(0).toVar()
+          const hasPowder = float(0).greaterThan(1).toVar()
+          const lightVec = vec3(0, 1, 0).toVar()
+          const lightTapVecs = taps.map(([, share]) => [vec3(0, 0, 0).toVar(), share] as const)
+          const lightKMarch = float(0).toVar()
+          const lowSunForward: N = !atlasLook ? vec3(0).toVar() : null
+          const lowSunDiffuse: N = !atlasLook ? vec3(0).toVar() : null
+          const lowSunOctave1: N = atlasLook ? vec3(0).toVar() : null
+          const lowSunOctave2: N = atlasLook ? vec3(0).toVar() : null
+          const lowSunFloor: N = atlasLook ? vec3(0).toVar() : null
+          const lowSunSingle: N = atlasLook ? vec3(0).toVar() : null
+          const bleed: N = atlasLook ? vec3(0).toVar() : null
+          // Skip all 7 Henyey-Greenstein phase inverseSqrts, lightStep division, and tap vectors when deck sunlight is zero.
+          If(hasLowSun, () => {
+            const cos = dot(direction, deckDir).toVar()
+            // Toward the sun the powder term would dull the silver lining: take it looking away.
+            powderShare.assign(powder.mul(invHermite(cos, -0.3, 1)))
+            hasPowder.assign(powderShare.greaterThan(0.001))
+            // A low sun's light crosses the deck at a slant: the shadow samples reach further.
+            // The step is cached per frame for the camera's own light; a place far round the planet has its own slant.
+            const lightStep = float(lightStepUniform).toVar()
+            const lightK = float(lightKUniform).toVar()
+            If(terminatorOn, () => {
+              const ls = thickness.mul(0.25).div(abs(deckDir.y).max(0.35)).toVar()
+              lightStep.assign(ls)
+              lightK.assign(ls.mul(SUN_EXTINCTION))
+            })
+            lightVec.assign(deckDir.mul(lightStep))
+            for (let ti = 0; ti < taps.length; ti++) {
+              lightTapVecs[ti][0].assign(lightVec.mul(taps[ti][0]))
+            }
+            lightKMarch.assign(atlasLook ? lightK.mul(SHADOW_GAIN) : lightK)
+            if (!atlasLook) {
+              lowSunForward.assign(deckSun.mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))))
+              lowSunDiffuse.assign(deckSun.mul(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE * 0.09).add(0.05)))
+            } else {
+              // Look 2: the later octaves' phases, each lobe MS_ECCENTRICITY times as narrow as the
+              // one before and so more even; their shares are a uniform (post.cloudMultiScatter).
+              const octavePhaseNode = (spread: number): N => min(PHASE_CAP, hgNode(cos, PHASE_FORWARD * spread).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK * spread).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN)
+              lowSunOctave1.assign(deckSun.mul(octavePhaseNode(MS_ECCENTRICITY)).mul(octave))
+              lowSunOctave2.assign(deckSun.mul(octavePhaseNode(MS_ECCENTRICITY * MS_ECCENTRICITY)).mul(octave).mul(octave))
+              lowSunFloor.assign(deckSun.mul(0.03 * SUN_GAIN))
+              lowSunSingle.assign(deckSun.mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))))
+              bleed.assign(deckSun.mul(BASE_BLEED * SUN_GAIN))
+            }
+          })
           const negStepK = step.mul(-EXTINCTION).toVar()
           const ambientBoost = fill.mul(deck.ambient).toVar()
           const zenithTerm = zenith.mul(atlasLook ? 0.18 * FILL_GAIN : 0.18).mul(ambientBoost).toVar()
           const horizonTerm = horizon.mul(atlasLook ? 0.1 * FILL_GAIN : 0.1).mul(ambientBoost).toVar()
           const underTerm: N = !atlasLook ? under.mul(0.14).mul(ambientBoost).toVar() : null
-          const lowSunForward: N = !atlasLook
-            ? deckSun.mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar()
-            : null
-          const lowSunDiffuse: N = !atlasLook
-            ? deckSun.mul(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE * 0.09).add(0.05)).toVar()
-            : null
-          // Look 2: the later octaves' phases, each lobe MS_ECCENTRICITY times as narrow as the
-          // one before and so more even; their shares are a uniform (post.cloudMultiScatter).
-          const octavePhaseNode = (spread: number): N => min(PHASE_CAP, hgNode(cos, PHASE_FORWARD * spread).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK * spread).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN)
-          const lowSunOctave1: N = atlasLook ? deckSun.mul(octavePhaseNode(MS_ECCENTRICITY)).mul(octave).toVar() : null
-          const lowSunOctave2: N = atlasLook ? deckSun.mul(octavePhaseNode(MS_ECCENTRICITY * MS_ECCENTRICITY)).mul(octave).mul(octave).toVar() : null
-          const lowSunFloor: N = atlasLook ? deckSun.mul(0.03 * SUN_GAIN).toVar() : null
-          const lowSunSingle: N = atlasLook ? deckSun.mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar() : null
           const underTerm2: N = atlasLook ? under2.mul(0.2).mul(ambientBoost).toVar() : null
-          const bleed: N = atlasLook ? deckSun.mul(BASE_BLEED * SUN_GAIN).toVar() : null
-          const hasPowder = powderShare.greaterThan(0.001).toVar()
           const invEnd = float(1).div(end.max(1)).toVar()
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
           const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2).toVar()
@@ -920,7 +951,6 @@ export function cloudVolumeStrata(
           const underDeck = invHermite(origin.y, base, invThickness)
           const deckHazeWeight = band.mul(underDeck).toVar()
           const hasDeckHaze = (air ? deckHazeWeight.greaterThan(0.001).and(air.strength.greaterThan(0)) : deckHazeWeight.greaterThan(0.001)).toVar()
-          const hasLowSun = max(deckSun.r, max(deckSun.g, deckSun.b)).greaterThan(0.001).toVar()
           const along = start.add(jitter.mul(step)).toVar()
           Loop(marchSteps, () => {
             If(transmission.lessThan(0.01), () => { Break() })
