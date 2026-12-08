@@ -360,9 +360,13 @@ export function flameTongue(p: N, seed: N, flow: N, turbulence: N, octaves: numb
         root.assign(invHermite(y, 0, 1 / 0.3).mul(float(1).sub(absX)).max(0).mul(.35).mul(planted))
       })
       // The lower end: a soft foot for a planted flame (softer and uneven along a wide fire line, whose
-      // base would otherwise draw as a ruled line), a rounded tail for a loose lick.
-      const foot = smoothstep(0, mix(mix(float(.13), big.mul(.3).add(.14), sp), float(.42), loose), y)
-      const env = foot.mul(invHermite(y, 0.8, 5)).toVar()
+      // base would otherwise draw as a ruled line), a rounded tail for a loose lick. Max foot height is 0.44.
+      const env = float(1).toVar()
+      If(y.lessThan(0.44), () => {
+        env.assign(smoothstep(0, mix(mix(float(.13), big.mul(.3).add(.14), sp), float(.42), loose), y))
+      }).ElseIf(y.greaterThan(0.8), () => {
+        env.assign(invHermite(y, 0.8, 5))
+      })
       const tearScale = y.mul(1.4).add(.1).toVar()
       const preFine = bodyShape.add(root).sub(mid.mul(.8).mul(tearScale)).toVar()
       // Since fine >= 0 and tearScale > 0, subtracting fine can only lower raw; skip 3rd fireNoise on >50% dark margins.
@@ -396,7 +400,13 @@ export function fireOutput(shape: FlameShape, strength: N, body: N): SpriteLook 
     If(cov.greaterThan(0.001).and(str.greaterThan(0.001)), () => {
       const h = shape.heat.toVar()
       const light = fireRamp(h).mul(cov).mul(str)
-      const solid = mix(float(1), float(.82), hermite(h, 0.3, 2)).mul(hermite(h, 0.01, 1 / 0.29))
+      // hermite(h, 0.01, 1/0.29) reaches 1 at h=0.3 where hermite(h, 0.3, 2) begins: evaluate only the active half.
+      const solid = float(1).toVar()
+      If(h.lessThan(0.3), () => {
+        solid.assign(hermite(h, 0.01, 1 / 0.29))
+      }).Else(() => {
+        solid.assign(mix(float(1), float(.82), hermite(h, 0.3, 2)))
+      })
       res.assign(vec4(light, cov.mul(solid).mul(body).mul(str.min(1)).clamp(0, .96)))
     })
     return res
