@@ -279,6 +279,11 @@ class EffectWorld implements System {
       yield batch.mesh
       yield batch.beyond
     }
+    // The ribbons hide while empty too (RibbonBatch.settle).
+    for (const ribbon of [this.marks, this.trails]) {
+      yield ribbon.mesh
+      yield ribbon.beyond
+    }
   }
   precompileQualityMeshes() { return this.precompileMeshes() }
   retain(){this.references++}

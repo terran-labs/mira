@@ -595,6 +595,17 @@ export class TetherLook {
     return this.camPos
   }
 
+  /**
+   * Every idle frame (Bungee.update): an empty cord or spark batch stays out of the draw. flush()
+   * hides them only on the frame they empty, and a warm-up that showed them again could leave them
+   * drawing nothing, every pass, for the rest of the session. Only the flushed-empty state is
+   * hidden (no range, no instances): a warm-up's exposure gives them one of each, and is left alone.
+   */
+  hideIdle(): void {
+    if (this.cord.visible && this.cordTop === 0 && this.cord.geometry.drawRange.count === 0) this.cord.visible = false
+    if (this.sparks.visible && this.sparks.geometry.instanceCount === 0) this.sparks.visible = false
+  }
+
   /** After writing: upload what is in use. Cheap to call more than once a frame. */
   flush(): void {
     const top = this.cordTop

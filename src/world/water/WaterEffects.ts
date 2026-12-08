@@ -1,4 +1,5 @@
 import { sampleBodyHeadlight } from '../../vehicles/effects/headlights'
+import { warmGear } from '../../weapons/warm'
 import { shoalTraffic } from './fishLamp'
 import { reactiveFauna, thermalVents } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
@@ -110,7 +111,9 @@ export class WaterEffects implements System {
   private velocity=new Vector3()
   private readonly shape:{ball:number;air:'cushion'|'downwash'|null;near:number;beam:number;mass:number;under:number;height:number}={ball:0,air:null,near:0,beam:1,mass:30,under:-1,height:1}
   constructor(private game:Game,private terrain:Terrain,private slot:PlayerSlot,private bots:{readonly vehicles:readonly Vehicle[]}){
-    this.ripples=rippleField;this.ripples.attach(game.renderer);this.spray=new Spray(game.scene,this.ripples,terrain);this.lavaSpray=new Spray(game.scene,this.ripples,terrain,'lava');this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
+    this.ripples=rippleField;this.ripples.attach(game.renderer);this.spray=new Spray(game.scene,this.ripples,terrain);this.lavaSpray=new Spray(game.scene,this.ripples,terrain,'lava');
+    // Idle spray is hidden (Spray.settleDrawn): the gear warm-up exposes it whenever graphics change, so its pipelines still exist before a vehicle reaches the water.
+    this.unwarmSpray=warmGear(game,[],undefined,()=>[...this.spray.meshes,...this.lavaSpray.meshes]);this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
     this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
     // A world seam moves the player a whole tile and the world is redrawn round it: spray left
@@ -344,7 +347,8 @@ export class WaterEffects implements System {
   }
   private sortedFrame=-1
   prepareCoveredDraw(){this.ripples.prepareCovered();this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
-  prepareWorldDraw(){if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
+  // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
+  prepareWorldDraw(){this.spray.settleDrawn();this.lavaSpray.settleDrawn();if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
   private readonly stirring:FaunaStimulus[]=[]
   /**
@@ -675,7 +679,8 @@ export class WaterEffects implements System {
   /** The meniscus, split view and droplets share this normally hidden lens mesh. */
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
   prepareClimb(){this.spray.prepareClimb();this.lavaSpray.prepareClimb()}
-  *precompileMeshes(){yield this.waterline.mesh;yield this.motes.mesh;yield this.bubbles.mesh;yield* this.fauna.meshes}
+  *precompileMeshes(){yield this.waterline.mesh;yield this.motes.mesh;yield this.bubbles.mesh;yield* this.fauna.meshes;yield* this.spray.meshes;yield* this.lavaSpray.meshes}
   precompileQualityMeshes(){return this.precompileMeshes()}
-  dispose(){shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
+  private readonly unwarmSpray: () => void
+  dispose(){shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
 }

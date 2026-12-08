@@ -601,12 +601,28 @@ export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: 
 }
 
 /** Call update once, then vehicle for each wet or recently wet vehicle each frame. */
+/** Show a batch with content (restoring its packed count if a warm-up's restore zeroed it), hide an empty one. */
+function shownWhen(mesh: T.Mesh<T.InstancedBufferGeometry>, want: boolean, packed: number): void {
+  const geometry = mesh.geometry
+  if (want) {
+    if (packed > 0 && geometry.instanceCount !== packed) geometry.instanceCount = packed
+    if (!mesh.visible) mesh.visible = true
+    return
+  }
+  // An empty batch drawing one instance is a warm-up's exposure (weapons/warm.ts exposeBatch): leave it.
+  if (geometry.instanceCount !== packed) return
+  if (mesh.visible) mesh.visible = false
+}
+
 export class Spray {
   private sim: SpraySim | null = null
   private drops: { mesh: T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>; a: Float32Array; b: Float32Array; c: Float32Array; attributes: T.InstancedBufferAttribute[] } | null = null
   private foam: { mesh: T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>; arrays: Float32Array[]; attributes: T.InstancedBufferAttribute[] } | null = null
   private tier = -1
   private packed = -1
+  /** Instances the last pack wrote: what each batch draws until the simulation changes again. */
+  private drawnDrops = 0
+  private drawnFoam = 0
   /**
    * `water` gives the true moving surface (Terrain.liquidHeightAt) for wakes and landings.
    * `liquid` 'lava' draws molten spray and a glowing wake that crusts over, thrown lower and
@@ -622,7 +638,7 @@ export class Spray {
     if (this.tier >= 0 && (this.tier === 0) !== (tier === 0)) this.release()
     // Lava drops sink into the crust: no ripplets where they land.
     const cap = { ...sprayCapacity(tier), ...(this.liquid === 'lava' ? { ripplets: 0 } : {}) }
-    this.sim = new SpraySim(cap, this.water, this.liquid); this.tier = tier; this.packed = -1
+    this.sim = new SpraySim(cap, this.water, this.liquid); this.tier = tier; this.packed = -1; this.drawnDrops = this.drawnFoam = 0
     const d = batch(cap.droplets, ['sprayA', 'sprayB', 'sprayC'])
     const lava = this.liquid === 'lava'
     const segments = cap.vehicles * 3 * cap.points + cap.rings + cap.ripplets
@@ -657,6 +673,7 @@ export class Spray {
     if (!sim || !drops || !foam || this.packed === sim.version) return
     this.packed = sim.version
     const n = sim.packDroplets(drops.a, drops.b, drops.c)
+    this.drawnDrops = n
     if (drops.mesh.geometry.instanceCount !== n) drops.mesh.geometry.instanceCount = n
     if (n > 0) {
       const attrs = drops.attributes, count = n * 4
@@ -664,6 +681,7 @@ export class Spray {
     }
     const foamArrays = foam.arrays
     const m = sim.packSurface(foamArrays[0], foamArrays[1], foamArrays[2], foamArrays[3])
+    this.drawnFoam = m
     if (foam.mesh.geometry.instanceCount !== m) foam.mesh.geometry.instanceCount = m
     if (m > 0) {
       const attrs = foam.attributes, count = m * 4
@@ -697,6 +715,25 @@ export class Spray {
     const tier = Math.max(0, Math.min(2, Math.round(graphicsLevel.value)))
     if (!this.sim || tier !== this.tier) this.allocate(tier)
   }
+  /**
+   * Just before the draw, after every system's update (WaterEffects.prepareWorldDraw): draw a
+   * batch only when it has something to draw. A batch is shown while the simulation has changed
+   * since the last pack (anything emitted this frame, by any system, before the draw) or the last
+   * pack wrote instances, and hidden otherwise, so an idle batch no longer costs a draw call every
+   * pass of every frame. Its pipelines are still built before play: it is drawn on the frame it is
+   * allocated, by the gear warm-up whenever graphics change (registered by WaterEffects,
+   * weapons/warm.ts), and by covered entry (WaterEffects.precompileMeshes). A batch the warm-up
+   * has exposed (one instance in an empty batch) is left as it is.
+   */
+  settleDrawn(): void {
+    const sim = this.sim, drops = this.drops, foam = this.foam
+    if (!sim || !drops || !foam) return
+    const changed = this.packed !== sim.version
+    shownWhen(drops.mesh, changed || this.drawnDrops > 0, this.drawnDrops)
+    shownWhen(foam.mesh, changed || this.drawnFoam > 0, this.drawnFoam)
+  }
+  /** The spray's batches, for warm-ups and covered entry. */
+  get meshes(): T.Mesh[] { return this.drops && this.foam ? [this.drops.mesh, this.foam.mesh] : [] }
   /** One vehicle this frame; `shape` says what touches the liquid (spraySim.ts WakeShape). */
   vehicle(id: string, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape?: WakeShape, touchdown = false) {
     if (!waterSpray.value) {

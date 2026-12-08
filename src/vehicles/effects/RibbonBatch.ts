@@ -257,7 +257,7 @@ export class RibbonBatch {
     this.expiry[i]=now+life
     this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true;this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true
     this.run.addUpdateRange(b8,8);this.run.needsUpdate=true
-    this.mesh.geometry.setDrawRange(0,this.count*6)
+    this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
     return i+this.capacity*serial
   }
   /**
@@ -321,7 +321,7 @@ export class RibbonBatch {
     this.expiry[i]=now+life
     this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true
     this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true;side.addUpdateRange(b16,16);side.needsUpdate=true
-    this.mesh.geometry.setDrawRange(0,this.count*6)
+    this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
     return i+this.capacity*serial
   }
   /** The ring slot of quad `id`, or -1 if it is none or has since been reused. */
@@ -348,7 +348,7 @@ export class RibbonBatch {
    * little longer than they need. Once none is left, the ring starts again from empty.
    */
   expire(){
-    if(this.live===0){if(this.count>0)this.clear();return}
+    if(this.live===0){if(this.count>0)this.clear();this.settle();return}
     const now=this.clock.value,a=this.position.array as Float32Array,cap=this.capacity
     let changed=false
     while(this.live>0&&this.expiry[this.oldest]<=now){
@@ -363,6 +363,21 @@ export class RibbonBatch {
     }
     if(changed&&this.live>0)this.position.needsUpdate=true
     if(this.live===0&&this.count>0)this.clear()
+    this.settle()
+  }
+  /**
+   * Once a frame, from expire(), before anything is drawn: an empty batch (nothing emitted, or
+   * everything expired and cleared) is hidden, so it costs no draw call in any pass; one with
+   * quads is shown with its full range (restored if a warm-up's undo zeroed it). A batch the gear
+   * warm-up has exposed for a warm draw (three vertices in an empty batch, weapons/warm.ts) is
+   * left as it is: its pipelines are built there and in covered entry (EffectWorld).
+   */
+  private settle(){
+    const g=this.mesh.geometry,want=this.count*6
+    if(this.count>0){
+      if(g.drawRange.count!==want)g.setDrawRange(0,want)
+      if(!this.mesh.visible)this.mesh.visible=true
+    }else if(g.drawRange.count===0&&this.mesh.visible)this.mesh.visible=false
   }
   /**
    * Move every stored quad by (dx, dz), for a world seam (see ParticleBatch.shift for why the
