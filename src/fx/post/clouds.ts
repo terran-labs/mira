@@ -105,7 +105,7 @@ export function compositeClouds(surface: N, volume: N, depth: N, projInv: N, vis
   return rtt(Fn(() => {
     const cloud = sampleCompositeCloud(volume, depth, projInv, visibility).toVar()
     return vec4(surface.sample(uv()).rgb.mul(float(1).sub(cloud.a)).add(cloud.rgb), 1)
-  })())
+  })(), null, null, { depthBuffer: false })
 }
 
 export function cloudVolume(
@@ -425,7 +425,7 @@ export function cloudVolume(
     })
     return out
   })
-  const target = rtt(volume()).setResolutionScale(resScale)
+  const target = rtt(volume(), null, null, { depthBuffer: false }).setResolutionScale(resScale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target
 }

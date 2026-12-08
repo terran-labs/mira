@@ -1507,7 +1507,7 @@ export class PostChain {
         vec4((filter as N).rgb, aoOn ? giNode.getAONode().sample(uv()).r : float(1)),
         null,
         null,
-        { resolutionScale: 0.5, type: THREE.HalfFloatType },
+        { resolutionScale: 0.5, type: THREE.HalfFloatType, depthBuffer: false },
       )
       disposables.push(giNode, filter, filtered)
       giFilteredRef = filtered
@@ -1872,7 +1872,7 @@ export class PostChain {
         return out
       })()
       // Average each reduced pixel's full source footprint before blurring.
-      const options = { resolutionScale: focusScale, type: THREE.HalfFloatType }
+      const options = { resolutionScale: focusScale, type: THREE.HalfFloatType, depthBuffer: false }
       const horizontal = Fn(() => {
         const p = uv().toVar()
         const sum = vec4(0).toVar()
@@ -2103,7 +2103,7 @@ export class PostChain {
         return vec4(glow, open)
       })
       // Half resolution on the full tier keeps narrow beams; a quarter elsewhere.
-      const maskTex: N = rtt(mask(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, type: THREE.HalfFloatType })
+      const maskTex: N = rtt(mask(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, type: THREE.HalfFloatType, depthBuffer: false })
       disposables.push(maskTex)
       maskRef = maskTex
       // How much of the sun's disc is seen (r) and the peak HDR sun colour (gba), once a frame
@@ -2128,7 +2128,7 @@ export class PostChain {
         ), vec3(60000)).toVar()
         return vec4(seenVal, rawSun.r, rawSun.g, rawSun.b)
       })
-      const sunSeenTex: N = rtt(sunSeen(), 1, 1, { type: THREE.HalfFloatType })
+      const sunSeenTex: N = rtt(sunSeen(), 1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
       disposables.push(sunSeenTex)
       sunSeenRef = sunSeenTex
       const sunProbe = sunSeenTex.sample(vec2(0.5, 0.5))
@@ -2137,7 +2137,7 @@ export class PostChain {
       // Reworked: two radial blurs toward the sun at a quarter of the frame, the second reading
       // the first, so taps squared evenly spaced samples shape each beam (godRays.ts).
       const raysFirst: N = shaftRework
-        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType })
+        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
         : null
       if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
       // How open the way to the sun is, judged near the sun: the march averages the mask's
@@ -2179,8 +2179,8 @@ export class PostChain {
         return vec4(open.mul(open), edged, 0, 1)
       })
       const raysTex: N = shaftRework
-        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType })
-        : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25 })
+        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+        : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, depthBuffer: false })
       disposables.push(raysTex)
       raysRef = raysTex
       // Guard shafts, glare, and lens flare on live uniform strength so frames with the sun

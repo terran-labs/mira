@@ -653,7 +653,7 @@ export function volumetricFog(
     })
     return out
   })
-  const target = rtt(volume()).setResolutionScale(Math.max(0.25, Math.min(0.35, options.scale)))
+  const target = rtt(volume(), null, null, { depthBuffer: false }).setResolutionScale(Math.max(0.25, Math.min(0.35, options.scale)))
   target.renderTarget!.texture.name = 'Fog radiance and opacity'
   const dispose = target.dispose.bind(target)
   target.dispose = () => { for (const slot of slots) slot.standIn.dispose(); dispose() }

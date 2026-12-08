@@ -198,7 +198,7 @@ export class GlassPost {
     const glass = this.controls ??= new GlassButton(renderer.domElement, search.get('glassSet') === 'one' ? 1 : gameplayGlassSlots, this.wake)
     glass.flatMode = flatMode
     if (first) glass.tune(settings.growth.value)
-    const finished: N = this.mode === 'target' ? rtt(out, null, null, { type: THREE.HalfFloatType }) : null
+    const finished: N = this.mode === 'target' ? rtt(out, null, null, { type: THREE.HalfFloatType, depthBuffer: false }) : null
     if (finished) disposables.push(finished)
     const original = finished ? finished.sample(uv()) : out
     const sample = (at: N) => {

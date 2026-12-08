@@ -171,7 +171,7 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
       })
     })
     return out
-  })()).setResolutionScale(scale)
+  })(), null, null, { depthBuffer: false }).setResolutionScale(scale)
   target.renderTarget!.texture.name = kernel === 'cross' ? 'Cloud radiance and opacity, smoothed' : 'Cloud radiance and opacity, filtered'
   return target
 }
@@ -1147,7 +1147,7 @@ export function cloudVolumeStrata(
     return out
   })
   if (inlineDeck) return volume()
-  const target = rtt(volume()).setResolutionScale(options.scale)
+  const target = rtt(volume(), null, null, { depthBuffer: false }).setResolutionScale(options.scale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target
 }
