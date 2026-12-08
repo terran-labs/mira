@@ -1112,19 +1112,30 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     // sunDir is already unit-length on CPU; also skip underwater back-face pixels completely.
     If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
       const viewDir = toCam.mul(invDist).toVar()
-      const H = normalize(sunDir.add(viewDir).add(vec3(0, 1e-4, 0))).toVar()
-      const viewHoriz = normalize(vec2(viewDir.x.add(1e-4), viewDir.z.add(1e-5))).toVar()
-      // 90-degree horizontal rotation of unit 2D viewHoriz: crossAlign = |H.z * viewHoriz.x - H.x * viewHoriz.y|.
-      const crossAlign = abs(H.z.mul(viewHoriz.x).sub(H.x.mul(viewHoriz.y))).toVar()
+      const hRaw = sunDir.add(viewDir).add(vec3(0, 1e-4, 0)).toVar()
+      const vhX = viewDir.x.add(1e-4).toVar(), vhZ = viewDir.z.add(1e-5).toVar()
+      // Exact squared-norm test: |H.z * viewHoriz.x - H.x * viewHoriz.y| < crossWidth
+      // iff |hRaw.z * vhX - hRaw.x * vhZ|^2 < crossWidth^2 * |hRaw|^2 * |vh|^2.
+      // Skips both normalize() inverseSqrts on >90% of daytime ocean pixels outside the glitter column.
+      const crossNum = abs(hRaw.z.mul(vhX).sub(hRaw.x.mul(vhZ))).toVar()
+      const hRawSq = max(hRaw.dot(hRaw), float(1e-12)).toVar()
+      const vhSq = max(vhX.mul(vhX).add(vhZ.mul(vhZ)), float(1e-12)).toVar()
       const crossWidth = float(0.045).add(foam.mul(0.03)).toVar()
-      If(crossAlign.lessThan(crossWidth), () => {
-        const glintFade = invHermite(dist, 220, 1 / 730).toVar()
+      If(crossNum.mul(crossNum).lessThan(crossWidth.mul(crossWidth).mul(hRawSq).mul(vhSq)), () => {
+        const invH = inverseSqrt(hRawSq).toVar()
+        const H = hRaw.mul(invH).toVar()
         const gWave1 = mx_noise_float(vec3(p.x.mul(0.45).add(time.mul(0.55)), p.z.mul(0.45).sub(time.mul(0.4)), time.mul(0.25))).toVar()
         const gWave2 = mx_noise_float(vec3(p.x.mul(1.9).sub(time.mul(0.7)), p.z.mul(1.9).add(time.mul(0.6)), time.mul(0.35))).toVar()
-        const facetNormal = normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade))))
+        const facetNormal = vec3(upNormal).toVar()
+        If(dist.lessThan(950), () => {
+          const glintFade = float(1).toVar()
+          If(dist.greaterThan(220), () => { glintFade.assign(invHermite(dist, 220, 1 / 730)) })
+          facetNormal.assign(normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade)))))
+        })
         const hDotN = max(H.dot(facetNormal), float(0)).toVar()
         If(hDotN.greaterThan(0.001), () => {
-          const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
+          const tCross = crossNum.mul(invH).mul(inverseSqrt(vhSq)).div(crossWidth).clamp(0, 1).toVar()
+          const crossLobe = float(1).sub(tCross.mul(tCross).mul(float(3).sub(tCross.mul(2))))
           const alongLobe = hDotN.pow(sunPathParams.y)
           const sparkleNoise = gWave1.add(gWave2).mul(0.25).add(0.5).clamp(0, 1).toVar()
           const sp2 = sparkleNoise.mul(sparkleNoise).toVar()
