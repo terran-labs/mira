@@ -1,0 +1,153 @@
+/**
+ * Blocking invariants for the owner-authorized Cyber geometry-only GLBs (#450):
+ *   - Every shipped public/models/vehicles/cyber-*.glb parses cleanly via Three.js GLTFLoader
+ *     without Draco WASM and contains ZERO embedded images or bitmap textures.
+ *   - Every body GLB carries LOD0, LOD1, LOD2 in Mira coordinates (+Y up, -Z nose forward) inside
+ *     its triangle budget, with finite vertices/normals and known showroom PBR material names.
+ *   - CyberGlass maps to realistic dark-tinted armored automotive glass (MeshPhysicalMaterial,
+ *     role 'trim', userData.glass = true) so showroom.ts NEVER applies the force-field hex shader.
+ *   - CyberSkin.attachGlbAssets mounts all 4 live configurations cleanly with spinning wheels,
+ *     articulated track pods (podRock + scrolling tread relief), lights, and warmup coverage.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
+import { CYBER_BODY_GLBS, CYBER_WHEEL_GLBS, CyberSkin, cyberBodyGlbUrl, cyberWheelGlbUrl } from '../../src/vehicles/cyber/CyberSkin'
+import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
+import { CYBER_SHAPE, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
+import { roleOf } from '../../src/vehicles/skins/showroom'
+
+const PUBLIC_ROOT = path.resolve(__dirname, '../../public')
+const loader = new GLTFLoader()
+
+function readGlbJson(filePath: string): Record<string, unknown> {
+  const buf = fs.readFileSync(filePath)
+  expect(buf.readUInt32LE(0)).toBe(0x46546c67) // 'glTF'
+  expect(buf.readUInt32LE(4)).toBe(2)
+  const jsonLen = buf.readUInt32LE(12)
+  expect(buf.readUInt32LE(16)).toBe(0x4e4f534a) // 'JSON'
+  return JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as Record<string, unknown>
+}
+
+function parseGlb(publicUrl: string): Promise<GLTF> {
+  const filePath = path.join(PUBLIC_ROOT, publicUrl.replace(/^\//, ''))
+  const buf = fs.readFileSync(filePath)
+  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+  return new Promise((resolve, reject) => loader.parse(ab, '', resolve, reject))
+}
+
+function countTriangles(root: THREE.Object3D): number {
+  let n = 0
+  root.traverse(o => {
+    if (!(o instanceof THREE.Mesh)) return
+    const g = o.geometry
+    n += (g.index ? g.index.count : g.attributes.position.count) / 3
+  })
+  return Math.round(n)
+}
+
+const KNOWN_MATS = new Set([
+  'CyberSteel', 'CyberGlass', 'CyberCladding', 'CyberLiner', 'CyberTonneau',
+  'CyberAlloy', 'CyberRotor', 'CyberTyre', 'CyberTrack',
+  'CyberHeadLamp', 'CyberTailLamp', 'CyberAmberLamp', 'CyberAccent', 'CyberInterior',
+])
+
+describe('Cyber texture-free GLBs on disk', () => {
+  const allUrls = [...Object.values(CYBER_BODY_GLBS), ...Object.values(CYBER_WHEEL_GLBS)]
+
+  it.each(allUrls)('%s has zero embedded images/textures and zero Draco WASM requirement', url => {
+    const filePath = path.join(PUBLIC_ROOT, url.replace(/^\//, ''))
+    expect(fs.existsSync(filePath)).toBe(true)
+    const json = readGlbJson(filePath)
+    expect((json.images as unknown[] | undefined) ?? []).toHaveLength(0)
+    expect((json.textures as unknown[] | undefined) ?? []).toHaveLength(0)
+    const exts = (json.extensionsRequired as string[] | undefined) ?? []
+    expect(exts).not.toContain('KHR_draco_mesh_compression')
+  })
+
+  it.each([
+    ['Standard', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE, 35000],
+    ['Baja Knobby', CYBER_CONFIG.knobby, CYBER_WHEELS, CYBER_SHAPE, 35000],
+    ['Tracks', CYBER_CONFIG.tracks, CYBER_WHEELS, CYBER_SHAPE, 35000],
+    ['Leviathan 6x6', CYBER_CONFIG.leviathan, LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, 40000],
+  ])('mounts %s GLB with Mira orientation, procedural showroom PBR, dark automotive glass, and LOD budgets', async (_label, cfg, layout, shape, maxLod0Tris) => {
+    const [bodyGltf, wheelGltf] = await Promise.all([
+      parseGlb(cyberBodyGlbUrl(cfg)),
+      parseGlb(cyberWheelGlbUrl(cfg)),
+    ])
+    bodyGltf.scene.updateMatrixWorld(true)
+
+    // Verify orientation: front light at -Z, rear light at +Z, discrete LOD0/LOD1/LOD2 present.
+    const lod0 = bodyGltf.scene.getObjectByName('LOD0')
+    const lod1 = bodyGltf.scene.getObjectByName('LOD1')
+    const lod2 = bodyGltf.scene.getObjectByName('LOD2')
+    expect(lod0).toBeDefined()
+    expect(lod1).toBeDefined()
+    expect(lod2).toBeDefined()
+    expect(countTriangles(lod1!)).toBeLessThanOrEqual(3000)
+    expect(countTriangles(lod2!)).toBeLessThanOrEqual(750)
+
+    const frontLight = lod0!.getObjectByName('Body_FrontLight_0')
+    const rearLight = lod0!.getObjectByName('Body_RearLight_0')
+    expect(frontLight).toBeDefined()
+    expect(rearLight).toBeDefined()
+    const frontCenter = new THREE.Box3().setFromObject(frontLight!).getCenter(new THREE.Vector3())
+    const rearCenter = new THREE.Box3().setFromObject(rearLight!).getCenter(new THREE.Vector3())
+    expect(frontCenter.z).toBeLessThan(-2)
+    expect(rearCenter.z).toBeGreaterThan(2)
+
+    // Every source material name in both GLBs must be mapped explicitly.
+    for (const root of [bodyGltf.scene, wheelGltf.scene]) {
+      root.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        const pos = o.geometry.attributes.position.array
+        for (let i = 0; i < pos.length; i++) expect(Number.isFinite(pos[i])).toBe(true)
+        const m = Array.isArray(o.material) ? o.material[0] : o.material
+        expect(KNOWN_MATS.has(m?.name ?? ''), `unmapped material ${m?.name}`).toBe(true)
+      })
+    }
+
+    // Mount into CyberSkin and verify procedural PBR, dark automotive glass (no force-field hex), and animations.
+    const skin = new CyberSkin(layout, shape, cfg)
+    skin.attachGlbAssets(bodyGltf.scene, wheelGltf.scene)
+
+    const glassMat = skin.mapGlbMaterial('CyberGlass')
+    expect(glassMat).toBeInstanceOf(THREE.MeshPhysicalMaterial)
+    expect(roleOf(glassMat)).toBe('trim')
+    expect(glassMat.userData.glass).toBe(true)
+    expect(glassMat.roughness).toBeLessThanOrEqual(0.1)
+
+    expect(skin.triangles()).toBeGreaterThan(10000)
+    expect(skin.triangles()).toBeLessThanOrEqual(maxLod0Tris)
+    expect(skin.object.getObjectByName('cyber-lod1')?.visible).toBe(false)
+    expect(skin.object.getObjectByName('cyber-lod2')?.visible).toBe(false)
+
+    // Wheels/tracks animate and warm cleanly behind cover.
+    const wheelsGroup = skin.object.getObjectByName('cyber-wheels')!
+    expect(wheelsGroup.children).toHaveLength(layout.length)
+    skin.setWheel(0, new THREE.Vector3(-1, 0, -2), 0.25, 1.4)
+    expect(wheelsGroup.children[0].position.z).toBe(-2)
+    expect(wheelsGroup.children[0].rotation.y).toBeCloseTo(0.25, 5)
+    if (cfg === CYBER_CONFIG.tracks) {
+      skin.setPodRock(0, 0.22)
+      const rock = wheelsGroup.children[0].getObjectByName('cyber-track-rock')!
+      expect(rock.rotation.x).toBeCloseTo(0.22, 5)
+      const belt = wheelsGroup.children[0].getObjectByName('Track_Belt')!
+      expect(belt.userData.trackScroll).not.toBe(0)
+    }
+
+    let drew = false
+    skin.drawCoveredParts(() => {
+      drew = true
+      expect(skin.object.getObjectByName('cyber-lod1')?.visible).toBe(true)
+      expect(skin.object.getObjectByName('cyber-lod2')?.visible).toBe(true)
+    })
+    expect(drew).toBe(true)
+    expect(skin.object.getObjectByName('cyber-lod1')?.visible).toBe(false)
+    expect(skin.object.getObjectByName('cyber-lod2')?.visible).toBe(false)
+    skin.dispose()
+  })
+})

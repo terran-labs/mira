@@ -266,7 +266,7 @@ describe('Cyber live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x
     expect(knobby.up()).toBeGreaterThan(0.98)
     expect(knobby.v.wheelsGrounded).toBe(4)
     expect(knobby.v.wheelRadius).toBeGreaterThan(std.v.wheelRadius)
-    expect(knobby.v.body.translation().y).toBeGreaterThan(std.v.body.translation().y + 0.25)
+    expect(knobby.v.body.translation().y).toBeGreaterThan(std.v.body.translation().y + 0.1)
   })
 
   it('Tracks rests upright on all four corners and drives forward', () => {

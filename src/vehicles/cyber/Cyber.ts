@@ -25,18 +25,18 @@ import {
 import { CYBER_SHAPE, LEVIATHAN_SHAPE, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape } from './shape'
 import type { CyberSkin } from './CyberSkin'
 
-/** 4x4 layout: front left, front right, rear left, rear right. */
-export const CYBER_WHEELS: readonly WheelSpec[] = [...axlePair(1, true), ...axlePair(-1, false)]
+/** 4x4 layout matching cyber-standard.glb arches: front z = -1.924, rear z = +1.776. */
+export const CYBER_WHEELS: readonly WheelSpec[] = [...axlePair(1.04, true), ...axlePair(-0.96, false)]
 
 /**
- * 6x6 Leviathan layout: front steering axle (+0.96 -> z = -2.28), mid rear tandem (-0.52 -> z = +1.24,
- * 45% rear steer share), and trailing rear tandem (-1.12 -> z = +2.67, full rear steer share) so both
- * rear axles sit cleanly inside the stretched vault's twin tandem carved wheel arches.
+ * 6x6 Leviathan layout matching cyber-leviathan.glb arches: front steering axle (+0.866 -> z = -2.061),
+ * mid rear tandem (-0.650 -> z = +1.547, 45% rear steer share), and trailing rear tandem
+ * (-1.226 -> z = +2.918, full rear steer share) centered inside the twin carved tandem arches.
  */
 export const LEVIATHAN_WHEELS: readonly WheelSpec[] = [
-  ...axlePair(0.96, true),
-  ...axlePair(-0.52, false, 0.45),
-  ...axlePair(-1.12, false, 1),
+  ...axlePair(0.866, true),
+  ...axlePair(-0.65, false, 0.45),
+  ...axlePair(-1.226, false, 1),
 ]
 
 function buildChassis(
@@ -96,18 +96,18 @@ export const CYBER_CHASSIS: ChassisSpec = buildChassis(
 )
 
 export const CYBER_KNOBBY_CHASSIS: ChassisSpec = buildChassis(
-  CYBER_SHAPE, CYBER_MASS, 0.34, 0.54, -0.08, 1.16, 0.24,
-  { x: 2.48, y: 0.85, z: 5.72 }, 1.24, 0.18, 1.18, 1.06, 0.92, CYBER_REST_HEIGHT,
+  CYBER_SHAPE, CYBER_MASS, 0.34, 0.54, -0.08, 1.14, 0.24,
+  { x: 2.38, y: 0.85, z: 5.95 }, 1.17, 0.14, 1.18, 1.06, 0.92, CYBER_REST_HEIGHT,
 )
 
 export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
-  CYBER_SHAPE, CYBER_MASS + 4, 0.34, 0.54, -0.08, 1.16, 0.24,
-  { x: 2.44, y: 0.85, z: 5.68 }, 1.08, 0.10, 1.45, 1.1, 0.78, CYBER_REST_HEIGHT,
+  CYBER_SHAPE, CYBER_MASS + 4, 0.34, 0.54, -0.08, 1.14, 0.24,
+  { x: 2.34, y: 0.85, z: 5.70 }, 1.07, 0.09, 1.45, 1.1, 0.78, CYBER_REST_HEIGHT,
 )
 
 export const LEVIATHAN_CHASSIS: ChassisSpec = buildChassis(
-  LEVIATHAN_SHAPE, LEVIATHAN_MASS, 0.44, 0.68, 0.12, 1.32, 0.30,
-  { x: 2.68, y: 0.95, z: 6.96 }, 1, 0, 1.25, 1.12, 0.86, LEVIATHAN_REST_HEIGHT,
+  LEVIATHAN_SHAPE, LEVIATHAN_MASS, 0.42, 0.68, 0.18, 1.28, 0.30,
+  { x: 2.68, y: 0.95, z: 7.20 }, 1, 0, 1.25, 1.12, 0.86, LEVIATHAN_REST_HEIGHT,
 )
 
 export interface CyberConfigBuild {
