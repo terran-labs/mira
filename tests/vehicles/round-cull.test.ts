@@ -13,9 +13,11 @@ import { vehicleShadowFar } from '../../src/vehicles/skins/mergeStatic'
 const SIZE = 4096
 /** The arbiter's own methods on a bare stand-in: Vehicle itself needs a physics world. */
 function standIn() {
-  const v = { hiddenReasons: 0, object: { visible: true } } as unknown as Vehicle
+  // The matrix walk records whether the parts' matrices are skipped (matrixWalk.ts): only for the cull.
+  const culled: boolean[] = []
+  const v = { hiddenReasons: 0, object: { visible: true }, matrixWalk: { setCulled: (c: boolean) => culled.push(c) } } as unknown as Vehicle
   return {
-    v,
+    v, culled,
     hide: (reason: VehicleHidden, hidden: boolean) => Vehicle.prototype.setHidden.call(v, reason, hidden),
     clear: () => Vehicle.prototype.clearHidden.call(v),
     by: () => Object.getOwnPropertyDescriptor(Vehicle.prototype, 'hiddenBy')!.get!.call(v) as number,
@@ -40,10 +42,13 @@ afterEach(() => {
 
 describe('vehicle visibility arbiter', () => {
   it('shows a vehicle only when no reason hides it, whatever order reasons come and go', () => {
-    const { v, hide, by } = standIn()
+    const { v, hide, by, culled } = standIn()
     hide(VehicleHidden.conceal, true)
+    expect(culled.at(-1)).toBe(false) // a concealed arrival keeps its matrices: its ghost copies them
     hide(VehicleHidden.cull, true)
+    expect(culled.at(-1)).toBe(true)
     hide(VehicleHidden.cull, false)
+    expect(culled.at(-1)).toBe(false)
     expect(v.object.visible).toBe(false) // the cull ending does not reveal a concealed arrival
     hide(VehicleHidden.conceal, false)
     expect(v.object.visible).toBe(true)

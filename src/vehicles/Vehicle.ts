@@ -1,6 +1,7 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
 import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
+import { VehicleMatrixWalk } from './matrixWalk'
 import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
@@ -140,6 +141,8 @@ export abstract class Vehicle implements System {
    * For readers that use the numbers at once: the objects are reused, so never keep or change them.
    */
   readonly state: BodyState
+  /** This vehicle's own matrix walk (matrixWalk.ts): parts recomposed only when moved, none while culled. */
+  private readonly matrixWalk: VehicleMatrixWalk
   /** Control state for this step. Written by the player or by the network layer. */
   readonly input: InputState = emptyInput()
   /**
@@ -290,6 +293,7 @@ export abstract class Vehicle implements System {
         .setCcdEnabled(true),
     )
     this.state = new BodyState(this.body, game.world)
+    this.matrixWalk = new VehicleMatrixWalk(this.object)
     registerLiquidTerrain(this.body,terrain,this.liquidState)
     // Gear leaves from the middle of the cockpit (weapons/cockpit.ts): just below the driver's
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
@@ -330,11 +334,14 @@ export abstract class Vehicle implements System {
     if (next === this.hiddenReasons) return
     this.hiddenReasons = next
     this.object.visible = next === 0
+    // Only the cull skips the parts' matrices: a concealed arrival's ghost copies them (arrivalLook.ts).
+    this.matrixWalk.setCulled((next & VehicleHidden.cull) !== 0)
   }
   /** Drop every reason and show the vehicle: a parked model given out again or reset for reuse. */
   clearHidden(): void {
     this.hiddenReasons = 0
     this.object.visible = true
+    this.matrixWalk.setCulled(false)
   }
 
   /** Collision groups for chassis colliders. */
