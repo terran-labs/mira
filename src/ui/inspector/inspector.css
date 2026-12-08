@@ -216,3 +216,6 @@ html .mira-shell.exploration-ui:has(dialog[open], .exit-confirm:not([hidden]), .
 @media (prefers-reduced-motion: reduce) {
   html .mira-shell.exploration-ui :is(.world-inspector, .wi-tooltip, .fps-meter) { transition: none; }
 }
+
+html .mira-shell.exploration-ui:has(dialog[open], .exit-confirm:not([hidden]), .join-card:not([hidden]), .join-view:not([hidden]))
+.sky-planet-tooltip { visibility: hidden; opacity: 0; transition: none; }

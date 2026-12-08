@@ -109,7 +109,10 @@ import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
 import './label-plate.css'
 import { PlanetTooltip } from './galaxy/PlanetTooltip'
-import { lobbyPlanetCards } from '../../shared/previewParams'
+import { SkyPlanetTooltip, type SkyPlanetTooltipFrame } from './SkyPlanetTooltip'
+import type { Environment } from '../world/Environment'
+import { nameplateMode } from './nameplates/preferences'
+import { lobbyPlanetCards, skyPlanetTooltips } from '../../shared/previewParams'
 import { isVehicleAvailable } from '../vehicles/available'
 import { zorbSpeed } from '../vehicles/zorb'
 import { arrivalLeadDue, materializeArrivalLead } from '../vehicles/effects/materializeParams'
@@ -850,7 +853,12 @@ export class Shell implements System {
     // Losing the lock (Escape) also returns the interface to Full, so nobody is left without panels.
     document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) setInterfaceMode(0); this.syncPanels() }, { signal })
     document.addEventListener('pointerlockerror', () => this.syncPanels(), { signal })
-    const unsubscribeInterface = params.onChange(id => { if (id === interfaceMode.def.id) this.syncPanels() })
+    const unsubscribeInterface = params.onChange(id => {
+      if (id === interfaceMode.def.id) this.syncPanels()
+      if ((id === skyPlanetTooltips.def.id && !skyPlanetTooltips.value) ||
+          (id === nameplateMode.def.id && nameplateMode.value === 2) ||
+          (id === interfaceMode.def.id && interfaceMode.value === 2)) this.skyTooltip?.hide()
+    })
     signal.addEventListener('abort', () => { unsubscribeInterface(); this.interfaceVeil.dispose() })
     mountScrollBoundaryFades(this.element, signal)
     this.glass(signal)
@@ -1005,6 +1013,7 @@ export class Shell implements System {
     this.inviteFromGame = this.started && !this.menuVisible
     this.joinOpener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
     if (this.inviteFromGame) { this.releaseCursor(); this.game.input.suspended = true; this.game.input.mouseFire = false; this.touch.enabled = false }
+    this.skyTooltip?.hide()
     this.inviteOpen = true; this.overlay.inert = true; this.invite.show(); this.updateInvite()
     this.mobileNudge.sync()
   }
@@ -1082,6 +1091,7 @@ export class Shell implements System {
     if (!this.playing || this.aboutOpen || this.inviteOpen || this.exitAsking || this.dropping) return
     this.cancelActions?.()
     this.aboutOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    this.skyTooltip?.hide()
     this.aboutOpen = true
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.poll(); this.touch.enabled = false
@@ -1195,6 +1205,35 @@ export class Shell implements System {
     this.lastMatch=state?{...state}:null
     this.matchHud.setState(state)
   }
+  private skyTooltip?: SkyPlanetTooltip
+  private skyTooltipFrame?: SkyPlanetTooltipFrame
+  setSkyTooltipSource(terrain: Terrain, environment: () => Environment): void {
+    const camera = this.game.camera
+    this.skyTooltipFrame = {
+      camera,
+      get bodies() { return environment().celestialBodies },
+      get limbY() { return -Math.max(0.005, environment().celestialLimb) },
+      get submerged() { return camera.position.y < 0 },
+      get size() { return terrain.size },
+      heightAt: (x, z) => terrain.heightAt(x, z),
+    }
+  }
+
+  private updateSkyTooltip(now: number): void {
+    if (!skyPlanetTooltips.value || !this.skyTooltipFrame || !this.vehicleLabelsVisible ||
+        interfaceMode.value === 2 || nameplateMode.value === 2 || this.transitioning || this.qualityVeil || this.aboutOpen ||
+        this.reportSheet?.isOpen || this.vehicleSwitcher?.open || this.playerPanel?.dialog.open ||
+        this.game.input.suspended || this.game.holdDraws || this.game.quality.isLoading || this.game.isPaused) {
+      this.skyTooltip?.hide()
+      return
+    }
+    this.skyTooltip ??= new SkyPlanetTooltip(this.element, this.game.canvas, id => {
+      const world = this.galaxyWorlds.find(w => w.id === id)
+      return world && !world.forming ? planetLabelText(world).name : undefined
+    })
+    this.skyTooltip.update(this.skyTooltipFrame, now)
+  }
+
   private padDirty = true
   private padX = 0
   private padZ = 0
@@ -1446,6 +1485,7 @@ export class Shell implements System {
    * (the owner, 23 November 2026, on an iPhone). The touch thumb controls go with touch.enabled.
    */
   private hidePlayControls(): void {
+    this.skyTooltip?.hide()
     for (const selector of ['.shell-hud', '.hud-navigation']) this.element.querySelector<HTMLElement>(selector)!.hidden = true
   }
   /** A room welcome may replace the selected planet. Compile against the settled world. */
@@ -1604,6 +1644,7 @@ export class Shell implements System {
     if (!galaxy || this.dropping || matchMedia('(prefers-reduced-motion: reduce)').matches) { this.openMenu(); galaxy?.returnHome(); return }
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic
+    this.skyTooltip?.hide()
     this.dropping = true
     let quick = false
     try { quick = (Number(localStorage.getItem('mira.descents')) || 0) > 1 } catch { /* Storage is optional. */ }
@@ -1750,6 +1791,7 @@ export class Shell implements System {
   private vehicleSwitcher: HTMLDialogElement | null = null
 
   private syncThrottleBlock(): void {
+    if (this.qualityVeil || this.vehicleSwitcher?.open || this.playerPanel?.dialog.open) this.skyTooltip?.hide()
     this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.playerPanel?.dialog.open
   }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
@@ -1903,6 +1945,7 @@ export class Shell implements System {
   private exitAsking = false
   /** The one writer of the leave dialog's visibility; `is-exit-asking` mirrors it for pause-screen.css. */
   private setExitAsking(asking: boolean): void {
+    if (asking) this.skyTooltip?.hide()
     this.exitAsking = asking
     this.element.querySelector<HTMLElement>('.exit-confirm')!.hidden = !asking
     syncExitAsking(this.element)
@@ -2053,6 +2096,7 @@ export class Shell implements System {
     if (this.capturesCursor) void this.captureCursor(); else { this.touchPanels = false; this.syncPanels() }
   }
   private applyPause(paused: boolean, reason: 'user' | 'hidden' | null): void {
+    if (paused) this.skyTooltip?.hide()
     if (paused) this.audio.pause(0.5); else this.audio.resume(0.3)
     const user = paused && reason === 'user'
     const changed = user !== this.userPaused
@@ -2425,6 +2469,7 @@ export class Shell implements System {
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
       if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) { deferred = true; return }
+      this.skyTooltip?.hide()
       this.savedEntering = true
       releaseAudio = this.audio.holdLoadingAudio()
       if (!this.started) recordStartupPlayRequest()
@@ -4089,6 +4134,7 @@ export class Shell implements System {
     this.touch.update()
     this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)
     const now = performance.now()
+    this.updateSkyTooltip(now)
     if (!this.menuVisible && this.minimap) {
       // The camera has moved for this frame already (the chase camera updates before the shell).
       this.minimap.setNorthUp(mapNorthUp.value)
@@ -4211,6 +4257,7 @@ export class Shell implements System {
   dispose(): void {
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
+    this.skyTooltip?.dispose()
     this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false

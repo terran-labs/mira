@@ -1,0 +1,181 @@
+import { Vector3, type PerspectiveCamera } from 'three/webgpu'
+import { curveDrop } from '../world/curve'
+import { planetCardById, type PlanetCard } from '../world/planetFacts'
+import { placePlanetCard } from './galaxy/PlanetTooltip'
+import './sky-planet-tooltip.css'
+
+interface SkyBody {
+  readonly id?: string
+  readonly kind?: string
+  readonly direction: readonly [number, number, number]
+  readonly radius: number
+}
+export interface SkyPlanetTooltipFrame {
+  camera: PerspectiveCamera
+  bodies: readonly SkyBody[]
+  submerged: boolean
+  limbY: number
+  size: number
+  heightAt(x: number, z: number): number
+}
+
+/** Radius is the drawn angular radius in radians. The picking floor shrinks with scope zoom. */
+function closest(frame: SkyPlanetTooltipFrame, ray: Vector3, held: string | undefined) {
+  let best: SkyBody | undefined, bestDot = -1
+  const aimFloor = .022 * frame.camera.getEffectiveFOV() / 60
+  for (const body of frame.bodies) {
+    if (!body.id || body.kind === 'moonlet' || body.kind === 'trojan' || !(body.radius > 0)) continue
+    const [x, y, z] = body.direction
+    if (y <= frame.limbY) continue
+    const dot = ray.x * x + ray.y * y + ray.z * z
+    const radius = Math.max(body.radius * 1.35, aimFloor)
+    if (dot > bestDot && dot >= Math.cos(radius * (body.id === held ? 1.3 : 1))) {
+      best = body; bestDot = dot
+    }
+  }
+  return best
+}
+
+/** Only a candidate disc pays for a terrain walk. Cover near ridges more densely than distant ones. */
+function behindRidge(frame: SkyPlanetTooltipFrame, eye: Vector3, body: SkyBody) {
+  const [dx, dy, dz] = body.direction
+  const reach = Math.min(frame.size * .55, 1400)
+  const step = (reach / 10) ** (1 / 13)
+  for (let i = 0, d = 10; i < 14; i++, d *= step) {
+    const x = eye.x + d * dx, z = eye.z + d * dz
+    if (Math.max(0, frame.heightAt(x, z)) - curveDrop(x, z) >= eye.y + d * dy) return true
+  }
+  return false
+}
+
+export class SkyPlanetTooltip {
+  private readonly ray = new Vector3()
+  private readonly eye = new Vector3()
+  private readonly center = new Vector3()
+  private readonly hover = matchMedia('(hover: hover)')
+  private readonly place = { x: NaN, y: NaN, radius: NaN, visible: true }
+  private readonly boxSize = { width: 0, height: 0 }
+  private pointerX = NaN
+  private pointerY = NaN
+  private pending?: string
+  private since = 0
+  private shown?: string
+  private lastHit = 0
+  private element?: HTMLElement
+  private left = NaN
+  private top = NaN
+  private readonly abort = new AbortController()
+
+  constructor(private readonly host: HTMLElement, private readonly canvas: HTMLCanvasElement,
+    private readonly nameOf?: (id: string) => string | undefined) {
+    const passive = { signal: this.abort.signal, passive: true }
+    canvas.addEventListener('pointermove', e => {
+      if (!this.hover.matches || e.pointerType === 'touch' || document.pointerLockElement) return
+      this.pointerX = e.clientX; this.pointerY = e.clientY
+    }, passive)
+    const clearPointer = () => { this.pointerX = NaN; this.hide() }
+    canvas.addEventListener('pointerleave', () => { if (!document.pointerLockElement) clearPointer() }, passive)
+    canvas.addEventListener('pointercancel', clearPointer, passive)
+    document.addEventListener('pointerlockchange', clearPointer, passive)
+  }
+
+  /** Shell calls hide directly while disabled or behind a blocking surface. */
+  hide(): void {
+    this.pending = this.shown = undefined
+    if (this.element && !this.element.hidden) {
+      this.element.hidden = true
+      this.element.classList.remove('is-visible')
+    }
+  }
+
+  update(frame: SkyPlanetTooltipFrame, now = performance.now()): void {
+    const locked = document.pointerLockElement === this.canvas
+    if (frame.submerged || !frame.bodies.length || (!locked &&
+        (document.pointerLockElement || !this.hover.matches || !Number.isFinite(this.pointerX)))) {
+      this.hide(); return
+    }
+    const camera = frame.camera
+    camera.updateWorldMatrix(true, false)
+    this.eye.setFromMatrixPosition(camera.matrixWorld)
+    let rect: DOMRect | undefined
+    if (locked) this.ray.set(0, 0, -1).transformDirection(camera.matrixWorld)
+    else {
+      rect = this.canvas.getBoundingClientRect()
+      if (!rect.width || !rect.height) { this.hide(); return }
+      this.ray.set(2 * (this.pointerX - rect.left) / rect.width - 1,
+        1 - 2 * (this.pointerY - rect.top) / rect.height, .5).unproject(camera).sub(this.eye).normalize()
+    }
+    if (this.ray.y <= frame.limbY) { this.hide(); return }
+    const body = closest(frame, this.ray, this.shown)
+    if (!body?.id) {
+      this.pending = undefined
+      if (this.shown && (!frame.bodies.some(b => b.id === this.shown && b.direction[1] > frame.limbY)
+          || now - this.lastHit >= 180)) this.dismiss()
+      return
+    }
+    if ((!locked && document.elementFromPoint(this.pointerX, this.pointerY) !== this.canvas)
+        || behindRidge(frame, this.eye, body)) { this.hide(); return }
+    if (this.pending !== body.id) { this.pending = body.id; this.since = now }
+    if (this.shown !== body.id) {
+      if (this.shown && now - this.lastHit >= 180) this.dismiss()
+      if (now - this.since < 260) return
+      const recipe = planetCardById(body.id.split('~', 1)[0])
+      if (!recipe) { this.hide(); return }
+      this.write(body.id, body.kind, recipe)
+    }
+    this.lastHit = now
+    rect ??= this.canvas.getBoundingClientRect()
+    this.center.fromArray(body.direction).transformDirection(camera.matrixWorldInverse)
+    if (this.center.z >= 0) { this.hide(); return }
+    this.center.applyMatrix4(camera.projectionMatrix)
+    const radius = Math.tan(body.radius) * rect.height * camera.projectionMatrix.elements[5] / 2
+    if (Math.abs(this.center.x) > 1 + 2 * radius / rect.width || Math.abs(this.center.y) > 1 + 2 * radius / rect.height) {
+      this.hide(); return
+    }
+    const box = this.element!
+    const cx = (.5 + .5 * this.center.x) * rect.width, cy = (.5 - .5 * this.center.y) * rect.height
+    const clearance = Math.max(36, radius), width = box.offsetWidth, height = box.offsetHeight
+    const place = this.place, size = this.boxSize
+    place.x = cx; place.y = cy; place.radius = clearance
+    size.width = width; size.height = height
+    const at = placePlanetCard(place, rect, size)
+    const x = Math.round(at.x + rect.left), y = Math.round(at.y + rect.top)
+    if (x !== this.left || y !== this.top) {
+      box.style.transform = `translate3d(${x}px,${y}px,0)`
+      this.left = x; this.top = y
+    }
+  }
+
+  private dismiss(): void {
+    this.shown = undefined
+    this.element?.classList.remove('is-visible')
+  }
+
+  private write(id: string, kind: string | undefined, card: PlanetCard): void {
+    const box = this.element ??= document.createElement('aside')
+    box.className = 'sky-planet-tooltip wi-glass'
+    box.setAttribute('role', 'tooltip')
+    const title = document.createElement('strong'), biome = document.createElement('small'), facts = document.createElement('dl')
+    const eyebrow = document.createElement('div'), dot = document.createElement('span')
+    eyebrow.className = 'sky-planet-role'
+    eyebrow.textContent = kind === 'parent' ? 'Parent world' : kind === 'moon' ? 'Moon' : 'Neighbour'
+    dot.className = 'sky-planet-dot'
+    dot.setAttribute('aria-hidden', 'true')
+    dot.style.backgroundColor = '#' + card.swatch[0].toString(16).padStart(6, '0')
+    eyebrow.prepend(dot)
+    title.textContent = this.nameOf?.(id) || card.name
+    biome.textContent = card.name + ' biome'
+    for (const f of card.facts) if (f.key === 'gravity' || f.key === 'temperature' || f.key === 'surface') {
+      const term = document.createElement('dt'), value = document.createElement('dd')
+      term.textContent = f.label; value.textContent = f.value
+      facts.append(term, value)
+    }
+    box.replaceChildren(eyebrow, title, biome, facts)
+    if (!box.parentNode) this.host.append(box)
+    box.hidden = false
+    box.classList.add('is-visible')
+    this.shown = id
+  }
+
+  dispose(): void { this.abort.abort(); this.element?.remove() }
+}

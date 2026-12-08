@@ -619,6 +619,11 @@ export const lobbyPlanetCards = defineParam<boolean>({
   default: false, betaDefault: true,
 })
 
+export const skyPlanetTooltips = defineParam<number>({
+  id: 'sky.planetTooltips', label: 'Planet cards in the sky', group: 'Interface', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const hoverSubMode = defineParam<number>({
   id: 'hover.subMode', label: 'Submarine mode', group: 'Hovercraft',
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
