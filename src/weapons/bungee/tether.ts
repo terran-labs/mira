@@ -30,7 +30,7 @@
  * The pipelines compile while the world appears (../warm.ts).
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, float, max, mix, positionWorld, sin, smoothstep, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, float, max, mix, positionWorld, sin, uniform, uv, vec2, vec4 } from 'three/tsl'
 import type { Game } from '../../core/Game'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
@@ -43,6 +43,16 @@ import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurfac
 
 // TSL nodes are dynamically typed; the effect sprites use the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const hermite = (x: N, lo: number, invSpan: number): THREE.Node<'float'> => {
+  const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
+const invHermite = (x: N, hi: number, invSpan: number): THREE.Node<'float'> => {
+  const diff = float(hi).sub(x)
+  const s = (invSpan === 1 ? diff : diff.mul(invSpan)).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
 
 /** One cord for each permitted player seat plus every permitted bot id slot. */
 export const TETHER_CORDS = MAX_ROOM_PLAYERS + MAX_BOTS
@@ -257,7 +267,7 @@ export class TetherLook {
       const out = vec4(0).toVar()
       If(hw.greaterThan(0.001).and(fade.greaterThan(0.001)), () => {
         const s = along.x, rest = along.y, across = along.z.abs().toVar(), tension = along.w
-        const ends = smoothstep(0, END_FADE, s).mul(smoothstep(0, END_FADE, rest)).toVar()
+        const ends = hermite(s, 0, 1 / END_FADE).mul(hermite(rest, 0, 1 / END_FADE)).toVar()
         const dist = vMeta.y
         const half = max(this.ribbon.mul(tension.mul(TAUT_WIDEN).add(1)), dist.mul(this.ribbon).mul(tension.mul(TAUT_SCREEN).add(MIN_SCREEN))).mul(0.5)
         const core = max(this.core, dist.mul(TAUT_FILAMENT).mul(tension).div(half)).toVar()
@@ -268,10 +278,10 @@ export class TetherLook {
           filament.assign(c.mul(c).mul(mix(0.9, 1.5, tension)))
         })
         const pulse = float(0).toVar()
-        // Slack cords (tension == 0) skip pulse fract/smoothstep.
+        // Slack cords (tension == 0) skip pulse fract and Hermite ramp.
         If(tension.greaterThan(0.001), () => {
           const pf = s.add(col.w.mul(0.5)).mul(1 / PULSE_SPACING).fract().sub(0.5).abs().mul(1 / PULSE_HALF)
-          pulse.assign(float(1).sub(smoothstep(0, 1, pf)).mul(tension).mul(ends))
+          pulse.assign(invHermite(pf, 1, 1).mul(tension).mul(ends))
         })
         const soft = float(1).sub(across).toVar()
         const soft2 = soft.mul(soft).toVar()
@@ -344,7 +354,7 @@ export class TetherLook {
           const t = pv.x.add(1).mul(0.5).clamp(0, 1).toVar()
           const across = max(float(0), float(1).sub(pv.y.abs())).toVar()
           const across3 = across.mul(across).mul(across)
-          const tail = t.mul(t).mul(across3).mul(float(1).sub(smoothstep(0.82, 1, pv.x))).mul(0.9).toVar()
+          const tail = t.mul(t).mul(across3).mul(invHermite(pv.x, 1, 1 / 0.18)).mul(0.9).toVar()
           out.assign(vec2(tail, tail.mul(0.6).mul(tintStr).clamp(0, 1)))
         }).ElseIf(kind.lessThan(2.5), () => {
           // Ring: a crisp band with a soft halo, and one wave that runs outward on attach.
