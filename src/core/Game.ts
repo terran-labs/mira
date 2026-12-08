@@ -415,7 +415,7 @@ export class Game {
     if (dispose) system.dispose?.()
   }
 
-  private readonly frameBound = () => this.frame()
+  private readonly frameBound = (time?: number) => this.frame(time)
 
   start(): void {
     if (this.buildMark) recordStartupPhase('param panel and wiring to game.start', this.buildMark)
@@ -583,8 +583,12 @@ export class Game {
    */
   private readonly stepBound = () => this.step()
 
-  private frame(): void {
-    if (this.coveredTickSkipped() || this.cappedTickSkipped()) return
+  private vsyncNow = 0
+
+  private frame(time?: number): void {
+    const vsync = typeof time === 'number' && Number.isFinite(time) && time > 0 ? time : performance.now()
+    this.vsyncNow = vsync
+    if (this.coveredTickSkipped() || this.cappedTickSkipped(vsync)) return
     try { runGuarded(this.renderer as unknown as GuardedRenderer, this.stepBound) }
     finally { longFrames.finish(performance.now()) }
   }
@@ -592,16 +596,17 @@ export class Game {
   /**
    * When gfx.frameCap (or ?frameCap=30) paces play/lobby below the display refresh rate (e.g.
    * 60 fps cap on a 120 Hz phone), skip intermediate vsyncs before running updateSystems instead
-   * of computing every HUD, camera, audio and scene update twice per drawn frame. Physics keeps
-   * its exact 60 Hz cadence via the accumulator on the drawn vsync.
+   * of computing every HUD, camera, audio and scene update twice per drawn frame. Pacing uses the
+   * rAF vsync timestamp rather than callback entry time so scheduler jitter cannot false-skip a
+   * 60 Hz frame to 25 ms. Physics keeps its exact 60 Hz cadence via the accumulator on the drawn vsync.
    */
-  private cappedTickSkipped(): boolean {
+  private cappedTickSkipped(vsync: number): boolean {
     if (this.holdDraws || this.applyingQuality || this.startupWarm || this.startupFrames < 3 || this.quality.isLoading) return false
     const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
     if (!(capMs > 0)) return false
     const view = this.view()
     if (view !== 'playing' && view !== 'lobby') return false
-    return performance.now() - this.lastDraw < capMs
+    return vsync - this.lastDraw < capMs
   }
 
   /**
@@ -708,7 +713,8 @@ export class Game {
     // ?frameCap=30 (flashSwitches.ts) or the frame-rate cap setting (gfx.frameCap, 60 on phones by default):
     // pace play and visible lobby/descent draws so a 120 Hz mobile shell does not overheat before play.
     const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
-    const pacing = capMs > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = now - this.lastDraw
+    const paceNow = this.vsyncNow > 0 ? this.vsyncNow : now
+    const pacing = capMs > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = paceNow - this.lastDraw
     const capped = pacing && sinceDraw < capMs
     let draw = !held && !capped && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
     // Hide the underlying world canvas once the opaque galaxy fully covers it and startup draws
@@ -767,7 +773,7 @@ export class Game {
       this.blankFrames?.afterDraw()
       if (view === 'playing') this.rememberVehicleLevel(this.quality.governor.level)
       longFrames.end('Render submission', renderStart)
-      this.lastDraw = now; this.draws++
+      this.lastDraw = paceNow; this.draws++
       // A render invocation without draw calls (or an earlier covered draw) is not this frame.
       if (watchingDraw && this.renderer.info.render.drawCalls > previousDraws) recordStartupGameDraw(view === 'playing')
     }
