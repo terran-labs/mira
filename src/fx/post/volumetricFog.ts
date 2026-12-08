@@ -446,7 +446,8 @@ export function volumetricFog(
         const lit = float(1).toVar()
         If(hasShadow, () => {
           if (shade) {
-            const ceiling = shade.map.sample(world.xz.mul(shade.invSize).add(0.5)).level(float(0)).r.toVar()
+            // The shadow's top now, between the last two sweeps: the shafts move with the ground's shadow (terrainShade.ts).
+            const ceiling = shade.ceiling(world).toVar()
             const soft = max(float(TERRAIN_SHADE_SOFT), step.mul(FOG_SHADE_STEP_SOFT)).toVar()
             lit.assign(smoothstep(ceiling.sub(soft), ceiling.add(soft), world.y))
           }
