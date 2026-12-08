@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Object3D, PerspectiveCamera } from 'three/webgpu'
 import { params } from '../../shared/params'
-import { ChaseCamera, breachLensLift, pivotFollowRate, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { BREACH_OVER, ChaseCamera, breachLensLift, breachLensOver, breachShare, pivotFollowRate, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 
@@ -73,6 +73,36 @@ describe('the lens of a craft in the air over water', () => {
   })
 })
 
+describe('how much of a breach a vehicle is in', () => {
+  it('is none under the sea or resting on it, and all of it well up', () => {
+    for (const y of [-40, -6, -0.1]) expect(breachShare(y, 0, 0)).toBe(0)
+    // A hovercraft on its cushion sits about 1.2 m over the water: nearly none.
+    expect(breachShare(1.2, 0, 0)).toBeLessThan(0.12)
+    expect(breachShare(6, 0, 0)).toBe(1); expect(breachShare(14, -3, 0)).toBe(1)
+  })
+
+  it('starts before a climbing vehicle breaks the surface, and does not for one going down', () => {
+    expect(breachShare(-3, 15, 0)).toBeGreaterThan(0.4)
+    expect(breachShare(0, 15, 0)).toBe(1)
+    expect(breachShare(-3, -15, 0)).toBe(0)
+    expect(breachShare(2, -15, 0)).toBe(breachShare(2, 0, 0))
+  })
+
+  it('rises smoothly, and is nothing where there is no water or a number is not finite', () => {
+    let last = 0
+    for (let y = -10; y <= 8; y += 0.05) { const now = breachShare(y, 12, 0); expect(now).toBeGreaterThanOrEqual(last); expect(now - last).toBeLessThan(0.02); last = now }
+    expect(breachShare(5, 10, -Infinity)).toBe(0); expect(breachShare(Number.NaN, 10, 0)).toBe(0)
+    expect(breachShare(5, Number.NaN, 0)).toBe(breachShare(5, 0, 0))
+  })
+
+  it('the lens is raised over the vehicle by that share, and never lowered', () => {
+    expect(breachLensOver(10, 6, 1)).toBeCloseTo(4 + BREACH_OVER, 9)
+    expect(breachLensOver(10, 6, 0.5)).toBeCloseTo((4 + BREACH_OVER) / 2, 9)
+    expect(breachLensOver(10, 14, 1)).toBe(0); expect(breachLensOver(10, 6, 0)).toBe(0)
+    expect(breachLensOver(Number.NaN, 6, 1)).toBe(0)
+  })
+})
+
 describe('a breach, followed', () => {
   /** Drive the craft: forward at 16 m/s, and up from `fromY` at `vy` under gravity. Returns each frame. */
   function run(fromY: number, vy: number, seconds: number, pitch = 0.7) {
@@ -104,6 +134,34 @@ describe('a breach, followed', () => {
     }
     const high = frames.filter(f => f.craft > 10)
     expect(Math.max(...high.map(f => f.lens))).toBeGreaterThan(5)
+  })
+
+  it('rides over the craft from the moment it clears the water to the top, never under it looking up at its belly', () => {
+    // The bug seen in a browser on 8 December 2026: the lens 0.3 m under the surface with the craft 3 m up, and 5.5 m under it at the top.
+    const frames = run(-12, 25, 3.4)
+    let rising = true
+    for (const [i, f] of frames.entries()) {
+      if (i > 0 && f.craft < frames[i - 1].craft) rising = false
+      if (rising && f.craft > 0.5) expect(f.lens, `craft at ${f.craft.toFixed(1)} m`).toBeGreaterThan(f.craft)
+      if (rising && f.craft > 0.5) expect(f.lens, `craft at ${f.craft.toFixed(1)} m`).toBeGreaterThan(0.4)
+      if (f.craft > 6) expect(f.lens, `craft at ${f.craft.toFixed(1)} m`).toBeGreaterThan(f.craft)
+    }
+    // And it does not jump there: the lens never moves more than the craft's own pace plus a swing in a frame.
+    for (let i = 1; i < frames.length; i++) expect(Math.abs(frames[i].lens - frames[i - 1].lens)).toBeLessThan(1.2)
+  })
+
+  it('follows as closely at ten frames a second as at sixty', () => {
+    const s = sea()
+    s.object.position.set(0, -12, 0); s.chase.update(1 / 60)
+    s.velocity.z = -16
+    for (let i = 0; i < 180; i++) { s.object.position.z -= 16 / 60; s.chase.update(1 / 60) }
+    for (let t = 0; t < 2.4; t += 0.1) {
+      s.object.position.z -= 1.6
+      s.object.position.y = -12 + 25 * t - 4.905 * t * t
+      s.velocity.y = 25 - 9.81 * t
+      s.chase.update(0.1)
+      if (s.object.position.y > 6) expect(s.camera.position.y).toBeGreaterThan(s.object.position.y)
+    }
   })
 
   it('stays under water with a craft that stays under', () => {

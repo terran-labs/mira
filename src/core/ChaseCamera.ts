@@ -160,6 +160,33 @@ export function breachLensLift(vehicleY: number, waterY: number, lensY: number, 
   return airborne * Math.max(0, waterY + clearance - lensY)
 }
 
+/** A rising vehicle is judged where it will be this many seconds on, so the camera starts before it breaks the surface. */
+export const BREACH_LOOKAHEAD = 0.5
+/** Metres above the water over which a leaving vehicle's camera goes from following it under to riding over it. */
+export const BREACH_RISE = 6
+/** How far above the vehicle the lens rides while it is in the air over water, metres. */
+export const BREACH_OVER = 0.8
+/**
+ * How much of a breach a vehicle over water is in, 0 to 1 (issue 456): 0 under the sea or
+ * resting on it, 1 once it is, or within BREACH_LOOKAHEAD seconds will be, BREACH_RISE metres up.
+ * The camera uses it twice: to stop pitching up after the vehicle (which puts the lens under it,
+ * looking at its belly) and to ride above it (`breachLensOver`). The round of 8 December 2026 in
+ * a browser had the lens 3.3 m under a craft leaving the sea and 5.5 m under it at the top.
+ * Only climbing counts ahead: a vehicle coming down is judged where it is, so the camera follows
+ * it back to the water and under.
+ */
+export function breachShare(vehicleY: number, verticalSpeed: number, waterY: number): number {
+  if (!Number.isFinite(waterY) || !Number.isFinite(vehicleY)) return 0
+  const climb = Number.isFinite(verticalSpeed) && verticalSpeed > 0 ? verticalSpeed : 0
+  const t = clamp((vehicleY + climb * BREACH_LOOKAHEAD - waterY) / BREACH_RISE, 0, 1)
+  return t * t * (3 - 2 * t)
+}
+/** How far to raise the lens so it rides BREACH_OVER above a vehicle in a breach, by the breach's share. Never down. */
+export function breachLensOver(vehicleY: number, lensY: number, share: number): number {
+  if (!Number.isFinite(vehicleY) || !Number.isFinite(lensY) || !(share > 0)) return 0
+  return Math.min(1, share) * Math.max(0, vehicleY + BREACH_OVER - lensY)
+}
+
 /** Sample the camera arm so hills cannot hide the car; stay above liquid too. */
 export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, from = 0, out: THREE.Vector3 = new THREE.Vector3()): THREE.Vector3 {
   const start = constrainStart.copy(pivot), result = out.copy(desired)
@@ -567,6 +594,12 @@ export class ChaseCamera implements System {
     else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
     this.previousTarget = target; this.previousPosition.copy(target.position)
     const speed = this.velocity.length(), mode = Math.round(camMode.value), first = mode === 1 || this.scopeHeld
+    // A vehicle leaving the water (issue 456): how much of a breach it is in, for the pitch and the lens below.
+    let breach = 0
+    if (!first && mode !== 4 && waterUnderwater.value && this.terrain.liquidHeightAt) {
+      const p = target.position
+      if (!this.terrain.liquidKindAt || this.terrain.liquidKindAt(p.x, p.z) === 'water') breach = breachShare(p.y, this.velocity.y, this.terrain.liquidHeightAt(p.x, p.z))
+    }
     // A hovercraft's submarine mode reuses `wingsOpen`, and is not flight: followed by its nose it left the
     // sea with the camera pitched after it, 6 to 15 m under the craft (issue 456). It follows its travel, damped.
     const flight = camFlight.value && Boolean((vehicle?.wingsOpen && vehicle.kind !== 'hovercraft') || vehicle?.wingOpen || vehicle?.kind === 'jet')
@@ -647,6 +680,8 @@ export class ChaseCamera implements System {
         } else {
           wantedPitch = Math.asin(clamp(this.direction.y, -1, 1)) * camPitchDamping.value
         }
+        // In a breach the view levels out: pitched up after the craft, the lens sits under it. Looking down after it is kept.
+        if (breach > 0 && wantedPitch > 0) wantedPitch *= 1 - breach
       } else {
         wantedPitch = Math.asin(clamp(this.direction.y, -1, 1))
       }
@@ -657,7 +692,7 @@ export class ChaseCamera implements System {
       // travel by about six degrees on average, close enough to see where you are going.
       const time = 1.35 / (first ? camRideRotation.value : camAutoRotation.value)
       this.yaw = this.damp(this.yaw, wantedYaw, this.turn, 0, time, dt, true)
-      this.pitch = clamp(this.damp(this.pitch, wantedPitch, this.turn, 1, first || flight ? time : time * 2, dt, false), -Math.PI * 0.49, Math.PI * 0.49)
+      this.pitch = clamp(this.damp(this.pitch, wantedPitch, this.turn, 1, first || flight ? time : time * (2 - breach), dt, false), -Math.PI * 0.49, Math.PI * 0.49)
     } else if ((mode === 0 || first) && this.elapsed - this.lastManual > camAutoDelay.value) {
       // Bleed off remaining spring velocity smoothly when slowing below 1 m/s so the view settles without snapping.
       if (this.turn[0] !== 0 || this.turn[1] !== 0) {
@@ -773,6 +808,8 @@ export class ChaseCamera implements System {
         camera.position.y += breachLensLift(p.y, this.terrain.liquidHeightAt(p.x, p.z), camera.position.y, clearance)
       }
     }
+    // And rides over it, not under: whatever the arm and its springs left, by the breach's share.
+    if (breach > 0) camera.position.y += breachLensOver(target.position.y, camera.position.y, breach)
     if (mode === 3 && !first) { camera.up.set(0, 1, 0); camera.lookAt(this.pivot) }
     else if (!camera.quaternion.equals(this.rotation)) camera.quaternion.copy(this.rotation)
     if (Number.isFinite(armRadius)) {
