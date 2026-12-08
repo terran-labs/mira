@@ -350,13 +350,15 @@ export class OmegaBody {
 
   /** Show everything at once (every roof panel in place, the driver, every detail level) for a covered warm-up. Returns the undo. */
   exposeAllForWarm(): () => void {
-    const restoreRoof = this.roof.exposeAllForWarm(), driverShown = this.driver.object.visible
+    const restoreRoof = this.roof.exposeAllForWarm(), driverShown = this.driver.object.visible, breatherShown = this.driver.breather.visible
     this.driver.object.visible = true
+    // The rebreather too: first seen under water, it must not be built there.
+    this.driver.breather.visible = true
     // The distant builds too, over the close one: their looks are compiled in the same covered draw.
     for (const part of this.near) part.visible = true
     for (const build of this.far) build.visible = true
     this.farRoof.visible = true
-    return () => { restoreRoof(); this.setLevel(this.current); this.driver.object.visible = driverShown }
+    return () => { restoreRoof(); this.setLevel(this.current); this.driver.object.visible = driverShown; this.driver.breather.visible = breatherShown }
   }
 
   /** Triangles of the close build. */

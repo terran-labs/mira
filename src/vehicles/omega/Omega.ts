@@ -44,6 +44,7 @@ import { sampleBodyHeadlight } from '../effects/headlights'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { vehicleDecoration } from '../skins/decoration'
 import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
+import { exhaleBubbles } from '../../world/water/bubbles'
 import { OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaSteering, wheelZ, type OmegaBuild, type OmegaSteer, type OmegaSteerLimits } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 
@@ -99,7 +100,7 @@ const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > h
 
 const ORIGIN = new THREE.Vector3(), DOWN = new THREE.Vector3(), POINT = new THREE.Vector3(), NORMAL = new THREE.Vector3()
 const FWD = new THREE.Vector3(), SIDE = new THREE.Vector3(), FORCE = new THREE.Vector3(), TORQUE = new THREE.Vector3()
-const NOSE = new THREE.Vector3()
+const NOSE = new THREE.Vector3(), MOUTH = new THREE.Vector3()
 const STEER: OmegaSteer = { front: 0, rear: 0, same: 0 }
 const LIMITS: OmegaSteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, grip: 0 }
 
@@ -520,12 +521,31 @@ export class Omega extends Vehicle {
     this.gear.commit()
   }
 
+  private wetCheck = 0
+  /**
+   * With the roof panels off the cabin floods, so under water the driver takes out a rebreather and
+   * lets out a few bubbles with each breath (the owner, 8 December 2026). Roof on, the cabin is dry.
+   * Whether the driver's mouth is under water is asked five times a second.
+   */
+  private breathe(dt: number): void {
+    const driver = this.craft.driver
+    if ((this.wetCheck -= dt) <= 0) {
+      this.wetCheck = 0.2
+      driver.head.getWorldPosition(MOUTH); MOUTH.y += 0.7
+      const open = this.roofOpen > 0.02 && !this.zorbed
+      driver.setBreather(open && this.terrain.liquidKindAt?.(MOUTH.x, MOUTH.z) === 'water' && (this.terrain.liquidHeightAt?.(MOUTH.x, MOUTH.z) ?? -Infinity) > MOUTH.y + 0.05)
+    }
+    const bubbles = driver.breathe(dt)
+    if (bubbles > 0) { driver.mouthWorld(MOUTH); exhaleBubbles(MOUTH.x, MOUTH.y, MOUTH.z, bubbles) }
+  }
+
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
     if (!this.object.visible && !this.isLocal) return
     this.placeWheels(alpha)
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
+    this.breathe(dt)
     // The lamps on the body: the shared headlight level (dusk to dawn, with its fade), off in a Zorb; tail lamps brighten under the brake.
     const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene)
     const headLevel = sampleBodyHeadlight(this.object, dt) ?? night
