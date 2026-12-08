@@ -7,6 +7,7 @@ import { applyWaterForces, waterSinking, hasWaterContact, waterProfiles, waterPr
 import { ageWheelSkips, applySkip, applyWetGrip, createWheelSkips, type PlaningPatch, type WheelSkips, skipFrictionApplied, wetGripRear, wetGripSkip, wetSkeg, type SkipKeel, hullGiveWay, planingPatch, planingSpeed, ploughGiveWay } from './skip'
 import { defineParam } from '../../shared/params'
 import { buggySpeed } from './buggyParams'
+import { cyberWaterBuoyancy, cyberWaterPaddle, cyberWaterSteer } from './cyber/params'
 import type { RAPIER } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import { type UnityBody, signedAngle, unityEulerAngles } from './unityBody'
@@ -179,6 +180,17 @@ export const waterPaddleBob=defineParam({...W,id:'water.buggy.paddleBob',label:'
 export const waterKeelSpeed=defineParam({...W,id:'water.buggy.keelSpeed',label:'Buggy: wet tyre steer narrows above (m/s)',default:20,min:2,max:100,step:1})
 export const waterTyreSpeed=defineParam({...W,id:'water.tyreSpeed',label:'Buggy: speed from which skimming tyres lift (m/s)',default:12,min:3,max:40,step:.5})
 export const waterGrip=defineParam({...W,id:'water.grip',label:'Buggy: wheel grip on the bed (0 to 1)',default:.6,min:0,max:1,step:.05})
+const cyberWaterHull:HullProfile={buoyancy:1.85,thickness:1,linear:.55,quadratic:.045,heave:4.5,paddle:7.5,paddleSpeed:11,porpoise:.2,waddle:.15,gait:1.4,planing:12,skim:.35,planeLift:0,deep:0,steer:1.15}
+function cyberWaterProfile(mass:number,g:number,patch:PlaningPatch|null):HullProfile{
+ const w=waterProfiles.cyber
+ cyberWaterHull.buoyancy=cyberWaterBuoyancy.value;cyberWaterHull.thickness=waterThickness.value;cyberWaterHull.paddle=cyberWaterPaddle.value
+ cyberWaterHull.planing=patch?planingSpeed(mass,patch.area,g,w.planing.value):Infinity
+ cyberWaterHull.porpoise=.2;cyberWaterHull.waddle=.15;cyberWaterHull.planeLift=0;cyberWaterHull.steer=cyberWaterSteer.value
+ cyberWaterHull.sink=undefined;cyberWaterHull.liftSpeed=undefined;cyberWaterHull.coast=.35
+ cyberWaterHull.sunkHeave=waterSunkDrag.value;cyberWaterHull.tyreLift=waterTyreLift.value*.4;cyberWaterHull.tyrePull=waterTyrePull.value*.4;cyberWaterHull.tyreSpeed=waterTyreSpeed.value
+ cyberWaterHull.paddleLift=.35;cyberWaterHull.paddleSpin=waterPaddleSpin.value;cyberWaterHull.paddleBob=.08
+ return cyberWaterHull
+}
 const waterHull:HullProfile={buoyancy:1.6,thickness:1,linear:.5,quadratic:.04,heave:3,paddle:6,paddleSpeed:8,porpoise:.3,waddle:.2,gait:1.6,planing:10,skim:.3,planeLift:0,deep:0,steer:.55}
 /**
  * The buggy's water hull. Its lift from speed is the shared planing contact (skip.ts), so the
@@ -264,7 +276,8 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  if(state.heat>0)state.heat=Math.max(0,state.heat-dt/lavaCoolingTime.value)
  state.wingLiftSurface=-Infinity;state.wingLiftSpeed=0;state.wingLaunchSpeed=0;state.fastWingContact=false
  state.wingWasOpen=wingsOpen
- const buggy=kind==='buggy'||kind==='buggy-syn3h'||kind==='buggy-classic'
+ // The wheeled hull: the buggy, and the Cyber truck built on its chassis code (issue 450).
+ const buggy=kind==='buggy'||kind==='buggy-syn3h'||kind==='buggy-classic'||kind==='cyber'
  if(!type){
   state.lavaDepth=0;state.wingLiftAvailable=false;state.wasImmersed=false
   if(buggy){state.hullWet=0;state.hull.mean=0;state.hull.axle=0}
@@ -309,9 +322,11 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   liquidKnown.pos=p;liquidKnown.rot=cachedRot;liquidKnown.lin=v;liquidKnown.mass=mass;liquidKnown.kinematic=false
   hullInput.throttle=input.y;hullInput.steer=input.x;hullInput.brakes=!!input.brakes;hullInput.wheelSpeed=state.wheelSpeed;hullInput.wheel=state.wheel
   const patch=lava?null:planingPatch(body)
-  const profile=lava?lavaProfile():waterProfile(mass,g,patch)
+  const isCyber=kind==='cyber'
+  const profile=lava?lavaProfile():(isCyber?cyberWaterProfile(mass,g,patch):waterProfile(mass,g,patch))
   // Water holds a buggy up only while it works to stay up; open wings carry it instead.
-  if(!lava)profile.sink=wingsOpen?undefined:waterSink.value
+  // Cyber's sealed stainless hull floats cleanly at rest as a passable boat (sink stays undefined).
+  if(!lava&&!isCyber)profile.sink=wingsOpen?undefined:waterSink.value
   // Skipping and planing: the shared planing contact on the buggy's own hull, first, so the
   // hull's drag and heave give way to it once it carries the hull (skip.ts `hullGiveWay`).
   // The front keel turns at least as far as the steering input turns the paddles' wash
@@ -365,7 +380,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
     }
    }
   }
-  hullInput.bulk=1-hullGiveWay(state.skipping);hullInput.plough=1-ploughGiveWay(state.skipping);hullInput.rudder=lava?1:0
+  hullInput.bulk=1-hullGiveWay(state.skipping);hullInput.plough=1-ploughGiveWay(state.skipping);hullInput.rudder=lava||isCyber?1:0
   state.hullWet=applyHull(body,world,terrain,type,profile,state.hull,hullInput,dt,liquidKnown)
   // Wet tyres grip the water sideways while wallowing, driven directly by steering input.
   if(!lava){

@@ -21,11 +21,12 @@ function tuning(kind:string, buoyancy:number, friction=1, keep=1) {
  }
 }
 // Sealed craft displace more than their weight; dense tracked armour has no reserve lift.
-export const waterProfiles = { buggy:tuning('buggy',1.6,2.5,.3), tank:tuning('tank',0), hovercraft:tuning('hovercraft',1.1), jet:tuning('jet',1,.75,1.2), zorb:tuning('zorb',2,.2,.5/.7) }
+export const waterProfiles = { buggy:tuning('buggy',1.6,2.5,.3), cyber:tuning('cyber',1.85,2,.35), tank:tuning('tank',0), hovercraft:tuning('hovercraft',1.1), jet:tuning('jet',1,.75,1.2), zorb:tuning('zorb',2,.2,.5/.7) }
 export const waterJetSkipPitch = defineParam({ id:'water.jet.skipPitch', label:'Jet skip bow lift', group:'Water', scope:'world', default:0.45, min:0, max:2, step:0.05 })
 function lookupWaterProfile(kind: string) {
  switch (kind) {
   case 'buggy': return waterProfiles.buggy
+  case 'cyber': return waterProfiles.cyber
   case 'tank': return waterProfiles.tank
   case 'hovercraft': return waterProfiles.hovercraft
   case 'jet': return waterProfiles.jet

@@ -18,7 +18,7 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
     else if (vehicle instanceof Hovercraft) {
       vehicle.drawCoveredSub(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
     }
-    else if (vehicle instanceof MiraBuggy) vehicle.drawCoveredMotorSparks(() => vehicle.drawCoveredWings(parked, draw))
+    else if (vehicle instanceof MiraBuggy) vehicle.drawCoveredMotorSparks(() => vehicle.drawCoveredWings(parked, () => vehicle.drawCoveredParts(draw)))
     else draw()
   }
   if (!parked) {

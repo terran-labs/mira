@@ -537,7 +537,8 @@ export class TouchControls {
       label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else special.removeAttribute('aria-label')
-      special.hidden = kind === 'tank'
+      // Neither has anything on Space: the tank, and the Cyber truck (no wings).
+      special.hidden = kind === 'tank' || kind === 'cyber'
     }
   }
   set enabled(value: boolean) {

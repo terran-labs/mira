@@ -44,7 +44,7 @@ export const isBotId = (id: number) => id >= BOT_ID_BASE && id < BOT_ID_BASE + M
 export const MAX_PLAYER_ID = BOT_ID_BASE - 1
 
 /** Vehicle kinds a player may announce. Must match VehicleKind in src/vehicles/index.ts. */
-export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank'] as const
+export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber'] as const
 export type WireVehicleKind = (typeof VEHICLE_KINDS)[number]
 /** Player-selectable vehicle kinds usable by bots in a room. */
 export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet'] as const
@@ -61,6 +61,16 @@ export function cleanColor(raw: unknown): string | null {
 
 export function cleanKind(raw: unknown): WireVehicleKind | null {
   return typeof raw === 'string' && (VEHICLE_KINDS as readonly string[]).includes(raw) ? (raw as WireVehicleKind) : null
+}
+
+/**
+ * A vehicle's configuration (src/vehicles/configs.ts): a small whole number, 0 the standard
+ * build. The room keeps and relays it without knowing what each number builds; anything that is
+ * not a whole number from 0 to MAX_VEHICLE_CONFIG is the standard build.
+ */
+export const MAX_VEHICLE_CONFIG = 15
+export function cleanVehicleConfig(raw: unknown): number {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw > 0 && raw <= MAX_VEHICLE_CONFIG ? raw : 0
 }
 
 /** Normalize a requested bot vehicle kind to a selectable pool kind, rejecting hidden kinds like tank. */
@@ -228,6 +238,8 @@ export interface PlayerInfo {
   slot: number
   score: number
   kind: WireVehicleKind
+  /** The vehicle's configuration (cleanVehicleConfig). Absent means the standard build, 0. */
+  vcfg?: number
   /** Body and accent colours, #rrggbb. */
   colors: [string, string]
   /** A vehicle simulated by the host rather than a person. */
@@ -474,7 +486,7 @@ export type ClientMessage =
    * `creator`: the creator key this device holds (src/core/creatorKey.ts), sent so the room can
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; name: string; params: Record<string, ParamWireValue>; kind?: string; colors?: [string, string]; resume?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; name: string; params: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; resume?: string; page?: string; drop?: DropReport; play?: boolean
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
       shareLocation?: boolean; deviceLabel?: string; deviceModel?: string
       aid?: string; build?: string; device?: string; backend?: string; quality?: number; ref?: string; creator?: string
@@ -486,7 +498,7 @@ export type ClientMessage =
    * de-duplicates a name exactly as at hello, and takes at most one rename per
    * RENAME_INTERVAL_MS; an ignored rename is answered with the player's current profile.
    */
-  | { type: 'profile'; kind?: string; colors?: [string, string]; name?: string; play?: boolean; shareLocation?: boolean }
+  | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; name?: string; play?: boolean; shareLocation?: boolean }
   /** Moderators only (shared/moderation.ts): mute a player for everyone, or lift it. */
   | { type: 'mute'; id: number; muted: boolean }
   /** Moderators only: eject a player, kept out of this world for the chosen time, or remove a bot. */

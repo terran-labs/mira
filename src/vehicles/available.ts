@@ -1,3 +1,5 @@
+import { newTrucks } from '../../shared/previewParams'
+
 /**
  * The one switch for vehicles that are built but not offered. The owner hid the tank on
  * 16 November 2026: "It's just not good enough to be playable." Set TANK_AVAILABLE to true
@@ -10,7 +12,13 @@
  */
 export const TANK_AVAILABLE = false
 
-/** Whether a vehicle kind may be offered to or built for a player in this build. */
+/**
+ * Whether a vehicle kind may be offered to or built for a player in this build. The Cyber truck
+ * (issue 450) is a preview, read live from vehicles.newTrucks: on in beta, off in production
+ * until the owner signs it off. Ask at the time of use, never once at module load: the channel's
+ * defaults are applied after modules load.
+ */
 export function isVehicleAvailable(kind: string): boolean {
+  if (kind === 'cyber') return newTrucks.value > 0
   return kind !== 'tank' || TANK_AVAILABLE
 }

@@ -29,6 +29,32 @@
 .mira-shell .world-inspector .wi-vehicle-option.is-pending { border-color: var(--s3-accent, #c2c2c2); animation: wi-vehicle-pending 1s ease-in-out infinite; }
 @keyframes wi-vehicle-pending { 50% { box-shadow: 0 0 12px rgb(194 194 194 / .5); } }
 .mira-shell .world-inspector .wi-vehicle-option[aria-disabled=true] { opacity: .45; cursor: not-allowed; }
+.mira-shell .world-inspector .wi-config-picker,
+.play-help-dialog .wi-config-picker {
+  display: flex; flex-wrap: wrap; width: 100%; margin-top: 8px; padding: 3px; gap: 4px; box-sizing: border-box;
+  border: 1px solid var(--s3-line, rgb(211 211 211 / .28)); border-radius: var(--glass-control-radius, 24px); background: rgb(4 14 24 / .45);
+}
+.mira-shell .world-inspector .wi-config-picker[hidden],
+.play-help-dialog .wi-config-picker[hidden] { display: none; }
+.mira-shell .world-inspector .wi-config-option,
+.play-help-dialog .wi-config-option {
+  flex: 1 1 auto; min-width: 0; min-height: 36px; margin: 0; padding: 4px 10px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  font: inherit; font-size: 12.5px; letter-spacing: .02em; color: var(--s3-dim, #bababa);
+  background: transparent; border: 1px solid transparent; border-radius: var(--glass-control-radius, 24px); cursor: pointer;
+  transition: background-color .22s ease, color .22s ease, border-color .22s ease, box-shadow .22s ease;
+}
+.mira-shell .world-inspector .wi-config-option span,
+.play-help-dialog .wi-config-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mira-shell .world-inspector .wi-config-option:hover,
+.play-help-dialog .wi-config-option:hover { color: var(--s3-ink, #efefef); border-color: var(--s3-line-quiet, rgb(211 211 211 / .15)); }
+.mira-shell .world-inspector .wi-config-option[aria-checked=true],
+.play-help-dialog .wi-config-option[aria-checked=true] {
+  color: var(--s3-on-ink, #141416); background: var(--s3-on-fill, #ececec);
+  border-color: var(--s3-on-fill, #ececec); box-shadow: var(--s3-on-glow, 0 0 10px rgb(255 255 255 / .22));
+}
+.mira-shell .world-inspector .wi-config-option:focus-visible,
+.play-help-dialog .wi-config-option:focus-visible { outline: 1px solid var(--s3-accent-2, #dbdbdb); outline-offset: 2px; }
 .mira-shell .world-inspector .wi-vehicle-note { margin: 4px 2px 0; min-height: 0; font-size: 12px; color: var(--s3-soft, #989898); }
 .mira-shell .world-inspector .wi-vehicle-note:empty { display: none; }
 

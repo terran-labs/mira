@@ -5,6 +5,7 @@
  * Mira buggy for it. Networking must compare what is built, not what it is called.
  */
 import { canonicalVehicleKind } from '../vehicles'
+import { resolveVehicleConfig } from '../vehicles/configs'
 
 /**
  * True when a remote vehicle built as `built` has to be replaced to show a player who now
@@ -12,8 +13,12 @@ import { canonicalVehicleKind } from '../vehicles'
  * profile message (each colour change), because the copy built for 'buggy-classic' calls
  * itself 'buggy' and never matched.
  */
-export function needsRebuild(built: string | undefined, announced: string): boolean {
-  return built !== undefined && canonicalVehicleKind(built) !== canonicalVehicleKind(announced)
+export function needsRebuild(built: string | undefined, announced: string, builtConfig = 0, announcedConfig = 0): boolean {
+  if (built === undefined) return false
+  const kind = canonicalVehicleKind(announced)
+  // The same kind in another configuration is another build (issue 450). Both sides are resolved
+  // against what this build offers, so a number it does not know never rebuilds on every profile.
+  return canonicalVehicleKind(built) !== kind || resolveVehicleConfig(kind, builtConfig) !== resolveVehicleConfig(kind, announcedConfig)
 }
 
 /** The kind to announce for a locally chosen one: a retired name is announced as what we drive. */

@@ -1,6 +1,7 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
 import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
+import { CYBER_REST_HEIGHT } from './cyber/params'
 import { VehicleMatrixWalk } from './matrixWalk'
 import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
@@ -97,7 +98,7 @@ const tmpForward = new THREE.Vector3()
  * centred 0.783 m under the origin). The hovercraft's is where its four repulsor pads balance
  * its weight with the default pad settings (Hovercraft.ts); it has no height setting of its own.
  */
-export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69 }
+export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT }
 
 /**
  * While true, every vehicle keeps its close look whatever the camera's distance. Leaving a world
@@ -173,6 +174,8 @@ export abstract class Vehicle implements System {
   name = ''
   /** Which vehicle this is, so networking can create the same kind on other clients. */
   abstract readonly kind: VehicleKind
+  /** Which build of its kind this is (configs.ts); 0 is the standard one. Set by createVehicle. */
+  config = 0
   /** Wheels (or tracks) touching the ground this step. For audio and effects. */
   wheelsGrounded = 0
   /** True while wings (or a flight mode) are deployed. For audio and effects. */
@@ -368,6 +371,8 @@ export abstract class Vehicle implements System {
 
   private readonly throttleGesture = new ThrottleLatch()
   get throttleLatchState(): 0 | 1 | null { return this.throttleGesture.value }
+  /** True on vehicles that reserve Q/E exclusively (Cyber cold-gas thrusters, Omega crab-walk). */
+  protected get ownsQE(): boolean { return false }
   /** True while inside fixedUpdate after preV/preW, pose, and kinematic flag are populated for this step. */
   protected stepPreReady = false
   protected stepKinematic = false
@@ -401,7 +406,7 @@ export abstract class Vehicle implements System {
         controls.takeThrottlePresses?.()
         this.throttleGesture.reset()
       }
-      else this.throttleGesture.apply(controls, this.input, this.kind === 'jet', dt)
+      else this.throttleGesture.apply(controls, this.input, this.kind === 'jet', dt, this.ownsQE)
       this.zorbView = this.game.camera?.quaternion ?? null
       const safety = this.localSafety()
       const flipped = this.game.input.takeFlip?.() ? this.flipUpright() : false

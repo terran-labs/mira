@@ -1,0 +1,92 @@
+/**
+ * The Cyber truck's own settings and the few numbers other modules need from it without
+ * importing its class (issue 450). No renderer or physics imports, so anything may read it.
+ */
+import { defineParam } from '../../../shared/params'
+
+/** Live configurations offered by the Cyber truck (vehicles/configs.ts). */
+export const CYBER_CONFIG = {
+  standard: 0,
+  knobby: 1,
+  tracks: 2,
+  leviathan: 3,
+} as const
+export type CyberConfigId = typeof CYBER_CONFIG[keyof typeof CYBER_CONFIG]
+
+/**
+ * Height the 4x4 truck's origin rests at above the ground on its standard tyres with no lift,
+ * measured on level ground (tests/vehicles2/cyber.test.ts holds the two together). The body is
+ * drawn this far below the origin, so its design drawing can stand on y = 0.
+ */
+export const CYBER_REST_HEIGHT = 0.81
+
+/**
+ * Height the 6x6 Leviathan's origin rests at above level ground on its standard 0.76 m tyres
+ * with no lift. Held in sync with physics by tests/vehicles2/cyber.test.ts.
+ */
+export const LEVIATHAN_REST_HEIGHT = 0.97
+
+/**
+ * Tyre size, as a multiple of the truck's standard tyre, which is already the oversized one
+ * (0.62 m radius on the 4x4, 0.76 m on the 6x6 Leviathan). Applies live, as buggy.tyreSize
+ * does: the body rises with the tyres and the hubs move out so they clear the body. Ground
+ * speed does not change.
+ */
+export const cyberTireScale = defineParam({
+  id: 'cyber.tireScale', label: 'Tyre size', group: 'Cyber', scope: 'world',
+  default: 1, min: 0.7, max: 2, step: 0.05,
+})
+
+/**
+ * Suspension lift in metres: extra spring travel, so the truck stands this much taller and its
+ * wheels reach this much further into a dip. Applies live.
+ */
+export const cyberSuspensionLift = defineParam({
+  id: 'cyber.suspensionLift', label: 'Suspension lift (m)', group: 'Cyber', scope: 'world',
+  default: 0, min: -0.1, max: 0.6, step: 0.01,
+})
+
+/**
+ * Cold-gas thruster vertical lift acceleration (m/s^2) on Cyber configs 0..2 (disabled on 6x6
+ * Leviathan). Combined with cyber.thrusterBurn, default 24 m/s^2 for 2.5 s launches ~100 m.
+ */
+export const cyberThrusterAccel = defineParam({
+  id: 'cyber.thrusterAccel', label: 'Cold-gas thruster lift (m/s²)', group: 'Cyber', scope: 'world',
+  default: 24, min: 10, max: 60, step: 1,
+})
+
+/** Full-thrust cold-gas burn duration (seconds) from a full tank. */
+export const cyberThrusterBurn = defineParam({
+  id: 'cyber.thrusterBurn', label: 'Cold-gas burn time (s)', group: 'Cyber', scope: 'world',
+  default: 2.5, min: 0.5, max: 8, step: 0.1,
+})
+
+/** Seconds to recharge the cold-gas tank on the ground (airborne recharges at 45% rate). */
+export const cyberThrusterRecharge = defineParam({
+  id: 'cyber.thrusterRecharge', label: 'Cold-gas recharge time (s)', group: 'Cyber', scope: 'world',
+  default: 4.5, min: 0.5, max: 15, step: 0.25,
+})
+
+/** Thrust-vector steering authority (WASD / arrows) while firing cold-gas thrusters. */
+export const cyberThrusterSteer = defineParam({
+  id: 'cyber.thrusterSteer', label: 'Cold-gas flight steering', group: 'Cyber', scope: 'world',
+  default: 1, min: 0, max: 2.5, step: 0.05,
+})
+
+/** Sealed stainless hull buoyancy over weight on water (> 1 floats cleanly at rest as a boat). */
+export const cyberWaterBuoyancy = defineParam({
+  id: 'cyber.waterBuoyancy', label: 'Boat buoyancy / weight', group: 'Cyber', scope: 'world',
+  default: 1.85, min: 0.5, max: 3.5, step: 0.05,
+})
+
+/** Wheel-paddle boat propulsion on water (m/s^2 at full throttle). */
+export const cyberWaterPaddle = defineParam({
+  id: 'cyber.waterPaddle', label: 'Boat water propulsion (m/s²)', group: 'Cyber', scope: 'world',
+  default: 7.5, min: 1, max: 20, step: 0.5,
+})
+
+/** Boat steering authority on water (steered wheel paddles + hull rudder). */
+export const cyberWaterSteer = defineParam({
+  id: 'cyber.waterSteer', label: 'Boat water steering', group: 'Cyber', scope: 'world',
+  default: 1.15, min: 0.2, max: 2.5, step: 0.05,
+})
