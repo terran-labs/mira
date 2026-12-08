@@ -28,7 +28,7 @@
  * builds nothing. Everything here that is not a node is plain maths, for the tests.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Fn, Loop, abs, clamp, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, select, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, Loop, clamp, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { PostTier } from './gate'
 import { lowSunAmount } from './gate'
 
@@ -294,9 +294,9 @@ export function godRayAddCpu(blurred: number, swing: number, share: number, fram
 export interface GodRayUniforms {
   /** Beam colour. */
   tint: N
-  /** Corona: inner gain, 1 / inner width, wide gain, 1 / wide width. */
+  /** Corona: inner gain, -1 / inner width, wide gain, -1 / wide width. */
   corona: N
-  /** Forward lobe: gain, 2g, 1 + g squared, (1 - g) cubed. */
+  /** Forward lobe: gain * (1 - g) cubed, 2g, 1 + g squared, (1 - g) cubed. */
   mie: N
   /** Cascade: fine step, coarse step, fine decay, coarse decay. */
   march: N
@@ -304,33 +304,47 @@ export interface GodRayUniforms {
   light: N
   /** Streak amount, cloud power, angular spread, lift. */
   shape: N
+  /** Precomputed scalars: fine blur invWeight, coarse blur invWeight, tint luminance, 1 / ceiling. */
+  norm: N
 }
 
 export function createGodRayUniforms(): GodRayUniforms {
   return {
-    tint: uniform(new Vector3(1, 0.9, 0.75)), corona: uniform(new Vector4(1, 30, 0.3, 6)), mie: uniform(new Vector4(0.1, 1.5, 1.6, 0.014)),
+    tint: uniform(new Vector3(1, 0.9, 0.75)), corona: uniform(new Vector4(1, -30, 0.3, -6)), mie: uniform(new Vector4(0.0014, 1.5, 1.6, 0.014)),
     march: uniform(new Vector4(0.005, 0.06, 0.99, 0.9)), light: uniform(new Vector4(0, 0, 0.5, 1.5)), shape: uniform(new Vector4(1, 1.5, 0.03, 0.5)),
+    norm: uniform(new Vector4(1 / 12, 1 / 12, 0.9102, 1 / 1.5)),
   }
 }
 
 let _cascadeTaps = -1, _cascadeLen = NaN, _cascadeFalloff = NaN
 let _cascadeFineStep = 0, _cascadeCoarseStep = 0, _cascadeFineDecay = 1, _cascadeCoarseDecay = 1
+let _cascadeFineInv = 1 / 12, _cascadeCoarseInv = 1 / 12
+
+const cascadeInvWeight = (decay: number, taps: number): number => {
+  const n = Math.max(1, taps)
+  const oneMinus = 1 - decay
+  return Math.abs(oneMinus) > 1e-5 ? oneMinus / Math.max(1 - Math.pow(decay, n), 1e-6) : 1 / n
+}
 
 /** Write a frame's numbers. `taps` is the built graph's (godRayTaps of its tier). */
 export function writeGodRayFrame(u: GodRayUniforms, frame: GodRayFrame, taps: number): void {
-  ;(u.tint.value as Vector3).set(frame.tint[0], frame.tint[1], frame.tint[2])
-  ;(u.corona.value as Vector4).set(frame.core[0], 1 / frame.core[1], frame.wide[0], 1 / frame.wide[1])
-  const g = frame.mie[1]
-  ;(u.mie.value as Vector4).set(frame.mie[0], 2 * g, 1 + g * g, (1 - g) ** 3)
+  const t0 = frame.tint[0], t1 = frame.tint[1], t2 = frame.tint[2]
+  ;(u.tint.value as Vector3).set(t0, t1, t2)
+  ;(u.corona.value as Vector4).set(frame.core[0], -1 / frame.core[1], frame.wide[0], -1 / frame.wide[1])
+  const g = frame.mie[1], oneMinusG = 1 - g, gCube = oneMinusG * oneMinusG * oneMinusG
+  ;(u.mie.value as Vector4).set(frame.mie[0] * gCube, 2 * g, 1 + g * g, gCube)
   if (taps !== _cascadeTaps || frame.length !== _cascadeLen || frame.falloff !== _cascadeFalloff) {
     const cascade = godRayCascade(taps, frame.length, frame.falloff)
     _cascadeTaps = taps; _cascadeLen = frame.length; _cascadeFalloff = frame.falloff
     _cascadeFineStep = cascade.fineStep; _cascadeCoarseStep = cascade.coarseStep
     _cascadeFineDecay = cascade.fineDecay; _cascadeCoarseDecay = cascade.coarseDecay
+    _cascadeFineInv = cascadeInvWeight(cascade.fineDecay, taps)
+    _cascadeCoarseInv = cascadeInvWeight(cascade.coarseDecay, taps)
   }
   ;(u.march.value as Vector4).set(_cascadeFineStep, _cascadeCoarseStep, _cascadeFineDecay, _cascadeCoarseDecay)
   ;(u.light.value as Vector4).set(frame.strength, frame.shade, frame.warm, frame.cap)
   ;(u.shape.value as Vector4).set(frame.streak, frame.cloudPower, frame.spread, frame.lift)
+  ;(u.norm.value as Vector4).set(_cascadeFineInv, _cascadeCoarseInv, 0.2126 * t0 + 0.7152 * t1 + 0.0722 * t2, 1 / frame.cap)
 }
 
 /** How open a pixel is past a cloud of this opacity (a node of `cloudTransmittance`). */
@@ -342,11 +356,11 @@ export function godRayCloudOpen(opacity: N, g: GodRayUniforms): N {
 export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
   // Small angles: the chord is the angle, without acos.
   const cosVal = cosAngle.toVar()
-  const negAngle = sqrt(max(float(1).sub(cosVal), 0).mul(2)).negate().toVar()
+  const angle = sqrt(max(float(1).sub(cosVal), 0).mul(2)).toVar()
   const invSqrtDen = inverseSqrt(max(g.mie.z.sub(g.mie.y.mul(cosVal)), 1e-6)).toVar()
-  return g.corona.x.mul(exp(negAngle.mul(g.corona.y)))
-    .add(g.corona.z.mul(exp(negAngle.mul(g.corona.w))))
-    .add(g.mie.x.mul(g.mie.w).mul(invSqrtDen).mul(invSqrtDen).mul(invSqrtDen))
+  return g.corona.x.mul(exp(angle.mul(g.corona.y)))
+    .add(g.corona.z.mul(exp(angle.mul(g.corona.w))))
+    .add(g.mie.x.mul(invSqrtDen).mul(invSqrtDen).mul(invSqrtDen))
 }
 
 /**
@@ -357,7 +371,7 @@ export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
  * `spread` radians either way in an order that differs per pixel, so a beam is feathered
  * across its width as well as along it.
  */
-export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, taps: number, aspect: N, spread: N | null): N {
+export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeight: N, taps: number, aspect: N, invAspect: N, spread: N | null): N {
   return Fn(() => {
     const p = uv().toVar()
     const toSun = sunUv.sub(p).toVar()
@@ -368,7 +382,7 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, taps: nu
     if (spread) {
       // Square to the way to the sun, on a screen that is not square: a turn of one radian,
       // pre-scaled by angular spread outside the tap loop.
-      const turnSpread = vec2(toSun.y.negate().div(aspect), toSun.x.mul(aspect)).mul(spread).toVar()
+      const turnSpread = vec2(toSun.y.negate().mul(invAspect), toSun.x.mul(aspect)).mul(spread).toVar()
       // The golden ratio spreads the taps' turns evenly; the pixel's noise shifts the whole set.
       const sidePhase = noise.toVar()
       const left = float(1).toVar()
@@ -390,9 +404,7 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, taps: nu
         w.mulAssign(decay)
       })
     }
-    const oneMinusDecay = float(1).sub(decay).toVar()
-    const inv = select(abs(oneMinusDecay).greaterThan(1e-5), oneMinusDecay.div(max(float(1).sub(w), 1e-6)), float(1 / taps))
-    return vec4(sum.mul(inv), 0, 1)
+    return vec4(sum.mul(invWeight), 0, 1)
   })()
 }
 
@@ -416,8 +428,8 @@ export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle:
   const warm = x.mul(g.light.z).toVar()
   // The shoulder, on the exposed brightness the two add together: never more than the ceiling,
   // however bright the source or the pixel.
-  const added = dot(colour, lum).mul(exposure).mul(lift).add(dot(g.tint, lum).mul(warm))
-  const rolled = float(1).div(added.div(g.light.w).add(1))
+  const added = dot(colour, lum).mul(exposure).mul(lift).add(g.norm.z.mul(warm))
+  const rolled = float(1).div(added.mul(g.norm.w).add(1))
   // Air whose way to the sun is shut is a little darker, most toward the sun.
   const nearT = clamp(cosVal.sub(0.35).mul(INV_NEAR_SPAN), 0, 1).toVar()
   const near = nearT.mul(nearT).mul(float(3).sub(nearT.mul(2)))

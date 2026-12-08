@@ -1818,7 +1818,7 @@ export class PostChain {
       // Reworked: two radial blurs toward the sun at a quarter of the frame, the second reading
       // the first, so taps squared evenly spaced samples shape each beam (godRays.ts).
       const raysFirst: N = shaftRework
-        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, taps, u.aspect, null), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType })
+        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType })
         : null
       if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
       // How open the way to the sun is, judged near the sun: the march averages the mask's
@@ -1860,7 +1860,7 @@ export class PostChain {
         return vec4(open.mul(open), edged, 0, 1)
       })
       const raysTex: N = shaftRework
-        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, taps, u.aspect, this.godRays.shape.z), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType })
+        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType })
         : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25 })
       disposables.push(raysTex)
       raysRef = raysTex
