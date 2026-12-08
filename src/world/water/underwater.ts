@@ -199,9 +199,19 @@ export class Underwater {
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level and past 160 m.
           // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
           If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)), () => {
-            const distance = distSq.sqrt()
             // The focus is lost with depth (waterEffectsMath.ts causticDepthFade): exactly none by CAUSTIC_FADE_TO.
-            const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(invHermite(below, CAUSTIC_FADE_TO, 1 / (CAUSTIC_FADE_TO - CAUSTIC_FADE_FROM))).mul(invHermite(distance, 160, 1 / 120))
+            // Guard shallow smoothstep (division), deep fade, and far distance sqrt + Hermite to their active bands.
+            const near = exp(below.mul(-0.07)).toVar()
+            const depthTop = mix(causticDepth.x, causticDepth.y, here).toVar()
+            If(below.lessThan(depthTop), () => {
+              near.mulAssign(smoothstep(0.05, depthTop, below))
+            })
+            If(below.greaterThan(CAUSTIC_FADE_FROM), () => {
+              near.mulAssign(invHermite(below, CAUSTIC_FADE_TO, 1 / (CAUSTIC_FADE_TO - CAUSTIC_FADE_FROM)))
+            })
+            If(distSq.greaterThan(1600), () => {
+              near.mulAssign(invHermite(distSq.sqrt(), 160, 1 / 120))
+            })
             const nearGain = near.mul(causticGain).toVar()
             If(nearGain.greaterThan(0.002), () => {
               const flatN = dpx.cross(dpy).toVar()
