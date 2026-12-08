@@ -1004,7 +1004,7 @@ export class AlienSkyMesh extends Mesh {
               })
             })
             const tailContrib = float(0.0).toVar()
-            const alongFrac = along.mul(invTailLen).toVar()
+            const alongFrac = along.mul(invTailLen).toVar() as N
             If(along.greaterThan(-0.002).and(alongFrac.lessThan(1.0)), () => {
               const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
               const tLo = float(1.0).toVar()
