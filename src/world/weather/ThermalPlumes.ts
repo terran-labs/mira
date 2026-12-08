@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, clamp, float, max, min, uniform, uv } from 'three/tsl'
+import { Fn, If, abs, dot, float, max, min, mix, normalView, positionViewDirection, smoothstep, uniform, uv, vec3 } from 'three/tsl'
 import { defineParam, localizedThermals, worldSeed } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
@@ -77,9 +77,6 @@ for (let i = 0; i < 8; i++) {
   BUB_RADIUS[i] = (1 + (i % 4)) * 0.75
   BUB_WSCALE[i] = 0.12 + (i % 3) * 0.09
 }
-const INV_CORE_R = 1 / 0.3
-const INV_RAY_W = 1 / 0.045
-const INV_WISP_SPAN = 1 / 0.48
 export class ThermalPlumes implements System {
   private time = 0
   private readonly calibrated = uniform(0)
@@ -91,8 +88,18 @@ export class ThermalPlumes implements System {
   private readonly tint = new THREE.Color()
   private readonly bubbles = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1, 12, 8),
-    new THREE.MeshStandardNodeMaterial({ color: 0xb6d9d0, metalness: 0.05, roughness: 0.16,
-      transparent: true, opacity: 0.32, depthWrite: false }),
+    (() => {
+      const mat = new THREE.MeshBasicNodeMaterial({
+        color: 0xb6d9d0, transparent: true, opacity: 0.32, depthWrite: false,
+      })
+      // Crisp glassy Fresnel rim + soft top sheen; routes through lightweight fxFog instead of full PBR/caustics/Mire.
+      const ndv = abs(dot(normalView, positionViewDirection)).clamp(0, 1)
+      const rim = float(1).sub(ndv)
+      const fresnel = rim.mul(rim)
+      mat.colorNode = mix(vec3(0.55, 0.78, 0.74), vec3(0.92, 0.99, 0.98), fresnel.mul(0.75).add(normalView.y.max(0).mul(0.25)))
+      mat.opacityNode = float(0.16).add(fresnel.mul(0.38))
+      return mat
+    })(),
     12 * 8,
   )
   private readonly point = new THREE.Object3D()
@@ -108,30 +115,15 @@ export class ThermalPlumes implements System {
           // A sparkle: a crisp core, a soft halo that is gone before the quad's edge, and four
           // fine rays, as a point of light has through an eye or a lens.
           const d = d2.sqrt().mul(2).toVar()
-          const core = float(0).toVar()
-          // Core covers only d < 0.3 (~9% of disc area): skip core Hermite across the outer 91%.
-          If(d.lessThan(0.3), () => {
-            const tc = d.mul(INV_CORE_R).toVar()
-            core.assign(float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2)))))
-          })
+          const core = float(1).sub(smoothstep(0, 0.3, d))
           const fade = float(1).sub(d).toVar()
           const fade2 = fade.mul(fade).toVar()
           const halo = fade2.mul(fade).mul(0.07)
-          const cross = min(abs(local.x), abs(local.y)).toVar()
-          const ray = float(0).toVar()
-          // Cross arms cover min(|x|, |y|) < 0.045 (~18% of disc): skip ray Hermite elsewhere.
-          If(cross.lessThan(0.045), () => {
-            const tr = cross.mul(INV_RAY_W).toVar()
-            ray.assign(float(1).sub(tr.mul(tr).mul(float(3).sub(tr.mul(2)))).mul(fade2).mul(0.45))
-          })
+          const cross = min(abs(local.x), abs(local.y))
+          const ray = float(1).sub(smoothstep(0, 0.045, cross)).mul(fade2).mul(0.45)
           out.assign(max(core, ray).add(halo).mul(this.plumeGain))
         }).Else(() => {
-          If(d2.lessThanEqual(0.0004), () => {
-            out.assign(this.plumeGain)
-          }).Else(() => {
-            const tw = clamp(d2.sqrt().sub(0.02).mul(INV_WISP_SPAN), 0, 1).toVar()
-            out.assign(float(1).sub(tw.mul(tw).mul(float(3).sub(tw.mul(2)))).mul(this.plumeGain))
-          })
+          out.assign(float(1).sub(smoothstep(0.02, 0.5, d2.sqrt())).mul(this.plumeGain))
         })
       })
       return out

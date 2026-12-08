@@ -323,11 +323,11 @@ export class Underwater {
     })
     this.fogNode = Fn((builder) => {
       const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
-      // Lightweight distance haze + underwater extinction for transparent unlit sprites, beams, glows,
-      // motes, spray, and foam: avoids compiling 55 KB of seabed caustics, Mire vents, fog banks,
-      // orbital terminator, and planetary aerial scattering into ~55 FX shaders, and keeps additive
-      // effects from blending opaque fog colour onto glowing quads.
-      if (mat?.transparent && (mat.isSpriteNodeMaterial || mat.isMeshBasicNodeMaterial || mat.isMeshBasicMaterial || mat.isPointsNodeMaterial)) {
+      // Lightweight distance haze + underwater extinction for unlit sprites, beams, glows,
+      // motes, spray, foam, and bubbles: avoids compiling 50+ KB of seabed caustics, Mire vents,
+      // fog banks, orbital terminator, and planetary aerial scattering into unlit FX shaders, and
+      // keeps additive effects from blending opaque fog colour onto glowing quads.
+      if (mat && (mat.isSpriteNodeMaterial || mat.isMeshBasicNodeMaterial || mat.isMeshBasicMaterial || mat.isPointsNodeMaterial)) {
         const dist = positionView.dot(positionView).max(1e-8).sqrt().toVar()
         const fx = fogLayersOf(this.savedFog)?.fxFog
         const airKeep = fx
