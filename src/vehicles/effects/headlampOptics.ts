@@ -40,6 +40,7 @@ import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurfac
 import { hotExposureNode } from '../skins/hotExposure'
 import type { LampPose } from './lamps'
 import { headlightFadeIn, headlightFadeOut } from './headlights'
+import { uploadChanged } from '../../fx/updateRanges'
 
 export { headlampGlare, headlampGlow, headlampOptics, headlampScintillation }
 
@@ -461,12 +462,10 @@ const hidden = new T.Matrix4().makeScale(0, 0, 0)
 const world = new T.Matrix4(), worldQuat = new T.Quaternion(), lampQuat = new T.Quaternion()
 const at = new T.Vector3(), toEye = new T.Vector3(), aimLocal = new T.Vector3(), aimWorld = new T.Vector3(), scale = new T.Vector3(), glareAt = new T.Vector3()
 
+/** Upload the first `n` slots of a batch, each attribute only if it changed (fx/updateRanges.ts uploadChanged). */
 function uploadBatch(mesh: T.InstancedMesh, attrs: readonly T.InstancedBufferAttribute[], n: number): void {
-  mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, n * 16); mesh.instanceMatrix.needsUpdate = true
-  for (let i = 0; i < attrs.length; i++) {
-    const a = attrs[i]
-    a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true
-  }
+  uploadChanged(mesh.instanceMatrix, n)
+  for (let i = 0; i < attrs.length; i++) uploadChanged(attrs[i], n)
 }
 
 /** Every vehicle's lamps: the instanced draws and what is written to them each frame. */

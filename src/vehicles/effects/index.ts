@@ -12,6 +12,7 @@ import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
 import {farHalfWanted,hasWaterSplit,mayHaveWaterSplit} from '../../world/water/sideOfSurface'
 import {readInstancedHeights} from '../../world/water/heightEnvelope'
+import {uploadChanged} from '../../fx/updateRanges'
 import {hazeNow} from '../../world/weather/fog'
 import {activeFogBanks} from '../../world/weather/fogBanks'
 /** The beam's colour (the spot lights', effects/index.ts). */
@@ -141,7 +142,7 @@ class EffectWorld implements System {
     // Written once per frame, like the cones and headlamps: every pass that draws the batch fired
     // this, and each rewrote every vehicle's lamps. The instances are in world space, so a second
     // camera in the same frame reads the same matrices.
-    this.lamps.onBeforeRender=()=>{const frame=game.frames??0;if(frame===this.lampBatchFrame)return;this.lampBatchFrame=frame;this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));const night=headlightLevel(game.scene),bright=headlightBrightness.value;let index=0;const list=this.vehicleList;for(let i=0;i<list.length;i++)index=list[i].writeLamps(this.lamps,index,night,bright);if(index===0&&!this.lampsActive)return;hideUnusedLamps(this.lamps,index);this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
+    this.lamps.onBeforeRender=()=>{const frame=game.frames??0;if(frame===this.lampBatchFrame)return;this.lampBatchFrame=frame;this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));const night=headlightLevel(game.scene),bright=headlightBrightness.value;let index=0;const list=this.vehicleList;for(let i=0;i<list.length;i++)index=list[i].writeLamps(this.lamps,index,night,bright);if(index===0&&!this.lampsActive)return;hideUnusedLamps(this.lamps,index);this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);uploadChanged(this.lamps.instanceMatrix,n);if(this.lamps.instanceColor)uploadChanged(this.lamps.instanceColor,n)}
     game.scene.add(this.lamps,this.marks.mesh,this.trails.mesh);this.rebudget();game.scene.userData.vehicleEffects=this.stats
     // Headlight cones in mist (cones.ts): every vehicle's front lamps, lit by the haze round them.
     this.coneHaze=createConeHaze()
@@ -200,8 +201,8 @@ class EffectWorld implements System {
         if(this.conesActive){
           hideUnusedCones(this.cones,0);this.conesActive=false
           const n=Math.max(1,this.cones.count)
-          this.cones.instanceMatrix.clearUpdateRanges();this.cones.instanceMatrix.addUpdateRange(0,n*16);this.cones.instanceMatrix.needsUpdate=true
-          if(this.cones.instanceColor){this.cones.instanceColor.clearUpdateRanges();this.cones.instanceColor.addUpdateRange(0,n*3);this.cones.instanceColor.needsUpdate=true}
+          uploadChanged(this.cones.instanceMatrix,n)
+          if(this.cones.instanceColor)uploadChanged(this.cones.instanceColor,n)
         }
         return
       }
@@ -221,12 +222,13 @@ class EffectWorld implements System {
       if(index===0&&!this.conesActive)return
       this.conesActive=index>0
       const n=Math.max(1,this.cones.count)
-      this.cones.instanceMatrix.clearUpdateRanges();this.cones.instanceMatrix.addUpdateRange(0,n*16);this.cones.instanceMatrix.needsUpdate=true
-      if(this.cones.instanceColor){this.cones.instanceColor.clearUpdateRanges();this.cones.instanceColor.addUpdateRange(0,n*3);this.cones.instanceColor.needsUpdate=true}
+      // Each only if it changed: most beams hold their colour and water state (fx/updateRanges.ts uploadChanged).
+      uploadChanged(this.cones.instanceMatrix,n)
+      if(this.cones.instanceColor)uploadChanged(this.cones.instanceColor,n)
       const lampEye=this.cones.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute | undefined
-      if(lampEye){lampEye.clearUpdateRanges();lampEye.addUpdateRange(0,n*4);lampEye.needsUpdate=true}
+      if(lampEye)uploadChanged(lampEye,n)
       const lampWater=this.cones.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
-      if(lampWater){lampWater.clearUpdateRanges();lampWater.addUpdateRange(0,n*lampWater.itemSize);lampWater.needsUpdate=true}
+      if(lampWater)uploadChanged(lampWater,n)
   }
   /** The heights the beams written last frame span, for their far half (sideOfSurface.ts farHalfWanted). */
   private readonly coneExtent={read:(out:{min:number;max:number;empty:boolean})=>readInstancedHeights(this.cones,this.cones.count,out)}

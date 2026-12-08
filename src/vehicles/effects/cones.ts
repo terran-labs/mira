@@ -304,8 +304,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
       mesh.setMatrixAt(index, hidden)
       mesh.setColorAt(index, zeroColour)
     }
-    lampEye.needsUpdate = true
-    if (lampWater) lampWater.needsUpdate = true
+    // Uploaded by the caller once every vehicle's cones are written (effects/index.ts writeConeBatch).
     return index
   }
   const se = scratch.elements
@@ -354,8 +353,6 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     // it, pixel by pixel, when the volume is looked up. And a real beam carries well past the simulated one.
     addFroxelLamp(pe[12], pe[13], pe[14], se[8] * il, se[9] * il, se[10] * il, pose.reach * boost.reach * LAMP_REACH_SCALE, slope, colour.r * light, colour.g * light, colour.b * light)
   }
-  lampEye.needsUpdate = true
-  if (lampWater) lampWater.needsUpdate = true
   return index
 }
 

@@ -31,3 +31,48 @@ export function markRange(attribute: RangedAttribute, start: number, count: numb
   }
   attribute.addUpdateRange(start, count)
 }
+
+/** A buffer attribute uploaded as a prefix each frame. */
+export interface PrefixAttribute extends RangedAttribute {
+  readonly array: ArrayBufferView
+  readonly itemSize: number
+  clearUpdateRanges(): void
+  needsUpdate: boolean
+}
+
+/** What an attribute last sent: its words, and how many from the start the GPU holds as these. */
+interface Sent { view: Uint32Array; copy: Uint32Array; valid: number }
+const sentBy = new WeakMap<object, Sent>()
+
+/**
+ * Upload the first `count` items of `attribute`, unless they are word for word what it last
+ * uploaded (all of its uploads made here): then the GPU already holds them and nothing is sent.
+ * A lamp batch rewrites every slot each frame though most lamps' aim and colour hold still: on
+ * Archipelago at Cinematic with 9 bots, 4.3 of the lamp and cone uploads a frame were repeats.
+ * Compared as bit patterns, so a NaN repeats and a negative zero does not. Returns whether it uploads.
+ */
+export function uploadChanged(attribute: PrefixAttribute, count: number): boolean {
+  const len = count * attribute.itemSize, array = attribute.array
+  const words = array instanceof Float32Array || array instanceof Uint32Array || array instanceof Int32Array
+  let sent = words ? sentBy.get(attribute) : undefined
+  if (sent && sent.view.buffer !== array.buffer) sent = undefined
+  if (sent && len <= sent.valid) {
+    const v = sent.view, c = sent.copy
+    let same = true
+    for (let i = 0; i < len; i++) if (v[i] !== c[i]) { same = false; break }
+    if (same) return false
+  }
+  attribute.clearUpdateRanges()
+  attribute.addUpdateRange(0, len)
+  attribute.needsUpdate = true
+  if (words) {
+    if (!sent) {
+      const view = new Uint32Array(array.buffer, array.byteOffset, array.byteLength >> 2)
+      sentBy.set(attribute, sent = { view, copy: new Uint32Array(view.length), valid: 0 })
+    }
+    sent.copy.set(sent.view.subarray(0, len))
+    // What lies past this upload is still what the GPU was last sent.
+    if (len > sent.valid) sent.valid = len
+  }
+  return true
+}
