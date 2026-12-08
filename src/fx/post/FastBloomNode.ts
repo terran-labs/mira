@@ -26,7 +26,7 @@ import {
 } from 'three/webgpu'
 import {
   Fn,
-  clamp,
+  If,
   context,
   float,
   luminance,
@@ -218,12 +218,20 @@ export class FastBloomNode extends Node {
 
     // Pass 1: Luminance high-pass matching BloomNode's soft-knee threshold.
     // Clamp negative HDR noise once here so all 6 downstream convex Dual-Kawase passes stay non-negative without per-pass max().
+    // Skip Hermite and vec3 scaling on dark pixels (v <= threshold) and bright pixels (v >= threshold + smoothWidth).
     const brightFn = Fn(() => {
+      const out = vec3(0).toVar()
       const c = max(this.inputNode.rgb, vec3(0)).toVar()
-      const v = luminance(c)
-      const t = clamp(v.sub(this.threshold).mul(this._invSmooth), 0, 1).toVar()
-      const alpha = t.mul(t).mul(float(3).sub(t.mul(2)))
-      return vec4(c.mul(alpha), 1)
+      const v = luminance(c).toVar()
+      If(v.greaterThan(this.threshold), () => {
+        If(v.lessThan(this.threshold.add(this.smoothWidth)), () => {
+          const t = v.sub(this.threshold).mul(this._invSmooth).toVar()
+          out.assign(c.mul(t.mul(t).mul(float(3).sub(t.mul(2)))))
+        }).Else(() => {
+          out.assign(c)
+        })
+      })
+      return vec4(out, 1)
     })
     const brightMat = new NodeMaterial()
     if (sharedContext) brightMat.contextNode = sharedContext

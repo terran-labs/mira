@@ -10,8 +10,8 @@ type N = any
  * footprint. Both partial-resolution targets are reused until the viewport changes. */
 export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScale?: N) {
   const points = viewport.xy.max(vec2(1))
-  const size = widthScale ? points.div(widthScale) : points
-  const invSize = vec2(1).div(size)
+  // 1 / (points / widthScale) === widthScale / points: eliminates one vec2 division per pixel in both blur passes.
+  const invSize = (widthScale ? vec2(widthScale) : vec2(1)).div(points)
   function pass(sample: (at: N) => N, horizontalAxis: boolean) {
     let value: N = null
     const uvCur = uv().toVar()

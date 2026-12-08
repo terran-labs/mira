@@ -185,8 +185,12 @@ export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
       // Skip acos(), exp(), and all hashes inside the sun core (angle < 0.012) or outside the burst cone.
       If(cosA.greaterThan(b.cosCutoff).and(cosA.lessThan(0.99993)), () => {
         const angle = acos(cosA).toVar()
-        const coreT = clamp(angle.sub(BURST_CORE).mul(1 / (BURST_CORE * 3)), 0, 1).toVar()
-        const coreFade = coreT.mul(coreT).mul(float(3).sub(coreT.mul(2)))
+        // Beyond BURST_CORE * 4 (0.048 rad, >99% of the burst cone), coreFade == 1: skip Hermite.
+        const coreFade = float(1).toVar()
+        If(angle.lessThan(BURST_CORE * 4), () => {
+          const coreT = clamp(angle.sub(BURST_CORE).mul(1 / (BURST_CORE * 3)), 0, 1).toVar()
+          coreFade.assign(coreT.mul(coreT).mul(float(3).sub(coreT.mul(2))))
+        })
         const reach = coreFade.mul(exp(angle.mul(b.negInvReach))).toVar()
         If(reach.greaterThan(0.001), () => {
           const around = vec2(dot(r, b.across), dot(r, b.up)).toVar()
