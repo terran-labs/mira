@@ -27,7 +27,7 @@ function body(id: string, yaw = 0, y = 0, radius = .008, kind = 'neighbour') {
   const d = new Vector3(Math.sin(yaw), y, -Math.cos(yaw)).normalize()
   return { id, kind, radius, direction: d.toArray() }
 }
-function fixture() {
+function fixture(railBounds?: () => DOMRect | undefined) {
   const host = new ElementStub(), canvas = new ElementStub()
   const doc = Object.assign(new EventTarget(), {
     createElement: () => new ElementStub(), pointerLockElement: canvas as ElementStub | null,
@@ -43,7 +43,7 @@ function fixture() {
   const frame: SkyPlanetTooltipFrame = { camera, size: 2000, limbY: -.005, submerged: false,
     bodies: [body('desert')], heightAt }
   const tip = new SkyPlanetTooltip(host as unknown as HTMLElement, canvas as unknown as HTMLCanvasElement,
-    id => id === 'desert~2' ? 'Aster' : undefined)
+    id => id === 'desert~2' ? 'Aster' : undefined, railBounds)
   return { tip, frame, camera, doc, hover, canvas, host, heightAt, tick: (t: number) => tip.update(frame, t),
     box: () => host.children[0], visible: () => !!host.children[0]?.classList.has('is-visible') && !host.children[0].hidden,
     pointer: (x: number, y: number) => canvas.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: x, clientY: y, pointerType: 'mouse' })) }
@@ -63,6 +63,29 @@ it('reticle picks the closest angular centre, shows the twin’s own title and t
   expect(facts.children[3].textContent).toBe(desert.facts.find(fact => fact.key === 'temperature')!.value)
   const [x, y] = f.box().style.transform.match(/-?\d+(?=px)/g)!.map(Number)
   expect(Math.hypot(Math.max(x - 410, 410 - x - 224, 0), Math.max(y - 280, 280 - y - 130, 0))).toBeGreaterThanOrEqual(36)
+})
+
+it('places all 224 pixels clear of the live Game rail, then reclaims space when it narrows or closes', () => {
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, right: left + width, bottom: top + height, width, height }) as DOMRect
+  let rail: DOMRect | undefined = rect(1060, 32, 360, 850)
+  const bounds = vi.fn(() => rail)
+  const f = fixture(bounds)
+  f.canvas.getBoundingClientRect = () => rect(0, 0, 1440, 900)
+  f.camera.aspect = 1440 / 900; f.camera.updateProjectionMatrix()
+  f.frame.bodies = [body('alpine', Math.atan((820 - 720) / 450 * Math.tan(Math.PI / 6)))]
+  f.doc.pointerLockElement = null; f.pointer(820, 450)
+  f.tick(0); expect(bounds).not.toHaveBeenCalled()
+  f.tick(260); expect(f.visible()).toBe(true)
+  const position = () => f.box().style.transform.match(/-?\d+(?=px)/g)!.map(Number)
+  const [x, y] = position()
+  expect(x + 224).toBeLessThan(820)
+  expect(Math.hypot(Math.max(x - 720, 720 - x - 224, 0), Math.max(y - 450, 450 - y - 130, 0))).toBeGreaterThanOrEqual(36)
+  rail = rect(1240, 32, 180, 850); f.tick(261)
+  expect(position()[0]).toBeGreaterThan(820)
+  rail = undefined; f.tick(262); expect(position()[0]).toBeGreaterThan(820)
+  // A short panel below the card must not reserve a whole column.
+  rail = rect(1060, 680, 360, 180); f.tick(263); expect(position()[0]).toBeGreaterThan(820)
 })
 
 it('requires actual unlocked hover over the canvas and immediately clears on UI entry and blocking', () => {

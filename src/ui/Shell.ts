@@ -1230,7 +1230,7 @@ export class Shell implements System {
     this.skyTooltip ??= new SkyPlanetTooltip(this.element, this.game.canvas, id => {
       const world = this.galaxyWorlds.find(w => w.id === id)
       return world && !world.forming ? planetLabelText(world).name : undefined
-    })
+    }, () => this.inspector.open ? this.inspector.element.getBoundingClientRect() : undefined)
     this.skyTooltip.update(this.skyTooltipFrame, now)
   }
 

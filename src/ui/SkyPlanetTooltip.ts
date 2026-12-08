@@ -1,7 +1,7 @@
 import { Vector3, type PerspectiveCamera } from 'three/webgpu'
 import { curveDrop } from '../world/curve'
 import { planetCardById, type PlanetCard } from '../world/planetFacts'
-import { placePlanetCard } from './galaxy/PlanetTooltip'
+import { CARD_GAP, CARD_MARGIN, placePlanetCard, type CardPlace } from './galaxy/PlanetTooltip'
 import './sky-planet-tooltip.css'
 
 interface SkyBody {
@@ -48,6 +48,35 @@ function behindRidge(frame: SkyPlanetTooltipFrame, eye: Vector3, body: SkyBody) 
   return false
 }
 
+/** Only reconsider the normal Galaxy placement when the Game panel actually covers it. */
+function clearRail(at: { x: number; y: number }, disc: CardPlace, canvas: DOMRect,
+  size: { width: number; height: number }, rail: DOMRect): boolean {
+  const { width, height } = size
+  const left = rail.left - canvas.left, right = rail.right - canvas.left
+  const top = rail.top - canvas.top, bottom = rail.bottom - canvas.top
+  const clear = (x: number, y: number) => x + width <= left - CARD_MARGIN || x >= right + CARD_MARGIN ||
+    y + height <= top - CARD_MARGIN || y >= bottom + CARD_MARGIN
+  if (!rail.width || !rail.height || clear(at.x, at.y)) return true
+  const maxX = canvas.width - width - CARD_MARGIN, maxY = canvas.height - height - CARD_MARGIN
+  const distance = (x: number, y: number, px: number, py: number) =>
+    Math.hypot(Math.max(x - px, px - x - width, 0), Math.max(y - py, py - y - height, 0))
+  // Prefer the other side of the disc. On compact screens also try above or below the rail.
+  for (const px of [disc.x - disc.radius - CARD_GAP - width, disc.x + disc.radius + CARD_GAP, at.x, disc.x - width / 2]) {
+    const x = Math.max(CARD_MARGIN, Math.min(maxX, px))
+    for (const py of [at.y, canvas.height / 2 - 36 - height, canvas.height / 2 + 36,
+      disc.y - disc.radius - CARD_GAP - height, disc.y + disc.radius + CARD_GAP,
+      top - CARD_MARGIN - height, bottom + CARD_MARGIN]) {
+      const y = Math.max(CARD_MARGIN, Math.min(maxY, py))
+      if (x <= maxX && y <= maxY && clear(x, y) && distance(x, y, disc.x, disc.y) >= disc.radius &&
+          distance(x, y, canvas.width / 2, canvas.height / 2) >= 36) {
+        at.x = x; at.y = y
+        return true
+      }
+    }
+  }
+  return false
+}
+
 export class SkyPlanetTooltip {
   private readonly ray = new Vector3()
   private readonly eye = new Vector3()
@@ -67,7 +96,7 @@ export class SkyPlanetTooltip {
   private readonly abort = new AbortController()
 
   constructor(private readonly host: HTMLElement, private readonly canvas: HTMLCanvasElement,
-    private readonly nameOf?: (id: string) => string | undefined) {
+    private readonly nameOf?: (id: string) => string | undefined, private readonly railBounds?: () => DOMRect | undefined) {
     const passive = { signal: this.abort.signal, passive: true }
     canvas.addEventListener('pointermove', e => {
       if (!this.hover.matches || e.pointerType === 'touch' || document.pointerLockElement) return
@@ -139,6 +168,8 @@ export class SkyPlanetTooltip {
     place.x = cx; place.y = cy; place.radius = clearance
     size.width = width; size.height = height
     const at = placePlanetCard(place, rect, size)
+    const rail = this.railBounds?.()
+    if (rail && !clearRail(at, place, rect, size, rail)) { this.hide(); return }
     const x = Math.round(at.x + rect.left), y = Math.round(at.y + rect.top)
     if (x !== this.left || y !== this.top) {
       box.style.transform = `translate3d(${x}px,${y}px,0)`
