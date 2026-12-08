@@ -22,9 +22,8 @@
  *  - LOOK UP. The post chain reads the second atlas at each pixel's distance and adds the
  *    light, faded to nothing over the last fifth of the volume's depth.
  *
- * What is not here (stage 2b, issue 403 stays open): the sun's shafts stay with the march
- * (volumetricFog.ts), transparent things do not read the volume, and the scene's own fog
- * stays in its materials. The volume adds light only; it hides nothing.
+ * With directional lighting enabled, the same cells also scatter the sky and the shadowed
+ * sun or moon. Only additional mist attenuates the composite; material fog keeps its extinction.
  *
  * Costs: two small draws a frame and two half-float atlases (three targets with the history).
  * Off (post.froxelFog 0, or a level whose post.froxelSlices is 0) nothing is built or drawn.
@@ -36,14 +35,17 @@ import {
 } from 'three/webgpu'
 import {
   Break, Fn, If, Loop, acos, clamp, dot, exp, float, floor, fract, getViewPosition, int, inverseSqrt, log, max, min, mix, texture,
-  uniform, uniformArray, uv, vec2, vec3, vec4,
+  smoothstep, uniform, uniformArray, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { hazeNow } from '../../world/weather/fog'
+import { atmosphereValue } from '../../world/weather/params'
 import type { FogBanksInput } from '../../world/weather/fog'
 import { fogValleyFalloff } from '../../../shared/previewParams'
 import { FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_NEAR, LAMP_ROOT, LAMP_SPREAD_KEEP, type FroxelGrid } from './froxelGrid'
 import { froxelLampsNow } from './froxelLamps'
+import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
+export type { FroxelSunInputs } from './froxelSun'
 import { postFroxelLampGain, postFroxelLampForward } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -98,9 +100,11 @@ export class FroxelFogNode extends Node {
   private readonly hazeState = { density: 0, height: 70, sea: 0 }
   private readonly prevView = new Matrix4()
   private readonly prevProj = new Matrix4()
+  private readonly sun?: FroxelSun
 
-  constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined) {
+  constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs) {
     super('float')
+    if (sunlight) this.sun = new FroxelSun(sunlight)
     const opts = { depthBuffer: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping }
     const a = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts), b = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
     this.gathered = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
@@ -174,10 +178,22 @@ export class FroxelFogNode extends Node {
             If(w2.greaterThan(1e-5), () => { sigma.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(u.haze.w)))) })
           })
         }
+        let extra: N, lampDensity: N = sigma
+        if (this.sun) {
+          const endHeight = above.mul(this.sun.weatherInvHeight)
+          const startHeight = origin.y.sub(u.haze.z).max(0).mul(this.sun.weatherInvHeight)
+          const change = endHeight.sub(startHeight).toVar()
+          const endDensity = exp(endHeight.negate()).toVar()
+          const level = change.abs().lessThan(0.001).toVar()
+          const mean = level.select(endDensity, exp(startHeight.negate()).sub(endDensity).div(level.select(1, change)))
+          sigma.addAssign(this.sun.weatherSlope.mul(distance).mul(mean).mul(endDensity))
+          extra = this.mistAt(direction.y, centre).toVar()
+          lampDensity = sigma.add(extra).toVar()
+        }
         // The lamps' light scattered toward the eye. Each: nothing behind it or past its reach, brightest on
         // its axis, thinning as the beam widens (froxelGrid.ts lampShare is this, term for term).
         const light = vec3(0).toVar()
-        If(sigma.greaterThan(1e-7), () => {
+        If(lampDensity.greaterThan(1e-7), () => {
           Loop(FROXEL_LAMPS, ({ i }: { i: N }) => {
             If(float(i).greaterThanEqual(u.lampCount), () => { Break() })
             const place = this.lampPlaceU.element(i), aim = this.lampAimU.element(i)
@@ -200,7 +216,11 @@ export class FroxelFogNode extends Node {
             })
           })
         })
-        const fresh: N = vec4(light.mul(sigma).mul(u.gain), sigma).toVar()
+        let emission: N = light.mul(lampDensity).mul(u.gain)
+        if (this.sun) {
+          emission = emission.add(this.sun.scattering(world, direction, sigma.mul(this.reachWeight(centre)), extra, centre.mul(LOG_SPAN / g.slices)))
+        }
+        const fresh: N = vec4(emission, sigma).toVar()
         out.assign(fresh)
         // Where this cell was in the last frame's volume, and the blend with it.
         If(u.hasHistory.greaterThan(0.5), () => {
@@ -230,6 +250,25 @@ export class FroxelFogNode extends Node {
     })()
   }
 
+  private reachWeight(distance: N): N {
+    const reach = this.sun!.reach
+    return smoothstep(reach.mul(0.8), reach, distance).oneMinus()
+  }
+
+  /** Additional mist has its own scale height. Both passes evaluate it at the slab centre.
+   * The rationalized radial height avoids subtracting two large radii near sea level. */
+  private mistAt(vertical: N, distance: N): N {
+    const u = this.u, sun = this.sun!
+    const flatY = u.camPos.y.add(vertical.mul(distance)).toVar()
+    const height = float(flatY).toVar()
+    If(u.curve.x.greaterThan(0), () => {
+      const acrossSq = vertical.mul(vertical).oneMinus().max(0).mul(distance).mul(distance)
+      const radial = flatY.add(u.curve.y)
+      height.addAssign(acrossSq.div(radial.mul(radial).add(acrossSq).sqrt().add(radial).max(1)))
+    })
+    return sun.mist.mul(exp(height.sub(u.haze.z).max(0).negate().div(sun.height))).mul(this.reachWeight(distance))
+  }
+
   private gatherGraph(): N {
     const g = this.grid
     return Fn(() => {
@@ -237,6 +276,8 @@ export class FroxelFogNode extends Node {
       const { view, slice } = this.cell()
       If(slice.lessThan(g.slices - 0.5), () => {
         const gatheredLight = vec3(0).toVar(), through = float(1).toVar()
+        const extraDepth = this.sun ? float(0).toVar() : undefined
+        const vertical = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).y.toVar() : undefined
         const last = int(slice)
         Loop(g.slices, ({ i }: { i: N }) => {
           If(i.greaterThan(last), () => { Break() })
@@ -245,10 +286,22 @@ export class FroxelFogNode extends Node {
           // The slab's depth: the far end less the near, by the same exponential spacing.
           const near = float(FROXEL_NEAR).mul(exp(k.mul(LOG_SPAN / g.slices)))
           const depth = near.mul(Math.exp(LOG_SPAN / g.slices) - 1).toVar()
-          gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
-          through.mulAssign(exp(cell.a.mul(depth).negate()))
+          if (extraDepth) {
+            const extra = this.mistAt(vertical, near.mul(Math.exp(LOG_SPAN / (2 * g.slices)))).toVar()
+            extraDepth.addAssign(extra.mul(depth))
+            const extinction = cell.a.add(extra).toVar()
+            const transmit = exp(extinction.mul(depth).negate()).toVar()
+            // Integrate constant emission through the slab. For tiny optical depths,
+            // use the limiting slab length to avoid cancellation in 1-exp(-tau).
+            const length = extinction.mul(depth).lessThan(0.001).select(depth, transmit.oneMinus().div(extinction.max(1e-8)))
+            gatheredLight.addAssign(cell.rgb.mul(through).mul(length))
+            through.mulAssign(transmit)
+          } else {
+            gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
+            through.mulAssign(exp(cell.a.mul(depth).negate()))
+          }
         })
-        out.assign(vec4(gatheredLight, through))
+        out.assign(vec4(gatheredLight, extraDepth ? exp(extraDepth.negate()).oneMinus() : through))
       })
       return out
     })()
@@ -260,20 +313,35 @@ export class FroxelFogNode extends Node {
     const camera = this.camera, u = this.u
     const { lamps, count } = froxelLampsNow()
     const gain = Math.max(0, postFroxelLampGain.value)
-    const lit = count > 0 && gain > 0
+    const air = this.sun ? Math.max(0, atmosphereValue()) : 1
+    const covered = !!this.sun?.inputs.covered?.()
+    const h = hazeNow(this.hazeState)
+    this.sun?.update(air)
+    const banks = this.banks
+    const inAir = !this.sun || air > 0
+    const scattering = this.sun && air > 0 && (h.density > 0 || this.sun.mist.value > 0 || this.sun.weatherSlope.value > 0 ||
+      (banks && banks.detail.value > 0.5 && banks.weights.value.x + banks.weights.value.y > 0))
+    const lit = !!(inAir && (count > 0 && gain > 0 || scattering))
     this.stats.lamps = count
     if (count > 0) { const l = lamps[0]; this.stats.first = [l.x, l.y, l.z, l.reach, l.r, l.g, l.b] }
     // Nothing shining: no draw. One more frame is drawn after the last lamp goes out, so the history clears.
-    if (!lit && !this.lit) {
+    if (!lit && (!this.lit || this.sun) && !covered) {
       this.active.value = 0
+      this.lit = false
       this.valid = false
       this.prevView.copy(camera.matrixWorldInverse); this.prevProj.copy(camera.projectionMatrix)
       return undefined
     }
     this.lit = lit
-    this.active.value = 1
+    this.active.value = inAir ? 1 : 0
+    if (this.sun && (covered || froxelTurnCut(camera.matrixWorld, this.prevView) || this.u.lampCount.value !== count)) this.valid = false
     for (let i = 0; i < FROXEL_LAMPS; i++) {
       const l = lamps[i], on = i < count
+      if (this.sun && on) {
+        const aim = this.lampAim[i], place = this.lampPlace[i]
+        if (aim.x * l.dx + aim.y * l.dy + aim.z * l.dz < 0.998 ||
+          Math.hypot(place.x - l.x, place.y - l.y, place.z - l.z) > LAMP_ROOT) this.valid = false
+      }
       this.lampPlace[i].set(on ? l.x : 0, on ? l.y : 0, on ? l.z : 0, on ? l.reach : 0)
       this.lampAim[i].set(on ? l.dx : 0, on ? l.dy : 0, on ? l.dz : 1, on ? l.slope : 0)
       this.lampLight[i].set(on ? l.r : 0, on ? l.g : 0, on ? l.b : 0, 0)
@@ -288,7 +356,6 @@ export class FroxelFogNode extends Node {
     ;(u.prevViewFromWorld.value as Matrix4).copy(this.prevView)
     u.hasHistory.value = this.valid ? 1 : 0
     u.jitter.value = JITTER[this.frame++ % JITTER.length]
-    const h = hazeNow(this.hazeState)
     ;(u.haze.value as Vector4).set(h.density, 1 / Math.max(1, h.height), h.sea, -1 / Math.max(1, fogValleyFalloff.value))
     const cf = curveFactor()
     ;(u.curve.value as Vector4).set(cf, 1 / Math.max(cf, 1e-6), 0, 0)
@@ -296,18 +363,20 @@ export class FroxelFogNode extends Node {
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
     const readTarget = this.targets[this.read], writeTarget = this.targets[1 - this.read]
     this.historyNode.value = readTarget.texture
-    renderer.setRenderTarget(writeTarget)
-    _quad.material = this.injectMaterial; _quad.name = 'Froxel inject'
-    _quad.render(renderer)
-    this.injectedNode.value = writeTarget.texture as Texture
-    renderer.setRenderTarget(this.gathered)
-    _quad.material = this.gatherMaterial; _quad.name = 'Froxel gather'
-    _quad.render(renderer)
-    renderer.setRenderTarget(null)
-    RendererUtils.restoreRendererState(renderer, _rendererState as never)
+    try {
+      renderer.setRenderTarget(writeTarget)
+      _quad.material = this.injectMaterial; _quad.name = 'Froxel inject'
+      _quad.render(renderer)
+      this.injectedNode.value = writeTarget.texture as Texture
+      renderer.setRenderTarget(this.gathered)
+      _quad.material = this.gatherMaterial; _quad.name = 'Froxel gather'
+      _quad.render(renderer)
+    } finally {
+      RendererUtils.restoreRendererState(renderer, _rendererState as never)
+    }
 
     this.read = 1 - this.read
-    this.valid = true
+    this.valid = !covered
     this.stats.draws++
     this.prevView.copy(camera.matrixWorldInverse); this.prevProj.copy(camera.projectionMatrix)
     return undefined
@@ -333,6 +402,7 @@ export class FroxelFogNode extends Node {
   }
 
   dispose(): void {
+    this.sun?.dispose()
     this.targets[0].dispose(); this.targets[1].dispose(); this.gathered.dispose()
     this.injectMaterial.dispose(); this.gatherMaterial.dispose()
   }
@@ -355,6 +425,24 @@ export class FroxelFogNode extends Node {
         If(k.greaterThan(0.5), () => { near.assign(this.outNode.sample(this.atlasAt(at, k.sub(1))).level(float(0)).rgb) })
         const t = clamp(d.sub(FROXEL_FAR * (1 - FROXEL_HANDOFF)).mul(1 / (FROXEL_FAR * FROXEL_HANDOFF)), 0, 1).toVar()
         out.assign(mix(near, far, f).mul(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2))))).mul(this as N))
+      })
+      return out
+    })()
+  }
+
+  /** Premultiplied in-scattering and additional mist opacity up to the surface or the last slab.
+   * Beyond the atlas the existing planetary fog continues; the light already crossed remains. */
+  lookupVolume(at: N, distance: N): N {
+    const slices = this.grid.slices
+    return Fn(() => {
+      const out = vec4(0).toVar()
+      If(this.active.greaterThan(0.5), () => {
+        const c = log(clamp(distance, FROXEL_NEAR, FROXEL_FAR).mul(1 / FROXEL_NEAR)).mul(slices / LOG_SPAN).clamp(0, slices)
+        const k = floor(c).min(slices - 1).toVar()
+        const far = this.outNode.sample(this.atlasAt(at, k)).level(float(0))
+        const near = vec4(0).toVar()
+        If(k.greaterThan(0), () => { near.assign(this.outNode.sample(this.atlasAt(at, k.sub(1))).level(float(0))) })
+        out.assign(mix(near, far, c.sub(k)).mul(this as N))
       })
       return out
     })()

@@ -149,18 +149,17 @@ let shadeFn: N = null
  * places, each inside its own branch (its colour and its sun glint); one shared node built in
  * the first branch would leave the second reading a variable declared out of its reach.
  */
-export function cloudShade(): N {
-  if (shadeFn) return shadeFn()
+export function cloudShade(world: N = positionWorld): N {
+  if (shadeFn) return shadeFn(world)
   weatherNode = texture(neutralWeatherTexture())
   // The baked atlas takes this stand-in's place when a look 2 cloud graph has made it.
   shapeNode = texture3D(blankCloudVolume())
-  shadeFn = Fn(() => {
+  shadeFn = Fn(([placeInWorld]: N[]) => {
     const light = float(1).toVar()
     If(u.strength.greaterThan(0.001), () => {
-      const world: N = positionWorld
-      const rise: N = u.deckHeight.sub(world.y).toVar()
+      const rise: N = u.deckHeight.sub(placeInWorld.y).toVar()
       If(rise.greaterThan(0), () => {
-        const place: N = world.xz.add(u.reach.mul(rise)).toVar()
+        const place: N = placeInWorld.xz.add(u.reach.mul(rise)).toVar()
         const weather: N = weatherNode.sample(place.mul(u.invSize).add(0.5)).level(float(0)).toVar()
         // The deck's own cover here (cloudLook.ts localCover), and the threshold it sets.
         const shaped: N = uShade.x.add(weather.r.mul(uShade.y)).add(weather.a.mul(uShade.z))
@@ -182,7 +181,7 @@ export function cloudShade(): N {
     })
     return light
   })
-  return shadeFn()
+  return shadeFn(world)
 }
 
 /** The uniforms, for tests and tools. */

@@ -198,7 +198,7 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - The sky takes the mist the camera stands in. A bank seen from outside is still a pale mass on the ground under a clear sky.
 - A cloud drawn in front of land takes the sky's mist as well. Left out, a night cloud across a peak stood as a dark blob on the pale mountain.
 - With the switch on, land above a bank takes the mist its sight line crosses, as the sky beside it does. The rule that fades a surface standing above the banks out of them is off: with it, a peak stood dark against the misty sky round it (Alpine and Volcanic at night, Chrome, 7 December 2026).
-- Land, sea, vehicles and everything transparent keep the fog their own materials draw, which is the same function. Moving them onto the pass waits for the froxel volume of phase 2 (`#403`), because a pass knows only the depth behind a transparent thing.
+- Land, sea, vehicles and transparent surfaces keep the base fog their materials draw. The post pass knows the opaque depth behind a transparent surface.
 
 **Headlights are light in the mist (owner, 6 December 2026, `#403` stage 2a; beta preview `post.froxelFog`, Cinematic and Ultra).** The owner approved a froxel volume as the second phase of the unified fog. Its first stage draws what the march below cannot: a lamp's light scattered in the air it shines through, in three dimensions (`src/fx/post/froxelFog.ts`).
 
@@ -207,8 +207,9 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - A beam carries two and a half times the length of the simulated cone, and is not cut where the cone met the road: light in the air is hidden by whatever stands in front of it, pixel by pixel.
 - The simulated cones (the owner's choice of 18 November 2026, `src/vehicles/effects/cones.ts`) go dark while the volume draws the beams, so a beam is never drawn twice. Below Cinematic, and with the switch off, the cones are as shipped.
 - A swinging beam leaves no trail: the volume's blend with its last frame is let go where the light changed.
-- The volume ends 600 m from the camera and fades out over its last fifth.
-- The sun's shafts stay with the march below, transparent things do not read the volume, and the scene's fog stays in its materials. Those are stage 2b.
+- In the headlights-only mode the volume ends 600 m from the camera and fades out over its last fifth. The separate march supplies the sun shafts.
+
+**Sunlight and headlights share the mist (Stage 2b, 8 December 2026, `#403`).** On Cinematic and Ultra, the beta setting `post.froxelSun` lights the existing headlight volume from the sky and the active directional light. Look toward a low sun across an Alpine valley: the ridge should shade the mist below its shadow ceiling, while sunlit mist along the same sight line catches forward-scattered light. At dusk on Mire, the sky supplies a dim fill and the turning headlights pick out nearby banks. On the Moon the vacuum contributes no mist. Set `post.froxelSun` to 0 to compare the headlights and the separate sunlight march at the same camera position.
 
 **The air carries the sun's light (owner decision, 5 December 2026, `#328`; `post.volumetricFog`, Cinematic and Ultra).** The owner chose a sub-resolution march through the sun's shadows, filtered and brought to full resolution depth-aware, over a froxel grid. With the setting enabled (`src/fx/post/volumetricFog.ts`):
 
