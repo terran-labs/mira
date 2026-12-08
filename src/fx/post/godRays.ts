@@ -404,7 +404,7 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeigh
         w.mulAssign(decay)
       })
     }
-    return vec4(sum.mul(invWeight), 0, 1)
+    return vec4(sum.mul(float(invWeight)), 0, 1)
   })()
 }
 
