@@ -243,14 +243,20 @@ export class LavaAmbient implements System {
           const depth = bedDepth(home).toVar()
           If(depth.greaterThan(-0.12), () => {
             const open = hermite(depth, 0.35, 1 / 0.45).toVar()
-            const shore = hermite(depth, -0.12, 1 / 0.24).mul(invHermite(depth, 0.45, 2))
-            const patch = float(0).toVar()
-            If(open.greaterThan(0.001), () => {
-              patch.assign(patchAt(home))
+            const whereRaw = float(0).toVar()
+            If(isEmber, () => {
+              const patch = float(0).toVar()
+              If(open.greaterThan(0.001), () => { patch.assign(patchAt(home)) })
+              whereRaw.assign(open.mul(patch.mul(0.7).add(0.3)))
+            }).Else(() => {
+              const shore = hermite(depth, -0.12, 1 / 0.24).mul(invHermite(depth, 0.45, 2)).toVar()
+              whereRaw.assign(shore)
+              // open * patch * 0.45 <= 0.45, so shoreline sparks with shore >= 0.45 skip patchAt noise.
+              If(open.greaterThan(0.001).and(shore.lessThan(0.45)), () => {
+                whereRaw.assign(shore.max(open.mul(patchAt(home)).mul(0.45)))
+              })
             })
-            const emberWhere = open.mul(patch.mul(0.7).add(0.3))
-            const sparkWhere = shore.max(open.mul(patch).mul(0.45))
-            const where = inBox.mul(emberCap).mul(select(isEmber, emberWhere, sparkWhere)).toVar()
+            const where = inBox.mul(emberCap).mul(whereRaw).toVar()
             If(where.greaterThan(0.02), () => {
               const rise = float(0).toVar()
               const sideways = vec2(0, 0).toVar()
@@ -345,7 +351,8 @@ export class LavaAmbient implements System {
         seed.xy.mul(41).add(vec2(0, time.mul(-0.25))),
         seed.xy.mul(17).add(vec2(time.mul(0.05), time.mul(-0.2))),
       ).toVarying('vLavaSmokeOff')
-      const vWarmCol = vec3(0.9, 0.33, 0.08).mul(this.dim).toVarying('vLavaSmokeWarm')
+      // Warm tint is uniform per draw: evaluate directly instead of spending a vec3 varying slot.
+      const warmCol = vec3(0.9, 0.33, 0.08).mul(this.dim)
       // Since fireNoise >= 0, q.length() >= 0.92 (dot(q,q) >= 0.8464) guarantees puff == 0;
       // skip both noise octaves and pow(1.5) on the 33.5% empty corners of every smoke quad.
       const smokeShade = Fn(() => {
@@ -357,7 +364,7 @@ export class LavaAmbient implements System {
           If(puffBase.greaterThan(0.001), () => {
             const veil = float(fireNoise(q.mul(3.7).add(vSmokeOff.zw)))
             const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3))
-            const col = mix(vWarmCol, vec3(0.27, 0.25, 0.28), vSmoke.x.max(hermite(q.y, -0.6, 1 / 1.1).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
+            const col = mix(warmCol, vec3(0.27, 0.25, 0.28), vSmoke.x.max(hermite(q.y, -0.6, 1 / 1.1).mul(0.6))).mul(ragged.mul(0.4).add(0.8))
             out.assign(vec4(col, puff.mul(vSmoke.y)))
           })
         })
