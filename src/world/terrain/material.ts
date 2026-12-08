@@ -832,21 +832,47 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     If(d.lessThan(8.0).and(rf.greaterThan(0.001)), () => {
       const fade = rutPadFade.toVar()
       If(track.lessThan(0.5), () => {
-        const m = invHermite(d, edge - 0.35, 1 / 0.7).toVar()
+        const m = float(0).toVar()
+        If(d.lessThan(edge + 0.35), () => {
+          If(d.lessThanEqual(edge - 0.35), () => { m.assign(1) })
+            .Else(() => { m.assign(invHermite(d, edge - 0.35, 1 / 0.7)) })
+        })
         // Twin recessed composite guide tracks at +/-1.65 m with 0.5 m transverse anti-slip rib texture.
-        const gChannel = invHermite(d.sub(1.65).abs(), 0.16, 1 / 0.49).mul(nearRoadFade).mul(fade)
+        const gChannel = float(0).toVar()
+        const gOff = d.sub(1.65).abs().toVar()
+        If(gOff.lessThan(0.65).and(nearRoadFade.greaterThan(0.001)).and(fade.greaterThan(0.001)), () => {
+          const gh = float(1).toVar()
+          If(gOff.greaterThan(0.16), () => { gh.assign(invHermite(gOff, 0.16, 1 / 0.49)) })
+          gChannel.assign(gh.mul(nearRoadFade).mul(fade))
+        })
         out.assign(vec4(m.mul(rf), m, float(0), gChannel))
       }).Else(() => {
         const ragged = d.add(mid.mul(1.2)).add(fine.mul(0.42)).toVar()
-        const worn = invHermite(ragged, 1.6, 1 / 2.8)
-        const r = float(0).toVar()
-        If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
-          const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
-          r.assign(invHermite(d.sub(1.3).add(wobble).abs(), 0.12, 2).mul(fade))
+        If(ragged.lessThan(5.2), () => {
+          const worn = float(0).toVar()
+          If(ragged.lessThan(4.4), () => {
+            If(ragged.lessThanEqual(1.6), () => { worn.assign(1) })
+              .Else(() => { worn.assign(invHermite(ragged, 1.6, 1 / 2.8)) })
+          })
+          const r = float(0).toVar()
+          If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
+            const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
+            const rOff = d.sub(1.3).add(wobble).abs().toVar()
+            If(rOff.lessThan(0.62), () => {
+              If(rOff.greaterThan(0.12), () => { r.assign(invHermite(rOff, 0.12, 2).mul(fade)) })
+                .Else(() => { r.assign(fade) })
+            })
+          })
+          const crown = float(0).toVar()
+          If(d.lessThan(0.75), () => {
+            If(d.lessThanEqual(0.2), () => { crown.assign(1) })
+              .Else(() => { crown.assign(invHermite(d, 0.2, 1 / 0.55)) })
+          })
+          const edgeFade = float(1).toVar()
+          If(ragged.greaterThan(3.6), () => { edgeFade.assign(invHermite(ragged, 3.6, 1 / 1.6)) })
+          const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.55))).mul(0.82).max(r.mul(0.95)).mul(edgeFade)
+          out.assign(vec4(trackAmount.mul(rf), float(0), r, float(0)))
         })
-        const crown = invHermite(d, 0.2, 1 / 0.55)
-        const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.55))).mul(0.82).max(r.mul(0.95)).mul(invHermite(ragged, 3.6, 1 / 1.6))
-        out.assign(vec4(trackAmount.mul(rf), float(0), r, float(0)))
       })
     })
     return out
@@ -870,13 +896,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })()
 
-  // Skip sun dot + snow shadow smoothstep on all snowless worlds and lowlands (snowAmount == 0).
+  // Skip sun dot + snow shadow smoothstep on all snowless worlds, lowlands, and sunlit faces (ndotl >= 0.35).
   const snowShadowAmt = Fn(() => {
     const out = float(0).toVar()
     const s = snowAmount.toVar()
     If(s.greaterThan(0.001).and(sunDaylight.greaterThan(0.001)), () => {
-      const snowAway = invHermite(surfaceNormal.dot(sunDir), -0.18, 1 / 0.53)
-      out.assign(s.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight))
+      const ndotl = surfaceNormal.dot(sunDir).toVar()
+      If(ndotl.lessThan(0.35), () => {
+        const snowAway = float(1).toVar()
+        If(ndotl.greaterThan(-0.18), () => { snowAway.assign(invHermite(ndotl, -0.18, 1 / 0.53)) })
+        out.assign(s.mul(float(1).sub(paved)).mul(snowAway).mul(sunDaylight))
+      })
     })
     return out
   })().toVar()
@@ -912,7 +942,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uLook = select(lookOverride.equal(1), select(weight.greaterThan(0.5), float(1), float(3)), lookOverride.sub(1)).toVar()
   // Gravel fills the gaps as the fitted stones give way to the pass. Both
   // patterns meet at the same aggregate colour and roughness at equal weight.
-  const patternStrength = select(lookOverride.equal(1), hermite(weight.sub(0.5).abs(), 0, 1 / 0.48), float(1)).toVar()
+  const patternStrength = Fn(() => {
+    const s = float(1).toVar()
+    If(lookOverride.equal(1), () => {
+      const wOff = weight.sub(0.5).abs().toVar()
+      If(wOff.lessThan(0.48), () => { s.assign(hermite(wOff, 0, 1 / 0.48)) })
+    })
+    return s
+  })().toVar()
   const uLookOn = uniform(0)
   const uLegacyDetail = uniform(1)
   const uLookSmooth = select(uLook.greaterThan(2.5), float(0.25), float(1)).toVar()
@@ -926,7 +963,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const hash2 = (g: any) => sin(vec2(g.dot(vec2(127.1, 311.7)), g.dot(vec2(269.5, 183.3)))).mul(43758.5453).fract()
   /** 1 while a pattern of this size (m) covers a few pixels, 0 once it is under about one. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const seen = (foot: any, size: number) => invHermite(foot, size * 0.22, 1 / (size * 0.38))
+  const seen = (foot: any, size: number) => Fn(() => {
+    const w = float(0).toVar()
+    If(foot.lessThan(size * 0.6), () => {
+      If(foot.greaterThan(size * 0.22), () => { w.assign(invHermite(foot, size * 0.22, 1 / (size * 0.38))) })
+        .Else(() => { w.assign(1) })
+    })
+    return w
+  })()
 
   /**
    * Jittered cells of `size` metres at `at`. x: distance to the nearest point, y: distance from the
@@ -1378,15 +1422,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })()
 
-  // Uniform-guard vein calculation on worlds with no glowing seam colour.
+  // Uniform-guard vein calculation on worlds with no glowing seam colour, and gate Hermites to the ~1.5% seam strip.
   const vein = Fn(() => {
     const out = float(0).toVar()
     If(hasSeam.greaterThan(0.5), () => {
-      out.assign(
-        invHermite(big.add(mid.mul(0.12)).abs(), 0, 1 / 0.014)
-          .mul(hermite(terrainMidSlow.y, -0.25, 1 / 0.6))
-          .mul(float(1).sub(paved)),
-      )
+      const seamOff = big.add(mid.mul(0.12)).abs().toVar()
+      const maskVal = terrainMidSlow.y.toVar()
+      If(seamOff.lessThan(0.014).and(maskVal.greaterThan(-0.25)), () => {
+        const maskH = float(1).toVar()
+        If(maskVal.lessThan(0.35), () => { maskH.assign(hermite(maskVal, -0.25, 1 / 0.6)) })
+        out.assign(invHermite(seamOff, 0, 1 / 0.014).mul(maskH).mul(float(1).sub(paved)))
+      })
     })
     return out
   })()
@@ -1407,15 +1453,25 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const spark = Fn(() => {
     const s = float(0).toVar()
     const dCam = camDist.toVar()
-    // Guard loose-surface mask, grain footprint, smoothstep, floor, and 3D Simplex noise to close pixels (< 35 m).
+    // Guard loose-surface mask, grain footprint, smoothstep, floor, and 3D Simplex noise to close resolved pixels.
     If(uResponse.greaterThan(0.001).and(dCam.lessThan(35)), () => {
-      const lse = max(snowAmount, accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount))).mul(float(1).sub(paved)).toVar()
-      If(lse.greaterThan(0.001), () => {
-        const grainVisibility = invHermite(worldFootprint.mul(45), 0.25, 2)
-        const amount = lse.mul(grainVisibility).mul(invHermite(dCam, 6, 1 / 29)).mul(uResponse).toVar()
-        If(amount.greaterThan(0.001), () => {
-          const cellAt = p.mul(45).floor().mul(0.731)
-          s.assign(hermite(mx_noise_float(cellAt.add(0.37)), 0.42, 12.5).mul(amount))
+      const fp45 = worldFootprint.mul(45).toVar()
+      If(fp45.lessThan(0.75), () => {
+        const lse = max(snowAmount, accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount))).mul(float(1).sub(paved)).toVar()
+        If(lse.greaterThan(0.001), () => {
+          const grainVisibility = float(1).toVar()
+          If(fp45.greaterThan(0.25), () => { grainVisibility.assign(invHermite(fp45, 0.25, 2)) })
+          const distVis = float(1).toVar()
+          If(dCam.greaterThan(6), () => { distVis.assign(invHermite(dCam, 6, 1 / 29)) })
+          const amount = lse.mul(grainVisibility).mul(distVis).mul(uResponse).toVar()
+          If(amount.greaterThan(0.001), () => {
+            const cellAt = p.mul(45).floor().mul(0.731)
+            const sn = mx_noise_float(cellAt.add(0.37)).toVar()
+            If(sn.greaterThan(0.42), () => {
+              If(sn.lessThan(0.5), () => { s.assign(hermite(sn, 0.42, 12.5).mul(amount)) })
+                .Else(() => { s.assign(amount) })
+            })
+          })
         })
       })
     })
@@ -1425,7 +1481,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const buildRoughness = () => {
     const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
     if (!rich) return plain.sub(gloss)
-    let zoned: GroundNode = mix(float(0.9), float(0.52), rockAmount).sub(invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12))
+    const shoreGloss = Fn(() => {
+      const g = float(0).toVar()
+      If(glow.greaterThan(0.001).and(aboveSea.lessThan(12)), () => {
+        If(aboveSea.greaterThan(1), () => { g.assign(invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12)) })
+          .Else(() => { g.assign(glow.mul(0.12)) })
+      })
+      return g
+    })()
+    let zoned: GroundNode = mix(float(0.9), float(0.52), rockAmount).sub(shoreGloss)
     zoned = mix(zoned, float(0.8), cliff.mul(float(1).sub(rockAmount)))
     zoned = mix(zoned, float(0.42), snowAmount.mul(float(1).sub(paved)))
     // Guard road roughness shaping behind paved > 0.001 so ~92% of off-road terrain skips it.
@@ -1449,10 +1513,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const buildNormal = (richSurface: boolean) => Fn(() => {
     const dist = camDist.toVar()
     const footprint = worldFootprint.toVar()
-    const resolved = (frequency: number) => invHermite(footprint.mul(frequency), 0.25, 2)
+    const resolved = (frequency: number) => Fn(() => {
+      const w = float(0).toVar()
+      const fp = footprint.mul(frequency).toVar()
+      If(fp.lessThan(0.75), () => {
+        If(fp.greaterThan(0.25), () => { w.assign(invHermite(fp, 0.25, 2)) })
+          .Else(() => { w.assign(1) })
+      })
+      return w
+    })()
     const height = float(0).toVar()
     If(dist.lessThan(220), () => {
-      const fade = invHermite(dist, 40, 1 / 180)
+      const fade = float(1).toVar()
+      If(dist.greaterThan(40), () => { fade.assign(invHermite(dist, 40, 1 / 180)) })
       // Damp natural macro lumpiness on made composite roads and staging pads so they read smooth and graded.
       const smoothRoadMask = max(made.mul(float(1).sub(track)), padMask.mul(float(1).sub(track).mul(0.6).add(0.35))).mul(roadFade)
       const lumpScale = float(1).sub(smoothRoadMask.mul(0.72).mul(uLookSmooth))
@@ -1504,17 +1577,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const lookRecess = lookPat.y.mul(mix(lookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(lookAux.y))
           roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
         })
-        height.addAssign(close.add(ripple).add(roadMicro).mul(invHermite(dist, 6, 1 / 54)).mul(uDetail))
+        const closeFade = float(1).toVar()
+        If(dist.greaterThan(6), () => { closeFade.assign(invHermite(dist, 6, 1 / 54)) })
+        height.addAssign(close.add(ripple).add(roadMicro).mul(closeFade).mul(uDetail))
       })
     }
     const cliffAmount = cliff.mul(uCliffRelief).toVar()
     const bigN = big.toVar()
     const midN = mid.toVar()
     If(cliffAmount.greaterThan(0.01).and(dist.lessThan(380)), () => {
-      const cliffFade = invHermite(dist, 60, 1 / 320)
-      // Nest monotonic cliff resolution octaves (0.5 < 0.68 < 1.8/m) so far cliffs skip sin() and both noises.
+      // Nest monotonic cliff resolution octaves (0.5 < 0.68 < 1.8/m) so far cliffs skip cliffFade, sin(), and both noises.
       const rStrat = resolved(0.5).toVar()
       If(rStrat.greaterThan(0.001), () => {
+        const cliffFade = float(1).toVar()
+        If(dist.greaterThan(60), () => { cliffFade.assign(invHermite(dist, 60, 1 / 320)) })
         const cliffH = sin(p.y.mul(0.95).add(bigN.mul(5.5)).add(midN.mul(2.2))).mul(0.28).mul(rStrat).toVar()
         const rCrag = resolved(0.68).toVar()
         If(rCrag.greaterThan(0.001), () => {
