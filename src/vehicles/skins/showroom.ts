@@ -708,20 +708,20 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
     // catch the sun and the sky as the vehicle turns. Fades before a flake reaches a pixel.
     // Guard footprint Hermite and hash3 behind paint/accent flake mask and active flakes uniform.
-    normal = Fn(([base, fl]: [N, N]) => {
+    const flakeAmt = paintControls().flakes.mul(flake)
+    normal = Fn(([base, amt]: [N, N]) => {
       const out = vec3(base).toVar()
-      const flakeAmt = paintControls().flakes.mul(fl).toVar()
-      If(flakeAmt.greaterThan(0.001), () => {
+      If(amt.greaterThan(0.001), () => {
         const fp = posFootprint!.mul(400).toVar()
         If(fp.lessThan(.9), () => {
-          const w = flakeAmt.toVar()
+          const w = amt.toVar()
           If(fp.greaterThan(.25), () => { w.mulAssign(invHermite(fp, .25, 1 / .65)) })
           const cell = floor(positionLocal.mul(400))
           out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.34).mul(w))))
         })
       })
       return out
-    })(normal, flake)
+    })(normal, flakeAmt)
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.

@@ -309,12 +309,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     let vxWant = ux * speed, vzWant = uz * speed
     const recovering = up.y < .6
     // On the ground (or nearly), climb first: leaning on the gear just scrapes.
-    let lowFactor = 0
-    if (height > gearHeight + 1) {
-      const aheadClear = pos.y - surface(pos.x + ux * 8, pos.z + uz * 8)
-      const minClear = height < aheadClear ? height : aheadClear
-      lowFactor = clamp((minClear - gearHeight - 1) * 0.4, 0, 1)
-    }
+    const aheadSurface = surface(pos.x + ux * 8, pos.z + uz * 8)
+    const minClear = height < pos.y - aheadSurface ? height : pos.y - aheadSurface
+    const lowFactor = clamp((minClear - gearHeight - 1) * 0.4, 0, 1)
     let ax = (vxWant - vel.x) * tune.velocityGain, az = (vzWant - vel.z) * tune.velocityGain
     // Jet hover drag scales velocity by (1 - k |v| dt); feed forward the same to hold speed.
     const dragK = .01 * hSpeed

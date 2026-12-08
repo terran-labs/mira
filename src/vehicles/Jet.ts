@@ -131,6 +131,7 @@ const lerp = (a:number,b:number,t:number)=>THREE.MathUtils.lerp(a,b,clamp(t,0,1)
 /** Hover self-righting torque per degree of tilt per kg, with a small-angle floor. */
 export const HOVER_RIGHTING_PER_MASS = 0.2
 export const HOVER_RIGHTING_MIN_DEG = 15
+const HOVER_RIGHTING_COS_SQ = Math.cos(HOVER_RIGHTING_MIN_DEG * (Math.PI / 180)) ** 2
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 const RIGHTING_SCRATCH = new THREE.Vector3()
 /**
@@ -140,8 +141,15 @@ const RIGHTING_SCRATCH = new THREE.Vector3()
  */
 export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new THREE.Vector3()): THREE.Vector3 {
   const lenSq = up.x * up.x + up.y * up.y + up.z * up.z
-  const rad = lenSq > 0 ? Math.acos(clamp(up.y / Math.sqrt(lenSq), -1, 1)) : Math.PI * 0.5
-  const scale = Math.max(HOVER_RIGHTING_MIN_DEG, rad * (180 / Math.PI)) * HOVER_RIGHTING_PER_MASS * mass
+  let deg = HOVER_RIGHTING_MIN_DEG
+  if (!(lenSq > 0)) {
+    deg = 90
+  } else if (!(up.y > 0 && up.y * up.y >= lenSq * HOVER_RIGHTING_COS_SQ)) {
+    const rad = Math.acos(clamp(up.y / Math.sqrt(lenSq), -1, 1))
+    const d = rad * (180 / Math.PI)
+    if (d > deg) deg = d
+  }
+  const scale = deg * HOVER_RIGHTING_PER_MASS * mass
   // up x (0, 1, 0) = (-up.z, 0, up.x)
   return out.set(-up.z * scale, 0, up.x * scale)
 }
@@ -523,7 +531,8 @@ export class Jet extends Vehicle {
         const thrustPitch=-vector.y*lerp(20,5,speed/(stallVal*5))*DEG_TO_RAD
         const thrustYaw=(-vector.x+clamp(-local.x*(vector.w===0?1:.5),-10,10)-vector.w*15)*DEG_TO_RAD
         // Direct YXZ(-thrustPitch, -thrustYaw, 0) applied to (0, 0, -1) then body rotation R.
-        const cp=Math.cos(thrustPitch),sp=Math.sin(thrustPitch),cy=Math.cos(thrustYaw),sy=Math.sin(thrustYaw)
+        const cp=thrustPitch===0?1:Math.cos(thrustPitch),sp=thrustPitch===0?0:Math.sin(thrustPitch)
+        const cy=thrustYaw===0?1:Math.cos(thrustYaw),sy=thrustYaw===0?0:Math.sin(thrustYaw)
         const lx=cp*sy,ly=-sp,lz=-cp*cy
         const mag=throttle*jetFlightThrust.value*weight*.99
         sumFx=(r00*lx+r01*ly+r02*lz)*mag
@@ -574,9 +583,11 @@ export class Jet extends Vehicle {
         if(k>0){
           const hold=1-clamp(Math.abs(this.smoothed.y),0,1)
           sumFy+=k*(weight-velNow.y*mass*1.5*hold)
-          const hr=hoverRightingTorque(up,mass,RIGHTING_SCRATCH)
-          const kh=k*hold
-          sumTx+=hr.x*kh;sumTy+=hr.y*kh;sumTz+=hr.z*kh
+          if(hold>0){
+            const hr=hoverRightingTorque(up,mass,RIGHTING_SCRATCH)
+            const kh=k*hold
+            sumTx+=hr.x*kh;sumTy+=hr.y*kh;sumTz+=hr.z*kh
+          }
         }
       }
       if(this.stallFactor<1){

@@ -341,18 +341,23 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   // skip's friction at each touch and drive horizontally toward top speed through wave hops
   // (SKIM_HOLD seconds after a touch), dropping at once when throttle lifts. The next wet tyre contact then applies coasting drag.
   if(!lava){
-   const flatOut=THREE.MathUtils.smoothstep(input.y,.9,1)
+   let flatOut=0
+   if(input.y>=1)flatOut=1
+   else if(input.y>.9){const u=(input.y-.9)*10;flatOut=u*u*(3-2*u)}
    state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-dt):0)
    if(state.skimT>0&&flatOut>0){
     const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
-    const minSkim=(a-.05)*top
+    const hiSkim=a*top,minSkim=(a-.05)*top
     if(minSkim<=0||spSq>minSkim*minSkim){
      const rx=cachedRot.x,ry=cachedRot.y,rz=cachedRot.z,rw=cachedRot.w
      const fx=-2*(rx*rz+rw*ry),fz=-(1-2*(rx*rx+ry*ry))
      const fl=Math.sqrt(fx*fx+fz*fz),fhx=fl>1e-4?fx/fl:0,fhz=fl>1e-4?fz/fl:-1
      const fv=v0.x*fhx+v0.z*fhz
-     const hold=flatOut*THREE.MathUtils.smoothstep(fv,minSkim,a*top)
-     if(hold>0){const pull=mass*hold*THREE.MathUtils.clamp((top-fv)*SKIM_GAIN,0,SKIM_MAX_PULL)
+     let skimH=0
+     if(fv>=hiSkim)skimH=1
+     else if(fv>minSkim){const u=(fv-minSkim)/(hiSkim-minSkim);skimH=u*u*(3-2*u)}
+     const hold=flatOut*skimH
+     if(hold>0){const rawPull=(top-fv)*SKIM_GAIN;const pull=mass*hold*(rawPull<=0?0:rawPull>=SKIM_MAX_PULL?SKIM_MAX_PULL:rawPull)
       scratchVec.x=-skipFrictionApplied.x*hold+fhx*pull;scratchVec.y=-skipFrictionApplied.y*hold;scratchVec.z=-skipFrictionApplied.z*hold+fhz*pull
       body.addForce(scratchVec,true)}
     }

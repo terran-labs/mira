@@ -730,7 +730,13 @@ export class MiraBuggy extends Vehicle {
       s = -smoothed.x * (lerp(30, 10, vOverS) * INV_90)
       // Next-gen: the rear wheels steer against the fronts when slow, and fade to
       // buggy.rearSteerFast of that (straight, or with the fronts) by the grip fade speed.
-      if (nextGen) s *= lerp(1, buggyRearSteerFast.value, THREE.MathUtils.smoothstep(myVelocity, gripFade * 0.5, gripFade))
+      if (nextGen) {
+        const gfHalf = gripFade * 0.5
+        let rsFade = 0
+        if (myVelocity >= gripFade) rsFade = 1
+        else if (myVelocity > gfHalf) { const u = (myVelocity - gfHalf) / (gripFade - gfHalf); rsFade = u * u * (3 - 2 * u) }
+        s *= lerp(1, buggyRearSteerFast.value, rsFade)
+      }
       this.steer[2] = this.steer[3] = -Math.atan2(s, 1 - Math.abs(s))
     }
     // Body velocity and turn rate in the body's frame (Unity: x right, z forward; yaw left
@@ -771,7 +777,10 @@ export class MiraBuggy extends Vehicle {
       // rough ground does not swing the wheels while they cannot grip.
       // People only: bot pilots hold heavy lock and lean on the assist to come out of a spin.
       const override = !this.botDriven && buggySteerOverride.value > 0 ? Math.min(1, Math.abs(smoothed.x) / buggySteerOverride.value) : 0
-      const follow = buggySteerFollow.value * handbrakeEase * THREE.MathUtils.smoothstep(myVelocity, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL) *
+      let followVel = 0
+      if (myVelocity >= ASSIST_SPEED_FULL) followVel = 1
+      else if (myVelocity > ASSIST_SPEED_MIN) { const u = (myVelocity - ASSIST_SPEED_MIN) / (ASSIST_SPEED_FULL - ASSIST_SPEED_MIN); followVel = u * u * (3 - 2 * u) }
+      const follow = buggySteerFollow.value * handbrakeEase * followVel *
         (1 - override) * (this.wheelsGrounded * 0.25)
       let target = 0
       if (follow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
@@ -1183,7 +1192,11 @@ export class MiraBuggy extends Vehicle {
     const slipAngle = needSlipAngle ? Math.atan2(absSlipX, absHvZ) * DEG : 0
     // As the tail steps out, let the rear tyres roll again. This leaves more of
     // their friction budget available to catch the slide under steering.
-    const recovery = rearLoose ? THREE.MathUtils.smoothstep(slipAngle, 0, SIDE_ANGLE_GRIP) : 0
+    let recovery = 0
+    if (rearLoose && slipAngle > 0) {
+      if (slipAngle >= SIDE_ANGLE_GRIP) recovery = 1
+      else { const u = slipAngle / SIDE_ANGLE_GRIP; recovery = u * u * (3 - 2 * u) }
+    }
     const slipZ = rearLoose ? hv.z * (1 - recovery) : hv.z - this.motorStep
     // Each wheel drives a quarter of the motor; all four see the same motor speed this step.
     const locked = rearLoose || this.brakes || this.drive === 'regen' || this.drive === 'hold'
@@ -1206,7 +1219,8 @@ export class MiraBuggy extends Vehicle {
       mu = grip * SLIDE_RATIO
     } else {
       slip = Math.sqrt(slipSq)
-      mu = grip * lerp(1, SLIDE_RATIO, THREE.MathUtils.smoothstep(slip, SLIP_GRIP, SLIP_SLIDE))
+      const u = (slip - SLIP_GRIP) / (SLIP_SLIDE - SLIP_GRIP)
+      mu = grip * lerp(1, SLIDE_RATIO, u * u * (3 - 2 * u))
     }
     if (rearLoose) mu *= lerp(handbrakeGrip, 1, recovery)
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
@@ -1215,7 +1229,11 @@ export class MiraBuggy extends Vehicle {
     // and bounces on instead of stopping dead. Only at speed: a parked or crawling tyre holds.
     if (fastTravel && slipAngle > SIDE_ANGLE_GRIP) {
       const travel = Math.sqrt(travelSq)
-      const broadside = THREE.MathUtils.smoothstep(slipAngle, SIDE_ANGLE_GRIP, SIDE_ANGLE_SLIDE) * THREE.MathUtils.smoothstep(travel, SIDE_SPEED_MIN, SIDE_SPEED_FULL)
+      let ba = 1
+      if (slipAngle < SIDE_ANGLE_SLIDE) { const u = (slipAngle - SIDE_ANGLE_GRIP) / (SIDE_ANGLE_SLIDE - SIDE_ANGLE_GRIP); ba = u * u * (3 - 2 * u) }
+      let bt = 1
+      if (travel < SIDE_SPEED_FULL) { const u = (travel - SIDE_SPEED_MIN) / (SIDE_SPEED_FULL - SIDE_SPEED_MIN); bt = u * u * (3 - 2 * u) }
+      const broadside = ba * bt
       // On the ground a slide keeps buggy.sideHold of the tyre's grip, so it can be caught;
       // the full drop to buggy.sideGrip is for the moments after a landing.
       const floor = lerp(Math.max(sideGrip, sideHold * mu), sideGrip, landing)
@@ -1278,10 +1296,14 @@ export class MiraBuggy extends Vehicle {
       const right = this.v2.set(ub.r00 * scale, ub.r10 * scale, ub.r20 * scale)
       ub.addForceAtPosition(right, this.v1.set(pos.x + ub.r02 * FIN_Z, pos.y + ub.r12 * FIN_Z, pos.z + ub.r22 * FIN_Z))
     }
-    const assist = buggyStability.value * handbrakeEase * THREE.MathUtils.smoothstep(speed, ASSIST_SPEED_MIN, ASSIST_SPEED_FULL) * (1 - Math.min(1, absSteer))
-    if (assist > 0 && grounded >= 2) {
-      const ay = -assist * yawRate
-      ub.addTorqueAcceleration(this.v2.set(this.up.x * ay, this.up.y * ay, this.up.z * ay), dt)
+    if (grounded >= 2 && speed > ASSIST_SPEED_MIN && absSteer < 1) {
+      let assistVel = 1
+      if (speed < ASSIST_SPEED_FULL) { const u = (speed - ASSIST_SPEED_MIN) / (ASSIST_SPEED_FULL - ASSIST_SPEED_MIN); assistVel = u * u * (3 - 2 * u) }
+      const assist = buggyStability.value * handbrakeEase * assistVel * (1 - absSteer)
+      if (assist > 0) {
+        const ay = -assist * yawRate
+        ub.addTorqueAcceleration(this.v2.set(this.up.x * ay, this.up.y * ay, this.up.z * ay), dt)
+      }
     }
   }
 
