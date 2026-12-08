@@ -162,18 +162,24 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
           const swell = noise(vec2(round.mul(3.4).add(offset.x), t.mul(0.03))).mul(0.05)
           const sag = noise(vec2(round.mul(7.3).add(offset.y), t.mul(0.05))).mul(0.02)
           const d = dRough.sub(swell.add(sag)).toVar() as N
-          // Evaluate below-hem noise/div/exp only when d < 0.01 and above-hem exp only when d > -0.01.
-          const below = float(0.0).toVar() as N
-          const above = float(0.0).toVar() as N
-          If(d.lessThan(0.01), () => {
+          // Evaluate only the active side of the hem: skip Hermite outside the 0.02 transition seam
+          // and skip below-hem noise/div/exp where exp(-(d / 0.115)^2) < 1e-4.
+          const band = float(0.0).toVar() as N
+          If(d.lessThanEqual(-0.01), () => {
+            If(d.greaterThan(-0.36), () => {
+              const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
+              const df = d.div(feather).toVar() as N
+              band.assign(exp(df.mul(df).negate()))
+            })
+          }).ElseIf(d.greaterThanEqual(0.01), () => {
+            band.assign(exp(d.mul(-1 / 0.13)))
+          }).Else(() => {
             const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
             const df = d.div(feather).toVar() as N
-            below.assign(exp(df.mul(df).negate()))
+            const below = exp(df.mul(df).negate())
+            const above = exp(d.max(0.0).mul(-1 / 0.13))
+            band.assign(mix(below, above, hermite(d, -0.01, 50.0)))
           })
-          If(d.greaterThan(-0.01), () => {
-            above.assign(exp(d.max(0.0).mul(-1 / 0.13)))
-          })
-          const band = mix(below, above, hermite(d, -0.01, 50.0)).toVar() as N
           // Skip 2 gradient noises and breathe sin() across sky pixels outside the low aurora arc.
           If(band.greaterThan(0.001), () => {
             const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
@@ -193,8 +199,9 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
         const w1 = noise(q.mul(0.7).add(vec2(t.mul(0.021), t.mul(-0.013)))).toVar() as N
         const hem = float(0.12).add(w1.mul(0.04)).toVar() as N
         const dy = y.sub(hem).toVar() as N
-        const rise = hermite(dy, 0, 1 / 0.07).toVar() as N
-        If(rise.greaterThan(0.001), () => {
+        // hermite(dy, 0, 1 / 0.07) > 0.001 iff dy > 0.0013: skip rise Hermite below the curtain hem.
+        If(dy.greaterThan(0.0013), () => {
+          const rise = hermite(dy, 0, 1 / 0.07).toVar() as N
           const w2 = noise(q.mul(1.9).add(vec2(t.mul(-0.017), t.mul(0.024)))).toVar() as N
           const fold = q.x.mul(1.1).add(q.y.mul(0.75)).add(w1.mul(2.1)).add(w2.mul(0.5)).toVar() as N
           const fold2 = q.x.mul(-0.7).add(q.y.mul(1.2)).add(w2.mul(1.7)).sub(t.mul(0.03))
