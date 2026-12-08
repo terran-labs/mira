@@ -147,6 +147,7 @@ async function main(): Promise<void> {
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
+  const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
   if (lobbyTwinsEnabled()) {
     shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
   }
@@ -715,7 +716,7 @@ async function main(): Promise<void> {
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
-  if (query.has('autoplay') && !shell.playing && !shell.transitioning) shell.play(false, true)
+  if (!forgeVisit && query.has('autoplay') && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
@@ -744,7 +745,7 @@ async function main(): Promise<void> {
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
   shell.setLobbyAddress(lobbyAddress)
   game.start()
-  if (showUpdates) openUpdatesWhenReady(shell)
+  if (showUpdates && !forgeVisit) openUpdatesWhenReady(shell)
 }
 
 main().catch((err) => {

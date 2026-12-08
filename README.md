@@ -133,6 +133,7 @@ Other switches for this visit:
 
 | Switch | Values | What it does |
 | --- | --- | --- |
+| `?forge=DESTINATION` | `1`, `showcase`, a section or a study listed below | Enter The Forge through the lobby Sun when its portal is enabled. |
 | `?gpudeadline=MS` | milliseconds, `0` waits forever | How long WebGPU startup may take before the game starts WebGL 2 instead. The default is 8000. |
 | `?post=1`, `?post=0` | any other value | Turn the post effects setting on (`0`, `false` and `off` turn it off) for this visit. |
 | `?cinematic=1` | present | The cinematic comparison preset: post effects, ground bounce light, aerial perspective and the terrain material extras. |
@@ -177,6 +178,28 @@ device:
 | `?white=1` | `1` | The lobby name's metal starts white instead of pale gold. |
 | `?tune=1` | `1` | A panel of sliders for every "Lobby logo" setting (src/ui/brand/mira/logoTuner.ts, loaded only with this switch). |
 | `?mark=ID`, `?worlds=N` | a candidate mark; a count | Development builds only: a candidate wordmark, and a galaxy crowded with N repeats of each planet. |
+
+Forge links open directly from the main address. Use `?forge=1` or `?forge=showcase` for **In This Build**. An unknown destination also opens In This Build.
+
+| Destination | Opens |
+| --- | --- |
+| `jet-headlights`, `buggy-headlights` | The corresponding headlight study in Vehicles. |
+| `hover-sub-morph`, `hover-sub` | The hovercraft submarine study. The default scheme is `mantle`. |
+| `planets`, `volcanoes` | The planet workbench, initially on the volcanic planet with the breached caldera. |
+| `vehicles`, `vegetation`, `creatures`, `structures`, `effects` | The matching section. |
+
+Append options to the destination, for example `/?forge=hover-sub-morph&scheme=mantle&morph=50` or `/?forge=planets&planet=volcanic&volcano=breached-caldera`.
+
+| Section or study | Optional parameters |
+| --- | --- |
+| Vegetation, Creatures, Structures, Effects | `item`, `biome`, `lineup` (0 or 1). |
+| Planets | `planet`, `volcano`, `camera`, `display`, `seed` (1 to 999998), `hour` (0 to 23.75), `roads` and `flows` (0 or 1). Terrain controls are `height`, `angle`, `sharpness`, `erosion`, `vents` and `depth`. |
+| Vehicles | `vehicle`, `group`, `design`. |
+| Jet headlights | `scheme`, `pair`, `angle`. |
+| Buggy headlights | `variant`, `lights`, `env`, `view`, `beam`. |
+| Hovercraft submarine | `scheme`, `morph` (0 to 100), `env` (`surface` or `underwater`). |
+
+The Forge also carries through the build and renderer switches `v`, `gfx` and `webgl`. Existing `/lab.html` links keep their own query format.
 
 The lab and demo pages (`fx.html`, `planets.html`, `water-lab.html`, `terrainlab.html`,
 `logo.html`, `mira.html`, `jetlab.html`, `vehicle-lab.html`) read switches of their own,

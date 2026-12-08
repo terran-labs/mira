@@ -67,7 +67,7 @@ describe('Sun feedback', () => {
     setNote(feedback, third.id, 'Come back to this')
     const text = allMarkdown(buildManifest, feedback, '26.12.700')
     const lines = text.split('\n')
-    expect(lines[0]).toBe('## Sun feedback on 26.12.700')
+    expect(lines[0]).toBe('## Forge feedback on 26.12.700')
     expect(lines[1]).toBe(`2 / ${buildManifest.length} reviewed`)
     const at = (heading: string) => lines.indexOf(heading)
     expect(at('### Approve')).toBeGreaterThan(0)
@@ -79,7 +79,7 @@ describe('Sun feedback', () => {
     expect(lines).toContain(`- ${third.title} (${third.issues.map(n => `#${n}`).join(' ')}): Come back to this`)
     // Every card appears exactly once.
     for (const f of buildManifest) expect(lines.filter(l => l.startsWith(`- ${f.title} (`)).length, f.id).toBe(1)
-    expect(allMarkdown(buildManifest, {}).split('\n')[0]).toBe('## Sun feedback')
+    expect(allMarkdown(buildManifest, {}).split('\n')[0]).toBe('## Forge feedback')
   })
 
   it('sends only the cards with feedback, by id and issue', () => {

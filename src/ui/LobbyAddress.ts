@@ -21,6 +21,7 @@ import { recipeOfWorld } from '../core/publicWorlds'
 export class LobbyAddress {
   private retained: URL
   private lobby = false
+  private returnedFromForge = false
   /** The last address this class wrote, to tell its own writes from a change made in play. */
   private written: string
 
@@ -50,7 +51,16 @@ export class LobbyAddress {
     return url
   }
 
+  /** Consume the one-shot link in both the address bar and the retained play intent. */
+  closeForge(): void {
+    this.retained.searchParams.delete('forge')
+    this.returnedFromForge = true
+    this.lobby = true
+    this.replace(this.retained)
+  }
+
   showLobby(): void {
+    if (this.returnedFromForge) return
     if (!this.lobby) this.capture()
     this.lobby = true
     const clean = new URL(this.retained.href)
@@ -59,6 +69,7 @@ export class LobbyAddress {
   }
 
   showPlay(room?: string): void {
+    this.returnedFromForge = false
     const url = this.playURL()
     if (room !== undefined) writeRoom(url, room)
     this.retained = url

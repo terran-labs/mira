@@ -62,7 +62,7 @@ function seabedSpecimen(kind: SeabedPlant, look: number): Model {
   const mesh = object.getObjectByName(`seabed-${kind}`) as THREE.Mesh | undefined
   if (!mesh || !(mesh.geometry instanceof THREE.InstancedBufferGeometry)) {
     life.dispose()
-    throw new Error(`No ${kind} grew on the Lab shelf`)
+    throw new Error(`No ${kind} grew in The Forge`)
   }
   // Keep one instance from the production patch and move its shader origin to the stage.
   const geometry = mesh.geometry

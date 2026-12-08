@@ -1,6 +1,6 @@
-# The Lab
+# The Forge
 
-Open `/lab.html` on the dev server to compare a vehicle, structure, plant, creature or effect across all nine biomes. Select a biome for a single close view. Drag a specimen to rotate the whole lineup, or scroll over a single specimen to zoom. Parameters opens the game controls for the selected item. The address bar preserves the item, biome and lineup choice.
+Enter the lobby Sun or open `/?forge=1` to see In This Build. On the dev server, open `/lab.html` to compare a vehicle, structure, plant, creature or effect across all nine biomes. Select a biome for a single close view. Drag a specimen to rotate the whole lineup, or scroll over a single specimen to zoom. Parameters opens the game controls for the selected item. The address bar preserves the item, biome and lineup choice.
 
 **Vehicle showroom** opens the dedicated vehicle studio, including design studies, cockpit views and handling controls.
 
@@ -12,8 +12,8 @@ tree lets you change everything about it: view, lights, detail level, paint, mot
 controls and the game parameters that belong to it. It all happens in a generated photo studio,
 with live triangle and draw call counts.
 
-It is a developer tool. The production build has one entry, `index.html`, so neither
-`vehicle-lab.html` nor `src/dev/vehicleLab/` ships in the game.
+The Forge loads the vehicle studio when you open Vehicles. Share a study with a link such as
+`/?forge=jet-headlights` or `/?forge=hover-sub-morph&scheme=mantle`.
 
 ## Open it
 
