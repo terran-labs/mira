@@ -2,7 +2,7 @@
  * Scorches where gear struck solid ground: a ragged blob lying on the surface that glows at
  * its rim while hot, cools to a faint, patchy mark (fx.impact.scorchDark), then fades. A bounded pool; a busy scene reuses the
  * oldest. The CPU writes a mark once, when it is made; its age, shape and colour are worked
- * out on the GPU from its birth time, so an idle pool costs one draw and no uploads.
+ * out on the GPU from its birth time. An idle pool stays hidden.
  *
  * Blended as premultiplied light over a darkening: out = glow + under * (1 - darkness), so one
  * pass both burns the ground and lights it.
@@ -118,14 +118,18 @@ export class ScorchMarks {
     for (let i = 0; i < SCORCH_CAPACITY; i++) this.mesh.setMatrixAt(i, hidden)
     this.beyond = new T.InstancedMesh(g, makeMaterial('far'), SCORCH_CAPACITY)
     this.beyond.instanceMatrix = this.mesh.instanceMatrix; this.beyond.count = 0
-    this.mesh.onBeforeRender = () => {
-      if (this.used === 0 || this.clock.value > this.maxExpiry) {
-        this.used = 0; this.next = 0
-        this.mesh.count = 0; this.beyond.count = 0
-        this.mesh.visible = false
-      }
-    }
+    this.mesh.visible = false
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
+  }
+
+  /** Retire marks as impact time advances, so a covered draw can exercise an empty pool. */
+  update(clock: number): void {
+    this.clock.value = clock
+    if (this.used > 0 && clock > this.maxExpiry) {
+      this.used = 0; this.next = 0
+      this.mesh.count = 0; this.beyond.count = 0
+      this.mesh.visible = false
+    }
   }
 
   /** A scorch at `at`, lying on unit `normal`, `size` m across, lasting `life` s, glowing `glow`. */

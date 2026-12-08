@@ -33,6 +33,7 @@ interface ExposedBatch {
   drawCount: number
   instanced: THREE.InstancedBufferGeometry | null
   empty: boolean
+  emptyMeshes: THREE.InstancedMesh[] | null
   hiddenChildren: THREE.Object3D[] | null
 }
 
@@ -44,13 +45,21 @@ function exposeBatch(mesh: THREE.Mesh, out: ExposedBatch[]): void {
   const instanced = geometry instanceof THREE.InstancedBufferGeometry ? geometry : null
   const empty = instanced?.instanceCount === 0
   const water = mayHaveWaterSplit()
+  // InstancedMesh controls its own native instance count. The two water halves
+  // can share their entire geometry and instance matrix but each has its own count.
+  let emptyMeshes: THREE.InstancedMesh[] | null = null
+  const exposeInstance = (object: THREE.Object3D) => {
+    if (object instanceof THREE.InstancedMesh && object.count === 0 && object.instanceMatrix.count > 0) {
+      (emptyMeshes ??= []).push(object)
+      object.count = 1
+    }
+  }
   let hiddenChildren: THREE.Object3D[] | null = null
-  const children = mesh.children
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i]
-    if (water && child.userData.splitAcrossWater && !child.visible) {
-      if (!hiddenChildren) hiddenChildren = []
-      hiddenChildren.push(child)
+  for (const child of mesh.children) {
+    if (!water || !child.userData.splitAcrossWater) continue
+    exposeInstance(child)
+    if (!child.visible) {
+      (hiddenChildren ??= []).push(child)
       child.visible = true
     }
   }
@@ -59,16 +68,16 @@ function exposeBatch(mesh: THREE.Mesh, out: ExposedBatch[]): void {
   mesh.visible = water || !(mesh.userData.splitAcrossWater && mesh.parent?.userData.splitAcrossWater)
   if (count === 0) geometry.setDrawRange(0, 3)
   if (instanced && empty) instanced.instanceCount = 1
-  out.push({ mesh, visible, drawStart: start, drawCount: count, instanced, empty, hiddenChildren })
+  if (mesh.visible) exposeInstance(mesh)
+  out.push({ mesh, visible, drawStart: start, drawCount: count, instanced, empty, emptyMeshes, hiddenChildren })
 }
 
 function restoreExposed(records: ExposedBatch[]): void {
   for (let i = records.length - 1; i >= 0; i--) {
     const r = records[i]
     r.mesh.visible = r.visible
-    if (r.hiddenChildren) {
-      for (let j = 0; j < r.hiddenChildren.length; j++) r.hiddenChildren[j].visible = false
-    }
+    if (r.emptyMeshes) for (const mesh of r.emptyMeshes) mesh.count = 0
+    if (r.hiddenChildren) for (const child of r.hiddenChildren) child.visible = false
     if (r.drawCount === 0) r.mesh.geometry.setDrawRange(r.drawStart, r.drawCount)
     if (r.instanced && r.empty) r.instanced.instanceCount = 0
   }

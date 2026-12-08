@@ -3,8 +3,48 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { postOn } from '../../src/fx/post/params'
+import { ScorchMarks } from '../../src/weapons/impact/ScorchMarks'
 import { warmGear, warmStats } from '../../src/weapons/warm'
 import { attachWaterHalf, resetWaterSplitSurface, setWaterSplitSurface } from '../../src/world/water/sideOfSurface'
+
+it('submits both empty scorch meshes behind cover and restores the sleeping impact pool', async () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  let warm!: System
+  const game = { scene, camera, add(s: System) { warm = s }, remove(s: System) { s.dispose?.() } } as unknown as Game
+  setWaterSplitSurface(true, 0, true)
+  const marks = new ScorchMarks()
+  scene.add(marks.mesh)
+  const release = warmGear(game, [], undefined, () => [marks.mesh])
+  try {
+    const endpoints = [marks.mesh, marks.beyond]
+    const draw = () => {
+      for (const mesh of endpoints) {
+        const renderer = {} as Parameters<typeof mesh.onBeforeRender>[0]
+        mesh.onBeforeRender(renderer, scene, camera, mesh.geometry, mesh.material as THREE.Material, new THREE.Group())
+        expect(mesh.visible).toBe(true)
+        expect(mesh.count).toBeGreaterThan(0)
+      }
+    }
+    const visible = endpoints.map(mesh => mesh.visible)
+    await warm.warmCovered!({ yieldFrame: async () => {}, draw })
+    expect(endpoints.map(mesh => mesh.count)).toEqual([0, 0])
+    expect(endpoints.map(mesh => mesh.visible)).toEqual(visible)
+    expect(() => warm.drawCoveredGear!(() => { draw(); throw Error('draw interrupted') })).toThrow('draw interrupted')
+    expect(endpoints.map(mesh => mesh.count)).toEqual([0, 0])
+    expect(endpoints.map(mesh => mesh.visible)).toEqual(visible)
+
+    marks.emit(new THREE.Vector3(), new THREE.Vector3(0, 1, 0), 1, 1, new THREE.Color(), 1, 0)
+    expect(marks.mesh.visible).toBe(true)
+    expect(endpoints.map(mesh => mesh.count)).toEqual([1, 1])
+    warm.drawCoveredGear!(draw)
+    expect(endpoints.map(mesh => mesh.count)).toEqual([1, 1])
+    marks.update(2)
+    expect(marks.mesh.visible).toBe(false)
+    expect(endpoints.map(mesh => mesh.count)).toEqual([0, 0])
+  } finally {
+    release(); marks.dispose(); resetWaterSplitSurface()
+  }
+})
 
 it('keeps a far-side batch dormant when gear warms in a world without water', () => {
   const scene = new THREE.Scene()
