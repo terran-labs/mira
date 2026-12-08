@@ -144,7 +144,13 @@ export class GroundGlow {
 
   update(dt: number): void {
     this.clock += Math.min(0.1, dt)
-    if (this.clock > this.maxEnd && !this.anyVisible) return
+    if (this.clock > this.maxEnd && !this.anyVisible) {
+      // Idle: every slot's fade is 0, so none may draw. The gear warm-up shows them for its warm
+      // draws and puts back what it found; a slot it found shown by another warm draw (and so put
+      // back shown) would otherwise draw nothing, in every pass, until the next firework.
+      for (let i = 0; i < this.slots.length; i++) if (this.slots[i].mesh.visible) this.slots[i].mesh.visible = false
+      return
+    }
     let visible = false
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i]
