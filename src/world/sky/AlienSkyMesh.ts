@@ -278,6 +278,106 @@ export function skyScatter(direction: N, s: SkyScatterInputs, withGlow = true, p
 }
 
 /** The low sun grade, as skyMath.gradeGlow: a shoulder on the glow and a warm lean. */
+const meteorStreakFn = Fn(([dir, headVec, tanVec, packVec]: [N, N, N, N]) => {
+  const out = vec3(0.0).toVar()
+  const rel = dir.sub(headVec.xyz).toVar()
+  const relSq = dot(rel, rel).toVar()
+  If(relSq.lessThan(0.012), () => {
+    const along = dot(rel, tanVec.xyz).toVar()
+    const perpSq = max(0.0, relSq.sub(along.mul(along))).toVar() as N
+    const invSizeSq = packVec.x
+    const invTailLen = tanVec.w
+    const headGlow = float(0.0).toVar()
+    If(relSq.mul(invSizeSq).lessThan(1.5e-4), () => {
+      headGlow.assign(exp(relSq.mul(-95000.0).mul(invSizeSq)))
+    })
+    const trail = float(0.0).toVar()
+    If(along.lessThan(0.004).and(perpSq.mul(invSizeSq).lessThan(3.5e-5)), () => {
+      const behind = clamp(along.negate().mul(invTailLen), 0.0, 1.0).toVar()
+      If(behind.lessThan(1.0), () => {
+        const inSpan = invHermite(along, 0, 250).mul(invHermite(behind, 0.75, 4))
+        trail.assign(exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind)))
+      })
+    })
+    const streakRaw = headGlow.mul(packVec.y).add(trail.mul(packVec.z)).toVar()
+    If(streakRaw.greaterThan(1e-6), () => {
+      const streakLum = streakRaw.mul(hermite(dir.y, 0.05, 1 / 0.07))
+      const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), packVec.w)
+      out.assign(streakColor.mul(streakLum))
+    })
+  })
+  return out
+}, { dir: 'vec3', headVec: 'vec4', tanVec: 'vec4', packVec: 'vec4', return: 'vec3' })
+
+const cometGlowFn = Fn(([dir, headVec, tailVec]: [N, N, N]) => {
+  const out = vec3(0.0).toVar()
+  const rel = dir.sub(headVec.xyz).toVar()
+  const relSq = dot(rel, rel).toVar()
+  If(relSq.lessThan(0.08), () => {
+    const along = dot(rel, tailVec.xyz).toVar()
+    const perpSq = max(relSq.sub(along.mul(along)), 0.0)
+    const invTailLen = tailVec.w
+    const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048)).toVar()
+    const coma = float(0.0).toVar()
+    const nucleus = float(0.0).toVar()
+    If(relSq.lessThan(5e-4), () => {
+      coma.assign(exp(relSq.mul(-24000.0)).mul(0.55))
+      If(relSq.lessThan(5e-5), () => {
+        nucleus.assign(exp(relSq.mul(-260000.0)).mul(2.1))
+      })
+    })
+    const tailContrib = float(0.0).toVar()
+    const alongFrac = along.mul(invTailLen).toVar() as N
+    If(along.greaterThan(-0.002).and(alongFrac.lessThan(1.0)), () => {
+      const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
+      const tLo = float(1.0).toVar()
+      If(along.lessThan(0.006), () => { tLo.assign(hermite(along, -0.002, 125)) })
+      const tHi = float(1.0).toVar()
+      If(alongFrac.greaterThan(0.35), () => { tHi.assign(invHermite(alongFrac, 0.35, 1 / 0.65)) })
+      const tailMask = tLo.mul(tHi).mul(exp(max(along, 0.0).mul(invTailLen).mul(-1 / 0.45)))
+      tailContrib.assign(tailCross.mul(tailMask).mul(0.55))
+    })
+    const comaTint = vec3(0.95, 0.97, 1.0)
+    const ionTint = vec3(0.62, 0.86, 1.0)
+    out.assign(comaTint.mul(nucleus.add(coma)).add(ionTint.mul(tailContrib)))
+  })
+  return out
+}, { dir: 'vec3', headVec: 'vec4', tailVec: 'vec4', return: 'vec3' })
+
+const legacyAuroraFn = Fn(([dir, colA, colB, curtainTime]: [N, N, N, N]) => {
+  const out = vec3(0.0).toVar()
+  const skyXZ = dir.xz.mul(float(1.0).div(dir.y.add(0.18))).toVar() as N
+  const t1 = curtainTime.mul(0.032).toVar()
+  const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6)))).toVar()
+  const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9)))).toVar()
+  const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
+  const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
+  const r1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5).toVar()
+  const ridge1 = float(0.0).toVar()
+  If(r1.greaterThan(0.05), () => {
+    const r1_2 = r1.mul(r1).toVar()
+    ridge1.assign(r1_2.mul(r1_2).mul(r1.sqrt()))
+  })
+  const r2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5).toVar()
+  const r2_2 = r2.mul(r2).toVar()
+  const ridge2 = r2_2.mul(r2_2).mul(r2).toVar()
+  If(ridge1.add(ridge2).greaterThan(0.001), () => {
+    const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2)).toVar()
+    const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
+    const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
+    const hMask = float(1).toVar()
+    If(dir.y.lessThan(0.18), () => { hMask.assign(hermite(dir.y, 0.04, 1 / 0.14)) })
+      .ElseIf(dir.y.greaterThan(0.32), () => { hMask.assign(invHermite(dir.y, 0.32, 2)) })
+    const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
+    const cT = float(0).toVar()
+    If(dir.y.greaterThan(0.12), () => {
+      If(dir.y.lessThan(0.56), () => { cT.assign(hermite(dir.y, 0.12, 1 / 0.44)) }).Else(() => { cT.assign(1) })
+    })
+    out.assign(mix(colA, colB, cT).mul(bandMask))
+  })
+  return out
+}, { dir: 'vec3', colA: 'vec3', colB: 'vec3', curtainTime: 'float', return: 'vec3' })
+
 const lowSunGradedFn = Fn(([b, g, tint]: [N, N, N]) => {
   const out = vec3(b).toVar()
   // When sunDir.y >= 0.45 (midday), grade == 0 and lowSunGraded is the exact identity function.
@@ -1045,78 +1145,15 @@ export class AlienSkyMesh extends Mesh {
         If(dome.and(auroraStyle.lessThan(0.5)).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
           const aGate = this.aurora.gate as N
           If(aGate.greaterThan(0.001), () => {
-            const skyXZ = direction.xz.mul(float(1.0).div(direction.y.add(0.18))).toVar() as N
-            const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N).toVar()
-            const t1 = curtainTime.mul(0.032).toVar()
-            const warp1 = noise(skyXZ.mul(1.8).add(vec2(t1, t1.mul(-0.6)))).toVar()
-            const warp2 = noise(skyXZ.mul(3.4).add(vec2(t1.mul(-0.8), t1.mul(0.9)))).toVar()
-            const fold1 = skyXZ.x.mul(1.35).add(skyXZ.y.mul(0.9)).add(warp1.mul(1.75)).add(warp2.mul(0.42))
-            const fold2 = skyXZ.x.mul(-0.95).add(skyXZ.y.mul(1.45)).add(warp2.mul(1.55)).sub(t1.mul(1.4))
-            const r1 = float(1.0).sub(abs(sin(fold1)).min(1.0)).max(1e-5).toVar()
-            const ridge1 = float(0.0).toVar()
-            If(r1.greaterThan(0.05), () => {
-              const r1_2 = r1.mul(r1).toVar()
-              ridge1.assign(r1_2.mul(r1_2).mul(r1.sqrt()))
-            })
-            const r2 = float(1.0).sub(abs(sin(fold2)).min(1.0)).max(1e-5).toVar()
-            const r2_2 = r2.mul(r2).toVar()
-            const ridge2 = r2_2.mul(r2_2).mul(r2).toVar()
-            // Skip 2 ray sin(), 2 elevation Hermites, and colour mix in dark inter-curtain gaps.
-            If(ridge1.add(ridge2).greaterThan(0.001), () => {
-              const az = skyXZ.x.mul(7.5).add(skyXZ.y.mul(5.2)).toVar()
-              const rays1 = sin(az.add(warp1.mul(6.0)).add(curtainTime.mul(0.45))).mul(0.32).add(0.68)
-              const rays2 = sin(az.mul(-1.3).add(warp2.mul(5.0)).sub(curtainTime.mul(0.35))).mul(0.28).add(0.72)
-              // Rise [0.04, 0.18] and fall [0.32, 0.82] never overlap: skip both Hermites across [0.18, 0.32].
-              const hMask = float(1).toVar()
-              If(direction.y.lessThan(0.18), () => { hMask.assign(hermite(direction.y, 0.04, 1 / 0.14)) })
-                .ElseIf(direction.y.greaterThan(0.32), () => { hMask.assign(invHermite(direction.y, 0.32, 2)) })
-              const bandMask = ridge1.mul(rays1).add(ridge2.mul(rays2).mul(0.65)).mul(hMask)
-              const cT = float(0).toVar()
-              If(direction.y.greaterThan(0.12), () => {
-                If(direction.y.lessThan(0.56), () => { cT.assign(hermite(direction.y, 0.12, 1 / 0.44)) }).Else(() => { cT.assign(1) })
-              })
-              const curtainColor = mix(this.auroraColorA as N, this.auroraColorB as N, cT)
-              texColor.addAssign(curtainColor.mul(bandMask).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
-            })
+            const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
+            texColor.addAssign(legacyAuroraFn(direction, this.auroraColorA as N, this.auroraColorB as N, curtainTime).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
           })
         })
 
         // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail); kinematics uniform per frame.
         const cometStr = this.cometStrength as N
         If(vCometHead.w.greaterThan(0.001).and(cometStr.greaterThan(0.001)).and(stars.greaterThan(0.001)).and(select(terminatorOn, open, select(skyY.greaterThan(0.03), 1.0, 0.0)).greaterThan(0.5)), () => {
-          const rel = direction.sub(vCometHead.xyz).toVar()
-          const relSq = dot(rel, rel).toVar()
-          // Guard all 4 comet exp() calls to the ~2% sky cone around headDir + tail (max tailLen 0.24).
-          If(relSq.lessThan(0.08), () => {
-            const along = dot(rel, vCometTail.xyz).toVar()
-            const perpSq = max(relSq.sub(along.mul(along)), 0.0)
-            const invTailLen = vCometTail.w
-            const halfWidth = float(0.0022).add(max(along, 0.0).mul(0.048)).toVar()
-            // exp(-12) < 6.2e-6: skip coma and nucleus exp() on >99.4% of the comet cone (relSq >= 5e-4).
-            const coma = float(0.0).toVar()
-            const nucleus = float(0.0).toVar()
-            If(relSq.lessThan(5e-4), () => {
-              coma.assign(exp(relSq.mul(-24000.0)).mul(0.55))
-              If(relSq.lessThan(5e-5), () => {
-                nucleus.assign(exp(relSq.mul(-260000.0)).mul(2.1))
-              })
-            })
-            const tailContrib = float(0.0).toVar()
-            const alongFrac = along.mul(invTailLen).toVar() as N
-            If(along.greaterThan(-0.002).and(alongFrac.lessThan(1.0)), () => {
-              const tailCross = exp(perpSq.negate().div(halfWidth.mul(halfWidth)))
-              const tLo = float(1.0).toVar()
-              If(along.lessThan(0.006), () => { tLo.assign(hermite(along, -0.002, 125)) })
-              const tHi = float(1.0).toVar()
-              If(alongFrac.greaterThan(0.35), () => { tHi.assign(invHermite(alongFrac, 0.35, 1 / 0.65)) })
-              const tailMask = tLo.mul(tHi).mul(exp(max(along, 0.0).mul(invTailLen).mul(-1 / 0.45)))
-              tailContrib.assign(tailCross.mul(tailMask).mul(0.55))
-            })
-            const comaTint = vec3(0.95, 0.97, 1.0)
-            const ionTint = vec3(0.62, 0.86, 1.0)
-            const cometGlow = comaTint.mul(nucleus.add(coma)).add(ionTint.mul(tailContrib))
-            texColor.addAssign(cometGlow.mul(vCometHead.w).mul(cometStr).mul(stars).mul(Fex))
-          })
+          texColor.addAssign(cometGlowFn(direction, vCometHead, vCometTail).mul(vCometHead.w).mul(cometStr).mul(stars).mul(Fex))
         })
 
         // Periodic deterministic shooting stars; kinematics uniform per frame.
@@ -1124,33 +1161,7 @@ export class AlienSkyMesh extends Mesh {
         If(meteorStr.greaterThan(0.0).and(skyY.greaterThan(0.05)), () => {
           for (const m of vMeteors) {
             If(m.head.w.greaterThan(0.001), () => {
-              const rel = direction.sub(m.head.xyz).toVar()
-              const relSq = dot(rel, rel).toVar()
-              // Guard both meteor exp() calls to the ~0.5% sky cone around the active streak (max tailLen 0.073).
-              If(relSq.lessThan(0.012), () => {
-                const along = dot(rel, m.tan.xyz).toVar()
-                const perpSq = max(0.0, relSq.sub(along.mul(along))).toVar() as N
-                const invSizeSq = m.pack.x
-                const invTailLen = m.tan.w
-                const headGlow = float(0.0).toVar()
-                If(relSq.mul(invSizeSq).lessThan(1.5e-4), () => {
-                  headGlow.assign(exp(relSq.mul(-95000.0).mul(invSizeSq)))
-                })
-                const trail = float(0.0).toVar()
-                If(along.lessThan(0.004).and(perpSq.mul(invSizeSq).lessThan(3.5e-5)), () => {
-                  const behind = clamp(along.negate().mul(invTailLen), 0.0, 1.0).toVar()
-                  If(behind.lessThan(1.0), () => {
-                    const inSpan = invHermite(along, 0, 250).mul(invHermite(behind, 0.75, 4))
-                    trail.assign(exp(perpSq.mul(-400000.0).mul(invSizeSq)).mul(inSpan).mul(float(1.0).sub(behind)))
-                  })
-                })
-                const streakRaw = headGlow.mul(m.pack.y).add(trail.mul(m.pack.z)).toVar()
-                If(streakRaw.greaterThan(1e-6), () => {
-                  const streakLum = streakRaw.mul(hermite(direction.y, 0.05, 1 / 0.07))
-                  const streakColor = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.9, 0.68), m.pack.w)
-                  texColor.addAssign(streakColor.mul(streakLum).mul(meteorStr).mul(Fex))
-                })
-              })
+              texColor.addAssign(meteorStreakFn(direction, m.head, m.tan, m.pack).mul(meteorStr).mul(Fex))
             })
           }
         })
