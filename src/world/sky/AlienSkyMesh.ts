@@ -49,8 +49,8 @@ const hermite = (x: N, e0: number | N, invSpan: number | N): Node<'float'> => {
 const invHermite = (x: N, e1: number | N, invSpan: number | N): Node<'float'> =>
   float(1.0).sub(hermite(x, e1, invSpan))
 
-// Gradient noise with a sinless hash, as in SkyMesh. Shared Fn factors the 4-corner
-// lattice hashes across shared x/y coordinates and avoids inlining 12 copies into the sky shader.
+// Gradient noise with a sinless hash, as in SkyMesh. Explicit layout emits one shared WGSL
+// function with local vars instead of inlining 12+ copies (~328 fract()s) into sky and RTT shaders.
 const noise = Fn(([p]: [N]) => {
   const i = floor(p).toVar() as N
   const f = fract(p).toVar() as N
@@ -76,12 +76,41 @@ const noise = Fn(([p]: [N]) => {
   const cc = gradDot(px.x, py.y, pz.x, b0.add(py.y.mul(c0)), f.x, fy1)
   const d = gradDot(px.y, py.y, pz.y, b1.add(py.y.mul(c1)), fx1, fy1)
   return mix(mix(a, b, u.x), mix(cc, d, u.x), u.y).mul(1.6)
-}) as (p: N) => N
-const hash3 = (q: N): N => {
+}, { p: 'vec2', return: 'float' }) as (p: N) => N
+const hash3 = Fn(([q]: [N]) => {
   const p = fract(q.mul(vec3(0.1031, 0.103, 0.0973))).toVar() as N
   p.addAssign(dot(p, p.yxz.add(33.33)))
   return fract(p.xxy.add(p.yxx).mul(p.zyx))
-}
+}, { q: 'vec3', return: 'vec3' }) as (q: N) => N
+
+/** Pure WGSL helper for celestial body surface shading (shared across all MAX_CELESTIAL_BODIES slots). */
+const shadeCelestialBodyFn = Fn(([direction, disk, color, light, along, tanSq]: [N, N, N, N, N, N]) => {
+  const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
+  const n = direction.mul(hit).sub(disk.xyz).mul(float(1).div(disk.w)).toVar() as N
+  const field = (p: N) => { const pv = vec3(p).toVar(); return dot(sin(pv), cos(vec3(pv.yzx).add(vec3(0.7, 2.5, 1.3)))) }
+  const coarse = field(n.mul(4.2)).toVar()
+  const fine = field(n.zxy.mul(12.7).add(coarse.mul(0.7))).toVar()
+  const terrain = coarse.add(fine.mul(0.34)).toVar()
+  const albedo = vec3(0).toVar()
+  If(color.w.lessThan(0.001), () => {
+    albedo.assign(mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1)))
+  }).Else(() => {
+    const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
+    const globe = mix(vec3(0.035, 0.17, 0.34), land, hermite(terrain, -0.1, 1 / 0.22))
+    const clouds = hermite(fine.add(sin(n.y.mul(19).add(coarse)).mul(0.58)), 0.58, 1 / 0.84)
+    const globeLit = mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85))
+    If(color.w.greaterThan(0.999), () => {
+      albedo.assign(globeLit)
+    }).Else(() => {
+      const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1))
+      albedo.assign(mix(lunar, globeLit, color.w))
+    })
+  })
+  const lit = max(dot(n, light), 0).toVar()
+  const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1)).toVar()
+  const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(color.w)
+  return albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
+}, { direction: 'vec3', disk: 'vec4', color: 'vec4', light: 'vec3', along: 'float', tanSq: 'float', return: 'vec3' })
 
 
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
@@ -930,34 +959,7 @@ export class AlienSkyMesh extends Mesh {
               // By day a body is paled by the lit air in front of it (sunTerms.w). With sky.orbitalTerminator that is
               // the air this ray crosses, none above it, and the planet's sphere alone hides a body (`open` below).
               const visibility = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w))
-              const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
-              const n = direction.mul(hit).sub(disk.xyz).mul(float(1).div(disk.w)).toVar() as N
-              // Two scales of a continuous 3D field break up the coastlines and lunar basins.
-              const field = (p: N) => { const pv = vec3(p).toVar(); return dot(sin(pv), cos(vec3(pv.yzx).add(vec3(0.7, 2.5, 1.3)))) }
-              const coarse = field(n.mul(4.2)).toVar()
-              const fine = field(n.zxy.mul(12.7).add(coarse.mul(0.7))).toVar()
-              const terrain = coarse.add(fine.mul(0.34)).toVar()
-              const color = slot.color as N
-              // color.w is a uniform (0 lunar rock, 1 terrestrial globe): skip the unused surface branch and cloud sin().
-              const albedo = vec3(0).toVar()
-              If(color.w.lessThan(0.001), () => {
-                albedo.assign(mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1)))
-              }).Else(() => {
-                const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
-                const globe = mix(vec3(0.035, 0.17, 0.34), land, hermite(terrain, -0.1, 1 / 0.22))
-                const clouds = hermite(fine.add(sin(n.y.mul(19).add(coarse)).mul(0.58)), 0.58, 1 / 0.84)
-                const globeLit = mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85))
-                If(color.w.greaterThan(0.999), () => {
-                  albedo.assign(globeLit)
-                }).Else(() => {
-                  const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1))
-                  albedo.assign(mix(lunar, globeLit, color.w))
-                })
-              })
-              const lit = max(dot(n, slot.light), 0).toVar()
-              const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1)).toVar()
-              const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(color.w)
-              const surface = albedo.mul(lit.mul(0.97).add(0.03)).add(vec3(0.23, 0.52, 0.86).mul(rim))
+              const surface = shadeCelestialBodyFn(direction, disk, slot.color as N, slot.light as N, along, tanSq)
               // Air remains in front of the opaque globe. Background stars disappear even on its night side.
               const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))
               texColor.addAssign(throughAir.sub(texColor).mul(limb.mul(open)))
