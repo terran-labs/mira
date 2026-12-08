@@ -101,7 +101,8 @@ float glowAura(int index, vec3 ray, float nearest, int found, float steady, floa
   float r = w.w;
   float maxR = r * 2.1;
   if (offSq <= r * r || offSq > maxR * maxR) return 0.0;
-  float miss = sqrt(offSq) - r;
+  float invR = 1.0 / r;
+  float missOverR = sqrt(offSq) * invR - 1.0;
   // Round the limb, in screen terms, so the tongues stay put as the world turns.
   vec2 plane = vec2(dot(off, uRight), dot(off, uUp));
   vec2 round = plane * inversesqrt(max(1e-8, dot(plane, plane)));
@@ -111,10 +112,11 @@ float glowAura(int index, vec3 ray, float nearest, int found, float steady, floa
   // Tongues of light: two layers of noise flowing round the limb at different speeds.
   float tongues = noise(vec3(round * 2.3, t * 0.9)) * 0.62 + noise(vec3(round * 5.5 + 7.0, t * 1.8)) * 0.38;
   tongues = mix(tongues, 0.55, steady * 0.7);
-  float reach = r * (0.14 + 0.4 * tongues);
   float flicker = oneMinusSteady > 0.001 ? 1.0 + 0.18 * sin(t * 6.0 + atan(plane.y, plane.x) * 5.0) * oneMinusSteady : 1.0;
   // Gone well before the edge of the search, so that edge never shows as a ring.
-  return exp(-miss / reach) * smoothstep(0.0, r * 0.02, miss) * (1.0 - smoothstep(r * 0.55, r * 1.05, miss)) * (0.5 + tongues) * flicker;
+  float inT = clamp(missOverR * 50.0, 0.0, 1.0);
+  float outT = clamp((missOverR - 0.55) * 2.0, 0.0, 1.0);
+  return exp(-missOverR / (0.14 + 0.4 * tongues)) * (inT * inT * (3.0 - 2.0 * inT)) * (1.0 - outT * outT * (3.0 - 2.0 * outT)) * (0.5 + tongues) * flicker;
 }
 vec4 planetGlow(vec3 ray, float nearest, int found) {
   if (uGlowIndex < 0 || uGlow.x <= 0.001) return vec4(0.0);
