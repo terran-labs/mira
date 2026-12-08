@@ -23,6 +23,8 @@ export function smoothMin(a: number, b: number, k: number): number {
   return -smoothMax(-a, -b, k)
 }
 
+const INV_HALF_24 = 1 / 0x7fffff
+
 /** Seeded 3D value noise with quintic interpolation, in [-1, 1]. One lattice cell per unit. */
 export function noise3(x: number, y: number, z: number, seed: number): number {
   const x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z)
@@ -32,21 +34,22 @@ export function noise3(x: number, y: number, z: number, seed: number): number {
   const w = fz * fz * fz * (fz * (fz * 6 - 15) + 10)
   const x1 = x0 + 1, y1 = y0 + 1, z1 = z0 + 1
   const zSeed = seed ^ 0x51ed270b
-  // Share the four 2D (x, y) avalanche hashes across z0 and z1 (12 hashes instead of 16).
+  // Share the four 2D (x, y) avalanche hashes across z0 and z1 (12 hashes instead of 16),
+  // and defer the affine /0x7fffff - 1 scaling until after trilinear interpolation (-8 divs/subs).
   const h00 = hash2(x0, y0, seed) | 0, h10 = hash2(x1, y0, seed) | 0
   const h01 = hash2(x0, y1, seed) | 0, h11 = hash2(x1, y1, seed) | 0
-  const c000 = ((hash2(h00, z0, zSeed) & 0xffffff) / 0x7fffff) - 1
-  const c100 = ((hash2(h10, z0, zSeed) & 0xffffff) / 0x7fffff) - 1
-  const c010 = ((hash2(h01, z0, zSeed) & 0xffffff) / 0x7fffff) - 1
-  const c110 = ((hash2(h11, z0, zSeed) & 0xffffff) / 0x7fffff) - 1
-  const c001 = ((hash2(h00, z1, zSeed) & 0xffffff) / 0x7fffff) - 1
-  const c101 = ((hash2(h10, z1, zSeed) & 0xffffff) / 0x7fffff) - 1
-  const c011 = ((hash2(h01, z1, zSeed) & 0xffffff) / 0x7fffff) - 1
-  const c111 = ((hash2(h11, z1, zSeed) & 0xffffff) / 0x7fffff) - 1
+  const c000 = hash2(h00, z0, zSeed) & 0xffffff
+  const c100 = hash2(h10, z0, zSeed) & 0xffffff
+  const c010 = hash2(h01, z0, zSeed) & 0xffffff
+  const c110 = hash2(h11, z0, zSeed) & 0xffffff
+  const c001 = hash2(h00, z1, zSeed) & 0xffffff
+  const c101 = hash2(h10, z1, zSeed) & 0xffffff
+  const c011 = hash2(h01, z1, zSeed) & 0xffffff
+  const c111 = hash2(h11, z1, zSeed) & 0xffffff
   const a = c000 + (c100 - c000) * u, b = c010 + (c110 - c010) * u
   const c = c001 + (c101 - c001) * u, d = c011 + (c111 - c011) * u
   const lo = a + (b - a) * v, hi = c + (d - c) * v
-  return lo + (hi - lo) * w
+  return (lo + (hi - lo) * w) * INV_HALF_24 - 1
 }
 
 /** Fractal 3D noise: `octaves` layers, each twice as fine and half as strong. About [-1, 1]. */
