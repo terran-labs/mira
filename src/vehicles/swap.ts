@@ -205,6 +205,10 @@ export function createVehicleSwapper(
         next.setColors(previous.colors.body, previous.colors.accent)
         next.wind.copy(previous.wind)
         Object.assign(next.input, previous.input)
+        if (previous.throttleLatchState !== null) {
+          const axis = previous.kind === 'jet' ? 'z' : 'y'
+          next.input[axis] = game.input.state[axis]
+        }
         next.body.setLinvel(place.linvel, true)
         next.body.setAngvel(place.angvel, true)
         // The old vehicle's zorb ball goes with it; the zorb toggle is the player's and carries in
@@ -217,6 +221,7 @@ export function createVehicleSwapper(
         detach = attachEffects(next)
         oldDetach()
         try {
+          game.input.cancelThrottle?.()
           slot.set(next)
         } finally {
           // Even if a follower fails, the old controller and collider must stop.

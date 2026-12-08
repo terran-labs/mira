@@ -89,6 +89,7 @@ export interface PlayerPanelActions {
   phone(): boolean
   /** aria-expanded on the rows follows the panel. */
   changed(): void
+  ejectVisibilityChanged?(): void
 }
 
 /** The sidebar edge the panel stands off, px. */
@@ -162,7 +163,7 @@ export class PlayerPanel {
     el.addEventListener('pointerdown', () => { this.pinned = true })
     el.addEventListener('focusin', () => { this.pinned = true })
     el.addEventListener('pointerup', () => { this.dragging = false })
-    this.dialog = new EjectDialog(host)
+    this.dialog = new EjectDialog(host, actions.ejectVisibilityChanged)
     document.addEventListener('pointerdown', event => {
       if (el.hidden || this.dialog.open) return
       const target = event.target as Element

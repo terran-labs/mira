@@ -565,6 +565,7 @@ export class Shell implements System {
       sharesLocation: () => shareLocation.value,
       phone: () => this.mqPhone.matches,
       changed: () => this.hudBoard.syncExpanded(),
+      ejectVisibilityChanged: () => this.syncThrottleBlock(),
     })
     this.playerPanel.setRoster(() => this.sessionPlayers)
     this.banished = new BanishedList(players.querySelector<HTMLElement>('.rail-banished')!)
@@ -1730,6 +1731,11 @@ export class Shell implements System {
   }
 
   private qualityVeil: HTMLDivElement | null = null
+  private vehicleSwitcher: HTMLDialogElement | null = null
+
+  private syncThrottleBlock(): void {
+    this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.playerPanel?.dialog.open
+  }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void }
   /** A level climb the game takes behind this veil (Game.takeCoveredClimb): shown until it is done. */
@@ -1752,6 +1758,7 @@ export class Shell implements System {
     meter.setAttribute('aria-label', 'Graphics preparation')
     veil.append(title, status, meter)
     this.qualityVeil = veil
+    this.syncThrottleBlock()
     this.element.append(veil)
     try {
       while ((this.queuedQuality || this.queuedPost || this.queuedGlass || this.queuedClimb) && !this.abort.signal.aborted) {
@@ -1797,6 +1804,7 @@ export class Shell implements System {
     } finally {
       veil.remove()
       this.qualityVeil = null
+      this.syncThrottleBlock()
     }
   }
 
@@ -3820,11 +3828,15 @@ export class Shell implements System {
       picker.append(button)
     }
     dialog.onclose = () => {
+      this.vehicleSwitcher = null
+      this.syncThrottleBlock()
       dialog.remove()
       if (wasLocked && this.playing && !this.menuVisible && !this.userPaused) void this.captureCursor()
     }
     this.element.append(dialog)
     dialog.showModal()
+    this.vehicleSwitcher = dialog
+    this.syncThrottleBlock()
   }
 
   private helpAction(action: HelpAction): void {
@@ -4179,6 +4191,7 @@ export class Shell implements System {
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
     this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
 }
