@@ -1,0 +1,160 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { Quaternion, Vector3 } from 'three/webgpu'
+import { params } from '../../shared/params'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
+import { ZorbShield } from '../../src/vehicles/zorb'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+const settings = ['zorb.constantOpening', 'zorb.morph', 'zorb.morphTime']
+const saved = new Map<string, unknown>()
+beforeEach(() => {
+  for (const id of settings) saved.set(id, params.get(id)?.value)
+  params.set('zorb.constantOpening', true)
+})
+afterEach(() => { for (const [id, value] of saved) params.set(id, value) })
+
+type Site = 'air' | 'flat' | 'wall' | 'gully' | 'inverted slope' | 'water' | 'lava'
+const up = new Vector3(0, 1, 0), zAxis = new Vector3(0, 0, 1)
+
+function open(kind: VehicleKind, site: Site, style: number) {
+  params.set('zorb.morph', style)
+  const duration = style === 0 ? 1 : Number(params.get('zorb.morphTime')!.value)
+  const h = harness(9.81, false)
+  const contacts: RAPIER.Collider[] = []
+  // A solid tilted slab whose top face goes through the origin. Opposing slabs form an open V.
+  const slab = (angle: number) => {
+    const q = new Quaternion().setFromAxisAngle(zAxis, angle)
+    const c = h.world.createCollider(RAPIER.ColliderDesc.cuboid(70, .5, 70)
+      .setTranslation(.5 * Math.sin(angle), -.5 * Math.cos(angle), 0)
+      .setRotation(q).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    contacts.push(c)
+  }
+  const slope = site === 'gully' ? Math.PI / 4 : site === 'inverted slope' ? Math.PI / 7 : 0
+  slab(slope)
+  if (site === 'gully') slab(-slope)
+  h.terrain.heightAt = x => Math.tan(slope) * (site === 'gully' ? Math.abs(x) : x)
+  h.terrain.normalAt = (x, _z, out) => out.set(-Math.tan(slope) * (site === 'gully' && x < 0 ? -1 : 1), 1, 0).normalize()
+  const wet = site === 'water' || site === 'lava'
+  if (wet) Object.assign(h.terrain, { liquidKindAt: () => site, liquidHeightAt: () => 12 })
+  const v = createVehicle(h.game, h.terrain, kind, new Vector3(0, site === 'air' ? 150 : wet ? 13 : 3, 0))
+  const shield = new ZorbShield(h.game.scene)
+  try {
+    v.isLocal = false
+    if (site === 'inverted slope') v.body.setRotation(new Quaternion().setFromAxisAngle(zAxis, Math.PI + slope), true)
+    if (site === 'inverted slope') {
+      // The overturned hull is actually resting on the sloping rock when the player opens.
+      const touchesSlope = () => Array.from({ length: v.body.numColliders() }, (_, i) =>
+        contacts[0].contactCollider(v.body.collider(i), .02)).some(Boolean)
+      for (let i = 0; i < 100 && !touchesSlope(); i++) h.step(v)
+      expect(touchesSlope()).toBe(true)
+      expect(up.clone().applyQuaternion(new Quaternion().copy(v.body.rotation())).y).toBeLessThan(0)
+    } else h.step(v, site === 'air' || wet ? 1 : 40)
+    if (site === 'wall') {
+      // Bring the wall up to the actual resting hull. Its shape and clearance differ by vehicle.
+      const wall = h.world.createCollider(RAPIER.ColliderDesc.cuboid(.5, 30, 40)
+        .setTranslation(50, 15, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+      let gap = Infinity
+      for (let i = 0; i < v.body.numColliders(); i++) {
+        const contact = v.body.collider(i).contactCollider(wall, 100)
+        if (contact) gap = Math.min(gap, contact.distance)
+      }
+      expect(Number.isFinite(gap)).toBe(true)
+      wall.setTranslation(new Vector3(50 - gap + .01, 15, 0))
+      contacts.push(wall)
+      h.step(v)
+    }
+
+    const start = new Vector3().copy(v.body.translation())
+    v.input.zorb = true
+    const steps = Math.ceil(duration / FIXED_DT)
+    let worstGap = 0, startWallGap = Infinity, peakMove = 0
+    let radiusError = 0, shieldError = 0
+    for (let step = 1; step <= steps; step++) {
+      const before = new Vector3().copy(v.body.translation())
+      v.fixedUpdate(FIXED_DT)
+      // Separation may change velocity, but only the physics step moves the vehicle.
+      expect(new Vector3().copy(v.body.translation()).distanceTo(before)).toBeLessThan(1e-5)
+      const ball = v.zorb.collider!
+      if (step === 1 && site === 'wall') {
+        startWallGap = contacts[1].contactCollider(ball, v.zorb.target)!.distance + ball.radius()
+        expect(startWallGap).toBeLessThan(v.zorb.target)
+      }
+      h.world.step()
+      const integrated = new Vector3().copy(v.body.translation())
+      v.postPhysics(FIXED_DT)
+      expect(integrated.distanceTo(v.body.translation())).toBeLessThan(1e-5)
+      peakMove = Math.max(peakMove, before.distanceTo(integrated))
+      for (const face of contacts) {
+        const contact = face.contactCollider(ball, 0)
+        if (contact) worstGap = Math.min(worstGap, contact.distance)
+      }
+      const expectedRadius = v.zorb.target * Math.min(1, step * FIXED_DT / duration)
+      shield.update(FIXED_DT, v.zorb, v.object, 0xffffff, false)
+      radiusError = Math.max(radiusError, Math.abs(ball.radius() - expectedRadius))
+      shieldError = Math.max(shieldError, Math.abs(shield.mesh.scale.x - expectedRadius))
+    }
+    expect(v.zorb.collider!.radius(), `${site} final radius`).toBeCloseTo(v.zorb.target, 4)
+    expect(radiusError, `${site} collider growth`).toBeLessThan(1e-4)
+    expect(shieldError, `${site} rendered growth`).toBeLessThan(1e-4)
+    // A tolerance of one growth step permits discrete contact resolution but catches an
+    // embedded sphere. Two V faces require more vertical travel per step than a flat floor.
+    const growthStep = v.zorb.target * FIXED_DT / duration
+    expect(worstGap, site).toBeGreaterThan(-growthStep - .02)
+    expect(peakMove, site).toBeLessThan(3 * growthStep + .1)
+    if (site === 'wall') expect(start.x - v.body.translation().x).toBeGreaterThan(v.zorb.target - startWallGap - growthStep)
+    if (site === 'gully') {
+      const center = v.zorb.centre(new Vector3())
+      expect(center.y * Math.cos(slope) - Math.abs(center.x) * Math.sin(slope)).toBeGreaterThan(v.zorb.target - growthStep)
+    }
+    if (site !== 'air' && !wet && kind === 'buggy') {
+      // A stationary player must not leave the obstacle at the expansion speed.
+      h.step(v, 4)
+      const vel = v.body.linvel()
+      const away = site === 'wall' ? -vel.x : vel.y
+      expect(away, `${site} residual launch`).toBeLessThan(v.zorb.target / duration / 2)
+    }
+    for (const pose of [v.body.translation(), v.body.linvel(), v.body.angvel()]) {
+      expect([pose.x, pose.y, pose.z].every(Number.isFinite)).toBe(true)
+    }
+  } finally { shield.dispose(); v.dispose(); h.world.free() }
+}
+
+describe('constant Zorb opening', () => {
+  it.each(['air', 'flat', 'wall', 'gully', 'inverted slope', 'water', 'lava'] as const)(
+    'opens at the configured rate with physical clearance in %s', site => open('buggy', site, 1))
+  for (const { kind } of VEHICLE_KINDS.filter(v => v.kind !== 'buggy')) {
+    it(`pushes the ${kind} clear of the wall on schedule`, () => open(kind, 'wall', 2))
+  }
+  it('keeps the classic shield on its one-second opening', () => open('buggy', 'flat', 0))
+  it('follows a retuned fast opening across a partial last step', () => {
+    params.set('zorb.morphTime', .25)
+    open('buggy', 'wall', 3)
+  })
+  it('keeps the chassis between opposing solids when the full shell cannot fit', () => {
+    params.set('zorb.morph', 1)
+    const h = harness(9.81, false), roof = 7
+    const faces = [-.5, roof + .5].map(y => h.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(80, .5, 80).setTranslation(0, y, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
+    const v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 2, 0))
+    try {
+      v.isLocal = false
+      h.step(v, 100)
+      const hull = Array.from({ length: v.body.numColliders() }, (_, i) => v.body.collider(i))
+      v.input.zorb = true
+      const seconds = Number(params.get('zorb.morphTime')!.value)
+      for (let i = 0; i < Math.ceil(seconds / FIXED_DT) + 100; i++) {
+        h.step(v)
+        const center = v.zorb.centre(new Vector3()), speed = new Vector3().copy(v.body.linvel()).length()
+        expect(center.y).toBeGreaterThan(0)
+        expect(center.y).toBeLessThan(roof)
+        expect(speed).toBeLessThan(3 * v.zorb.target / seconds)
+        for (const part of hull) for (const face of faces) {
+          expect(face.contactCollider(part, 0)?.distance ?? 0).toBeGreaterThan(-.1)
+        }
+      }
+      expect(2 * v.zorb.target).toBeGreaterThan(roof)
+    } finally { v.dispose(); h.world.free() }
+  })
+})

@@ -18,8 +18,8 @@ import { params } from '../../shared/params'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-const PARAMS = ['zorb.morph', 'zorb.morphTime', 'zorb.size']
-afterEach(() => { for (const id of PARAMS) params.set(id, params.get(id)!.def.default) })
+const PARAMS = ['zorb.morph', 'zorb.morphTime', 'zorb.size', 'zorb.constantOpening']
+afterEach(() => { for (const id of PARAMS) params.set(id, params.get(id)?.def.default) })
 
 const KINDS: VehicleKind[] = ['buggy', 'jet', 'hovercraft', 'tank']
 const UP = new THREE.Vector3(0, 1, 0)
@@ -189,7 +189,8 @@ describe('fast zorb morph', () => {
     } finally { v.dispose(); h.world.free() }
   })
 
-  it.each([0, .18])('pauses under a roof tilted by %s rad, then closes or rolls out to full size', tilt => {
+  it.each([0, .18])('preserves the shipped roof clearance with constant opening off (tilt %s)', tilt => {
+    params.set('zorb.constantOpening', false)
     params.set('zorb.morph', 1)
     const { h, v, done } = spawn('buggy')
     const ceiling = 7
