@@ -29,7 +29,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, length, max, mix,
+  Fn, If, abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, inverseSqrt, length, max, mix,
   normalGeometry, normalView, normalViewGeometry, normalize, perspectiveDepthToViewZ, positionGeometry, positionLocal, positionView, positionWorld,
   refract, sin, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -255,14 +255,16 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   // Guard all interior lens optics (refract, atan, 3x sin, exp, normalize) behind lens > 0.5
   // so chrome bezels and jet pods (~65% of surface area) pay zero optical shader cost.
   const lensRay = Fn(() => {
-    const out = vec3(0, 0, 0).toVar() as N
+    const out = vec4(0, 0, 0, 0).toVar() as N
     If(lens.greaterThan(0.5), () => {
       const glass = normalize(normalGeometry) as N
       const inward = refract(lensView.negate(), glass, float(1 / 1.45)).toVar() as N
       const back = aim.negate().toVar() as N
       const hit = P.add(inward.mul(float(DEPTH).sub(dot(P, back)).div(max(dot(inward, back), float(.3))))).toVar() as N
       const qx = dot(hit, uBasis).toVar() as N, qy = dot(hit, vBasis).toVar() as N
-      out.assign(vec3(qx, qy, length(vec2(qx, qy))))
+      const rSq = qx.mul(qx).add(qy.mul(qy)).toVar() as N
+      const invR = inverseSqrt(max(rSq, float(1e-8))).toVar() as N
+      out.assign(vec4(qx, qy, rSq.mul(invR), invR))
     })
     return out
   })().toVar() as N
@@ -274,7 +276,7 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
     const isLit = vHotLight.w.greaterThan(0.001)
     If(lens.greaterThan(0.5), () => {
       const qx = lensRay.x as N, qy = lensRay.y as N
-      const radial = uBasis.mul(qx).add(vBasis.mul(qy)).div(max(r, float(1e-4))).toVar() as N
+      const radial = uBasis.mul(qx).add(vBasis.mul(qy)).mul(lensRay.w).toVar() as N
       // Compute lens-only core/bowl masks inside lens > 0.5 so chrome bezels & jet pods skip 3 smoothsteps.
       const inB = hermite(r, SHROUD - .02, 25).mul(invHermite(r, BOWL - .03, 1 / .06)).toVar() as N
       const inC = invHermite(r, CORE - .03, 1 / .06).toVar() as N

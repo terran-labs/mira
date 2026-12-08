@@ -1,6 +1,6 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,attribute,cameraPosition,cross,float,inverseSqrt,max,positionLocal,positionView,positionWorld,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,attribute,cameraPosition,cross,float,inverseSqrt,max,positionLocal,positionView,positionWorld,renderGroup,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
 import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
@@ -8,7 +8,7 @@ import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
 
-const hermite=(x:any,lo:number,invSpan:number):T.Node<'float'>=>{
+const hermite=(x:any,lo:number,invSpan:number|T.Node<'float'>):T.Node<'float'>=>{
   const s=(lo===0?x:x.sub(lo)).mul(invSpan).clamp(0,1).toVar()
   return s.mul(s).mul(float(3).sub(s.mul(2)))
 }
@@ -48,6 +48,7 @@ export class RibbonBatch {
   readonly softness=uniform(.4)
   /** Seconds a newly laid stretch takes to ease in to full strength: tyre marks, and facing trails. */
   readonly fadeIn=uniform(.35)
+  private readonly invFadeIn=uniform(1/.35).setGroup(renderGroup).onRenderUpdate(()=>1/Math.max(this.fadeIn.value,1e-3))
   /** Tyre marks: strength of the paler rim of displaced ground beside a print (markParams.ts). */
   readonly shoulder=uniform(1)
   private cursor=0
@@ -114,7 +115,7 @@ export class RibbonBatch {
         m.colorNode=Fn(([s]:[any])=>{
           const out=vec3(.5).toVar()
           If(s.greaterThan(0.001),()=>{
-            const arrive=this.clock.sub(d.x).div(this.fadeIn.max(1e-3)).clamp(0,1)
+            const arrive=this.clock.sub(d.x).mul(this.invFadeIn).clamp(0,1)
             const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
             const body=markOpacity(nodeOps,d.z,this.strength).mul(along).toVar()
             // Skip tread pattern, shoulder rim, and across math on faded-out mark ends.
@@ -157,7 +158,7 @@ export class RibbonBatch {
           const out=vec4(0,0,0,0).toVar()
           If(trailAlive,()=>{
             const base=d.z.mul(invHermite(trailAge,1,additive?1:1/0.35))
-            const a=this.side?base.mul(smoothstep(0,this.fadeIn.max(1e-3),this.clock.sub(d.x))):base
+            const a=this.side?base.mul(hermite(this.clock.sub(d.x),0,this.invFadeIn)):base
             out.assign(vec4(tint.xyz.mul(additive?hotExposureNode():unlitShadeNode()),a))
           })
           return out

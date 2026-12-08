@@ -3,7 +3,7 @@
  * sees a translucent centre, while an observer sees a short tip along the aim.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cameraWorldMatrix, cos, cross, exp, float, floor, fract, mix, normalize, positionGeometry, positionWorld, sin, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cameraWorldMatrix, cos, cross, dot, exp, float, floor, fract, inverseSqrt, max, mix, normalize, positionGeometry, positionWorld, sin, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
@@ -189,7 +189,7 @@ export class ChargeField {
           const s = corner.y.add(0.5).toVar()
           const centre = focus.add(axis.mul(s.mul(charge.mul(0.15).add(0.18))))
           const side = cross(axis, cameraPosition.sub(focus)).toVar()
-          out.assign(centre.add(side.div(side.length().max(0.0001)).mul(corner.x.mul(float(1).sub(s.mul(0.85))).mul(0.17))))
+          out.assign(centre.add(side.mul(inverseSqrt(max(dot(side, side), 1e-8))).mul(corner.x.mul(float(1).sub(s.mul(0.85))).mul(0.17))))
         }).Else(() => {
           const centre = vec3(focus).toVar()
           const diameter = float(0).toVar()
