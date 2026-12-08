@@ -146,12 +146,21 @@ export class SkyEnvironmentMap {
     const sourceMips = this.source.texture.mipmapsAutoUpdate
     const filteredMips = this.target.texture.mipmapsAutoUpdate
     const visible = this.sky.cloudLayerVisible
+    const disc = this.sky.showSunDisc.value
     const start = longFrames.start()
     try {
       if (mrt) renderer.setMRT(null)
       renderer.autoClear = renderer.autoClearColor = true
       if (this.nextLod < 0) {
         this.sky.cloudLayerVisible = true
+        // The capture leaves the sun's disc out. It is half a degree across at tens of thousands of times
+        // the sky's radiance, and a texel of this map is 1.4 degrees: whether the disc lands on a texel's
+        // centre decided how much light a capture held. Refreshed continuously through twilight, the
+        // reflections and everything they fill pulsed 5 to 13 percent brighter for a second or more at
+        // every 1.4 degrees of sun travel (measured in Chrome, 7 December 2026, issue 415); refreshed
+        // rarely, as by day, each refresh drew that lottery once. The sun's own light and highlight are
+        // the directional light's, so nothing is lost but the pulse.
+        this.sky.showSunDisc.value = 0
         this.skyCamera.update(renderer, this.capture)
         this.capturedSun.copy(this.sky.sunDirection.value)
         this.elapsed = 0
@@ -186,6 +195,7 @@ export class SkyEnvironmentMap {
       renderer.autoClear = autoClear
       renderer.autoClearColor = autoClearColor
       this.sky.cloudLayerVisible = visible
+      this.sky.showSunDisc.value = disc
       this.stats.lastCpuMs = performance.now() - start
       this.stats.totalCpuMs += this.stats.lastCpuMs
       longFrames.end('sky.pmrem', start)

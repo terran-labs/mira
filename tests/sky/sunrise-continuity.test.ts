@@ -14,6 +14,8 @@
  *  - The sky's reflections refresh in finer steps through twilight.
  */
 import { describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import type { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import {
   EARTH_RAYLEIGH, MOON_RISE, lightHandover, moonAmount, sunE, sunlightColor, type SkyParams,
 } from '../../src/world/sky/skyMath'
@@ -24,7 +26,7 @@ import { cloudShadowStrength } from '../../src/world/weather/cloudShadow'
 import { SUN_GONE } from '../../src/fx/post/cloudLook'
 import { SEA_SHIELD_NONE, seaShieldDistance } from '../../src/world/water/seaShield'
 import { HORIZON_MELT_FLAT, HORIZON_MELT_FROM, horizonMeltGrazing } from '../../src/world/curve'
-import { TWILIGHT_BAND, skyRefreshDue } from '../../src/world/sky/SkyEnvironmentMap'
+import { SkyEnvironmentMap, TWILIGHT_BAND, skyRefreshDue } from '../../src/world/sky/SkyEnvironmentMap'
 
 const earth: SkyParams = {
   rayleighColor: [...EARTH_RAYLEIGH], rayleigh: 1, turbidity: 2,
@@ -201,5 +203,47 @@ describe('the sky\'s reflections through twilight', () => {
     expect(skyRefreshDue(1, 0.02, 60, 1)).toBe(false)
     expect(skyRefreshDue(cos(0.01), 0.02, 60, 1)).toBe(false)
     expect(skyRefreshDue(1, 0.6, 60, 1)).toBe(false)
+  })
+
+  /**
+   * The sun's disc is half a degree across; a texel of the 64 px reflection map is 1.4 degrees.
+   * With the disc in the capture, the light a capture held depended on where the disc fell among
+   * the texels, and the scene pulsed as the sun moved (5 to 13 percent, a second or more at a
+   * time, through sun heights 0 to 0.16 in Chrome). The capture must leave the disc out, and
+   * put the player's own setting back, also when a draw throws.
+   */
+  it('are captured without the sun\'s disc, at every sun height of a morning', () => {
+    const scene = new THREE.Scene()
+    const sky = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicNodeMaterial()) as unknown as AlienSkyMesh
+    const sun = new THREE.Vector3(1, 0, 0)
+    Object.assign(sky, { sunDirection: { value: sun }, cloudLayerVisible: false, showSunDisc: { value: 1 } })
+    const discAtCapture: number[] = []
+    let fail = false
+    const renderer = {
+      coordinateSystem: THREE.WebGPUCoordinateSystem, xr: { enabled: false }, autoClear: false, autoClearColor: false,
+      getMRT: () => null, setMRT() {}, getRenderTarget: () => null, getActiveMipmapLevel: () => 0, getActiveCubeFace: () => 0, setRenderTarget() {},
+      render(object: THREE.Object3D) {
+        if (object instanceof THREE.Scene) { discAtCapture.push(sky.showSunDisc.value); if (fail) throw new Error('lost device') }
+      },
+    }
+    const map = new SkyEnvironmentMap(scene, renderer as unknown as THREE.WebGPURenderer, sky)
+    map.update(0, 2)
+    // A morning from the horizon past the band the pulse was first seen in (0.08 to 0.15), a twentieth of a degree a frame.
+    for (let degrees = 0; degrees <= 10; degrees += 0.05) {
+      const a = degrees * Math.PI / 180
+      sun.set(Math.cos(a), Math.sin(a), 0)
+      map.update(1 / 60, 2)
+      expect(sky.showSunDisc.value, `sun at ${degrees} degrees`).toBe(1)
+    }
+    // Six faces a capture, and the sun was followed: many captures, none with the disc.
+    expect(discAtCapture.length).toBeGreaterThan(6 * 20)
+    expect(discAtCapture.every(v => v === 0)).toBe(true)
+    // The player's setting comes back when a draw throws, and when it was off to begin with.
+    sky.showSunDisc.value = 0
+    fail = true
+    sun.set(0, 1, 0)
+    for (let i = 0; i < 12; i++) { try { map.update(1, 2) } catch { /* the draw that threw */ } }
+    expect(sky.showSunDisc.value).toBe(0)
+    map.dispose()
   })
 })
