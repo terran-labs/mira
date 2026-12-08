@@ -1,7 +1,7 @@
 import { nearestImage } from '../../../shared/wrap'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, float, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, float, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { graphicsLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 
@@ -188,6 +188,14 @@ export class UnderwaterBubbles {
       glint.mul(.35).add(.3).mul(fade),
       glint.mul(.5).add(.25).mul(fade),
     ).toVarying('vBubbleGain')
+    const hermite=(x:T.Node<'float'>,lo:number,invSpan:number):T.Node<'float'>=>{
+      const s=x.sub(lo).mul(invSpan).clamp(0,1).toVar()
+      return s.mul(s).mul(float(3).sub(s.mul(2)))
+    }
+    const invHermite=(x:T.Node<'float'>,hi:number,invSpan:number):T.Node<'float'>=>{
+      const s=float(hi).sub(x).mul(invSpan).clamp(0,1).toVar()
+      return s.mul(s).mul(float(3).sub(s.mul(2)))
+    }
     const shade=Fn(()=>{
       const out=vec4(0,0,0,0).toVar()
       const p=uv().mul(2).sub(1).toVar()
@@ -197,13 +205,13 @@ export class UnderwaterBubbles {
           const ring=float(0).toVar()
           If(d2.greaterThan(0.36),()=>{
             const r=d2.sqrt().toVar()
-            ring.assign(smoothstep(.6,.86,r).mul(float(1).sub(smoothstep(.86,1,r))))
+            ring.assign(hermite(r,0.6,1/0.26).mul(invHermite(r,1,1/0.14)))
           })
           const hlD=p.sub(vec2(-.3,.36)).toVar()
           const hlD2=hlD.dot(hlD).toVar()
           const highlight=float(0).toVar()
           If(hlD2.lessThan(0.09),()=>{
-            highlight.assign(float(1).sub(smoothstep(.02,.3,hlD2.sqrt())))
+            highlight.assign(invHermite(hlD2.sqrt(),0.3,1/0.28))
           })
           If(ring.add(highlight).greaterThan(0),()=>{
             const rgb=vec3(...BUBBLE_TINT).mul(vGain.x).add(highlight.mul(vGain.y))
