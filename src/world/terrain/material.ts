@@ -12,8 +12,8 @@ import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap, mx_noise_float,
-  normalGeometry, normalView, positionView, positionWorld, select, sin, smoothstep, step, texture, time,
-  renderGroup, uniform, vec2, vec3, vec4,
+  normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
@@ -24,6 +24,8 @@ import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { defineParam, params } from '../../../shared/params'
 import { alpineRoadLook } from '../../../shared/previewParams'
 import { daylightAt } from '../sky/terminatorNodes'
+import { SNOW_SHARE, SNOW_TINT, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
+import { waterSeaFrozen } from '../water/params'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -736,6 +738,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let base = ground(p, surfaceNormal.y, volcanic)
   const { cliff, mid, big, zone, snow: snowAmount, rockAmount } = base
   const aboveSea = p.y.sub(sea)
+  // Wet shores (issue 429, surfaceLook.ts): how wet this ground is, 0 away from a water sea's edge
+  // and wherever the preview is off, the sea is lava or it is frozen. The band's ragged top is the
+  // ground's own mid noise: nothing new is sampled.
+  const wetOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (wetShoresActive(wetShoresSetting(), glow.value > 0.5, waterSeaFrozen.value === true) ? 1 : 0))
+  const shoreWet: GroundNode = Fn(() => {
+    const out = float(0).toVar()
+    const h = aboveSea.toVar()
+    If(wetOn.greaterThan(0.5).and(h.lessThan(WET_REACH)).and(h.greaterThan(WET_UNDER_GONE)), () => {
+      const top = mid.mul(0.5).add(0.5).clamp().mul(WET_REACH - WET_REACH_LEAST).add(WET_REACH_LEAST).toVar()
+      out.assign(invHermite(h, top, float(1).div(top.mul(1 - WET_FULL_SHARE))).mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE))))
+    })
+    return out
+  })().toVar()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let coverShade: ((at: any, col: any) => any) | null = null
 
@@ -1435,13 +1450,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Crevices hold a little shade and dust, crests are worn a little paler (baked cavity, issue 428). At 0 this is times 1.
     const weathered = float(1).sub(bakedCavity.max(0).mul(CREVICE_TINT)).add(bakedCavity.min(0).negate().mul(CREST_WEAR))
     // Fine mineral grit across ground, roads, and pads so close surfaces never look like flat paint.
-    return col.mul(fine.mul(0.08).add(0.96)).mul(weathered)
+    const dry = col.mul(fine.mul(0.08).add(0.96)).mul(weathered)
+    // Wet sand and rock at the water's edge: darker and richer, never grey. Dry ground skips the power.
+    return Fn(() => {
+      const out = vec3(dry).toVar()
+      If(shoreWet.greaterThan(0.001), () => {
+        out.assign(mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), shoreWet))
+      })
+      return out
+    })()
   }
 
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
   material.colorNode = buildColour()
   // The sky's light reaches a hollow less: the baked occlusion, on every level and device. 1 with terrain.cavityAO off.
   material.aoNode = bakedAo
+  // Snow takes light a little past the terminator and glows where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
+  useSubsurfaceLighting(material, snowAmount.mul(float(1).sub(paved)).mul(SNOW_SHARE), SNOW_TINT, true)
 
   const shoreGlow = Fn(() => {
     const out = float(0).toVar()
@@ -1539,7 +1564,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   const buildRoughness = () => {
     const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
-    if (!rich) return plain.sub(gloss)
+    // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
+    const wetted = (r: GroundNode): GroundNode => mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
+    if (!rich) return wetted(plain.sub(gloss))
     const shoreGloss = Fn(() => {
       const g = float(0).toVar()
       If(glow.greaterThan(0.001).and(aboveSea.lessThan(12)), () => {
@@ -1573,7 +1600,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return z
     })()
-    return mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08)
+    return wetted(mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08))
   }
 
   const buildNormal = (richSurface: boolean) => Fn(() => {

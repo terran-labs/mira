@@ -775,3 +775,22 @@ export const weatherSynoptic = defineParam<number>({
   id: 'weather.synoptic', label: 'Weather systems: lows, fronts and clear highs (preview)',
   group: 'Weather', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Wet shores (issue 429, src/world/terrain/surfaceLook.ts). 1 darkens and glosses the sand and
+ * rock just above a water sea's edge, in a ragged band under a metre high. 0 is the shipped
+ * dry beach, exactly. Each player's own: it changes only the picture.
+ */
+export const terrainWetShores = defineParam<number>({
+  id: 'terrain.wetShores', label: 'Wet sand and rock at the water\'s edge (preview)',
+  group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/**
+ * Light through thin things (issue 430, src/world/terrain/surfaceLook.ts). 1 lets tree canopies
+ * glow with the sun behind them (trunks stay opaque) and gives snow and sea ice a glow where
+ * the light skims them. 0 is the shipped trees, snow and ice, exactly. Each player's own.
+ */
+export const terrainSubsurfaceLook = defineParam<number>({
+  id: 'terrain.subsurfaceLook', label: 'Backlit tree canopies and glowing snow and ice (preview)',
+  group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
