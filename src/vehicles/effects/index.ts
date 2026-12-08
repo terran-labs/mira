@@ -98,6 +98,8 @@ const SPRAY=new T.Color(.72,.78,.84),WET_DUST=.08
 const TANK_TRACK_X=1.05,TANK_MARK_WIDTH=.8
 /** Quads kept per wheel for fading a mark's end: enough to cover the end fade. */
 const RECENT=Math.ceil(MARK_END_FADE/.75)+1
+/** The most wheels one vehicle lays marks from: a six-wheeled truck (issue 450). */
+const MARK_WHEELS=6
 const temp=new T.Vector3(),normal=new T.Vector3(),side=new T.Vector3(),velocity=new T.Vector3()
 const fireAt=new T.Vector3(),fireOut=new T.Vector3(),fireForward=new T.Vector3(),fireRight=new T.Vector3(),fireTint=new T.Color()
 // Scratch for the per frame path, so a frame with nine vehicles allocates nothing here. Each is
@@ -465,21 +467,22 @@ class VehicleEffects {
   coneLevel=0
   private readonly ownsSpots:boolean
   // Last tyre mark and wing tip positions, kept in place; the flags say which are live.
-  private readonly previousMarks=[new T.Vector3(),new T.Vector3(),new T.Vector3(),new T.Vector3()]
-  private readonly hasMark=[false,false,false,false]
+  // Sized for MARK_WHEELS: a buggy uses four, a six-wheeled truck all six, a tank two.
+  private readonly previousMarks=Array.from({length:MARK_WHEELS},()=>new T.Vector3())
+  private readonly hasMark=Array.from({length:MARK_WHEELS},()=>false)
   // Per wheel: metres since its mark began, the alpha, tint and clock time where it last left
   // off, how much it is sliding (smoothed, so a mark strengthens gradually), its live head quad
   // (stretched from the last committed point to the tyre every frame) and its last few quads,
   // so the mark's end can be faded where the wheel lifts or stops.
-  private readonly runLength=[0,0,0,0]
-  private readonly lastAlpha=[0,0,0,0]
-  private readonly lastBorn=[0,0,0,0]
-  private readonly head=[-1,-1,-1,-1]
-  private readonly lastTint=[new T.Color(),new T.Color(),new T.Color(),new T.Color()]
-  private readonly slide=[0,0,0,0]
-  private readonly recentId=new Float64Array(4*RECENT)
-  private readonly recentStart=new Float32Array(4*RECENT*2)
-  private readonly recentCount=[0,0,0,0]
+  private readonly runLength=Array.from({length:MARK_WHEELS},()=>0)
+  private readonly lastAlpha=Array.from({length:MARK_WHEELS},()=>0)
+  private readonly lastBorn=Array.from({length:MARK_WHEELS},()=>0)
+  private readonly head=Array.from({length:MARK_WHEELS},()=>-1)
+  private readonly lastTint=Array.from({length:MARK_WHEELS},()=>new T.Color())
+  private readonly slide=Array.from({length:MARK_WHEELS},()=>0)
+  private readonly recentId=new Float64Array(MARK_WHEELS*RECENT)
+  private readonly recentStart=new Float32Array(MARK_WHEELS*RECENT*2)
+  private readonly recentCount=Array.from({length:MARK_WHEELS},()=>0)
   /** Per wingtip: the last laid trail point, when and how bright, and the quad stretching from it. */
   private readonly previousTips=[new T.Vector3(),new T.Vector3()]
   private readonly hasTip=[false,false]
@@ -512,9 +515,16 @@ class VehicleEffects {
   private readonly unlisten?:()=>void
   private readonly onTileShift:(e:TileShiftEvent)=>void
   private readonly buggy:boolean
+  /** Reports per-wheel contacts (Vehicle.getWheelEffects), and how many wheels' worth of marks it lays. */
+  private readonly wheeled:boolean
+  private readonly wheelSlots:number
   constructor(private readonly world:EffectWorld,private readonly terrain:Terrain,private readonly vehicle:EffectsVehicle,private readonly local:boolean,sharedSpots?:T.SpotLight[]){
     this.ownsSpots=!sharedSpots
     this.buggy=vehicle.kind.startsWith('buggy')
+    // Any vehicle that reports its wheels' contacts gets the wheel dust, marks, water and lava
+    // effects, for as many wheels as it has (issue 450), not only a kind named buggy.
+    this.wheelSlots=Math.min(MARK_WHEELS,(vehicle as EffectsVehicle).getWheelEffects?.().length??0)
+    this.wheeled=this.wheelSlots>0
     this.fade=new HeadlightFade(()=>world.game.frames??-1,()=>this.headlightTarget())
     vehicle.object.userData.headlightFade=this.fade
     this.root.name='Vehicle effects';vehicle.object.add(this.root);this.lastPosition.copy(vehicle.object.position)
@@ -736,7 +746,7 @@ class VehicleEffects {
     return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix,!this.vehicle.zorbed&&(this.fade.value===undefined?(headlightsEnabled.value||headlightCones.value>0):this.fade.value>0))
   }
   captureLanding(){if(this.vehicle.landedThisStep)this.pendingLanding=Math.max(this.pendingLanding,this.vehicle.landingImpact)}
-  private reset(){this.pendingLanding=0;for(let i=0;i<4;i++)this.endMark(i);this.stopTrails();this.trailing=false;this.wasGrounded=false}
+  private reset(){this.pendingLanding=0;for(let i=0;i<MARK_WHEELS;i++)this.endMark(i);this.stopTrails();this.trailing=false;this.wasGrounded=false}
   /** Wheel `i`'s mark ends here: its last metre fades out instead of stopping square. */
   private endMark(i:number){
     if(!this.hasMark[i])return
@@ -751,7 +761,7 @@ class VehicleEffects {
     this.recentCount[i]=0
   }
   /** Where wheel `i`'s head quad reaches, metres from where its mark began. */
-  private readonly headEnd=[0,0,0,0]
+  private readonly headEnd=Array.from({length:MARK_WHEELS},()=>0)
   /** Keep quad `id` (metres `start` to `end` of wheel `i`'s mark) among its last few, newest last. */
   private remember(i:number,id:number,start:number,end:number){
     let n=this.recentCount[i]
@@ -853,14 +863,14 @@ class VehicleEffects {
     this.inLiquid=inside
     this.wasGrounded=grounded;this.lastVertical=raw.y
     const tank=v.kind==='tank'
-    if(this.buggy||tank){
-      const wheels=tank?2:4
+    if(this.wheeled||tank){
+      const wheels=tank?2:this.wheelSlots
       const dustInterval=1/(25*rateScale)
       if(speed<.5){
         for(let i=0;i<wheels;i++)this.endMark(i)
       }else{
         this.localVelocity.copy(rawVelocity).applyQuaternion(inverse.set(-this.q.x,-this.q.y,-this.q.z,this.q.w))
-        const contacts=this.buggy?v.getWheelEffects?.():undefined
+        const contacts=this.wheeled?v.getWheelEffects?.():undefined
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
         const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>2
         const hb=!tank&&Boolean((v as EffectsVehicle).handbraking)
@@ -1071,7 +1081,7 @@ class VehicleEffects {
     let dirX=0,dirZ=0
     if(flat>.5){const invFlat=1/flat;dirX=raw.x*invFlat;dirZ=raw.z*invFlat}
     // A buggy burns at each wheel that is in the lava; everything else, and a buggy sunk past its wheels, round the hull.
-    const wheels=!zorb&&this.buggy&&depth<.7?v.getWheelEffects?.():undefined
+    const wheels=!zorb&&this.wheeled&&depth<.7?v.getWheelEffects?.():undefined
     // How hard the vehicle is going through the lava for flecks: lava is thick, so 7 m/s is a hard drive.
     const churn=clamp(speed*(1/7),0,2)
     const gasWidth=contactGasSize.value,gasLife=contactGasLife.value,gasLight=contactGasLight.value,creep=contactGasDrift.value

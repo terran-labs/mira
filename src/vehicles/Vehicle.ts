@@ -170,6 +170,8 @@ export abstract class Vehicle implements System {
   name = ''
   /** Which vehicle this is, so networking can create the same kind on other clients. */
   abstract readonly kind: VehicleKind
+  /** Which build of its kind this is (configs.ts); 0 is the standard one. Set by createVehicle. */
+  config = 0
   /** Wheels (or tracks) touching the ground this step. For audio and effects. */
   wheelsGrounded = 0
   /** True while wings (or a flight mode) are deployed. For audio and effects. */

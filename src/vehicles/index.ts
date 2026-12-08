@@ -15,6 +15,7 @@ export { TANK_AVAILABLE, isVehicleAvailable } from './available'
 import { MiraBuggySkin } from './skins'
 import { MiraBuggy } from './MiraBuggy'
 import type { Vehicle } from './Vehicle'
+import { resolveVehicleConfig } from './configs'
 
 /**
  * 'buggy' and 'buggy-syn3h' are the Mira buggy, the default. 'buggy-classic' was the Mars
@@ -55,7 +56,15 @@ export function createVehicle(
   kind: VehicleKind,
   position: THREE.Vector3,
   heading = 0,
+  /** The kind's configuration (configs.ts); one it does not offer builds the standard one. */
+  config = 0,
 ): Vehicle {
+  const vehicle = buildVehicle(game, terrain, kind, position, heading, resolveVehicleConfig(canonicalVehicleKind(kind), config))
+  vehicle.config = resolveVehicleConfig(vehicle.kind, config)
+  return vehicle
+}
+
+function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position: THREE.Vector3, heading: number, _config: number): Vehicle {
   const spanStart = longFrames.start()
   try {
     longFrames.event('vehicle.create')
