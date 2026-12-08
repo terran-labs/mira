@@ -11,7 +11,6 @@ import {
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -235,30 +234,33 @@ export class MaterializationPad implements System {
       blending: THREE.AdditiveBlending,
     })
     fxMat.positionNode = vec3(moteAngle.cos().mul(rad), rise, moteAngle.sin().mul(rad))
-    const sz = float(0.32).add(mSeed.z.mul(0.28)).toVar()
-    fxMat.scaleNode = vec2(sz, sz)
-    const moteUv = uv().sub(0.5)
-    const disc2 = Fn(() => {
-      const out = float(0).toVar()
-      const mu = moteUv.toVar()
-      const r2 = mu.dot(mu).toVar()
-      If(r2.lessThan(0.25), () => {
-        If(r2.lessThanEqual(0.0025), () => { out.assign(1) })
-          .Else(() => {
-            const d = invHermite(r2.sqrt(), 0.05, 1 / 0.45).toVar()
-            out.assign(d.mul(d))
-          })
-      })
-      return out
-    })()
-    // Only the per-mote age fade varies across instances; branch non-overlapping rise/fall Hermites.
-    const vPadMoteAlpha = Fn(() => {
+    // Only the per-mote age fade varies across instances; branch non-overlapping rise/fall Hermites
+    // and collapse faded/inactive motes to zero-area quads at the vertex stage.
+    const padMoteAlphaV = Fn(() => {
       const f = float(1).toVar()
       If(age.lessThan(0.18), () => { f.assign(hermite(age, 0, 1 / 0.18)) })
         .ElseIf(age.greaterThan(0.55), () => { f.assign(invHermite(age, 0.55, 1 / 0.45)) })
       return f.mul(0.42).mul(this.fxActive)
-    })().toVarying('vPadMoteAlpha')
-    fxMat.opacityNode = disc2.mul(vPadMoteAlpha)
+    })().toVar()
+    const vPadMoteAlpha = padMoteAlphaV.toVarying('vPadMoteAlpha')
+    const sz = padMoteAlphaV.greaterThan(0.001).select(float(0.32).add(mSeed.z.mul(0.28)), float(0)).toVar()
+    fxMat.scaleNode = vec2(sz, sz)
+    const moteUv = uv().sub(0.5)
+    fxMat.opacityNode = Fn(() => {
+      const out = float(0).toVar()
+      If(vPadMoteAlpha.greaterThan(0.001), () => {
+        const mu = moteUv.toVar()
+        const r2 = mu.dot(mu).toVar()
+        If(r2.lessThan(0.25), () => {
+          If(r2.lessThanEqual(0.0025), () => { out.assign(vPadMoteAlpha) })
+            .Else(() => {
+              const d = invHermite(r2.sqrt(), 0.05, 1 / 0.45).toVar()
+              out.assign(d.mul(d).mul(vPadMoteAlpha))
+            })
+        })
+      })
+      return out
+    })()
     const moteColor = new THREE.Color(0x5ae8ff).lerp(new THREE.Color(1, 1, 1), 0.25)
     fxMat.colorNode = vec3(moteColor.r, moteColor.g, moteColor.b)
     applyCurve(fxMat)
@@ -325,10 +327,10 @@ export class MaterializationPad implements System {
     this.lastPlaceHx = hs.x; this.lastPlaceHz = hs.z
     this.lastPlaceInvR = hs.invR; this.lastPlaceEyeMargin = hs.eyeAngleMargin
     this.lastPlaceDraw = this.drawDistance
-    const size = this.sampler.data.size, half = size * 0.5
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     const relX = this.pad.x - cam.x, relZ = this.pad.z - cam.z
-    const wx = relX >= -half && relX < half ? this.pad.x : nearestImage(this.pad.x, cam.x, size)
-    const wz = relZ >= -half && relZ < half ? this.pad.z : nearestImage(this.pad.z, cam.z, size)
+    const wx = relX > half || relX < -half ? this.pad.x - size * Math.round(relX * invSize) : this.pad.x
+    const wz = relZ > half || relZ < -half ? this.pad.z - size * Math.round(relZ * invSize) : this.pad.z
     if (this.group.position.x !== wx || this.group.position.z !== wz || this.group.position.y !== this.pad.y) {
       this.group.position.set(wx, this.pad.y, wz)
     }

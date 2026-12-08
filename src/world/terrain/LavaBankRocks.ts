@@ -197,6 +197,9 @@ export class LavaBankRocks {
   private blocks: Block[] = []
   private size = 0
   private anyVisible = false
+  private lastCamX = NaN
+  private lastCamZ = NaN
+  private lastDrawn = 0
   /** Stones planted for the world now drawn, whatever share of them shows. */
   planted = 0
 
@@ -210,11 +213,26 @@ export class LavaBankRocks {
     // A stone below the share is not drawn: collapsed to a point, in the vertex stage.
     material.positionNode = (positionLocal as N).mul(step(rank, share))
     const p = positionWorld as N
-    // Cache camDist in a temp variable so bankGround and rockFade share one sqrt() instead of re-evaluating length().
-    const camDist = p.sub(cameraPosition).length().toVar()
+    // Hoist per-stone camera distance to a vertex varying so bankGround, fine-noise fade, and rockFade
+    // share one vertex sqrt() instead of a per-fragment length().
+    const camDist = p.sub(cameraPosition).length().toVarying('vRockCamDist')
     // Cooled basalt: near black, a little iron brown and grey in broad patches, finer mottle on it.
-    const broad = (mx_noise_float(p.mul(0.9)) as N).mul(0.5).add(0.5)
-    const fine = (mx_noise_float(p.mul(5.3).add(11.1)) as N).mul(0.5).add(0.5)
+    // Skip the fine 5.3/m 3D Perlin noise past 70 m (coarse LOD stones) where it falls below a pixel.
+    const broad = (mx_noise_float(p.mul(0.9)) as N).mul(0.5).add(0.5).toVar()
+    const fine = Fn(() => {
+      const f = float(0.5).toVar()
+      If(camDist.lessThan(70), () => {
+        const raw = (mx_noise_float(p.mul(5.3).add(11.1)) as N).mul(0.5).add(0.5)
+        If(camDist.greaterThan(35), () => {
+          const ft = clamp(camDist.sub(35).mul(1 / 35), 0, 1).toVar()
+          const fade = float(1).sub(ft.mul(ft).mul(float(3).sub(ft.mul(2))))
+          f.assign(mix(float(0.5), raw, fade))
+        }).Else(() => {
+          f.assign(raw)
+        })
+      })
+      return f
+    })().toVar()
     const basalt = mix(vec3(0.014, 0.011, 0.01), vec3(0.075, 0.056, 0.046), broad.mul(broad).mul(0.75).add(fine.mul(0.25)))
     const rough = mix(float(0.42), float(0.88), fine.mul(0.6).add(broad.mul(0.4)))
     const bank = bankGround(p, normalWorld, camDist, basalt, rough, time)
@@ -242,6 +260,9 @@ export class LavaBankRocks {
   rebuild(sources: BankSources, ground: BankGround, seed: number): void {
     this.clear()
     this.size = ground.size
+    this.lastCamX = NaN
+    this.lastCamZ = NaN
+    this.lastDrawn = 0
     const stones = plantBankStones(sources, ground, seed)
     this.planted = stones.length
     if (!stones.length) return
@@ -310,8 +331,13 @@ export class LavaBankRocks {
         b.coarse.visible = false
       }
       this.anyVisible = false
+      this.lastCamX = NaN
+      this.lastDrawn = 0
       return 0
     }
+    if (cameraX === this.lastCamX && cameraZ === this.lastCamZ) return this.lastDrawn
+    this.lastCamX = cameraX
+    this.lastCamZ = cameraZ
     let drawn = 0
     const size = this.size
     const half = size * 0.5
@@ -340,6 +366,7 @@ export class LavaBankRocks {
       }
     }
     this.anyVisible = drawn > 0
+    this.lastDrawn = drawn
     return drawn
   }
 
