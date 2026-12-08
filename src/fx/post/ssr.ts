@@ -42,6 +42,10 @@ export const SSR_F0 = 0.02
  * the sky's reflection is the water material's own and is not touched.
  */
 export const SSR_HIT_POWER = 0.6
+/** The power for a lift setting (post.ssrLift, 0 to 1): 1 at 0, which is Fresnel's own; SSR_HIT_POWER at the default 0.5; 0.2 at 1. */
+export const ssrHitPower = (lift: number): number => 1 - (1 - SSR_HIT_POWER) * 2 * Math.min(1, Math.max(0, Number.isFinite(lift) ? lift : 0.5))
+/** On a frozen sea the ice is the sea: a pixel is ice when what was drawn lies this near the sea along the sight line, as a share of the distance, and no more than this share. */
+export const SSR_ICE_SLACK = 0.3, SSR_ICE_SLACK_MOST = 0.12
 /** A hit this near the screen's edge (as a share of the screen) has faded to nothing; whole from twice that in. */
 export const SSR_EDGE = 0.06
 /** The reflection fades over the last quarter of a mirrored line's reach. */
@@ -67,7 +71,7 @@ export function ssrFresnel(cosine: number): number {
   return SSR_F0 + (1 - SSR_F0) * c * c * c * c * c
 }
 /** The share of a hit the sea shows at that cosine: Fresnel, lifted (SSR_HIT_POWER). */
-export const ssrHitShare = (cosine: number): number => Math.pow(ssrFresnel(cosine), SSR_HIT_POWER)
+export const ssrHitShare = (cosine: number, lift = 0.5): number => Math.pow(ssrFresnel(cosine), ssrHitPower(lift))
 /** How much of a hit at a screen place (0 to 1 each way) is kept: none at the edge, all of it inside. */
 export function ssrEdgeFade(x: number, y: number): number {
   if (!Number.isFinite(x + y)) return 0
@@ -104,10 +108,13 @@ export function seaNormal(height: number, dirY: number, radius: number, distance
   return [across / l, up / l]
 }
 /** Whether a pixel is sea: its sight line meets the sea at `sea` metres, and the depth buffer holds something at `scene` metres. */
-export function isSeaPixel(sea: number, scene: number, frozen: boolean): boolean {
+export function isSeaPixel(sea: number, scene: number, frozen: boolean, height = 10): boolean {
   if (!(sea > 0.5) || !Number.isFinite(scene)) return false
-  // Water: the bed (or nothing) lies beyond the surface. Ice: the surface is what was drawn.
-  return frozen ? Math.abs(scene - sea) < sea * 0.01 + 0.4 : scene > sea * 1.002 + 0.15
+  // Water: the bed (or nothing) lies beyond the surface.
+  if (!frozen) return scene > sea * 1.002 + 0.15
+  // Ice: the surface is what was drawn. At a grazing view a few centimetres between the ice and the
+  // sea's level are metres along the sight line, the more the lower the camera: the slack grows as it drops.
+  return Math.abs(scene - sea) < sea * Math.min(SSR_ICE_SLACK_MOST, SSR_ICE_SLACK / Math.max(height, 0.1)) + 0.4
 }
 /** How much the pass runs at all this frame: the setting, a water (or frozen) sea, the lens in air, the camera above the sea. */
 export function ssrAmount(on: boolean, lava: boolean, inLiquid: number, height: number, storminess: number): number {
@@ -121,6 +128,8 @@ export interface SsrUniforms {
   projInv: N; proj: N; camWorld: N; camView: N; camPos: N
   /** (sea level, the drawn planet's radius or 0 when flat, 1 on a frozen sea, how much the pass runs). */
   ssr: N
+  /** The power a hit's Fresnel share is raised to (ssrHitPower of post.ssrLift). */
+  ssrPower: N
 }
 
 /** The sea under a pixel: (metres to it along the sight line or -1, 1 if the pixel is sea) and the line's unit direction in view space. */
@@ -143,7 +152,7 @@ function seaUnder(p: N, depth: N, u: SsrUniforms): { at: N; view: N; world: N } 
       })
       If(t.greaterThan(0.5), () => {
         const water = sceneDist.greaterThan(t.mul(1.002).add(0.15))
-        const ice = u.ssr.z.greaterThan(0.5).and(abs(sceneDist.sub(t)).lessThan(t.mul(0.01).add(0.4)))
+        const ice = u.ssr.z.greaterThan(0.5).and(abs(sceneDist.sub(t)).lessThan(t.mul(float(SSR_ICE_SLACK).div(max(height, 0.1)).min(SSR_ICE_SLACK_MOST)).add(0.4)))
         out.assign(vec2(t, water.or(ice).select(1, 0)))
       })
     })
@@ -153,8 +162,8 @@ function seaUnder(p: N, depth: N, u: SsrUniforms): { at: N; view: N; world: N } 
 }
 
 /**
- * The reflection pass: a half resolution target of (what the sea reflects there, how much of
- * it to show), and `apply`, which mixes it into the frame. `color` and `depth` are the scene
+ * The reflection pass: a half resolution target of (what the sea reflects there times its
+ * share, the share), and `apply`, which mixes it into the frame. `color` and `depth` are the scene
  * pass's own textures; `steps` is the level's (PRESET_TABLE post.ssrSteps).
  */
 export function seaReflections(color: N, depth: N, u: SsrUniforms, steps: number): { target: N; apply: (hdr: N) => N } {
@@ -171,7 +180,7 @@ export function seaReflections(color: N, depth: N, u: SsrUniforms, steps: number
         If(u.ssr.y.greaterThan(1), () => { normal.assign(vec3(sea.world.x.mul(t), height.add(u.ssr.y).add(sea.world.y.mul(t)), sea.world.z.mul(t)).normalize()) })
         const c = float(1).sub(dot(sea.world.negate(), normal).clamp()).toVar()
         const c2 = c.mul(c).toVar()
-        const weight = float(SSR_F0).add(c2.mul(c2).mul(c).mul(1 - SSR_F0)).pow(SSR_HIT_POWER).mul(u.ssr.w).toVar()
+        const weight = float(SSR_F0).add(c2.mul(c2).mul(c).mul(1 - SSR_F0)).pow(u.ssrPower).mul(u.ssr.w).toVar()
         If(weight.greaterThan(0.01), () => {
           const from = sea.view.mul(t).toVar()
           const along = u.camView.mul(vec4(reflect(sea.world, normal), 0)).xyz.toVar()
@@ -218,7 +227,9 @@ export function seaReflections(color: N, depth: N, u: SsrUniforms, steps: number
             const edgeT = clamp(hit.x.min(float(1).sub(hit.x)).min(hit.y).min(float(1).sub(hit.y)).sub(SSR_EDGE).mul(1 / SSR_EDGE), 0, 1).toVar()
             const reachT = clamp(hit.z.sub(SSR_REACH_FADE).mul(1 / (1 - SSR_REACH_FADE)), 0, 1).toVar()
             const keep = edgeT.mul(edgeT).mul(float(3).sub(edgeT.mul(2))).mul(float(1).sub(reachT.mul(reachT).mul(float(3).sub(reachT.mul(2)))))
-            out.assign(vec4(color.sample(hit.xy).level(float(0)).rgb, weight.mul(keep)))
+            // Colour times its share: the upsample then blends a hit with its empty neighbours without darkening the edge.
+            const share = weight.mul(keep).clamp().toVar()
+            out.assign(vec4(color.sample(hit.xy).level(float(0)).rgb.mul(share), share))
           })
         })
       })
@@ -235,7 +246,7 @@ export function seaReflections(color: N, depth: N, u: SsrUniforms, steps: number
       If(got.a.greaterThan(0.003), () => {
         // The half resolution target bleeds a little over a hull or a rock at the water's edge: only the sea takes it.
         const sea = seaUnder(p, depth, u)
-        If(sea.at.y.greaterThan(0.5), () => { out.assign(mix(out, got.rgb, got.a.clamp())) })
+        If(sea.at.y.greaterThan(0.5), () => { out.assign(out.mul(float(1).sub(got.a.clamp())).add(got.rgb)) })
       })
     })
     return out

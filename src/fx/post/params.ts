@@ -191,6 +191,8 @@ export const postVolumetricFogLook = defineParam({ id: 'post.volumetricFogLook',
  * level owns whether it runs: post.ssrSteps is 0 below Cinematic, which is off.
  */
 export const postSsr = defineParam({ id: 'post.ssr', label: 'Reflections of the land in the sea (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+/** How far a reflection is lifted above Fresnel's own share (ssr.ts ssrHitPower): 0 is physical and faint on a small planet, 1 a strong mirror. A look, tuned live. */
+export const postSsrLift = defineParam({ id: 'post.ssrLift', label: 'Sea reflection strength', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
 /** Steps each mirrored sight line takes. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
 export const postSsrSteps = defineParam({ id: 'post.ssrSteps', label: 'Sea reflection march steps (0 off)', group: g, scope: c, default: 0, min: 0, max: 24, step: 1, deferred: true })
 /** Steps each sight line takes. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */

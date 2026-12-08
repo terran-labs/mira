@@ -69,7 +69,7 @@ import { cloudVolume, compositeHighLayers, sampleCompositeCloud } from './clouds
 import { CloudTemporal } from './cloudTemporal'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
-import { seaReflections, ssrAmount } from './ssr'
+import { seaReflections, ssrAmount, ssrHitPower } from './ssr'
 import { seaLevel } from '../../world/seaLevel'
 import { horizonState } from '../../world/curve'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
@@ -386,6 +386,7 @@ export class PostChain {
     camView: uniform(new THREE.Matrix4()),
     /** (sea level, the sea sphere's radius or 0 when flat, 1 on a frozen sea, how much the reflections run). */
     ssr: uniform(new THREE.Vector4()),
+    ssrPower: uniform(0.6),
     prevView: uniform(new THREE.Matrix4()),
     prevProj: uniform(new THREE.Matrix4()),
     prevClipFromView: uniform(new THREE.Matrix4()),
@@ -782,6 +783,7 @@ export class PostChain {
       const frozenParam = this.frozenParam ?? (this.frozenParam = params.get('world.seaFrozen'))
       ;(u.ssr.value as THREE.Vector4).set(sea, radius > 1 ? radius + sea : 0, frozenParam?.value === true ? 1 : 0,
         ssrAmount(effects, Number(seaKindVal ?? 1) === 0, inWater, camera.position.y - sea, Number(stormParam?.value ?? 0)) * fade)
+      u.ssrPower.value = ssrHitPower(Number(P.postSsrLift.value))
     } else (u.ssr.value as THREE.Vector4).set(0, 0, 0, 0)
     const focusNear = P.postUnderwaterFocusNear.value
     const focusFar = Math.max(P.postUnderwaterFocusFar.value, focusNear + 1)

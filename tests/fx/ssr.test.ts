@@ -9,8 +9,8 @@ import { describe, expect, it } from 'vitest'
 import { PRESET_IDS, presetCell } from '../../src/core/quality'
 import { postSsr, postSsrSteps } from '../../src/fx/post/params'
 import {
-  SSR_EDGE, SSR_F0, SSR_MIN_HEIGHT, SSR_REACH, SSR_REACH_FADE, SSR_STORM_LEAST,
-  isSeaPixel, seaHit, seaNormal, ssrAmount, ssrCalm, ssrEdgeFade, ssrFresnel, ssrHitShare, ssrReach, ssrReachFade, ssrStepShare,
+  SSR_EDGE, SSR_F0, SSR_HIT_POWER, SSR_MIN_HEIGHT, SSR_REACH, SSR_REACH_FADE, SSR_STORM_LEAST,
+  isSeaPixel, seaHit, seaNormal, ssrAmount, ssrCalm, ssrEdgeFade, ssrFresnel, ssrHitPower, ssrHitShare, ssrReach, ssrReachFade, ssrStepShare,
 } from '../../src/fx/post/ssr'
 
 const WILD = [NaN, Infinity, -Infinity, 1e12, -1e12]
@@ -74,8 +74,12 @@ describe('sea reflections', () => {
     expect(isSeaPixel(50, 50, false)).toBe(false)
     // A frozen sea is opaque: the ice is what the depth holds, at the sea.
     expect(isSeaPixel(50, 50.1, true)).toBe(true)
+    // From a low camera the ice a few centimetres off the sea's level is metres off along the line: still ice.
+    expect(isSeaPixel(50, 53, true, 2.5)).toBe(true)
+    expect(isSeaPixel(50, 53, true, 400)).toBe(false)
     expect(isSeaPixel(50, 30, true)).toBe(false)
     expect(isSeaPixel(50, 80, true)).toBe(false)
+    expect(isSeaPixel(50, 80, true, 0.2)).toBe(false)
     // No sea under the line, no sea pixel.
     expect(isSeaPixel(-1, 80, false)).toBe(false)
     for (const v of WILD) { expect(isSeaPixel(50, NaN, false)).toBe(false); expect(typeof isSeaPixel(v, 60, false)).toBe('boolean') }
@@ -94,6 +98,12 @@ describe('sea reflections', () => {
     for (let c = 0; c <= 1.0001; c += 0.1) { expect(ssrHitShare(c)).toBeGreaterThanOrEqual(ssrFresnel(c) - 1e-12); expect(ssrHitShare(c)).toBeLessThanOrEqual(1) }
     expect(ssrHitShare(1)).toBeLessThan(0.12)
     expect(ssrHitShare(0)).toBeCloseTo(1, 12)
+    // The strength setting: 0 is Fresnel's own, the default is the grade, more is never less.
+    expect(ssrHitPower(0)).toBe(1)
+    expect(ssrHitPower(0.5)).toBeCloseTo(SSR_HIT_POWER, 12)
+    expect(ssrHitPower(1)).toBeGreaterThan(0)
+    for (const c of [0.2, 0.6, 1]) { expect(ssrHitShare(c, 0)).toBeCloseTo(ssrFresnel(c), 12); expect(ssrHitShare(c, 1)).toBeGreaterThanOrEqual(ssrHitShare(c, 0.5)) }
+    for (const v of WILD) { expect(ssrHitPower(v)).toBeGreaterThan(0); expect(ssrHitPower(v)).toBeLessThanOrEqual(1) }
   })
 
   it('fades a hit at the screen\'s edge, at the end of its reach and in rough weather', () => {
