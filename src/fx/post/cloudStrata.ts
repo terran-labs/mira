@@ -454,12 +454,19 @@ export function cloudVolumeStrata(
         // Gentle: a stronger push shears heaped cloud into streaks.
         const p: N = vec3(gx.add(sin(gz.mul(wave3)).mul(0.14)), h.mul(1.6), gz.add(sin(gx.mul(wave4)).mul(0.14))).toVar()
         const oct1: N = noise(p, square, invSquare).mul(0.5).toVar()
+        const envelopeAt = () => {
+          // Rise [0, 0.07] and fall [0.88, 1.0] never overlap: skip both Hermites across the middle 81% of cloud height.
+          const env = float(density).toVar()
+          If(h.lessThan(0.07), () => { env.mulAssign(hermite(h, 0, 1 / 0.07)) })
+            .ElseIf(h.greaterThan(0.88), () => { env.mulAssign(invHermite(h, 0.88, 1 / 0.12)) })
+          return env
+        }
         If(coarse.greaterThan(0.5), () => {
           // Light-march shadow taps only need low-frequency base density (3x fewer hashes);
           // defer vertical envelope curves until the coarse field clears the threshold.
           const approx = oct1.add(0.25).toVar()
           If(approx.greaterThan(need), () => {
-            const envelope = hermite(h, 0, 1 / 0.07).mul(invHermite(h, 0.88, 1 / 0.12)).mul(density)
+            const envelope = envelopeAt()
             result.assign(hermite(approx, need, 10).mul(envelope))
           })
         }).Else(() => {
@@ -472,9 +479,12 @@ export function cloudVolumeStrata(
             If(oct12.add(0.2 + FOLD_LIFT).greaterThan(need), () => {
               const field = oct12.add(FOLD_LIFT).add(billowed(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), square4, invSquare4)).mul(0.2)).toVar()
               If(field.greaterThan(need), () => {
-                const envelope = hermite(h, 0, 1 / 0.07).mul(invHermite(h, 0.88, 1 / 0.12)).mul(density)
-                // Edges soften with height into wisps; tops are denser than bases.
-                result.assign(smoothstep(need, need.add(h.mul(0.1).add(0.06)).add(blur.mul(1.5)), field).mul(envelope).mul(h.mul(0.6).add(0.7)))
+                const envelope = envelopeAt()
+                // Edges soften with height into wisps; dense cloud interior (field >= softTop) skips smoothstep division.
+                const softTop = need.add(h.mul(0.1).add(0.06)).add(blur.mul(1.5)).toVar()
+                const edgeVal = float(1).toVar()
+                If(field.lessThan(softTop), () => { edgeVal.assign(smoothstep(need, softTop, field)) })
+                result.assign(edgeVal.mul(envelope).mul(h.mul(0.6).add(0.7)))
               })
             })
           })
