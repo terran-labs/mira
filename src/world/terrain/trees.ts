@@ -36,32 +36,53 @@ class Builder {
    * c at a and cTop at b. Normals point out from the axis.
    */
   tube(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, seg: number, c: THREE.Color, cTop: THREE.Color, phase = 0): this {
-    const axis = b.clone().sub(a)
-    const len = axis.length()
-    axis.normalize()
-    const side = Math.abs(axis.y) < 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)
-    const u = side.clone().cross(axis).normalize()
-    const v = axis.clone().cross(u).normalize()
-    const slope = (r0 - r1) / len
-    const dir = (i: number) => {
-      const t = ((i + phase) / seg) * Math.PI * 2
-      return u.clone().multiplyScalar(Math.cos(t)).addScaledVector(v, Math.sin(t))
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    const invLen = 1 / len
+    const ax = dx * invLen, ay = dy * invLen, az = dz * invLen
+    let ux: number, uy: number, uz: number
+    if (Math.abs(ay) < 0.95) {
+      ux = az; uy = 0; uz = -ax
+    } else {
+      ux = 0; uy = -az; uz = ay
     }
+    const invU = 1 / Math.sqrt(ux * ux + uy * uy + uz * uz)
+    ux *= invU; uy *= invU; uz *= invU
+    const vx = ay * uz - az * uy, vy = az * ux - ax * uz, vz = ax * uy - ay * ux
+    const slope = (r0 - r1) * invLen
+    const invNormLen = 1 / Math.sqrt(1 + slope * slope)
+    const sax = ax * slope, say = ay * slope, saz = az * slope
+    const step = (Math.PI * 2) / seg
+    let t0 = phase * step
+    let cA = Math.cos(t0), sA = Math.sin(t0)
+    let daX = ux * cA + vx * sA, daY = uy * cA + vy * sA, daZ = uz * cA + vz * sA
+    let naX = (daX + sax) * invNormLen, naY = (daY + say) * invNormLen, naZ = (daZ + saz) * invNormLen
+    const ar = c.r, ag = c.g, ab = c.b, br = cTop.r, bg = cTop.g, bb = cTop.b
+    const pos = this.pos, nor = this.nor, col = this.col
     for (let i = 0; i < seg; i++) {
-      const da = dir(i)
-      const db = dir(i + 1)
-      const quad: [THREE.Vector3, number, THREE.Vector3, THREE.Color][] = [
-        [a, r0, da, c], [a, r0, db, c], [b, r1, db, cTop],
-        [a, r0, da, c], [b, r1, db, cTop], [b, r1, da, cTop],
-      ]
+      const t1 = (i + 1 + phase) * step
+      const cB = Math.cos(t1), sB = Math.sin(t1)
+      const dbX = ux * cB + vx * sB, dbY = uy * cB + vy * sB, dbZ = uz * cB + vz * sB
+      const nbX = (dbX + sax) * invNormLen, nbY = (dbY + say) * invNormLen, nbZ = (dbZ + saz) * invNormLen
+      pos.push(
+        a.x + daX * r0, a.y + daY * r0, a.z + daZ * r0,
+        a.x + dbX * r0, a.y + dbY * r0, a.z + dbZ * r0,
+        b.x + dbX * r1, b.y + dbY * r1, b.z + dbZ * r1,
+      )
+      nor.push(naX, naY, naZ, nbX, nbY, nbZ, nbX, nbY, nbZ)
+      col.push(ar, ag, ab, ar, ag, ab, br, bg, bb)
       // A cone's tip quad collapses to one triangle; skip the degenerate half.
-      const tris = r1 === 0 ? quad.slice(0, 3) : quad
-      for (const [o, r, d, cc] of tris) {
-        this.pos.push(o.x + d.x * r, o.y + d.y * r, o.z + d.z * r)
-        const nn = d.clone().addScaledVector(axis, slope).normalize()
-        this.nor.push(nn.x, nn.y, nn.z)
-        this.col.push(cc.r, cc.g, cc.b)
+      if (r1 !== 0) {
+        pos.push(
+          a.x + daX * r0, a.y + daY * r0, a.z + daZ * r0,
+          b.x + dbX * r1, b.y + dbY * r1, b.z + dbZ * r1,
+          b.x + daX * r1, b.y + daY * r1, b.z + daZ * r1,
+        )
+        nor.push(naX, naY, naZ, nbX, nbY, nbZ, naX, naY, naZ)
+        col.push(ar, ag, ab, br, bg, bb, br, bg, bb)
       }
+      daX = dbX; daY = dbY; daZ = dbZ
+      naX = nbX; naY = nbY; naZ = nbZ
     }
     return this
   }
@@ -104,27 +125,42 @@ const stems: Record<number, { height: number; radius: number; tip: number; lean:
 function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   const b = new Builder()
   const { height, radius, tip, lean } = stems[species]
+  const invHeight = 1 / height
+  const drBase = (tip - radius) * invHeight
+  const leanSlope = lean * invHeight
   const rings = [-0.5, 0, 0.28, 0.65, 1.2, height]
   const soil = C(0x493b2b)
-  function vertex(y: number, side: number) {
-    const a = side * Math.PI / 6
-    const root = radius * 0.65 * (1 + 0.45 * Math.cos(3 * a)) * Math.exp(-y * 2)
-    const r = radius + (tip - radius) * y / height + root
-    const dr = (tip - radius) / height - 2 * root
-    const da = -radius * 0.65 * 1.35 * Math.sin(3 * a) * Math.exp(-y * 2)
-    const nx = Math.cos(a) + Math.sin(a) * da / r
-    const nz = Math.sin(a) - Math.cos(a) * da / r
-    const normal = V(nx, -dr - lean / height * nx, nz).normalize()
-    b.pos.push(lean * y / height + r * Math.cos(a), y, r * Math.sin(a))
-    b.nor.push(normal.x, normal.y, normal.z)
-    const col = bark.clone().lerp(crown, Math.max(0, y / height)).lerp(soil, Math.min(1, Math.exp(-2 * y)))
-    b.col.push(col.r, col.g, col.b)
+  const sr = soil.r, sg = soil.g, sb = soil.b
+  const br = bark.r, bg = bark.g, bb = bark.b
+  const cr = crown.r, cg = crown.g, cb = crown.b
+  const pos = b.pos, nor = b.nor, col = b.col
+  function vertex(y: number, side: number, expY: number, soilW: number) {
+    const a = side * (Math.PI / 6)
+    const ca = Math.cos(a), sa = Math.sin(a)
+    const root = radius * 0.65 * (1 + 0.45 * Math.cos(3 * a)) * expY
+    const r = radius + (tip - radius) * y * invHeight + root
+    const dr = drBase - 2 * root
+    const da = -radius * 0.65 * 1.35 * Math.sin(3 * a) * expY
+    const invR = 1 / r
+    const nx = ca + sa * da * invR
+    const ny = -dr - leanSlope * nx
+    const nz = sa - ca * da * invR
+    const invN = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz)
+    pos.push(leanSlope * y + r * ca, y, r * sa)
+    nor.push(nx * invN, ny * invN, nz * invN)
+    const tCrown = y > 0 ? y * invHeight : 0
+    const mr = br + (cr - br) * tCrown
+    const mg = bg + (cg - bg) * tCrown
+    const mb = bb + (cb - bb) * tCrown
+    col.push(mr + (sr - mr) * soilW, mg + (sg - mg) * soilW, mb + (sb - mb) * soilW)
   }
   for (let row = 1; row < rings.length; row++) {
     const lo = rings[row - 1], hi = rings[row]
+    const expLo = Math.exp(-lo * 2), expHi = Math.exp(-hi * 2)
+    const soilLo = expLo < 1 ? expLo : 1, soilHi = expHi < 1 ? expHi : 1
     for (let i = 0; i < 12; i++) {
-      vertex(lo, i); vertex(hi, i); vertex(hi, i + 1)
-      vertex(lo, i); vertex(hi, i + 1); vertex(lo, i + 1)
+      vertex(lo, i, expLo, soilLo); vertex(hi, i, expHi, soilHi); vertex(hi, i + 1, expHi, soilHi)
+      vertex(lo, i, expLo, soilLo); vertex(hi, i + 1, expHi, soilHi); vertex(lo, i + 1, expLo, soilLo)
     }
   }
   return b
