@@ -10,6 +10,7 @@ import { LossRecorder } from './lossRecord'
 import { FrameCanary } from './frameCanary'
 import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
+import { curveParam } from '../world/curve'
 import { installLongFrameRenderer } from './longFrameRenderer'
 /**
  * Game: owns the renderer, scene, physics world and the fixed step loop.
@@ -1702,7 +1703,8 @@ export class Game {
   private confirmedVehicleLooks(): Set<string> {
     const lobby = this.lobbyWarm ??= new LobbyWarm()
     const context = this.postChain?.vehicleWarmContext ?? this.renderer
-    const settings = [this.quality?.governor?.level, vehicleShading.value, this.renderer.samples, params.get('gfx.shadowQuality')?.value].join('/')
+    const settings = [this.quality?.governor?.level, vehicleShading.value, this.renderer.samples,
+      params.get('gfx.shadowQuality')?.value, curveParam.value > 0].join('/')
     return lobby.looks(context, settings)
   }
   /**

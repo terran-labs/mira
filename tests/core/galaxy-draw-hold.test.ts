@@ -189,6 +189,19 @@ it('prepares a real idle look while the first world pipelines are pending and co
   expect(game.confirmedVehicleLooks().has('player:jet')).toBe(true)
 })
 
+it('reuses a fleet across round worlds but prepares its position shaders after a first flat world', () => {
+  const original = curveParam.value, game = flightGame()
+  try {
+    curveParam.value = 0
+    game.confirmedVehicleLooks().add('player:jet')
+    curveParam.value = 0.5
+    expect(game.confirmedVehicleLooks().has('player:jet')).toBe(false)
+    game.confirmedVehicleLooks().add('player:jet')
+    curveParam.value = 2
+    expect(game.confirmedVehicleLooks().has('player:jet')).toBe(true)
+  } finally { curveParam.value = original }
+})
+
 it.each([0, 1])('prepares the same position shader as the live world for newly attached vehicle materials (curve %s)', round => {
   const original = curveParam.value, scene = new Scene(), unrelated = new MeshBasicMaterial()
   const paints = [new MeshBasicMaterial(), new MeshBasicMaterial()]
