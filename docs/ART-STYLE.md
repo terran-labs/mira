@@ -137,6 +137,8 @@ direct lighting follow the astronomical sun (owner decision, 5 December 2026, #3
 
 In the lobby-synced sky, show the satellites that orbit the player's world. From a moon, show its parent planet. Their apparent sizes follow their distance from the surface, the lit side faces the sun, and the atmosphere softens the limb near the horizon. A moonless world has only starlight after dark (owner, 4 December 2026, #284).
 
+At blue hour, keep amber near the setting or rising sun and deepen the blue overhead. Across the sky from the sun, a rose Belt of Venus edges the rising indigo Earth shadow. In cold air or cirrus, the low sun can show a faint 22° halo with sundogs to either side. Atmospheric moons have a soft aureole around the disc and faint cool earthshine on the unlit surface. On the airless Moon, preserve the bare sky and the existing appearance of Alpine (owner direction, 8 December 2026, #441).
+
 On all nine planets, cool directional starlight reveals ridges, roads and crater walls at midnight. Sky fill keeps shaded slopes readable even when no moon is above the horizon. A visible moon or parent planet strengthens the relief, and an active aurora softly colours the ground below it (owner playtest, 5 December 2026, #334).
 
 On the airless Moon, stars stay crisp and steady above sunlit ground. At night, cool starlight reveals the crater slopes even with Alpine below the horizon. Alpine adds warmer planetshine when visible (owner playtest, 5 December 2026, #326).
