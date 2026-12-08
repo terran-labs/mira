@@ -44,7 +44,7 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { readVehicleChoice, saveVehicleChoice, vehicleOption, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
+import { readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleOption, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -60,6 +60,7 @@ import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
+import { ColorPaletteModal } from './ColorPaletteModal'
 import { installTooltips } from './tooltip'
 import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud } from './inspector/FocusHud'
@@ -517,6 +518,7 @@ export class Shell implements System {
       colors: () => this.tintTransition.current,
       onColor: (key, value) => this.setTint(key, value),
       onRandomizeColors: () => this.randomizeTint(),
+      onOpenPalette: () => this.openColorPalette(),
       onSaveWorld: () => this.saveWorld(),
       // Phones keep one card open at a time; the query matches the sidebar's phone layout
       // (inspector/motion.css). Which cards are open survives a reload.
@@ -1151,8 +1153,8 @@ export class Shell implements System {
     this.mobileNudge.sync()
   }
   get vehicleKind(): VehicleChoice['vehicleKind'] { return this.choice.vehicleKind }
-  get bodyColor(): string { return this.choice.bodyColor }
-  get accentColor(): string { return this.choice.accentColor }
+  get bodyColor(): string { return tintFor(this.choice).body }
+  get accentColor(): string { return tintFor(this.choice).accent }
   get playerName(): string { return cleanPlayerName(this.nameInput.value) || 'Explorer' }
   /** A link supplies the name for this session until the player chooses one. */
   private nameSource: NameSource | 'link'
@@ -1229,7 +1231,7 @@ export class Shell implements System {
   private updateSkyTooltip(now: number): void {
     if (!skyPlanetTooltips.value || !this.skyTooltipFrame || !this.vehicleLabelsVisible ||
         interfaceMode.value === 2 || nameplateMode.value === 2 || this.transitioning || this.qualityVeil || this.aboutOpen ||
-        this.reportSheet?.isOpen || this.vehicleSwitcher?.open || this.playerPanel?.dialog.open ||
+        this.reportSheet?.isOpen || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open ||
         this.game.input.suspended || this.game.holdDraws || this.game.quality.isLoading || this.game.isPaused) {
       this.skyTooltip?.hide()
       return
@@ -1318,7 +1320,21 @@ export class Shell implements System {
     if (this.vehicleSwap) {
       try {
         const next = this.vehicleSwap(kind)
-        if (next && family(next.kind) === family(kind)) { this.choice.vehicleKind = kind; this.audio.cue('click'); return }
+        if (next && family(next.kind) === family(kind)) {
+          const worn = tintFor(this.choice)
+          this.choice.vehicleKind = kind
+          // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
+          const own = tintFor(this.choice)
+          if (own.body !== worn.body || own.accent !== worn.accent) {
+            clearTimeout(this.tintTimer)
+            this.tintTransition.jump(own)
+            this.onTint?.(own.body, own.accent, false)
+            this.onTint?.(own.body, own.accent, true)
+          }
+          if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
+          this.audio.cue('click')
+          return
+        }
       } catch (error) { console.warn('Vehicle swap failed; reloading instead', error) }
     }
     try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ }
@@ -1797,10 +1813,12 @@ export class Shell implements System {
 
   private qualityVeil: HTMLDivElement | null = null
   private vehicleSwitcher: HTMLDialogElement | null = null
+  private colorPalette: ColorPaletteModal | null = null
+  private colorPaletteWasLocked = false
 
   private syncThrottleBlock(): void {
-    if (this.qualityVeil || this.vehicleSwitcher?.open || this.playerPanel?.dialog.open) this.skyTooltip?.hide()
-    this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.playerPanel?.dialog.open
+    if (this.qualityVeil || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open) this.skyTooltip?.hide()
+    this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
   }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void }
@@ -1985,16 +2003,16 @@ export class Shell implements System {
    */
   onTint?: (body: string, accent: string, commit: boolean) => void
   /** The colours showing now, easing towards the chosen ones (src/vehicles/tints.ts). */
-  private readonly tintTransition = new TintTransition({ body: this.choice.bodyColor, accent: this.choice.accentColor })
+  private readonly tintTransition = new TintTransition(tintFor(this.choice))
   private tintTimer?: ReturnType<typeof setTimeout>
   private setTint(key: 'body' | 'accent', value: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(value)) return
-    if (key === 'body') this.choice.bodyColor = value; else this.choice.accentColor = value
+    setTintFor(this.choice, { ...tintFor(this.choice), [key]: value })
     // A dragged picker paints at once; only Randomize eases.
-    this.tintTransition.jump({ body: this.choice.bodyColor, accent: this.choice.accentColor })
-    this.onTint?.(this.choice.bodyColor, this.choice.accentColor, false)
+    this.tintTransition.jump(tintFor(this.choice))
+    this.onTint?.(this.bodyColor, this.accentColor, false)
     clearTimeout(this.tintTimer)
-    this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.choice.bodyColor, this.choice.accentColor, true) }, 200)
+    this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.bodyColor, this.accentColor, true) }, 200)
   }
   /**
    * A new pleasing pair (src/vehicles/tints.ts). The vehicle, swatches and header dots ease to
@@ -2003,12 +2021,44 @@ export class Shell implements System {
    */
   private randomizeTint(): void {
     const pair = randomTintPair(crypto.getRandomValues(new Uint32Array(1))[0])
-    this.choice.bodyColor = pair.body; this.choice.accentColor = pair.accent
+    setTintFor(this.choice, { body: pair.body, accent: pair.accent })
     this.tintTransition.set({ body: pair.body, accent: pair.accent })
     clearTimeout(this.tintTimer)
     saveVehicleChoice(this.choice)
     this.onTint?.(pair.body, pair.accent, true)
     this.audio.cue('click')
+  }
+  /** Apply a saved or signature `(body, accent)` pair immediately across vehicle, room profile, and storage. */
+  private applyTintPair(body: string, accent: string, signatureKind?: string): void {
+    if (!/^#[0-9a-f]{6}$/i.test(body) || !/^#[0-9a-f]{6}$/i.test(accent)) return
+    const next = signatureKind && signatureKind === this.choice.vehicleKind
+      ? resetTintFor(this.choice)
+      : (() => { const pair = { body: body.toLowerCase(), accent: accent.toLowerCase() }; setTintFor(this.choice, pair); return pair })()
+    this.tintTransition.jump(next)
+    clearTimeout(this.tintTimer)
+    saveVehicleChoice(this.choice)
+    this.onTint?.(next.body, next.accent, true)
+    this.audio.cue('click')
+  }
+  private openColorPalette(): void {
+    if (this.colorPalette?.isOpen) return
+    this.colorPaletteWasLocked = document.pointerLockElement === this.game.canvas
+    this.releaseCursor()
+    this.colorPalette ??= new ColorPaletteModal({
+      host: this.element,
+      getColors: () => this.tintTransition.current,
+      onColor: (key, value) => this.setTint(key, value),
+      onApplyPair: (body, accent, signatureKind) => this.applyTintPair(body, accent, signatureKind),
+      onRandomize: () => this.randomizeTint(),
+      onVisibilityChange: open => {
+        this.syncThrottleBlock()
+        if (!open && this.colorPaletteWasLocked && this.playing && !this.menuVisible && !this.userPaused) {
+          this.colorPaletteWasLocked = false
+          void this.captureCursor()
+        }
+      },
+    })
+    this.colorPalette.open()
   }
   /** Touch only: the panels are showing rather than the driving view. Never stored. */
   private touchPanels = false
@@ -2257,6 +2307,8 @@ export class Shell implements System {
     if (this.lobbySheets.some(sheet => sheet?.isOpen)) return
     // Report a bug owns the keyboard as the guide does; the dialog's own Escape closes it.
     if (this.reportSheet?.isOpen) { event.stopImmediatePropagation(); return }
+    // Color Palette modal owns the keyboard while open; Escape closes it directly.
+    if (this.colorPalette?.isOpen) { event.stopImmediatePropagation(); return }
     if (this.aboutOpen) {
       // The guide owns the keyboard: Tab, links and disclosures work natively inside it, and
       // no shortcut or driving key reaches the game. Escape closes it and does nothing else.
@@ -4151,7 +4203,10 @@ export class Shell implements System {
 
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
-    if (this.tintTransition.update(dt)) this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
+    if (this.tintTransition.update(dt)) {
+      this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
+      if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
+    }
     const hover = this.drivenVehicle
     if (hover?.kind === 'hovercraft' && !this.hoverSubModeParam) this.hoverSubModeParam = params.get('hover.subMode')
     const subEnabled = hover?.kind === 'hovercraft' && Boolean(this.hoverSubModeParam?.value)
@@ -4287,6 +4342,7 @@ export class Shell implements System {
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
     this.skyTooltip?.dispose()
+    this.colorPalette?.dispose(); this.colorPalette = null
     this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false

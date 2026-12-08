@@ -56,7 +56,7 @@ import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
-import { readVehicleChoice, saveVehicleChoice } from './ui/VehicleChoice'
+import { readVehicleChoice, saveVehicleChoice, tintFor, type VehicleChoice } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { createVehicleSwapper } from './vehicles/swap'
@@ -253,7 +253,8 @@ async function main(): Promise<void> {
     const kind = (query.get('vehicle') ?? choice.vehicleKind ?? 'buggy') as VehicleKind
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading)
     player.isLocal = true
-    player.setColors?.(choice.bodyColor, choice.accentColor)
+    const tint = saved ? { body: choice.bodyColor, accent: choice.accentColor } : tintFor(choice as VehicleChoice, kind)
+    player.setColors?.(tint.body, tint.accent)
     game.add(player, 'Player vehicle')
     // Everything that follows the player reads it from this slot, so the vehicle can be changed
     // in place without rebuilding those systems. `player` is only the vehicle spawned first.
