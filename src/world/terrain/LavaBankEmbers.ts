@@ -209,6 +209,7 @@ export class LavaBankEmbers {
       mesh.instanceColor?.setUsage(THREE.StreamDrawUsage)
       mesh.frustumCulled = false
       mesh.count = 0
+      mesh.visible = false
       applyCurve(mesh.material as THREE.Material)
       registerAcrossWater(mesh, 'above')
       parent.add(mesh)
@@ -236,7 +237,13 @@ export class LavaBankEmbers {
       shareEmbers = Math.min(1, look.embers * amount)
       shareFumes = Math.min(1, look.fumes * amount)
     }
-    if (shareEmbers <= 0 && shareFumes <= 0) { this.embers.count = 0; this.fumes.count = 0; return }
+    if (shareEmbers <= 0 && shareFumes <= 0) {
+      this.embers.count = 0
+      this.embers.visible = false
+      this.fumes.count = 0
+      this.fumes.visible = false
+      return
+    }
     const cx = camera.position.x, cz = camera.position.z
     const dcx = cx - this.sitedX, dcz = cz - this.sitedZ
     if (sources !== this.sitedFor || !(dcx * dcx + dcz * dcz < RESITE_SQ)) {
@@ -276,6 +283,7 @@ export class LavaBankEmbers {
       n++
     }
     this.embers.count = n
+    this.embers.visible = n > 0
     if (n) {
       this.embers.instanceMatrix.clearUpdateRanges()
       this.embers.instanceMatrix.addUpdateRange(0, n * 16)
@@ -317,6 +325,7 @@ export class LavaBankEmbers {
       f++
     }
     this.fumes.count = f
+    this.fumes.visible = f > 0
     if (f) {
       this.fumes.instanceMatrix.clearUpdateRanges()
       this.fumes.instanceMatrix.addUpdateRange(0, f * 16)

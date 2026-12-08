@@ -52,8 +52,8 @@ export const compassPoint = (degrees: number) => POINTS[Math.round(degrees / 45)
 // An arc of radius 210 from 150 to 210 degrees (left) or -30 to 30 (right), as an SVG path.
 const DEG_TO_RAD = Math.PI / 180
 const arc = (from: number, to: number) => { const p = (a: number) => `${(Math.cos(a * DEG_TO_RAD) * 210).toFixed(1)} ${(Math.sin(a * DEG_TO_RAD) * 210).toFixed(1)}`; return `M${p(from)}A210 210 0 0 ${to > from ? 1 : 0} ${p(to)}` }
-const LEFT_ARC_CACHE = new Array<string | undefined>(401)
-const RIGHT_ARC_CACHE = new Array<string | undefined>(401)
+const LEFT_ARC_CACHE = new Array<string | undefined>(201)
+const RIGHT_ARC_CACHE = new Array<string | undefined>(201)
 const LEFT_ARC_PREFIX = `M${(Math.cos(150 * DEG_TO_RAD) * 210).toFixed(1)} ${(Math.sin(150 * DEG_TO_RAD) * 210).toFixed(1)}A210 210 0 0 1 `
 const RIGHT_ARC_PREFIX = `M${(Math.cos(30 * DEG_TO_RAD) * 210).toFixed(1)} ${(Math.sin(30 * DEG_TO_RAD) * 210).toFixed(1)}A210 210 0 0 0 `
 
@@ -63,11 +63,11 @@ const RIGHT_ARC_PREFIX = `M${(Math.cos(30 * DEG_TO_RAD) * 210).toFixed(1)} ${(Ma
  * and a dash offset), but the accent's non-scaling stroke makes browsers measure dashes in screen
  * pixels, not path units, so the dash repeated and a bold run showed at the top even at zero (the
  * owner, 25 November 2026). `start` is the bottom end's angle and `turn` +1 (left crescent, which
- * climbs clockwise) or -1 (right). Nothing is drawn at zero. Returns the fill in 1/400ths, written
+ * climbs clockwise) or -1 (right). Nothing is drawn at zero. Returns the fill in 1/200ths, written
  * only when it changes.
  */
 function fillArc(path: SVGPathElement, last: number, start: number, turn: 1 | -1, fraction: number): number {
-  const steps = Math.round(Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0)) * 400)
+  const steps = Math.round(Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0)) * 200)
   if (steps !== last) {
     if (steps === 0) {
       path.setAttribute('d', '')
@@ -75,7 +75,7 @@ function fillArc(path: SVGPathElement, last: number, start: number, turn: 1 | -1
       const cache = turn === 1 ? LEFT_ARC_CACHE : RIGHT_ARC_CACHE
       let d = cache[steps]
       if (d === undefined) {
-        const a = (start + turn * 0.15 * steps) * DEG_TO_RAD
+        const a = (start + turn * 0.3 * steps) * DEG_TO_RAD
         d = `${turn === 1 ? LEFT_ARC_PREFIX : RIGHT_ARC_PREFIX}${(Math.cos(a) * 210).toFixed(1)} ${(Math.sin(a) * 210).toFixed(1)}`
         cache[steps] = d
       }
@@ -110,6 +110,7 @@ export class FocusHud {
   private lastSpeedInt = NaN
   private lastAltInt = NaN
   private lastThrustInt = NaN
+  private lastDrawAt = -Infinity
   constructor(parent: HTMLElement) {
     this.element.className = 'focus-hud'; this.element.setAttribute('aria-hidden', 'true')
     this.element.innerHTML = `<svg viewBox="-800 -450 1600 900" preserveAspectRatio="xMidYMid slice">
@@ -155,18 +156,25 @@ export class FocusHud {
       if (this.thrustHoldEl) this.thrustHoldEl.hidden = true
     }
     const units = displayUnits.value
+    let forceDraw = false
     if (units !== this.lastUnits) {
       this.lastUnits = units
       this.lastSpeedInt = NaN
       this.lastAltInt = NaN
+      forceDraw = true
       if (this.speedUnitEl) setLiveText(this.speedUnitEl, speedUnit(units))
       if (this.heightUnitEl) setLiveText(this.heightUnitEl, heightUnit(units))
     }
+    if (t.world !== this.lastWorld) { this.lastWorld = t.world; if (this.worldEl) setLiveText(this.worldEl, t.world) }
+    // Throttle full-screen SVG path + readout mutations to 20 Hz so mobile Skia/Blink does not
+    // re-rasterize and double-drop-shadow the full viewport SVG at 60-120 Hz.
+    const now = typeof performance !== 'undefined' ? performance.now() : 0
+    if (!forceDraw && now - this.lastDrawAt < 50) return
+    this.lastDrawAt = now
     const sv = speedValue(t.speed, units), speedInt = Number.isFinite(sv) ? Math.round(sv) : 0
     if (speedInt !== this.lastSpeedInt) { this.lastSpeedInt = speedInt; if (this.speedEl) setLiveText(this.speedEl, wholeNumber(speedInt)) }
     const av = heightValue(t.altitude, units), altInt = Number.isFinite(av) ? Math.round(av) : 0
     if (altInt !== this.lastAltInt) { this.lastAltInt = altInt; if (this.altitudeEl) setLiveText(this.altitudeEl, wholeNumber(altInt)) }
-    if (t.world !== this.lastWorld) { this.lastWorld = t.world; if (this.worldEl) setLiveText(this.worldEl, t.world) }
     this.speedFill = fillArc(this.speedArc, this.speedFill, 150, 1, Math.abs(t.speed) / (t.speedScale ?? FALLBACK_TOP_SPEED))
     this.altitudeFill = fillArc(this.altitudeArc, this.altitudeFill, 30, -1, Math.max(0, t.altitude) / (t.heightScale ?? HEIGHT_FULL_SCALE))
   }

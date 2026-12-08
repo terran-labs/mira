@@ -374,6 +374,9 @@ class Batch {
     this.mesh = new THREE.Mesh(g, material)
     this.mesh.frustumCulled = false
     this.mesh.matrixAutoUpdate = false
+    this.mesh.matrixWorldAutoUpdate = false
+    this.mesh.updateMatrix()
+    this.mesh.matrixWorld.copy(this.mesh.matrix)
   }
 
   begin(): void { this.k = 0 }

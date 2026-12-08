@@ -462,6 +462,8 @@ export class BenthicReef implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'benthic-reef'
+    this.group.matrixAutoUpdate = false
+    this.group.matrixWorldAutoUpdate = false
     this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
@@ -699,6 +701,9 @@ export class BenthicReef implements System {
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
+      mesh.matrixWorldAutoUpdate = false
+      mesh.updateMatrix()
+      mesh.matrixWorld.copy(mesh.matrix)
       mesh.name = isRock ? 'benthic-rock' : 'benthic-coral'
       this.patches.push({ mesh, fullCount: list.length, solidCount, family, maxY, sx: sphere.center.x, sy: sphere.center.y, sz: sphere.center.z, sr: sphere.radius })
       this.group.add(mesh)
@@ -717,6 +722,9 @@ export class BenthicReef implements System {
         spires.castShadow = false
         spires.receiveShadow = true
         spires.matrixAutoUpdate = false
+        spires.matrixWorldAutoUpdate = false
+        spires.updateMatrix()
+        spires.matrixWorld.copy(spires.matrix)
         spires.name = 'benthic-crystal'
         spires.renderOrder = CRYSTAL_RENDER_ORDER
         registerAcrossWater(spires, 'below')
@@ -903,6 +911,7 @@ export class BenthicReef implements System {
       if (ox !== p.position.x || oz !== p.position.z) {
         p.position.set(ox, 0, oz)
         p.updateMatrix()
+        p.matrixWorld.copy(p.matrix)
       }
       const cx = pe.sx + ox, cz = pe.sz + oz
       const dx = cx - c.x, dy = pe.sy - c.y, dz = cz - c.z

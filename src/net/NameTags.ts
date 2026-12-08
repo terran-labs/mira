@@ -68,7 +68,7 @@ export class NameTags {
             position: 'absolute', left: '0', top: '0', whiteSpace: 'nowrap',
             font: '600 12px ui-monospace, SFMono-Regular, Menlo, monospace',
             padding: '1px 6px', borderRadius: '4px', background: 'rgba(0,0,0,0.35)',
-            textShadow: '0 1px 2px #000', willChange: 'transform, opacity',
+            textShadow: '0 1px 2px #000',
             color: '#f2efe9', display: 'none',
           })
           this.root.appendChild(el)
@@ -99,21 +99,21 @@ export class NameTags {
           slot.el.style.color = t.it ? '#9dff8a' : '#f2efe9'
           slot.it = t.it
         }
-        let opQ = 100
+        let opQ = 20
         if (distSq > NEAR_SQ) {
           const rawOp = (FAR - Math.sqrt(distSq)) * INV_FADE_SPAN
-          opQ = rawOp <= 0 ? 0 : rawOp >= 1 ? 100 : Math.round(rawOp * 100)
+          opQ = rawOp <= 0 ? 0 : rawOp >= 1 ? 20 : Math.round(rawOp * 20)
         }
         if (slot.opacityQ !== opQ) {
           slot.opacityQ = opQ
-          slot.el.style.opacity = opQ === 100 ? '1' : String(opQ * 0.01)
+          slot.el.style.opacity = opQ === 20 ? '1' : String(opQ * 0.05)
         }
-        const qx = Math.round(((this.v.x * 0.5 + 0.5) * w) * 10)
-        const qy = Math.round(((-this.v.y * 0.5 + 0.5) * h) * 10)
+        const qx = Math.round((this.v.x * 0.5 + 0.5) * w)
+        const qy = Math.round((-this.v.y * 0.5 + 0.5) * h)
         if (slot.qx !== qx || slot.qy !== qy) {
           slot.qx = qx
           slot.qy = qy
-          slot.el.style.transform = `translate(${(qx * 0.1).toFixed(1)}px, ${(qy * 0.1).toFixed(1)}px) translate(-50%, -100%)`
+          slot.el.style.transform = `translate3d(${qx}px,${qy}px,0) translate(-50%,-100%)`
         }
       }
     }

@@ -26,7 +26,7 @@ import { createLavaMaterial, getLavaContacts } from '../../fx/material'
 import { type BankDisc, type BankStrip, LavaBankField, bankLightNow, bankStyleNow, setBankLight } from './lavaBanks'
 import { LavaBankRocks } from './LavaBankRocks'
 import { LavaBankEmbers } from './LavaBankEmbers'
-import { applyCurve, markStaticCurveTree } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
@@ -120,6 +120,8 @@ function shiftTo(mesh: THREE.Mesh, ox: number, oz: number, worldUv: boolean): vo
   if (dx === 0 && dz === 0) return
   mesh.position.x = ox
   mesh.position.z = oz
+  mesh.updateMatrix()
+  mesh.matrixWorld.copy(mesh.matrix)
   if (!worldUv) return
   const uv = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute
   const a = uv.array as Float32Array
@@ -361,8 +363,8 @@ export class Volcanics implements System {
   private readonly seaIce = createSeaIceMaterial()
   /** The same ice on the clipmap's rings. */
   private readonly seaIceClip = createSeaIceMaterial({ clipmap: true })
-  /** Lake, pools and rivers, with their canonical centres and whether their uvs are world metres. */
-  private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; worldUv: boolean }[] = []
+  /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
+  private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; radius: number; top: number; bottom: number; worldUv: boolean }[] = []
   private hasStillMesh = false
   private hasRiverMesh = false
   private hasFalls = false
@@ -454,6 +456,14 @@ export class Volcanics implements System {
     this.makeBankDress()
     if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
     if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
+    // Lake, pool, river, and waterfall meshes are horizon/camera-culled in play: warm one per material up front.
+    const seenMat = new Set<THREE.Material | THREE.Material[]>()
+    for (let i = 0; i < this.meshes.length; i++) {
+      const m = this.meshes[i].mesh
+      if (seenMat.has(m.material)) continue
+      seenMat.add(m.material)
+      yield m
+    }
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -556,9 +566,16 @@ export class Volcanics implements System {
       const mesh = new THREE.Mesh(geometry, material)
       mesh.userData.spacing = spacing
       mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
+      mesh.matrixAutoUpdate = false
+      mesh.matrixWorldAutoUpdate = false
+      mesh.updateMatrix()
+      mesh.matrixWorld.copy(mesh.matrix)
       geometry.computeBoundingSphere()
-      const c = geometry.boundingSphere!.center
-      this.meshes.push({ mesh, x: c.x, z: c.z, worldUv })
+      geometry.computeBoundingBox()
+      const bs = geometry.boundingSphere!
+      const bb = geometry.boundingBox!
+      const c = bs.center
+      this.meshes.push({ mesh, x: c.x, z: c.z, radius: bs.radius, top: bb.max.y, bottom: bb.min.y, worldUv })
       this.group.add(mesh)
     }
     if (!hot) {
@@ -653,36 +670,74 @@ export class Volcanics implements System {
   }
 
   private placedCamX = NaN
+  private placedCamY = NaN
   private placedCamZ = NaN
+  private placedFwdX = NaN
+  private placedFwdY = NaN
+  private placedFwdZ = NaN
   private placedSeaLevel = NaN
 
   /** Move everything to the images nearest the camera. Cheap when nothing changes. */
   private place(): void {
     const size = this.sampler.data.size
     const half = size / 2
-    const cam = this.camera?.position
+    const camObj = this.camera
+    const cam = camObj?.position
     const camX = cam?.x ?? 0
+    const camY = cam?.y ?? 0
     const camZ = cam?.z ?? 0
+    let fx = 0, fy = 0, fz = -1, hasFwd = false
+    if (camObj) {
+      const ce = camObj.matrixWorld.elements
+      fx = -ce[8]; fy = -ce[9]; fz = -ce[10]
+      hasFwd = fx * fx + fy * fy + fz * fz > 0.5
+    }
     const level = seaLevel()
     const vents = this.sampler.data.vents
-    const sameCam = camX === this.placedCamX && camZ === this.placedCamZ && this.placedVents.length === vents.length
-    if (sameCam && level === this.placedSeaLevel) return
+    const samePos = camX === this.placedCamX && camY === this.placedCamY && camZ === this.placedCamZ && this.placedVents.length === vents.length
+    const sameFwd = fx === this.placedFwdX && fy === this.placedFwdY && fz === this.placedFwdZ
+    if (samePos && sameFwd && level === this.placedSeaLevel) return
     this.placedCamX = camX
+    this.placedCamY = camY
     this.placedCamZ = camZ
+    this.placedFwdX = fx
+    this.placedFwdY = fy
+    this.placedFwdZ = fz
     this.placedSeaLevel = level
     if (this.clip) {
       const outer = this.clip.update(camX, camZ, level, this.minGroundInSquare)
       this.apron!.position.set(outer.x, level, outer.z)
     }
-    if (sameCam) return
-    const invSize = 1 / size
-    for (let i = 0; i < this.meshes.length; i++) {
-      const m = this.meshes[i]
-      const dmx = m.x - camX, dmz = m.z - camZ
-      const ox = dmx < half && dmx >= -half ? 0 : -size * Math.floor(dmx * invSize + 0.5)
-      const oz = dmz < half && dmz >= -half ? 0 : -size * Math.floor(dmz * invSize + 0.5)
-      shiftTo(m.mesh, ox, oz, m.worldUv)
+    if (!samePos || !sameFwd) {
+      const invSize = 1 / size
+      const invR = horizonState().invR
+      for (let i = 0; i < this.meshes.length; i++) {
+        const m = this.meshes[i]
+        const dmx = m.x - camX, dmz = m.z - camZ
+        const ox = dmx < half && dmx >= -half ? 0 : -size * Math.floor(dmx * invSize + 0.5)
+        const oz = dmz < half && dmz >= -half ? 0 : -size * Math.floor(dmz * invSize + 0.5)
+        if (!samePos) shiftTo(m.mesh, ox, oz, m.worldUv)
+        const cx = m.x + ox, cz = m.z + oz
+        if (overHorizon(cx, cz, m.radius, m.top)) {
+          m.mesh.visible = false
+          continue
+        }
+        if (hasFwd) {
+          const dx = cx - camX, dz = cz - camZ
+          const hd = dx * fx + dz * fz
+          if (hd < 0) {
+            const drop = invR > 0 ? (dx * dx + dz * dz) * 0.5 * invR : 0
+            const vy = fy >= 0 ? (m.top - camY) * fy : (m.bottom - drop - camY) * fy
+            if (hd * 0.75 + vy + m.radius * 1.35 < 0) {
+              m.mesh.visible = false
+              continue
+            }
+          }
+        }
+        m.mesh.visible = true
+      }
     }
+    if (samePos) return
     // Re-adding restarts every vent's particles, so only do it once some vent is an eighth
     // of a tile past its nearest image: the restart then happens rarely and the vent that
     // forced it is far away.

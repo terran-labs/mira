@@ -405,6 +405,8 @@ export function createTerrainMeshes(data: TerrainData, material: THREE.Material)
 function buildTerrainMeshes(data: TerrainData, material: THREE.Material): TerrainMeshes {
   const group = new THREE.Group()
   group.name = 'terrain'
+  group.matrixAutoUpdate = false
+  group.matrixWorldAutoUpdate = false
   const cellsPerSide = data.resolution - 1
   const cells = Math.min(CHUNK_CELLS, cellsPerSide)
   if (cellsPerSide % cells !== 0) throw new Error(`terrain cells ${cellsPerSide} not a multiple of ${cells}`)
@@ -477,6 +479,9 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         // terrain-cast shadow would only add self-shadowing acne. Revisit with cascades.
         mesh.castShadow = false
         mesh.matrixAutoUpdate = false
+        mesh.matrixWorldAutoUpdate = false
+        mesh.updateMatrix()
+        mesh.matrixWorld.copy(mesh.matrix)
         mesh.visible = level === 0
         group.add(mesh)
         return mesh
@@ -552,6 +557,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const m = levels[k]
       m.position.set(ox, 0, oz)
       m.updateMatrix()
+      m.matrixWorld.copy(m.matrix)
     }
     ch.box.copy(ch.base.boundingBox!).translate(wrapShift.set(ox, 0, oz))
   }

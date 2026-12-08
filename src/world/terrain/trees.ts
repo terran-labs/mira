@@ -309,6 +309,8 @@ export class Trees implements System {
 
   constructor(private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera, private readonly world: RAPIER.World) {
     this.group.name = 'trees'
+    this.group.matrixAutoUpdate = false
+    this.group.matrixWorldAutoUpdate = false
     applyCurve(this.material, 'instance')
     applyCurve(this.glow, 'instance')
     scene.add(this.group)
@@ -399,6 +401,9 @@ export class Trees implements System {
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
+      mesh.matrixWorldAutoUpdate = false
+      mesh.updateMatrix()
+      mesh.matrixWorld.copy(mesh.matrix)
       this.patches.push(mesh)
       this.group.add(mesh)
     }
@@ -551,6 +556,7 @@ export class Trees implements System {
         patchOz[i] = oz
         p.position.set(ox, 0, oz)
         p.updateMatrix()
+        p.matrixWorld.copy(p.matrix)
       }
       const cx = scx + ox, cz = scz + oz
       const dx = cx - camX, dy = scy - camY, dz = cz - camZ
