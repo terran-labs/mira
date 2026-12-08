@@ -20,7 +20,7 @@
  * for the fog node and the sky band, so the two can never drift apart.
  */
 import { defineParam } from '../../../shared/params'
-import { Fn, If, dot, exp, float, max, min, mix, pow, sqrt, vec2, vec3 } from 'three/tsl'
+import { Fn, If, dot, exp, float, max, min, mix, pow, smoothstep, sqrt, vec2, vec3 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -83,10 +83,9 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
       res.assign(u.mid)
     }).Else(() => {
       const horizon = evalHorizon(viewV)
-      // All downward-looking terrain/ocean/road/vehicle pixels have viewV.y <= 0.03: skip Hermite and vec3 mix.
+      // All downward-looking terrain/ocean/road/vehicle pixels have viewV.y <= 0.03: skip smoothstep and vec3 mix.
       If(viewV.y.greaterThan(0.03), () => {
-        const t = viewV.y.sub(0.03).mul(1 / 0.32).clamp(0, 1).toVar()
-        res.assign(mix(horizon, u.mid, t.mul(t).mul(float(3).sub(t.mul(2)))))
+        res.assign(mix(horizon, u.mid, smoothstep(0.03, 0.35, viewV.y)))
       }).Else(() => {
         res.assign(horizon)
       })

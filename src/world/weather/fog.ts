@@ -28,7 +28,7 @@ import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_
 import { atmosphereValue, storminess } from './params'
 import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
-import { aerialLive, aerialOn, aerialScatteringNode } from '../sky/aerialPerspective'
+import { aerialLive, aerialOn, aerialScatteringNode, evalAerialInScope } from '../sky/aerialPerspective'
 
 type N = any // TSL node
 
@@ -294,6 +294,11 @@ export const weatherFogNode = Fn(([color, factor]: [N, N]) => vec4(mix((output a
 export interface FogLayers {
   color: N; factor: N; hazeColor: N; hazeFactor: N; bankColor: N; bankFactor: N
   /**
+   * Single-scope fog application for `weatherFog`: evaluates fogDir, aerialPoints, aerialThrough,
+   * and banks once per fragment instead of re-emitting them across separate color/factor graphs.
+   */
+  apply?: (rgb: N) => N
+  /**
    * The fog banks' optical depth along a sight line that ends on nothing (the sky's), by the
    * same sums as a surface's, and the sea level they stand on. Absent with no banks.
    */
@@ -306,7 +311,9 @@ export interface BankRay { cam: N; pXZ: N; y: N; L: N }
 const layersByNode = new WeakMap<object, FogLayers>()
 /** The weather fog node for `layers`, remembered so fogLayersOf can find the layers again. */
 export function weatherFog(layers: FogLayers): N {
-  const node = weatherFogNode(layers.color, layers.factor)
+  const node = layers.apply
+    ? Fn(() => vec4(layers.apply!((output as N).rgb), (output as N).a))()
+    : weatherFogNode(layers.color, layers.factor)
   layersByNode.set(node, layers)
   return node
 }
@@ -523,6 +530,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
 
   // The aerial layer, per channel. Zero when weather.aerial is 0 or there is no air.
   const weights = live(new THREE.Vector3(1, 1, 1), () => aerialWeights(weightsValue))
+  const sunDirU = sun ? live(new THREE.Vector3(0, 1, 0), sun.direction) : null
+  const sunColorU = sun ? live(new THREE.Color(), sun.color) : null
   // The height haze and aerial layer, per channel, and the fog banks, grey: the whole fog is
   // what both let through, 1 - tHaze * tBank. Computed in one typed WGSL helper so the aerial
   // and non-aerial branches never duplicate hazeTau/aerialMean in every fogged fragment shader.
@@ -538,7 +547,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // Aerial perspective from the planet's own air (weather.aerialScattering, sky/aerialPerspective.ts):
   // what that air lets through joins the haze's, so every surface that takes the fog takes it. Off,
   // `through` is exactly 1 and the layer above is the whole of it, as shipped.
-  const air = sun ? aerialScatteringNode(y, L, fogDir as N, live(new THREE.Vector3(0, 1, 0), sun.direction), sun.litFn, sun.place ?? float(1)) : null
+  const air = sun ? aerialScatteringNode(y, L, fogDir as N, sunDirU!, sun.litFn, sun.place ?? float(1)) : null
   const tGround = tHaze
   const tAll = (air ? tGround.mul(air.through).toVar() : tGround) as N
   const hazeFactor = vec3(1, 1, 1).sub(tAll).toVar()
@@ -563,8 +572,6 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   })().toVar() as N
   if (sun) {
     // A low sun fills the far air: a forward lobe, in the aerial layer's share of the fog only.
-    const sunDir = live(new THREE.Vector3(0, 1, 0), sun.direction)
-    const sunColor = live(new THREE.Color(), sun.color)
     const view = fogDir as N
     const sunGlow = Fn(([sDir, sCol]: [N, N]) => {
       const out = vec3(0).toVar() as N
@@ -581,7 +588,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
       return out
     })
-    fogged = fogged.add(sunGlow(sunDir, sunColor)).toVar()
+    fogged = fogged.add(sunGlow(sunDirU!, sunColorU!)).toVar()
   }
   if (air) {
     // One colour for the haze and the air together: each layer's light by its own share, over what
@@ -601,6 +608,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // Mostly grey at its own brightness, leaning a little warm: mist, never mistaken for water
   // by taking the planet's blue haze tint or the ground's green.
   let bankColor: N
+  const bankColorIsUniform = Boolean(banks && sun?.sky)
   if (banks && sun?.sky) {
     // Lit mist colour depends only on per-frame sky/sun uniforms; evaluate once per render on CPU.
     const bankLitValue = new THREE.Vector3()
@@ -639,8 +647,69 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       return out
     })() as N
     : fogged
+
+  // Single-scope fog application used by weatherFog(): computes fogDir, aerialPointsFn, and
+  // aerialThroughFn once per fragment instead of duplicating them across color and factor trees.
+  const apply = (rgb: N): N => Fn(() => {
+    const lenSq = max(dot(positionView, positionView), 1e-8).toVar() as N
+    const invL = inverseSqrt(lenSq).toVar() as N
+    const distL = lenSq.mul(invL).toVar() as N
+    const dir = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL).toVar() as N
+    const hRes = hazeTransmittanceFn(distL, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
+    const tG = hRes.xyz as N
+    const aShare = hRes.w as N
+    const hasH = tG.x.add(tG.y).add(tG.z).lessThan(2.9999).toVar() as N
+    const fCol = vec3(0).toVar() as N
+    If(hasH, () => {
+      const baseCol = (color as N).toVar() as N
+      If((tintAmountU as N).greaterThan(0.001), () => {
+        const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
+        fCol.assign(mix(baseCol, (tintNormU as N).mul(lum), tintAmountU))
+      }).Else(() => {
+        fCol.assign(baseCol)
+      })
+      if (sun) {
+        If((aerialDensity as N).greaterThan(1e-7), () => {
+          const c1 = dot(dir, sunDirU!).toVar() as N
+          If(c1.greaterThan(0.25), () => {
+            const c2 = c1.mul(c1).toVar() as N
+            const c4 = c2.mul(c2).toVar() as N
+            fCol.addAssign(vec3(sunColorU!).mul(c4.mul(c4).mul(aShare).mul(AERIAL_SUN_GLOW).mul(sun.litFn ? sun.litFn() : (sun.lit ?? float(1)))))
+          })
+        })
+      }
+    })
+    let tA: N = tG
+    let hFac: N = vec3(1, 1, 1).sub(tG).toVar() as N
+    if (sun) {
+      const airOnce = evalAerialInScope(y, distL, dir, sunDirU!, sun.litFn, sun.place ?? float(1))
+      tA = tG.mul(airOnce.through).toVar() as N
+      hFac = vec3(1, 1, 1).sub(tA).toVar() as N
+      If(aerialOn, () => {
+        const mean = dot(tG, vec3(1 / 3)).mul(0.5).add(0.5)
+        fCol.assign(fCol.mul(vec3(1, 1, 1).sub(tG)).add(airOnce.light.mul(mean)).div(max(hFac, vec3(1e-4))))
+      })
+    }
+    if (!banks) {
+      return mix(rgb, fCol, hFac)
+    }
+    const tB = float(1).toVar() as N
+    const tb = float(tauBank as N).toVar() as N
+    If(tb.greaterThan(0.0001), () => { tB.assign(exp(tb.negate())) })
+    const bFac = float(1).sub(tB).toVar() as N
+    const totFac = vec3(1, 1, 1).sub(tA.mul(tB)).toVar() as N
+    const outCol = vec3(fCol).toVar() as N
+    If(bFac.greaterThan(0.0001), () => {
+      const bCol = bankColorIsUniform
+        ? bankColor
+        : mix(vec3(dot(fCol, vec3(0.2126, 0.7152, 0.0722))), fCol, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow)
+      outCol.assign(fCol.mul(hFac).mul(tB).add(bCol.mul(bFac)).div(max(totFac, vec3(1e-4))))
+    })
+    return mix(rgb, outCol, totFac)
+  })()
+
   return {
-    color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor,
+    color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor, apply,
     openBank: banks && openBankDepth ? { depth: openBankDepth, sea, input: banks } : undefined,
     fxFog: { color: sun?.fxColor ?? color, density, uniformDensity },
   }

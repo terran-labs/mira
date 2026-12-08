@@ -25,7 +25,7 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { SEA_COMPONENTS, waterTime } from './seaWaves'
 import { waterDetail, waterWaveVisual } from './params'
@@ -34,16 +34,10 @@ import { VISUAL_DETAIL_MAX, cpuDetailHeight, currentSeaDetailSnapshot } from './
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-const hermite = (x: N, e0: number, invSpan: number): THREE.Node<'float'> => {
-  const scaled = e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)
-  const t = scaled.clamp(0, 1).toVar()
-  return t.mul(t).mul(float(3).sub(t.mul(2)))
-}
-const invHermite = (x: N, e1: number, invSpan: number): THREE.Node<'float'> => {
-  const diff = float(e1).sub(x)
-  const t = (invSpan === 1 ? diff : diff.mul(invSpan)).clamp(0, 1).toVar()
-  return t.mul(t).mul(float(3).sub(t.mul(2)))
-}
+const hermite = (x: N, e0: number, invSpan: number): THREE.Node<'float'> =>
+  smoothstep(e0, e0 + 1 / invSpan, x)
+const invHermite = (x: N, e1: number, invSpan: number): THREE.Node<'float'> =>
+  float(1).sub(smoothstep(e1 - 1 / invSpan, e1, x))
 
 /** Metres from the sea's surface within which the lens's medium is decided per pixel. */
 export const LENS_BAND = 1.2
@@ -606,25 +600,17 @@ const underAt = Fn(([p, invFeather2]: [N, N]) => {
     under.assign(1)
   }).Else(() => {
     If(p.y.lessThan(bandMax), () => {
-      const t = heightAbove(p).mul(invFeather2).add(0.5).clamp(0, 1).toVar()
-      under.assign(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))))
+      under.assign(float(1).sub(smoothstep(0, 1, heightAbove(p).mul(invFeather2).add(0.5))))
     })
   })
   return under
 })
 
 /**
- * Shared per-pixel mask (0 air, 1 liquid, feathered across FEATHER_PX), evaluated once per
- * fragment and guarded by `lensNearSea`.
+ * Per-pixel mask (0 air, 1 liquid, feathered across FEATHER_PX) at the near plane.
+ * Callers guard with `lensNearSea` so we do not emit nested `lensNearSea` checks.
  */
-const seaUnderAtLens = Fn(() => {
-  const under = float(0).toVar()
-  If(lensNearSea.greaterThan(0.5), () => {
-    const p = nearPlanePoint().toVar()
-    under.assign(underAt(p, lensInvFeather2))
-  })
-  return under
-})()
+const seaUnderAtLens = Fn(() => underAt(nearPlanePoint().toVar(), lensInvFeather2))()
 
 /**
  * Signed distance of this pixel from the waterline on the lens, in pixels at REFERENCE_HEIGHT:

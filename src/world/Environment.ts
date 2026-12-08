@@ -9,7 +9,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, vec4, cameraPosition, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, vec4, cameraPosition, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, smoothstep as smoothstepNode, uniform, vec2, vec3 } from 'three/tsl'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
@@ -530,8 +530,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     }).Else(() => {
       const horiz = max(fogColor, vec3(0.0)).toVar() as N
       If(view.y.greaterThan(0.03), () => {
-        const t = view.y.sub(0.03).mul(1 / 0.32).toVar() as N
-        out.assign(mix(horiz, sky.haze.mid, t.mul(t).mul(float(3).sub(t.mul(2)))))
+        out.assign(mix(horiz, sky.haze.mid, smoothstepNode(0.03, 0.35, view.y)))
       }).Else(() => {
         out.assign(horiz)
       })

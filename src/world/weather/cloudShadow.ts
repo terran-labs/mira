@@ -25,7 +25,7 @@
  * draw the volumetric clouds.
  */
 import { Vector2, Vector3 } from 'three/webgpu'
-import { Fn, If, clamp, float, positionWorld, renderGroup, texture, texture3D, time, uniform, vec3 } from 'three/tsl'
+import { Fn, If, clamp, float, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec3 } from 'three/tsl'
 import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
 import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
 import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
@@ -135,7 +135,6 @@ const u = {
   weather: uniform(1).setGroup(renderGroup) as N,
 }
 const INV_SHADOW_SPAN = 1 / (2 * SHADOW_SOFT)
-const INV_SHADOW_NEAR_DECK = 1 / SHADOW_NEAR_DECK
 const uShade = uniform(new Vector3(0, 0, 0)).setGroup(renderGroup) as N
 const uSpeedRate = uniform(0).setGroup(renderGroup) as N
 let weatherNode: N = null, shapeNode: N = null
@@ -173,19 +172,9 @@ export function cloudShade(world: N = positionWorld): N {
           uvNoise.y,
         )).level(float(0)).r
         const tCloud = noise.sub(need).mul(INV_SHADOW_SPAN).add(0.5).toVar()
-        // Skip cloud Hermite and deck-rise fade on open sunlit gaps between clouds (~70-85% of lit pixels).
+        // Skip cloud smoothstep and deck-rise fade on open sunlit gaps between clouds (~70-85% of lit pixels).
         If(tCloud.greaterThan(0), () => {
-          const cloud = float(1).toVar()
-          If(tCloud.lessThan(1), () => {
-            cloud.assign(tCloud.mul(tCloud).mul(float(3).sub(tCloud.mul(2))))
-          })
-          // Climbing into the deck, its shade gives way to the cloud itself; >99% of ground lies below deckHeight - 40 m.
-          const riseFade = float(1).toVar()
-          If(rise.lessThan(SHADOW_NEAR_DECK), () => {
-            const tRise = rise.mul(INV_SHADOW_NEAR_DECK).toVar()
-            riseFade.assign(tRise.mul(tRise).mul(float(3).sub(tRise.mul(2))))
-          })
-          light.assign(float(1).sub(cloud.mul(u.strength).mul(riseFade)))
+          light.assign(float(1).sub(smoothstep(0, 1, tCloud).mul(u.strength).mul(smoothstep(0, SHADOW_NEAR_DECK, rise))))
         })
       })
     })

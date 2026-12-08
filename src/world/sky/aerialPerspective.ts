@@ -27,7 +27,7 @@
  *
  * Pure maths first (the tests hold it), then the same sums as shader nodes with no sampler.
  */
-import { Fn, If, clamp as clampNode, dot, exp, float, inverseSqrt, max, min, renderGroup, sqrt, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, clamp as clampNode, dot, exp, float, inverseSqrt, max, min, renderGroup, smoothstep, sqrt, uniform, vec3, vec4 } from 'three/tsl'
 import { Vector3, Vector4 } from 'three/webgpu'
 import {
   ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_MIN_ALTITUDE, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE,
@@ -288,8 +288,7 @@ const aerialLightFn = Fn(([pts, through, cosTheta, litVal, place, shape, sun, gr
   const raw = max(atA.add(atB), vec3(0.0)).toVar() as N
   const deepIn = totR.mul(grade.y).toVar() as N
   const scattered = raw.mul(sqrt(raw)).mul(sun.w).mul(vec3(1.0).add(warm.mul(min(deepIn.mul(1 / ATMO_DUSK_COLUMN), 1.0)))).toVar() as N
-  const dT = clampNode(deepIn.sub(1.0).mul(1 / (ATMO_DEEP_COLUMN - 1)), 0.0, 1.0).toVar() as N
-  const deep = dT.mul(dT).mul(float(3.0).sub(dT.mul(2.0))).toVar() as N
+  const deep = smoothstep(1.0, ATMO_DEEP_COLUMN, deepIn).toVar() as N
   const grey = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
   const graded = scattered.add(vec3(grey).sub(scattered).mul(grade.x.mul(deep))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
   return graded.add(ambient.mul(vec3(1.0).sub(through))).mul(place)
@@ -298,6 +297,27 @@ const aerialLightFn = Fn(([pts, through, cosTheta, litVal, place, shape, sun, gr
   shape: 'vec4', sun: 'vec4', grade: 'vec4', tauR: 'vec3', tauM: 'vec3', warm: 'vec3', ambient: 'vec3',
   return: 'vec3',
 })
+
+/**
+ * Evaluate aerial scattering directly inside an existing `Fn()` scope so `points` and `through`
+ * are materialized once as local WGSL variables instead of re-emitted across sibling `Fn()` blocks.
+ */
+export function evalAerialInScope(height: N, chord: N, dir: N, sunDir: N, lit: (() => N) | undefined, place: N): AerialNodes {
+  const through = vec3(1.0).toVar() as N
+  const light = vec3(0.0).toVar() as N
+  If(aerialOn, () => {
+    const pts = aerialPointsFn(height, chord, U.shape, U.grade, U.entry).toVar() as N
+    If(pts.z.greaterThan(0.0), () => {
+      const th = aerialThroughFn(pts, U.shape, U.tauR, U.tauM).toVar() as N
+      through.assign(th)
+      const cosTheta = dot(dir, sunDir).toVar() as N
+      const litVal = float(1.0).toVar() as N
+      if (lit) If(cosTheta.greaterThan(AERIAL_LIT_FROM), () => { litVal.assign(clampNode(lit(), 0.0, 1.0)) })
+      light.assign(aerialLightFn(pts, th, cosTheta, litVal, place, U.shape, U.sun, U.grade, U.tauR, U.tauM, U.warm, U.ambient))
+    })
+  })
+  return { through, light }
+}
 
 /**
  * aerialPerspective as nodes, for a surface at flat world height `height`, `chord` metres from
