@@ -58,7 +58,7 @@ import {
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step,  uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastBloom } from './FastBloomNode'
-import { ao } from 'three/addons/tsl/display/GTAONode.js'
+import { PreparedGTAONode } from './PreparedGTAONode'
 import { sss } from 'three/addons/tsl/display/SSSNode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
@@ -1472,7 +1472,7 @@ export class PostChain {
     }
     const normals: N = prePass?.getTextureNode(giOn ? 'normal' : 'output')
     if (aoOn && !giOn) {
-      aoNode = ao(prePass!.getTextureNode('depth'), normals, camera)
+      aoNode = new PreparedGTAONode(prePass!.getTextureNode('depth'), normals, camera)
       aoNode.resolutionScale = 0.5
       aoNode.samples.value = 8
       disposables.push(aoNode)
