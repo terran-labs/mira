@@ -44,7 +44,7 @@
  * the three.js camera frame; an axial vector (torque) picks up the extra reflection sign and
  * becomes (-x, -y, z), the same rule as `unityTorque` in core/physics.
  */
-import { zorbAnchor, zorbGroundExposure, zorbMorph, zorbMorphTime, zorbSailTime } from '../../shared/previewParams'
+import { zorbAnchor, zorbConstantOpening, zorbGroundExposure, zorbMorph, zorbMorphTime, zorbSailTime } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
@@ -363,6 +363,7 @@ export class ZorbBall {
   morphFrom = 0
   morphSeconds = 0
   private morphGoal = 0
+  private linearOpening = false
   /** The fast morph moved the body with the ball's base on the last step (see `carry`). */
   carried = false
   /** Upward speed the body had of its own before an opening ball began to lift it. */
@@ -374,10 +375,15 @@ export class ZorbBall {
   private readonly carryRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
   private readonly openingProbe = new RAPIER.Ball(MIN_RADIUS)
   private readonly openingCentre = new THREE.Vector3()
+  /** Velocity lent for just one growing step. Keep the vehicle's own motion when returning it. */
+  private readonly openingPush = new THREE.Vector3()
+  private openingBaseSpeed = 0
 
   /** Radius of the fast morph in hand at time fraction `s`, toward `goal`. */
   morphRadius(s: number): number {
-    return this.morphFrom + (this.morphGoal - this.morphFrom) * morphEase(Math.min(1, Math.max(0, s)))
+    const phase = THREE.MathUtils.clamp(s, 0, 1)
+    const linear = this.linearOpening && this.morphGoal > this.morphFrom
+    return this.morphFrom + (this.morphGoal - this.morphFrom) * (linear ? phase : morphEase(phase))
   }
 
   /** Begin a fast morph from the present radius toward `goal`, over its share of `zorb.morphTime`. */
@@ -388,9 +394,12 @@ export class ZorbBall {
     this.morphFrom = this.radius
     this.morphGoal = goal
     const full = Math.max(1e-3, this.target - (dir < 0 ? ZORB_RELEASE_RADIUS : 0))
-    this.morphSeconds = Math.max(FIXED_DT, zorbMorphTime.value) * THREE.MathUtils.clamp(Math.abs(goal - this.radius) / full, MORPH_MIN_SHARE, 1)
+    const duration = zorbMorph.value > 0 ? zorbMorphTime.value : 1
+    const linear = this.linearOpening && goal > this.radius
+    const share = THREE.MathUtils.clamp(Math.abs(goal - this.radius) / full, linear ? 0 : MORPH_MIN_SHARE, 1)
+    this.morphSeconds = Math.max(FIXED_DT, duration * share)
     // A live size adjustment keeps a rolling vehicle supported as its radius changes.
-    if (resizing) this.morphSeconds = Math.max(this.morphSeconds, 2 * Math.abs(goal - this.radius) / ZORB_SHRINK_SPEED)
+    if (resizing && !linear) this.morphSeconds = Math.max(this.morphSeconds, 2 * Math.abs(goal - this.radius) / ZORB_SHRINK_SPEED)
   }
 
   private support(next: number, terrain?: ZorbLiquidTerrain): ZorbSupport | undefined {
@@ -420,6 +429,57 @@ export class ZorbBall {
     if (!support || support.gap > next + CARRY_REST || this.body.isKinematic()) return vy
     const want = Math.min(next - support.gap, next - this.radius) / support.up / dt
     return want > vy ? want : this.carried ? Math.max(want, Math.min(vy, this.carryBase)) : vy
+  }
+
+  /** Rapier sees a resized ball as penetration, not as a moving surface. Advance the
+   * body along actual terrain normals to make room in this step. A wedge can push in
+   * more than one direction. Limit the total displacement even for incompatible contacts. */
+  private separateOpening(next: number, dt: number): void {
+    if (this.followsRemotePose || this.body.isKinematic()) return
+    const velocity = this.body.linvel()
+    const end = this.centre(this.openingCentre).addScaledVector(velocity, dt)
+    this.openingProbe.radius = next
+    const push = this.openingPush
+    this.world.intersectionsWithShape(end, ZERO_ROTATION, this.openingProbe, collider => {
+      const contact = collider.contactShape(this.openingProbe, end, ZERO_ROTATION, 0)
+      if (contact) {
+        const needed = -contact.distance - push.dot(contact.normal1)
+        if (needed > 0) push.addScaledVector(contact.normal1, needed)
+      }
+      return true
+    }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+    const length = push.length()
+    if (!(length > 1e-6) || !Number.isFinite(length)) { push.set(0, 0, 0); return }
+    push.multiplyScalar(1 / length)
+    this.openingBaseSpeed = push.dot(velocity)
+    const speed = Math.min(length, (next - this.radius) / CARRY_MIN_UP) / dt
+    push.multiplyScalar(speed)
+    this.body.setLinvel(tmpV.copy(velocity).add(push), true)
+    this.lastVelocity.add(push)
+  }
+
+  private releaseOpeningPush(): void {
+    const push = this.openingPush, speed = push.length()
+    if (!speed) return
+    if (!this.followsRemotePose && !this.body.isKinematic()) {
+      const velocity = this.body.linvel()
+      const retained = Math.min(speed, Math.max(0, push.dot(velocity) / speed - this.openingBaseSpeed))
+      push.multiplyScalar(retained / speed)
+      this.body.setLinvel(tmpV.copy(velocity).sub(push), true)
+      this.lastVelocity.sub(push)
+    }
+    push.set(0, 0, 0)
+  }
+
+  /** A departing ball lends no motion to the driver's next chassis or world. */
+  releaseOpeningCarry(): void {
+    if (!this.linearOpening || (!this.carried && this.openingPush.lengthSq() === 0)) return
+    if (this.body.isValid()) {
+      this.releaseOpeningPush()
+      if (this.carried) { this.settling = 1; this.settle() }
+    }
+    this.openingPush.set(0, 0, 0)
+    this.carried = false
   }
 
   /** Grow only as far as the next physical sphere fits, including while moving under a roof. */
@@ -535,6 +595,7 @@ export class ZorbBall {
    * the collider to match `on`. `terrain` gives the fast morph the liquid a ball floats on.
    */
   sync(on: boolean, dt: number, terrain?: ZorbLiquidTerrain): void {
+    if (!(dt > 0) || !Number.isFinite(dt)) return
     // Fast idle exit for non-zorbed vehicles (99% of steps): skips param read, settle, and releaseDescent.
     if (!on && !this.collider && this.settling === 0 && this.carriedDescent === 0) {
       this.on = false
@@ -542,10 +603,15 @@ export class ZorbBall {
       this.carried = false
       return
     }
+    if (!on) this.releaseOpeningCarry()
     this.on = on
     const fast = zorbMorph.value > 0
+    // Keep an opening's law and duration through a live settings change. Sampling a
+    // quadratic phase with a new linear law would visibly shrink an inflating ball.
+    this.linearOpening = on && (this.morphDir === 1 ? this.linearOpening : zorbConstantOpening.value)
+    this.releaseOpeningPush()
     this.settle()
-    if (!fast) { this.releaseDescent(); this.morphDir = 0; this.carried = false }
+    if (!fast && !this.linearOpening) { this.releaseDescent(); this.morphDir = 0; this.carried = false }
     if (!on) {
       if (!this.collider) return
       if (fast) {
@@ -584,7 +650,8 @@ export class ZorbBall {
       else this.collider.setRadius(this.radius)
       return
     }
-    this.target = zorbRadius(zorbSize.value, this.camOffset())
+    const offset = this.camOffset()
+    this.target = zorbRadius(zorbSize.value, Number.isFinite(offset) ? offset : ZORB_DEFAULT_CAM_OFFSET)
     this.shrinkSpeed = 0
     if (!this.collider) {
       // Vehicle.js 228-231: a fresh toggle restarts the scale from zero.
@@ -608,9 +675,7 @@ export class ZorbBall {
     }
     // Vehicle.js 175-176: Lerp(scale, target, fixedDeltaTime), then stop within .01 of scale
     // (.005 of radius).
-    if (fast) {
-      // Fast open: the radius eases to full size in the morph's time, lifting a car on the
-      // ground with it (see `carry`). A later change of size morphs the same way.
+    if (fast || this.linearOpening) {
       if (this.morphDir !== 1 || this.morphGoal !== this.target) {
         if (this.radius !== this.target) this.beginMorph(1, this.target)
         else if (this.morphDir !== 0) {
@@ -619,16 +684,18 @@ export class ZorbBall {
         }
       }
       if (this.morphDir === 1) {
-        const progress = Math.min(1, this.morphS + dt / this.morphSeconds)
+        const phase = this.morphS + dt / this.morphSeconds
+        const progress = phase >= 1 - 4 * Number.EPSILON ? 1 : phase
         const wanted = progress >= 1 ? this.target : this.morphRadius(progress)
         const support = this.support(wanted, terrain)
         const growing = this.morphGoal > this.morphFrom
         if (growing) this.releaseDescent()
-        const next = growing ? this.openingRoom(wanted, dt, support) : wanted
+        const next = growing && !this.linearOpening ? this.openingRoom(wanted, dt, support) : wanted
         if (next !== this.radius) this.carry(next, dt, support)
         else if (this.carried) { this.settling = 1; this.settle(); this.carried = false }
+        if (growing && this.linearOpening) this.separateOpening(next, dt)
         this.radius = next
-        // Pause both the physical and drawn morph at the size that actually fits.
+        // Only the original clearance-limited morph maps its remaining radius back to time.
         this.morphS = next === wanted ? progress : 1 - Math.sqrt(1 - (next - this.morphFrom) / (this.target - this.morphFrom))
         if (this.morphS >= 1) { this.morphDir = 0; if (this.carried) this.settling = growing ? 1 : -1 }
         this.collider.setRadius(Math.max(MIN_RADIUS, this.radius))
@@ -1016,6 +1083,8 @@ export class ZorbBall {
 
   /** Remove the collider; safe to call repeatedly. */
   remove(): void {
+    this.releaseOpeningCarry()
+    this.linearOpening = false
     if (this.collider) {
       // The body may already be gone when its vehicle is disposed.
       if (this.world.getCollider(this.collider.handle)) this.world.removeCollider(this.collider, true)

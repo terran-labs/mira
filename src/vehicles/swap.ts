@@ -186,6 +186,7 @@ export function createVehicleSwapper(
       try {
         longFrames.event('vehicle.swap')
         const body = previous.body
+        previous.zorb.releaseOpeningCarry()
         // A held (kinematic) body reports no velocity of its own: it is carried, not moving.
         const held = body.isKinematic()
         const place = swapPlacement({

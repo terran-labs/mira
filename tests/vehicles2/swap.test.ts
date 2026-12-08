@@ -14,6 +14,7 @@ import {LAMP_POSES} from '../../src/vehicles/effects/lamps'
 import {headlightsEnabled} from '../../src/vehicles/effects/headlights'
 import {MiraBuggy} from '../../src/vehicles/MiraBuggy'
 import {MiraBuggySkin} from '../../src/vehicles/skins/MiraBuggySkin'
+import {params} from '../../shared/params'
 beforeAll(initPhysics)
 
 /** A flat world with the parts of Game the vehicles, their effects and the swap use. */
@@ -44,6 +45,26 @@ function player(w:ReturnType<typeof world>,kind:VehicleKind='buggy'){
 const KINDS:VehicleKind[]=(['jet','hovercraft','tank','buggy'] as VehicleKind[]).filter(isVehicleAvailable)
 
 describe('swapping the player vehicle in place',()=>{
+ it('drops the lift lent by an expanding Zorb before passing velocity to the next vehicle', ({onTestFinished}) => {
+  const initial = params.get('zorb.constantOpening')!.value
+  onTestFinished(() => { params.set('zorb.constantOpening', initial) })
+  params.set('zorb.constantOpening', true)
+  const w = world(), {slot, swapper} = player(w)
+  try {
+   const old = slot.current
+   old.isLocal = false
+   w.step(60)
+   old.input.zorb = true
+   const steps = Math.ceil(Number(params.get('zorb.morphTime')!.value) / FIXED_DT)
+   for (let i = 0; i < steps && old.body.linvel().y < 2; i++) w.step()
+   expect(old.zorb.radius).toBeGreaterThan(0)
+   expect(old.zorb.radius).toBeLessThan(old.zorb.target)
+   expect(old.body.linvel().y).toBeGreaterThan(2)
+   const next = swapper.swap('jet')
+   expect(next.body.linvel().y).toBeLessThan(1)
+   expect(next.input.zorb).toBe(true)
+  } finally { swapper.dispose(); w.physics.free() }
+ })
  it('includes the idle buggy motor batch in covered quality draws before throttle',async()=>{
   const w=world()
   const buggy=new MiraBuggy(w.game,w.terrain,new T.Vector3(0,2,0),0,'buggy',()=>new MiraBuggySkin())
