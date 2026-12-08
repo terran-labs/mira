@@ -143,18 +143,18 @@ export class ParticleBatch {
       if (like && "fog" in like) m.fog = (like as T.SpriteNodeMaterial).fog
       m.positionNode=positionNode
       // Evaluate waterHalfWeight only on live particle vertices (skipping 10 wave sines on dead
-      // ring slots) and collapse wrong-side quads to zero size so the far-side clone pays zero fill.
+      // ring slots) and collapse wrong-side or zero-opacity quads to zero size so inactive halves
+      // and transparent particles (e.g. daytime firework smoke, birth/death edges) rasterize 0 pixels.
       const halfWeight: T.Node<'float'> = Fn(() => {
         const w = float(0).toVar()
-        If(aliveBool, () => { w.assign(waterHalfWeight(positionNode, half)) })
+        If(aliveBool.and(this.opacity.greaterThan(0.001)), () => { w.assign(waterHalfWeight(positionNode, half)) })
         return w
       })().toVar()
       const visible = aliveBool.and(halfWeight.greaterThan(0.001)).toVar()
-      const visibleSize = size.mul(visible.select(float(1), float(0))).toVar()
       // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying inside one
       // visible guard so both dead slots and the inactive water-half clone skip exposure/unlit lighting,
       // sin(unit*PI)/smoothsteps, flight length, and atan rotation ALU.
-      const vPart = Fn(() => {
+      const partVal = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         If(visible, () => {
           const c = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
@@ -171,20 +171,23 @@ export class ParticleBatch {
           out.assign(vec4(c, a))
         })
         return out
-      })().toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
+      })().toVar()
+      const drawn = partVal.w.greaterThan(0.001).toVar()
+      const visibleSize = size.mul(drawn.select(float(1), float(0))).toVar()
+      const vPart = partVal.toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
       // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
       // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
       const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying(half === 'far' ? 'vPartMetaFar' : 'vPartMetaNear')
       const flightLen = flight ? Fn(() => {
         const len = float(0).toVar()
-        If(visible, () => { len.assign(flight.length()) })
+        If(drawn, () => { len.assign(flight.length()) })
         return len
       })() : null
       m.scaleNode=flightLen?vec2(visibleSize,visibleSize.mul(float(aspect).add(flightLen.mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
       // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
       if(flight)m.rotationNode=Fn(()=>{
         const rot=float(0).toVar()
-        If(visible,()=>{rot.assign(atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2))})
+        If(drawn,()=>{rot.assign(atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2))})
         return rot
       })()
       const p = uv().mul(2).sub(1).toVar()

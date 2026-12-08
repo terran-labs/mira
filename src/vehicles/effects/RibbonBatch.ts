@@ -103,54 +103,57 @@ export class RibbonBatch {
         const r=attribute('fxRun','vec2')
         // Evaluate quad view distance and far fade in the vertex stage to skip per-fragment sqrt and smoothstep.
         const vRibbonDistFar=Fn(()=>{
-          const viewDistV=positionView.length().toVar()
-          const farV=float(1).toVar()
-          If(viewDistV.greaterThan(70),()=>{
-            If(viewDistV.lessThan(160),()=>{
+          const d2=positionView.dot(positionView).toVar()
+          const out=vec2(160,0).toVar()
+          If(d2.lessThan(25600),()=>{
+            const viewDistV=d2.sqrt().toVar()
+            const farV=float(1).toVar()
+            If(viewDistV.greaterThan(70),()=>{
               farV.assign(invHermite(viewDistV,160,1/90))
-            }).Else(()=>{
-              farV.assign(0)
             })
+            out.assign(vec2(viewDistV,farV))
           })
-          return vec2(viewDistV,farV)
+          return out
         })().toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
         const viewDist=vRibbonDistFar.x
         const far=vRibbonDistFar.y
         // What reaches the camera of anything painted on the ground here: all of it in air; under
         // water what the haze leaves of the bed itself (sight.ts). Without it a mark darkened the
         // water's haze, not the bed: charcoal stripes out through the distance (issue 331).
-        const seen=far.mul(groundSeenThroughWaterNode()).mul(waterHalfWeight(positionWorld,half))
-        // Pass `seen` as an explicit Fn parameter so node graph traversals inspect waterSightNodes
-        // while wrong water-half and >160 m faded quads still skip tread pattern, markAlong/Across/Shoulder.
-        m.colorNode=Fn(([s]:[any])=>{
+        // Pass groundSeenThroughWaterNode() as an explicit Fn parameter so node graph traversals inspect waterSightNodes
+        // while >160 m faded quads, faded mark ends, and wrong water-half quads skip 10-wave-sine waterHalfWeight and tread math.
+        m.colorNode=Fn(([sight]:[any])=>{
           const out=vec3(.5).toVar()
-          If(s.greaterThan(0.001),()=>{
+          If(far.greaterThan(0.001),()=>{
             const arrive=this.clock.sub(d.x).mul(this.invFadeIn).clamp(0,1)
             const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
             const body=markOpacity(nodeOps,d.z,this.strength).mul(along).toVar()
-            // Skip tread pattern, shoulder rim, and across math on faded-out mark ends.
+            // Skip 10-wave-sine waterHalfWeight, tread pattern, shoulder rim, and across math on faded-out mark ends.
             If(body.greaterThan(0.001),()=>{
-              const u=uv().toVar()
-              const filtered=float(.7).toVar()
-              const rim=float(0).toVar()
-              // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
-              // Within 20 m (~60% of visible tracks), fade70 == 0: skip Hermite and blend mix.
-              If(viewDist.lessThan(70),()=>{
-                const fade70=float(0).toVar()
-                If(viewDist.greaterThan(20),()=>{
-                  fade70.assign(hermite(viewDist,20,0.02))
+              const s=far.mul(sight).mul(waterHalfWeight(positionWorld,half)).toVar()
+              If(s.greaterThan(0.001),()=>{
+                const u=uv().toVar()
+                const filtered=float(.7).toVar()
+                const rim=float(0).toVar()
+                // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
+                // Within 20 m (~60% of visible tracks), fade70 == 0: skip Hermite and blend mix.
+                If(viewDist.lessThan(70),()=>{
+                  const fade70=float(0).toVar()
+                  If(viewDist.greaterThan(20),()=>{
+                    fade70.assign(hermite(viewDist,20,0.02))
+                  })
+                  const pattern=mark(u.x,u.y,tint.w,viewDist)
+                  filtered.assign(fade70.greaterThan(0).select(fade70.mix(pattern,float(.7)),pattern))
+                  rim.assign(body.mul(markShoulder(nodeOps,u.x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
                 })
-                const pattern=mark(u.x,u.y,tint.w,viewDist)
-                filtered.assign(fade70.greaterThan(0).select(fade70.mix(pattern,float(.7)),pattern))
-                rim.assign(body.mul(markShoulder(nodeOps,u.x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
+                const amount=body.mul(markAcross(nodeOps,u.x,this.softness)).mul(filtered).clamp(0,1).mul(s)
+                const invTint=vec3(1).sub(tint.xyz).toVar()
+                out.assign(vec3(1).sub(invTint.mul(amount)).add(invTint.max(0).mul(rim)).mul(.5))
               })
-              const amount=body.mul(markAcross(nodeOps,u.x,this.softness)).mul(filtered).clamp(0,1).mul(s)
-              const invTint=vec3(1).sub(tint.xyz).toVar()
-              out.assign(vec3(1).sub(invTint.mul(amount)).add(invTint.max(0).mul(rim)).mul(.5))
             })
           })
           return out
-        })(seen)
+        })(groundSeenThroughWaterNode())
         m.opacityNode=float(1)
       }else{
         const trailAge=age.toVar()

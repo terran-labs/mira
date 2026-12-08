@@ -200,11 +200,14 @@ export class ChargeField {
         const axis = way.xyz
         const focus = origin.add(axis.mul(reach)).toVar()
         If(isTip, () => {
-          // Only the short section beyond the body of the orb emits a directional glow.
-          const s = corner.y.add(0.5).toVar()
-          const centre = focus.add(axis.mul(s.mul(charge.mul(0.15).add(0.18))))
-          const side = cross(axis, cameraPosition.sub(focus)).toVar()
-          out.assign(centre.add(side.mul(inverseSqrt(max(dot(side, side), 1e-8))).mul(corner.x.mul(float(1).sub(s.mul(0.85))).mul(0.17))))
+          // Only the short section beyond the body of the orb emits a directional glow;
+          // collapse to zero area for the driver's own camera (eye >= 0.999) where tip alpha is 0.
+          If(eye.lessThan(0.999), () => {
+            const s = corner.y.add(0.5).toVar()
+            const centre = focus.add(axis.mul(s.mul(charge.mul(0.15).add(0.18))))
+            const side = cross(axis, cameraPosition.sub(focus)).toVar()
+            out.assign(centre.add(side.mul(inverseSqrt(max(dot(side, side), 1e-8))).mul(corner.x.mul(float(1).sub(s.mul(0.85))).mul(0.17))))
+          })
         }).Else(() => {
           const centre = vec3(focus).toVar()
           const diameter = float(0).toVar()

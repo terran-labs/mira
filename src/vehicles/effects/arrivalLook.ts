@@ -139,17 +139,15 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
         If(needCloud, () => {
           // Soft all the way to the rim, so it reads as a cloud and not a ball.
           // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
-          If(facing.greaterThan(.05), () => {
-            const cIn = inflow.mul(.75).add(churn.mul(.35)).toVar()
-            const cH = float(0).toVar()
-            If(cIn.greaterThan(-.5), () => {
-              If(cIn.lessThan(.5), () => { cH.assign(hermite(cIn, -.5, 1)) }).Else(() => { cH.assign(1) })
-            })
-            const fH = float(1).toVar()
-            If(facing.lessThan(.85), () => { fH.assign(hermite(facing, .05, 1.25)) })
-            const density = mix(float(.45), float(1), cH).mul(fH)
-            cloud.assign(density.mul(vVolA.x))
+          const cIn = inflow.mul(.75).add(churn.mul(.35)).toVar()
+          const cH = float(0).toVar()
+          If(cIn.greaterThan(-.5), () => {
+            If(cIn.lessThan(.5), () => { cH.assign(hermite(cIn, -.5, 1)) }).Else(() => { cH.assign(1) })
           })
+          const fH = float(1).toVar()
+          If(facing.lessThan(.85), () => { fH.assign(hermite(facing, .05, 1.25)) })
+          const density = mix(float(.45), float(1), cH).mul(fH)
+          cloud.assign(density.mul(vVolA.x))
         })
       })
       // Skip 7th-power core on outer rim (0.25^7 < 1e-4) and shell pow(2.5) during the gather phase (release == 0).
@@ -197,11 +195,11 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     day,
   ).toVarying('vArrGndA')
   const vGndGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrGndGain')
-  // Skip sqrt, pow(1.6), and release ring exp() on the 21.5% outer corners (r >= 1) and during gather.
+  // Skip sqrt, pow(1.6), and release ring exp() on the 21.5% outer corners (r >= 1), during gather, and when faded out.
   const gndOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const r2 = rSq.toVar()
-    If(r2.lessThan(1.0), () => {
+    If(r2.lessThan(1.0).and(u.strength.greaterThan(0.001)), () => {
       const r = r2.sqrt().toVar()
       const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(vGndA.x).toVar()
       const ring = float(0).toVar()
@@ -302,7 +300,7 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const ghostOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const rel = vGhost.y.toVar()
-    If(rel.greaterThan(0.001).or(vGhost.z.greaterThan(0.001)), () => {
+    If(u.strength.greaterThan(0.001).and(rel.greaterThan(0.001).or(vGhost.z.greaterThan(0.001))), () => {
       const unresolved = float(0).toVar()
       const rim = float(0).toVar()
       If(rel.greaterThan(0.001), () => {
