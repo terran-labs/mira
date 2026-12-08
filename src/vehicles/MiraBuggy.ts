@@ -176,6 +176,10 @@ export interface ChassisSpec {
   readonly gripScale?: number
   /** Multiplier on motor torque and acceleration (default 1). Heavy 6x6 builds raise it. */
   readonly powerScale?: number
+  /** Optional governed top speed (m/s) for EV truck chassis; when absent, uses classic buggySpeed curve. */
+  readonly topSpeed?: () => number
+  /** Optional live power multiplier paired with topSpeed. */
+  readonly power?: () => number
   /** Base resting height on standard tyres with no lift (defaults to REST_HEIGHT[kind]). */
   readonly restHeight?: number
 }
@@ -988,13 +992,29 @@ export class MiraBuggy extends Vehicle {
     }
 
     // Motor, VB 280-285.
-    const invTop = 0.1 * invS
-    const speedRatio = this.motorSpeed * invTop
-    this.motorTorque = Math.max(
-      1,
-      lerp(buggyPower.value * 5 * powerScale, 0, speedRatio) * Math.abs(this.areWingsOpen ? 0 : smoothed.y),
-    )
-    this.motorAccel = lerp(MAX_ACCELERATION * powerScale, 0, speedRatio)
+    if (this.chassis.topSpeed) {
+      // Governed EV drivetrain (used by Cyber): mass-scaled low-end torque for brutal launch,
+      // tapering smoothly to zero at the chassis's governed top speed. Buggy does not set topSpeed.
+      const maxSpd = Math.max(5, this.chassis.topSpeed())
+      const pwr = Math.max(0.2, (this.chassis.power?.() ?? 1) * powerScale)
+      const dir = smoothed.y >= 0 ? 1 : -1
+      const ratio = THREE.MathUtils.clamp((this.motorSpeed * dir) / maxSpd, 0, 1)
+      const fade = 1 - ratio * ratio
+      const massRatio = this.chassis.mass / MASS
+      this.motorTorque = Math.max(
+        1,
+        13.2 * massRatio * pwr * (0.25 + 0.75 * fade) * Math.abs(this.areWingsOpen ? 0 : smoothed.y),
+      )
+      this.motorAccel = 39 * pwr * fade
+    } else {
+      const invTop = 0.1 * invS
+      const speedRatio = this.motorSpeed * invTop
+      this.motorTorque = Math.max(
+        1,
+        lerp(buggyPower.value * 5 * powerScale, 0, speedRatio) * Math.abs(this.areWingsOpen ? 0 : smoothed.y),
+      )
+      this.motorAccel = lerp(MAX_ACCELERATION * powerScale, 0, speedRatio)
+    }
     const mass = ub.mass
     if (nextGen) this.drivetrain(dt, smoothed.y, vl.z)
     else {

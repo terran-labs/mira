@@ -19,7 +19,7 @@ import { MiraBuggy, axlePair, type ChassisSpec, type SkinFactory, type WheelSpec
 import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
 import {
   CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT,
-  cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBurn, cyberThrusterRecharge, cyberThrusterSteer, cyberTireScale,
+  cyberPower, cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBurn, cyberThrusterRecharge, cyberThrusterSteer, cyberTireScale, cyberTopSpeed,
   type CyberConfigId,
 } from './params'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape } from './shape'
@@ -51,6 +51,7 @@ function buildChassis(
   liftOffset: number,
   gripScale: number,
   powerScale: number,
+  speedShare: number,
   restHeight: number,
 ): ChassisSpec {
   const { ground, sill, stations, hub, wheelRadius } = shape
@@ -75,6 +76,8 @@ function buildChassis(
     lift: () => cyberSuspensionLift.value + liftOffset,
     gripScale,
     powerScale,
+    topSpeed: () => cyberTopSpeed.value * speedShare,
+    power: () => cyberPower.value,
     restHeight,
   }
 }
@@ -88,22 +91,22 @@ const LEVIATHAN_MASS = 105
 
 export const CYBER_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS, 0.3, 0.6, -0.1, 1.2, 0.2,
-  { x: 2.3, y: 0.8, z: 5.6 }, 1, 0, 1, 1.05, CYBER_REST_HEIGHT,
+  { x: 2.3, y: 0.8, z: 5.6 }, 1, 0, 1, 1.0, 1.0, CYBER_REST_HEIGHT,
 )
 
 export const CYBER_KNOBBY_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS, 0.3, 0.6, -0.1, 1.2, 0.2,
-  { x: 2.3, y: 0.8, z: 5.6 }, 1.28, 0.24, 1.15, 1.12, CYBER_REST_HEIGHT,
+  { x: 2.3, y: 0.8, z: 5.6 }, 1.28, 0.24, 1.15, 1.06, 0.92, CYBER_REST_HEIGHT,
 )
 
 export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS + 4, 0.3, 0.6, -0.1, 1.2, 0.2,
-  { x: 2.3, y: 0.8, z: 5.6 }, 1.04, 0.08, 1.45, 1.15, CYBER_REST_HEIGHT,
+  { x: 2.3, y: 0.8, z: 5.6 }, 1.04, 0.08, 1.45, 1.1, 0.78, CYBER_REST_HEIGHT,
 )
 
 export const LEVIATHAN_CHASSIS: ChassisSpec = buildChassis(
   LEVIATHAN_SHAPE, LEVIATHAN_MASS, 0.42, 0.78, 0.12, 1.42, 0.3,
-  { x: 2.8, y: 1.0, z: 7.2 }, 1, 0, 1.25, 1.4, LEVIATHAN_REST_HEIGHT,
+  { x: 2.8, y: 1.0, z: 7.2 }, 1, 0, 1.25, 1.12, 0.86, LEVIATHAN_REST_HEIGHT,
 )
 
 export interface CyberConfigBuild {
@@ -193,37 +196,52 @@ export class Cyber extends MiraBuggy {
     if (fLen > 1e-4) { fx /= fLen; fz /= fLen } else { fx = 0; fz = -1 }
     const rx = -fz, rz = fx
 
-    if (launch && this.thrusterFuel > 0) {
-      this.thrusterFuel = Math.max(0, this.thrusterFuel - dt / burn)
-      this.thrusterMode = 'launch'
-      this.thrusterActive = 1
-      const tilt = 0.42 * steerAuth
-      let tx = ub.r01 * 0.5 + (fx * steerY + rx * steerX * 0.7) * tilt
-      let ty = Math.max(0.65, ub.r11 * 0.5 + 0.5)
-      let tz = ub.r21 * 0.5 + (fz * steerY + rz * steerX * 0.7) * tilt
-      const len = Math.hypot(tx, ty, tz)
-      const fMag = (mass * cyberThrusterAccel.value) / (len > 1e-4 ? len : 1)
-      ub.addForce(this.thrustForce.set(tx * fMag, ty * fMag, tz * fMag))
-      this.applyThrusterAttitude(dt, steerX, steerY, steerAuth, 1)
-    } else if (trim && this.thrusterFuel > 0) {
-      this.thrusterFuel = Math.max(0, this.thrusterFuel - (0.45 * dt) / burn)
-      this.thrusterMode = 'trim'
-      this.thrusterActive = 0.6
-      if (this.wheelsGrounded === 0) {
-        // Airborne precision cushion / hover trim: damp sink rate and steer gently with WASD.
-        const vy = ub.linvel.y
-        const lift = g * 1.15 + THREE.MathUtils.clamp(-vy * 1.5, -4, 12)
-        const horizY = steerY * 9 * steerAuth
-        const horizX = steerX * 7 * steerAuth
-        ub.addForce(this.thrustForce.set(
-          mass * (fx * horizY + rx * horizX),
-          mass * lift,
-          mass * (fz * horizY + rz * horizX),
-        ))
-        this.applyThrusterAttitude(dt, steerX, steerY, steerAuth, 0.7)
+    if (launch) {
+      if (this.thrusterFuel > 0) {
+        const need = dt / burn
+        const frac = Math.min(1, this.thrusterFuel / need)
+        this.thrusterFuel = Math.max(0, this.thrusterFuel - need)
+        this.thrusterMode = 'launch'
+        this.thrusterActive = frac
+        const tilt = 0.42 * steerAuth
+        let tx = ub.r01 * 0.5 + (fx * steerY + rx * steerX * 0.7) * tilt
+        let ty = Math.max(0.65, ub.r11 * 0.5 + 0.5)
+        let tz = ub.r21 * 0.5 + (fz * steerY + rz * steerX * 0.7) * tilt
+        const len = Math.hypot(tx, ty, tz)
+        const fMag = (mass * cyberThrusterAccel.value * frac) / (len > 1e-4 ? len : 1)
+        ub.addForce(this.thrustForce.set(tx * fMag, ty * fMag, tz * fMag))
+        this.applyThrusterAttitude(dt, steerX, steerY, steerAuth, frac)
       } else {
-        // Grounded cold-gas surge boost along the nose with gentle downforce.
-        ub.addForce(this.thrustForce.set(mass * fx * 15, -mass * g * 0.25, mass * fz * 15))
+        // Tank spent while E stays held: shut off cleanly instead of pulse-recharging in midair.
+        this.thrusterMode = 'off'
+        this.thrusterActive = 0
+      }
+    } else if (trim) {
+      if (this.thrusterFuel > 0) {
+        const need = (0.45 * dt) / burn
+        const frac = Math.min(1, this.thrusterFuel / need)
+        this.thrusterFuel = Math.max(0, this.thrusterFuel - need)
+        this.thrusterMode = 'trim'
+        this.thrusterActive = 0.6 * frac
+        if (this.wheelsGrounded === 0) {
+          // Airborne precision cushion / hover trim: damp sink rate and steer gently with WASD.
+          const vy = ub.linvel.y
+          const lift = g * 1.15 + THREE.MathUtils.clamp(-vy * 1.5, -4, 12)
+          const horizY = steerY * 9 * steerAuth
+          const horizX = steerX * 7 * steerAuth
+          ub.addForce(this.thrustForce.set(
+            mass * (fx * horizY + rx * horizX) * frac,
+            mass * lift * frac,
+            mass * (fz * horizY + rz * horizX) * frac,
+          ))
+          this.applyThrusterAttitude(dt, steerX, steerY, steerAuth, 0.7 * frac)
+        } else {
+          // Grounded cold-gas surge boost along the nose with gentle downforce.
+          ub.addForce(this.thrustForce.set(mass * fx * 15 * frac, -mass * g * 0.25 * frac, mass * fz * 15 * frac))
+        }
+      } else {
+        this.thrusterMode = 'off'
+        this.thrusterActive = 0
       }
     } else {
       const recharge = Math.max(0.2, cyberThrusterRecharge.value)

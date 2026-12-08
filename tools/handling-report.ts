@@ -825,7 +825,8 @@ function wheeledTruckReport(spawnTruck: (bed: Awaited<ReturnType<typeof makeBed>
           const lv = v.body.linvel()
           trace.push(Math.hypot(lv.x, lv.z))
         })
-        return settle(trace, FIXED_DT)
+        const i27 = trace.findIndex(s => s >= 27)
+        return { ...settle(trace, FIXED_DT), to27: i27 >= 0 ? (i27 + 1) * FIXED_DT : Infinity }
       } finally { v.dispose(); bed.game.world.free() }
     })
     const brake = await at(async () => {
@@ -859,8 +860,12 @@ function wheeledTruckReport(spawnTruck: (bed: Awaited<ReturnType<typeof makeBed>
           const lv = v.body.linvel()
           if (Math.hypot(lv.x, lv.z) >= 15) break
         }
-        v.input.y = 0.35; v.input.x = 1
-        bed.run(2)
+        v.input.x = 1
+        // Hold 15 m/s during the steady 2 s full-lock turn so radius is measured at 15 m/s.
+        bed.run(2, () => {
+          const lv = v.body.linvel(), sp = Math.hypot(lv.x, lv.z)
+          v.input.y = Math.max(0, Math.min(1, (15 - sp) * 0.25))
+        })
         const lv = v.body.linvel(), sp = Math.hypot(lv.x, lv.z), yaw = Math.abs(v.body.angvel().y)
         return { radius: yaw > 1e-4 ? sp / yaw : Infinity }
       } finally { v.dispose(); bed.game.world.free() }
@@ -868,6 +873,7 @@ function wheeledTruckReport(spawnTruck: (bed: Awaited<ReturnType<typeof makeBed>
     const detail: Figure[] = [
       fig('Top speed on flat', 'm/s', top.top),
       fig('Time to 95% of top speed', 's', top.toTop),
+      fig('0 to 27 m/s (0-60 mph)', 's', top.to27),
       fig('Braking distance from 25 m/s', 'm', brake.distance),
       fig('Braking time from 25 m/s', 's', brake.seconds),
       fig('Turn radius at 15 m/s', 'm', turn.radius),
@@ -889,7 +895,7 @@ const cyberReport = wheeledTruckReport(
         const y0 = v.body.translation().y
         v.input.w = 1
         let peak = y0
-        bed.run(8, () => { peak = Math.max(peak, v.body.translation().y) })
+        bed.run(10, () => { peak = Math.max(peak, v.body.translation().y) })
         return peak - y0
       } finally { v.dispose(); bed.game.world.free() }
     })
@@ -906,7 +912,7 @@ const cyberReport = wheeledTruckReport(
       } finally { v.dispose(); bed.game.world.free() }
     })
     return [
-      fig('Cold-gas thruster peak launch height (E held)', 'm', launch),
+      fig('Cold-gas thruster peak launch height (single E burn)', 'm', launch),
       fig('Leviathan 6x6 top speed on flat', 'm/s', leviTop),
     ]
   },
@@ -915,6 +921,23 @@ const cyberReport = wheeledTruckReport(
 const omegaReport = wheeledTruckReport(
   bed => new Omega(bed.game, bed.terrain, new THREE.Vector3(0, 1.6, 0), 0, OMEGA_BUILDS[0].id),
   async () => {
+    const topLockUp = await at(async () => {
+      const bed = await makeBed()
+      bed.game.world.step()
+      const v = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(0, 1.6, 0), 0, OMEGA_BUILDS[0].id))
+      try {
+        v.isLocal = false; bed.run(1.2)
+        v.input.y = 1
+        bed.run(12)
+        v.input.x = 1
+        let leastUp = 1
+        bed.run(3, () => {
+          const r = v.body.rotation()
+          leastUp = Math.min(leastUp, 1 - 2 * (r.x * r.x + r.z * r.z))
+        })
+        return leastUp
+      } finally { v.dispose(); bed.game.world.free() }
+    })
     const crab = await at(async () => {
       const bed = await makeBed()
       bed.game.world.step()
@@ -940,6 +963,7 @@ const omegaReport = wheeledTruckReport(
       } finally { v.dispose(); bed.game.world.free() }
     })
     return [
+      fig('Least upright at full lock at top speed (1 level)', '', topLockUp),
       fig('Crab steer diagonal angle (W + E, 3 s)', 'deg', crab),
       fig('Omega 6x6 top speed on flat', 'm/s', sixTop),
     ]

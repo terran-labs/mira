@@ -13,7 +13,7 @@ export const omegaPower = omega('power', 'Power, kW', 620, 150, 1200, 10)
 /** Top speed on the standard build's road tyres, m/s. A configuration takes a share of it. */
 export const omegaSpeed = omega('speed', 'Top speed, m/s', 42, 15, 70, 1)
 /** Tyre grip at rest, as a multiple of the load on the tyre. */
-export const omegaGrip = omega('grip', 'Tyre grip', 1.25, 0.4, 2.5, 0.05)
+export const omegaGrip = omega('grip', 'Tyre grip', 1.5, 0.4, 2.5, 0.05)
 /** Tyre size, as a multiple of the size the configuration is built on. */
 export const omegaTireScale = omega('tireScale', 'Tyre size', 1, 0.8, 1.6, 0.01)
 /** Extra ride height on top of the configuration's own, in metres. */

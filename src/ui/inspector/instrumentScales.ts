@@ -26,6 +26,7 @@ let jetDragP: ParamRef
 let jetThrustP: ParamRef
 let hoverTopP: ParamRef
 let tankSpeedP: ParamRef
+let cyberSpeedP: ParamRef
 let omegaSpeedP: ParamRef
 
 const readPositive = (p: ParamRef, fallback: number): number => {
@@ -37,6 +38,7 @@ const jetDragVal = () => readPositive(jetDragP ??= params.get('jet.drag'), 0.002
 const jetThrustVal = () => readPositive(jetThrustP ??= params.get('jet.flightThrust'), 2)
 const hoverTopVal = () => readPositive(hoverTopP ??= params.get('hover.topSpeed'), 112)
 const tankSpeedVal = () => readPositive(tankSpeedP ??= params.get('tank.speed'), 25)
+const cyberSpeedVal = () => readPositive(cyberSpeedP ??= params.get('cyber.topSpeed'), 64)
 const omegaSpeedVal = () => readPositive(omegaSpeedP ??= params.get('omega.speed'), 42)
 
 /**
@@ -74,7 +76,8 @@ export function hoverTopSpeed(top = hoverTopVal()): number {
 /** Top speed in m/s of the vehicle being driven. */
 export function topSpeed(kind: VehicleKind | string): number {
   switch (kind) {
-    case 'buggy': case 'buggy-syn3h': case 'buggy-classic': case 'cyber': return BUGGY_TOP_PER_SPEED * buggySpeedVal()
+    case 'buggy': case 'buggy-syn3h': case 'buggy-classic': return BUGGY_TOP_PER_SPEED * buggySpeedVal()
+    case 'cyber': return cyberSpeedVal()
     case 'jet': return jetTopSpeed()
     case 'hovercraft': return hoverTopSpeed()
     // The tank's speed parameter is its target ground speed in m/s (Tank.ts).

@@ -19,6 +19,7 @@ import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
 import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
 import '../shared/previewParams'
 import '../shared/omegaParams'
+import '../src/vehicles/cyber/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize } from '../shared/params'
 import {

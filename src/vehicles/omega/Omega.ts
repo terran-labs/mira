@@ -74,7 +74,7 @@ const COAST = 0.35
 const HOLD_SPEED = 1.5
 const DEADZONE = 0.05
 /** Tyre forces act this share of the way up from the contact to the centre of mass: a tall truck leans, not rolls. */
-const ROLL_RELIEF = 0.55
+const ROLL_RELIEF = 0.78
 /** How fast input eases (1/s), and how fast the tyre size and lift settings take effect (per second). */
 const INPUT_SMOOTHING = 8
 const STANCE_RATE = 0.6

@@ -330,6 +330,9 @@ describe('Cyber cold-gas thrusters (Q / E)', () => {
       expect(sawActive).toBe(true)
       expect(v.thrusterFuel).toBeLessThan(0.1)
       expect(peakY - y0).toBeGreaterThan(ballisticPeak * 0.35)
+      // Holding E once the tank is spent must NOT pulse-recharge in midair.
+      expect(v.thrusterActive).toBe(0)
+      expect(v.thrusterFuel).toBe(0)
       expect(finite()).toBe(true)
       // Releasing E stops firing and recharges the tank.
       input.state.w = 0

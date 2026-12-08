@@ -47,8 +47,26 @@ export const cyberSuspensionLift = defineParam({
 })
 
 /**
+ * Top speed on the Standard 4x4 configuration, in m/s (Leviathan 6x6 and off-road configs scale
+ * from this). Live-tunable so Cyber stays fast and controllable across Mira's hills.
+ */
+export const cyberTopSpeed = defineParam({
+  id: 'cyber.topSpeed', label: 'Top speed (m/s)', group: 'Cyber', scope: 'world',
+  default: 64, min: 25, max: 120, step: 1,
+})
+
+/**
+ * AWD electric motor punch (~1,200 hp / ~895 kW at 1.0). Controls low-end acceleration and hill
+ * pull without raising the governed top speed.
+ */
+export const cyberPower = defineParam({
+  id: 'cyber.power', label: 'Power', group: 'Cyber', scope: 'world',
+  default: 1, min: 0.4, max: 2, step: 0.05,
+})
+
+/**
  * Cold-gas thruster vertical lift acceleration (m/s^2) on Cyber configs 0..2 (disabled on 6x6
- * Leviathan). Combined with cyber.thrusterBurn, default 24 m/s^2 for 2.5 s launches ~100 m.
+ * Leviathan). Combined with cyber.thrusterBurn, default 24 m/s^2 for 2.5 s launches ~105 m.
  */
 export const cyberThrusterAccel = defineParam({
   id: 'cyber.thrusterAccel', label: 'Cold-gas thruster lift (m/s²)', group: 'Cyber', scope: 'world',

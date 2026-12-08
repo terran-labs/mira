@@ -77,12 +77,12 @@ export const wheelZ = (wheel: WheelSpec): number => -OMEGA_HUB_Z * wheel.axle
 const RAD = Math.PI / 180
 const smooth = (x: number, a: number, b: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 /** Speeds (m/s) over which the rear wheels stop steering against the fronts. */
-const REAR_FADE = [8, 20] as const
+const REAR_FADE = [14, 30] as const
 /** Speeds over which crab steer eases to CRAB_FAST of its angle: at speed a small angle is already a lane change. */
 const CRAB_FADE = [12, 30] as const
 const CRAB_FAST = 0.3
 /** Share of the tyres' grip a full steering input may ask for in a steady turn. */
-const TURN_SHARE = 0.8
+const TURN_SHARE = 1.15
 
 export interface OmegaSteerLimits { steerAngle: number; rearSteer: number; crabAngle: number; grip: number }
 /** `front` and `rear` are each end's steering; `same` is crab steer, added to every wheel whole. */
