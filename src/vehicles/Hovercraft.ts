@@ -197,6 +197,8 @@ export function padForce(gap: number, rate = 0, scale = 1): number {
  */
 export const HOVER_DESIGN = LOWWING_SPEC
 
+const TARGET_NORMAL_Y_RATIO = 0.55 / Math.sqrt(1 - 0.55 * 0.55)
+
 export class Hovercraft extends Vehicle {
   readonly kind = 'hovercraft' as const
   readonly camOffset = 2
@@ -212,6 +214,8 @@ export class Hovercraft extends Vehicle {
   private comHeight = NaN
   private lastMass = NaN
   private cachedMass = 12
+  private lastGravity = NaN
+  private cachedRootScale = 1
   private lastBounce = NaN
   private readonly subPhysics = new SubPhysics()
   private remoteWasSub = false
@@ -480,7 +484,9 @@ export class Hovercraft extends Vehicle {
     const right=this.right.set(1-(yy+zz),xy+wz,xz-wy)
     const v=this.v.copy(this.stepPreReady ? this.liquidState.preV : b.linvel())
     const w=this.w.copy(this.stepPreReady ? this.liquidState.preW : b.angvel())
-    const g=Math.max(.01,-this.game.world.gravity.y),scale=g*(1/9.81),rootScale=Math.sqrt(scale)
+    const g=Math.max(.01,-this.game.world.gravity.y),scale=g*(1/9.81)
+    if (g !== this.lastGravity) { this.lastGravity = g; this.cachedRootScale = Math.sqrt(scale) }
+    const rootScale = this.cachedRootScale
     let pressedSpecial = this.input.special !== this.lastSpecial
     this.lastSpecial = this.input.special
     if (hoverSubMode.value) {
@@ -633,7 +639,7 @@ export class Hovercraft extends Vehicle {
         if(this.targetNormal.y<.55){
           const horiz=Math.sqrt(this.targetNormal.x*this.targetNormal.x+this.targetNormal.z*this.targetNormal.z)
           if(horiz<1e-4)this.targetNormal.set(0,1,0)
-          else{this.targetNormal.y=horiz*(.55/Math.sqrt(1-.55*.55));this.targetNormal.normalize()}
+          else{this.targetNormal.y=horiz*TARGET_NORMAL_Y_RATIO;this.targetNormal.normalize()}
         }
         const dot=THREE.MathUtils.clamp(up.dot(this.targetNormal),-1,1)
         alignAngle=Math.acos(dot)
