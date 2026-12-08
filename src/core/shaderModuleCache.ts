@@ -37,6 +37,36 @@ const MAX_CACHED_MODULES = 512
 const deviceCaches = new WeakMap<object, Map<string, unknown>>()
 const installedBackends = new WeakSet<object>()
 
+const CANON_RE = /\b(nodeUniform|nodeVar|nodeConst|nodeVarying|fn)(\d+)(?=_sampler\b|Struct\b|\b)/g
+
+/**
+ * Bijectively alpha-rename Three.js TSL's auto-numbered WGSL identifiers (`nodeUniformN`,
+ * `nodeVarN`, `nodeConstN`, `nodeVaryingN`, `fnN`) in order of first appearance.
+ *
+ * Every `@group`, `@binding`, `@location`, struct field count/type/order (byte offsets),
+ * literal constant, entry point name, and expression is preserved verbatim. Two modules with
+ * identical canonical WGSL are strictly alpha-equivalent and 100% ABI-identical in WebGPU,
+ * allowing reuse even when a vertex-stage uniform shifts fragment uniform indices.
+ */
+export function canonicalizeWgsl(code: string): string {
+  const seen = new Map<string, string>()
+  let u = 0, v = 0, c = 0, y = 0, f = 0
+  return code.replace(CANON_RE, (_m, prefix: string, num: string) => {
+    const key = `${prefix}${num}`
+    let mapped = seen.get(key)
+    if (mapped === undefined) {
+      const idx = prefix === 'nodeUniform' ? u++
+        : prefix === 'nodeVar' ? v++
+          : prefix === 'nodeConst' ? c++
+            : prefix === 'nodeVarying' ? y++
+              : f++
+      mapped = `${prefix}${idx}`
+      seen.set(key, mapped)
+    }
+    return mapped
+  })
+}
+
 function cacheFor(device: object): Map<string, unknown> {
   let cache = deviceCaches.get(device)
   if (!cache) {
@@ -60,7 +90,8 @@ export function installShaderModuleCache(renderer: THREE.WebGPURenderer): void {
       return origCreateProgram.call(this, program)
     }
     const cache = cacheFor(device)
-    let mod = cache.get(code)
+    const key = canonicalizeWgsl(code)
+    let mod = cache.get(key)
     if (mod === undefined) {
       origCreateProgram.call(this, program)
       const created = this.get(program)?.module?.module
@@ -69,7 +100,7 @@ export function installShaderModuleCache(renderer: THREE.WebGPURenderer): void {
           const firstKey = cache.keys().next().value
           if (firstKey !== undefined) cache.delete(firstKey)
         }
-        cache.set(code, created)
+        cache.set(key, created)
       }
       return
     }

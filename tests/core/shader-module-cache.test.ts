@@ -67,4 +67,49 @@ describe('installShaderModuleCache', () => {
     expect(device2.createShaderModule).toHaveBeenCalledTimes(1)
     expect(backend.get(p2).module?.module).not.toBe(firstMod)
   })
+
+  it('deduplicates alpha-equivalent WGSL with shifted auto-generated indices while rejecting ABI layout differences', () => {
+    const { renderer, backend, device } = makeFakeRenderer()
+    installShaderModuleCache(renderer)
+
+    const a = `
+      @binding(1) @group(1) var nodeUniform51_sampler : sampler;
+      @binding(2) @group(1) var nodeUniform51 : texture_2d<f32>;
+      struct nodeUniform63Struct { value : array<vec4<f32>, 12> };
+      @binding(1) @group(0) var<uniform> nodeUniform63 : nodeUniform63Struct;
+      struct objectStruct { nodeUniform1 : vec4<f32>, nodeUniform8 : f32 };
+      fn fn98(x : f32) -> f32 { let nodeConst4 = x + 1.0; return nodeConst4; }
+      @fragment fn main(@location(0) nodeVarying11 : vec4<f32>) -> @location(0) vec4<f32> {
+        var nodeVar72 = fn98(object.nodeUniform8);
+        return vec4<f32>(nodeVar72, nodeVarying11.x, 0.0, 1.0);
+      }`
+    const b = `
+      @binding(1) @group(1) var nodeUniform49_sampler : sampler;
+      @binding(2) @group(1) var nodeUniform49 : texture_2d<f32>;
+      struct nodeUniform61Struct { value : array<vec4<f32>, 12> };
+      @binding(1) @group(0) var<uniform> nodeUniform61 : nodeUniform61Struct;
+      struct objectStruct { nodeUniform2 : vec4<f32>, nodeUniform9 : f32 };
+      fn fn77(x : f32) -> f32 { let nodeConst1 = x + 1.0; return nodeConst1; }
+      @fragment fn main(@location(0) nodeVarying3 : vec4<f32>) -> @location(0) vec4<f32> {
+        var nodeVar10 = fn77(object.nodeUniform9);
+        return vec4<f32>(nodeVar10, nodeVarying3.x, 0.0, 1.0);
+      }`
+    // Different struct field order/types (ABI mismatch: f32 before vec4<f32>) MUST NOT share module!
+    const abiDiff = b.replace(
+      'struct objectStruct { nodeUniform2 : vec4<f32>, nodeUniform9 : f32 };',
+      'struct objectStruct { nodeUniform9 : f32, nodeUniform2 : vec4<f32> };',
+    )
+
+    const pA = { code: a, stage: 'fragment', name: 'kelp' }
+    const pB = { code: b, stage: 'fragment', name: 'seaweed' }
+    const pC = { code: abiDiff, stage: 'fragment', name: 'abi-diff' }
+
+    backend.createProgram(pA)
+    backend.createProgram(pB)
+    backend.createProgram(pC)
+
+    expect(device.createShaderModule).toHaveBeenCalledTimes(2)
+    expect(backend.get(pB).module?.module).toBe(backend.get(pA).module?.module)
+    expect(backend.get(pC).module?.module).not.toBe(backend.get(pA).module?.module)
+  })
 })
