@@ -552,27 +552,58 @@ export class SunkenStructures implements System {
   private lastPlaceHsZ = NaN
   private lastPlaceEyeM = NaN
   private lastPlaceSeaA = NaN
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly cullSphere = new THREE.Sphere()
+  private readonly lastCamMat = new Float64Array(16)
+  private lastProj0 = NaN
+  private lastCamQx = NaN
+  private lastCamQy = NaN
+  private lastCamQz = NaN
+  private lastCamQw = NaN
 
   private place(): void {
     if (!this.camera || !this.placed.length) return
     const cam = this.camera.position
+    const q = this.camera.quaternion
     const glowActive = this.glowScale.value > 0.01
     const sea = this.seaUniform.value
     const clarity = waterClarity.value
     const hs = horizonState()
     const hsInvR = hs.invR
-    if (
-      cam.x === this.lastPlaceX && cam.y === this.lastPlaceY && cam.z === this.lastPlaceZ
-      && this.drawDistance === this.lastPlaceDrawDist
-      && sea === this.lastPlaceSea && glowActive === this.lastPlaceGlow && clarity === this.lastPlaceClarity
-      && hsInvR === this.lastPlaceInvR
-      && (hsInvR <= 0 || (hs.x === this.lastPlaceHsX && hs.z === this.lastPlaceHsZ && hs.eyeAngleMargin === this.lastPlaceEyeM && hs.seaHorizonAngle === this.lastPlaceSeaA))
-    ) return
+    const aboveSea = cam.y > sea + 1.5
+    const proj0 = this.camera.projectionMatrix.elements[0]
+    const hasFrustum = aboveSea && (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
+    const poseMoved = cam.x !== this.lastPlaceX || cam.y !== this.lastPlaceY || cam.z !== this.lastPlaceZ
+      || q.x !== this.lastCamQx || q.y !== this.lastCamQy || q.z !== this.lastCamQz || q.w !== this.lastCamQw
+    if (hasFrustum && poseMoved) {
+      this.camera.updateMatrixWorld()
+      this.lastCamQx = q.x; this.lastCamQy = q.y; this.lastCamQz = q.z; this.lastCamQw = q.w
+    }
+    const camInv = hasFrustum ? this.camera.matrixWorldInverse.elements : null
+    let changed = poseMoved
+      || proj0 !== this.lastProj0
+      || this.drawDistance !== this.lastPlaceDrawDist
+      || sea !== this.lastPlaceSea || glowActive !== this.lastPlaceGlow || clarity !== this.lastPlaceClarity
+      || hsInvR !== this.lastPlaceInvR
+      || (hsInvR > 0 && (hs.x !== this.lastPlaceHsX || hs.z !== this.lastPlaceHsZ || hs.eyeAngleMargin !== this.lastPlaceEyeM || hs.seaHorizonAngle !== this.lastPlaceSeaA))
+    if (!changed && camInv) {
+      for (let i = 0; i < 16; i++) {
+        if (camInv[i] !== this.lastCamMat[i]) { changed = true; break }
+      }
+    }
+    if (!changed) return
+    this.lastProj0 = proj0
     this.lastPlaceX = cam.x; this.lastPlaceY = cam.y; this.lastPlaceZ = cam.z
     this.lastPlaceDrawDist = this.drawDistance; this.lastPlaceSea = sea
     this.lastPlaceGlow = glowActive; this.lastPlaceClarity = clarity
     this.lastPlaceInvR = hsInvR; this.lastPlaceHsX = hs.x; this.lastPlaceHsZ = hs.z
     this.lastPlaceEyeM = hs.eyeAngleMargin; this.lastPlaceSeaA = hs.seaHorizonAngle
+    if (camInv) {
+      for (let i = 0; i < 16; i++) this.lastCamMat[i] = camInv[i]
+      this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
     const size = this.sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
@@ -582,8 +613,8 @@ export class SunkenStructures implements System {
     const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hsR : 0
     const hsX = hs.x, hsZ = hs.z
     const drawDist = this.drawDistance
-    const aboveSea = cam.y > sea + 1.5
     const deepCutoffY = sea - Math.max(16, clarity * 1.6)
+    const inv2R = hsInvR > 0 ? 0.5 / hsR : 0
     const placed = this.placed
     for (let i = 0; i < placed.length; i++) {
       const p = placed[i]
@@ -614,6 +645,13 @@ export class SunkenStructures implements System {
         }
         const hdx = wx - hsX, hdz = wz - hsZ
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) inRange = false
+      }
+      if (inRange && hasFrustum) {
+        const rad = Math.max(site.radius, p.height * 0.6)
+        const drop = hsInvR > 0 ? Math.min(hsR, (Math.sqrt(distSq) + rad) * (Math.sqrt(distSq) + rad) * inv2R) : 0
+        this.cullSphere.center.set(wx, site.y + p.height * 0.4 - drop * 0.5, wz)
+        this.cullSphere.radius = rad + drop * 0.5 + 16
+        if (!this.frustum.intersectsSphere(this.cullSphere)) inRange = false
       }
       const deepHidden = aboveSea && (site.y + p.height < deepCutoffY) && distSq > p.deepMaxSq
       p.mesh.visible = inRange && !deepHidden

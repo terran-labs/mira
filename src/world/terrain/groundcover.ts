@@ -352,6 +352,7 @@ class Batch {
   /** Plants written so far in this pass, and last uploaded count. */
   k = 0
   private lastCount = -1
+  private layerVisible = true
 
   constructor(shape: THREE.BufferGeometry, readonly room: number, material: THREE.Material) {
     const count = room
@@ -372,6 +373,7 @@ class Batch {
     g.setAttribute('aPlantTint', this.tint)
     g.setAttribute('aGround', this.ground)
     this.mesh = new THREE.Mesh(g, material)
+    this.mesh.visible = false
     this.mesh.frustumCulled = false
     this.mesh.matrixAutoUpdate = false
     this.mesh.matrixWorldAutoUpdate = false
@@ -393,10 +395,16 @@ class Batch {
     G[k4] = sG[s4]; G[k4 + 1] = sG[s4 + 1]; G[k4 + 2] = sG[s4 + 2]; G[k4 + 3] = sG[s4 + 3]
   }
 
-  /** Draw what was added, uploading only that much. */
+  setLayerVisible(on: boolean): void {
+    this.layerVisible = on
+    this.mesh.visible = on && this.geometry.instanceCount > 0
+  }
+
+  /** Draw what was added, uploading only that much. Hide empty batches so Three skips per-object render prep. */
   end(): void {
     const count = this.k
     this.geometry.instanceCount = count
+    this.mesh.visible = this.layerVisible && count > 0
     if (count === 0 && this.lastCount === 0) return
     const first = this.lastCount < 0
     this.lastCount = count
@@ -902,7 +910,12 @@ class Layer {
     }
   }
 
-  set visible(on: boolean) { for (const m of this.meshes) m.visible = on }
+  set visible(on: boolean) {
+    for (let i = 0; i < this.batches.length; i++) {
+      this.batches[i].near.setLayerVisible(on)
+      this.batches[i].far?.setLayerVisible(on)
+    }
+  }
 
   /** How many plants this layer draws now. */
   get drawn(): number { let n = 0; for (const b of this.batches) n += b.near.drawn + (b.far?.drawn ?? 0); return n }
@@ -2037,11 +2050,20 @@ export class GroundCover implements System {
     puddles.end()
   }
 
-  /** The night life's meshes, so every warm-up draw includes their material. */
+  /** Night life meshes plus one cover mesh per unique material so empty batches still warm up under cover. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.group.visible) return
+    const seenMat = new Set<THREE.Material | THREE.Material[]>()
     for (const layer of this.layers) {
-      if (layer.kind === 'motes') yield* layer.meshes
+      if (layer.kind === 'motes') {
+        yield* layer.meshes
+        continue
+      }
+      for (const mesh of layer.meshes) {
+        if (seenMat.has(mesh.material)) continue
+        seenMat.add(mesh.material)
+        yield mesh
+      }
     }
   }
 
