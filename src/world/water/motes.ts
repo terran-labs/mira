@@ -134,23 +134,28 @@ export class Motes {
           }).ElseIf(localLenSq.greaterThan((BOX * 0.3) * (BOX * 0.3)), () => {
             edge.assign(invHermite(localLenSq.sqrt(), BOX * 0.3, 1 / (BOX * 0.2)))
           })
-          const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65).toVar()
+          const twinkle = float(0).toVar()
+          If(veil.lessThan(0.999), () => {
+            twinkle.assign(sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65))
+          })
           const level = mix(float(0.35), float(0.9), this.lava).toVar()
           If(veil.greaterThan(0.001), () => {
-            // A calm low glow with a slow swell now and then, on each mote's own period of 11 to
-            // 29 s (mireGlow.ts planktonPulse): no two keep time, and nothing sparkles.
-            const swell = sin(time.div(seed.x.mul(18).add(11)).add(seed.y).mul(Math.PI * 2)).mul(0.5).add(0.5).toVar()
-            const swell2 = swell.mul(swell).toVar()
-            const pulse = swell2.mul(swell2).mul(0.78).add(0.22)
             // Clusters: plankton gathers where three slow waves through the water agree, and the
-            // water between is left dark. The waves drift, so the veils do.
+            // water between is left dark. Check cluster before pulse div/sin so dark-water motes skip them.
             const at = displaced
             const gather = sin(at.x.mul(0.61).add(time.mul(0.045))).mul(sin(at.z.mul(0.53).sub(time.mul(0.038)))).add(sin(at.y.mul(0.83).add(at.x.mul(0.21)).add(time.mul(0.03))).mul(0.6)).toVar()
-            const cluster = float(0).toVar()
+            const veilTwinkle = float(0).toVar()
             If(gather.greaterThan(-0.05), () => {
-              If(gather.lessThan(0.75), () => { cluster.assign(hermite(gather, -0.05, 1.25)) }).Else(() => { cluster.assign(1) })
+              const cluster = float(1).toVar()
+              If(gather.lessThan(0.75), () => { cluster.assign(hermite(gather, -0.05, 1.25)) })
+              // A calm low glow with a slow swell now and then, on each mote's own period of 11 to
+              // 29 s (mireGlow.ts planktonPulse): no two keep time, and nothing sparkles.
+              const swell = sin(time.div(seed.x.mul(18).add(11)).add(seed.y).mul(Math.PI * 2)).mul(0.5).add(0.5).toVar()
+              const swell2 = swell.mul(swell).toVar()
+              const pulse = swell2.mul(swell2).mul(0.78).add(0.22)
+              veilTwinkle.assign(pulse.mul(cluster).mul(1.5))
             })
-            twinkle.assign(mix(twinkle, pulse.mul(cluster).mul(1.5), veil))
+            twinkle.assign(mix(twinkle, veilTwinkle, veil))
             level.assign(mix(level, float(0.8), veil))
           })
           out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(level))
@@ -164,7 +169,6 @@ export class Motes {
     const moteCol = Fn(() => {
       const col = vec3(0).toVar()
       If(moteAlphaVert.greaterThan(0.001), () => {
-        col.assign(mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava))
         If(this.plankton.greaterThan(0), () => {
           const pos = displaced.toVar()
           const flare = float(0).toVar()
@@ -194,6 +198,8 @@ export class Motes {
           }).Else(() => {
             col.assign(vec3(.25,.71,.69))
           })
+        }).Else(() => {
+          col.assign(mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava))
         })
         // The Mire's plankton: jade, with about a quarter of the motes amber. No other hue.
         If(veil.greaterThan(0.001), () => {

@@ -1,4 +1,3 @@
-import { nearestImage } from '../../../shared/wrap'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, float, uv, vec2, vec3, vec4 } from 'three/tsl'
@@ -258,7 +257,7 @@ export class UnderwaterBubbles {
     if (!count) return
     this.ventCarry-=count
     this.ventPulse=(this.ventPulse+1)%4
-    const eye=this.camera.position,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5
+    const eye=this.camera.position,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=1/size
     const sites=this.terrain.thermalVentSites?.()
     if(!sites||sites.length===0)return
     const capacity=bubbleCapacity(graphicsLevel.value)
@@ -266,8 +265,8 @@ export class UnderwaterBubbles {
     for(let i=0;i<sites.length;i++) {
       const site=sites[i]
       const dsx=site.x-eye.x,dsz=site.z-eye.z
-      const x=dsx<=halfSize&&dsx>=-halfSize?site.x:nearestImage(site.x,eye.x,size)
-      const z=dsz<=halfSize&&dsz>=-halfSize?site.z:nearestImage(site.z,eye.z,size)
+      const x=dsx<halfSize&&dsx>=-halfSize?site.x:site.x-size*Math.floor(dsx*invSize+0.5)
+      const z=dsz<halfSize&&dsz>=-halfSize?site.z:site.z-size*Math.floor(dsz*invSize+0.5)
       const dx=eye.x-x,dz=eye.z-z,dy=eye.y-site.y-site.height
       if(dx*dx+dz*dz+dy*dy>3025) continue
       let px=x,pz=z,y=site.y+site.height

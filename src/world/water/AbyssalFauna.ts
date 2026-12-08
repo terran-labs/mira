@@ -862,17 +862,23 @@ export class AbyssalFauna {
       })
       return c
     })().toVar()
-    const through = range.mul(negInvRange).exp().mul(close)
-    // From the air only their light comes up through the surface, dimmer the deeper they swim.
-    // Uniform-guard air-view depth extinction exp() so underwater camera views (wet == 1) skip it on every vertex.
     const level = uniform(0).setGroup(renderGroup).onRenderUpdate(() => this.level)
     const wet = cameraInWaterNode
+    // Skip both distance and air-view depth exp() when inside the 1 m lens cutout (close == 0) or deep under water.
     const seen = Fn(() => {
-      const atten = float(1).toVar()
-      If(wet.lessThan(0.999), () => {
-        atten.assign(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).mul(-1 / 4.5).exp().mul(0.7))))
+      const out = float(0).toVar()
+      If(close.greaterThan(0.001), () => {
+        const through = range.mul(negInvRange).exp().mul(close).toVar()
+        const atten = float(1).toVar()
+        If(wet.lessThan(0.999), () => {
+          const depth = level.sub(positionWorld.y).max(0).toVar()
+          const airAtten = float(0).toVar()
+          If(depth.lessThan(63), () => { airAtten.assign(depth.mul(-1 / 4.5).exp().mul(0.7)) })
+          atten.assign(wet.add(float(1).sub(wet).mul(airAtten)))
+        })
+        out.assign(through.mul(atten))
       })
-      return through.mul(atten)
+      return out
     })()
     const material = () => { const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide }); m.fog = false; return m }
 
@@ -925,24 +931,20 @@ export class AbyssalFauna {
         isArm,
       ).toVarying('vJellyFrontPath')
       const vJellyHue2 = vJellyHueEmit.xyz
-      const pulse = Fn(() => {
-        const pVal = front(vJellyFrontPath.z, vJellyFrontPath.x, 0.4).toVar()
-        // Woken, it pulses again and again; calm jellies (~95%) skip the second front completely.
-        If(flare.greaterThan(0.001), () => {
-          pVal.assign(pVal.max(front(vJellyFrontPath.z, vJellyFrontPath.y, 0.45).mul(flare)))
-        })
-        return pVal
-      })().toVar()
-      // Warmer and paler where the pulse is passing.
-      const lit1 = hue.add(vJellyHue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
-
       const vJellyCS = vec2(close, seen.mul(tint.w)).toVarying('vJellyCS')
       const vJellyBase = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).toVarying('vJellyBase')
       // Branch bell vs ribbon shading in the fragment stage so bell pixels skip tentacle sin()
-      // waves, ribbon pixels skip bell rim/canal/crown math, and faded jellies skip all fragment work.
+      // waves, ribbon pixels skip bell rim/canal/crown math, and faded jellies skip pulse fronts and all fragment work.
       const jellyOut = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         If(vJellyCS.y.greaterThan(0.001), () => {
+          const pulse = front(vJellyFrontPath.z, vJellyFrontPath.x, 0.4).toVar()
+          // Woken, it pulses again and again; calm jellies (~95%) skip the second front completely.
+          If(flare.greaterThan(0.001), () => {
+            pulse.assign(pulse.max(front(vJellyFrontPath.z, vJellyFrontPath.y, 0.45).mul(flare)))
+          })
+          // Warmer and paler where the pulse is passing.
+          const lit1 = hue.add(vJellyHue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
           If(isRibbon.lessThan(0.5), () => {
             // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
             // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
@@ -1050,28 +1052,33 @@ export class AbyssalFauna {
         swell,
         phase.sub(time.mul(own1.mul(0.9).add(1.7))),
       ).toVarying('vMantaWave')
-      const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5).toVar(), run = pulse.mul(pulse).mul(vMantaWave.y).toVar()
-      // Guard wing fin-ray and wash shading behind isTail < 0.5 so tail pixels skip fract/Hermite.
+      // Guard manta pulse sin(), edge Hermite, wing fin-ray fract/Hermite, and wash behind visible fade > 0.001.
       const shine = Fn(() => {
-        const em = hue.mul(edge.mul(run.mul(0.45).add(0.22))).toVar()
-        const washOut = vec3(0, 0, 0).toVar()
-        If(isTail.lessThan(0.5), () => {
-          const ray = float(0).toVar()
-          If(span.greaterThan(0.1), () => {
-            const rOff = chord.mul(5).fract().sub(0.5).abs().toVar()
-            If(rOff.lessThan(0.09), () => {
-              const rW = float(1).toVar()
-              If(rOff.greaterThan(0.02), () => { rW.assign(invHermite(rOff, 0.02, 1 / 0.07)) })
-              const sW = float(1).toVar()
-              If(span.lessThan(0.35), () => { sW.assign(hermite(span, 0.1, 1 / 0.25)) })
-              ray.assign(rW.mul(sW))
+        const out = vec3(0, 0, 0).toVar()
+        If(vMantaHueSeen.w.greaterThan(0.001), () => {
+          const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5).toVar()
+          const run = pulse.mul(pulse).mul(vMantaWave.y).toVar()
+          const em = hue.mul(edge.mul(run.mul(0.45).add(0.22))).toVar()
+          const washOut = vec3(0, 0, 0).toVar()
+          If(isTail.lessThan(0.5), () => {
+            const ray = float(0).toVar()
+            If(span.greaterThan(0.1), () => {
+              const rOff = chord.mul(5).fract().sub(0.5).abs().toVar()
+              If(rOff.lessThan(0.09), () => {
+                const rW = float(1).toVar()
+                If(rOff.greaterThan(0.02), () => { rW.assign(invHermite(rOff, 0.02, 1 / 0.07)) })
+                const sW = float(1).toVar()
+                If(span.lessThan(0.35), () => { sW.assign(hermite(span, 0.1, 1 / 0.25)) })
+                ray.assign(rW.mul(sW))
+              })
             })
+            const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035))
+            em.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))))
+            washOut.assign(wash.mul(emissionBase))
           })
-          const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035))
-          em.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))))
-          washOut.assign(wash.mul(emissionBase))
+          out.assign(em.mul(vMantaWave.x).add(washOut))
         })
-        return em.mul(vMantaWave.x).add(washOut)
+        return out
       })().toVar()
       m.colorNode = vMantaSkinClose.xyz.add(shine.min(1.1)).mul(vMantaSkinClose.w)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(vMantaHueSeen.w)

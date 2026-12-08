@@ -250,7 +250,8 @@ export class WaterfallMist {
 
     const toCamera = cameraPosition.sub(centre).toVar()
     const distSq = max(toCamera.dot(toCamera), 1e-8).toVar()
-    const active = distSq.lessThan(242 * 242).and(this.strength.greaterThan(0.001)).toVar()
+    // Collapse both close-up (<= 2 m) and distant (>= 240 m) mist quads to zero area so they rasterize zero pixels.
+    const active = distSq.greaterThan(4).and(distSq.lessThan(240 * 240)).and(this.strength.greaterThan(0.001)).toVar()
     const q = uv().mul(2).sub(1).toVar()
     // Guard billboard basis, spin trig, and fade/scatter math behind active (< 242 m and strength > 0)
     // so distant waterfalls collapse to a zero-area quad without inverseSqrt, 3x cross, cos/sin, or smoothsteps.
@@ -315,15 +316,13 @@ export class WaterfallMist {
         const lifeFade: N = float(1).toVar()
         If(age.lessThan(0.16), () => { lifeFade.assign(hermite(age, 0, 1 / 0.16)) })
           .ElseIf(age.greaterThan(0.38), () => { lifeFade.assign(invHermite(age, 0.38, 1 / 0.62)) })
-        // nearFade [2, 7] and farFade [130, 240] are disjoint: skip both Hermites across [7, 130] m and skip outside (2, 240).
-        If(dist.greaterThan(2).and(dist.lessThan(240)), () => {
-          const distFade = float(1).toVar()
-          If(dist.lessThan(7), () => { distFade.assign(hermite(dist, 2, 1 / 5)) })
-            .ElseIf(dist.greaterThan(130), () => { distFade.assign(invHermite(dist, 130, 1 / 110)) })
-          const fwdDot = view.negate().dot(light.sunDir).max(0).toVar()
-          const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
-          out.assign(vec2(lifeFade.mul(distFade).mul(config.z).mul(this.strength), forwardScatter))
-        })
+        // nearFade [2, 7] and farFade [130, 240] are disjoint: skip both Hermites across [7, 130] m.
+        const distFade = float(1).toVar()
+        If(dist.lessThan(7), () => { distFade.assign(hermite(dist, 2, 1 / 5)) })
+          .ElseIf(dist.greaterThan(130), () => { distFade.assign(invHermite(dist, 130, 1 / 110)) })
+        const fwdDot = view.negate().dot(light.sunDir).max(0).toVar()
+        const forwardScatter = fwdDot.mul(fwdDot).mul(fwdDot).mul(0.55)
+        out.assign(vec2(lifeFade.mul(distFade).mul(config.z).mul(this.strength), forwardScatter))
       })
       return out
     })()
