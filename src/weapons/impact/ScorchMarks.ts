@@ -8,7 +8,7 @@
  * pass both burns the ground and lights it.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, atan, attribute, exp, float, mx_noise_float, positionView, positionWorld, smoothstep, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { Fn, If, atan, attribute, exp, float, mx_noise_float, positionLocal, positionView, positionWorld, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { impactScorchDark } from './params'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -86,10 +86,20 @@ export class ScorchMarks {
     })()
     // Carry per-instance life/heat/darkness and close-grain fade in one vec4 varying so expired
     // scorches and outer quad corners skip atan, 3 sines, 2 simplex noises, and exp per fragment.
-    const vScorch: N = vec4(heat, fade.mul(dark), closeGrain, s.z).toVarying('vScorch')
-    const vGlow: N = attribute('scorchGlow', 'vec3').mul(hotExposureNode()).toVarying('vScorchGlow')
+    const heatV: N = heat.toVar()
+    const vScorch: N = vec4(heatV, fade.mul(dark), closeGrain, s.z).toVarying('vScorch')
+    const vGlow: N = Fn(() => {
+      const c = vec3(0, 0, 0).toVar()
+      If(liveBool.and(heatV.greaterThan(0.001)), () => {
+        c.assign(attribute('scorchGlow', 'vec3').mul(hotExposureNode()))
+      })
+      return c
+    })().toVarying('vScorchGlow')
+    // Collapse expired scorch ring slots to zero area at the vertex stage so mixed-age pools rasterize 0 pixels for dead marks.
+    const collapsedPos: N = positionLocal.mul(liveBool.select(float(1), float(0)))
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'gear scorch beyond water' : 'gear scorch', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+      m.positionNode = collapsedPos
       m.blending = T.CustomBlending; m.blendSrc = T.OneFactor; m.blendDst = T.OneMinusSrcAlphaFactor
       // Guard 10-wave-sine waterHalfWeight, atan, 3 sines, 2 simplex noises, and exp behind active
       // scorch life and inscribed disc (rSq < 1.0) so outer corners and expired slots skip all math.

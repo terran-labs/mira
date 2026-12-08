@@ -163,11 +163,11 @@ export class SparkBatch {
     const head: N = corner.y.add(0.5)
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${name} beyond water` : name, transparent: true, depthWrite: false, blending: solid ? T.NormalBlending : T.AdditiveBlending })
-      // Evaluate waterHalfWeight only on live spark vertices (skipping 10 wave sines on dead ring
-      // slots) and collapse wrong-side or dead quads to zero size before velocity/basis ALU.
+      // Evaluate waterHalfWeight only on live, visible spark vertices (skipping 10 wave sines on dead
+      // ring slots or faded batches) and collapse wrong-side, faded, or dead quads to zero size before velocity/basis ALU.
       const halfWeight: N = Fn(() => {
         const w = float(0).toVar()
-        If(aliveBool, () => { w.assign(waterHalfWeight(centre, half)) })
+        If(aliveBool.and(this.opacity.greaterThan(0.001)), () => { w.assign(waterHalfWeight(centre, half)) })
         return w
       })().toVar()
       const drawVert: N = aliveBool.and(halfWeight.greaterThan(0.001)).toVar()

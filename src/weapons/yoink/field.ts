@@ -18,16 +18,17 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
   })
   const p: N = uv()
   const vTint: N = color(new THREE.Color(2.5, 1.25, 0.16)).mul(hotExposureNode()).toVarying(half === 'far' ? 'vLiftFarTint' : 'vLiftNearTint')
-  const w: N = waterHalfWeight(positionWorld, half)
-  // Guard band, edge fade, and glint ALU on the inactive water-half pass and outside the band (~71% of cylinder).
-  const shapeW = Fn(([hw]: [N]) => {
+  // Check narrow band (phaseDist < 1/7, ~28.6% of cylinder) BEFORE 10-wave-sine waterHalfWeight,
+  // and branch non-overlapping end fades (y < 0.12 vs y > 0.8) so the middle 68% skips both Hermites.
+  const shapeW = Fn(() => {
     const out = float(0).toVar()
-    If(hw.greaterThan(0.001), () => {
-      const y = p.y
-      const phase = y.mul(3).sub(clock.mul(0.65)).fract()
-      const phaseDist = phase.sub(0.5).abs().toVar()
-      // Both band (phaseDist < 0.1) and glints (phaseDist < 1/7) vanish outside 1/7: skip edge smoothsteps too.
-      If(phaseDist.lessThan(1 / 7), () => {
+    const y = p.y
+    const phase = y.mul(3).sub(clock.mul(0.65)).fract()
+    const phaseDist = phase.sub(0.5).abs().toVar()
+    // Both band (phaseDist < 0.1) and glints (phaseDist < 1/7) vanish outside 1/7: skip waterHalfWeight and edge smoothsteps too.
+    If(phaseDist.lessThan(1 / 7), () => {
+      const hw = waterHalfWeight(positionWorld, half).toVar()
+      If(hw.greaterThan(0.001), () => {
         const bandBase = max(float(0), float(1).sub(phaseDist.mul(10))).toVar()
         const accum = bandBase.mul(bandBase).mul(0.25).toVar()
         If(detail.greaterThan(0.5), () => {
@@ -36,14 +37,19 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
           const dotY = float(1).sub(phaseDist.mul(7)).toVar()
           accum.addAssign(dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY)).mul(1.6))
         })
-        const e0 = y.mul(1 / 0.12).clamp(0, 1).toVar()
-        const e1 = y.sub(0.8).mul(5).clamp(0, 1).toVar()
-        const edges = e0.mul(e0).mul(float(3).sub(e0.mul(2))).mul(float(1).sub(e1.mul(e1).mul(float(3).sub(e1.mul(2)))))
+        const edges = float(1).toVar()
+        If(y.lessThan(0.12), () => {
+          const e0 = y.mul(1 / 0.12).clamp(0, 1).toVar()
+          edges.assign(e0.mul(e0).mul(float(3).sub(e0.mul(2))))
+        }).ElseIf(y.greaterThan(0.8), () => {
+          const e1 = y.sub(0.8).mul(5).clamp(0, 1).toVar()
+          edges.assign(float(1).sub(e1.mul(e1).mul(float(3).sub(e1.mul(2)))))
+        })
         out.assign(accum.mul(edges).mul(breath).mul(hw))
       })
     })
     return out
-  })(w).toVar()
+  })().toVar()
   m.colorNode = vTint.mul(shapeW)
   m.opacityNode = shapeW.mul(0.3).clamp(0, 0.6)
   m.blending = THREE.CustomBlending

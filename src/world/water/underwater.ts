@@ -444,39 +444,44 @@ export class Underwater {
               })
             })
             // Vents: wisps of glowing gas over the bed's fissures, the nearest few.
-            const flat = view.xz.toVar(), flatSq = flat.dot(flat).max(1e-4).toVar()
-            const invFlat = inverseSqrt(flatSq).toVar()
-            const invFlatSq = invFlat.mul(invFlat).toVar()
-            const thick = invFlat.min(2.5).toVar()
-            for (const vent of mireGlowUniforms.vents) {
-              If(vent.w.greaterThan(0.5), () => {
-                const along = vent.xz.sub(cameraPosition.xz).dot(flat).mul(invFlatSq).clamp(0, waterDist).toVar()
-                const at = cameraPosition.add(view.mul(along)).toVar()
-                const height = at.y.sub(vent.y).toVar()
-                If(height.greaterThan(0).and(height.lessThan(VENT_HEIGHT)), () => {
-                  const rawOff = at.xz.sub(vent.xz).toVar()
-                  const radius = height.mul(VENT_SPREAD).add(VENT_RADIUS).toVar()
-                  const swayAmp = height.mul(0.04).add(0.25).toVar()
-                  const maxR = radius.mul(3.1).add(swayAmp).toVar()
-                  // Beyond 3.1 radii + max sway, exp(-r^2/radius^2) < 1e-4; skip sway sin(), 2x exp(), and smoothsteps.
-                  If(rawOff.dot(rawOff).lessThan(maxR.mul(maxR)), () => {
-                    // The wisp wanders as it rises.
-                    const sway = vec2(sin(height.mul(0.35).add(time.mul(0.6)).add(vent.x)), sin(height.mul(0.28).sub(time.mul(0.5)).add(vent.z))).mul(swayAmp)
-                    const off = rawOff.sub(sway).toVar()
-                    const offSq = off.dot(off).toVar()
-                    const rSq = radius.mul(radius).toVar()
-                    // exp(-12) < 6.2e-6: skip division, 2x exp(), and 2x Hermite when swayed offset exits wisp radius.
-                    If(offSq.lessThan(rSq.mul(12)), () => {
-                      const hFade = float(1).toVar()
-                      If(height.lessThan(1.5), () => { hFade.assign(hermite(height, 0, 1 / 1.5)) })
-                        .ElseIf(height.greaterThan(VENT_HEIGHT * 0.45), () => { hFade.assign(invHermite(height, VENT_HEIGHT, 1 / (VENT_HEIGHT * 0.55))) })
-                      const wisp = exp(offSq.div(rSq).negate()).mul(hFade)
-                      glow.addAssign(mireVentCol.mul(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL)))
+            // Uniform-guard inverseSqrt and the vent loop when no nearby Mire vent is active.
+            let anyVent: N = mireGlowUniforms.vents[0].w
+            for (let vi = 1; vi < mireGlowUniforms.vents.length; vi++) anyVent = anyVent.add(mireGlowUniforms.vents[vi].w)
+            If(anyVent.greaterThan(0.5), () => {
+              const flat = view.xz.toVar(), flatSq = flat.dot(flat).max(1e-4).toVar()
+              const invFlat = inverseSqrt(flatSq).toVar()
+              const invFlatSq = invFlat.mul(invFlat).toVar()
+              const thick = invFlat.min(2.5).toVar()
+              for (const vent of mireGlowUniforms.vents) {
+                If(vent.w.greaterThan(0.5), () => {
+                  const along = vent.xz.sub(cameraPosition.xz).dot(flat).mul(invFlatSq).clamp(0, waterDist).toVar()
+                  const at = cameraPosition.add(view.mul(along)).toVar()
+                  const height = at.y.sub(vent.y).toVar()
+                  If(height.greaterThan(0).and(height.lessThan(VENT_HEIGHT)), () => {
+                    const rawOff = at.xz.sub(vent.xz).toVar()
+                    const radius = height.mul(VENT_SPREAD).add(VENT_RADIUS).toVar()
+                    const swayAmp = height.mul(0.04).add(0.25).toVar()
+                    const maxR = radius.mul(3.1).add(swayAmp).toVar()
+                    // Beyond 3.1 radii + max sway, exp(-r^2/radius^2) < 1e-4; skip sway sin(), 2x exp(), and smoothsteps.
+                    If(rawOff.dot(rawOff).lessThan(maxR.mul(maxR)), () => {
+                      // The wisp wanders as it rises.
+                      const sway = vec2(sin(height.mul(0.35).add(time.mul(0.6)).add(vent.x)), sin(height.mul(0.28).sub(time.mul(0.5)).add(vent.z))).mul(swayAmp)
+                      const off = rawOff.sub(sway).toVar()
+                      const offSq = off.dot(off).toVar()
+                      const rSq = radius.mul(radius).toVar()
+                      // exp(-12) < 6.2e-6: skip division, 2x exp(), and 2x Hermite when swayed offset exits wisp radius.
+                      If(offSq.lessThan(rSq.mul(12)), () => {
+                        const hFade = float(1).toVar()
+                        If(height.lessThan(1.5), () => { hFade.assign(hermite(height, 0, 1 / 1.5)) })
+                          .ElseIf(height.greaterThan(VENT_HEIGHT * 0.45), () => { hFade.assign(invHermite(height, VENT_HEIGHT, 1 / (VENT_HEIGHT * 0.55))) })
+                        const wisp = exp(offSq.div(rSq).negate()).mul(hFade)
+                        glow.addAssign(mireVentCol.mul(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL)))
+                      })
                     })
                   })
                 })
-              })
-            }
+              }
+            })
             water.addAssign(glow.mul(mire))
           })
         })
