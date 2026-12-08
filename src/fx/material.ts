@@ -162,10 +162,20 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const swellLen = uniform(new Vector4(1000, 1000, 1000, 1000))
   const invShoalDepth = uniform(1 / 1.6), shoalFloor = uniform(0.35), invShoalLip = uniform(1 / 0.3)
   let source: WaveSource | null = null
-  const shoal = (d: Node<'float'>) => {
+  const shoal = (d: Node<'float'>) => Fn(() => {
+    const out = float(0).toVar()
     const dv = d.toVar()
-    return hermite(dv, 0, invShoalLip).mul(shoalFloor.add(float(1).sub(shoalFloor).mul(hermite(dv, 0, invShoalDepth))))
-  }
+    If(dv.greaterThan(0), () => {
+      const lipT = dv.mul(invShoalLip).toVar()
+      const depT = dv.mul(invShoalDepth).toVar()
+      const lipW = float(1).toVar()
+      If(lipT.lessThan(1), () => { lipW.assign(lipT.mul(lipT).mul(float(3).sub(lipT.mul(2)))) })
+      const depW = float(1).toVar()
+      If(depT.lessThan(1), () => { depW.assign(shoalFloor.add(float(1).sub(shoalFloor).mul(depT.mul(depT).mul(float(3).sub(depT.mul(2)))))) })
+      out.assign(lipW.mul(depW))
+    })
+    return out
+  })()
   const swellLanes = [swellLen.x, swellLen.y, swellLen.z, swellLen.w] as const
   const swellAt = (w: Node<'vec2'>, c3In: Node<'float'>, invCell2In: Node<'float'>, depth: Node<'float'>) => Fn(() => {
     const out = float(0).toVar()
@@ -208,7 +218,14 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const toCam = positionWorld.sub(cameraPosition).toVar()
   const distSq = toCam.dot(toCam).toVar()
   const distance = distSq.sqrt().toVar()
-  const farFade = o.far ? hermite(distance, 250, 1 / 1150).toVar() : float(0)
+  const farFade = (o.far ? Fn(() => {
+    const f = float(0).toVar()
+    If(distance.greaterThan(250), () => {
+      If(distance.lessThan(1400), () => { f.assign(hermite(distance, 250, 1 / 1150)) })
+        .Else(() => { f.assign(1) })
+    })
+    return f
+  })() : float(0)).toVar()
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
   const cellSize = 6
@@ -225,8 +242,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const phase = fract(clock.div(period).add(h1.mul(3.7))).toVar()
         const centre = vec2(hash(id.add(3.3)).mul(0.5).add(0.25), hash(id.add(9.1)).mul(0.5).add(0.25))
         const df = f.sub(centre).toVar()
-        const radius = hermite(phase, 0, 1 / 0.85).mul(1.25).add(0.2).toVar()
-        const swelling = invHermite(phase, 0.86, 50).toVar()
+        const radius = float(1.45).toVar()
+        If(phase.lessThan(0.85), () => { radius.assign(hermite(phase, 0, 1 / 0.85).mul(1.25).add(0.2)) })
+        const swelling = float(1).toVar()
+        If(phase.greaterThan(0.86), () => {
+          If(phase.lessThan(0.88), () => { swelling.assign(invHermite(phase, 0.86, 50)) }).Else(() => { swelling.assign(0) })
+        })
         // During swelling (86% of cycle), ring == 0 and r >= rawDist * 0.83; compare squared
         // cell-space distance first to skip sqrt + both bubble noises on ~70% of cell pixels.
         const maxCellR = radius.mul(1.25 / (0.83 * cellSize)).toVar()
@@ -234,17 +255,35 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         If(swelling.lessThan(0.999).or(dfSq.lessThan(maxCellR.mul(maxCellR))), () => {
           const rawDist = dfSq.sqrt().mul(cellSize)
           const r = rawDist.mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83)).toVar()
-          const rn = r.div(radius).toVar()
-          const dome = invHermite(rn, 0.1, 1 / 0.9).mul(swelling)
-          const rimDark = hermite(rn, 0.7, 1 / 0.3).mul(invHermite(rn, 1, 4)).mul(swelling)
-          const burstT = hermite(phase, 0.88, 1 / 0.12).toVar()
-          const ring = invHermite(r.sub(radius.add(burstT.mul(2.5))).abs(), 0, 1 / 0.35).mul(float(1).sub(burstT)).mul(float(1).sub(swelling)).toVar()
-          const ringTerm = float(0).toVar()
-          // Skip ring ripple noise on >95% of bubble pixels where ring == 0.
-          If(ring.greaterThan(0.001), () => {
-            ringTerm.assign(ring.mul(0.3).mul(noise(f.mul(9).add(id.mul(1.7)))))
+          const dome = float(0).toVar()
+          const rimDark = float(0).toVar()
+          If(swelling.greaterThan(0.001), () => {
+            const rn = r.div(radius).toVar()
+            If(rn.lessThan(1.0), () => {
+              If(rn.greaterThan(0.1), () => { dome.assign(invHermite(rn, 0.1, 1 / 0.9).mul(swelling)) })
+                .Else(() => { dome.assign(swelling) })
+            })
+            // Rise [0.7, 1.0] and fall [1.0, 1.25] are disjoint: skip outside (0.7, 1.25).
+            If(rn.greaterThan(0.7).and(rn.lessThan(1.25)), () => {
+              If(rn.lessThan(1.0), () => { rimDark.assign(hermite(rn, 0.7, 1 / 0.3).mul(swelling)) })
+                .Else(() => { rimDark.assign(invHermite(rn, 1, 4).mul(swelling)) })
+            })
           })
-          const active = hermite(h2, 0.62, 25).toVar()
+          const ringTerm = float(0).toVar()
+          // Burst ring is strictly zero while swelling == 1 (86% of cycle): skip burstT, ring Hermite, and ring noise.
+          If(swelling.lessThan(0.999), () => {
+            const burstT = float(0).toVar()
+            If(phase.greaterThan(0.88), () => { burstT.assign(hermite(phase, 0.88, 1 / 0.12)) })
+            const ringOff = r.sub(radius.add(burstT.mul(2.5))).abs().toVar()
+            If(ringOff.lessThan(0.35), () => {
+              const ring = invHermite(ringOff, 0, 1 / 0.35).mul(float(1).sub(burstT)).mul(float(1).sub(swelling)).toVar()
+              If(ring.greaterThan(0.001), () => {
+                ringTerm.assign(ring.mul(0.3).mul(noise(f.mul(9).add(id.mul(1.7)))))
+              })
+            })
+          })
+          const active = float(1).toVar()
+          If(h2.lessThan(0.66), () => { active.assign(hermite(h2, 0.62, 25)) })
           // Soft and uneven: a swelling of brighter melt and a broken ripple, never a disc or a drawn ring.
           const bubbleNow = active.mul(max(dome.mul(0.6), ringTerm))
           out.assign(vec2(bubbleNow, rimDark.mul(active)))
@@ -368,8 +407,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       ? Fn(() => {
         const out = float(0.5).toVar()
         If(distance.lessThan(140), () => {
-          const w = invHermite(distance, 80, 1 / 60)
-          out.assign(mix(float(0.5), noise(q.mul(6.3).sub(offset.mul(1.7))), w))
+          const n63 = noise(q.mul(6.3).sub(offset.mul(1.7)))
+          If(distance.lessThanEqual(80), () => {
+            out.assign(n63)
+          }).Else(() => {
+            out.assign(mix(float(0.5), n63, invHermite(distance, 80, 1 / 60)))
+          })
         })
         return out
       })().toVar()
@@ -378,7 +421,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // Temperature of the open melt: broad slow regions, hot where fresh lava wells up, with the
     // finer field riding on them so no patch is one flat colour.
     const broad = noise(q.mul(0.42).add(vec2(7.3, -4.1))).toVar()
-    const upwelling = hermite(broad, 0.3, 1 / 0.48)
+    const upwelling = float(0).toVar()
+    If(broad.greaterThan(0.3), () => {
+      If(broad.lessThan(0.78), () => { upwelling.assign(hermite(broad, 0.3, 1 / 0.48)) }).Else(() => { upwelling.assign(1) })
+    })
     // Ropes: fine folds lying across the flow, the wrinkled skin of lava pushed from behind.
     const ropes = noise(vec2(q.dot(across).mul(1.3), q.dot(direction).mul(5.5)).add(vec2(b, a).mul(2.2)))
     // Bright threads along the seams where sheets of the flow meet; they come and go with `broad`.
@@ -463,7 +509,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       .add(upwelling.sub(0.5).mul(look.cells)).add(seams.mul(look.veins)).add(ropes.sub(0.5).mul(0.13)).sub(margin.mul(0.3))
       .add(seams.mul(parting).mul(crackGlow))
     const skinEdge = float(0.74).sub(skinLevel.mul(0.3)).sub(margin.mul(0.07)).toVar()
-    const skin = hermite(raft, skinEdge, 1 / 0.09).mul(look.skinDark).mul(float(1).sub(seams.mul(0.75)))
+    const skin = float(0).toVar()
+    If(raft.greaterThan(skinEdge), () => {
+      const sh = float(1).toVar()
+      If(raft.lessThan(skinEdge.add(0.09)), () => { sh.assign(hermite(raft, skinEdge, 1 / 0.09)) })
+      skin.assign(sh.mul(look.skinDark).mul(float(1).sub(seams.mul(0.75))))
+    })
     const maxRim = max(rim, hullRim).toVar()
     const crustMix = skin.mul(float(1).sub(maxRim))
 
@@ -528,7 +579,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const invSize = farInvSize
     const height = max(cameraPosition.y.sub(positionWorld.y).abs(), float(2))
     const foot = distSq.div(height).mul(0.0015).mul(invSize).toVar()
-    const keep = invHermite(foot, 0.16, 1 / 0.54).mul(macroContrast).clamp(0, 1.5).toVar()
+    const keep = float(0).toVar()
+    If(foot.lessThan(0.7), () => {
+      If(foot.lessThanEqual(0.16), () => { keep.assign(macroContrast.clamp(0, 1.5)) })
+        .Else(() => { keep.assign(invHermite(foot, 0.16, 1 / 0.54).mul(macroContrast).clamp(0, 1.5)) })
+    })
     const baseFar = farBaseCol
     const out = vec3(baseFar).toVar()
     // Distant horizon pixels (foot >= 0.7) fade completely to baseFar: skip 4x sin(), 2x noise(), and style math.
@@ -609,15 +664,49 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // near the first, so they read as its tributaries.
         const trunkGap = n1.sub(0.5).abs().toVar()
         const half = float(0.011).add(foot.mul(0.45)).toVar()
-        const near1 = invHermite(trunkGap, 0.04, 1 / 0.26).toVar()
+        const near1 = float(0).toVar()
+        If(trunkGap.lessThan(0.3), () => {
+          If(trunkGap.greaterThan(0.04), () => { near1.assign(invHermite(trunkGap, 0.04, 1 / 0.26)) })
+            .Else(() => { near1.assign(1) })
+        })
         const near1Sq = near1.mul(near1).toVar()
-        const invHalf = float(1).div(half).toVar()
-        const trunk = invHermite(trunkGap.mul(invHalf), 0.2, 1.25)
-        const branch = invHermite(n2.sub(0.5).abs().mul(invHalf), 0.15, 1 / 0.65).mul(near1)
-        const twig = invHermite(n1.sub(n2).abs().mul(invHalf), 0.15, 1 / 0.55).mul(near1Sq)
-        const vein = max(trunk, max(branch.mul(0.8), twig.mul(0.55))).toVar()
-        const pocket = hermite(n2.mul(0.6).add(n1.mul(0.4)).add(bend.x.mul(0.07)), 0.56, 1 / 0.34).toVar()
-        const ash = vec3(0.06, 0.054, 0.056).mul(crustDim).mul(hermite(n2, 0.3, 1 / 0.45)).mul(cover)
+        const vein = float(0).toVar()
+        // Only compute trunk, branch, and twig Hermites near trunk cracks (near1 > 0 or trunkGap < half).
+        If(near1.greaterThan(0.001).or(trunkGap.lessThan(half)), () => {
+          const invHalf = float(1).div(half).toVar()
+          const tNorm = trunkGap.mul(invHalf).toVar()
+          const trunk = float(0).toVar()
+          If(tNorm.lessThan(1.0), () => {
+            If(tNorm.greaterThan(0.2), () => { trunk.assign(invHermite(tNorm, 0.2, 1.25)) }).Else(() => { trunk.assign(1) })
+          })
+          const branch = float(0).toVar()
+          const twig = float(0).toVar()
+          If(near1.greaterThan(0.001), () => {
+            const bNorm = n2.sub(0.5).abs().mul(invHalf).toVar()
+            If(bNorm.lessThan(0.8), () => {
+              const bh = float(1).toVar()
+              If(bNorm.greaterThan(0.15), () => { bh.assign(invHermite(bNorm, 0.15, 1 / 0.65)) })
+              branch.assign(bh.mul(near1))
+            })
+            const wNorm = n1.sub(n2).abs().mul(invHalf).toVar()
+            If(wNorm.lessThan(0.7), () => {
+              const wh = float(1).toVar()
+              If(wNorm.greaterThan(0.15), () => { wh.assign(invHermite(wNorm, 0.15, 1 / 0.55)) })
+              twig.assign(wh.mul(near1Sq))
+            })
+          })
+          vein.assign(max(trunk, max(branch.mul(0.8), twig.mul(0.55))))
+        })
+        const pIn = n2.mul(0.6).add(n1.mul(0.4)).add(bend.x.mul(0.07)).toVar()
+        const pocket = float(0).toVar()
+        If(pIn.greaterThan(0.56), () => {
+          If(pIn.lessThan(0.9), () => { pocket.assign(hermite(pIn, 0.56, 1 / 0.34)) }).Else(() => { pocket.assign(1) })
+        })
+        const ashH = float(0).toVar()
+        If(n2.greaterThan(0.3), () => {
+          If(n2.lessThan(0.75), () => { ashH.assign(hermite(n2, 0.3, 1 / 0.45)) }).Else(() => { ashH.assign(1) })
+        })
+        const ash = vec3(0.06, 0.054, 0.056).mul(crustDim).mul(ashH).mul(cover)
         const glass = crustBase.mul(1.3).add(ash).add(underglow.mul(0.06)).add(hotCol.mul(mix(float(0.1), float(0.02), cover)))
           .add(hotCol.mul(pocket.mul(pocket)).mul(0.32)).add(hotCol.mul(near1Sq).mul(0.07))
         out.assign(mix(baseFar, mix(glass, mix(hotCol, gold, vein.mul(vein)).mul(1.15), vein), keep))
@@ -639,7 +728,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         far.assign(farMacro())
         If(ff.lessThan(0.999), () => {
           const weight = vec3(0.5, 0.4, 0.1)
-          shade.assign(mix(float(1), far.dot(weight).mul(invFarWeight).clamp(0.12, 2.5), hermite(ff, 0.001, 1 / 0.299)))
+          const farShade = far.dot(weight).mul(invFarWeight).clamp(0.12, 2.5)
+          If(ff.lessThan(0.3), () => {
+            shade.assign(mix(float(1), farShade, hermite(ff, 0.001, 1 / 0.299)))
+          }).Else(() => {
+            shade.assign(farShade)
+          })
         })
       })
       const out = vec3(far).toVar()
@@ -865,7 +959,8 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       // Foot top is at most 0.42: skip smoothstep division on the upper 58% of every flame wisp quad.
       const foot = float(1).toVar()
       If(y.lessThan(0.42), () => { foot.assign(smoothstep(0, mix(float(0.16), float(0.42), loose), y)) })
-      const topBase = invHermite(y, L.reach, fireInvReachNode()).toVar()
+      const topBase = float(1).toVar()
+      If(y.greaterThan(L.reach), () => { topBase.assign(invHermite(y, L.reach, fireInvReachNode())) })
       // Skip fold noises, y^0.8, and Gaussian column where the vertical envelope is already zero.
       If(foot.mul(topBase).greaterThan(0.001), () => {
         const w1 = float(0).toVar()
@@ -904,9 +999,10 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
             const s2 = fireNoise(vec2(fine.mul(4.9).add(float(seed.y).mul(7)), yGrain.mul(1.9).sub(t.mul(2.6))))
             const strands = s1.mul(0.65).add(s2.mul(0.35)).toVar()
             // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
-            const y06 = y.mul(0.6).toVar()
-            const thin = hermite(strands, y06.sub(0.15), 1 / 0.55).toVar()
-            If(thin.greaterThan(0.001), () => {
+            const thinLo = y.mul(0.6).sub(0.15).toVar()
+            If(strands.greaterThan(thinLo), () => {
+              const thin = float(1).toVar()
+              If(strands.lessThan(thinLo.add(0.55)), () => { thin.assign(hermite(strands, thinLo, 1 / 0.55)) })
               const d = env.mul(thin).mul(mix(float(0.4), float(1.5), strands.pow(L.filament))).clamp(0, 1).toVar()
               // Only the dense heart of a layer is hot, so a stack of layers keeps its structure instead of
               // burning out to one white patch at the root.
@@ -919,7 +1015,9 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       })
       // A wide, faint glow round the root: the hot air the fire stands in. It wavers slowly.
       If(loose.lessThan(0.999).and(y.lessThan(0.95)).and(L.haze.greaterThan(0.001)), () => {
-        const baseHaze = exp(qv.x.mul(qv.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(hermite(y, 0, 12.5).mul(0.7).add(0.3)).mul(L.haze).mul(float(1).sub(loose)).toVar()
+        const yRoot = float(1).toVar()
+        If(y.lessThan(0.08), () => { yRoot.assign(hermite(y, 0, 12.5).mul(0.7).add(0.3)) })
+        const baseHaze = exp(qv.x.mul(qv.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(yRoot).mul(L.haze).mul(float(1).sub(loose)).toVar()
         If(baseHaze.greaterThan(0.001), () => {
           const waver = fireNoise(vec2(qv.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)
           out.z.assign(baseHaze.mul(waver))
