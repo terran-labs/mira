@@ -769,23 +769,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const guideChannel = roadSignals.w
   const paved = max(roadPaved, padMask).toVar()
 
-  // Guard alongVec.length(), atan2, sin (8 m joints), and cos (0.5 m ribs) to road pixels within 64 m (~97% of terrain skips all 4).
-  const roadWave = Fn(() => {
-    const out = vec2(0, 0.5).toVar()
-    const dCam = camDist.toVar()
-    const dRoad = roadDist.toVar()
-    If(dCam.lessThan(66).and(dRoad.lessThan(6.0)).and(roadTexActive.greaterThan(0.5)), () => {
-      const alongVec = vec2(roadSample.g, roadSample.b).mul(2).sub(1).toVar()
-      const alongValid = hermite(alongVec.length(), 0.28, 1 / 0.47).mul(texBlend)
-      const theta = atan(alongVec.y, alongVec.x).toVar()
-      const joint = invHermite(sin(theta).abs(), 0.02, 1 / 0.075).mul(alongValid).mul(nearRoadFade)
-      const rib = cos(theta.mul(32)).mul(0.5).add(0.5)
-      out.assign(vec2(joint, rib))
-    })
-    return out
-  })().toVar()
-  const slabJoint = roadWave.x
-  const ribWave = roadWave.y
   const shoulderBevelNode = () => hermite(roadDist, 4.15, 1 / 0.7).mul(invHermite(roadDist, 5.05, 1 / 0.6)).mul(nearRoadFade)
 
   // Skip sun dot + snow shadow smoothstep on all snowless worlds and lowlands (snowAmount == 0).
@@ -870,19 +853,37 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return vec3(near.mul(size), f2.sqrt().sub(near).mul(size), id)
   }
 
-  /** x: angle along the road (16 m a turn), y: its weight. Within 64 m of the camera only. */
-  const roadAlong = Fn(() => {
-    const out = vec2(0, 0).toVar()
+  /**
+   * Shared near-road along-vector evaluation (within 64 m only): x slabJoint, y ribWave,
+   * z angle along road (16 m a turn), w along weight for Alpine road looks. Computing both
+   * outputs in one guarded block removes duplicate alongVec.length(), atan2, and hermite calls.
+   */
+  const roadAlongWave = Fn(() => {
+    const out = vec4(0, 0.5, 0, 0).toVar()
     const dCam = camDist.toVar()
     const dRoad = roadDist.toVar()
     const sample = roadSample.toVar()
     const blend = texBlend.toVar()
-    If(uLookOn.greaterThan(0.5).and(dCam.lessThan(66)).and(dRoad.lessThan(LOOK_REACH)).and(roadTexActive.greaterThan(0.5)), () => {
+    const maxReach = select(uLookOn.greaterThan(0.5), float(Math.max(LOOK_REACH, 6.0)), float(6.0))
+    If(dCam.lessThan(66).and(dRoad.lessThan(maxReach)).and(roadTexActive.greaterThan(0.5)), () => {
       const alongVec = vec2(sample.g, sample.b).mul(2).sub(1).toVar()
-      out.assign(vec2(atan(alongVec.y, alongVec.x), hermite(alongVec.length(), 0.28, 1 / 0.47).mul(blend).mul(invHermite(dCam, 44, 0.05))))
+      const alongValid = hermite(alongVec.length(), 0.28, 1 / 0.47).mul(blend).toVar()
+      const theta = atan(alongVec.y, alongVec.x).toVar()
+      If(dRoad.lessThan(6.0), () => {
+        out.x.assign(invHermite(sin(theta).abs(), 0.02, 1 / 0.075).mul(alongValid).mul(nearRoadFade))
+        out.y.assign(cos(theta.mul(32)).mul(0.5).add(0.5))
+      })
+      const lookCond = LOOK_REACH < 6.0 ? uLookOn.greaterThan(0.5).and(dRoad.lessThan(LOOK_REACH)) : uLookOn.greaterThan(0.5)
+      If(lookCond, () => {
+        out.z.assign(theta)
+        out.w.assign(alongValid.mul(invHermite(dCam, 44, 0.05)))
+      })
     })
     return out
   })().toVar()
+  const slabJoint = roadAlongWave.x
+  const ribWave = roadAlongWave.y
+  const roadAlong = roadAlongWave.zw
 
   /**
    * The pattern. x: tone (which stone, panel or bedrock), y: joint, crack or recess, z: how much
