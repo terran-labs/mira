@@ -285,9 +285,12 @@ pass (issues #398 and #399, 6 December 2026).
   and arrival effects. Later poses submit only the vehicles on that target. Pinning the
   level still permits this post change. Manual level changes use the settings veil
   (`src/core/Game.ts`, issue #408, 7 December 2026).
-- Covered entry allows 15 seconds without progress. It submits the available vehicles and
-  their equipment before scenery and alternate quality levels. The scenery and quality
-  sweeps then get 45 seconds on WebGPU and 90 seconds on WebGL 2.
+- Covered entry allows 15 seconds without progress. It prepares nearby player and bot
+  vehicles and their equipment first, followed by the current world and its arrival effects.
+  Distant vehicle models and alternate quality settings follow. The budget after nearby
+  vehicles is 45 seconds on WebGPU and 90 seconds on WebGL 2. A discarded reduced-post
+  frame can confirm a mesh with one primitive on its real color target. Shadow maps,
+  reflections and visible frames use their normal geometry.
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
