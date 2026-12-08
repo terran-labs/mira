@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, mix, normalGeometry, positionWorld, sin, uniform, vec3 } from 'three/tsl'
+import { attribute, float, Fn, If, mix, normalGeometry, positionWorld, renderGroup, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { stoneLook } from '../BenthicReef'
 import type { TerrainMaterial } from '../material'
@@ -27,7 +27,9 @@ export interface CaveRock {
 }
 
 export function createCaveRock(look: TerrainMaterial): CaveRock {
-  const lavaGlow = uniform(1), clock = uniform(0)
+  // Set once a frame for every cave (SpringCaves.update) and read by every rock mesh: one write a
+  // pass in the render group, not one for each mesh sharing the material.
+  const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
   const p = positionWorld
   // Pack skin, light, glow, and volcanic into one vec4 attribute to save 3 vertex inputs and 3 varyings.
   const cavernData = attribute('cavernData', 'vec4')
