@@ -697,58 +697,74 @@ export class AlienSkyMesh extends Mesh {
         const look = terminatorU.sunLook as N
         If(terminatorOn.and(look.x.greaterThan(0.5)).and(cosTheta.greaterThan(0.0)).and(open.greaterThan(0.5)), () => {
           // The lobby measures across the screen's short side; here the same numbers are angles.
-          const d = sqrt(max(float(2.0).sub(cosTheta.mul(2.0)), 0.0)).mul(look.w).mul(1 / 0.34).toVar() as N
-          const behind = max((terminatorU.shape.z as N).negate(), 0.0).toVar() as N
-          const hcT = clamp(behind.mul(1 / 0.1), 0.0, 1.0).toVar() as N
-          const hrT = clamp(behind.sub(0.02).mul(1 / 0.3), 0.0, 1.0).toVar() as N
-          const coreGain = look.y.mul(float(1.0).sub(hcT.mul(hcT).mul(float(3.0).sub(hcT.mul(2.0))))).toVar() as N
-          const rayGain = look.z.mul(float(1.0).sub(hrT.mul(hrT).mul(float(3.0).sub(hrT.mul(2.0))))).toVar() as N
-          // Past d = 5.5 every glow/ray exponential is < 1e-4; skip inverseSqrt, 3 noises, and 4 exp() across >65% of the solar hemisphere.
-          If(d.lessThan(5.5).and(coreGain.add(rayGain).greaterThan(0.0005)), () => {
-            const across = vec2(dot(direction, terminatorU.sunRight), dot(direction, terminatorU.sunUp)).toVar() as N
-            const round = across.mul(inverseSqrt(max(dot(across, across), 1e-10))).toVar() as N
-            const wave = (scale: number, shift: number, rate: number): N => clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
-            const glow = vec3(0.0).toVar() as N, rays = vec3(0.0).toVar() as N
-            If(coreGain.greaterThan(0.0005), () => {
-              glow.assign(vec3(1.0, 0.98, 0.94).mul(exp(d.mul(-42.0)).mul(2.4)).add(vec3(1.0, 0.785, 0.525).mul(exp(d.mul(-11.0)).mul(0.8))))
+          // Past d = 5.5 (d^2 = 30.25) every glow/ray exponential is < 1e-4: reject before sqrt, Hermites, inverseSqrt, and noise.
+          const dScale = look.w.mul(1 / 0.34).toVar() as N
+          const d2 = max(float(2.0).sub(cosTheta.mul(2.0)), 0.0).mul(dScale.mul(dScale)).toVar() as N
+          If(d2.lessThan(30.25), () => {
+            const behind = max((terminatorU.shape.z as N).negate(), 0.0).toVar() as N
+            const hcT = clamp(behind.mul(1 / 0.1), 0.0, 1.0).toVar() as N
+            const hrT = clamp(behind.sub(0.02).mul(1 / 0.3), 0.0, 1.0).toVar() as N
+            const coreGain = look.y.mul(float(1.0).sub(hcT.mul(hcT).mul(float(3.0).sub(hcT.mul(2.0))))).toVar() as N
+            const rayGain = look.z.mul(float(1.0).sub(hrT.mul(hrT).mul(float(3.0).sub(hrT.mul(2.0))))).toVar() as N
+            If(coreGain.add(rayGain).greaterThan(0.0005), () => {
+              const d = sqrt(d2).toVar() as N
+              const glow = vec3(0.0).toVar() as N, rays = vec3(0.0).toVar() as N
+              If(coreGain.greaterThan(0.0005).and(d.lessThan(1.1)), () => {
+                glow.assign(vec3(1.0, 0.785, 0.525).mul(exp(d.mul(-11.0)).mul(0.8)))
+                If(d.lessThan(0.29), () => {
+                  glow.addAssign(vec3(1.0, 0.98, 0.94).mul(exp(d.mul(-42.0)).mul(2.4)))
+                })
+              })
+              const needRound = rayGain.greaterThan(0.0005).or(look.x.greaterThanEqual(1.5).and(look.x.lessThan(2.5)).and(d.lessThan(2.2)))
+              const round = vec2(1.0, 0.0).toVar() as N
+              If(needRound, () => {
+                const across = vec2(dot(direction, terminatorU.sunRight), dot(direction, terminatorU.sunUp)).toVar() as N
+                round.assign(across.mul(inverseSqrt(max(dot(across, across), 1e-10))))
+              })
+              const wave = (scale: number, shift: number, rate: number): N => clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
+              If(look.x.lessThan(1.5), () => {
+                // 1, the lobby's sun: a wide warm haze and three scales of moving shafts.
+                If(coreGain.greaterThan(0.0005).and(d.lessThan(4.3)), () => {
+                  glow.addAssign(vec3(0.846, 0.6685, 0.675).mul(exp(d.mul(-2.8)).mul(0.14)))
+                })
+                If(rayGain.greaterThan(0.0005), () => {
+                  const s1 = wave(2.4, 0.0, 0.09).toVar(), s2 = wave(6.5, 3.0, 0.15).toVar(), s3 = wave(17.0, 9.0, 0.24).toVar(), s32 = s3.mul(s3).toVar()
+                  const shafts = s1.mul(s1).mul(0.9).add(s2.mul(s2).mul(s2).mul(0.8)).add(s32.mul(s32).mul(0.6))
+                  const rT = clamp(d.sub(0.015).mul(1 / 0.125), 0.0, 1.0).toVar() as N
+                  rays.assign(vec3(1.0, 0.833, 0.612).mul(shafts.mul(exp(d.mul(-1.7))).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(0.7)))
+                })
+              }).ElseIf(look.x.lessThan(2.5), () => {
+                // 2, an eclipse corona: slow pearly streamers and fine filaments close in.
+                If(coreGain.greaterThan(0.0005).and(d.lessThan(2.2)), () => {
+                  const petal = wave(1.6, 5.0, 0.03).toVar()
+                  glow.addAssign(vec3(0.9, 0.94, 1.0).mul(exp(d.mul(-5.5)).mul(petal.mul(petal).mul(1.3).add(0.3)).mul(0.5)))
+                })
+                If(rayGain.greaterThan(0.0005).and(d.lessThan(1.35)), () => {
+                  const fine = wave(14.0, 2.0, 0.07).toVar()
+                  const rT = clamp(d.sub(0.01).mul(1 / 0.04), 0.0, 1.0).toVar() as N
+                  rays.assign(vec3(0.95, 0.96, 1.0).mul(fine.mul(fine).mul(fine).mul(exp(d.mul(-9.0))).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(1.6)))
+                })
+              }).Else(() => {
+                // 3, a starburst: six fine spikes, six fainter between them and a trace of the shafts.
+                If(coreGain.greaterThan(0.0005).and(d.lessThan(3.0)), () => {
+                  glow.addAssign(vec3(1.0, 0.885, 0.75).mul(exp(d.mul(-4.0)).mul(0.14)))
+                })
+                If(rayGain.greaterThan(0.0005).and(d.lessThan(5.0)), () => {
+                  const raySum = float(0.0).toVar() as N
+                  If(d.lessThan(3.75), () => {
+                    const c3 = round.x.mul(round.x).mul(4.0).sub(3.0).mul(round.x).toVar(), s3 = float(3.0).sub(round.y.mul(round.y).mul(4.0)).mul(round.y).toVar()
+                    const sharp = (v: N): N => { const v2 = v.mul(v).toVar(), v4 = v2.mul(v2).toVar(), v8 = v4.mul(v4).toVar(), v16 = v8.mul(v8).toVar(); return v16.mul(v16) }
+                    const spikes = sharp(c3).add(sharp(s3).mul(0.35))
+                    raySum.addAssign(spikes.mul(exp(d.mul(-3.2))).mul(1.5))
+                  })
+                  const soft = wave(6.5, 3.0, 0.12).toVar()
+                  raySum.addAssign(soft.mul(soft).mul(exp(d.mul(-2.4))).mul(0.25))
+                  const rT = clamp(d.sub(0.01).mul(1 / 0.07), 0.0, 1.0).toVar() as N
+                  rays.assign(vec3(1.0, 0.95, 0.86).mul(raySum.mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0))))))
+                })
+              })
+              sundiscColor.addAssign(glow.mul(coreGain).add(rays.mul(rayGain)).mul(Fex))
             })
-            If(look.x.lessThan(1.5), () => {
-              // 1, the lobby's sun: a wide warm haze and three scales of moving shafts.
-              If(coreGain.greaterThan(0.0005), () => {
-                glow.addAssign(vec3(0.846, 0.6685, 0.675).mul(exp(d.mul(-2.8)).mul(0.14)))
-              })
-              If(rayGain.greaterThan(0.0005), () => {
-                const s1 = wave(2.4, 0.0, 0.09).toVar(), s2 = wave(6.5, 3.0, 0.15).toVar(), s3 = wave(17.0, 9.0, 0.24).toVar(), s32 = s3.mul(s3).toVar()
-                const shafts = s1.mul(s1).mul(0.9).add(s2.mul(s2).mul(s2).mul(0.8)).add(s32.mul(s32).mul(0.6))
-                const rT = clamp(d.sub(0.015).mul(1 / 0.125), 0.0, 1.0).toVar() as N
-                rays.assign(vec3(1.0, 0.833, 0.612).mul(shafts.mul(exp(d.mul(-1.7))).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(0.7)))
-              })
-            }).ElseIf(look.x.lessThan(2.5), () => {
-              // 2, an eclipse corona: slow pearly streamers and fine filaments close in.
-              If(coreGain.greaterThan(0.0005), () => {
-                const petal = wave(1.6, 5.0, 0.03).toVar()
-                glow.addAssign(vec3(0.9, 0.94, 1.0).mul(exp(d.mul(-5.5)).mul(petal.mul(petal).mul(1.3).add(0.3)).mul(0.5)))
-              })
-              If(rayGain.greaterThan(0.0005), () => {
-                const fine = wave(14.0, 2.0, 0.07).toVar()
-                const rT = clamp(d.sub(0.01).mul(1 / 0.04), 0.0, 1.0).toVar() as N
-                rays.assign(vec3(0.95, 0.96, 1.0).mul(fine.mul(fine).mul(fine).mul(exp(d.mul(-9.0))).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(1.6)))
-              })
-            }).Else(() => {
-              // 3, a starburst: six fine spikes, six fainter between them and a trace of the shafts.
-              If(coreGain.greaterThan(0.0005), () => {
-                glow.addAssign(vec3(1.0, 0.885, 0.75).mul(exp(d.mul(-4.0)).mul(0.14)))
-              })
-              If(rayGain.greaterThan(0.0005), () => {
-                const c3 = round.x.mul(round.x).mul(4.0).sub(3.0).mul(round.x).toVar(), s3 = float(3.0).sub(round.y.mul(round.y).mul(4.0)).mul(round.y).toVar()
-                const sharp = (v: N): N => { const v2 = v.mul(v).toVar(), v4 = v2.mul(v2).toVar(), v8 = v4.mul(v4).toVar(), v16 = v8.mul(v8).toVar(); return v16.mul(v16) }
-                const spikes = sharp(c3).add(sharp(s3).mul(0.35))
-                const soft = wave(6.5, 3.0, 0.12).toVar()
-                const rT = clamp(d.sub(0.01).mul(1 / 0.07), 0.0, 1.0).toVar() as N
-                rays.assign(vec3(1.0, 0.95, 0.86).mul(spikes.mul(exp(d.mul(-3.2))).mul(1.5).add(soft.mul(soft).mul(exp(d.mul(-2.4))).mul(0.25)).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0))))))
-              })
-            })
-            sundiscColor.addAssign(glow.mul(coreGain).add(rays.mul(rayGain)).mul(Fex))
           })
         })
 

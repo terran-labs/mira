@@ -452,7 +452,7 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
 function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
-  const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar(), invRSafe = inverseSqrt(r2.max(0.0025)).toVar(), radius = r2.mul(invRSafe)
+  const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar(), invRSafe = inverseSqrt(r2.max(0.0025)).toVar()
   const footprint = length(fwidth(positionGeometry)).mul(invRSafe).mul(1 / .12).toVar()
   const fade = Fn(() => {
     const f = float(0).toVar()
@@ -465,6 +465,7 @@ function tyreHeight(activeMask: N | null): N {
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
+      const radius = r2.mul(invRSafe)
       const angle = atan(p.y, p.z).toVar()
       const anx = abs(normalGeometry.x).toVar()
       const sidewall = float(0).toVar()
@@ -706,23 +707,21 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   if (tier === 3) {
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
     // catch the sun and the sky as the vehicle turns. Fades before a flake reaches a pixel.
-    const near = Fn(() => {
-      const fp = posFootprint!.mul(400).toVar()
-      const f = float(0).toVar()
-      If(fp.lessThan(.9), () => {
-        If(fp.greaterThan(.25), () => { f.assign(invHermite(fp, .25, 1 / .65)) }).Else(() => { f.assign(1) })
-      })
-      return f
-    })()
-    const flakeWeight = paintControls().flakes.mul(flake).mul(near)
-    normal = Fn(([base, w]: [N, N]) => {
+    // Guard footprint Hermite and hash3 behind paint/accent flake mask and active flakes uniform.
+    normal = Fn(([base, fl]: [N, N]) => {
       const out = vec3(base).toVar()
-      If(w.greaterThan(0.001), () => {
-        const cell = floor(positionLocal.mul(400))
-        out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.34).mul(w))))
+      const flakeAmt = paintControls().flakes.mul(fl).toVar()
+      If(flakeAmt.greaterThan(0.001), () => {
+        const fp = posFootprint!.mul(400).toVar()
+        If(fp.lessThan(.9), () => {
+          const w = flakeAmt.toVar()
+          If(fp.greaterThan(.25), () => { w.mulAssign(invHermite(fp, .25, 1 / .65)) })
+          const cell = floor(positionLocal.mul(400))
+          out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.34).mul(w))))
+        })
       })
       return out
-    })(normal, flakeWeight)
+    })(normal, flake)
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.
@@ -858,13 +857,6 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
     // Keep fwidth outside non-uniform control flow for WGSL derivative rules.
     const invCanopyCell = 1 / CANOPY_CELL
     const footprint = length(fwidth(positionLocal)).mul(invCanopyCell).toVar()
-    const latticeFade = Fn(() => {
-      const f = float(0).toVar()
-      If(footprint.lessThan(.7), () => {
-        If(footprint.greaterThan(.3), () => { f.assign(invHermite(footprint, .3, 2.5)) }).Else(() => { f.assign(1) })
-      })
-      return f
-    })().toVar()
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
     strength = Fn(() => {
@@ -874,7 +866,9 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
         const rBase = float(1).sub(facing).toVar()
         const rim = rBase.mul(rBase).mul(rBase.sqrt())
         const latticeBand = float(0).toVar()
-        If(latticeFade.greaterThan(0.001), () => {
+        If(footprint.lessThan(.7), () => {
+          const latticeFade = float(1).toVar()
+          If(footprint.greaterThan(.3), () => { latticeFade.assign(invHermite(footprint, .3, 2.5)) })
           const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
           const p = positionLocal.mul(invCanopyCell).toVar()
           const edge = float(0).toVar()

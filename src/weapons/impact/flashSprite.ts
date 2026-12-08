@@ -14,8 +14,12 @@ export const flashSprite: Sprite = (p) => {
     const r2 = p.dot(p).toVar()
     If(r2.lessThan(1.0), () => {
       const r = r2.sqrt().toVar()
-      const ct = r.mul(1 / 0.16).clamp(0, 1).toVar()
-      const core = float(1).sub(ct.mul(ct).mul(float(3).sub(ct.mul(2)))).toVar()
+      // Core vanishes at r >= 0.16 (r^2 >= 0.0256): skip Hermite across 97.44% of the disc area.
+      const core = float(0).toVar()
+      If(r2.lessThan(0.0256), () => {
+        const ct = r.mul(1 / 0.16).toVar()
+        core.assign(float(1).sub(ct.mul(ct).mul(float(3).sub(ct.mul(2)))))
+      })
       const invR = float(1).sub(r).toVar()
       const halo = invR.mul(invR).mul(invR)
       out.assign(vec2(core.mul(2.5).add(1), core.add(halo.mul(0.6)).clamp(0, 1)))
