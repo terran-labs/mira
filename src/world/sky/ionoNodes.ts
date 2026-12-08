@@ -412,7 +412,11 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         // Skip profile exp, pole-side division/Hermite, swell, and upper Hermite on zero-weight shell boundaries (x=0, x=1).
         const weight = vec2(0.0).toVar() as N
         If(x.greaterThan(1e-6).and(x.lessThan(1.0 - 1e-6)), () => {
-          const profile = hermite(x, 0, 1 / IONO_HEM).mul(exp(x.mul(fade).negate())).mul(invHermite(x, 1, 1 / (1 - IONO_TOP_FADE))).toVar() as N
+          // IONO_HEM (0.04) and IONO_TOP_FADE (0.7) are disjoint: skip both edge Hermites across the middle 66% of the shell.
+          const edgeW = float(1.0).toVar() as N
+          If(x.lessThan(IONO_HEM), () => { edgeW.assign(hermite(x, 0, 1 / IONO_HEM)) })
+            .ElseIf(x.greaterThan(IONO_TOP_FADE), () => { edgeW.assign(invHermite(x, 1, 1 / (1 - IONO_TOP_FADE))) })
+          const profile = edgeW.mul(exp(x.mul(fade).negate())).toVar() as N
           If(profile.greaterThan(1e-6), () => {
             // Uniform-guard pole-side bias so non-polar planets skip the per-layer division and Hermite ramp.
             const sideFactor = float(1.0).toVar() as N
@@ -423,7 +427,11 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
             // The light swells and sinks along a sheet, slowly.
             const swell = float(1.0).sub(waveB.x.mul(0.3).sub(waveA.x.mul(0.2)).add(0.5).mul(IONO_SWELL))
             const lit = profile.mul(sideFactor).mul(swell).toVar() as N
-            const upper = hermite(x, IONO_HIGH_FROM, 1 / (IONO_HIGH_TO - IONO_HIGH_FROM)).toVar() as N
+            const upper = float(0.0).toVar() as N
+            If(x.greaterThan(IONO_HIGH_FROM), () => {
+              If(x.lessThan(IONO_HIGH_TO), () => { upper.assign(hermite(x, IONO_HIGH_FROM, 1 / (IONO_HIGH_TO - IONO_HIGH_FROM))) })
+                .Else(() => { upper.assign(1.0) })
+            })
             weight.assign(vec2(lit.mul(float(1.0).sub(upper)), lit.mul(upper).mul(IONO_HIGH_GAIN)))
           })
         })

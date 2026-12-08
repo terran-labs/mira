@@ -67,10 +67,23 @@ const sunKeys: N = (uniformArray(keyValues, 'vec3') as N).setGroup(renderGroup).
 /** True while sky.orbitalTerminator is on (and sky.planetaryAtmo with it). */
 export const terminatorOn: N = terminatorU.frame.w.greaterThan(0.5)
 
-/** terminator.softenedHeight. */
-const softened = (h: N): N => h.mul(mix(terminatorU.shape.x as N, float(1) as N, hermite(abs(h), 0.2, 1 / 0.3) as N))
-/** terminator.nearWeight against the camera's own sun height. */
-const near = (h: N): N => invHermite(abs(h.sub(terminatorU.shape.y)), 0, 1 / NEAR_BAND)
+/** terminator.softenedHeight: skip Hermite and mix for |h| <= 0.2 and |h| >= 0.5. */
+const softened = (h: N): N => Fn(([hv]: [N]) => {
+  const out = float(hv).toVar()
+  const ah = abs(hv).toVar()
+  If(ah.lessThan(0.5), () => {
+    If(ah.lessThanEqual(0.2), () => { out.assign(hv.mul(terminatorU.shape.x)) })
+      .Else(() => { out.assign(hv.mul(mix(terminatorU.shape.x as N, float(1) as N, hermite(ah, 0.2, 1 / 0.3) as N))) })
+  })
+  return out
+})(h)
+/** terminator.nearWeight against the camera's own sun height: skip Hermite beyond NEAR_BAND. */
+const near = (h: N): N => Fn(([hv]: [N]) => {
+  const out = float(0).toVar()
+  const dh = abs(hv.sub(terminatorU.shape.y)).toVar()
+  If(dh.lessThan(NEAR_BAND), () => { out.assign(invHermite(dh, 0, 1 / NEAR_BAND)) })
+  return out
+})(h)
 
 /**
  * The turn from the camera's ground point to a flat world position: (bearing x, bearing z,
@@ -105,7 +118,10 @@ export function lightAt(h: N): N {
       const idx = int(i).toVar()
       out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
     }).Else(() => {
-      out.assign(terminatorU.nightLight.mul(invHermite(hs, -0.2, 1 / 0.16)))
+      If(hs.lessThan(-0.04), () => {
+        If(hs.lessThanEqual(-0.2), () => { out.assign(terminatorU.nightLight) })
+          .Else(() => { out.assign(terminatorU.nightLight.mul(invHermite(hs, -0.2, 1 / 0.16))) })
+      })
     })
     return mix(out, terminatorU.camLight, near(height))
   })(h)
@@ -118,16 +134,26 @@ export function ambientScaleAt(h: N): N {
     const k = terminatorU.ambient
     const lum = float(0).toVar()
     If(hs.lessThan(AMBIENT_HEIGHTS[1]), () => {
-      lum.assign(mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2))))
+      If(hs.lessThanEqual(-0.2), () => { lum.assign(k.x) })
+        .Else(() => { lum.assign(mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2)))) })
     }).Else(() => {
-      lum.assign(mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1]))))
+      If(hs.greaterThanEqual(0.45), () => { lum.assign(k.z) })
+        .Else(() => { lum.assign(mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1])))) })
     })
     return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), near(height))
   })(h)
 }
 
-/** terminator.nightAt as nodes. */
-export const nightAtNode = (h: N): N => invHermite(softened(h), -0.2, 5)
+/** terminator.nightAt as nodes: skip Hermite across full day (hs >= 0) and full night (hs <= -0.2). */
+export const nightAtNode = (h: N): N => Fn(([hv]: [N]) => {
+  const out = float(0).toVar()
+  const hs = softened(hv).toVar()
+  If(hs.lessThan(0), () => {
+    If(hs.lessThanEqual(-0.2), () => { out.assign(1) })
+      .Else(() => { out.assign(invHermite(hs, -0.2, 5)) })
+  })
+  return out
+})(h)
 
 /** True where a place's direct light is the sun's (terminator.sunLit). */
 export const sunLitNode = (h: N): N => softened(h).greaterThan(SUN_SET_HEIGHT)
