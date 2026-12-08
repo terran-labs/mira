@@ -395,11 +395,14 @@ export function monumentForceAt(
   const m = data.monument
   if (!m || !(strength > 0) || !Number.isFinite(clockSec)) return false
   if (y < m.y - 1.5 || y > m.y + 16 * m.scale) return false
-  const wx = nearestImage(x, m.x, data.size)
-  const wz = nearestImage(z, m.z, data.size)
-  const dx = wx - m.x
-  const dz = wz - m.z
+  const size = data.size, half = size * 0.5
   const activeR = Math.max(4, m.radius * 0.65)
+  let dx = x - m.x
+  if (dx > half || dx < -half) dx = nearestImage(x, m.x, size) - m.x
+  if (dx >= activeR || dx <= -activeR) return false
+  let dz = z - m.z
+  if (dz > half || dz < -half) dz = nearestImage(z, m.z, size) - m.z
+  if (dz >= activeR || dz <= -activeR) return false
   const distSq = dx * dx + dz * dz
   if (distSq >= activeR * activeR) return false
   const dist = Math.sqrt(distSq)

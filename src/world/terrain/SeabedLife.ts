@@ -1659,9 +1659,20 @@ export class SeabedLife implements System {
 
   ventAcceleration(x: number, y: number, z: number): number {
     if (!thermalVents.value || y >= this.builtSea) return 0
-    const size = this.sampler.data.size
-    for (const site of this.sites) {
-      const lift = ventLift(wrapDelta(site.x,x,size), wrapDelta(site.z,z,size), y-site.y, this.builtSea-y)
+    const size = this.sampler.data.size, half = size * 0.5
+    const depth = this.builtSea - y
+    const sites = this.sites
+    for (let i = 0; i < sites.length; i++) {
+      const site = sites[i]
+      const aboveBed = y - site.y
+      if (!(aboveBed > 0 && aboveBed < 12)) continue
+      let dx = site.x - x
+      if (dx > half || dx < -half) dx = wrapDelta(site.x, x, size)
+      if (dx >= 3 || dx <= -3) continue
+      let dz = site.z - z
+      if (dz > half || dz < -half) dz = wrapDelta(site.z, z, size)
+      if (dz >= 3 || dz <= -3) continue
+      const lift = ventLift(dx, dz, aboveBed, depth)
       if (lift) return lift
     }
     return 0
@@ -1679,13 +1690,19 @@ export class SeabedLife implements System {
     const p = body.translation()
     // Kelp grows strictly below builtSea: skip linvel and holdfast scans on dry land or above surface.
     if (p.y > this.builtSea + 1.5) return
-    const v = body.linvel(), size = this.sampler.data.size
+    const size = this.sampler.data.size, half = size * 0.5
+    let v: { x: number; y: number; z: number } | null = null
     for (const plant of this.holdfasts.keys()) {
       if (p.y < plant.y || p.y > plant.y + plant.height + 1) continue
-      const dx = p.x - nearestImage(plant.x, p.x, size), dz = p.z - nearestImage(plant.z, p.z, size)
       const radius = 0.5 * plant.girth
       const maxR = radius + 8
-      if (dx * dx + dz * dz > maxR * maxR) continue
+      let dx = p.x - plant.x
+      if (dx > half || dx < -half) dx = p.x - nearestImage(plant.x, p.x, size)
+      if (dx > maxR || dx < -maxR) continue
+      let dz = p.z - plant.z
+      if (dz > half || dz < -half) dz = p.z - nearestImage(plant.z, p.z, size)
+      if (dz > maxR || dz < -maxR || dx * dx + dz * dz > maxR * maxR) continue
+      if (!v) v = body.linvel()
       const force = vehicleContact(body, SceneryCatalog.kelp.parts.stipes, plant.girth, dx, dz, radius, v.x, v.z, dt)
       if (force) applyContact(body, force)
     }
