@@ -79,10 +79,20 @@ const breathe = (phase: N): N => {
   return unit(sin(p.add(sin(p).mul(0.55))))
 }
 /** A front at `s` moving up `x`: brightest at the front, with a tail fading behind it. */
-const front = (x: N, s: N, tail: number): N => {
-  const fade = hermite(x, s.sub(tail), 1 / tail).toVar()
-  return invHermite(x, s, 20).mul(fade).mul(fade)
-}
+const front = (x: N, s: N, tail: number): N => Fn(() => {
+  const out = float(0).toVar()
+  const d = s.sub(x).toVar()
+  // Leading edge (-0.05 < d < 0) and trailing tail (0 <= d < tail) are disjoint; ~80% of pixels lie outside both.
+  If(d.greaterThan(-0.05).and(d.lessThan(tail)), () => {
+    If(d.lessThan(0), () => {
+      out.assign(hermite(d, -0.05, 20))
+    }).Else(() => {
+      const fade = invHermite(d, 0, 1 / tail).toVar()
+      out.assign(fade.mul(fade))
+    })
+  })
+  return out
+})()
 /** Stirred light is bluer and paler than the organism's own. */
 const stirredColor = (color: N): N => mix(color, vec3(0.42, 0.86, 1.0), 0.55)
 
@@ -511,7 +521,12 @@ export function mineralGlow(o: MineralInputs): N {
         pa.assign(a.mul(TAU * 7))
         fb.assign(b.mul(0.04).add(0.04))
         pb.assign(b.mul(TAU * 11))
-        rise.assign(still(hermite(sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4)), 0.2, 1 / 0.72), 0.35))
+        const sw = sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4)).toVar()
+        const swH = float(0).toVar()
+        If(sw.greaterThan(0.2), () => {
+          If(sw.lessThan(0.92), () => { swH.assign(hermite(sw, 0.2, 1 / 0.72)) }).Else(() => { swH.assign(1) })
+        })
+        rise.assign(still(swH, 0.35))
       })
       const glowLevel = float(0).toVar()
       If(o.vent.lessThan(0.5), () => {
@@ -533,7 +548,12 @@ export function mineralGlow(o: MineralInputs): N {
           const riseDeep = float(0.35).toVar()
           If(bioPulseNode.greaterThan(0.001), () => {
             const t1 = t0.sub(1.1).toVar()
-            riseDeep.assign(still(hermite(sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4)), 0.2, 1 / 0.72), 0.35))
+            const sw1 = sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4)).toVar()
+            const swH1 = float(0).toVar()
+            If(sw1.greaterThan(0.2), () => {
+              If(sw1.lessThan(0.92), () => { swH1.assign(hermite(sw1, 0.2, 1 / 0.72)) }).Else(() => { swH1.assign(1) })
+            })
+            riseDeep.assign(still(swH1, 0.35))
           })
           deepTerm.assign(deep.mul(0.45).mul(swellLevel(riseDeep)))
         })
@@ -749,7 +769,12 @@ export function crystalGlow(o: CrystalInputs): N {
         pa.assign(a.mul(TAU * 7))
         fb.assign(b.mul(0.04).add(0.04))
         pb.assign(b.mul(TAU * 11))
-        rise.assign(still(hermite(sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4)), 0.2, 1 / 0.72), 0.35))
+        const sw = sin(t0.mul(fa).add(pa)).mul(0.6).add(sin(t0.mul(fb).add(pb)).mul(0.4)).toVar()
+        const swH = float(0).toVar()
+        If(sw.greaterThan(0.2), () => {
+          If(sw.lessThan(0.92), () => { swH.assign(hermite(sw, 0.2, 1 / 0.72)) }).Else(() => { swH.assign(1) })
+        })
+        rise.assign(still(swH, 0.35))
       })
       const charge = swellLevel(rise).toVar()
       // The deeper sheet and the waves behind the veins: near the eye only.
@@ -765,7 +790,12 @@ export function crystalGlow(o: CrystalInputs): N {
           const riseDeep = float(0.35).toVar()
           If(bioPulseNode.greaterThan(0.001), () => {
             const t1 = t0.sub(1.1).toVar()
-            riseDeep.assign(still(hermite(sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4)), 0.2, 1 / 0.72), 0.35))
+            const sw1 = sin(t1.mul(fa).add(pa)).mul(0.6).add(sin(t1.mul(fb).add(pb)).mul(0.4)).toVar()
+            const swH1 = float(0).toVar()
+            If(sw1.greaterThan(0.2), () => {
+              If(sw1.lessThan(0.92), () => { swH1.assign(hermite(sw1, 0.2, 1 / 0.72)) }).Else(() => { swH1.assign(1) })
+            })
+            riseDeep.assign(still(swH1, 0.35))
           })
           deepLight.assign(deep.mul(0.45).mul(swellLevel(riseDeep)).mul(near))
         })
@@ -828,7 +858,11 @@ export function veinGlow(o: VeinInputs): N {
     const out = vec3(0).toVar()
     const act = (o.scale ? active.mul(o.scale) : active).toVar()
     If(act.greaterThan(0.001), () => {
-      const drop = hermite(o.across, 1.3, 5).toVar()
+      const drop = float(0).toVar()
+      // ~95% of kelp/seaweed/grass pixels are blades (across <= 1.0 < 1.3): skip droplet Hermite.
+      If(o.across.greaterThan(1.3), () => {
+        If(o.across.lessThan(1.5), () => { drop.assign(hermite(o.across, 1.3, 5)) }).Else(() => { drop.assign(1) })
+      })
       // Check blade midrib before evaluating sap/breathe/bioSwell (8 sin() calls): ~90% of blade
       // pixels lie outside the midrib with drop == 0 and produce zero own light.
       // For single-rib blades (ribs === 1), unit(cos(across * PI)) > 0.93 only for |across| < 0.17,
@@ -952,7 +986,10 @@ export function shoalGlow(o: ShoalInputs): N {
         })
         const signal = still(runPulse, 0.1).toVar()
         // The fins are glass: only the last of the pulse shows, along the tail's trailing edge.
-        const edge = o.fin.mul(hermite(o.tailward, 0.86, 1 / 0.14)).mul(signal.mul(0.5).add(0.03))
+        const edge = float(0).toVar()
+        If(o.fin.greaterThan(0.001).and(o.tailward.greaterThan(0.86)), () => {
+          edge.assign(o.fin.mul(hermite(o.tailward, 0.86, 1 / 0.14)).mul(signal.mul(0.5).add(0.03)))
+        })
         const light = organs.mul(signal.add(0.1)).add(edge).add(body.mul(0.012))
         ownLight.assign(o.color.mul(light).mul(nightVisNode))
       })
@@ -1004,8 +1041,13 @@ export function conduitGlow(o: ConduitInputs): N {
       // an inlay circling the axis is left whole. Parallel cuts on the diagonal read as stripes.
       const q = o.pos.y.add(length(o.pos.xz)).mul(INV_CONDUIT_SEGMENT).toVar()
       const seg = floor(q).toVar(), f = fract(q).toVar()
-      // Since 0.03 < 0.5, smoothstep(0.012, 0.03, f) * (1 - smoothstep(0.97, 0.988, f)) === smoothstep(0.012, 0.03, min(f, 1 - f)).
-      const joint = hermite(min(f, float(1).sub(f)), 0.012, 1 / 0.018).toVar()
+      // Since 0.03 < 0.5, >94% of conduit pixels sit inside the segment (fEdge >= 0.03 -> joint == 1): skip Hermite.
+      const fEdge = min(f, float(1).sub(f)).toVar()
+      const joint = float(1).toVar()
+      If(fEdge.lessThan(0.03), () => {
+        If(fEdge.greaterThan(0.012), () => { joint.assign(hermite(fEdge, 0.012, 1 / 0.018)) })
+          .Else(() => { joint.assign(0) })
+      })
       If(joint.greaterThan(0.001), () => {
         const site = o.site.toVar()
         const pulseVal = float(0.6).toVar()

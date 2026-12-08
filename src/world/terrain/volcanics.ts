@@ -191,8 +191,6 @@ class GeyserPlume {
         blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending,
       })
       material.positionNode = this.origin.add(vec3(angle.cos().mul(rad).add(drift.x), rise, angle.sin().mul(rad).add(drift.y)))
-      const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age)).toVar()
-      material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
 
       // Hoist per-particle colour and life*active fade into one vertex varying, and skip outer corners.
       const hermite = (x: THREE.Node<'float'>, lo: number, invSpan: number): THREE.Node<'float'> => {
@@ -211,23 +209,30 @@ class GeyserPlume {
         return f
       })()
       const active = this.intensity.max(this.telegraph.mul(0.42))
-      const gColor = smoke
-        ? Fn(() => {
-          const c = vec3(0.95, 0.34, 0.08).toVar()
-          If(age.greaterThan(0.05), () => {
-            If(age.lessThan(0.5), () => { c.assign(mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), hermite(age, 0.05, 1 / 0.45))) })
-              .Else(() => { c.assign(vec3(0.22, 0.2, 0.24)) })
-          })
-          return c.mul(this.dim)
-        })()
-        : Fn(() => {
-          const c = vec3(1.1, 0.12, 0.01).toVar()
-          If(age.lessThan(0.72), () => {
-            c.assign(mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), hermite(age, 0, 1 / 0.72)))
-          })
-          return c.mul(this.dim)
-        })()
-      const vCA = vec4(gColor, fade.mul(active).mul(smoke ? 0.24 : 0.56)).toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
+      const gAlpha = fade.mul(active).mul(smoke ? 0.24 : 0.56).toVar()
+      // Collapse faded-out geyser sprites to zero size so invisible instances pay zero fill.
+      const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age)).mul(gAlpha.greaterThan(0.001).select(1, 0)).toVar()
+      material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
+      const vCA = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        If(gAlpha.greaterThan(0.001), () => {
+          if (smoke) {
+            const c = vec3(0.95, 0.34, 0.08).toVar()
+            If(age.greaterThan(0.05), () => {
+              If(age.lessThan(0.5), () => { c.assign(mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), hermite(age, 0.05, 1 / 0.45))) })
+                .Else(() => { c.assign(vec3(0.22, 0.2, 0.24)) })
+            })
+            out.assign(vec4(c.mul(this.dim), gAlpha))
+          } else {
+            const c = vec3(1.1, 0.12, 0.01).toVar()
+            If(age.lessThan(0.72), () => {
+              c.assign(mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), hermite(age, 0, 1 / 0.72)))
+            })
+            out.assign(vec4(c.mul(this.dim), gAlpha))
+          }
+        })
+        return out
+      })().toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
       const disc2 = Fn(() => {
         const out = float(0).toVar()
         const pUv = uv().sub(0.5).toVar()
@@ -670,11 +675,12 @@ export class Volcanics implements System {
       this.apron!.position.set(outer.x, level, outer.z)
     }
     if (sameCam) return
+    const invSize = 1 / size
     for (let i = 0; i < this.meshes.length; i++) {
       const m = this.meshes[i]
       const dmx = m.x - camX, dmz = m.z - camZ
-      const ox = dmx <= half && dmx >= -half ? 0 : nearestImage(m.x, camX, size) - m.x
-      const oz = dmz <= half && dmz >= -half ? 0 : nearestImage(m.z, camZ, size) - m.z
+      const ox = dmx < half && dmx >= -half ? 0 : -size * Math.floor(dmx * invSize + 0.5)
+      const oz = dmz < half && dmz >= -half ? 0 : -size * Math.floor(dmz * invSize + 0.5)
       shiftTo(m.mesh, ox, oz, m.worldUv)
     }
     // Re-adding restarts every vent's particles, so only do it once some vent is an eighth

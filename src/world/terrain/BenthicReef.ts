@@ -21,7 +21,6 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
@@ -794,10 +793,12 @@ export class BenthicReef implements System {
     if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
     this.syncX = px
     this.syncZ = pz
-    const size = this.sampler.data.size
-    for (const c of this.colliders) {
-      const wx = nearestImage(c.x, px, size)
-      const wz = nearestImage(c.z, pz, size)
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i]
+      const relX = c.x - px, relZ = c.z - pz
+      const wx = relX >= -half && relX < half ? c.x : c.x - size * Math.floor(relX * invSize + 0.5)
+      const wz = relZ >= -half && relZ < half ? c.z : c.z - size * Math.floor(relZ * invSize + 0.5)
       if (wx === c.wx && wz === c.wz) continue
       c.wx = wx
       c.wz = wz
