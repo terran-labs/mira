@@ -11,7 +11,10 @@
  *  - Setting `buggy.creepSpeed = 0` restores the full four-wheel brake below `buggy.handbrakeStop`.
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { buggyCreepSpeed, buggyCreepSteerScale, buggyHandbrakeStop } from '../../src/vehicles/buggyParams'
+import { Hovercraft, hoverCreepSpeed } from '../../src/vehicles/Hovercraft'
+import { makeBed } from '../vehicles/harness'
 import { axis, cruise, pos, resetParams, spawn, speed } from '../vehicles/miraScenarios'
 
 afterEach(() => {
@@ -139,5 +142,68 @@ describe('MiraBuggy precision brake + throttle creep (#463)', () => {
     expect(b.brakes).toBe(false)
     expect(axis(b, 0, 1, 0).y).toBeGreaterThan(0.92)
     expect(speed(b)).toBeGreaterThan(buggyHandbrakeStop.value)
+  })
+})
+
+describe('Hovercraft precision brake + throttle creep (#463)', () => {
+  it('creeps smoothly forward and reverse from standstill with tightened yaw authority, while brake-only holds and high-speed brake-drift stays intact', async () => {
+    const target = hoverCreepSpeed.value
+    const bed = await makeBed()
+    const h = bed.add(new Hovercraft(bed.game, bed.terrain, new THREE.Vector3(0, 1.5, 0), 0))
+    h.isLocal = false
+    bed.run(1.2) // settle on repulsor cushion
+
+    // 1. Forward creep from standstill with brake + throttle
+    const startZ = h.body.translation().z
+    h.input.brakes = true
+    h.input.y = 1
+    bed.run(1.5)
+    expect(h.creeping).toBe(true)
+    const vFwd = h.body.linvel()
+    const fwdSpeed = Math.hypot(vFwd.x, vFwd.z)
+    expect(fwdSpeed).toBeGreaterThan(target * 0.6)
+    expect(fwdSpeed).toBeLessThan(target * 1.35)
+    expect(h.body.translation().z).toBeLessThan(startZ - 2)
+
+    // 2. Tightened yaw turn authority while creeping (boosted turn rate > plain turn rate)
+    h.input.x = 1
+    bed.run(0.8)
+    const creepYaw = Math.abs(h.body.angvel().y)
+    h.input.brakes = false
+    bed.run(0.8)
+    const normalYaw = Math.abs(h.body.angvel().y)
+    expect(creepYaw).toBeGreaterThan(normalYaw * 1.25)
+
+    // 3. Brake alone stops cleanly without reversing or creeping
+    h.input.x = 0
+    h.input.y = 0
+    h.input.brakes = true
+    bed.run(1.5)
+    expect(h.creeping).toBe(false)
+    const vStop = h.body.linvel()
+    expect(Math.hypot(vStop.x, vStop.z)).toBeLessThan(0.5)
+
+    // 4. Reverse creep from standstill
+    const beforeRevZ = h.body.translation().z
+    h.input.y = -1
+    h.input.brakes = true
+    bed.run(1.5)
+    expect(h.creeping).toBe(true)
+    const vRev = h.body.linvel()
+    const revSpeed = Math.hypot(vRev.x, vRev.z)
+    expect(revSpeed).toBeGreaterThan(target * 0.6)
+    expect(revSpeed).toBeLessThan(target * 1.35)
+    expect(Math.hypot(h.body.translation().x, h.body.translation().z - beforeRevZ)).toBeGreaterThan(1.5)
+
+    // 5. High-speed brake-drift does NOT enter creep mode
+    h.input.brakes = false
+    h.input.y = 1
+    bed.run(3.5)
+    h.input.brakes = true
+    h.input.x = 1
+    bed.run(0.25)
+    expect(h.creeping).toBe(false)
+    const vFast = h.body.linvel()
+    expect(Math.hypot(vFast.x, vFast.z)).toBeGreaterThan(6)
   })
 })
