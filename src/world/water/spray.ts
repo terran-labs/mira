@@ -147,38 +147,64 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const toCamera = cameraPosition.sub(centre).toVar()
   const toCamSq = max(dot(toCamera, toCamera), 1e-8).toVar(), invDist = inverseSqrt(toCamSq).toVar()
   const distance = toCamSq.mul(invDist).toVar(), view = toCamera.mul(invDist).toVar()
-  // Never thinner than about a pixel and a half at 720p; a widened drop is fainter in proportion,
-  // so distant spray adds up to a haze instead of vanishing or turning into chalk.
-  const radius = size.max(distance.mul(.0014)).toVar()
-  const invRad = float(1).div(radius.max(1e-4)).toVar(), cover = size.mul(invRad)
-  const across = velocity.sub(view.mul(dot(velocity, view))).toVar()
-  const speedSq = dot(across, across).toVar()
-  const invSpeed = inverseSqrt(max(speedSq, 1e-8)).toVar(), speed = speedSq.mul(invSpeed)
-  const axis = select(speedSq.greaterThan(.0025), across.mul(invSpeed), normalize(cross(view, vec3(1, 0, 0)).add(vec3(0, 1e-4, 0)))).toVar()
-  const side = cross(axis, view)
-  // Proportional motion blur so drops read as crisp spray beads and droplets, never glass needles.
-  const maxHalf = select(wisp, radius.mul(1.85), radius.mul(2.4))
-  const half = select(mist, radius, radius.add(speed.mul(.0042).mul(stretch)).min(maxHalf)).toVar()
+  const minDist = select(mist, float(4.0), select(wisp, float(3.0), float(1.5)))
+  const rawVertAlpha = select(mist, b.w.sub(2), select(wisp, b.w.sub(4), b.w))
+  const activeVert = distance.greaterThan(minDist).and(rawVertAlpha.greaterThan(0.001)).toVar()
   const q = uv().mul(2).sub(1).toVar()
+  // Collapse camera-clipped (mist <= 4 m, wisp <= 3 m, droplet <= 1.5 m) and faded quads to a zero-area
+  // point in the vertex stage so close-up splashes skip basis cross/normalize/cos/sin and rasterize zero pixels.
+  const vertPosHalf = Fn(() => {
+    const out = vec4(centre, float(0)).toVar()
+    If(activeVert, () => {
+      // Never thinner than about a pixel and a half at 720p; a widened drop is fainter in proportion,
+      // so distant spray adds up to a haze instead of vanishing or turning into chalk.
+      const radius = size.max(distance.mul(.0014)).toVar()
+      const across = velocity.sub(view.mul(dot(velocity, view))).toVar()
+      const speedSq = dot(across, across).toVar()
+      const invSpeed = inverseSqrt(max(speedSq, 1e-8)).toVar(), speed = speedSq.mul(invSpeed)
+      const axis = select(speedSq.greaterThan(.0025), across.mul(invSpeed), normalize(cross(view, vec3(1, 0, 0)).add(vec3(0, 1e-4, 0)))).toVar()
+      const side = cross(axis, view)
+      // Proportional motion blur so drops read as crisp spray beads and droplets, never glass needles.
+      const maxHalf = select(wisp, radius.mul(1.85), radius.mul(2.4))
+      const half = select(mist, radius, radius.add(speed.mul(.0042).mul(stretch)).min(maxHalf)).toVar()
+      out.assign(vec4(centre.add(side.mul(q.x.mul(radius))).add(axis.mul(q.y.mul(half).sub(half.sub(radius)))), half))
+    })
+    return out
+  })().toVar()
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
-  m.positionNode = centre.add(side.mul(q.x.mul(radius))).add(axis.mul(q.y.mul(half).sub(half.sub(radius))))
+  m.positionNode = vertPosHalf.xyz
   // Pack cover, distance, and rotated UV into one vec4 varying (dropping unused radius/half)
   // and affine shape/ahead/invLen into a second vec4 varying.
-  const ang = seed.mul(6.2831853).toVar(), ca = cos(ang).toVar(), sa = sin(ang).toVar()
-  const vGeomRQ = vec4(cover, distance, q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))).toVarying('vSprayGeomRQ')
+  const vGeomRQ = Fn(() => {
+    const out = vec4(0, distance, 0, 0).toVar()
+    If(activeVert, () => {
+      const radius = size.max(distance.mul(.0014))
+      const cover = size.div(radius.max(1e-4))
+      const ang = seed.mul(6.2831853).toVar(), ca = cos(ang), sa = sin(ang)
+      out.assign(vec4(cover, distance, q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))))
+    })
+    return out
+  })().toVarying('vSprayGeomRQ')
   const vCover = vGeomRQ.x, vDist = vGeomRQ.y, vRQ = vGeomRQ.zw
-  const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3).toVar()
-  const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
   const vShape = Fn(() => {
-    const bd = float(0).toVar()
-    If(size.greaterThan(0.05), () => {
-      If(size.lessThan(0.14), () => { bd.assign(hermite(size, 0.05, 1 / 0.09)) }).Else(() => { bd.assign(1) })
+    const out = vec4(0, 0, 1, 0).toVar()
+    If(activeVert, () => {
+      const radius = size.max(distance.mul(.0014)).toVar()
+      const invRad = float(1).div(radius.max(1e-4)).toVar()
+      const half = vertPosHalf.w
+      const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3).toVar()
+      const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
+      const bd = float(0).toVar()
+      If(size.greaterThan(0.05), () => {
+        If(size.lessThan(0.14), () => { bd.assign(hermite(size, 0.05, 1 / 0.09)) }).Else(() => { bd.assign(1) })
+      })
+      const sm = float(0).toVar()
+      If(lenVert.greaterThan(1.3), () => {
+        If(lenVert.lessThan(3.0), () => { sm.assign(hermite(lenVert, 1.3, 1 / 1.7)) }).Else(() => { sm.assign(1) })
+      })
+      out.assign(vec4(bd, sm, float(1).div(lenVert), aheadVert))
     })
-    const sm = float(0).toVar()
-    If(lenVert.greaterThan(1.3), () => {
-      If(lenVert.lessThan(3.0), () => { sm.assign(hermite(lenVert, 1.3, 1 / 1.7)) }).Else(() => { sm.assign(1) })
-    })
-    return vec4(bd, sm, float(1).div(lenVert), aheadVert)
+    return out
   })().toVarying('vSprayShape')
   const bigDrop = vShape.x, vStretchMix = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
 
@@ -321,9 +347,13 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             })
           }
           const bead = core.mul(tailFade).mul(mix(float(1), fine.mul(.5).add(.65), vStretchMix)).toVar()
-          const nearDrop = hermite(vDist, 1.5, 1 / 3.0).toVar()
+          const nearDrop = float(1).toVar()
+          If(vDist.lessThan(4.5), () => { nearDrop.assign(hermite(vDist, 1.5, 1 / 3.0)) })
           if (lava) {
-            const nearFactor = mix(nearDrop, hermite(vDist, 3.0, 1 / 4.5), big)
+            const nearFactor = float(nearDrop).toVar()
+            If(big.greaterThan(0.001).and(vDist.lessThan(7.5)), () => {
+              nearFactor.assign(mix(nearDrop, hermite(vDist, 3.0, 1 / 4.5), big))
+            })
             const alpha = rawAlpha.mul(nearFactor)
             const heat = rawAlpha.clamp(0, 1).toVar()
             const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), hermite(heat, 0.15, 1 / 0.45))
@@ -358,7 +388,9 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
               })
               col.assign(mix(baseCol, wispLit, big))
               op.assign(mix(baseOp, wispAlpha, big))
-              nearFactor.assign(mix(nearDrop, hermite(vDist, 3.0, 1 / 4.5), big))
+              If(vDist.lessThan(7.5), () => {
+                nearFactor.assign(mix(nearDrop, hermite(vDist, 3.0, 1 / 4.5), big))
+              })
             })
             out.assign(vec4(col, op.mul(rawAlpha).mul(nearFactor)))
           }
@@ -404,7 +436,11 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   m.positionNode = select(ringRaw, disc, strip)
   // Hoist per-instance kindLenSq (avoids both vertex and fragment sqrt on S.xy), fade, age, and blanket to vertex varying.
   const fadeRaw = select(ringRaw, L.x, mix(L.x, L.y, t)), ageRaw = select(ringRaw, L.w, mix(L.z, L.w, t)).toVar()
-  const blanketRaw = invHermite(ageRaw, 0, 1 / 0.22)
+  const blanketRaw = Fn(() => {
+    const out = float(0).toVar()
+    If(ageRaw.lessThan(0.22), () => { out.assign(invHermite(ageRaw, 0, 1 / 0.22)) })
+    return out
+  })()
   const vFoam = vec4(kindLenSqRaw, fadeRaw, ageRaw, blanketRaw).toVarying('vFoam')
   const kindLenSq = vFoam.x, fade = vFoam.y, age = vFoam.z, blanket = vFoam.w
   const ring = kindLenSq.lessThan(.25)
