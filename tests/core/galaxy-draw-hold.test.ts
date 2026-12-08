@@ -300,7 +300,11 @@ it.each([true, false])('prepares every bot pose on the reachable reduced target 
       return geometryAvailable
     },
   }
-  const arrivals = vi.fn((_level: number, draw: () => void) => { if (reduced) renders.push('arrivals'); draw() })
+  const arrivals = vi.fn((draw: () => void, destination?: number) => {
+    expect(destination).toBeUndefined()
+    if (reduced) renders.push('arrivals')
+    draw()
+  })
   game.systems = [{ drawReliefEffects: arrivals, drawReliefFleet(all: boolean, submit: (roots: Mesh[]) => void) {
     expect(all).toBe(true)
     submit([vehicle]); submit([vehicle]); submit([vehicle])
@@ -339,7 +343,8 @@ it('draws near actors and their real arrival on current terrain before a distant
       phases.push('far')
       throw new Error('distant pose delayed')
     },
-    drawReliefEffects(_level: number, draw: () => void) {
+    drawReliefEffects(draw: () => void, destination?: number) {
+      expect(destination).toBeUndefined()
       arrival = true
       try { draw() } finally { arrival = false }
     },

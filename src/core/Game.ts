@@ -92,8 +92,8 @@ export interface System {
   drawCoveredMinimal?(draw: () => void): void
   /** Submit registered equipment geometry on an alternate covered render target. */
   drawCoveredGear?(draw: () => void): void
-  /** Expose arrivals and departures on the destination quality level. */
-  drawReliefEffects?(level: number, draw: () => void): void
+  /** Expose the live arrival materials, or the materials of a different quality preset. */
+  drawReliefEffects?(draw: () => void, destination?: QualityLevel): void
   /** Submit each synchronized pose with the real bot roots attached for that draw. */
   drawReliefFleet?(allLooks: boolean, draw: (roots: readonly THREE.Object3D[]) => void): void
   /** After a climb outside play: draw every distance look of the parked bot models, unseen, around `draw`. */
@@ -1384,22 +1384,20 @@ export class Game {
     const effects = this.systems.find(system => system.drawReliefEffects)
     const gear = this.systems.find(system => system.drawCoveredGear)
     const withGear = (submit: () => void) => gear?.drawCoveredGear ? gear.drawCoveredGear(submit) : submit()
-    const drawFleet = (level: number, allLooks: boolean, submit: () => void, nextPose?: (roots: readonly THREE.Object3D[]) => void) => {
-      if (!bots?.drawReliefFleet) return submit()
+    const withArrivals = (submit: () => void, destination?: QualityLevel) => {
+      if (effects?.drawReliefEffects) effects.drawReliefEffects(submit, destination)
+      else submit()
+    }
+    const drawFleet = (destination: QualityLevel | undefined, allLooks: boolean, submit: () => void, nextPose?: (roots: readonly THREE.Object3D[]) => void) => {
+      if (!bots?.drawReliefFleet) return withArrivals(submit, destination)
       let firstPose = true
       bots.drawReliefFleet(allLooks, roots => {
         if (firstPose) {
           firstPose = false
-          if (effects?.drawReliefEffects) effects.drawReliefEffects(level, submit)
-          else submit()
+          withArrivals(submit, destination)
         } else if (nextPose) nextPose(roots)
         else submit()
       })
-    }
-    const withArrivals = (submit: () => void) => {
-      const level = this.quality?.governor?.level
-      if (level !== undefined && effects?.drawReliefEffects) effects.drawReliefEffects(level, submit)
-      else submit()
     }
     const warmCurrentWorld = async () => {
       if (discover) {
@@ -1448,7 +1446,7 @@ export class Game {
             progress?.()
           }
           await chain.warmCovered({ yieldFrame, draw: () => withGear(() =>
-            drawFleet(shed.level, true, fullDraw, chain.drawCoveredVehicle ? nextPose : undefined)) }, shed)
+            drawFleet(undefined, true, fullDraw, chain.drawCoveredVehicle ? nextPose : undefined)) }, shed)
         }
       }
       const warm: CoveredWarm = {
@@ -1488,7 +1486,7 @@ export class Game {
         let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
         if (entryLevel <= 3) {
           const playerDraw = submit
-          submit = () => drawFleet(Number(preset.value('gfx.level')), level === 0 && this.backend === 'webgpu', playerDraw)
+          submit = () => drawFleet(level, level === 0 && this.backend === 'webgpu', playerDraw)
         }
         if (level === 0) {
           for (const system of this.systems) {

@@ -292,6 +292,26 @@ describe('preparing every look ahead',()=>{
 })
 
 describe('arrival level',()=>{
+  it('warms the same volume materials a real arrival uses at the destination preset',async()=>{
+    const {params}=await import('../../shared/params')
+    const before=params.get('gfx.quality')!.value
+    const h=harness(), m=new Materialize(h.game,h.terrain)
+    const materials=()=>Array.from(m.precompileFirstMeshes(),mesh=>mesh.material)
+    try{
+      for(const destination of [0,1,2,3,4,5] as const){
+        params.set('gfx.quality',destination<3?5:2)
+        const active=materials()
+        let covered:typeof active=[]
+        m.drawReliefEffects(()=>{covered=materials()},destination)
+        expect(materials()).toEqual(active)
+        params.set('gfx.quality',destination)
+        const live=materials()
+        expect(live.length).toBeGreaterThan(0)
+        live.forEach((material,i)=>expect(covered[i]).toBe(material))
+        m.drawReliefEffects(()=>materials().forEach((material,i)=>expect(material).toBe(live[i])))
+      }
+    }finally{m.dispose();h.world.free();params.set('gfx.quality',before)}
+  })
   it('never builds the full arrival on a touch device',async()=>{
     const {arrivalLevel}=await import('../../src/vehicles/effects/Materialize')
     const {params}=await import('../../shared/params')
@@ -301,6 +321,7 @@ describe('arrival level',()=>{
       expect(arrivalLevel(true)).toBe(1);expect(arrivalLevel(false)).toBe(2)
       params.set('gfx.level',0)
       expect(arrivalLevel(true)).toBe(0)
+      expect(arrivalLevel(true,2)).toBe(1)
     }finally{params.set('gfx.level',before)}
   })
 })
