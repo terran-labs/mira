@@ -742,3 +742,13 @@ export const aerialMie = defineParam<number>({
   id: 'weather.aerialMie', label: 'Aerial perspective: sunward haze', group: 'Weather', scope: 'world',
   default: 0.9, min: 0, max: 3, step: 0.05,
 })
+
+/**
+ * Rock that keeps its ledges and crags out to 1,200 m, and glossy ground whose highlights do not
+ * sparkle (issue 431, src/world/terrain/macroRelief.ts). 0 is the shipped ground, exactly. One
+ * uniform: a change builds nothing.
+ */
+export const terrainMacroNormalsAA = defineParam<number>({
+  id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
+  group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
