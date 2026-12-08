@@ -25,7 +25,7 @@ import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import {
-  Fn, If, abs, acos, add, cameraPosition, clamp, cos, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
+  Fn, If, abs, acos, add, cameraPosition, clamp, context, cos, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
@@ -429,6 +429,9 @@ export class AlienSkyMesh extends Mesh {
 
   constructor() {
     const material = new NodeMaterial()
+    // The dome emits sky radiance. Surface AO would sample the beauty pass's
+    // screen texture even though the unlit output never reads ambient occlusion.
+    material.contextNode = context({ getAO: () => null })
     super(new BoxGeometry(1, 1, 1), material)
 
     this.orbitMap.colorSpace = SRGBColorSpace
