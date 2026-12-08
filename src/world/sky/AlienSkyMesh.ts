@@ -824,9 +824,12 @@ export class AlienSkyMesh extends Mesh {
           })
           // Moon disc opposite the sun, so the moonlight direction has a visible source (skip when celestial moons active).
           If(stars.greaterThan(0.0).and(this.celestialEnabled.lessThan(0.5)), () => {
-            const moonCos = dot(direction, sunDir.negate())
-            const moon = hermite(moonCos, 0.99985, 1 / 0.00007)
-            texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex))
+            const moonCos = dot(direction, sunDir.negate()).toVar()
+            // Moon disc spans moonCos > 0.99985 (<0.01% of night sky): skip Hermite on the rest.
+            If(moonCos.greaterThan(0.99985), () => {
+              const moon = hermite(moonCos, 0.99985, 1 / 0.00007)
+              texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex))
+            })
           })
         })
       })
@@ -842,7 +845,10 @@ export class AlienSkyMesh extends Mesh {
             const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001).toVar()
             // Skip limb smoothstep (division + Hermite) on >99% of sky pixels outside the moon disc.
             If(skyNeed.and(along.greaterThan(0)).and(distance.lessThan(disk.w.add(aa))), () => {
-              const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance)).toVar()
+              const limb = float(1).toVar()
+              If(distance.greaterThan(disk.w.sub(aa)), () => {
+                limb.assign(float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance)))
+              })
               // By day a body is paled by the lit air in front of it (sunTerms.w). With sky.orbitalTerminator that is
               // the air this ray crosses, none above it, and the planet's sphere alone hides a body (`open` below).
               const visibility = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w))
@@ -854,11 +860,22 @@ export class AlienSkyMesh extends Mesh {
               const fine = field(n.zxy.mul(12.7).add(coarse.mul(0.7))).toVar()
               const terrain = coarse.add(fine.mul(0.34)).toVar()
               const color = slot.color as N
-              const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1))
-              const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
-              const globe = mix(vec3(0.035, 0.17, 0.34), land, hermite(terrain, -0.1, 1 / 0.22))
-              const clouds = hermite(fine.add(sin(n.y.mul(19).add(coarse)).mul(0.58)), 0.58, 1 / 0.84)
-              const albedo = mix(lunar, mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85)), color.w)
+              // color.w is a uniform (0 lunar rock, 1 terrestrial globe): skip the unused surface branch and cloud sin().
+              const albedo = vec3(0).toVar()
+              If(color.w.lessThan(0.001), () => {
+                albedo.assign(mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1)))
+              }).Else(() => {
+                const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
+                const globe = mix(vec3(0.035, 0.17, 0.34), land, hermite(terrain, -0.1, 1 / 0.22))
+                const clouds = hermite(fine.add(sin(n.y.mul(19).add(coarse)).mul(0.58)), 0.58, 1 / 0.84)
+                const globeLit = mix(globe, vec3(0.9, 0.93, 1), clouds.mul(0.85))
+                If(color.w.greaterThan(0.999), () => {
+                  albedo.assign(globeLit)
+                }).Else(() => {
+                  const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1))
+                  albedo.assign(mix(lunar, globeLit, color.w))
+                })
+              })
               const lit = max(dot(n, slot.light), 0).toVar()
               const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1)).toVar()
               const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(color.w)

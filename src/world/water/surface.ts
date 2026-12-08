@@ -1012,21 +1012,29 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     // Where water breaks. A change of slope along the river: lips, steps, the foot of a fall.
     // A steep chute, the steeper the whiter: a fall (more than one in one) is nearly all white.
     // Shallow fast water, a little: the Froude number v / sqrt(g d) well past 1, where it tears.
-    const froude = flowSpeed.mul(inverseSqrt(max(depth, 0.05).mul(9.81)))
-    const breaking = max(max(churn, hermite(steep, 0.3, 1.25).mul(0.85)), hermite(froude, 2, 0.5).mul(hermite(depth, 0.15, 1 / 0.45)).mul(0.3))
     const white = Fn(() => {
       const w = float(0).toVar()
       // Still water does not break: the white goes as the river settles.
-      const brk = breaking.mul(float(1).sub(settle)).toVar()
+      // Defer froude inverseSqrt and breaking Hermites until the river is actually flowing and above 5 cm deep.
       const d = depth.toVar()
-      If(faceDirection.greaterThan(0).and(brk.greaterThan(0.002)).and(d.greaterThan(0.05)), () => {
-        const ridge = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); const r2 = r.mul(r).toVar(); return r2.mul(r2) }
-        const along = uv().y.sub(time.mul(flowSpeed)).toVar()
-        const lace = max(
-          ridge(mx_noise_float(vec3(uv().x.mul(1.2), along.mul(0.08), drift.mul(0.3)))),
-          ridge(mx_noise_float(vec3(uv().x.mul(3.3), along.mul(0.2).sub(time.mul(0.3)), drift.mul(0.5).add(9)))).mul(0.85),
-        )
-        w.assign(smoothstep(float(0.62).sub(brk.mul(0.5)), float(0.85).sub(brk.mul(0.35)), lace).mul(brk.min(1)).mul(hermite(d, 0.05, 4)))
+      If(faceDirection.greaterThan(0).and(settle.lessThan(0.998)).and(d.greaterThan(0.05)), () => {
+        const froude = flowSpeed.mul(inverseSqrt(d.mul(9.81)))
+        const breaking = max(max(churn, hermite(steep, 0.3, 1.25).mul(0.85)), hermite(froude, 2, 0.5).mul(hermite(d, 0.15, 1 / 0.45)).mul(0.3))
+        const brk = breaking.mul(float(1).sub(settle)).toVar()
+        If(brk.greaterThan(0.002), () => {
+          const ridge = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); const r2 = r.mul(r).toVar(); return r2.mul(r2) }
+          const along = uv().y.sub(time.mul(flowSpeed)).toVar()
+          const lace = max(
+            ridge(mx_noise_float(vec3(uv().x.mul(1.2), along.mul(0.08), drift.mul(0.3)))),
+            ridge(mx_noise_float(vec3(uv().x.mul(3.3), along.mul(0.2).sub(time.mul(0.3)), drift.mul(0.5).add(9)))).mul(0.85),
+          ).toVar()
+          const laceLo = float(0.62).sub(brk.mul(0.5)).toVar()
+          If(lace.greaterThan(laceLo), () => {
+            const dFade = float(1).toVar()
+            If(d.lessThan(0.3), () => { dFade.assign(hermite(d, 0.05, 4)) })
+            w.assign(smoothstep(laceLo, float(0.85).sub(brk.mul(0.35)), lace).mul(brk.min(1)).mul(dFade))
+          })
+        })
       })
       return w
     })()

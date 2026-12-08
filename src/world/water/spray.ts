@@ -427,18 +427,28 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
           }).Else(() => {
             const thick = mix(float(.26), float(.09), age.clamp(0, 1)).mul(around.mul(.8).add(.6)).toVar()
             const centreR = float(.8)
-            const band = float(1).sub(smoothstep(thick.mul(.2), thick, rr.sub(centreR).abs())).toVar()
-            const outerEdge = centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))).toVar()
-            const outerGone = hermite(rr, outerEdge, 1 / 0.12)
-            const bandMask = band.mul(float(1).sub(outerGone)).toVar()
+            const ringOff = rr.sub(centreR).abs().toVar()
             const ringFoam = float(0).toVar()
-            // Skip flecks FBM on the empty inner hole and outside the ring annulus (~65% of circle).
-            If(bandMask.greaterThan(0.001), () => {
-              const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5).toVar()
-              const arcs = hermite(around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)), 0.4, 1 / 0.18)
-              ringFoam.assign(bandMask.mul(arcs).mul(flecks.mul(.6).add(.55)))
+            // Skip smoothstep division, outerEdge Hermite, and flecks FBM outside the ring annulus (~65% of circle).
+            If(ringOff.lessThan(thick), () => {
+              const band = float(1).toVar()
+              If(ringOff.greaterThan(thick.mul(.2)), () => {
+                band.assign(float(1).sub(smoothstep(thick.mul(.2), thick, ringOff)))
+              })
+              const outerEdge = centreR.add(thick.mul(float(1).sub(age.mul(1.3)).max(-1))).toVar()
+              const outerGone = float(0).toVar()
+              If(rr.greaterThan(outerEdge), () => { outerGone.assign(hermite(rr, outerEdge, 1 / 0.12)) })
+              const bandMask = band.mul(float(1).sub(outerGone)).toVar()
+              If(bandMask.greaterThan(0.001), () => {
+                const flecks = mx_fractal_noise_float(vec3(q.x.mul(7), q.y.mul(7), A.x.sub(A.z).mul(.11).add(7)), octaves, 2, .5).mul(.5).add(.5).toVar()
+                const arcs = hermite(around.mul(.55).add(flecks.mul(.55)).sub(age.mul(.25)), 0.4, 1 / 0.18)
+                ringFoam.assign(bandMask.mul(arcs).mul(flecks.mul(.6).add(.55)))
+              })
             })
-            const inside = invHermite(rr, 0.3, 1 / 0.45).mul(invHermite(age, 0, 1 / 0.35)).mul(.12)
+            const inside = float(0).toVar()
+            If(age.lessThan(0.35).and(rr.lessThan(0.75)), () => {
+              inside.assign(invHermite(rr, 0.3, 1 / 0.45).mul(invHermite(age, 0, 1 / 0.35)).mul(.12))
+            })
             opacity.assign(ringFoam.add(inside))
             lift.assign(ringFoam.mul(.12).add(1))
             // Lace only tints visible pixels; skip its 3D FBM wherever the ring is transparent.
@@ -446,7 +456,9 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
               lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
             })
           })
-          alpha.assign(opacity.mul(invHermite(qLen, 0.92, 1 / 0.08)).mul(fade).clamp(0, 1))
+          const rimMask = float(1).toVar()
+          If(qLen.greaterThan(0.92), () => { rimMask.assign(invHermite(qLen, 0.92, 1 / 0.08)) })
+          alpha.assign(opacity.mul(rimMask).mul(fade).clamp(0, 1))
         })
       }).Else(() => {
         // Along the strip in metres, across it in its own proportions: patches spread as it widens.
