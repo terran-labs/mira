@@ -351,11 +351,11 @@ export function cloudVolume(
         const sunDirect = lightHere.mul(directScale).toVar()
         const ambTerm = ambient.mul(ambWeight).mul(here.ambient).toVar()
         const hasSun = max(lightHere.r, max(lightHere.g, lightHere.b)).greaterThan(0.001).toVar()
-        const invEnd = float(1).div(end.max(1)).toVar()
+        const invEnd = air ? float(1).div(end.max(1)).toVar() : null
         const stepVec = direction.mul(step).toVar()
         const distance = start.add(jitter.mul(step)).toVar()
-        const tFrac = distance.mul(invEnd).toVar()
-        const tStep = step.mul(invEnd).toVar()
+        const tFrac = air && invEnd ? distance.mul(invEnd).toVar() : null
+        const tStep = air && invEnd ? step.mul(invEnd).toVar() : null
         const point = origin.add(direction.mul(distance)).toVar()
         Loop(marchSteps, () => {
           If(transmission.lessThan(0.01), () => { Break() })
@@ -375,8 +375,8 @@ export function cloudVolume(
             })
             const alpha = float(1).sub(exp(rho.mul(negStepK))).toVar()
             const shaded = illumination.toVar()
-            if (air) {
-              If(hasHaze, () => {
+            if (air && tFrac) {
+              If(hasHaze.and(column.greaterThan(1e-6)), () => {
                 const haze = skyHazeAmount(column, tFrac).mul(band)
                 shaded.assign(mix(illumination, hazeColour, haze))
               })
@@ -384,7 +384,7 @@ export function cloudVolume(
             radiance.addAssign(shaded.mul(alpha).mul(transmission))
             transmission.mulAssign(float(1).sub(alpha))
           })
-          tFrac.addAssign(tStep)
+          if (tFrac && tStep) tFrac.addAssign(tStep)
           point.addAssign(stepVec)
         })
       })
