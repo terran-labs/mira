@@ -398,7 +398,7 @@ export class AlienSkyMesh extends Mesh {
   private mapKey?: string
 
   updateOrbitMap(terrain: Terrain, x: number, z: number): void {
-    this.orbitTile.value.set(x, z, terrain.size)
+    this.orbitTile.value.set(x, z, 1 / Math.max(1, terrain.size))
     const key = terrain.mapColourKey?.()
     if (!terrain.mapColourAt || key === this.mapKey) return
     this.mapKey = key
@@ -611,7 +611,7 @@ export class AlienSkyMesh extends Mesh {
       // The planet's shell of air (sky.planetaryAtmo): only evaluate Preetham skyScatter when
       // atmoOn is off, skipping redundant Preetham pow/exp work on every sky pixel in planetary mode.
       const limb = atmoU.light.z as N
-      const skyY = select(atmoOn, direction.y.add(limb).div(limb.add(1.0)), direction.y).toVar() as N
+      const skyY = select(atmoOn, direction.y.add(limb).mul(atmoU.derived3.x), direction.y).toVar() as N
       const air = float(1.0).toVar() as N, open = float(1.0).toVar() as N
       const raysStrength = (this.rays.strength as N).mul(this.raysOn).toVar()
       const sundiscColor = vec3(0.0).toVar() as N
@@ -741,20 +741,19 @@ export class AlienSkyMesh extends Mesh {
         // The planet itself, behind the terrain: what the sky's reflection and any gap see.
         If(atmoOn.and(open.lessThan(0.5)), () => {
           const radius = atmoU.shape.x as N
-          const altitude = atmoU.shape.z as N
-          const centerDistance = radius.add(altitude).toVar()
+          const centerDistance = atmoU.derived.y as N
           const impact = centerDistance.mul(length(direction.xz)).toVar()
           const chord = sqrt(max(0, radius.sub(impact).mul(radius.add(impact))))
           const hit = direction.y.negate().mul(centerDistance).sub(chord)
-          const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).div(radius).toVar() as N
+          const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).mul(atmoU.derived3.z).toVar() as N
           // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile.
           const arc = acos(clamp(normal.y, -1, 1)).mul(radius)
           const tile = this.orbitTile as N
           const offset = normal.xz.mul(arc.mul(inverseSqrt(max(dot(normal.xz, normal.xz), 1e-12))))
-          const uv = tile.xy.add(offset).mul(float(1.0).div(max(1, tile.z))).add(0.5)
+          const uv = tile.xy.add(offset).mul(tile.z).add(0.5)
           const surface = orbitTexture.sample(uv).level(float(0)).rgb
           const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
-          const blend = hermite(altitude.div(atmoU.shape.y), 0.1, 1 / 0.9)
+          const blend = atmoU.derived3.w as N
           texColor.addAssign(mix(atmoU.ground, surface.mul(daylight), blend).mul(Fex))
         })
 
@@ -1059,7 +1058,7 @@ export class AlienSkyMesh extends Mesh {
             // The band is haze in the planet's air. A ray that crosses none of that air has none of it:
             // from high up it stood across black space at the level of the eye and swallowed the sun
             // there (the owner, 5 December 2026). With sky.orbitalTerminator it thins with the air crossed.
-            const hazeAir = select(terminatorOn, min(air.div(max(atmoU.extra.w, 1e-3)), 1.0), 1.0)
+            const hazeAir = select(terminatorOn, min(air.mul(atmoU.derived3.y), 1.0), 1.0)
             texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir)))
           })
         })

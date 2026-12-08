@@ -14,7 +14,7 @@ import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, a
 type N = any // TSL node
 
 const shapeValue = new Vector4(), lightValue = new Vector4(), extraValue = new Vector4()
-const derivedValue = new Vector4(), derived2Value = new Vector4()
+const derivedValue = new Vector4(), derived2Value = new Vector4(), derived3Value = new Vector4()
 const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3()
 const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 
@@ -24,6 +24,7 @@ const LUT_MAX_TEXEL = 1 - LUT_HALF_TEXEL
 const LUT_SUN_SCALE = (ATMO_LUT_SIZE - 1) / (2 * ATMO_LUT_SIZE)
 let lastDerivedR = NaN, lastDerivedH = NaN, lastDerivedAlt = NaN
 let lastDerived2R = NaN, lastDerived2H = NaN, lastDerived2Cloud = NaN
+let lastDerived3R = NaN, lastDerived3H = NaN, lastDerived3Alt = NaN, lastDerived3Limb = NaN, lastDerived3Air = NaN
 
 export const atmoU = {
   /** (planet radius, shell height, camera altitude, gate). */
@@ -52,6 +53,17 @@ export const atmoU = {
       derived2Value.set(-invH / RAYLEIGH_SCALE_SHARE, invH * LUT_SCALE, shell, 1 / Math.max(1e-6, shell))
     }
     return derived2Value
+  }),
+  /** Precomputed per-render (1 / (limb + 1), 1 / max(planetAir, 1e-3), 1 / R, orbit-surface blend). */
+  derived3: liveU(derived3Value, () => {
+    const r = atmoLive.radius, h = atmoLive.height, alt = atmoLive.altitude
+    const limb = atmoLive.limb, air = atmoLive.planetAir
+    if (r !== lastDerived3R || h !== lastDerived3H || alt !== lastDerived3Alt || limb !== lastDerived3Limb || air !== lastDerived3Air) {
+      lastDerived3R = r; lastDerived3H = h; lastDerived3Alt = alt; lastDerived3Limb = limb; lastDerived3Air = air
+      const t = Math.max(0, Math.min(1, (alt / Math.max(1e-6, h) - 0.1) / 0.9))
+      derived3Value.set(1 / (limb + 1), 1 / Math.max(air, 1e-3), 1 / Math.max(1e-6, r), t * t * (3 - 2 * t))
+    }
+    return derived3Value
   }),
   tauR: liveU(tauRValue, () => tauRValue.set(atmoLive.tauR[0], atmoLive.tauR[1], atmoLive.tauR[2])),
   tauM: liveU(tauMValue, () => tauMValue.set(atmoLive.tauM[0], atmoLive.tauM[1], atmoLive.tauM[2])),
