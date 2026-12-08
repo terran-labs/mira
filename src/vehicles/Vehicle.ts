@@ -256,7 +256,7 @@ export abstract class Vehicle implements System {
     position: THREE.Vector3,
     heading = 0,
   ) {
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading)
+    const q = tmpQuat.setFromAxisAngle(UP_AXIS, heading)
     this.body = game.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(position.x, position.y, position.z)
@@ -981,7 +981,8 @@ export class PlaceholderVehicle extends Vehicle {
 
   protected applyForces(_dt: number): void {
     const q = this.body.rotation()
-    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w))
+    tmpQuat.set(q.x, q.y, q.z, q.w)
+    const forward = tmpForward.set(0, 0, -1).applyQuaternion(tmpQuat)
     this.body.addForce({ x: forward.x * this.input.y * 600, y: 0, z: forward.z * this.input.y * 600 }, true)
     this.body.addTorque({ x: 0, y: -this.input.x * 250, z: 0 }, true)
     this.body.setAngularDamping(3)

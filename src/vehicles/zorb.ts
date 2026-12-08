@@ -1367,7 +1367,7 @@ export function warmZorbShields(game: Game): System {
     const variants = levelNumber(graphicsLevel.value) === 0
       ? [materials.cheap, materials.cheapBeyond, materials.morph, materials.morphBeyond]
       : [materials.cheap, materials.cheapBeyond, materials.full, materials.fullBeyond, materials.morph, materials.morphBeyond]
-    const forward = game.camera.getWorldDirection(new THREE.Vector3())
+    const forward = game.camera.getWorldDirection(tmpV)
     return variants.map((material, i) => {
       // The first layouts are attached after the covered draw's scene curve sync.
       if (worldCurve.value > 0) applyCurve(material)
