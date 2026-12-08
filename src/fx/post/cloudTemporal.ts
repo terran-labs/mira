@@ -3,8 +3,8 @@ import {
   QuadMesh, RendererUtils, RenderTarget, Vector2,
 } from 'three/webgpu'
 import {
-  Fn, If, abs, clamp, float, fract, frameId, getScreenPositionFromClip, getViewPosition,
-  interleavedGradientNoise, max, min, mix, passTexture, screenCoordinate,
+  Fn, If, abs, clamp, dot, float, fract, frameId, getScreenPositionFromClip, getViewPosition,
+  interleavedGradientNoise, inverseSqrt, max, min, mix, passTexture, screenCoordinate,
   texture, uniform, uv, vec2, vec4,
 } from 'three/tsl'
 import type { CloudInputs } from '../../world/Environment'
@@ -20,6 +20,7 @@ export function cloudMarchJitter(): N {
 
 // Store linear eye depth in the history depth attachment. Saturation denotes distant sky.
 const depthRange = 32000
+const invDepthRange = 1 / depthRange
 
 export function compatibleCloudDepth(previous: N, expected: N): N {
   return abs(previous.sub(expected)).lessThan(max(1, expected.mul(0.025)))
@@ -41,6 +42,7 @@ export class CloudTemporal extends Node {
   private readonly valid = uniform(0)
   private readonly weight = uniform(0)
   private readonly altitude = uniform(0)
+  private readonly invSize = uniform(new Vector2(1, 1))
   private readonly history: N
   private readonly historyDepth: N
   private state = {}
@@ -69,6 +71,7 @@ export class CloudTemporal extends Node {
     for (const rt of this.targets) {
       if (rt.width !== w || rt.height !== h) { rt.setSize(w, h); this.resetHistory() }
     }
+    ;(this.invSize.value as Vector2).set(1 / w, 1 / h)
     const previous = this.targets[this.read], next = this.targets[1 - this.read]
     const strata = strataFor(this.clouds.look ?? 2, this.clouds.atmosphere)
     this.altitude.value = postCloudBase.value * (0.5 + this.clouds.elevation)
@@ -92,14 +95,16 @@ export class CloudTemporal extends Node {
     this.depth.build(builder)
     const p = uv()
     const view: N = getViewPosition(p, this.depth.sample(p).level(0).r, this.camera.projInv)
-    this.material.depthNode = clamp(view.z.negate().div(depthRange), 0, 1)
+    this.material.depthNode = clamp(view.z.negate().mul(invDepthRange), 0, 1)
     this.material.fragmentNode = Fn(() => {
       const now = this.current.sample(p).level(0).toVar()
       const result = now.toVar()
       If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)), () => {
         const viewPos = view.toVar()
-        const sceneDistance = viewPos.length().toVar()
-        const viewRay = viewPos.div(sceneDistance.max(1e-6)).toVar()
+        const viewSq = dot(viewPos, viewPos).toVar()
+        const invSceneDist = inverseSqrt(max(viewSq, 1e-12)).toVar()
+        const sceneDistance = viewSq.mul(invSceneDist).toVar()
+        const viewRay = viewPos.mul(invSceneDist).toVar()
         const worldY = this.camera.camWorld.mul(vec4(viewRay, 0)).y.toVar()
         const distance = sceneDistance.min(10000).toVar()
         If(abs(worldY).greaterThan(0.001), () => {
@@ -116,7 +121,7 @@ export class CloudTemporal extends Node {
           const expected = min(this.camera.prevClipFromView.mul(vec4(viewPos, 1)).w, depthRange)
           const previous = this.historyDepth.sample(prevUv).level(0).r.mul(depthRange)
           If(compatibleCloudDepth(previous, expected), () => {
-            const step = vec2(1).div(vec2(this.current.size())).toVar()
+            const step = this.invSize
             const sum = now.toVar(), squares = now.mul(now).toVar()
             for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
               if (!x && !y) continue
