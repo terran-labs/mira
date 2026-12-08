@@ -215,9 +215,15 @@ export class Underwater {
             const nearGain = near.mul(causticGain).toVar()
             If(nearGain.greaterThan(0.002), () => {
               const flatN = dpx.cross(dpy).toVar()
-              const upFace = hermite(flatN.y.abs().mul(inverseSqrt(max(flatN.dot(flatN), 1e-10))), 0.12, 1 / 0.43).toVar()
-              // Skip all 10 sin() caustic waves on vertical cliff walls, rock sides, and vehicle sides.
-              If(upFace.greaterThan(0.001), () => {
+              const nLen2 = max(flatN.dot(flatN), 1e-10).toVar()
+              const ny2 = flatN.y.mul(flatN.y).toVar()
+              // ny <= 0.12 (ny^2 <= 0.0144 * nLen2): vertical wall skips inverseSqrt, Hermite, and all 10 caustic sin()s.
+              // ny >= 0.55 (ny^2 >= 0.3025 * nLen2, >75% of seabed floors): upFace == 1, skipping inverseSqrt and Hermite.
+              If(ny2.greaterThan(nLen2.mul(0.0144)), () => {
+                const upFace = float(1).toVar()
+                If(ny2.lessThan(nLen2.mul(0.3025)), () => {
+                  upFace.assign(hermite(flatN.y.abs().mul(inverseSqrt(nLen2)), 0.12, 1 / 0.43))
+                })
                 const proj = p.xz.sub(causticSunShift.mul(below)).toVar()
                 // Three crossed wave trains and a slow warp give the caustics their irregular shape.
                 // Issue 391 removed the hexagonal grid that used to show through the water.

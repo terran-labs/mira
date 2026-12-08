@@ -142,8 +142,11 @@ export class Motes {
             // Clusters: plankton gathers where three slow waves through the water agree, and the
             // water between is left dark. The waves drift, so the veils do.
             const at = displaced
-            const gather = sin(at.x.mul(0.61).add(time.mul(0.045))).mul(sin(at.z.mul(0.53).sub(time.mul(0.038)))).add(sin(at.y.mul(0.83).add(at.x.mul(0.21)).add(time.mul(0.03))).mul(0.6))
-            const cluster = hermite(gather, -0.05, 1.25)
+            const gather = sin(at.x.mul(0.61).add(time.mul(0.045))).mul(sin(at.z.mul(0.53).sub(time.mul(0.038)))).add(sin(at.y.mul(0.83).add(at.x.mul(0.21)).add(time.mul(0.03))).mul(0.6)).toVar()
+            const cluster = float(0).toVar()
+            If(gather.greaterThan(-0.05), () => {
+              If(gather.lessThan(0.75), () => { cluster.assign(hermite(gather, -0.05, 1.25)) }).Else(() => { cluster.assign(1) })
+            })
             twinkle.assign(mix(twinkle, pulse.mul(cluster).mul(1.5), veil))
             level.assign(mix(level, float(0.8), veil))
           })
@@ -172,8 +175,12 @@ export class Motes {
                 const distance = distSq.mul(invDist)
                 const angle = ray.dot(source.axis.xyz).mul(invDist).toVar()
                 If(angle.greaterThan(source.axis.w), () => {
-                  const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
-                  const contrib = cone.mul(lamp.w).mul(invHermite(distance, 2, 1 / 30)).toVar()
+                  const coneHi = source.axis.w.mul(.25).add(.75).toVar()
+                  const cone = float(1).toVar()
+                  If(angle.lessThan(coneHi), () => { cone.assign(smoothstep(source.axis.w, coneHi, angle)) })
+                  const distFade = float(1).toVar()
+                  If(distance.greaterThan(2), () => { distFade.assign(invHermite(distance, 2, 1 / 30)) })
+                  const contrib = cone.mul(lamp.w).mul(distFade).toVar()
                   If(contrib.greaterThan(flare), () => { flare.assign(contrib) })
                 })
               })
@@ -187,7 +194,11 @@ export class Motes {
         })
         // The Mire's plankton: jade, with about a quarter of the motes amber. No other hue.
         If(veil.greaterThan(0.001), () => {
-          const hue = mix(vec3(...MIRE_JADE), vec3(...MIRE_AMBER), hermite(seed.z, 0.7, 12.5))
+          const amberW = float(0).toVar()
+          If(seed.z.greaterThan(0.7), () => {
+            If(seed.z.lessThan(0.78), () => { amberW.assign(hermite(seed.z, 0.7, 12.5)) }).Else(() => { amberW.assign(1) })
+          })
+          const hue = mix(vec3(...MIRE_JADE), vec3(...MIRE_AMBER), amberW)
           col.assign(mix(col, hue.mul(1.5), veil))
         })
       })
