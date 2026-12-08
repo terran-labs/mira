@@ -59,7 +59,9 @@ const SPREAD = Math.PI / 6
  *     raised by the model's offset (Tank.ts GROUND). It had borrowed the buggy's point,
  *     2 m inside the hull.
  */
-export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank', LampPose>> = {
+export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber', LampPose>> = {
+  // The Cyber truck's light bar across its nose (cyber/CyberSkin.ts): the beams leave its two ends.
+  cyber: { x: .7, y: .12, z: -2.87, restHeight: .93, landing: 7, spread: SPREAD, reach: 55 },
   buggy: { x: .6, y: .36, z: -1.74, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
   hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 },
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
@@ -84,7 +86,7 @@ export function lampPoseFor(kind: string): LampPose {
     return cachedBuggyPose
   }
   if (kind === 'jet' && Number(headlampOptics.value) > 0) return JET_POD_POSE
-  return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' ? LAMP_POSES[kind] : LAMP_POSES.buggy
+  return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' || kind === 'cyber' ? LAMP_POSES[kind] : LAMP_POSES.buggy
 }
 
 /** The axis's angle below the vehicle's forward direction, radians. */

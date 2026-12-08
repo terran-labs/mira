@@ -7,6 +7,16 @@ export const underwaterReachScale = defineParam<number>({
   default: 1, betaDefault: 2.5, min: 1, max: 4, step: .1,
 })
 
+/**
+ * New trucks in preview (issues 450 and 451): offered in the vehicle picker while this is on.
+ * Client scoped: it decides what this player may pick, and a truck already in a room is drawn
+ * for everyone the preview is on for. The one declaration both trucks share.
+ */
+export const newTrucks = defineParam<number>({
+  id: 'vehicles.newTrucks', label: 'New trucks (preview)', group: 'Vehicle looks', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const jetHoverBrakeTurn = defineParam<number>({
   id: 'jet.hoverBrakeTurn', label: 'Hover brake turn multiplier (0 classic)', group: 'Jet', scope: 'world',
   default: 1.45, min: 0, max: 2, step: 0.05,

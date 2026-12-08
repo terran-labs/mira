@@ -6,6 +6,8 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false): string[] {
   if (kind === 'jet') return ['Hold E to lift off and climb · Q: come down', 'W / S: nose down / up · A / D: bank', 'Space: switch hover and flight · in flight E / Q: more / less thrust', 'Shift: brake · X: zorb ball']
   if (kind === 'hovercraft' && hoverSub) return ['W / S: thrust and reverse · A / D: turn', 'Space: switch to sub near water, hop elsewhere', 'In sub mode E / Q: climb / dive · Space: switch to hover', 'Shift: brake · X: zorb ball']
   if (kind === 'hovercraft') return ['W / S: thrust and reverse · A / D: turn', 'Shift: brake · Space: maglev hop · X: zorb ball']
+  // The Cyber truck has no wings.
+  if (kind === 'cyber') return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · X: zorb ball', 'L or click: Plasma Tag']
   return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · Space: force field wings', 'With wings: W / S pitch · A / D roll', 'L or click: Plasma Tag · X: zorb ball']
 }
 /** Shown only while the host allows more than one kind of gear. Wording agreed with the Weapons lane. */
@@ -31,6 +33,7 @@ export const chatHelp = 'Y: Chat · Enter: send · Esc: close'
 export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: chase, cockpit, orbit, stationary, roam · Right click: cockpit', 'Wheel or + / −: distance · Z: scope', 'I: interface full, driving or hidden · Esc: back to full']
 export function touchHelp(kind: VehicleKind, hoverSub = false): string {
   if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. MODE: switch to sub near water or back to hover. HOP: maglev jump. In sub mode, THR + climbs and THR − dives.'
+  if (kind === 'cyber') return 'Left thumb: drive and steer. BRAKE: slow down. ZORB: ride in a ball.'
   return kind === 'jet' ? 'Hold THR + to lift off, THR − to come down. Left thumb: pitch and bank. MODE: hover or flight. BRAKE: slow down. ZORB: ride in a ball.' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn. HOP: maglev jump. BRAKE: slow down. ZORB: ride in a ball.' : 'Left thumb: drive and steer. WINGS: deploy wings. BRAKE: slow down. TAG: use your gear (Plasma Tag to start). ZORB: ride in a ball.'
 }
 /**
@@ -46,6 +49,7 @@ export function quickHelp(kind: VehicleKind, touch = false, gear = false): strin
   if (touch) return [kind === 'jet' ? 'Hold THR + to lift off' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn' : 'Left thumb: drive and steer']
   if (kind === 'jet') return ['Hold E to lift off · Q: come down', 'W / S: pitch · A / D: bank · Space: hover or cruise', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'hovercraft') return ['W / S: thrust and reverse · A / D: turn · Space: hop · Shift: brake', MOUSE_LOOK, KEYS_LINE(gear)]
+  if (kind === 'cyber') return ['WASD or arrows: drive · Shift: brake', 'L or click: Plasma Tag · X: zorb ball', MOUSE_LOOK, KEYS_LINE(gear)]
   return ['WASD or arrows: drive · Shift: brake', 'Space: wings · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
 }
 /** Words a key name is made of: single keys, named keys and the joins between them. */

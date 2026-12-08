@@ -125,6 +125,7 @@ export const ACCESSORIES: Readonly<Record<VehicleKind, readonly Accessory[]>> = 
   jet: [FLIGHT, ZORB, FLIP],
   hovercraft: DEFAULT_ACCESSORIES,
   tank: DEFAULT_ACCESSORIES,
+  cyber: DEFAULT_ACCESSORIES,
 }
 
 /** The accessories of a vehicle, by its kind. */

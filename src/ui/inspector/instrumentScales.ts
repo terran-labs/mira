@@ -72,7 +72,7 @@ export function hoverTopSpeed(top = hoverTopVal()): number {
 /** Top speed in m/s of the vehicle being driven. */
 export function topSpeed(kind: VehicleKind | string): number {
   switch (kind) {
-    case 'buggy': case 'buggy-syn3h': case 'buggy-classic': return BUGGY_TOP_PER_SPEED * buggySpeedVal()
+    case 'buggy': case 'buggy-syn3h': case 'buggy-classic': case 'cyber': return BUGGY_TOP_PER_SPEED * buggySpeedVal()
     case 'jet': return jetTopSpeed()
     case 'hovercraft': return hoverTopSpeed()
     // The tank's speed parameter is its target ground speed in m/s (Tank.ts).

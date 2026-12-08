@@ -264,7 +264,8 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  if(state.heat>0)state.heat=Math.max(0,state.heat-dt/lavaCoolingTime.value)
  state.wingLiftSurface=-Infinity;state.wingLiftSpeed=0;state.wingLaunchSpeed=0;state.fastWingContact=false
  state.wingWasOpen=wingsOpen
- const buggy=kind==='buggy'||kind==='buggy-syn3h'||kind==='buggy-classic'
+ // The wheeled hull: the buggy, and the Cyber truck built on its chassis code (issue 450).
+ const buggy=kind==='buggy'||kind==='buggy-syn3h'||kind==='buggy-classic'||kind==='cyber'
  if(!type){
   state.lavaDepth=0;state.wingLiftAvailable=false;state.wasImmersed=false
   if(buggy){state.hullWet=0;state.hull.mean=0;state.hull.axle=0}

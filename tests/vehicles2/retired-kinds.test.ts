@@ -7,7 +7,7 @@ import {existsSync,readFileSync,readdirSync} from 'node:fs'
 import {beforeAll,describe,expect,it} from 'vitest'
 import * as T from 'three/webgpu'
 import {initPhysics} from '../../src/core/physics'
-import {TANK_AVAILABLE,VEHICLE_KINDS,canonicalVehicleKind,createVehicle,type VehicleKind} from '../../src/vehicles'
+import {TANK_AVAILABLE,VEHICLE_KINDS,canonicalVehicleKind,createVehicle,isVehicleAvailable,type VehicleKind} from '../../src/vehicles'
 import {MiraBuggy} from '../../src/vehicles/MiraBuggy'
 import {sanitizeVehicleChoice} from '../../src/ui/VehicleChoice'
 import {parseResume,prepareResume,type ResumeSnapshot} from '../../src/core/resume'
@@ -18,7 +18,8 @@ const root=new URL('../../',import.meta.url)
 
 describe('the retired classic buggy',()=>{
  it('is not offered: not in the registry, not in the lobby, not in the bots pool',()=>{
-  expect(VEHICLE_KINDS.map(v=>v.kind)).toEqual(['buggy','jet','hovercraft',...(TANK_AVAILABLE?['tank']:[])])
+  // The Cyber truck is listed as buildable whether or not its preview offers it (issue 450).
+  expect(VEHICLE_KINDS.map(v=>v.kind)).toEqual(['buggy','jet','hovercraft',...(TANK_AVAILABLE?['tank']:[]),'cyber'])
   expect(readFileSync(new URL('src/ui/Shell.ts',root),'utf8')).not.toContain('value="buggy-classic"')
   // Bots are built by createVehicle, which cannot build one (next test); the pool does not name it either.
   expect(readFileSync(new URL('src/bots/BotManager.ts',root),'utf8')).not.toContain('classic')
@@ -38,7 +39,8 @@ describe('the retired classic buggy',()=>{
  it('names the kind that will really be built',()=>{
   expect(canonicalVehicleKind('buggy-classic')).toBe('buggy');expect(canonicalVehicleKind('buggy-syn3h')).toBe('buggy')
   expect(canonicalVehicleKind(null)).toBe('buggy');expect(canonicalVehicleKind('nonsense')).toBe('buggy')
-  for(const kind of VEHICLE_KINDS.map(v=>v.kind))expect(canonicalVehicleKind(kind)).toBe(kind)
+  // A kind in preview that is not offered is drawn as the buggy, like a hidden one.
+  for(const kind of VEHICLE_KINDS.map(v=>v.kind))expect(canonicalVehicleKind(kind)).toBe(isVehicleAvailable(kind)?kind:'buggy')
  })
  it('is still a legal kind on the wire, so a release 5 client in the room is not rejected',()=>{
   expect(WIRE_KINDS).toContain('buggy-classic')

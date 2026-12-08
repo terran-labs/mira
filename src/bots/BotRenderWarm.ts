@@ -4,7 +4,7 @@ import { coverPose } from '../core/coveredFleet'
 import { recordEntryWarmIssue } from '../core/diagnostics'
 import { RAPIER } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
-import { canonicalVehicleKind, createVehicle, VEHICLE_KINDS, type VehicleKind } from '../vehicles'
+import { canonicalVehicleKind, createVehicle, isVehicleAvailable, VEHICLE_KINDS, type VehicleKind } from '../vehicles'
 import { Jet } from '../vehicles/Jet'
 import { Hovercraft } from '../vehicles/Hovercraft'
 import { MiraBuggy } from '../vehicles/MiraBuggy'
@@ -189,6 +189,9 @@ export class BotRenderWarm {
     const current = () => !this.disposed && generation === this.generation
     try {
       for (const { kind, poses } of fleet) {
+        // A kind in preview (the Cyber truck) is warmed only where it is offered, asked now:
+        // the fleets above are listed at load, before the channel's defaults.
+        if (!isVehicleAvailable(kind)) continue
         const key = (look: Look) => `bot:${kind}:${look.name}`
         if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
         if (!current()) break

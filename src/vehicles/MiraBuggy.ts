@@ -71,13 +71,15 @@ const TYRE_COM_DROP = 0.5
 const TYRE_GROW_RATE = 1.5
 
 /** Wheel geometry at tyre size `k` (see buggy.tyreSize), in metres in the buggy's frame. */
-export function tyreGeometry(k: number): { radius: number; widthScale: number; x: number; z: number } {
+export function tyreGeometry(k: number, chassis: ChassisSpec = BUGGY_CHASSIS): { radius: number; widthScale: number; x: number; z: number } {
   const widthScale = 1 + (k - 1) * TYRE_WIDTH_RATE
+  // A chassis on bigger standard wheels has proportionally bigger and wider tyres.
+  const wheelScale = chassis.wheelRadius / WHEEL_RADIUS
   return {
-    radius: WHEEL_RADIUS * k,
+    radius: chassis.wheelRadius * k,
     widthScale,
-    x: WHEEL_POS.x + (widthScale - 1) * TYRE_HALF_WIDTH,
-    z: Math.max(WHEEL_POS.z, TYRE_VISUAL_RADIUS * k + TYRE_GAP / 2),
+    x: chassis.wheel.x + (widthScale - 1) * (TYRE_HALF_WIDTH * wheelScale),
+    z: Math.max(chassis.wheel.z, TYRE_VISUAL_RADIUS * wheelScale * k + TYRE_GAP / 2),
   }
 }
 export const AXEL_POS = { x: 0.55, y: 0.15, z: 1.2 }
@@ -133,26 +135,80 @@ function splitHull(points: readonly number[], cut: number): { lower: Float32Arra
   }
   return { lower: new Float32Array(lower), upper: new Float32Array(upper) }
 }
-const HULL_PIECES = splitHull(HULL, HULL_CUT)
 /** Skid plate BoxCollider: size (2.5, 0.45, 3.481158), centre (0, 0.13976786, 0.090771556). */
 const SKID_HALF = { x: 1.25, y: 0.225, z: 1.740579 }
 const SKID_CENTER = { x: 0, y: 0.13976786, z: -0.090771556 }
 
-let cachedHullMass: { inertia: { x: number; y: number; z: number }; frame: { x: number; y: number; z: number; w: number } } | null = null
-/** Measure principal inertia once from the original unsplit hull + skid so splitting friction does not perturb wheels-down inertia. */
-function hullMassProperties() {
-  if (cachedHullMass) return cachedHullMass
+/**
+ * What a wheeled vehicle's class is built on besides its wheel layout (issue 450): everything
+ * that was a constant of the buggy and differs on a bigger truck. The forces all scale with the
+ * body's mass, so a heavier chassis rides the same springs in proportion.
+ */
+export interface ChassisSpec {
+  /** Body mass in the game's units (the buggy is 30). */
+  readonly mass: number
+  /** The standard wheel's radius, at tyre size 1. */
+  readonly wheelRadius: number
+  /** Hub position at tyre size 1: half track, height, half wheelbase. */
+  readonly wheel: { readonly x: number; readonly y: number; readonly z: number }
+  /** The body's convex hull, xyz triples in the body frame (nose at -Z), and the level it is cut at into lower hull and roof. */
+  readonly hull: readonly number[]
+  readonly hullCut: number
+  /** The slick skid plate under the hull. */
+  readonly skid: { readonly half: { x: number; y: number; z: number }; readonly center: { x: number; y: number; z: number } }
+  /** Half width and half length of the footprint that floats, and the band of the body's height its float points span. */
+  readonly float: { readonly halfWidth: number; readonly halfLength: number; readonly low: number; readonly high: number }
+  /** The driver's eye above the origin. */
+  readonly rideHeight: number
+  /** The centre of mass along the body (ours: -Z forward). */
+  readonly comZ: number
+  /** The stand-in body shown while the real one builds: width, height, length. */
+  readonly standIn: { readonly x: number; readonly y: number; readonly z: number }
+  /** The live tyre size setting this chassis follows. */
+  readonly tyreSize: () => number
+  /** Whether Space opens wings. A truck has none. */
+  readonly wings: boolean
+  /** Extra suspension travel in metres, live: a lifted truck stands this much taller on longer springs. */
+  readonly lift: () => number
+}
+export const BUGGY_CHASSIS: ChassisSpec = {
+  mass: MASS, wheelRadius: WHEEL_RADIUS, wheel: WHEEL_POS, hull: HULL, hullCut: HULL_CUT,
+  skid: { half: SKID_HALF, center: SKID_CENTER }, float: { halfWidth: 1.37, halfLength: 2.1, low: 0, high: 0.5 },
+  rideHeight: RIDE_HEIGHT, comZ: -0.2, standIn: { x: 2.1, y: 0.7, z: 4 }, tyreSize: () => buggyTyreSize.value,
+  wings: true, lift: () => 0,
+}
+
+interface ChassisParts {
+  readonly pieces: { lower: Float32Array; upper: Float32Array }
+  readonly inertia: { x: number; y: number; z: number }
+  readonly frame: { x: number; y: number; z: number; w: number }
+  readonly floatPoints: ReturnType<typeof floatPoints>
+}
+const chassisPartsCache = new WeakMap<ChassisSpec, ChassisParts>()
+/**
+ * A chassis's split hull, float points and principal inertia, worked out once. The inertia is
+ * measured from the unsplit hull and skid at uniform density scaled to the chassis's mass, so
+ * splitting the hull for friction does not perturb the wheels-down inertia.
+ */
+function chassisParts(chassis: ChassisSpec): ChassisParts {
+  const cached = chassisPartsCache.get(chassis)
+  if (cached) return cached
   const w = new RAPIER.World({ x: 0, y: 0, z: 0 })
   try {
     const body = w.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
-    w.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(HULL))!.setDensity(1), body)
-    w.createCollider(RAPIER.ColliderDesc.cuboid(SKID_HALF.x, SKID_HALF.y, SKID_HALF.z).setTranslation(SKID_CENTER.x, SKID_CENTER.y, SKID_CENTER.z).setDensity(1), body)
+    const { half, center } = chassis.skid
+    w.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(chassis.hull))!.setDensity(1), body)
+    w.createCollider(RAPIER.ColliderDesc.cuboid(half.x, half.y, half.z).setTranslation(center.x, center.y, center.z).setDensity(1), body)
     body.recomputeMassPropertiesFromColliders()
-    const s = MASS / body.mass(), pi = body.principalInertia(), pf = body.principalInertiaLocalFrame()
-    return (cachedHullMass = {
+    const s = chassis.mass / body.mass(), pi = body.principalInertia(), pf = body.principalInertiaLocalFrame()
+    const parts: ChassisParts = {
+      pieces: splitHull(chassis.hull, chassis.hullCut),
       inertia: { x: pi.x * s, y: pi.y * s, z: pi.z * s },
       frame: { x: pf.x, y: pf.y, z: pf.z, w: pf.w },
-    })
+      floatPoints: floatPoints(chassis.float.halfWidth, chassis.float.halfLength, chassis.float.low, chassis.float.high),
+    }
+    chassisPartsCache.set(chassis, parts)
+    return parts
   } finally {
     w.free()
   }
@@ -258,8 +314,6 @@ function moveToward(v: number, target: number, step: number): number {
 }
 
 const UP = new THREE.Vector3(0, 1, 0)
-/** Float points over the Mira hull footprint (half width 1.37, half length 2.1). */
-const FLOAT_POINTS = floatPoints(1.37, 2.1, 0, 0.5)
 /** Wheel rays hit TerrainMask 257 only (Vhicl 21: layers Default and 8): never vehicles. */
 const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 
@@ -286,8 +340,8 @@ export const BUGGY_WHEELS: readonly WheelSpec[] = [...axlePair(1, true), ...axle
  * A wheel's ray origin; z flipped to our -Z forward. Hub at (x, z) from tyreGeometry; the outset
  * grows with the tyre's width, so the contact stays at the same place on the tread.
  */
-function rayOrigin(wheel: WheelSpec, out: THREE.Vector3, x = WHEEL_POS.x, z = WHEEL_POS.z, widthScale = 1): THREE.Vector3 {
-  return out.set(wheel.side * (x + RAY_OUTSET * widthScale), WHEEL_POS.y, -z * wheel.axle)
+function rayOrigin(wheel: WheelSpec, out: THREE.Vector3, x: number, z: number, widthScale: number, y: number): THREE.Vector3 {
+  return out.set(wheel.side * (x + RAY_OUTSET * widthScale), y, -z * wheel.axle)
 }
 
 /** Fresh skins tried when building one fails outright. */
@@ -303,7 +357,7 @@ export interface SkinFactory {
 }
 
 export class MiraBuggy extends Vehicle {
-  readonly kind: 'buggy' | 'buggy-syn3h'
+  readonly kind: 'buggy' | 'buggy-syn3h' | 'cyber'
   /** The lower hull, below the roof (HULL_CUT). */
   readonly hull: RAPIER.Collider
   /** The hull above HULL_CUT: roof, cage and upper body. */
@@ -316,10 +370,14 @@ export class MiraBuggy extends Vehicle {
   /** This vehicle's wheels, from its class. Read first: the per-wheel state below is sized by it. */
   readonly wheels: readonly WheelSpec[] = (this.constructor as typeof MiraBuggy).WHEELS
   readonly wheelCount = this.wheels.length
+  /** The chassis a class is built on; a bigger truck overrides it (issue 450). */
+  static readonly CHASSIS: ChassisSpec = BUGGY_CHASSIS
+  readonly chassis: ChassisSpec = (this.constructor as typeof MiraBuggy).CHASSIS
+  private readonly parts = chassisParts(this.chassis)
   /** One wheel's share of anything the wheels divide between them. */
   private readonly wheelShare = 1 / this.wheelCount
   /** The share of the body one wheel's tyre acts on (see TYRE_DAMP). */
-  private readonly tyreMass = MASS / this.wheelCount
+  private readonly tyreMass = this.chassis.mass / this.wheelCount
   private readonly invTyreMass = 1 / this.tyreMass
   /** The first wheel of each end and of each side, for what reads one wheel as its end's or side's. */
   private readonly firstFront = Math.max(0, this.wheels.findIndex(w => w.front))
@@ -383,19 +441,19 @@ export class MiraBuggy extends Vehicle {
     return this.wheelEffects
   }
 
-  private readonly origins = this.wheels.map((wheel) => rayOrigin(wheel, new THREE.Vector3()))
+  private readonly origins = this.wheels.map((wheel) => rayOrigin(wheel, new THREE.Vector3(), this.chassis.wheel.x, this.chassis.wheel.z, 1, this.chassis.wheel.y))
   /**
    * Tyre size in effect (buggy.tyreSize, eased toward it; see updateTyres()), its wheel radius,
    * the radius beyond the standard 0.5 m, and the hub positions (half track, half wheelbase).
    */
   tyreSize = 1
-  wheelRadius = WHEEL_RADIUS
+  wheelRadius = this.chassis.wheelRadius
   private tyreExtra = 0
-  private hubX = WHEEL_POS.x
-  private hubZ = WHEEL_POS.z
+  private hubX = this.chassis.wheel.x
+  private hubZ = this.chassis.wheel.z
   private readonly inertia: RAPIER.Vector
   private readonly inertiaFrame: RAPIER.Rotation
-  private readonly comLocal = new THREE.Vector3(0, 0, -0.2)
+  private readonly comLocal = new THREE.Vector3(0, 0, this.chassis.comZ)
   private comY = Number.NaN
 
   // Visuals.
@@ -417,7 +475,7 @@ export class MiraBuggy extends Vehicle {
     terrain: Terrain,
     position: THREE.Vector3,
     heading = 0,
-    kind: 'buggy' | 'buggy-syn3h' = 'buggy',
+    kind: 'buggy' | 'buggy-syn3h' | 'cyber' = 'buggy',
     skinFactory?: SkinFactory,
   ) {
     super(game, terrain, position, heading)
@@ -427,7 +485,7 @@ export class MiraBuggy extends Vehicle {
     // into a lower body (buggyBodyGrip, 0.6 default) and a grippy roof (buggyRoofGrip, Max rule
     // so terrain cannot dilute it) that tumbles an upside-down buggy back onto its wheels.
     this.hull = world.createCollider(
-      RAPIER.ColliderDesc.convexHull(HULL_PIECES.lower)!
+      RAPIER.ColliderDesc.convexHull(this.parts.pieces.lower)!
         .setDensity(0)
         .setFriction(buggyBodyGrip.value)
         .setRestitution(0.5)
@@ -435,7 +493,7 @@ export class MiraBuggy extends Vehicle {
       this.body,
     )
     this.roof = world.createCollider(
-      RAPIER.ColliderDesc.convexHull(HULL_PIECES.upper)!
+      RAPIER.ColliderDesc.convexHull(this.parts.pieces.upper)!
         .setDensity(0)
         .setFriction(buggyRoofGrip.value)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Max)
@@ -446,8 +504,8 @@ export class MiraBuggy extends Vehicle {
     // Physic material "Vehicle Slick": dynamic friction 0 (static 0.5) with Multiply, bounce 0.25
     // Average. Rapier has one friction coefficient: we use the dynamic one, 0.
     this.skid = world.createCollider(
-      RAPIER.ColliderDesc.cuboid(SKID_HALF.x, SKID_HALF.y, SKID_HALF.z)
-        .setTranslation(SKID_CENTER.x, SKID_CENTER.y, SKID_CENTER.z)
+      RAPIER.ColliderDesc.cuboid(this.chassis.skid.half.x, this.chassis.skid.half.y, this.chassis.skid.half.z)
+        .setTranslation(this.chassis.skid.center.x, this.chassis.skid.center.y, this.chassis.skid.center.z)
         .setDensity(0)
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
@@ -457,13 +515,12 @@ export class MiraBuggy extends Vehicle {
     )
     // Unity derives the inertia tensor from the original unsplit hull + skid at uniform density
     // scaled to 30 kg, keeping wheels-down inertia identical to the unsplit chassis.
-    const massProps = hullMassProperties()
-    this.inertia = { ...massProps.inertia }
-    this.inertiaFrame = { ...massProps.frame }
+    this.inertia = { ...this.parts.inertia }
+    this.inertiaFrame = { ...this.parts.frame }
     this.updateMassProperties()
 
     this.ub = new UnityBody(this.body, world, PREFAB_DRAG, PREFAB_ANGULAR_DRAG)
-    this.ridePosition.position.set(0, RIDE_HEIGHT, 0)
+    this.ridePosition.position.set(0, this.chassis.rideHeight, 0)
     this.object.add(this.ridePosition)
     // A vehicle with a cockpit: the ride camera sits in it and hides nothing (PATTERN.md rule 3).
     this.object.userData.cockpit = true
@@ -473,7 +530,7 @@ export class MiraBuggy extends Vehicle {
     this.object.add(this.fallback)
     if (skinFactory) this.attachSkin(skinFactory)
     // Start on tyres of the size set: teleport takes it at once and stands the body higher.
-    if (buggyTyreSize.value !== this.tyreSize) this.teleport(position, heading)
+    if (this.chassis.tyreSize() !== this.tyreSize) this.teleport(position, heading)
   }
 
   /**
@@ -551,7 +608,7 @@ export class MiraBuggy extends Vehicle {
     }
     this.skin = skin
     this.object.add(skin.object)
-    skin.setTyreScale?.(this.tyreSize, tyreGeometry(this.tyreSize).widthScale)
+    skin.setTyreScale?.(this.tyreSize, tyreGeometry(this.tyreSize, this.chassis).widthScale)
     skin.setColors(this.colors.body, this.colors.accent)
     skin.ready.then(
       () => {
@@ -597,8 +654,8 @@ export class MiraBuggy extends Vehicle {
     if (Math.abs(y - this.comY) < 1e-5) return
     this.comY = y
     // Unity (x, y, 0.2): z forward, ours -0.2.
-    this.comLocal.set(0, y, -0.2)
-    this.body.setAdditionalMassProperties(MASS, this.comLocal, this.inertia, this.inertiaFrame, true)
+    this.comLocal.set(0, y, this.chassis.comZ)
+    this.body.setAdditionalMassProperties(this.chassis.mass, this.comLocal, this.inertia, this.inertiaFrame, true)
     this.body.recomputeMassPropertiesFromColliders()
     this.ub?.syncCom()
   }
@@ -638,7 +695,7 @@ export class MiraBuggy extends Vehicle {
     // Me 22-30: the Interact button brakes, and so does doing nothing at walking pace.
     const idle = raw.x === 0 && raw.y === 0 && raw.z === 0 && raw.w === 0
     // Next-gen replaces the auto brake with the drivetrain hold (see drivetrain()).
-    this.shouldWingsBeOpen = i.special
+    this.shouldWingsBeOpen = this.chassis.wings && i.special
     // Next-gen, for a person, above walking pace: Shift is a rear handbrake, not the four-wheel brake.
     // Not under Daydream either: the autopilot uses Shift to stop.
     this.handbrake = i.brakes && !this.shouldWingsBeOpen && buggyNextGen.value && !this.botDriven && !this.object.userData.autopilot && buggyHandbrakeGrip.value > 0 &&
@@ -732,14 +789,14 @@ export class MiraBuggy extends Vehicle {
     if (this.areWingsOpen) {
       if (!this.raycast(pos, this.v1.set(0, -1, 0), 5)) desired = 0
     } else {
-      desired = lerp(0.4, buggyNextGen.value ? buggyRideHeight.value : 0.1, Math.min(1, vOverS))
+      desired = lerp(0.4, buggyNextGen.value ? buggyRideHeight.value : 0.1, Math.min(1, vOverS)) + this.chassis.lift()
     }
     this.suspensionRange = lerp(this.suspensionRange, desired, dt * 1)
     this.updateMassProperties()
     // The rays reach the bottom of the tyre; the spring is measured as for the standard wheel,
     // over its travel above the hub (see springLength), so its rate per metre is unchanged.
     const rayLength = this.suspensionRange + this.wheelRadius
-    const springLength = this.suspensionRange + WHEEL_RADIUS
+    const springLength = this.suspensionRange + this.chassis.wheelRadius
     const invSpringLength = 1 / springLength
 
     // Wing state, VB 199-213.
@@ -1038,7 +1095,7 @@ export class MiraBuggy extends Vehicle {
     this.lavaInput.x = smoothed.x
     this.lavaInput.y = smoothed.y
     this.lavaInput.wingsOpen = this.areWingsOpen
-    this.inLiquid = applyLava(ub, FLOAT_POINTS, this.liquidAtBound, this.lavaInput)
+    this.inLiquid = applyLava(ub, this.parts.floatPoints, this.liquidAtBound, this.lavaInput)
 
     // With both wheels on one side unloaded, the remaining suspension resists
     // roll relative to its contact plane. A banked road is the local reference.
@@ -1063,18 +1120,18 @@ export class MiraBuggy extends Vehicle {
    * height from its owner's snapshots, which already include the lift.
    */
   private updateTyres(dt: number, kinematic: boolean, snap = false): boolean {
-    const target = buggyTyreSize.value
+    const target = this.chassis.tyreSize()
     if (this.tyreSize === target) return false
     const next = snap ? target : moveToward(this.tyreSize, target, TYRE_GROW_RATE * dt)
-    const g = tyreGeometry(next)
+    const g = tyreGeometry(next, this.chassis)
     const lift = g.radius - this.wheelRadius
     this.tyreSize = next
     this.wheelRadius = g.radius
-    this.tyreExtra = g.radius - WHEEL_RADIUS
+    this.tyreExtra = g.radius - this.chassis.wheelRadius
     this.hubX = g.x
     this.hubZ = g.z
     this.updateMassProperties()
-    for (let i = 0; i < this.wheelCount; i++) rayOrigin(this.wheels[i], this.origins[i], g.x, g.z, g.widthScale)
+    for (let i = 0; i < this.wheelCount; i++) rayOrigin(this.wheels[i], this.origins[i], g.x, g.z, g.widthScale, this.chassis.wheel.y)
     this.skin?.setTyreScale?.(next, g.widthScale)
     for (const eff of this.wheelEffects) eff.width = g.widthScale
     for (const w of this.fbWheels) w.scale.set(g.widthScale, next, next)
@@ -1384,7 +1441,7 @@ export class MiraBuggy extends Vehicle {
       // read as regen, then pull it toward zero.
       if (Math.sign(this.motorSpeed) !== Math.sign(vf) || Math.abs(this.motorSpeed) > Math.abs(vf)) this.motorSpeed = vf
       this.motorSpeed = moveToward(this.motorSpeed, 0, decel * dt)
-      this.regenForce = MASS * decel * REGEN_TORQUE_MARGIN
+      this.regenForce = this.chassis.mass * decel * REGEN_TORQUE_MARGIN
     } else if (this.drive === 'coast') {
       this.motorTorque = 1
       this.motorSpeed -= this.motorSpeed * buggyCoastDrag.value * dt
@@ -1559,7 +1616,7 @@ export class MiraBuggy extends Vehicle {
 
   /** The standard stance plus the extra tyre radius, so arrival and the height readout follow the tyres. */
   override restHeight(): number {
-    return super.restHeight() + this.tyreExtra
+    return super.restHeight() + this.tyreExtra + this.chassis.lift()
   }
 
   /**
@@ -1587,7 +1644,7 @@ export class MiraBuggy extends Vehicle {
     this.wingState = 0
     this.areWingsOpen = this.wingsOpen = false
     // Rest length, so it lands on its wheels and not on its skid plate.
-    this.suspensionRange = 0.4
+    this.suspensionRange = 0.4 + this.chassis.lift()
     this.updateMassProperties()
     this.wheelsGrounded = 0
     this.followPast = 0
@@ -1608,13 +1665,14 @@ export class MiraBuggy extends Vehicle {
 
   private buildFallback(): void {
     const dark = new THREE.MeshStandardMaterial({ color: 0x171b20, roughness: 0.9 })
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.7, 4), this.fbBody)
+    const body = new THREE.Mesh(new THREE.BoxGeometry(this.chassis.standIn.x, this.chassis.standIn.y, this.chassis.standIn.z), this.fbBody)
     body.position.set(0, 0.45, 0)
     body.castShadow = true
     this.fallback.add(body)
-    const tyre = new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.48, 18)
+    const fbRadius = this.chassis.wheelRadius
+    const tyre = new THREE.CylinderGeometry(fbRadius, fbRadius, 0.48, 18)
     tyre.rotateZ(Math.PI / 2)
-    const spoke = new THREE.BoxGeometry(0.5, WHEEL_RADIUS * 1.4, 0.08)
+    const spoke = new THREE.BoxGeometry(0.5, fbRadius * 1.4, 0.08)
     const rim = new THREE.MeshStandardMaterial({ color: 0x89949f, roughness: 0.5, metalness: 0.5 })
     // The stand in is shown only while the real body loads: a translucent ghost glowing in the
     // accent colour (pulsed in update), so it reads as arriving, never as the vehicle itself.
@@ -1702,7 +1760,7 @@ export class MiraBuggy extends Vehicle {
     // A grounded wheel is drawn with its tread on the contact (TYRE_VISUAL_RADIUS), 2 cm above
     // the 0.5 m physics radius at size 1, which used to leave the tyre sunk into the ground.
     // The motor is geared to the tread (m/s), so bigger tyres turn slower at the same speed.
-    const visualTyreR = TYRE_VISUAL_RADIUS * this.tyreSize
+    const visualTyreR = TYRE_VISUAL_RADIUS * (this.chassis.wheelRadius / WHEEL_RADIUS) * this.tyreSize
     const skin = this.skin
     const setDrive = skin?.setDrive
     const fallbackVisible = this.fallback.visible
@@ -1720,7 +1778,7 @@ export class MiraBuggy extends Vehicle {
       const d = this.hitDistance[i]
       this.wheelPos.set(
         this.hubX * this.wheels[i].side,
-        WHEEL_POS.y - (d === -1 ? this.suspensionRange : d - visualTyreR),
+        this.chassis.wheel.y - (d === -1 ? this.suspensionRange : d - visualTyreR),
         -this.hubZ * this.wheels[i].axle,
       )
       skin?.setWheel(i, this.wheelPos, this.steer[i], this.spin)

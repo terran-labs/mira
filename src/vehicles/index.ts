@@ -16,24 +16,31 @@ import { MiraBuggySkin } from './skins'
 import { MiraBuggy } from './MiraBuggy'
 import type { Vehicle } from './Vehicle'
 import { resolveVehicleConfig } from './configs'
+import { Cyber, CYBER_WHEELS } from './cyber/Cyber'
+import { CyberSkin } from './cyber/CyberSkin'
 
 /**
  * 'buggy' and 'buggy-syn3h' are the Mira buggy, the default. 'buggy-classic' was the Mars
  * Explorer buggy with its own physics and model.
  */
-export type VehicleKind = 'buggy' | 'buggy-classic' | 'buggy-syn3h' | 'jet' | 'hovercraft' | 'tank'
+export type VehicleKind = 'buggy' | 'buggy-classic' | 'buggy-syn3h' | 'jet' | 'hovercraft' | 'tank' | 'cyber'
 
 /**
  * Every vehicle `createVehicle` builds, with a display name, for tools that list them (the
  * vehicle lab shows each one automatically). 'buggy-syn3h' is an alias of 'buggy' and is left
  * out, and so is a hidden kind (./available.ts). Add a new kind here and to the switch below.
+ *
+ * A kind in preview (the Cyber truck, vehicles.newTrucks) is listed whether or not the preview
+ * is on: this is what the game can build. What a player is offered is `isVehicleAvailable`,
+ * read live.
  */
 export const VEHICLE_KINDS: readonly { kind: VehicleKind; name: string }[] = [
   { kind: 'buggy', name: 'Buggy' },
   { kind: 'jet', name: 'Jet' },
   { kind: 'hovercraft', name: 'Hovercraft' },
   { kind: 'tank', name: 'Tank' },
-].filter(vehicle => isVehicleAvailable(vehicle.kind)) as readonly { kind: VehicleKind; name: string }[]
+  { kind: 'cyber', name: 'Cyber' },
+].filter(vehicle => vehicle.kind === 'cyber' || isVehicleAvailable(vehicle.kind)) as readonly { kind: VehicleKind; name: string }[]
 
 /** Models load over HTTP, so only in a browser. Headless tests keep the primitive visuals. */
 const hasDom = typeof document !== 'undefined'
@@ -47,7 +54,7 @@ const hasDom = typeof document !== 'undefined'
  */
 export function canonicalVehicleKind(kind: string | null | undefined): VehicleKind {
   // A hidden kind (src/vehicles/available.ts) is drawn as the buggy.
-  return kind === 'jet' || kind === 'hovercraft' || (kind === 'tank' && isVehicleAvailable(kind)) ? kind : 'buggy'
+  return kind === 'jet' || kind === 'hovercraft' || ((kind === 'tank' || kind === 'cyber') && isVehicleAvailable(kind)) ? kind : 'buggy'
 }
 
 export function createVehicle(
@@ -78,6 +85,10 @@ function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position:
         return new MiraBuggy(game, terrain, position, heading, 'buggy', hasDom ? () => new MiraBuggySkin() : undefined)
       case 'hovercraft':
         return new Hovercraft(game, terrain, position, heading)
+      // Built whenever it is asked for by name. Whether a player or a remote announcement may
+      // ask is decided before this (canonicalVehicleKind, the picker), from vehicles.newTrucks.
+      case 'cyber':
+        return new Cyber(game, terrain, position, heading, hasDom ? () => new CyberSkin(CYBER_WHEELS) : undefined)
       // 'buggy-classic' and anything unknown land here too: see `canonicalVehicleKind`.
       case 'buggy':
       case 'buggy-syn3h':

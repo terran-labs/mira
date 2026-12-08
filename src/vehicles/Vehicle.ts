@@ -1,6 +1,7 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
 import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
+import { CYBER_REST_HEIGHT } from './cyber/params'
 import { VehicleMatrixWalk } from './matrixWalk'
 import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
@@ -96,7 +97,7 @@ const tmpForward = new THREE.Vector3()
  * centred 0.783 m under the origin). The hovercraft's is where its four repulsor pads balance
  * its weight with the default pad settings (Hovercraft.ts); it has no height setting of its own.
  */
-export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69 }
+export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT }
 
 /**
  * While true, every vehicle keeps its close look whatever the camera's distance. Leaving a world

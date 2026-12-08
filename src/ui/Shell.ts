@@ -44,7 +44,7 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { readVehicleChoice, saveVehicleChoice, vehicleOption, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
+import { readVehicleChoice, saveVehicleChoice, vehicleOption, PLAY_VEHICLES, playVehicles, type VehicleChoice } from './VehicleChoice'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -496,6 +496,7 @@ export class Shell implements System {
       // Vehicles are chosen in play only (the lobby offers planets). One design each.
       vehicles: () => {
         const out = this.inspectorVehicles
+        out.options = playVehicles()
         out.current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
         out.pending = this.pendingVehicle
         return out
@@ -1222,7 +1223,7 @@ export class Shell implements System {
    * above sea level (m, which the focus display's ALT readout shows).
    */
   setTelemetry(speed: number, altitude: number, thrust?: number, seaAltitude = altitude, thrustHeld = false): void { this.telemetry.speed = speed; this.telemetry.altitude = altitude; this.telemetry.thrust = thrust; this.telemetry.thrustHeld = thrustHeld; this.telemetry.seaAltitude = seaAltitude }
-  private readonly inspectorVehicles: { options: typeof PLAY_VEHICLES; current: string; pending?: VehicleKind } = { options: PLAY_VEHICLES, current: 'buggy-syn3h', pending: undefined }
+  private readonly inspectorVehicles: { options: ReturnType<typeof playVehicles>; current: string; pending?: VehicleKind } = { options: PLAY_VEHICLES, current: 'buggy-syn3h', pending: undefined }
   private lastWorldSumMin = -1
   private lastWorldSumName = ''
   private lastWorldSumPlanet = ''
@@ -1249,7 +1250,7 @@ export class Shell implements System {
       const playing = Number(params.get('game.mode')?.value ?? 2)
       if (this.playerName !== this.lastGameSumName || current !== this.lastGameSumVehicle || playing !== this.lastGameSumMode) {
         this.lastGameSumName = this.playerName; this.lastGameSumVehicle = current; this.lastGameSumMode = playing
-        this.lastGameSumText = [this.playerName, PLAY_VEHICLES.find(vehicle => vehicle.id === current)?.label ?? '', modeName(playing)].filter(Boolean).join(' · ')
+        this.lastGameSumText = [this.playerName, playVehicles().find(vehicle => vehicle.id === current)?.label ?? '', modeName(playing)].filter(Boolean).join(' · ')
       }
       return this.lastGameSumText
     }
@@ -1268,7 +1269,7 @@ export class Shell implements System {
     // cannot follow yet). On null, or if it throws, fall through to the reload below, which
     // always works. main.ts re-points hints, audio and the readouts through setPlayer.
     // Every buggy name is the buggy (the rule of canonicalVehicleKind in src/vehicles).
-    const family = (name: string): string => name === 'jet' || name === 'hovercraft' || (name === 'tank' && isVehicleAvailable(name)) ? name : 'buggy'
+    const family = (name: string): string => name === 'jet' || name === 'hovercraft' || ((name === 'tank' || name === 'cyber') && isVehicleAvailable(name)) ? name : 'buggy'
     if (this.vehicleSwap) {
       try {
         const next = this.vehicleSwap(kind)
@@ -3843,7 +3844,7 @@ export class Shell implements System {
     dialog.querySelector('button')!.onclick = () => dialog.close()
     const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
     const picker = dialog.querySelector('.wi-vehicle-picker')!
-    for (const vehicle of PLAY_VEHICLES) {
+    for (const vehicle of playVehicles()) {
       const button = vehicleOption(vehicle, vehicle.id === current)
       button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
       picker.append(button)

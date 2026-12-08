@@ -109,7 +109,7 @@ export const SECTIONS: readonly SectionSpec[] = [
     { title: 'Time and weather', groups: ['Sun', 'Sky', 'Weather'] },
     { title: 'Water', groups: ['Water', 'Liquid'], titles: { Water: 'Water and floating', Liquid: 'Wings in water' } },
     { title: 'Terrain', groups: ['Terrain', 'Lava'] },
-    { title: 'Vehicles', groups: ['Buggy', 'Jet', 'Hovercraft', 'Tank', 'Zorb', 'Wheels', 'Canopy', 'Surfaces', 'Vehicle looks', 'Vehicle paint'], aliases: 'vehicles handling paint looks', titles: { 'Vehicle looks': 'Paint and looks', 'Vehicle paint': 'Paint and looks' } },
+    { title: 'Vehicles', groups: ['Buggy', 'Jet', 'Hovercraft', 'Tank', 'Cyber', 'Zorb', 'Wheels', 'Canopy', 'Surfaces', 'Vehicle looks', 'Vehicle paint'], aliases: 'vehicles handling paint looks', titles: { 'Vehicle looks': 'Paint and looks', 'Vehicle paint': 'Paint and looks' } },
     { title: 'Gear', groups: ['Tag beams', 'Plasma Tag', 'Gear: Yoink', 'Gear: Chaser', 'Gear: Grapple', 'Gear: Plasma Thunder', 'Gear: Impact push', 'Gear effects'], aliases: 'game', titles: { 'Gear: Yoink': 'Yoink', 'Gear: Chaser': 'Chaser', 'Gear: Grapple': 'Grapple', 'Gear: Plasma Thunder': 'Plasma Thunder', 'Gear: Impact push': 'Impact push', 'Gear effects': 'Effects' } },
     { title: 'Bots', groups: ['Bots'], aliases: 'game' },
     { title: 'Modes and rules', groups: ['Game', 'Tag'], aliases: 'game', titles: { Game: 'Hill and room' } },
