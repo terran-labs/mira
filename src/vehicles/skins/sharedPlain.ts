@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { attribute, float, materialEmissive, uniform, vec2, vec3 } from 'three/tsl'
+import { attribute, float, materialEmissive, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { vehicleDecoration } from './decoration'
 import { addLavaGlow, heatOwner } from './lavaGlow'
 import { mergedSurfaces } from './mergeStatic'
@@ -35,7 +35,57 @@ function getPackedSources(object: T.Object3D | null | undefined): readonly Stand
   return cachedPackedList
 }
 
+const PALETTE_SLOTS = 12
+let sharedPaletteGraph: PackedGraph | undefined
+
+function packedPaletteGraph(): PackedGraph {
+  if (sharedPaletteGraph) return sharedPaletteGraph
+  // 3 mat4s for (color.rgb, roughness) + 3 mat4s for (emissive.rgb * intensity, metalness) = 12 slots.
+  // Fixed uniform layout ensures every packed vehicle and LOD shares one vertex and one fragment shader.
+  const crMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
+  const emMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
+  const fill = (object: T.Object3D | null | undefined) => {
+    const list = getPackedSources(object)
+    const count = list ? Math.min(list.length, PALETTE_SLOTS) : 0
+    for (let i = 0; i < count; i++) {
+      const s = list![i]
+      const m = i >> 2, o = (i & 3) << 2
+      const cre = crMats[m].elements, eme = emMats[m].elements
+      cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b; cre[o + 3] = s.roughness
+      const ei = s.emissiveIntensity
+      eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei; eme[o + 3] = s.metalness
+    }
+    for (let i = count; i < PALETTE_SLOTS; i++) {
+      const m = i >> 2, o = (i & 3) << 2
+      const cre = crMats[m].elements, eme = emMats[m].elements
+      cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = 0.5
+      eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
+    }
+  }
+  const cr0 = uniform(crMats[0]).onObjectUpdate(({ object }) => { fill(object); return crMats[0] })
+  const cr1 = uniform(crMats[1]).onObjectUpdate(() => crMats[1])
+  const cr2 = uniform(crMats[2]).onObjectUpdate(() => crMats[2])
+  const em0 = uniform(emMats[0]).onObjectUpdate(() => emMats[0])
+  const em1 = uniform(emMats[1]).onObjectUpdate(() => emMats[1])
+  const em2 = uniform(emMats[2]).onObjectUpdate(() => emMats[2])
+  const idx = attribute('surfaceId', 'float').round().toVar()
+  const w0 = vec4(idx.equal(0).select(1, 0), idx.equal(1).select(1, 0), idx.equal(2).select(1, 0), idx.equal(3).select(1, 0)).toVar()
+  const w1 = vec4(idx.equal(4).select(1, 0), idx.equal(5).select(1, 0), idx.equal(6).select(1, 0), idx.equal(7).select(1, 0)).toVar()
+  const w2 = vec4(idx.equal(8).select(1, 0), idx.equal(9).select(1, 0), idx.equal(10).select(1, 0), idx.equal(11).select(1, 0)).toVar()
+  const cr = cr0.mul(w0).add(cr1.mul(w1)).add(cr2.mul(w2)).toVar()
+  const em = em0.mul(w0).add(em1.mul(w1)).add(em2.mul(w2)).toVar()
+  const vRM = vec2(cr.w, em.w).toVarying('vPackRM')
+  sharedPaletteGraph = {
+    colorNode: cr.xyz.toVarying('vPackColor'),
+    emissiveNode: em.xyz.toVarying('vPackEmit'),
+    roughnessNode: vRM.x,
+    metalnessNode: vRM.y,
+  }
+  return sharedPaletteGraph
+}
+
 function packedGraph(sources: readonly Standard[]): PackedGraph {
+  if (sources.length <= PALETTE_SLOTS) return packedPaletteGraph()
   let key = ''
   for (let i = 0; i < sources.length; i++) {
     const s = sources[i]

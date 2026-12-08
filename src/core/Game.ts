@@ -1,6 +1,6 @@
 import { CoveredPipelines } from './coveredPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
-import { warmCoveredFleet, type StageCoveredPose } from './coveredFleet'
+import { stageCoveredFleet, warmCoveredFleet, type StageCoveredPose, type StagedCoveredFleet } from './coveredFleet'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
 import { flashSwitches, rendererAntialias } from './flashSwitches'
@@ -1645,15 +1645,6 @@ export class Game {
     // above already did that if the world has mist or the player has submarine fittings.
     const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle
     if (establish) draw(undefined, 'settled')
-    if ((drewPriority || establish) && batch && discover) {
-      if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
-      check()
-      if (drewPriority) {
-        discover = false
-        try { drawPriority() }
-        finally { discover = true }
-      }
-    }
     phaseAt = markPhase('priority', phaseAt)
     const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
       check()
@@ -1664,6 +1655,32 @@ export class Game {
     // On a synchronous driver the first stage has no persistent native receipts.
     // Its staged poses still belong to this entry and need no second submission.
     const directNear = new Set<string>()
+    const stageFleet = async (near: boolean, sharedBatch: CoveredPipelines | null): Promise<StagedCoveredFleet | null> => {
+      if (!fleet.length) return null
+      let fleetDiscovery = false
+      return stageCoveredFleet(async warm => {
+        if (!sharedBatch && near && warm.stage) {
+          const stage = warm.stage
+          warm.stage = pose => { directNear.add(pose.key); stage(pose) }
+        } else if (!near && directNear.size) {
+          const prepared = warm.prepared
+          warm.prepared = key => directNear.has(key) || !!prepared?.(key)
+        }
+        for (const system of fleet) {
+          const prepare = near ? system.warmEntryFleet ?? system.warmCovered : system.warmCovered
+          if (!prepare || (!near && (!system.warmEntryFleet || prepare === system.warmEntryFleet))) continue
+          check()
+          await prepare.call(system, warm)
+        }
+      }, this.confirmedVehicleLooks(), sharedBatch,
+      (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
+      wait, roots => {
+        check()
+        this.drawVehicleLook(16, undefined, undefined, roots)
+        if (!fleetDiscovery) confirmationDraws++
+        progress?.()
+      })
+    }
     const warmFleet = async (near: boolean) => {
       if (!fleet.length) return
       let fleetDiscovery = false
@@ -1691,28 +1708,48 @@ export class Game {
       }, () => this.startupWarm)
       if (!ok) recordEntryWarmIssue('Vehicle look did not submit')
     }
-    const runSweep = async (sweep: () => Promise<void>) => {
-      discover = !!batch
-      await sweep()
-      if (!batch) return
-      if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
+    // Overlap async pipeline discovery across priority, near fleet, and current world so the GPU
+    // driver compiles all primary pipelines in parallel instead of draining worker threads 3 times.
+    if (batch) {
+      const nearStaged = await stageFleet(true, batch)
+      phaseAt = markPhase('fleetNear', phaseAt)
+      beginScenery?.()
+      discover = true
+      await warmCurrentWorld()
+      if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
       check()
+      const startup = this.startupWarm
+      if (startup) await wait(startup)
       discover = false
-      if (batch.needsConfirmation) await sweep()
+      if (drewPriority) drawPriority()
+      if (nearStaged && !await nearStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
+      if (batch.needsConfirmation) await warmCurrentWorld()
+      phaseAt = markPhase('world', phaseAt)
+      // Stage 2: overlap distant fleet poses and alternate relief targets into one async batch.
+      batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+      const farStaged = await stageFleet(false, batch)
+      phaseAt = markPhase('fleetFar', phaseAt)
+      discover = !!batch
+      await warmAlternates()
+      if (batch) {
+        if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
+        check()
+        discover = false
+        if (farStaged && !await farStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
+        if (batch.needsConfirmation) await warmAlternates()
+      }
+      phaseAt = markPhase('alternates', phaseAt)
+    } else {
+      await warmFleet(true)
+      phaseAt = markPhase('fleetNear', phaseAt)
+      beginScenery?.()
+      await warmCurrentWorld()
+      phaseAt = markPhase('world', phaseAt)
+      await warmFleet(false)
+      phaseAt = markPhase('fleetFar', phaseAt)
+      await warmAlternates()
+      phaseAt = markPhase('alternates', phaseAt)
     }
-    // Near vehicles supply the real arrival silhouette geometry. Confirm the
-    // destination and its arrivals before distant fleet looks or the relief graph
-    // can spend the remainder of the covered entry.
-    await warmFleet(true)
-    phaseAt = markPhase('fleetNear', phaseAt)
-    beginScenery?.()
-    await runSweep(warmCurrentWorld)
-    phaseAt = markPhase('world', phaseAt)
-    await warmFleet(false)
-    phaseAt = markPhase('fleetFar', phaseAt)
-    batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
-    await runSweep(warmAlternates)
-    phaseAt = markPhase('alternates', phaseAt)
     if (batch) {
       // The confirmation draws can leave partially filled world and shadow targets.
       // Refresh them from the settled scene before lifting cover.

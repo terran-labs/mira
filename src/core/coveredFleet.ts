@@ -11,13 +11,16 @@ export function coverPose(warm: CoveredWarm, key: string, owner: Pose['owner'], 
   else expose(warm.draw)
 }
 
-/** One retained vehicle can show only one gear or LOD state in a submission. Independent
- * vehicles, equipment registrations and shield materials can all share that submission. */
-export async function warmCoveredFleet(
+export interface StagedCoveredFleet {
+  confirm(): Promise<boolean>
+}
+
+/** Discover poses into `batch` without waiting on `batch.ready()` so multiple entry sweeps can compile in parallel. */
+export async function stageCoveredFleet(
   prepare: (warm: CoveredWarm) => Promise<void>, confirmed: Set<string>, batch: CoveredPipelines | null,
   yieldFrame: (label: string, discover: boolean) => Promise<void>, wait: NonNullable<CoveredWarm['wait']>,
-  submit: (roots: readonly Object3D[]) => void, beforeConfirmation: () => Promise<void> | null | undefined,
-): Promise<boolean> {
+  submit: (roots: readonly Object3D[]) => void,
+): Promise<StagedCoveredFleet> {
   const poses = new Map<string, Pose>()
   await prepare({
     prepared: key => confirmed.has(key) || poses.has(key), wait,
@@ -79,12 +82,28 @@ export async function warmCoveredFleet(
     }
   }
   await sweep(!!batch)
+  return {
+    async confirm() {
+      if (!batch) return true
+      await sweep(false)
+      return [...poses.keys()].every(key => confirmed.has(key))
+    },
+  }
+}
+
+/** One retained vehicle can show only one gear or LOD state in a submission. Independent
+ * vehicles, equipment registrations and shield materials can all share that submission. */
+export async function warmCoveredFleet(
+  prepare: (warm: CoveredWarm) => Promise<void>, confirmed: Set<string>, batch: CoveredPipelines | null,
+  yieldFrame: (label: string, discover: boolean) => Promise<void>, wait: NonNullable<CoveredWarm['wait']>,
+  submit: (roots: readonly Object3D[]) => void, beforeConfirmation: () => Promise<void> | null | undefined,
+): Promise<boolean> {
+  const staged = await stageCoveredFleet(prepare, confirmed, batch, yieldFrame, wait, submit)
   if (!batch) return true
   if (!await wait(batch.ready())) return false
   const world = beforeConfirmation()
   if (world) await wait(world)
-  await sweep(false)
-  return [...poses.keys()].every(key => confirmed.has(key))
+  return staged.confirm()
 }
 
 export type StageCoveredPose = (pose: Pose) => void

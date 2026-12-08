@@ -2104,6 +2104,9 @@ export class SeabedLife implements System {
       const mat = new THREE.MeshStandardNodeMaterial({
         vertexColors: false, roughness, metalness: 0.04, side: THREE.DoubleSide,
       })
+      // Keep species-varying constants in uniforms so non-morphing flora (seaweed & plumes)
+      // generate identical WGSL and share a single WebGPU shader module and pipeline.
+      const floraParamsU = uniform(new THREE.Vector4(swaySpeed, swayAmp, waveTravel, roughness))
       const fOrig = attribute('floraOrigin', 'vec4') // x, y, z, height
       const fSpin = attribute('floraSpin', 'vec4')   // yaw, phase, xzScale, share drawn while changing form (kelp)
       const fSurf = attribute('floraSurf', 'vec4')   // see FLORA_SURF
@@ -2140,13 +2143,13 @@ export class SeabedLife implements System {
       const rzF = sx.mul(syF).add(sz.mul(cyF))
 
       const u = fSurf.x.clamp(0.0, 1.0).toVar()
-      const phase = time.mul(swaySpeed).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(waveTravel)).add(fSurf.y).toVar()
+      const phase = time.mul(floraParamsU.x).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(floraParamsU.z)).add(fSurf.y).toVar()
       // Skip sin/cos sway on holdfast/root vertices where u == 0.
       const floraSway = Fn(() => {
         const out = vec2(0).toVar()
         const uv = float(u).toVar()
         If(uv.greaterThan(0.001), () => {
-          const amp = fOrig.w.mul(swayAmp).add(fSpin.z.mul(0.16)).mul(uv.mul(uv))
+          const amp = fOrig.w.mul(floraParamsU.y).add(fSpin.z.mul(0.16)).mul(uv.mul(uv))
           out.assign(vec2(sin(phase), cos(phase.mul(0.76).add(1.3)).mul(0.68)).mul(amp))
         })
         return out
@@ -2210,7 +2213,7 @@ export class SeabedLife implements System {
       const floraBed = bedAt(floraOwn, syL, FLORA_BAND, vec3(fOrig.x, fOrig.y, fOrig.z), 'vFloraBed')
       const floraShare = bedShareNode(floraBed.w, FLORA_BAND).toVar()
       mat.colorNode = mix(floraOwn, floraBed.xyz, floraShare)
-      mat.roughnessNode = mix(float(roughness), float(BED_ROUGHNESS), floraShare)
+      mat.roughnessNode = mix(floraParamsU.w, float(BED_ROUGHNESS), floraShare)
       // What the glow needs of the instance goes to the pixel as one varying of three floats,
       // not a varying for each instance attribute the pixel would otherwise read.
       const carried = vec3(phase, fSpin.y, wakeStir(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
@@ -2257,14 +2260,16 @@ export class SeabedLife implements System {
       ribs: 1, nodes: 5, scale: kelpGlowU.mul(0.7),
     }), true, true)
     // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
+    const seaweedGlowU = uniform(new THREE.Vector2(4, 0))
     this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: 4, scale: kelpGlowU.mul(0.7),
+      ribs: 1, nodes: seaweedGlowU.x, chorus: seaweedGlowU.y, scale: kelpGlowU.mul(0.7),
     }))
     // Plumes: the pearls answer the pulse that climbs the stalk, one after another.
+    const lanternGlowU = uniform(new THREE.Vector2(6, 1))
     this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: 6, chorus: 1, scale: kelpGlowU.mul(0.7),
+      ribs: 1, nodes: lanternGlowU.x, chorus: lanternGlowU.y, scale: kelpGlowU.mul(0.7),
     }))
 
     this.kelpMat.name = 'seabed-kelp'; this.seaweedMat.name = 'seabed-seaweed'; this.lanternMat.name = 'seabed-plume'

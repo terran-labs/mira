@@ -184,7 +184,7 @@ export function cloudVolume(
     const d = cXY.add(py.mul(pz19)).add(pz.mul(px19)).toVar()
     return fract(sXY.add(d.mul(2)).mul(pz.add(d)))
   }
-  const noise = Fn(([point, period, invPeriod]: N[]) => {
+  const noise = Fn(([point, period, invPeriod]: [N, N, N]) => {
     const cell = floor(vec3(point)).toVar(), f = fract(vec3(point)).toVar()
     const t = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
     const xz0: N = cell.xz.sub(floor(cell.xz.mul(invPeriod)).mul(period)).toVar()
@@ -213,7 +213,7 @@ export function cloudVolume(
       t.y,
     )
     return mix(low, high, t.z)
-  })
+  }, { point: 'vec3', period: 'float', invPeriod: 'float', return: 'float' })
 
   const evolve = time.mul(speed).mul(300)
   const cells2 = cells.mul(2), invCells2 = invCells.mul(0.5)

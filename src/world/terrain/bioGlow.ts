@@ -836,9 +836,9 @@ export interface VeinInputs {
   /** Veins across a blade: 1 a midrib, 3 adds one each side of it. */
   ribs?: number
   /** Nodes up a full-height vein. */
-  nodes?: number
+  nodes?: number | N
   /** 0..1: how much the droplets answer the pulse climbing the vein (a plume's pearls do). */
-  chorus?: number
+  chorus?: number | N
   flare?: N
   /** Optional uniform scale multiplier; when <= 0.001 the whole glow shader early-outs. */
   scale?: N
@@ -854,6 +854,9 @@ export function veinGlow(o: VeinInputs): N {
   const active: N = o.flare ? o.mask.add(o.flare) : o.mask
   const ribs = o.ribs ?? 1
   const chorus = o.chorus ?? 0
+  const chorusIsNode = typeof chorus !== 'number'
+  const nodesParam = o.nodes ?? 5
+  const nodeFreq: N = typeof nodesParam === 'number' ? float(TAU * nodesParam) : nodesParam.mul(TAU)
   return Fn(() => {
     const out = vec3(0).toVar()
     const act = (o.scale ? active.mul(o.scale) : active).toVar()
@@ -891,18 +894,18 @@ export function veinGlow(o: VeinInputs): N {
           const s = fract(time.mul(own1.mul(0.06).add(0.05)).add(o.plant.mul(0.31)).add(o.phase.mul(0.17))).mul(2.6).sub(0.5).toVar()
           return still(front(o.u, s, 0.25), 0)
         }
-        const sharedSap = chorus > 0 ? computeSap().toVar() : null
+        const sharedSap = chorusIsNode || chorus > 0 ? computeSap().toVar() : null
         const vein = float(0).toVar()
         If(line.greaterThan(0.001), () => {
           const sap = sharedSap ?? computeSap()
-          const bead = hermite(unit(sin(o.u.mul(TAU * (o.nodes ?? 5)).add(o.phase))), 0.8, 1 / 0.17)
+          const bead = hermite(unit(sin(o.u.mul(nodeFreq).add(o.phase))), 0.8, 1 / 0.17)
           vein.assign(line.mul(bead.mul(calm.mul(0.45).add(0.25)).add(0.1).mul(level).add(sap.mul(1.3))).mul(mask.mul(2.2)))
         })
         const dropLight = float(0).toVar()
         If(drop.greaterThan(0.001), () => {
           const glint = unit(sin(o.sway.mul(2).add(o.phase.mul(2.3)))).toVar()
           const baseDrop = calm.mul(0.25).add(0.2).add(still(glint.mul(glint), 0.3).mul(0.4)).mul(level)
-          const withChorus = sharedSap ? baseDrop.add(sharedSap.mul(0.9 * chorus)) : baseDrop
+          const withChorus = sharedSap ? baseDrop.add(sharedSap.mul(chorusIsNode ? chorus.mul(0.9) : 0.9 * chorus)) : baseDrop
           dropLight.assign(mask.mul(withChorus).mul(point.mul(point).mul(0.7).add(0.3)))
         })
         own.assign(swellTint(o.color, rise).mul(mix(vein, dropLight, drop)))

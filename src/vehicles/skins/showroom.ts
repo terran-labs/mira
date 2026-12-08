@@ -986,12 +986,55 @@ function scrolls(mesh: T.Mesh, source: Standard): boolean {
   return source.userData.instancedScroll === true || mesh.geometry.hasAttribute('trackScroll')
 }
 
+const PLAIN_PALETTE_SLOTS = 12
+
 /** Same packed inputs as mergeStatic, with colour and emission read from the drawn mesh. */
 function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?: StatorEmission): T.Material {
   // The plain batch reads the owning mesh’s surfaces even when another actor warmed it.
   if (!(source instanceof T.MeshStandardNodeMaterial)) throw new TypeError('Expected packed surface material')
   const material = source.clone()
   const id = attribute<'float'>('surfaceId', 'float').round()
+  if (surfaces.length <= PLAIN_PALETTE_SLOTS) {
+    const crMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
+    const emMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
+    const fill = (object: T.Object3D | null | undefined) => {
+      const list = (object ? paintFor(object)?.sources : undefined) ?? surfaces
+      const count = Math.min(list.length, PLAIN_PALETTE_SLOTS)
+      for (let i = 0; i < count; i++) {
+        const s = list[i]
+        const m = i >> 2, o = (i & 3) << 2
+        const cre = crMats[m].elements, eme = emMats[m].elements
+        cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b; cre[o + 3] = s.roughness
+        const ei = s.emissiveIntensity
+        eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei; eme[o + 3] = s.metalness
+      }
+      for (let i = count; i < PLAIN_PALETTE_SLOTS; i++) {
+        const m = i >> 2, o = (i & 3) << 2
+        const cre = crMats[m].elements, eme = emMats[m].elements
+        cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = 0.5
+        eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
+      }
+    }
+    const cr0 = uniform(crMats[0]).onObjectUpdate(({ object }) => { fill(object); return crMats[0] })
+    const cr1 = uniform(crMats[1]).onObjectUpdate(() => crMats[1])
+    const cr2 = uniform(crMats[2]).onObjectUpdate(() => crMats[2])
+    const em0 = uniform(emMats[0]).onObjectUpdate(() => emMats[0])
+    const em1 = uniform(emMats[1]).onObjectUpdate(() => emMats[1])
+    const em2 = uniform(emMats[2]).onObjectUpdate(() => emMats[2])
+    const idx = id.toVar()
+    const w0 = vec4(idx.equal(0).select(1, 0), idx.equal(1).select(1, 0), idx.equal(2).select(1, 0), idx.equal(3).select(1, 0)).toVar()
+    const w1 = vec4(idx.equal(4).select(1, 0), idx.equal(5).select(1, 0), idx.equal(6).select(1, 0), idx.equal(7).select(1, 0)).toVar()
+    const w2 = vec4(idx.equal(8).select(1, 0), idx.equal(9).select(1, 0), idx.equal(10).select(1, 0), idx.equal(11).select(1, 0)).toVar()
+    const cr = cr0.mul(w0).add(cr1.mul(w1)).add(cr2.mul(w2)).toVar()
+    const em = em0.mul(w0).add(em1.mul(w1)).add(em2.mul(w2)).toVar()
+    const vRM: N = vec2(cr.w, em.w).toVarying('vPlainRM')
+    material.colorNode = cr.xyz.toVarying('vPlainColor')
+    const vEmit: N = em.xyz.toVarying('vPlainEmit')
+    material.emissiveNode = stator ? vEmit.add(stator.glow) : vEmit
+    material.roughnessNode = vRM.x
+    material.metalnessNode = vRM.y
+    return material
+  }
   let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, roughness: N = float(0), metalness: N = float(0)
   surfaces.forEach((surface, i) => {
     const mask = id.equal(i).select(1, 0)
@@ -1021,6 +1064,10 @@ function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?:
  */
 function signature(sources: readonly Standard[], merged: boolean, tier: number, meshName: string, authored: N | null, accent: T.Color | null, instanced: boolean, decorate: Decorate, heated: boolean, stator?: StatorEmission): string | null {
   if (authored && !stator && !standardEmission.has(authored)) return null
+  if (tier === 0 && merged && sources.length <= PLAIN_PALETTE_SLOTS) {
+    const m = sources[0]
+    return [0, 'packed12', instanced ? 'instanced' : '', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : ''].join('|')
+  }
   const surfaces = sources.map(m => {
     // A single glow or canopy surface (the hovercraft sets its glow's intensity from the throttle
     // every frame) is built without its emissive intensity: leave it out, or craft share only at

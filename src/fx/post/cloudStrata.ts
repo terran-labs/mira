@@ -397,7 +397,7 @@ export function cloudVolumeStrata(
     return fract(sXY.add(d.mul(2)).mul(pz.add(d)))
   }
   /** Value noise that repeats every `period.x` cells along x and `period.y` along z. */
-  const noise = Fn(([point, period, invPeriod]: N[]) => {
+  const noise = Fn(([point, period, invPeriod]: [N, N, N]) => {
     const cell = floor(vec3(point)).toVar(), f = fract(vec3(point)).toVar()
     const t = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
     const per = vec2(period)
@@ -428,7 +428,7 @@ export function cloudVolumeStrata(
       t.y,
     )
     return mix(low, high, t.z)
-  })
+  }, { point: 'vec3', period: 'vec2', invPeriod: 'vec2', return: 'float' })
 
   const billowed = (n: N): N => abs(n.mul(2).sub(1))
   const evolve: N = time.mul(speed).mul(300)
@@ -642,8 +642,8 @@ export function cloudVolumeStrata(
 
   // Since centre = (camPos.x, -radius, camPos.z), origin - centre = (0, origin.y + radius, 0),
   // so b = (origin.y + radius) * direction.y and relSq = (origin.y + radius)^2 are shared across all shells.
-  const sphereHitsFrom = Fn(([b, relSq, r]: N[]) => {
-    const disc = b.mul(b).sub(relSq.sub(r.mul(r))).toVar()
+  const sphereHitsFrom = Fn(([b, relSq, rad]: [N, N, N]) => {
+    const disc = b.mul(b).sub(relSq.sub(rad.mul(rad))).toVar()
     const hits = vec2(1, -1).toVar()
     If(disc.greaterThanEqual(0), () => {
       const nb = b.negate().toVar()
@@ -651,7 +651,7 @@ export function cloudVolumeStrata(
       hits.assign(vec2(nb.sub(root), nb.add(root)))
     })
     return hits
-  })
+  }, { b: 'float', relSq: 'float', rad: 'float', return: 'vec2' })
 
   const origin = camera.camPos
 
