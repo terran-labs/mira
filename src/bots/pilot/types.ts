@@ -93,6 +93,14 @@ export interface DriveGoal {
   matchSpeed?: number
   /** Aircraft only: nearby airborne vehicle positions to keep clear of in flight. */
   avoidPeers?: readonly { x: number; y: number; z: number }[]
+  /**
+   * Hovercraft only (issue 455): 'dive' goes under where the water is deep enough and stays there, holding
+   * `subDepth`; 'breach' drives up through the surface at full thrust and lets go of the planes in the air.
+   * The pilot alone toggles the craft's submarine latch, so a hint never desyncs it.
+   */
+  subMode?: 'dive' | 'breach'
+  /** Hovercraft only: metres under the surface to cruise at with `subMode`, never nearer the bed than the pilot's clearance. */
+  subDepth?: number
   /** Optional rigid-body pose snapshot from Mind to skip redundant WASM FFI reads inside the pilot. */
   pose?: PilotPose
 }

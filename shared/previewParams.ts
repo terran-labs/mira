@@ -308,9 +308,14 @@ export const thermalVents = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Beads of water on the camera lens after it comes up out of the sea. Off, in production and in the beta
+ * (the owner, 8 December 2026, issue 457: "I don't like these water drops on the camera lens. Turn them
+ * off again."). The waterline's own meniscus is drawn either way. A player can still turn the beads on.
+ */
 export const surfacingDrops = defineParam<number>({
   id: 'water.surfacingDrops', label: 'Water beads after surfacing', group: 'Water', scope: 'client',
-  default: 1, min: 0, max: 1, step: 1,
+  default: 0, min: 0, max: 1, step: 1,
 })
 
 export const scenerySpringPhysics = defineParam<number>({
