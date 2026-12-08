@@ -23,7 +23,7 @@ describe('the field switch list', () => {
       const s = readFlashSwitches(`?${link(f.key)}`)
       expect(fieldSwitchNames(s).sort()).toEqual(flashSwitchNames(s).sort())
     }
-    const all = readFlashSwitches('?' + fromAddress.filter(f => !['postOff', 'shadows1'].includes(f.key)).map(f => link(f.key)).join('&'))
+    const all = readFlashSwitches('?' + fromAddress.filter(f => !['postOff', 'shadows1', 'samples4'].includes(f.key)).map(f => link(f.key)).join('&'))
     expect(fieldSwitchNames(all).sort()).toEqual(flashSwitchNames(all).sort())
   })
   it('is the README table, word for word, and rewrites only its own names in a link', () => {

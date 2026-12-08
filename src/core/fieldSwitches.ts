@@ -33,7 +33,7 @@
 import { flashPins, flashSwitches, pinnedParams, pins, regateSunShadows, type FlashSwitches } from './flashSwitches'
 import type { ParamValue } from '../../shared/params'
 
-export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
+export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
   | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2'
 
@@ -86,6 +86,7 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'shadowOnce', name: 'shadowUpdate', value: 'once', values: '`once`', label: 'Once', note: 'Draw the sun shadow maps once and reuse them (again only on a level change), so no frame draws them. Shadows stay where they were drawn.', live: true, group: 'Sun shadows', row: true, choice: 'Shadow map refresh' },
   { key: 'shadowEvery2', name: 'shadowUpdate', value: '2', values: '`2`', label: 'Every second frame', note: 'Draw the sun shadow maps every second frame instead of every frame.', live: true, group: 'Sun shadows', row: true, choice: 'Shadow map refresh' },
   { key: 'samples1', name: 'samples', value: '1', values: '`1`', label: 'No multisampling', note: 'Draw the scene without multisampling. Antialias is fixed when the renderer is made.', live: false, group: 'Renderer', row: true },
+  { key: 'samples4', name: 'samples', value: '4', values: '`4`', label: 'Multisampling on', note: 'Force 4x multisampling on phones and tablets where single-sample passes and TAAU are used by default. Antialias is fixed when the renderer is made.', live: false, group: 'Renderer', row: true },
   { key: 'webgl', name: 'webgl', value: '1', values: 'present, any value', label: 'WebGL 2 instead of WebGPU', note: 'Start on WebGL 2 instead of WebGPU. The backend is chosen when the renderer is made.', live: false, group: 'Renderer', row: true },
   // How the frame reaches the screen (WebKit's canvas presentation, core/Game.ts).
   { key: 'canvasOpaque', name: 'canvasAlpha', value: 'opaque', values: '`opaque`', label: 'Opaque canvas', note: 'Configure the canvas opaque instead of premultiplied, so the browser composites the frame without blending. The canvas is configured when the renderer is made.', live: false, group: 'Renderer', row: true },
@@ -185,6 +186,9 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
     // ?shadows=0 and ?shadows=1 are one name: turning one on turns the other off.
     case 'shadows0': s.shadows0 = on; if (on) s.shadows1 = false; break
     case 'shadows1': s.shadows1 = on; if (on) s.shadows0 = false; break
+    // ?samples=1 and ?samples=4 are one name: turning one on turns the other off.
+    case 'samples1': s.samples1 = on; if (on) s.samples4 = false; break
+    case 'samples4': s.samples4 = on; if (on) s.samples1 = false; break
     case 'gpuTrace': gpuTrace = on; break
     case 'shadowCascades': s.shadowCascades = on ? 1 : null; break
     case 'shadowMap512': case 'shadowMap1024': case 'shadowMap2048': {

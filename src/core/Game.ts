@@ -1,7 +1,7 @@
 import { CoveredPipelines } from './coveredPipelines'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
-import { flashSwitches } from './flashSwitches'
+import { flashSwitches, rendererAntialias } from './flashSwitches'
 import { installPresentLate } from './presentLate'
 import { BlankFrameRecorder } from './blankFrames'
 import { LossRecorder } from './lossRecord'
@@ -285,10 +285,11 @@ export class Game {
     if ((forceWebGL || !webgpuUsable(probe)) && !canCreateWebGL2()) throw new NoGraphicsError(`no WebGL 2 context; WebGPU ${forceWebGL ? 'not tried (?webgl=1)' : `adapter probe: ${probe}`}`)
     const started = await timeStartup('renderer.init (adapter, device, context)', () => startRenderer((webgl, freshCanvas) => {
       if (freshCanvas) this.replaceCanvas()
-      // ?samples=1 (core/flashSwitches.ts): one sample, no multisampling anywhere.
+      // ?samples=1 / ?samples=4 (core/flashSwitches.ts): single-sample by default on phones/tablets
+      // (Medium..Ultra use Zero-MRT TAAU; Low/Minimal/shed share single-sample pipelines with no 4x MSAA stall).
       // ?presentLate=1 (presentLate.ts): installed on the canvas before three takes its context.
       if (!webgl && flashSwitches.presentLate) installPresentLate(this.canvas)
-      this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: !flashSwitches.samples1, forceWebGL: webgl, alpha: !flashSwitches.canvasOpaque })
+      this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: rendererAntialias(deviceClassSync(), flashSwitches), forceWebGL: webgl, alpha: !flashSwitches.canvasOpaque })
       this.observeRenderer?.()
       return this.renderer
     }, { forceWebGL, deadlineMs: gpuDeadlineMs(location.search), probe, skipWebGPU: probe === 'timeout' ? 'the WebGPU adapter probe stalled; started WebGL 2' : undefined }))

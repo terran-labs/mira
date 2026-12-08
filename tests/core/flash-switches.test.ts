@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LOW_REST, flashSwitchLine, gateSunShadows, pinnedParams, pinnedValue, pins, readFlashSwitches, sunShadowsLine } from '../../src/core/flashSwitches'
+import { LOW_REST, flashSwitchLine, gateSunShadows, pinnedParams, pinnedValue, pins, readFlashSwitches, rendererAntialias, sunShadowsLine } from '../../src/core/flashSwitches'
 import { LEVELS, presetCell } from '../../src/core/quality'
 
 describe('flash switches', () => {
@@ -61,5 +61,19 @@ describe('flash switches', () => {
       expect(pinnedValue('gfx.shadowQuality')).toBeUndefined()
       expect(sunShadowsLine(forced)).toBe('Sun shadows: on: ?shadows=1, though not yet proven on this device')
     } finally { gateSunShadows(false, false, none) }
+  })
+
+  it('uses single-sample passes on phones and tablets by default, with ?samples=1 and ?samples=4 overrides', () => {
+    const none = readFlashSwitches('')
+    expect(rendererAntialias('desktop', none)).toBe(true)
+    expect(rendererAntialias('phone', none)).toBe(false)
+    expect(rendererAntialias('tablet', none)).toBe(false)
+    const s1 = readFlashSwitches('?samples=1')
+    expect(rendererAntialias('desktop', s1)).toBe(false)
+    expect(rendererAntialias('phone', s1)).toBe(false)
+    const s4 = readFlashSwitches('?samples=4')
+    expect(rendererAntialias('phone', s4)).toBe(true)
+    expect(rendererAntialias('tablet', s4)).toBe(true)
+    expect(flashSwitchLine(s4)).toBe('Flash switches: samples=4')
   })
 })

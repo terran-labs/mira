@@ -18,6 +18,7 @@
  *   ?post=base    the post chain's base tier (the look pass only, as at Low): no sun shaft passes
  *   ?post=off     no post chain: the scene straight to the canvas (implies flat interface glass)
  *   ?samples=1    the scene without multisampling (antialias off: one sample)
+ *   ?samples=4    force 4x multisampling on phones and tablets where it is held off by default
  *   ?lowrest=1    the other Medium differences at their Low values: water ripple size, fog
  *                 bank samples, ground cover, tyre mark life
  *   ?freeze=1     the quality governor frozen: no rung, level or bot steps, render scale fixed
@@ -60,6 +61,7 @@ export interface FlashSwitches {
   shading0: boolean
   post: 'base' | 'off' | null
   samples1: boolean
+  samples4: boolean
   lowRest: boolean
   freeze: boolean
   uiFlat: boolean
@@ -113,6 +115,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     shading0: on(q, 'shading', '0'),
     post: post === 'base' || post === 'off' ? post : null,
     samples1: on(q, 'samples'),
+    samples4: on(q, 'samples', '4'),
     lowRest: on(q, 'lowrest'),
     freeze: on(q, 'freeze'),
     // The post chain draws the Liquid glass; without it the interface takes Flat glass.
@@ -157,6 +160,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.shading0) out.push('shading=0')
   if (s.post) out.push('post=' + s.post)
   if (s.samples1) out.push('samples=1')
+  if (s.samples4) out.push('samples=4')
   if (s.lowRest) out.push('lowrest=1')
   if (s.freeze) out.push('freeze=1')
   if (s.uiFlat) out.push('ui=flat')
@@ -244,4 +248,16 @@ export function flashPostTier<T extends string>(tier: T): T | 'base' {
 export function flashSwitchLine(s: FlashSwitches = flashSwitches): string {
   const names = flashSwitchNames(s)
   return 'Flash switches: ' + (names.length ? names.join(', ') : 'none')
+}
+
+/**
+ * Whether the WebGPU/WebGL renderer enables 4x MSAA.
+ * Phones and tablets default to single-sample passes because Medium..Ultra use Zero-MRT TAAU,
+ * while Low, Minimal, and shed passes avoid 4x MSAA tile bandwidth and duplicate msaa=4 shader
+ * compilation during entry. `?samples=1` forces 1x everywhere; `?samples=4` forces 4x on mobile.
+ */
+export function rendererAntialias(deviceClass: 'desktop' | 'tablet' | 'phone', s: FlashSwitches = flashSwitches): boolean {
+  if (s.samples1) return false
+  if (s.samples4) return true
+  return deviceClass === 'desktop'
 }
