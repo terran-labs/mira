@@ -449,7 +449,7 @@ export function volumetricFog(
       const from = float(0).toVar()
       // Precomputed CPU step shares eliminate marchSteps (16-24) GPU pow() calls per pixel.
       Loop({ start: 0, end: marchSteps, type: 'int' }, ({ i }: N) => {
-        const to = end.mul(stepSharesNode.element(i)).toVar()
+        const to = (end.mul(stepSharesNode.element(i)) as N).toVar() as N
         const step = to.sub(from).toVar()
         const distance = from.add(step.mul(offset)).toVar()
         // Where this step stands in the world the shadow maps were drawn in. A round planet is

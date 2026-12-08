@@ -506,7 +506,7 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       const above = bankHit.w
       const fade = bankFade
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
-      const t = away.mul(groundLookB.y).toVar()
+      const t: N = away.mul(groundLookB.y).toVar()
       If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
         const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
         const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
