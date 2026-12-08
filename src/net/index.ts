@@ -69,6 +69,7 @@ import { aimError as botAimError, fireRate as botFireRate, gameGear, grappleRate
 import { aimDirection } from '../bots/tactics'
 import { botGameOptions } from './bots'
 import { BotRamReporter } from './botRams'
+import { RamContacts, type RamWorld } from './ramContacts'
 import { botManagement, canModerate, type ModerationReason, type RoomKind } from '../../shared/moderation'
 import { deviceLabelSync, deviceModel } from '../core/device'
 import { localStore } from '../core/safeStorage'
@@ -97,7 +98,7 @@ import { pressHoldsFire } from './pointerFire'
 import { LocalSeat } from './LocalSeat'
 import { PausedHeartbeat } from './PausedHeartbeat'
 import { announcedKind, needsRebuild } from './kinds'
-import { type BotMatchInfo, bodyAlive, hillHold, liveBots } from './bots'
+import { type BotMatchInfo, bodyAlive, hillHold, liveBots, liveBotsInto } from './bots'
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
 import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
@@ -1943,6 +1944,17 @@ export class NetClient implements System {
   /** Local vehicles (ours, and the bots on the host) against each physical proxy. */
   private detectRams(): void {
     const now = this.ctx.game.time
+    // Every vehicle any check below can name, so the contacts are found once for all of them.
+    const live = this.isHost && this.bots ? liveBotsInto(this.bots.vehicles, this.ctx.game.world, this.liveScratch) : null
+    const ramVehicles = this.ramVehicles
+    let n = 0
+    ramVehicles[n++] = this.ctx.player
+    this.ramRemoteEnd = n
+    this.remotes.forEach(this.addPhysicalRemote)
+    n = this.ramRemoteEnd
+    if (live) for (let i = 0; i < live.length; i++) ramVehicles[n++] = live[i][1]
+    if (ramVehicles.length > n) ramVehicles.length = n
+    this.ramContacts.begin(this.ctx.game.world as unknown as RamWorld, ramVehicles)
     for (const [id, r] of this.remotes) {
       if (!r.physical) {
         r.touching = false
@@ -1957,8 +1969,7 @@ export class NetClient implements System {
       r.touching = touching
     }
     // On the host, our own bots against each other and against our player: share one live-bot list.
-    if (this.isHost && this.bots) {
-      const live = liveBots(this.bots.vehicles, this.ctx.game.world)
+    if (live) {
       if (this.botRams.enabled && live.length > 1) {
         const entries = this.botRamEntries
         entries.length = live.length
@@ -1989,22 +2000,25 @@ export class NetClient implements System {
   private readonly botRamEntries: [number, Vehicle, number][] = []
   private readonly touchingBound = (a: Vehicle, b: Vehicle) => this.touching(a, b)
 
+  /** This step's vehicles for the contact index (ramContacts.ts), and the live bots, both reused. */
+  private readonly ramVehicles: Vehicle[] = []
+  private readonly liveScratch: [number, Vehicle][] = []
+  /** Appends each physical proxy after the player (forEach, so no iterator is made each step). */
+  private ramRemoteEnd = 1
+  private readonly addPhysicalRemote = (r: { physical: boolean; vehicle: Vehicle }): void => {
+    if (r.physical) this.ramVehicles[this.ramRemoteEnd++] = r.vehicle
+  }
+  private readonly ramContacts = new RamContacts<Vehicle>(CONTACT_DIST, (v, out) => {
+    // The step's snapshot (bodyState.ts): no engine call once read this step.
+    const p = v.state.translation(), l = v.state.linvel()
+    out.x = p.x; out.y = p.y; out.z = p.z
+    out.speed = Math.sqrt(l.x * l.x + l.y * l.y + l.z * l.z)
+  })
+
+  /** Two of this step's vehicles in contact (detectRams begins the contact index first). */
   private touching(a: Vehicle, b: Vehicle): boolean {
     if (materializing(a) || materializing(b)) return false
-    const ap = a.object.position, bp = b.object.position
-    const dx = ap.x - bp.x, dy = ap.y - bp.y, dz = ap.z - bp.z
-    // Largest vehicle/Zorb bounding radius is < 5 m; even at 100 m/s a 1/60 s step is 1.7 m.
-    if (dx * dx + dy * dy + dz * dz > 225) return false
-    const world = this.ctx.game.world
-    let touching = false
-    for (let i = 0; i < a.body.numColliders() && !touching; i++) {
-      for (let j = 0; j < b.body.numColliders() && !touching; j++) {
-        world.contactPair(a.body.collider(i), b.body.collider(j), (m) => {
-          for (let k = 0; k < m.numContacts(); k++) if (m.contactDist(k) < CONTACT_DIST) touching = true
-        })
-      }
-    }
-    return touching
+    return this.ramContacts.touching(a, b)
   }
 
   /** On a wrapping world the hill is drawn at the image nearest us, like everything else. */

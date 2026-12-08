@@ -19,6 +19,23 @@ export function bodyAlive(world: BodyLookup, v: HasBody): boolean {
   return world.getRigidBody(v.body.handle) === v.body
 }
 
+/**
+ * liveBots into `out`, reusing its rows: for a caller that reads the list within the step it
+ * asked, every physics step (index.ts detectRams), so the step allocates nothing.
+ */
+export function liveBotsInto<T extends HasBody>(vehicles: readonly T[], world: BodyLookup, out: [number, T][]): [number, T][] {
+  let n = 0
+  for (let i = 0; i < vehicles.length && i < MAX_BOTS; i++) {
+    if (!bodyAlive(world, vehicles[i])) continue
+    const row = out[n]
+    if (row) { row[0] = BOT_ID_BASE + i; row[1] = vehicles[i] } else out[n] = [BOT_ID_BASE + i, vehicles[i]]
+    n++
+  }
+  // Shortening trims in place; rows past it are dropped so no removed vehicle is held.
+  if (out.length > n) out.length = n
+  return out
+}
+
 /** Host side: the bots to replicate, with their wire ids, skipping any whose body is gone. */
 export function liveBots<T extends HasBody>(vehicles: readonly T[], world: BodyLookup): [number, T][] {
   const out: [number, T][] = []
