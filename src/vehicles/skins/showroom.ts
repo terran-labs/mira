@@ -393,15 +393,40 @@ export const hexCell = Fn(([p]: [N]) => {
   const g: N = select(dot(a, a).lessThan(dot(b, b)), a, b).toVar()
   const q: N = abs(g).toVar()
   return vec2(float(.5).sub(max(q.x, q.x.mul(.5).add(q.y.mul(.8660254)))), g.y)
-})
+}, { p: 'vec2', return: 'vec2' })
 
 /** Height of one scale, 0 in the groove to about 1 on its raised lip. */
-const scale = (p: N, lean: number): N => Fn(() => {
+const scaleFn = Fn(([p, lean]: [N, N]) => {
   const c = hexCell(p).toVar()
   const lip = float(1).toVar()
   If(c.x.lessThan(.13), () => { lip.assign(hermite(c.x, 0, 1 / .13)) })
-  return lean === 0 ? lip : lip.mul(float(1).add(c.y.mul(lean * 2)))
-})()
+  return lip.mul(float(1).add(c.y.mul(lean.mul(2))))
+}, { p: 'vec2', lean: 'float', return: 'float' })
+
+const scaleFadeFn = Fn(([fpSq]: [N]) => {
+  const f = float(0).toVar()
+  If(fpSq.lessThan(.49), () => {
+    If(fpSq.greaterThan(.09), () => { f.assign(invHermite(fpSq.sqrt(), .3, 2.5)) }).Else(() => { f.assign(1) })
+  })
+  return f
+}, { fpSq: 'float', return: 'float' })
+
+const triplanarScaleFn = Fn(([posLocal, nLocal, invSpan, lean]: [N, N, N, N]) => {
+  const out = float(0).toVar()
+  const n: N = abs(nLocal).toVar(), n2: N = n.mul(n).toVar(), w4: N = n2.mul(n2).toVar()
+  const w: N = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+  const p: N = posLocal.mul(invSpan).toVar()
+  If(w.x.greaterThan(0.001), () => { out.addAssign(scaleFn(p.zy, lean).mul(w.x)) })
+  If(w.y.greaterThan(0.001), () => { out.addAssign(scaleFn(p.xz, lean).mul(w.y)) })
+  If(w.z.greaterThan(0.001), () => { out.addAssign(scaleFn(p.xy, lean).mul(w.z)) })
+  return out
+}, { posLocal: 'vec3', nLocal: 'vec3', invSpan: 'float', lean: 'float', return: 'float' })
+
+const scaleLitFn = Fn(([h, fade]: [N, N]) => {
+  const lh = float(1).toVar()
+  If(h.lessThan(.45), () => { lh.assign(hermite(h, 0, 1 / .45)) })
+  return mix(.88, lh, fade)
+}, { h: 'float', fade: 'float', return: 'float' })
 
 /**
  * Scales projected along the three body axes and blended by the surface normal, so the pattern
@@ -413,22 +438,12 @@ function scaleHeight(cell: number, relief: number, lean: number, posFwSq: N, act
   const fpSq = posFwSq.mul(invSpan.mul(invSpan)).toVar()
   // Full relief down to about three pixels per scale, gone at about one and a half;
   // compare squared footprint to skip sqrt() on both close-up and distant vehicle pixels.
-  const fade = Fn(() => {
-    const f = float(0).toVar()
-    If(fpSq.lessThan(.49), () => {
-      If(fpSq.greaterThan(.09), () => { f.assign(invHermite(fpSq.sqrt(), .3, 2.5)) }).Else(() => { f.assign(1) })
-    })
-    return f
-  })().toVar()
+  const fade = scaleFadeFn(fpSq).toVar()
   const h = Fn(() => {
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
-      const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
-      const p = positionLocal.mul(invSpan).toVar()
-      If(w.x.greaterThan(0.001), () => { out.addAssign(scale(p.zy, lean).mul(w.x)) })
-      If(w.y.greaterThan(0.001), () => { out.addAssign(scale(p.xz, lean).mul(w.y)) })
-      If(w.z.greaterThan(0.001), () => { out.addAssign(scale(p.xy, lean).mul(w.z)) })
+      out.assign(triplanarScaleFn(positionLocal, normalLocal, invSpan, float(lean)))
     })
     return out
   })().toVar()
@@ -438,14 +453,52 @@ function scaleHeight(cell: number, relief: number, lean: number, posFwSq: N, act
     const out = float(.88).toVar()
     const runLit: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(runLit, () => {
-      const lh = float(1).toVar()
-      If(h.lessThan(.45), () => { lh.assign(hermite(h, 0, 1 / .45)) })
-      out.assign(mix(.88, lh, fade))
+      out.assign(scaleLitFn(h, fade))
     })
     return out
   })().toVar()
   return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit, fade }
 }
+
+const tyreHeightFn = Fn(([p, nGeomX, fpSq]: [N, N, N]) => {
+  const out = float(0).toVar()
+  const fade = float(0).toVar()
+  If(fpSq.lessThan(.36), () => {
+    If(fpSq.greaterThan(.0225), () => { fade.assign(invHermite(fpSq.sqrt(), .15, 1 / .45)) }).Else(() => { fade.assign(1) })
+  })
+  If(fade.greaterThan(0.001), () => {
+    const r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar()
+    const invRSafe = inverseSqrt(r2.max(0.0025)).toVar()
+    const radius = r2.mul(invRSafe)
+    const angle = atan(p.y, p.z).toVar()
+    const anx = abs(nGeomX).toVar()
+    const sidewall = float(0).toVar()
+    If(anx.greaterThan(.5), () => {
+      If(anx.lessThan(.85), () => { sidewall.assign(hermite(anx, .5, 1 / .35)) }).Else(() => { sidewall.assign(1) })
+    })
+    const tread = float(0).toVar()
+    const ribs = float(0).toVar()
+    // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
+    If(sidewall.lessThan(0.999), () => {
+      const ax = abs(p.x).mul(invRSafe).toVar()
+      If(ax.greaterThan(.02), () => {
+        const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5)).toVar()
+        If(lug.greaterThan(.1), () => {
+          const lugH = float(1).toVar()
+          If(lug.lessThan(.2), () => { lugH.assign(hermite(lug, .1, 10)) })
+          const axH = float(1).toVar()
+          If(ax.lessThan(.07), () => { axH.assign(hermite(ax, .02, 20)) })
+          tread.assign(lugH.mul(axH))
+        })
+      })
+    })
+    If(sidewall.greaterThan(0.001), () => {
+      ribs.assign(sin(angle.mul(96)).mul(.5).add(.5).mul(.25))
+    })
+    out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
+  })
+  return out
+}, { p: 'vec3', nGeomX: 'float', fpSq: 'float', return: 'float' })
 
 /**
  * Tyre relief in the wheel's own frame (axle along x): chevron lugs across the tread, a centre
@@ -454,47 +507,14 @@ function scaleHeight(cell: number, relief: number, lean: number, posFwSq: N, act
 function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
-  const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar(), invRSafe = inverseSqrt(r2.max(0.0025)).toVar()
+  const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)), invRSafe = inverseSqrt(r2.max(0.0025))
   const fw = fwidth(positionGeometry)
   const fpSq = dot(fw, fw).mul(invRSafe.mul(invRSafe)).mul(1 / .0144).toVar()
-  const fade = Fn(() => {
-    const f = float(0).toVar()
-    If(fpSq.lessThan(.36), () => {
-      If(fpSq.greaterThan(.0225), () => { f.assign(invHermite(fpSq.sqrt(), .15, 1 / .45)) }).Else(() => { f.assign(1) })
-    })
-    return f
-  })().toVar()
+  if (!activeMask) return tyreHeightFn(p, normalGeometry.x, fpSq).toVar()
   return Fn(() => {
     const out = float(0).toVar()
-    const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
-    If(run, () => {
-      const radius = r2.mul(invRSafe)
-      const angle = atan(p.y, p.z).toVar()
-      const anx = abs(normalGeometry.x).toVar()
-      const sidewall = float(0).toVar()
-      If(anx.greaterThan(.5), () => {
-        If(anx.lessThan(.85), () => { sidewall.assign(hermite(anx, .5, 1 / .35)) }).Else(() => { sidewall.assign(1) })
-      })
-      const tread = float(0).toVar()
-      const ribs = float(0).toVar()
-      // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
-      If(sidewall.lessThan(0.999), () => {
-        const ax = abs(p.x).mul(invRSafe).toVar()
-        If(ax.greaterThan(.02), () => {
-          const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5)).toVar()
-          If(lug.greaterThan(.1), () => {
-            const lugH = float(1).toVar()
-            If(lug.lessThan(.2), () => { lugH.assign(hermite(lug, .1, 10)) })
-            const axH = float(1).toVar()
-            If(ax.lessThan(.07), () => { axH.assign(hermite(ax, .02, 20)) })
-            tread.assign(lugH.mul(axH))
-          })
-        })
-      })
-      If(sidewall.greaterThan(0.001), () => {
-        ribs.assign(sin(angle.mul(96)).mul(.5).add(.5).mul(.25))
-      })
-      out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
+    If(activeMask.greaterThan(0.5), () => {
+      out.assign(tyreHeightFn(p, normalGeometry.x, fpSq))
     })
     return out
   })().toVar()
@@ -512,6 +532,28 @@ function tyreHeight(activeMask: N | null): N {
  */
 export const TRACK_LUGS = { pitch: .16, depth: .022, chevron: 28, fill: .42, width: .6 } as const
 
+const trackLugFn = Fn(([across, phase, fwPhase]: [N, N, N]) => {
+  const half = TRACK_LUGS.fill * .5
+  const fade = float(0).toVar()
+  If(fwPhase.lessThan(.35), () => {
+    If(fwPhase.greaterThan(.15), () => { fade.assign(invHermite(fwPhase, .15, 5)) }).Else(() => { fade.assign(1) })
+  })
+  const raised = float(0).toVar()
+  If(fade.greaterThan(0.001), () => {
+    // Since 0.06 < 0.5, smoothstep(0, 0.06, across) * smoothstep(1, 0.94, across) === smoothstep(0, 0.06, min(across, 1 - across)).
+    const phOff = abs(fract(phase).sub(.5)).toVar()
+    If(phOff.lessThan(half + .07), () => {
+      const lugW = float(1).toVar()
+      If(phOff.greaterThan(half - .03), () => { lugW.assign(invHermite(phOff, half - .03, 10)) })
+      const edgeA = across.min(float(1).sub(across)).toVar()
+      const edgeW = float(1).toVar()
+      If(edgeA.lessThan(.06), () => { edgeW.assign(hermite(edgeA, 0, 1 / .06)) })
+      raised.assign(lugW.mul(edgeW))
+    })
+  })
+  return vec2(raised, fade)
+}, { across: 'float', phase: 'float', fwPhase: 'float', return: 'vec2' })
+
 /**
  * Track lug relief from the belt's own coordinates: `uv` u runs across the belt 0 to 1, v along
  * it in metres. `scroll` is how far the belt has moved, in metres: the lugs sit at v - scroll, so
@@ -520,39 +562,16 @@ export const TRACK_LUGS = { pitch: .16, depth: .022, chevron: 28, fill: .42, wid
  * plain rubber rather than a shimmer. `raised` is 1 on a lug and 0 in the gap between.
  */
 function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N } {
-  const { pitch, depth, chevron, fill } = TRACK_LUGS
+  const { pitch, depth, chevron } = TRACK_LUGS
   const across = uv().x, along = uv().y.sub(scroll)
   // Lug phase: the arms sweep back from the centre line by the chevron angle.
   const sweep = width * Math.tan(chevron * Math.PI / 180)
   const phase = along.add(abs(across.sub(.5)).mul(sweep)).mul(1 / pitch).toVar()
-  const half = fill * .5
   // The relief lives in the lug walls, a tenth of the pitch, so it fades sooner than the
   // scales do: full down to about seven pixels per lug, gone at about three.
   const fwPhase = fwidth(phase).toVar()
-  const fade = Fn(() => {
-    const f = float(0).toVar()
-    If(fwPhase.lessThan(.35), () => {
-      If(fwPhase.greaterThan(.15), () => { f.assign(invHermite(fwPhase, .15, 5)) }).Else(() => { f.assign(1) })
-    })
-    return f
-  })().toVar()
-  // Skip lug shaping past the fade distance where both height (mul fade) and groove (mix fade) drop out.
-  const raised = Fn(() => {
-    const out = float(0).toVar()
-    If(fade.greaterThan(0.001), () => {
-      // Since 0.06 < 0.5, smoothstep(0, 0.06, across) * smoothstep(1, 0.94, across) === smoothstep(0, 0.06, min(across, 1 - across)).
-      const phOff = abs(fract(phase).sub(.5)).toVar()
-      If(phOff.lessThan(half + .07), () => {
-        const lugW = float(1).toVar()
-        If(phOff.greaterThan(half - .03), () => { lugW.assign(invHermite(phOff, half - .03, 10)) })
-        const edgeA = across.min(float(1).sub(across)).toVar()
-        const edgeW = float(1).toVar()
-        If(edgeA.lessThan(.06), () => { edgeW.assign(hermite(edgeA, 0, 1 / .06)) })
-        out.assign(lugW.mul(edgeW))
-      })
-    })
-    return out
-  })().toVar()
+  const res = trackLugFn(across, phase, fwPhase).toVar()
+  const raised = res.x, fade = res.y
   return { height: raised.mul(depth).mul(fade), raised, fade }
 }
 /** A scroll value wrapped to one lug pitch, which is exact for the pattern and keeps float precision. */
@@ -561,6 +580,17 @@ export function wrapTrackScroll(metres: number): number {
   return r < 0 ? r + p : r
 }
 
+const bumpNormalStepFn = Fn(([dhx, dhy, sx, sy, base, faceDir]: [N, N, N, N, N, N]) => {
+  const out = vec3(base).toVar()
+  If(abs(dhx).add(abs(dhy)).greaterThan(1e-7), () => {
+    const r1 = cross(sy, base).toVar(), r2 = cross(base, sx)
+    const det = dot(sx, r1).mul(faceDir).toVar()
+    const gradient = sign(det).mul(dhx.mul(r1).add(dhy.mul(r2)))
+    out.assign(normalize(abs(det).mul(base).sub(gradient)))
+  })
+  return out
+}, { dhx: 'float', dhy: 'float', sx: 'vec3', sy: 'vec3', base: 'vec3', faceDir: 'float', return: 'vec3' })
+
 /**
  * Bump a view space normal from a height in metres. Mikkelsen's surface gradient method, as in
  * three's BumpMapNode, but with true screen derivatives of a procedural height so the relief
@@ -568,20 +598,13 @@ export function wrapTrackScroll(metres: number): number {
  */
 const bumpNormal = Fn(([height, base]: [N, N]) => {
   // Derivatives stay in uniform control flow; skip Mikkelsen cross/dot/normalize on flat/distant pixels.
-  const dhx = dFdx(height).toVar(), dhy = dFdy(height).toVar()
-  const sx = dFdx(positionView).toVar(), sy = dFdy(positionView).toVar()
-  const out = vec3(base).toVar()
-  If(abs(dhx).add(abs(dhy)).greaterThan(1e-7), () => {
-    const r1 = cross(sy, base).toVar(), r2 = cross(base, sx)
-    const det = dot(sx, r1).mul(faceDirection).toVar()
-    const gradient = sign(det).mul(dhx.mul(r1).add(dhy.mul(r2)))
-    out.assign(normalize(abs(det).mul(base).sub(gradient)))
-  })
-  return out
+  const dhx = dFdx(height), dhy = dFdy(height)
+  const sx = dFdx(positionView), sy = dFdy(positionView)
+  return bumpNormalStepFn(dhx, dhy, sx, sy, base, faceDirection)
 })
 
 /** Three decorrelated values in 0 to 1 for a lattice cell. */
-const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), dot(c, vec3(269.5, 183.3, 246.1)), dot(c, vec3(113.5, 271.9, 124.6)))).mul(43758.5453)))
+const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), dot(c, vec3(269.5, 183.3, 246.1)), dot(c, vec3(113.5, 271.9, 124.6)))).mul(43758.5453)), { c: 'vec3', return: 'vec3' })
 
 /**
  * Build the material a mesh uses at a tier above 0. `sources` are the materials the mesh was
