@@ -469,13 +469,16 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
   // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
   const fogBaseCol = Fn(() => {
-    const out = max(fogColor, vec3(0.0)).toVar() as N
-    If(view.y.greaterThan(0.03), () => {
-      If(view.y.lessThan(0.35), () => {
+    const out = vec3(0.0).toVar() as N
+    If(view.y.greaterThanEqual(0.35), () => {
+      out.assign(sky.haze.mid)
+    }).Else(() => {
+      const horiz = max(fogColor, vec3(0.0)).toVar() as N
+      If(view.y.greaterThan(0.03), () => {
         const t = view.y.sub(0.03).mul(1 / 0.32).toVar() as N
-        out.assign(mix(out, sky.haze.mid, t.mul(t).mul(float(3).sub(t.mul(2)))))
+        out.assign(mix(horiz, sky.haze.mid, t.mul(t).mul(float(3).sub(t.mul(2)))))
       }).Else(() => {
-        out.assign(sky.haze.mid)
+        out.assign(horiz)
       })
     })
     return out
@@ -513,6 +516,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const AMBIENT_COS = AMBIENT_HEIGHTS.map(y => Math.sqrt(1 - y * y))
   const nightColorScratch = new THREE.Color(), nightDirScratch = new THREE.Vector3()
   let ambientKeyTurn = 0, ambientKeysReady = false
+  const cachedAmbientRaw = new Float64Array(AMBIENT_HEIGHTS.length)
+  let lastAmbBx = NaN, lastAmbBz = NaN, lastAmbVal = NaN, lastAmbStar = NaN, lastAmbMoon = NaN, lastAmbFill = NaN, lastAmbBright = NaN, lastAmbAir = NaN, lastAmbCel = false
+  let lastHzTintR = NaN, lastHzTintG = NaN, lastHzTintB = NaN
+  let cachedHzNormR = 1, cachedHzNormG = 1, cachedHzNormB = 1
   let reflectionElapsed = 0
   const prepareReflections = () => {
     const elapsed = reflectionElapsed
@@ -908,7 +915,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       const nk = P.sunMoonIntensity.value * (celestial ? brightest : 1) * (2 - airVis)
       nightDirScratch.copy(sunDirection).multiplyScalar(-1)
       if (celestial) {
-        nightDirScratch.set(0.58, 0.48, -0.66).normalize()
+        nightDirScratch.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
         if (moonDirection) {
           nightDirScratch.multiplyScalar(fullFill)
           nightDirScratch.x += nk * moonDirection[0]; nightDirScratch.y += nk * moonDirection[1]; nightDirScratch.z += nk * moonDirection[2]
@@ -992,22 +999,32 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     hemi.intensity = 1
     horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
     if (terminator) {
-      // The sky light's luminance at three sun heights, by the sums above. One a frame: the sky's
-      // settings drift slowly, and each costs a handful of sky evaluations.
+      // The sky light's luminance at three sun heights, by the sums above. Cached while sky
+      // parameters, sun bearing, and ambient sliders are unchanged; otherwise updated one a frame.
       const tl = terminatorLive
-      for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
-        const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
-        const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
-        keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
-        horizonColors(keySun, sp, hcKey)
-        const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
-        const keyMoon = moonAmount(y), keyFill = lowSunGrade(y) * LOW_SUN_FILL * amb
-        const keyStar = keyMoon * (1 - airVis) * P.sunStarlight.value + (celestial ? keyMoon * airVis * sunNightSkyFill.value : 0)
-        const keyAmb = nightAmbient(keyStar, keyMoon, P.sunMoonIntensity.value, celestial ? brightest : 1)
-        for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill + MOON_TINT[j] * keyAmb
-        tl.ambientKeys[i] = luminance(keyRgb) * (i === 0 ? skyTerminatorNight.value * (0.25 + 0.75 * smoothstep(0.1, -0.2, sun[1])) : 1)
+      const starP = P.sunStarlight.value, moonP = P.sunMoonIntensity.value, fillP = sunNightSkyFill.value
+      const ambKeyDirty = !ambientKeysReady || !spSame || termBx !== lastAmbBx || termBz !== lastAmbBz
+        || amb !== lastAmbVal || starP !== lastAmbStar || moonP !== lastAmbMoon || fillP !== lastAmbFill
+        || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel
+      if (ambKeyDirty) {
+        lastAmbBx = termBx; lastAmbBz = termBz; lastAmbVal = amb; lastAmbStar = starP
+        lastAmbMoon = moonP; lastAmbFill = fillP; lastAmbBright = brightest; lastAmbAir = airVis; lastAmbCel = celestial
+        for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
+          const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
+          const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
+          keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
+          horizonColors(keySun, sp, hcKey)
+          const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
+          const keyMoon = moonAmount(y), keyFill = lowSunGrade(y) * LOW_SUN_FILL * amb
+          const keyStar = keyMoon * (1 - airVis) * starP + (celestial ? keyMoon * airVis * fillP : 0)
+          const keyAmb = nightAmbient(keyStar, keyMoon, moonP, celestial ? brightest : 1)
+          for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill + MOON_TINT[j] * keyAmb
+          cachedAmbientRaw[i] = luminance(keyRgb)
+        }
+        ambientKeysReady = true
       }
-      ambientKeysReady = true
+      tl.ambientKeys[0] = cachedAmbientRaw[0] * skyTerminatorNight.value * (0.25 + 0.75 * smoothstep(0.1, -0.2, sun[1]))
+      for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
       keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
       tl.camAmbient = luminance(keyRgb)
     } else ambientKeysReady = false
@@ -1158,8 +1175,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       hz.lobe.value = fogState.lobe
       const tr = hazeTintR.value, tg = hazeTintG.value, tb = hazeTintB.value
       ;(hz.tint.value as THREE.Vector3).set(tr, tg, tb)
-      const invTintLum = 1 / Math.max(tr * 0.2126 + tg * 0.7152 + tb * 0.0722, 0.05)
-      ;(hz.tintNorm.value as THREE.Vector3).set(tr * invTintLum, tg * invTintLum, tb * invTintLum)
+      if (tr !== lastHzTintR || tg !== lastHzTintG || tb !== lastHzTintB) {
+        lastHzTintR = tr; lastHzTintG = tg; lastHzTintB = tb
+        const invTintLum = 1 / Math.max(tr * 0.2126 + tg * 0.7152 + tb * 0.0722, 0.05)
+        cachedHzNormR = tr * invTintLum; cachedHzNormG = tg * invTintLum; cachedHzNormB = tb * invTintLum
+      }
+      ;(hz.tintNorm.value as THREE.Vector3).set(cachedHzNormR, cachedHzNormG, cachedHzNormB)
       hz.tintAmount.value = hazeTintAmount.value
     } else {
       hz.strength.value = 0

@@ -172,9 +172,17 @@ const clumpShadeFn = Fn(([height, density]: [N, N]) => {
 /** `clumpShade` in a shader: `density` already carries how near the camera the growth is. */
 export const clumpShadeNode = (height: N, density: N): N => clumpShadeFn(height, density)
 
+const seatDropFn = Fn(([offX, offZ, n]: [N, N, N]) => {
+  const out = float(0).toVar()
+  // Uniform guard skips slope dot product and division on 100% of grass/seabed vertices when vegBlend is off.
+  If(seatU.x.greaterThan(0.5), () => {
+    out.assign(offX.mul(n.x).add(offZ.mul(n.z)).div(n.y.max(0.5)).negate().sub(seatU.y))
+  })
+  return out
+})
+
 /** `seatDrop` in a shader, for a vertex `off` (x, z) from a foot whose ground normal is `n`. */
-export const seatDropNode = (offX: N, offZ: N, n: N): N =>
-  offX.mul(n.x).add(offZ.mul(n.z)).div(n.y.max(0.5)).mul(seatU.x).negate().sub(seatU.y)
+export const seatDropNode = (offX: N, offZ: N, n: N): N => seatDropFn(offX, offZ, n)
 
 // ---------------------------------------------------------------------------------------
 // The shade on the ground at the foot of a plant
@@ -354,7 +362,8 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
       // Uniform guard skips per-light tip backlight math across the whole warp when disabled.
       If(blendU.w.greaterThan(0.001), () => {
         const w = tip.mul(blendU.w).toVar()
-        If(w.greaterThan(0.001), () => {
+        // Skip both dot()s and cubic backlight when tip weight is zero or the light is dark/out-of-range (e.g. daytime headlights).
+        If(w.greaterThan(0.001).and(lightColor.r.add(lightColor.g).add(lightColor.b).greaterThan(1e-5)), () => {
           const nl = normalView.dot(lightDirection).toVar()
           const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
           const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()
