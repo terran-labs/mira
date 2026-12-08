@@ -623,7 +623,8 @@ export function lensSurfacePx(): N {
     If(lensNearSea.greaterThan(0.5), () => {
       const p = nearPlanePoint().toVar()
       If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
-        px.assign(heightAbove(p).div(nearPixelHeight(1).max(1e-9)))
+        const invPixel = (cameraProjectionMatrix as N).element(1).element(1).abs().max(1e-4).mul(REFERENCE_HEIGHT * 0.5).div(cameraNear.max(1e-4))
+        px.assign(heightAbove(p).mul(invPixel))
       })
     })
     return px
