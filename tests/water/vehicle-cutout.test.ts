@@ -136,4 +136,49 @@ describe('what the water\'s shader is given each frame', () => {
     waterVehicleCutout.value = 1
     expect(refreshCutout(++frame).box.w).toBe(0)
   })
+
+  it('honours dynamic cockpitCutout() transitions ON -> null (flooded) -> ON before static kind fallback', () => {
+    const o = vehicleAt(new THREE.Vector3(12, 9.2, -6), 0.5, 0.1)
+    const closedCabin = { centre: [0, 1.05, -0.15] as const, half: [0.85, 0.55, 1.35] as const, radius: 0.3 }
+    const extendedCabin = { centre: [0, 1.1, 0.25] as const, half: [0.95, 0.6, 1.9] as const, radius: 0.35 }
+    let roofOn = true
+    let stretched = false
+    // Even for a kind with a static entry ('buggy') or a custom kind ('omega'/'cyber'),
+    // cockpitCutout() takes precedence and returning null explicitly floods the open cabin.
+    setCutoutSubject(() => ({
+      kind: 'buggy',
+      object: o,
+      cockpitCutout: () => (roofOn ? (stretched ? extendedCabin : closedCabin) : null),
+    }))
+    waterVehicleCutout.value = 1
+
+    // ON (roof panels installed -> custom closedCabin volume active)
+    const first = refreshCutout(++frame)
+    expect(first.box.w).toBe(1)
+    expect([first.box.x, first.box.y, first.box.z]).toEqual([...closedCabin.half])
+    expect([first.offset.x, first.offset.y, first.offset.z, first.offset.w]).toEqual([...closedCabin.centre, closedCabin.radius])
+
+    // NULL (convertible roof panels removed -> open interior floods; must NOT fall back to static buggy box)
+    roofOn = false
+    const flooded = refreshCutout(++frame)
+    expect(flooded.box.w).toBe(0)
+
+    // ON again with updated volume (e.g. roof reinstalled or switched to stretched 6x6 chassis)
+    roofOn = true
+    stretched = true
+    const restored = refreshCutout(++frame)
+    expect(restored.box.w).toBe(1)
+    expect([restored.box.x, restored.box.y, restored.box.z]).toEqual([...extendedCabin.half])
+    expect([restored.offset.x, restored.offset.y, restored.offset.z, restored.offset.w]).toEqual([...extendedCabin.centre, extendedCabin.radius])
+
+    // Dynamic hook returning a volume for a kind not listed in COCKPIT_VOLUMES (e.g. Cyber / Omega)
+    setCutoutSubject(() => ({
+      kind: 'cyber',
+      object: o,
+      cockpitCutout: () => closedCabin,
+    }))
+    const customKind = refreshCutout(++frame)
+    expect(customKind.box.w).toBe(1)
+    expect([customKind.box.x, customKind.box.y, customKind.box.z]).toEqual([...closedCabin.half])
+  })
 })

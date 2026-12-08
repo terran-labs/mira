@@ -23,7 +23,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyGrip,
-  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase,
+  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase, buggyCreepSpeed, buggyCreepSteerScale,
   buggyTraction, buggyTyreSize, buggyRoofGrip, buggyBodyGrip, buggySelfRightSpeed, buggySelfRightSpin,
 } from './buggyParams'
 import { applyLava, floatPoints, lavaThickness } from './lava'
@@ -237,6 +237,10 @@ const REVERSE_SPEED = 0.5
 const THROTTLE_DEADZONE = 0.05
 /** Slowest the wheels turn under full throttle (m/s at the tread); see driveFloor(). */
 const DRIVE_FLOOR = 3
+/** Smooth acceleration/deceleration rate (m/s^2) toward the precision creep target speed. */
+const CREEP_ACCEL = 10
+/** Maximum per-axle steering angle (rad) during precision creep (48 deg; stays clear of 90 deg lock). */
+const CREEP_MAX_STEER = 48 * INV_DEG
 /** Regen force allowed beyond its nominal deceleration, to cover slopes and bumps. */
 const REGEN_TORQUE_MARGIN = 1.25
 /** A contact point closer than this (m) is touching; further ones are only predicted. */
@@ -322,6 +326,9 @@ export class MiraBuggy extends Vehicle {
   /** Shift as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
   handbrake = false
   get handbraking(): boolean { return this.handbrake }
+  /** Slow-speed / stopped brake + throttle precision creep (issue 463). */
+  creep = false
+  get creeping(): boolean { return this.creep }
   readonly hitDistance = [-1, -1, -1, -1]
   readonly hitCompress = [0, 0, 0, 0]
   private readonly suspForce = [0, 0, 0, 0]
@@ -611,11 +618,14 @@ export class MiraBuggy extends Vehicle {
     const idle = raw.x === 0 && raw.y === 0 && raw.z === 0 && raw.w === 0
     // Next-gen replaces the auto brake with the drivetrain hold (see drivetrain()).
     this.shouldWingsBeOpen = i.special
-    // Next-gen, for a person, above walking pace: Shift is a rear handbrake, not the four-wheel brake.
-    // Not under Daydream either: the autopilot uses Shift to stop.
-    this.handbrake = i.brakes && !this.shouldWingsBeOpen && buggyNextGen.value && !this.botDriven && !this.object.userData.autopilot && buggyHandbrakeGrip.value > 0 &&
-      speedSq > buggyHandbrakeStop.value * buggyHandbrakeStop.value
-    this.brakes = (i.brakes && !this.handbrake) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
+    // Next-gen, for a person: above walking pace Shift is a rear handbrake; below it, holding
+    // Shift together with throttle enters precision creep (issue 463) instead of locking all four
+    // wheels, while Shift alone still stops and parks. Bots and Daydream keep the full brake.
+    const humanNextGen = buggyNextGen.value && !this.shouldWingsBeOpen && !this.botDriven && !this.object.userData.autopilot
+    const handbrakeGate = this.creep ? Math.max(buggyHandbrakeStop.value, buggyCreepSpeed.value + 1) : buggyHandbrakeStop.value
+    this.handbrake = i.brakes && humanNextGen && buggyHandbrakeGrip.value > 0 && speedSq > handbrakeGate * handbrakeGate
+    this.creep = i.brakes && !this.handbrake && humanNextGen && buggyCreepSpeed.value > 0 && Math.abs(raw.y) > THROTTLE_DEADZONE
+    this.brakes = (i.brakes && !this.handbrake && !this.creep) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
     // Vhicl 266-270.
     this.inputSmoothed.lerp(raw, Math.min(1, dt * INPUT_SMOOTHING))
   }
@@ -662,6 +672,7 @@ export class MiraBuggy extends Vehicle {
       this.isInverted = false
       this.brakes = false
       this.handbrake = false
+      this.creep = false
       this.stuckSteps = 0
       this.wheelsGrounded = 0
       this.hitDistance.fill(-1)
@@ -742,6 +753,14 @@ export class MiraBuggy extends Vehicle {
         s *= lerp(1, buggyRearSteerFast.value, rsFade)
       }
       this.steer[2] = this.steer[3] = -Math.atan2(s, 1 - Math.abs(s))
+      // Precision creep (issue 463): tighten both front and opposing rear steer angles for tight docks and gaps.
+      if (nextGen && this.creep && buggyCreepSteerScale.value > 1) {
+        const scale = buggyCreepSteerScale.value
+        const f = THREE.MathUtils.clamp(this.steer[0] * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+        const r = THREE.MathUtils.clamp(this.steer[2] * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+        this.steer[0] = this.steer[1] = f
+        this.steer[2] = this.steer[3] = r
+      }
     }
     // Body velocity and turn rate in the body's frame (Unity: x right, z forward; yaw left
     // positive), for the steering assist and the aerodynamics below.
@@ -906,6 +925,9 @@ export class MiraBuggy extends Vehicle {
     const sideGripVal = buggySideGrip.value
     const sideHoldVal = buggySideHold.value
     const handbrakeGripVal = buggyHandbrakeGrip.value
+    const creepCurvature = this.creep && this.hubZ > 1e-4
+      ? (Math.tan(this.steer[0]) - Math.tan(this.steer[2])) / (2 * this.hubZ)
+      : 0
     for (let i = 0; i < 4; i++) {
       const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
       const hit = this.raycast(worldOrigin, this.down, rayLength)
@@ -948,7 +970,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -967,7 +989,7 @@ export class MiraBuggy extends Vehicle {
         ub.addForceAtPosition(this.v2.set(this.up.x * f, this.up.y * f, this.up.z * f), worldOrigin)
       }
     }
-    if (nextGen && this.drive === 'drive' && !this.brakes && Math.abs(smoothed.y) > THROTTLE_DEADZONE) this.driveFloor(smoothed.y)
+    if (nextGen && this.drive === 'drive' && !this.brakes && !this.creep && Math.abs(smoothed.y) > THROTTLE_DEADZONE) this.driveFloor(smoothed.y)
     this.wheelsGrounded = grounded
     this.landedThisStep = wasAirborne && grounded > 0
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
@@ -1176,6 +1198,7 @@ export class MiraBuggy extends Vehicle {
     sideGrip: number,
     sideHold: number,
     handbrakeGrip: number,
+    creepCurvature: number,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
@@ -1201,9 +1224,17 @@ export class MiraBuggy extends Vehicle {
       if (slipAngle >= SIDE_ANGLE_GRIP) recovery = 1
       else { const u = slipAngle / SIDE_ANGLE_GRIP; recovery = u * u * (3 - 2 * u) }
     }
-    const slipZ = rearLoose ? hv.z * (1 - recovery) : hv.z - this.motorStep
+    // During precision creep (issue 463), give each wheel its exact geometric arc speed on the
+    // 4WS turning circle (4-motor electric differential) so inner and outer tyres never fight.
+    let wheelTarget = this.motorStep
+    if (this.creep && creepCurvature !== 0) {
+      const o = this.origins[i]
+      const scale = (1 + creepCurvature * o.x) * this.steerCos + (creepCurvature * -o.z) * this.steerSin
+      wheelTarget = this.motorStep * THREE.MathUtils.clamp(scale, 0.1, 2.2)
+    }
+    const slipZ = rearLoose ? hv.z * (1 - recovery) : hv.z - wheelTarget
     // Each wheel drives a quarter of the motor; all four see the same motor speed this step.
-    const locked = rearLoose || this.brakes || this.drive === 'regen' || this.drive === 'hold'
+    const locked = rearLoose || this.brakes || this.creep || this.drive === 'regen' || this.drive === 'hold'
     const longMass = locked ? TYRE_MASS : freeLongMass
     this.windX[i] += slipX * dt
     this.windZ[i] += slipZ * dt
@@ -1342,6 +1373,9 @@ export class MiraBuggy extends Vehicle {
     } else if (this.drive === 'coast') {
       this.motorTorque = 1
       this.motorSpeed -= this.motorSpeed * buggyCoastDrag.value * dt
+    } else if (this.creep) {
+      const target = Math.sign(y) * buggyCreepSpeed.value * Math.min(1, Math.abs(y))
+      this.motorSpeed = moveToward(this.motorSpeed, target, CREEP_ACCEL * dt)
     } else {
       this.motorSpeed += (y * this.motorAccel) / MOTOR_MASS * dt
       this.motorSpeed -= (this.motorSpeed * MOTOR_DRAG) / this.motorTorque * dt
@@ -1531,6 +1565,7 @@ export class MiraBuggy extends Vehicle {
     super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
     this.isInverted = false
     this.handbrake = false
+    this.creep = false
     this.stuckSteps = 0
     this.motorSpeed = this.motorStep = 0
     this.motorInputSmoothed = 0
@@ -1711,7 +1746,7 @@ export class MiraBuggy extends Vehicle {
       }
     }
     // An EV lights its brake lamps for regeneration as well as the brakes.
-    if (skin?.setLights) skin.setLights(this.brakes || this.handbrake || this.drive === 'regen', !this.zorbed, headlightLevel(this.game.scene), sampleBodyHeadlight(this.object, dt))
+    if (skin?.setLights) skin.setLights(this.brakes || this.handbrake || this.creep || this.drive === 'regen', !this.zorbed, headlightLevel(this.game.scene), sampleBodyHeadlight(this.object, dt))
     // The skin rewrites every wing vertex, so only call it when something visible changed.
     const w = this.lastWings
     const ws = this.wingState, wx = this.inputSmoothed.x, wp = this.motorInputSmoothed

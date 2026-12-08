@@ -99,6 +99,13 @@ export function insideCockpit(
 export interface CutoutSubject {
   readonly kind: string
   readonly object: { readonly matrixWorld: Matrix4 }
+  /**
+   * Optional per-vehicle dynamic cockpit volume hook (issue 424). Checked before falling back to
+   * `cockpitVolumeOf(vehicle.kind)`: returning a `CockpitVolume` cuts that live volume (e.g.
+   * Cyber Standard/Leviathan sealed cabin), while returning `null` explicitly disables the cutout
+   * (e.g. Omega with its convertible roof panels removed so water fills the open interior).
+   */
+  readonly cockpitCutout?: () => CockpitVolume | null
 }
 
 let subject: (() => CutoutSubject | null | undefined) | null = null
@@ -123,7 +130,9 @@ export function refreshCutout(frameId: number): { inverse: Matrix4; box: Vector4
   if (frameId === refreshed) return state
   refreshed = frameId
   const vehicle = waterVehicleCutout.value > 0 ? subject?.() : null
-  const volume = vehicle ? cockpitVolumeOf(vehicle.kind) : null
+  const volume = vehicle
+    ? (typeof vehicle.cockpitCutout === 'function' ? vehicle.cockpitCutout() : cockpitVolumeOf(vehicle.kind))
+    : null
   if (!vehicle || !volume) {
     box.w = 0
     return state
