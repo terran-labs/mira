@@ -48,6 +48,17 @@ const WHEEL_GLB_BASE_HALF_W: Record<'aero' | 'baja' | 'track', number> = {
   track: 0.195,
 }
 
+/**
+ * Track pods are drawn half again as large as cyber-wheel-track.glb (the owner, #450: tracks
+ * "half again as larger"). Length and height grow about the belt's lowest point, so the tread
+ * still meets the ground where the physics wheel (shape.wheelRadius below the hub) touches it and
+ * no physics number changes. The tread is 1.5x the tyre's width rather than the GLB's own width
+ * squeezed to the tyre's (the old 0.78x narrowing): on the standard shape that is a 0.228 m half
+ * width, so the pod's outer face sits at x = 1.13 m, inside the 1.21 m cladding.
+ */
+const TRACK_POD_SCALE = 1.5
+const TRACK_POD_TYRE_WIDTHS = 1.5
+
 export function cyberBodyGlbUrl(config: number): string {
   return CYBER_BODY_GLBS[config] ?? CYBER_BODY_GLBS[CYBER_CONFIG.standard]
 }
@@ -242,6 +253,12 @@ export class CyberSkin implements BuggySkin {
     return m
   })()
   private readonly trim = setRole(new T.MeshStandardMaterial({ color: 0x1d2127, roughness: 0.86, metalness: 0.06, name: 'cyber-interior' }), 'trim')
+  /** Matte charcoal seats; 'trim' keeps the vehicle's own colour and roughness. */
+  private readonly seat = setRole(new T.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.9, metalness: 0, name: 'cyber-seat' }), 'trim')
+  /** The cabin's light parts (the dash's top, the pillar and door-top trim), so the view from the seat is not a dark box. */
+  private readonly trimLight = setRole(new T.MeshStandardMaterial({ color: 0xb4b7bb, roughness: 0.82, metalness: 0, name: 'cyber-interior-light' }), 'trim')
+  /** Dark centre screen with a faint cool glow (trim keeps its emission at every tier). */
+  private readonly screen = setRole(new T.MeshStandardMaterial({ color: 0x07090c, emissive: 0x3a6c9a, emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.1, name: 'cyber-screen' }), 'trim')
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xf4f8ff, emissive: 0xeef6ff, emissiveIntensity: 1, roughness: 0.16, name: 'cyber-headlight' }), 'lamp')
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x3e0505, emissive: 0xff1608, emissiveIntensity: 1, roughness: 0.22, name: 'cyber-taillight' }), 'lamp')
   private readonly amber = setRole(new T.MeshStandardMaterial({ color: 0x562204, emissive: 0xff7808, emissiveIntensity: 0.85, roughness: 0.22, name: 'cyber-amber' }), 'lamp')
@@ -252,7 +269,7 @@ export class CyberSkin implements BuggySkin {
   readonly tailGlow = this.tail.emissive
   readonly sources: readonly T.MeshStandardMaterial[] = [
     this.steel, this.frame, this.liner, this.darkAlloy, this.rotor, this.paint, this.accent,
-    this.canopy, this.trim, this.head, this.tail, this.amber, this.tyre, this.track,
+    this.canopy, this.trim, this.trimLight, this.seat, this.screen, this.head, this.tail, this.amber, this.tyre, this.track,
   ]
   readonly coveredExtraMeshes: T.Mesh[] = []
 
@@ -339,6 +356,9 @@ export class CyberSkin implements BuggySkin {
       case 'CyberAmberLamp': return this.amber
       case 'CyberAccent': return this.accent
       case 'CyberInterior': return this.trim
+      case 'CyberSeat': return this.seat
+      case 'CyberInteriorLight': return this.trimLight
+      case 'CyberScreen': return this.screen
       default: return this.frame
     }
   }
@@ -366,11 +386,15 @@ export class CyberSkin implements BuggySkin {
     this.clearGeometry()
     const groundY = -this.shape.ground
 
+    // Every mesh mounts by its own world matrix relative to the body scene's root, so whatever
+    // the file's LOD nodes carry is kept. The GLBs are baked in the game's frame (+X right, +Y up,
+    // -Z forward, ground at y = 0). Cancelling the LOD node's own transform, as this once did,
+    // threw away the 180 degree turn older files kept on that node and mounted the body backwards.
+    bodyScene.updateMatrixWorld(true)
+    const invRoot = bodyScene.matrixWorld.clone().invert()
     const mountLod = (srcName: string, target: T.Group, reduced: boolean, far: boolean) => {
       const src = bodyScene.getObjectByName(srcName)
       if (!src) return
-      src.updateMatrixWorld(true)
-      const invRoot = src.matrixWorld.clone().invert()
       const mat4 = new T.Matrix4()
       src.traverse(o => {
         if (!(o instanceof T.Mesh)) return
@@ -389,6 +413,12 @@ export class CyberSkin implements BuggySkin {
         target.add(mesh)
       })
       mergeStatic(target, true)
+      // From the seat the glass is left out, so the view through the screen is clear and not seen through two
+      // dark panes (seen in a browser, 8 December 2026). The ride camera hides what is tagged and keeps the
+      // rest only on a vehicle not flagged as a whole cockpit; Cyber.ts lowers that flag.
+      let panes = 0
+      target.traverse(o => { if (o instanceof T.Mesh && o.material === this.canopy) { o.userData.hideInRide = true; panes++ } })
+      void panes
       target.position.set(0, groundY, 0)
       if (reduced) markReducedShowroomDetail(target)
     }
@@ -403,7 +433,11 @@ export class CyberSkin implements BuggySkin {
     // Mount 4 or 6 canonical wheel / track-pod corners from wheelScene.
     const wKind = cyberWheelKind(this.config)
     const baseRadiusScale = this.shape.wheelRadius / WHEEL_GLB_BASE_RADIUS
-    const baseWidthScale = this.shape.tyreHalfWidth / WHEEL_GLB_BASE_HALF_W[wKind]
+    const baseWidthScale = wKind === 'track'
+      ? (this.shape.tyreHalfWidth * TRACK_POD_TYRE_WIDTHS) / WHEEL_GLB_BASE_HALF_W.track
+      : this.shape.tyreHalfWidth / WHEEL_GLB_BASE_HALF_W[wKind]
+    // The tread's chevrons are laid out across the belt's real width.
+    if (wKind === 'track') this.track.userData.trackWidth = this.shape.tyreHalfWidth * TRACK_POD_TYRE_WIDTHS * 2
     const wheelRootSrc = wheelScene.getObjectByName('WheelRoot') ?? wheelScene
     wheelRootSrc.updateMatrixWorld(true)
     const invWheel = wheelRootSrc.matrixWorld.clone().invert()
@@ -454,7 +488,18 @@ export class CyberSkin implements BuggySkin {
           }
         })
         sideFlip.add(sprocket)
-        rock.add(sideFlip)
+        // Grow the pod about the belt's lowest point (see TRACK_POD_SCALE): p + s * (y - p).
+        const podScale = new T.Group()
+        podScale.name = 'cyber-track-pod-scale'
+        let beltBottom = -WHEEL_GLB_BASE_RADIUS
+        if (beltMesh) {
+          beltMesh.geometry.computeBoundingBox()
+          beltBottom = beltMesh.geometry.boundingBox!.min.y
+        }
+        podScale.scale.set(1, TRACK_POD_SCALE, TRACK_POD_SCALE)
+        podScale.position.y = beltBottom * (1 - TRACK_POD_SCALE)
+        podScale.add(sideFlip)
+        rock.add(podScale)
         scaleNode.add(rock)
         root.add(scaleNode)
         this.wheelsGroup.add(root)
