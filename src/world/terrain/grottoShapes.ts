@@ -66,33 +66,63 @@ const WAVE_BY_STYLE = [1, 1.1, 0.75] as const
 const TAU = Math.PI * 2
 const ease = (t: number): number => t * t * (3 - 2 * t)
 
+/** The collider and each level of the drawn shape use the same seeded neck. */
+function proportions(style: number, variant: number, seed: number) {
+  const s = Math.max(0, Math.min(GROTTO_STYLES - 1, style | 0))
+  const d = dice(hash2(s * 17 + (variant | 0), 131, seed >>> 0)), B = GROTTO_BUILD[s]
+  const V = BUILDS[(((variant | 0) + (seed >>> 0)) % BUILDS.length + BUILDS.length) % BUILDS.length]
+  const capR = B.cap * V.cap * d.f(0.95, 1.05), stemR = B.stem * V.stem * d.f(0.94, 1.06)
+  const capHigh = B.high * V.high * capR
+  return { s, B, V, d, capR, stemR, capHigh, neckHeight: GROTTO_HEIGHT - capHigh * 0.9 }
+}
+
+export function grottoNeckHeight(style: number, variant: number, seed: number): number {
+  return proportions(style, variant, seed).neckHeight
+}
+
+export interface GrottoContactProfile {
+  foot: V3
+  mid: V3
+  neck: V3
+  capHull: Float32Array
+  stemRadius: number
+  capRadius: number
+}
+
+/** The coarse draw mesh and its contact samples come from one run of the generator. */
+export function buildGrottoContactShape(style: number, variant: number, seed: number) {
+  let profile!: GrottoContactProfile
+  const shape = generateShroom(style, variant, seed, 0, samples => { profile = samples })
+  return { shape, profile }
+}
+
 /**
  * The mushroom of `style` and `variant` for a world's grotto `seed`.
  * `detail` is the level of detail, 0 the lightest to GROTTO_LODS - 1. The same inputs always give the same shape.
  */
 export function buildGrottoShroom(style: number, variant: number, seed: number, detail = GROTTO_LODS - 1): SolidMesh {
-  const s = Math.max(0, Math.min(GROTTO_STYLES - 1, style | 0)), L = LOD[Math.max(0, Math.min(GROTTO_LODS - 1, detail | 0))]
-  const d = dice(hash2(s * 17 + (variant | 0), 131, seed >>> 0))
-  const B = GROTTO_BUILD[s]
-  const V = BUILDS[(((variant | 0) + (seed >>> 0)) % BUILDS.length + BUILDS.length) % BUILDS.length]
+  return generateShroom(style, variant, seed, detail)
+}
+
+function generateShroom(style: number, variant: number, seed: number, detail: number,
+  saveProfile?: (profile: GrottoContactProfile) => void): SolidMesh {
+  const L = LOD[Math.max(0, Math.min(GROTTO_LODS - 1, detail | 0))]
+  const { s, B, V, d, capR, stemR, capHigh, neckHeight } = proportions(style, variant, seed)
   const wave = V.wave * WAVE_BY_STYLE[s]
   const b = new SolidBuilder()
-  const capR = B.cap * V.cap * d.f(0.95, 1.05), stemR = B.stem * V.stem * d.f(0.94, 1.06)
   const lean = d.f(0.1, s === 1 ? 0.5 : s === 2 ? 0.24 : 0.34), turn = d.f(0, TAU), sway = d.f(0.1, 0.22) * (d.f(0, 1) < 0.5 ? -1 : 1)
   const cosTurn = Math.cos(turn), sinTurn = Math.sin(turn)
   const leanX = cosTurn * lean, leanZ = sinTurn * lean
-  const capHigh = B.high * V.high * capR
   const foot: V3 = [0, -GROTTO_SUNK, 0]
-  const neck: V3 = [leanX, GROTTO_HEIGHT - capHigh * 0.9, leanZ]
+  const neck: V3 = [leanX, neckHeight, leanZ]
 
   // The stalk: an S from foot to neck, never a lathe-straight column.
   const side: V3 = [-sinTurn, 0, cosTurn], along: V3 = [cosTurn, 0, sinTurn]
   const stemN = L.stemN
   const path: V3[] = []
-  for (let i = 0; i <= stemN; i++) {
-    const t = i / stemN
-    path.push(add(add(lerp3(foot, neck, t), mul(side, Math.sin(Math.PI * t) * sway)), mul(along, Math.sin(TAU * t) * -0.06)))
-  }
+  const centreAt = (t: number): V3 =>
+    add(add(lerp3(foot, neck, t), mul(side, Math.sin(Math.PI * t) * sway)), mul(along, Math.sin(TAU * t) * -0.06))
+  for (let i = 0; i <= stemN; i++) path.push(centreAt(i / stemN))
   const shade = (v: number): RGB => [v, v, v]
   const stemRings = pathRings(path, t => ({
     // A skirt where it enters the ground, a waist, and an opening under the cap.
@@ -105,7 +135,7 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
   b.loft(stemRings, L.stem, {
     // The flutes need two segments a flute to be drawn at all.
     radial: (a) => 1 + (L.stem >= flutes * 2 ? 0.035 : 0) * Math.cos(flutes * a + fp),
-    bio: { along: i => 0.65 * (i / stemN) ** 2, organ: 0 },
+    bio: { along: i => 0.65 * (i / stemN) ** 2, organ: neckHeight },
   })
 
   // The cap, as (radius, height, zone) from the neck out along the underside, round the rolled
@@ -155,7 +185,16 @@ export function buildGrottoShroom(style: number, variant: number, seed: number, 
       const shift = wanderTable[i] * capR * (0.045 * Math.cos(l1 * a + p4) + 0.02 * Math.cos(l2 * a + p1))
       return [q[0] + ax * shift, q[1] + ay * shift, q[2] + az * shift]
     },
-    bio: { along: i => rings[i].zone, organ: 0, plane: { o: origin, u: f.u, v: f.v } },
+    bio: { along: i => rings[i].zone, organ: neckHeight, plane: { o: origin, u: f.u, v: f.v } },
   })
+  if (saveProfile) {
+    const capPoints: number[] = []
+    for (let ring = 0; ring < rings.length; ring++) {
+      for (const point of b.skinPoints(ring, seg)) capPoints.push(...point)
+    }
+    const span = neckHeight + GROTTO_SUNK
+    saveProfile({ foot: centreAt(GROTTO_SUNK / span), mid: centreAt((GROTTO_SUNK + neckHeight * .5) / span),
+      neck, capHull: Float32Array.from(capPoints), stemRadius: stemR, capRadius: capR })
+  }
   return b.build()
 }

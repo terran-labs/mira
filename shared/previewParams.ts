@@ -254,6 +254,19 @@ export const scenerySpringPhysics = defineParam<number>({
   group: 'World', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 
+export const mushroomSpringUpgrade = defineParam<number>({
+  id: 'world.mushroomSpringUpgrade', label: 'Flexing mushroom stems and spring caps',
+  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+export const mushroomSpringResistance = defineParam<number>({
+  id: 'world.mushroomSpringResistance', label: 'Medium mushroom stiffness multiplier',
+  group: 'World', scope: 'world', default: 2.5, min: 1, max: 5, step: 0.1,
+})
+export const mushroomSpringPop = defineParam<number>({
+  id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
+  group: 'World', scope: 'world', default: 1.2, min: 0, max: 2, step: 0.05,
+})
+
 export const floraBend = defineParam<number>({
   id: 'world.floraBend', label: 'Plant bend limit (radians)', group: 'World', scope: 'world',
   default: 1.2, min: 0.1, max: 1.45, step: 0.05,

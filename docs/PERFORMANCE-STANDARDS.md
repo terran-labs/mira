@@ -250,6 +250,13 @@ with 45,056 at the shipped radius and spacing. At 4,096 m the same two configura
 submit 286,728 and 51,200. The measurements count the clipmap draw ranges, including the
 clamped cells at the wrap boundary.
 
+Grotto mushrooms bend in the existing instanced material at every level of detail. The
+instance matrix supplies the tip direction and the existing vertex buffer carries the neck
+height. A hit adds no vertex buffers, draw calls or material variants. With the spring
+upgrade enabled, every drawn size uses the nearby spring system, including elders. The contact profile is shared by plants of the same seed, formation and shape
+variant. Its cap samples come from the lightest drawn mesh. Changing draw detail leaves
+that profile in place. See `Grottos.ts` and `mushroomContact.ts` (issue #388).
+
 ## 5. Transparency
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
