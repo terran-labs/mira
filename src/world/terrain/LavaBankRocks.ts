@@ -131,7 +131,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
     let along = 0, carry = 0
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], c = pts[i + 1]
-      const dx = c.x - a.x, dz = c.z - a.z, len = Math.hypot(dx, dz)
+      const dx = c.x - a.x, dz = c.z - a.z, len = Math.sqrt(dx * dx + dz * dz)
       if (len < 1e-6) continue
       const invLen = 1 / len
       const ux = dx * invLen, uz = dz * invLen
@@ -264,7 +264,8 @@ export class LavaBankRocks {
       const coarse = new THREE.InstancedMesh(this.coarseGeometry.clone(), this.material, list.length)
       coarse.instanceMatrix = fine.instanceMatrix
       coarse.geometry.setAttribute('rank', rankAttribute)
-      const sphere = new THREE.Sphere(new THREE.Vector3(0, (low + high) * 0.5, 0), Math.hypot(ROCK_BLOCK * 0.75, (high - low) * 0.5 + 2))
+      const halfR = ROCK_BLOCK * 0.75, halfH = (high - low) * 0.5 + 2
+      const sphere = new THREE.Sphere(new THREE.Vector3(0, (low + high) * 0.5, 0), Math.sqrt(halfR * halfR + halfH * halfH))
       for (const mesh of [fine, coarse]) {
         mesh.boundingSphere = sphere
         mesh.castShadow = false

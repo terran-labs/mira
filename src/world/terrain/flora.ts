@@ -345,7 +345,7 @@ function ribbon(b: Builder, p0: number[], p1: number[], w0: number, w1: number, 
   o: { tint?: number; g0?: number; g1?: number; earth?: number } = {}): void {
   const { tint = 0, g0 = 0, g1 = 0, earth = 0 } = o
   const dx = p1[0] - p0[0], dz = p1[2] - p0[2]
-  const l = Math.hypot(dx, dz)
+  const l = Math.sqrt(dx * dx + dz * dz)
   const wx = l > 1e-4 ? -dz / l : 1, wz = l > 1e-4 ? dx / l : 0
   const a = [p0[0] - wx * w0, p0[1], p0[2] - wz * w0], c = [p0[0] + wx * w0, p0[1], p0[2] + wz * w0]
   const d = [p1[0] - wx * w1, p1[1], p1[2] - wz * w1], e = [p1[0] + wx * w1, p1[1], p1[2] + wz * w1]

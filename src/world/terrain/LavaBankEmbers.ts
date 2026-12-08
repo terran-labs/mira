@@ -61,7 +61,7 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
     let key = 0
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], c = pts[i + 1]
-      const dx = c.x - a.x, dz = c.z - a.z, len = Math.hypot(dx, dz)
+      const dx = c.x - a.x, dz = c.z - a.z, len = Math.sqrt(dx * dx + dz * dz)
       if (len < 1e-6) continue
       const ux = dx / len, uz = dz / len, steps = Math.max(1, Math.round(len / 2.5))
       for (let s = 0; s < steps; s++) {

@@ -315,7 +315,7 @@ export class NaturalArches implements System {
       const haunchEndX = keystoneHx * 0.85
       const haunchDy = keystoneLy - pierTopY
       const haunchDx = haunchStartX - haunchEndX
-      const haunchLen = Math.hypot(haunchDx, haunchDy)
+      const haunchLen = Math.sqrt(haunchDx * haunchDx + haunchDy * haunchDy)
       const haunchTilt = Math.atan2(haunchDy, Math.max(0.5, haunchDx))
       const haunchMx = (haunchStartX + haunchEndX) * 0.5
       const haunchMy = (pierTopY + keystoneLy) * 0.5

@@ -502,8 +502,8 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
       liquidClear(data, x, z, ROAD_FLAT_HALF) &&
       !data.lava.rivers.some(r => distanceToPolyline(r.points, false, x, z) < RIVER_ROAD_CLEARANCE + 2) &&
       !obstacleInCorridor(data, others, x, z, reach) &&
-      !piers.some(p => Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.radius + ROAD_FLAT_HALF) &&
-      !data.layout.spawns.some(p => Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < SPAWN_BLEND_RADIUS + reach)
+      !piers.some(p => { const wx = wrapDelta(x, p.x, data.size), wz = wrapDelta(z, p.z, data.size), lim = p.radius + ROAD_FLAT_HALF; return wx * wx + wz * wz < lim * lim }) &&
+      !data.layout.spawns.some(p => { const wx = wrapDelta(x, p.x, data.size), wz = wrapDelta(z, p.z, data.size), lim = SPAWN_BLEND_RADIUS + reach; return wx * wx + wz * wz < lim * lim })
   }
   // A launch over water keeps its gap. Begin its landing strip on the far bank.
   let start = inner
@@ -539,8 +539,10 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
     for (let ix = first(ax, bx); ix <= last(ax, bx); ix++) {
       const x = ix * cell - half - ox, z = iz * cell - half - oz
       const along = Math.max(start, Math.min(end, x * dx + z * dz))
-      const distance = Math.hypot(x - along * dx, z - along * dz)
-      if (distance >= reach) continue
+      const rdx = x - along * dx, rdz = z - along * dz
+      const distSq = rdx * rdx + rdz * rdz
+      if (distSq >= reach * reach) continue
+      const distance = Math.sqrt(distSq)
       const row = (iz + period) % period, col = (ix + period) % period
       const i = row * resolution + col
       if (!data.settings.dry && heights[i] < 1) continue
@@ -576,7 +578,7 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
 export function planMonumentApproach(data: TerrainData, sampler: HeightSampler, mon: Pick<MonumentPlacement, 'x' | 'y' | 'z' | 'radius'>) {
   const limit = 0.3 * data.size + mon.radius
   const joins = data.roads.flatMap(road => road.points.filter((_, i) => i % 4 === 0))
-    .map(p => ({ p, length: Math.hypot(mon.x - p.x, mon.z - p.z) }))
+    .map(p => { const mdx = mon.x - p.x, mdz = mon.z - p.z; return { p, length: Math.sqrt(mdx * mdx + mdz * mdz) } })
     .filter(join => join.length <= limit)
     .sort((a, b) => a.length - b.length)
   let bestCost = Infinity
@@ -593,7 +595,7 @@ export function planMonumentApproach(data: TerrainData, sampler: HeightSampler, 
       const x = p.x + dx * d, z = p.z + dz * d
       const h = sampler.heightAt(x, z)
       if ((!data.settings.dry && h < 1.5) || !liquidClear(data, x, z, ROAD_FLAT_HALF) ||
-        data.layout.spawns.some(pad => Math.hypot(x - pad.x, z - pad.z) < SPAWN_BLEND_RADIUS) ||
+        data.layout.spawns.some(pad => { const sdx = x - pad.x, sdz = z - pad.z; return sdx * sdx + sdz * sdz < SPAWN_BLEND_RADIUS * SPAWN_BLEND_RADIUS }) ||
         (d > ROAD_FLAT_HALF * 3 && sampleRoadDist(data, x, z) < ROAD_FLAT_HALF)) {
         cost = Infinity
         break
