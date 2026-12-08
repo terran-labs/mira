@@ -397,11 +397,12 @@ export class Underwater {
               const b = float(0).toVar()
               const depth = depthArg.toVar()
               If(depth.greaterThan(ALGAL_FROM).and(depth.lessThan(ALGAL_TO)), () => {
-                let sum: N = null
+                const sum = float(0).toVar()
                 for (const [at, half] of ALGAL_BANDS) {
                   const d = depth.sub(at).mul(1 / half).toVar()
-                  const g = exp(d.mul(d).negate())
-                  sum = sum ? sum.add(g) : g
+                  const d2 = d.mul(d).toVar()
+                  // exp(-12) < 6.2e-6: skip Gaussian exp() for algal strata far from current depth.
+                  If(d2.lessThan(12.0), () => { sum.addAssign(exp(d2.negate())) })
                 }
                 const fLo = float(1).toVar()
                 If(depth.lessThan(ALGAL_FROM + 4), () => { fLo.assign(hermite(depth, ALGAL_FROM, 0.25)) })

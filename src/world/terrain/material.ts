@@ -1058,10 +1058,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const id = flag.z
           const jointW = max(float(0.06), foot.mul(0.9)).toVar()
           // 1 in the joint itself, falling through 0.35 across each stone's worn shoulder.
-          joint.assign(max(
-            float(1).sub(smoothstep(jointW.mul(0.35), jointW.mul(1.5), gap)),
-            invHermite(gap, 0, 1 / 0.34).mul(0.35),
-          ).mul(stones))
+          // Skip joint smoothstep div on ~80% of flagstone interiors and shoulder Hermite past 0.34.
+          const jMain = float(0).toVar()
+          const jHi = jointW.mul(1.5).toVar()
+          If(gap.lessThan(jHi), () => {
+            const jLo = jointW.mul(0.35).toVar()
+            If(gap.greaterThan(jLo), () => { jMain.assign(float(1).sub(smoothstep(jLo, jHi, gap))) })
+              .Else(() => { jMain.assign(1) })
+          })
+          const jShoulder = float(0).toVar()
+          If(gap.lessThan(0.34), () => { jShoulder.assign(invHermite(gap, 0, 1 / 0.34).mul(0.35)) })
+          joint.assign(max(jMain, jShoulder).mul(stones))
           toneVal.assign(mix(float(0.38), id, stones))
         })
         // A course of kerb stones along each edge, a metre long, with one seam inside it.
@@ -1076,7 +1083,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(kerb.greaterThan(0.001).and(along.y.greaterThan(0.001)), () => {
           kerbJoint.assign(invHermite(sin(along.x.mul(8)).abs(), 0.03, 1 / 0.11).mul(along.y))
         })
-        const kerbSeam = invHermite(d.sub(edge - 1.06).abs(), 0.02, 20).mul(seen(foot, 0.5))
+        // Narrow 0.14 m kerb seam: skip invHermite + seen() across ~98.5% of Causeway road pixels.
+        const kerbSeam = float(0).toVar()
+        const seamD = d.sub(edge - 1.06).abs().toVar()
+        If(seamD.lessThan(0.07), () => {
+          const ks = float(1).toVar()
+          If(seamD.greaterThan(0.02), () => { ks.assign(invHermite(seamD, 0.02, 20)) })
+          kerbSeam.assign(ks.mul(seen(foot, 0.5)))
+        })
         out.assign(vec4(
           toneVal,
           max(mix(joint, kerbJoint, kerb), kerbSeam),
@@ -1097,9 +1111,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const g = select(a.dot(a).lessThan(b.dot(b)), a, b).toVar()
           const tone = hash2(floor(h.sub(g).mul(2).add(0.5))).x
           const gAbs: GroundNode = g.abs().toVar()
-          const gap = float(0.5).sub(max(gAbs.x, gAbs.dot(s.mul(0.5)))).mul(HEX)
+          const gap = float(0.5).sub(max(gAbs.x, gAbs.dot(s.mul(0.5)))).mul(HEX).toVar()
           const jointW = max(float(0.07), foot.mul(0.85)).toVar()
-          joint.assign(float(1).sub(smoothstep(jointW.mul(0.4), jointW.mul(1.4), gap)).mul(panels))
+          const jHi = jointW.mul(1.4).toVar()
+          If(gap.lessThan(jHi), () => {
+            const jLo = jointW.mul(0.4).toVar()
+            If(gap.greaterThan(jLo), () => { joint.assign(float(1).sub(smoothstep(jLo, jHi, gap)).mul(panels)) })
+              .Else(() => { joint.assign(panels) })
+          })
           toneVal.assign(mix(float(0.45), tone, panels))
         })
         // Rise [edge-1.0, edge-0.9] and fall [edge-0.3, edge-0.2] never overlap; skip outside kerb band.
@@ -1109,7 +1128,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           If(d.lessThan(edge - 0.9), () => { kerb.assign(hermite(d, edge - 1.0, 10)) })
             .ElseIf(d.greaterThan(edge - 0.3), () => { kerb.assign(invHermite(d, edge - 0.3, 10)) })
         })
-        const kerbSeam = invHermite(d.sub(edge - 0.95).abs(), 0.015, 1 / 0.035).mul(seen(foot, 0.4))
+        // Narrow 0.10 m kerb seam: skip invHermite + seen() across ~99% of Decking road pixels.
+        const kerbSeam = float(0).toVar()
+        const seamD = d.sub(edge - 0.95).abs().toVar()
+        If(seamD.lessThan(0.05), () => {
+          const ks = float(1).toVar()
+          If(seamD.greaterThan(0.015), () => { ks.assign(invHermite(seamD, 0.015, 1 / 0.035)) })
+          kerbSeam.assign(ks.mul(seen(foot, 0.4)))
+        })
         out.assign(vec4(
           toneVal,
           max(joint.mul(float(1).sub(kerb)), kerbSeam),
@@ -1176,20 +1202,27 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const slate = step(0.74, pat.x)
         const stone = mix(float(0.86), float(0.9), slate).sub(damp.mul(0.08))
         const rough = mix(mix(stone, float(0.78), pat.w), float(0.96), hermite(pat.y, 0.4, 2.5))
-        // Snow drifts in from the shoulders, lies in the joints and dusts the crown.
-        const drift = hermite(d.add(m.mul(1.5)).add(f.mul(0.4)), edge - 2.6, 1 / 2.8)
-        const snow = sn.mul(max(drift, max(hermite(pat.y, 0.5, 2.5).mul(0.8), hermite(m, 0.05, 1 / 0.55).mul(0.42))))
+        // Snow drifts in from the shoulders, lies in the joints and dusts the crown; skip 4 Hermites when snowless.
+        const snowOut = float(0).toVar()
+        If(sn.greaterThan(0.001), () => {
+          const drift = hermite(d.add(m.mul(1.5)).add(f.mul(0.4)), edge - 2.6, 1 / 2.8)
+          const snow = sn.mul(max(drift, max(hermite(pat.y, 0.5, 2.5).mul(0.8), hermite(m, 0.05, 1 / 0.55).mul(0.42))))
+          snowOut.assign(hermite(snow, 0.3, 2.5))
+        })
         const verge = invHermite(d.add(m.mul(0.9)).add(f.mul(0.3)), edge + 0.1, 0.4).mul(float(1).sub(pat.z))
-        out.assign(vec4(rough, hermite(snow, 0.3, 2.5), 0, verge))
+        out.assign(vec4(rough, snowOut, 0, verge))
       }).ElseIf(uLook.lessThan(2.5), () => {
         const trough = invHermite(d.sub(1.65).abs(), 0.34, 1 / 0.32).mul(nearTex).mul(rutFade).toVar()
         const polished = hermite(pat.x, 0.7, 1 / 0.16)
         const panel = mix(float(0.62), float(0.3), polished).sub(damp.mul(0.12))
         const rough = mix(mix(mix(panel, float(0.72), trough), float(0.28), pat.w), float(0.9), pat.y)
         // The deck sheds its snow, joints included (white joints read as painted lines): it banks
-        // against the kerb only.
-        const drift = hermite(d.add(m.mul(0.9)), edge - 1.5, 1 / 1.7)
-        const snow = hermite(sn.mul(drift), 0.3, 2.5).toVar()
+        // against the kerb only. Skip both snow Hermites when snowless.
+        const snow = float(0).toVar()
+        If(sn.greaterThan(0.001), () => {
+          const drift = hermite(d.add(m.mul(0.9)), edge - 1.5, 1 / 1.7)
+          snow.assign(hermite(sn.mul(drift), 0.3, 2.5))
+        })
         // A flush lozenge in the kerb every 8 m: narrow 0.2 m kerb strip skips sin() + seen() on ~98% of Decking road pixels.
         const marker = float(0).toVar()
         const markerDist = d.sub(edge - 0.6).abs().toVar()
@@ -1199,10 +1232,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(vec4(rough, snow, marker.mul(float(1).sub(snow)), trough))
       }).Else(() => {
         const rough = mix(mix(mix(float(0.94), float(0.84), pat.w), float(0.66).sub(damp.mul(0.14)), pat.x), float(0.72), step(0.01, pat.y))
-        // Snow lies on the crown and shoulders; wheels keep the ruts clear and wind the bedrock.
-        const lie = hermite(m.add(f.mul(0.4)), -0.25, 1 / 0.7).mul(0.5).add(0.3).sub(pat.x.mul(0.2))
-        const shoulder = hermite(d.add(m), edge - 2.6, 1 / 3.2)
-        const snow = hermite(sn.mul(max(lie, shoulder)).mul(float(1).sub(pat.w.mul(0.9))).mul(float(1).sub(pat.y.mul(0.5))), 0.3, 2.5)
+        // Snow lies on the crown and shoulders; wheels keep the ruts clear and wind the bedrock. Skip 3 Hermites when snowless.
+        const snow = float(0).toVar()
+        If(sn.greaterThan(0.001), () => {
+          const lie = hermite(m.add(f.mul(0.4)), -0.25, 1 / 0.7).mul(0.5).add(0.3).sub(pat.x.mul(0.2))
+          const shoulder = hermite(d.add(m), edge - 2.6, 1 / 3.2)
+          snow.assign(hermite(sn.mul(max(lie, shoulder)).mul(float(1).sub(pat.w.mul(0.9))).mul(float(1).sub(pat.y.mul(0.5))), 0.3, 2.5))
+        })
         // Bare trodden soil under the loose stone, to both sides.
         const scree = hermite(d.add(m), edge - 3.0, 1 / 2.2).mul(invHermite(d.add(m.mul(0.8)), edge + 0.9, 0.4))
         out.assign(vec4(rough, snow, 0, scree))
@@ -1251,10 +1287,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Wheel troughs: recessed, ribbed across the road.
       panel.assign(panel.mul(mix(float(1), mix(float(0.74), float(0.92), rib), aux.w)))
       panel.assign(panel.mul(float(1).sub(pat.y.mul(0.55))))
-      // The kerb is brushed along the road: fine lines that follow its edge.
-      const brushed = sin(d.mul(70).add(m.mul(2))).mul(0.5).add(0.5).mul(seen(foot, 0.12))
-      const kerbCol = mix(color(0x595d63), color(0x87898b), brushed.mul(0.5).add(0.25))
-      panel.assign(mix(panel, kerbCol, pat.w.mul(float(1).sub(pat.y.mul(0.6)))))
+      // The kerb is brushed along the road: skip sin() and seen() across ~80% of non-kerb Decking road pixels.
+      If(pat.w.greaterThan(0.001), () => {
+        const brushed = sin(d.mul(70).add(m.mul(2))).mul(0.5).add(0.5).mul(seen(foot, 0.12))
+        const kerbCol = mix(color(0x595d63), color(0x87898b), brushed.mul(0.5).add(0.25))
+        panel.assign(mix(panel, kerbCol, pat.w.mul(float(1).sub(pat.y.mul(0.6)))))
+      })
       // Markers: dark glass by day, lit by the emissive term after dark.
       panel.assign(mix(panel, mix(color(0x2e2110), color(0x101f2e), zoneAmt), aux.z.mul(0.85)))
       // The deck's outer chamfer seats into the ground with a line of shade.
