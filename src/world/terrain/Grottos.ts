@@ -318,8 +318,25 @@ export class Grottos implements System {
     this.group.name = 'grottos'
     const bio = attribute('bio', 'vec4'), zone = bio.x
     // Where on the mushroom, from the zone: stalk, the underside with its gills, the rolled rim, the dome.
-    const onStalk = fall(0.7, 0.95, zone), onDome = hermite(zone, 3.3, 1 / 0.6).toVar()
-    const onRim = hermite(zone, 2.4, 1 / 0.6).mul(fall(3.0, 3.7, zone)).toVar()
+    // Evaluate all three mutually exclusive / narrow zone masks in one branch so flat zones skip all 4 Hermites.
+    const zoneMasks = Fn(() => {
+      const m = vec3(0, 0, 0).toVar() // x=onStalk, y=onRim, z=onDome
+      If(zone.lessThan(0.95), () => {
+        If(zone.lessThanEqual(0.7), () => { m.x.assign(1) })
+          .Else(() => { m.x.assign(fall(0.7, 0.95, zone)) })
+      }).ElseIf(zone.greaterThan(2.4), () => {
+        If(zone.lessThan(3.7), () => {
+          If(zone.lessThan(3.0), () => { m.y.assign(hermite(zone, 2.4, 1 / 0.6)) })
+            .Else(() => { m.y.assign(fall(3.0, 3.7, zone)) })
+        })
+        If(zone.greaterThan(3.3), () => {
+          If(zone.lessThan(3.9), () => { m.z.assign(hermite(zone, 3.3, 1 / 0.6)) })
+            .Else(() => { m.z.assign(1) })
+        })
+      })
+      return m
+    })().toVar()
+    const onStalk = zoneMasks.x, onRim = zoneMasks.y, onDome = zoneMasks.z
     // The stand's species, read from the mesh being drawn: one material and one pipeline for
     // every species, as a jet's plume reads its thruster (`JetPlume.ts`). Cache last object lookup across all 8 callbacks.
     let lastGrottoObj: THREE.Object3D | undefined
@@ -348,27 +365,50 @@ export class Grottos implements System {
       const d = onDome.toVar()
       If(d.greaterThan(0.001), () => {
         const grain = mx_noise_float(positionGeometry.add(vec3(pattern.x, pattern.x.mul(0.37), pattern.x.mul(-0.71))).mul(4.2)).toVar()
-        const m0 = hermite(grain, 0.16, 1 / 0.14).mul(marking.x)
+        const m0 = float(0).toVar()
+        If(marking.x.greaterThan(0.001).and(grain.greaterThan(0.16)), () => {
+          If(grain.lessThan(0.3), () => { m0.assign(hermite(grain, 0.16, 1 / 0.14).mul(marking.x)) })
+            .Else(() => { m0.assign(marking.x) })
+        })
         const m1 = float(0).toVar()
         const m2 = float(0).toVar()
         const m3 = float(0).toVar()
         If(marking.y.greaterThan(0.001), () => {
           const across = vec2(bio.y, bio.w).length()
-          m1.assign(hermite(sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x)), 0.15, 1 / 0.65).mul(marking.y).mul(0.7))
+          const s1 = sin(across.mul(pattern.y).add(grain.mul(1.3)).add(pattern.x)).toVar()
+          If(s1.greaterThan(0.15), () => {
+            const h1 = float(1).toVar()
+            If(s1.lessThan(0.8), () => { h1.assign(hermite(s1, 0.15, 1 / 0.65)) })
+            m1.assign(h1.mul(marking.y).mul(0.7))
+          })
         })
         const needM2 = marking.z.greaterThan(0.001).and(zone.lessThan(4.95)).toVar()
         const needStreak = zone.lessThan(5.0).toVar()
         If(needM2.or(needStreak), () => {
           const angle = atan(bio.w, bio.y.add(1e-5)).toVar()
           If(needM2, () => {
-            m2.assign(hermite(sin(angle.mul(pattern.z).add(grain.mul(0.7))), -0.1, 1).mul(marking.z).mul(0.6).mul(fall(4.3, 4.95, zone)))
+            const s2 = sin(angle.mul(pattern.z).add(grain.mul(0.7))).toVar()
+            If(s2.greaterThan(-0.1), () => {
+              const h2 = float(1).toVar()
+              If(s2.lessThan(0.9), () => { h2.assign(hermite(s2, -0.1, 1)) })
+              const fade2 = float(1).toVar()
+              If(zone.greaterThan(4.3), () => { fade2.assign(fall(4.3, 4.95, zone)) })
+              m2.assign(h2.mul(marking.z).mul(0.6).mul(fade2))
+            })
           })
           If(needStreak, () => {
-            out.y.assign(sin(angle.mul(37).add(grain.mul(5))).mul(0.07).mul(d).mul(fall(4.4, 5, zone)))
+            const fadeS = float(1).toVar()
+            If(zone.greaterThan(4.4), () => { fadeS.assign(fall(4.4, 5, zone)) })
+            out.y.assign(sin(angle.mul(37).add(grain.mul(5))).mul(0.07).mul(d).mul(fadeS))
           })
         })
         If(marking.w.greaterThan(0.001), () => {
-          m3.assign(hermite(mx_noise_float(positionGeometry.mul(11)), 0.42, 1 / 0.28).mul(marking.w).mul(0.55))
+          const fn3 = mx_noise_float(positionGeometry.mul(11)).toVar()
+          If(fn3.greaterThan(0.42), () => {
+            const h3 = float(1).toVar()
+            If(fn3.lessThan(0.7), () => { h3.assign(hermite(fn3, 0.42, 1 / 0.28)) })
+            m3.assign(h3.mul(marking.w).mul(0.55))
+          })
         })
         const m = max(max(m0, m1), max(m2, m3))
         out.x.assign(m.mul(d))
@@ -426,39 +466,55 @@ export class Grottos implements System {
     this.material.emissiveNode = Fn(() => {
       const res = vec3(0, 0, 0).toVar()
       If(nightScaleV.greaterThan(0.001), () => {
-        const out = zone.sub(1).clamp(0, 1).toVar()
-        const under = fall(-0.3, 0.25, normalWorld.y)
-        const underside = hermite(zone, 0.75, 1 / 0.3).mul(fall(2.0, 2.35, zone)).mul(under)
         const gillLight = float(0).toVar()
-        const u = underside.toVar()
-        If(u.greaterThan(0.001), () => {
-          const gillTerm = float(0).toVar()
-          // Both pool ((1 - out)^1.7) and gills (* fall(0.78, 1.0, out)) vanish for out >= 1.0;
-          // skip atan, 3D noise, both sin() calls, and pow(1.7) on outer rim/dome transition pixels.
-          If(out.lessThan(0.999), () => {
-            // The waviness is a field over the cap's own plane, a pixel at a time.
-            const turns = atan(bio.w, bio.y.add(1e-5)).mul(1 / (Math.PI * 2))
-            const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
-            const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
-            const pattern = float(fine).toVar()
-            // Skip forkW Hermite and forked-gill sin() across the inner 45% of every mushroom cap.
-            If(out.greaterThan(0.45), () => {
-              const forkW = hermite(out, 0.45, 1 / 0.3)
-              const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
-              pattern.assign(mix(fine, max(fine, forked.mul(0.85)), forkW))
+        // underside vanishes outside zone in (0.75, 2.35) or when normalWorld.y >= 0.25: skip all 3 Hermites on stalk, rim, dome, and top faces.
+        If(zone.greaterThan(0.75).and(zone.lessThan(2.35)).and(normalWorld.y.lessThan(0.25)), () => {
+          const under = float(1).toVar()
+          If(normalWorld.y.greaterThan(-0.3), () => { under.assign(fall(-0.3, 0.25, normalWorld.y)) })
+          const zMask = float(1).toVar()
+          If(zone.lessThan(1.05), () => { zMask.assign(hermite(zone, 0.75, 1 / 0.3)) })
+            .ElseIf(zone.greaterThan(2.0), () => { zMask.assign(fall(2.0, 2.35, zone)) })
+          const u = zMask.mul(under).toVar()
+          If(u.greaterThan(0.001), () => {
+            const out = zone.sub(1).clamp(0, 1).toVar()
+            const gillTerm = float(0).toVar()
+            // Both pool ((1 - out)^1.7) and gills (* fall(0.78, 1.0, out)) vanish for out >= 1.0;
+            // skip atan, 3D noise, both sin() calls, and pow(1.7) on outer rim/dome transition pixels.
+            If(out.lessThan(0.999), () => {
+              // The waviness is a field over the cap's own plane, a pixel at a time.
+              const turns = atan(bio.w, bio.y.add(1e-5)).mul(1 / (Math.PI * 2))
+              const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
+              const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
+              const pattern = float(fine).toVar()
+              // Skip forkW Hermite and forked-gill sin() across the inner 45% of every mushroom cap.
+              If(out.greaterThan(0.45), () => {
+                const forkW = float(1).toVar()
+                If(out.lessThan(0.75), () => { forkW.assign(hermite(out, 0.45, 1 / 0.3)) })
+                const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
+                pattern.assign(mix(fine, max(fine, forked.mul(0.85)), forkW))
+              })
+              const gills = float(0).toVar()
+              If(pattern.greaterThan(0.3), () => {
+                If(pattern.lessThan(0.95), () => { gills.assign(hermite(pattern, 0.3, 1 / 0.65)) })
+                  .Else(() => { gills.assign(1) })
+              })
+              const pool = float(1).sub(out).pow(1.7)
+              const gillFade = float(1).toVar()
+              If(out.greaterThan(0.78), () => { gillFade.assign(fall(0.78, 1.0, out)) })
+              gillTerm.assign(pool.mul(0.42).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(gillFade)))
             })
-            const gills = hermite(pattern, 0.3, 1 / 0.65)
-            const pool = float(1).sub(out).pow(1.7)
-            const gillFade = float(1).toVar()
-            If(out.greaterThan(0.78), () => { gillFade.assign(fall(0.78, 1.0, out)) })
-            gillTerm.assign(pool.mul(0.42).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(gillFade)))
+            gillLight.assign(u.mul(float(0.06).add(gillTerm)).mul(vGrottoEmber.w))
           })
-          gillLight.assign(u.mul(float(0.06).add(gillTerm)).mul(vGrottoEmber.w))
         })
         // A trace only: the rim is the palest paint on the mushroom, and at night's exposure any more is a neon band.
         const rimLight = onRim.mul(0.003)
         const domeLight = onDome.mul(float(0.005).add(attribute('surf', 'vec2').x.mul(0.07)))
-        const stalkLight = fall(0.9, 1.0, zone).mul(zone).mul(zone).mul(0.12)
+        const stalkLight = float(0).toVar()
+        If(zone.greaterThan(0.001).and(zone.lessThan(1.0)), () => {
+          const sf = float(1).toVar()
+          If(zone.greaterThan(0.9), () => { sf.assign(fall(0.9, 1.0, zone)) })
+          stalkLight.assign(sf.mul(zone).mul(zone).mul(0.12))
+        })
         res.assign(vGrottoEmber.xyz.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)))
       })
       return res

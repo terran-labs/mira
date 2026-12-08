@@ -148,11 +148,20 @@ export class Monument implements System {
     const arch = vSurf.x, course = vSurf.y, polish = vSurf.z, glowAttr = vSurf.w
     const matt = float(1).sub(polish).toVar()
     // Pack fineFade, groundAO, and 1/spacing into one vec3 varying to save varyings and a per-fragment divide.
-    const vMonVert = vec3(
-      invHermite(positionView.length(), 70, 1 / 70),
-      hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72),
-      mix(float(1 / 2.3), this.finish.y, archV),
-    ).toVarying('vMonVert')
+    const vMonVert = Fn(() => {
+      const vLen2 = positionView.dot(positionView).toVar()
+      const fFade = float(0).toVar()
+      If(vLen2.lessThan(19600), () => {
+        If(vLen2.lessThanEqual(4900), () => { fFade.assign(1) })
+          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 70, 1 / 70)) })
+      })
+      const gAO = float(1).toVar()
+      If(positionLocal.y.lessThan(3.2), () => {
+        If(positionLocal.y.lessThanEqual(-0.8), () => { gAO.assign(0.72) })
+          .Else(() => { gAO.assign(hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72)) })
+      })
+      return vec3(fFade, gAO, mix(float(1 / 2.3), this.finish.y, archV))
+    })().toVarying('vMonVert')
     const fineFade = vMonVert.x, groundAO = vMonVert.y, invSpacing = vMonVert.z
     const mottleFine = Fn(() => {
       const out = float(0).toVar()
@@ -175,11 +184,15 @@ export class Monument implements System {
         const row = fract(cut.mul(invSpacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
         const rowOff = row.sub(0.5).abs().toVar()
         If(rowOff.lessThan(0.028), () => {
-          out.x.assign(invHermite(rowOff, 0.012, 1 / 0.016).mul(c).mul(0.4))
+          const jh = float(1).toVar()
+          If(rowOff.greaterThan(0.012), () => { jh.assign(invHermite(rowOff, 0.012, 1 / 0.016)) })
+          out.x.assign(jh.mul(c).mul(0.4))
         })
         const bandOff = fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs().toVar()
         If(bandOff.lessThan(0.06), () => {
-          out.y.assign(invHermite(bandOff, 0.02, 25).mul(c).mul(0.22))
+          const bh = float(1).toVar()
+          If(bandOff.greaterThan(0.02), () => { bh.assign(invHermite(bandOff, 0.02, 25)) })
+          out.y.assign(bh.mul(c).mul(0.22))
         })
       })
       return out
@@ -284,8 +297,11 @@ export class Monument implements System {
       const out = float(0).toVar()
       const rSq = moteUv.dot(moteUv).toVar()
       If(rSq.lessThan(0.25), () => {
-        const d = invHermite(rSq.sqrt(), 0.05, 1 / 0.45).toVar()
-        out.assign(d.mul(d))
+        If(rSq.lessThanEqual(0.0025), () => { out.assign(1) })
+          .Else(() => {
+            const d = invHermite(rSq.sqrt(), 0.05, 1 / 0.45).toVar()
+            out.assign(d.mul(d))
+          })
       })
       return out
     }
@@ -297,15 +313,33 @@ export class Monument implements System {
       return f
     })()
     // The foot of a ring is buried: its light fades out before the ground.
-    const clear = mix(float(1), hermite(motePos.y, 0.3, 1 / 2.1).mul(0.5), this.ringMode)
+    const clear = Fn(() => {
+      const c = float(1).toVar()
+      If(this.ringMode.greaterThan(0.001), () => {
+        const rc = float(0).toVar()
+        If(motePos.y.greaterThan(0.3), () => {
+          If(motePos.y.lessThan(2.4), () => { rc.assign(hermite(motePos.y, 0.3, 1 / 2.1).mul(0.5)) })
+            .Else(() => { rc.assign(0.5) })
+        })
+        c.assign(mix(float(1), rc, this.ringMode))
+      })
+      return c
+    })()
     const moteAlpha = fade.mul(0.42).mul(clear).toVarying('vMoteAlpha')
     fxMat.opacityNode = sanctuaryOptics ? Fn(() => {
       const opacity = float(0).toVar()
       If(this.bolt.greaterThan(0), () => {
         const cross = uv().x.sub(0.5).abs().mul(2).toVar()
-        const core = invHermite(cross, 0.05, 1 / 0.27)
-        const halo = invHermite(cross, 0.05, 1 / 0.95).mul(0.35)
-        opacity.assign(core.add(halo).mul(this.bolt))
+        If(cross.lessThan(1.0), () => {
+          const core = float(0).toVar()
+          If(cross.lessThan(0.32), () => {
+            If(cross.greaterThan(0.05), () => { core.assign(invHermite(cross, 0.05, 1 / 0.27)) })
+              .Else(() => { core.assign(1) })
+          })
+          const halo = float(0.35).toVar()
+          If(cross.greaterThan(0.05), () => { halo.assign(invHermite(cross, 0.05, 1 / 0.95).mul(0.35)) })
+          opacity.assign(core.add(halo).mul(this.bolt))
+        })
       }).Else(() => {
         const alphaW = moteAlpha.add(this.pillar.mul(0.65)).toVar()
         If(alphaW.greaterThan(0.001), () => {
