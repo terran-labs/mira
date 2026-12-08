@@ -102,10 +102,15 @@ export interface CutoutSubject {
 }
 
 let subject: (() => CutoutSubject | null | undefined) | null = null
+let liquidCheck: ((x: number, y: number, z: number) => boolean) | null = null
 
 /** Name the vehicle whose cockpit stays dry: read each frame, so a vehicle swap needs no call. Null clears it. */
-export function setCutoutSubject(read: (() => CutoutSubject | null | undefined) | null): void {
+export function setCutoutSubject(
+  read: (() => CutoutSubject | null | undefined) | null,
+  nearLiquid?: ((x: number, y: number, z: number) => boolean) | null,
+): void {
   subject = read
+  liquidCheck = nearLiquid ?? null
 }
 
 const inverse = new Matrix4()
@@ -122,6 +127,13 @@ export function refreshCutout(frameId: number): { inverse: Matrix4; box: Vector4
   if (!vehicle || !volume) {
     box.w = 0
     return state
+  }
+  if (liquidCheck) {
+    const m = vehicle.object.matrixWorld.elements
+    if (!liquidCheck(m[12], m[13], m[14])) {
+      box.w = 0
+      return state
+    }
   }
   inverse.copy(vehicle.object.matrixWorld).invert()
   // A vehicle whose matrix is not finite or cannot be inverted (invert() then gives zeros) has no cockpit to find.

@@ -598,6 +598,32 @@ const bumpNormal = Fn(([height, base]: [N, N]) => {
 /** Three decorrelated values in 0 to 1 for a lattice cell. */
 const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), dot(c, vec3(269.5, 183.3, 246.1)), dot(c, vec3(113.5, 271.9, 124.6)))).mul(43758.5453)), { c: 'vec3', return: 'vec3' })
 
+const MERGED_PALETTE_SLOTS = 12
+interface SurfaceMeta { role: SurfaceRole; own: boolean; isPhys: boolean; look: Look; invCell: number; flake: number }
+const surfaceMetaCache = new WeakMap<readonly Standard[], SurfaceMeta[]>()
+function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMeta[] {
+  let meta = surfaceMetaCache.get(list)
+  if (meta) return meta
+  meta = list.map(s => {
+    const role = roleOf(s, meshName)
+    const look = LOOK[role]
+    const isPhys = s instanceof T.MeshPhysicalMaterial
+    const own = isPhys || role === 'trim' || role === 'lamp'
+    return { role, own, isPhys, look, invCell: look.cell > 0 ? 1 / look.cell : 0, flake: role === 'paint' || role === 'accent' ? 1 : 0 }
+  })
+  surfaceMetaCache.set(list, meta)
+  return meta
+}
+function canUseMergedPalette(sources: readonly Standard[], roles: readonly SurfaceRole[], accent: T.Color | null): boolean {
+  if (sources.length > MERGED_PALETTE_SLOTS) return false
+  for (let i = 0; i < sources.length; i++) {
+    const r = roles[i]
+    if (r === 'tyre' || r === 'track') return false
+    if (r === 'paint' && sources[i].userData.accentMask === true && accent) return false
+  }
+  return true
+}
+
 /**
  * Build the material a mesh uses at a tier above 0. `sources` are the materials the mesh was
  * authored with: one, or several packed into a single draw by `mergeStatic`, selected per
@@ -652,6 +678,96 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // Shading for track lug gaps, 1 elsewhere. Built once however many sources are tracks.
   let groove: N = float(1), track: { height: N; raised: N; fade: N } | null = null
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
+  let roughness: N
+  if (merged && canUseMergedPalette(sources, roles, accent)) {
+    // Fixed 12-slot mat4 palette: every merged vehicle body/strut/shock mesh shares one shader
+    // and one WebGPU pipeline per (tier, physical, hasScale) instead of one per surface layout.
+    const crMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
+    const emMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
+    const ctMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
+    const scMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
+    const fill = (object: T.Object3D | null | undefined) => {
+      const list = (object ? paintFor(object)?.sources : undefined) ?? sources
+      const meta = surfaceMetaFor(list, object?.name || meshName)
+      const count = Math.min(list.length, MERGED_PALETTE_SLOTS)
+      for (let i = 0; i < count; i++) {
+        const s = list[i], md = meta[i], lk = md.look
+        const m = i >> 2, o = (i & 3) << 2
+        const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
+        cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b; cre[o + 3] = md.own ? s.roughness : lk.roughness
+        const ei = s.emissiveIntensity
+        eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei; eme[o + 3] = md.own ? s.metalness : lk.metalness
+        cte[o] = md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat
+        cte[o + 1] = md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : .06
+        cte[o + 2] = md.flake; cte[o + 3] = 0
+        sce[o] = lk.cell; sce[o + 1] = md.invCell; sce[o + 2] = lk.relief; sce[o + 3] = lk.lean
+      }
+      for (let i = count; i < MERGED_PALETTE_SLOTS; i++) {
+        const m = i >> 2, o = (i & 3) << 2
+        const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
+        cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = .5
+        eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
+        cte[o] = 0; cte[o + 1] = .06; cte[o + 2] = 0; cte[o + 3] = 0
+        sce[o] = 0; sce[o + 1] = 0; sce[o + 2] = 0; sce[o + 3] = 0
+      }
+    }
+    const cr0 = uniform(crMats[0]).onObjectUpdate(({ object }) => { fill(object); return crMats[0] })
+    const cr1 = uniform(crMats[1]).onObjectUpdate(() => crMats[1])
+    const cr2 = uniform(crMats[2]).onObjectUpdate(() => crMats[2])
+    const em0 = uniform(emMats[0]).onObjectUpdate(() => emMats[0])
+    const em1 = uniform(emMats[1]).onObjectUpdate(() => emMats[1])
+    const em2 = uniform(emMats[2]).onObjectUpdate(() => emMats[2])
+    const ct0 = uniform(ctMats[0]).onObjectUpdate(() => ctMats[0])
+    const ct1 = uniform(ctMats[1]).onObjectUpdate(() => ctMats[1])
+    const ct2 = uniform(ctMats[2]).onObjectUpdate(() => ctMats[2])
+    const w0 = vec4(id!.equal(0).select(1, 0), id!.equal(1).select(1, 0), id!.equal(2).select(1, 0), id!.equal(3).select(1, 0)).toVar()
+    const w1 = vec4(id!.equal(4).select(1, 0), id!.equal(5).select(1, 0), id!.equal(6).select(1, 0), id!.equal(7).select(1, 0)).toVar()
+    const w2 = vec4(id!.equal(8).select(1, 0), id!.equal(9).select(1, 0), id!.equal(10).select(1, 0), id!.equal(11).select(1, 0)).toVar()
+    const cr = cr0.mul(w0).add(cr1.mul(w1)).add(cr2.mul(w2)).toVar()
+    const em = em0.mul(w0).add(em1.mul(w1)).add(em2.mul(w2)).toVar()
+    const ct = ct0.mul(w0).add(ct1.mul(w1)).add(ct2.mul(w2)).toVar()
+    const vCF: N = vec4(cr.xyz, ct.z).toVarying('vShowCF')
+    color = vCF.xyz
+    flake = vCF.w
+    flip = flake
+    hasEmission = true
+    emission = em.xyz.toVarying('vShowEmit')
+    const vMat: N = vec4(cr.w, em.w, ct.x, ct.y).toVarying('vShowMat')
+    metalness = vMat.y
+    coat = vMat.z
+    coatRoughness = vMat.w
+    if (hasScale) {
+      const sc0 = uniform(scMats[0]).onObjectUpdate(() => scMats[0])
+      const sc1 = uniform(scMats[1]).onObjectUpdate(() => scMats[1])
+      const sc2 = uniform(scMats[2]).onObjectUpdate(() => scMats[2])
+      const vScale: N = sc0.mul(w0).add(sc1.mul(w1)).add(sc2.mul(w2)).toVarying('vShowScale')
+      const { size, invSize, depth } = paintControls()
+      const cellV: N = vScale.x, invCellV: N = vScale.y, reliefV: N = vScale.z, leanV: N = vScale.w
+      const spanV: N = size.mul(cellV), invSpanV: N = invSize.mul(invCellV)
+      const fpSqV: N = posFwSq!.mul(invSpanV.mul(invSpanV)).toVar()
+      const scaleOut: N = Fn(() => {
+        const out: N = vec3(0, 1, 0).toVar()
+        If(invCellV.greaterThan(0.001), () => {
+          const fade: N = scaleFadeFn(fpSqV).toVar()
+          const h: N = float(0).toVar()
+          const l: N = float(.88).toVar()
+          If(fade.greaterThan(0.001), () => {
+            h.assign(triplanarScaleFn(positionLocal, normalLocal, invSpanV, leanV))
+            l.assign(scaleLitFn(h, fade))
+          })
+          out.assign(vec3(h.mul(spanV).mul(reliefV).mul(depth).mul(fade), l, float(1).sub(fade).mul(.16)))
+        })
+        return out
+      })().toVar()
+      height = scaleOut.x
+      lit = scaleOut.y
+      roughness = vMat.x.add(scaleOut.z)
+      heights.set('palette', height)
+      scales.set('palette', { height, lit, fade: float(1) })
+    } else {
+      roughness = vMat.x
+    }
+  } else {
   sources.forEach((source, i) => {
     const role = roles[i], look = LOOK[role]
     const mask: N = masks[i]
@@ -734,7 +850,6 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   })
   // Each triangle in a merged mesh carries one constant surfaceId: demux base material channels
   // once per vertex into 3 varyings instead of repeating 6-9 equal/select/uniform ops per fragment.
-  let roughness: N
   if (merged) {
     const vCF: N = vec4(color, flake).toVarying('vShowCF')
     color = vCF.xyz
@@ -748,6 +863,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     coatRoughness = vMat.w
   } else {
     roughness = roughnessAdd ? baseRoughness.add(roughnessAdd) : baseRoughness
+  }
   }
   if (heights.size) height = height.toVar()
   if (scales.size) lit = lit.toVar()
@@ -1068,11 +1184,31 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     const m = sources[0]
     return [0, 'packed12', instanced ? 'instanced' : '', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : ''].join('|')
   }
-  const surfaces = sources.map(m => {
+  const roles = sources.map(m => roleOf(m, meshName))
+  if (merged && tier > 0 && canUseMergedPalette(sources, roles, accent)) {
+    let hasCoat = false, hasScale = false
+    for (let i = 0; i < sources.length; i++) {
+      const m = sources[i], role = roles[i]
+      const own = m instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
+      // Touch roughness/metalness so broken getters fail before sharing, matching unmerged path.
+      void m.roughness; void m.metalness
+      const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
+      if (effCoat > 0) hasCoat = true
+      if (LOOK[role].cell > 0) hasScale = true
+    }
+    const m = sources[0]
+    return [
+      tier, 'merged12', tier >= 2 && hasCoat ? 'p' : 's', hasScale ? 'sc' : 'flat',
+      instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
+      decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
+      m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
+    ].join('|')
+  }
+  const surfaces = sources.map((m, i) => {
     // A single glow or canopy surface (the hovercraft sets its glow's intensity from the throttle
     // every frame) is built without its emissive intensity: leave it out, or craft share only at
     // equal throttle.
-    const role = roleOf(m, meshName), intensity = !merged && (role === 'glow' || role === 'canopy' || (role === 'glass' && paintCanopy.value)) ? '' : m.emissiveIntensity
+    const role = roles[i], intensity = !merged && (role === 'glow' || role === 'canopy' || (role === 'glass' && paintCanopy.value)) ? '' : m.emissiveIntensity
     const own = tier === 0 || m instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
     const rawRough = m.roughness, rawMetal = m.metalness
     const effRough = own ? rawRough : LOOK[role].roughness

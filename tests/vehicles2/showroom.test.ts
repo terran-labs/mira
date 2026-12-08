@@ -640,10 +640,15 @@ describe('showroom vehicle shading',()=>{
   const a=packed(0xff0000,0x222222),b=packed(0x0000ff,0x444444)
   expect(a.merged).toBeTruthy()
   expect(b.merged.material).toBe(a.merged.material)
-  const colours=(m:T.Mesh)=>drawnFor((m.material as T.MeshStandardNodeMaterial).colorNode,m)
-  expect(colours(a.merged)).toEqual(expect.arrayContaining([a.paint.color,a.trim.color]))
-  expect(colours(b.merged)).toEqual(expect.arrayContaining([b.paint.color,b.trim.color]))
-  expect(colours(b.merged)).not.toContain(a.paint.color)
+  const hexes=(m:T.Mesh)=>{
+   const vals=drawnFor((m.material as T.MeshStandardNodeMaterial).colorNode,m)
+   const mat=vals.find((v):v is T.Matrix4=>v instanceof T.Matrix4)
+   if(mat)return [0,4].map(o=>new T.Color(mat.elements[o],mat.elements[o+1],mat.elements[o+2]).getHex())
+   return vals.filter((v):v is T.Color=>v instanceof T.Color).map(c=>c.getHex())
+  }
+  expect(hexes(a.merged)).toEqual(expect.arrayContaining([a.paint.color.getHex(),a.trim.color.getHex()]))
+  expect(hexes(b.merged)).toEqual(expect.arrayContaining([b.paint.color.getHex(),b.trim.color.getHex()]))
+  expect(hexes(b.merged)).not.toContain(a.paint.color.getHex())
   a.dispose();b.dispose()
  })
  it('gives back what a tier set took when building it fails part way',()=>{

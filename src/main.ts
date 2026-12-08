@@ -261,7 +261,11 @@ async function main(): Promise<void> {
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
-    setCutoutSubject(() => slot.current)
+    // Skip per-pixel SDF evaluation across the ocean whenever the vehicle is more than 5 m from any water surface.
+    setCutoutSubject(() => slot.current, (x, y, z) => {
+      const ly = terrain.liquidHeightAt?.(x, z)
+      return ly !== undefined && Number.isFinite(ly) && Math.abs(y - ly) < 5
+    })
     setReportContext(() => ({ backend: game.backend, vehicle: slot.current.kind, recipe: recipeIdForLook(params.get('terrain.look')?.value) ?? undefined }))
     game.vehicleKind = () => slot.current.kind
     // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The
