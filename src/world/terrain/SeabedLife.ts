@@ -17,8 +17,8 @@ import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
 import { reactiveFauna, thermalVents, waterKelpMorph } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
-  screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, clamp, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
+  screenCoordinate, select, sin, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
@@ -1855,7 +1855,8 @@ export class SeabedLife implements System {
           If(hDistSq.lessThan(64.0), () => {
             const invHDist = inverseSqrt(max(hDistSq, 0.0625)).toVar()
             const hDist = hDistSq.mul(invHDist)
-            const inVert = smoothstep(maxVert, height.mul(0.32), dy)
+            const vT = clamp(maxVert.sub(dy).div(maxVert.sub(height.mul(0.32)).max(1e-4)), 0, 1).toVar()
+            const inVert = vT.mul(vT).mul(float(3).sub(vT.mul(2)))
             const inHoriz = invHermite(hDist, 1.3, 1 / 6.7)
             const radial = vec2(dx, dz).mul(invHDist)
             const sweep = travel.mul(vec3(radial, 1)).xy.toVar()
