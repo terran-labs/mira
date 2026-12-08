@@ -41,6 +41,7 @@ import { cameraInWater, liquidDaylight } from './daylight'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, waterSplitView } from './drawnSurface'
 import { underwaterShafts } from './shafts'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
+import { fogLayersOf } from '../weather/fog'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { resetWaterSight, waterSight } from './sight'
 import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
@@ -353,6 +354,25 @@ export class Underwater {
       return depths
     })
     this.fogNode = Fn((builder) => {
+      const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
+      // Lightweight distance haze + underwater extinction for transparent unlit sprites, beams, glows,
+      // motes, spray, and foam: avoids compiling 55 KB of seabed caustics, Mire vents, fog banks,
+      // orbital terminator, and planetary aerial scattering into ~55 FX shaders, and keeps additive
+      // effects from blending opaque fog colour onto glowing quads.
+      if (mat?.transparent && (mat.isSpriteNodeMaterial || mat.isMeshBasicNodeMaterial || mat.isMeshBasicMaterial || mat.isPointsNodeMaterial)) {
+        const dist = positionView.dot(positionView).max(1e-8).sqrt().toVar()
+        const fx = fogLayersOf(this.savedFog)?.fxFog
+        const airKeep = fx
+          ? exp(dist.mul(fx.density).add(dist.mul(fx.uniformDensity).mul(dist.mul(fx.uniformDensity))).negate())
+          : float(1)
+        const uwKeep = exp(dist.mul(extinction).negate())
+        const keep = mix(airKeep, uwKeep, blend).toVar()
+        if (mat.blending === T.AdditiveBlending) {
+          return vec4(output.rgb.mul(keep), output.a)
+        }
+        const fogCol = fx ? mix(fx.color, tint.rgb, blend) : tint.rgb
+        return vec4(mix(fogCol, output.rgb, keep), output.a)
+      }
       const p = positionWorld
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
@@ -371,7 +391,6 @@ export class Underwater {
         const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
         return s.mul(s).mul(float(3).sub(s.mul(2)))
       }
-      const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isPointsNodeMaterial?: boolean }
       const receivesBedLight = !waterSurfaceMaterials.has(mat)
         && !mat.isSpriteNodeMaterial && !mat.isMeshBasicNodeMaterial && !mat.isPointsNodeMaterial
         && mat.blending !== T.AdditiveBlending

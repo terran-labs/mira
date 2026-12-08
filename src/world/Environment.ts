@@ -531,7 +531,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     })
     return out
   })()
-  const haze = heightFog(fogBaseCol.mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color, place: fogScaleAt(positionWorld) }, banks.input)
+  const haze = heightFog(fogBaseCol.mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color, place: fogScaleAt(positionWorld), fxColor: fogSide }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------

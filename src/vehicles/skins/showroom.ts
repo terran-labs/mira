@@ -300,6 +300,14 @@ function perObject(fallback: T.Color, read: (paint: Paint) => T.Color | null | u
   const own = fallback.clone()
   return uniform(own).onObjectUpdate(({ object }) => { const paint = object ? paintFor(object) : undefined; return (paint && read(paint)) ?? own })
 }
+/** A scalar or vec4 read from the mesh being drawn so single-surface showroom parts share one pipeline. */
+function perObjectFloat(fallback: number, read: (paint: Paint) => number | undefined): N {
+  return uniform(fallback).onObjectUpdate(({ object }) => { const paint = object ? paintFor(object) : undefined; return (paint ? read(paint) : undefined) ?? fallback })
+}
+function perObjectVec4(fallback: T.Vector4, read: (paint: Paint, out: T.Vector4, object?: T.Object3D | null) => T.Vector4 | undefined): N {
+  const own = fallback.clone(), scratch = fallback.clone()
+  return uniform(own).onObjectUpdate(({ object }) => { const paint = object ? paintFor(object) : undefined; return (paint ? read(paint, scratch, object) : undefined) ?? own })
+}
 /** Shared materials by signature, with how many vehicle tier sets hold each. */
 const pool = new Map<string, { material: T.Material; users: number }>()
 const pooled = new Map<T.Material, string>()
@@ -659,12 +667,36 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       ? mix(own_colour, perObject(accent, paint => paint.accent), clamp(attribute<'float'>('accentMask', 'float'), 0, 1)) : own_colour).mul(mask))
     if (source.emissiveIntensity !== 0) {
       hasEmission = true
-      emission = emission.add(perObject(source.emissive, paint => paint.sources[i]?.emissive).mul(source.emissiveIntensity).mul(mask))
+      const emitScale = !merged
+        ? perObjectFloat(source.emissiveIntensity, paint => paint.sources[0]?.emissiveIntensity)
+        : source.emissiveIntensity
+      emission = emission.add(perObject(source.emissive, paint => paint.sources[i]?.emissive).mul(emitScale).mul(mask))
     }
-    baseRoughness = baseRoughness.add(mask.mul(own ? source.roughness : look.roughness))
-    metalness = metalness.add(mask.mul(own ? source.metalness : look.metalness))
-    coat = coat.add(mask.mul(own ? authoredCoat : look.coat))
-    coatRoughness = coatRoughness.add(mask.mul(source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : .06))
+    if (!merged) {
+      const initR = own ? source.roughness : look.roughness
+      const initM = own ? source.metalness : look.metalness
+      const initC = own ? authoredCoat : look.coat
+      const initCR = source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : .06
+      const props = perObjectVec4(new T.Vector4(initR, initM, initC, initCR), (paint, out, object) => {
+        const s = paint.sources[0]
+        if (!s) return undefined
+        const sRole = roleOf(s, object?.name ?? '')
+        const sLook = LOOK[sRole]
+        const sOwn = s instanceof T.MeshPhysicalMaterial || sRole === 'trim' || sRole === 'lamp'
+        const sCoat = sOwn ? (s instanceof T.MeshPhysicalMaterial ? s.clearcoat : 0) : sLook.coat
+        const sCR = s instanceof T.MeshPhysicalMaterial ? s.clearcoatRoughness : .06
+        return out.set(sOwn ? s.roughness : sLook.roughness, sOwn ? s.metalness : sLook.metalness, sCoat, sCR)
+      })
+      baseRoughness = props.x
+      metalness = props.y
+      coat = props.z
+      coatRoughness = props.w
+    } else {
+      baseRoughness = baseRoughness.add(mask.mul(own ? source.roughness : look.roughness))
+      metalness = metalness.add(mask.mul(own ? source.metalness : look.metalness))
+      coat = coat.add(mask.mul(own ? authoredCoat : look.coat))
+      coatRoughness = coatRoughness.add(mask.mul(source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : .06))
+    }
     if (role === 'tyre') {
       const key = 'tyre'
       if (!heights.has(key)) heights.set(key, tyreHeight(tyreMask))
@@ -1000,6 +1032,14 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     const effMetal = own ? rawMetal : LOOK[role].metalness
     const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
     const effCoatRough = m instanceof T.MeshPhysicalMaterial ? m.clearcoatRoughness : .06
+    if (!merged && tier > 0) {
+      const lookKey = LOOK[role].cell > 0 ? `sc${LOOK[role].cell}:${LOOK[role].relief}:${LOOK[role].lean}` : (role === 'tyre' || role === 'track' ? role : 'flat')
+      const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
+      return [
+        lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '',
+        role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+      ].join(':')
+    }
     return [
       role, effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
       m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',

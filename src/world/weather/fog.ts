@@ -181,6 +181,8 @@ export interface FogSun {
    * and the terminator's nodes are not.
    */
   place?: N
+  /** Simple uniform horizon fog colour for lightweight transparent FX/sprite fog (no terminator/aerial/banks). */
+  fxColor?: N
 }
 
 /**
@@ -296,6 +298,8 @@ export interface FogLayers {
    * same sums as a surface's, and the sea level they stand on. Absent with no banks.
    */
   openBank?: { depth: (ray: BankRay) => N; sea: N; input: FogBanksInput }
+  /** Lightweight distance-only fog uniforms for transparent sprites, beams, and particle FX. */
+  fxFog?: { color: N; density: N; uniformDensity: N }
 }
 /** A sight line from `cam` to the flat world place `pXZ` at height `y`, `L` metres long. */
 export interface BankRay { cam: N; pXZ: N; y: N; L: N }
@@ -619,6 +623,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       return out
     })() as N
     : fogged
-  return { color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor, openBank: banks && openBankDepth ? { depth: openBankDepth, sea, input: banks } : undefined }
+  return {
+    color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor,
+    openBank: banks && openBankDepth ? { depth: openBankDepth, sea, input: banks } : undefined,
+    fxFog: { color: sun?.fxColor ?? color, density, uniformDensity },
+  }
 }
 const weightsValue = new THREE.Vector3()

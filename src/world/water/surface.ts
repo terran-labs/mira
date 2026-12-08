@@ -427,6 +427,62 @@ const chopLostBase = uniform(chopLostBaseVec).setGroup(renderGroup).onRenderUpda
 /** Share of a cloud shadow's shade the water's body colour takes (its sun glint takes all of it). */
 export const WATER_BODY_SUN = 0.5
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+/** Pure typed WGSL helper for one swell wave slot: eliminates 10x inline branch/trig bloat in all water shaders. */
+const swellSlotFn = Fn(([u, wMeta, px, pz, shadeDistFade, fpGone, invFpSpan, swellKeep, breakOn, aboveWater, phasePush]: [N, N, N, N, N, N, N, N, N, N, N]) => {
+  const out = vec4(0, 0, 0, 0).toVar() as N
+  If(wMeta.x.greaterThan(0.0001).or(u.w.greaterThan(0.0001)), () => {
+    const a = u.w.add(wMeta.x.sub(u.w).mul(shadeDistFade)).toVar() as N
+    const k = wMeta.y
+    const t = wMeta.z.sub(fpGone).mul(invFpSpan).clamp(0, 1).toVar() as N
+    const w = t.mul(t).mul(float(3).sub(t.mul(2)))
+    const wk = w.mul(swellKeep).toVar() as N
+    const ak = a.mul(k).toVar() as N
+    const dl = ak.mul(ak).mul(0.5).mul(float(1).sub(wk.mul(wk)))
+    const needCos = wk.greaterThan(0.0001).toVar() as N
+    const crestKeep = mix(float(1), wk, breakOn).toVar() as N
+    const needSin = aboveWater.greaterThan(0.5).and(u.w.greaterThan(0.0001)).and(crestKeep.greaterThan(0.0001)).toVar() as N
+    const sx = float(0).toVar() as N
+    const sz = float(0).toVar() as N
+    const cs = float(0).toVar() as N
+    If(needCos.or(needSin), () => {
+      const arg = u.x.mul(px).add(u.y.mul(pz)).add(u.z).add(phasePush).toVar() as N
+      If(needCos, () => {
+        const c = cos(arg).mul(a).mul(wk).toVar() as N
+        sx.assign(c.mul(u.x))
+        sz.assign(c.mul(u.y))
+      })
+      If(needSin, () => {
+        cs.assign(sin(arg).mul(u.w).mul(crestKeep))
+      })
+    })
+    out.assign(vec4(sx, sz, cs, dl))
+  })
+  return out
+}, {
+  u: 'vec4', wMeta: 'vec3', px: 'float', pz: 'float', shadeDistFade: 'float', fpGone: 'float',
+  invFpSpan: 'float', swellKeep: 'float', breakOn: 'float', aboveWater: 'float', phasePush: 'float', return: 'vec4',
+})
+
+/** Pure typed WGSL helper for one chop/ripple wave slot: eliminates 8x inline branch/trig bloat in water shaders. */
+const chopSlotFn = Fn(([along, across, k, cOff, sOff, phase, slope, keep, warp]: [N, N, N, N, N, N, N, N, N]) => {
+  const lost = slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep)))
+  const ca = float(0).toVar() as N
+  const cr = float(0).toVar() as N
+  If(keep.greaterThan(0.001), () => {
+    const arg = along.mul(k.mul(cOff)).add(across.mul(k.mul(sOff))).add(phase).add(warp)
+    const c = cos(arg).mul(slope).mul(keep).toVar() as N
+    ca.assign(c.mul(cOff))
+    cr.assign(c.mul(sOff))
+  })
+  return vec3(ca, cr, lost)
+}, {
+  along: 'float', across: 'float', k: 'float', cOff: 'float', sOff: 'float',
+  phase: 'float', slope: 'float', keep: 'float', warp: 'float', return: 'vec3',
+})
+
 export function createWaterSurface(mode: WaterMode): WaterSurface {
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
@@ -696,45 +752,18 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const pushLo = wLo.mul(farBreak.min(1.5)).toVar(), pushMid = wMid.mul(farBreak.min(1.5)).toVar()
   {
     const swellSum = Fn(() => {
-      const sX = float(0).toVar()
-      const sZ = float(0).toVar()
-      const cSum = float(0).toVar()
-      const lSum = float(0).toVar()
+      const acc = vec4(0, 0, 0, 0).toVar() as N
       const shadeDistFade = invHermite(dist, 150, 1 / 750).toVar()
-      const aboveWater = faceDirection.greaterThan(0).toVar()
+      const aboveWater = select(faceDirection.greaterThan(0), float(1), float(0)).toVar()
+      const sk = breaks ? swellKeep : float(1)
+      const bo = breaks ? breakOn : float(0)
       for (let i = 0; i < WAVE_COUNT; i++) {
-        const u = wave[i]
-        const meta = waveMeta[i]
-        // Uniform guard skips inactive wave slots (50% on steady sea, 70-100% on lakes/rivers)
-        // and reuses CPU-precomputed wavenumber k and wavelength 2*PI/k (saves 10 sqrt + 10 div/px).
-        If(meta.x.greaterThan(0.0001).or(u.w.greaterThan(0.0001)), () => {
-          const a = u.w.add(meta.x.sub(u.w).mul(shadeDistFade)).toVar()
-          const k = meta.y
-          const w = resolved(meta.z)
-          // Exact collapse: 0.5*ak^2*(1-w^2) + 0.5*(ak*w)^2*(1-swellKeep^2) = 0.5*ak^2*(1 - (w*swellKeep)^2).
-          const wk = (breaks ? w.mul(swellKeep) : w).toVar()
-          const ak = a.mul(k).toVar()
-          lSum.addAssign(ak.mul(ak).mul(0.5).mul(float(1).sub(wk.mul(wk))))
-          const needCos = wk.greaterThan(0.0001).toVar()
-          // The crest colour fades with the slope it belongs to: unfiltered, it printed the lattice
-          // into the water's colour at every distance. With the setting at 0 it is the shipped one.
-          const crestKeep = (breaks ? mix(float(1), wk, breakOn) : float(1)).toVar()
-          const needSin = aboveWater.and(u.w.greaterThan(0.0001)).and(crestKeep.greaterThan(0.0001)).toVar()
-          // Skip phase dot + cos/sin on sub-pixel waves and skip crest sin() on underwater undersides.
-          If(needCos.or(needSin), () => {
-            const arg = (breaks ? u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z).add(pushLo.mul(SWELL_WARP[i % SWELL_WARP.length][0])).add(pushMid.mul(SWELL_WARP[i % SWELL_WARP.length][1])) : u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z)).toVar()
-            If(needCos, () => {
-              const c = cos(arg).mul(a).mul(wk).toVar()
-              sX.addAssign(c.mul(u.x))
-              sZ.addAssign(c.mul(u.y))
-            })
-            If(needSin, () => {
-              cSum.addAssign(sin(arg).mul(u.w).mul(crestKeep))
-            })
-          })
-        })
+        const pp = breaks
+          ? pushLo.mul(SWELL_WARP[i % SWELL_WARP.length][0]).add(pushMid.mul(SWELL_WARP[i % SWELL_WARP.length][1]))
+          : float(0)
+        acc.addAssign(swellSlotFn(wave[i], waveMeta[i], p.x, p.z, shadeDistFade, fpGone, invFpSpan, sk, bo, aboveWater, pp))
       }
-      return vec4(sX, sZ, cSum, lSum)
+      return acc
     })().toVar()
     sx = swellSum.x
     sz = swellSum.y
@@ -842,19 +871,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             const cOff = Math.cos(offset), sOff = Math.sin(offset)
             const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
             const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
-            const slope = chopShare.mul(steepness).mul(weight).toVar()
-            // The long chop fades with height and distance as the swell does; what goes is kept as roughness below.
-            const keep = (breaks ? resolved(length).mul(facet).mul(chopKeep) : resolved(length).mul(facet)).toVar()
-            lostDetail.addAssign(slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep))))
-            // Skip cos(arg) for sub-pixel chop whose keep weight is zero.
-            If(keep.greaterThan(0.001), () => {
-              const bend = Math.sqrt(CHOP[0][0] / length)
-              const local = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend))
-              const arg = breaks ? local.add(pushLo.mul(CHOP_WARP[i % CHOP_WARP.length][0])).add(pushMid.mul(CHOP_WARP[i % CHOP_WARP.length][1])) : local
-              const c = cos(arg).mul(slope).mul(keep).toVar()
-              cAlong.addAssign(c.mul(cOff))
-              cAcross.addAssign(c.mul(sOff))
-            })
+            const slope = chopShare.mul(steepness).mul(weight)
+            const keep = breaks ? resolved(length).mul(facet).mul(chopKeep) : resolved(length).mul(facet)
+            const bend = Math.sqrt(CHOP[0][0] / length)
+            const baseWarp = n1.mul(WARP[i][0] * bend).add(n2.mul(WARP[i][1] * bend))
+            const warp = breaks ? baseWarp.add(pushLo.mul(CHOP_WARP[i % CHOP_WARP.length][0])).add(pushMid.mul(CHOP_WARP[i % CHOP_WARP.length][1])) : baseWarp
+            const r = chopSlotFn(along, across, float(k), float(cOff), float(sOff), phase, slope, keep, warp)
+            cAlong.addAssign(r.x); cAcross.addAssign(r.y); lostDetail.addAssign(r.z)
           }
           if (firstRippleIdx >= 0) {
             // CHOP is sorted descending by wavelength: if the longest fine ripple is out of range or
@@ -869,16 +892,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
                 const cOff = Math.cos(offset), sOff = Math.sin(offset)
                 const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
                 const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
-                const slope = rippleShare.mul(steepness).mul(weight).toVar()
-                const keep = resolved(length).mul(facet).mul(rippleSeen.mul(rippleResolved(length))).toVar()
-                lostDetail.addAssign(slope.mul(slope).mul(0.5).mul(float(1).sub(keep.mul(keep))))
-                If(keep.greaterThan(0.001), () => {
-                  const bend = Math.sqrt(CHOP[0][0] / length)
-                  const arg = along.mul(k * cOff).add(across.mul(k * sOff)).add(phase).add(n1.mul(WARP[i][0] * bend)).add(n2.mul(WARP[i][1] * bend)).add(n3.mul(RIPPLE_BREAK * (i % 2 ? -1 : 1)))
-                  const c = cos(arg).mul(slope).mul(keep).toVar()
-                  cAlong.addAssign(c.mul(cOff))
-                  cAcross.addAssign(c.mul(sOff))
-                })
+                const slope = rippleShare.mul(steepness).mul(weight)
+                const keep = resolved(length).mul(facet).mul(rippleSeen.mul(rippleResolved(length)))
+                const bend = Math.sqrt(CHOP[0][0] / length)
+                const warp = n1.mul(WARP[i][0] * bend).add(n2.mul(WARP[i][1] * bend)).add(n3.mul(RIPPLE_BREAK * (i % 2 ? -1 : 1)))
+                const r = chopSlotFn(along, across, float(k), float(cOff), float(sOff), phase, slope, keep, warp)
+                cAlong.addAssign(r.x); cAcross.addAssign(r.y); lostDetail.addAssign(r.z)
               }
             }).Else(() => {
               lostDetail.addAssign(rippleShare.mul(rippleShare).mul(chopLostBase.y))
