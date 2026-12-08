@@ -550,13 +550,21 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // incandescent, swelling and pinching along its length; the second read's line is a finer
         // fracture that only cuts the plates on one side of it, so cracks end instead of closing
         // into rings. The plates are cooled crust, each side its own tone, warmer toward a rift.
-        const gap1 = n1.sub(0.5).abs().toVar(), gap2 = n2.sub(0.5).abs()
+        const gap1 = n1.sub(0.5).abs().toVar(), gap2 = n2.sub(0.5).abs().toVar()
         const half1 = float(0.012).add(n2.mul(0.05)).add(foot.mul(0.5)).toVar()
         const half2 = float(0.01).add(n1.mul(0.03)).add(foot.mul(0.6)).toVar()
-        const major = float(1).sub(smoothstep(half1.mul(0.25), half1, gap1))
-        const minor = float(1).sub(smoothstep(half2.mul(0.2), half2, gap2)).mul(hermite(n1, 0.5, 1 / 0.12)).mul(hermite(bend.y, -0.35, 1 / 0.6)).mul(0.75)
+        // Guard rift smoothstep divisions and minor-crack Hermites to pixels actually inside rifts (~10-20% of plates).
+        const major = float(0).toVar()
+        If(gap1.lessThan(half1), () => {
+          major.assign(float(1).sub(smoothstep(half1.mul(0.25), half1, gap1)))
+        })
+        const minor = float(0).toVar()
+        If(gap2.lessThan(half2).and(n1.greaterThan(0.5)), () => {
+          minor.assign(float(1).sub(smoothstep(half2.mul(0.2), half2, gap2)).mul(hermite(n1, 0.5, 1 / 0.12)).mul(hermite(bend.y, -0.35, 1 / 0.6)).mul(0.75))
+        })
         const rift = max(major, minor).toVar()
-        const halo = invHermite(gap1, 0, 1 / 0.16).toVar()
+        const halo = float(0).toVar()
+        If(gap1.lessThan(0.16), () => { halo.assign(invHermite(gap1, 0, 1 / 0.16)) })
         const halo2 = halo.mul(halo).toVar()
         const tone = hermite(n1, 0.47, 1 / 0.06).mul(0.6).add(hermite(n2, 0.47, 1 / 0.06).mul(0.4)).toVar()
         const plate = mix(hotCol.mul(0.26), crustBase.mul(tone.mul(1.8).add(0.5)), cover)
@@ -832,8 +840,11 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
     If(absX.lessThan(0.98), () => {
       const y = qv.y.clamp(0, 1).toVar()
       const t = flow.mul(L.flow).toVar()
-      const edgeFade = invHermite(absX, 0.6, 1 / 0.38).toVar()
-      const foot = smoothstep(0, mix(float(0.16), float(0.42), loose), y).toVar()
+      const edgeFade = float(1).toVar()
+      If(absX.greaterThan(0.6), () => { edgeFade.assign(invHermite(absX, 0.6, 1 / 0.38)) })
+      // Foot top is at most 0.42: skip smoothstep division on the upper 58% of every flame wisp quad.
+      const foot = float(1).toVar()
+      If(y.lessThan(0.42), () => { foot.assign(smoothstep(0, mix(float(0.16), float(0.42), loose), y)) })
       const topBase = invHermite(y, L.reach, fireInvReachNode()).toVar()
       // Skip fold noises, y^0.8, and Gaussian column where the vertical envelope is already zero.
       If(foot.mul(topBase).greaterThan(0.001), () => {
