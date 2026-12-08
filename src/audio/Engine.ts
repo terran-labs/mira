@@ -166,6 +166,29 @@ export function voiceProfile(m: MotionAudio, out: VoiceProfileOut = { pitch: 0, 
 export function motorLevel(m: MotionAudio): number {
   return m.wings && m.kind?.startsWith('buggy') ? 0 : 1
 }
+/**
+ * A sub-voice that is unplugged at its source while its gain is silent. Web Audio computes only
+ * what the destination pulls, so an unplugged chain (its noise, filters and oscillators) costs
+ * nothing. It is plugged in the same update that schedules its gain to rise from zero, and
+ * unplugged only once the gain has been aimed at zero for `settle` seconds, long enough for the
+ * fade to finish, so nothing is cut while it can be heard.
+ */
+export class IdlePlug {
+  private plugged = false
+  private quietAt = NaN
+  constructor(private readonly from: AudioNode, private readonly to: AudioNode, private readonly settle: number) {}
+  get connected(): boolean { return this.plugged }
+  /** `target` is the level the gain was last aimed at (NaN before the first). */
+  step(target: number, now: number): void {
+    if (target > 1e-4) {
+      this.quietAt = NaN
+      if (!this.plugged) { this.from.connect(this.to); this.plugged = true }
+    } else if (this.plugged) {
+      if (Number.isNaN(this.quietAt)) this.quietAt = now
+      else if (now - this.quietAt >= this.settle) { this.from.disconnect(this.to); this.plugged = false }
+    }
+  }
+}
 /** A fixed graph avoids allocating or clicking when a respawn changes vehicle kind. */
 export class Engine {
   private readonly nodes: AudioNode[] = []
@@ -179,6 +202,9 @@ export class Engine {
   private readonly scrub: GainNode
   private readonly scrubBand: BiquadFilterNode
   private readonly scrubBody: GainNode
+  /** The scrub chain and the wing field, unplugged while silent (IdlePlug). */
+  private readonly scrubPlug: IdlePlug
+  private readonly fieldPlug: IdlePlug
   private readonly grit: OscillatorNode
   private readonly gritDepth: GainNode
   private readonly filter: BiquadFilterNode
@@ -212,13 +238,17 @@ export class Engine {
     const n=own(context.createBufferSource());n.buffer=noise;n.loop=true;n.connect(this.filter)
     this.dirtFilter=own(context.createBiquadFilter());this.dirtFilter.type='bandpass';this.dirtFilter.frequency.value=180;this.dirtFilter.Q.value=.6;n.connect(this.dirtFilter).connect(this.dirt);n.start();this.sources.push(n)
     this.pulse=own(context.createOscillator());this.pulseDepth=own(context.createGain());this.pulseDepth.gain.value=0;this.pulseDepth.connect(this.tone.gain);this.pulse.connect(this.pulseDepth).connect(this.dirt.gain);this.pulse.start();this.sources.push(this.pulse)
-    const field=own(context.createOscillator());field.type='sine';field.frequency.value=147;field.connect(this.field);field.start();this.sources.push(field)
+    // The wing field sounds only for a jet or open wings; unplugged otherwise (IdlePlug, five time constants of its 0.2 s glide).
+    const field=own(context.createOscillator());field.type='sine';field.frequency.value=147;field.start();this.sources.push(field)
+    this.fieldPlug=new IdlePlug(field,this.field,1)
     // Tyre scrub: white noise through a wide band (Q 0.8) and a lowpass at 1.8 kHz, with a low
     // body under it, its level roughened by a slow sawtooth so it grinds instead of hissing evenly.
     const white=own(context.createBufferSource());white.buffer=whiteBuffer(context);white.loop=true;white.start();this.sources.push(white)
     this.scrubBand=own(context.createBiquadFilter());this.scrubBand.type='bandpass';this.scrubBand.frequency.value=700;this.scrubBand.Q.value=.8
     const shelf=own(context.createBiquadFilter());shelf.type='lowpass';shelf.frequency.value=1800;shelf.Q.value=.5
-    const scrubIn=own(context.createGain());scrubIn.gain.value=1;scrubIn.connect(this.scrub)
+    // Unplugged until a slide (IdlePlug): the white noise, three filters and the grit oscillator
+    // are about half of a voice's nodes, and a vehicle slides only now and then.
+    const scrubIn=own(context.createGain());scrubIn.gain.value=1;this.scrubPlug=new IdlePlug(scrubIn,this.scrub,1.25)
     white.connect(this.scrubBand).connect(shelf).connect(scrubIn)
     const bodyFilter=own(context.createBiquadFilter());bodyFilter.type='lowpass';bodyFilter.frequency.value=240;bodyFilter.Q.value=.6
     this.scrubBody=own(context.createGain());this.scrubBody.gain.value=0;n.connect(bodyFilter).connect(this.scrubBody).connect(scrubIn)
@@ -253,6 +283,7 @@ export class Engine {
       this.vehicleGain.gain.linearRampToValueAtTime(this.zorbed ? 0 : 1, now + .2)
     }
     if (!enabled) {
+      this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
       if (this.silentSettled) return
       this.setTarget(3, this.tone.gain, 0, now)
       this.setTarget(4, this.roar.gain, 0, now)
@@ -308,6 +339,7 @@ export class Engine {
         this.setTarget(14,this.gritDepth.gain,scrub.grit*.8,now,.2);this.setTarget(15,this.grit.frequency,scrub.rate,now,.2,5e-4)
       }
     }
+    this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
   }
   /** Fade before stopping sources; all intermediate nodes are explicitly disconnected. */
   dispose(immediate = false): void {
