@@ -31,13 +31,51 @@ import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, wit
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapMs, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
 import { thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
+
+/**
+ * Phase-locked frame-rate pacer for `gfx.frameCap`.
+ * Advances an ideal cadence (`1000 / capHz`) with half-vsync tolerance instead of snapping
+ * `lastDraw = now` to jittered rAF wake times, so 60 fps on 60/120 Hz holds 60 fps under rAF
+ * jitter (instead of beating down to 30/40 fps) and 90 fps on 120 Hz draws 3 of every 4 vsyncs.
+ */
+export class FramePacer {
+  private nextDraw = 0
+  private capHz = 0
+  due(now: number, capHz: number): boolean {
+    if (!(capHz > 0)) { this.capHz = 0; this.nextDraw = 0; return true }
+    if (capHz !== this.capHz || this.nextDraw === 0) {
+      this.capHz = capHz
+      return true
+    }
+    const period = 1000 / capHz
+    const tol = Math.min(4, period * 0.35)
+    return now >= this.nextDraw - tol
+  }
+  drawn(now: number, capHz: number): void {
+    if (!(capHz > 0)) { this.capHz = 0; this.nextDraw = 0; return }
+    const period = 1000 / capHz
+    if (capHz !== this.capHz || this.nextDraw === 0) {
+      this.capHz = capHz
+      this.nextDraw = now + period
+      return
+    }
+    // Keep ideal cadence across normal rAF jitter; re-anchor after missed vsyncs/stalls so we never burst.
+    if (now - this.nextDraw <= period * 0.4) {
+      const next = this.nextDraw + period
+      this.nextDraw = Math.min(next, now + period * 1.5)
+    } else {
+      this.nextDraw = now + period
+    }
+  }
+  reset(): void { this.capHz = 0; this.nextDraw = 0 }
+}
 
 type RapierWorldInternals = RAPIER.World & {
   physicsPipeline?: { step(...args: unknown[]): void }
@@ -668,19 +706,27 @@ export class Game {
     const afterPhysics = performance.now()
     this.performance.physicsMs = afterPhysics - physicsStart
     const alpha = this.accumulator * INV_FIXED_DT
+    const view = this.view()
+    const capHz = flashSwitches.frameCap30 ? 30 : frameCapHz()
+    const pacing = capHz > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = now - this.lastDraw
+    const capped = pacing && (flashSwitches.frameCap30 ? sinceDraw < 30 : !this.framePacer.due(now, capHz))
     const updateStart = afterPhysics
-    if (longFrames.tracing) this.traceSystems(this.updateSystems, 'update', frameDt, alpha, profile)
-    else if (profile) profile.run(this.updateSystems, 'update', frameDt, alpha)
-    else {
-      const list = this.updateSystems
-      for (let i = 0; i < list.length; i++) list[i].update!(frameDt, alpha)
+    this.updateDt += frameDt
+    if (!capped) {
+      const stepUpdateDt = Math.min(0.1, this.updateDt)
+      this.updateDt = 0
+      if (longFrames.tracing) this.traceSystems(this.updateSystems, 'update', stepUpdateDt, alpha, profile)
+      else if (profile) profile.run(this.updateSystems, 'update', stepUpdateDt, alpha)
+      else {
+        const list = this.updateSystems
+        for (let i = 0; i < list.length; i++) list[i].update!(stepUpdateDt, alpha)
+      }
     }
     const renderStart = performance.now()
     // Startup needs real world draws. Once ready, the opaque galaxy can run the
     // simulation without linking newly arrived vehicles in an invisible world draw.
     // Descent and explicit captures submit their own draws.
     longFrames.end('System updates', updateStart)
-    const view = this.view()
     this.lossRecorder?.frame()
     longFrames.renderContext(view, this.scene.userData.playerVehicleCache?.current)
     // A lost device draws nothing: no render, no buffer, no pipeline (see frame()).
@@ -690,11 +736,6 @@ export class Game {
     // the surface drawn into two frames behind the one shown.
     const held = flashSwitches.presentHold && this.gpuBusy && view === 'playing'
     if (held) this.presentHeldFrames++
-    // ?frameCap=30 (flashSwitches.ts) or the frame-rate cap setting (gfx.frameCap, 60 on phones by default):
-    // pace play and visible lobby/descent draws so a 120 Hz mobile shell does not overheat before play.
-    const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
-    const pacing = capMs > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = now - this.lastDraw
-    const capped = pacing && sinceDraw < capMs
     let draw = !held && !capped && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
     // Hide the underlying world canvas once the opaque galaxy fully covers it and startup draws
     // have settled, so the browser compositor stops blending an unseen WebGPU layer every frame.
@@ -753,6 +794,8 @@ export class Game {
       if (view === 'playing') this.rememberVehicleLevel(this.quality.governor.level)
       longFrames.end('Render submission', renderStart)
       this.lastDraw = now; this.draws++
+      if (pacing && !flashSwitches.frameCap30) this.framePacer.drawn(now, capHz)
+      else this.framePacer.reset()
       // A render invocation without draw calls (or an earlier covered draw) is not this frame.
       if (watchingDraw && this.renderer.info.render.drawCalls > previousDraws) recordStartupGameDraw(view === 'playing')
     }
@@ -1615,6 +1658,8 @@ export class Game {
     }
   }
   private lastDraw = 0
+  private readonly framePacer = new FramePacer()
+  private updateDt = 0
   private renderDt = 0
   /** World draws so far; the frame-rate meter counts these while a cap paces play (FrameMetrics.draws). */
   private draws = 0
