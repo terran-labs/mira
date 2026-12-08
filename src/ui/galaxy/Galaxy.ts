@@ -680,6 +680,7 @@ void main() {
   // fading smoothly toward its own horizon where one pixel spans many orbits.
   float trace = 0.0, traceT = 1e9;
   float nearest = 1e9; int found = -1; vec3 normal = vec3(0.0); float halo = 0.0; vec3 haloTint = vec3(0.0); float haloNear = 1e9; vec3 haloFront = vec3(0.0);
+  float eyeAz = atan(-uEye.z, -uEye.x);
   for (int i = 0; i < ${MAX}; i++) {
     if (i >= uCount) break;
     if (uOnly >= 0 && i != uOnly) continue;
@@ -688,32 +689,43 @@ void main() {
       float pd = dot(ray, uPathN[i].xyz);
       float pt = -dot(uEye, uPathN[i].xyz) / (abs(pd) > 1e-4 ? pd : (pd < 0.0 ? -1e-4 : 1e-4));
       vec3 pp = uEye + ray * pt; float pr = length(pp), pw = fwidth(pr), e = uPathP[i].w;
-      // The opening draws each orbit line round from the far side, ahead of its world (uOrbit).
-      float roundFar = abs(mod(atan(pp.z, pp.x) - atan(-uEye.z, -uEye.x) + 3.14159265, 6.2831853) - 3.14159265) / 3.14159265;
       // Convert radial derivative to CSS-pixel space so trace lines hold steady across DPR and
       // low render scales without over-thickening delicate Retina hairlines.
       float pwCss = pw * max(uScale, 0.25);
-      float lineW = max(pw * 1.25, pwCss * 0.8) + 1e-5;
-      float orbitDist = abs(pr - uPathN[i].w * (1.0 - e * e) / (1.0 + e * dot(pp / max(pr, 1e-5), uPathP[i].xyz)));
-      float hit = step(0.01, pt) * (1.0 - smoothstep(0.0, lineW, orbitDist))
-        * clamp(1.0 - pwCss * 2.5, 0.0, 1.0)
-        * invHermite(roundFar, uOrbit[i] * 1.06, 1.0 / 0.06);
-      trace += hit;
-      if (hit > 0.01) traceT = min(traceT, pt);
+      if (pt > 0.01 && pwCss < 0.4) {
+        float lineW = max(pw * 1.25, pwCss * 0.8) + 1e-5;
+        float orbitDist = abs(pr - uPathN[i].w * (1.0 - e * e) / (1.0 + e * dot(pp / max(pr, 1e-5), uPathP[i].xyz)));
+        // Skip atan(), mod(), smoothstep(), and invHermite() on the >99% of pixels not on an orbit hairline.
+        if (orbitDist < lineW) {
+          // The opening draws each orbit line round from the far side, ahead of its world (uOrbit).
+          float roundFar = abs(mod(atan(pp.z, pp.x) - eyeAz + 3.14159265, 6.2831853) - 3.14159265) / 3.14159265;
+          float hit = (1.0 - smoothstep(0.0, lineW, orbitDist))
+            * (1.0 - pwCss * 2.5)
+            * invHermite(roundFar, uOrbit[i] * 1.06, 1.0 / 0.06);
+          trace += hit;
+          if (hit > 0.01) traceT = min(traceT, pt);
+        }
+      }
     }
     float b = dot(oc, ray), cc = dot(oc, oc) - r * r, disc = b * b - cc;
     if (disc > 0.0) { float t = -b - sqrt(disc); if (t > 0.0 && t < nearest) { nearest = t; found = i; normal = normalize(oc + ray * t); } }
 #ifndef MARK_ONLY
-    else if (b < 0.0) {
+    else if (b < 0.0 && uAir[i].w > 0.0) {
       // Just outside the limb: a thin shell of air, brighter toward the sun.
-      float miss = sqrt(max(0.0, cc + r * r - b * b)) - r;          // how far the ray passes outside the limb
-      vec3 air = uAir[i].rgb;
-      float toward = 0.3 + 0.7 * clamp(dot(normalize(-uWorld[i].xyz), normalize(oc + ray * (-b))) * 0.5 + 0.5, 0.0, 1.0);
-      // Tint and strength add up, so where two halos overlap the colour blends, not switches.
-      float hBase = clamp(1.0 - miss / (r * 0.14 * sqrt(uAir[i].w) + 1e-5), 0.0, 1.0);
-      float h = (hBase * hBase * sqrt(hBase)) * toward * 0.6 * min(uAir[i].w, 1.5); halo += h; haloTint += air * h;
-      // The nearest halo on this ray is kept apart: it also shows over a world farther off.
-      if (h > 0.0 && -b < haloNear) { haloNear = -b; haloFront = air * h; }
+      // Reject rays outside the 14% limb shell using squared distance before 3x sqrt and 2x normalize (~98% of screen).
+      float shellW = r * 0.14 * sqrt(uAir[i].w) + 1e-5;
+      float outerR = r + shellW;
+      float miss2 = max(0.0, r * r - disc);
+      if (miss2 < outerR * outerR) {
+        float miss = sqrt(miss2) - r;
+        vec3 air = uAir[i].rgb;
+        float toward = 0.3 + 0.7 * clamp(dot(normalize(-uWorld[i].xyz), normalize(oc + ray * (-b))) * 0.5 + 0.5, 0.0, 1.0);
+        // Tint and strength add up, so where two halos overlap the colour blends, not switches.
+        float hBase = clamp(1.0 - miss / shellW, 0.0, 1.0);
+        float h = (hBase * hBase * sqrt(hBase)) * toward * 0.6 * min(uAir[i].w, 1.5); halo += h; haloTint += air * h;
+        // The nearest halo on this ray is kept apart: it also shows over a world farther off.
+        if (h > 0.0 && -b < haloNear) { haloNear = -b; haloFront = air * h; }
+      }
     }
 #endif
   }
@@ -792,14 +804,24 @@ void main() {
   vec3 markShafts = mix(vec3(1.0, 0.86, 0.66), WARM, 0.3) * shafts * markReach * uRays * shade;
 #ifndef MARK_ONLY
   // Lens: a horizontal streak and three ghosts toward the centre. Post effects, shed first.
-  vec3 flare = vec3(0.55, 0.75, 1.0) * exp(-abs(toSun.y) * 120.0) * exp(-abs(toSun.x) * 2.6) * 0.5;
-  vec2 view = q * 0.5, sunView = sunP.xy * 0.5;
-  float ghostA = invHermite(length(view - sunView * 0.45), 0.05, 1.0 / 0.015);
-  float ghostB = invHermite(length(view + sunView * 0.25), 0.022, 100.0);
-  float ghostCDist = length(view + sunView * 0.8);
-  float ghostC = invHermite(ghostCDist, 0.09, 50.0) * hermite(ghostCDist, 0.045, 40.0);
-  flare += vec3(0.4, 0.7, 1.0) * ghostA * 0.07 + vec3(1.0, 0.6, 0.3) * ghostB * 0.12 + vec3(0.6, 1.0, 0.8) * ghostC * 0.035;
-  flare *= (1.0 - uShed.x) * step(0.0, sunP.z) * sunGrown;
+  // Skip streak exp() and all three ghost sqrt()+Hermites outside their tight screen envelopes (~85% of screen).
+  vec3 flare = vec3(0.0);
+  if (sunP.z > 0.0 && sunGrown > 0.001 && uShed.x < 0.999) {
+    float ay = abs(toSun.y);
+    if (ay < 0.11) flare = vec3(0.55, 0.75, 1.0) * exp(-(ay * 120.0 + abs(toSun.x) * 2.6)) * 0.5;
+    vec2 view = q * 0.5, sunView = sunP.xy * 0.5;
+    vec2 dA = view - sunView * 0.45; float dA2 = dot(dA, dA);
+    if (dA2 < 0.05 * 0.05) flare += vec3(0.4, 0.7, 1.0) * (dA2 > 0.035 * 0.035 ? invHermite(sqrt(dA2), 0.05, 1.0 / 0.015) : 1.0) * 0.07;
+    vec2 dB = view + sunView * 0.25; float dB2 = dot(dB, dB);
+    if (dB2 < 0.022 * 0.022) flare += vec3(1.0, 0.6, 0.3) * (dB2 > 0.012 * 0.012 ? invHermite(sqrt(dB2), 0.022, 100.0) : 1.0) * 0.12;
+    vec2 dC = view + sunView * 0.8; float dC2 = dot(dC, dC);
+    if (dC2 > 0.045 * 0.045 && dC2 < 0.09 * 0.09) {
+      float ghostCDist = sqrt(dC2);
+      float ghostC = ghostCDist < 0.07 ? hermite(ghostCDist, 0.045, 40.0) : invHermite(ghostCDist, 0.09, 50.0);
+      flare += vec3(0.6, 1.0, 0.8) * ghostC * 0.035;
+    }
+    flare *= (1.0 - uShed.x) * sunGrown;
+  }
 #endif
 
   vec3 orbitLines = vec3(0.0);
@@ -852,7 +874,10 @@ void main() {
     // and a terminator a little wider, fading into the dark. Only where the sun does not reach,
     // so the day side is as it was.
     float night = invHermite(facing, 0.12, 1.0 / 0.14);
-    float tail = uNight * 0.05 * hermite(facing, -0.28, 1.0 / 0.28) * invHermite(facing, 0.12, 1.0 / 0.12);
+    float tail = 0.0;
+    if (facing > -0.28 && facing < 0.12) {
+      tail = uNight * 0.05 * (facing < 0.0 ? hermite(facing, -0.28, 1.0 / 0.28) : invHermite(facing, 0.12, 1.0 / 0.12));
+    }
     vec3 fill = vec3(0.72, 0.82, 1.0) * uNight * 0.075 * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * night;
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
     float shine = wet * (uKind[found].x > 0.5 ? 0.0 : 0.55) + look.y * (1.0 - wet) * 0.8;
