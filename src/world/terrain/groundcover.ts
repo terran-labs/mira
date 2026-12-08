@@ -33,7 +33,7 @@ import { forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, sin, texture, time, uniform,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, renderGroup, sin, texture, time, uniform,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -276,8 +276,8 @@ export function coverPresetRows(): Record<string, (number | boolean)[]> {
 }
 
 /** The share of each treadmill's reach that plants are drawn to, by graphics level. Read by the shaders. */
-const reachScale = uniform(1)
-const invReachScale = uniform(1)
+const reachScale = uniform(1).setGroup(renderGroup)
+const invReachScale = uniform(1).setGroup(renderGroup)
 const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> => {
   const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
   return t.mul(t).mul(float(3).sub(t.mul(2)))
@@ -290,33 +290,33 @@ const invHermite = (x: GroundNode, e1: number | GroundNode, invSpan: number | Gr
  * and its strength as 0.35 in a calm to 1.6 in a gale), so gusts cross a meadow the way
  * the clouds and the sea are going. `gustPhase` advances faster in a stronger wind.
  */
-const windDir = uniform(new THREE.Vector2(0.86, 0.51))
-const windAmp = uniform(1)
-const gustPhase = uniform(0)
+const windDir = uniform(new THREE.Vector2(0.86, 0.51)).setGroup(renderGroup)
+const windAmp = uniform(1).setGroup(renderGroup)
+const gustPhase = uniform(0).setGroup(renderGroup)
 
 /** Turns plant colours round the colour wheel (terrain.floraHue). */
-const hueTurn = uniform(new THREE.Matrix3())
+const hueTurn = uniform(new THREE.Matrix3()).setGroup(renderGroup)
 /** 1 when terrain.floraHue is non-zero; uniform guard skips mat3*vec3 on every grass pixel at default 0. */
-const hueOn = uniform(0)
+const hueOn = uniform(0).setGroup(renderGroup)
 
 /**
  * What presses the grass down: up to four vehicles and two points on the nearest one's
  * trail, each (x, z, radius in metres, how hard 0..1). Unused ones press with 0.
  */
 const BENDERS = 6
-const benders = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)))
-const benderInvSpan = Array.from({ length: BENDERS }, () => uniform(1 / 0.65))
+const benders = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)).setGroup(renderGroup))
+const benderInvSpan = Array.from({ length: BENDERS }, () => uniform(1 / 0.65).setGroup(renderGroup))
 /** 1 when at least one hover/jet wash bender has w > 0.001; skips all 6 bender checks on wheeled scenes. */
-const anyBender = uniform(0)
+const anyBender = uniform(0).setGroup(renderGroup)
 const TRAIL_TAPS = [[0.22, 0.6], [0.5, 0.3]] as const
 /**
  * Tracks left by what touches the ground (wheels, treads, a Zorb): see swish.ts. One map for
  * the module, like the benders, since only one cover is drawn at a time.
  */
 const swish = new SwishField()
-const swishCentre = uniform(new THREE.Vector2())
-const swishTop = uniform(1)
-const swishBend = uniform(0)
+const swishCentre = uniform(new THREE.Vector2()).setGroup(renderGroup)
+const swishTop = uniform(1).setGroup(renderGroup)
+const swishBend = uniform(0).setGroup(renderGroup)
 /** How far a plant in a track is laid over at full strength (cover.swishBend 1): 80 degrees. */
 const LAY = 1.4
 /** Ground vehicles' footprints: half length and half width in metres, by kind. */
@@ -1423,7 +1423,7 @@ export function clumpAt(g: Ground, x: number, z: number, period: number, seed: n
  * exposure has risen so glowing plants keep their colour instead of burning out to white.
  * Set each frame by GroundCover.
  */
-const glowScale = uniform(1)
+const glowScale = uniform(1).setGroup(renderGroup)
 
 /** Placement, wind and distance thinning in the vertex stage; colour, light and glow after. */
 function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
@@ -1759,8 +1759,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
 }
 
 /** The ground's tint under dense growth, and how strongly it is applied. */
-const shadeTint = uniform(new THREE.Color(1, 1, 1))
-const shadeStrength = uniform(1)
+const shadeTint = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
+const shadeStrength = uniform(1).setGroup(renderGroup)
 
 // ---------------------------------------------------------------------------------------
 

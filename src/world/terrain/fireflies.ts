@@ -25,7 +25,7 @@
  * cool, flicker instead of blinking, and never fall into step.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cos, float, fract, inverseSqrt, mix, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, fract, inverseSqrt, mix, renderGroup, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../curve'
 
@@ -44,20 +44,20 @@ const SCARERS = 6
 /** What the material reads each frame. Set by GroundCover.update and FireflyScare. */
 export const fireflies = {
   /** 0 by day, 1 at night. */
-  night: uniform(0),
+  night: uniform(0).setGroup(renderGroup),
   /** The ground cover's glow scale: keeps lights from burning out as the night exposure rises. */
-  glow: uniform(1),
+  glow: uniform(1).setGroup(renderGroup),
   /** Share of the flies that are out in this weather, 0..1. */
-  out: uniform(1),
+  out: uniform(1).setGroup(renderGroup),
   /** The wind an ember is carried on as it rises: metres downwind (x, z) per quarter of its life. */
-  wind: uniform(new THREE.Vector2()),
+  wind: uniform(new THREE.Vector2()).setGroup(renderGroup),
   /** x, z, radius in metres, weight 0..1. */
-  scare: Array.from({ length: SCARERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0))),
-  height: uniform(fireflyHeight.value),
-  wander: uniform(fireflyWander.value),
-  rate: uniform(fireflyBlinkRate.value),
-  sync: uniform(fireflySync.value),
-  brightness: uniform(fireflyBrightness.value),
+  scare: Array.from({ length: SCARERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)).setGroup(renderGroup)),
+  height: uniform(fireflyHeight.value).setGroup(renderGroup),
+  wander: uniform(fireflyWander.value).setGroup(renderGroup),
+  rate: uniform(fireflyBlinkRate.value).setGroup(renderGroup),
+  sync: uniform(fireflySync.value).setGroup(renderGroup),
+  brightness: uniform(fireflyBrightness.value).setGroup(renderGroup),
 }
 
 /** Copy the sliders to the uniforms: six assignments, no shader is rebuilt. */
