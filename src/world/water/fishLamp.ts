@@ -1,5 +1,5 @@
 import type { FaunaStimulus } from './AbyssalFauna'
-import { MathUtils, Vector2, Vector4 } from 'three/webgpu'
+import { Vector2, Vector4 } from 'three/webgpu'
 
 /** Drawn headlight axis in world space. The fourth component fades with beam intensity. */
 export const fishLamp = new Vector4(0, 0, -1, 0)
@@ -15,7 +15,11 @@ export function fishSeparation(dx: number, dy: number, dz: number, speed: number
     return
   }
   if (distSq < 100 && speed > 0) {
-    const proximity = distSq <= 4 ? 1 : 1 - MathUtils.smoothstep(Math.sqrt(distSq), 2, 10)
+    let proximity = 1
+    if (distSq > 4) {
+      const t = (Math.sqrt(distSq) - 2) * 0.125
+      proximity = 1 - t * t * (3 - 2 * t)
+    }
     const speedScale = speed * 0.125
     const motion = proximity * (speedScale < 1 ? speedScale : 1)
     const xzSq = dx * dx + dz * dz
@@ -32,8 +36,17 @@ export function fishSeparation(dx: number, dy: number, dz: number, speed: number
   const coneR = 1.1 + 0.28 * along
   const sSq = sx * sx + sy * sy + sz * sz
   if (sSq >= coneR * coneR) return
-  const beam = (1 - MathUtils.smoothstep(Math.sqrt(sSq), 0, coneR))
-    * MathUtils.smoothstep(along, 0, 2) * (1 - MathUtils.smoothstep(along, 12, 18)) * lamp.w
+  const tr = Math.sqrt(sSq) / coneR
+  const radialFade = 1 - tr * tr * (3 - 2 * tr)
+  let alongFade = 1
+  if (along < 2) {
+    const t0 = along * 0.5
+    alongFade = t0 * t0 * (3 - 2 * t0)
+  } else if (along > 12) {
+    const t1 = (along - 12) * (1 / 6)
+    alongFade = 1 - t1 * t1 * (3 - 2 * t1)
+  }
+  const beam = radialFade * alongFade * lamp.w
   const sxzSq = sx * sx + sz * sz
   const sDenom = sxzSq > 0.49 ? Math.sqrt(sxzSq) : 0.7
   const gain = 3 * beam / sDenom

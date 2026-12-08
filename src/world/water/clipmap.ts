@@ -22,7 +22,7 @@
  * mesh, so both sides of a seam keep the same components.
  */
 import * as THREE from 'three/webgpu'
-import { float, fract, positionGeometry, smoothstep, uniform, vec2 } from 'three/tsl'
+import { clamp, float, fract, positionGeometry, uniform, vec2 } from 'three/tsl'
 import { retire } from '../../core/retire'
 
 /** Cells per side of every level. A multiple of 8 keeps the hole and the morph on even cells. */
@@ -142,7 +142,8 @@ export function clipmapNodes() {
   const invHalf = clip.y
   const g = positionGeometry.xz
   const edge = g.x.abs().max(g.y.abs()).mul(invHalf)
-  const morph = smoothstep(0.75, 0.97, edge).toVar()
+  const mt = clamp(edge.sub(0.75).mul(1 / 0.22), 0, 1).toVar()
+  const morph = mt.mul(mt).mul(float(3).sub(mt.mul(2))).toVar()
   // Odd indices slide toward the even neighbour below (fract(g/2) is 0.5 for odd, 0 for even).
   const grid = g.sub(fract(g.mul(0.5)).mul(morph.mul(2)))
   const local = grid.mul(cell).toVar()
