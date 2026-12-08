@@ -1,10 +1,13 @@
 import type { VehicleKind } from '../vehicles'
 import { isVehicleAvailable } from '../vehicles/available'
+import { SIGNATURE_TINTS, type TintPair } from '../vehicles/tints'
 
 export interface VehicleChoice {
   vehicleKind: VehicleKind
   bodyColor: string
   accentColor: string
+  /** Player-customised colours for signature vehicles (SIGNATURE_TINTS), keyed by vehicle kind. */
+  vehicleTints?: Record<string, TintPair>
 }
 /**
  * Every vehicle's side view in a 24 by 14 box, one path each, filled with the text colour (no
@@ -45,12 +48,70 @@ function validColor(value: unknown, fallback: string): string {
   return typeof value === 'string' && HEX_COLOR_RE.test(value) ? value : fallback
 }
 
+function cleanTints(raw: unknown): Record<string, TintPair> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const out: Record<string, TintPair> = {}
+  for (const [kind, value] of Object.entries(raw as Record<string, Partial<TintPair> | null>)) {
+    const signature = SIGNATURE_TINTS[kind]
+    if (!signature || !value || typeof value !== 'object') continue
+    out[kind] = { body: validColor(value.body, signature.body), accent: validColor(value.accent, signature.accent) }
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/**
+ * Resolution order for `kind`'s colours:
+ * 1. The pair this player explicitly set while driving `kind` (if `kind` is in `SIGNATURE_TINTS`).
+ * 2. `SIGNATURE_TINTS[kind]` (vehicle signature default).
+ * 3. The player's shared `(bodyColor, accentColor)` pair.
+ */
+export function tintFor(choice: VehicleChoice, kind: string = choice.vehicleKind): TintPair {
+  const custom = choice.vehicleTints?.[kind]
+  if (custom) return { body: custom.body, accent: custom.accent }
+  const signature = SIGNATURE_TINTS[kind]
+  if (signature) return { body: signature.body, accent: signature.accent }
+  return { body: choice.bodyColor, accent: choice.accentColor }
+}
+
+/**
+ * Record a colour change made while driving `kind`: saves for that vehicle alone when `kind`
+ * has a signature default, or updates the shared pair for all other vehicles.
+ */
+export function setTintFor(choice: VehicleChoice, pair: TintPair, kind: string = choice.vehicleKind): void {
+  if (SIGNATURE_TINTS[kind]) {
+    choice.vehicleTints = { ...(choice.vehicleTints ?? {}), [kind]: { body: pair.body, accent: pair.accent } }
+  } else {
+    choice.bodyColor = pair.body
+    choice.accentColor = pair.accent
+  }
+}
+
+/**
+ * Reset a signature vehicle back to its factory `SIGNATURE_TINTS[kind]` default and return
+ * the resulting active colour pair. No-op for vehicles without a signature default.
+ */
+export function resetTintFor(choice: VehicleChoice, kind: string = choice.vehicleKind): TintPair {
+  if (SIGNATURE_TINTS[kind] && choice.vehicleTints && kind in choice.vehicleTints) {
+    const next = { ...choice.vehicleTints }
+    delete next[kind]
+    if (Object.keys(next).length) choice.vehicleTints = next
+    else delete choice.vehicleTints
+  }
+  return tintFor(choice, kind)
+}
+
 export function sanitizeVehicleChoice(value: Partial<VehicleChoice> | null): VehicleChoice {
   // One design each. Older saved values for the retired buggies, and a saved choice of a
   // vehicle now hidden (the tank), land in the Buggy.
   const requested = value?.vehicleKind
   const kind = requested !== undefined && PLAY_VEHICLE_IDS.has(requested) ? requested : 'buggy-syn3h'
-  return { vehicleKind: kind, bodyColor: validColor(value?.bodyColor, defaults.bodyColor), accentColor: validColor(value?.accentColor, defaults.accentColor) }
+  const vehicleTints = cleanTints(value?.vehicleTints)
+  return {
+    vehicleKind: kind,
+    bodyColor: validColor(value?.bodyColor, defaults.bodyColor),
+    accentColor: validColor(value?.accentColor, defaults.accentColor),
+    ...(vehicleTints ? { vehicleTints } : {}),
+  }
 }
 export function readVehicleChoice(): VehicleChoice {
   try { return sanitizeVehicleChoice(JSON.parse(localStorage.getItem('mira.vehicle') || 'null')) } catch { return { ...defaults } }

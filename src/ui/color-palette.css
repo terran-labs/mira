@@ -266,6 +266,7 @@
   text-align: left;
   cursor: pointer;
 }
+.cp-signature-item .cp-apply { padding-right: 12px; }
 .cp-meta {
   flex: 1 1 auto;
   min-width: 0;

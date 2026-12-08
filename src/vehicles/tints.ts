@@ -7,6 +7,21 @@
  */
 
 export interface TintPair { body: string; accent: string }
+
+export interface SignatureTint extends TintPair {
+  readonly label: string
+}
+
+/**
+ * Vehicle-specific signature colour defaults (owner direction, 8 December 2026):
+ * a vehicle listed here arrives in its own signature pair until the player explicitly
+ * customises colours while driving it. Every vehicle not listed shares the player's
+ * shared `(body, accent)` pair.
+ */
+export const SIGNATURE_TINTS: Readonly<Record<string, SignatureTint>> = {
+  omega: { body: '#4a6378', accent: '#0c0e11', label: 'Neptune Blue & Black' },
+  cyber: { body: '#c8cfd6', accent: '#c82028', label: 'Brushed Stainless' },
+}
 type Lab = [number, number, number]
 
 const srgbToLinear = (c: number) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4

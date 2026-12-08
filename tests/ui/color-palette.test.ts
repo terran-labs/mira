@@ -25,6 +25,7 @@ import {
   type PaletteStorageLike,
 } from '../../src/ui/colorPaletteStore'
 import { ColorPaletteModal } from '../../src/ui/ColorPaletteModal'
+import { SIGNATURE_TINTS } from '../../src/vehicles/tints'
 import { CARD_CLOSE } from '../../src/ui/cardClose'
 // @ts-expect-error untyped ESM helper in tools/lib
 import { bannedWords } from '../../tools/lib/public-words.mjs'
@@ -100,6 +101,7 @@ class FakeEl {
       bind('.cp-count', 'SPAN')
       bind('.cp-empty', 'P')
       bind('.cp-grid', 'UL')
+      bind('.cp-signature-grid', 'UL')
       bind('.cp-randomize', 'BUTTON')
       bind('.cp-save-row', 'FORM')
     }
@@ -282,7 +284,7 @@ describe('ColorPaletteModal UX rules and interaction flow', () => {
     const storage = memoryStorage()
     const current = { ...initial }
     const onColor = vi.fn((key: 'body' | 'accent', value: string) => { current[key] = value })
-    const onApplyPair = vi.fn((body: string, accent: string) => { current.body = body; current.accent = accent })
+    const onApplyPair = vi.fn((body: string, accent: string, _sig?: string) => { current.body = body; current.accent = accent })
     const onRandomize = vi.fn(() => { current.body = '#cc5500'; current.accent = '#ffd000' })
     const onVisibilityChange = vi.fn()
     const modal = new ColorPaletteModal({
@@ -372,6 +374,20 @@ describe('ColorPaletteModal UX rules and interaction flow', () => {
     blueItem.querySelector('.cp-remove')!.dispatchEvent('click')
     expect(modal.savedCount).toBe(1)
     expect(loadSavedPalettes(storage)).toHaveLength(1)
+
+    // Signature Presets section renders all built-in presets (Omega + Cyber) and applies them in 1 click
+    const sigItems = dlg.querySelectorAll('.cp-signature-item')
+    expect(sigItems).toHaveLength(Object.keys(SIGNATURE_TINTS).length)
+    const omegaPreset = sigItems.find(el => el.dataset.signatureKind === 'omega')!
+    omegaPreset.querySelector('.cp-apply')!.dispatchEvent('click')
+    expect(onApplyPair).toHaveBeenLastCalledWith(SIGNATURE_TINTS.omega.body, SIGNATURE_TINTS.omega.accent, 'omega')
+    expect(omegaPreset.classList.contains('is-active')).toBe(true)
+
+    const cyberPreset = sigItems.find(el => el.dataset.signatureKind === 'cyber')!
+    cyberPreset.querySelector('.cp-apply')!.dispatchEvent('click')
+    expect(onApplyPair).toHaveBeenLastCalledWith(SIGNATURE_TINTS.cyber.body, SIGNATURE_TINTS.cyber.accent, 'cyber')
+    expect(cyberPreset.classList.contains('is-active')).toBe(true)
+    expect(omegaPreset.classList.contains('is-active')).toBe(false)
     modal.dispose()
   })
 })

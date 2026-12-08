@@ -7,6 +7,7 @@
  */
 import './color-palette.css'
 import { CARD_CLOSE } from './cardClose'
+import { SIGNATURE_TINTS } from '../vehicles/tints'
 import {
   MAX_PALETTE_LABEL,
   MAX_SAVED_PALETTES,
@@ -32,8 +33,8 @@ export interface ColorPaletteModalOptions {
   getColors(): { body: string; accent: string }
   /** Live update from a colour picker inside the modal. */
   onColor(key: 'body' | 'accent', value: string): void
-  /** Apply a saved `(body, accent)` pair immediately (live vehicle + room profile + persisted player choice). */
-  onApplyPair(body: string, accent: string): void
+  /** Apply a saved or signature `(body, accent)` pair immediately (live vehicle + room profile + persisted player choice). */
+  onApplyPair(body: string, accent: string, signatureKind?: string): void
   /** Trigger the shared Randomize colour pair flow. */
   onRandomize(): void
   /** Called whenever the modal opens or closes (for throttle block / cursor lock). */
@@ -53,6 +54,7 @@ export class ColorPaletteModal {
   private readonly countEl: HTMLSpanElement
   private readonly emptyEl: HTMLParagraphElement
   private readonly gridEl: HTMLUListElement
+  private readonly signatureGridEl: HTMLUListElement
   private readonly closeBtn: HTMLButtonElement
   private readonly abort = new AbortController()
   private items: SavedColorPalette[]
@@ -84,17 +86,23 @@ export class ColorPaletteModal {
           </div>
           <form class="cp-save-row" novalidate>
             <input type="text" class="cp-label-input" maxlength="${MAX_PALETTE_LABEL}" placeholder="Optional name" aria-label="Palette name" autocomplete="off" spellcheck="false">
-            <button type="submit" class="cp-save-btn">Save pair</button>
+            <button type="submit" class="cp-save-btn">+ Save current</button>
           </form>
           <p class="cp-status" role="status" aria-live="polite"></p>
         </section>
-        <section class="cp-saved" aria-label="Saved pairs">
+        <section class="cp-saved" aria-label="My Palettes">
           <div class="cp-saved-head">
-            <h3>Saved pairs</h3>
+            <h3>My Palettes</h3>
             <span class="cp-count"></span>
           </div>
-          <p class="cp-empty">No saved pairs yet. Pick a Body and Accent color above, then select Save pair.</p>
+          <p class="cp-empty">No saved palettes yet. Pick a Body and Accent color above, then select + Save current.</p>
           <ul class="cp-grid"></ul>
+        </section>
+        <section class="cp-saved cp-signatures" aria-label="Signature Presets">
+          <div class="cp-saved-head">
+            <h3>Signature Presets</h3>
+          </div>
+          <ul class="cp-grid cp-signature-grid"></ul>
         </section>
       </div>
     `
@@ -109,6 +117,7 @@ export class ColorPaletteModal {
     this.countEl = dialog.querySelector<HTMLSpanElement>('.cp-count')!
     this.emptyEl = dialog.querySelector<HTMLParagraphElement>('.cp-empty')!
     this.gridEl = dialog.querySelector<HTMLUListElement>('.cp-grid')!
+    this.signatureGridEl = dialog.querySelector<HTMLUListElement>('.cp-signature-grid')!
 
     const signal = this.abort.signal
     this.closeBtn.addEventListener('click', () => this.close(), { signal })
@@ -151,6 +160,8 @@ export class ColorPaletteModal {
       event.preventDefault()
       this.saveCurrent()
     }, { signal })
+
+    this.renderSignaturePresets()
   }
 
   get isOpen(): boolean {
@@ -234,11 +245,66 @@ export class ColorPaletteModal {
   }
 
   private syncActiveState(body: string, accent: string): void {
-    for (const li of this.gridEl.querySelectorAll<HTMLLIElement>('.cp-item')) {
-      const active = li.dataset.body === body && li.dataset.accent === accent
-      li.classList.toggle('is-active', active)
-      const btn = li.querySelector<HTMLButtonElement>('.cp-apply')
-      if (btn) btn.setAttribute('aria-pressed', String(active))
+    for (const grid of [this.gridEl, this.signatureGridEl]) {
+      for (const li of grid.querySelectorAll<HTMLLIElement>('.cp-item')) {
+        const active = li.dataset.body === body && li.dataset.accent === accent
+        li.classList.toggle('is-active', active)
+        const btn = li.querySelector<HTMLButtonElement>('.cp-apply')
+        if (btn) btn.setAttribute('aria-pressed', String(active))
+      }
+    }
+  }
+
+  private renderSignaturePresets(): void {
+    const current = this.options.getColors()
+    const curBody = normalizeHex(current.body) ?? ''
+    const curAccent = normalizeHex(current.accent) ?? ''
+    this.signatureGridEl.textContent = ''
+    for (const [kind, preset] of Object.entries(SIGNATURE_TINTS)) {
+      const body = preset.body.toLowerCase()
+      const accent = preset.accent.toLowerCase()
+      const active = body === curBody && accent === curAccent
+      const li = document.createElement('li')
+      li.className = active ? 'cp-item cp-signature-item is-active' : 'cp-item cp-signature-item'
+      li.dataset.signatureKind = kind
+      li.dataset.body = body
+      li.dataset.accent = accent
+
+      const applyBtn = document.createElement('button')
+      applyBtn.type = 'button'
+      applyBtn.className = 'cp-apply'
+      applyBtn.setAttribute('aria-pressed', String(active))
+      applyBtn.title = `Apply ${preset.label}`
+
+      const dual = document.createElement('span')
+      dual.className = 'cp-dual'
+      dual.setAttribute('aria-hidden', 'true')
+      const sBody = document.createElement('span')
+      sBody.style.background = body
+      const sAccent = document.createElement('span')
+      sAccent.style.background = accent
+      dual.append(sBody, sAccent)
+
+      const meta = document.createElement('span')
+      meta.className = 'cp-meta'
+      const nameEl = document.createElement('span')
+      nameEl.className = 'cp-name'
+      nameEl.textContent = preset.label
+      const hexEl = document.createElement('span')
+      hexEl.className = 'cp-hex'
+      hexEl.textContent = `${body.toUpperCase()} / ${accent.toUpperCase()}`
+      meta.append(nameEl, hexEl)
+
+      applyBtn.append(dual, meta)
+      applyBtn.insertAdjacentHTML('beforeend', CHECK_GLYPH)
+      applyBtn.addEventListener('click', () => {
+        this.options.onApplyPair(body, accent, kind)
+        this.syncLiveColors()
+        this.setStatus(`Applied ${preset.label}.`)
+      }, { signal: this.abort.signal })
+
+      li.append(applyBtn)
+      this.signatureGridEl.append(li)
     }
   }
 

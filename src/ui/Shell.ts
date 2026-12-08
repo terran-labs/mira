@@ -44,7 +44,7 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { readVehicleChoice, saveVehicleChoice, vehicleOption, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
+import { readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleOption, PLAY_VEHICLES, type VehicleChoice } from './VehicleChoice'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -1153,8 +1153,8 @@ export class Shell implements System {
     this.mobileNudge.sync()
   }
   get vehicleKind(): VehicleChoice['vehicleKind'] { return this.choice.vehicleKind }
-  get bodyColor(): string { return this.choice.bodyColor }
-  get accentColor(): string { return this.choice.accentColor }
+  get bodyColor(): string { return tintFor(this.choice).body }
+  get accentColor(): string { return tintFor(this.choice).accent }
   get playerName(): string { return cleanPlayerName(this.nameInput.value) || 'Explorer' }
   /** A link supplies the name for this session until the player chooses one. */
   private nameSource: NameSource | 'link'
@@ -1320,7 +1320,21 @@ export class Shell implements System {
     if (this.vehicleSwap) {
       try {
         const next = this.vehicleSwap(kind)
-        if (next && family(next.kind) === family(kind)) { this.choice.vehicleKind = kind; this.audio.cue('click'); return }
+        if (next && family(next.kind) === family(kind)) {
+          const worn = tintFor(this.choice)
+          this.choice.vehicleKind = kind
+          // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
+          const own = tintFor(this.choice)
+          if (own.body !== worn.body || own.accent !== worn.accent) {
+            clearTimeout(this.tintTimer)
+            this.tintTransition.jump(own)
+            this.onTint?.(own.body, own.accent, false)
+            this.onTint?.(own.body, own.accent, true)
+          }
+          if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
+          this.audio.cue('click')
+          return
+        }
       } catch (error) { console.warn('Vehicle swap failed; reloading instead', error) }
     }
     try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ }
@@ -1989,16 +2003,16 @@ export class Shell implements System {
    */
   onTint?: (body: string, accent: string, commit: boolean) => void
   /** The colours showing now, easing towards the chosen ones (src/vehicles/tints.ts). */
-  private readonly tintTransition = new TintTransition({ body: this.choice.bodyColor, accent: this.choice.accentColor })
+  private readonly tintTransition = new TintTransition(tintFor(this.choice))
   private tintTimer?: ReturnType<typeof setTimeout>
   private setTint(key: 'body' | 'accent', value: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(value)) return
-    if (key === 'body') this.choice.bodyColor = value; else this.choice.accentColor = value
+    setTintFor(this.choice, { ...tintFor(this.choice), [key]: value })
     // A dragged picker paints at once; only Randomize eases.
-    this.tintTransition.jump({ body: this.choice.bodyColor, accent: this.choice.accentColor })
-    this.onTint?.(this.choice.bodyColor, this.choice.accentColor, false)
+    this.tintTransition.jump(tintFor(this.choice))
+    this.onTint?.(this.bodyColor, this.accentColor, false)
     clearTimeout(this.tintTimer)
-    this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.choice.bodyColor, this.choice.accentColor, true) }, 200)
+    this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.bodyColor, this.accentColor, true) }, 200)
   }
   /**
    * A new pleasing pair (src/vehicles/tints.ts). The vehicle, swatches and header dots ease to
@@ -2007,22 +2021,23 @@ export class Shell implements System {
    */
   private randomizeTint(): void {
     const pair = randomTintPair(crypto.getRandomValues(new Uint32Array(1))[0])
-    this.choice.bodyColor = pair.body; this.choice.accentColor = pair.accent
+    setTintFor(this.choice, { body: pair.body, accent: pair.accent })
     this.tintTransition.set({ body: pair.body, accent: pair.accent })
     clearTimeout(this.tintTimer)
     saveVehicleChoice(this.choice)
     this.onTint?.(pair.body, pair.accent, true)
     this.audio.cue('click')
   }
-  /** Apply a saved `(body, accent)` palette pair immediately across vehicle, room profile, and storage. */
-  private applyTintPair(body: string, accent: string): void {
+  /** Apply a saved or signature `(body, accent)` pair immediately across vehicle, room profile, and storage. */
+  private applyTintPair(body: string, accent: string, signatureKind?: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(body) || !/^#[0-9a-f]{6}$/i.test(accent)) return
-    this.choice.bodyColor = body.toLowerCase()
-    this.choice.accentColor = accent.toLowerCase()
-    this.tintTransition.jump({ body: this.choice.bodyColor, accent: this.choice.accentColor })
+    const next = signatureKind && signatureKind === this.choice.vehicleKind
+      ? resetTintFor(this.choice)
+      : (() => { const pair = { body: body.toLowerCase(), accent: accent.toLowerCase() }; setTintFor(this.choice, pair); return pair })()
+    this.tintTransition.jump(next)
     clearTimeout(this.tintTimer)
     saveVehicleChoice(this.choice)
-    this.onTint?.(this.choice.bodyColor, this.choice.accentColor, true)
+    this.onTint?.(next.body, next.accent, true)
     this.audio.cue('click')
   }
   private openColorPalette(): void {
@@ -2033,7 +2048,7 @@ export class Shell implements System {
       host: this.element,
       getColors: () => this.tintTransition.current,
       onColor: (key, value) => this.setTint(key, value),
-      onApplyPair: (body, accent) => this.applyTintPair(body, accent),
+      onApplyPair: (body, accent, signatureKind) => this.applyTintPair(body, accent, signatureKind),
       onRandomize: () => this.randomizeTint(),
       onVisibilityChange: open => {
         this.syncThrottleBlock()
