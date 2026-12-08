@@ -78,6 +78,13 @@ surface (6 December 2026, #372).
 
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 
+**Far land takes the colour of its planet's air (the owner, 8 December 2026, from 408 m over the Desert in clear weather, `#427`; beta preview `weather.aerialScattering`).** "Even without any fog, shouldn't distant mountainsides right near the horizon be much more blue than close ones? You need to simulate planetary atmospheric Mie scattering in a way that is realistic to the atmosphere of each planet."
+
+- With the preview on, the air between the camera and a surface is the sky's own (`src/world/sky/aerialPerspective.ts`): the same Rayleigh and Mie settings, round the same sphere, so distance is blue on the Desert, Alpine, Archipelago and Ice, rust on Volcanic and the Badlands, violet on Obsidian, green on the Mire, and nothing at all on the Moon.
+- Near ground keeps its own colour. Distance shows first on what stands against the sky.
+- Each planet states how much of its sky's air stands in front of its land (`weather.aerialRayleigh`, `weather.aerialMie`, in `src/world/weather/planetWeather.ts`). The Mire's is lower: at the common share its green hid the volcano from a spawn pad.
+- The sunward glow of the haze stays off a face that is in its own shade, as the fog's has since the owner's note on v26.11.1801 (a hill with a low sun behind it must not glow across its face).
+
 Recess the jet’s headlights inside the streamlined airframe. Keep the glass flush with the skin and the optics below the pilot’s sightline. Owner direction, 6 December 2026, issue #380.
 
 The underwater depth preview moves from sunlit turquoise through sapphire to dark indigo. Sunlight and ambient light weaken and lose red with depth, including on the sand and nearby vehicles. Headlamps and bioluminescence keep their source brightness. Preserve silhouettes and let the daylight cycle dim the scattered light. Owner direction, 5 December 2026, issue #354.

@@ -28,6 +28,7 @@ import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_
 import { atmosphereValue, storminess } from './params'
 import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
+import { aerialLive, aerialOn, aerialScatteringNode } from '../sky/aerialPerspective'
 
 type N = any // TSL node
 
@@ -97,6 +98,8 @@ export function aerialWeights(out = new THREE.Vector3()): THREE.Vector3 {
 
 /** The aerial layer's extinction per metre at sea level now: 0 with weather.aerial 0 or no air. */
 export function aerialDensityNow(): number {
+  // The planet's own air stands in for this layer (weather.aerialScattering): never both.
+  if (aerialLive.on > 0) return 0
   return AERIAL_DENSITY * aerial.value * Math.max(0, atmosphereValue()) * Math.min(1, fogLighting.densityScale)
 }
 
@@ -172,6 +175,12 @@ export interface FogSun {
   litFn?: () => N
   /** The sky's light on an upward face (Environment's hemisphere light colour), for lit mist. */
   sky?: () => THREE.Color
+  /**
+   * This surface's share of the camera's sky light (terminatorNodes.fogScaleAt), for the air's own
+   * light (weather.aerialScattering). Passed in: this module is in the planet map worker's bundle,
+   * and the terminator's nodes are not.
+   */
+  place?: N
 }
 
 /**
@@ -482,13 +491,19 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     If(tb.greaterThan(0.0001), () => { out.assign(exp(tb.negate())) })
     return out
   })().toVar() as N
-  const hazeFactor = vec3(1, 1, 1).sub(tHaze).toVar()
+  // Aerial perspective from the planet's own air (weather.aerialScattering, sky/aerialPerspective.ts):
+  // what that air lets through joins the haze's, so every surface that takes the fog takes it. Off,
+  // `through` is exactly 1 and the layer above is the whole of it, as shipped.
+  const air = sun ? aerialScatteringNode(y, L, fogDir as N, live(new THREE.Vector3(0, 1, 0), sun.direction), sun.litFn, sun.place ?? float(1)) : null
+  const tGround = tHaze
+  const tAll = (air ? tGround.mul(air.through).toVar() : tGround) as N
+  const hazeFactor = vec3(1, 1, 1).sub(tAll).toVar()
   const bankFactor = float(1).sub(tBank).toVar()
-  const factor = vec3(1, 1, 1).sub(tHaze.mul(tBank)).toVar()
+  const factor = vec3(1, 1, 1).sub(tAll.mul(tBank)).toVar()
 
   // Shift the hue toward the tint and keep the sky colour's brightness (equivalent to hazeTinted,
   // using the CPU-normalized tintNormU and skipping fog colour + tint on zero-haze/airless pixels).
-  const hasHaze = tHaze.x.add(tHaze.y).add(tHaze.z).lessThan(2.9999).toVar() as N
+  const hasHaze = tGround.x.add(tGround.y).add(tGround.z).lessThan(2.9999).toVar() as N
   let fogged = Fn(() => {
     const out = vec3(0).toVar() as N
     If(hasHaze, () => {
@@ -524,6 +539,19 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       return out
     })
     fogged = fogged.add(sunGlow(sunDir, sunColor)).toVar()
+  }
+  if (air) {
+    // One colour for the haze and the air together: each layer's light by its own share, over what
+    // the two hide between them. About half the air's light is scattered in front of the haze.
+    const ground = fogged
+    fogged = Fn(() => {
+      const out = (ground as N).toVar() as N
+      If(aerialOn, () => {
+        const mean = dot(tGround, vec3(1 / 3)).mul(0.5).add(0.5)
+        out.assign((ground as N).mul(vec3(1, 1, 1).sub(tGround)).add(air.light.mul(mean)).div(max(hazeFactor, vec3(1e-4))))
+      })
+      return out
+    })().toVar() as N
   }
   // Fog banks are lit mist: by day brighter than the haze round them (banks.glow), so a bank
   // reads as a pale mass from outside without hiding more of what is behind it.

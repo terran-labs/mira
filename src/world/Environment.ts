@@ -33,11 +33,12 @@ import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunGlow, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
+import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudBillow, postCloudDepth, postCloudLook, postCloudWeather } from '../fx/post/params'
 import { deckThickness, strataFor, type CloudSky } from '../fx/post/cloudLook'
-import { skyLimbShafts, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
+import { aerialMie, aerialRayleigh, aerialScattering, skyLimbShafts, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
@@ -461,7 +462,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const t = clamp(view.y.sub(0.03).mul(1 / 0.32), 0.0, 1.0).toVar() as N
     return t.mul(t).mul(float(3).sub(t.mul(2)))
   })()
-  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, fogSkyBlend).mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color }, banks.input)
+  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, fogSkyBlend).mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color, place: fogScaleAt(positionWorld) }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------
@@ -689,6 +690,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.tauR[0] = atmo.tauR[0]; atmoLive.tauR[1] = atmo.tauR[1]; atmoLive.tauR[2] = atmo.tauR[2]
       atmoLive.tauM[0] = atmo.tauM[0]; atmoLive.tauM[1] = atmo.tauM[1]; atmoLive.tauM[2] = atmo.tauM[2]
     }
+
+    // Aerial perspective (issue 427): the same air between the camera and the land. With the
+    // planetary sky off the air's state is still brought up to date for it.
+    const aerialWanted = aerialScattering.value > 0.5
+    if (aerialWanted && !planetary) updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value)
+    updateAerialLive(atmo, sp, sun[1], game.camera.position.y, aerialWanted, aerialRayleigh.value, aerialMie.value, terminator)
 
     // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
     // shadow and the weather map (atmoNodes.ts). Only with the planet's air and the sun up, and
@@ -1272,6 +1279,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sky.orbitMap.dispose()
       atmoLive.on = 0
       atmoLive.local = 0
+      aerialLive.on = 0
       terminatorLive.on = 0
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
