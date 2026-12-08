@@ -48,7 +48,7 @@ import { KIND_VOLCANIC } from './settings'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin } from './noise'
-import { distanceToPolyline } from './raster'
+import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
 import type { HeightSampler } from './sampler'
@@ -465,11 +465,12 @@ class Layer {
   private nearLowZ = Number.NaN
   private readonly nearSpawns: { x: number; z: number }[] = []
   private nearMonument = false
-  private readonly nearArchs: { x: number; z: number; dirX: number; dirZ: number; radius: number }[] = []
-  private readonly nearCaves: { x: number; z: number; clearRadius: number }[] = []
+  private nearMonR2 = 0
+  private readonly nearArchs: { x: number; z: number; dirX: number; dirZ: number; alongHalf: number; acrossHalf: number }[] = []
+  private readonly nearCaves: { x: number; z: number; r2: number }[] = []
   private readonly nearPiers: { x: number; z: number; pr2: number }[] = []
   private readonly nearPools: { x: number; z: number; radius: number }[] = []
-  private readonly nearRivers: { bounds: { minX: number; maxX: number; minZ: number; maxZ: number }; points: readonly { x: number; z: number }[]; width: number }[] = []
+  private readonly nearRivers: { bounds: { minX: number; maxX: number; minZ: number; maxZ: number }; points: readonly { x: number; z: number }[]; halfW: number }[] = []
   private hasNearLava = false
   private hasNearCavern = false
   private readonly forestOcc: SceneryOccupancy
@@ -937,14 +938,17 @@ class Layer {
 
     const monument = data.monument
     if (monument) {
-      const mr = treadRad + monument.radius + 4
+      const mClear = monument.radius + 4
+      const mr = treadRad + mClear
       let dx = cx - monument.x
       if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
       let dz = cz - monument.z
       if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
       this.nearMonument = dx * dx + dz * dz <= mr * mr
+      this.nearMonR2 = mClear * mClear
     } else {
       this.nearMonument = false
+      this.nearMonR2 = 0
     }
 
     const nearArchs = this.nearArchs
@@ -958,7 +962,12 @@ class Layer {
         if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
         let dz = cz - site.z
         if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-        if (dx * dx + dz * dz <= ar * ar) nearArchs.push(site)
+        if (dx * dx + dz * dz <= ar * ar) {
+          nearArchs.push({
+            x: site.x, z: site.z, dirX: site.dirX, dirZ: site.dirZ,
+            alongHalf: site.radius + 5, acrossHalf: site.radius * 0.65,
+          })
+        }
       }
     }
 
@@ -973,7 +982,7 @@ class Layer {
         if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
         let dz = cz - c.z
         if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-        if (dx * dx + dz * dz <= cr * cr) nearCaves.push(c)
+        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius })
       }
     }
 
@@ -1034,14 +1043,15 @@ class Layer {
     for (let i = 0; i < lavaRivers.length; i++) {
       const r = lavaRivers[i]
       const b = r.bounds
+      const halfW = r.width * 0.5
       const rcx = (b.minX + b.maxX) * 0.5, rcz = (b.minZ + b.maxZ) * 0.5
-      const rhx = (b.maxX - b.minX) * 0.5 + riverPad + r.width * 0.5
-      const rhz = (b.maxZ - b.minZ) * 0.5 + riverPad + r.width * 0.5
+      const rhx = (b.maxX - b.minX) * 0.5 + riverPad + halfW
+      const rhz = (b.maxZ - b.minZ) * 0.5 + riverPad + halfW
       let dx = cx - rcx
       if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
       let dz = cz - rcz
       if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-      if (Math.abs(dx) <= rhx && Math.abs(dz) <= rhz) nearRivers.push(r)
+      if (Math.abs(dx) <= rhx && Math.abs(dz) <= rhz) nearRivers.push({ bounds: b, points: r.points, halfW })
     }
     this.hasNearLava = nearLake || nearPools.length > 0 || nearRivers.length > 0
   }
@@ -1080,9 +1090,9 @@ class Layer {
     }
     const rivers = this.nearRivers
     for (let i = 0; i < rivers.length; i++) {
-      const r = rivers[i], b = r.bounds, span = best + r.width * 0.5
+      const r = rivers[i], b = r.bounds, span = best + r.halfW
       if (x < b.minX - span || x > b.maxX + span || z < b.minZ - span || z > b.maxZ + span) continue
-      const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+      const d = distanceToPolylineCapped(r.points, false, x, z, span) - r.halfW
       if (d < best) {
         best = d
         if (best <= 0) return 0
@@ -1115,7 +1125,7 @@ class Layer {
       const b = r.bounds
       const reach = best < FLOW_REACH ? best : FLOW_REACH
       if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
-      const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+      const d = distanceToPolylineCapped(r.points, false, x, z, reach + r.halfW) - r.halfW
       if (d < best) {
         if (d <= 0) return 1
         best = d
@@ -1177,12 +1187,11 @@ class Layer {
     }
     if (this.nearMonument) {
       const monument = data.monument!
-      const mr = monument.radius + 4
       let mdx = wx - monument.x
       if (mdx > halfWorld) mdx -= worldSize; else if (mdx < -halfWorld) mdx += worldSize
       let mdz = wz - monument.z
       if (mdz > halfWorld) mdz -= worldSize; else if (mdz < -halfWorld) mdz += worldSize
-      if (mdx * mdx + mdz * mdz < mr * mr) return false
+      if (mdx * mdx + mdz * mdz < this.nearMonR2) return false
     }
     // Dry, gentle ground, off the roads.
     const road = roadDistAt(data, wx, wz, this.halfSize, this.invCell, this.maxRoadF)
@@ -1213,7 +1222,7 @@ class Layer {
         if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
         const along = dx * site.dirX + dz * site.dirZ
         const across = dx * site.dirZ - dz * site.dirX
-        const edge = Math.max(Math.abs(along) - site.radius - 5, Math.abs(across) - site.radius * 0.65)
+        const edge = Math.max(Math.abs(along) - site.alongHalf, Math.abs(across) - site.acrossHalf)
         if (edge < archEdgeCut) return false
       }
     }
@@ -1227,7 +1236,7 @@ class Layer {
         if (cdx > halfWorld) cdx -= worldSize; else if (cdx < -halfWorld) cdx += worldSize
         let cdz = wz - c.z
         if (cdz > halfWorld) cdz -= worldSize; else if (cdz < -halfWorld) cdz += worldSize
-        if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return false
+        if (cdx * cdx + cdz * cdz < c.r2) return false
       }
     }
     const piers = this.nearPiers
@@ -1246,8 +1255,12 @@ class Layer {
     // (Motes are the embers in the air there: they stay.)
     const bankMargin = this.hasNearLava && this.kind !== 'motes' ? bankMarginNow() : 0
     if (bankMargin > 0 && data.settings.kind === KIND_VOLCANIC) {
-      const ragged = 0.6 * unit(hash2(Math.floor(wx * 0.3), Math.floor(wz * 0.3), this.seed + 11), 4) + 0.4 * unit(phash2(cx, cz, this.seed + 13, cells), 6)
-      if (!bankAllowsPlant(this.lavaEdgeNear(wx, wz, bankMargin * 1.3), bankMargin, ragged)) return false
+      const edge = this.lavaEdgeNear(wx, wz, bankMargin * 1.3)
+      if (edge <= bankMargin * 1.22) {
+        if (edge <= bankMargin * 0.62) return false
+        const ragged = 0.6 * unit(hash2(Math.floor(wx * 0.3), Math.floor(wz * 0.3), this.seed + 11), 4) + 0.4 * unit(phash2(cx, cz, this.seed + 13, cells), 6)
+        if (!bankAllowsPlant(edge, bankMargin, ragged)) return false
+      }
     }
     if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
@@ -1332,7 +1345,8 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
     const b = r.bounds
     const reach = best < FLOW_REACH ? best : FLOW_REACH
     if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
-    const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+    const halfW = r.width * 0.5
+    const d = distanceToPolylineCapped(r.points, false, x, z, reach + halfW) - halfW
     if (d < best) {
       if (d <= 0) return 1
       best = d
@@ -1524,13 +1538,18 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
                 inMap.assign(invHermite(edgeMax, swishHalf - 3, 1 / 3))
               })
               const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0)).toVar()
-              lying.assign(hermite(track.z.mul(swishTop).min(1), 0, 1).mul(inMap))
-              If(lying.greaterThan(0.001), () => {
-                const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127).toVar()
-                const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8))).toVar()
-                const angle = lying.mul(swishBend).mul(LAY).min(1.54).toVar()
-                const sA = sin(angle).toVar()
-                laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+              If(track.z.greaterThan(0.001), () => {
+                const raw = track.z.mul(swishTop).min(1).toVar()
+                const h = float(1).toVar()
+                If(raw.lessThan(0.999), () => { h.assign(hermite(raw, 0, 1)) })
+                lying.assign(h.mul(inMap))
+                If(lying.greaterThan(0.001), () => {
+                  const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127).toVar()
+                  const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8))).toVar()
+                  const angle = lying.mul(swishBend).mul(LAY).min(1.54).toVar()
+                  const sA = sin(angle).toVar()
+                  laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+                })
               })
             })
           })
@@ -1566,7 +1585,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const out = vec3(0, 1, 0).toVar()
     If(size.greaterThan(0.001), () => {
       const groundN = vec3(gAttr.x, gAttr.y, gAttr.z)
-      const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16)))
+      const n = vec3(groundN).toVar()
+      If(tipness.greaterThan(0.001), () => {
+        n.assign(normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16))))
+      })
       out.assign(cameraViewMatrix.mul(vec4(n, 0)).xyz)
     })
     return out
@@ -1613,12 +1635,25 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
         // The ground as the terrain draws it here, the shade plants leave on it included.
         out.assign(vec4(soilCol.mul(float(1).sub(puddleShadeNode(at.x, at.z))), surface.roughness))
       }).Else(() => {
-        const mine = plantColour()
-        const dReach = drawnReach.toVar()
-        const far = hermite(dist, dReach.mul(0.45), invFarReach)
-        const showMine = own.mul(float(1).sub(far.mul(0.55)))
-        const contact = hermite(local.y.mul(sz), 0, 1 / 0.22).mul(0.45).add(0.55)
-        out.assign(vec4(mix(soilCol, mine, showMine).mul(contact), 1))
+        const col = vec3(soilCol).toVar()
+        If(own.greaterThan(0.001), () => {
+          const mine = plantColour()
+          const dReach = drawnReach.toVar()
+          const far = float(0).toVar()
+          If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
+          const showMine = own.mul(float(1).sub(far.mul(0.55)))
+          col.assign(mix(soilCol, mine, showMine))
+        })
+        const h = local.y.mul(sz).toVar()
+        const contact = float(0.55).toVar()
+        If(h.greaterThan(0.001), () => {
+          If(h.lessThan(0.22), () => {
+            contact.assign(hermite(h, 0, 1 / 0.22).mul(0.45).add(0.55))
+          }).Else(() => {
+            contact.assign(1)
+          })
+        })
+        out.assign(vec4(col.mul(contact), 1))
       })
     })
     return out
@@ -1648,8 +1683,14 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
         If(dist.lessThan(shadeReach.mul(0.95)), () => {
           const near = float(1).toVar()
           If(dist.greaterThan(shadeReach.mul(0.5)), () => { near.assign(invHermite(dist, shadeReach.mul(0.5), invShadeSpan)) })
-          const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r
-          dense.assign(hermite(d, 0.1, 1 / 0.7).mul(near))
+          const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r.toVar()
+          If(d.greaterThan(0.1), () => {
+            If(d.lessThan(0.8), () => {
+              dense.assign(hermite(d, 0.1, 1 / 0.7).mul(near))
+            }).Else(() => {
+              dense.assign(near)
+            })
+          })
         })
       }
       out.assign(vec4(own, local.y.mul(sz), float(1).sub(far.mul(0.55)), dense))

@@ -27,7 +27,7 @@ import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
-import { distanceToPolyline } from './raster'
+import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_ALPINE, KIND_DESERT } from './settings'
@@ -88,7 +88,9 @@ function riverEdgeDistance(data: TerrainData, x: number, z: number, within: numb
     const r = rivers[i]
     const b = r.bounds
     if (x < b.minX - within || x > b.maxX + within || z < b.minZ - within || z > b.maxZ + within) continue
-    const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+    const halfW = r.width * 0.5
+    const cap = (best < within ? best : within) + halfW
+    const d = distanceToPolylineCapped(r.points, false, x, z, cap) - halfW
     if (d < best) best = d
   }
   return best
