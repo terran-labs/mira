@@ -135,7 +135,10 @@ class EffectWorld implements System {
     applyCurve(this.lamps.material, 'vehicle')
     this.lamps.setColorAt(0,new T.Color(0,0,0))
     this.lamps.instanceColor?.setUsage(T.StreamDrawUsage)
-    this.lamps.onBeforeRender=()=>{this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));const night=headlightLevel(game.scene),bright=headlightBrightness.value;let index=0;const list=this.vehicleList;for(let i=0;i<list.length;i++)index=list[i].writeLamps(this.lamps,index,night,bright);if(index===0&&!this.lampsActive)return;hideUnusedLamps(this.lamps,index);this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
+    // Written once per frame, like the cones and headlamps: every pass that draws the batch fired
+    // this, and each rewrote every vehicle's lamps. The instances are in world space, so a second
+    // camera in the same frame reads the same matrices.
+    this.lamps.onBeforeRender=()=>{const frame=game.frames??0;if(frame===this.lampBatchFrame)return;this.lampBatchFrame=frame;this.lamps.material.color.setScalar(hotExposureDim(game.renderer.toneMappingExposure));const night=headlightLevel(game.scene),bright=headlightBrightness.value;let index=0;const list=this.vehicleList;for(let i=0;i<list.length;i++)index=list[i].writeLamps(this.lamps,index,night,bright);if(index===0&&!this.lampsActive)return;hideUnusedLamps(this.lamps,index);this.lampsActive=index>0;const n=Math.max(1,this.lamps.count);this.lamps.instanceMatrix.clearUpdateRanges();this.lamps.instanceMatrix.addUpdateRange(0,n*16);this.lamps.instanceMatrix.needsUpdate=true;if(this.lamps.instanceColor){this.lamps.instanceColor.clearUpdateRanges();this.lamps.instanceColor.addUpdateRange(0,n*3);this.lamps.instanceColor.needsUpdate=true}}
     game.scene.add(this.lamps,this.marks.mesh,this.trails.mesh);this.rebudget();game.scene.userData.vehicleEffects=this.stats
     // Headlight cones in mist (cones.ts): every vehicle's front lamps, lit by the haze round them.
     this.coneHaze=createConeHaze()
@@ -156,6 +159,8 @@ class EffectWorld implements System {
   readonly headlamps=new HeadlampBatch()
   private lampFrame=-1
   private lampCamId=-1
+  /** The frame the small lamp batch (`lamps`) was last written in. */
+  private lampBatchFrame=-1
   /** Whether the batch may still hold lamps from a frame with the preview on. */
   private lampsWritten=false
   private writeHeadlamps(camera:T.Camera){
@@ -319,7 +324,7 @@ class EffectWorld implements System {
   postPhysics(){const list=this.vehicleList;for(let i=0;i<list.length;i++)list[i].captureLanding()}
   update(dt:number){
     const start=performance.now(),lightDt=dt;dt=Math.min(.1,dt);this.clock+=dt
-    this.coneFrame=-1;this.lampFrame=-1
+    this.coneFrame=-1;this.lampFrame=-1;this.lampBatchFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
     const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
