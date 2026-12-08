@@ -415,7 +415,7 @@ export function volumetricFog(
       const negInvFalloff = invFalloff.negate().toVar()
       const negHazeInvHeight = hazeInvHeight.negate().toVar()
       const banksActive = banks ? banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)).toVar() : null
-      const negInvBankHeight = banks ? float(-1).div(banks.height.max(1)).toVar() : null
+      const negInvBankHeight = banks ? (banks.invHeight ? banks.invHeight.min(1).negate() : float(-1).div(banks.height.max(1))).toVar() : null
       const transmission = float(1).toVar(), radiance = vec3(0).toVar(), shaded = float(0).toVar()
       const glowLit = float(0).toVar(), glowAll = float(0).toVar()
       const farShaded = float(0).toVar(), litSoFar = float(0).toVar()
