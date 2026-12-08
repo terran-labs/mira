@@ -522,7 +522,19 @@ export function uprightQuad(base: N, width: N, height: N, lean: N): N {
  */
 export const sparkSprite: Sprite = (p, seed, age, _octaves, life = float(0), pLen) => {
   if (pLen) {
-    const core = invHermite(p.x.abs(), 0.08, 1 / 0.42).mul(invHermite(p.y.abs(), 0.25, 1 / 0.75))
+    const core = Fn(() => {
+      const out = float(0).toVar()
+      const ax = p.x.abs().toVar()
+      If(ax.lessThan(0.5), () => {
+        const axW = float(1).toVar()
+        If(ax.greaterThan(0.08), () => { axW.assign(invHermite(ax, 0.08, 1 / 0.42)) })
+        const ay = p.y.abs().toVar()
+        const ayW = float(1).toVar()
+        If(ay.greaterThan(0.25), () => { ayW.assign(invHermite(ay, 0.25, 1 / 0.75)) })
+        out.assign(axW.mul(ayW))
+      })
+      return out
+    })()
     const haloBase = invHermite(pLen, 0, 1).toVar(), halo = haloBase.mul(haloBase).mul(.22)
     const flicker = sin(age.mul(27).add(seed.x.mul(60))).mul(.22).add(.78)
     return { rgb: fireRamp(mix(float(1), float(.2), life)).mul(core.add(halo)).mul(flicker), alpha: float(0) }

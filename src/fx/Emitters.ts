@@ -130,53 +130,53 @@ export class Emitters implements System {
       const climb = select(standing, float(0), float(1).sub(rem.mul(rem)).mul(tall).mul(0.62).add(tall.mul(0.12)))
       const drift = this.wind.mul(age).mul(lifetime).mul(select(standing, float(0), float(0.16))).toVar()
       const base = origin.add(vec3(angle.cos().mul(reach).add(drift.x), climb, angle.sin().mul(reach).add(drift.y))).toVar()
-      // grow [0, 0.2/0.12] and die [0.7/0.45, 1.0] never overlap: skip both Hermites across middle life.
-      const growDie = Fn(() => {
-        const g = float(1).toVar(), d = float(1).toVar()
-        If(standing, () => {
-          If(age.lessThan(0.2), () => { g.assign(hermite(age, 0, 5)) })
-            .ElseIf(age.greaterThan(0.7), () => { d.assign(invHermite(age, 0.7, 1 / 0.3)) })
-        }).Else(() => {
-          If(age.lessThan(0.12), () => { g.assign(hermite(age, 0, 1 / 0.12)) })
-            .ElseIf(age.greaterThan(0.45), () => { d.assign(invHermite(age, 0.45, 1 / 0.55)) })
+      // Collapse camera-clipped (<= 2.5 m) and faded-out vent flame quads to a zero-area point before
+      // evaluating grow/die Hermites, breathe/lean sines, and uprightQuad billboard geometry.
+      const flameVert = Fn(() => {
+        const outPos = base.toVar()
+        const outStr = float(0).toVar()
+        const camDelta = base.sub(cameraPosition).toVar()
+        const camD2 = camDelta.dot(camDelta).toVar()
+        If(camD2.greaterThan(6.25), () => {
+          const clear = float(1).toVar()
+          If(camD2.lessThan(81.0), () => { clear.assign(hermite(camD2.sqrt(), 2.5, 1 / 6.5)) })
+          // grow [0, 0.2/0.12] and die [0.7/0.45, 1.0] never overlap: skip both Hermites across middle life.
+          const grow = float(1).toVar(), die = float(1).toVar()
+          If(standing, () => {
+            If(age.lessThan(0.2), () => { grow.assign(hermite(age, 0, 5)) })
+              .ElseIf(age.greaterThan(0.7), () => { die.assign(invHermite(age, 0.7, 1 / 0.3)) })
+          }).Else(() => {
+            If(age.lessThan(0.12), () => { grow.assign(hermite(age, 0, 1 / 0.12)) })
+              .ElseIf(age.greaterThan(0.45), () => { die.assign(invHermite(age, 0.45, 1 / 0.55)) })
+          })
+          const str = grow.mul(die).mul(clear).mul(config.z.min(1.5)).mul(0.7).toVar()
+          If(str.greaterThan(0.001), () => {
+            const width = config.x.mul(select(standing, float(1.5).add(own.y.mul(1.1)), float(0.85).sub(age.mul(0.2)))).mul(L.width.mul(0.6)).toVar()
+            // Skip standing breathe sin() on the ~66% rising lick particles.
+            const height = float(0).toVar()
+            If(standing, () => {
+              const breathe = sin(this.clock.mul(float(2.6).add(random.x.mul(2))).add(random.y.mul(40))).mul(0.1).add(0.95)
+              height.assign(tall.mul(float(0.34).add(own.x.mul(0.3))).mul(grow.mul(0.7).add(0.3)).mul(breathe))
+            }).Else(() => {
+              height.assign(width.mul(float(1.5).sub(age.mul(0.3))).mul(L.aspect))
+            })
+            const lean = this.wind.mul(height).mul(0.035).add(vec2(sin(this.clock.mul(1.3).add(random.x.mul(50))), sin(this.clock.mul(1.1).add(random.y.mul(50)))).mul(height.mul(0.05)))
+            outPos.assign(uprightQuad(base, width, height, lean))
+            outStr.assign(str)
+          })
         })
-        return vec2(g, d)
+        return vec4(outPos, outStr)
       })().toVar()
-      const grow = growDie.x, die = growDie.y
-      const width = config.x.mul(select(standing, float(1.5).add(own.y.mul(1.1)), float(0.85).sub(age.mul(0.2)))).mul(L.width.mul(0.6)).toVar()
-      // Skip standing breathe sin() on the ~66% rising lick particles.
-      const height = Fn(() => {
-        const out = float(0).toVar()
-        If(standing, () => {
-          const breathe = sin(this.clock.mul(float(2.6).add(random.x.mul(2))).add(random.y.mul(40))).mul(0.1).add(0.95)
-          out.assign(tall.mul(float(0.34).add(own.x.mul(0.3))).mul(grow.mul(0.7).add(0.3)).mul(breathe))
-        }).Else(() => {
-          out.assign(width.mul(float(1.5).sub(age.mul(0.3))).mul(L.aspect))
-        })
-        return out
-      })().toVar()
-      const lean = this.wind.mul(height).mul(0.035).add(vec2(sin(this.clock.mul(1.3).add(random.x.mul(50))), sin(this.clock.mul(1.1).add(random.y.mul(50)))).mul(height.mul(0.05)))
       const flame = new MeshBasicNodeMaterial({ side: DoubleSide })
       applyFireBlend(flame)
       flame.fog = false
-      flame.positionNode = uprightQuad(base, width, height, lean)
+      flame.positionNode = flameVert.xyz
       const flow = this.clock.mul(float(1.9).add(random.x.mul(1.1))).add(random.y.mul(23))
       const vFlame = varying(vec4(own.x, own.y, flow, standing.select(0, 1)))
-      // A layer fades out as the lens comes up to it: skip sqrt + Hermite beyond 9 m or inside 2.5 m.
-      const clear = Fn(() => {
-        const camDelta = base.sub(cameraPosition).toVar()
-        const camD2 = camDelta.dot(camDelta).toVar()
-        const c = float(1).toVar()
-        If(camD2.lessThan(81.0), () => {
-          If(camD2.greaterThan(6.25), () => { c.assign(hermite(camD2.sqrt(), 2.5, 1 / 6.5)) })
-            .Else(() => { c.assign(0) })
-        })
-        return c
-      })()
       // Pack cooling factor, wisp strength, and exposure into one vertex varying.
       const vFlameMeta = varying(vec3(
         select(standing, float(1), float(0.82).sub(age.mul(0.45))),
-        grow.mul(die).mul(clear).mul(config.z.min(1.5)).mul(0.7),
+        flameVert.w,
         hot,
       ))
       // Skip all 5 flameWisp fireNoise() calls and pow()/exp() on faded-out or camera-clipped vent quads.
@@ -235,9 +235,15 @@ export class Emitters implements System {
       })().toVar()
       const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize).mul(emberOp.greaterThan(0.001).select(1, 0)).toVar()
       sprite.scaleNode = vec2(size, size)
-      const emberFlicker = sin(seconds.mul(27).add(random.x.mul(60))).mul(0.22).add(0.78)
-      const emberCol = fireRamp(mix(float(1), float(0.2), age)).mul(emberFlicker).mul(hot).mul(L.emberLight).mul(1.5)
-      const vEmber = vec4(emberCol, emberOp).toVarying('vVentEmber')
+      const vEmber = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        If(emberOp.greaterThan(0.001), () => {
+          const emberFlicker = sin(seconds.mul(27).add(random.x.mul(60))).mul(0.22).add(0.78)
+          const emberCol = fireRamp(mix(float(1), float(0.2), age)).mul(emberFlicker).mul(hot).mul(L.emberLight).mul(1.5)
+          out.assign(vec4(emberCol, emberOp))
+        })
+        return out
+      })().toVarying('vVentEmber')
       const ep = uv().mul(2).sub(1).toVar()
       const emberShape = Fn(() => {
         const out = float(0).toVar()
@@ -281,7 +287,7 @@ export class Emitters implements System {
       // Pack per-puff fade*smoke and young into one vec2 varying, and hoist per-puff noise offsets + warm colour to vertex stage.
       const vSmokeMeta = Fn(() => {
         const y = float(0).toVar()
-        If(age.lessThan(0.4), () => { y.assign(invHermite(age, 0, 2.5)) })
+        If(smokeOp.greaterThan(0.001).and(age.lessThan(0.4)), () => { y.assign(invHermite(age, 0, 2.5)) })
         return vec2(smokeOp, y)
       })().toVarying('vVentSmokeMeta')
       const vSmokeOff = vec4(

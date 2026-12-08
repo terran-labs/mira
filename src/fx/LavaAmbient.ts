@@ -207,27 +207,30 @@ export class LavaAmbient implements System {
             })
             const where = inBox.mul(openWeight.max(shore.mul(0.85))).mul(fireCap).toVar()
             If(where.greaterThan(0.02), () => {
-              // grow [0, 0.2] and die [0.68, 1.0] are disjoint: middle 48% skips both Hermites.
-              const grow = float(1).toVar(), die = float(1).toVar()
-              If(age.lessThan(0.2), () => { grow.assign(hermite(age, 0, 5)) })
-                .ElseIf(age.greaterThan(0.68), () => { die.assign(invHermite(age, 0.68, 1 / 0.32)) })
               const basePos = vec3(home.x, this.level.add(select(isLine, float(-0.04), float(-0.2))).add(swellLift(home)), home.y).toVar()
-              const scale = this.fire.max(0.5).min(1.5).toVar()
-              const tongueWidth = float(1).add(own.y.mul(own.y).mul(1.7)).mul(select(isGreat, float(1.8), float(1))).toVar()
-              const w = select(isLine, float(2.2).add(own.y.mul(2.2)), tongueWidth.mul(L.width)).mul(scale)
-              const tongueHeight = tongueWidth.mul(float(1.2).add(seed.z.mul(1))).add(shore.mul(0.4))
-              const breathe = sin(time.mul(float(2.1).add(seed.x.mul(1.7))).add(seed.y.mul(40))).mul(0.09).add(0.95)
-              const h = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(L.height).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe).toVar()
-              const lean = this.wind.mul(h).mul(0.04).add(vec2(sin(time.mul(1.1).add(seed.x.mul(50))), sin(time.mul(0.9).add(seed.y.mul(50)))).mul(h.mul(0.05)))
-              outQuad.assign(uprightQuad(basePos, w, h, lean))
               const camDelta = basePos.sub(cameraPosition).toVar()
               const camD2 = camDelta.dot(camDelta).toVar()
-              const camClear = float(1).toVar()
-              If(camD2.lessThan(81.0), () => {
-                If(camD2.greaterThan(6.25), () => { camClear.assign(hermite(camD2.sqrt(), 2.5, 1 / 6.5)) })
-                  .Else(() => { camClear.assign(0) })
+              // Collapse camera-clipped (<= 2.5 m) and faded-out quads to a zero-area point before breathe/lean/uprightQuad.
+              If(camD2.greaterThan(6.25), () => {
+                const camClear = float(1).toVar()
+                If(camD2.lessThan(81.0), () => { camClear.assign(hermite(camD2.sqrt(), 2.5, 1 / 6.5)) })
+                // grow [0, 0.2] and die [0.68, 1.0] are disjoint: middle 48% skips both Hermites.
+                const grow = float(1).toVar(), die = float(1).toVar()
+                If(age.lessThan(0.2), () => { grow.assign(hermite(age, 0, 5)) })
+                  .ElseIf(age.greaterThan(0.68), () => { die.assign(invHermite(age, 0.68, 1 / 0.32)) })
+                const str = grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(camClear).toVar()
+                If(str.greaterThan(0.001), () => {
+                  const scale = this.fire.max(0.5).min(1.5).toVar()
+                  const tongueWidth = float(1).add(own.y.mul(own.y).mul(1.7)).mul(select(isGreat, float(1.8), float(1))).toVar()
+                  const w = select(isLine, float(2.2).add(own.y.mul(2.2)), tongueWidth.mul(L.width)).mul(scale)
+                  const tongueHeight = tongueWidth.mul(float(1.2).add(seed.z.mul(1))).add(shore.mul(0.4))
+                  const breathe = sin(time.mul(float(2.1).add(seed.x.mul(1.7))).add(seed.y.mul(40))).mul(0.09).add(0.95)
+                  const h = select(isLine, float(1.1).add(seed.z.mul(0.9)), tongueHeight).mul(scale).mul(this.tall).mul(L.height).mul(grow.mul(0.75).add(0.25)).mul(die.mul(0.5).add(0.5)).mul(breathe).toVar()
+                  const lean = this.wind.mul(h).mul(0.04).add(vec2(sin(time.mul(1.1).add(seed.x.mul(50))), sin(time.mul(0.9).add(seed.y.mul(50)))).mul(h.mul(0.05)))
+                  outQuad.assign(uprightQuad(basePos, w, h, lean))
+                  outStr.assign(str)
+                })
               })
-              outStr.assign(grow.mul(die).mul(where).mul(select(isGreat, float(1.12), float(1))).mul(camClear))
             })
           })
         })
@@ -420,8 +423,9 @@ export class LavaAmbient implements System {
       const q = uv().mul(2).sub(1).toVar()
       const vSmoke = Fn(() => {
         const cool = float(1).toVar()
-        If(age.lessThan(0.5), () => { cool.assign(hermite(age, 0, 2)) })
-        return vec2(cool, smokeVert.w)
+        const a = smokeVert.w.toVar()
+        If(a.greaterThan(0.001).and(age.lessThan(0.5)), () => { cool.assign(hermite(age, 0, 2)) })
+        return vec2(cool, a)
       })().toVarying('vLavaSmoke')
       const vSmokeOff = vec4(
         seed.xy.mul(41).add(vec2(0, time.mul(-0.25))),
