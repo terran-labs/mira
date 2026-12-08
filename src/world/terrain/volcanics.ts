@@ -430,7 +430,16 @@ export class Volcanics implements System {
     if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
   }
 
+  prepareClimb(): void {
+    if (!this.sampler.data.vents.length) return
+    // A paused world may still have the old level's geometry. Its rebuild replants
+    // the vents. Attach those batches before discovery, while renderUpdate is skipped.
+    if (Math.round(qualityLevel.value) !== this.bodyLevel) this.update()
+    this.emitters.prepareBatches()
+  }
+
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    this.prepareClimb()
     return this.precompileMeshes()
   }
   precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }

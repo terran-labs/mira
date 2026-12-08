@@ -59,6 +59,79 @@ describe('planet entry',()=>{
   })
 })
 
+it('prepares the live arrival volume for both post targets before a pinned phone sheds effects', async () => {
+  const { Game } = await import('../../src/core/Game')
+  const { QualityGovernor, graphicsLevel, legacyTier } = await import('../../src/core/quality')
+  const { graphicsOverride } = await import('../../src/core/renderOptions')
+  const level = graphicsOverride('?gfx=2')!
+  const previousTier = graphicsLevel.value
+  graphicsLevel.value = legacyTier(level)
+  const { h, v, m } = bed('buggy')
+  const governor = new QualityGovernor({ level, levelPinned: true, auto: true, devicePixelRatio: 2 })
+  governor.setPostActive(true)
+  const volumes = new Set<T.Object3D>(m['looks'].map(look => look.volume))
+  const covered = new Set<string>()
+  const liveSamples = () => governor.settings.post > 0 ? 1 : 4
+  let samples = liveSamples()
+  // In the phone capture TAAU drew one sample. Shedding post restored the four-sample
+  // scene target. A different octave material on the same mesh needs a separate pipeline.
+  function visibleVolumes(): string[] {
+    const keys: string[] = []
+    h.game.scene.traverseVisible(object => {
+      if (object instanceof T.Mesh && volumes.has(object)) {
+        keys.push([object.uuid, object.material.uuid, object.geometry.uuid, samples].join('/'))
+      }
+    })
+    return keys
+  }
+  const postChain = {
+    render() { for (const key of visibleVolumes()) covered.add(key) },
+    coveredVariantKey: (preset: { shed: boolean }) => preset.shed ? 'base' : 'temporal',
+    async warmCovered(warm: { draw(): void }, preset: { shed: boolean }) {
+      const previous = samples
+      try { samples = preset.shed ? 4 : 1; warm.draw() } finally { samples = previous }
+    },
+  }
+  // The parked fleet invokes Materialize.drawReliefEffects on the shed target.
+  // Its alternate volume material on the same mesh cannot warm the live material.
+  const fleet = { drawReliefFleet: (_all: boolean, draw: () => void) => draw() }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene: h.game.scene, camera: new T.PerspectiveCamera(), systems: [m, fleet], canvas: { style: {} }, holdDraws: true, postChain,
+    quality: { governor, renderPreset: (level: number, _auto: boolean, shed = false) => ({ level, shed }) },
+    renderer: { render() {}, backend: { device: { queue: { onSubmittedWorkDone: async () => {} } } } },
+  })
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  try {
+    const preparing = game.precompile()
+    await vi.advanceTimersByTimeAsync(500)
+    await preparing
+    expect(game.incompleteEntryLevel).toBeUndefined()
+    game.holdDraws = false
+    void m.begin(v, { hold: false })
+    const assertPrepared = () => {
+      const live = visibleVolumes()
+      expect(live).toHaveLength(1)
+      for (const key of live) expect(covered.has(key)).toBe(true)
+    }
+    assertPrepared()
+    for (let i = 0; i < 3000 && governor.settings.post > 0; i++) governor.sample(50)
+    expect(governor.level).toBe(level)
+    expect(governor.settings.post).toBe(0)
+    samples = liveSamples()
+    assertPrepared()
+    for (let i = 0; i < 12000 && !governor.settings.post; i++) governor.sample(12)
+    expect(governor.settings.post).toBe(1)
+    samples = liveSamples()
+    assertPrepared()
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    graphicsLevel.value = previousTier
+    m.dispose(); v.dispose(); h.world.free()
+  }
+})
+
 describe.each(KINDS)('%s materializes',kind=>{
   it('ignores local axes, fire, rescue and toggle changes during the hold',()=>{
     const {h,v,m,step}=bed(kind)
