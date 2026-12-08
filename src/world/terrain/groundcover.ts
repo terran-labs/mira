@@ -305,6 +305,7 @@ const hueOn = uniform(0)
  */
 const BENDERS = 6
 const benders = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)))
+const benderInvSpan = Array.from({ length: BENDERS }, () => uniform(1 / 0.65))
 /** 1 when at least one hover/jet wash bender has w > 0.001; skips all 6 bender checks on wheeled scenes. */
 const anyBender = uniform(0)
 const TRAIL_TAPS = [[0.22, 0.6], [0.5, 0.3]] as const
@@ -1490,14 +1491,17 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
         If(hasWash.or(hasSwish), () => {
           const foot = vec2(origin.x, origin.z).toVar()
           If(hasWash, () => {
-            for (const b of benders) {
+            for (let bi = 0; bi < benders.length; bi++) {
+              const b = benders[bi]
+              const invSpan = benderInvSpan[bi]
               If(b.w.greaterThan(0.001), () => {
                 const d = foot.sub(vec2(b.x, b.y)).toVar()
                 const d2 = d.dot(d).toVar()
                 If(d2.lessThan(b.z.mul(b.z)), () => {
                   const invLen = inverseSqrt(d2.max(0.0025)).toVar()
                   const len = d2.mul(invLen)
-                  const w = smoothstep(b.z, b.z.mul(0.35), len).mul(b.w).toVar()
+                  const wT = b.z.sub(len).mul(invSpan).clamp(0, 1).toVar()
+                  const w = wT.mul(wT).mul(float(3).sub(wT.mul(2))).mul(b.w).toVar()
                   If(w.greaterThan(press), () => { press.assign(w) })
                   push.addAssign(d.mul(w.mul(invLen)))
                 })
@@ -2099,7 +2103,9 @@ export class GroundCover implements System {
     let activeBenders = false
     for (let i = 0; i < slots.length; i++) {
       const w = slots[i].w
-      benders[i].value.set(slots[i].x, slots[i].z, slots[i].r, w)
+      const r = slots[i].r
+      benders[i].value.set(slots[i].x, slots[i].z, r, w)
+      benderInvSpan[i].value = 1 / (0.65 * Math.max(1e-4, r))
       if (w > 0.001) activeBenders = true
     }
     swish.update(dt, cam.x, cam.z, this.prints, prints, coverSwishRise.value)
@@ -2128,7 +2134,9 @@ export class GroundCover implements System {
       for (let i = trail.length - 1; i >= 0; i--) if (this.clock - trail[i].t >= age) { at = trail[i]; break }
       if (at) {
         const w = at.w * share
-        benders[k].value.set(at.x, at.z, at.r * 0.9, w)
+        const r = at.r * 0.9
+        benders[k].value.set(at.x, at.z, r, w)
+        benderInvSpan[k].value = 1 / (0.65 * Math.max(1e-4, r))
         if (w > 0.001) activeBenders = true
       } else benders[k].value.w = 0
       k++
