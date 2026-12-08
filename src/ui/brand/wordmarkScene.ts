@@ -421,8 +421,11 @@ float markShadow(vec2 from, vec2 to) {
   float soft = 0.008 + 0.05 * (1.0 - t) * span, dSoft = -0.05 * tStep * span;
   for (int i = 0; i < 20; i++, p += dp, soft += dSoft) {
     if (p.y > ${BAR_LINE.toFixed(4)}) {
-      blocked = max(blocked, 1.0 - smoothstep(-soft, soft, wordmarkDistance(p)));
-      if (blocked >= 0.999) break;
+      float wd = wordmarkDistance(p);
+      if (wd < soft) {
+        blocked = max(blocked, wd <= -soft ? 1.0 : 1.0 - smoothstep(-soft, soft, wd));
+        if (blocked >= 0.999) break;
+      }
     }
   }
   return blocked;

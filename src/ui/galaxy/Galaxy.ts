@@ -629,8 +629,16 @@ out vec4 color;
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 x) {
   vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
-             mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  // Share scaled integer lattice coords and vectorize the 8 corner hashes across two vec4 lanes.
+  vec3 iScaled = i * 0.3183099 + 0.1;
+  vec3 q0 = fract(iScaled) * 17.0, q1 = fract(iScaled + 0.3183099) * 17.0;
+  vec4 qx = vec4(q0.x, q1.x, q0.x, q1.x), qy = vec4(q0.y, q0.y, q1.y, q1.y);
+  vec4 pXY = qx * qy, sXY = qx + qy;
+  vec4 h0 = fract(pXY * q0.z * (sXY + q0.z));
+  vec4 h1 = fract(pXY * q1.z * (sXY + q1.z));
+  vec4 hZ = mix(h0, h1, f.z);
+  vec2 hY = mix(hZ.xy, hZ.zw, f.y);
+  return mix(hY.x, hY.y, f.x);
 }
 float fbm(vec3 p) {
   float t = 0.0, a = 0.5;
@@ -665,15 +673,9 @@ void main() {
   float markW = wordmarkFootprint(markAt.xy);
   vec3 c = SPACE;
 #ifndef MARK_ONLY
-  // Stars, fixed to the sky so they turn as the view does.
-  // The Big Bang: the stars stream out from the centre, each ending exactly where it rests.
-  vec3 starRay = uSpread >= 1.0 ? ray : normalize(uForward + (q.x * uRight + q.y * uUp) * uTan / max(uSpread, 0.05));
-  vec3 cell = floor(starRay * 420.0);
-  float star = step(0.9965, hash(cell)), bright = step(0.99955, hash(floor(starRay * 260.0) + 5.0));
-  float twinkle = mix(0.8, 0.55 + 0.45 * sin(uTime * 1.3 + hash(cell + 2.0) * 40.0), uAmbience);
-  vec3 sky = vec3(0.97, 0.98, 0.99) * (star * 0.5 + bright * 1.2) * twinkle;
-  // A faint band of cloud along the orbital plane's far side, for depth.
-  if (uAmbience > 0.0) sky += vec3(0.02, 0.06, 0.24) * hermite(fbm(ray * 2.2 + 7.0), 0.38, 1.0 / 0.42) * 0.5 * uAmbience;
+  // Stars and faint galactic nebula are evaluated lazily below only on open-sky pixels (or when planets fade out),
+  // skipping 2 star hashes, twinkle sin(), and 5-octave fBM on every pixel covered by a world.
+  vec3 sky = vec3(0.0);
 #endif
 
   // Each planet's tilted orbital ellipse: constant CSS-pixel width across DPI scales,
@@ -824,6 +826,21 @@ void main() {
   }
 #endif
 
+#ifndef MARK_ONLY
+  if ((found < 0 || uWorlds < 0.999) && uReveal.z > 0.001 && sunDistance > 0.08) {
+    // Stars, fixed to the sky so they turn as the view does.
+    // The Big Bang: the stars stream out from the centre, each ending exactly where it rests.
+    vec3 starRay = uSpread >= 1.0 ? ray : normalize(uForward + (q.x * uRight + q.y * uUp) * uTan / max(uSpread, 0.05));
+    vec3 cell = floor(starRay * 420.0);
+    float starAmt = step(0.9965, hash(cell)) * 0.5 + step(0.99955, hash(floor(starRay * 260.0) + 5.0)) * 1.2;
+    if (starAmt > 0.0) {
+      float twinkle = mix(0.8, 0.55 + 0.45 * sin(uTime * 1.3 + hash(cell + 2.0) * 40.0), uAmbience);
+      sky = vec3(0.97, 0.98, 0.99) * starAmt * twinkle;
+    }
+    // A faint band of cloud along the orbital plane's far side, for depth.
+    if (uAmbience > 0.0) sky += vec3(0.02, 0.06, 0.24) * hermite(fbm(ray * 2.2 + 7.0), 0.38, 1.0 / 0.42) * 0.5 * uAmbience;
+  }
+#endif
   vec3 orbitLines = vec3(0.0);
 #ifdef MARK_ONLY
   // The wordmark's own pass (WordmarkCrisp) needs only what crosses the letters.
