@@ -1,4 +1,5 @@
 import { defineParam, type LobbySettingsGroup } from '../../shared/params'
+import { deviceClassSync } from '../core/device'
 
 const mix = (id: string, label: string, value: number, lobbyGroup?: LobbySettingsGroup) => defineParam({
   id: `audio.${id}`, label, lobbyGroup, group: 'Audio', scope: 'client', default: value, min: 0, max: 1, step: 0.01,
@@ -28,6 +29,18 @@ export const windVolume = mix('wind', 'Wind volume', 0.4)
  * dulls hats and splashes. Read when the context is made (unlock.ts), so it takes a reload.
  */
 export const sampleRate = defineParam({ id: 'audio.sampleRate', label: 'Sample rate (Hz, 0 device, reload)', group: 'Audio', scope: 'client', default: 0, min: 0, max: 48000, step: 8000 })
+/**
+ * Head-related (HRTF) panning for positional sound: remote vehicles, positional cues and spatial
+ * speech. It places a sound in front, behind and above on headphones, but each HRTF panner runs
+ * two FFT convolutions every 128 samples, about seven times an equal-power panner (offline at
+ * 48 kHz, 1.5 against 0.22 ms per second of audio per panner on a desktop, and FFTs are slow on
+ * Android). Phone and tablet speakers cannot place sound outside the stereo line anyway, so they
+ * default to equal-power left and right panning; desktops keep HRTF. Applies to panners made
+ * after the change. Added 7 December 2026 for the Galaxy Z Fold8 audio thread.
+ */
+export const hrtf = defineParam({ id: 'audio.hrtf', label: 'Head-related spatial audio (headphones)', group: 'Audio', scope: 'client', default: deviceClassSync() === 'desktop' })
+/** The panning model `hrtf` asks for. */
+export const panningModel = (): PanningModelType => hrtf.value ? 'HRTF' : 'equalpower'
 export const playOnSilent = defineParam({ id: 'audio.playOnSilent', label: 'Play when the phone is on silent', group: 'Audio', scope: 'client', default: true })
 export const crossfade = defineParam({ id: 'audio.crossfade', label: 'Music fade in (s)', group: 'Audio', scope: 'client', default: 2, min: 0.1, max: 8, step: 0.1 })
 export const engineIdle = defineParam({ id: 'audio.engineIdle', label: 'Engine idle (Hz)', group: 'Audio', scope: 'client', default: 36, min: 20, max: 70, step: 1 })

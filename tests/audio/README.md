@@ -100,8 +100,9 @@ audio.setVehicles(() => [...bots.vehicles, ...remoteVehicles])
 
 This getter is sampled five times per second. Return stable Vehicle objects, not
 new wrappers on every call. Only the nearest four within 350 metres get positional
-voices. Departing voices fade and disconnect. Camera orientation drives HRTF
-panning; inverse rolloff reduces distant vehicles. There is one additional local
+voices. Departing voices fade and disconnect. Camera orientation drives the
+panning, HRTF on desktops and equal-power on phones and tablets (`audio.hrtf`);
+inverse rolloff reduces distant vehicles. There is one additional local
 voice. `terrain.vents?.()` is optional and accepts `{ x, y, z }` entries; existing
 liquid queries handle sea, caldera and rivers without it.
 

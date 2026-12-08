@@ -35,7 +35,7 @@ import { LandmarkVoice } from './landmarkVoice'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
-import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, playOnSilent } from './params'
+import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
@@ -477,7 +477,7 @@ export class GameAudio implements System {
     const gain = context.createGain()
     gain.gain.value = 0
     const panner = context.createPanner()
-    panner.panningModel = 'HRTF'
+    panner.panningModel = panningModel()
     // Speech uses its own rolloff curve. The panner supplies direction only.
     panner.rolloffFactor = 0
     panner.connect(master)
@@ -533,7 +533,7 @@ export class GameAudio implements System {
   private output(position?: Position, bus: AudioNode = this.effects!): { node: AudioNode; dispose: () => void } {
     if (!position) return { node: bus, dispose() {} }
     const panner = this.context!.createPanner()
-    panner.panningModel = 'HRTF'; panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
+    panner.panningModel = panningModel(); panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
     panner.positionX.value = position.x; panner.positionY.value = position.y; panner.positionZ.value = position.z
     panner.connect(bus)
     return { node: panner, dispose: () => panner.disconnect() }
@@ -922,9 +922,12 @@ export class GameAudio implements System {
         for(let i=0;i<nearest.length;i++)if(nearest[i]===v){keep=true;break}
         if(!keep){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
       }
+      // audio.hrtf (params.ts) is read here too, so a change reaches the voices already sounding.
+      const model=panningModel()
       for(let i=0;i<nearest.length;i++){
-        const v=nearest[i]
-        if(!this.remote.has(v)){const panner=this.context.createPanner();panner.panningModel='HRTF';panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise),px:NaN,py:NaN,pz:NaN})}
+        const v=nearest[i],voice=this.remote.get(v)
+        if(voice){if(voice.panner.panningModel!==model)voice.panner.panningModel=model;continue}
+        const panner=this.context.createPanner();panner.panningModel=model;panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise),px:NaN,py:NaN,pz:NaN})
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
