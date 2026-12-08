@@ -209,6 +209,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.volumetricFog': off4,
   'post.volumetricFogSteps': [0, 0, 0, 0, 12, 16],
   'post.volumetricFogScale': [0.25, 0.25, 0.25, 0.25, 0.3, 0.35],
+  // The froxel volume (src/fx/post/froxelFog.ts, issue 403): slabs of depth, with two cells across
+  // the view per slab. 0 is off. High is 0 until it is measured on the reference phone, where High
+  // is already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
+  'post.froxelSlices': [0, 0, 0, 0, 48, 64],
   // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
   // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
   // Minimal and Low, which draw no sun shadows at all. Shipped default is 0; betaDefault is 1.

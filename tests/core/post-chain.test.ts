@@ -6,6 +6,7 @@ import RenderContexts from 'three/src/renderers/common/RenderContexts.js'
 import { params, type Param, type ParamValue } from '../../shared/params'
 import type { QualityLevel } from '../../src/core/quality'
 import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
+import { addFroxelLamp, beginFroxelLamps, froxelLampsActive } from '../../src/fx/post/froxelLamps'
 import * as P from '../../src/fx/post/params'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
 
@@ -95,13 +96,29 @@ describe('covered post graphs', () => {
     const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const draw = () => chain.render(renderer, scene, camera)
     const pose = () => chain.drawCoveredVehicle(renderer, scene, camera)
-    const saved = P.postOn.value
+    const frame = new THREE.NodeFrame()
+    const froxelBeams = () => { froxelLampsActive.update(frame); return froxelLampsActive.value }
+    const saved = [P.postOn.value, P.postFroxelFog.value, P.postFroxelSlices.value, P.postFroxelLampGain.value] as const
     try {
       P.postOn.value = true
+      P.postFroxelFog.value = 1
+      P.postFroxelSlices.value = 48
+      beginFroxelLamps(0, 0, 0)
       draw()
+      expect(froxelBeams()).toBe(0)
+      addFroxelLamp(0, 1, 0, 0, 0, 1, 40, 0.5, 1, 1, 1)
+      P.postFroxelLampGain.value = 0
+      draw()
+      expect(froxelBeams()).toBe(0)
+      P.postFroxelLampGain.value = 1
+      draw()
+      expect(froxelBeams()).toBe(1)
       const live = chain['built']!
       const targets: (THREE.RenderTarget | null)[] = []
-      vi.spyOn(renderer, 'render').mockImplementation(() => { targets.push(renderer.getRenderTarget()) })
+      vi.spyOn(renderer, 'render').mockImplementation(() => {
+        expect(froxelBeams()).toBe(0)
+        targets.push(renderer.getRenderTarget())
+      })
       const base: PostGraphPreset = { level: 2, tier: 'lite', shed: true, value: () => undefined }
       let shrinkCount = 0
       await expect(chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
@@ -122,9 +139,10 @@ describe('covered post graphs', () => {
         throw new Error('entry cancelled')
       } }, base)).rejects.toThrow('entry cancelled')
       expect(shrinkCount).toBe(1)
-      expect(pipeline).toHaveBeenCalledTimes(4)
+      expect(pipeline).toHaveBeenCalledTimes(6)
       expect(chain.activeGraphKey).toBe(live.key)
       expect(chain.vehicleWarmContext).toBe(live.scenePass)
+      expect(froxelBeams()).toBe(1)
       const direct: PostGraphPreset = { level: 0, tier: 'off', value: () => undefined }
       await chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
         draw()
@@ -132,9 +150,26 @@ describe('covered post graphs', () => {
         expect(targets.at(-1)).toBeNull()
       } }, direct)
       expect(chain.activeGraphKey).toBe(live.key)
+      expect(froxelBeams()).toBe(1)
+
+      const next: PostGraphPreset = { level: 3, tier: 'full', value: id => id === 'post.froxelSlices' ? 64 : undefined }
+      let atlasTargets: THREE.RenderTarget[] = []
+      for (let i = 0; i < 2; i++) {
+        await chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
+          draw()
+          const volume = chain['warmGraph']!.froxelFog!
+          if (i === 0) atlasTargets = volume.renderTargets
+          expect(volume.renderTargets[0]).toBe(atlasTargets[0])
+          for (const target of atlasTargets) {
+            expect([target.width, target.height]).toEqual([volume.grid.atlasWidth, volume.grid.atlasHeight])
+          }
+        } }, next)
+        for (const target of atlasTargets) expect(target.width).toBe(1)
+      }
     } finally {
       chain.dispose()
-      P.postOn.value = saved
+      beginFroxelLamps(0, 0, 0)
+      ;[P.postOn.value, P.postFroxelFog.value, P.postFroxelSlices.value, P.postFroxelLampGain.value] = saved
       pipeline.mockRestore()
     }
   })
@@ -261,6 +296,7 @@ describe('covered post graphs', () => {
     const settings: [Param<ParamValue>, ParamValue][] = [
       [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
       [P.postClouds, 1], [P.postCloudLook, 1], [P.postCloudTemporal, temporal],
+      [P.postFroxelFog, 1], [P.postFroxelSlices, 48],
     ]
     const saved = settings.map(([p]) => p.value)
     const seed = params.get('world.seed')!.value
@@ -278,6 +314,7 @@ describe('covered post graphs', () => {
       const resetCloud = graph.cloudHistory && vi.spyOn(graph.cloudHistory, 'resetHistory')
       expect(Boolean(resetCloud)).toBe(temporal)
       expect(graph.cloudPasses.length).toBeGreaterThan(0)
+      const resetVolume = vi.spyOn(graph.froxelFog!, 'resetHistory')
       const resetAA = vi.spyOn(graph.temporalNode, 'resetHistory')
       const resizeAA = vi.spyOn(graph.temporalNode, 'setSize')
       // A room snapshot may replace the seed more than once before the next draw.
@@ -289,11 +326,13 @@ describe('covered post graphs', () => {
       for (const [nextSeed, atmosphere] of [[1, 0.8], [42, 0], [373048, 1]]) {
         resetCloud?.mockClear()
         resetAA.mockClear()
+        resetVolume.mockClear()
         params.set('world.seed', nextSeed)
         clouds.atmosphere = atmosphere
         expect(chain.needsLiveBuild()).toBe(false)
         draw()
         expect(chain.vehicleWarmContext).toBe(pass)
+        expect(resetVolume).toHaveBeenCalledOnce()
         expect(pass.getMRT()).toBe(mrt)
         expect(pass.contextNode).toBe(context)
         if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()

@@ -2,6 +2,7 @@ import { headlightLevel } from '../../world/headlightDaylight'
 import { underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness} from './headlights'
+import {beginFroxelLamps} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
@@ -207,6 +208,7 @@ class EffectWorld implements System {
       const waterSplit=mayHaveWaterSplit()
       let index=0
       const list=this.vehicleList
+      beginFroxelLamps(eye.x,eye.y,eye.z)
       for(let i=0;i<list.length;i++)index=list[i].writeCones(this.cones,index,list[i].coneLevel*gain,eye,waterSplit)
       hideUnusedCones(this.cones,index)
       if(index===0&&!this.conesActive)return

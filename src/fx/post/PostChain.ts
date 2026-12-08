@@ -77,6 +77,9 @@ import { CLOUD_AIR_SHARE, type GodRayFrame, type GodRayTuning, createGodRayUnifo
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { seaShieldOpen } from '../../world/water/seaShield'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
+import { FroxelFogNode } from './froxelFog'
+import { hasFreshFroxelLamps, setFroxelLampsActive } from './froxelLamps'
+import { froxelGrid } from './froxelGrid'
 import { REFERENCE_HEIGHT, lensCoverNow, meniscusProfile, screenMedium, screenSurfacePx, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
 import type { TerrainShade } from '../../world/weather/terrainShade'
@@ -222,6 +225,8 @@ interface GraphSpec {
   /** Volumetric fog march steps (0 is off) and its resolution scale. */
   fogSteps: number
   fogScale: number
+  /** Slabs of the froxel volume (froxelFog.ts): 0 off. */
+  froxelSlices: number
   temporalOn: boolean
   aaMode: number
   taauScale: number
@@ -264,6 +269,7 @@ interface Built {
   giNode: N | null
   temporalNode: N | null
   hasVelocityMrt: boolean
+  froxelFog?: FroxelFogNode
   cloudHistory?: CloudTemporal
   cloudPasses: Array<{ autoUpdate: boolean; textureNeedsUpdate: boolean }>
   clouds: boolean
@@ -284,7 +290,7 @@ export class PostChain {
     glassOnly: false, key: '', tier: 'off', glowOn: false, shaftsOn: false, shaftRework: false, flareOn: false,
     aoOn: false, focusScale: 0.5, focusOn: false, light: null, toneMap: THREE.ACESFilmicToneMapping,
     debug: 0, giOn: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0,
-    cloudHighRes: false, cloudTemporal: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, temporalOn: false, aaMode: 0, taauScale: 1,
+    cloudHighRes: false, cloudTemporal: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, temporalOn: false, aaMode: 0, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
   private scope: GraphScope | null = null
@@ -625,7 +631,7 @@ export class PostChain {
         const previous = this.built
         this.built = null
         if (previous) this.retire(previous)
-        this.setVolumetricCloudsActive(false)
+        this.setGraphEffectsActive(false)
       } else if (this.built || this.standby.size) {
         this.clearGraphs()
       }
@@ -801,7 +807,7 @@ export class PostChain {
     const focusPassStrength = this.covered ? 1 : focusAmount
     updateFocusPass(built.focusHorizontal, focusPassStrength)
     updateFocusPass(built.focusTex, focusPassStrength)
-    this.setVolumetricCloudsActive(built.clouds)
+    this.setGraphEffectsActive(built.clouds, built.froxelFog)
     this.drewGraph = true
     try {
       if (this.cleanFrame || (built.glass && (!liquidSelected() || (level ?? 0) < 2))) built.pipeline.render()
@@ -820,7 +826,7 @@ export class PostChain {
       }
     } catch (error) {
       this.drewGraph = false
-      this.setVolumetricCloudsActive(false)
+      this.setGraphEffectsActive(false)
       throw error
     }
   }
@@ -902,6 +908,10 @@ export class PostChain {
     const fog = effects && Number(vPostVolumetricFog) > 0 && Number(vPostVolumetricFogSteps) > 0
       ? volumetricFogSpec(Number(vPostVolumetricFog), Number(vPostVolumetricFogSteps), Number(vPostVolumetricFogScale))
       : ZERO_FOG_SPEC
+    // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
+    const vFroxelFog = preset ? postValue(P.postFroxelFog, preset) : P.postFroxelFog.value
+    const vFroxelSlices = preset ? postValue(P.postFroxelSlices, preset) : P.postFroxelSlices.value
+    const froxelSlices = effects && Number(vFroxelFog) > 0 ? froxelGrid(Number(vFroxelSlices))?.slices ?? 0 : 0
     const light = effects && vPostContact > 0 ? this.resolveSun(scene) : null
     const glassOnly = !vPostOn && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(vPostToneMap)] ?? renderer.toneMapping
@@ -916,18 +926,18 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.aoOn = aoOn; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light
       s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal
-      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.temporalOn = temporalOn; s.aaMode = aaMode
+      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.temporalOn = temporalOn; s.aaMode = aaMode
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn
       return s
     }
-    return { glassOnly, key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
+    return { glassOnly, key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -962,17 +972,19 @@ export class PostChain {
 
   private renderCovered(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, preset: PostGraphPreset): void {
     const clouds = this.volumetricCloudsActive
+    const froxelFog = this.activeFroxelFog
+    const beams = this.froxelBeams
     const tier = this.coveredTier(preset)
     if (tier === 'off') {
       this.finishWarmGraph()
       this.rememberPreset(preset.level, 'off')
       try {
-        this.setVolumetricCloudsActive(false)
+        this.setGraphEffectsActive(false)
         renderer.render(scene, camera)
         this.coveredDraws++
         this.warmGraph = null
       } finally {
-        this.setVolumetricCloudsActive(clouds)
+        this.setGraphEffectsActive(clouds, froxelFog, beams)
       }
       return
     }
@@ -1018,7 +1030,7 @@ export class PostChain {
     let drew = false
     try {
       if (this.updateCloudPasses(graph)) this.resetHistory(graph)
-      this.setVolumetricCloudsActive(graph.clouds)
+      this.setGraphEffectsActive(graph.clouds, graph.froxelFog)
       graph.pipeline.render()
       if (graph.glass) this.glass!.render(graph.glass, graph.pipeline, true)
       this.coveredDraws++
@@ -1035,7 +1047,7 @@ export class PostChain {
         perspective.projectionMatrix.copy(cameraView.projection)
         perspective.projectionMatrixInverse.copy(cameraView.inverse)
       }
-      this.setVolumetricCloudsActive(clouds)
+      this.setGraphEffectsActive(clouds, froxelFog, beams)
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
       if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
@@ -1132,9 +1144,10 @@ export class PostChain {
   }
 
   private resetHistory(graph: Built): void {
+    graph.froxelFog?.resetHistory()
     graph.cloudHistory?.resetHistory()
     graph.temporalNode?.resetHistory()
-    if (graph.cloudHistory || graph.temporalNode) this.historyResets++
+    if (graph.froxelFog || graph.cloudHistory || graph.temporalNode) this.historyResets++
   }
 
   /** World conditions choose which passes draw, independently of their shared scene, MRT and lighting context. */
@@ -1152,10 +1165,17 @@ export class PostChain {
     return changed
   }
 
-  private setVolumetricCloudsActive(active: boolean): void {
-    this.u.cloudActive.value = Number(active)
-    this.sun.setVolumetricCloudsActive?.(active)
-    this.volumetricCloudsActive = active
+  private activeFroxelFog?: FroxelFogNode
+  private froxelBeams = false
+
+  private setGraphEffectsActive(clouds: boolean, froxelFog?: FroxelFogNode, beams = !!froxelFog && P.postFroxelLampGain.value > 0 && hasFreshFroxelLamps()): void {
+    this.activeFroxelFog = froxelFog
+    froxelFog?.restoreTargets()
+    this.froxelBeams = beams
+    setFroxelLampsActive(beams)
+    this.u.cloudActive.value = Number(clouds)
+    this.sun.setVolumetricCloudsActive?.(clouds)
+    this.volumetricCloudsActive = clouds
   }
 
   /** Free both graphs and their targets. Safe to repeat. */
@@ -1166,7 +1186,7 @@ export class PostChain {
 
   private clearGraphs(): void {
     this.glass?.release()
-    this.setVolumetricCloudsActive(false)
+    this.setGraphEffectsActive(false)
     if (this.built) this.disposeGraph(this.built)
     for (const graph of this.standby.values()) this.disposeGraph(graph)
     this.built = null
@@ -1307,7 +1327,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, focusOn, focusScale, light, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, froxelSlices, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
@@ -1673,6 +1693,27 @@ export class PostChain {
         return inHdr.mul(float(1).sub(mist.a)).add(mist.rgb)
       })
       hdr = compositeMist(hdr)
+    }
+
+    // The froxel volume (issue 403, stage 2a): the lamps' light scattered in the mist between the eye and
+    // each pixel, added over everything the fog has already been drawn on. Not with the lens in a liquid.
+    const froxels = froxelSlices > 0 ? froxelGrid(froxelSlices) : null
+    const froxelFog = froxels ? new FroxelFogNode(froxels, camera, this.sun.fogBanks?.input) : undefined
+    if (froxelFog) {
+      disposables.push(froxelFog)
+      scene.userData.froxelFog = froxelFog.stats
+      const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
+      const addLampLight = Fn(([inHdr]: [N]) => {
+        const out = vec3(inHdr).toVar()
+        If(froxelFog.active.greaterThan(0.5), () => {
+          const p = uv().toVar()
+          const view = getViewPosition(p, depth.sample(p).level(float(0)).r, u.projInv).toVar()
+          const distance = dot(view, view).max(1e-8).sqrt()
+          out.addAssign(froxelFog.lookup(p, distance).mul(float(1).sub(screenMedium(p, u.projInv, u.camWorld, wholeLens))))
+        })
+        return out
+      })
+      hdr = addLampLight(hdr)
     }
 
     if (focusOn) {
@@ -2240,7 +2281,7 @@ export class PostChain {
     registerCoveredPassNode(pipeline)
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 
