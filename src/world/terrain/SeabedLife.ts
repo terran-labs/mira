@@ -627,8 +627,9 @@ function pushTri(
   let nx = uy * vz - uz * vy
   let ny = uz * vx - ux * vz
   let nz = ux * vy - uy * vx
-  const len = Math.hypot(nx, ny, nz) || 1
-  nx /= len; ny /= len; nz /= len
+  const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1
+  const invLen = 1 / len
+  nx *= invLen; ny *= invLen; nz *= invLen
   pos.push(ax, ay, az, bx, by, bz, cx, cy, cz)
   nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz)
   col.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2])
@@ -709,8 +710,8 @@ function addSmoothPod(
     // Straight in or out from the pod's centre onto the octahedron.
     const l1 = Math.abs(ux) + Math.abs(uy) + Math.abs(uz)
     onPlain?.push(cx + ux * rx / l1, cy + uy * ry / l1, cz + uz * rz / l1)
-    const nx = ux / rx, ny = uy / (ry * DRAWN_TALL), nz = uz / rz, n = Math.hypot(nx, ny, nz)
-    nor.push(nx / n, ny / n, nz / n)
+    const nx = ux / rx, ny = uy / (ry * DRAWN_TALL), nz = uz / rz, invN = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz)
+    nor.push(nx * invN, ny * invN, nz * invN)
     // 0 underneath to 1 on top, eased, with a soft highlight just off the crown.
     const lit = 0.5 + 0.5 * uy, ease = lit * lit * (3 - 2 * lit), shine = 0.1 * Math.max(0, 1 - Math.abs(uy - 0.62) * 3.2)
     col.push(0.34 + 0.52 * ease + shine, 0.5 + 0.44 * ease + shine, 0.44 + 0.46 * ease + shine)
@@ -1046,8 +1047,8 @@ function buildKelpBase(detail: boolean): KelpBuild {
     const dr = -0.56 * t - 3 * (0.2 + 0.38 * lobe) * (1 - t) ** 2
     const da = -1.14 * Math.sin(6 * angle) * root / radius
     const nx = dx + da * dz, ny = -dr / 2.6, nz = dz - da * dx
-    const length = Math.hypot(nx, ny, nz)
-    nor.push(nx / length, ny / length, nz / length)
+    const invLength = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz)
+    nor.push(nx * invLength, ny * invLength, nz * invLength)
     col.push(0.19 + 0.25 * t, 0.18 + 0.38 * t, 0.14 + 0.32 * t)
     surf.push(0, 0, 0, 0)
   }
@@ -1100,9 +1101,9 @@ function buildKelpBase(detail: boolean): KelpBuild {
         const rise = next.y - prev.y
         const nx = -widthZ * rise, nz = widthX * rise
         const ny = widthZ * (next.cx - prev.cx) - widthX * (next.cz - prev.cz)
-        const length = Math.hypot(nx, ny, nz)
+        const invLength = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz)
         pos.push(edge < 0 ? ring.lx : ring.rx, ring.y, edge < 0 ? ring.lz : ring.rz)
-        nor.push(nx / length, ny / length, nz / length)
+        nor.push(nx * invLength, ny * invLength, nz * invLength)
         col.push(...ring.col)
         surf.push(...acr(ring.s, edge))
       }
@@ -1112,12 +1113,12 @@ function buildKelpBase(detail: boolean): KelpBuild {
       const stalkVertex = (idx: number, corner: number) => {
         const ring = rings[idx]
         const prev = rings[Math.max(0, idx - 1)], next = rings[Math.min(SEGS, idx + 1)]
-        const widthX = ring.rx - ring.lx, widthZ = ring.rz - ring.lz, half = Math.hypot(widthX, widthZ) / 2 || 1e-6
+        const widthX = ring.rx - ring.lx, widthZ = ring.rz - ring.lz, half = Math.sqrt(widthX * widthX + widthZ * widthZ) * 0.5 || 1e-6
         const rise = next.y - prev.y
         let fx2 = -widthZ * rise, fz2 = widthX * rise
         let fy2 = widthZ * (next.cx - prev.cx) - widthX * (next.cz - prev.cz)
-        const fl = Math.hypot(fx2, fy2, fz2) || 1
-        fx2 /= fl; fy2 /= fl; fz2 /= fl
+        const invFl = 1 / (Math.sqrt(fx2 * fx2 + fy2 * fy2 + fz2 * fz2) || 1)
+        fx2 *= invFl; fy2 *= invFl; fz2 *= invFl
         const wx = widthX / (2 * half), wz = widthZ / (2 * half)
         // Drawn in to a blunt point over its last tenth, where the crown pod sits.
         const taper = 1 - 0.82 * smoothstepNum(0.88, 1, idx / SEGS)
@@ -1192,9 +1193,9 @@ function buildKelpBase(detail: boolean): KelpBuild {
             const ax = b[0] - a[0], ay = (b[1] - a[1]) * DRAWN_TALL, az = b[2] - a[2]
             let wx = r[0] - l[0], wy = (r[1] - l[1]) * DRAWN_TALL, wz = r[2] - l[2]
             // At the very tip the blade has no width: across it is simply sideways.
-            if (Math.hypot(wx, wy, wz) < 1e-6) { wx = sx; wy = 0; wz = sz }
+            if (wx * wx + wy * wy + wz * wz < 1e-12) { wx = sx; wy = 0; wz = sz }
             let nx = wy * az - wz * ay, ny = wz * ax - wx * az, nz = wx * ay - wy * ax
-            const n = Math.hypot(nx, ny, nz) || 1
+            const n = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1
             // Upper face out: the material lights both sides.
             const up = ny < 0 ? -1 : 1
             nx *= up / n; ny *= up / n; nz *= up / n
