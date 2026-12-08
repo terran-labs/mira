@@ -55,6 +55,8 @@ export const SYNOPTIC: readonly SynopticArchetype[] = [
   { lows: NONE, lowRadius: 0.2, arms: 2, highs: NONE, highRadius: 0.3, fronts: NONE, frontWidth: 0.05, cells: NONE, cellRadius: 0.06, background: 1, plume: 0 },
   // 8 mire: an overcast shelf with breaks, one weak low.
   { lows: [1, 1], lowRadius: 0.24, arms: 2, highs: [1, 1], highRadius: 0.2, fronts: NONE, frontWidth: 0.05, cells: NONE, cellRadius: 0.06, background: 0.75, plume: 0 },
+  // 9 Ares IV: wide clear highs, one long dust front, a few dust cells, and a banner off the shield.
+  { lows: NONE, lowRadius: 0.2, arms: 2, highs: [2, 2], highRadius: 0.38, fronts: [1, 1], frontWidth: 0.03, cells: [1, 2], cellRadius: 0.06, background: 0.06, plume: 0.5 },
 ]
 const DEFAULT: SynopticArchetype = { lows: [1, 1], lowRadius: 0.24, arms: 2, highs: [1, 1], highRadius: 0.26, fronts: [1, 1], frontWidth: 0.05, cells: NONE, cellRadius: 0.06, background: 0.4, plume: 0 }
 

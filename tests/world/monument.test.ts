@@ -8,6 +8,7 @@ import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { canonicalSeed } from '../../src/core/publicWorlds'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { wrapDelta } from '../../shared/wrap'
+import { RECIPE_IDS } from '../../shared/recipes'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { roadsPass } from '../../src/world/terrain/roads'
 import { lavaPass } from '../../src/world/terrain/lava'
@@ -137,7 +138,7 @@ describe('seed-driven procedural biome monuments', () => {
   it('builds every world\'s design, on every seed, as finite outward-facing geometry with real colliders', () => {
     // Bugs this catches: a design drawn inside-out (lit from the wrong side, see-through with
     // culling), and a non-finite, empty or skewed collider handed to the physics.
-    expect(MONUMENT_VARIANT_COUNT).toBe(9)
+    expect(MONUMENT_VARIANT_COUNT).toBe(RECIPE_IDS.length)
     for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
       for (const seed of SEEDS) {
         const shape = buildMonumentShape(placed(kind, seed), -1, slope)
@@ -199,7 +200,7 @@ describe('seed-driven procedural biome monuments', () => {
       const own = buildMonumentShape(placed(kind, 9), -1)
       expect(own.position).toEqual(buildMonumentShape(placed(kind, 9), kind).position)
     }
-    expect(resolveMonumentVariant(99, 2)).toBe(8)
+    expect(resolveMonumentVariant(99, 2)).toBe(MONUMENT_VARIANT_COUNT - 1)
   })
 
   it('places every monolith remotely beyond the visible horizon of spawn and varies locations by seed', () => {

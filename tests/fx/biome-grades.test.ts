@@ -20,7 +20,7 @@ describe('planet display grades', () => {
     for (const kind of [0, 1, 2, 8, undefined, null, '1', NaN]) {
       const legacy = shipped[kind === 1 ? 1 : kind === 2 ? 2 : 0]
       for (const look of RECIPE_IDS.keys()) expect(lookForScene(kind, look, 0)).toEqual(legacy)
-      for (const look of [undefined, null, -1, 9, 1.5, NaN, Infinity, '2', 'moon']) {
+      for (const look of [undefined, null, -1, RECIPE_IDS.length, 1.5, NaN, Infinity, '2', 'moon']) {
         expect(lookForScene(kind, look, 1)).toEqual(legacy)
       }
     }
@@ -64,9 +64,13 @@ describe('planet display grades', () => {
         seen.add(JSON.stringify(grade()))
         expect(chain['built']).toBe(graph)
       }
-      expect(seen.size).toBe(9)
+      expect(seen.size).toBe(RECIPE_IDS.length)
       // Mire and Desert share the same terrain kind. A live gate change must
       // refresh the uniforms even when the world and render graph stay put.
+      const mire = planetById('swamp')!.values
+      params.set('terrain.kind', mire['terrain.kind'])
+      params.set('terrain.look', mire['terrain.look'])
+      draw()
       postBiomeLooks.value = 0
       draw()
       expect(grade()).toEqual(shipped[1])

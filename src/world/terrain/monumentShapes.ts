@@ -22,7 +22,7 @@ import { rng } from './noise'
 import { paletteFor } from './palettes'
 
 /** In `terrain.look` order: the design at index k belongs to world look k. */
-export const MONUMENT_VARIANT_NAMES = ['Cleft', 'Gnomon', 'Oculus', 'Tidal Arch', 'Spire', 'Shard Crown', 'Keystone Span', 'Astrolabe', 'Dolmen Sanctum'] as const
+export const MONUMENT_VARIANT_NAMES = ['Cleft', 'Gnomon', 'Oculus', 'Tidal Arch', 'Spire', 'Shard Crown', 'Keystone Span', 'Astrolabe', 'Dolmen Sanctum', 'Twin Pylons'] as const
 export const MONUMENT_VARIANT_COUNT = MONUMENT_VARIANT_NAMES.length
 
 export type V3 = readonly [number, number, number]
@@ -522,7 +522,7 @@ export function collarY(ground: GroundFn, x: number, z: number, sampleRadius = 2
  * How far each design's paving reaches, local metres, before its 0.7 m buried rim. The
  * layout's clearing radius (ARCHETYPE_RADIUS in monumentLayout.ts) has to cover it.
  */
-export const MONUMENT_PAVING_RADIUS: readonly number[] = [14, 13.9, 13.5, 13, 14, 13.5, 14.2, 13.2, 12.9]
+export const MONUMENT_PAVING_RADIUS: readonly number[] = [14, 13.9, 13.5, 13, 14, 13.5, 14.2, 13.2, 12.9, 12.9]
 
 type Design = (b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number, R: number) => void
 
@@ -1257,8 +1257,36 @@ const dolmen: Design = (b, C, ground, seed, R) => {
   }
 }
 
+/**
+ * 9 Ares IV: the Twin Pylons. Two tapering pylons of unequal height, one for each of its moonlets, leaning
+ * toward one another across the paving, each with a vein of the sunset's blue climbing its inner face.
+ */
+const twinPylons: Design = (b, C, ground, seed, R) => {
+  const d = dice(seed)
+  const start = d.f(0, Math.PI * 2), apart = d.f(4.2, 5.4), tallA = d.f(24, 29), tallB = tallA * d.f(0.58, 0.7)
+  const lean = d.f(0.5, 1.2), vein = d.f(0.4, 0.85)
+  b.drape(R, 10.6, ground, C.paving, C.rim, C.inlay)
+  const stone = mixc(C.body, C.pale, 0.15)
+  for (const [k, tall] of [tallA, tallB].entries()) {
+    const a = start + k * Math.PI
+    const footX = Math.cos(a) * apart, footZ = Math.sin(a) * apart
+    const deep = anchorY(ground, footX, footZ, 2.6, 5.5)
+    const steps = 10
+    const frames = Array.from({ length: steps + 1 }, (_, i): Frame => {
+      const t = i / steps, r = apart - lean * t * t, girth = 1 - 0.62 * t
+      return level(Math.cos(a) * r, i === 0 ? deep : tall * t, Math.sin(a) * r, 2.6 * girth, 1.9 * girth, a)
+    })
+    b.sweep(frames, bar(1, 1, 0.22, 0.06), (e, t) => {
+      if (e === 11 && t < vein) return { c: C.inlay, glow: 0.9 * (1 - (t / vein) ** 2), gloss: 0.2 }
+      if (BAR_CHAMFERS.has(e)) return { c: mixc(stone, C.obsidian, 0.5), gloss: 0.3 }
+      return { c: mixc(stone, C.pale, 0.12 * t), gloss: 0.1, course: 1 }
+    }, { smoothAlong: true, capEnd: true })
+    b.beams([frames[0], frames[steps >> 1], frames[steps]], 1, 1, Math.min(-2, deep + 1.5))
+  }
+}
+
 /** One design per world, in `terrain.look` order. */
-const BUILDERS: readonly Design[] = [cleft, gnomon, oculus, tidalArch, spire, shardCrown, keystoneSpan, astrolabe, dolmen]
+const BUILDERS: readonly Design[] = [cleft, gnomon, oculus, tidalArch, spire, shardCrown, keystoneSpan, astrolabe, dolmen, twinPylons]
 
 /** The accent of each biome (`terrain.look` 0..8): the inlay's colour and the motes'. */
 export const MONUMENT_ACCENT_HEX: readonly number[] = [
@@ -1271,6 +1299,7 @@ export const MONUMENT_ACCENT_HEX: readonly number[] = [
   0xff8844, // 6 Badlands ochre glow
   0xd0e2ff, // 7 Moon silver blue
   0x66f09e, // 8 Mire bioluminescent moss
+  0x8fd0ff, // 9 Ares IV sunset blue
 ]
 
 /** `world.monumentVariant` as a whole number: -1 for the world's own design, or 0..8. */

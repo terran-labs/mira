@@ -32,7 +32,7 @@ import { landmarkAnswer, landmarkRange, landmarkVolume } from './params'
  * Each biome's chord, as ratios to its root, low to high (indices are `terrain.look`):
  * 0 Volcanic dark minor tenth, 1 Desert open fourths, 2 Alpine add-nine, 3 Archipelago lydian,
  * 4 Ice stacked fifths, 5 Obsidian minor seventh, 6 Badlands harmonic seventh, 7 Moon bare
- * fifths and octaves, 8 Mire dorian sixth.
+ * fifths and octaves, 8 Mire dorian sixth, 9 Ares IV a hollow fifth under a major ninth and a flat seventh.
  */
 export const LANDMARK_MODES: readonly (readonly [number, number, number, number])[] = [
   [1, 3 / 2, 2, 12 / 5],
@@ -44,9 +44,10 @@ export const LANDMARK_MODES: readonly (readonly [number, number, number, number]
   [1, 2, 3, 7 / 2],
   [1, 3 / 2, 2, 3],
   [1, 3 / 2, 12 / 5, 10 / 3],
+  [1, 3 / 2, 9 / 4, 7 / 2],
 ]
-/** Each biome's own root (Hz): F2, A2, C3, D3, E3, F#2, G2, Bb2, E2. */
-const ROOTS = [87.31, 110, 130.81, 146.83, 164.81, 92.5, 98, 116.54, 82.41]
+/** Each biome's own root (Hz): F2, A2, C3, D3, E3, F#2, G2, Bb2, E2, D2. */
+const ROOTS = [87.31, 110, 130.81, 146.83, 164.81, 92.5, 98, 116.54, 82.41, 73.42]
 /** Tone weights, low to high, and the shimmer's weights. */
 const WEIGHTS = [1, 0.7, 0.5, 0.38]
 const SHIMMER_WEIGHTS = [0.6, 0.45, 0.35]

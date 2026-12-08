@@ -49,7 +49,7 @@ export const impactStrength = (speedLost: number) => unit((speedLost - 2) / 18)
 /** What the ground of each world is made of. Keyed by planet recipe id (src/world/planets.ts). */
 const GROUND: Record<string, Surface> = {
   volcanic: 'rock', desert: 'sand', alpine: 'soil', archipelago: 'sand', ice: 'ice',
-  obsidian: 'glass', badlands: 'rock', moon: 'dust', swamp: 'mud',
+  obsidian: 'glass', badlands: 'rock', moon: 'dust', swamp: 'mud', ares: 'dust',
 }
 /**
  * The surface under a point. `snowAbove` is the height in metres where an alpine world turns
