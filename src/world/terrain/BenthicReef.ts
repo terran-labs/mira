@@ -330,11 +330,11 @@ export class BenthicReef implements System {
   private brushEnabled = false
   private springs?: SpringFlora
   private readonly group = new THREE.Group()
-  // Rock paints its own vertex colour (`stoneLook`), so the material does not multiply it in again.
+  // Rock and mineral formations share one unified weathered-stone material (`surf.y` = bare rock
+  // share, `surf.x` = mineral glow mask), saving one full ~95 KB fragment shader and pipeline.
   private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
   // Every formation is a closed solid wound outward, so one side is all that is ever seen.
   private readonly polypMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04 })
-  private readonly mineralMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.1 })
   /**
    * Translucent crystal spires (#314), used only with `water.crystalTranslucency` on. One side
    * and depth written: the nearest face of the nearest spire is what is seen, with the rock,
@@ -349,7 +349,7 @@ export class BenthicReef implements System {
    * them. The layout never places one; `rebuild` skips the kind if a layout ever did.
    */
   private readonly materials: Record<DrawnIn, THREE.MeshStandardNodeMaterial> = {
-    rock: this.rockMaterial, polyp: this.polypMaterial, mineral: this.mineralMaterial, crystal: this.crystalMaterial,
+    rock: this.rockMaterial, polyp: this.polypMaterial, mineral: this.rockMaterial, crystal: this.crystalMaterial,
   }
   /** `water.crystalTranslucency` as this reef was built. */
   private translucent = false
@@ -425,31 +425,25 @@ export class BenthicReef implements System {
     })()
     this.polypMaterial.colorNode = vec3(makeMottle())
 
-    // Bare rock is weathered stone all over. An instanced mesh's local position is where the
-    // instance put the vertex, so every boulder has its own grain, staining and silt; its beds
-    // are laid out in the shape's own metres, where the mesh has its ledges.
+    // Bare rock and mineral formations share one material (`surf.y` = bare stone share, `surf.x` =
+    // mineral glow mask). Build mottle only when bare < 0.999 so rock and host rock skip both 3D
+    // Simplex noise calls, while keeping `stone.paint(tint)` unconditional for uniform derivatives.
     const tint = attribute('color', 'vec3')
     const surf = attribute('surf', 'vec2')
-    const stone = stoneLook(positionLocal, { bedAt: positionGeometry })
-    this.rockMaterial.colorNode = stone.paint(tint)
-    this.rockMaterial.roughnessNode = stone.roughness
-    this.rockMaterial.normalNode = stone.normal()
-    // A crystal's host rock and a chimney's crust are the same stone, by the share each vertex
-    // says is bare (`Ring.gloss`); quartz and the open throat keep their polish.
-    // Build mottle inside the bare < 0.999 branch so bare host rock truly skips both 3D Simplex noise calls,
-    // while keeping `stone.gain` unconditional so stoneLook's screen derivatives stay in uniform control flow.
     const bare = surf.y
-    this.mineralMaterial.colorNode = Fn(() => {
+    const stone = stoneLook(positionLocal, { bedAt: positionGeometry })
+    this.rockMaterial.colorNode = Fn(() => {
       const b = bare.toVar()
-      const gain = stone.gain.toVar()
-      const out = vec3(gain).toVar()
+      const painted = stone.paint(tint).toVar()
+      const out = vec3(painted).toVar()
       If(b.lessThan(0.999), () => {
-        out.assign(mix(vec3(makeMottle()), gain, b))
+        out.assign(mix(tint.mul(makeMottle()), painted, b))
       })
       return out
     })()
-    this.mineralMaterial.roughnessNode = mix(float(0.38), stone.roughness, bare)
-    this.mineralMaterial.normalNode = stone.normal(bare)
+    this.rockMaterial.roughnessNode = mix(float(0.38), stone.roughness, bare)
+    this.rockMaterial.metalnessNode = mix(float(0.1), float(0.03), bare)
+    this.rockMaterial.normalNode = stone.normal(bare)
 
     // The living light (bioGlow.ts). What a vertex's `bio` means is its family's business: see
     // `BioCoords` in reefShapes.ts.
@@ -461,7 +455,7 @@ export class BenthicReef implements System {
     })
     const sight = positionWorld.sub(cameraPosition).normalize().toVar()
     const facing = normalView.dot(positionViewDirection).toVar()
-    this.mineralMaterial.emissiveNode = mineralGlow({
+    this.rockMaterial.emissiveNode = mineralGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight,
       along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing,
     })
@@ -475,7 +469,7 @@ export class BenthicReef implements System {
       along: bio.x, organ: bio.z.add(colony), facing, near: crystalNear,
     })
     this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNear })
-    for (const m of Object.values(this.materials)) applyCurve(m, 'instance')
+    for (const m of new Set(Object.values(this.materials))) applyCurve(m, 'instance')
     scene.add(this.group)
     this.rebuild()
   }
@@ -495,7 +489,18 @@ export class BenthicReef implements System {
 
   private geometryFor(kind: number): THREE.BufferGeometry {
     let g = this.geometries.get(kind)
-    if (!g) this.geometries.set(kind, (g = solidGeometry(this.shapeFor(kind), reefKindFamily(kind) !== 'rock')))
+    if (!g) {
+      const shape = this.shapeFor(kind)
+      g = solidGeometry(shape, true)
+      if (reefKindFamily(kind) === 'rock') {
+        // Ensure rock formations carry glow=0, bare=1 for the shared rock/mineral shader.
+        const surfAttr = g.getAttribute('surf') as THREE.BufferAttribute
+        const arr = (surfAttr.array as Float32Array).slice()
+        for (let i = 0; i < arr.length; i += 2) { arr[i] = 0; arr[i + 1] = 1 }
+        g.setAttribute('surf', new THREE.BufferAttribute(arr, 2))
+      }
+      this.geometries.set(kind, g)
+    }
     return g
   }
 
@@ -734,10 +739,11 @@ export class BenthicReef implements System {
 
   /** One mesh of each material this world drew. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    const warmed = new Set<DrawnIn>()
+    const warmed = new Set<THREE.Material>()
     for (const p of this.patches) {
-      if (warmed.has(p.family)) continue
-      warmed.add(p.family)
+      const mat = p.mesh.material as THREE.Material
+      if (warmed.has(mat)) continue
+      warmed.add(mat)
       yield p.mesh
     }
   }
@@ -892,6 +898,6 @@ export class BenthicReef implements System {
     this.scene.remove(this.group)
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()
-    for (const m of Object.values(this.materials)) m.dispose()
+    for (const m of new Set(Object.values(this.materials))) m.dispose()
   }
 }
