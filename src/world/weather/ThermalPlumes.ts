@@ -108,14 +108,22 @@ export class ThermalPlumes implements System {
           // A sparkle: a crisp core, a soft halo that is gone before the quad's edge, and four
           // fine rays, as a point of light has through an eye or a lens.
           const d = d2.sqrt().mul(2).toVar()
-          const ax = abs(local.x), ay = abs(local.y)
-          const tc = clamp(d.mul(INV_CORE_R), 0, 1).toVar()
-          const core = float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2))))
+          const core = float(0).toVar()
+          // Core covers only d < 0.3 (~9% of disc area): skip core Hermite across the outer 91%.
+          If(d.lessThan(0.3), () => {
+            const tc = d.mul(INV_CORE_R).toVar()
+            core.assign(float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2)))))
+          })
           const fade = float(1).sub(d).toVar()
           const fade2 = fade.mul(fade).toVar()
           const halo = fade2.mul(fade).mul(0.07)
-          const tr = clamp(min(ax, ay).mul(INV_RAY_W), 0, 1).toVar()
-          const ray = float(1).sub(tr.mul(tr).mul(float(3).sub(tr.mul(2)))).mul(fade2).mul(0.45)
+          const cross = min(abs(local.x), abs(local.y)).toVar()
+          const ray = float(0).toVar()
+          // Cross arms cover min(|x|, |y|) < 0.045 (~18% of disc): skip ray Hermite elsewhere.
+          If(cross.lessThan(0.045), () => {
+            const tr = cross.mul(INV_RAY_W).toVar()
+            ray.assign(float(1).sub(tr.mul(tr).mul(float(3).sub(tr.mul(2)))).mul(fade2).mul(0.45))
+          })
           out.assign(max(core, ray).add(halo).mul(this.plumeGain))
         }).Else(() => {
           const tw = clamp(d2.sqrt().sub(0.02).mul(INV_WISP_SPAN), 0, 1).toVar()

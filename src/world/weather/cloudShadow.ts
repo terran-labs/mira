@@ -171,13 +171,19 @@ export function cloudShade(): N {
           u.slice.add((time as N).mul(uSpeedRate)),
           uvNoise.y,
         )).level(float(0)).r
-        const tCloud = clamp(noise.sub(need).mul(INV_SHADOW_SPAN).add(0.5), 0, 1).toVar()
+        const tCloud = noise.sub(need).mul(INV_SHADOW_SPAN).add(0.5).toVar()
         // Skip cloud Hermite and deck-rise fade on open sunlit gaps between clouds (~70-85% of lit pixels).
         If(tCloud.greaterThan(0), () => {
-          const cloud = tCloud.mul(tCloud).mul(float(3).sub(tCloud.mul(2)))
-          // Climbing into the deck, its shade gives way to the cloud itself.
-          const tRise = clamp(rise.mul(INV_SHADOW_NEAR_DECK), 0, 1).toVar()
-          const riseFade = tRise.mul(tRise).mul(float(3).sub(tRise.mul(2)))
+          const cloud = float(1).toVar()
+          If(tCloud.lessThan(1), () => {
+            cloud.assign(tCloud.mul(tCloud).mul(float(3).sub(tCloud.mul(2))))
+          })
+          // Climbing into the deck, its shade gives way to the cloud itself; >99% of ground lies below deckHeight - 40 m.
+          const riseFade = float(1).toVar()
+          If(rise.lessThan(SHADOW_NEAR_DECK), () => {
+            const tRise = rise.mul(INV_SHADOW_NEAR_DECK).toVar()
+            riseFade.assign(tRise.mul(tRise).mul(float(3).sub(tRise.mul(2))))
+          })
           light.assign(float(1).sub(cloud.mul(u.strength).mul(riseFade)))
         })
       })
