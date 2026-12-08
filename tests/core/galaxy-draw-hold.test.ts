@@ -2,13 +2,14 @@ import { Group, Mesh, MeshBasicMaterial, Scene } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
-import { lobbyVehiclePreload } from '../../src/core/quality'
+import { lobbyVehiclePreload, lobbyWorldPreload } from '../../src/core/quality'
 import { defaultForChannel } from '../../shared/params'
 import { drawLobbyLook, warmVehicleLooks } from '../../src/core/lobbyWarm'
 import { curveParam, syncCurveObject } from '../../src/world/curve'
 import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
 
 afterEach(() => {
+  lobbyWorldPreload.value = lobbyWorldPreload.def.default
   lobbyVehiclePreload.value = lobbyVehiclePreload.def.default
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers()
 })
@@ -390,17 +391,22 @@ it('releases an unfinished skin load on a planet tap without submitting its stal
   expect(game.confirmedVehicleLooks().has('player:buggy')).toBe(false)
 })
 
-it('enables idle preparation only on beta and still executes covered entry when disabled', async () => {
+it('defers world and vehicle shader compilation out of the lobby across all channels and still warms on first entry', async () => {
+  expect(lobbyWorldPreload.def.scope).toBe('client')
+  expect(defaultForChannel(lobbyWorldPreload.def, 'beta')).toBe(false)
+  expect(defaultForChannel(lobbyWorldPreload.def, 'production')).toBe(false)
   expect(lobbyVehiclePreload.def.scope).toBe('client')
-  expect(defaultForChannel(lobbyVehiclePreload.def, 'beta')).toBe(true)
+  expect(defaultForChannel(lobbyVehiclePreload.def, 'beta')).toBe(false)
   expect(defaultForChannel(lobbyVehiclePreload.def, 'production')).toBe(false)
+  lobbyWorldPreload.value = false
   lobbyVehiclePreload.value = false
   const game = flightGame()
-  Object.assign(game, { startupFrames: 3, view: () => 'covered', paused: false })
-  game.quality.isLoading = false
+  Object.assign(game, { startupFrames: 0, view: () => 'covered', paused: false })
   game.quality.governor = { level: 2 }
   game.warmEntry = vi.fn(async () => {})
-  expect(game.requestStartupPipelines(16, 0)).toBeNull()
+  expect(game.worldDrawDue()).toBe(false)
+  expect(game.coveredTickSkipped()).toBe(true)
+  expect(game.requestStartupPipelines(16, 0, 'vehicles')).toBeNull()
   expect(game.lobbyWarm).toBeUndefined()
   await game.precompile()
   expect(game.warmEntry).toHaveBeenCalledOnce()

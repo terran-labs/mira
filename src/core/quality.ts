@@ -484,9 +484,13 @@ export const MAX_RATIO_KEY = 'mira.graphics.maxPixelRatio'
  */
 export const thermalGuard = defineParam({ id: 'gfx.thermalGuard', label: 'Step down when the device is hot', group: 'Graphics', scope: 'client', default: true })
 export const entrySliceMs = defineParam({ id: 'gfx.entrySliceMs', label: 'World entry work per slice (ms)', group: 'Graphics', scope: 'client', default: 80, min: 8, max: 250, step: 1 })
+export const lobbyWorldPreload = defineParam<boolean>({
+  id: 'gfx.lobbyWorldPreload', label: 'Prepare world shaders in the galaxy lobby', group: 'Graphics',
+  scope: 'client', default: false,
+})
 export const lobbyVehiclePreload = defineParam<boolean>({
   id: 'gfx.lobbyVehiclePreload', label: 'Prepare vehicles in the galaxy lobby', group: 'Graphics',
-  scope: 'client', default: false, betaDefault: true,
+  scope: 'client', default: false,
 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
@@ -1802,8 +1806,17 @@ export class QualityController implements QualitySource {
   setPostActive(on: boolean) { const change = this.governor.setPostActive(on); if (change) { this.lastReason = change.reason; this.apply() } }
   /** Older three-step reading of what the graphics stack can do. Use postTier and the level budget instead. */
   get deviceLevel() { return legacyTier(Math.min(this.capability.ceiling, this.crashCap) as QualityLevel) }
-  /** True until the first frame with draw calls. */
+  /** True until the first frame with draw calls, or until the lobby settles without preloading world shaders. */
   get isLoading() { return this.loading }
+  /** Finish the startup load once the galaxy lobby is live without precompiling world shaders behind it. */
+  finishLobbyLoad() {
+    if (!this.loading) return
+    this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
+    for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
+  }
+  /** Guard first-entry shader compilation with the same crash marker used during startup. */
+  beginEntryLoad() { storageWrite(this.session, LOAD_KEY, String(this.governor.level)) }
+  finishEntryLoad() { finishLoad(this.session) }
   /**
    * Once per rendered frame. `judge` is false while a lobby or menu is on screen: those
    * frames are spent on the lobby's own drawing, so they must not step the game's quality

@@ -35,7 +35,7 @@ import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, wit
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
@@ -659,8 +659,10 @@ export class Game {
 
   private coveredTickSkipped(): boolean {
     // The galaxy owns the moving picture throughout a held flight, even though its
-    // descent class normally means the world is visible. Cold startup must also wait.
-    if (!this.holdDraws && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
+    // descent class normally means the world is visible. Cold startup must also wait
+    // unless world shader compilation is deferred to first world entry.
+    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
+    if (!this.holdDraws && !deferLobby && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
     const elapsed = performance.now() - this.last
     // Before first world entry nobody sees or shares this world: pace physics to 5 Hz (200 ms)
     // so Rapier WASM stops burning ~60 ms/s behind the initial lobby.
@@ -756,10 +758,13 @@ export class Game {
     // the surface drawn into two frames behind the one shown.
     const held = flashSwitches.presentHold && this.gpuBusy && view === 'playing'
     if (held) this.presentHeldFrames++
+    const deferLobby = view === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
+    if (deferLobby && this.quality.isLoading) this.quality.finishLobbyLoad?.()
     let draw = !held && !capped && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
     // Hide the underlying world canvas once the opaque galaxy fully covers it and startup draws
-    // have settled, so the browser compositor stops blending an unseen WebGPU layer every frame.
-    this.setCanvasHidden(this.holdDraws || (view === 'covered' && !draw && this.startupFrames >= 3 && !this.quality.isLoading && !this.startupWarm && !this.applyingQuality))
+    // have settled (or while world shader compilation is deferred to first entry), so the browser
+    // compositor stops blending an unseen WebGPU layer every frame.
+    this.setCanvasHidden(this.holdDraws || deferLobby || (view === 'covered' && !draw && this.startupFrames >= 3 && !this.quality.isLoading && !this.startupWarm && !this.applyingQuality))
     // The first startup draw behind the opaque galaxy is a request for its pipelines, not a draw:
     // the draws follow once they are built (requestStartupPipelines, worldDrawDue). A single
     // catch-up pass runs right before frame 1 in case systems activated new materials during
@@ -1350,6 +1355,7 @@ export class Game {
     this.viewFit?.fit()
     this.entryQualityLevel = this.quality?.governor.level
     this.incompleteEntryLevel = this.entryQualityLevel
+    this.quality?.beginEntryLoad?.()
     const start = performance.now()
     const stop = new AbortController()
     const limit = 15_000
@@ -1380,6 +1386,7 @@ export class Game {
     } finally {
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
+      if (!(this.renderer as unknown as GuardedRenderer)._isDeviceLost) this.quality?.finishEntryLoad?.()
       const end = performance.now()
       recordStartupPrecompile(end - start)
       try { performance.measure('mira:precompile', { start, end }) } catch { /* Older engines. */ }
@@ -1626,6 +1633,11 @@ export class Game {
         drawOnly(root, 'hovercraft')
       })
     }
+    const markPhase = (name: string, from: number) => {
+      try { performance.measure(`mira:precompile:${name}`, { start: from, end: performance.now() }) } catch { /* Older engines. */ }
+      return performance.now()
+    }
+    let phaseAt = performance.now()
     drawPriority()
     const fleet = this.systems.filter(system => system.warmInLobby)
     // A cold autoplay can arrive before there has been a live scene target. One
@@ -1642,6 +1654,7 @@ export class Game {
         finally { discover = true }
       }
     }
+    phaseAt = markPhase('priority', phaseAt)
     const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
       check()
       const abort = () => reject(signal.reason)
@@ -1691,11 +1704,15 @@ export class Game {
     // destination and its arrivals before distant fleet looks or the relief graph
     // can spend the remainder of the covered entry.
     await warmFleet(true)
+    phaseAt = markPhase('fleetNear', phaseAt)
     beginScenery?.()
     await runSweep(warmCurrentWorld)
+    phaseAt = markPhase('world', phaseAt)
     await warmFleet(false)
+    phaseAt = markPhase('fleetFar', phaseAt)
     batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
     await runSweep(warmAlternates)
+    phaseAt = markPhase('alternates', phaseAt)
     if (batch) {
       // The confirmation draws can leave partially filled world and shadow targets.
       // Refresh them from the settled scene before lifting cover.
@@ -1708,6 +1725,7 @@ export class Game {
     // Submission can return before Metal finishes work for the first draw. Drain our
     // world queue while the cover is still opaque, independently of the galaxy renderer.
     await yieldFrame('Finishing graphics')
+    markPhase('final', phaseAt)
     await this.finishWorldFrame(signal, check, true)
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
   }
@@ -1787,6 +1805,7 @@ export class Game {
    */
   worldDrawDue(view = this.view()): boolean {
     if (this.holdDraws || (view === 'covered' && this.startupWarm)) return false
+    if (view === 'covered' && this.isPreEntry?.() && !lobbyWorldPreload.value) return false
     return view !== 'covered' || this.startupFrames < 3 || this.quality.isLoading
   }
   /**
