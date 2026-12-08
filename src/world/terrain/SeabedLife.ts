@@ -22,7 +22,7 @@ import {
   screenCoordinate, select, sin, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
-import { levelNumber, qualityLevel } from '../../core/quality'
+import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
@@ -2872,9 +2872,12 @@ export class SeabedLife implements System {
     const invSize = 1 / size
     // Skip deep seabed patches hidden behind Beer-Lambert water extinction + Fresnel from land.
     const aboveSea = !!c && c.y > sea + 1.5
+    const isMobile = resolvedQualityProfile() === 'mobile'
     const clarity = waterClarity.value
-    const deepCutoffY = sea - Math.max(18, clarity * 1.8)
-    const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
+    const deepCutoffY = isMobile && aboveSea
+      ? sea - Math.min(12, Math.max(8, clarity * 1.1))
+      : sea - Math.max(18, clarity * 1.8)
+    const maxDist = aboveSea ? Math.min(this.drawDistance, isMobile ? 75 : 140) : this.drawDistance
     const proj0 = cam ? cam.projectionMatrix.elements[0] : 0
     const hasFrustum = aboveSea && !!cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
     const morphOn = waterKelpMorph.value > 0
@@ -3004,6 +3007,29 @@ export class SeabedLife implements System {
         this.cullSphere.center.set(cx, s.center.y, cz)
         this.cullSphere.radius = s.radius + 16
         visible = this.frustum.intersectsSphere(this.cullSphere)
+      }
+      // Conservative 3-ray terrain ridge occlusion from dry land: skip underwater patches wholly
+      // hidden behind an opaque island/hill so mobile tile-based GPUs skip their swaying vertices.
+      if (visible && aboveSea && camY > sea + 2.5 && entry.maxY < sea) {
+        const horizDist = Math.hypot(dx, dz)
+        if (horizDist > s.radius + 12) {
+          const invH = 1 / horizDist
+          const ux = dx * invH, uz = dz * invH
+          const nearD = horizDist - s.radius
+          const topY = entry.maxY + 2
+          const t = 0.5
+          const midD = nearD * t
+          const rayY = camY + (topY - camY) * t + 2.5
+          const lat = s.radius * 0.35
+          const mx = camX + ux * midD, mz = camZ + uz * midD
+          const px = -uz * lat, pz = ux * lat
+          const hMid = this.sampler.heightAt(wrapCoord(mx, size), wrapCoord(mz, size))
+          if (hMid > rayY) {
+            const hL = this.sampler.heightAt(wrapCoord(mx + px, size), wrapCoord(mz + pz, size))
+            const hR = this.sampler.heightAt(wrapCoord(mx - px, size), wrapCoord(mz - pz, size))
+            if (hL > rayY && hR > rayY) visible = false
+          }
+        }
       }
       entry.mesh.visible = visible
       if (entry.shoal && visible) this.partShoal(entry.shoal, dt, size)

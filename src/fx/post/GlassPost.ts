@@ -207,21 +207,31 @@ export class GlassPost {
     let blurred: ((at: N) => N) | undefined
     if (blurMode !== 'direct') {
       const source = finished ?? color
+      const useMips = blurMode === 'mip'
       const targetTexture = finished ? finished.value : temporalNode ? temporalNode.getTextureNode().value : scenePass.getTexture('output')
       if (targetTexture) {
-        targetTexture.generateMipmaps = true
-        targetTexture.minFilter = THREE.LinearMipmapLinearFilter
+        // Generating a full 10-level mipmap chain on the full-res rgba16float scene texture costs
+        // ~9-10 extra blit render passes and ~3 ms/f on mobile WebGPU. Only generate mips when
+        // ?glassBlur=mip explicitly selects mip-based frosting; the 0.25x 11-tap Gaussian blur
+        // already frosts directly from level 0 cleanly.
+        if (useMips) {
+          targetTexture.generateMipmaps = true
+          targetTexture.minFilter = THREE.LinearMipmapLinearFilter
+        }
         const displaySample = (coord: N, footprint: N) => {
-          const level = max(footprint.mul(this.sourcePerPoint), 1).log2()
-          const raw = source.sample(coord).level(level).rgb
+          const raw = useMips
+            ? source.sample(coord).level(max(footprint.mul(this.sourcePerPoint), 1).log2()).rgb
+            : source.sample(coord).level(0).rgb
           return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
         }
         const blurSample = (coord: N) => {
-          const raw = source.sample(coord).level(this.blurMipLevel).rgb
+          const raw = useMips
+            ? source.sample(coord).level(this.blurMipLevel).rgb
+            : source.sample(coord).level(0).rgb
           return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
         }
         const correction = finished ? vec3(0) : original.rgb.sub(renderOutput(vec4(color.sample(uv()).rgb, 1), toneMap, renderer.outputColorSpace).rgb).toVar()
-        if (blurMode !== 'mip' && !glass.clearMaterial) {
+        if (!useMips && !glass.clearMaterial) {
           blur = createGlassGaussian(blurSample, glass.viewport, this.frost)
           for (const pass of blur.passes) registerCoveredComposite(pass)
           const gaussian = blur

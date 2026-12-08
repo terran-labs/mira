@@ -36,7 +36,7 @@ import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { waterUnderwater } from '../water/underwater'
-import { CLIPMAP_LAYOUTS, Clipmap, clipmapReach } from '../water/clipmap'
+import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
 import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
 import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
@@ -393,9 +393,9 @@ export class Volcanics implements System {
   private readonly drawnSeaOpts: Parameters<typeof updateDrawnSea>[0] = {
     level: 0, components: [], shoal: 0, cell: 1, near: false, camX: 0, camZ: 0, nearReach: 1.25,
   }
-  /** Coarse 64x64 cell-minimum height table for skipping inner sea clipmap rings buried under land. */
+  /** Coarse 128x128 cell-minimum height table for skipping inner sea clipmap rings buried under land. */
   private minGroundGrid: Float32Array | null = null
-  private readonly minGroundCells = 64
+  private readonly minGroundCells = 128
   private readonly minGroundInSquare = (cx: number, cz: number, halfExtent: number): number => {
     const grid = this.minGroundGrid
     if (!grid) return -Infinity
@@ -542,7 +542,7 @@ export class Volcanics implements System {
     // A dry world (the Moon) drains its sea below every valley: draw none of it.
     if (!data.settings.dry) {
       this.clipLevel = Math.round(qualityLevel.value)
-      const layout = CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))]
+      const layout = clipmapLayoutFor(this.clipLevel)
       this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
       markStaticCurveTree(this.clip.group)
       this.group.add(this.clip.group)
@@ -819,7 +819,7 @@ export class Volcanics implements System {
       }
       opts.level = level
       opts.components = field.components
-      opts.cell = CLIPMAP_LAYOUTS[Math.max(0, Math.min(5, this.clipLevel))].base
+      opts.cell = clipmapLayoutFor(this.clipLevel).base
       opts.camX = cam.x
       opts.camZ = cam.z
       opts.nearReach = ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5

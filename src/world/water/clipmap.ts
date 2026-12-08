@@ -24,6 +24,7 @@
 import * as THREE from 'three/webgpu'
 import { clamp, float, fract, positionGeometry, uniform, vec2 } from 'three/tsl'
 import { retire } from '../../core/retire'
+import { resolvedQualityProfile } from '../../core/quality'
 
 /** Cells per side of every level. A multiple of 8 keeps the hole and the morph on even cells. */
 export interface ClipmapLayout { cells: number; base: number; levels: number }
@@ -41,6 +42,24 @@ export const CLIPMAP_LAYOUTS: readonly ClipmapLayout[] = [
   { cells: 64, base: 0.5, levels: 10 },
   { cells: 64, base: 0.25, levels: 11 },
 ]
+
+/**
+ * Mobile clipmap budgets: same >8 km horizon reach with ~2.8x fewer water vertices at High/Cinematic
+ * (fragment normals carry all fine wave detail on phone screens).
+ */
+export const MOBILE_CLIPMAP_LAYOUTS: readonly ClipmapLayout[] = [
+  { cells: 32, base: 2, levels: 9 },
+  { cells: 32, base: 1.5, levels: 10 },
+  { cells: 32, base: 1, levels: 10 },
+  { cells: 32, base: 1, levels: 10 },
+  { cells: 40, base: 0.8, levels: 10 },
+  { cells: 48, base: 0.75, levels: 10 },
+]
+
+export function clipmapLayoutFor(level: number): ClipmapLayout {
+  const table = resolvedQualityProfile() === 'mobile' ? MOBILE_CLIPMAP_LAYOUTS : CLIPMAP_LAYOUTS
+  return table[Math.max(0, Math.min(5, Math.round(level)))]
+}
 
 /** Distance from the camera to the outer edge of the outermost ring, metres. */
 export const clipmapReach = (l: ClipmapLayout) => (l.cells / 2) * l.base * 2 ** (l.levels - 1)
