@@ -5,7 +5,9 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyPlanetCards } from '../../shared/previewParams'
-import { CARD_GAP, CARD_MARGIN, FACT_ICONS, PlanetTooltip, SUN_CLEAR, placePlanetCard, planetCardShown } from '../../src/ui/galaxy/PlanetTooltip'
+import {
+  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, FACT_ICONS, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, placePlanetCard, planetCardShown, planetCardTail,
+} from '../../src/ui/galaxy/PlanetTooltip'
 import { PLANETS } from '../../src/world/planets'
 
 const place = { x: 400, y: 300, radius: 40, visible: true }
@@ -97,13 +99,74 @@ describe('where the card stands', () => {
   })
 })
 
+describe('the card\'s tail and its dissolve (issue 420)', () => {
+  const box = { width: 336, height: 300 }, host = { width: 1440, height: 900 }
+  it('leaves the edge that faces the planet, at the point nearest it, clear of the corners', () => {
+    for (const planet of [{ x: 200, y: 450 }, { x: 1240, y: 450 }, { x: 720, y: 130 }, { x: 720, y: 780 }, { x: 60, y: 40 }, { x: 1400, y: 880 }, { x: 500, y: 300 }]) {
+      const where = { ...planet, radius: 30, visible: true }
+      const at = placePlanetCard(where, host, box)
+      const tail = planetCardTail(where, at, box)
+      expect(tail.edge, `${planet.x},${planet.y}`).toBe({ right: 'left', left: 'right', below: 'top', above: 'bottom' }[at.side])
+      const along = tail.edge === 'left' || tail.edge === 'right', length = along ? box.height : box.width
+      expect(tail.offset).toBeGreaterThanOrEqual(TAIL_INSET)
+      expect(tail.offset).toBeLessThanOrEqual(length - TAIL_INSET)
+      // The tip is on the card's own edge, and as near the planet's centre as the corners allow.
+      const want = along ? planet.y - at.y : planet.x - at.x
+      if (want >= TAIL_INSET && want <= length - TAIL_INSET) expect(tail.offset).toBeCloseTo(want, 9)
+      // It points toward the planet: the planet lies on the tail's side of the card.
+      if (tail.edge === 'left') expect(planet.x).toBeLessThan(at.x)
+      if (tail.edge === 'right') expect(planet.x).toBeGreaterThan(at.x + box.width)
+      if (tail.edge === 'top') expect(planet.y).toBeLessThan(at.y)
+      if (tail.edge === 'bottom') expect(planet.y).toBeGreaterThan(at.y + box.height)
+    }
+    // A phone, where the card goes above or below.
+    const phone = { width: 390, height: 844 }, small = { width: 366, height: 260 }
+    for (const planet of [{ x: 120, y: 200 }, { x: 300, y: 640 }]) {
+      const where = { ...planet, radius: 24, visible: true }
+      const at = placePlanetCard(where, phone, small)
+      const tail = planetCardTail(where, at, small)
+      expect(['top', 'bottom']).toContain(tail.edge)
+      expect(tail.offset).toBeGreaterThanOrEqual(TAIL_INSET)
+      expect(tail.offset).toBeLessThanOrEqual(small.width - TAIL_INSET)
+    }
+    // A card too small for two insets still gets a tail on it, and nothing not finite comes out.
+    expect(planetCardTail({ x: 0, y: 0 }, { x: 10, y: 10, side: 'right' }, { width: 30, height: 20 }).offset).toBe(10)
+    expect(Number.isFinite(planetCardTail({ x: NaN, y: NaN }, { x: 10, y: 10, side: 'below' }, box).offset)).toBe(true)
+  })
+
+  it('sweeps at a steady rate to its end and never past it', () => {
+    expect(cardDissolve(0, true, 0, false)).toBe(0)
+    expect(cardDissolve(0, true, CARD_DISSOLVE_IN_MS / 2, false)).toBeCloseTo(0.5, 9)
+    expect(cardDissolve(0.9, true, 1e6, false)).toBe(1)
+    expect(cardDissolve(1, false, CARD_DISSOLVE_OUT_MS / 4, false)).toBeCloseTo(0.75, 9)
+    expect(cardDissolve(0.1, false, 1e6, false)).toBe(0)
+    // Reduced motion and a cut: at the end at once, from anywhere.
+    for (const from of [0, 0.3, 1]) {
+      expect(cardDissolve(from, true, 1, true)).toBe(1)
+      expect(cardDissolve(from, false, 1, true)).toBe(0)
+      expect(cardDissolve(from, false, 1, false, true)).toBe(0)
+    }
+    // Broken input never moves it out of range.
+    for (const wipe of [NaN, -3, 7, Infinity]) for (const ms of [NaN, -50, Infinity]) for (const show of [true, false]) {
+      const next = cardDissolve(wipe, show, ms, false)
+      expect(next).toBeGreaterThanOrEqual(0)
+      expect(next).toBeLessThanOrEqual(1)
+    }
+    // The scan edge glows only while the sweep is under way.
+    expect(cardScanGlow(0)).toBe(0)
+    expect(cardScanGlow(1)).toBe(0)
+    expect(cardScanGlow(0.5)).toBe(1)
+    expect(cardScanGlow(NaN)).toBe(0)
+  })
+})
+
 /** The least of a DOM the card touches. */
 function fakeDom() {
   const make = (): any => {
     const classes = new Set<string>(), children = new Map<string, any>(), attrs = new Map<string, string>()
     const el: any = {
       className: '', dataset: {}, textContent: '', innerHTML: '', offsetWidth: 336, offsetHeight: 300, clientWidth: 1440, clientHeight: 900, removed: false,
-      style: { transform: '', setProperty: (_k: string, _v: string) => {} },
+      style: { transform: '', vars: {} as Record<string, string>, setProperty(k: string, v: string) { this.vars[k] = v } },
       classList: { toggle: (name: string, on: boolean) => { if (on) classes.add(name); else classes.delete(name) }, contains: (name: string) => classes.has(name) },
       setAttribute: (k: string, v: string) => { attrs.set(k, v) }, getAttribute: (k: string) => attrs.get(k),
       querySelector: (sel: string) => { if (!children.has(sel)) children.set(sel, make()); return children.get(sel) },
@@ -117,12 +180,90 @@ function fakeDom() {
 describe('the card in the lobby', () => {
   afterEach(() => { vi.unstubAllGlobals() })
   const places = PLANETS.map((p, i) => ({ id: p.id, x: 200 + i * 120, y: 400, radius: 30, visible: true }))
-  const build = (state: { enabled: boolean; descending: boolean }) => {
+  const build = (state: { enabled: boolean; descending: boolean; reduced?: boolean; now?: number; coarse?: boolean }) => {
     const dom = fakeDom()
     vi.stubGlobal('document', { createElement: dom.createElement })
-    const card = new PlanetTooltip(dom.host, { enabled: () => state.enabled, recipeOf: id => id === 'custom' ? undefined : id, descending: () => state.descending, coarse: () => false })
+    const card = new PlanetTooltip(dom.host, {
+      enabled: () => state.enabled, recipeOf: id => id === 'custom' ? undefined : id, descending: () => state.descending, coarse: () => !!state.coarse,
+      reducedMotion: () => !!state.reduced, now: () => state.now ?? 0,
+    })
     return card
   }
+
+  // Issue 420. The owner: "Add tails to the planetary lobby details tooltips... Have them appear
+  // and remove using the same holographic dissolve as you use for the lobby logo itself."
+  it('sweeps in and out over frames, with nothing between under reduced motion', () => {
+    const state = { enabled: true, descending: false, now: 1000 }
+    const card = build(state)
+    const classes = (name: string) => card.element.classList.contains(name)
+    card.point('alpine'); card.layout(places)
+    // Meant to show, and still wholly covered on the frame it starts: nothing pops.
+    expect(card.visible).toBe(true)
+    expect(card.uncovered).toBe(0)
+    let last = 0, frames = 0
+    while (card.uncovered < 1 && frames < 200) {
+      state.now += 16; card.layout(places); frames++
+      expect(card.uncovered).toBeGreaterThanOrEqual(last)
+      // No frame uncovers more than a frame's share of the sweep.
+      expect(card.uncovered - last).toBeLessThanOrEqual(16 / CARD_DISSOLVE_IN_MS + 1e-9)
+      if (card.uncovered < 1) expect(classes('is-dissolving')).toBe(true)
+      last = card.uncovered
+    }
+    expect(frames).toBeGreaterThan(8)
+    expect(frames).toBeLessThanOrEqual(Math.ceil(CARD_DISSOLVE_IN_MS / 16) + 1)
+    // At rest: drawn, with no mask left on it.
+    expect(classes('is-drawn')).toBe(true)
+    expect(classes('is-dissolving')).toBe(false)
+    expect((card.element.style as unknown as { vars: Record<string, string> }).vars['--pc-wipe']).toBe('1.0000')
+    // The pointer leaves: it is swept away over frames, where it stood, and then is not drawn.
+    const stood = card.element.style.transform
+    card.point(undefined)
+    frames = 0
+    while (card.uncovered > 0 && frames < 200) {
+      state.now += 16; card.layout(places); frames++
+      expect(card.uncovered).toBeLessThanOrEqual(last)
+      expect(card.element.style.transform).toBe(stood)
+      last = card.uncovered
+    }
+    expect(frames).toBeGreaterThan(6)
+    expect(frames).toBeLessThanOrEqual(Math.ceil(CARD_DISSOLVE_OUT_MS / 16) + 1)
+    expect(classes('is-drawn')).toBe(false)
+    expect(classes('is-dissolving')).toBe(false)
+    expect(card.element.dataset.dissolve).toBe('falling')
+
+    // Reduced motion: there or not, never part way.
+    const still = { enabled: true, descending: false, now: 0, reduced: true }
+    const calm = build(still)
+    calm.point('alpine'); calm.layout(places)
+    expect(calm.uncovered).toBe(1)
+    expect(calm.element.classList.contains('is-dissolving')).toBe(false)
+    calm.point(undefined); calm.layout(places)
+    expect(calm.uncovered).toBe(0)
+    expect(calm.element.classList.contains('is-dissolving')).toBe(false)
+  })
+
+  it('is cut whole when a descent begins, part way through a sweep too', () => {
+    const state = { enabled: true, descending: false, now: 0 }
+    const card = build(state)
+    card.point('moon'); card.layout(places)
+    state.now += 100; card.layout(places)
+    expect(card.uncovered).toBeGreaterThan(0)
+    expect(card.uncovered).toBeLessThan(1)
+    state.descending = true; state.now += 16; card.layout(places)
+    expect(card.uncovered).toBe(0)
+    expect(card.element.classList.contains('is-drawn')).toBe(false)
+  })
+
+  it('points its tail at the planet from the edge that faces it, and has none under a finger', () => {
+    const state = { enabled: true, descending: false, now: 0, coarse: false }
+    const card = build(state)
+    card.point('alpine'); card.layout(places)
+    const side = card.element.dataset.side as string
+    expect(card.element.dataset.tail).toBe({ right: 'left', left: 'right', below: 'top', above: 'bottom' }[side])
+    expect((card.element.style as unknown as { vars: Record<string, string> }).vars['--pc-tail']).toMatch(/^\d+px$/)
+    state.coarse = true; state.now += 16; card.layout(places)
+    expect(card.element.dataset.tail).toBe('none')
+  })
 
   it('shows for the planet pointed at and goes when the pointer leaves', () => {
     const card = build({ enabled: true, descending: false })
@@ -148,7 +289,7 @@ describe('the card in the lobby', () => {
     expect(card.visible).toBe(true)
     state.descending = true; card.layout(places)
     expect(card.visible).toBe(false)
-    // No fade: the class that removes the transition is on.
+    // No sweep: the class that hides it at once is on.
     expect(card.element.classList.contains('is-cut')).toBe(true)
     state.descending = false; card.layout(places)
     expect(card.visible).toBe(true)

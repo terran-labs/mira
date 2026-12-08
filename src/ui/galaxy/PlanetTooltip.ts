@@ -8,8 +8,13 @@
  * describes. Under a finger there is no hover: while a finger rests on a planet the card shows
  * as a strip at the far edge of the screen from it, and goes when the finger lifts.
  *
- * Motion: opacity only. It follows its planet with no easing of its own, appears and goes by a
- * short fade (none under reduced motion), and is cut at once when a descent begins.
+ * A tail on the card's edge points at its planet (issue #420), on whichever side the card stands.
+ *
+ * Motion: it follows its planet with no easing of its own and nothing slides. It appears and
+ * goes by the lobby wordmark's own holographic dissolve (issue #420; cardDissolve below, drawn
+ * by planet-tooltip.css): the card is cut by a level line that sweeps it, with a bright scan
+ * edge at the cut, rising to show it and falling to take it away. Under reduced motion there is
+ * no sweep: it is there or it is not. It is cut at once when a descent begins.
  * Everything is CSS and inline SVG: no image is requested.
  */
 import { planetCardById, type PlanetCard, type PlanetFactKey } from '../../world/planetFacts'
@@ -26,6 +31,44 @@ export const CAPTION_DROP = 28
  * clears the lobby's own buttons, which stand in the lowest 170 px of a phone.
  */
 export const STRIP_TOP = 76, STRIP_BOTTOM = 184
+
+/** The tail: how far it stands out of the card's edge, and the least it keeps from a corner, px. */
+export const TAIL_SIZE = 9, TAIL_INSET = 22
+/** How long the card's dissolve takes to show it and to take it away, ms. */
+export const CARD_DISSOLVE_IN_MS = 300, CARD_DISSOLVE_OUT_MS = 220
+
+export type CardSide = 'left' | 'right' | 'above' | 'below'
+export type TailEdge = 'left' | 'right' | 'top' | 'bottom'
+/**
+ * Where the tail goes: on the card's edge that faces the planet, at the point of that edge
+ * nearest the planet's centre, kept clear of the corners. `at` is the card's top left corner,
+ * `side` where the card stands from the planet (placePlanetCard). `offset` is px along the edge
+ * from its top or left end. Under a finger the card is a strip far from the planet: the tail
+ * still leaves the edge that faces it.
+ */
+export function planetCardTail(place: { x: number; y: number }, at: { x: number; y: number; side: CardSide }, box: { width: number; height: number }): { edge: TailEdge; offset: number } {
+  const edge: TailEdge = at.side === 'right' ? 'left' : at.side === 'left' ? 'right' : at.side === 'below' ? 'top' : 'bottom'
+  const along = edge === 'left' || edge === 'right'
+  const length = along ? box.height : box.width
+  const want = along ? place.y - at.y : place.x - at.x
+  const inset = Math.min(TAIL_INSET, length / 2)
+  const offset = Math.max(inset, Math.min(length - inset, Number.isFinite(want) ? want : length / 2))
+  return { edge, offset }
+}
+
+/**
+ * The card's dissolve, one step: `wipe` is how much of the card the sweep has uncovered, 0 none
+ * to 1 all. It moves toward showing or going at a steady rate, and never past either end. Under
+ * reduced motion, or cut, it is at its end at once. Anything not finite reads as no time passed.
+ */
+export function cardDissolve(wipe: number, show: boolean, elapsedMs: number, reducedMotion: boolean, cut = false): number {
+  if (reducedMotion || cut) return show ? 1 : 0
+  const from = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0))
+  const dt = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0
+  return show ? Math.min(1, from + dt / CARD_DISSOLVE_IN_MS) : Math.max(0, from - dt / CARD_DISSOLVE_OUT_MS)
+}
+/** The scan edge's brightness for a sweep at `wipe`: nothing at rest at either end, most half way. */
+export const cardScanGlow = (wipe: number): number => { const w = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0)); return 4 * w * (1 - w) }
 
 export interface CardPlace { x: number; y: number; radius: number; visible: boolean; /** Half the width of the planet's own caption, px: the card starts clear of it. */ caption?: number }
 export interface CardState {
@@ -101,6 +144,10 @@ export interface PlanetTooltipOptions {
   coarse(): boolean
   /** Half the width of a world's caption in the lobby, px, so the card does not sit on the name of the planet it describes. */
   captionHalf?(worldId: string): number
+  /** The player asked for reduced motion: no sweep. Read each frame; defaults to the media query. */
+  reducedMotion?(): boolean
+  /** The time now, ms: for tests. Defaults to performance.now. */
+  now?(): number
 }
 
 export class PlanetTooltip {
@@ -121,13 +168,21 @@ export class PlanetTooltip {
     el.className = 'planet-card'
     el.setAttribute('role', 'tooltip')
     el.setAttribute('aria-hidden', 'true')
-    el.innerHTML = '<span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><span class="pc-eyebrow"></span><strong class="pc-name"></strong></header><p class="pc-history"></p><dl class="pc-facts"></dl>'
+    el.innerHTML = '<span class="pc-tail" aria-hidden="true"></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><span class="pc-eyebrow"></span><strong class="pc-name"></strong></header><p class="pc-history"></p><dl class="pc-facts"></dl>'
     this.eyebrow = el.querySelector('.pc-eyebrow')!
     this.name = el.querySelector('.pc-name')!
     this.history = el.querySelector('.pc-history')!
     this.facts = el.querySelector('.pc-facts')!
     host.append(el)
+    const query = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined
+    this.reduced = options.reducedMotion ?? (() => !!query?.matches)
+    this.clock = options.now ?? (() => performance.now())
   }
+  private readonly reduced: () => boolean
+  private readonly clock: () => number
+  /** The dissolve: how much of the card is uncovered, and when it was last stepped. */
+  private wipe = 0
+  private steppedAt = NaN
 
   /** The world under the pointer (Galaxy's onPoint), or undefined when there is none. */
   point(worldId: string | undefined): void {
@@ -151,6 +206,7 @@ export class PlanetTooltip {
     let place: (CardPlace & { id: string }) | undefined
     if (this.live && this.pointed !== undefined) for (const p of places) if (p.id === this.pointed) { place = p; break }
     const on = planetCardShown({ enabled: this.options.enabled(), hasCard: this.live, descending, place })
+    // Going: it stays where it last stood while the sweep takes it away. Nothing moves.
     if (!on || !place) { this.show(false, descending); return }
     const coarse = this.options.coarse()
     this.element.classList.toggle('is-strip', coarse)
@@ -159,6 +215,9 @@ export class PlanetTooltip {
     const at = placePlanetCard(this.at, { width: this.host.clientWidth, height: this.host.clientHeight }, this.box, coarse)
     this.element.style.transform = `translate3d(${Math.round(at.x)}px, ${Math.round(at.y)}px, 0)`
     this.element.dataset.side = at.side
+    const tail = planetCardTail(this.at, at, this.box)
+    this.element.dataset.tail = coarse ? 'none' : tail.edge
+    this.element.style.setProperty('--pc-tail', `${Math.round(tail.offset)}px`)
     this.show(true, false)
   }
 
@@ -182,16 +241,31 @@ export class PlanetTooltip {
     this.measured = false
   }
 
-  /** `cut` drops it with no fade: a descent has begun. */
+  /** `cut` drops it with no sweep: a descent has begun. Called every frame, so it also steps the dissolve. */
   private show(on: boolean, cut: boolean): void {
     this.element.classList.toggle('is-cut', cut)
+    const now = this.clock()
+    const next = cardDissolve(this.wipe, on, Number.isFinite(this.steppedAt) ? now - this.steppedAt : 0, this.reduced(), cut)
+    this.steppedAt = now
+    if (next !== this.wipe) {
+      this.wipe = next
+      this.element.style.setProperty('--pc-wipe', next.toFixed(4))
+      this.element.style.setProperty('--pc-scan', cardScanGlow(next).toFixed(3))
+      // Drawn while any of it is uncovered; resting (all of it, or none) it carries no mask at all.
+      this.element.classList.toggle('is-drawn', next > 0)
+      this.element.classList.toggle('is-dissolving', next > 0 && next < 1)
+    }
     if (on === this.shown) return
     this.shown = on
     this.element.classList.toggle('is-shown', on)
+    this.element.dataset.dissolve = on ? 'rising' : 'falling'
     this.element.setAttribute('aria-hidden', on ? 'false' : 'true')
   }
 
+  /** The pointer is on a planet with a card and it is meant to be showing (it may still be sweeping in). */
   get visible(): boolean { return this.shown }
+  /** How much of the card the dissolve has uncovered now, 0 to 1. */
+  get uncovered(): number { return this.wipe }
 
   dispose(): void { this.element.remove() }
 }
