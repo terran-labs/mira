@@ -59,6 +59,8 @@ export const atmoU = {
 }
 /** 1 while each step of a sky ray takes its own share of the sun (planetaryAtmo's `local`, sky.orbitalTerminator). */
 const localU: N = liveU(0, () => atmoLive.local)
+/** Precomputed 1 / max(1, steps) per render so atmoMarchNode multiplies instead of dividing per sky pixel. */
+const invStepsU: N = liveU(1 / 12, () => 1 / Math.max(1, atmoLive.steps))
 /** True while sky.planetaryAtmo is on. */
 export const atmoOn: N = atmoU.shape.w.greaterThan(0.5)
 
@@ -118,13 +120,13 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const mDen = max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))
       const invSqrtM = inverseSqrt(mDen).toVar() as N
       const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).mul(invSqrtM).mul(invSqrtM).mul(invSqrtM).toVar() as N
-      const ds = t1.sub(t0).div(steps).toVar() as N
+      const ds = t1.sub(t0).mul(invStepsU).toVar() as N
       // Use CPU-precomputed reciprocals and scale terms out of the 8-12 step sky march.
-      const invH = atmoU.derived.z as N
       const negInvHr = atmoU.derived2.x as N
       const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
+      const invH = exactMieQuartic ? null : atmoU.derived.z as N
       const negInvHm = exactMieQuartic ? negInvHr : invH.mul(-1 / MIE_SCALE_SHARE).toVar() as N
-      const dsOverHr = ds.mul(invH).mul(1 / RAYLEIGH_SCALE_SHARE).toVar() as N
+      const dsOverHr = ds.mul(negInvHr.negate()).toVar() as N
       const dsOverHm = exactMieQuartic ? dsOverHr.mul(4.0).toVar() as N : ds.mul(invH).mul(1 / MIE_SCALE_SHARE).toVar() as N
       const hLutScale = atmoU.derived2.y as N
       const rc2 = atmoU.derived.w as N
