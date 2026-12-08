@@ -14,7 +14,6 @@ import {
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -28,6 +27,7 @@ import {
   SUNKEN_KIND, SUNKEN_MARKER_COLOR, buildSunkenLayout, buildSunkenShape, starshipRearTunnel, worldSunkenGlow,
   type SunkenSite,
 } from './sunkenStructures'
+import { freezeMatrix } from '../staticMatrix'
 
 interface Placed {
   site: SunkenSite
@@ -245,12 +245,20 @@ export class SunkenStructures implements System {
     this.group.name = 'sunken-structures'
     // Alloy & monolith stone under the sea: silt and underwater growth fade above `seaLevel()`.
     const surf = attribute('surf', 'vec2')
-    const vSurf = vec4(
-      float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))),
-      mix(float(0.82), float(0.3), surf.y),
-      mix(float(0.1), float(0.45), surf.y),
-      invHermite(positionView.length(), 65, 1 / 65),
-    ).toVarying('vSunkenSurf')
+    const vSurf = Fn(() => {
+      const vLen2 = positionView.dot(positionView).toVar()
+      const fFade = float(0).toVar()
+      If(vLen2.lessThan(16900), () => {
+        If(vLen2.lessThanEqual(4225), () => { fFade.assign(1) })
+          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 65, 1 / 65)) })
+      })
+      return vec4(
+        float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))),
+        mix(float(0.82), float(0.3), surf.y),
+        mix(float(0.1), float(0.45), surf.y),
+        fFade,
+      )
+    })().toVarying('vSunkenSurf')
     const mottleFine = Fn(() => {
       const out = float(0).toVar()
       const w = vSurf.w.toVar()
@@ -258,17 +266,28 @@ export class SunkenStructures implements System {
       return out
     })().toVar()
     const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine).toVar()
-    const submerged = invHermite(positionWorld.y, this.seaUniform.sub(0.8), 1 / 1.2)
-    const growthMask = vSurf.x.mul(submerged)
     const growth = Fn(() => {
       const out = float(0).toVar()
-      const gm = growthMask.toVar()
-      // Since patch <= 1, normalWorld.y <= 0.15 yields settled <= 0.35 -> hermite(settled, 0.35, 1/0.6) === 0:
-      // skip 3D Perlin noise on all vertical walls and undersides (>60% of sunken structure surfaces).
-      If(gm.greaterThan(0.001).and(normalWorld.y.greaterThan(0.15)), () => {
-        const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
-        const settled = hermite(normalWorld.y, 0.15, 1 / 0.7).mul(0.75).add(patch.mul(0.35))
-        out.assign(hermite(settled, 0.35, 1 / 0.6).mul(gm))
+      // Since patch <= 1, normalWorld.y <= 0.15 yields settled <= 0.35 -> hermite(settled, 0.35, 1/0.6) === 0;
+      // defer submerged Hermite and 3D Perlin noise behind surface mask, upward normal, and sea ceiling checks.
+      const seaLo = this.seaUniform.sub(0.8).toVar()
+      If(vSurf.x.greaterThan(0.001).and(normalWorld.y.greaterThan(0.15)).and(positionWorld.y.lessThan(seaLo.add(1.2))), () => {
+        const submerged = float(1).toVar()
+        If(positionWorld.y.greaterThan(seaLo), () => {
+          submerged.assign(invHermite(positionWorld.y, seaLo, 1 / 1.2))
+        })
+        const gm = vSurf.x.mul(submerged).toVar()
+        If(gm.greaterThan(0.001), () => {
+          const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
+          const nyH = float(1).toVar()
+          If(normalWorld.y.lessThan(0.85), () => { nyH.assign(hermite(normalWorld.y, 0.15, 1 / 0.7)) })
+          const settled = nyH.mul(0.75).add(patch.mul(0.35)).toVar()
+          If(settled.greaterThan(0.35), () => {
+            const sh = float(1).toVar()
+            If(settled.lessThan(0.95), () => { sh.assign(hermite(settled, 0.35, 1 / 0.6)) })
+            out.assign(sh.mul(gm))
+          })
+        })
       })
       return out
     })().toVar()
@@ -282,7 +301,8 @@ export class SunkenStructures implements System {
     const vSunkenSite = modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract().toVarying('vSunkenSite')
     mat.emissiveNode = Fn(() => {
       const out = vec3(0, 0, 0).toVar()
-      If(this.glowScale.greaterThan(0.001), () => {
+      // Skip conduitGlow entirely on non-inlay stone (~90% of sunken structure pixels have surf.x == 0).
+      If(this.glowScale.greaterThan(0.001).and(surf.x.greaterThan(0.001)), () => {
         const conduit = conduitGlow({
           color: attribute('color', 'vec3').mul(mottle.add(1)),
           mask: surf.x,
@@ -311,13 +331,18 @@ export class SunkenStructures implements System {
       const out = float(0).toVar()
       If(vBeamScale.greaterThan(0.001), () => {
         const p = uv().toVar()
-        const uEdge = invHermite(p.x.sub(0.5).abs(), 0, 2)
-        const vTop = invHermite(p.y, 0.18, 1 / 0.82)
-        const uvMask = uEdge.mul(vTop).toVar()
-        If(uvMask.greaterThan(0.001), () => {
-          const vBottom = hermite(p.y, 0, 12.5)
-          const beamPulse = sin(this.clock.mul(1.25).sub(p.y.mul(2.4))).mul(0.16).add(0.84)
-          out.assign(uvMask.pow(1.4).mul(vBottom).mul(beamPulse).mul(vBeamScale))
+        const dx = p.x.sub(0.5).abs().toVar()
+        If(dx.lessThan(0.5).and(p.y.lessThan(1.0)), () => {
+          const uEdge = invHermite(dx, 0, 2)
+          const vTop = float(1).toVar()
+          If(p.y.greaterThan(0.18), () => { vTop.assign(invHermite(p.y, 0.18, 1 / 0.82)) })
+          const uvMask = uEdge.mul(vTop).toVar()
+          If(uvMask.greaterThan(0.001), () => {
+            const vBottom = float(1).toVar()
+            If(p.y.lessThan(0.08), () => { vBottom.assign(hermite(p.y, 0, 12.5)) })
+            const beamPulse = sin(this.clock.mul(1.25).sub(p.y.mul(2.4))).mul(0.16).add(0.84)
+            out.assign(uvMask.pow(1.4).mul(vBottom).mul(beamPulse).mul(vBeamScale))
+          })
         })
       })
       return out
@@ -338,7 +363,18 @@ export class SunkenStructures implements System {
       side: THREE.DoubleSide,
     })
     const disc = uv(), sheetId = attribute('auraSheet', 'float')
-    const vAuraFade = hermite(positionGeometry.y, 0.4, 1 / 2.8).mul(hermite(positionView.z.negate(), 2.5, 1 / 7.5)).toVarying('vSunkenAuraFade')
+    const vAuraFade = Fn(() => {
+      const f = float(0).toVar()
+      const vz = positionView.z.negate().toVar()
+      If(positionGeometry.y.greaterThan(0.4).and(vz.greaterThan(2.5)), () => {
+        const fy = float(1).toVar()
+        If(positionGeometry.y.lessThan(3.2), () => { fy.assign(hermite(positionGeometry.y, 0.4, 1 / 2.8)) })
+        const fz = float(1).toVar()
+        If(vz.lessThan(10.0), () => { fz.assign(hermite(vz, 2.5, 1 / 7.5)) })
+        f.assign(fy.mul(fz))
+      })
+      return f
+    })().toVarying('vSunkenAuraFade')
     // auraGain is purely uniform per draw: evaluate directly instead of spending a varying slot.
     const auraGain = this.auraBreath.mul(0.26).mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.25)))
     const auraOut = Fn(() => {
@@ -346,7 +382,8 @@ export class SunkenStructures implements System {
       const r2 = disc.dot(disc).toVar()
       If(r2.lessThan(1.0).and(vAuraFade.greaterThan(0.001)).and(auraGain.greaterThan(0.001)), () => {
         const r = r2.sqrt().toVar()
-        const within = invHermite(r, 0.35, 1 / 0.65).toVar()
+        const within = float(1).toVar()
+        If(r.greaterThan(0.35), () => { within.assign(invHermite(r, 0.35, 1 / 0.65)) })
         const m = within.mul(vAuraFade).toVar()
         If(m.greaterThan(0.001), () => {
           const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(r.mul(1.1)).toVar()
@@ -354,8 +391,12 @@ export class SunkenStructures implements System {
           const turnedX = disc.x.mul(cs).sub(disc.y.mul(sn)).toVar(), turnedY = disc.x.mul(sn).add(disc.y.mul(cs)).toVar()
           const broad = mx_noise_float(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3)))).toVar()
           const fine = mx_noise_float(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
-          const w = hermite(broad.mul(0.65).add(fine.mul(0.5)), -0.25, 1 / 1.05).toVar()
-          res.assign(vec2(w.mul(within).mul(0.3), w.mul(m).mul(within.mul(0.6).add(0.4))))
+          const wIn = broad.mul(0.65).add(fine.mul(0.5)).toVar()
+          If(wIn.greaterThan(-0.25), () => {
+            const w = float(1).toVar()
+            If(wIn.lessThan(0.8), () => { w.assign(hermite(wIn, -0.25, 1 / 1.05)) })
+            res.assign(vec2(w.mul(within).mul(0.3), w.mul(m).mul(within.mul(0.6).add(0.4))))
+          })
         })
       })
       return res
@@ -366,6 +407,8 @@ export class SunkenStructures implements System {
     applyCurve(auraMat)
     this.auraMaterial = auraMat
 
+    // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     scene.add(this.group)
     this.rebuild()
   }
@@ -430,6 +473,7 @@ export class SunkenStructures implements System {
       mesh.receiveShadow = true
       mesh.name = 'sunken-structure'
       mesh.userData.rigidCurveRoot = true
+      freezeMatrix(mesh)
       this.group.add(mesh)
 
       // The glow that fits the structure: an aura across a gate's bore, a column over the rest.
@@ -443,6 +487,7 @@ export class SunkenStructures implements System {
         beamMesh.name = gate ? 'sunken-gate-aura' : 'sunken-beam'
         // Every glow here is under the sea, whole: it draws before the water's surface.
         registerAcrossWater(beamMesh, 'below')
+        freezeMatrix(beamMesh)
         this.group.add(beamMesh)
       }
 
@@ -482,11 +527,12 @@ export class SunkenStructures implements System {
     this.syncZ = pz
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const pos = this.colPos
     for (const p of this.placed) {
       const dpx = p.site.x - px, dpz = p.site.z - pz
-      const wx = dpx <= halfSize && dpx >= -halfSize ? p.site.x : nearestImage(p.site.x, px, size)
-      const wz = dpz <= halfSize && dpz >= -halfSize ? p.site.z : nearestImage(p.site.z, pz, size)
+      const wx = dpx > halfSize || dpx < -halfSize ? p.site.x - size * Math.round(dpx * invSize) : p.site.x
+      const wz = dpz > halfSize || dpz < -halfSize ? p.site.z - size * Math.round(dpz * invSize) : p.site.z
       if (wx === p.tileX && wz === p.tileZ) continue
       p.tileX = wx
       p.tileZ = wz
@@ -506,47 +552,79 @@ export class SunkenStructures implements System {
   private lastPlaceHsZ = NaN
   private lastPlaceEyeM = NaN
   private lastPlaceSeaA = NaN
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly cullSphere = new THREE.Sphere()
+  private readonly lastCamMat = new Float64Array(16)
+  private lastProj0 = NaN
+  private lastCamQx = NaN
+  private lastCamQy = NaN
+  private lastCamQz = NaN
+  private lastCamQw = NaN
 
   private place(): void {
     if (!this.camera || !this.placed.length) return
     const cam = this.camera.position
+    const q = this.camera.quaternion
     const glowActive = this.glowScale.value > 0.01
     const sea = this.seaUniform.value
     const clarity = waterClarity.value
     const hs = horizonState()
     const hsInvR = hs.invR
-    if (
-      cam.x === this.lastPlaceX && cam.y === this.lastPlaceY && cam.z === this.lastPlaceZ
-      && this.drawDistance === this.lastPlaceDrawDist
-      && sea === this.lastPlaceSea && glowActive === this.lastPlaceGlow && clarity === this.lastPlaceClarity
-      && hsInvR === this.lastPlaceInvR
-      && (hsInvR <= 0 || (hs.x === this.lastPlaceHsX && hs.z === this.lastPlaceHsZ && hs.eyeAngleMargin === this.lastPlaceEyeM && hs.seaHorizonAngle === this.lastPlaceSeaA))
-    ) return
+    const aboveSea = cam.y > sea + 1.5
+    const proj0 = this.camera.projectionMatrix.elements[0]
+    const hasFrustum = aboveSea && (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
+    const poseMoved = cam.x !== this.lastPlaceX || cam.y !== this.lastPlaceY || cam.z !== this.lastPlaceZ
+      || q.x !== this.lastCamQx || q.y !== this.lastCamQy || q.z !== this.lastCamQz || q.w !== this.lastCamQw
+    if (hasFrustum && poseMoved) {
+      this.camera.updateMatrixWorld()
+      this.lastCamQx = q.x; this.lastCamQy = q.y; this.lastCamQz = q.z; this.lastCamQw = q.w
+    }
+    const camInv = hasFrustum ? this.camera.matrixWorldInverse.elements : null
+    let changed = poseMoved
+      || proj0 !== this.lastProj0
+      || this.drawDistance !== this.lastPlaceDrawDist
+      || sea !== this.lastPlaceSea || glowActive !== this.lastPlaceGlow || clarity !== this.lastPlaceClarity
+      || hsInvR !== this.lastPlaceInvR
+      || (hsInvR > 0 && (hs.x !== this.lastPlaceHsX || hs.z !== this.lastPlaceHsZ || hs.eyeAngleMargin !== this.lastPlaceEyeM || hs.seaHorizonAngle !== this.lastPlaceSeaA))
+    if (!changed && camInv) {
+      for (let i = 0; i < 16; i++) {
+        if (camInv[i] !== this.lastCamMat[i]) { changed = true; break }
+      }
+    }
+    if (!changed) return
+    this.lastProj0 = proj0
     this.lastPlaceX = cam.x; this.lastPlaceY = cam.y; this.lastPlaceZ = cam.z
     this.lastPlaceDrawDist = this.drawDistance; this.lastPlaceSea = sea
     this.lastPlaceGlow = glowActive; this.lastPlaceClarity = clarity
     this.lastPlaceInvR = hsInvR; this.lastPlaceHsX = hs.x; this.lastPlaceHsZ = hs.z
     this.lastPlaceEyeM = hs.eyeAngleMargin; this.lastPlaceSeaA = hs.seaHorizonAngle
+    if (camInv) {
+      for (let i = 0; i < 16; i++) this.lastCamMat[i] = camInv[i]
+      this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const camX = cam.x, camZ = cam.z
     const hsR = hs.R
     const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
     const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hsR : 0
     const hsX = hs.x, hsZ = hs.z
     const drawDist = this.drawDistance
-    const aboveSea = cam.y > sea + 1.5
     const deepCutoffY = sea - Math.max(16, clarity * 1.6)
+    const inv2R = hsInvR > 0 ? 0.5 / hsR : 0
     const placed = this.placed
     for (let i = 0; i < placed.length; i++) {
       const p = placed[i]
       const site = p.site
       const dpx = site.x - camX, dpz = site.z - camZ
-      const wx = dpx <= halfSize && dpx >= -halfSize ? site.x : nearestImage(site.x, camX, size)
-      const wz = dpz <= halfSize && dpz >= -halfSize ? site.z : nearestImage(site.z, camZ, size)
+      const wx = dpx > halfSize || dpx < -halfSize ? site.x - size * Math.round(dpx * invSize) : site.x
+      const wz = dpz > halfSize || dpz < -halfSize ? site.z - size * Math.round(dpz * invSize) : site.z
       if (p.mesh.position.x !== wx || p.mesh.position.z !== wz || p.mesh.position.y !== site.y) {
-        p.mesh.position.set(wx, site.y, wz)
-        if (p.beam) p.beam.position.set(wx, site.y, wz)
+        p.mesh.position.set(wx, site.y, wz); p.mesh.updateMatrix()
+        if (p.beam) { p.beam.position.set(wx, site.y, wz); p.beam.updateMatrix() }
       }
       const dx = wx - camX, dz = wz - camZ
       const distSq = dx * dx + dz * dz
@@ -567,6 +645,13 @@ export class SunkenStructures implements System {
         }
         const hdx = wx - hsX, hdz = wz - hsZ
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) inRange = false
+      }
+      if (inRange && hasFrustum) {
+        const rad = Math.max(site.radius, p.height * 0.6)
+        const drop = hsInvR > 0 ? Math.min(hsR, (Math.sqrt(distSq) + rad) * (Math.sqrt(distSq) + rad) * inv2R) : 0
+        this.cullSphere.center.set(wx, site.y + p.height * 0.4 - drop * 0.5, wz)
+        this.cullSphere.radius = rad + drop * 0.5 + 16
+        if (!this.frustum.intersectsSphere(this.cullSphere)) inRange = false
       }
       const deepHidden = aboveSea && (site.y + p.height < deepCutoffY) && distSq > p.deepMaxSq
       p.mesh.visible = inRange && !deepHidden

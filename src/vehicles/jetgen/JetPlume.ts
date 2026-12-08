@@ -337,7 +337,15 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   })()
   // Shock diamonds and maglev rings: skip cos/pow/sqrt on outer sheath where bandMask == 0 (~50% of plume area),
   // on inactive cones, and skip 2x sqrt for ringHalo on rear cones (solid == 1) and night plumes (dayBoost == 0).
-  const bandMask: N = mix(hermite(along, 0.06, 1 / 0.14), float(1), port).mul(inner).mul(DIAMONDS.min(1))
+  const bandMask: N = Fn(() => {
+    const aW = float(1).toVar()
+    If(port.lessThan(0.999).and(along.lessThan(0.2)), () => {
+      const h = float(0).toVar()
+      If(along.greaterThan(0.06), () => { h.assign(hermite(along, 0.06, 1 / 0.14)) })
+      aW.assign(mix(h, float(1), port))
+    })
+    return aW.mul(inner).mul(DIAMONDS.min(1))
+  })()
   const bandPair: N = Fn(() => {
     const out = vec2(0, 0).toVar()
     const m = bandMask.toVar()
@@ -372,7 +380,16 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
     })
     return out
   })(rearView).toVar()
-  const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(astern.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH - 1)).mul(sheath))
+  const spread: N = Fn(() => {
+    const s = float(1).toVar()
+    If(sheath.greaterThan(0.001).and(beyond.greaterThan(0)), () => {
+      const span = full.mul(.25).add(1e-3).toVar()
+      const w = float(1).toVar()
+      If(beyond.lessThan(span), () => { w.assign(smoothstep(0, span, beyond)) })
+      s.assign(float(1).add(w.mul(astern.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH - 1)).mul(sheath)))
+    })
+    return s
+  })()
   // Under water the jet churns: its walls ripple, faster further out, never inside a deflector.
   // Skip atan + 2 sines when in air (sub == 0, ~98% of thruster frames) or cone is inactive.
   const churn: N = Fn(() => {
@@ -427,7 +444,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const pPos = push.max(0).toVar()
         If(pPos.greaterThan(0.001), () => {
           const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(float(.35).sub(jetPort.mul(.25))).add(1)
-          pushFactor.assign(float(1).add(pPos.mul(pulse)).add(push.min(0)).max(0))
+          // pPos > 0 implies push > 0 (min(push, 0) === 0) and pulse >= 0.65 > 0.
+          pushFactor.assign(float(1).add(pPos.mul(pulse)))
         })
         const power: N = strBright.mul(flicker).mul(pushFactor).toVar()
         const sheathHaloMul = float(1).toVar()
@@ -435,10 +453,19 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const l = lit.toVar()
         If(l.greaterThan(0.001), () => {
           const radius: N = offAxis.length().toVar()
-          const haloOut: N = float(1).sub(smoothstep(REAR_HALO_LIP, l.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH), radius)).toVar()
+          const haloOut = float(1).toVar()
+          If(radius.greaterThan(REAR_HALO_LIP), () => {
+            haloOut.assign(float(1).sub(smoothstep(REAR_HALO_LIP, l.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH), radius)))
+          })
           const haloSq: N = haloOut.mul(haloOut).toVar()
           sheathHaloMul.assign(mix(float(1), haloSq, l))
-          haloShapeVar.assign(hermite(radius, REAR_HALO_CLEAR, 1 / (REAR_HALO_LIP - REAR_HALO_CLEAR)).mul(haloSq).mul(hermite(facing, 0, 1 / 0.3)).mul(l))
+          If(radius.greaterThan(REAR_HALO_CLEAR), () => {
+            const radH = float(1).toVar()
+            If(radius.lessThan(REAR_HALO_LIP), () => { radH.assign(hermite(radius, REAR_HALO_CLEAR, 1 / (REAR_HALO_LIP - REAR_HALO_CLEAR))) })
+            const facH = float(1).toVar()
+            If(facing.lessThan(0.3), () => { facH.assign(hermite(facing, 0, 1 / 0.3)) })
+            haloShapeVar.assign(radH.mul(haloSq).mul(facH).mul(l))
+          })
         })
         const haloBase: N = haloShapeVar.mul(rv.x).mul(power)
         // Each sub-mesh is strictly core (sheath == 0) or outer sheath (sheath == 1): split into one branch
@@ -447,7 +474,12 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const flameRgb = vec3(0, 0, 0).toVar()
         const haloFade = float(0).toVar()
         If(sheath.lessThan(0.5), () => {
-          const root: N = float(1).sub(smoothstep(0, heat.mul(.3).add(.03), along)).toVar()
+          // Root glow spans [0, heat * 0.3 + 0.03] (<= 0.33): skip smoothstep division on back 67%+ of core plume.
+          const root = float(0).toVar()
+          const rootSpan = heat.mul(.3).add(.03).toVar()
+          If(along.lessThan(rootSpan), () => {
+            root.assign(float(1).sub(smoothstep(0, rootSpan, along)))
+          })
           const fade: N = oneMinusAlong.pow(mix(float(1.2), look4.x, port)).toVar()
           const bandCover: N = band.max(ringHalo.mul(.65).mul(dayBoostV.min(1)))
           alphaBase.assign(clamp(fade.mul(power).mul(facing.mul(.3).add(.6)).mul(coverScale), 0, .94).mul(solid.add(bandCover.mul(float(1).sub(solid)))))
@@ -483,16 +515,31 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const seed = cell.x.mul(12.9898).add(cell.y.mul(78.233)).add(portSeed.mul(37.7)).add(side.mul(5.3)).add(sheath.mul(2.1)).toVar()
         const b1 = fract(sin(seed).mul(43758.5453))
         const bubble = float(0).toVar()
-        // Skip 2x sin() hashes, length(), and 2x smoothstep() on ~55% of underwater jet cells with no bubble.
-        If(b1.greaterThan(float(1).sub(under.y.mul(.45))), () => {
+        // Skip 2x sin() hashes, sqrt(), div(), and 3x Hermite on empty cells, nozzle root, and outside bubble radius.
+        If(along.greaterThan(0.02).and(b1.greaterThan(float(1).sub(under.y.mul(.45)))), () => {
           const b2 = fract(sin(seed.add(1.7)).mul(24634.6345)).toVar(), b3 = fract(sin(seed.add(3.1)).mul(12345.678))
           const size = b2.mul(.16).add(.14).toVar()
-          const offset = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
-          const relOff = offset.div(size).toVar()
-          bubble.assign(invHermite(relOff, 0.72, 1 / 0.28).sub(invHermite(relOff, 0.3, 2.5).mul(.75)).max(0)
-            .mul(hermite(along, 0.02, 10)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
+          const dCell = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).toVar()
+          const dCellSq = dCell.dot(dCell).toVar()
+          If(dCellSq.lessThan(size.mul(size)), () => {
+            const relOff = dCellSq.sqrt().div(size).toVar()
+            // Outer rim (relOff > 0.72) and inner core (relOff < 0.7) never overlap: evaluate only the active Hermite.
+            const ring = float(1).toVar()
+            If(relOff.greaterThan(0.72), () => {
+              ring.assign(invHermite(relOff, 0.72, 1 / 0.28))
+            }).ElseIf(relOff.lessThan(0.7), () => {
+              If(relOff.lessThanEqual(0.3), () => { ring.assign(0.25) })
+                .Else(() => { ring.assign(float(1).sub(invHermite(relOff, 0.3, 2.5).mul(.75)).max(0)) })
+            })
+            const aRamp = float(1).toVar()
+            If(along.lessThan(0.12), () => { aRamp.assign(hermite(along, 0.02, 10)) })
+            bubble.assign(ring.mul(aRamp).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
+          })
         })
-        const ring = invHermite(along, 0, 1 / 0.07).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4)).toVar()
+        const ring = float(0).toVar()
+        If(along.lessThan(0.07), () => {
+          ring.assign(invHermite(along, 0, 1 / 0.07).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4)))
+        })
         const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
           .mul(mix(float(1), float(.6), sheath)).toVar()
         const waterLight: N = vec3(.8, .93, 1).mul(rim.mul(.22).add(streak.mul(.12)).mul(wake).mul(energy).add(bubble.mul(.9)))

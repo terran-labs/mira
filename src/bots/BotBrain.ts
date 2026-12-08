@@ -43,8 +43,9 @@ export function isSafeGround(terrain: BotTerrain, x: number, z: number): boolean
 function flatDistSq(ax: number, az: number, bx: number, bz: number, wrap?: number): number {
   let dx = bx - ax, dz = bz - az
   if (wrap) {
-    dx = nearestImage(bx, ax, wrap) - ax
-    dz = nearestImage(bz, az, wrap) - az
+    const half = wrap * 0.5
+    if (dx > half || dx < -half) dx = nearestImage(bx, ax, wrap) - ax
+    if (dz > half || dz < -half) dz = nearestImage(bz, az, wrap) - az
   }
   return dx * dx + dz * dz
 }
@@ -267,7 +268,11 @@ export class BotBrain implements System {
   private imageOf<T extends { x: number; y: number; z: number }>(p: T, ref: { x: number; z: number }, out = this.targetImage): { x: number; y: number; z: number } {
     const wrap = this.terrain.wrapSize
     if (!wrap) return p
-    out.x = nearestImage(p.x, ref.x, wrap); out.y = p.y; out.z = nearestImage(p.z, ref.z, wrap)
+    const half = wrap * 0.5
+    const dx = p.x - ref.x, dz = p.z - ref.z
+    out.x = dx <= half && dx >= -half ? p.x : nearestImage(p.x, ref.x, wrap)
+    out.y = p.y
+    out.z = dz <= half && dz >= -half ? p.z : nearestImage(p.z, ref.z, wrap)
     return out
   }
 
@@ -321,7 +326,7 @@ export class BotBrain implements System {
       const shore = this.shoreNear(here, here)
       if (shore) this.mind!.hold({ x: shore.x, y: here.y, z: shore.z }, 3, 15)
     }
-    this.liquidTime = afloat && this.slow() && Math.abs(input.y) > 0.1 ? this.liquidTime + dt : 0
+    this.liquidTime = afloat && Math.abs(input.y) > 0.1 && this.slow() ? this.liquidTime + dt : 0
     this.flippedTime = status.flipped && !this.vehicle.zorbed ? this.flippedTime + dt : 0
     // A rescue holds the bot's own recovery, but never for a bot that is lost.
     if (this.holdRecovery) { if (this.lost(here, groundY)) { this.rescue(); this.mind!.reset() } return }
@@ -725,18 +730,19 @@ export class BotBrain implements System {
     if (!this.target) return
     const here = cachedHere ?? this.vehicle.body.translation()
     const there = cachedTarget === this.target && cachedThere ? cachedThere : this.imageOf(this.target.body.translation(), here)
-    const r = this.vehicle.body.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    // Snapshot reads (bodyState.ts): neither this vehicle nor its target is moved during drive.
+    const r = this.vehicle.state.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
     this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
     this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     const dx = there.x - here.x, dz = there.z - here.z, distance = Math.sqrt(dx * dx + dz * dz)
-    const velocity = this.vehicle.body.linvel(), speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z)
+    const velocity = this.vehicle.state.linvel(), speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z)
     // Outside races, a playful bot trails its target like a duckling. Being tagged
     // does not silently change the player's following choice.
     const ducking = this.mind !== null && this.playful && !this.hunting && !this.raceGoal && canDrive
     if (ducking) this.duck.follow(this.target)
     this.duck.active = ducking
     let targetVelocity: { x: number; y: number; z: number } | undefined
-    const step = ducking ? this.duck.step(dt, here, there, p.playfulness.value, this.isStandable, targetVelocity = this.target.body.linvel(), speed) : null
+    const step = ducking ? this.duck.step(dt, here, there, p.playfulness.value, this.isStandable, targetVelocity = this.target.state.linvel(), speed) : null
     // On a road the duckling steers as the pursuit does: the road waypoints are tuned for
     // switchbacks and banks. The duck then only sets its speed, which is what keeps the line.
     // Off road it heads for its place on the leader's track (the pursuit would aim ahead of
@@ -774,7 +780,7 @@ export class BotBrain implements System {
         this.roam(dt, input, here); return
       }
     }
-    targetVelocity ??= this.target.body.linvel()
+    targetVelocity ??= this.target.state.linvel()
     const lead = Math.min(0.8, distance * (1 / 45)) * p.aggression.value
     let aimX = duck ? duck.x : there.x + targetVelocity.x * lead, aimZ = duck ? duck.z : there.z + targetVelocity.z * lead
     if (this.hunting) {
@@ -851,7 +857,8 @@ export class BotBrain implements System {
         continue
       }
       if (!peer.body.isValid()) { if (cachePeers) pc[i * 4] = 0; continue }
-      const pos = this.imageOf(peer.body.translation(), here, this.peerImage)
+      // The snapshot (bodyState.ts): every bot reads every peer each step, and nothing here moves them.
+      const pos = this.imageOf(peer.state.translation(), here, this.peerImage)
       if (cachePeers) { pc[i * 4] = 1; pc[i * 4 + 1] = pos.x; pc[i * 4 + 2] = pos.y; pc[i * 4 + 3] = pos.z }
       const px = here.x - pos.x, pz = here.z - pos.z
       const sepSq = px * px + pz * pz
@@ -878,14 +885,14 @@ export class BotBrain implements System {
           posX = pc[i * 4 + 1]; posY = pc[i * 4 + 2]; posZ = pc[i * 4 + 3]
         } else {
           if (peer === this.vehicle || !peer.body.isValid()) continue
-          const pos = peer === this.target ? there : this.imageOf(peer.body.translation(), here, this.peerImage)
+          const pos = peer === this.target ? there : this.imageOf(peer.state.translation(), here, this.peerImage)
           posX = pos.x; posY = pos.y; posZ = pos.z
         }
         const px = posX - here.x, pz = posZ - here.z
         const ahead = px * fx + pz * fz
         const side = Math.abs(px * fz - pz * fx)
         if (ahead <= 3 || ahead > 25 || side > 4 || Math.abs(posY - here.y) > 6) continue
-        const v = peer === this.target ? targetVelocity : peer.body.linvel(), along = Math.max(0, v.x * fx + v.z * fz)
+        const v = peer === this.target ? targetVelocity : peer.state.linvel(), along = Math.max(0, v.x * fx + v.z * fz)
         trafficLimit = Math.min(trafficLimit, Math.max(0, along + (ahead - 6 - speed * 0.7) * 0.8))
       }
     }

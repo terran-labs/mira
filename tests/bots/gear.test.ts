@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { emptyInput } from '../../src/core/Input'
 import { BotGearController, type BotGearHooks, type BotGearAction, type BotGearOption } from '../../src/bots/gear'
+/** A stand-in vehicle's body, and its snapshot (Vehicle.state) reading the same body, as a real Vehicle has. */
+const withState = <B extends object>(body: B) => ({ body, state: body })
 
 function setup(kind: BotGearOption['id'] = 'pester') {
   let valid = true, allowed = true, clear = true, safe = true
-  const vehicle = { id: 'bot-0', kind: 'buggy', body: { isValid: () => true, translation: () => ({ x: 0, y: 0, z: 0 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }), linvel: () => ({ x: 0, y: 0, z: -5 }) } } as unknown as Vehicle
+  const vehicle = { id: 'bot-0', kind: 'buggy', ...withState({ isValid: () => true, translation: () => ({ x: 0, y: 0, z: 0 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }), linvel: () => ({ x: 0, y: 0, z: -5 }) }) } as unknown as Vehicle
   const target = { body: { isValid: () => valid, translation: () => ({ x: 0, y: 0, z: -20 }) } } as unknown as Vehicle
   const actions: BotGearAction[] = []
   let threats: ReturnType<BotGearHooks['threats']> = []
@@ -26,7 +28,7 @@ function setup(kind: BotGearOption['id'] = 'pester') {
 describe('bot gear decisions', () => {
   it('picks Plasma Thunder against a target flying above it, when Thunder is in range', () => {
     // A jet 20 m up and 60 m ahead, inside a 30 degree cone; Grapple and Thunder both reach.
-    const vehicle = { id: 'bot-1', kind: 'buggy', body: { isValid: () => true, translation: () => ({ x: 0, y: 0, z: 0 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }), linvel: () => ({ x: 0, y: 0, z: -5 }) } } as unknown as Vehicle
+    const vehicle = { id: 'bot-1', kind: 'buggy', ...withState({ isValid: () => true, translation: () => ({ x: 0, y: 0, z: 0 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }), linvel: () => ({ x: 0, y: 0, z: -5 }) }) } as unknown as Vehicle
     const jet = { body: { isValid: () => true, translation: () => ({ x: 0, y: 20, z: -60 }) } } as unknown as Vehicle
     const actions: BotGearAction[] = []
     const controller = new BotGearController(vehicle, () => 128, () => true, () => true)

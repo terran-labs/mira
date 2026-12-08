@@ -10,6 +10,7 @@ import { vehicleNightAmount } from '../vehicles/skins/nightReadability'
 import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
+import { readInstancedHeights } from '../world/water/heightEnvelope'
 import { sharedLook, warmGear } from './warm'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -73,7 +74,6 @@ export class RingEdges {
   readonly beyond: THREE.InstancedMesh
   private readonly look: THREE.InstancedBufferAttribute
   private next = 0
-  private warming = 0
   private wasLive = false
   private prevHigh = 0
   private readonly unwarm: () => void
@@ -89,7 +89,7 @@ export class RingEdges {
     const makeMat = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: half === 'far' ? 'gear ring edge beyond water' : 'gear ring edge',
-        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       })
       m.blending = THREE.CustomBlending
       m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor
@@ -107,10 +107,14 @@ export class RingEdges {
           const outer = look.y.add(halfW).toVar()
           const inner = max(float(0), look.y.sub(halfW)).toVar()
           If(rSq.lessThan(outer.mul(outer)).and(rSq.greaterThan(inner.mul(inner))), () => {
-            const d = abs(rSq.sqrt().sub(look.y)).toVar()
-            If(d.lessThan(halfW), () => {
-              const band = float(1).sub(d.div(halfW)).pow(0.7)
-              out.assign(band.mul(fade).mul(EDGE_ALPHA).mul(waterHalfWeight(positionWorld, half)))
+            // Check waterHalfWeight before sqrt/div/pow(0.7) so inactive water half skips all band shaping.
+            const w = waterHalfWeight(positionWorld, half).toVar()
+            If(w.greaterThan(0.001), () => {
+              const d = abs(rSq.sqrt().sub(look.y)).toVar()
+              If(d.lessThan(halfW), () => {
+                const band = float(1).sub(d.div(halfW)).pow(0.7)
+                out.assign(band.mul(fade).mul(EDGE_ALPHA).mul(w))
+              })
             })
           })
         })
@@ -127,9 +131,16 @@ export class RingEdges {
     for (let i = 0; i < EDGE_SLOTS; i++) this.mesh.setMatrixAt(i, this.hidden)
     this.beyond = new THREE.InstancedMesh(geometry, makeMat('far'), EDGE_SLOTS)
     this.beyond.instanceMatrix = this.mesh.instanceMatrix
-    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 3)
+    // The far half draws only while a ring reaches past the sea from the camera's side: the
+    // edge is chosen per fragment by unbent world position, inside each ring's quad.
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 3, undefined, {
+      read: out => readInstancedHeights(this.mesh, this.prevHigh, out),
+    })
     game.scene.add(this.mesh)
-    this.unwarm = warmGear(game, [], () => { this.warming = 2 }, () => [this.mesh])
+    // The gear warm-up draws this batch, empty or not, while it is armed (warm.ts exposeBatch).
+    // A frame counter of its own here used to drain only in commit, which no owner calls while
+    // idle, so the empty batch and its far half drew for the rest of the session.
+    this.unwarm = warmGear(game, [], undefined, () => [this.mesh])
   }
 
   /** A range of `n` slots for one owner, taken once; its first index. */
@@ -151,9 +162,8 @@ export class RingEdges {
     const arr = this.look.array as Float32Array
     let high = 0
     for (let i = 0; i < EDGE_SLOTS; i++) if (arr[i * 4] > 0) high = i + 1
-    const live = high > 0 || this.warming > 0
+    const live = high > 0
     this.mesh.visible = live
-    if (this.warming > 0) this.warming--
     if (!live && !this.wasLive) return
     const uploadCount = Math.max(1, high, this.prevHigh)
     this.prevHigh = high
@@ -219,7 +229,7 @@ export class ImpactPulses {
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: (kind === 'glow' ? 'gear impact light' : 'gear impact ring') + (half === 'far' ? ' beyond water' : ''),
-        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       })
       const sw: N = shapeFor(half)
       m.colorNode = sw.mul(hotExposureNode())

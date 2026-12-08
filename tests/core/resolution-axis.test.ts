@@ -34,7 +34,7 @@ describe('the resolution axis', () => {
       expect(g.settings.post).toBe(0); expect(g.easing).toBe(false); expect(g.boosted).toBe(false)
     }
     // Phones and tablets stop at 1.5; desktops at 2.
-    expect(defaultMaxPixelRatio('phone')).toBe(1.5); expect(defaultMaxPixelRatio('desktop')).toBe(2)
+    expect(defaultMaxPixelRatio('phone')).toBe(1); expect(defaultMaxPixelRatio('desktop')).toBe(2)
   })
   it('climbs resolution above the level\'s ratio with headroom, up to the ceiling, and never past the display', () => {
     const g = new QualityGovernor({ level: 2, ceiling: 2, devicePixelRatio: 3, maxRatio: 1.5 })

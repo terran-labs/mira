@@ -66,12 +66,12 @@ export class GroundGlow {
           name: half === 'far' ? 'firework ground glow beyond water' : 'firework ground glow',
           transparent: true, depthWrite: false, blending: T.AdditiveBlending,
         })
-        // Skip 10-wave-sine waterHalfWeight, sqrt(), and pow(2.2) on the 21.5% outer disc corners (r >= 1) and inactive water half.
+        // Skip 10-wave-sine waterHalfWeight, sqrt(), and pow(2.2) on faded slots, the 21.5% outer disc corners (r >= 1), and inactive water half.
         const shape: N = Fn(() => {
           const out = float(0).toVar()
           const p: N = uv().mul(2).sub(1).toVar()
           const rSq: N = p.dot(p).toVar()
-          If(rSq.lessThan(1.0), () => {
+          If(fade.greaterThan(0.001).and(rSq.lessThan(1.0)), () => {
             const w = waterHalfWeight(positionWorld, half).toVar()
             If(w.greaterThan(0.001), () => {
               out.assign(float(1).sub(rSq.sqrt()).pow(2.2).mul(w))
@@ -79,7 +79,8 @@ export class GroundGlow {
           })
           return out
         })().toVar()
-        material.colorNode = (litTint as N).mul(hotExposureNode()).mul(shape)
+        const vGlowCol: N = (litTint as N).mul(hotExposureNode()).toVarying(half === 'far' ? 'vFwGlowFarCol' : 'vFwGlowNearCol')
+        material.colorNode = vGlowCol.mul(shape)
         material.opacityNode = shape.mul(fade)
         material.fog = false
         material.polygonOffset = true; material.polygonOffsetFactor = -2; material.polygonOffsetUnits = -2
@@ -143,7 +144,13 @@ export class GroundGlow {
 
   update(dt: number): void {
     this.clock += Math.min(0.1, dt)
-    if (this.clock > this.maxEnd && !this.anyVisible) return
+    if (this.clock > this.maxEnd && !this.anyVisible) {
+      // Idle: every slot's fade is 0, so none may draw. The gear warm-up shows them for its warm
+      // draws and puts back what it found; a slot it found shown by another warm draw (and so put
+      // back shown) would otherwise draw nothing, in every pass, until the next firework.
+      for (let i = 0; i < this.slots.length; i++) if (this.slots[i].mesh.visible) this.slots[i].mesh.visible = false
+      return
+    }
     let visible = false
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i]

@@ -107,7 +107,7 @@ class YoinkLook {
     const first = this.edges.look.take(WAVES)
     for (let i = 0; i < WAVES; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        name: 'gear yoink wave', color: new THREE.Color(...BEAM_RGB), transparent: true, opacity: 0.8, side: THREE.DoubleSide,
+        name: 'gear yoink wave', color: new THREE.Color(...BEAM_RGB), transparent: true, opacity: 0.8, side: THREE.DoubleSide, forceSinglePass: true,
         blending: THREE.AdditiveBlending, depthWrite: false,
       })
       this.waves.push({ mesh: new THREE.Mesh(this.waveGeo, mat), mat, age: 0, busy: false, slot: first + i })

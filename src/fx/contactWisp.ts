@@ -60,10 +60,14 @@ export const contactWispSprite: Sprite = (p, seed, age, _octaves, life = float(0
     const qy = qv.y
     If(qy.greaterThan(0).and(qy.lessThan(1)).and(qv.x.abs().lessThan(1.3)), () => {
       // Nothing above the wisp's top or below its root: the envelope is zero there already, and this
-      // keeps the noise outside it from leaking through the haze. (0.04 < 0.5 => single smoothstep on min).
-      const inside = hermite(qy.min(float(1).sub(qy)), 0, 25)
-      // It swells in and sinks back slowly, as the surface gases do; the batch adds its own short fade.
-      const breath = hermite(life, 0, 4).mul(invHermite(life, 1, 1 / 0.45))
+      // keeps the noise outside it from leaking through the haze. (0.04 < 0.5 => skip Hermite across middle 92% of height).
+      const qyEdge = qy.min(float(1).sub(qy)).toVar()
+      const inside = float(1).toVar()
+      If(qyEdge.lessThan(0.04), () => { inside.assign(hermite(qyEdge, 0, 25)) })
+      // It swells in [0, 0.25] and sinks back [0.55, 1.0]: non-overlapping ranges skip both Hermites across middle 30%.
+      const breath = float(1).toVar()
+      If(life.lessThan(0.25), () => { breath.assign(hermite(life, 0, 4)) })
+        .ElseIf(life.greaterThan(0.55), () => { breath.assign(invHermite(life, 1, 1 / 0.45)) })
       const str = breath.mul(inside).toVar()
       // Skip multi-octave flameWisp FBM and wispOutput whenever combined strength is below wispOutput's 0.001 gate.
       If(str.greaterThan(0.001), () => {

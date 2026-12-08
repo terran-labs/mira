@@ -103,15 +103,20 @@ export function groundSeenThroughWaterNode(): N {
         waterPath.assign(distance.min(toSurface))
       })
       const kept = exp(waterPath.mul(ext).negate()).toVar()
-      const kt = kept.mul(10).clamp(0, 1).toVar()
-      const within = kept.mul(kt.mul(kt).mul(float(3).sub(kt.mul(2)))).toVar()
+      // Only the last tenth of visibility (kept < 0.1) eases out; closer marks skip Hermite + multiply.
+      const within = kept.toVar()
+      If(kept.lessThan(0.1), () => {
+        const kt = kept.mul(10).toVar()
+        within.assign(kept.mul(kt.mul(kt).mul(float(3).sub(kt.mul(2)))))
+      })
       If(under.greaterThanEqual(0.999), () => {
         out.assign(within)
       }).Else(() => {
         const above = float(1).toVar()
         If(belowRaw.greaterThan(0.001), () => {
           const below = belowRaw.min(1e3)
-          const absY = viewY.abs().div(distance.max(1e-5))
+          // viewY is already d.y * invDist (unit sight-line Y); reuse directly instead of dividing by distance again.
+          const absY = viewY.abs()
           const column = below.mul(float(1.9).sub(absY.mul(0.6)))
           above.assign(exp(column.mul(colLoss.mul(COLUMN_SCATTER)).negate()))
         })

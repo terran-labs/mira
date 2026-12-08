@@ -64,6 +64,8 @@ import { Volcanics } from './volcanics'
 export interface SeamVehicle {
   body: RAPIER.RigidBody
   shiftBy(dx: number, dz: number): void
+  /** The body's snapshot (Vehicle.state, bodyState.ts), read instead of the body where present. */
+  state?: { translation(): { readonly x: number; readonly y: number; readonly z: number } }
 }
 
 export interface SeamFollowers {
@@ -399,7 +401,7 @@ export class ProceduralTerrain implements Terrain {
     for (let i = 0; i < others.length; i++) {
       const v = others[i]
       if (v === f.player || !v.body.isValid()) continue
-      const t = v.body.translation()
+      const t = v.state ? v.state.translation() : v.body.translation()
       const dxo = t.x - px
       const dzo = t.z - pz
       const ox = dxo >= -half && dxo < half ? 0 : nearestImage(t.x, px, size) - t.x

@@ -98,8 +98,15 @@ export interface SkipContact {
 /** Force per unit of the hull's whole mass, and the lift over weight it came from (0 when none). */
 export interface SkipForce { x: number; y: number; z: number; q: number; /** The friction part of it, along the surface. */ fx?: number; fy?: number; fz?: number }
 
+const RAD2DEG = 180 / Math.PI
+const DEG2RAD = Math.PI / 180
+const INV_SKIP_ANGLE_FADE = 1 / SKIP_ANGLE_FADE
+const SIN_BOW_PITCH_LIMIT = Math.sin(0.14)
 let lastKeepVal = -1
 let lastKeepZeta = 0
+let lastAngleVal = Number.NaN
+let lastTanLo = 0
+let lastTanHi = Infinity
 
 /** The planing lift at one contact, per unit of the hull's mass. Writes into and returns `out`. */
 export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
@@ -113,20 +120,40 @@ export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
   const minLo = min * (1 - SKIP_MIN_FADE)
   if (min > 0 && vtSq <= minLo * minLo) return out
   const vt = Math.sqrt(vtSq)
-  const fast = min > 0 ? THREE.MathUtils.smoothstep(vt, minLo, min) : 1
-  if (!(fast > 0)) return out
+  let fast = 1
+  if (min > 0 && vt < min) {
+    const tf = (vt - minLo) / (min - minLo)
+    fast = tf * tf * (3 - 2 * tf)
+    if (!(fast > 0)) return out
+  }
   // Only a hull moving into the water at a shallow angle planes; rising out, it is the same lift.
-  const flat = un < 0
-    ? 1 - THREE.MathUtils.smoothstep(Math.atan2(-un, vt) * THREE.MathUtils.RAD2DEG, skipAngle.value, skipAngle.value + SKIP_ANGLE_FADE)
-    : 1
+  let flat = 1
+  if (un < 0) {
+    const angLim = skipAngle.value
+    if (angLim !== lastAngleVal) {
+      lastAngleVal = angLim
+      lastTanLo = angLim <= 0 ? 0 : (angLim >= 90 ? Infinity : Math.tan(angLim * DEG2RAD))
+      const hiDeg = angLim + SKIP_ANGLE_FADE
+      lastTanHi = hiDeg <= 0 ? 0 : (hiDeg >= 90 ? Infinity : Math.tan(hiDeg * DEG2RAD))
+    }
+    const negUn = -un
+    if (negUn >= vt * lastTanHi) return out
+    if (negUn > vt * lastTanLo) {
+      const deg = Math.atan2(negUn, vt) * RAD2DEG
+      const ta = (deg - angLim) * INV_SKIP_ANGLE_FADE
+      if (ta >= 1) return out
+      if (ta > 0) flat = 1 - ta * ta * (3 - 2 * ta)
+    }
+  }
   const ratio = Math.min(SKIP_MAX_RATIO, vt / c.planing)
   const q = ratio * ratio * fast * flat
   if (!(q > 0)) return out
-  const wet = Math.min(1, c.wet)
+  const wet = c.wet < 1 ? c.wet : 1
   const lift = c.g * q * wet * c.share
   // Damping of the spring (lift grows by g q share over `full` of depth) for the chosen
   // restitution: a spring-damper keeps exp(-zeta pi / sqrt(1 - zeta^2)) of its speed.
-  const keepArg = THREE.MathUtils.clamp(skipKeep.value * (c.keep ?? 1), 0.01, 0.99)
+  const rawKeep = skipKeep.value * (c.keep ?? 1)
+  const keepArg = rawKeep < 0.01 ? 0.01 : (rawKeep > 0.99 ? 0.99 : rawKeep)
   let zeta: number
   if (keepArg === lastKeepVal) {
     zeta = lastKeepZeta
@@ -166,14 +193,25 @@ export const skipShare = (q: number): number => q > 0 && Number.isFinite(q) ? q 
  * half times. A paddling hull's little planing lift leaves today's wallowing, turning and stopping
  * as they were.
  */
-export const hullGiveWay = (q: number): number => skipShare(q) * THREE.MathUtils.smoothstep(q, 0.5, 1.5)
+export const hullGiveWay = (q: number): number => {
+  if (!(q > 0.5) || !Number.isFinite(q)) return 0
+  const share = q / (1 + q)
+  if (q >= 1.5) return share
+  const t = q - 0.5
+  return share * t * t * (3 - 2 * t)
+}
 
 /**
  * How much a hull's coasting plough gives way to its planing lift: wholly while the lift carries
  * the hull's weight, and back in full by a quarter of it. The plough is the water winning once a
  * hull stops trying; a hull still on its planing lift has not stopped.
  */
-export const ploughGiveWay = (q: number): number => q > 0 && Number.isFinite(q) ? THREE.MathUtils.smoothstep(q, 0.25, 1) : 0
+export const ploughGiveWay = (q: number): number => {
+  if (!(q > 0.25) || !Number.isFinite(q)) return 0
+  if (q >= 1) return 1
+  const t = (q - 0.25) * (4 / 3)
+  return t * t * (3 - 2 * t)
+}
 
 /** Surface normal from the surface's slope (rise per metre along x and z). */
 export function surfaceNormal(slopeX: number, slopeZ: number, out: { x: number; y: number; z: number }): { x: number; y: number; z: number } {
@@ -484,7 +522,17 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     // point goes from SKIP_UNDER[0] to SKIP_UNDER[1] below the surface: past where a floating
     // hull's bottom sits, until the hull itself is under (the old planing term faded within a
     // metre below the hull's middle).
-    const surfaceShare = atSurface ?? 1 - THREE.MathUtils.smoothstep(depth, SKIP_UNDER[0], SKIP_UNDER[1])
+    let surfaceShare: number
+    if (atSurface !== undefined) {
+      surfaceShare = atSurface
+    } else if (depth >= SKIP_UNDER[1]) {
+      continue
+    } else if (depth <= SKIP_UNDER[0]) {
+      surfaceShare = 1
+    } else {
+      const tu = (depth - SKIP_UNDER[0]) / (SKIP_UNDER[1] - SKIP_UNDER[0])
+      surfaceShare = 1 - tu * tu * (3 - 2 * tu)
+    }
     if (!(surfaceShare > 0)) continue
     contact.wet = Math.min(1, depth * INV_SKIP_FULL_DEPTH) * surfaceShare
     flow.x = flow.z = 0
@@ -566,20 +614,21 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     // hull, so a skipping hull leaves each contact about level instead of tumbling (the hull's
     // own righting needs it wet, and planing it is mostly not). Damping only: it never spins it.
     const w = ang ?? body.angvel(), I = body.principalInertia()
-    const steadyBlend = THREE.MathUtils.smoothstep(most, 0.5, 1.5)
+    let steadyBlend = 0
+    if (most >= 1.5) steadyBlend = 1
+    else if (most > 0.5) { const ts = most - 0.5; steadyBlend = ts * ts * (3 - 2 * ts) }
     // Only when the lift is carrying the hull (a skip or a plane), not a paddling hull's little lift.
     // A tyred hull's own, much lower (`water.buggy.skipSteady`): each tyre's strike rocks it.
     const k = (tyres ? wheelSkipSteady.value : SKIP_STEADY) * steadyBlend * (I.x + I.z) * 0.5
     if (Number.isFinite(k + w.x + w.z) && k > 0) {
       netTx += -w.x * k; netTz += -w.z * k
     }
-    if (!tyres && bowPitch > 0 && totalPushN > 0) {
-      const nosePitch = Math.asin(THREE.MathUtils.clamp(-bzY, -1, 1))
-      if (nosePitch < 0.14) {
-        const tauMag = bowPitch * steadyBlend * Math.min(0.35, 0.14 - nosePitch) * I.x * 18
-        if (Number.isFinite(tauMag) && tauMag > 0) {
-          netTx += tyreAxle.x * tauMag; netTy += tyreAxle.y * tauMag; netTz += tyreAxle.z * tauMag
-        }
+    if (!tyres && bowPitch > 0 && totalPushN > 0 && steadyBlend > 0 && -bzY < SIN_BOW_PITCH_LIMIT) {
+      const clampedY = -bzY < -1 ? -1 : -bzY
+      const nosePitch = Math.asin(clampedY)
+      const tauMag = bowPitch * steadyBlend * Math.min(0.35, 0.14 - nosePitch) * I.x * 18
+      if (Number.isFinite(tauMag) && tauMag > 0) {
+        netTx += tyreAxle.x * tauMag; netTy += tyreAxle.y * tauMag; netTz += tyreAxle.z * tauMag
       }
     }
     if (keel && totalPushN > 0) {
@@ -707,7 +756,10 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
     const spSq = vc.x * vc.x + vc.z * vc.z
     const lo = 0.75 * planing, hi = 1.25 * planing
     if (spSq >= hi * hi) slow = 0
-    else if (spSq > lo * lo) slow = 1 - THREE.MathUtils.smoothstep(Math.sqrt(spSq), lo, hi)
+    else if (spSq > lo * lo) {
+      const ts = (Math.sqrt(spSq) - lo) / (hi - lo)
+      slow = 1 - ts * ts * (3 - 2 * ts)
+    }
   }
   const step = Math.max(dt, 1e-3)
   const k = Math.min(0.5 / step, wetGripWallow.value * (1 - hullGiveWay(skipping)) * slow)
@@ -741,8 +793,9 @@ export function applyWetGrip(body: SkipBody & { addForceAtPoint(f: { x: number; 
     const surface = waterAt(terrain, bx, bz)
     if (!Number.isFinite(surface)) continue
     // Wet from the tyre's bottom up to its hub, then wholly.
-    const wet = THREE.MathUtils.clamp((surface - by) * invRadius, 0, 1)
-    if (!(wet > 0)) continue
+    const rawWet = (surface - by) * invRadius
+    if (!(rawWet > 0)) continue
+    const wet = rawWet < 1 ? rawWet : 1
     if (!wetInit) {
       wetInit = true
       const mass = known?.mass ?? body.mass()

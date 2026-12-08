@@ -46,7 +46,8 @@ import {
 } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
 import { createVehicle, type VehicleKind } from '../vehicles'
-import type { Vehicle, VehicleObjectEvents } from '../vehicles/Vehicle'
+import { VehicleHidden, type Vehicle, type VehicleObjectEvents } from '../vehicles/Vehicle'
+import { RoundCull } from '../vehicles/roundCull'
 import type { Terrain } from '../world/Terrain'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
 import { BotGear, botGearOptions } from '../weapons/BotGear'
@@ -309,6 +310,9 @@ const BOT_HOLD_AFTER_HIT = 2.5
 /** Seconds between two bots' shots at the same target: they take turns, never all at once. */
 const BOT_STAGGER = 1.5
 
+/** The threats answer when no Pester is out (BotGearHooks.threats); shared, never written. */
+const NO_THREATS: readonly never[] = []
+
 export class NetClient implements System {
   readonly clock = new ServerClock()
   private readonly raceBridge: RaceBridge
@@ -340,6 +344,8 @@ export class NetClient implements System {
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
   readonly pesters: Pesters
+  /** Which remote vehicles a round world lets this frame skip (roundCull.ts). */
+  private readonly remoteCull = new RoundCull()
   /** Remote players and remote bots, by id. */
   readonly remotes = new Map<number, RemotePlayer>()
   /** New remotes are compiled before they show, people first and bots one at a time (arrivals.ts). */
@@ -1296,6 +1302,11 @@ export class NetClient implements System {
     if (this.remotes.size > 0) {
       const here = this.ctx.player.body.translation()
       for (const r of this.remotes.values()) r.reimage(here)
+      // Round world: other players and bots simulated elsewhere behind the camera or over the
+      // horizon are not drawn (roundCull.ts), as the bots this client simulates are not. Through
+      // the cull reason only, so an arrival's concealment is never undone here.
+      this.remoteCull.begin(this.ctx.game.camera)
+      for (const r of this.remotes.values()) r.vehicle.setHidden(VehicleHidden.cull, this.remoteCull.hidden(r.vehicle.object.position))
     }
     this.placeHill()
     this.syncBotMatch()
@@ -1455,6 +1466,9 @@ export class NetClient implements System {
       return null
     },
     threats: vehicle => {
+      // Asked for every bot every physics tick, and there is usually no Pester out: answer that
+      // before the body lookup, the Rapier read and the list it would build.
+      if (!this.pesters.hasLive()) return NO_THREATS
       const id = this.vehicleIdOfBody(vehicle.body.handle)
       const p = vehicle.body.translation()
       return this.pesters.list().filter(o => o.to === id).map(o => ({
@@ -1636,12 +1650,12 @@ export class NetClient implements System {
    * For `audio.setVehicles(() => net.audibleVehicles())`.
    * The returned array is reused between calls.
    */
+  private readonly collectAudible = (r: RemotePlayer, id: number): void => { if (this.shown(id)) this.audible.push(r.vehicle) }
   audibleVehicles(): readonly Vehicle[] {
     const into = this.audible
     into.length = 0
-    for (const [id, r] of this.remotes) {
-      if (this.shown(id)) into.push(r.vehicle)
-    }
+    // forEach, not for-of with destructuring: several systems ask every frame, and each entry was an array.
+    this.remotes.forEach(this.collectAudible)
     if (this.bots && !this.bots.remote) {
       const own = this.bots.vehicles
       const world = this.ctx.game.world
@@ -1942,16 +1956,24 @@ export class NetClient implements System {
       }
       r.touching = touching
     }
-    // On the host, our own bots against each other: only we can see that contact. Reported for
-    // the rammer bot, edge-triggered per pair, and only to a room that understands it (an older
-    // room would credit our own player).
+    // On the host, our own bots against each other and against our player: share one live-bot list.
     if (this.isHost && this.bots) {
-      const live = liveBots(this.bots.vehicles, this.ctx.game.world).map(([id, v]) => { const l = v.body.linvel(); return [id, v, Math.sqrt(l.x * l.x + l.z * l.z)] as const })
-      for (const r of this.botRams.step(now, live, (a, b) => this.touching(a, b))) this.send({ type: 'ram', other: r.other, bot: r.bot })
-    }
-    // On the host, our own player against our own bots: both are simulated here.
-    if (this.isHost && this.bots) {
-      liveBots(this.bots.vehicles, this.ctx.game.world).forEach(([id, bot]) => {
+      const live = liveBots(this.bots.vehicles, this.ctx.game.world)
+      if (this.botRams.enabled && live.length > 1) {
+        const entries = this.botRamEntries
+        entries.length = live.length
+        for (let i = 0; i < live.length; i++) {
+          const [id, v] = live[i]
+          const l = v.state.linvel()
+          const speed = Math.sqrt(l.x * l.x + l.z * l.z)
+          const row = entries[i]
+          if (row) { row[0] = id; row[1] = v; row[2] = speed }
+          else entries[i] = [id, v, speed]
+        }
+        for (const r of this.botRams.step(now, entries, this.touchingBound)) this.send({ type: 'ram', other: r.other, bot: r.bot })
+      }
+      for (let i = 0; i < live.length; i++) {
+        const [id, bot] = live[i]
         const touching = this.touching(this.ctx.player, bot)
         if (touching) this.ctx.audio?.vehicleRub?.(bot)
         const key = bot as Vehicle & { __netTouching?: boolean; __netRamAt?: number }
@@ -1960,12 +1982,19 @@ export class NetClient implements System {
           this.onContact(id, bot)
         }
         key.__netTouching = touching
-      })
+      }
     }
   }
 
+  private readonly botRamEntries: [number, Vehicle, number][] = []
+  private readonly touchingBound = (a: Vehicle, b: Vehicle) => this.touching(a, b)
+
   private touching(a: Vehicle, b: Vehicle): boolean {
     if (materializing(a) || materializing(b)) return false
+    const ap = a.object.position, bp = b.object.position
+    const dx = ap.x - bp.x, dy = ap.y - bp.y, dz = ap.z - bp.z
+    // Largest vehicle/Zorb bounding radius is < 5 m; even at 100 m/s a 1/60 s step is 1.7 m.
+    if (dx * dx + dy * dy + dz * dz > 225) return false
     const world = this.ctx.game.world
     let touching = false
     for (let i = 0; i < a.body.numColliders() && !touching; i++) {

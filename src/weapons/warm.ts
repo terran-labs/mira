@@ -18,7 +18,7 @@
 import * as THREE from 'three/webgpu'
 import type { CoveredWarm, Game, System } from '../core/Game'
 import { coverPose } from '../core/coveredFleet'
-import { mayHaveWaterSplit } from '../world/water/sideOfSurface'
+import { holdWaterHalves, mayHaveWaterSplit } from '../world/water/sideOfSurface'
 
 /** Proxies sit at the camera, this small: inside the near plane, so nothing is rasterised. */
 const SCALE = 1e-3
@@ -116,6 +116,7 @@ class GearWarm implements System {
   private draw(looks: Iterable<GearLook>, draw: (parts: THREE.Object3D[]) => void): void {
     const attached: THREE.Group[] = []
     const exposed: ExposedBatch[] = []
+    holdWaterHalves(true)
     try {
       for (const look of looks) {
         if (look.group.children.length) {
@@ -127,6 +128,7 @@ class GearWarm implements System {
       }
       draw([...attached, ...exposed.map(record => record.mesh)])
     } finally {
+      holdWaterHalves(false)
       restoreExposed(exposed)
       for (const group of attached) group.removeFromParent()
     }

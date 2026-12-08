@@ -78,7 +78,7 @@ export class BotGearController {
     dt = Math.max(0, Math.min(dt, 0.1))
     this.wait = Math.max(0, this.wait - dt)
     if (!this.vehicle.body.isValid()) { this.cancel(); return }
-    this.rotation.copy(this.vehicle.body.rotation())
+    this.rotation.copy(this.vehicle.state.rotation())
     this.forward.set(0, 0, -1).applyQuaternion(this.rotation)
     if (mayDrive) this.avoid(dt, input)
     else { this.dodge = 0; this.threatId = null; this.threatTime = 0 }
@@ -146,7 +146,8 @@ export class BotGearController {
   private avoid(dt: number, input: InputState) {
     // Wheel steering only. Aircraft use pitch/throttle on these axes and need their pilot.
     if (this.vehicle.kind === 'jet' || this.vehicle.kind === 'hovercraft') return
-    const here = this.vehicle.body.translation(), velocity = this.vehicle.body.linvel(), wrap = this.wrapSize()
+    // Snapshot reads (bodyState.ts): used here, before anything can move this vehicle.
+    const here = this.vehicle.state.translation(), velocity = this.vehicle.state.linvel(), wrap = this.wrapSize()
     let closestSq = 900, threat: ReturnType<BotGearHooks['threats']>[number] | null = null
     const threats = this.hooks!.threats(this.vehicle)
     for (let i = 0; i < threats.length; i++) {

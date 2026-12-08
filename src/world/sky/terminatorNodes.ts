@@ -68,21 +68,53 @@ const sunKeys: N = (uniformArray(keyValues, 'vec3') as N).setGroup(renderGroup).
 /** True while sky.orbitalTerminator is on (and sky.planetaryAtmo with it). */
 export const terminatorOn: N = terminatorU.frame.w.greaterThan(0.5)
 
-/** terminator.softenedHeight. */
-const softened = (h: N): N => h.mul(mix(terminatorU.shape.x as N, float(1) as N, hermite(abs(h), 0.2, 1 / 0.3) as N))
-/** terminator.nearWeight against the camera's own sun height. */
-const near = (h: N): N => invHermite(abs(h.sub(terminatorU.shape.y)), 0, 1 / NEAR_BAND)
+/** terminator.softenedHeight: skip Hermite and mix for |h| <= 0.2 and |h| >= 0.5. */
+const softenedFn = Fn(([hv, invSoft]: [N, N]) => {
+  const out = float(hv).toVar()
+  const ah = abs(hv).toVar()
+  If(ah.lessThan(0.5), () => {
+    If(ah.lessThanEqual(0.2), () => { out.assign(hv.mul(invSoft)) })
+      .Else(() => { out.assign(hv.mul(mix(invSoft as N, float(1) as N, hermite(ah, 0.2, 1 / 0.3) as N))) })
+  })
+  return out
+}, { hv: 'float', invSoft: 'float', return: 'float' })
+const softened = (h: N): N => softenedFn(h, terminatorU.shape.x)
+
+/** terminator.nearWeight against the camera's own sun height: skip Hermite beyond NEAR_BAND. */
+const nearFn = Fn(([hv, camSunY]: [N, N]) => {
+  const out = float(0).toVar()
+  const dh = abs(hv.sub(camSunY)).toVar()
+  If(dh.lessThan(NEAR_BAND), () => { out.assign(invHermite(dh, 0, 1 / NEAR_BAND)) })
+  return out
+}, { hv: 'float', camSunY: 'float', return: 'float' })
+const near = (h: N): N => nearFn(h, terminatorU.shape.y)
+
+const flatFrameFn = Fn(([worldXZ, frameVec]: [N, N]) => {
+  const delta = worldXZ.sub(frameVec.xy).toVar()
+  const d2 = dot(delta, delta).toVar()
+  const invD = inverseSqrt(max(d2, 1e-8)).toVar()
+  const t = min(d2.mul(invD).mul(frameVec.z), Math.PI).toVar()
+  const st = float(0).toVar()
+  const ct = float(1).toVar()
+  // Degree-5/4 Horner series is exact to float32 (< 3e-7 error) within 0.25 rad of the camera
+  // (~65% of foreground terrain, roads, vehicles, and water), skipping sin() and cos().
+  If(t.lessThan(0.25), () => {
+    const t2 = t.mul(t).toVar()
+    st.assign(t.mul(float(1).sub(t2.mul(float(1 / 6).sub(t2.mul(1 / 120))))))
+    ct.assign(float(1).sub(t2.mul(float(0.5).sub(t2.mul(1 / 24)))))
+  }).Else(() => {
+    st.assign(sin(t))
+    ct.assign(cos(t))
+  })
+  return (vec4 as N)(delta.mul(invD), st, ct)
+}, { worldXZ: 'vec2', frameVec: 'vec4', return: 'vec4' })
 
 /**
  * The turn from the camera's ground point to a flat world position: (bearing x, bearing z,
  * sin t, cos t). Call inside a shader function, under `If(terminatorOn)`.
  */
 export function flatFrame(world: N): N {
-  const delta = world.xz.sub(terminatorU.frame.xy).toVar()
-  const d2 = dot(delta, delta).toVar()
-  const invD = inverseSqrt(max(d2, 1e-8)).toVar()
-  const t = min(d2.mul(invD).mul(terminatorU.frame.z), Math.PI).toVar()
-  return (vec4 as N)(delta.mul(invD), sin(t), cos(t))
+  return flatFrameFn(world.xz, terminatorU.frame)
 }
 
 /** A camera-frame sky direction's height over the place `frame` turns to (terminator.localSunHeight). */
@@ -106,26 +138,43 @@ export function lightAt(h: N): N {
       const idx = int(i).toVar()
       out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
     }).Else(() => {
-      out.assign(terminatorU.nightLight.mul(invHermite(hs, -0.2, 1 / (MOON_RISE + 0.2))))
+      If(hs.lessThan(MOON_RISE), () => {
+        If(hs.lessThanEqual(-0.2), () => { out.assign(terminatorU.nightLight) })
+          .Else(() => { out.assign(terminatorU.nightLight.mul(invHermite(hs, -0.2, 1 / (MOON_RISE + 0.2)))) })
+      })
     })
     return mix(out, terminatorU.camLight, near(height))
   })(h)
 }
 
+const ambientScaleFn = Fn(([height, k, invSoft, camSunY]: [N, N, N, N]) => {
+  const hs = softenedFn(height, invSoft).toVar()
+  const lum = float(0).toVar()
+  If(hs.lessThan(AMBIENT_HEIGHTS[1]), () => {
+    If(hs.lessThanEqual(-0.2), () => { lum.assign(k.x) })
+      .Else(() => { lum.assign(mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2)))) })
+  }).Else(() => {
+    If(hs.greaterThanEqual(0.45), () => { lum.assign(k.z) })
+      .Else(() => { lum.assign(mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1])))) })
+  })
+  return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), nearFn(height, camSunY))
+}, { height: 'float', k: 'vec4', invSoft: 'float', camSunY: 'float', return: 'float' })
+
 /** terminator.ambientScaleAt as nodes: what the camera's sky light is multiplied by where the sun's height is `h`. */
 export function ambientScaleAt(h: N): N {
-  return Fn(([height]: [N]) => {
-    const hs = softened(height).toVar()
-    const k = terminatorU.ambient
-    const lum = select(hs.lessThan(AMBIENT_HEIGHTS[1]),
-      mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2))),
-      mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1]))))
-    return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), near(height))
-  })(h)
+  return ambientScaleFn(h, terminatorU.ambient, terminatorU.shape.x, terminatorU.shape.y)
 }
 
-/** terminator.nightAt as nodes. */
-export const nightAtNode = (h: N): N => invHermite(softened(h), -0.2, 5)
+/** terminator.nightAt as nodes: skip Hermite across full day (hs >= 0) and full night (hs <= -0.2). */
+export const nightAtNode = (h: N): N => Fn(([hv]: [N]) => {
+  const out = float(0).toVar()
+  const hs = softened(hv).toVar()
+  If(hs.lessThan(0), () => {
+    If(hs.lessThanEqual(-0.2), () => { out.assign(1) })
+      .Else(() => { out.assign(invHermite(hs, -0.2, 5)) })
+  })
+  return out
+})(h)
 
 /** True where a place's direct light is the sun's (terminator.sunLit). */
 export const sunLitNode = (h: N): N => softened(h).greaterThan(SUN_SET_HEIGHT)
@@ -148,12 +197,14 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
     If(terminatorOn, () => {
       const hv = h.toVar()
       // Round the camera the layer keeps its own light (the cirrus holds the sunset longest).
-      let remote = lightAt(hv)
+      const remote = vec3(lightAt(hv)).toVar()
       // The lookup describes light on the ground. A distant cloud scatters only a
       // fraction of the moonlight, just like the cloud beside the camera.
       if (fullNightMoon !== undefined) {
         const hs = softened(hv).toVar()
-        remote = remote.mul(select(hs.greaterThan(SUN_SET_HEIGHT), float(1), mix(float(1), fullNightMoon, invHermite(hs, -0.2, 5))))
+        If(hs.lessThanEqual(SUN_SET_HEIGHT), () => {
+          remote.mulAssign(mix(float(1), fullNightMoon, invHermite(hs, -0.2, 5)))
+        })
       }
       out.assign(mix(remote, sunlight, near(hv)))
     })
@@ -174,7 +225,12 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
     If(terminatorOn, () => { out.assign(ambientScaleAt(h)) })
     return out
   })()
-  return { sunlight: light, toward: dir, ambient, night: nightAtNode(h) }
+  const night = Fn(() => {
+    const out = float(0).toVar()
+    If(terminatorOn, () => { out.assign(nightAtNode(h)) })
+    return out
+  })()
+  return { sunlight: light, toward: dir, ambient, night }
 }
 
 /**
@@ -207,13 +263,21 @@ export function fogScaleAt(world: N): N {
  * camera's own light; a place far round the planet is lit from another angle, or by the other
  * light, so its shadows fade out between about a fifth and a half of a radian away.
  */
+/** terminator.shadowTrust: skip Hermite on near ground (angleSq <= 0.04 => 1) and far side (>= 0.2 => 0). */
 export function shadowTrust(world: N): N {
   return Fn(() => {
     const out = float(1).toVar()
     If(terminatorOn, () => {
       const delta = world.xz.sub(terminatorU.frame.xy).toVar()
       const invR = terminatorU.frame.z
-      out.assign(invHermite(dot(delta, delta).mul(invR.mul(invR)), 0.04, 1 / 0.16))
+      const a2 = dot(delta, delta).mul(invR.mul(invR)).toVar()
+      If(a2.greaterThan(0.04), () => {
+        If(a2.lessThan(0.2), () => {
+          out.assign(invHermite(a2, 0.04, 1 / 0.16))
+        }).Else(() => {
+          out.assign(0)
+        })
+      })
     })
     return out
   })()
@@ -253,7 +317,8 @@ class TerminatorSunLightNode extends DirectionalLightNode {
         // step (#415). Far round the planet each place keeps its own, as the clouds' placeLight does.
         If(near(h).lessThan(0.5), () => {
           const toward = select(sunLitNode(h), terminatorU.sun, terminatorU.night)
-          out.assign(cameraViewMatrix.transformDirection(directionIn(frame, toward)))
+          // directionIn rotates a unit vector and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
+          out.assign((cameraViewMatrix as N).mul(vec4(directionIn(frame, toward), 0)).xyz)
         })
       })
       return out

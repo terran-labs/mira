@@ -627,6 +627,7 @@ export class Bungee implements System {
         if (this.marker >= 0) this.look.showMarker(this.marker, false)
         this.look.flush()
       }
+      this.look.hideIdle()
       return
     }
     this.wasDrawing = true

@@ -875,6 +875,7 @@ export function sunkenGateForceAt(
   if (gates.length === 0 || y >= info.maxY) return false
   let applied = false
   const sClamped = Math.min(2, strength)
+  const size = data.size, half = size * 0.5
   for (let i = 0; i < gates.length; i++) {
     const site = gates[i]
     const maxAlong = 14 * site.scale
@@ -882,10 +883,13 @@ export function sunkenGateForceAt(
     const cy = site.y + 4.6 * site.scale
     const dy = y - cy
     if (y < site.y - 1.0 || dy >= maxRadial || dy <= -maxRadial) continue
-    const wx = nearestImage(x, site.x, data.size)
-    const wz = nearestImage(z, site.z, data.size)
-    const dx = wx - site.x
-    const dz = wz - site.z
+    const maxBound = 18.8 * site.scale
+    let dx = x - site.x
+    if (dx > half || dx < -half) dx = nearestImage(x, site.x, size) - site.x
+    if (dx >= maxBound || dx <= -maxBound) continue
+    let dz = z - site.z
+    if (dz > half || dz < -half) dz = nearestImage(z, site.z, size) - site.z
+    if (dz >= maxBound || dz <= -maxBound) continue
     const along = dx * site.dirX + dz * site.dirZ
     if (along >= maxAlong || along <= -maxAlong) continue
     const across = dx * site.dirZ - dz * site.dirX

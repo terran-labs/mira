@@ -199,7 +199,7 @@ The frame-rate cap, the render-scale axis and the thermal guard:
 |---|---|---|---|
 | Frame-rate cap by default (Hz) | 60 | display maximum | `defaultFrameCap`, `gfx.frameCap` |
 | Frame-rate cap choices (Hz) | 30, 60, 90, display maximum | same | `FRAME_CAP_CHOICES` |
-| Highest automatic render scale (pixel ratio) | 1.5 | 2 | `defaultMaxPixelRatio`, `gfx.maxPixelRatio` |
+| Highest automatic render scale (pixel ratio) | 1 | 2 | `defaultMaxPixelRatio`, `gfx.maxPixelRatio` |
 | Resolution axis (pixel ratios, richest first) | 2, 1.5, 1.25, 1, 0.85, 0.7, 0.6 | same | `RESOLUTION_LADDER` |
 | Host thermal status that stops level climbs | 2 | not reported | `GOVERNOR.thermalHoldAt` |
 | Host thermal status that drops a level | 3 | not reported | `GOVERNOR.thermalDropAt` |

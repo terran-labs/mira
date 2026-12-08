@@ -37,34 +37,37 @@ export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: num
     for (let y = 0; y < cy; y++) {
       let i = (zField + y) * nx
       const cellRow = (zCell + y) * cx
+      // Prime the left-hand face at x = 0 and slide the 4 right-hand corners across x (-50% array loads).
+      let c0 = field[i], s0 = c0 > 0 ? 1 : 0
+      let c2 = field[i + sy], s2 = c2 > 0 ? 1 : 0
+      let c4 = field[i + sz], s4 = c4 > 0 ? 1 : 0
+      let c6 = field[i + szSy], s6 = c6 > 0 ? 1 : 0
       for (let x = 0; x < cx; x++, i++) {
-        const c0 = field[i], s0 = c0 > 0 ? 1 : 0
         const c1 = field[i + 1], s1 = c1 > 0 ? 1 : 0
-        const c2 = field[i + sy], s2 = c2 > 0 ? 1 : 0
         const c3 = field[i + sy1], s3 = c3 > 0 ? 1 : 0
-        const c4 = field[i + sz], s4 = c4 > 0 ? 1 : 0
         const c5 = field[i + sz1], s5 = c5 > 0 ? 1 : 0
-        const c6 = field[i + szSy], s6 = c6 > 0 ? 1 : 0
         const c7 = field[i + szSy1], s7 = c7 > 0 ? 1 : 0
         const solidCount = s0 + s1 + s2 + s3 + s4 + s5 + s6 + s7
-        if (solidCount === 0 || solidCount === 8) continue
-        // Mean of the crossings on the twelve edges.
-        let px = 0, py = 0, pz = 0, count = 0
-        if (s0 !== s1) { px += c0 / (c0 - c1); count++ }
-        if (s2 !== s3) { px += c2 / (c2 - c3); py += 1; count++ }
-        if (s4 !== s5) { px += c4 / (c4 - c5); pz += 1; count++ }
-        if (s6 !== s7) { px += c6 / (c6 - c7); py += 1; pz += 1; count++ }
-        if (s0 !== s2) { py += c0 / (c0 - c2); count++ }
-        if (s1 !== s3) { px += 1; py += c1 / (c1 - c3); count++ }
-        if (s4 !== s6) { py += c4 / (c4 - c6); pz += 1; count++ }
-        if (s5 !== s7) { px += 1; py += c5 / (c5 - c7); pz += 1; count++ }
-        if (s0 !== s4) { pz += c0 / (c0 - c4); count++ }
-        if (s1 !== s5) { px += 1; pz += c1 / (c1 - c5); count++ }
-        if (s2 !== s6) { py += 1; pz += c2 / (c2 - c6); count++ }
-        if (s3 !== s7) { px += 1; py += 1; pz += c3 / (c3 - c7); count++ }
-        cellVertex[cellRow + x] = vertCount++
-        const invCount = 1 / count
-        positions.push(x + px * invCount, y + py * invCount, z + pz * invCount)
+        if (solidCount !== 0 && solidCount !== 8) {
+          // Mean of the crossings on the twelve edges.
+          let px = 0, py = 0, pz = 0, count = 0
+          if (s0 !== s1) { px += c0 / (c0 - c1); count++ }
+          if (s2 !== s3) { px += c2 / (c2 - c3); py += 1; count++ }
+          if (s4 !== s5) { px += c4 / (c4 - c5); pz += 1; count++ }
+          if (s6 !== s7) { px += c6 / (c6 - c7); py += 1; pz += 1; count++ }
+          if (s0 !== s2) { py += c0 / (c0 - c2); count++ }
+          if (s1 !== s3) { px += 1; py += c1 / (c1 - c3); count++ }
+          if (s4 !== s6) { py += c4 / (c4 - c6); pz += 1; count++ }
+          if (s5 !== s7) { px += 1; py += c5 / (c5 - c7); pz += 1; count++ }
+          if (s0 !== s4) { pz += c0 / (c0 - c4); count++ }
+          if (s1 !== s5) { px += 1; pz += c1 / (c1 - c5); count++ }
+          if (s2 !== s6) { py += 1; pz += c2 / (c2 - c6); count++ }
+          if (s3 !== s7) { px += 1; py += 1; pz += c3 / (c3 - c7); count++ }
+          cellVertex[cellRow + x] = vertCount++
+          const invCount = 1 / count
+          positions.push(x + px * invCount, y + py * invCount, z + pz * invCount)
+        }
+        c0 = c1; s0 = s1; c2 = c3; s2 = s3; c4 = c5; s4 = s5; c6 = c7; s6 = s7
       }
     }
   }
@@ -88,10 +91,10 @@ export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: num
       const rZYm1 = (cZ + y - 1) * cx
       const rZm1Y = (cZm1 + y) * cx
       const rZm1Ym1 = (cZm1 + y - 1) * cx
-      for (let x = 0; x < nx; x++, i++) {
+      for (let x = 0; x < cx; x++, i++) {
         const solid = field[i] > 0
         // Edge along +x: cells differ in y and z.
-        if (canX && x < cx && solid !== (field[i + 1] > 0)) {
+        if (canX && solid !== (field[i + 1] > 0)) {
           const a = cellVertex[rZm1Ym1 + x]
           const b = cellVertex[rZm1Y + x]
           const c = cellVertex[rZY + x]
@@ -101,26 +104,28 @@ export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: num
             else indices.push(a, b, c, a, c, d)
           }
         }
-        // Edge along +y: cells differ in z and x.
-        if (canY && x > 0 && x < cx && solid !== (field[i + sy] > 0)) {
-          const a = cellVertex[rZm1Y + x - 1]
-          const b = cellVertex[rZY + x - 1]
-          const c = cellVertex[rZY + x]
-          const d = cellVertex[rZm1Y + x]
-          if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
-            if (!solid) indices.push(a, c, b, a, d, c)
-            else indices.push(a, b, c, a, c, d)
+        if (x > 0) {
+          // Edge along +y: cells differ in z and x.
+          if (canY && solid !== (field[i + sy] > 0)) {
+            const a = cellVertex[rZm1Y + x - 1]
+            const b = cellVertex[rZY + x - 1]
+            const c = cellVertex[rZY + x]
+            const d = cellVertex[rZm1Y + x]
+            if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+              if (!solid) indices.push(a, c, b, a, d, c)
+              else indices.push(a, b, c, a, c, d)
+            }
           }
-        }
-        // Edge along +z: cells differ in x and y.
-        if (canZ && x > 0 && x < cx && solid !== (field[i + sz] > 0)) {
-          const a = cellVertex[rZYm1 + x - 1]
-          const b = cellVertex[rZYm1 + x]
-          const c = cellVertex[rZY + x]
-          const d = cellVertex[rZY + x - 1]
-          if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
-            if (!solid) indices.push(a, c, b, a, d, c)
-            else indices.push(a, b, c, a, c, d)
+          // Edge along +z: cells differ in x and y.
+          if (canZ && solid !== (field[i + sz] > 0)) {
+            const a = cellVertex[rZYm1 + x - 1]
+            const b = cellVertex[rZYm1 + x]
+            const c = cellVertex[rZY + x]
+            const d = cellVertex[rZY + x - 1]
+            if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+              if (!solid) indices.push(a, c, b, a, d, c)
+              else indices.push(a, b, c, a, c, d)
+            }
           }
         }
       }

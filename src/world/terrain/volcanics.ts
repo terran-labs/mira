@@ -26,7 +26,7 @@ import { createLavaMaterial, getLavaContacts } from '../../fx/material'
 import { type BankDisc, type BankStrip, LavaBankField, bankLightNow, bankStyleNow, setBankLight } from './lavaBanks'
 import { LavaBankRocks } from './LavaBankRocks'
 import { LavaBankEmbers } from './LavaBankEmbers'
-import { applyCurve, markStaticCurveTree } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
@@ -121,6 +121,8 @@ function shiftTo(mesh: THREE.Mesh, ox: number, oz: number, worldUv: boolean): vo
   if (dx === 0 && dz === 0) return
   mesh.position.x = ox
   mesh.position.z = oz
+  mesh.updateMatrix()
+  mesh.matrixWorld.copy(mesh.matrix)
   if (!worldUv) return
   const uv = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute
   const a = uv.array as Float32Array
@@ -192,8 +194,6 @@ class GeyserPlume {
         blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending,
       })
       material.positionNode = this.origin.add(vec3(angle.cos().mul(rad).add(drift.x), rise, angle.sin().mul(rad).add(drift.y)))
-      const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age)).toVar()
-      material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
 
       // Hoist per-particle colour and life*active fade into one vertex varying, and skip outer corners.
       const hermite = (x: THREE.Node<'float'>, lo: number, invSpan: number): THREE.Node<'float'> => {
@@ -204,19 +204,48 @@ class GeyserPlume {
         const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
         return s.mul(s).mul(float(3).sub(s.mul(2)))
       }
-      const fade = hermite(age, 0, 1 / 0.12).mul(invHermite(age, 1, 1 / 0.55))
+      // Rise [0, 0.12] and fall [0.45, 1.0] never overlap: skip both Hermites across middle 33% of life.
+      const fade = Fn(() => {
+        const f = float(1).toVar()
+        If(age.lessThan(0.12), () => { f.assign(hermite(age, 0, 1 / 0.12)) })
+          .ElseIf(age.greaterThan(0.45), () => { f.assign(invHermite(age, 1, 1 / 0.55)) })
+        return f
+      })()
       const active = this.intensity.max(this.telegraph.mul(0.42))
-      const gColor = smoke
-        ? mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), hermite(age, 0.05, 1 / 0.45)).mul(this.dim)
-        : mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), hermite(age, 0, 1 / 0.72)).mul(this.dim)
-      const vCA = vec4(gColor, fade.mul(active).mul(smoke ? 0.24 : 0.56)).toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
+      const gAlpha = fade.mul(active).mul(smoke ? 0.24 : 0.56).toVar()
+      // Collapse faded-out geyser sprites to zero size so invisible instances pay zero fill.
+      const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age)).mul(gAlpha.greaterThan(0.001).select(1, 0)).toVar()
+      material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
+      const vCA = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        If(gAlpha.greaterThan(0.001), () => {
+          if (smoke) {
+            const c = vec3(0.95, 0.34, 0.08).toVar()
+            If(age.greaterThan(0.05), () => {
+              If(age.lessThan(0.5), () => { c.assign(mix(vec3(0.95, 0.34, 0.08), vec3(0.22, 0.2, 0.24), hermite(age, 0.05, 1 / 0.45))) })
+                .Else(() => { c.assign(vec3(0.22, 0.2, 0.24)) })
+            })
+            out.assign(vec4(c.mul(this.dim), gAlpha))
+          } else {
+            const c = vec3(1.1, 0.12, 0.01).toVar()
+            If(age.lessThan(0.72), () => {
+              c.assign(mix(vec3(2.8, 1.05, 0.16), vec3(1.1, 0.12, 0.01), hermite(age, 0, 1 / 0.72)))
+            })
+            out.assign(vec4(c.mul(this.dim), gAlpha))
+          }
+        })
+        return out
+      })().toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
       const disc2 = Fn(() => {
         const out = float(0).toVar()
         const pUv = uv().sub(0.5).toVar()
         const r2 = pUv.dot(pUv).toVar()
-        If(r2.lessThan(0.25), () => {
-          const t = r2.sqrt().sub(0.06).mul(1 / 0.44).clamp(0, 1).toVar()
-          const d = float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))).toVar()
+        If(vCA.w.greaterThan(0.001).and(r2.lessThan(0.25)), () => {
+          const d = float(1).toVar()
+          If(r2.greaterThan(0.0036), () => {
+            const t = r2.sqrt().sub(0.06).mul(1 / 0.44).clamp(0, 1).toVar()
+            d.assign(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))))
+          })
           out.assign(d.mul(d))
         })
         return out
@@ -335,8 +364,8 @@ export class Volcanics implements System {
   private readonly seaIce = createSeaIceMaterial()
   /** The same ice on the clipmap's rings. */
   private readonly seaIceClip = createSeaIceMaterial({ clipmap: true })
-  /** Lake, pools and rivers, with their canonical centres and whether their uvs are world metres. */
-  private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; worldUv: boolean }[] = []
+  /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
+  private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; radius: number; top: number; bottom: number; worldUv: boolean }[] = []
   private hasStillMesh = false
   private hasRiverMesh = false
   private hasFalls = false
@@ -445,10 +474,12 @@ export class Volcanics implements System {
   precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   prepareCoveredDraw(): void {
-    // Entry skips renderUpdate. Plant pending vents and select the lava sea's real
-    // instance counts before discovery, without ticking particles or starting an eruption.
+    // Entry skips renderUpdate. Plant pending vents, select the lava sea's real instance counts,
+    // and ensure horizon-culled lake/pool/river/waterfall meshes are visible so covered discovery
+    // compiles every liquid material up front.
     this.emitters.prepareBatches()
     this.ambient.prepareBatches(this.seaIsLava && !this.sampler.data.settings.dry)
+    for (let i = 0; i < this.meshes.length; i++) this.meshes[i].mesh.visible = true
   }
 
   /** True when the sea is lava (world.seaKind 0). */
@@ -517,6 +548,11 @@ export class Volcanics implements System {
       this.group.add(this.clip.group)
       this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
       this.apron.frustumCulled = false
+      this.apron.matrixAutoUpdate = false
+      this.apron.matrixWorldAutoUpdate = false
+      this.apron.updateMatrix()
+      this.apron.matrixWorld.copy(this.apron.matrix)
+      markStaticCurveTree(this.apron)
       this.group.add(this.apron)
     }
 
@@ -539,9 +575,17 @@ export class Volcanics implements System {
       const mesh = new THREE.Mesh(geometry, material)
       mesh.userData.spacing = spacing
       mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
+      mesh.matrixAutoUpdate = false
+      mesh.matrixWorldAutoUpdate = false
+      mesh.updateMatrix()
+      mesh.matrixWorld.copy(mesh.matrix)
+      markStaticCurveTree(mesh)
       geometry.computeBoundingSphere()
-      const c = geometry.boundingSphere!.center
-      this.meshes.push({ mesh, x: c.x, z: c.z, worldUv })
+      geometry.computeBoundingBox()
+      const bs = geometry.boundingSphere!
+      const bb = geometry.boundingBox!
+      const c = bs.center
+      this.meshes.push({ mesh, x: c.x, z: c.z, radius: bs.radius, top: bb.max.y, bottom: bb.min.y, worldUv })
       this.group.add(mesh)
     }
     if (!hot) {
@@ -636,35 +680,74 @@ export class Volcanics implements System {
   }
 
   private placedCamX = NaN
+  private placedCamY = NaN
   private placedCamZ = NaN
+  private placedFwdX = NaN
+  private placedFwdY = NaN
+  private placedFwdZ = NaN
   private placedSeaLevel = NaN
 
   /** Move everything to the images nearest the camera. Cheap when nothing changes. */
   private place(): void {
     const size = this.sampler.data.size
     const half = size / 2
-    const cam = this.camera?.position
+    const camObj = this.camera
+    const cam = camObj?.position
     const camX = cam?.x ?? 0
+    const camY = cam?.y ?? 0
     const camZ = cam?.z ?? 0
+    let fx = 0, fy = 0, fz = -1, hasFwd = false
+    if (camObj) {
+      const ce = camObj.matrixWorld.elements
+      fx = -ce[8]; fy = -ce[9]; fz = -ce[10]
+      hasFwd = fx * fx + fy * fy + fz * fz > 0.5
+    }
     const level = seaLevel()
     const vents = this.sampler.data.vents
-    const sameCam = camX === this.placedCamX && camZ === this.placedCamZ && this.placedVents.length === vents.length
-    if (sameCam && level === this.placedSeaLevel) return
+    const samePos = camX === this.placedCamX && camY === this.placedCamY && camZ === this.placedCamZ && this.placedVents.length === vents.length
+    const sameFwd = fx === this.placedFwdX && fy === this.placedFwdY && fz === this.placedFwdZ
+    if (samePos && sameFwd && level === this.placedSeaLevel) return
     this.placedCamX = camX
+    this.placedCamY = camY
     this.placedCamZ = camZ
+    this.placedFwdX = fx
+    this.placedFwdY = fy
+    this.placedFwdZ = fz
     this.placedSeaLevel = level
     if (this.clip) {
       const outer = this.clip.update(camX, camZ, level, this.minGroundInSquare)
       this.apron!.position.set(outer.x, level, outer.z)
     }
-    if (sameCam) return
-    for (let i = 0; i < this.meshes.length; i++) {
-      const m = this.meshes[i]
-      const dmx = m.x - camX, dmz = m.z - camZ
-      const ox = dmx <= half && dmx >= -half ? 0 : nearestImage(m.x, camX, size) - m.x
-      const oz = dmz <= half && dmz >= -half ? 0 : nearestImage(m.z, camZ, size) - m.z
-      shiftTo(m.mesh, ox, oz, m.worldUv)
+    if (!samePos || !sameFwd) {
+      const invSize = 1 / size
+      const invR = horizonState().invR
+      for (let i = 0; i < this.meshes.length; i++) {
+        const m = this.meshes[i]
+        const dmx = m.x - camX, dmz = m.z - camZ
+        const ox = dmx < half && dmx >= -half ? 0 : -size * Math.floor(dmx * invSize + 0.5)
+        const oz = dmz < half && dmz >= -half ? 0 : -size * Math.floor(dmz * invSize + 0.5)
+        if (!samePos) shiftTo(m.mesh, ox, oz, m.worldUv)
+        const cx = m.x + ox, cz = m.z + oz
+        if (overHorizon(cx, cz, m.radius, m.top)) {
+          m.mesh.visible = false
+          continue
+        }
+        if (hasFwd) {
+          const dx = cx - camX, dz = cz - camZ
+          const hd = dx * fx + dz * fz
+          if (hd < 0) {
+            const drop = invR > 0 ? (dx * dx + dz * dz) * 0.5 * invR : 0
+            const vy = fy >= 0 ? (m.top - camY) * fy : (m.bottom - drop - camY) * fy
+            if (hd * 0.75 + vy + m.radius * 1.35 < 0) {
+              m.mesh.visible = false
+              continue
+            }
+          }
+        }
+        m.mesh.visible = true
+      }
     }
+    if (samePos) return
     // Re-adding restarts every vent's particles, so only do it once some vent is an eighth
     // of a tile past its nearest image: the restart then happens rarely and the vent that
     // forced it is far away.

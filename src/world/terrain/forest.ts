@@ -27,7 +27,7 @@ import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
-import { distanceToPolyline } from './raster'
+import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_ALPINE, KIND_DESERT } from './settings'
@@ -88,7 +88,9 @@ function riverEdgeDistance(data: TerrainData, x: number, z: number, within: numb
     const r = rivers[i]
     const b = r.bounds
     if (x < b.minX - within || x > b.maxX + within || z < b.minZ - within || z > b.maxZ + within) continue
-    const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+    const halfW = r.width * 0.5
+    const cap = (best < within ? best : within) + halfW
+    const d = distanceToPolylineCapped(r.points, false, x, z, cap) - halfW
     if (d < best) best = d
   }
   return best
@@ -118,7 +120,11 @@ export const forestPass: TerrainPass = {
     const lake = data.lava.lake
     const monument = data.monument
     const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
-    const caves = data.caves ?? []
+    const lakeSurfacePad = lake ? lake.surface + 0.8 : 0
+    const lakeOasisR2 = lake ? (lake.radius + 45) * (lake.radius + 45) : 0
+    const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
+    const rawCaves = data.caves ?? []
+    const caves = rawCaves.map(c => ({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius }))
     const arches = data.arches ?? []
     const archPiers: { x: number; z: number; pr2: number }[] = []
     for (let ai = 0; ai < arches.length; ai++) {
@@ -132,12 +138,22 @@ export const forestPass: TerrainPass = {
     const reach = L.islandRadius * 1.25
     const reachSq = reach * reach
     const edge0 = 0.62 - cover * 1.1
+    const treeLineLow = treeLine * 0.7
     // Sparse kinds: cover 0.5 plants the intended density; the slider scales it.
     const sparse = cover * 2
+    const desertOasisRoll = 0.5 * sparse
+    const desertPalmRoll = 0.55 * sparse
+    const desertCactusPick = 0.03 * sparse
+    const volcRiverRoll = 0.35 * sparse
+    const volcShoreRoll = 0.22 * sparse
+    const volcSnagPick = 0.02 * sparse
     const padClear = Math.max(SPAWN_BLEND_RADIUS * 0.6, PAD_VEGETATION_CLEAR + 6)
     const padR2 = padClear * padClear
     const spawns = L.spawns
-    const pools = data.lava.pools
+    const pools = data.lava.pools.map(p => {
+      const r = p.radius + 4
+      return { x: p.x, z: p.z, r2: r * r }
+    })
     for (let cz = 0; cz < cells && out.length < MAX_TREES * TREE_STRIDE; cz++) {
       for (let cx = 0; cx < cells; cx++) {
         const h = hash2(cx, cz, seed)
@@ -146,6 +162,7 @@ export const forestPass: TerrainPass = {
         if (x * x + z * z > reachSq) continue
         const y = s.heightAt(x, z)
         if (y < MIN_PLANT_HEIGHT) continue
+        if (kind === KIND_ALPINE && y > treeLine) continue
         if (monument) {
           let mdx = x - monument.x
           if (mdx > half) mdx -= worldSize; else if (mdx < -half) mdx += worldSize
@@ -162,7 +179,7 @@ export const forestPass: TerrainPass = {
             if (cdx > half) cdx -= worldSize; else if (cdx < -half) cdx += worldSize
             let cdz = z - c.z
             if (cdz > half) cdz -= worldSize; else if (cdz < -half) cdz += worldSize
-            if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) { inCave = true; break }
+            if (cdx * cdx + cdz * cdz < c.r2) { inCave = true; break }
           }
           if (inCave) continue
         }
@@ -187,10 +204,12 @@ export const forestPass: TerrainPass = {
         let minNormal = 0.86
         let respectVolcanic = true
         if (kind === KIND_ALPINE) {
-          if (y > treeLine) continue
           // Woods and clearings, with stragglers thinning toward the edge of each wood.
+          const yFactor = smoothstep(treeLine, treeLineLow, y)
+          // chance is bounded by yFactor and 0.07 * (1 - chance) <= 0.07, so skip fbm when neither roll can pass.
+          if (roll >= yFactor && pick >= 0.07) continue
           const m = fbm(x * 0.0035, z * 0.0035, maskSeed, 2)
-          const chance = smoothstep(edge0, edge0 + 0.22, m) * smoothstep(treeLine, treeLine * 0.7, y)
+          const chance = smoothstep(edge0, edge0 + 0.22, m) * yFactor
           if (roll < chance) {
             // Low ground by the coast grows broadleaf trees among the conifers.
             const lowland = y < 28 && pick < 0.75 && nearSea(s, x, z, 110)
@@ -200,31 +219,32 @@ export const forestPass: TerrainPass = {
             minNormal = 0.8
           } else continue
         } else if (kind === KIND_DESERT) {
-          const oasis = lake !== null && y > lake.surface + 0.8 &&
-            (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < (lake.radius + 45) * (lake.radius + 45)
+          const oasis = lake !== null && y > lakeSurfacePad &&
+            (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < lakeOasisR2
           if (oasis) {
-            if (roll >= 0.5 * sparse) continue
+            if (roll >= desertOasisRoll) continue
             species = SPECIES.palm
           } else {
             if (y > treeLine) continue
-            // Palms come in clumps along the shore; cacti dot the plains.
-            const clump = fbm(x * 0.012, z * 0.012, maskSeed, 2)
-            if (y < 22 && clump > 0.05 && roll < 0.55 * sparse && nearSea(s, x, z, 60)) species = SPECIES.palm
-            else if (pick < 0.03 * sparse) species = SPECIES.cactus
+            // Palms come in clumps along the shore; cacti dot the plains. Defer clump fbm behind cheap gates.
+            if (y < 22 && roll < desertPalmRoll && fbm(x * 0.012, z * 0.012, maskSeed, 2) > 0.05 && nearSea(s, x, z, 60)) species = SPECIES.palm
+            else if (pick < desertCactusPick) species = SPECIES.cactus
             else continue
           }
         } else {
           // Volcanic: crystals by the lava, dead trunks scattered on the plains.
+          // Defer polyline distance search when no branch's roll or height gate can succeed.
+          if (roll >= volcRiverRoll && !(y < treeLine && pick < volcSnagPick)) continue
           const river = riverEdgeDistance(data, x, z, 20)
           if (river < 3) continue
-          if (river < 18 && roll < 0.35 * sparse) {
+          if (river < 18 && roll < volcRiverRoll) {
             species = SPECIES.crystal
             respectVolcanic = false
             minNormal = 0.8
-          } else if (y < 14 && roll < 0.22 * sparse && nearSea(s, x, z, 36)) {
+          } else if (y < 14 && roll < volcShoreRoll && nearSea(s, x, z, 36)) {
             species = SPECIES.crystal
             minNormal = 0.8
-          } else if (y < treeLine && pick < 0.02 * sparse) {
+          } else if (y < treeLine && pick < volcSnagPick) {
             species = SPECIES.snag
           } else continue
         }
@@ -233,8 +253,8 @@ export const forestPass: TerrainPass = {
         const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
         if (data.roadDist[i] < ROAD_CLEARANCE) continue
         if (respectVolcanic && data.volcanic[i] > 0.75) continue
-        if (lake && y < lake.surface + 0.8 &&
-          (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < (lake.radius + 5) * (lake.radius + 5)) continue
+        if (lake && y < lakeSurfacePad &&
+          (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < lakeEdgeR2) continue
         let clear = true
         for (let si = 0; si < spawns.length; si++) {
           const p = spawns[si]
@@ -249,8 +269,7 @@ export const forestPass: TerrainPass = {
           const p = pools[pi]
           const dx = x - p.x
           const dz = z - p.z
-          const r = p.radius + 4
-          if (dx * dx + dz * dz < r * r) { clear = false; break }
+          if (dx * dx + dz * dz < p.r2) { clear = false; break }
         }
         if (!clear) continue
         if (species !== SPECIES.crystal && riverEdgeDistance(data, x, z, 6) < 4) continue

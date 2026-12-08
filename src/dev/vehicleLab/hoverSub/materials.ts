@@ -128,7 +128,7 @@ export function hoverSubMaterials(paintColor: THREE.ColorRepresentation, accentC
    */
   const aura = (color: THREE.ColorRepresentation, seed = 0) => {
     const level = uniform(0), c = new THREE.Color(color)
-    const m = keep(new THREE.MeshBasicNodeMaterial({ name: 'Drive aura', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }))
+    const m = keep(new THREE.MeshBasicNodeMaterial({ name: 'Drive aura', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true }))
     m.fog = false
     const r = uv().sub(.5).length().mul(2)
     const body = float(1).sub(hermite(r, 0, 1)).pow(2.6)

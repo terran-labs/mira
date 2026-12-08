@@ -29,7 +29,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, inverseSqrt, length, max, mix,
+  Fn, If, abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, inverseSqrt, max, mix,
   normalGeometry, normalView, normalViewGeometry, normalize, perspectiveDepthToViewZ, positionGeometry, positionLocal, positionView, positionWorld,
   refract, sin, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -278,8 +278,18 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
       const qx = lensRay.x as N, qy = lensRay.y as N
       const radial = uBasis.mul(qx).add(vBasis.mul(qy)).mul(lensRay.w).toVar() as N
       // Compute lens-only core/bowl masks inside lens > 0.5 so chrome bezels & jet pods skip 3 smoothsteps.
-      const inB = hermite(r, SHROUD - .02, 25).mul(invHermite(r, BOWL - .03, 1 / .06)).toVar() as N
-      const inC = invHermite(r, CORE - .03, 1 / .06).toVar() as N
+      // Rise [0.38, 0.42] and fall [0.99, 1.05] never overlap: skip both Hermites across bowl interior [0.42, 0.99].
+      const inB = float(0).toVar() as N
+      If(r.greaterThan(SHROUD - .02).and(r.lessThan(BOWL + .03)), () => {
+        inB.assign(1)
+        If(r.lessThan(SHROUD + .02), () => { inB.assign(hermite(r, SHROUD - .02, 25)) })
+          .ElseIf(r.greaterThan(BOWL - .03), () => { inB.assign(invHermite(r, BOWL - .03, 1 / .06)) })
+      })
+      const inC = float(0).toVar() as N
+      If(r.lessThan(CORE + .03), () => {
+        If(r.greaterThan(CORE - .03), () => { inC.assign(invHermite(r, CORE - .03, 1 / .06)) })
+          .Else(() => { inC.assign(1) })
+      })
       const rest = max(float(1).sub(inB).sub(inC), float(0)) as N
       const innerSum = aim.mul(rest).toVar() as N
       const bowlLit = float(0).toVar() as N
@@ -323,7 +333,11 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
       out.assign(vec4(innerView, lit))
     }).Else(() => {
       If(isLit, () => {
-        out.w.assign(invHermite(length(P.xy), 1, 1 / .14).mul(.12))
+        const bLen2 = dot(P.xy, P.xy).toVar() as N
+        If(bLen2.lessThan(1.14 * 1.14), () => {
+          If(bLen2.greaterThan(1.0), () => { out.w.assign(invHermite(bLen2.sqrt(), 1, 1 / .14).mul(.12)) })
+            .Else(() => { out.w.assign(.12) })
+        })
       })
     })
     return out
@@ -337,11 +351,28 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   const surfaceCR = Fn(() => {
     const out = vec4(.84, .86, .89, .16).toVar() as N
     If(lens.greaterThan(0.5), () => {
-      const bowlOuter = hermite(r, BOWL - .03, 1 / .06).toVar() as N
-      const inB = hermite(r, SHROUD - .02, 25).mul(float(1).sub(bowlOuter)).toVar() as N
-      const inC = invHermite(r, CORE - .03, 1 / .06).toVar() as N
-      const interior = vec3(.93, .95, .97).mul(mix(float(.5), float(1), hermite(r, SHROUD, 1 / (BOWL - SHROUD)))).mul(inB)
-        .add(vec3(.16, .2, .26).mul(inC)).add(vec3(.2, .21, .22).mul(bowlOuter)).add(vec3(.015)) as N
+      const bowlOuter = float(0).toVar() as N
+      If(r.greaterThan(BOWL - .03), () => {
+        If(r.lessThan(BOWL + .03), () => { bowlOuter.assign(hermite(r, BOWL - .03, 1 / .06)) }).Else(() => { bowlOuter.assign(1) })
+      })
+      const inB = float(0).toVar() as N
+      If(r.greaterThan(SHROUD - .02).and(r.lessThan(BOWL + .03)), () => {
+        inB.assign(1)
+        If(r.lessThan(SHROUD + .02), () => { inB.assign(hermite(r, SHROUD - .02, 25)) })
+          .ElseIf(r.greaterThan(BOWL - .03), () => { inB.assign(float(1).sub(bowlOuter)) })
+      })
+      const inC = float(0).toVar() as N
+      If(r.lessThan(CORE + .03), () => {
+        If(r.greaterThan(CORE - .03), () => { inC.assign(invHermite(r, CORE - .03, 1 / .06)) }).Else(() => { inC.assign(1) })
+      })
+      const interior = vec3(.015).add(vec3(.16, .2, .26).mul(inC)).add(vec3(.2, .21, .22).mul(bowlOuter)).toVar() as N
+      If(inB.greaterThan(0.001), () => {
+        const rGrad = float(1).toVar() as N
+        If(r.lessThan(BOWL), () => {
+          If(r.greaterThan(SHROUD), () => { rGrad.assign(hermite(r, SHROUD, 1 / (BOWL - SHROUD))) }).Else(() => { rGrad.assign(0) })
+        })
+        interior.addAssign(vec3(.93, .95, .97).mul(mix(float(.5), float(1), rGrad)).mul(inB))
+      })
       const rough = mix(float(.35), float(.07), inB.add(inC).min(1)) as N
       out.assign(vec4(interior, rough))
     })
@@ -406,7 +437,11 @@ export function headlampGlareMaterial(half: 'near' | 'far', fading: N): T.MeshBa
       const soft = float(1).toVar()
       If(midPassCopyNode.greaterThan(0.5), () => {
         const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-        soft.assign(hermite(positionView.z.sub(sceneZ), 0, 1 / GLARE_SOFT_DEPTH))
+        const dz = positionView.z.sub(sceneZ).toVar() as N
+        If(dz.lessThan(GLARE_SOFT_DEPTH), () => {
+          If(dz.greaterThan(0), () => { soft.assign(hermite(dz, 0, 1 / GLARE_SOFT_DEPTH)) })
+            .Else(() => { soft.assign(0) })
+        })
       })
       out.assign(max(vGlare.xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft), vec3(0)))
     })
@@ -494,7 +529,9 @@ export class HeadlampBatch {
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
     }
     this.housing.receiveShadow = this.pods.receiveShadow = true
-    this.detach = attachWaterHalf(this.glare, this.glareBeyond, GLARE_ORDER)
+    // Each glare picks its half by its lamp (glareAt), so the far half draws only while a lamp
+    // glaring in the last frame drawn is past the sea from the camera's side.
+    this.detach = attachWaterHalf(this.glare, this.glareBeyond, GLARE_ORDER, undefined, { read: out => this.glareHeights(out) })
     this.glareBeyond.count = 0
     this.housingQuat = this.housing.geometry.getAttribute('lampQuat') as T.InstancedBufferAttribute
     this.housingAim = this.housing.geometry.getAttribute('lampAim') as T.InstancedBufferAttribute
@@ -507,6 +544,21 @@ export class HeadlampBatch {
     this.housingAttrs = [this.housingQuat, this.housingAim, this.housingLight]
     this.podAttrs = [this.podQuat, this.podAim, this.podLight]
     this.glareAttrs = [this.glareLightAttr, this.glareAtAttr]
+  }
+
+  /** The heights of the lamps that glared in the last frame drawn. */
+  private glareHeights(out: { min: number; max: number; empty: boolean }): boolean {
+    const at = this.glareAtAttr.array as Float32Array, n = this.drawn.glares
+    let lo = Infinity, hi = -Infinity
+    for (let i = 0; i < n; i++) {
+      const y = at[i * 3 + 1]
+      if (!Number.isFinite(y)) return false
+      if (y < lo) lo = y
+      if (y > hi) hi = y
+    }
+    out.empty = !(lo <= hi)
+    out.min = lo; out.max = hi
+    return true
   }
 
   /** The draws to put in the scene; the glare's far half hangs from its near half. */

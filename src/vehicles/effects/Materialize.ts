@@ -53,7 +53,7 @@ import {Fn,If,float,mix,mx_fractal_noise_float,vec3,vec4} from 'three/tsl'
 import type {CoveredWarm,Game,System} from '../../core/Game'
 import {RAPIER} from '../../core/physics'
 import type {Terrain} from '../../world/Terrain'
-import {REST_HEIGHT,type Vehicle} from '../Vehicle'
+import {REST_HEIGHT,VehicleHidden,type Vehicle} from '../Vehicle'
 import {graphicsLevel,legacyTier,levelNumber,type QualityLevel} from '../../core/quality'
 import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
@@ -199,8 +199,16 @@ const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number,_unit?:N,pLen?:N)=>{
   const n=mx_fractal_noise_float(vec3(p.mul(1.6).add(seed.mul(17)),age.mul(1.4)),octaves,2,.5).toVar()
   const r=dist.add(n.mul(.25)).clamp(0,1).toVar()
   const bodyBase=float(1).sub(r).toVar(),body=bodyBase.mul(bodyBase)
-  const ct=float(0.5).sub(r).mul(2).clamp(0,1).toVar(),core=ct.mul(ct).mul(float(3).sub(ct.mul(2)))
-  return {rgb:mix(vec3(.55,.75,1),vec3(1,1,1),core),alpha:body.mul(n.mul(.5).add(.8).clamp(.3,1.3)).mul(.45)}
+  const rgb=Fn(()=>{
+    const out=vec3(.55,.75,1).toVar()
+    // Outer 75% of puff area (r >= 0.5) has core === 0: skip Hermite and vec3 mix.
+    If(r.lessThan(0.5),()=>{
+      const ct=float(0.5).sub(r).mul(2).toVar()
+      out.assign(mix(vec3(.55,.75,1),vec3(1,1,1),ct.mul(ct).mul(float(3).sub(ct.mul(2)))))
+    })
+    return out
+  })()
+  return {rgb,alpha:body.mul(n.mul(.5).add(.8).clamp(.3,1.3)).mul(.45)}
 }
 /** Height the vehicle's origin rests at above the surface, as Vehicle.heightAboveSurface reads it. */
 export function restHeight(vehicle:Vehicle):number {
@@ -402,7 +410,8 @@ export class Materialize implements System {
     if(hold.staged){
       vehicle.object.position.copy(hold.point)
       vehicle.object.quaternion.copy(hold.rotation)
-      vehicle.object.visible=false
+      // Its own reason, so the round-world cull cannot reveal it early (Vehicle.setHidden).
+      vehicle.setHidden(VehicleHidden.conceal,true)
       hold.concealed=true
     }
     this.calm=reducedMotion()
@@ -695,7 +704,7 @@ export class Materialize implements System {
     hold.look?.cancel();hold.look=null
     const i=this.holds.indexOf(hold)
     if(i>=0)this.holds.splice(i,1)
-    if(hold.concealed)hold.vehicle.object.visible=true
+    if(hold.concealed)hold.vehicle.setHidden(VehicleHidden.conceal,false)
     if(hold.holds)delete hold.vehicle.object.userData.materializing
     const done=hold.done;hold.done=[]
     for(const resolve of done)resolve()

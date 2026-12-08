@@ -311,9 +311,13 @@ export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
   const out = t.image.data as Uint16Array
   const src = map.data
   const len = src.length < out.length ? src.length : out.length
-  for (let i = 0; i < len; i++) {
-    const v = src[i]
-    out[i] = v === 0 ? 0 : THREE.DataUtils.toHalfFloat(v)
+  const toHalfFloat = THREE.DataUtils.toHalfFloat
+  for (let i = 0; i < len; i += 4) {
+    const v0 = src[i], v1 = src[i + 1], v2 = src[i + 2]
+    out[i] = v0 === 0 ? 0 : (v0 === 1 ? 0x3c00 : toHalfFloat(v0))
+    out[i + 1] = v1 === 0 ? 0 : (v1 === 1 ? 0x3c00 : toHalfFloat(v1))
+    out[i + 2] = v2 === 0 ? 0 : toHalfFloat(v2)
+    out[i + 3] = 0
   }
   t.needsUpdate = true
 }

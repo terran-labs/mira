@@ -92,7 +92,7 @@ interface DropLayerResult {
  */
 function dropLayer(
   q: N, scale: number, seedOffset: number, speedScale: number, sizeScale: number,
-  presenceMin: number, trailScale: number, t: N, frac: N, lava: N,
+  presenceMin: number, trailScale: number, t: N, frac: N, lava: N, clearBase: N, lavaSpeed: N,
 ): DropLayerResult {
   const p = q.mul(scale).toVar()
   const col = floor(p.x).toVar()
@@ -102,7 +102,7 @@ function dropLayer(
   // tau^1.5 acceleration without pow(0, ...) risk on Metal/GLSL compilers.
   const accel = tau.mul(tau.add(1e-4).sqrt())
   const stick = sin(t.mul(float(3.2).add(colSeed.mul(3.5))).add(colSeed.mul(6.283))).mul(0.07)
-  const slide = accel.mul(speedScale).mul(float(0.65).add(colSeed.mul(0.7))).mul(mix(float(1), float(0.42), lava)).add(stick)
+  const slide = accel.mul(speedScale).mul(float(0.65).add(colSeed.mul(0.7))).mul(lavaSpeed).add(stick)
   const sy = p.y.add(slide).toVar()
   const row = floor(sy).toVar()
   const cell = vec2(col, row).add(seedOffset).toVar()
@@ -115,9 +115,17 @@ function dropLayer(
     const hC = hash21(cell.add(vec2(31.1, 53.9))).toVar()
     const hD = hash21(cell.add(vec2(71.7, 13.3)))
 
-    const clearFront = float(0.62).sub(hermite(frac, 0.10, 1 / 0.86).mul(1.26)).add(sin(q.x.mul(5.5).add(hB.mul(6.283))).mul(0.08))
-    const topClear = invHermite(q.y.sub(clearFront), 0, 1 / 0.36)
-    const fade = topClear.mul(invHermite(frac.add(hB.mul(0.22)).min(1), 0.55, 1 / 0.45)).toVar()
+    const clearFront = clearBase.add(sin(q.x.mul(5.5).add(hB.mul(6.283))).mul(0.08))
+    const dyClear = q.y.sub(clearFront).toVar()
+    const ageIn = frac.add(hB.mul(0.22)).min(1).toVar()
+    const fade = float(0).toVar()
+    If(dyClear.lessThan(0.36).and(ageIn.lessThan(1.0)), () => {
+      const topClear = float(1).toVar()
+      If(dyClear.greaterThan(0), () => { topClear.assign(invHermite(dyClear, 0, 1 / 0.36)) })
+      const ageFade = float(1).toVar()
+      If(ageIn.greaterThan(0.55), () => { ageFade.assign(invHermite(ageIn, 0.55, 1 / 0.45)) })
+      fade.assign(topClear.mul(ageFade))
+    })
     If(fade.greaterThan(0.001), () => {
       const fx = p.x.sub(col).sub(0.5).sub(hB.sub(0.5).mul(0.38))
       const fy = sy.sub(row).sub(0.5).sub(hC.sub(0.5).mul(0.34))
@@ -126,20 +134,31 @@ function dropLayer(
       const ly = fy.toVar()
 
       const rad = float(0.11).add(hD.mul(0.085)).mul(sizeScale).mul(float(0.42).add(fade.mul(0.58))).max(0.025).toVar()
-      const taper = mix(float(1), float(1.6), hermite(ly, -0.08, 1 / 0.32))
+      const taper = float(1).toVar()
+      If(ly.greaterThan(-0.08), () => {
+        If(ly.lessThan(0.24), () => { taper.assign(mix(float(1), float(1.6), hermite(ly, -0.08, 1 / 0.32))) })
+          .Else(() => { taper.assign(1.6) })
+      })
       const dx = lx.mul(taper).toVar(), dy = ly.mul(0.72).toVar()
       const distSq = dx.mul(dx).add(dy.mul(dy)).toVar()
       // Both drop body and rim are identically 0 for rn >= 1.03 (1.03^2 = 1.0609 < 1.07).
       If(distSq.lessThan(rad.mul(rad).mul(1.07)), () => {
         const invRad = float(1).div(rad).toVar()
         const rn = distSq.sqrt().mul(invRad).toVar()
-        const bVal = invHermite(rn, 0.84, 1 / 0.16).toVar()
-        const rVal = hermite(rn, 0.76, 1 / 0.17).mul(invHermite(rn, 0.93, 10))
+        const bVal = float(1).toVar()
+        If(rn.greaterThan(0.84), () => { bVal.assign(invHermite(rn, 0.84, 1 / 0.16)) })
+        // Rim rises [0.76, 0.93] and falls [0.93, 1.03]: skip both Hermites inside core (rn <= 0.76).
+        const rVal = float(0).toVar()
+        If(rn.greaterThan(0.76), () => {
+          If(rn.lessThan(0.93), () => { rVal.assign(hermite(rn, 0.76, 1 / 0.17)) })
+            .Else(() => { rVal.assign(invHermite(rn, 0.93, 10)) })
+        })
 
         const bf = bVal.mul(fade).toVar()
         body.assign(bf)
         rim.assign(rVal.mul(fade))
-        If(bVal.greaterThan(0.001), () => {
+        // Lava droplets only use body, rim, and trail; skip all 3 water-bead highlight sqrts on lava.
+        If(bVal.greaterThan(0.001).and(lava.lessThan(0.5)), () => {
           const nx = lx.mul(invRad).toVar(), ny = ly.mul(invRad).toVar()
           // Guard each highlight/caustic sqrt behind its exact squared support radius.
           If(ny.greaterThan(-0.1), () => {
@@ -165,15 +184,22 @@ function dropLayer(
       })
 
       if (trailScale > 0) {
-        // Skip both trail Hermite curves outside the narrow vertical band behind the drop (~75% of cell area).
+        // Test narrow vertical trail strip (|lx| < 1.15*tRad, ~5% of cell) before rise/fall Hermites and trail sin().
         If(ly.greaterThan(0.02).and(ly.lessThan(0.46)), () => {
-          const behind = hermite(ly, 0.02, 1 / 0.12).mul(invHermite(ly, 0.26, 5)).toVar()
           const tRad = rad.mul(0.22).toVar()
           const absLx = abs(lx).toVar()
-          // Guard trail sin() to the narrow vertical trail strip (~5% of cell area).
-          If(behind.greaterThan(0.001).and(absLx.lessThan(tRad.mul(1.15))), () => {
-            const beadBreak = hermite(sin(ly.mul(26).add(hC.mul(6.283))).mul(0.5).add(0.5), 0.15, 1 / 0.7).mul(0.55).add(0.45)
-            trail.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)).mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
+          If(absLx.lessThan(tRad.mul(1.15)), () => {
+            // Rise [0.02, 0.14] and fall [0.26, 0.46] never overlap: evaluate only the active Hermite.
+            const behind = float(1).toVar()
+            If(ly.lessThan(0.14), () => { behind.assign(hermite(ly, 0.02, 1 / 0.12)) })
+              .ElseIf(ly.greaterThan(0.26), () => { behind.assign(invHermite(ly, 0.26, 5)) })
+            // hermite(sin*0.5 + 0.5, 0.15, 1/0.7) === hermite(sin, -0.7, 1/1.4).
+            const beadBreak = hermite(sin(ly.mul(26).add(hC.mul(6.283))), -0.7, 1 / 1.4).mul(0.55).add(0.45)
+            const across = float(1).toVar()
+            If(absLx.greaterThan(tRad.mul(0.4)), () => {
+              across.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)))
+            })
+            trail.assign(across.mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
           })
         })
       }
@@ -263,12 +289,18 @@ export class Waterline {
           const under = vec3(0).toVar()
           const bodyAlpha = float(0).toVar()
           // Skip fitted-plane body shading when sea per-pixel mode owns the surface or crossing is off.
-          If(vPlaneMeta.w.greaterThan(0.001).and(vPlaneMeta.y.greaterThan(0.001)), () => {
-            const below = invHermite(signed, -0.012, 1 / 0.024)
+          If(vPlaneMeta.w.greaterThan(0.001).and(vPlaneMeta.y.greaterThan(0.001)).and(signed.lessThan(0.012)), () => {
+            const below = float(1).toVar()
+            If(signed.greaterThan(-0.012), () => { below.assign(invHermite(signed, -0.012, 1 / 0.024)) })
             const planeBody = below.mul(vPlaneMeta.y).mul(0.55).mul(vPlaneMeta.w).toVar()
             bodyAlpha.assign(planeBody)
             If(planeBody.greaterThan(0.001), () => {
-              under.assign(mix(this.tint.mul(1.4), this.tint.mul(0.85), hermite(signed.negate(), 0, 1 / 0.6)))
+              const depthS = signed.negate().toVar()
+              const uMix = float(0).toVar()
+              If(depthS.greaterThan(0), () => {
+                If(depthS.lessThan(0.6), () => { uMix.assign(hermite(depthS, 0, 1 / 0.6)) }).Else(() => { uMix.assign(1) })
+              })
+              under.assign(mix(this.tint.mul(1.4), this.tint.mul(0.85), uMix))
             })
           })
 
@@ -302,16 +334,29 @@ export class Waterline {
               const wave = sin(q.x.mul(8.5).add(t.mul(3.2))).mul(0.035).add(sin(q.x.mul(19).sub(1.4)).mul(0.014))
               const filmEdge = float(0.54).sub(hermite(t, 0, 1 / 0.48).mul(1.18)).add(wave)
               const belowFilm = filmEdge.sub(q.y).toVar()
-              const filmBand = invHermite(abs(belowFilm), 0, 25).mul(0.22)
-              const filmSheet = hermite(belowFilm, -0.02, 25).mul(0.055)
-              const filmFade = invHermite(t, 0.22, 1 / 0.26)
+              const filmBand = float(0).toVar()
+              const absBF = abs(belowFilm).toVar()
+              If(absBF.lessThan(0.04), () => { filmBand.assign(invHermite(absBF, 0, 25).mul(0.22)) })
+              const filmSheet = float(0).toVar()
+              If(belowFilm.greaterThan(-0.02), () => {
+                If(belowFilm.lessThan(0.02), () => { filmSheet.assign(hermite(belowFilm, -0.02, 25).mul(0.055)) })
+                  .Else(() => { filmSheet.assign(0.055) })
+              })
+              const filmFade = float(1).toVar()
+              If(t.greaterThan(0.22), () => { filmFade.assign(invHermite(t, 0.22, 1 / 0.26)) })
               film.assign(max(filmBand, filmSheet).mul(filmFade))
             })
 
             // Multi-scale organic droplets: sparser, crystal-clear centers, bright refractive highlights.
-            const large = dropLayer(q, 4.6, 3.7, 0.95, 1.0, 0.72, 1.0, t, frac, this.lava)
-            const medium = dropLayer(q.add(vec2(0.19, 0.07)), 9.2, 19.1, 0.58, 0.86, 0.68, 0.65, t, frac, this.lava)
-            const fine = dropLayer(q.add(vec2(0.41, 0.23)), 18.0, 47.3, 0.14, 0.66, 0.76, 0.0, t, frac, this.lava)
+            const clearBase = float(0.62).toVar()
+            If(frac.greaterThan(0.1), () => {
+              If(frac.lessThan(0.96), () => { clearBase.assign(float(0.62).sub(hermite(frac, 0.10, 1 / 0.86).mul(1.26))) })
+                .Else(() => { clearBase.assign(-0.64) })
+            })
+            const lavaSpeed = mix(float(1), float(0.42), this.lava).toVar()
+            const large = dropLayer(q, 4.6, 3.7, 0.95, 1.0, 0.72, 1.0, t, frac, this.lava, clearBase, lavaSpeed)
+            const medium = dropLayer(q.add(vec2(0.19, 0.07)), 9.2, 19.1, 0.58, 0.86, 0.68, 0.65, t, frac, this.lava, clearBase, lavaSpeed)
+            const fine = dropLayer(q.add(vec2(0.41, 0.23)), 18.0, 47.3, 0.14, 0.66, 0.76, 0.0, t, frac, this.lava, clearBase, lavaSpeed)
 
             const totalBody = max(max(large.body, medium.body.mul(0.88)), fine.body.mul(0.75)).toVar()
             const totalRim = max(max(large.rim, medium.rim.mul(0.85)), fine.rim.mul(0.65)).toVar()
@@ -328,7 +373,13 @@ export class Waterline {
               const edgeA = max(totalRim.mul(0.28), totalTopShade.mul(0.15)).toVar()
               const glowA = max(totalCaustic.mul(0.38), totalSpec.mul(0.85)).toVar()
               const waterAlpha = max(max(veilA, edgeA), glowA).clamp(0, 0.92).toVar()
-              const edge = hermite(max(abs(s.x), abs(s.y)), 0.32, 1 / 0.56).toVar()
+              const edge = float(0).toVar()
+              If(waterAlpha.greaterThan(0.001).or(refracting.greaterThan(0.5).and(totalBody.greaterThan(0.001))), () => {
+                const sm = max(abs(s.x), abs(s.y)).toVar()
+                If(sm.greaterThan(0.32), () => {
+                  If(sm.lessThan(0.88), () => { edge.assign(hermite(sm, 0.32, 1 / 0.56)) }).Else(() => { edge.assign(1) })
+                })
+              })
               If(waterAlpha.greaterThan(0.001), () => {
                 const veilCol = vec3(1.05, 1.15, 1.22)
                 const edgeCol = mix(this.tint.mul(0.85), vec3(0.55, 0.72, 0.82), 0.55)

@@ -23,7 +23,6 @@ import {
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
-import { nearestImage } from '../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
@@ -390,107 +389,85 @@ export function buildSeabedLifeLayout(
     return true
   }
 
+  const grassLookScale = 0.72 * (iceLook ? 0.35 : 1)
+  const weedLookScale = 0.56 * (iceLook ? 0.4 : look === 8 ? 1.35 : look === 2 ? 1.15 : 1)
+  const kelpLookScale = 0.78 * (iceLook ? 0.35 : 1)
+  const lanLookScale = 0.44 * (look === 3 ? 1.25 : look === 8 ? 1.6 : look === 2 ? 1.15 : iceLook ? 0.3 : 0.95)
   for (let cz = 0; cz < cells; cz++) {
     for (let cx = 0; cx < cells; cx++) {
-      const r01 = (k: number) => unit(hash2(cx, cz, seed + k))
-      const x = -half + (cx + 0.12 + 0.76 * r01(0)) * spacing
-      const z = -half + (cz + 0.12 + 0.76 * r01(13)) * spacing
+      const x = -half + (cx + 0.12 + 0.76 * unit(hash2(cx, cz, seed))) * spacing
+      const z = -half + (cz + 0.12 + 0.76 * unit(hash2(cx, cz, seed + 13))) * spacing
       const y = s.heightAt(x, z)
       const depth = sea - y
       if (depth < 0.8 || depth > 34) continue
       const ny = s.normalAt(x, z, n).y
-      if (1 - ny >= 0.5) continue
-      if (!clearOfStructures(x, z, 0)) continue
-
       const slopeDiff = 1 - ny
-      const patch = fbm(x * 0.015, z * 0.015, meadowSeed, 2)
+      if (slopeDiff >= 0.5) continue
+      if (!clearOfStructures(x, z, 0)) continue
 
       // Shallow seagrass and cobbles (up to 16 m depth, gentler slope < 0.45)
       if (depth <= 16 && slopeDiff < 0.45) {
-        const grassRoll = r01(29)
-        const cobbleRoll = r01(47)
-        const grassChance = smoothstepNum(-0.18, 0.25, patch) * 0.72 * (iceLook ? 0.35 : 1) * smoothstepNum(0.8, 2.0, depth) * (1 - 0.55 * smoothstepNum(10, 16, depth))
+        const wantGrass = grass.length < MAX_SEAGRASS
+        const wantCobble = cobbles.length < MAX_COBBLES && depth >= 1.1 && depth <= 9.5
+        if (wantGrass || wantCobble) {
+          const grassRoll = wantGrass ? unit(hash2(cx, cz, seed + 29)) : 1
+          const cobbleRoll = wantCobble ? unit(hash2(cx, cz, seed + 47)) : 1
+          const grassDepthMax = wantGrass ? grassLookScale * smoothstepNum(0.8, 2.0, depth) * (1 - 0.55 * smoothstepNum(10, 16, depth)) : 0
+          const cobbleDepth = wantCobble ? smoothstepNum(9.5, 4.5, depth) : 0
+          const canGrass = grassRoll < grassDepthMax
+          const canCobble = cobbleRoll < 0.48 * cobbleDepth
+          if (canGrass || canCobble) {
+            const patch = fbm(x * 0.015, z * 0.015, meadowSeed, 2)
+            if (canGrass && grassRoll < smoothstepNum(-0.18, 0.25, patch) * grassDepthMax) {
+              const tintShift = unit(hash2(cx, cz, seed + 61))
+              const baseBright = 0.78 + 0.36 * unit(hash2(cx, cz, seed + 73))
+              grass.push({
+                x,
+                y,
+                z,
+                yaw: unit(hash2(cx, cz, seed + 83)) * Math.PI * 2,
+                phase: unit(hash2(cx, cz, seed + 97)) * Math.PI * 2,
+                scale: 0.85 + 0.95 * unit(hash2(cx, cz, seed + 101)),
+                r: baseBright * (tropical ? 0.85 + 0.2 * tintShift : 0.75 + 0.15 * tintShift),
+                g: baseBright * (0.95 + 0.2 * tintShift),
+                b: baseBright * (tropical ? 0.85 + 0.25 * (1 - tintShift) : 0.8 + 0.18 * (1 - tintShift)),
+              })
+            }
 
-        if (grass.length < MAX_SEAGRASS && grassRoll < grassChance) {
-          const tintShift = r01(61)
-          const baseBright = 0.78 + 0.36 * r01(73)
-          grass.push({
-            x,
-            y,
-            z,
-            yaw: r01(83) * Math.PI * 2,
-            phase: r01(97) * Math.PI * 2,
-            scale: 0.85 + 0.95 * r01(101),
-            r: baseBright * (tropical ? 0.85 + 0.2 * tintShift : 0.75 + 0.15 * tintShift),
-            g: baseBright * (0.95 + 0.2 * tintShift),
-            b: baseBright * (tropical ? 0.85 + 0.25 * (1 - tintShift) : 0.8 + 0.18 * (1 - tintShift)),
-          })
-        }
-
-        if (cobbles.length < MAX_COBBLES && depth >= 1.1 && depth <= 9.5) {
-          const cobbleChance = (0.14 + 0.34 * smoothstepNum(0.0, 0.35, -patch)) * smoothstepNum(9.5, 4.5, depth)
-          if (cobbleRoll < cobbleChance) {
-            cobbles.push({
-              x,
-              y,
-              z,
-              yaw: r01(113) * Math.PI * 2,
-              scaleXZ: 0.65 + 0.9 * r01(127),
-              scaleY: 0.5 + 0.55 * r01(139),
-              shade: 0.74 + 0.36 * r01(151),
-            })
+            if (canCobble && cobbleRoll < (0.14 + 0.34 * smoothstepNum(0.0, 0.35, -patch)) * cobbleDepth) {
+              cobbles.push({
+                x,
+                y,
+                z,
+                yaw: unit(hash2(cx, cz, seed + 113)) * Math.PI * 2,
+                scaleXZ: 0.65 + 0.9 * unit(hash2(cx, cz, seed + 127)),
+                scaleY: 0.5 + 0.55 * unit(hash2(cx, cz, seed + 139)),
+                shade: 0.74 + 0.36 * unit(hash2(cx, cz, seed + 151)),
+              })
+            }
           }
         }
       }
 
       // Exotic alien seaweeds (spiraling whips and scalloped lace fans, depth 1.2..24 m)
       if (seaweed.length < MAX_SEAWEED && depth >= 1.2 && depth <= 24 && slopeDiff < 0.48) {
-        const weedGrove = fbm(x * 0.013, z * 0.013, weedSeed, 2)
-        // Mire and Alpine shelves, once carpeted with mushrooms (#186), grow more weed instead.
-        const weedChance = smoothstepNum(-0.22, 0.28, weedGrove) * 0.56 * (iceLook ? 0.4 : look === 8 ? 1.35 : look === 2 ? 1.15 : 1) * smoothstepNum(1.2, 2.6, depth) * (1 - 0.5 * smoothstepNum(16, 24, depth))
-        if (r01(163) < weedChance) {
-          const height = Math.min(depth - 0.6, 1.15 + 2.45 * r01(179))
-          if (height >= 0.65) {
-            const pal = seaweedPalette(look, r01(191), r01(197))
-            seaweed.push({
-              x,
-              y,
-              z,
-              yaw: r01(211) * Math.PI * 2,
-              phase: r01(223) * Math.PI * 2,
-              height,
-              scaleXZ: 0.8 + 0.85 * r01(229),
-              ...pal,
-            })
-          }
-        }
-      }
-
-      // Towering alien kelp forests (ribbon stipes with glowing bladders, depth 3.2..34 m)
-      if (kelp.length < MAX_KELP && depth >= 3.2 && depth <= 34) {
-        const grove = fbm(x * 0.0085, z * 0.0085, kelpSeed, 2)
-        const kelpChance = smoothstepNum(-0.24, 0.16, grove) * 0.78 * (iceLook ? 0.35 : 1) * smoothstepNum(3.2, 6.0, depth) * (1 - 0.4 * smoothstepNum(24, 34, depth))
-        if (r01(241) < kelpChance) {
-          const kx = wrapCoord(x + (r01(251) - 0.5) * spacing * 0.45, data.size)
-          const kz = wrapCoord(z + (r01(257) - 0.5) * spacing * 0.45, data.size)
-          const ky = s.heightAt(kx, kz)
-          const kDepth = sea - ky
-          if (kDepth >= 3.2 && kDepth <= 34 && clearOfStructures(kx, kz, 1)) {
-            const groveWeight = smoothstepNum(-0.18, 0.32, grove)
-            const rawH = 4.2 + 12.6 * (0.35 + 0.65 * groveWeight) * r01(269)
-            const height = Math.min(kDepth - 1.35, rawH)
-            const girth = 0.78 + 0.78 * r01(313)
-            if (height >= 2.1 && clearOfStructures(kx, kz, girth) && !occupancy.overlaps(kx, kz, girth * SceneryCatalog.kelp.radius, SceneryCatalog.kelp.clearance)) {
-              const pal = kelpPalette(look, r01(277), r01(283))
-              occupancy.register({ x: kx, z: kz, radius: girth * SceneryCatalog.kelp.radius, clearance: SceneryCatalog.kelp.clearance, category: 'kelp' })
-              kelp.push({
-                x: kx,
-                y: ky,
-                z: kz,
-                yaw: r01(293) * Math.PI * 2,
-                phase: r01(307) * Math.PI * 2,
+        const weedRoll = unit(hash2(cx, cz, seed + 163))
+        const weedMax = weedLookScale * smoothstepNum(1.2, 2.6, depth) * (1 - 0.5 * smoothstepNum(16, 24, depth))
+        if (weedRoll < weedMax) {
+          const weedGrove = fbm(x * 0.013, z * 0.013, weedSeed, 2)
+          // Mire and Alpine shelves, once carpeted with mushrooms (#186), grow more weed instead.
+          if (weedRoll < smoothstepNum(-0.22, 0.28, weedGrove) * weedMax) {
+            const height = Math.min(depth - 0.6, 1.15 + 2.45 * unit(hash2(cx, cz, seed + 179)))
+            if (height >= 0.65) {
+              const pal = seaweedPalette(look, unit(hash2(cx, cz, seed + 191)), unit(hash2(cx, cz, seed + 197)))
+              seaweed.push({
+                x,
+                y,
+                z,
+                yaw: unit(hash2(cx, cz, seed + 211)) * Math.PI * 2,
+                phase: unit(hash2(cx, cz, seed + 223)) * Math.PI * 2,
                 height,
-                girth,
+                scaleXZ: 0.8 + 0.85 * unit(hash2(cx, cz, seed + 229)),
                 ...pal,
               })
             }
@@ -498,25 +475,63 @@ export function buildSeabedLifeLayout(
         }
       }
 
+      // Towering alien kelp forests (ribbon stipes with glowing bladders, depth 3.2..34 m)
+      if (kelp.length < MAX_KELP && depth >= 3.2 && depth <= 34) {
+        const kelpRoll = unit(hash2(cx, cz, seed + 241))
+        const kelpMax = kelpLookScale * smoothstepNum(3.2, 6.0, depth) * (1 - 0.4 * smoothstepNum(24, 34, depth))
+        if (kelpRoll < kelpMax) {
+          const grove = fbm(x * 0.0085, z * 0.0085, kelpSeed, 2)
+          if (kelpRoll < smoothstepNum(-0.24, 0.16, grove) * kelpMax) {
+            const kx = wrapCoord(x + (unit(hash2(cx, cz, seed + 251)) - 0.5) * spacing * 0.45, data.size)
+            const kz = wrapCoord(z + (unit(hash2(cx, cz, seed + 257)) - 0.5) * spacing * 0.45, data.size)
+            const ky = s.heightAt(kx, kz)
+            const kDepth = sea - ky
+            if (kDepth >= 3.2 && kDepth <= 34 && clearOfStructures(kx, kz, 1)) {
+              const groveWeight = smoothstepNum(-0.18, 0.32, grove)
+              const rawH = 4.2 + 12.6 * (0.35 + 0.65 * groveWeight) * unit(hash2(cx, cz, seed + 269))
+              const height = Math.min(kDepth - 1.35, rawH)
+              const girth = 0.78 + 0.78 * unit(hash2(cx, cz, seed + 313))
+              if (height >= 2.1 && clearOfStructures(kx, kz, girth) && !occupancy.overlaps(kx, kz, girth * SceneryCatalog.kelp.radius, SceneryCatalog.kelp.clearance)) {
+                const pal = kelpPalette(look, unit(hash2(cx, cz, seed + 277)), unit(hash2(cx, cz, seed + 283)))
+                occupancy.register({ x: kx, z: kz, radius: girth * SceneryCatalog.kelp.radius, clearance: SceneryCatalog.kelp.clearance, category: 'kelp' })
+                kelp.push({
+                  x: kx,
+                  y: ky,
+                  z: kz,
+                  yaw: unit(hash2(cx, cz, seed + 293)) * Math.PI * 2,
+                  phase: unit(hash2(cx, cz, seed + 307)) * Math.PI * 2,
+                  height,
+                  girth,
+                  ...pal,
+                })
+              }
+            }
+          }
+        }
+      }
+
       // Luminous sea-pen & pearl-lantern plumes (depth 1.4..30 m)
       if (lanterns.length < MAX_LANTERNS && depth >= 1.4 && depth <= 30 && slopeDiff < 0.48) {
-        const lanScale = look === 3 ? 1.25 : look === 8 ? 1.6 : look === 2 ? 1.15 : iceLook ? 0.3 : 0.95
-        const lanPatch = fbm(x * 0.012 + 19, z * 0.012 - 11, lanternSeed, 2)
-        const lanChance = Math.min(0.9, smoothstepNum(-0.2, 0.28, lanPatch) * 0.44 * lanScale * smoothstepNum(1.4, 3.2, depth) * (1 - 0.4 * smoothstepNum(20, 30, depth)))
-        if (r01(367) < lanChance) {
-          const height = Math.min(depth - 0.7, 0.95 + 3.25 * r01(373))
-          if (height >= 0.85) {
-            const pal = lanternPalette(look, r01(397), r01(401))
-            lanterns.push({
-              x,
-              y,
-              z,
-              yaw: r01(379) * Math.PI * 2,
-              phase: r01(383) * Math.PI * 2,
-              height,
-              scaleXZ: 0.82 + 0.85 * r01(389),
-              ...pal,
-            })
+        const lanRoll = unit(hash2(cx, cz, seed + 367))
+        const lanMax = lanLookScale * smoothstepNum(1.4, 3.2, depth) * (1 - 0.4 * smoothstepNum(20, 30, depth))
+        if (lanRoll < (lanMax < 0.9 ? lanMax : 0.9)) {
+          const lanPatch = fbm(x * 0.012 + 19, z * 0.012 - 11, lanternSeed, 2)
+          const lanChance = Math.min(0.9, smoothstepNum(-0.2, 0.28, lanPatch) * lanMax)
+          if (lanRoll < lanChance) {
+            const height = Math.min(depth - 0.7, 0.95 + 3.25 * unit(hash2(cx, cz, seed + 373)))
+            if (height >= 0.85) {
+              const pal = lanternPalette(look, unit(hash2(cx, cz, seed + 397)), unit(hash2(cx, cz, seed + 401)))
+              lanterns.push({
+                x,
+                y,
+                z,
+                yaw: unit(hash2(cx, cz, seed + 379)) * Math.PI * 2,
+                phase: unit(hash2(cx, cz, seed + 383)) * Math.PI * 2,
+                height,
+                scaleXZ: 0.82 + 0.85 * unit(hash2(cx, cz, seed + 389)),
+                ...pal,
+              })
+            }
           }
         }
       }
@@ -1644,9 +1659,20 @@ export class SeabedLife implements System {
 
   ventAcceleration(x: number, y: number, z: number): number {
     if (!thermalVents.value || y >= this.builtSea) return 0
-    const size = this.sampler.data.size
-    for (const site of this.sites) {
-      const lift = ventLift(wrapDelta(site.x,x,size), wrapDelta(site.z,z,size), y-site.y, this.builtSea-y)
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
+    const depth = this.builtSea - y
+    const sites = this.sites
+    for (let i = 0; i < sites.length; i++) {
+      const site = sites[i]
+      const aboveBed = y - site.y
+      if (!(aboveBed > 0 && aboveBed < 12)) continue
+      let dx = site.x - x
+      if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+      if (dx >= 3 || dx <= -3) continue
+      let dz = site.z - z
+      if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
+      if (dz >= 3 || dz <= -3) continue
+      const lift = ventLift(dx, dz, aboveBed, depth)
       if (lift) return lift
     }
     return 0
@@ -1658,6 +1684,7 @@ export class SeabedLife implements System {
   private lastDensity = -1
   private anchorX = Infinity
   private anchorZ = Infinity
+  private readonly colPos = { x: 0, y: 0, z: 0 }
 
   interact(body: RAPIER.RigidBody, dt: number): void {
     // Flexible shafts (issue 417, seaShaft.ts): kelp, seaweed and plumes at any height. With the
@@ -1671,13 +1698,19 @@ export class SeabedLife implements System {
     const p = body.translation()
     // Kelp grows strictly below builtSea: skip linvel and holdfast scans on dry land or above surface.
     if (p.y > this.builtSea + 1.5) return
-    const v = body.linvel(), size = this.sampler.data.size
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
+    let v: { x: number; y: number; z: number } | null = null
     for (const plant of this.holdfasts.keys()) {
       if (p.y < plant.y || p.y > plant.y + plant.height + 1) continue
-      const dx = p.x - nearestImage(plant.x, p.x, size), dz = p.z - nearestImage(plant.z, p.z, size)
       const radius = 0.5 * plant.girth
       const maxR = radius + 8
-      if (dx * dx + dz * dz > maxR * maxR) continue
+      let dx = p.x - plant.x
+      if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+      if (dx > maxR || dx < -maxR) continue
+      let dz = p.z - plant.z
+      if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
+      if (dz > maxR || dz < -maxR || dx * dx + dz * dz > maxR * maxR) continue
+      if (!v) v = body.linvel()
       const force = vehicleContact(body, SceneryCatalog.kelp.parts.stipes, plant.girth, dx, dz, radius, v.x, v.z, dt)
       if (force) applyContact(body, force)
     }
@@ -1691,17 +1724,20 @@ export class SeabedLife implements System {
     this.anchorX = px
     this.anchorZ = pz
     const size = this.sampler.data.size
+    const half = size * 0.5
+    const invSize = 1 / size
+    const colPos = this.colPos
     // 1. Prune active kelp holdfasts that moved outside 65 m or below active density.
     for (const [plant, existing] of this.holdfasts) {
-      const x = nearestImage(plant.x, px, size), z = nearestImage(plant.z, pz, size)
-      const dx = x - px, dz = z - pz
+      let dx = plant.x - px, dz = plant.z - pz
+      if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+      if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
       if (density < this.visibleFrom.get(plant)! || dx * dx + dz * dz > 4225) {
         this.world.removeCollider(existing, true)
         this.holdfasts.delete(plant)
       }
     }
     if (!this.kelpBuckets.length) return
-    const half = size * 0.5
     const invCell = PATCHES / size
     let minIx = Math.floor((px - 65 + half) * invCell)
     let maxIx = Math.floor((px + 65 + half) * invCell)
@@ -1719,16 +1755,21 @@ export class SeabedLife implements System {
         for (let b = 0; b < bucket.length; b++) {
           const plant = bucket[b]
           if (density < this.visibleFrom.get(plant)!) continue
-          const x = nearestImage(plant.x, px, size), z = nearestImage(plant.z, pz, size)
-          const dx = x - px, dz = z - pz
+          let dx = plant.x - px, dz = plant.z - pz
+          if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+          if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
           if (dx * dx + dz * dz > 4225) continue
+          const x = px + dx, z = pz + dz
           const existing = this.holdfasts.get(plant)
           const radius = 0.25 * plant.girth
           const halfH = Math.max(0, 0.08 * plant.height - radius / 2)
           const y = plant.y + halfH
           if (existing) {
             const old = existing.translation()
-            if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) existing.setTranslation({ x, y, z })
+            if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) {
+              colPos.x = x; colPos.y = y; colPos.z = z
+              existing.setTranslation(colPos)
+            }
           } else {
             const desc = RAPIER.ColliderDesc.capsule(halfH, radius).setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             this.holdfasts.set(plant, this.world.createCollider(desc))
@@ -1797,6 +1838,15 @@ export class SeabedLife implements System {
   private cullHz = NaN
   private cullHR = NaN
   private cullEyeMargin = NaN
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly cullSphere = new THREE.Sphere()
+  private readonly lastCamMat = new Float64Array(16)
+  private lastProj0 = NaN
+  private lastCamQx = NaN
+  private lastCamQy = NaN
+  private lastCamQz = NaN
+  private lastCamQw = NaN
   private readonly unregisterPrePassSkip: () => void
   private built = false
   private builtSea = NaN
@@ -1819,6 +1869,10 @@ export class SeabedLife implements System {
     look: TerrainMaterial | null = null,
   ) {
     this.group.name = 'seabed-life'
+    // The group never moves; its meshes keep their own matrices (matrixAutoUpdate false and
+    // updateMatrix() when update() re-seats them across the wrap). With the scene's root static
+    // too (Game.ts), the subtree is no longer recomputed in every scene render.
+    this.group.matrixAutoUpdate = false
     this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
 
     const worldSizeU = uniform(2048).setGroup(renderGroup).onRenderUpdate(() => this.worldSizeVal)
@@ -1867,9 +1921,14 @@ export class SeabedLife implements System {
           If(hDistSq.lessThan(64.0), () => {
             const invHDist = inverseSqrt(max(hDistSq, 0.0625)).toVar()
             const hDist = hDistSq.mul(invHDist)
-            const vT = clamp(maxVert.sub(dy).div(maxVert.sub(height.mul(0.32)).max(1e-4)), 0, 1).toVar()
-            const inVert = vT.mul(vT).mul(float(3).sub(vT.mul(2)))
-            const inHoriz = invHermite(hDist, 1.3, 1 / 6.7)
+            // maxVert - height*0.32 = height*0.33 + 4.0 >= 4.0; skip division and Hermite when dy <= height*0.32.
+            const inVert = float(1).toVar()
+            If(dy.greaterThan(height.mul(0.32)), () => {
+              const vT = clamp(maxVert.sub(dy).div(height.mul(0.33).add(4.0)), 0, 1).toVar()
+              inVert.assign(vT.mul(vT).mul(float(3).sub(vT.mul(2))))
+            })
+            const inHoriz = float(1).toVar()
+            If(hDist.greaterThan(1.3), () => { inHoriz.assign(invHermite(hDist, 1.3, 1 / 6.7)) })
             const radial = vec2(dx, dz).mul(invHDist)
             const sweep = travel.mul(vec3(radial, 1)).xy.toVar()
             out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
@@ -1912,7 +1971,15 @@ export class SeabedLife implements System {
     // Each cobble in a cluster is a different rock: break the colour up at the scale of a stone,
     // fading out past 50..100 m to skip 3D Simplex noise on distant seabed pebbles.
     // Evaluate the fade in the vertex stage (cobbles are <1 m across) to skip per-fragment length().
-    const varietyW = invHermite(positionView.length(), 50, 0.02).toVarying('vCobbleVar')
+    const varietyW = Fn(() => {
+      const w = float(0).toVar()
+      const d2 = positionView.dot(positionView).toVar()
+      If(d2.lessThan(10000), () => {
+        If(d2.greaterThan(2500), () => { w.assign(invHermite(d2.sqrt(), 50, 0.02)) })
+          .Else(() => { w.assign(1) })
+      })
+      return w
+    })().toVarying('vCobbleVar')
     const variety = Fn(() => {
       const out = float(1).toVar()
       const w = varietyW.toVar()
@@ -1983,8 +2050,10 @@ export class SeabedLife implements System {
     const grassTuftSwell = Fn(() => {
       const out = float(0).toVar()
       If(nightVisNode.greaterThan(0.001), () => {
-        const lit = hermite(gSpin.y.mul(3.7).fract(), 0.62, 10).toVar()
-        If(lit.greaterThan(0.001), () => {
+        const gf = gSpin.y.mul(3.7).fract().toVar()
+        If(gf.greaterThan(0.62), () => {
+          const lit = float(1).toVar()
+          If(gf.lessThan(0.72), () => { lit.assign(hermite(gf, 0.62, 10)) })
           out.assign(lit.mul(float(bioSwell(gSpin.y.mul(0.159))).mul(0.5).add(0.14)))
         })
       })
@@ -1998,13 +2067,13 @@ export class SeabedLife implements System {
     ).toVarying('vGrassBio')
     const grassGlowCol = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86)).toVarying('vGrassGlowCol')
     const tuftSwell = grassBio.y, grassFlare = grassBio.z
-    const tipDrop = hermite(grassBio.w, 0.8, 5)
     grassMat.emissiveNode = Fn(() => {
       const out = vec3(0).toVar()
-      const td = tipDrop.toVar()
-      If(td.greaterThan(0.001).and(kelpGlowU.greaterThan(0.001)), () => {
+      // Skip tip Hermite on the lower 80% of every seagrass blade (grassBio.w <= 0.8 -> tipDrop == 0).
+      If(grassBio.w.greaterThan(0.8).and(kelpGlowU.greaterThan(0.001)), () => {
         const nightW = tuftSwell.mul(nightVisNode).toVar()
         If(nightW.greaterThan(0.001).or(grassFlare.greaterThan(0.001)), () => {
+          const td = hermite(grassBio.w, 0.8, 5)
           const glint = sin(grassBio.x).mul(0.5).add(0.5).toVar()
           out.assign(
             grassGlowCol
@@ -2049,13 +2118,17 @@ export class SeabedLife implements System {
         const w = float(0).toVar()
         If(kelpMorphU.z.greaterThan(0.5), () => {
           const middle = modelWorldMatrix.mul(vec4(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z, 1)).xyz
-          w.assign(hermite(middle.sub(cameraPosition).length(), kelpMorphU.x, kelpMorphU.y))
+          const dVec = middle.sub(cameraPosition).toVar()
+          const dSq = dVec.dot(dVec).toVar()
+          If(dSq.greaterThan(kelpMorphU.x.mul(kelpMorphU.x)), () => {
+            w.assign(hermite(dSq.sqrt(), kelpMorphU.x, kelpMorphU.y))
+          })
         })
         return w
       })().toVar() : float(0)
       const local: N = morphs ? Fn(() => {
         const out = vec3(positionLocal).toVar()
-        If(kelpMorphU.z.greaterThan(0.5), () => {
+        If(toPlain.greaterThan(0.001), () => {
           out.addAssign(attribute('floraMorphPos', 'vec3').mul(toPlain))
         })
         return out
@@ -2102,13 +2175,20 @@ export class SeabedLife implements System {
 
       const totX = swayX.add(lean.x).toVar()
       const totZ = swayZ.add(lean.y).toVar()
-      const dropY = min(fOrig.w.mul(0.16), totX.mul(totX).add(totZ.mul(totZ)).div(fOrig.w.mul(2.4).add(0.8)))
+      const dropY = Fn(() => {
+        const d = float(0).toVar()
+        const totSq = totX.mul(totX).add(totZ.mul(totZ)).toVar()
+        If(totSq.greaterThan(1e-6), () => {
+          d.assign(min(fOrig.w.mul(0.16), totSq.div(fOrig.w.mul(2.4).add(0.8))))
+        })
+        return d
+      })()
 
       const floraPos = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
       mat.positionNode = floraPos
       const fnAttr: N = morphs ? Fn(() => {
         const out = vec3(attribute('normal', 'vec3')).toVar()
-        If(kelpMorphU.z.greaterThan(0.5), () => {
+        If(toPlain.greaterThan(0.001), () => {
           out.addAssign(attribute('floraMorphNor', 'vec3').mul(toPlain))
         })
         return out
@@ -2121,7 +2201,7 @@ export class SeabedLife implements System {
       mat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(syL, FLORA_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vFloraNormal'))
       const painted: N = morphs ? Fn(() => {
         const out = vec3(attribute('color', 'vec3')).toVar()
-        If(kelpMorphU.z.greaterThan(0.5), () => {
+        If(toPlain.greaterThan(0.001), () => {
           out.addAssign(attribute('floraMorphCol', 'vec3').mul(toPlain))
         })
         return out
@@ -2238,7 +2318,9 @@ export class SeabedLife implements System {
           const distSq = levelSq.add(awayY2).toVar()
           If(distSq.lessThan(49.0), () => {
             const invLevel = inverseSqrt(max(levelSq, 0.09))
-            const shy = invHermite(distSq.sqrt(), 1.5, 1 / 5.5).mul(2.4).mul(invLevel).toVar()
+            const sW = float(1).toVar()
+            If(distSq.greaterThan(2.25), () => { sW.assign(invHermite(distSq.sqrt(), 1.5, 1 / 5.5)) })
+            const shy = sW.mul(2.4).mul(invLevel).toVar()
             out.assign(vec2(awayX.mul(shy), awayZ.mul(shy)))
           })
         })
@@ -2691,7 +2773,9 @@ export class SeabedLife implements System {
     const wasDisplaced=shoal.displaced
     let displaced=false
     let centerX=Infinity, centerZ=Infinity, sourceY=p.y, speed=this.fishSpeed
-    let dx=0, dz=0, distXZSq=Infinity
+    let dx=0, dz=0, distXZSq=Infinity, school=0, school17=0
+    const half=size*0.5, invSize=1/size
+    const t023=t*0.23, t031=t*0.31, t09=t*0.9
     const beam=this.schoolBeam.copy(fishLamp)
     const vehicles=shoalTraffic.vehicles
     for (let i=0;i<shoal.fish.length;i++) {
@@ -2699,17 +2783,24 @@ export class SeabedLife implements System {
       if (f.cx!==centerX || f.cz!==centerZ) {
         centerX=f.cx
         centerZ=f.cz
+        school=f.cx*0.37+f.cz*0.21
+        school17=school*1.7
         sourceY=p.y
         speed=this.fishSpeed
         beam.copy(fishLamp)
-        dx=wrapDelta(p.x,f.cx,size)
-        dz=wrapDelta(p.z,f.cz,size)
+        dx=p.x-f.cx
+        if (dx>half || dx<-half) dx-=size*Math.round(dx*invSize)
+        dz=p.z-f.cz
+        if (dz>half || dz<-half) dz-=size*Math.round(dz*invSize)
         distXZSq=dx*dx+dz*dz
         const pdy=p.y-f.cy
         let nearest=distXZSq+pdy*pdy
         for (let vi=0;vi<vehicles.length;vi++) {
           const v=vehicles[vi]
-          const vdx=wrapDelta(v.x,f.cx,size), vdz=wrapDelta(v.z,f.cz,size)
+          let vdx=v.x-f.cx
+          if (vdx>half || vdx<-half) vdx-=size*Math.round(vdx*invSize)
+          let vdz=v.z-f.cz
+          if (vdz>half || vdz<-half) vdz-=size*Math.round(vdz*invSize)
           const vxz=vdx*vdx+vdz*vdz
           const vdy=v.y-f.cy
           const d=vxz+vdy*vdy
@@ -2728,10 +2819,9 @@ export class SeabedLife implements System {
       // Reject the whole orbit before evaluating it. The school's course is the same loop
       // as swimAt in the vertex shader, sampled once per nearby fish rather than per vertex.
       if (inRange) {
-        const turn=f.phase+t*f.speed+Math.sin(t*0.23+f.phase*3.1)*0.3
-        const school=f.cx*0.37+f.cz*0.21
-        const r=f.radius*(1+Math.sin(turn*2+school)*0.16+Math.sin(t*0.31+f.phase*7)*0.08)
-        const y=(Math.sin(turn+school*1.7)*0.6+Math.sin(t*0.9+f.phase*2.3)*0.4)*f.bobAmp
+        const turn=f.phase+t*f.speed+Math.sin(t023+f.phase*3.1)*0.3
+        const r=f.radius*(1+Math.sin(turn*2+school)*0.16+Math.sin(t031+f.phase*7)*0.08)
+        const y=(Math.sin(turn+school17)*0.6+Math.sin(t09+f.phase*2.3)*0.4)*f.bobAmp
         fishSeparation(dx+Math.cos(turn)*r,f.cy+y-sourceY,dz+Math.sin(turn)*r*0.75,speed,beam,out)
       }
       const i2=i*2
@@ -2768,7 +2858,9 @@ export class SeabedLife implements System {
       return
     }
     this.group.visible = true
-    const c = this.camera?.position
+    const cam = this.camera
+    const c = cam?.position
+    const q = cam?.quaternion
     const size = this.sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
@@ -2777,6 +2869,8 @@ export class SeabedLife implements System {
     const clarity = waterClarity.value
     const deepCutoffY = sea - Math.max(18, clarity * 1.8)
     const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
+    const proj0 = cam ? cam.projectionMatrix.elements[0] : 0
+    const hasFrustum = aboveSea && !!cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
     const morphOn = waterKelpMorph.value > 0
     const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1)
     const kelpHold = morphOn && kelpReach > 0 ? KELP_LOD_HOLD : 0
@@ -2793,10 +2887,18 @@ export class SeabedLife implements System {
     const curved = hs.invR > 0
     const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
     const camX = c ? c.x : NaN, camY = c ? c.y : NaN, camZ = c ? c.z : NaN
+    const camPoseMoved = !!c && (camX !== this.cullCx || camY !== this.cullCy || camZ !== this.cullCz
+      || (!!q && (q.x !== this.lastCamQx || q.y !== this.lastCamQy || q.z !== this.lastCamQz || q.w !== this.lastCamQw)))
+    if (hasFrustum && (camPoseMoved || this.cullDirty)) {
+      cam.updateMatrixWorld()
+      if (q) { this.lastCamQx = q.x; this.lastCamQy = q.y; this.lastCamQz = q.z; this.lastCamQw = q.w }
+    }
+    const camInv = hasFrustum ? cam.matrixWorldInverse.elements : null
     const densityChanged = density !== this.cullDensity
-    const cullChanged = this.cullDirty
+    let cullChanged = this.cullDirty
       || densityChanged
-      || (c ? (camX !== this.cullCx || camY !== this.cullCy || camZ !== this.cullCz) : !Number.isNaN(this.cullCx))
+      || (c ? camPoseMoved : !Number.isNaN(this.cullCx))
+      || proj0 !== this.lastProj0
       || sea !== this.cullSea
       || clarity !== this.cullClarity
       || maxDist !== this.cullMaxDist
@@ -2804,6 +2906,11 @@ export class SeabedLife implements System {
       || kelpHold !== this.cullKelpHold
       || kelpBand !== this.cullKelpBand
       || (curved ? (hx !== this.cullHx || hz !== this.cullHz || hR !== this.cullHR || eyeMargin !== this.cullEyeMargin) : this.cullHR !== 0)
+    if (!cullChanged && camInv) {
+      for (let i = 0; i < 16; i++) {
+        if (camInv[i] !== this.lastCamMat[i]) { cullChanged = true; break }
+      }
+    }
     if (!cullChanged) {
       for (let si = 0; si < this.shoalPatches.length; si++) {
         const sp = this.shoalPatches[si]
@@ -2812,6 +2919,7 @@ export class SeabedLife implements System {
       return
     }
     this.cullDirty = false
+    this.lastProj0 = proj0
     this.cullDensity = density
     this.cullCx = camX
     this.cullCy = camY
@@ -2826,6 +2934,11 @@ export class SeabedLife implements System {
     this.cullHz = curved ? hz : 0
     this.cullHR = curved ? hR : 0
     this.cullEyeMargin = curved ? eyeMargin : 0
+    if (cam && camInv) {
+      for (let i = 0; i < 16; i++) this.lastCamMat[i] = camInv[i]
+      this.projScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
 
     const hBase = this.patchHorizonBase
     if (curved && this.patchTopAngleR !== hR) {
@@ -2880,6 +2993,11 @@ export class SeabedLife implements System {
         const hdx = cx - hx, hdz = cz - hz
         const hDist = eyeDist + hBase[pi]
         visible = hdx * hdx + hdz * hdz <= hDist * hDist
+      }
+      if (visible && hasFrustum) {
+        this.cullSphere.center.set(cx, s.center.y, cz)
+        this.cullSphere.radius = s.radius + 16
+        visible = this.frustum.intersectsSphere(this.cullSphere)
       }
       entry.mesh.visible = visible
       if (entry.shoal && visible) this.partShoal(entry.shoal, dt, size)

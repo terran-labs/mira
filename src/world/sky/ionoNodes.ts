@@ -106,7 +106,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
   If(gain.greaterThan(1e-4), () => {
     const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N
     const base = u.shell.x as N, top = u.shell.y as N, layers = u.shell.z as N
-    const rc = R.add(h0).toVar() as N, rIn = R.add(base).toVar() as N, rOut = R.add(top).toVar() as N
+    const rc = atmoU.derived.y as N, rIn = R.add(base).toVar() as N, rOut = R.add(top).toVar() as N
     const mu = direction.y as N
     const horizSq = dot(direction.xz, direction.xz).toVar() as N
     const invHoriz = inverseSqrt(max(horizSq, 1e-10)).toVar() as N
@@ -189,7 +189,12 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       const at = (v: N): N => u0.add(slope.add(curve.mul(v)).mul(v))
       const slope2 = slope.mul(slope).toVar() as N
       const curve4 = curve.mul(4.0).toVar() as N
-      const invCurve2 = float(1.0).div(select(abs(curve).lessThan(1e-9), 1e-9, curve).mul(2.0)).toVar() as N
+      const invCurve2 = float(0.0).toVar() as N
+      const turn = float(1.0).toVar() as N
+      If(abs(curve).greaterThan(1e-9), () => {
+        invCurve2.assign(float(1.0).div(curve.mul(2.0)))
+        turn.assign(clamp(slope.negate().mul(invCurve2), 0.0, 1.0))
+      })
       /** The pulse's side `side` (-1 under the sheet's line, 1 over it) between two points of the piece. */
       const part = (from: N, to: N, side: N): void => {
         const h = to.sub(from).toVar() as N
@@ -226,12 +231,13 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
                   out.assign(to)
                 }).Else(() => {
                   const root = sqrt(max(0.0, slope2.sub(curve4.mul(u0.sub(lv))))).toVar() as N
-                  // The root on this run: the form that does not cancel, by which way the curve starts.
-                  const sameWay = slope.mul(way).greaterThanEqual(0.0)
-                  const under = slope.add(way.mul(root)).toVar() as N
-                  const direct = lv.sub(u0).mul(2.0).div(select(abs(under).lessThan(1e-9), 1e-9, under))
-                  const other = way.mul(root).sub(slope).mul(invCurve2)
-                  out.assign(clamp(select(sameWay, direct, other), from, to))
+                  // The root on this run: branch by curve direction so the unused formula skips GPU division.
+                  If(slope.mul(way).greaterThanEqual(0.0), () => {
+                    const under = slope.add(way.mul(root)).toVar() as N
+                    out.assign(clamp(lv.sub(u0).mul(2.0).div(select(abs(under).lessThan(1e-9), 1e-9, under)), from, to))
+                  }).Else(() => {
+                    out.assign(clamp(way.mul(root).sub(slope).mul(invCurve2), from, to))
+                  })
                 })
               })
               return out
@@ -242,7 +248,6 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           })
         })
       }
-      const turn = select(abs(curve).greaterThan(1e-9), clamp(slope.negate().mul(invCurve2), 0.0, 1.0), 1.0).toVar() as N
       run(float(0.0), turn)
       run(turn, float(1.0))
       return sum
@@ -275,13 +280,10 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       const inv = vec2(1.0).toVar() as N
       const needStraight = max(straight.x, straight.y).greaterThan(0.0).toVar() as N
       const needRays = rays.greaterThan(0.001).toVar() as N
-      // Skip 2-lane vector division on purely curved rayless pieces.
-      If(needStraight.or(needRays), () => {
-        flat.assign(vec2(1.0).sub(step(vec2(IONO_FLAT_STEP), dAbs)))
-        inv.assign(vec2(1.0).div(mix(d, vec2(1.0), flat)))
-      })
       // Straight, for a piece long enough to cross several (ionosphere.sheetMoments).
       If(needStraight, () => {
+        flat.assign(vec2(1.0).sub(step(vec2(IONO_FLAT_STEP), dAbs)))
+        inv.assign(vec2(1.0).div(mix(d, vec2(1.0), flat)))
         /** The pulse's three antiderivatives at fold values `f` (ionosphere.sheetPulseIntegral, 2 and 3). */
         const antiderivatives = (f: N): { g: N; g2: N; g3: N } => {
           const uw = f.sub(floor(f.add(0.5))).toVar() as N
@@ -311,33 +313,46 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         const line2 = mix(third.mul(2 / 3).add(g1d).sub(h1d.mul(2.0)).add(g1.g3.sub(g0.g3).mul(inv2).mul(inv).mul(2.0)), centre.mul(1 / 3).add(tilt), flat) as N
         m0.assign(mix(m0, line0, straight)); m1.assign(mix(m1, line1, straight)); m2.assign(mix(m2, line2, straight))
       })
-      // How the light by height runs through the piece (ionosphere.stepCurve).
-      const from0 = t0.add(b).toVar() as N, total = from0.add(t1.add(b)).toVar() as N
-      const curve = select(abs(total).lessThan(1e-6), 1.0, from0.mul(2.0).div(total)).toVar() as N
-      const curved = m1.mul(curve).add(m2.mul(float(1.0).sub(curve))).toVar() as N
-      // The fine rays over the part of the piece inside its nearest sheet: skip 4 sin() + 2 blur divs
-      // when rays == 0 or when the piece is far enough out that keep fades to 0.
-      const rayed = vec2(float(1.0).sub(rays.mul(0.5))).toVar() as N
-      If(needRays, () => {
-        const keep = invHermite2(dAbs, IONO_RAY_FADE_TO, 1 / (IONO_RAY_FADE_TO - IONO_RAY_FADE_FROM)).toVar() as N
-        If(max(keep.x, keep.y).greaterThan(0.001), () => {
-          const cross = nearest.sub(f0).mul(inv).toVar() as N
-          const reachRay = widths.mul(abs(inv)).toVar() as N
-          const lo = mix(clamp(cross.sub(reachRay), vec2(0.0), vec2(1.0)), vec2(0.0), flat).toVar() as N
-          const hi = mix(clamp(cross.add(reachRay), vec2(0.0), vec2(1.0)), vec2(1.0), flat).toVar() as N
-          const runRay = a1.sub(a0).toVar() as N
-          const at = a0.add(runRay.mul(lo.add(hi)).mul(0.5)).toVar() as N
-          const half = abs(runRay).mul(hi.sub(lo)).mul(0.5).toVar() as N
-          const blur = (h: N): N => { const h2 = h.mul(h).toVar() as N; return vec2(1.0).div(h2.mul(1 / 6).add(h2.mul(h2).mul(0.025)).add(1.0)) }
-          const turning = sin(at.add(clockRay1)).mul(blur(half)).mul(0.3).add(sin(at.mul(0.37).sub(clockRay2)).mul(blur(half.mul(0.37))).mul(0.2))
-          rayed.assign(vec2(1.0).sub(turning.mul(keep).add(0.5).mul(rays)))
+      const out = vec2(0.0).toVar() as N
+      const hasSheets = m0.x.add(m0.y).greaterThan(1e-7).toVar() as N
+      // Skip stepCurve div, ray sines, and blur divs when the piece misses every aurora sheet (and glow == 0).
+      If(hasSheets.or(glow.greaterThan(1e-7)), () => {
+        // How the light by height runs through the piece (ionosphere.stepCurve).
+        const from0 = t0.add(b).toVar() as N, total = from0.add(t1.add(b)).toVar() as N
+        const curve = select(abs(total).lessThan(1e-6), 1.0, from0.mul(2.0).div(total)).toVar() as N
+        const even = curve.mul(1 / 6).add(1 / 3).toVar() as N
+        const start = glow.mul(float(1.0).sub(even)).toVar() as N
+        const end = glow.mul(even).toVar() as N
+        // rayed only multiplies sheet moments m0/curved; skip 4 sin() + 2 blur divs + vec2 inv on empty pieces.
+        If(hasSheets, () => {
+          const curved = m1.mul(curve).add(m2.mul(float(1.0).sub(curve))).toVar() as N
+          const rayed = vec2(float(1.0).sub(rays.mul(0.5))).toVar() as N
+          If(needRays, () => {
+            const keep = invHermite2(dAbs, IONO_RAY_FADE_TO, 1 / (IONO_RAY_FADE_TO - IONO_RAY_FADE_FROM)).toVar() as N
+            If(max(keep.x, keep.y).greaterThan(0.001), () => {
+              If(needStraight.not(), () => {
+                flat.assign(vec2(1.0).sub(step(vec2(IONO_FLAT_STEP), dAbs)))
+                inv.assign(vec2(1.0).div(mix(d, vec2(1.0), flat)))
+              })
+              const cross = nearest.sub(f0).mul(inv).toVar() as N
+              const reachRay = widths.mul(abs(inv)).toVar() as N
+              const lo = mix(clamp(cross.sub(reachRay), vec2(0.0), vec2(1.0)), vec2(0.0), flat).toVar() as N
+              const hi = mix(clamp(cross.add(reachRay), vec2(0.0), vec2(1.0)), vec2(1.0), flat).toVar() as N
+              const runRay = a1.sub(a0).toVar() as N
+              const at = a0.add(runRay.mul(lo.add(hi)).mul(0.5)).toVar() as N
+              const half = abs(runRay).mul(hi.sub(lo)).mul(0.5).toVar() as N
+              const blur = (h: N): N => { const h2 = h.mul(h).toVar() as N; return vec2(1.0).div(h2.mul(1 / 6).add(h2.mul(h2).mul(0.025)).add(1.0)) }
+              const turning = sin(at.add(clockRay1)).mul(blur(half)).mul(0.3).add(sin(at.mul(0.37).sub(clockRay2)).mul(blur(half.mul(0.37))).mul(0.2))
+              rayed.assign(vec2(1.0).sub(turning.mul(keep).add(0.5).mul(rays)))
+            })
+          })
+          const family = families.mul(rayed).toVar() as N
+          start.addAssign(dot(m0.sub(curved), family))
+          end.addAssign(dot(curved, family))
         })
+        out.assign(w0.mul(start).add(w1.mul(end)).mul(t1.sub(t0).mul(invThick)))
       })
-      const family = families.mul(rayed).toVar() as N
-      const even = curve.mul(1 / 6).add(1 / 3).toVar() as N
-      const start = dot(m0.sub(curved), family).add(glow.mul(float(1.0).sub(even)))
-      const end = dot(curved, family).add(glow.mul(even))
-      return w0.mul(start).add(w1.mul(end)).mul(t1.sub(t0).mul(invThick))
+      return out
     }
 
     // The last boundary's values, carried to the next step.
@@ -404,20 +419,34 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
         If(rays.greaterThan(0.001), () => {
           along.assign(alongOrigin.add(alongRate.mul(rho)).add(vec2(waveB.x.mul(3.0), waveA.x.mul(3.0))))
         })
-        const profile = hermite(x, 0, 1 / IONO_HEM).mul(exp(max(x, 0.0).mul(fade).negate())).mul(invHermite(x, 1, 1 / (1 - IONO_TOP_FADE)))
-        // Uniform-guard pole-side bias so non-polar planets skip the per-layer division and Hermite ramp.
-        const sideFactor = float(1.0).toVar() as N
-        If(poleSide.greaterThan(0.001), () => {
-          const side = hermite(toward.mul(rho).div(rho.add(IONO_POLE_REACH)), -0.55, 1 / 1.3).mul(0.88).add(0.12)
-          sideFactor.assign(mix(1.0, side, poleSide))
+        // Skip profile exp, pole-side division/Hermite, swell, and upper Hermite on zero-weight shell boundaries (x=0, x=1).
+        const weight = vec2(0.0).toVar() as N
+        If(x.greaterThan(1e-6).and(x.lessThan(1.0 - 1e-6)), () => {
+          // IONO_HEM (0.04) and IONO_TOP_FADE (0.7) are disjoint: skip both edge Hermites across the middle 66% of the shell.
+          const edgeW = float(1.0).toVar() as N
+          If(x.lessThan(IONO_HEM), () => { edgeW.assign(hermite(x, 0, 1 / IONO_HEM)) })
+            .ElseIf(x.greaterThan(IONO_TOP_FADE), () => { edgeW.assign(invHermite(x, 1, 1 / (1 - IONO_TOP_FADE))) })
+          const profile = edgeW.mul(exp(x.mul(fade).negate())).toVar() as N
+          If(profile.greaterThan(1e-6), () => {
+            // Uniform-guard pole-side bias so non-polar planets skip the per-layer division and Hermite ramp.
+            const sideFactor = float(1.0).toVar() as N
+            If(poleSide.greaterThan(0.001), () => {
+              const side = hermite(toward.mul(rho).div(rho.add(IONO_POLE_REACH)), -0.55, 1 / 1.3).mul(0.88).add(0.12)
+              sideFactor.assign(mix(1.0, side, poleSide))
+            })
+            // The light swells and sinks along a sheet, slowly.
+            const swell = float(1.0).sub(waveB.x.mul(0.3).sub(waveA.x.mul(0.2)).add(0.5).mul(IONO_SWELL))
+            const lit = profile.mul(sideFactor).mul(swell).toVar() as N
+            const upper = float(0.0).toVar() as N
+            If(x.greaterThan(IONO_HIGH_FROM), () => {
+              If(x.lessThan(IONO_HIGH_TO), () => { upper.assign(hermite(x, IONO_HIGH_FROM, 1 / (IONO_HIGH_TO - IONO_HIGH_FROM))) })
+                .Else(() => { upper.assign(1.0) })
+            })
+            weight.assign(vec2(lit.mul(float(1.0).sub(upper)), lit.mul(upper).mul(IONO_HIGH_GAIN)))
+          })
         })
-        // The light swells and sinks along a sheet, slowly.
-        const swell = float(1.0).sub(waveB.x.mul(0.3).sub(waveA.x.mul(0.2)).add(0.5).mul(IONO_SWELL))
-        const lit = profile.mul(sideFactor).mul(swell).toVar() as N
-        const upper = hermite(x, IONO_HIGH_FROM, 1 / (IONO_HIGH_TO - IONO_HIGH_FROM)).toVar() as N
-        const weight = vec2(lit.mul(float(1.0).sub(upper)), lit.mul(upper).mul(IONO_HIGH_GAIN)).toVar() as N
 
-        If(open.greaterThan(0.5), () => {
+        If(open.greaterThan(0.5).and(wPrev.x.add(wPrev.y).add(weight.x).add(weight.y).greaterThan(1e-7)), () => {
           // In pieces along the smooth curve through the step's ends and their slopes; the light on its own curve.
           const dt = t.sub(tPrev).toVar() as N
           const along0 = tPrev.add(b).toVar() as N, sum = along0.add(t.add(b)).toVar() as N
@@ -463,10 +492,12 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
       })
     })
     // ionosphere.ionoTone: the whole of a faint ray's light, never more than the shoulder of a bright one's.
-    const amount = sumNear.x.add(sumNear.y).add(sumFar.x).add(sumFar.y).mul(gain)
-    const drawn = gain.div(amount.mul(1 / IONO_SHOULDER).add(1.0)).toVar() as N
-    front.assign(vec3(low).mul(sumNear.x).add(vec3(high).mul(sumNear.y)).mul(drawn))
-    back.assign(vec3(low).mul(sumFar.x).add(vec3(high).mul(sumFar.y)).mul(drawn))
+    const amount = sumNear.x.add(sumNear.y).add(sumFar.x).add(sumFar.y).mul(gain).toVar() as N
+    If(amount.greaterThan(0.0), () => {
+      const drawn = gain.div(amount.mul(1 / IONO_SHOULDER).add(1.0)).toVar() as N
+      front.assign(vec3(low).mul(sumNear.x).add(vec3(high).mul(sumNear.y)).mul(drawn))
+      back.assign(vec3(low).mul(sumFar.x).add(vec3(high).mul(sumFar.y)).mul(drawn))
+    })
     })
   })
 }

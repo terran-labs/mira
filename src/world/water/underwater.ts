@@ -104,6 +104,185 @@ export function airFogOf(fogNode: unknown): unknown {
   return fogNode && typeof fogNode === 'object' ? airUnder.get(fogNode) ?? fogNode : fogNode
 }
 
+const hermiteNode = (x: N, lo: number, invSpan: number): T.Node<'float'> => {
+  const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
+const invHermiteNode = (x: N, hi: number, invSpan: number): T.Node<'float'> => {
+  const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
+
+const MIRE_JADE_V = vec3(...MIRE_JADE)
+const MIRE_OLIVE_V = vec3(...MIRE_OLIVE)
+const MIRE_AMBER_V = vec3(...MIRE_AMBER)
+const mireBlendV = (t: number) => vec3(
+  MIRE_JADE[0] + (MIRE_AMBER[0] - MIRE_JADE[0]) * t,
+  MIRE_JADE[1] + (MIRE_AMBER[1] - MIRE_JADE[1]) * t,
+  MIRE_JADE[2] + (MIRE_AMBER[2] - MIRE_JADE[2]) * t,
+)
+const MIRE_BOUNCE_V = mireBlendV(0.5)
+const MIRE_MIST_V = mireBlendV(0.25)
+const MIRE_SHEEN_V = mireBlendV(0.35)
+
+/**
+ * Pure WGSL helper for focused underwater caustics (moves ~25 locals out of every shader's main()).
+ * Returns the additive RGB multiplier delta (0 when outside caustic lines).
+ */
+const causticPatternFn = Fn(([proj, sunDisp, tNow]: [N, N, N]) => {
+  const out = vec3(0).toVar()
+  const q = proj.mul(0.55).toVar()
+  const t = tNow.mul(0.9).toVar()
+  const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
+  const r = q.add(warp).toVar()
+  const t1 = t.mul(1.13).toVar(), t2 = t.mul(0.87).toVar()
+  const rx95 = r.x.mul(-0.95).toVar(), ry165 = r.y.mul(1.65).toVar()
+  const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2))).toVar()
+  // |sunDisp| <= 0.09 bounds |s2 - s| <= 0.514, so |s| >= 0.92 guarantees both lines and lines2 are 0.
+  const absS = s.abs().toVar()
+  If(absS.lessThan(0.92), () => {
+    const lines = float(0).toVar()
+    If(absS.lessThan(0.4), () => { lines.assign(invHermiteNode(absS, 0.4, 2.5)) })
+    const shift = r.add(sunDisp).toVar()
+    const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
+    const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
+    const absS2 = s2.abs().toVar()
+    const lines2 = float(0).toVar()
+    If(absS2.lessThan(0.4), () => { lines2.assign(invHermiteNode(absS2, 0.4, 2.5)) })
+    If(lines.greaterThan(0.001).or(lines2.greaterThan(0.001)), () => {
+      const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
+      const mainSq = lines.mul(lines).toVar()
+      const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
+      const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
+      out.assign(caustRgb.mul(patch.mul(1.9)))
+    })
+  })
+  return out
+}, { proj: 'vec2', sunDisp: 'vec2', tNow: 'float', return: 'vec3' })
+
+/** Pure WGSL helper for Mire night biofilm mats and overhang bounce. */
+const mireBiofilmFn = Fn(([p, up, below, tNow]: [N, N, N, N]) => {
+  const glow = vec3(0).toVar()
+  If(up.greaterThan(0.15), () => {
+    const a = sin(p.x.mul(0.19).add(sin(p.z.mul(0.13)).mul(1.7))).mul(sin(p.z.mul(0.23).sub(sin(p.x.mul(0.11)).mul(1.3))))
+    const fine = sin(p.x.mul(0.71).add(p.z.mul(0.37))).mul(sin(p.z.mul(0.83).sub(p.x.mul(0.29))))
+    const matIn = a.mul(0.72).add(fine.mul(0.28)).add(0.22).toVar()
+    If(matIn.greaterThan(0.08), () => {
+      const mats = float(1).toVar()
+      If(matIn.lessThan(0.62), () => { mats.assign(hermiteNode(matIn, 0.08, 1 / 0.54)) })
+      const breath = sin(tNow.mul(0.17).add(p.x.mul(0.043)).add(p.z.mul(0.031))).mul(0.18).add(0.82)
+      const warm = sin(p.x.mul(0.057).sub(p.z.mul(0.049))).mul(0.5).add(0.5).mul(0.45)
+      const upH = float(1).toVar()
+      If(up.lessThan(0.6), () => { upH.assign(hermiteNode(up, 0.15, 1 / 0.45)) })
+      glow.assign(mix(MIRE_JADE_V, MIRE_AMBER_V, warm).mul(mats.mul(breath).mul(upH).mul(BIOFILM_LEVEL)))
+    })
+  }).ElseIf(up.lessThan(-0.15).and(below.greaterThan(4)), () => {
+    const negUp = up.negate().toVar()
+    const downH = float(1).toVar()
+    If(negUp.lessThan(0.6), () => { downH.assign(hermiteNode(negUp, 0.15, 1 / 0.45)) })
+    const belH = float(1).toVar()
+    If(below.lessThan(22), () => { belH.assign(hermiteNode(below, 4, 1 / 18)) })
+    glow.assign(MIRE_BOUNCE_V.mul(downH.mul(belH).mul(BOUNCE_LEVEL)))
+  })
+  return glow
+}, { p: 'vec3', up: 'float', below: 'float', tNow: 'float', return: 'vec3' })
+
+/** Pure WGSL helper for Mire suspended algal bands (emitted once instead of duplicated twice inline). */
+const algalBandFn = Fn(([depth]: [N]) => {
+  const b = float(0).toVar()
+  If(depth.greaterThan(ALGAL_FROM).and(depth.lessThan(ALGAL_TO)), () => {
+    const sum = float(0).toVar()
+    for (const [at, half] of ALGAL_BANDS) {
+      const d = depth.sub(at).mul(1 / half).toVar()
+      const d2 = d.mul(d).toVar()
+      If(d2.lessThan(12.0), () => { sum.addAssign(exp(d2.negate())) })
+    }
+    const fLo = float(1).toVar()
+    If(depth.lessThan(ALGAL_FROM + 4), () => { fLo.assign(hermiteNode(depth, ALGAL_FROM, 0.25)) })
+    const fHi = float(1).toVar()
+    If(depth.greaterThan(ALGAL_TO - 6), () => { fHi.assign(invHermiteNode(depth, ALGAL_TO, 1 / 6)) })
+    b.assign(sum.min(1).mul(fLo).mul(fHi))
+  })
+  return b
+}, { depth: 'float', return: 'float' })
+
+/** Pure WGSL helper for a single Mire fissure vent wisp (emitted once and called per vent). */
+const mireVentWispFn = Fn(([vent, camPos, view, waterDist, flat, invFlatSq, thick, extinction, tNow]: [N, N, N, N, N, N, N, N, N]) => {
+  const out = float(0).toVar()
+  If(vent.w.greaterThan(0.5), () => {
+    const along = vent.xz.sub(camPos.xz).dot(flat).mul(invFlatSq).clamp(0, waterDist).toVar()
+    const at = camPos.add(view.mul(along)).toVar()
+    const height = at.y.sub(vent.y).toVar()
+    If(height.greaterThan(0).and(height.lessThan(VENT_HEIGHT)), () => {
+      const rawOff = at.xz.sub(vent.xz).toVar()
+      const radius = height.mul(VENT_SPREAD).add(VENT_RADIUS).toVar()
+      const swayAmp = height.mul(0.04).add(0.25).toVar()
+      const maxR = radius.mul(3.1).add(swayAmp).toVar()
+      If(rawOff.dot(rawOff).lessThan(maxR.mul(maxR)), () => {
+        const sway = vec2(sin(height.mul(0.35).add(tNow.mul(0.6)).add(vent.x)), sin(height.mul(0.28).sub(tNow.mul(0.5)).add(vent.z))).mul(swayAmp)
+        const off = rawOff.sub(sway).toVar()
+        const offSq = off.dot(off).toVar()
+        const rSq = radius.mul(radius).toVar()
+        If(offSq.lessThan(rSq.mul(12)), () => {
+          const hFade = float(1).toVar()
+          If(height.lessThan(1.5), () => { hFade.assign(hermiteNode(height, 0, 1 / 1.5)) })
+            .ElseIf(height.greaterThan(VENT_HEIGHT * 0.45), () => { hFade.assign(invHermiteNode(height, VENT_HEIGHT, 1 / (VENT_HEIGHT * 0.55))) })
+          const wisp = exp(offSq.div(rSq).negate()).mul(hFade)
+          out.assign(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL))
+        })
+      })
+    })
+  })
+  return out
+}, { vent: 'vec4', camPos: 'vec3', view: 'vec3', waterDist: 'float', flat: 'vec2', invFlatSq: 'float', thick: 'float', extinction: 'float', tNow: 'float', return: 'float' })
+
+/** Pure WGSL helper for Mire water-column murk, algal bands, bed mist, and underside sheen. */
+const mireWaterGlowFn = Fn(([camPos, view, waterDist, cLevel, kept, extinction, emergesF, isSurf, tNow]: [N, N, N, N, N, N, N, N, N]) => {
+  const medium = float(1).sub(kept)
+  const reach = waterDist.min(34).toVar()
+  const mid = camPos.add(view.mul(reach.mul(0.5))).toVar()
+  const patch = sin(mid.x.mul(0.07).add(tNow.mul(0.05))).mul(sin(mid.z.mul(0.09).sub(tNow.mul(0.04)))).mul(sin(mid.y.mul(0.11).add(tNow.mul(0.03)))).mul(0.3).add(0.7)
+  const camDepth = cLevel.sub(camPos.y).toVar()
+  const bands = algalBandFn(camDepth.sub(view.y.mul(reach.mul(0.3)))).add(algalBandFn(camDepth.sub(view.y.mul(reach.mul(0.8))))).mul(0.5)
+  const glow = MIRE_OLIVE_V.mul(patch.mul(MURK_LEVEL)).add(MIRE_JADE_V.mul(bands.mul(BAND_LEVEL))).mul(medium).toVar()
+  If(emergesF.lessThan(0.5), () => {
+    const endDepth = camDepth.sub(view.y.mul(waterDist)).toVar()
+    If(endDepth.greaterThan(8), () => {
+      const inMist = waterDist.min(float(MIST_HEIGHT).div(view.y.abs().max(0.12))).toVar()
+      const amount = float(1).sub(exp(inMist.mul(-1 / (MIST_FALLOFF * 3))))
+      const far = exp(waterDist.sub(inMist.mul(0.5)).mul(extinction).negate())
+      const edH = float(1).toVar()
+      If(endDepth.lessThan(20), () => { edH.assign(hermiteNode(endDepth, 8, 1 / 12)) })
+      glow.addAssign(MIRE_MIST_V.mul(amount.mul(far).mul(edH).mul(MIST_LEVEL)))
+    })
+  })
+  If(view.y.greaterThan(0.02), () => {
+    const toSurface = camDepth.max(0).div(view.y).toVar()
+    If(isSurf.greaterThan(0.5).or(waterDist.greaterThanEqual(toSurface.mul(0.97))), () => {
+      const at = camPos.xz.add(view.xz.mul(toSurface)).toVar()
+      const mottle = sin(at.x.mul(0.21).add(tNow.mul(0.08))).mul(sin(at.y.mul(0.17).sub(tNow.mul(0.06)))).mul(0.4)
+        .add(sin(at.x.mul(0.57).sub(at.y.mul(0.43)).add(tNow.mul(0.05))).mul(0.15)).add(0.55)
+      const vyS = float(1).toVar()
+      If(view.y.lessThan(0.3), () => { vyS.assign(hermiteNode(view.y, 0.02, 1 / 0.28)) })
+      glow.addAssign(MIRE_SHEEN_V.mul(mottle.mul(exp(toSurface.min(waterDist).mul(extinction).negate())).mul(vyS).mul(UNDERSIDE_LEVEL)))
+    })
+  })
+  return glow
+}, { camPos: 'vec3', view: 'vec3', waterDist: 'float', cLevel: 'float', kept: 'float', extinction: 'float', emergesF: 'float', isSurf: 'float', tNow: 'float', return: 'vec3' })
+
+/** Pure WGSL helper for submerged lava incandescent medium. */
+const lavaMediumFn = Fn(([camPos, view, tint, lit, kept, tNow]: [N, N, N, N, N, N]) => {
+  const cell = mx_noise_float(camPos.add(view.mul(3)).mul(0.35).add(vec3(0, tNow.mul(0.4), tNow.mul(0.15)))).mul(0.5).add(0.5)
+  const crustN = mx_noise_float(camPos.add(view.mul(2)).mul(0.8).add(vec3(tNow.mul(0.3), tNow.mul(-0.5), 0))).mul(0.5).add(0.5).toVar()
+  const crust = float(0).toVar()
+  If(crustN.greaterThan(0.62), () => {
+    If(crustN.lessThan(0.75), () => { crust.assign(hermiteNode(crustN, 0.62, 1 / 0.13)) }).Else(() => { crust.assign(1) })
+  })
+  const upward = view.y.mul(0.5).add(0.5)
+  const glow = tint.mul(mix(float(0.55), float(1.5), upward)).mul(cell.mul(0.9).add(0.4)).mul(float(1).sub(crust.mul(0.75)))
+  return mix(glow, lit.add(tint.mul(0.25)), kept)
+}, { camPos: 'vec3', view: 'vec3', tint: 'vec3', lit: 'vec3', kept: 'float', tNow: 'float', return: 'vec3' })
+
 /** Installed after Environment, before the first frame. Crossings change uniforms only. */
 export class Underwater {
   private tint = uniform(new T.Color())
@@ -153,13 +332,7 @@ export class Underwater {
     const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, causticSunShift, causticSunDisp, columnAbsorbRate, pixelTransmission } = this
     // The Mire's night glow (mireGlow.ts): 0 everywhere else, so every branch below is skipped.
     const mire: N = mireGlowUniforms.strength
-    const jade = vec3(...MIRE_JADE), olive = vec3(...MIRE_OLIVE), amber = vec3(...MIRE_AMBER)
-    const mireBlend = (t: number) => vec3(
-      MIRE_JADE[0] + (MIRE_AMBER[0] - MIRE_JADE[0]) * t,
-      MIRE_JADE[1] + (MIRE_AMBER[1] - MIRE_JADE[1]) * t,
-      MIRE_JADE[2] + (MIRE_AMBER[2] - MIRE_JADE[2]) * t,
-    )
-    const mireBounceCol = mireBlend(0.5), mireMistCol = mireBlend(0.25), mireSheenCol = mireBlend(0.35), mireVentCol = mireBlend(0.55)
+    const mireVentCol = mireBlendV(0.55)
     const depths = new T.Vector2()
     let lastCausticDepthVal = NaN
     const causticDepth = uniform(depths).setGroup(renderGroup).onRenderUpdate(() => {
@@ -199,39 +372,34 @@ export class Underwater {
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level and past 160 m.
           // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
           If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)), () => {
-            const distance = distSq.sqrt()
             // The focus is lost with depth (waterEffectsMath.ts causticDepthFade): exactly none by CAUSTIC_FADE_TO.
-            const near = smoothstep(0.05, mix(causticDepth.x, causticDepth.y, here), below).mul(exp(below.mul(-0.07))).mul(invHermite(below, CAUSTIC_FADE_TO, 1 / (CAUSTIC_FADE_TO - CAUSTIC_FADE_FROM))).mul(invHermite(distance, 160, 1 / 120))
+            // Guard shallow smoothstep (division), deep fade, and far distance sqrt + Hermite to their active bands.
+            const near = exp(below.mul(-0.07)).toVar()
+            const depthTop = mix(causticDepth.x, causticDepth.y, here).toVar()
+            If(below.lessThan(depthTop), () => {
+              near.mulAssign(smoothstep(0.05, depthTop, below))
+            })
+            If(below.greaterThan(CAUSTIC_FADE_FROM), () => {
+              near.mulAssign(invHermite(below, CAUSTIC_FADE_TO, 1 / (CAUSTIC_FADE_TO - CAUSTIC_FADE_FROM)))
+            })
+            If(distSq.greaterThan(1600), () => {
+              near.mulAssign(invHermite(distSq.sqrt(), 160, 1 / 120))
+            })
             const nearGain = near.mul(causticGain).toVar()
             If(nearGain.greaterThan(0.002), () => {
               const flatN = dpx.cross(dpy).toVar()
-              const upFace = hermite(flatN.y.abs().mul(inverseSqrt(max(flatN.dot(flatN), 1e-10))), 0.12, 1 / 0.43).toVar()
-              // Skip all 10 sin() caustic waves on vertical cliff walls, rock sides, and vehicle sides.
-              If(upFace.greaterThan(0.001), () => {
-                const proj = p.xz.sub(causticSunShift.mul(below)).toVar()
-                // Three crossed wave trains and a slow warp give the caustics their irregular shape.
-                // Issue 391 removed the hexagonal grid that used to show through the water.
-                const q = proj.mul(0.55).toVar()
-                const t = time.mul(0.9).toVar()
-                const warp = vec2(sin(q.y.mul(0.7).add(t.mul(0.6))), sin(q.x.mul(0.8).sub(t.mul(0.5)))).mul(1.4)
-                const r = q.add(warp).toVar()
-                const t1 = t.mul(1.13).toVar(), t2 = t.mul(0.87).toVar()
-                const rx95 = r.x.mul(-0.95).toVar(), ry165 = r.y.mul(1.65).toVar()
-                const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2))).toVar()
-                // |causticSunDisp| <= 0.09 bounds |s2 - s| <= 0.514, so |s| >= 0.92 guarantees both lines and lines2 are 0.
-                If(s.abs().lessThan(0.92), () => {
-                  const lines = invHermite(s.abs(), 0.4, 2.5).toVar()
-                  // A slow second pattern dims and brightens the network so it never reads as a grid.
-                  const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-                  const mainSq = lines.mul(lines).toVar()
-                  const shift = r.add(causticSunDisp).toVar()
-                  const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
-                  const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
-                  const lines2 = invHermite(s2.abs(), 0.4, 2.5).toVar()
-                  const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
-                  const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
-                  lit.mulAssign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)).add(vec3(1, 1, 1)))
+              const nLen2 = max(flatN.dot(flatN), 1e-10).toVar()
+              const ny2 = flatN.y.mul(flatN.y).toVar()
+              // ny <= 0.12 (ny^2 <= 0.0144 * nLen2): vertical wall skips inverseSqrt, Hermite, and all 10 caustic sin()s.
+              // ny >= 0.55 (ny^2 >= 0.3025 * nLen2, >75% of seabed floors): upFace == 1, skipping inverseSqrt and Hermite.
+              If(ny2.greaterThan(nLen2.mul(0.0144)), () => {
+                const upFace = float(1).toVar()
+                If(ny2.lessThan(nLen2.mul(0.3025)), () => {
+                  upFace.assign(hermite(flatN.y.abs().mul(inverseSqrt(nLen2)), 0.12, 1 / 0.43))
                 })
+                const proj = p.xz.sub(causticSunShift.mul(below))
+                const delta = causticPatternFn(proj, causticSunDisp, time)
+                lit.mulAssign(delta.mul(nearGain.mul(upFace)).add(vec3(1, 1, 1)))
               })
             })
           })
@@ -255,19 +423,9 @@ export class Underwater {
             // Which way the surface faces: the derivative normal, turned toward the lens.
             const toward = flat.dot(cameraPosition.sub(p))
             const up: N = flat.y.mul(inverseSqrt(max(flat.dot(flat), 1e-12))).mul(select(toward.lessThan(0), float(-1), float(1))).toVar()
-            const deep = hermite(below, 1, 0.2)
-            const glow = vec3(0).toVar()
-            If(up.greaterThan(0.15), () => {
-              // Broad mats with bare mud between them (mireGlow.ts biofilmMats), breathing slowly.
-              const a = sin(p.x.mul(0.19).add(sin(p.z.mul(0.13)).mul(1.7))).mul(sin(p.z.mul(0.23).sub(sin(p.x.mul(0.11)).mul(1.3))))
-              const fine = sin(p.x.mul(0.71).add(p.z.mul(0.37))).mul(sin(p.z.mul(0.83).sub(p.x.mul(0.29))))
-              const mats = hermite(a.mul(0.72).add(fine.mul(0.28)).add(0.22), 0.08, 1 / 0.54)
-              const breath = sin(time.mul(0.17).add(p.x.mul(0.043)).add(p.z.mul(0.031))).mul(0.18).add(0.82)
-              const warm = sin(p.x.mul(0.057).sub(p.z.mul(0.049))).mul(0.5).add(0.5).mul(0.45)
-              glow.assign(mix(jade, amber, warm).mul(mats.mul(breath).mul(hermite(up, 0.15, 1 / 0.45)).mul(BIOFILM_LEVEL)))
-            }).ElseIf(up.lessThan(-0.15), () => {
-              glow.assign(mireBounceCol.mul(hermite(up.negate(), 0.15, 1 / 0.45).mul(hermite(below, 4, 1 / 18)).mul(BOUNCE_LEVEL)))
-            })
+            const deep = float(1).toVar()
+            If(below.lessThan(6), () => { deep.assign(hermite(below, 1, 0.2)) })
+            const glow = mireBiofilmFn(p, up, below, time)
             lit.addAssign(glow.mul(mire.mul(deep).mul(here)))
           })
         })
@@ -324,8 +482,12 @@ export class Underwater {
       If(here.greaterThan(0.001), () => {
         // Beyond the surface, the sky and the peaks share the same overhead window.
         const window = float(1).toVar()
-        If(airPath.greaterThan(0.001), () => {
-          window.assign(mix(float(1), hermite(view.y, 0.45, 1 / 0.27), hermite(airPath, 0, 1 / 12)))
+        If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
+          const vyH = float(0).toVar()
+          If(view.y.greaterThan(0.45), () => { vyH.assign(hermite(view.y, 0.45, 1 / 0.27)) })
+          const apH = float(1).toVar()
+          If(airPath.lessThan(12), () => { apH.assign(hermite(airPath, 0, 1 / 12)) })
+          window.assign(mix(float(1), vyH, apH))
         })
         const kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
         const water = vec3(0).toVar()
@@ -340,77 +502,29 @@ export class Underwater {
           If(causticGain.greaterThan(0.001), () => {
             shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
           })
-          // The last tenth of a submerged ridge dissolves over a visibility length.
-          const residual = kept.mul(hermite(kept, 0, 10))
+          // The last tenth of a submerged ridge dissolves over a visibility length; kept >= 0.1 skips Hermite.
+          const residual = float(kept).toVar()
+          If(kept.lessThan(0.1), () => { residual.assign(kept.mul(hermite(kept, 0, 10))) })
           water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
           // The Mire by night: the water's own light along the sight line.
           If(mire.greaterThan(0.001), () => {
-            const medium = float(1).sub(kept)
-            // Murk: a faint glow all through the water, in slow drifting patches.
-            const reach = waterDist.min(34).toVar()
-            const mid = cameraPosition.add(view.mul(reach.mul(0.5))).toVar()
-            const patch = sin(mid.x.mul(0.07).add(time.mul(0.05))).mul(sin(mid.z.mul(0.09).sub(time.mul(0.04)))).mul(sin(mid.y.mul(0.11).add(time.mul(0.03)))).mul(0.3).add(0.7)
-            // Bands: suspended algae in level strata, read a third and four fifths of the way along.
-            const band = (depthArg: N): N => {
-              const depth = depthArg.toVar()
-              let sum: N = null
-              for (const [at, half] of ALGAL_BANDS) {
-                const d = depth.sub(at).mul(1 / half).toVar()
-                const g = exp(d.mul(d).negate())
-                sum = sum ? sum.add(g) : g
-              }
-              return sum.min(1).mul(hermite(depth, ALGAL_FROM, 0.25)).mul(invHermite(depth, ALGAL_TO, 1 / 6))
-            }
-            const camDepth = causticLevel.sub(cameraPosition.y).toVar()
-            const bands = band(camDepth.sub(view.y.mul(reach.mul(0.3)))).add(band(camDepth.sub(view.y.mul(reach.mul(0.8))))).mul(0.5)
-            const glow = olive.mul(patch.mul(MURK_LEVEL)).add(jade.mul(bands.mul(BAND_LEVEL))).mul(medium).toVar()
-            // Mist: a sight line that ends on something under the water runs its last stretch
-            // through the light that lies over the bed.
-            If(emerges.not(), () => {
-              const inMist = waterDist.min(float(MIST_HEIGHT).div(view.y.abs().max(0.12))).toVar()
-              const amount = float(1).sub(exp(inMist.mul(-1 / (MIST_FALLOFF * 3))))
-              const far = exp(waterDist.sub(inMist.mul(0.5)).mul(extinction).negate())
-              glow.addAssign(mireMistCol.mul(amount.mul(far).mul(hermite(camDepth.sub(view.y.mul(waterDist)), 8, 1 / 12)).mul(MIST_LEVEL)))
-            })
-            // The underside of the surface: a warm green sheen where a line looking up reaches it.
-            If(view.y.greaterThan(0.02), () => {
-              const toSurface = camDepth.max(0).div(view.y).toVar()
-              // The surface's own pixels always carry it: a wave's trough hangs below the level
-              // the line is measured to, and would otherwise show as a dark blot in the sheen.
-              const reaches = waterSurfaceMaterials.has(builder.material) ? float(1).greaterThan(0) : waterDist.greaterThanEqual(toSurface.mul(0.97))
-              If(reaches, () => {
-                const at = cameraPosition.xz.add(view.xz.mul(toSurface)).toVar()
-                const mottle = sin(at.x.mul(0.21).add(time.mul(0.08))).mul(sin(at.y.mul(0.17).sub(time.mul(0.06)))).mul(0.4)
-                  .add(sin(at.x.mul(0.57).sub(at.y.mul(0.43)).add(time.mul(0.05))).mul(0.15)).add(0.55)
-                glow.addAssign(mireSheenCol.mul(mottle.mul(exp(toSurface.min(waterDist).mul(extinction).negate())).mul(hermite(view.y, 0.02, 1 / 0.28)).mul(UNDERSIDE_LEVEL)))
-              })
-            })
+            const isSurf = float(waterSurfaceMaterials.has(builder.material) ? 1 : 0)
+            const glow = mireWaterGlowFn(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, isSurf, time).toVar()
             // Vents: wisps of glowing gas over the bed's fissures, the nearest few.
-            const flat = view.xz.toVar(), flatSq = flat.dot(flat).max(1e-4).toVar()
-            const invFlat = inverseSqrt(flatSq).toVar()
-            const invFlatSq = invFlat.mul(invFlat).toVar()
-            const thick = invFlat.min(2.5).toVar()
-            for (const vent of mireGlowUniforms.vents) {
-              If(vent.w.greaterThan(0.5), () => {
-                const along = vent.xz.sub(cameraPosition.xz).dot(flat).mul(invFlatSq).clamp(0, waterDist).toVar()
-                const at = cameraPosition.add(view.mul(along)).toVar()
-                const height = at.y.sub(vent.y).toVar()
-                If(height.greaterThan(0).and(height.lessThan(VENT_HEIGHT)), () => {
-                  const rawOff = at.xz.sub(vent.xz).toVar()
-                  const radius = height.mul(VENT_SPREAD).add(VENT_RADIUS).toVar()
-                  const swayAmp = height.mul(0.04).add(0.25).toVar()
-                  const maxR = radius.mul(3.1).add(swayAmp).toVar()
-                  // Beyond 3.1 radii + max sway, exp(-r^2/radius^2) < 1e-4; skip sway sin(), 2x exp(), and smoothsteps.
-                  If(rawOff.dot(rawOff).lessThan(maxR.mul(maxR)), () => {
-                    // The wisp wanders as it rises.
-                    const sway = vec2(sin(height.mul(0.35).add(time.mul(0.6)).add(vent.x)), sin(height.mul(0.28).sub(time.mul(0.5)).add(vent.z))).mul(swayAmp)
-                    const off = rawOff.sub(sway).toVar()
-                    const wisp = exp(off.dot(off).div(radius.mul(radius)).negate()).mul(hermite(height, 0, 1 / 1.5)).mul(invHermite(height, VENT_HEIGHT, 1 / (VENT_HEIGHT * 0.55)))
-                    glow.addAssign(mireVentCol.mul(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL)))
-                  })
-                })
-              })
-            }
+            // Uniform-guard inverseSqrt and the vent loop when no nearby Mire vent is active.
+            let anyVent: N = mireGlowUniforms.vents[0].w
+            for (let vi = 1; vi < mireGlowUniforms.vents.length; vi++) anyVent = anyVent.add(mireGlowUniforms.vents[vi].w)
+            If(anyVent.greaterThan(0.5), () => {
+              const flat = view.xz.toVar(), flatSq = flat.dot(flat).max(1e-4).toVar()
+              const invFlat = inverseSqrt(flatSq).toVar()
+              const invFlatSq = invFlat.mul(invFlat).toVar()
+              const thick = invFlat.min(2.5).toVar()
+              const ventSum: N = float(0).toVar()
+              for (const vent of mireGlowUniforms.vents) {
+                ventSum.addAssign(mireVentWispFn(vent, cameraPosition, view, waterDist, flat, invFlatSq, thick, extinction, time))
+              }
+              glow.addAssign(mireVentCol.mul(ventSum))
+            })
             water.addAssign(glow.mul(mire))
           })
         })
@@ -418,11 +532,7 @@ export class Underwater {
         // crust tumbling past, brightest looking up toward the surface. Skip 3D noise on normal water pixels.
         const mediumColor = vec3(water).toVar()
         If(lava.greaterThan(0.001), () => {
-          const cell = mx_noise_float(cameraPosition.add(view.mul(3)).mul(0.35).add(vec3(0, time.mul(0.4), time.mul(0.15)))).mul(0.5).add(0.5)
-          const crust = hermite(mx_noise_float(cameraPosition.add(view.mul(2)).mul(0.8).add(vec3(time.mul(0.3), time.mul(-0.5), 0))).mul(0.5).add(0.5), 0.62, 1 / 0.13)
-          const upward = view.y.mul(0.5).add(0.5)
-          const glow = tint.mul(mix(float(0.55), float(1.5), upward)).mul(cell.mul(0.9).add(0.4)).mul(float(1).sub(crust.mul(0.75)))
-          const molten = mix(glow, lit.add(tint.mul(0.25)), kept).toVar()
+          const molten = lavaMediumFn(cameraPosition, view, tint, lit, kept, time).toVar()
           mediumColor.assign(lava.greaterThanEqual(0.999).select(molten, mix(water, molten, lava)))
         })
         finalRes.assign(here.greaterThanEqual(0.999).select(vec4(mediumColor, output.a), mix(airRes, vec4(mediumColor, output.a), here)))

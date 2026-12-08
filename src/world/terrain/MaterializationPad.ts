@@ -11,13 +11,13 @@ import {
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { HeightSampler } from './sampler'
 import { PAD_DECK_RADIUS } from './roadConstants'
 import { materializationPointOf } from './spawn'
+import { freezeMatrix } from '../staticMatrix'
 
 const PAD_OUTER_RADIUS = PAD_DECK_RADIUS
 const MOTE_COUNT = 18
@@ -127,8 +127,16 @@ export class MaterializationPad implements System {
     const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
       float(1).sub(hermite(x, e1, invSpan))
     const r = length(vec2(pos.x, pos.z)).toVar()
-    // Distance-guard deck micro-grain past 40..80 m where it falls below a pixel; evaluate fade per vertex.
-    const grainFade = invHermite(length(positionView), 40, 0.025).toVarying('vPadGrainFade')
+    // Distance-guard deck micro-grain past 40..80 m where it falls below a pixel; evaluate fade per vertex without sqrt outside band.
+    const grainFade = Fn(() => {
+      const vLen2 = positionView.dot(positionView).toVar()
+      const f = float(0).toVar()
+      If(vLen2.lessThan(6400), () => {
+        If(vLen2.lessThanEqual(1600), () => { f.assign(1) })
+          .Else(() => { f.assign(invHermite(vLen2.sqrt(), 40, 0.025)) })
+      })
+      return f
+    })().toVarying('vPadGrainFade')
     const grain = Fn(() => {
       const out = float(0).toVar()
       const fade = grainFade.toVar()
@@ -138,22 +146,29 @@ export class MaterializationPad implements System {
       return out
     })().toVar()
 
-    // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks (skip atan outside ring band).
-    const outerRing = invHermite(r.sub(5.15).abs(), 0.06, 10).toVar()
+    // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks (skip Hermites and atan outside ring band).
     const outerInlay = Fn(() => {
       const out = float(0).toVar()
-      If(outerRing.greaterThan(0.001), () => {
+      const dr = r.sub(5.15).abs().toVar()
+      If(dr.lessThan(0.16), () => {
+        const ringW = float(1).toVar()
+        If(dr.greaterThan(0.06), () => { ringW.assign(invHermite(dr, 0.06, 10)) })
         const angle = atan(pos.x, pos.z)
-        const sectorPhase = fract(angle.mul(4 / Math.PI).add(0.5)).sub(0.5).abs()
-        out.assign(outerRing.mul(hermite(sectorPhase, 0.04, 25)))
+        const sectorPhase = fract(angle.mul(4 / Math.PI).add(0.5)).sub(0.5).abs().toVar()
+        If(sectorPhase.greaterThan(0.04), () => {
+          If(sectorPhase.lessThan(0.08), () => { out.assign(ringW.mul(hermite(sectorPhase, 0.04, 25))) })
+            .Else(() => { out.assign(ringW) })
+        })
       })
       return out
     })()
     // Inner target ring at r = 1.85 m and forward exit chevron pointing toward -Z (volcano road).
     const innerRing = Fn(() => {
       const out = float(0).toVar()
-      If(r.lessThan(2.05), () => {
-        out.assign(invHermite(r.sub(1.85).abs(), 0.04, 12.5))
+      const dr = r.sub(1.85).abs().toVar()
+      If(dr.lessThan(0.12), () => {
+        If(dr.greaterThan(0.04), () => { out.assign(invHermite(dr, 0.04, 12.5)) })
+          .Else(() => { out.assign(1) })
       })
       return out
     })()
@@ -161,14 +176,25 @@ export class MaterializationPad implements System {
       const out = float(0).toVar()
       const absPosX = abs(pos.x).toVar()
       If(pos.z.lessThanEqual(-2.6).and(absPosX.lessThanEqual(1.35)), () => {
-        const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85)))
-        out.assign(invHermite(fwdDist, 0.06, 10))
+        const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85))).toVar()
+        If(fwdDist.lessThan(0.16), () => {
+          If(fwdDist.greaterThan(0.06), () => { out.assign(invHermite(fwdDist, 0.06, 10)) })
+            .Else(() => { out.assign(1) })
+        })
       })
       return out
     })()
 
     const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron).toVar()
-    const trimMask = hermite(r, 4.5, 1 / 1.15).mul(invHermite(r, 5.65, 1 / (PAD_OUTER_RADIUS - 5.65))).toVar()
+    // Rise [4.5, 5.65] and fall [5.65, PAD_OUTER_RADIUS] meet at 5.65 without overlapping; skip inside r <= 4.5.
+    const trimMask = Fn(() => {
+      const m = float(0).toVar()
+      If(r.greaterThan(4.5).and(r.lessThan(PAD_OUTER_RADIUS)), () => {
+        If(r.lessThan(5.65), () => { m.assign(hermite(r, 4.5, 1 / 1.15)) })
+          .Else(() => { m.assign(invHermite(r, 5.65, 1 / (PAD_OUTER_RADIUS - 5.65))) })
+      })
+      return m
+    })().toVar()
     const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
     mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))
     mat.roughnessNode = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
@@ -182,6 +208,7 @@ export class MaterializationPad implements System {
     padMesh.name = 'materialization-pad-deck'
     padMesh.receiveShadow = true
     padMesh.castShadow = false
+    freezeMatrix(padMesh)
     this.group.add(padMesh)
     this.padMesh = padMesh
 
@@ -209,22 +236,33 @@ export class MaterializationPad implements System {
       blending: THREE.AdditiveBlending,
     })
     fxMat.positionNode = vec3(moteAngle.cos().mul(rad), rise, moteAngle.sin().mul(rad))
-    const sz = float(0.32).add(mSeed.z.mul(0.28)).toVar()
+    // Only the per-mote age fade varies across instances; branch non-overlapping rise/fall Hermites
+    // and collapse faded/inactive motes to zero-area quads at the vertex stage.
+    const padMoteAlphaV = Fn(() => {
+      const f = float(1).toVar()
+      If(age.lessThan(0.18), () => { f.assign(hermite(age, 0, 1 / 0.18)) })
+        .ElseIf(age.greaterThan(0.55), () => { f.assign(invHermite(age, 0.55, 1 / 0.45)) })
+      return f.mul(0.42).mul(this.fxActive)
+    })().toVar()
+    const vPadMoteAlpha = padMoteAlphaV.toVarying('vPadMoteAlpha')
+    const sz = padMoteAlphaV.greaterThan(0.001).select(float(0.32).add(mSeed.z.mul(0.28)), float(0)).toVar()
     fxMat.scaleNode = vec2(sz, sz)
     const moteUv = uv().sub(0.5)
-    const disc2 = Fn(() => {
+    fxMat.opacityNode = Fn(() => {
       const out = float(0).toVar()
-      const mu = moteUv.toVar()
-      const r2 = mu.dot(mu).toVar()
-      If(r2.lessThan(0.25), () => {
-        const d = invHermite(r2.sqrt(), 0.05, 1 / 0.45).toVar()
-        out.assign(d.mul(d))
+      If(vPadMoteAlpha.greaterThan(0.001), () => {
+        const mu = moteUv.toVar()
+        const r2 = mu.dot(mu).toVar()
+        If(r2.lessThan(0.25), () => {
+          If(r2.lessThanEqual(0.0025), () => { out.assign(vPadMoteAlpha) })
+            .Else(() => {
+              const d = invHermite(r2.sqrt(), 0.05, 1 / 0.45).toVar()
+              out.assign(d.mul(d).mul(vPadMoteAlpha))
+            })
+        })
       })
       return out
     })()
-    // Only the per-mote age fade varies across instances; keep uniform tint out of varyings.
-    const vPadMoteAlpha = hermite(age, 0, 1 / 0.18).mul(invHermite(age, 0.55, 1 / 0.45)).mul(0.42).mul(this.fxActive).toVarying('vPadMoteAlpha')
-    fxMat.opacityNode = disc2.mul(vPadMoteAlpha)
     const moteColor = new THREE.Color(0x5ae8ff).lerp(new THREE.Color(1, 1, 1), 0.25)
     fxMat.colorNode = vec3(moteColor.r, moteColor.g, moteColor.b)
     applyCurve(fxMat)
@@ -235,10 +273,14 @@ export class MaterializationPad implements System {
     fxMesh.renderOrder = 2
     fxMesh.name = 'materialization-pad-motes'
     registerAcrossWater(fxMesh, 'above')
+    freezeMatrix(fxMesh)
     this.group.add(fxMesh)
     this.fxMesh = fxMesh
     fxMesh.visible = false
 
+    // Turned and placed per world and re-seated across the seam in place(): each change calls
+    // updateMatrix(), and otherwise it stays out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     scene.add(this.group)
     markStaticCurveTree(this.group)
     this.rebuild()
@@ -251,6 +293,7 @@ export class MaterializationPad implements System {
     this.topAngleInvR = -1
     this.lastPlaceCamX = NaN
     this.group.rotation.y = spot.heading
+    this.group.updateMatrix()
     this.place()
   }
 
@@ -276,6 +319,7 @@ export class MaterializationPad implements System {
   private place(): void {
     if (!this.camera) {
       this.group.position.set(this.pad.x, this.pad.y, this.pad.z)
+      this.group.updateMatrix()
       this.group.visible = true
       return
     }
@@ -291,12 +335,13 @@ export class MaterializationPad implements System {
     this.lastPlaceHx = hs.x; this.lastPlaceHz = hs.z
     this.lastPlaceInvR = hs.invR; this.lastPlaceEyeMargin = hs.eyeAngleMargin
     this.lastPlaceDraw = this.drawDistance
-    const size = this.sampler.data.size, half = size * 0.5
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     const relX = this.pad.x - cam.x, relZ = this.pad.z - cam.z
-    const wx = relX >= -half && relX < half ? this.pad.x : nearestImage(this.pad.x, cam.x, size)
-    const wz = relZ >= -half && relZ < half ? this.pad.z : nearestImage(this.pad.z, cam.z, size)
+    const wx = relX > half || relX < -half ? this.pad.x - size * Math.round(relX * invSize) : this.pad.x
+    const wz = relZ > half || relZ < -half ? this.pad.z - size * Math.round(relZ * invSize) : this.pad.z
     if (this.group.position.x !== wx || this.group.position.z !== wz || this.group.position.y !== this.pad.y) {
       this.group.position.set(wx, this.pad.y, wz)
+      this.group.updateMatrix()
     }
     const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
     const maxD = this.drawDistance + PAD_OUTER_RADIUS

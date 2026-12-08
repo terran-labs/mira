@@ -35,6 +35,12 @@ export interface WindVehicle {
     linvel(): Vec3Like
     rotation(): { x: number; y: number; z: number; w: number }
   }
+  /** The body's snapshot (Vehicle.state, bodyState.ts), read instead of the body where present. */
+  state?: {
+    translation(): Vec3Like
+    linvel(): Vec3Like
+    rotation(): { x: number; y: number; z: number; w: number }
+  }
 }
 
 /** Height above ground (m) inside which a vehicle lying on its side or roof gets no wind. */
@@ -88,9 +94,11 @@ export class WeatherSystem implements System {
     const b = v.body
     v.thermalAirspeed = 0
     if (f.atmosphere <= 0 || (!v.zorbed && (v.stuck || v.lavaDepth > 0)) || b.isKinematic()) { v.wind.set(0, 0, 0); return }
-    const p = b.translation()
+    // Through the snapshot where there is one (bodyState.ts): the same numbers, without a wasm read.
+    const s = v.state
+    const p = s ? s.translation() : b.translation()
     if (!this.exposed(v, p, terrain)) { v.wind.set(0, 0, 0); return }
-    const linvel = b.linvel()
+    const linvel = s ? s.linvel() : b.linvel()
     windAt(f, p.x, p.y, p.z, t, this.w)
     windAcceleration(this.w, linvel, exposureOf(v), v.mass ?? b.mass(), f.atmosphere, this.a)
     const cols = knownColumns !== undefined
@@ -127,7 +135,7 @@ export class WeatherSystem implements System {
    */
   private exposed(v: WindVehicle, p: Vec3Like, terrain: Terrain | null): boolean {
     if (v.zorbed || !terrain) return true
-    const r = v.body.rotation()
+    const r = v.state ? v.state.rotation() : v.body.rotation()
     const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
     if (upY < 0.3) {
       if (p.y - terrain.heightAt(p.x, p.z) < RESCUE_HEIGHT) return false

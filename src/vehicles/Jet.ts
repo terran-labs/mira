@@ -133,6 +133,7 @@ const lerp = (a:number,b:number,t:number)=>THREE.MathUtils.lerp(a,b,clamp(t,0,1)
 /** Hover self-righting torque per degree of tilt per kg, with a small-angle floor. */
 export const HOVER_RIGHTING_PER_MASS = 0.2
 export const HOVER_RIGHTING_MIN_DEG = 15
+const HOVER_RIGHTING_COS_SQ = Math.cos(HOVER_RIGHTING_MIN_DEG * (Math.PI / 180)) ** 2
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 const RIGHTING_SCRATCH = new THREE.Vector3()
 /**
@@ -142,8 +143,15 @@ const RIGHTING_SCRATCH = new THREE.Vector3()
  */
 export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new THREE.Vector3()): THREE.Vector3 {
   const lenSq = up.x * up.x + up.y * up.y + up.z * up.z
-  const rad = lenSq > 0 ? Math.acos(clamp(up.y / Math.sqrt(lenSq), -1, 1)) : Math.PI * 0.5
-  const scale = Math.max(HOVER_RIGHTING_MIN_DEG, rad * (180 / Math.PI)) * HOVER_RIGHTING_PER_MASS * mass
+  let deg = HOVER_RIGHTING_MIN_DEG
+  if (!(lenSq > 0)) {
+    deg = 90
+  } else if (!(up.y > 0 && up.y * up.y >= lenSq * HOVER_RIGHTING_COS_SQ)) {
+    const rad = Math.acos(clamp(up.y / Math.sqrt(lenSq), -1, 1))
+    const d = rad * (180 / Math.PI)
+    if (d > deg) deg = d
+  }
+  const scale = deg * HOVER_RIGHTING_PER_MASS * mass
   // up x (0, 1, 0) = (-up.z, 0, up.x)
   return out.set(-up.z * scale, 0, up.x * scale)
 }
@@ -201,6 +209,8 @@ export function shouldDeployJetGear(q: JetGearQuery): boolean {
   return false
 }
 const hullVertices = new Float32Array([-1.086619, -0.316382, -1.978747, 0.0, 0.543169, -2.110775, 0.0, -0.324233, -3.398361, 0.0, 0.482615, 1.50864, -3.851598, 0.125607, 1.143191, 0.0, -0.589476, -2.522558, 0.0, -0.636839, 0.479384, 0.0, -0.166176, 2.98234, -2.551439, 0.855675, 3.431675, 1.086619, -0.316382, -1.978747, 3.851598, 0.125607, 1.143191, 2.551439, 0.855675, 3.431675])
+const DEG_TO_RAD = Math.PI / 180
+const RAD_TO_DEG = 180 / Math.PI
 /** The main nozzle, where flight thrust acts, at the design size (scaled by the jet's size). */
 const NOZZLE_AT_DESIGN = new THREE.Vector3(0,0,2.971839)
 
@@ -259,6 +269,8 @@ export class Jet extends Vehicle {
   private readonly vectorBuf = new THREE.Vector4()
   private readonly torqueScratch = new THREE.Vector3()
   private readonly torqueOut = new THREE.Vector3()
+  private lastAir = NaN
+  private cachedInvSqrtAir = 1
   private readonly gearQuery: JetGearQuery = {
     hoverMode: true, zorbed: false, gearContact: false, deployed: false, size: 1,
     position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, terrain: null as unknown as Terrain,
@@ -532,16 +544,18 @@ export class Jet extends Vehicle {
       const air=Math.max(0,atmosphereValue())
       const stallVal=jetStall.value
       this.atmosDensity=(posNow.y<15240?lerp(1.225,.18756,posNow.y*(1/15240)):lerp(.18756,.017102,posNow.y*(1/30480)))*air
-      const effStall=air>1?stallVal/Math.sqrt(air):stallVal
+      if (air !== this.lastAir) { this.lastAir = air; this.cachedInvSqrtAir = air > 1 ? 1 / Math.sqrt(air) : 1 }
+      const effStall=stallVal*this.cachedInvSqrtAir
       const aoa=speed>1e-8?local.y/speed:0
       this.stallFactor=speed<effStall?lerp(1,0,((speed-effStall*.8)/effStall)*10):clamp(Math.abs(aoa)-.65-this.vectorShare()*JET_VECTOR_STALL_EASE,0,.1)*10
       const throttle=this.input.brakes?0:clamp(input.z,0,1)
       let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
       if(throttle>0){
-        const thrustPitch=-vector.y*lerp(20,5,speed/(stallVal*5))*(Math.PI/180)
-        const thrustYaw=(-vector.x+clamp(-local.x*(vector.w===0?1:.5),-10,10)-vector.w*15)*(Math.PI/180)
+        const thrustPitch=-vector.y*lerp(20,5,speed/(stallVal*5))*DEG_TO_RAD
+        const thrustYaw=(-vector.x+clamp(-local.x*(vector.w===0?1:.5),-10,10)-vector.w*15)*DEG_TO_RAD
         // Direct YXZ(-thrustPitch, -thrustYaw, 0) applied to (0, 0, -1) then body rotation R.
-        const cp=Math.cos(thrustPitch),sp=Math.sin(thrustPitch),cy=Math.cos(thrustYaw),sy=Math.sin(thrustYaw)
+        const cp=thrustPitch===0?1:Math.cos(thrustPitch),sp=thrustPitch===0?0:Math.sin(thrustPitch)
+        const cy=thrustYaw===0?1:Math.cos(thrustYaw),sy=thrustYaw===0?0:Math.sin(thrustYaw)
         const lx=cp*sy,ly=-sp,lz=-cp*cy
         const mag=throttle*jetFlightThrust.value*weight*.99
         sumFx=(r00*lx+r01*ly+r02*lz)*mag
@@ -571,7 +585,7 @@ export class Jet extends Vehicle {
       const stick=this.smoothed.y
       if(stick!==0&&throttle>0&&jetVectorPitch.value>0){
         const rate=angVelLocal.x*-Math.sign(stick)
-        const fade=clamp(1-rate/(jetVectorMaxRate.value*(Math.PI/180)),0,1)
+        const fade=clamp(1-rate/(jetVectorMaxRate.value*DEG_TO_RAD),0,1)
         localTx+=-stick*jetVectorPitch.value*mass*throttle*fade
       }
       const stab=this.computeStabilityTorque(local,speed,effStall,airAuthority,angVelLocal,r10,mass,this.torqueOut)
@@ -592,9 +606,11 @@ export class Jet extends Vehicle {
         if(k>0){
           const hold=1-clamp(Math.abs(this.smoothed.y),0,1)
           sumFy+=k*(weight-velNow.y*mass*1.5*hold)
-          const hr=hoverRightingTorque(up,mass,RIGHTING_SCRATCH)
-          const kh=k*hold
-          sumTx+=hr.x*kh;sumTy+=hr.y*kh;sumTz+=hr.z*kh
+          if(hold>0){
+            const hr=hoverRightingTorque(up,mass,RIGHTING_SCRATCH)
+            const kh=k*hold
+            sumTx+=hr.x*kh;sumTy+=hr.y*kh;sumTz+=hr.z*kh
+          }
         }
       }
       if(this.stallFactor<1){
@@ -607,7 +623,7 @@ export class Jet extends Vehicle {
       this.body.addTorque(this.torqueScratch.set(sumTx,sumTy,sumTz),true)
       if(this.stallFactor>=.5){
         // forward = (-r02, -r12, -r22) is unit length and dot(velNow, forward) === -local.z.
-        const angle=speed>1e-8?Math.acos(clamp(-local.z/speed,-1,1))*(180/Math.PI):0
+        const angle=speed>1e-8?Math.acos(clamp(-local.z/speed,-1,1))*RAD_TO_DEG:0
         drag=speed*lerp(jetDrag.value,jetDrag.value*5,angle*(1/90))*this.atmosDensity
       }else{
         // VhiclJet.cs 208 is VelocityChange, so it is deliberately not multiplied by dt.
@@ -667,7 +683,8 @@ export class Jet extends Vehicle {
     )
     const speed=local.length()
     const air=Math.max(0,atmosphereValue())
-    const effStall=air>1?jetStall.value/Math.sqrt(air):jetStall.value
+    if (air !== this.lastAir) { this.lastAir = air; this.cachedInvSqrtAir = air > 1 ? 1 / Math.sqrt(air) : 1 }
+    const effStall=jetStall.value*this.cachedInvSqrtAir
     const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
     const av=this.body.angvel()
     const w=this.vBuf6.set(

@@ -39,10 +39,11 @@ import { LandmarkVoice } from './landmarkVoice'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
-import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, playOnSilent } from './params'
+import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
+import { deviceClassSync } from '../core/device'
 
 const AIR_CUES = new Set<Cue>(['splash', 'emerge', 'lava', 'thunderFire', 'thunderBurst', 'thunderCrackle', 'yoinkGust'])
 
@@ -99,7 +100,7 @@ export class GameAudio implements System {
   private engine?: Engine
   private cueBus?: GainNode
   private uiCueBus?: GainNode
-  private vehicleImpactCeiling?: { input: AudioNode; dispose: () => void }
+  private vehicleImpactCeiling?: { input: AudioNode; retain: () => void; release: () => void; dispose: () => void }
   private worldBus?: GainNode
   private remoteBus?: GainNode
   private ambience?: UnderwaterAmbience
@@ -318,7 +319,7 @@ export class GameAudio implements System {
     limiter.threshold.value = -6; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = .003; limiter.release.value = .15
     const ceiling=context.createWaveShaper(),curve=new Float32Array(4097)
     for(let i=0;i<curve.length;i++){const x=i/(curve.length-1)*2-1,a=Math.abs(x);curve[i]=Math.sign(x)*(a<=.8?a:.8+.15*(1-Math.exp(-(a-.8)/.15)))}
-    ceiling.curve=curve;ceiling.oversample='2x'
+    ceiling.curve=curve;ceiling.oversample=deviceClassSync()!=='desktop'?'none':'2x'
     this.submerge = context.createBiquadFilter(); this.submerge.type = 'lowpass'; this.submerge.frequency.value = 20000
     kRate(this.submerge.frequency, this.submerge.Q) // glided on entering and leaving water; see kRate.ts
     this.meter = context.createAnalyser(); this.meter.fftSize = 2048; this.meterData = new Float32Array(this.meter.fftSize)
@@ -539,7 +540,7 @@ export class GameAudio implements System {
     const gain = context.createGain()
     gain.gain.value = 0
     const panner = context.createPanner()
-    panner.panningModel = 'HRTF'
+    panner.panningModel = panningModel()
     // Speech uses its own rolloff curve. The panner supplies direction only.
     panner.rolloffFactor = 0
     panner.connect(master)
@@ -595,7 +596,7 @@ export class GameAudio implements System {
   private output(position?: Position, bus: AudioNode = this.effects!): { node: AudioNode; dispose: () => void } {
     if (!position) return { node: bus, dispose() {} }
     const panner = this.context!.createPanner()
-    panner.panningModel = 'HRTF'; panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
+    panner.panningModel = panningModel(); panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
     panner.positionX.value = position.x; panner.positionY.value = position.y; panner.positionZ.value = position.z
     panner.connect(bus)
     return { node: panner, dispose: () => panner.disconnect() }
@@ -687,11 +688,13 @@ export class GameAudio implements System {
     const gain = this.contacts.admit(other ?? 'relayed', strength, now)
     if (!gain) return
     this.crashes.suppress(now)
-    const ceilingBus = this.vehicleImpactCeiling?.input
+    const impactCeiling = this.vehicleImpactCeiling
+    const ceilingBus = impactCeiling?.input
+    impactCeiling?.retain()
     const output = this.output(at, ceilingBus ?? this.effects!)
     let stop: () => void
     stop = synthImpact(this.context, output.node, { kind: 'vehicle', hull: me?.kind, other: other?.kind, strength, gain, seed: ++this.impactSeed }, () => {
-      this.cueStops.delete(stop); output.dispose()
+      this.cueStops.delete(stop); output.dispose(); impactCeiling?.release()
     }, ceilingBus ? { sharedCeiling: true } : undefined)
     this.cueStops.add(stop)
   }
@@ -1011,17 +1014,21 @@ export class GameAudio implements System {
         const px=this.position.x,py=this.position.y,pz=this.position.z
         const dists=this.nearestDist
         const vehicles=this.vehicleSource()
+        // Phones and tablets run 2 nearest remote engines within 140 m instead of 4 within 350 m,
+        // cutting bot engine DSP in half while keeping nearby vehicles audible.
+        const mobile=deviceClassSync()!=='desktop'
+        const maxRemote=mobile?2:4,maxDistSq=mobile?19600:122500
         for(let i=0;i<vehicles.length;i++){
           const v=vehicles[i]
           if(v===this.local||seen.has(v)||!alive(v))continue
           seen.add(v)
           const vp=v.object.position,dx=vp.x-px,dy=vp.y-py,dz=vp.z-pz
           const d2=dx*dx+dy*dy+dz*dz
-          if(d2>=122500)continue
+          if(d2>=maxDistSq)continue
           let len=nearest.length
-          if(len===4&&d2>=dists[3])continue
-          let pos=len<4?len:3
-          if(len<4)len++
+          if(len===maxRemote&&d2>=dists[maxRemote-1])continue
+          let pos=len<maxRemote?len:maxRemote-1
+          if(len<maxRemote)len++
           while(pos>0&&d2<dists[pos-1]){
             dists[pos]=dists[pos-1]
             nearest[pos]=nearest[pos-1]
@@ -1037,9 +1044,12 @@ export class GameAudio implements System {
         for(let i=0;i<nearest.length;i++)if(nearest[i]===v){keep=true;break}
         if(!keep){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v)}
       }
+      // audio.hrtf (params.ts) is read here too, so a change reaches the voices already sounding.
+      const model=panningModel()
       for(let i=0;i<nearest.length;i++){
-        const v=nearest[i]
-        if(!this.remote.has(v)){const panner=this.context.createPanner();panner.panningModel='HRTF';panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise),px:NaN,py:NaN,pz:NaN})}
+        const v=nearest[i],voice=this.remote.get(v)
+        if(voice){if(voice.panner.panningModel!==model)voice.panner.panningModel=model;continue}
+        const panner=this.context.createPanner();panner.panningModel=model;panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise),px:NaN,py:NaN,pz:NaN})
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0

@@ -105,8 +105,9 @@ export class Motes {
               // smoothstep(0.2, 2.6, radius) saturates to 1 (force == 0) past 2.6 m (6.76 m^2).
               If(radiusSq.lessThan(6.76), () => {
                 const invRadius = inverseSqrt(radiusSq.max(1e-6)).toVar()
-                const radius = radiusSq.mul(invRadius)
-                const force = invHermite(radius, 0.2, 1 / 2.4).mul(source.velocity.w)
+                const fScale = float(1).toVar()
+                If(radiusSq.greaterThan(0.04), () => { fScale.assign(invHermite(radiusSq.mul(invRadius), 0.2, 1 / 2.4)) })
+                const force = fScale.mul(source.velocity.w)
                 out.addAssign(radial.add(flow.cross(radial).mul(.32)).mul(invRadius.min(2.5)).mul(force))
               })
             })
@@ -122,23 +123,39 @@ export class Motes {
     const moteAlphaVert = Fn(() => {
       const out = float(0).toVar()
       If(inSphere, () => {
-        const inLiquid = invHermite(displaced.y.sub(this.surface), -0.08, 1 / 0.16).toVar()
-        If(inLiquid.greaterThan(0.001), () => {
-          const localLen = localLenSq.sqrt().toVar()
-          const edge = invHermite(localLen, BOX * 0.3, 1 / (BOX * 0.2)).mul(hermite(localLen, 0.2, 1 / 0.6))
-          const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65).toVar()
+        const dySurf = displaced.y.sub(this.surface).toVar()
+        If(dySurf.lessThan(0.08), () => {
+          const inLiquid = float(1).toVar()
+          If(dySurf.greaterThan(-0.08), () => { inLiquid.assign(invHermite(dySurf, -0.08, 1 / 0.16)) })
+          // BOX * 0.3 = 4.2 > 0.8: near-lens and outer-shell fades never overlap; skip sqrt and both Hermites in [0.8, 4.2] m.
+          const edge = float(1).toVar()
+          If(localLenSq.lessThan(0.64), () => {
+            edge.assign(hermite(localLenSq.sqrt(), 0.2, 1 / 0.6))
+          }).ElseIf(localLenSq.greaterThan((BOX * 0.3) * (BOX * 0.3)), () => {
+            edge.assign(invHermite(localLenSq.sqrt(), BOX * 0.3, 1 / (BOX * 0.2)))
+          })
+          const twinkle = float(0).toVar()
+          If(veil.lessThan(0.999), () => {
+            twinkle.assign(sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65))
+          })
           const level = mix(float(0.35), float(0.9), this.lava).toVar()
           If(veil.greaterThan(0.001), () => {
-            // A calm low glow with a slow swell now and then, on each mote's own period of 11 to
-            // 29 s (mireGlow.ts planktonPulse): no two keep time, and nothing sparkles.
-            const swell = sin(time.div(seed.x.mul(18).add(11)).add(seed.y).mul(Math.PI * 2)).mul(0.5).add(0.5).toVar()
-            const pulse = swell.mul(swell).mul(swell).mul(swell).mul(0.78).add(0.22)
             // Clusters: plankton gathers where three slow waves through the water agree, and the
-            // water between is left dark. The waves drift, so the veils do.
+            // water between is left dark. Check cluster before pulse div/sin so dark-water motes skip them.
             const at = displaced
-            const gather = sin(at.x.mul(0.61).add(time.mul(0.045))).mul(sin(at.z.mul(0.53).sub(time.mul(0.038)))).add(sin(at.y.mul(0.83).add(at.x.mul(0.21)).add(time.mul(0.03))).mul(0.6))
-            const cluster = hermite(gather, -0.05, 1.25)
-            twinkle.assign(mix(twinkle, pulse.mul(cluster).mul(1.5), veil))
+            const gather = sin(at.x.mul(0.61).add(time.mul(0.045))).mul(sin(at.z.mul(0.53).sub(time.mul(0.038)))).add(sin(at.y.mul(0.83).add(at.x.mul(0.21)).add(time.mul(0.03))).mul(0.6)).toVar()
+            const veilTwinkle = float(0).toVar()
+            If(gather.greaterThan(-0.05), () => {
+              const cluster = float(1).toVar()
+              If(gather.lessThan(0.75), () => { cluster.assign(hermite(gather, -0.05, 1.25)) })
+              // A calm low glow with a slow swell now and then, on each mote's own period of 11 to
+              // 29 s (mireGlow.ts planktonPulse): no two keep time, and nothing sparkles.
+              const swell = sin(time.div(seed.x.mul(18).add(11)).add(seed.y).mul(Math.PI * 2)).mul(0.5).add(0.5).toVar()
+              const swell2 = swell.mul(swell).toVar()
+              const pulse = swell2.mul(swell2).mul(0.78).add(0.22)
+              veilTwinkle.assign(pulse.mul(cluster).mul(1.5))
+            })
+            twinkle.assign(mix(twinkle, veilTwinkle, veil))
             level.assign(mix(level, float(0.8), veil))
           })
           out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(level))
@@ -152,7 +169,6 @@ export class Motes {
     const moteCol = Fn(() => {
       const col = vec3(0).toVar()
       If(moteAlphaVert.greaterThan(0.001), () => {
-        col.assign(mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava))
         If(this.plankton.greaterThan(0), () => {
           const pos = displaced.toVar()
           const flare = float(0).toVar()
@@ -166,8 +182,12 @@ export class Motes {
                 const distance = distSq.mul(invDist)
                 const angle = ray.dot(source.axis.xyz).mul(invDist).toVar()
                 If(angle.greaterThan(source.axis.w), () => {
-                  const cone = smoothstep(source.axis.w, source.axis.w.mul(.25).add(.75), angle)
-                  const contrib = cone.mul(lamp.w).mul(invHermite(distance, 2, 1 / 30)).toVar()
+                  const coneHi = source.axis.w.mul(.25).add(.75).toVar()
+                  const cone = float(1).toVar()
+                  If(angle.lessThan(coneHi), () => { cone.assign(smoothstep(source.axis.w, coneHi, angle)) })
+                  const distFade = float(1).toVar()
+                  If(distance.greaterThan(2), () => { distFade.assign(invHermite(distance, 2, 1 / 30)) })
+                  const contrib = cone.mul(lamp.w).mul(distFade).toVar()
                   If(contrib.greaterThan(flare), () => { flare.assign(contrib) })
                 })
               })
@@ -178,10 +198,16 @@ export class Motes {
           }).Else(() => {
             col.assign(vec3(.25,.71,.69))
           })
+        }).Else(() => {
+          col.assign(mix(this.tint.mul(1.6), vec3(4, 1.4, .2), this.lava))
         })
         // The Mire's plankton: jade, with about a quarter of the motes amber. No other hue.
         If(veil.greaterThan(0.001), () => {
-          const hue = mix(vec3(...MIRE_JADE), vec3(...MIRE_AMBER), hermite(seed.z, 0.7, 12.5))
+          const amberW = float(0).toVar()
+          If(seed.z.greaterThan(0.7), () => {
+            If(seed.z.lessThan(0.78), () => { amberW.assign(hermite(seed.z, 0.7, 12.5)) }).Else(() => { amberW.assign(1) })
+          })
+          const hue = mix(vec3(...MIRE_JADE), vec3(...MIRE_AMBER), amberW)
           col.assign(mix(col, hue.mul(1.5), veil))
         })
       })

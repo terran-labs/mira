@@ -11,7 +11,6 @@ import { Fn, If, attribute, float, mx_noise_float, normalGeometry, positionView,
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainMaterial } from './material'
 import { smoothstep } from './noise'
@@ -26,6 +25,7 @@ import {
 } from './springCaveLayout'
 import { buildSpringHood } from './caves/hoodVolume'
 import { type CaveRock, caveRockGeometry } from './caves/rockMaterial'
+import { freezeMatrix } from '../staticMatrix'
 
 interface PlacedCollider {
   collider: RAPIER.Collider
@@ -202,6 +202,16 @@ export function buildCaveHoodGeometry(
     const widthScale = r === 0 ? 0.62 : 0.88 + 0.16 * smoothstep(0, 0.7, rt)
     const archScale = r === 0 ? 0.56 : 0.88 + 0.14 * smoothstep(0, 0.45, rt) - 0.06 * smoothstep(0.75, 1, rt)
     const outerThickScale = 1.15 - 0.55 * smoothstep(0.4, 1, rt)
+    const depthAO = 0.14 + 0.46 * smoothstep(0, 0.9, rt)
+    const inR = deepDark.r + (rockDark.r - deepDark.r) * depthAO
+    const inG = deepDark.g + (rockDark.g - deepDark.g) * depthAO
+    const inB = deepDark.b + (rockDark.b - deepDark.b) * depthAO
+    const glowScale = cave.hot ? (1 - 0.55 * smoothstep(0.65, 1, rt)) : 0
+    const backButtress = 1 - smoothstep(0.35, 0.95, rt)
+    const skirtRt = smoothstep(0.0, 0.36, rt)
+    const roofHeight = cave.archHeight + cave.roofThick * (1.1 - 0.5 * rt)
+    const ozBase = -(cave.depthBack + 3.5) + (cave.depthFront + 0.25 + cave.depthBack + 3.5) * rt
+    const baseWallThick = cave.wallThick * outerThickScale
 
     for (let a = 0; a <= A_SEGS; a++) {
       const cosA = CAVE_COS_A[a]
@@ -224,21 +234,16 @@ export function buildCaveHoodGeometry(
         iy = Math.max(iy, 4.4 + innerDrop)
       }
 
-      const depthAO = 0.14 + 0.46 * smoothstep(0, 0.9, rt)
-      const inR = deepDark.r + (rockDark.r - deepDark.r) * depthAO
-      const inG = deepDark.g + (rockDark.g - deepDark.g) * depthAO
-      const inB = deepDark.b + (rockDark.b - deepDark.b) * depthAO
-      const glowVal = cave.hot ? (0.5 + 0.5 * (1 - sinA * 0.65)) * (1 - 0.55 * smoothstep(0.65, 1, rt)) : 0
+      const glowVal = cave.hot ? (0.5 + 0.5 * (1 - sinA * 0.65)) * glowScale : 0
       innerRow.push(makeNode(ix, iy, iz, inR, inG, inB, depthAO, glowVal, innerTerrain.vol))
 
       // Outer hillside rock hood vertices with compact portal shoulders buried into the slope
-      const backButtress = 1 - smoothstep(0.35, 0.95, rt)
       const oneMinusSinA = 1 - sinA
       const sideFlare = oneMinusSinA * oneMinusSinA * 5.0 * backButtress
       const oCrag = caveReliefNoise(cosA * 1.9 + rt * 1.4 + 3.1, sinA * 1.7, rt * 1.8, cave.seed + 13)
-      const wThick = cave.wallThick * outerThickScale + sideFlare
+      const wThick = baseWallThick + sideFlare
       const ox = cosA * (cave.halfWidth + wThick + oCrag * 0.9 * (isFoot ? 0.4 : 1))
-      const oz = -(cave.depthBack + 3.5) + (cave.depthFront + browJut + 0.25 + cave.depthBack + 3.5) * rt
+      const oz = ozBase + browJut * rt
         + (r === 0 || r === R_SEGS ? 0 : oCrag * 0.6)
 
       const outerTerrain = sampleLocalTerrain(ox, oz)
@@ -246,9 +251,9 @@ export function buildCaveHoodGeometry(
       const skirtY = Math.min(localTerrainO - 1.8, iy - 0.4)
       const archDomeY = Math.max(
         iy + 0.85,
-        sinA * (cave.archHeight + cave.roofThick * (1.1 - 0.5 * rt)) + innerDrop * 0.25 + oCrag * 0.65 * sinA,
+        sinA * roofHeight + innerDrop * 0.25 + oCrag * 0.65 * sinA,
       )
-      const skirtBlend = 1 - smoothstep(0.12, 0.52, sinA) * smoothstep(0.0, 0.36, rt)
+      const skirtBlend = 1 - smoothstep(0.12, 0.52, sinA) * skirtRt
       let oy = archDomeY * (1 - skirtBlend) + skirtY * skirtBlend
       if (isFoot) {
         oy = Math.min(oy, localTerrainO - 2.2, iy - 0.5)
@@ -405,15 +410,26 @@ export class SpringCaves implements System {
     this.group.visible = this.enabled
 
     const p = positionWorld
-    const camDist = positionView.length().toVar()
     const invHermite = (x: THREE.Node<'float'>, hi: number, invSpan: number): THREE.Node<'float'> => {
       const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
       return s.mul(s).mul(float(3).sub(s.mul(2)))
     }
-    const vCaveFade = vec2(
-      invHermite(camDist, 280, 1 / 130),
-      invHermite(camDist, 120, 1 / 60),
-    ).toVarying('vCaveFade')
+    const vCaveFade = Fn(() => {
+      const out = vec2(0, 0).toVar()
+      const d2 = positionView.dot(positionView).toVar()
+      If(d2.lessThan(78400), () => {
+        If(d2.lessThanEqual(3600), () => {
+          out.assign(vec2(1, 1))
+        }).ElseIf(d2.lessThan(14400), () => {
+          out.assign(vec2(1, invHermite(d2.sqrt(), 120, 1 / 60)))
+        }).ElseIf(d2.lessThanEqual(22500), () => {
+          out.assign(vec2(1, 0))
+        }).Else(() => {
+          out.assign(vec2(invHermite(d2.sqrt(), 280, 1 / 130), 0))
+        })
+      })
+      return out
+    })().toVarying('vCaveFade')
     const grain = Fn(() => {
       const g = float(0.94).toVar()
       const wCoarse = vCaveFade.x.toVar()
@@ -451,6 +467,8 @@ export class SpringCaves implements System {
     applyCurve(mat)
     this.material = mat
 
+    // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     scene.add(this.group)
     this.rebuild()
   }
@@ -503,6 +521,7 @@ export class SpringCaves implements System {
       const yaw = Math.atan2(c.dirX, c.dirZ)
       mesh.rotation.y = yaw
       mesh.position.set(c.x, c.y, c.z)
+      freezeMatrix(mesh)
       this.group.add(mesh)
 
       // Primitive Rapier cuboids for side buttresses, overhead roof arch, and rear chamber bulkhead.
@@ -575,6 +594,7 @@ export class SpringCaves implements System {
     mesh.receiveShadow = true
     mesh.name = 'spring-cave'
     mesh.position.set(c.x, 0, c.z)
+    freezeMatrix(mesh)
     this.group.add(mesh)
     // Vertices are world heights, so the collider and the mesh sit at height 0 (oy cancels c.y).
     const desc = RAPIER.ColliderDesc.trimesh(hood.positions, hood.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
@@ -613,12 +633,13 @@ export class SpringCaves implements System {
     this.syncZ = pz
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const pos = this.colPos
     for (const entry of this.entries) {
       const m = entry.placement
       const dmx = m.x - px, dmz = m.z - pz
-      const wx = dmx <= halfSize && dmx >= -halfSize ? m.x : nearestImage(m.x, px, size)
-      const wz = dmz <= halfSize && dmz >= -halfSize ? m.z : nearestImage(m.z, pz, size)
+      const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
+      const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
       if (wx === entry.colTileX && wz === entry.colTileZ) continue
       entry.colTileX = wx
       entry.colTileZ = wz
@@ -645,6 +666,7 @@ export class SpringCaves implements System {
     this.lastPlaceDraw = this.drawDistance; this.lastPlaceEnabled = this.enabled
     const size = this.sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     const camX = cam.x, camZ = cam.z
     const hsR = hs.R
     const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
@@ -657,10 +679,11 @@ export class SpringCaves implements System {
       const entry = entries[i]
       const c = entry.placement
       const dcx = c.x - camX, dcz = c.z - camZ
-      const wx = dcx <= halfSize && dcx >= -halfSize ? c.x : nearestImage(c.x, camX, size)
-      const wz = dcz <= halfSize && dcz >= -halfSize ? c.z : nearestImage(c.z, camZ, size)
+      const wx = dcx > halfSize || dcx < -halfSize ? c.x - size * Math.round(dcx * invSize) : c.x
+      const wz = dcz > halfSize || dcz < -halfSize ? c.z - size * Math.round(dcz * invSize) : c.z
       if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== entry.baseY) {
         entry.mesh.position.set(wx, entry.baseY, wz)
+        entry.mesh.updateMatrix()
       }
       const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
       const maxD = drawDist + c.clearRadius

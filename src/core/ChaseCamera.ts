@@ -14,10 +14,17 @@ export function placeCurvedCamera(target: THREE.Vector3, eye: THREE.Vector3, rad
   const dx = eye.x - target.x, dz = eye.z - target.z
   const distSq = dx * dx + dz * dz
   if (!distSq) return
-  const distance = Math.sqrt(distSq)
   const radial = radius + eye.y
-  const scale = radius * Math.atan2(distance, radial) / distance
-  eye.set(target.x + dx * scale, Math.sqrt(radial * radial + distSq) - radius, target.z + dz * scale)
+  const rSq = radial * radial
+  let scale: number
+  if (radial > 0 && distSq <= 0.01 * rSq) {
+    const u2 = distSq / rSq
+    scale = (radius / radial) * (1 + u2 * (-1 / 3 + u2 * (0.2 - u2 * (1 / 7))))
+  } else {
+    const distance = Math.sqrt(distSq)
+    scale = radius * Math.atan2(distance, radial) / distance
+  }
+  eye.set(target.x + dx * scale, Math.sqrt(rSq + distSq) - radius, target.z + dz * scale)
 }
 import { waterUnderwater } from '../world/water/underwater'
 const number = (id: string, label: string, value: number, min: number, max: number, step = 0.1) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value, min, max, step })
@@ -155,14 +162,16 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
   let collided = false
   let endSurface = -Infinity
   const firstStep = Math.max(1, Math.ceil(steps * from))
+  const stepX = dx * invSteps, stepY = dy * invSteps, stepZ = dz * invSteps
+  let x = start.x + stepX * firstStep, y = start.y + stepY * firstStep, z = start.z + stepZ * firstStep
   for (let i = firstStep; i <= steps; i++) {
-    const t = i * invSteps, x = start.x + dx * t, y = start.y + dy * t, z = start.z + dz * t
     const minY = y - clearance
     const ground = viewHeight ? viewHeight.call(terrain, x, z, y) : terrain.heightAt(x, z)
     if (ground > minY) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); collided = true; break }
     const liq = skipLiquid ? -Infinity : liquidHeightKnown(terrain, x, z, underwater)
     if (liq > minY) { result.lerpVectors(start, result, Math.max(0, (i - 1) * invSteps)); collided = true; break }
     if (i === steps) endSurface = liq > ground ? liq : ground
+    x += stepX; y += stepY; z += stepZ
   }
   // Essential after collision shortening, teleports and interpolation; reuse final step sample when uncollided.
   if (collided || firstStep > steps) {
@@ -188,16 +197,24 @@ export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: T
   const underwater = Boolean(waterUnderwater.value)
   const skipLiquid = Boolean(underwater && terrain.hasLava && !terrain.hasLava())
   let lift = 0
-  for (let i = Math.ceil(steps * from); i <= steps; i++) {
+  const firstStep = Math.ceil(steps * from)
+  const stepX = dx * invSteps, stepY = dy * invSteps, stepZ = dz * invSteps
+  let x = pivot.x + stepX * firstStep, y = pivot.y + stepY * firstStep, z = pivot.z + stepZ * firstStep
+  for (let i = firstStep; i <= steps; i++) {
     const t = i * invSteps
-    const x = pivot.x + dx * t, y = pivot.y + dy * t, z = pivot.z + dz * t
     const ground = terrain.heightAt(x, z)
-    const h = skipLiquid ? ground : Math.max(ground, liquidHeightKnown(terrain, x, z, underwater))
-    const need = h + clearance - y
+    const groundNeed = ground + clearance - y
+    if (groundNeed >= cap * t) return cap
+    let need = groundNeed
+    if (!skipLiquid) {
+      const liqNeed = liquidHeightKnown(terrain, x, z, underwater) + clearance - y
+      if (liqNeed > need) need = liqNeed
+    }
     if (need > lift * t) {
       lift = need / t
       if (lift >= cap) return cap
     }
+    x += stepX; y += stepY; z += stepZ
   }
   return lift < cap ? lift : cap
 }
@@ -247,7 +264,9 @@ export class ChaseCamera implements System {
   /** Unity's SmoothDamp: a critically damped spring toward `target`, velocity kept in `rates[index]`. */
   private damp(current: number, target: number, rates: number[], index: number, time: number, dt: number, angle: boolean): number {
     let change = current - target
-    if (angle && (change >= Math.PI || change <= -Math.PI)) change = Math.atan2(Math.sin(change), Math.cos(change))
+    if (angle && (change >= Math.PI || change <= -Math.PI) && Number.isFinite(change)) {
+      change -= Math.round(change * (0.5 / Math.PI)) * (Math.PI * 2)
+    }
     const goal = current - change, omega = 2 / Math.max(1e-3, time), x = omega * dt, x2 = x * x
     const decay = 1 / (1 + x + 0.48 * x2 + 0.235 * x2 * x)
     const temp = (rates[index] + omega * change) * dt

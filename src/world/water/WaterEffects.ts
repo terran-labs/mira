@@ -1,4 +1,5 @@
 import { sampleBodyHeadlight } from '../../vehicles/effects/headlights'
+import { warmGear } from '../../weapons/warm'
 import { shoalTraffic } from './fishLamp'
 import { reactiveFauna, thermalVents } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
@@ -9,7 +10,6 @@ import { applyWaterQuery } from './params'
 import type { Vehicle, VehicleObjectEvents } from '../../vehicles/Vehicle'
 import type { PlayerSlot } from '../../vehicles/PlayerSlot'
 import { net } from '../../net'
-import { nearestImage } from '../../../shared/wrap'
 import { Ripples, rippleField, waterRipples } from './ripples'
 import { Spray, waterSpray, waterTyreSpray } from './spray'
 import { hullBottom } from '../../vehicles/liquidHull'
@@ -23,7 +23,7 @@ import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
 import { camMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, wakePresence } from './waterEffectsMath'
-import { AcrossSurface, trackedAcrossWater } from './acrossSurface'
+import { AcrossSurface, trackedAcrossWater, type AcrossWaterMode } from './acrossSurface'
 import { syncWaterHalves } from './sideOfSurface'
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 import { lensCoverNow } from './drawnSurface'
@@ -111,7 +111,9 @@ export class WaterEffects implements System {
   private velocity=new Vector3()
   private readonly shape:{ball:number;air:'cushion'|'downwash'|null;near:number;beam:number;mass:number;under:number;height:number}={ball:0,air:null,near:0,beam:1,mass:30,under:-1,height:1}
   constructor(private game:Game,private terrain:Terrain,private slot:PlayerSlot,private bots:{readonly vehicles:readonly Vehicle[]}){
-    this.ripples=rippleField;this.ripples.attach(game.renderer);this.spray=new Spray(game.scene,this.ripples,terrain);this.lavaSpray=new Spray(game.scene,this.ripples,terrain,'lava');this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
+    this.ripples=rippleField;this.ripples.attach(game.renderer);this.spray=new Spray(game.scene,this.ripples,terrain);this.lavaSpray=new Spray(game.scene,this.ripples,terrain,'lava');
+    // Idle spray is hidden (Spray.settleDrawn): the gear warm-up exposes it whenever graphics change, so its pipelines still exist before a vehicle reaches the water.
+    this.unwarmSpray=warmGear(game,[],undefined,()=>[...this.spray.meshes,...this.lavaSpray.meshes]);this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
     this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
     // A world seam moves the player a whole tile and the world is redrawn round it: spray left
@@ -157,7 +159,7 @@ export class WaterEffects implements System {
     let playerVel:{x:number;y:number;z:number}|null=null
     const cachedSurf=this.vehicleWaterSurf
     if(cachedSurf.size>0)cachedSurf.clear()
-    const camPos=game.camera.position,halfSize=size*0.5
+    const camPos=game.camera.position,halfSize=size*0.5,invSize=size>0?1/size:0
     let vehicles:readonly Vehicle[]|null=null
     if(sprayOrRipples){
       vehicles=this.collectVehicles(activeVehicles)
@@ -169,8 +171,8 @@ export class WaterEffects implements System {
         const isPlayer=v===player
         if(isPlayer)playerPos=p
         const rawDx=p.x-camPos.x,rawDz=p.z-camPos.z
-        const x=rawDx<=halfSize&&rawDx>=-halfSize?p.x:nearestImage(p.x,camPos.x,size)
-        const z=rawDz<=halfSize&&rawDz>=-halfSize?p.z:nearestImage(p.z,camPos.z,size)
+        const x=rawDx<=halfSize&&rawDx>=-halfSize||!(invSize>0)?p.x:p.x-Math.round(rawDx*invSize)*size
+        const z=rawDz<=halfSize&&rawDz>=-halfSize||!(invSize>0)?p.z:p.z-Math.round(rawDz*invSize)*size
         const dxCam=x-camPos.x,dzCam=z-camPos.z
         const d2Cam=dxCam*dxCam+dzCam*dzCam
         if(d2Cam>22500)continue
@@ -345,7 +347,8 @@ export class WaterEffects implements System {
   }
   private sortedFrame=-1
   prepareCoveredDraw(){this.ripples.prepareCovered();this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
-  prepareWorldDraw(){if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
+  // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
+  prepareWorldDraw(){this.spray.settleDrawn();this.lavaSpray.settleDrawn();if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
   private readonly stirring:FaunaStimulus[]=[]
   /**
@@ -360,10 +363,10 @@ export class WaterEffects implements System {
   ):void {
     const out=this.stirring
     if(out.length>=FAUNA_STIRRERS||(!knownPos&&!this.game.world.getRigidBody(v.body.handle)))return
-    const p=knownPos??v.body.translation(),half=size*0.5
+    const p=knownPos??v.body.translation(),half=size*0.5,invSize=size>0?1/size:0
     const rawDx=p.x-camX,rawDz=p.z-camZ
-    const x=rawDx<=half&&rawDx>=-half?p.x:nearestImage(p.x,camX,size)
-    const z=rawDz<=half&&rawDz>=-half?p.z:nearestImage(p.z,camZ,size)
+    const x=rawDx<=half&&rawDx>=-half||!(invSize>0)?p.x:p.x-Math.round(rawDx*invSize)*size
+    const z=rawDz<=half&&rawDz>=-half||!(invSize>0)?p.z:p.z-Math.round(rawDz*invSize)*size
     const dx=x-camX,dz=z-camZ
     if(dx*dx+dz*dz>FAUNA_STIR_REACH_SQ)return
     const s=this.stirrers[out.length],l=knownVel??v.body.linvel(),r=v.body.rotation()
@@ -522,7 +525,7 @@ export class WaterEffects implements System {
     this.across.tree(obj)
   }
   private sortAcrossSurface(knownCamSurface?:number,knownVehicles?:Iterable<Vehicle>){
-    const {game,across}=this,c=game.camera.position,camX=c.x,camZ=c.z,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5
+    const {game,across}=this,c=game.camera.position,camX=c.x,camZ=c.z,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=size>0?1/size:0
     const camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(camX,camZ)
     const camBelow=c.y<camSurface
     if(camBelow!==this.lastAcrossBelow){
@@ -531,34 +534,39 @@ export class WaterEffects implements System {
     }
     across.begin(camBelow,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
-    if(this.near(this.player.object,camX,camZ,size,halfSize))this.sortVehicleAcross(this.player.object)
+    if(this.near(this.player.object,camX,camZ,size,halfSize,invSize))this.sortVehicleAcross(this.player.object)
     const list=knownVehicles??(net?net.audibleVehicles():this.bots.vehicles)
     if(Array.isArray(list)){
-      for(let i=0;i<list.length;i++){const v=list[i];if(v!==this.player&&this.near(v.object,camX,camZ,size,halfSize))this.sortVehicleAcross(v.object)}
+      for(let i=0;i<list.length;i++){const v=list[i];if(v!==this.player&&this.near(v.object,camX,camZ,size,halfSize,invSize))this.sortVehicleAcross(v.object)}
     }else{
-      for(const v of list)if(v!==this.player&&this.near(v.object,camX,camZ,size,halfSize))this.sortVehicleAcross(v.object)
+      for(const v of list)if(v!==this.player&&this.near(v.object,camX,camZ,size,halfSize,invSize))this.sortVehicleAcross(v.object)
     }
     const sceneChildren=game.scene.children
-    for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size,halfSize))across.visit(o)}
-    const syncedStatic=this.syncedStaticAcross
-    for(const [o,mode] of trackedAcrossWater()){
-      if(!o.parent||!o.visible)continue
-      if(mode==='above'){
-        if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,1,0);syncedStatic.add(o)}}
-        else o.traverseVisible(this.placeAbove)
-      }else if(mode==='below'){
-        if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
-        else o.traverseVisible(this.placeBelow)
-      }else if(mode==='origin'){if(this.near(o,camX,camZ,size,halfSize)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
-      else if(this.near(o,camX,camZ,size,halfSize)){o.updateWorldMatrix(true,true);across.tree(o)}
-    }
+    for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size,halfSize,invSize))across.visit(o)}
+    // Map.forEach with a bound visitor: the same entries in the same order, without an iterator
+    // and an entry array for every tracked object every frame.
+    const t=this.trackScratch;t.camX=camX;t.camZ=camZ;t.size=size;t.halfSize=halfSize;t.invSize=invSize
+    trackedAcrossWater().forEach(this.sortTracked)
   }
-  private near(o:THREE.Object3D,camX:number,camZ:number,size:number,half=size*0.5){
+  private readonly trackScratch={camX:0,camZ:0,size:0,halfSize:0,invSize:0}
+  private readonly sortTracked=(mode:AcrossWaterMode,o:THREE.Object3D)=>{
+    if(!o.parent||!o.visible)return
+    const across=this.across,syncedStatic=this.syncedStaticAcross,{camX,camZ,size,halfSize,invSize}=this.trackScratch
+    if(mode==='above'){
+      if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,1,0);syncedStatic.add(o)}}
+      else o.traverseVisible(this.placeAbove)
+    }else if(mode==='below'){
+      if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
+      else o.traverseVisible(this.placeBelow)
+    }else if(mode==='origin'){if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
+    else if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.tree(o)}
+  }
+  private near(o:THREE.Object3D,camX:number,camZ:number,size:number,half=size*0.5,invSize=size>0?1/size:0){
     let x=o.position.x,z=o.position.z
     if(o.parent&&o.parent!==this.game.scene){o.updateWorldMatrix(true,false);x=o.matrixWorld.elements[12];z=o.matrixWorld.elements[14]}
     let dx=x-camX,dz=z-camZ
-    if(dx>half||dx<-half)dx=nearestImage(x,camX,size)-camX
-    if(dz>half||dz<-half)dz=nearestImage(z,camZ,size)-camZ
+    if(invSize>0&&(dx>half||dx<-half))dx-=Math.round(dx*invSize)*size
+    if(invSize>0&&(dz>half||dz<-half))dz-=Math.round(dz*invSize)*size
     return dx*dx+dz*dz<SORT_REACH_SQ
   }
   /** Water-owned lens rule, applied after the chase camera has placed the lens. */
@@ -604,7 +612,7 @@ export class WaterEffects implements System {
     setLavaContacts(out)
   }
   private sinkInLava(dt:number,activeVehicles?:Iterable<Vehicle>){
-    const {game,terrain}=this,size=terrain.wrapSize??terrain.size,halfSize=size*0.5,cam=game.camera.position
+    const {game,terrain}=this,size=terrain.wrapSize??terrain.size,halfSize=size*0.5,invSize=size>0?1/size:0,cam=game.camera.position
     const hits=this.lavaHits;hits.length=0
     const seen=this.collectVehicles(activeVehicles??(net?net.audibleVehicles():this.bots.vehicles))
     let hitCount=0
@@ -613,8 +621,8 @@ export class WaterEffects implements System {
       if(v.detached||!game.world.getRigidBody(v.body.handle))continue
       const p=v.body.translation()
       const rawDx=p.x-cam.x,rawDz=p.z-cam.z
-      const x=rawDx<=halfSize&&rawDx>=-halfSize?p.x:nearestImage(p.x,cam.x,size)
-      const z=rawDz<=halfSize&&rawDz>=-halfSize?p.z:nearestImage(p.z,cam.z,size)
+      const x=rawDx<=halfSize&&rawDx>=-halfSize||!(invSize>0)?p.x:p.x-Math.round(rawDx*invSize)*size
+      const z=rawDz<=halfSize&&rawDz>=-halfSize||!(invSize>0)?p.z:p.z-Math.round(rawDz*invSize)*size
       if(terrain.liquidKindAt?.(x,z)!=='lava')continue
       const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
       if(!Number.isFinite(surface))continue
@@ -671,7 +679,8 @@ export class WaterEffects implements System {
   /** The meniscus, split view and droplets share this normally hidden lens mesh. */
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
   prepareClimb(){this.spray.prepareClimb();this.lavaSpray.prepareClimb()}
-  *precompileMeshes(){yield this.waterline.mesh;yield this.motes.mesh;yield this.bubbles.mesh;yield* this.fauna.meshes}
+  *precompileMeshes(){yield this.waterline.mesh;yield this.motes.mesh;yield this.bubbles.mesh;yield* this.fauna.meshes;yield* this.spray.meshes;yield* this.lavaSpray.meshes}
   precompileQualityMeshes(){return this.precompileMeshes()}
-  dispose(){shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
+  private readonly unwarmSpray: () => void
+  dispose(){shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
 }

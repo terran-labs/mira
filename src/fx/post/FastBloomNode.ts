@@ -26,7 +26,7 @@ import {
 } from 'three/webgpu'
 import {
   Fn,
-  clamp,
+  If,
   context,
   float,
   luminance,
@@ -80,9 +80,11 @@ export class FastBloomNode extends Node {
   private readonly _upWeights = uniform(new Vector2(0.325, 0.675 * 0.25))
   private readonly _finalWeights = uniform(new Vector2(0.325 * 0.25, 0.675 * 0.25))
   private readonly _invSmooth = uniform(100)
+  private readonly _threshHigh = uniform(0.81)
   private _lastRad = Number.NaN
   private _lastStr = Number.NaN
   private _lastSmooth = Number.NaN
+  private _lastThresh = Number.NaN
   private readonly _textureOutput: N
 
   constructor(inputNode: N, strength: N = 1, radius: N = 0.5, threshold: N = 0.8) {
@@ -181,9 +183,12 @@ export class FastBloomNode extends Node {
       this._finalWeights.value.set((1 - w) * str * 0.25, w * str * 0.25)
     }
     const smooth = Number(this.smoothWidth.value ?? 0.01)
-    if (smooth !== this._lastSmooth) {
+    const thresh = Number(this.threshold.value ?? 0.8)
+    if (smooth !== this._lastSmooth || thresh !== this._lastThresh) {
       this._lastSmooth = smooth
+      this._lastThresh = thresh
       this._invSmooth.value = 1 / Math.max(1e-5, smooth)
+      this._threshHigh.value = thresh + smooth
     }
 
     // 1. Bright-pass extraction at base bloom resolution.
@@ -218,12 +223,20 @@ export class FastBloomNode extends Node {
 
     // Pass 1: Luminance high-pass matching BloomNode's soft-knee threshold.
     // Clamp negative HDR noise once here so all 6 downstream convex Dual-Kawase passes stay non-negative without per-pass max().
+    // Skip Hermite and vec3 scaling on dark pixels (v <= threshold) and bright pixels (v >= threshold + smoothWidth).
     const brightFn = Fn(() => {
+      const out = vec3(0).toVar()
       const c = max(this.inputNode.rgb, vec3(0)).toVar()
-      const v = luminance(c)
-      const t = clamp(v.sub(this.threshold).mul(this._invSmooth), 0, 1).toVar()
-      const alpha = t.mul(t).mul(float(3).sub(t.mul(2)))
-      return vec4(c.mul(alpha), 1)
+      const v = luminance(c).toVar()
+      If(v.greaterThan(this.threshold), () => {
+        If(v.lessThan(this._threshHigh), () => {
+          const t = v.sub(this.threshold).mul(this._invSmooth).toVar()
+          out.assign(c.mul(t.mul(t).mul(float(3).sub(t.mul(2)))))
+        }).Else(() => {
+          out.assign(c)
+        })
+      })
+      return vec4(out, 1)
     })
     const brightMat = new NodeMaterial()
     if (sharedContext) brightMat.contextNode = sharedContext

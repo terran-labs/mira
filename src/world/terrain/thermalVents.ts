@@ -1,6 +1,5 @@
 import * as T from 'three/webgpu'
 import { registerPrePassSkip } from '../../core/prePassSkip'
-import { nearestImage } from '../../../shared/wrap'
 import type { TerrainData } from './generate'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -97,15 +96,16 @@ export class Chimneys {
     this.lastEye.set(eye.x, eye.z)
     const size = sampler.data.size
     const halfSize = size * 0.5
+    const invSize = 1 / size
     let count = 0
     const matArr = this.mesh.instanceMatrix.array as Float32Array
     if (enabled) for (let si = 0; si < sites.length; si++) {
       const site = sites[si]
-      const dsx = site.x - eye.x, dsz = site.z - eye.z
-      const x = dsx <= halfSize && dsx >= -halfSize ? site.x : nearestImage(site.x, eye.x, size)
-      const z = dsz <= halfSize && dsz >= -halfSize ? site.z : nearestImage(site.z, eye.z, size)
-      const dx = x - eye.x, dz = z - eye.z
+      let dx = site.x - eye.x, dz = site.z - eye.z
+      if (dx > halfSize || dx < -halfSize) dx -= size * Math.round(dx * invSize)
+      if (dz > halfSize || dz < -halfSize) dz -= size * Math.round(dz * invSize)
       if (dx > 180 || dx < -180 || dz > 180 || dz < -180 || dx * dx + dz * dz > 32400) continue
+      const x = eye.x + dx, z = eye.z + dz
       const angle = site.height * 3
       const cosA = Math.cos(angle), sinA = Math.sin(angle)
       for (let oi = 0; oi < MOUTH_OFFSETS.length; oi++) {

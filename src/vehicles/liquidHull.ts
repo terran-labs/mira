@@ -246,7 +246,12 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
       const u = (Math.sqrt(speedSq) - minS) / (ls - minS)
       moving = u * u * (3 - 2 * u)
     }
-    const atSurface = s.mean <= 0.92 ? 1 : s.mean >= 1 ? 0 : 1 - THREE.MathUtils.smoothstep(s.mean, 0.92, 1)
+    let atSurface = 1
+    if (s.mean >= 1) atSurface = 0
+    else if (s.mean > 0.92) {
+      const ts = (s.mean - 0.92) * 12.5
+      atSurface = 1 - ts * ts * (3 - 2 * ts)
+    }
     // Part throttle holds most of the lift: easing off settles lower; letting go sinks.
     const effRoot = effort <= 0 ? 0 : effort >= 1 ? 1 : Math.sqrt(effort)
     const wantLift = Math.max(effRoot, moving) * atSurface
@@ -264,22 +269,30 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const extra = Math.max(0, wheel.radius - STANDARD_WHEEL.radius)
   const colBottom = HULL.bottom - 1.2 * extra, colHeight = HULL.height + 1.2 * extra
   const reach = wheel.radius === STANDARD_WHEEL.radius ? 1 : Math.sqrt(Math.max(0.5, wheel.radius * (1 / STANDARD_WHEEL.radius)))
-  const steer = THREE.MathUtils.clamp(input.steer ?? 0, -1, 1)
+  const rawSteer = input.steer ?? 0
+  const steer = rawSteer < -1 ? -1 : rawSteer > 1 ? 1 : rawSteer
   const angle = STEER.angle * p.steer * steer
   const steerCos = angle === 0 ? 1 : Math.cos(angle), steerSin = angle === 0 ? 0 : Math.sin(angle)
   // Hoist loop-invariant hull drag, skim, tyre, and paddle constants outside the 4-corner loop.
   const skim = 1 - (1 - p.skim) * Math.min(1, Math.abs(plane)) * (p.sink !== undefined ? Math.max(effort, 0.7) : 1)
-  const bulk = THREE.MathUtils.clamp(input.bulk ?? 1, 0, 1)
-  const ploughScale = THREE.MathUtils.clamp(input.plough ?? bulk, 0, 1)
+  const rawBulk = input.bulk ?? 1
+  const bulk = rawBulk < 0 ? 0 : rawBulk > 1 ? 1 : rawBulk
+  const rawPlough = input.plough ?? bulk
+  const ploughScale = rawPlough < 0 ? 0 : rawPlough > 1 ? 1 : rawPlough
   const maxDrag = 0.9 / dt
   const rudderScale = STEER.rudder * (input.rudder ?? 1) * p.steer * share * forward * steerSin
-  const tyreActive = p.tyreLift !== undefined && throttle > 0 && forward > 0
   const tyreFrom = p.tyreSpeed ?? 12
-  const tyreFastBelow = tyreActive
-    ? throttle * THREE.MathUtils.smoothstep(forward, tyreFrom, tyreFrom + 8)
-      * THREE.MathUtils.smoothstep(input.wheelSpeed, tyreFrom, tyreFrom + 8)
-      * bulk * (1 - THREE.MathUtils.smoothstep(forward, 0.8 * p.planing, p.planing))
-    : 0
+  let tyreFastBelow = 0
+  if (p.tyreLift !== undefined && throttle > 0 && forward > tyreFrom && input.wheelSpeed > tyreFrom && forward < p.planing && bulk > 0) {
+    let tf = 1
+    if (forward < tyreFrom + 8) { const u = (forward - tyreFrom) * 0.125; tf = u * u * (3 - 2 * u) }
+    let tw = 1
+    if (input.wheelSpeed < tyreFrom + 8) { const u = (input.wheelSpeed - tyreFrom) * 0.125; tw = u * u * (3 - 2 * u) }
+    let tp = 1
+    const p80 = 0.8 * p.planing
+    if (forward > p80) { const u = (forward - p80) / (p.planing - p80); tp = 1 - u * u * (3 - 2 * u) }
+    tyreFastBelow = throttle * tf * tw * bulk * tp
+  }
   const gShare = g * share
   const buoyGShare = buoyancy * gShare
   const bowLiftBase = forward > 0 ? p.porpoise * HULL_TUNING.bowLift * gShare * plane * lifted * bulk : 0
@@ -289,7 +302,8 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const paddleBase = effort > 0 ? p.paddle * share * slip * reach : 0
   const steerDiff = STEER.differential * p.steer * steer
   const pitchLiftBase = effort > 0 ? p.porpoise * HULL_TUNING.pitchLift * gShare * (p.paddleLift ? churn : effort) * bulk * surge : 0
-  const paddleBobFactor = churn > 0 ? (p.paddleLift ?? 0) * gShare * churn * bulk * (1 + (p.paddleBob ?? 0) * Math.sin(2 * s.phase)) : 0
+  // sin(2 * phase) === 2 * sin(phase) * cos(phase); churn > 0 implies throttle > 0 implies effort > 0.
+  const paddleBobFactor = churn > 0 ? (p.paddleLift ?? 0) * gShare * churn * bulk * (1 + (p.paddleBob ?? 0) * (2 * sway * surge)) : 0
   const upColX = up.x * colBottom, upColY = up.y * colBottom, upColZ = up.z * colBottom
   const upColHeight = up.y * colHeight
   const invColSpan = 1 / Math.max(0.2, Math.abs(upColHeight))
@@ -309,7 +323,8 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
       if (Number.isFinite(surface)) {
         const top = bottom + upColHeight
         if (bottom < top) { lo = bottom; hi = top } else { lo = top; hi = bottom }
-        sub = THREE.MathUtils.clamp((surface - lo) * invColSpan, 0, 1)
+        const rawSub = (surface - lo) * invColSpan
+        sub = rawSub <= 0 ? 0 : rawSub >= 1 ? 1 : rawSub
       }
     }
     s.wet[i] += (sub - s.wet[i]) * lag
@@ -343,7 +358,9 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     if (coasting < 0) {
       if (needsCoasting) {
         const clearance = pos.y + colBottom - terrain.heightAt(pos.x, pos.z)
-        const onBed = 1 - THREE.MathUtils.smoothstep(clearance, 0.6, 1.2)
+        let onBed = 0
+        if (clearance <= 0.6) onBed = 1
+        else if (clearance < 1.2) { const u = (clearance - 0.6) * (1 / 0.6); onBed = 1 - u * u * (3 - 2 * u) }
         coasting = (p.coast ?? 0) * (1 - effort) * (input.brakes ? 2.5 : 1) * (1 - onBed)
       } else {
         coasting = 0
@@ -353,7 +370,11 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const plough = coasting > 0 && ploughScale > 0 ? Math.min(maxDrag - drag, coasting * (1 + vh * 0.0625) * Math.min(1, sub * 2) * ploughScale) : 0
     // Wholly under, a column falls or rises through the liquid with `sunkHeave` instead of the
     // surface's `heave`; the two blend over the last tenth of its height.
-    const under = p.sunkHeave === undefined || sub <= 0.9 ? 0 : sub >= 1 ? 1 : THREE.MathUtils.smoothstep(sub, 0.9, 1)
+    let under = 0
+    if (p.sunkHeave !== undefined && sub > 0.9) {
+      if (sub >= 1) under = 1
+      else { const u = (sub - 0.9) * 10; under = u * u * (3 - 2 * u) }
+    }
     const heave = Math.min(maxDrag, ((p.heave * (1 - under) + (p.sunkHeave ?? 0) * under) * sub + p.deep * Math.max(0, sub - 0.9) * 10) * bulk)
     f.x = -vx * drag * share
     f.z = -vz * drag * share
@@ -376,7 +397,9 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     // tyre is clear or under), only under throttle, and only with the hull and the wheels both
     // fast: a buggy that has slowed or begun to sink is not rescued by it.
     if (tyreFastBelow > 0 && sub > 0.02 && sub < 0.8) {
-      const band = THREE.MathUtils.smoothstep(sub, 0.02, 0.15) * (1 - THREE.MathUtils.smoothstep(sub, 0.5, 0.8))
+      let band = 1
+      if (sub < 0.15) { const u = (sub - 0.02) * (1 / 0.13); band = u * u * (3 - 2 * u) }
+      else if (sub > 0.5) { const u = (sub - 0.5) * (1 / 0.3); band = 1 - u * u * (3 - 2 * u) }
       const k = band * tyreFastBelow
       if (k > 0) {
         f.y += tyreLiftBase * k

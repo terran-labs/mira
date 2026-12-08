@@ -21,13 +21,13 @@ import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { retire } from '../../../core/retire'
-import { nearestImage } from '../../../../shared/wrap'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import type { CavernPlacement } from './cavernShape'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
+import { freezeMatrix } from '../../staticMatrix'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
@@ -93,6 +93,8 @@ export class Caverns implements System {
     private readonly caveRock: CaveRock,
   ) {
     this.group.name = 'caverns'
+    // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     scene.add(this.group)
     this.rebuild()
   }
@@ -132,6 +134,7 @@ export class Caverns implements System {
           mesh.castShadow = true
           mesh.receiveShadow = true
           mesh.position.set(c.centreX, 0, c.centreZ)
+          freezeMatrix(mesh)
           this.group.add(mesh)
         }
         ground.name = `cavern-ground-${voxel}m`
@@ -177,13 +180,13 @@ export class Caverns implements System {
     if (sdx * sdx + sdz * sdz < 36) return
     this.lastSyncX = px
     this.lastSyncZ = pz
-    const size = this.sampler.data.size, half = size * 0.5
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     for (let i = 0; i < this.entries.length; i++) {
       const entry = this.entries[i]
       const c = entry.placement
       const relX = c.centreX - px, relZ = c.centreZ - pz
-      const wx = relX >= -half && relX < half ? c.centreX : nearestImage(c.centreX, px, size)
-      const wz = relZ >= -half && relZ < half ? c.centreZ : nearestImage(c.centreZ, pz, size)
+      const wx = relX >= -half && relX < half ? c.centreX : c.centreX - size * Math.floor(relX * invSize + 0.5)
+      const wz = relZ >= -half && relZ < half ? c.centreZ : c.centreZ - size * Math.floor(relZ * invSize + 0.5)
       if (wx === entry.colX && wz === entry.colZ) continue
       entry.colX = wx
       entry.colZ = wz
@@ -213,15 +216,15 @@ export class Caverns implements System {
     const camX = cam.x, camZ = cam.z
     const hsX = hs.x, hsZ = hs.z, hsR = hs.R
     const drawDist = this.drawDistance
-    const half = size * 0.5
+    const half = size * 0.5, invSize = 1 / size
     const eyeDist = hsInvR > 0 ? hs.eyeAngleMargin * hsR : 0
     const seaDist = hsInvR > 0 ? hs.seaHorizonAngle * hsR + 30 : 0
     for (let ei = 0; ei < this.entries.length; ei++) {
       const entry = this.entries[ei]
       const c = entry.placement
       const relX = c.centreX - camX, relZ = c.centreZ - camZ
-      const wx = relX >= -half && relX < half ? c.centreX : nearestImage(c.centreX, camX, size)
-      const wz = relZ >= -half && relZ < half ? c.centreZ : nearestImage(c.centreZ, camZ, size)
+      const wx = relX >= -half && relX < half ? c.centreX : c.centreX - size * Math.floor(relX * invSize + 0.5)
+      const wz = relZ >= -half && relZ < half ? c.centreZ : c.centreZ - size * Math.floor(relZ * invSize + 0.5)
       const dx = wx - camX, dz = wz - camZ
       const distSq = dx * dx + dz * dz
       // The hill's surface over the pit is ground: it is drawn as far as the ground is.
@@ -257,8 +260,8 @@ export class Caverns implements System {
         const level = levels[i]
         const on = (i === 0) === near
         if (on) {
-          if (level.ground.position.x !== wx || level.ground.position.z !== wz) level.ground.position.set(wx, 0, wz)
-          if (level.rock.position.x !== wx || level.rock.position.z !== wz) level.rock.position.set(wx, 0, wz)
+          if (level.ground.position.x !== wx || level.ground.position.z !== wz) { level.ground.position.set(wx, 0, wz); level.ground.updateMatrix() }
+          if (level.rock.position.x !== wx || level.rock.position.z !== wz) { level.rock.position.set(wx, 0, wz); level.rock.updateMatrix() }
         }
         if (level.ground.visible !== on) level.ground.visible = on
         const rockOn = on && rockInRange

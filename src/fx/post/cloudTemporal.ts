@@ -135,10 +135,14 @@ export class CloudTemporal extends Node {
     const renderer = frame.renderer
     renderer.getDrawingBufferSize(this.size)
     const w = Math.max(1, Math.floor(this.size.x * this.scale)), h = Math.max(1, Math.floor(this.size.y * this.scale))
+    let resized = false
     for (const rt of this.targets) {
-      if (rt.width !== w || rt.height !== h) { rt.setSize(w, h); this.resetHistory() }
+      if (rt.width !== w || rt.height !== h) { rt.setSize(w, h); resized = true }
     }
-    ;(this.invSize.value as Vector2).set(1 / w, 1 / h)
+    if (resized) {
+      this.resetHistory()
+      ;(this.invSize.value as Vector2).set(1 / w, 1 / h)
+    }
     const previous = this.targets[this.read], next = this.targets[1 - this.read]
     const strata = strataFor(this.clouds.look ?? 2, this.clouds.atmosphere)
     const base = postCloudBase.value * (0.5 + this.clouds.elevation), thick = deckThickness(postCloudDepth.value, strata, postCloudBillow.value)
@@ -180,6 +184,7 @@ export class CloudTemporal extends Node {
         // front of the lens, and crossing it the distance jumped from a metre to ten kilometres, so the
         // history, nine parts in ten of the picture, was dragged across the view like a sheet. Issue 433.)
         const cloudDistance = cloudReprojectDistance(this.camera.camPos.y, worldY, this.slab.x, this.slab.y, this.slab.z).toVar()
+        const reusedScenePos = sceneDistance.lessThanEqual(10000).and(sceneDistance.lessThanEqual(cloudDistance)).select(float(1), float(0)).toVar()
         distance.assign(min(distance, cloudDistance))
         // Close cloud is kept less from the last frame and smoothed over its neighbours instead.
         const near = float(1).sub(smoothstep(CLOUD_NEAR_FROM, CLOUD_NEAR_TO, cloudDistance)).toVar()
@@ -188,20 +193,34 @@ export class CloudTemporal extends Node {
         const validUv = prevUv.x.greaterThanEqual(0).and(prevUv.y.greaterThanEqual(0))
           .and(prevUv.x.lessThanEqual(1)).and(prevUv.y.lessThanEqual(1))
         If(clip.w.greaterThan(0).and(validUv), () => {
-          const expected = min(this.camera.prevClipFromView.mul(vec4(viewPos, 1)).w, depthRange)
+          // On ground/terrain pixels closer than the cloud deck (~50-70% of screen), viewRay * distance === viewPos,
+          // so clip.w is already the expected previous depth without a second mat4 * vec4 multiply.
+          const expected = min(clip.w, depthRange).toVar()
+          If(reusedScenePos.lessThan(0.5), () => {
+            expected.assign(min(this.camera.prevClipFromView.mul(vec4(viewPos, 1)).w, depthRange))
+          })
           const previous = this.historyDepth.sample(prevUv).level(0).r.mul(depthRange)
           If(compatibleCloudDepth(previous, expected), () => {
-            const step = this.invSize
+            const step = this.invSize.toVar()
+            const uLo = p.x.sub(step.x).toVar(), uHi = p.x.add(step.x).toVar()
+            const vLo = p.y.sub(step.y).toVar(), vHi = p.y.add(step.y).toVar()
+            const xs = [uLo, p.x, uHi] as const
+            const ys = [vLo, p.y, vHi] as const
             const sum = now.toVar(), squares = now.mul(now).toVar()
-            for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
-              if (!x && !y) continue
-              const tap = this.current.sample(p.add(step.mul(vec2(x, y)))).level(0).toVar()
+            for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) {
+              if (x === 1 && y === 1) continue
+              const tap = this.current.sample(vec2(xs[x], ys[y])).level(0).toVar()
               sum.addAssign(tap)
               squares.addAssign(tap.mul(tap))
             }
-            const mean = sum.mul(1 / 9).toVar()
-            const history = clipCloudHistory(this.history.sample(prevUv).level(0), mean, squares.mul(1 / 9))
-            result.assign(mix(mix(now, mean, near.mul(CLOUD_NEAR_SMOOTH)), history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
+            // When the 3x3 neighborhood is completely empty (~75-80% of screen: foreground terrain and
+            // clear sky), mean == 0 and sigma == 0 so clipCloudHistory clamps history to 0: skip
+            // history.sample(), vec4 sqrt(), clamp(), and mix().
+            If(max(sum.a, max(sum.r, max(sum.g, sum.b))).greaterThan(0.0001), () => {
+              const mean = sum.mul(1 / 9).toVar()
+              const history = clipCloudHistory(this.history.sample(prevUv).level(0), mean, squares.mul(1 / 9))
+              result.assign(mix(mix(now, mean, near.mul(CLOUD_NEAR_SMOOTH)), history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
+            })
           })
         })
       })

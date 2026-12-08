@@ -9,7 +9,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, vec4, cameraPosition, clamp, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, vec4, cameraPosition, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, uniform, vec2, vec3 } from 'three/tsl'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
@@ -53,7 +53,7 @@ import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, ra
 import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
-import { qualityLevel } from '../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../core/quality'
 import { worldSeed } from '../../shared/params'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
@@ -152,6 +152,8 @@ type N = any // TSL node
 
 /** Shadow settings per quality level: [cascades, map size]. Level 0 has no shadows. */
 const QUALITY: Record<number, [number, number]> = { 1: [2, 1024], 2: [3, 2048], 3: [4, 2048] }
+/** Mobile/tablet shadow cascade budgets: keep 2 crisp cascades at 512 px on Medium/High for 4x less shadow depth bandwidth. */
+const MOBILE_QUALITY: Record<number, [number, number]> = { 1: [2, 512], 2: [2, 1024], 3: [3, 1024] }
 /** A sleeping cascade keeps its shader and bindings but samples and draws no shadows. */
 class QualitySunShadow extends CSMShadowNode {
   readonly enabled = uniform(true)
@@ -190,20 +192,41 @@ class QualitySunShadow extends CSMShadowNode {
     })()
   }
 
-  /** Frames this shadow has been asked to update, for ?shadowUpdate=2. */
+  /** Frames this shadow has been asked to update, for ?shadowUpdate=2 and far-cascade staggering. */
   private updates = 0
+  private lastCamX = NaN
+  private lastCamZ = NaN
+  private lastSunY = NaN
   stabilizeSun = false
+  resetCadence(): void { this.updates = 0; this.lastCamX = NaN }
   override updateBefore(frame: THREE.NodeFrame) {
     if (!this.enabled.value) return
     // ?shadowUpdate=once or =2 (core/flashSwitches.ts): which frames draw the cascades' maps.
     // Once: the first frame only (a level change asks again through needsUpdate, buildLight).
-    // The cascade frusta still follow the camera every frame.
+    // Without a switch, mobile/tablet profiles stagger far cascades (index > 0) every second
+    // frame while keeping cascade 0 near the vehicle at full frame rate. Three's ShadowNode only
+    // updates shadow.matrix inside renderShadow(), so skipped far cascades stay locked in world
+    // space with zero shadow swimming.
     const n = this.updates++
-    const redraw = flashSwitches.shadowOnce ? n === 0 : flashSwitches.shadowEvery2 ? n % 2 === 0 : true
+    let forceFar = n === 0
+    const cam = frame.camera
+    if (cam) {
+      const dx = cam.position.x - this.lastCamX, dz = cam.position.z - this.lastCamZ
+      if (!(dx * dx + dz * dz < 400)) forceFar = true
+      this.lastCamX = cam.position.x; this.lastCamZ = cam.position.z
+    }
+    const sunY = (this.light as THREE.DirectionalLight).position.y
+    if (!(Math.abs(sunY - this.lastSunY) < 2)) { forceFar = true; this.lastSunY = sunY }
+    const cadenceParam = Math.round(Number(P.shadowFarCadence.value))
+    const farCadence = cadenceParam > 0 ? cadenceParam : (resolvedQualityProfile() === 'mobile' ? 2 : 1)
     const lights = this.lights
     for (let i = 0; i < lights.length; i++) {
       const sh = lights[i].shadow
-      if (sh) sh.autoUpdate = redraw
+      if (!sh) continue
+      if (flashSwitches.shadowOnce) sh.autoUpdate = n === 0
+      else if (flashSwitches.shadowEvery2) sh.autoUpdate = n % 2 === 0
+      else if (i === 0 || forceFar || farCadence <= 1) sh.autoUpdate = true
+      else sh.autoUpdate = n % farCadence === 0
     }
     if (!this.stabilizeSun) return super.updateBefore(frame)
     // CSM reads local positions synchronously. Only its placeholder lights
@@ -298,7 +321,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let cascadeCount = 0
   const buildLight = (quality: number) => {
     const enabled = quality > 0
-    const [levelCascades, levelSize] = QUALITY[Math.max(1, Math.round(quality))]
+    const table = resolvedQualityProfile() === 'mobile' ? MOBILE_QUALITY : QUALITY
+    const [levelCascades, levelSize] = table[Math.max(1, Math.round(quality))]
     // ?shadowCascades=1 and ?shadowMap= (core/flashSwitches.ts) override the level for the visit.
     const cascades = flashSwitches.shadowCascades ?? levelCascades, size = flashSwitches.shadowMap ?? levelSize
     const setMap = (shadow: THREE.DirectionalLightShadow) => {
@@ -314,6 +338,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const land = landInGraph()
     if (csm && cascades === cascadeCount && csm.land === land) {
       csm.enabled.value = enabled
+      csm.resetCadence()
       for (const cascade of csm.lights) if (cascade.shadow) setMap(cascade.shadow)
       return
     }
@@ -415,19 +440,33 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     return t * t * (3 - 2 * t)
   })
   const distCam = fogLength as N
-  // Callable TSL helper (invoked inside sunward guards in fogColor and heightFog.sunGlow)
-  // so ~70% of pixels looking away from the sun skip normalWorld dot and smoothsteps completely.
-  const airLitFn = Fn(() => {
+  // Typed WGSL helper (invoked inside sunward guards in fogColor and heightFog.sunGlow)
+  // so ~70% of pixels looking away from the sun skip normalWorld dot and smoothsteps completely
+  // and both call sites share one compact WGSL function instead of inlining twice.
+  const airLitHelper = Fn(([sunUpVal, distVal, nWorld, sDir]: [N, N, N, N]) => {
     const out = float(1).toVar() as N
-    If((sunUp as N).greaterThan(0.001).and(distCam.lessThan(1800)), () => {
-      const shadeT = clamp(dot(normalWorld, fogSunDir as N).sub(FOG_AIR_SHADE_FROM).mul(1 / (FOG_AIR_SHADE_TO - FOG_AIR_SHADE_FROM)), 0.0, 1.0).toVar() as N
-      const airLitLocal = mix(float(1), shadeT.mul(shadeT).mul(float(3).sub(shadeT.mul(2))), sunUp)
-      // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
-      const distT = clamp(distCam.sub(400).mul(1 / 1400), 0.0, 1.0).toVar() as N
-      out.assign(mix(airLitLocal, float(1), distT.mul(distT).mul(float(3).sub(distT.mul(2)))))
+    If(sunUpVal.greaterThan(0.001).and(distVal.lessThan(1800)), () => {
+      const sunDot = dot(nWorld, sDir).toVar() as N
+      // Sunlit surfaces (sunDot >= FOG_AIR_SHADE_TO, >65% of fragments) keep out = 1 and skip both Hermites.
+      If(sunDot.lessThan(FOG_AIR_SHADE_TO), () => {
+        const shade = float(0).toVar() as N
+        If(sunDot.greaterThan(FOG_AIR_SHADE_FROM), () => {
+          const shadeT = sunDot.sub(FOG_AIR_SHADE_FROM).mul(1 / (FOG_AIR_SHADE_TO - FOG_AIR_SHADE_FROM)).toVar() as N
+          shade.assign(shadeT.mul(shadeT).mul(float(3).sub(shadeT.mul(2))))
+        })
+        const airLitLocal = mix(float(1), shade, sunUpVal).toVar() as N
+        // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
+        If(distVal.greaterThan(400), () => {
+          const distT = distVal.sub(400).mul(1 / 1400).toVar() as N
+          out.assign(mix(airLitLocal, float(1), distT.mul(distT).mul(float(3).sub(distT.mul(2)))))
+        }).Else(() => {
+          out.assign(airLitLocal)
+        })
+      })
     })
     return out
-  })
+  }, { sunUpVal: 'float', distVal: 'float', nWorld: 'vec3', sDir: 'vec3', return: 'float' })
+  const airLitFn = () => airLitHelper(sunUp as N, distCam, normalWorld, fogSunDir as N)
   const side = fogSide as N
   const fogColor = Fn(() => {
     const out = side.toVar() as N
@@ -458,11 +497,23 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // Swept only when something asks (the volumetric fog, the land shadow), so it costs nothing where both are off.
   const terrainShade = createTerrainShade(_terrain)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
-  const fogSkyBlend = Fn(() => {
-    const t = clamp(view.y.sub(0.03).mul(1 / 0.32), 0.0, 1.0).toVar() as N
-    return t.mul(t).mul(float(3).sub(t.mul(2)))
+  // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
+  const fogBaseCol = Fn(() => {
+    const out = vec3(0.0).toVar() as N
+    If(view.y.greaterThanEqual(0.35), () => {
+      out.assign(sky.haze.mid)
+    }).Else(() => {
+      const horiz = max(fogColor, vec3(0.0)).toVar() as N
+      If(view.y.greaterThan(0.03), () => {
+        const t = view.y.sub(0.03).mul(1 / 0.32).toVar() as N
+        out.assign(mix(horiz, sky.haze.mid, t.mul(t).mul(float(3).sub(t.mul(2)))))
+      }).Else(() => {
+        out.assign(horiz)
+      })
+    })
+    return out
   })()
-  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, fogSkyBlend).mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color, place: fogScaleAt(positionWorld) }, banks.input)
+  const haze = heightFog(fogBaseCol.mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color, place: fogScaleAt(positionWorld) }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------
@@ -495,6 +546,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const AMBIENT_COS = AMBIENT_HEIGHTS.map(y => Math.sqrt(1 - y * y))
   const nightColorScratch = new THREE.Color(), nightDirScratch = new THREE.Vector3()
   let ambientKeyTurn = 0, ambientKeysReady = false
+  const cachedAmbientRaw = new Float64Array(AMBIENT_HEIGHTS.length)
+  let lastAmbBx = NaN, lastAmbBz = NaN, lastAmbVal = NaN, lastAmbStar = NaN, lastAmbMoon = NaN, lastAmbFill = NaN, lastAmbBright = NaN, lastAmbAir = NaN, lastAmbCel = false
+  let lastHzTintR = NaN, lastHzTintG = NaN, lastHzTintB = NaN
+  let cachedHzNormR = 1, cachedHzNormG = 1, cachedHzNormB = 1
   let reflectionElapsed = 0
   const prepareReflections = () => {
     const elapsed = reflectionElapsed
@@ -925,7 +980,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       const nk = P.sunMoonIntensity.value * (celestial ? brightest : 1) * (2 - airVis)
       nightDirScratch.copy(sunDirection).multiplyScalar(-1)
       if (celestial) {
-        nightDirScratch.set(0.58, 0.48, -0.66).normalize()
+        nightDirScratch.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
         if (moonDirection) {
           nightDirScratch.multiplyScalar(fullFill)
           nightDirScratch.x += nk * moonDirection[0]; nightDirScratch.y += nk * moonDirection[1]; nightDirScratch.z += nk * moonDirection[2]
@@ -1009,22 +1064,32 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     hemi.intensity = 1
     horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
     if (terminator) {
-      // The sky light's luminance at three sun heights, by the sums above. One a frame: the sky's
-      // settings drift slowly, and each costs a handful of sky evaluations.
+      // The sky light's luminance at three sun heights, by the sums above. Cached while sky
+      // parameters, sun bearing, and ambient sliders are unchanged; otherwise updated one a frame.
       const tl = terminatorLive
-      for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
-        const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
-        const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
-        keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
-        horizonColors(keySun, sp, hcKey)
-        const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
-        const keyMoon = moonAmount(y), keyFill = lowSunGrade(y) * LOW_SUN_FILL * amb
-        const keyStar = keyMoon * (1 - airVis) * P.sunStarlight.value + (celestial ? keyMoon * airVis * sunNightSkyFill.value : 0)
-        const keyAmb = nightAmbient(keyStar, keyMoon, P.sunMoonIntensity.value, celestial ? brightest : 1)
-        for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill + MOON_TINT[j] * keyAmb
-        tl.ambientKeys[i] = luminance(keyRgb) * (i === 0 ? skyTerminatorNight.value * (0.25 + 0.75 * smoothstep(0.1, -0.2, sun[1])) : 1)
+      const starP = P.sunStarlight.value, moonP = P.sunMoonIntensity.value, fillP = sunNightSkyFill.value
+      const ambKeyDirty = !ambientKeysReady || !spSame || termBx !== lastAmbBx || termBz !== lastAmbBz
+        || amb !== lastAmbVal || starP !== lastAmbStar || moonP !== lastAmbMoon || fillP !== lastAmbFill
+        || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel
+      if (ambKeyDirty) {
+        lastAmbBx = termBx; lastAmbBz = termBz; lastAmbVal = amb; lastAmbStar = starP
+        lastAmbMoon = moonP; lastAmbFill = fillP; lastAmbBright = brightest; lastAmbAir = airVis; lastAmbCel = celestial
+        for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
+          const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
+          const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
+          keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
+          horizonColors(keySun, sp, hcKey)
+          const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
+          const keyMoon = moonAmount(y), keyFill = lowSunGrade(y) * LOW_SUN_FILL * amb
+          const keyStar = keyMoon * (1 - airVis) * starP + (celestial ? keyMoon * airVis * fillP : 0)
+          const keyAmb = nightAmbient(keyStar, keyMoon, moonP, celestial ? brightest : 1)
+          for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill + MOON_TINT[j] * keyAmb
+          cachedAmbientRaw[i] = luminance(keyRgb)
+        }
+        ambientKeysReady = true
       }
-      ambientKeysReady = true
+      tl.ambientKeys[0] = cachedAmbientRaw[0] * skyTerminatorNight.value * (0.25 + 0.75 * smoothstep(0.1, -0.2, sun[1]))
+      for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
       keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
       tl.camAmbient = luminance(keyRgb)
     } else ambientKeysReady = false
@@ -1185,8 +1250,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       hz.lobe.value = fogState.lobe
       const tr = hazeTintR.value, tg = hazeTintG.value, tb = hazeTintB.value
       ;(hz.tint.value as THREE.Vector3).set(tr, tg, tb)
-      const invTintLum = 1 / Math.max(tr * 0.2126 + tg * 0.7152 + tb * 0.0722, 0.05)
-      ;(hz.tintNorm.value as THREE.Vector3).set(tr * invTintLum, tg * invTintLum, tb * invTintLum)
+      if (tr !== lastHzTintR || tg !== lastHzTintG || tb !== lastHzTintB) {
+        lastHzTintR = tr; lastHzTintG = tg; lastHzTintB = tb
+        const invTintLum = 1 / Math.max(tr * 0.2126 + tg * 0.7152 + tb * 0.0722, 0.05)
+        cachedHzNormR = tr * invTintLum; cachedHzNormG = tg * invTintLum; cachedHzNormB = tb * invTintLum
+      }
+      ;(hz.tintNorm.value as THREE.Vector3).set(cachedHzNormR, cachedHzNormG, cachedHzNormB)
       hz.tintAmount.value = hazeTintAmount.value
     } else {
       hz.strength.value = 0

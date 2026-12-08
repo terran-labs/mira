@@ -44,8 +44,8 @@
  */
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
 import {
-  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, pow, renderGroup, rtt, screenCoordinate,
-  smoothstep, texture, uniform, uv, vec2, vec3, vec4,
+  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, renderGroup, rtt, screenCoordinate,
+  texture, uniform, uniformArray, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { lightHandover, nightAmount } from '../../world/sky/skyMath'
@@ -204,42 +204,58 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
   return Fn(() => {
     const p = uv()
     const out = vec4(0).toVar()
-    const quick = volume.sample(p).level(float(0)).toVar()
-    If(quick.a.greaterThan(0.0005).or(max(quick.r, max(quick.g, quick.b)).greaterThan(0.0005)), () => {
-      const size = vec2(volume.size()).toVar()
-      const invSize = vec2(1).div(size).toVar()
-      const pixel = p.mul(size).sub(0.5).toVar(), cell = floor(pixel).toVar(), fraction = pixel.sub(cell).toVar()
-      const d0 = depth.sample(p).level(float(0)).r.toVar()
-      const u0 = cell.x.add(0.5).mul(invSize.x).toVar(), u1 = u0.add(invSize.x).toVar()
-      const v0 = cell.y.add(0.5).mul(invSize.y).toVar(), v1 = v0.add(invSize.y).toVar()
-      const tap00 = vec2(u0, v0), tap10 = vec2(u1, v0), tap01 = vec2(u0, v1), tap11 = vec2(u1, v1)
-      const d00 = depth.sample(tap00).level(float(0)).r.toVar()
-      const d10 = depth.sample(tap10).level(float(0)).r.toVar()
-      const d01 = depth.sample(tap01).level(float(0)).r.toVar()
-      const d11 = depth.sample(tap11).level(float(0)).r.toVar()
-      // Open-sky interior has identical far depth across all 5 samples (every distance clamps
-      // to reach), so bilateral weights are uniform and hardware bilinear matches cleanly.
-      const allSky = d0.greaterThanEqual(0.99995).and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
-      If(allSky, () => {
-        out.assign(quick.mul(visibility))
-      }).Else(() => {
-        const within = (at: N, d: N): N => getViewPosition(at, d, projInv).length().min(reach)
-        const here = within(p, d0).toVar()
-        const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1)).toVar()
-        const fx1 = fraction.x.oneMinus().toVar(), fy1 = fraction.y.oneMinus().toVar()
-        const sum = vec4(0).toVar(), weights = float(0).toVar()
-        const taps: [N, N, N, N][] = [
-          [tap00, d00, fx1, fy1],
-          [tap10, d10, fraction.x, fy1],
-          [tap01, d01, fx1, fraction.y],
-          [tap11, d11, fraction.x, fraction.y],
-        ]
-        for (const [tap, td, wx, wy] of taps) {
-          const alike = float(1).div(within(tap, td).sub(here).abs().mul(scale).add(0.02))
-          const weight = wx.mul(wy).add(0.001).mul(alike).toVar()
-          sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
-        }
-        out.assign(sum.mul(float(1).div(weights.max(1e-6))).mul(visibility))
+    // Uniform guard skips volume + 5 depth fetches and bilateral upsample whenever fog is faded out.
+    If(visibility.greaterThan(0.0005), () => {
+      const quick = volume.sample(p).level(float(0)).toVar()
+      If(quick.a.greaterThan(0.0005).or(max(quick.r, max(quick.g, quick.b)).greaterThan(0.0005)), () => {
+        const size = vec2(volume.size()).toVar()
+        const invSize = vec2(1).div(size).toVar()
+        const pixel = p.mul(size).sub(0.5).toVar(), cell = floor(pixel).toVar(), fraction = pixel.sub(cell).toVar()
+        const d0 = depth.sample(p).level(float(0)).r.toVar()
+        const u0 = cell.x.add(0.5).mul(invSize.x).toVar(), u1 = u0.add(invSize.x).toVar()
+        const v0 = cell.y.add(0.5).mul(invSize.y).toVar(), v1 = v0.add(invSize.y).toVar()
+        const tap00 = vec2(u0, v0), tap10 = vec2(u1, v0), tap01 = vec2(u0, v1), tap11 = vec2(u1, v1)
+        const d00 = depth.sample(tap00).level(float(0)).r.toVar()
+        const d10 = depth.sample(tap10).level(float(0)).r.toVar()
+        const d01 = depth.sample(tap01).level(float(0)).r.toVar()
+        const d11 = depth.sample(tap11).level(float(0)).r.toVar()
+        // Open-sky interior has identical far depth across all 5 samples (every distance clamps
+        // to reach), so bilateral weights are uniform and hardware bilinear matches cleanly.
+        const allSky = d0.greaterThanEqual(0.99995).and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
+        If(allSky, () => {
+          out.assign(quick.mul(visibility))
+        }).Else(() => {
+          // Sky samples (d >= 0.99995) and distant geometry (vSq >= reach^2) always clamp to reach:
+          // skip getViewPosition on sky and skip sqrt() on all distant terrain/ocean past reach.
+          const reachSq = reach.mul(reach).toVar()
+          const within = (at: N, d: N): N => Fn(() => {
+            const dist = reach.toVar()
+            If(d.lessThan(0.99995), () => {
+              const v = getViewPosition(at, d, projInv).toVar()
+              const vSq = dot(v, v).toVar()
+              If(vSq.lessThan(reachSq), () => {
+                dist.assign(vSq.sqrt())
+              })
+            })
+            return dist
+          })()
+          const here = within(p, d0).toVar()
+          const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1)).toVar()
+          const fx1 = fraction.x.oneMinus().toVar(), fy1 = fraction.y.oneMinus().toVar()
+          const sum = vec4(0).toVar(), weights = float(0).toVar()
+          const taps: [N, N, N, N][] = [
+            [tap00, d00, fx1, fy1],
+            [tap10, d10, fraction.x, fy1],
+            [tap01, d01, fx1, fraction.y],
+            [tap11, d11, fraction.x, fraction.y],
+          ]
+          for (const [tap, td, wx, wy] of taps) {
+            const alike = float(1).div(within(tap, td).sub(here).abs().mul(scale).add(0.02))
+            const weight = wx.mul(wy).add(0.001).mul(alike).toVar()
+            sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
+          }
+          out.assign(sum.mul(float(1).div(weights.max(1e-6))).mul(visibility))
+        })
       })
     })
     return out
@@ -284,6 +300,8 @@ export function volumetricFog(
     trough: 1, troughMost: FOG_SHADE_MOST, rays: 0, open: 1, phaseCap: FOG_PHASE_CAP, near: 1, tint: new Vector3(1, 1, 1),
     g: 0, invPeak: 1, sea: 0, hazeDensity: 0, hazeInvHeight: 1 / 70, valleySlope: -1 / 12, invR: 0, radius: 1e6,
   }
+  const stepShareValues = Array.from({ length: marchSteps }, (_, i) => (i + 1) / marchSteps)
+  let lastNearForShares = 1
   const sync = (frame?: { renderId?: number }) => {
     const id = frame?.renderId ?? -2
     if (id === syncedRender) return
@@ -315,7 +333,13 @@ export function volumetricFog(
     paramsState.rays = Math.min(1, Math.max(0, look.rays))
     paramsState.open = Math.min(1, Math.max(0, look.open))
     paramsState.phaseCap = Math.min(FOG_PHASE_CAP, Math.max(0.05, look.phaseCap))
-    paramsState.near = Math.min(3, Math.max(1, postVolumetricFogNear.value))
+    const nearVal = Math.min(3, Math.max(1, postVolumetricFogNear.value))
+    paramsState.near = nearVal
+    if (nearVal !== lastNearForShares) {
+      lastNearForShares = nearVal
+      const invSteps = 1 / marchSteps
+      for (let i = 0; i < marchSteps; i++) stepShareValues[i] = Math.pow((i + 1) * invSteps, nearVal)
+    }
     paramsState.tint.set(look.tint[0], look.tint[1], look.tint[2])
     const gv = Math.max(-0.95, Math.min(0.95, postVolumetricFogAnisotropy.value + look.forward))
     paramsState.g = gv
@@ -352,7 +376,7 @@ export function volumetricFog(
   const fill = synced(1, () => paramsState.fill)
   const g = synced(0, () => paramsState.g)
   const invPeak = synced(1, () => paramsState.invPeak)
-  const near = synced(1, () => paramsState.near)
+  const stepSharesNode: N = (uniformArray(stepShareValues, 'float') as N).setGroup(renderGroup).onRenderUpdate((frame: { renderId?: number }) => { sync(frame); return stepShareValues })
   const tint = synced(paramsState.tint, () => paramsState.tint)
   const sea = synced(0, () => paramsState.sea)
   // The scene's own height haze, as its fog node reads it (weather/fog.ts hazeNow).
@@ -429,10 +453,10 @@ export function volumetricFog(
       // Step boundaries at end * (i / steps) ^ near: short steps by the camera, long ones far off.
       // Each step is sampled at a point inside it that differs from pixel to pixel.
       const offset = marchOffset().toVar()
-      const from = float(0).toVar(), index = float(0).toVar()
-      Loop(marchSteps, () => {
-        index.addAssign(1)
-        const to = end.mul(pow(index.mul(1 / marchSteps), near)).toVar()
+      const from = float(0).toVar()
+      // Precomputed CPU step shares eliminate marchSteps (16-24) GPU pow() calls per pixel.
+      Loop({ start: 0, end: marchSteps, type: 'int' }, ({ i }: N) => {
+        const to = (end.mul(stepSharesNode.element(i)) as N).toVar() as N
         const step = to.sub(from).toVar()
         const distance = from.add(step.mul(offset)).toVar()
         // Where this step stands in the world the shadow maps were drawn in. A round planet is
@@ -458,7 +482,16 @@ export function volumetricFog(
         const above = max(world.y.sub(sea), 0).toVar()
         const sigma = float(0).toVar()
         If(hasVolume, () => {
-          sigma.assign(density.mul(float(FOG_ALTITUDE_FLOOR).add(exp(above.mul(negInvFalloff)).mul(1 - FOG_ALTITUDE_FLOOR))))
+          If(above.lessThanEqual(0.001), () => {
+            sigma.assign(density)
+          }).Else(() => {
+            const fallArg = above.mul(negInvFalloff).toVar()
+            If(fallArg.greaterThan(-12), () => {
+              sigma.assign(density.mul(float(FOG_ALTITUDE_FLOOR).add(exp(fallArg).mul(1 - FOG_ALTITUDE_FLOOR))))
+            }).Else(() => {
+              sigma.assign(density.mul(FOG_ALTITUDE_FLOOR))
+            })
+          })
         })
         const lit = float(1).toVar()
         If(hasShadow, () => {
@@ -466,7 +499,16 @@ export function volumetricFog(
             // The shadow's top now, between the last two sweeps: the shafts move with the ground's shadow (terrainShade.ts).
             const ceiling = shade.ceiling(world).toVar()
             const soft = max(float(TERRAIN_SHADE_SOFT), step.mul(FOG_SHADE_STEP_SOFT)).toVar()
-            lit.assign(smoothstep(ceiling.sub(soft), ceiling.add(soft), world.y))
+            const yRel = world.y.sub(ceiling).toVar()
+            // Most march steps lie completely above the ridge shadow (lit stays 1) or deep below it (lit = 0).
+            If(yRel.lessThan(soft), () => {
+              If(yRel.greaterThan(soft.negate()), () => {
+                const t = yRel.add(soft).div(soft.mul(2)).toVar()
+                lit.assign(t.mul(t).mul(float(3).sub(t.mul(2))))
+              }).Else(() => {
+                lit.assign(0)
+              })
+            })
           }
           // Skip all 4 shadow-cascade matrix transforms and texture compares when terrain shade is already 0.
           If(lit.greaterThan(0.001), () => {
@@ -497,18 +539,36 @@ export function volumetricFog(
         // in shadow it is what the trough is cut from.
         const drawn = float(0).toVar()
         If(hasHaze, () => {
-          drawn.addAssign(hazeDensity.mul(exp(above.mul(negHazeInvHeight))))
+          If(above.lessThanEqual(0.001), () => {
+            drawn.addAssign(hazeDensity)
+          }).Else(() => {
+            const hArg = above.mul(negHazeInvHeight).toVar()
+            If(hArg.greaterThan(-12), () => {
+              drawn.addAssign(hazeDensity.mul(exp(hArg)))
+            })
+          })
         })
         if (banks && banksActive && negInvBankHeight) {
-          If(banksActive, () => {
+          If(banksActive.and(banks.weights.y.greaterThan(1e-5).or(above.mul(negInvBankHeight).greaterThan(-12))), () => {
             const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0)).toVar()
             const w1 = banks.weights.x.mul(bank.r).toVar()
             If(w1.greaterThan(1e-5), () => {
-              drawn.addAssign(w1.mul(exp(above.mul(negInvBankHeight))))
+              If(above.lessThanEqual(0.001), () => {
+                drawn.addAssign(w1)
+              }).Else(() => {
+                const bArg = above.mul(negInvBankHeight).toVar()
+                If(bArg.greaterThan(-12), () => { drawn.addAssign(w1.mul(exp(bArg))) })
+              })
             })
             const w2 = banks.weights.y.mul(bank.g).toVar()
             If(w2.greaterThan(1e-5), () => {
-              drawn.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(valleySlope))))
+              const vAbove = max(above.sub(bank.b), 0).toVar()
+              If(vAbove.lessThanEqual(0.001), () => {
+                drawn.addAssign(w2)
+              }).Else(() => {
+                const vArg = vAbove.mul(valleySlope).toVar()
+                If(vArg.greaterThan(-12), () => { drawn.addAssign(w2.mul(exp(vArg))) })
+              })
             })
           })
         }
@@ -522,8 +582,15 @@ export function volumetricFog(
         glowAll.addAssign(glowing)
         // Only what is in shadow counts toward the dark ray and the trough.
         If(lit.lessThan(0.999), () => {
-          const outT = litSoFar.mul(invRayLitFirst).clamp(0, 1).toVar()
-          const outside = outT.mul(outT).mul(float(3).sub(outT.mul(2))).mul(1 - FOG_RAY_INSIDE).add(FOG_RAY_INSIDE)
+          const outside = float(1).toVar()
+          const outT = litSoFar.mul(invRayLitFirst).toVar()
+          If(outT.lessThan(1), () => {
+            If(outT.greaterThan(0), () => {
+              outside.assign(outT.mul(outT).mul(float(3).sub(outT.mul(2))).mul(1 - FOG_RAY_INSIDE).add(FOG_RAY_INSIDE))
+            }).Else(() => {
+              outside.assign(FOG_RAY_INSIDE)
+            })
+          })
           const litInv = lit.oneMinus().toVar()
           farShaded.addAssign(glowing.mul(litInv).mul(outside))
           shaded.addAssign(litInv.mul(drawn.add(sigma)).mul(step))
@@ -536,18 +603,49 @@ export function volumetricFog(
         from.assign(to)
       })
       // The sunlit air's glow: all of it where the sight line also crosses shadow, a look's open share where it does not.
-      const crossed = float(1).sub(glowLit.div(glowAll.max(1e-6))).clamp(0, 1)
-      radiance.addAssign(sunTerm.mul(glowLit).mul(open.add(open.oneMinus().mul(hermite(crossed, 0, 1 / FOG_BEAM_KNEE)))))
+      If(hasShadow.and(glowLit.greaterThan(1e-6)), () => {
+        const share = open.toVar()
+        If(glowLit.lessThan(glowAll), () => {
+          const crossed = float(1).sub(glowLit.div(glowAll.max(1e-6))).toVar()
+          If(crossed.greaterThanEqual(FOG_BEAM_KNEE), () => {
+            share.assign(1)
+          }).Else(() => {
+            share.assign(open.add(open.oneMinus().mul(hermite(crossed, 0, 1 / FOG_BEAM_KNEE))))
+          })
+        })
+        radiance.addAssign(sunTerm.mul(glowLit).mul(share))
+      })
       // Shadowed air takes back sunlight the sky and the scene's haze were drawn with: most toward
       // the sun, where that light is strongest, and never all of it.
       const darken = float(0).toVar()
-      If(shaded.greaterThan(1e-5).or(farShaded.greaterThan(0)), () => {
+      If(shaded.greaterThan(1e-5).or(farShaded.greaterThan(1e-6)), () => {
         const sunShare = phase.mul(invPeak).toVar()
-        const towardSun = sunShare.max(FOG_SHADE_FLOOR)
-        const onSky = hermite(viewLen, reach.mul(0.95), invReach55).mul(1 - FOG_RAY_ON_SURFACE).add(FOG_RAY_ON_SURFACE)
-        const ray: N = hermite(farShaded.div(glowAll.max(1e-6)), FOG_RAY_FROM, 1 / (FOG_RAY_TO - FOG_RAY_FROM)).mul(rays).mul(sunShare)
-          .mul(onSky).mul(hasShadow.select(float(1), float(0)))
-        darken.assign(float(1).sub(exp(shaded.mul(trough).negate())).mul(towardSun).add(ray).mul(shadeDepth).mul(lightUp).clamp(0, troughMost))
+        const troughTerm = float(0).toVar()
+        If(shaded.greaterThan(1e-5), () => {
+          const towardSun = sunShare.max(FOG_SHADE_FLOOR)
+          troughTerm.assign(float(1).sub(exp(shaded.mul(trough).negate())).mul(towardSun))
+        })
+        const ray = float(0).toVar()
+        If(hasShadow.and(rays.greaterThan(0.001)).and(farShaded.greaterThan(1e-6)), () => {
+          const rayFrac = farShaded.div(glowAll.max(1e-6)).toVar()
+          If(rayFrac.greaterThan(FOG_RAY_FROM), () => {
+            const onSky = float(FOG_RAY_ON_SURFACE).toVar()
+            const skyLo = reach.mul(0.95).toVar()
+            If(viewLen.greaterThan(skyLo), () => {
+              If(viewLen.lessThan(reach.mul(1.5)), () => {
+                onSky.assign(hermite(viewLen, skyLo, invReach55).mul(1 - FOG_RAY_ON_SURFACE).add(FOG_RAY_ON_SURFACE))
+              }).Else(() => {
+                onSky.assign(1)
+              })
+            })
+            const rayFade = float(1).toVar()
+            If(rayFrac.lessThan(FOG_RAY_TO), () => {
+              rayFade.assign(hermite(rayFrac, FOG_RAY_FROM, 1 / (FOG_RAY_TO - FOG_RAY_FROM)))
+            })
+            ray.assign(rayFade.mul(rays).mul(sunShare).mul(onSky))
+          })
+        })
+        darken.assign(troughTerm.add(ray).mul(shadeDepth).mul(lightUp).clamp(0, troughMost))
       })
       // Never hand a non-finite or negative value to the filters: one would spread through them.
       const opacity: N = float(1).sub(transmission.mul(darken.oneMinus())).clamp(0, 1)

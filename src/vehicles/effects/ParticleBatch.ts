@@ -1,8 +1,9 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,sin,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,renderGroup,sin,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {applyFireBlend,particleSeed,unlitShadeNode,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
+import {HeightEnvelope} from '../../world/water/heightEnvelope'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
 
@@ -62,7 +63,8 @@ export interface ParticleMotion {
 export class ParticleBatch {
   readonly mesh:T.Mesh<T.InstancedBufferGeometry,T.SpriteNodeMaterial>
   readonly beyond:T.Mesh<T.InstancedBufferGeometry,T.SpriteNodeMaterial>
-  readonly clock=uniform(0)
+  /** Set once a frame by the effects update; shared render group, so one copy per pass rather than per mesh. */
+  readonly clock=uniform(0).setGroup(renderGroup)
   /** Multiplies every particle's opacity, for an owner that fades a whole batch (fireworks smoke by daylight). */
   readonly opacity=uniform(1)
   private octaves = 0
@@ -72,6 +74,10 @@ export class ParticleBatch {
   private readonly detachHalf: () => void
   private next=0
   private maxExpiry = -Infinity
+  /** Heights the live particles' centres can reach (the shader splits each particle at its centre). */
+  private readonly heights = new HeightEnvelope()
+  private lift = 0
+  private drag = 0
   private inCoveredWarmup = false
   private buffers: ReturnType<typeof particleBuffers>
   private disposed = false
@@ -99,6 +105,7 @@ export class ParticleBatch {
     // Motion is solved in closed form from the birth record, so nothing uploads after emission:
     // drag integrates to (1 - e^-kt) / k, lift is a constant acceleration, wander two slow sines.
     const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false}=motion
+    this.lift=lift;this.drag=drag
     const slowed = drag > 0
       ? Fn(() => {
         const r = float(1).toVar()
@@ -143,41 +150,51 @@ export class ParticleBatch {
       if (like && "fog" in like) m.fog = (like as T.SpriteNodeMaterial).fog
       m.positionNode=positionNode
       // Evaluate waterHalfWeight only on live particle vertices (skipping 10 wave sines on dead
-      // ring slots) and collapse wrong-side quads to zero size so the far-side clone pays zero fill.
+      // ring slots) and collapse wrong-side or zero-opacity quads to zero size so inactive halves
+      // and transparent particles (e.g. daytime firework smoke, birth/death edges) rasterize 0 pixels.
       const halfWeight: T.Node<'float'> = Fn(() => {
         const w = float(0).toVar()
-        If(aliveBool, () => { w.assign(waterHalfWeight(positionNode, half)) })
+        If(aliveBool.and(this.opacity.greaterThan(0.001)), () => { w.assign(waterHalfWeight(positionNode, half)) })
         return w
       })().toVar()
       const visible = aliveBool.and(halfWeight.greaterThan(0.001)).toVar()
-      const visibleSize = size.mul(visible.select(float(1), float(0))).toVar()
       // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying inside one
       // visible guard so both dead slots and the inactive water-half clone skip exposure/unlit lighting,
       // sin(unit*PI)/smoothsteps, flight length, and atan rotation ALU.
-      const vPart = Fn(() => {
+      const partVal = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         If(visible, () => {
           const c = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
-          const a = fire
-            ? hermite(unit, 0, 10).mul(invHermite(unit, 1, 1 / 0.28)).mul(this.opacity).mul(halfWeight)
-            : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(additive ? .8 : .4)).mul(halfWeight)
+          let a: T.Node<'float'>
+          if (fire) {
+            const env = float(1).toVar()
+            // Rise [0, 0.1] and fall [0.72, 1.0] never overlap: skip both Hermites across middle 62% of life.
+            If(unit.lessThan(0.1), () => { env.assign(hermite(unit, 0, 10)) })
+              .ElseIf(unit.greaterThan(0.72), () => { env.assign(invHermite(unit, 1, 1 / 0.28)) })
+            a = env.mul(this.opacity).mul(halfWeight)
+          } else {
+            a = this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(additive ? .8 : .4)).mul(halfWeight)
+          }
           out.assign(vec4(c, a))
         })
         return out
-      })().toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
+      })().toVar()
+      const drawn = partVal.w.greaterThan(0.001).toVar()
+      const visibleSize = size.mul(drawn.select(float(1), float(0))).toVar()
+      const vPart = partVal.toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
       // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
       // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
       const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying(half === 'far' ? 'vPartMetaFar' : 'vPartMetaNear')
       const flightLen = flight ? Fn(() => {
         const len = float(0).toVar()
-        If(visible, () => { len.assign(flight.length()) })
+        If(drawn, () => { len.assign(flight.length()) })
         return len
       })() : null
       m.scaleNode=flightLen?vec2(visibleSize,visibleSize.mul(float(aspect).add(flightLen.mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
       // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
       if(flight)m.rotationNode=Fn(()=>{
         const rot=float(0).toVar()
-        If(visible,()=>{rot.assign(atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2))})
+        If(drawn,()=>{rot.assign(atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2))})
         return rot
       })()
       const p = uv().mul(2).sub(1).toVar()
@@ -188,7 +205,11 @@ export class ParticleBatch {
         const out = vec4(0, 0, 0, 0).toVar()
         If(pLenSq.lessThan(1.0).and(vPart.w.greaterThan(0.001)), () => {
           const pLen = pLenSq.sqrt().toVar()
-          const round = invHermite(pLen, 1, 1 / 0.16)
+          // Inner 70.6% of the disc (pLen <= 0.84, pLenSq <= 0.7056) has round === 1: skip Hermite.
+          const round = float(1).toVar()
+          If(pLenSq.greaterThan(0.7056), () => {
+            round.assign(invHermite(pLen, 1, 1 / 0.16))
+          })
           const s = sprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w, pLen)
           if (fire) {
             const w = vPart.w.mul(round).toVar()
@@ -235,7 +256,8 @@ export class ParticleBatch {
         ? Math.min(this.emitted, this.capacity)
         : 1
     }
-    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder)
+    // The far-side clone is skipped while the camera and every live particle are on one side of the sea (heights).
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder, undefined, this.heights.extent(this.clock))
     this.octaves = octaves
     this.selectLook = count => {
       if (this.octaves === count) return
@@ -284,6 +306,7 @@ export class ParticleBatch {
     this.next = 0
     this.emitted = 0
     this.maxExpiry = -Infinity
+    this.heights.clear()
     previous.dispose()
   }
   /** `delay`: born that many seconds from now (nothing drawn until then). */
@@ -292,6 +315,13 @@ export class ParticleBatch {
     const i=this.next;const next=i+1;this.next=next>=cap?0:next;this.emitted++
     const expiry = this.clock.value + delay + life
     if (expiry > this.maxExpiry) this.maxExpiry = expiry
+    // The centre's height over its life: y0 + vy f(t) + lift t^2 / 2, with f(t) = (1 - e^-kt) / k
+    // (t with no drag) rising to f(life); each term bounded on its own, so the span only widens.
+    {
+      const k = this.drag, f = k > 0 ? (1 - Math.exp(-k * life)) / k : life, vy = velocity.y, rise = 0.5 * this.lift * life * life
+      const y0 = position.y
+      this.heights.add(y0 + Math.min(0, vy * f) + Math.min(0, rise), y0 + Math.max(0, vy * f) + Math.max(0, rise), expiry, this.clock.value)
+    }
     const wantCount = this.emitted < cap ? this.emitted : cap
     if (this.buffers.geometry.instanceCount !== wantCount) this.buffers.geometry.instanceCount = wantCount
     if (!this.mesh.visible) this.mesh.visible = true

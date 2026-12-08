@@ -28,7 +28,7 @@
  * builds nothing. Everything here that is not a node is plain maths, for the tests.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Fn, Loop, clamp, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, clamp, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { PostTier } from './gate'
 import { lowSunAmount } from './gate'
 
@@ -349,18 +349,35 @@ export function writeGodRayFrame(u: GodRayUniforms, frame: GodRayFrame, taps: nu
 
 /** How open a pixel is past a cloud of this opacity (a node of `cloudTransmittance`). */
 export function godRayCloudOpen(opacity: N, g: GodRayUniforms): N {
-  return max(float(1).sub(opacity), 0).pow(g.shape.y)
+  return Fn(() => {
+    const op = float(opacity).toVar()
+    const out = float(1).toVar()
+    // Clear sky (op <= 0) returns 1 and solid clouds (op >= 1) return 0 without calling pow().
+    If(op.greaterThan(0.0005), () => {
+      If(op.lessThan(0.9995), () => {
+        out.assign(float(1).sub(op).pow(g.shape.y))
+      }).Else(() => {
+        out.assign(0)
+      })
+    })
+    return out
+  })()
 }
 
 /** The emitter toward a direction whose cosine with the sun is `cosAngle`, before openness. */
 export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
-  // Small angles: the chord is the angle, without acos.
-  const cosVal = cosAngle.toVar()
-  const angle = sqrt(max(float(1).sub(cosVal), 0).mul(2)).toVar()
-  const invSqrtDen = inverseSqrt(max(g.mie.z.sub(g.mie.y.mul(cosVal)), 1e-6)).toVar()
-  return g.corona.x.mul(exp(angle.mul(g.corona.y)))
-    .add(g.corona.z.mul(exp(angle.mul(g.corona.w))))
-    .add(g.mie.x.mul(invSqrtDen).mul(invSqrtDen).mul(invSqrtDen))
+  return Fn(() => {
+    // Small angles: the chord is the angle, without acos.
+    const cosVal = float(cosAngle).toVar()
+    const angle = sqrt(max(float(1).sub(cosVal), 0).mul(2)).toVar()
+    const invSqrtDen = inverseSqrt(max(g.mie.z.sub(g.mie.y.mul(cosVal)), 1e-6)).toVar()
+    const out = g.mie.x.mul(invSqrtDen).mul(invSqrtDen).mul(invSqrtDen).toVar()
+    const coreArg = angle.mul(g.corona.y).toVar()
+    If(coreArg.greaterThan(-12), () => { out.addAssign(g.corona.x.mul(exp(coreArg))) })
+    const wideArg = angle.mul(g.corona.w).toVar()
+    If(wideArg.greaterThan(-12), () => { out.addAssign(g.corona.z.mul(exp(wideArg))) })
+    return out
+  })()
 }
 
 /**
@@ -416,23 +433,52 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeigh
  * angle between the sight line and the sun.
  */
 export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle: N, exposure: N, invExposure: N, g: GodRayUniforms): N {
-  const lum = vec3(0.2126, 0.7152, 0.0722)
-  const cosVal = cosAngle.toVar()
-  const shareVal = share.toVar()
-  const streakT = clamp(sqrt(max(float(1).sub(cosVal), 0).mul(2)).sub(STREAK_FROM).mul(INV_STREAK_SPAN), 0, 1).toVar()
-  const streaked = streakT.mul(streakT).mul(float(3).sub(streakT.mul(2)))
-  const x = blurred.r.mul(max(swing.mul(streaked).mul(g.shape.x).add(1), STREAK_FLOOR)).mul(shareVal).mul(g.light.x).toVar()
-  // The beam lifts the pixel's own colour by a share of itself (blue sky stays blue, and a beam
-  // shows on a bright sky) and adds warm light.
-  const lift = x.mul(g.shape.w).toVar()
-  const warm = x.mul(g.light.z).toVar()
-  // The shoulder, on the exposed brightness the two add together: never more than the ceiling,
-  // however bright the source or the pixel.
-  const added = dot(colour, lum).mul(exposure).mul(lift).add(g.norm.z.mul(warm))
-  const rolled = float(1).div(added.mul(g.norm.w).add(1))
-  // Air whose way to the sun is shut is a little darker, most toward the sun.
-  const nearT = clamp(cosVal.sub(0.35).mul(INV_NEAR_SPAN), 0, 1).toVar()
-  const near = nearT.mul(nearT).mul(float(3).sub(nearT.mul(2)))
-  const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(shareVal))
-  return colour.mul(dark).add(colour.mul(lift).add(g.tint.mul(warm).mul(invExposure)).mul(rolled))
+  return Fn(() => {
+    const lum = vec3(0.2126, 0.7152, 0.0722)
+    const cosVal = cosAngle.toVar()
+    const shareVal = share.toVar()
+    const out = vec3(colour).toVar()
+    // Foreground terrain/vehicles (share === 0) and night/airless frames skip darkening, streak, luminance, and shoulder math.
+    If(g.light.x.greaterThan(0.0005).or(g.light.y.greaterThan(0.0005)).and(shareVal.greaterThan(0.0005)), () => {
+      // Skip darkening Hermite when blurred.g >= 0.999 or cosVal <= 0.35.
+      If(g.light.y.greaterThan(0.0005).and(blurred.g.lessThan(0.999)).and(cosVal.greaterThan(0.35)), () => {
+        const near = float(1).toVar()
+        If(cosVal.lessThan(0.98), () => {
+          const nearT = cosVal.sub(0.35).mul(INV_NEAR_SPAN).toVar()
+          near.assign(nearT.mul(nearT).mul(float(3).sub(nearT.mul(2))))
+        })
+        const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(shareVal))
+        out.mulAssign(dark)
+      })
+      // Skip streak sqrt, luminance dot, and shoulder division when beam light is zero.
+      If(blurred.r.greaterThan(0.0001).and(g.light.x.greaterThan(0.0005)), () => {
+        const streakMul = float(1).toVar()
+        const swingVal = swing.toVar()
+        If(g.shape.x.greaterThan(0.0005).and(swingVal.abs().greaterThan(0.0005)), () => {
+          // Beyond STREAK_FULL (0.24 rad => cos <= 1 - 0.5*0.24^2 = 0.9712, >96% of screen), streaked == 1: skip sqrt + Hermite.
+          const streaked = float(1).toVar()
+          If(cosVal.greaterThan(1 - 0.5 * STREAK_FULL * STREAK_FULL), () => {
+            If(cosVal.greaterThanEqual(1 - 0.5 * STREAK_FROM * STREAK_FROM), () => {
+              streaked.assign(0)
+            }).Else(() => {
+              const streakT = clamp(sqrt(max(float(1).sub(cosVal), 0).mul(2)).sub(STREAK_FROM).mul(INV_STREAK_SPAN), 0, 1).toVar()
+              streaked.assign(streakT.mul(streakT).mul(float(3).sub(streakT.mul(2))))
+            })
+          })
+          streakMul.assign(max(swingVal.mul(streaked).mul(g.shape.x).add(1), STREAK_FLOOR))
+        })
+        const x = blurred.r.mul(streakMul).mul(shareVal).mul(g.light.x).toVar()
+        // The beam lifts the pixel's own colour by a share of itself (blue sky stays blue, and a beam
+        // shows on a bright sky) and adds warm light.
+        const lift = x.mul(g.shape.w).toVar()
+        const warm = x.mul(g.light.z).toVar()
+        // The shoulder, on the exposed brightness the two add together: never more than the ceiling,
+        // however bright the source or the pixel.
+        const added = dot(colour, lum).mul(exposure).mul(lift).add(g.norm.z.mul(warm))
+        const rolled = float(1).div(added.mul(g.norm.w).add(1))
+        out.addAssign(colour.mul(lift).add(g.tint.mul(warm).mul(invExposure)).mul(rolled))
+      })
+    })
+    return out
+  })()
 }

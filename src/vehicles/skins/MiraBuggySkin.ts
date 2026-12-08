@@ -442,8 +442,8 @@ export class MiraBuggySkin implements BuggySkin {
         const er = outlineRim().toVar()
         const edge = er.x
         const rim = er.y
-        const fg = field.grazing
-        const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
+        const fg = field.grazing.toVar()
+        const fresnel = fg.mul(fg).mul(fg.sqrt())
         const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
         const fb2 = fb.mul(fb).toVar()
         const flow = fb2.mul(fb2).mul(fb2).toVar()
@@ -456,13 +456,25 @@ export class MiraBuggySkin implements BuggySkin {
         If(this.scanOpen.lessThan(0.999), () => {
           const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
           const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble).toVar()
-          cover.assign(hermite(behind, -.018, 1 / .036))
-          const hot = invHermite(behind.abs(), 0, 1 / .035)
-          const fade = invHermite(this.scanOpen, .88, 1 / .119).toVar()
-          const fresh = invHermite(behind, 0, 1 / .09)
-          const trail = invHermite(behind, 0, 1 / .24)
-          hotOut.assign(hot.mul(fade))
-          afterOut.assign(fresh.mul(.5).add(lat.mul(trail)).mul(fade))
+          cover.assign(0)
+          If(behind.greaterThan(-.018), () => {
+            If(behind.lessThan(.018), () => { cover.assign(hermite(behind, -.018, 1 / .036)) }).Else(() => { cover.assign(1) })
+          })
+          If(behind.greaterThan(-0.035).and(behind.lessThan(0.24)), () => {
+            const fade = float(1).toVar()
+            If(this.scanOpen.greaterThan(.88), () => { fade.assign(invHermite(this.scanOpen, .88, 1 / .119)) })
+            const hot = float(0).toVar()
+            const bAbs = behind.abs().toVar()
+            If(bAbs.lessThan(.035), () => { hot.assign(invHermite(bAbs, 0, 1 / .035)) })
+            const fresh = float(0).toVar()
+            If(behind.lessThan(.09), () => {
+              If(behind.greaterThan(0), () => { fresh.assign(invHermite(behind, 0, 1 / .09)) }).Else(() => { fresh.assign(1) })
+            })
+            const trail = float(1).toVar()
+            If(behind.greaterThan(0), () => { trail.assign(invHermite(behind, 0, 1 / .24)) })
+            hotOut.assign(hot.mul(fade))
+            afterOut.assign(fresh.mul(.5).add(lat.mul(trail)).mul(fade))
+          })
         })
         const eg = glow.add(hotOut).add(afterOut).toVar()
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -478,8 +490,8 @@ export class MiraBuggySkin implements BuggySkin {
         const er = outlineRim().toVar()
         const edge = er.x
         const rim = er.y
-        const fg = field.grazing
-        const fresnel = fg.mul(fg).mul(fg.max(0).sqrt())
+        const fg = field.grazing.toVar()
+        const fresnel = fg.mul(fg).mul(fg.sqrt())
         const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
         const fb2 = fb.mul(fb).toVar()
         const flow = fb2.mul(fb2).mul(fb2)

@@ -770,8 +770,12 @@ export const ventsPass: TerrainPass = {
  */
 type RiverPoint = { x: number; y: number; z: number }
 /** Scratch direction output for zero-alloc riverStripAt joint calculations. */
-let stretchX = 0
-let stretchZ = 0
+/**
+ * stretchDirection's result (x, z). A typed array, not two module-level `let`s: V8 boxes a double
+ * written to a module variable, so every write allocated, and lavaSurfaceAt (through
+ * riverStripAt) runs over a thousand times a frame. Same values, nothing allocated.
+ */
+const stretch = new Float64Array(2)
 /** Unit direction of the first stretch of `pts` with length from point `i` on, stepping by `step` (1 or -1). */
 function stretchDirection(pts: readonly RiverPoint[], i: number, step: 1 | -1): boolean {
   for (let k = i; k >= 0 && k + 1 < pts.length; k += step) {
@@ -779,8 +783,8 @@ function stretchDirection(pts: readonly RiverPoint[], i: number, step: 1 | -1): 
     const l2 = dx * dx + dz * dz
     if (l2 > 1e-18) {
       const inv = 1 / Math.sqrt(l2)
-      stretchX = dx * inv
-      stretchZ = dz * inv
+      stretch[0] = dx * inv
+      stretch[1] = dz * inv
       return true
     }
   }
@@ -810,12 +814,12 @@ export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number
     if (across >= best) continue
     let nax = ux, naz = uz
     if (i > 0 && stretchDirection(pts, i - 1, -1)) {
-      const bx = stretchX + ux, bz = stretchZ + uz, bl2 = bx * bx + bz * bz
+      const bx = stretch[0] + ux, bz = stretch[1] + uz, bl2 = bx * bx + bz * bz
       if (bl2 > 1e-12) { const inv = 1 / Math.sqrt(bl2); nax = bx * inv; naz = bz * inv }
     }
     let ncx = ux, ncz = uz
     if (stretchDirection(pts, i + 1, 1)) {
-      const bx = ux + stretchX, bz = uz + stretchZ, bl2 = bx * bx + bz * bz
+      const bx = ux + stretch[0], bz = uz + stretch[1], bl2 = bx * bx + bz * bz
       if (bl2 > 1e-12) { const inv = 1 / Math.sqrt(bl2); ncx = bx * inv; ncz = bz * inv }
     }
     // A centimetre of slack, for drawn vertices stored as 32 bit floats.

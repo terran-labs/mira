@@ -428,15 +428,19 @@ const chopLostBase = uniform(chopLostBaseVec).setGroup(renderGroup).onRenderUpda
 export const WATER_BODY_SUN = 0.5
 
 export function createWaterSurface(mode: WaterMode): WaterSurface {
-  const level = uniform(0)
+  // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
+  // it, and update() writes them once a frame. In the shared render group they are uploaded once
+  // per pass; in the default per-object group every water mesh re-uploaded its own copy of the
+  // moving wave phases in every pass.
+  const level = uniform(0).setGroup(renderGroup)
   // Wave i: (kx, kz, phase, geometric amplitude) and precomputed (shadeAmp, k, 2*PI / max(k, 1e-4)).
-  const wave = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector4()))
-  const waveMeta = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector3(0, 0, Math.PI * 2 / 1e-4)))
+  const wave = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector4()).setGroup(renderGroup))
+  const waveMeta = Array.from({ length: WAVE_COUNT }, () => uniform(new THREE.Vector3(0, 0, Math.PI * 2 / 1e-4)).setGroup(renderGroup))
   /** Depth over which waves grow from nothing to full: a tenth of the dominant wavelength. */
-  const shoalDepth = uniform(6)
-  const invShoalDepth = uniform(1 / 6)
-  const shoalFloor = uniform(0)
-  const invShoalLip = uniform(1000)
+  const shoalDepth = uniform(6).setGroup(renderGroup)
+  const invShoalDepth = uniform(1 / 6).setGroup(renderGroup)
+  const shoalFloor = uniform(0).setGroup(renderGroup)
+  const invShoalLip = uniform(1000).setGroup(renderGroup)
   /** The shader's twin of `shoal()`. */
   const shoalNode = (d: THREE.Node<'float'>) => {
     const dv = d.toVar()
@@ -444,8 +448,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   let source: WaveSource | null = null
   /** Total geometric amplitude, for normalising crest height. */
-  const ampTotal = uniform(0)
-  const invAmpTotal = uniform(1000)
+  const ampTotal = uniform(0).setGroup(renderGroup)
+  const invAmpTotal = uniform(1000).setGroup(renderGroup)
 
   const shallowColour = uniform(new THREE.Color(SHALLOW))
   const deepColour = uniform(new THREE.Color(DEEP))
@@ -999,7 +1003,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // land lies clear water over the bed.
   // Guard lapping sin() behind above-water shoreline depth / foam band so >95% of open ocean and underside pixels skip it.
   const lap = (mode === 'river'
-    ? sin(time.mul(0.8).add(breakup.mul(9)))
+    ? float(0)
     : Fn(() => {
       const l = float(0).toVar()
       If(faceDirection.greaterThan(0).and(depth.lessThan(shoreFade.add(0.05)).or(nearShoreBand)), () => {
@@ -1057,18 +1061,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const shoreShallowFoam = Fn(() => {
       const f = float(0).toVar()
       const d = depth.toVar()
-      If(faceDirection.greaterThan(0).and(d.lessThan(3.5)).and(d.greaterThan(0)), () => {
+      // Both spill (hermite(breakup, 0.3, ...)) and roll (hermite(breakup, 0.35, ...)) vanish for breakup <= 0.3.
+      If(faceDirection.greaterThan(0).and(d.lessThan(3.5)).and(d.greaterThan(0)).and(breakup.greaterThan(0.3)), () => {
         const spill = hermite(crestN, 0.35, 2.5)
           .mul(invHermite(d, 1.2, 1 / 2.3))
           .mul(hermite(d, 0.3, 1 / 0.6))
           .mul(hermite(breakup, 0.3, 2.5))
           .mul(float(0.55).add(seaWindStrength.mul(0.35))).toVar()
         f.assign(spill)
-        If(d.lessThan(2.6), () => {
+        If(d.lessThan(2.6).and(breakup.greaterThan(0.35)), () => {
           const warp = mx_noise_float(vec3(p.x.mul(0.045).add(seaSeedOffset.x), p.z.mul(0.045).add(seaSeedOffset.y), seaDrift.mul(0.2))).mul(0.9)
-          const lines = hermite(sin(d.add(warp).mul(1.7).add(seaFoamPhase.y)).mul(0.5).add(0.5), 0.88, 1 / 0.11)
-          const roll = lines.mul(invHermite(d, 0.5, 1 / 2.1)).mul(hermite(toShore, 0, invShoreRoll)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
-          f.assign(max(spill, roll))
+          // sin(a)*0.5 + 0.5 over [0.88, 0.99] === sin(a) over [0.76, 0.98].
+          const lines = hermite(sin(d.add(warp).mul(1.7).add(seaFoamPhase.y)), 0.76, 1 / 0.22).toVar()
+          If(lines.greaterThan(0.001), () => {
+            const roll = lines.mul(invHermite(d, 0.5, 1 / 2.1)).mul(hermite(toShore, 0, invShoreRoll)).mul(hermite(breakup, 0.35, 2.5)).mul(float(0.35).add(seaWindStrength.mul(0.45)))
+            f.assign(max(spill, roll))
+          })
         })
       })
       return f
@@ -1100,21 +1108,29 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     // Where water breaks. A change of slope along the river: lips, steps, the foot of a fall.
     // A steep chute, the steeper the whiter: a fall (more than one in one) is nearly all white.
     // Shallow fast water, a little: the Froude number v / sqrt(g d) well past 1, where it tears.
-    const froude = flowSpeed.mul(inverseSqrt(max(depth, 0.05).mul(9.81)))
-    const breaking = max(max(churn, hermite(steep, 0.3, 1.25).mul(0.85)), hermite(froude, 2, 0.5).mul(hermite(depth, 0.15, 1 / 0.45)).mul(0.3))
     const white = Fn(() => {
       const w = float(0).toVar()
       // Still water does not break: the white goes as the river settles.
-      const brk = breaking.mul(float(1).sub(settle)).toVar()
+      // Defer froude inverseSqrt and breaking Hermites until the river is actually flowing and above 5 cm deep.
       const d = depth.toVar()
-      If(faceDirection.greaterThan(0).and(brk.greaterThan(0.002)).and(d.greaterThan(0.05)), () => {
-        const ridge = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); const r2 = r.mul(r).toVar(); return r2.mul(r2) }
-        const along = uv().y.sub(time.mul(flowSpeed)).toVar()
-        const lace = max(
-          ridge(mx_noise_float(vec3(uv().x.mul(1.2), along.mul(0.08), drift.mul(0.3)))),
-          ridge(mx_noise_float(vec3(uv().x.mul(3.3), along.mul(0.2).sub(time.mul(0.3)), drift.mul(0.5).add(9)))).mul(0.85),
-        )
-        w.assign(smoothstep(float(0.62).sub(brk.mul(0.5)), float(0.85).sub(brk.mul(0.35)), lace).mul(brk.min(1)).mul(hermite(d, 0.05, 4)))
+      If(faceDirection.greaterThan(0).and(settle.lessThan(0.998)).and(d.greaterThan(0.05)), () => {
+        const froude = flowSpeed.mul(inverseSqrt(d.mul(9.81)))
+        const breaking = max(max(churn, hermite(steep, 0.3, 1.25).mul(0.85)), hermite(froude, 2, 0.5).mul(hermite(d, 0.15, 1 / 0.45)).mul(0.3))
+        const brk = breaking.mul(float(1).sub(settle)).toVar()
+        If(brk.greaterThan(0.002), () => {
+          const ridge = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); const r2 = r.mul(r).toVar(); return r2.mul(r2) }
+          const along = uv().y.sub(time.mul(flowSpeed)).toVar()
+          const lace = max(
+            ridge(mx_noise_float(vec3(uv().x.mul(1.2), along.mul(0.08), drift.mul(0.3)))),
+            ridge(mx_noise_float(vec3(uv().x.mul(3.3), along.mul(0.2).sub(time.mul(0.3)), drift.mul(0.5).add(9)))).mul(0.85),
+          ).toVar()
+          const laceLo = float(0.62).sub(brk.mul(0.5)).toVar()
+          If(lace.greaterThan(laceLo), () => {
+            const dFade = float(1).toVar()
+            If(d.lessThan(0.3), () => { dFade.assign(hermite(d, 0.05, 4)) })
+            w.assign(smoothstep(laceLo, float(0.85).sub(brk.mul(0.35)), lace).mul(brk.min(1)).mul(dFade))
+          })
+        })
       })
       return w
     })()
@@ -1185,7 +1201,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     return out
   })().toVar()
   material.colorNode = Fn(() => {
-    const out = vec3(0).toVar()
+    // Anchor shared wave/foam/lighting vars at top-level flow before any faceDirection branch so
+    // colorNode, opacityNode, normalNode, roughnessNode, emissiveNode, and refractThrough reuse one
+    // evaluation instead of re-emitting swellSum/windDetail inside each channel's If() block.
+    const anchor = upNormal.x.add(lost).add(crestN).add(foam).add(shoreClear).add(rx).mul(0)
+    const out = vec3(anchor, anchor, anchor).toVar()
     // The water takes no cast shadows, so the sun's light on its body cannot be shaded on its
     // own. A cloud's shadow takes WATER_BODY_SUN of its shade off the body's colour instead: the
     // share of the body's light that is the sun's by day (weather/cloudShadow.ts).
@@ -1200,19 +1220,30 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     // sunDir is already unit-length on CPU; also skip underwater back-face pixels completely.
     If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
       const viewDir = toCam.mul(invDist).toVar()
-      const H = normalize(sunDir.add(viewDir).add(vec3(0, 1e-4, 0))).toVar()
-      const viewHoriz = normalize(vec2(viewDir.x.add(1e-4), viewDir.z.add(1e-5))).toVar()
-      // 90-degree horizontal rotation of unit 2D viewHoriz: crossAlign = |H.z * viewHoriz.x - H.x * viewHoriz.y|.
-      const crossAlign = abs(H.z.mul(viewHoriz.x).sub(H.x.mul(viewHoriz.y))).toVar()
+      const hRaw = sunDir.add(viewDir).add(vec3(0, 1e-4, 0)).toVar()
+      const vhX = viewDir.x.add(1e-4).toVar(), vhZ = viewDir.z.add(1e-5).toVar()
+      // Exact squared-norm test: |H.z * viewHoriz.x - H.x * viewHoriz.y| < crossWidth
+      // iff |hRaw.z * vhX - hRaw.x * vhZ|^2 < crossWidth^2 * |hRaw|^2 * |vh|^2.
+      // Skips both normalize() inverseSqrts on >90% of daytime ocean pixels outside the glitter column.
+      const crossNum = abs(hRaw.z.mul(vhX).sub(hRaw.x.mul(vhZ))).toVar()
+      const hRawSq = max(hRaw.dot(hRaw), float(1e-12)).toVar()
+      const vhSq = max(vhX.mul(vhX).add(vhZ.mul(vhZ)), float(1e-12)).toVar()
       const crossWidth = float(0.045).add(foam.mul(0.03)).toVar()
-      If(crossAlign.lessThan(crossWidth), () => {
-        const glintFade = invHermite(dist, 220, 1 / 730).toVar()
+      If(crossNum.mul(crossNum).lessThan(crossWidth.mul(crossWidth).mul(hRawSq).mul(vhSq)), () => {
+        const invH = inverseSqrt(hRawSq).toVar()
+        const H = hRaw.mul(invH).toVar()
         const gWave1 = mx_noise_float(vec3(p.x.mul(0.45).add(time.mul(0.55)), p.z.mul(0.45).sub(time.mul(0.4)), time.mul(0.25))).toVar()
         const gWave2 = mx_noise_float(vec3(p.x.mul(1.9).sub(time.mul(0.7)), p.z.mul(1.9).add(time.mul(0.6)), time.mul(0.35))).toVar()
-        const facetNormal = normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade))))
+        const facetNormal = vec3(upNormal).toVar()
+        If(dist.lessThan(950), () => {
+          const glintFade = float(1).toVar()
+          If(dist.greaterThan(220), () => { glintFade.assign(invHermite(dist, 220, 1 / 730)) })
+          facetNormal.assign(normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade)))))
+        })
         const hDotN = max(H.dot(facetNormal), float(0)).toVar()
         If(hDotN.greaterThan(0.001), () => {
-          const crossLobe = float(1).sub(smoothstep(float(0), crossWidth, crossAlign))
+          const tCross = crossNum.mul(invH).mul(inverseSqrt(vhSq)).div(crossWidth).clamp(0, 1).toVar()
+          const crossLobe = float(1).sub(tCross.mul(tCross).mul(float(3).sub(tCross.mul(2))))
           const alongLobe = hDotN.pow(sunPathParams.y)
           const sparkleNoise = gWave1.add(gWave2).mul(0.25).add(0.5).clamp(0, 1).toVar()
           const sp2 = sparkleNoise.mul(sparkleNoise).toVar()

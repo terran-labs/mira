@@ -25,7 +25,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, diffuseColor, float, normalView, positionViewDirection, texture, uniform, vec2, vec3,
+  Fn, If, diffuseColor, float, normalView, positionViewDirection, renderGroup, texture, uniform, vec2, vec3,
 } from 'three/tsl'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
 
@@ -157,7 +157,13 @@ const clumpShadeFn = Fn(([height, density]: [N, N]) => {
   const out = float(1).toVar()
   // Shade sits only above the root (height > 0) and below CLUMP_SHADE_TOP (0.3 m) in dense growth.
   If(height.greaterThan(0.0001).and(height.lessThan(CLUMP_SHADE_TOP)).and(density.greaterThan(0.001)).and(blendU.z.greaterThan(0.001)), () => {
-    const bump = hermite(height, 0, 1 / CLUMP_SHADE_AT).mul(invHermite(height, CLUMP_SHADE_TOP, 1 / (CLUMP_SHADE_TOP - CLUMP_SHADE_AT)))
+    // Rise [0, CLUMP_SHADE_AT] and fall [CLUMP_SHADE_AT, CLUMP_SHADE_TOP] never overlap: evaluate only the active Hermite.
+    const bump = float(0).toVar()
+    If(height.lessThan(CLUMP_SHADE_AT), () => {
+      bump.assign(hermite(height, 0, 1 / CLUMP_SHADE_AT))
+    }).Else(() => {
+      bump.assign(invHermite(height, CLUMP_SHADE_TOP, 1 / (CLUMP_SHADE_TOP - CLUMP_SHADE_AT)))
+    })
     out.assign(float(1).sub(density.mul(blendU.z).mul(CLUMP_SHADE).min(0.9).mul(bump)))
   })
   return out
@@ -166,9 +172,17 @@ const clumpShadeFn = Fn(([height, density]: [N, N]) => {
 /** `clumpShade` in a shader: `density` already carries how near the camera the growth is. */
 export const clumpShadeNode = (height: N, density: N): N => clumpShadeFn(height, density)
 
+const seatDropFn = Fn(([offX, offZ, n]: [N, N, N]) => {
+  const out = float(0).toVar()
+  // Uniform guard skips slope dot product and division on 100% of grass/seabed vertices when vegBlend is off.
+  If(seatU.x.greaterThan(0.5), () => {
+    out.assign(offX.mul(n.x).add(offZ.mul(n.z)).div(n.y.max(0.5)).negate().sub(seatU.y))
+  })
+  return out
+})
+
 /** `seatDrop` in a shader, for a vertex `off` (x, z) from a foot whose ground normal is `n`. */
-export const seatDropNode = (offX: N, offZ: N, n: N): N =>
-  offX.mul(n.x).add(offZ.mul(n.z)).div(n.y.max(0.5)).mul(seatU.x).negate().sub(seatU.y)
+export const seatDropNode = (offX: N, offZ: N, n: N): N => seatDropFn(offX, offZ, n)
 
 // ---------------------------------------------------------------------------------------
 // The shade on the ground at the foot of a plant
@@ -196,7 +210,9 @@ for (let i = 0; i <= PUDDLE_LUT_STEPS; i++) {
 }
 
 /** x: how deep the shade is (0 while off, or while nothing has been drawn), yz: the map's centre in the world. */
-const puddleU = uniform(new THREE.Vector3(0, 1e9, 1e9))
+// Shared render group, not the per-object default: the puddle map's centre moves with the camera
+// and is read by every groundcover and terrain mesh, each of which re-uploaded its own copy per pass.
+const puddleU = uniform(new THREE.Vector3(0, 1e9, 1e9)).setGroup(renderGroup)
 
 /**
  * A map of the shade plants leave on the ground round the camera, one byte a texel. It is
@@ -348,7 +364,8 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
       // Uniform guard skips per-light tip backlight math across the whole warp when disabled.
       If(blendU.w.greaterThan(0.001), () => {
         const w = tip.mul(blendU.w).toVar()
-        If(w.greaterThan(0.001), () => {
+        // Skip both dot()s and cubic backlight when tip weight is zero or the light is dark/out-of-range (e.g. daytime headlights).
+        If(w.greaterThan(0.001).and(lightColor.r.add(lightColor.g).add(lightColor.b).greaterThan(1e-5)), () => {
           const nl = normalView.dot(lightDirection).toVar()
           const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
           const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()

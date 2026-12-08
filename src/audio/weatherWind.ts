@@ -24,7 +24,7 @@ import { addThermalWindAtListener } from '../world/weather/wind'
 import type * as THREE from 'three/webgpu'
 import { atmosphereValue } from '../world/weather/params'
 import { FULL_STRENGTH, windDrift } from '../world/weather/wind'
-import { seamlessBuffer, unit } from './Engine'
+import { IdlePlug, seamlessBuffer, unit } from './Engine'
 import { airGain } from './atmoAcoustics'
 import { AirLevel } from './airLevel'
 import { windVolume } from './params'
@@ -89,6 +89,7 @@ export class WeatherWind {
   private readonly whistleGain: GainNode
   private readonly pan: StereoPannerNode
   private readonly level: GainNode
+  private readonly outputPlug: IdlePlug
   private readonly last = { x: 0, y: 0, z: 0, t: -1 }
   private readonly velocity = { x: 0, y: 0, z: 0 }
   private readonly wind = { x: 0, y: 0, z: 0 }
@@ -117,7 +118,8 @@ export class WeatherWind {
     this.level = own(context.createGain()); this.level.gain.value = 0
     this.source.connect(this.body).connect(bodyGain).connect(this.pan)
     this.source.connect(this.whistle).connect(this.whistleGain).connect(this.pan)
-    this.pan.connect(this.level).connect(output)
+    this.pan.connect(this.level)
+    this.outputPlug = new IdlePlug(this.level, output, 1.25)
     this.source.start()
     // Both filters are glided by update(); computed once per quantum (kRate.ts).
     kRate(this.body.frequency, this.body.Q, this.whistle.frequency, this.whistle.Q)
@@ -154,6 +156,7 @@ export class WeatherWind {
     const air = density ?? (atmoLive.on ? atmoLive.air : atmosphereValue())
     const voice = windVoice(this.airspeed, air, this.voiceScratch, density !== undefined)
     const levelTarget = enabled ? voice.level * windVolume.value : 0
+    this.outputPlug.step(levelTarget, now)
     const airUnit = density === undefined ? unit(air) : airGain(air)
     this.airLevel.update(this.level.gain, levelTarget, now, .25, density !== undefined && airUnit === 0)
     // Skip filter/whistle/pan AudioParam updates when wind voice is silent.

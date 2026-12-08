@@ -99,13 +99,56 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
 
   const field = new Float32Array(nx * ny * nz)
   const sample: HoodSample = { value: 0, skin: 0, vault: 0 }
+  const invArchH = 1 / c.archHeight
+  const wallBase = c.wallThick * 0.55
+  const thickSpan = c.roofThick - wallBase
+  const rear = -c.depthBack * 0.45
+  const sliceStride = ny * nx
   for (let k = 0; k < nz; k++) {
     const lz = z0 + k * VOXEL
+    const behind = lz < rear ? rear - lz : 0
+    const behind2 = behind * behind
+    const half = c.halfWidth * (0.9 + 0.12 * smoothstep(0, c.depthFront, lz))
+    const invHalf2 = 1 / (half * half)
+    const archScale = Math.min(half, c.archHeight)
+    const frontCap = c.depthFront + 0.6 - lz
+    const back = lz + c.depthBack + 3.5
+    const edgeZ = lz - z0
+    const lz16 = lz * 0.16 - 3, lz60 = lz * 0.6
+    const kBase = k * sliceStride
     for (let i = 0; i < nx; i++) {
       const lx = x0 + i * VOXEL
       const hill = sampler.heightAt(worldX(lx, lz), worldZ(lx, lz)) - c.y
-      const edge = Math.min(lx - x0, x1 - lx, lz - z0)
-      for (let j = 0; j < ny; j++) field[(k * ny + j) * nx + i] = hoodField(c, lx, lz, y0 + j * VOXEL, hill, edge, sample).value
+      const edgeX = lx - x0 < x1 - lx ? lx - x0 : x1 - lx
+      const edge = edgeX < edgeZ ? edgeX : edgeZ
+      const edgeSink = 6 * (1 - smoothstep(0, 4, edge))
+      const across2 = lx * lx + behind2
+      const acrossNorm2 = across2 * invHalf2
+      const vaultBelow = Math.sqrt(across2) - half
+      const lx16 = lx * 0.16 + 5, lx60 = lx * 0.6
+      let fi = kBase + i
+      for (let j = 0; j < ny; j++, fi += nx) {
+        const y = y0 + j * VOXEL
+        const ground = hill - y
+        let vault: number
+        if (y >= 0) {
+          const ey = y * invArchH
+          vault = (Math.sqrt(acrossNorm2 + ey * ey) - 1) * archScale
+        } else {
+          vault = vaultBelow
+        }
+        const up = y <= 0 ? 0 : y >= c.archHeight ? 1 : y * invArchH
+        const thick = wallBase + thickSpan * up
+        let shell = smoothMin(thick - vault, frontCap, 1.2)
+        if (back < shell) shell = back
+        shell -= edgeSink
+        let relief = 0
+        if (shell > -JOIN - 1 && vault > -3 && vault < thick + JOIN + 1) {
+          relief = 0.55 * fbm3(lx16, y * 0.2, lz16, c.seed, 3) + 0.14 * noise3(lx60, y * 0.6, lz60, c.seed + 71)
+        }
+        const body = smoothMax(ground, shell + relief, JOIN)
+        field[fi] = smoothMin(body, vault + 0.7 * relief, 0.9)
+      }
     }
   }
   const net = surfaceNets(field, nx, ny, nz)
@@ -115,9 +158,11 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
   const vol = new Float32Array(count), skin = new Float32Array(count), light = new Float32Array(count), glow = new Float32Array(count)
   const grad = { x: 0, y: 0, z: 0 }
   const cellSize = data.cell
+  const inv2Cell = 0.5 / cellSize
   let joinGap = -Infinity
   for (let v = 0; v < count; v++) {
-    const gx = net.positions[v * 3], gy = net.positions[v * 3 + 1], gz = net.positions[v * 3 + 2]
+    const v3 = v * 3
+    const gx = net.positions[v3], gy = net.positions[v3 + 1], gz = net.positions[v3 + 2]
     const lx = x0 + gx * VOXEL, lz = z0 + gz * VOXEL
     let y = y0 + gy * VOXEL
     const wx = worldX(lx, lz), wz = worldZ(lx, lz)
@@ -128,20 +173,20 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
     let nX = -(grad.x * c.dirZ + grad.z * c.dirX), nY = -grad.y, nZ = -(-grad.x * c.dirX + grad.z * c.dirZ)
     if (s.skin > 0) {
       // The terrain's own vertex normal here: central differences, as terrain/mesh.ts takes them.
-      const dx = (sampler.heightAt(wx + cellSize, wz) - sampler.heightAt(wx - cellSize, wz)) / (2 * cellSize)
-      const dz = (sampler.heightAt(wx, wz + cellSize) - sampler.heightAt(wx, wz - cellSize)) / (2 * cellSize)
+      const dx = (sampler.heightAt(wx + cellSize, wz) - sampler.heightAt(wx - cellSize, wz)) * inv2Cell
+      const dz = (sampler.heightAt(wx, wz + cellSize) - sampler.heightAt(wx, wz - cellSize)) * inv2Cell
       const inv = 1 / Math.sqrt(dx * dx + 1 + dz * dz)
       nX += (-dx * inv - nX) * s.skin; nY += (inv - nY) * s.skin; nZ += (-dz * inv - nZ) * s.skin
-      const l = Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1
-      nX /= l; nY /= l; nZ /= l
+      const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
+      nX *= invL; nY *= invL; nZ *= invL
     }
     // The join: snapped onto the heightfield's own surface as the rock becomes the hill, then
     // put just under it, so the hood's edge is in the ground on any slope, a cliff face too.
     const snap = smoothstep(0.85, 1, s.skin)
     y += (ground - c.y - y) * snap - JOIN_SINK * snap
     if (s.skin > 0.999) joinGap = Math.max(joinGap, y + c.y - ground)
-    pos[v * 3] = wx - c.x; pos[v * 3 + 1] = y + c.y; pos[v * 3 + 2] = wz - c.z
-    nor[v * 3] = nX; nor[v * 3 + 1] = nY; nor[v * 3 + 2] = nZ
+    pos[v3] = wx - c.x; pos[v3 + 1] = y + c.y; pos[v3 + 2] = wz - c.z
+    nor[v3] = nX; nor[v3 + 1] = nY; nor[v3 + 2] = nZ
     vol[v] = sampleGrid(data, data.volcanic, wx, wz)
     skin[v] = s.skin
     // Inside the vault: darker with depth, and lit from below by a lava spring.

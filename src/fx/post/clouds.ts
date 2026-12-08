@@ -56,7 +56,8 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
       const d11 = depth.sample(tap11).level(float(0)).r.toVar()
       // Interior cloud pixels entirely over open sky have identical depth across all 5 samples:
       // all bilateral compatibility weights are 1, so the hardware bilinear sample is exact.
-      const allSky = d0.greaterThanEqual(0.99995).and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
+      const sky0 = d0.greaterThanEqual(0.99995).toVar()
+      const allSky = sky0.and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
       If(allSky, () => {
         out.assign(quick.mul(visibility))
       }).Else(() => {
@@ -73,10 +74,23 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
           [tap11, d11, fraction.x, fraction.y],
         ]
         for (const [tap, td, wx, wy] of taps) {
-          const tapDistance = getViewPosition(tap, td, projInv).length()
-          const compatible = invHermite(abs(tapDistance.sub(distance)).mul(invDistance), 0.2, 1 / 0.15)
-          const weight = wx.mul(wy).mul(compatible).toVar()
-          sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
+          const compatible = float(0).toVar()
+          // Skip getViewPosition mat4*vec4 + length() when both centre and tap lie on open sky.
+          If(sky0.and(td.greaterThanEqual(0.99995)), () => {
+            compatible.assign(1)
+          }).Else(() => {
+            const tapDistance = getViewPosition(tap, td, projInv).length()
+            const relDiff = abs(tapDistance.sub(distance)).mul(invDistance).toVar()
+            // Skip Hermite on smooth surfaces (relDiff <= 0.05 => 1) and skip volume fetch on depth jumps (relDiff >= 0.2 => 0).
+            If(relDiff.lessThan(0.2), () => {
+              If(relDiff.greaterThan(0.05), () => { compatible.assign(invHermite(relDiff, 0.2, 1 / 0.15)) })
+                .Else(() => { compatible.assign(1) })
+            })
+          })
+          If(compatible.greaterThan(0), () => {
+            const weight = wx.mul(wy).mul(compatible).toVar()
+            sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
+          })
         }
         // The volume is premultiplied: fade its colour and opacity together so submersion
         // cannot leave a bright cloud painted over the water fog.
@@ -229,13 +243,23 @@ export function cloudVolume(
       })
       const p = vec3(horizontal.x.mul(frequency).add(drift.x), h.mul(1.2), horizontal.y.mul(frequency).add(drift.y)).toVar()
       const oct1 = noise(p, cells, invCells).mul(0.5).toVar()
+      const layerAt = () => {
+        // Rise [0, 0.15] and fall [0.65, 1.0] never overlap: skip both Hermites across the middle 50% of cloud height.
+        const l = float(1).toVar()
+        If(h.lessThan(0.15), () => { l.assign(hermite(h, 0, 1 / 0.15)) })
+          .ElseIf(h.greaterThan(0.65), () => { l.assign(invHermite(h, 1, 1 / 0.35)) })
+        return l
+      }
       If(coarse.greaterThan(0.5), () => {
         // Light-march shadow taps only need low-frequency base density (3x fewer hashes);
         // defer vertical envelope smoothsteps until the coarse field clears the threshold.
         const approx = oct1.add(0.25).toVar()
         If(approx.greaterThan(threshold), () => {
-          const layer = hermite(h, 0, 1 / 0.15).mul(invHermite(h, 1, 1 / 0.35))
-          result.assign(hermite(approx, threshold, 12.5).mul(layer).mul(density))
+          const layer = layerAt()
+          const da = approx.sub(threshold).toVar()
+          const ah = float(1).toVar()
+          If(da.lessThan(0.08), () => { ah.assign(hermite(da, 0, 12.5)) })
+          result.assign(ah.mul(layer).mul(density))
         })
       }).Else(() => {
         // Exact early-out: octaves 2 + 3 sum to at most 0.5, so empty air skips both octaves.
@@ -246,10 +270,13 @@ export function cloudVolume(
           If(oct12.add(0.2).greaterThan(threshold), () => {
             const field = oct12.add(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), cells4, invCells4).mul(0.2)).toVar()
             If(field.greaterThan(threshold), () => {
-              const layer = hermite(h, 0, 1 / 0.15).mul(invHermite(h, 1, 1 / 0.35))
+              const layer = layerAt()
               // Sparse coverage must survive integration along a long, grazing ray: a low
               // threshold can fill most of the sky even when each individual sample is sparse.
-              result.assign(hermite(field, threshold, 12.5).mul(layer).mul(density))
+              const df = field.sub(threshold).toVar()
+              const fh = float(1).toVar()
+              If(df.lessThan(0.08), () => { fh.assign(hermite(df, 0, 12.5)) })
+              result.assign(fh.mul(layer).mul(density))
             })
           })
         })
@@ -325,7 +352,14 @@ export function cloudVolume(
         const invSqrtG = inverseSqrt(gDen).toVar()
         const phase = float(0.6975).mul(invSqrtG).mul(invSqrtG).mul(invSqrtG).min(8)
         const air = source.clouds.haze
-        const band = invHermite(direction.y, SKY_HAZE_TOP, 1 / (SKY_HAZE_TOP * 0.65)).toVar()
+        const band = float(0).toVar()
+        If(direction.y.lessThan(SKY_HAZE_TOP), () => {
+          If(direction.y.greaterThan(SKY_HAZE_TOP * 0.35), () => {
+            band.assign(invHermite(direction.y, SKY_HAZE_TOP, 1 / (SKY_HAZE_TOP * 0.65)))
+          }).Else(() => {
+            band.assign(1)
+          })
+        })
         const hasHaze = (air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)).toVar()
         // Skip horizon haze colour, optical depth, and per-step exp() across the upper sky dome and airless worlds.
         const hazeColour = vec3(ambient).toVar()
@@ -351,11 +385,11 @@ export function cloudVolume(
         const sunDirect = lightHere.mul(directScale).toVar()
         const ambTerm = ambient.mul(ambWeight).mul(here.ambient).toVar()
         const hasSun = max(lightHere.r, max(lightHere.g, lightHere.b)).greaterThan(0.001).toVar()
-        const invEnd = float(1).div(end.max(1)).toVar()
+        const invEnd = air ? float(1).div(end.max(1)).toVar() : null
         const stepVec = direction.mul(step).toVar()
         const distance = start.add(jitter.mul(step)).toVar()
-        const tFrac = distance.mul(invEnd).toVar()
-        const tStep = step.mul(invEnd).toVar()
+        const tFrac = air && invEnd ? distance.mul(invEnd).toVar() : null
+        const tStep = air && invEnd ? step.mul(invEnd).toVar() : null
         const point = origin.add(direction.mul(distance)).toVar()
         Loop(marchSteps, () => {
           If(transmission.lessThan(0.01), () => { Break() })
@@ -375,8 +409,8 @@ export function cloudVolume(
             })
             const alpha = float(1).sub(exp(rho.mul(negStepK))).toVar()
             const shaded = illumination.toVar()
-            if (air) {
-              If(hasHaze, () => {
+            if (air && tFrac) {
+              If(hasHaze.and(column.greaterThan(1e-6)), () => {
                 const haze = skyHazeAmount(column, tFrac).mul(band)
                 shaded.assign(mix(illumination, hazeColour, haze))
               })
@@ -384,7 +418,7 @@ export function cloudVolume(
             radiance.addAssign(shaded.mul(alpha).mul(transmission))
             transmission.mulAssign(float(1).sub(alpha))
           })
-          tFrac.addAssign(tStep)
+          if (tFrac && tStep) tFrac.addAssign(tStep)
           point.addAssign(stepVec)
         })
       })

@@ -12,7 +12,7 @@
  * crossing or a respawn cannot fill the frame with streaks. Seam jumps and teleports are
  * caught on the CPU and skip one frame of blur entirely.
  */
-import { Fn, If, abs, dot, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, dot, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, vec2, vec3, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -61,7 +61,8 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
             // Beyond 2 * nearFade (~90% of terrain pixels), smoothstep == 1: skip sqrt and smoothstep.
             const near = float(1).toVar()
             If(distSq.lessThan(nearSq.mul(4)), () => {
-              near.assign(smoothstep(u.nearFade, u.nearFade.mul(2), distSq.sqrt()))
+              const t = distSq.sqrt().div(u.nearFade).sub(1).toVar()
+              near.assign(t.mul(t).mul(float(3).sub(t.mul(2))))
             })
             motion.assign(uvN.sub(prevUv).mul(near))
           })

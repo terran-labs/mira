@@ -402,13 +402,17 @@ function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: 
   const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0))).toVar()
   const d = float(0).toVar()
   const c3 = c3In ?? cell.mul(3).toVar()
+  const c5 = c3.add(cell.mul(2)).toVar()
   const invCell2 = invCell2In ?? float(0.5).div(cell.max(1e-5)).toVar()
   const addChop = (i: number) => {
     const length = CHOP[i][0]
     const phase = vec4Lane(i < 4 ? chopPhase0 : chopPhase1, i & 3)
     const weight = vec4Lane(i < 4 ? chopWeight0 : chopWeight1, i & 3)
     const arg = along.mul(CHOP_KX[i]).add(across.mul(CHOP_KZ[i])).add(phase).add(wx.mul(WARP[i][0])).add(wz.mul(WARP[i][1]))
-    d.addAssign(sin(arg).mul(CHOP_SCALED_A[i]).mul(weight).mul(hermite(float(length), c3, invCell2)))
+    const term = sin(arg).mul(CHOP_SCALED_A[i]).mul(weight).toVar()
+    // Fine inner sea rings satisfy 5 * cell <= length: fade == 1, skipping Hermite.
+    If(float(length).lessThan(c5), () => { term.mulAssign(hermite(float(length), c3, invCell2)) })
+    d.addAssign(term)
   }
   // CHOP_DETAIL_INDICES is sorted descending by wavelength, and detailHeight already guarantees
   // cell < CHOP[0][0] / 3 (c3 < length[0]). Nest monotonic guards so coarse rings skip shorter waves.

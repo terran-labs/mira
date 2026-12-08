@@ -59,7 +59,9 @@ export function createCaveRock(look: TerrainMaterial): CaveRock {
   })()
   material.roughnessNode = Fn(() => {
     const out = float(0.92).toVar()
-    If(inside.greaterThan(0.001), () => {
+    If(inside.greaterThanEqual(0.999), () => {
+      out.assign(stone.roughness)
+    }).ElseIf(inside.greaterThan(0.001), () => {
       out.assign(mix(float(0.92), stone.roughness, inside))
     })
     return out

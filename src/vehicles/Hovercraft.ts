@@ -197,6 +197,8 @@ export function padForce(gap: number, rate = 0, scale = 1): number {
  */
 export const HOVER_DESIGN = LOWWING_SPEC
 
+const TARGET_NORMAL_Y_RATIO = 0.55 / Math.sqrt(1 - 0.55 * 0.55)
+
 export class Hovercraft extends Vehicle {
   readonly kind = 'hovercraft' as const
   readonly camOffset = 2
@@ -212,6 +214,8 @@ export class Hovercraft extends Vehicle {
   private comHeight = NaN
   private lastMass = NaN
   private cachedMass = 12
+  private lastGravity = NaN
+  private cachedRootScale = 1
   private lastBounce = NaN
   private readonly subPhysics = new SubPhysics()
   private remoteWasSub = false
@@ -484,7 +488,9 @@ export class Hovercraft extends Vehicle {
     const right=this.right.set(1-(yy+zz),xy+wz,xz-wy)
     const v=this.v.copy(this.stepPreReady ? this.liquidState.preV : b.linvel())
     const w=this.w.copy(this.stepPreReady ? this.liquidState.preW : b.angvel())
-    const g=Math.max(.01,-this.game.world.gravity.y),scale=g*(1/9.81),rootScale=Math.sqrt(scale)
+    const g=Math.max(.01,-this.game.world.gravity.y),scale=g*(1/9.81)
+    if (g !== this.lastGravity) { this.lastGravity = g; this.cachedRootScale = Math.sqrt(scale) }
+    const rootScale = this.cachedRootScale
     let pressedSpecial = this.input.special !== this.lastSpecial
     this.lastSpecial = this.input.special
     if (hoverSubMode.value) {
@@ -628,8 +634,15 @@ export class Hovercraft extends Vehicle {
         tImpact = Math.min(maxLook, (v.y + Math.sqrt(v.y * v.y + 2 * g * altL)) / g)
       }
       lx = pos.x + v.x * tImpact; lz = pos.z + v.z * tImpact
-      const proximity=THREE.MathUtils.smoothstep(lead-tImpact,0,lead*(stunt ? .18 : .75))
-      const downBlend=THREE.MathUtils.smoothstep(-v.y,1.5*rootScale,5*rootScale)
+      const proxSpan=lead*(stunt ? .18 : .75)
+      const proxRaw=lead-tImpact
+      let proximity=0
+      if(proxRaw>=proxSpan)proximity=1
+      else if(proxRaw>0){const u=proxRaw/proxSpan;proximity=u*u*(3-2*u)}
+      const dv=-v.y,dLo=1.5*rootScale,dHi=5*rootScale
+      let downBlend=0
+      if(dv>=dHi)downBlend=1
+      else if(dv>dLo){const u=(dv-dLo)/(dHi-dLo);downBlend=u*u*(3-2*u)}
       levelEngage=proximity*downBlend*hoverLandingAssist.value
       if(levelEngage>0){
         this.verticalGap(lx,pos.y,lz,this.targetNormal)
@@ -638,7 +651,7 @@ export class Hovercraft extends Vehicle {
         if(this.targetNormal.y<.55){
           const horiz=Math.sqrt(this.targetNormal.x*this.targetNormal.x+this.targetNormal.z*this.targetNormal.z)
           if(horiz<1e-4)this.targetNormal.set(0,1,0)
-          else{this.targetNormal.y=horiz*(.55/Math.sqrt(1-.55*.55));this.targetNormal.normalize()}
+          else{this.targetNormal.y=horiz*TARGET_NORMAL_Y_RATIO;this.targetNormal.normalize()}
         }
         const dot=THREE.MathUtils.clamp(up.dot(this.targetNormal),-1,1)
         alignAngle=Math.acos(dot)
@@ -657,7 +670,12 @@ export class Hovercraft extends Vehicle {
     const slip=v.dot(right)
     if(total>0&&hoverGrip.value>0){
       const grip=THREE.MathUtils.clamp(-slip*mass*hoverGrip.value,-hoverGripLimit.value*total,hoverGripLimit.value*total)
-      const brakeSteer=this.input.brakes?THREE.MathUtils.smoothstep(Math.abs(this.input.x),.05,1):0
+      let brakeSteer=0
+      if(this.input.brakes){
+        const ax=Math.abs(this.input.x)
+        if(ax>=1)brakeSteer=1
+        else if(ax>.05){const u=(ax-.05)*(1/.95);brakeSteer=u*u*(3-2*u)}
+      }
       const gScale=grip*THREE.MathUtils.lerp(1,hoverBrakeGripScale.value,brakeSteer)
       sumFx+=right.x*gScale;sumFy+=right.y*gScale;sumFz+=right.z*gScale
     }
@@ -668,9 +686,12 @@ export class Hovercraft extends Vehicle {
     const speedSq=v.x*v.x+v.y*v.y+v.z*v.z
     const speed=speedSq>0?Math.sqrt(speedSq):0
     // Stay stable over short crests. Clearance opens up stunt authority over a cliff.
-    const freeAir = stunt
-      ? THREE.MathUtils.smoothstep(alt, 3, 6) * (1 - Math.min(1, levelEngage))
-      : 0
+    let freeAir = 0
+    if (stunt && alt > 3 && levelEngage < 1) {
+      let fa = 1
+      if (alt < 6) { const u = (alt - 3) * (1 / 3); fa = u * u * (3 - 2 * u) }
+      freeAir = fa * (1 - levelEngage)
+    }
     const finArm=(1-.9*freeAir)*hoverFinArm.value*Math.max(0,1-Math.min(1,levelEngage))
     if(speed>0){
       const dk=-hoverDragCoefficient()*scale*speed
@@ -727,22 +748,27 @@ export class Hovercraft extends Vehicle {
     let pitchT=-pitchRate*damper*I.x
     let rollT=-rollRate*damper*I.z
     // The lean into a turn (issue 409). Off (both settings 0) this adds nothing at all.
-    if((hoverTurnBank.value>0||hoverBrakeTurnBank.value>0)&&total>0){
-      // Only on its cushion, near level and not while the landing assist has the hull.
-      const hold=cushion*THREE.MathUtils.smoothstep(up.y,.6,.85)*Math.max(0,1-Math.min(1,levelEngage))*(1-freeAir)
-      if(hold>0){
+    if((hoverTurnBank.value>0||hoverBrakeTurnBank.value>0)&&total>0&&up.y>.6&&levelEngage<1&&freeAir<1){
+      // Only while the driver is turning (the stick is over, or the brakes are held) and a lean is
+      // asked for: skip bank target, Hermite, and Math.asin when driving straight.
+      const turning=this.input.brakes?1:Math.min(1,Math.abs(this.input.x)*(1/.15))
+      if(turning>0){
         const rate=Math.max(1e-3,hoverTurnRate.value*Math.PI/180)
         const want=hoverBankTarget(this.input.x,-w.dot(up)/rate,this.input.brakes,hoverTurnBank.value,hoverBrakeTurnBank.value,hoverBrakeTurnBoost.value)*THREE.MathUtils.DEG2RAD
-        // The bank it has, from the ground under the pads: right side down is positive.
-        const has=-Math.asin(THREE.MathUtils.clamp(right.dot(avgNormal),-1,1))
-        let accel=THREE.MathUtils.clamp(BANK_STIFFNESS*(want-has)-BANK_DAMPING*rollRate,-BANK_ACCEL_MOST,BANK_ACCEL_MOST)
-        if(Math.abs(has)>BANK_STOP&&accel*has>0)accel=0
-        // Only while the driver is turning (the stick is over, or the brakes are held) and a lean is
-        // asked for. Driving straight the spring is silent, however the ground swings the nose, so
-        // the hull keeps its own rocking over rough ground and levels on its pads as it always has.
-        const turning=this.input.brakes?1:Math.min(1,Math.abs(this.input.x)/.15)
         const asked=Math.min(1,Math.abs(want)/BANK_ASKED)*turning
-        rollT+=accel*hold*asked*I.z
+        if(asked>0){
+          let upH=1
+          if(up.y<.85){const u=(up.y-.6)*4;upH=u*u*(3-2*u)}
+          const hold=cushion*upH*(1-levelEngage)*(1-freeAir)
+          if(hold>0){
+            // The bank it has, from the ground under the pads: right side down is positive.
+            const rn=right.dot(avgNormal)
+            const has=-Math.asin(rn<-1?-1:rn>1?1:rn)
+            let accel=THREE.MathUtils.clamp(BANK_STIFFNESS*(want-has)-BANK_DAMPING*rollRate,-BANK_ACCEL_MOST,BANK_ACCEL_MOST)
+            if(Math.abs(has)>BANK_STOP&&accel*has>0)accel=0
+            rollT+=accel*hold*asked*I.z
+          }
+        }
       }
     }
     if (freeAir > 0) {
@@ -751,8 +777,9 @@ export class Hovercraft extends Vehicle {
       pitchT += (pitch-pitchRate) * Math.abs(this.input.y) * 8 * freeAir * I.x
       rollT += (roll-rollRate) * Math.abs(this.input.x) * 8 * freeAir * I.z
     }
-    if(grounded===0&&hoverAirPitchGuard.value>0&&up.y>.2){
-      const lowAir=(1-freeAir)*(1-THREE.MathUtils.smoothstep(alt,9,15))
+    if(grounded===0&&hoverAirPitchGuard.value>0&&up.y>.2&&alt<15&&freeAir<1){
+      let lowAir=1-freeAir
+      if(alt>9){const u=(alt-9)*(1/6);lowAir*=1-u*u*(3-2*u)}
       if(lowAir>0){
         const guardScale=hoverAirPitchGuard.value*lowAir*I.x
         if(pitchRate<0)pitchT+=-pitchRate*3.8*guardScale

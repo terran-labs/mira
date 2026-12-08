@@ -417,7 +417,8 @@ export class Mind {
       for (let i = 0; i < others.length; i++) {
         const other = others[i]
         if (other === this.vehicle || !other.body.isValid()) continue
-        const p = other.body.translation()
+        // Another vehicle, read through its snapshot (bodyState.ts): each bot reads every one each step.
+        const p = other.state.translation()
         if (Math.abs(p.y - here.y) >= 20) continue
         const ox = wrap ? nearestImage(p.x, here.x, wrap) : p.x
         const oz = wrap ? nearestImage(p.z, here.z, wrap) : p.z
@@ -695,7 +696,7 @@ export class Mind {
     for (let i = 0; i < others.length; i++) {
       const other = others[i]
       if (other === this.vehicle || !other.body.isValid()) continue
-      const p = other.body.translation(), v = other.body.linvel()
+      const p = other.state.translation(), v = other.state.linvel()
       if (v.x * v.x + v.z * v.z < 9) continue
       const px = wrap ? nearestImage(p.x, here.x, wrap) : p.x
       const pz = wrap ? nearestImage(p.z, here.z, wrap) : p.z
@@ -860,9 +861,9 @@ export class Mind {
     for (let i = 0; i < others.length; i++) {
       const other = others[i]
       if (other === this.vehicle || other === a.leader || !other.body.isValid()) continue
-      const v = other.body.linvel()
+      const v = other.state.linvel()
       if (v.x * v.x + v.z * v.z > 9) continue
-      const p = other.body.translation(), px = p.x - here.x, pz = p.z - here.z
+      const p = other.state.translation(), px = p.x - here.x, pz = p.z - here.z
       if (px * px + pz * pz > maxDistSq) continue
       if (hill) {
         const hdx = p.x - hill.x, hdz = p.z - hill.z

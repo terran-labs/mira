@@ -25,7 +25,7 @@
 import { BREATH_RATE, type LandmarkResonance } from '../world/terrain/landmarkResonance'
 import { monumentPhenomena } from '../../shared/previewParams'
 import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
-import { unit } from './Engine'
+import { IdlePlug, unit } from './Engine'
 import { landmarkAnswer, landmarkRange, landmarkVolume } from './params'
 
 /**
@@ -189,6 +189,7 @@ export class LandmarkVoice {
   private readonly shimmer: GainNode
   private readonly flutter: GainNode
   private readonly pan: StereoPannerNode
+  private readonly outputPlug: IdlePlug
   private thunder: GainNode | null = null
   private thunderLevel?: GainNode
   private thunderUntil = 0
@@ -240,7 +241,7 @@ export class LandmarkVoice {
     wobble.connect(this.flutter).connect(this.shimmer.gain)
     this.filter.connect(this.body).connect(this.pan)
     this.shimmer.connect(this.pan)
-    this.pan.connect(output)
+    this.outputPlug = new IdlePlug(this.pan, output, 2.6)
     this.tune(chord, true)
     for (const o of this.sources) o.start()
   }
@@ -270,6 +271,7 @@ export class LandmarkVoice {
     const phenomena = monumentPhenomena.value
     if ((!s.active || !enabled) && this.lastGain === 0 && this.lastShimmer === 0 && !this.thunderLevel && !this.striking && !(phenomena && (visit.effect === 3 || visit.effect === 5 || visit.charge > 0))) {
       this.last.gain = 0; this.last.cutoff = 420; this.last.shimmer = 0; this.last.pan = 0
+      if (this.outputPlug.connected) this.outputPlug.step(0, knownNow ?? this.context.currentTime)
       return this.last
     }
     if (s.active && (!this.chordInit || s.kind !== this.chordKind || s.seed !== this.chordSeed)) {
@@ -309,6 +311,7 @@ export class LandmarkVoice {
     mix.gain *= worldLevel
     mix.shimmer *= worldLevel
     const audible = mix.gain > 1e-4 || this.lastGain > 1e-4 || mix.shimmer > 1e-4 || this.lastShimmer > 1e-4 || this.striking
+    this.outputPlug.step(mix.gain + mix.shimmer + (this.striking ? 1 : 0), now)
     if (!(Math.abs(mix.gain - this.lastGain) <= 1e-4)) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
     if (!(Math.abs(mix.shimmer - this.lastShimmer) <= 1e-4)) {
       this.lastShimmer = mix.shimmer

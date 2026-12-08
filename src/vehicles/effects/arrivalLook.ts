@@ -118,56 +118,65 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
     day,
   ).toVarying('vArrVolA')
   const vVolGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrVolGain')
-  // Guard 2-octave inflow FBM on rim pixels (facing <= 0.05) and fully-released shells (vVolA.x == 0) where cloud == 0.
-  const cloudAndChurn: N = Fn(() => {
-    const out = vec2(0, 0).toVar() // (cloud, churn)
-    const needCloud = vVolA.x.greaterThan(0.001).and(facing.greaterThan(0.05))
-    const needChurn = needCloud.or(vVolA.z.greaterThan(0.001)).or(vVolA.y.greaterThan(0.001).and(facing.greaterThan(0.25)))
-    If(needChurn, () => {
-      const inflow = float(0).toVar()
-      if (octaves > 1) {
-        If(needCloud, () => {
+  // Merge cloud/churn, core, shell, and tint into one strength-guarded Fn so faded arrival volumes skip all noise and pow work.
+  const volOut: N = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(u.strength.greaterThan(0.001), () => {
+      const cloud = float(0).toVar()
+      const churn = float(0).toVar()
+      const needCloud = vVolA.x.greaterThan(0.001).and(facing.greaterThan(0.05))
+      const needChurn = needCloud.or(vVolA.z.greaterThan(0.001)).or(vVolA.y.greaterThan(0.001).and(facing.greaterThan(0.25)))
+      If(needChurn, () => {
+        const inflow = float(0).toVar()
+        if (octaves > 1) {
+          If(needCloud, () => {
+            inflow.assign(mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
+          })
+        } else {
           inflow.assign(mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
+        }
+        // The second layer only at the full level: per-pixel noise is most of the cloud's cost on a phone.
+        churn.assign(octaves > 1 ? mx_fractal_noise_float(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5) : inflow.mul(.6))
+        If(needCloud, () => {
+          // Soft all the way to the rim, so it reads as a cloud and not a ball.
+          // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
+          const cIn = inflow.mul(.75).add(churn.mul(.35)).toVar()
+          const cH = float(0).toVar()
+          If(cIn.greaterThan(-.5), () => {
+            If(cIn.lessThan(.5), () => { cH.assign(hermite(cIn, -.5, 1)) }).Else(() => { cH.assign(1) })
+          })
+          const fH = float(1).toVar()
+          If(facing.lessThan(.85), () => { fH.assign(hermite(facing, .05, 1.25)) })
+          const density = mix(float(.45), float(1), cH).mul(fH)
+          cloud.assign(density.mul(vVolA.x))
         })
-      } else {
-        inflow.assign(mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
-      }
-      // The second layer only at the full level: per-pixel noise is most of the cloud's cost on a phone.
-      const churn: N = octaves > 1 ? mx_fractal_noise_float(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5).toVar() : inflow.mul(.6)
-      out.y.assign(churn)
-      If(needCloud, () => {
-        // Soft all the way to the rim, so it reads as a cloud and not a ball.
-        // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
-        const density = mix(float(.45), float(1), hermite(inflow.mul(.75).add(churn.mul(.35)), -.5, 1)).mul(hermite(facing, .05, 1.25))
-        out.x.assign(density.mul(vVolA.x))
       })
+      // Skip 7th-power core on outer rim (0.25^7 < 1e-4) and shell pow(2.5) during the gather phase (release == 0).
+      const core = float(0).toVar()
+      If(facing.greaterThan(0.25).and(vVolA.y.greaterThan(0.001)), () => {
+        const f2 = facing.mul(facing).toVar(), f4 = f2.mul(f2)
+        core.assign(f4.mul(f2).mul(facing).mul(vVolA.y))
+      })
+      const shell = float(0).toVar()
+      If(vVolA.z.greaterThan(0.001), () => {
+        const sf = float(1).sub(facing).max(0).toVar()
+        shell.assign(sf.mul(sf).mul(sf.sqrt()).mul(vVolA.z))
+      })
+      // Mostly the accent; the body colour only shades the deeper folds (churn > 0.1).
+      const tint = vec3(u.accent).toVar()
+      If(churn.greaterThan(0.1), () => {
+        const chW = float(.45).toVar()
+        If(churn.lessThan(.7), () => { chW.assign(hermite(churn, .1, 1 / .6).mul(.45)) })
+        tint.assign(mix(u.accent, u.body, chW))
+      })
+      const d = vVolA.w
+      out.xyz.assign(tint.mul(cloud.mul(float(1.1).sub(d.mul(.3))).add(float(.35).sub(d.mul(.05)))).add(vec3(1, 1, 1).mul(core.mul(float(1.8).sub(d.mul(.6))))).add(u.accent.mul(shell.mul(2.5))).mul(vVolGain))
+      out.w.assign(clamp(cloud.mul(d.mul(1.1).add(1.5)).add(core.mul(.7)).add(shell.mul(.9)), 0, 1).mul(clamp(u.strength, 0, 1)))
     })
     return out
   })().toVar()
-  const cloud = cloudAndChurn.x
-  const churn = cloudAndChurn.y
-  // Skip 7th-power core on outer rim (0.25^7 < 1e-4) and shell pow(2.5) during the gather phase (release == 0).
-  const core: N = Fn(() => {
-    const out = float(0).toVar()
-    If(facing.greaterThan(0.25).and(vVolA.y.greaterThan(0.001)), () => {
-      const f2 = facing.mul(facing).toVar(), f4 = f2.mul(f2)
-      out.assign(f4.mul(f2).mul(facing).mul(vVolA.y))
-    })
-    return out
-  })().toVar()
-  const shell: N = Fn(() => {
-    const out = float(0).toVar()
-    If(vVolA.z.greaterThan(0.001), () => {
-      const sf = float(1).sub(facing).max(0).toVar()
-      out.assign(sf.mul(sf).mul(sf.sqrt()).mul(vVolA.z))
-    })
-    return out
-  })().toVar()
-  // Mostly the accent; the body colour only shades the deeper folds.
-  const tint = mix(u.accent, u.body, hermite(churn, .1, 1 / .6).mul(.45))
-  const d = vVolA.w
-  m.colorNode = tint.mul(cloud.mul(float(1.1).sub(d.mul(.3))).add(float(.35).sub(d.mul(.05)))).add(vec3(1, 1, 1).mul(core.mul(float(1.8).sub(d.mul(.6))))).add(u.accent.mul(shell.mul(2.5))).mul(vVolGain)
-  m.opacityNode = clamp(cloud.mul(d.mul(1.1).add(1.5)).add(core.mul(.7)).add(shell.mul(.9)), 0, 1).mul(clamp(u.strength, 0, 1))
+  m.colorNode = volOut.xyz
+  m.opacityNode = volOut.w
   return m
 }
 
@@ -187,11 +196,11 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     day,
   ).toVarying('vArrGndA')
   const vGndGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrGndGain')
-  // Skip sqrt, pow(1.6), and release ring exp() on the 21.5% outer corners (r >= 1) and during gather.
+  // Skip sqrt, pow(1.6), and release ring exp() on the 21.5% outer corners (r >= 1), during gather, and when faded out.
   const gndOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const r2 = rSq.toVar()
-    If(r2.lessThan(1.0), () => {
+    If(r2.lessThan(1.0).and(u.strength.greaterThan(0.001)), () => {
       const r = r2.sqrt().toVar()
       const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(vGndA.x).toVar()
       const ring = float(0).toVar()
@@ -202,8 +211,10 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
         })
       })
       const d = vGndA.w
+      const edgeFade = float(1).toVar()
+      If(r.greaterThan(.95), () => { edgeFade.assign(invHermite(r, .95, 20)) })
       out.xyz.assign(u.accent.mul(pool.mul(float(1.6).sub(d.mul(.7)))).add(mix(u.accent, vec3(1, 1, 1), .35).mul(ring.mul(4))).mul(vGndGain))
-      out.w.assign(clamp(pool.mul(d.mul(.5).add(.7)).add(ring), 0, 1).mul(invHermite(r, .95, 20)).mul(clamp(u.strength, 0, 1)))
+      out.w.assign(clamp(pool.mul(d.mul(.5).add(.7)).add(ring), 0, 1).mul(edgeFade).mul(clamp(u.strength, 0, 1)))
     })
     return out
   })().toVar()
@@ -213,10 +224,9 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 }
 
 function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide})
+  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
   m.fog = false
   const v = uv().y
-  const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
   const liveRel = float(1).sub(u.release).toVar()
   const flash = u.release.greaterThan(0).select(liveRel.mul(liveRel).mul(1.6), 0)
   // Hoist uniform-per-draw level, day factor, and exposure gain to vertex varying.
@@ -227,30 +237,47 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     clamp(u.strength, 0, 1),
   ).toVarying('vArrBeam')
   const level = vBeam.x, day = vBeam.y
-  const fade = float(1).sub(v).pow(1.2)
-  const f2 = facing.mul(facing).toVar()
-  // Uniform-guard night vs daytime branches so close/night beams skip facing.pow(0.6) and daytime rim smoothsteps.
+  // Guard pow(1.2), view facing dot, and daytime/nighttime branches behind active strength/level and v < 0.999.
   const beamOut: N = Fn(() => {
-    const col = vec3(0).toVar()
-    const op = float(0).toVar()
-    const fadeLevel = fade.mul(level).toVar()
-    const lit = f2.mul(fadeLevel).toVar()
-    If(day.greaterThan(0.001), () => {
-      lit.assign(mix(f2, facing.pow(.6), day).mul(fadeLevel))
-      const rim = hermite(facing, .15, 1 / .3).mul(invHermite(facing, .45, 1 / .35))
-      const daytime = u.accent.mul(.22).mul(hermite(facing, .5, 2.5)).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
-      col.addAssign(daytime.mul(fadeLevel).mul(day))
-      op.assign(mix(lit.mul(.8), fadeLevel.mul(hermite(facing, .1, 4)).mul(1.6), day))
-    }).Else(() => {
-      op.assign(lit.mul(.8))
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(v.lessThan(0.999).and(vBeam.w.greaterThan(0.001)).and(level.greaterThan(0.001)), () => {
+      const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
+      const f2 = facing.mul(facing).toVar()
+      const fade = float(1).sub(v).pow(1.2)
+      const col = vec3(0).toVar()
+      const op = float(0).toVar()
+      const fadeLevel = fade.mul(level).toVar()
+      const lit = f2.mul(fadeLevel).toVar()
+      If(day.greaterThan(0.001), () => {
+        lit.assign(mix(f2, facing.pow(.6), day).mul(fadeLevel))
+        // Rim rises [0.15, 0.45] and falls [0.45, 0.8] without overlapping; skip outside (0.15, 0.8).
+        const rim = float(0).toVar()
+        If(facing.greaterThan(0.15).and(facing.lessThan(0.8)), () => {
+          If(facing.lessThan(0.45), () => { rim.assign(hermite(facing, .15, 1 / .3)) })
+            .Else(() => { rim.assign(invHermite(facing, .45, 1 / .35)) })
+        })
+        const dayFace = float(0).toVar()
+        If(facing.greaterThan(.5), () => {
+          If(facing.lessThan(.9), () => { dayFace.assign(hermite(facing, .5, 2.5)) }).Else(() => { dayFace.assign(1) })
+        })
+        const daytime = u.accent.mul(.22).mul(dayFace).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
+        col.addAssign(daytime.mul(fadeLevel).mul(day))
+        const opFace = float(0).toVar()
+        If(facing.greaterThan(.1), () => {
+          If(facing.lessThan(.35), () => { opFace.assign(hermite(facing, .1, 4)) }).Else(() => { opFace.assign(1) })
+        })
+        op.assign(mix(lit.mul(.8), fadeLevel.mul(opFace).mul(1.6), day))
+      }).Else(() => {
+        op.assign(lit.mul(.8))
+      })
+      If(day.lessThan(0.999), () => {
+        const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5)).mul(lit.mul(2.5))
+        col.addAssign(night.mul(float(1).sub(day)))
+      })
+      out.xyz.assign(col.mul(vBeam.z))
+      out.w.assign(clamp(op, 0, 1).mul(vBeam.w))
     })
-    If(day.lessThan(0.999), () => {
-      const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5)).mul(lit.mul(2.5))
-      col.addAssign(night.mul(float(1).sub(day)))
-    })
-    const outCol: N = col.mul(vBeam.z)
-    const outOp: N = clamp(op, 0, 1).mul(vBeam.w)
-    return vec4(outCol, outOp)
+    return out
   })().toVar()
   m.colorNode = beamOut.xyz
   m.opacityNode = beamOut.w
@@ -274,10 +301,22 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const ghostOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const rel = vGhost.y.toVar()
-    If(rel.greaterThan(0.001).or(vGhost.z.greaterThan(0.001)), () => {
-      const still = float(1).sub(u.progress)
-      const sweep = vGhost.x.greaterThan(0.001).select(hermite(y, u.front.sub(.06), 1 / .12), float(0))
-      const unresolved = mix(still, sweep, vGhost.x).mul(rel).toVar()
+    If(u.strength.greaterThan(0.001).and(rel.greaterThan(0.001).or(vGhost.z.greaterThan(0.001))), () => {
+      const unresolved = float(0).toVar()
+      const rim = float(0).toVar()
+      If(rel.greaterThan(0.001), () => {
+        const still = float(1).sub(u.progress)
+        const sweep = float(0).toVar()
+        If(vGhost.x.greaterThan(0.001), () => {
+          const sLo = u.front.sub(.06).toVar()
+          If(y.greaterThan(sLo), () => {
+            If(y.lessThan(u.front.add(.06)), () => { sweep.assign(hermite(y, sLo, 1 / .12)) }).Else(() => { sweep.assign(1) })
+          })
+        })
+        unresolved.assign(mix(still, sweep, vGhost.x).mul(rel))
+        const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))).toVar()
+        rim.assign(rBase.mul(rBase).mul(rel.mul(rel)))
+      })
       // Guard scan-line Gaussian exp() to +/-0.24 m around u.front (~95% of silhouette skips exp()).
       const line = float(0).toVar()
       If(vGhost.z.greaterThan(0.001), () => {
@@ -286,8 +325,6 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
           line.assign(exp(dy.mul(dy).negate()).mul(vGhost.z))
         })
       })
-      const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))).toVar()
-      const rim = rBase.mul(rBase).mul(rel.mul(rel)).toVar()
       out.xyz.assign(u.accent.mul(unresolved.mul(.85).add(rim.mul(.9))).add(vec3(1, 1, 1).mul(line.mul(2))).mul(vGhost.w))
       out.w.assign(clamp(unresolved.mul(.88).add(line).add(rim.mul(.5)), 0, 1).mul(clamp(u.strength, 0, 1)))
     })

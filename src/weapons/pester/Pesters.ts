@@ -112,6 +112,13 @@ export class Pesters implements System {
     return n
   }
 
+  /** Whether any Pester is out. Lets per-tick callers skip building `list()` in the usual case of none. */
+  hasLive(): boolean {
+    const orbs = this.orbs
+    for (let i = 0; i < orbs.length; i++) if (orbs[i].popped < 0) return true
+    return false
+  }
+
   /** Every live Pester, for checks: shooter, target and position. */
   list(): { id: number; shooter: number; to: number | null; pos: [number, number, number]; velocity: [number, number, number] }[] {
     return this.orbs.filter((o) => o.popped < 0).map((o) => ({ id: o.id, shooter: o.shooter, to: o.to, pos: [o.pos.x, o.pos.y, o.pos.z], velocity: [o.vel[0], o.vel[1], o.vel[2]] }))
@@ -175,8 +182,10 @@ export class Pesters implements System {
   /** Muzzle direction for a launch: forward and up from the vehicle. */
   launchDirection(body: RAPIER.RigidBody): [number, number, number] {
     const aim = aimFrom(this.game, body, pesterRange.value)
-    const d = aim.d.clone().add(new THREE.Vector3(0, LAUNCH_UP, 0)).normalize()
-    return [d.x, d.y, d.z]
+    const dx = aim.d.x, dy = aim.d.y + LAUNCH_UP, dz = aim.d.z
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    if (len > 0) { const inv = 1 / len; return [dx * inv, dy * inv, dz * inv] }
+    return [0, 0, 0]
   }
 
   /** Start a Pester. `age` is how long ago it was launched; that much is replayed. */
@@ -193,11 +202,13 @@ export class Pesters implements System {
     }
     if (oldest && owned >= pesterMax.value) this.pop(oldest)
     const speed = pesterSpeed.value
-    const d = new THREE.Vector3(...shot.d).normalize()
+    const sdx = shot.d[0], sdy = shot.d[1], sdz = shot.d[2]
+    const dLen = Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
+    const dScale = dLen > 0 ? speed / dLen : 0
     const o: Orb = {
       shooter, id: shot.id, to: typeof shot.to === 'number' ? shot.to : null,
-      pos: new THREE.Vector3(...shot.o), prev: new THREE.Vector3(...shot.o),
-      vel: [d.x * speed, d.y * speed, d.z * speed], age: 0, life: pesterLife.value, popped: -1,
+      pos: new THREE.Vector3(shot.o[0], shot.o[1], shot.o[2]), prev: new THREE.Vector3(shot.o[0], shot.o[1], shot.o[2]),
+      vel: [sdx * dScale, sdy * dScale, sdz * dScale], age: 0, life: pesterLife.value, popped: -1,
       slot: this.cloud.take(),
     }
     this.orbs.push(o)
@@ -265,6 +276,10 @@ export class Pesters implements System {
           this.hadOutlines = false
           this.edges.look.commit()
         }
+        this.cloud.update(this.game.time)
+      } else if (this.cloud.drawing) {
+        // A warm-up (../warm.ts) with no Pester out: its empty instance draws its frames and
+        // then stops, instead of drawing both halves of the cloud for the rest of the session.
         this.cloud.update(this.game.time)
       }
       return

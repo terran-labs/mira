@@ -39,15 +39,33 @@ void main() {
   }
   vec2 at = vPixel - vDisc.xy;
   float radius = vDisc.z;
-  float bandEnd = vDisc.x + sign(vRimX - vDisc.x) * radius;
-  float inBand = step(min(vRimX, bandEnd), vPixel.x) * step(vPixel.x, max(vRimX, bandEnd));
-  float band = inBand * (1.0 - smoothstep(0.25, 1.6, abs(at.y)));
-  float dist = length(at);
-  vec2 radial = at / max(0.001, dist);
-  float arc = 0.90 * (radial.x * radial.x - radial.y * radial.y) - 0.87 * radial.x * radial.y;
-  float broken = smoothstep(0.02, 0.24, abs(arc));
-  float rim = broken * (1.0 - smoothstep(0.35, 1.5, abs(dist - radius)));
-  colour = vec4(0.69, 0.84, 1.0, max(rim * 0.76, band * 0.38));
+  float band = 0.0;
+  float absY = abs(at.y);
+  if (absY < 1.6) {
+    float bandEnd = vDisc.x + sign(vRimX - vDisc.x) * radius;
+    float inBand = step(min(vRimX, bandEnd), vPixel.x) * step(vPixel.x, max(vRimX, bandEnd));
+    if (inBand > 0.0) {
+      float bt = clamp((absY - 0.25) * (1.0 / 1.35), 0.0, 1.0);
+      band = 1.0 - bt * bt * (3.0 - 2.0 * bt);
+    }
+  }
+  // Skip inversesqrt and both Hermites outside the narrow 3 px ring annulus (~85% of quad area).
+  float distSq = dot(at, at);
+  float rLo = max(0.0, radius - 1.5), rHi = radius + 1.5;
+  float rim = 0.0;
+  if (distSq > rLo * rLo && distSq < rHi * rHi) {
+    float invDist = inversesqrt(max(1e-6, distSq));
+    float dist = distSq * invDist;
+    vec2 radial = at * invDist;
+    float arc = 0.90 * (radial.x * radial.x - radial.y * radial.y) - 0.87 * radial.x * radial.y;
+    float at2 = clamp((abs(arc) - 0.02) * (1.0 / 0.22), 0.0, 1.0);
+    float broken = at2 * at2 * (3.0 - 2.0 * at2);
+    float rt = clamp((abs(dist - radius) - 0.35) * (1.0 / 1.15), 0.0, 1.0);
+    rim = broken * (1.0 - rt * rt * (3.0 - 2.0 * rt));
+  }
+  float alpha = max(rim * 0.76, band * 0.38);
+  if (alpha <= 0.0) discard;
+  colour = vec4(0.69, 0.84, 1.0, alpha);
 }`
 
 const byDepthDesc = (a: TwinPlace, b: TwinPlace): number => b.depth - a.depth

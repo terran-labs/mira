@@ -22,7 +22,6 @@
 import * as THREE from 'three/webgpu'
 import { longFrames } from '../../core/longFrames'
 import { defineParam } from '../../../shared/params'
-import { wrapCoord } from '../../../shared/wrap'
 import { horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainData } from './generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -134,11 +133,37 @@ function chunkIndices(cells: number, stride: number): Uint32Array {
 function chunkErrorMetric(P: Float32Array, cells: number, stride: number): number {
   if (cells < stride || stride <= 1) return 0
   const v = cells + 1
-  const invStride = 1 / stride
   const strideV = stride * v
   let worst = 0
   let sumSq = 0
   let count = 0
+  if (stride === 2) {
+    // Fast unrolled path for 2x2 cells: exact midpoint weights for the 5 inner vertices.
+    const v3 = v * 3
+    for (let mz = 0; mz + 2 <= cells; mz += 2) {
+      const mzV = mz * v
+      for (let mx = 0; mx + 2 <= cells; mx += 2) {
+        const b0 = (mzV + mx) * 3 + 1
+        const b1 = b0 + v3
+        const b2 = b1 + v3
+        const h00 = P[b0], h10 = P[b0 + 6], h01 = P[b2], h11 = P[b2 + 6]
+        const d0 = Math.abs(P[b0 + 3] - 0.5 * (h00 + h10))
+        const d1 = Math.abs(P[b1] - 0.5 * (h00 + h01))
+        const d2 = Math.abs(P[b1 + 3] - 0.5 * (h10 + h01))
+        const d3 = Math.abs(P[b1 + 6] - 0.5 * (h10 + h11))
+        const d4 = Math.abs(P[b2 + 3] - 0.5 * (h01 + h11))
+        if (d0 > worst) worst = d0
+        if (d1 > worst) worst = d1
+        if (d2 > worst) worst = d2
+        if (d3 > worst) worst = d3
+        if (d4 > worst) worst = d4
+        sumSq += d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4
+        count += 5
+      }
+    }
+    return count > 0 ? Math.sqrt(sumSq / count) + 0.05 * worst : 0
+  }
+  const invStride = 1 / stride
   for (let mz = 0; mz + stride <= cells; mz += stride) {
     const mzV = mz * v
     for (let mx = 0; mx + stride <= cells; mx += stride) {
@@ -217,6 +242,8 @@ function fillChunk(
   const wrapZ = nM2 * n
   let k = 0
   let pOff = 0
+  let minY = Infinity
+  let maxY = -Infinity
   for (let z = 0; z <= cells; z++) {
     const iz = z0 + z
     const pz = -half + iz * c
@@ -226,8 +253,11 @@ function fillChunk(
     for (let x = 0; x <= cells; x++, k++, pOff += 3) {
       const ix = x0 + x
       const i = rowBase + ix
+      const hi = h[i]
+      if (hi < minY) minY = hi
+      if (hi > maxY) maxY = hi
       P[pOff] = -half + ix * c
-      P[pOff + 1] = h[i]
+      P[pOff + 1] = hi
       P[pOff + 2] = pz
       // Smooth vertex normals from central differences; the shading looks better than the
       // faceted physics normals and differs from them by a few degrees at most. Neighbours
@@ -308,8 +338,16 @@ function fillChunk(
   nor.needsUpdate = true
   vol.needsUpdate = true
   road.needsUpdate = true
-  geometry.computeBoundingBox()
-  geometry.computeBoundingSphere()
+  const minX = -half + x0 * c, maxX = minX + cells * c
+  const minZ = -half + z0 * c, maxZ = minZ + cells * c
+  const boxMinY = minY - SKIRT_DEPTH
+  if (!geometry.boundingBox) geometry.boundingBox = new THREE.Box3()
+  geometry.boundingBox.min.set(minX, boxMinY, minZ)
+  geometry.boundingBox.max.set(maxX, maxY, maxZ)
+  if (!geometry.boundingSphere) geometry.boundingSphere = new THREE.Sphere()
+  const hx = (maxX - minX) * 0.5, hy = (maxY - boxMinY) * 0.5, hz = (maxZ - minZ) * 0.5
+  geometry.boundingSphere.center.set(minX + hx, boxMinY + hy, minZ + hz)
+  geometry.boundingSphere.radius = Math.sqrt(hx * hx + hy * hy + hz * hz)
 
   return {
     err1: chunkErrorMetric(P, cells, Math.min(2, cells)),
@@ -367,6 +405,8 @@ export function createTerrainMeshes(data: TerrainData, material: THREE.Material)
 function buildTerrainMeshes(data: TerrainData, material: THREE.Material): TerrainMeshes {
   const group = new THREE.Group()
   group.name = 'terrain'
+  group.matrixAutoUpdate = false
+  group.matrixWorldAutoUpdate = false
   const cellsPerSide = data.resolution - 1
   const cells = Math.min(CHUNK_CELLS, cellsPerSide)
   if (cellsPerSide % cells !== 0) throw new Error(`terrain cells ${cellsPerSide} not a multiple of ${cells}`)
@@ -439,6 +479,9 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
         // terrain-cast shadow would only add self-shadowing acne. Revisit with cascades.
         mesh.castShadow = false
         mesh.matrixAutoUpdate = false
+        mesh.matrixWorldAutoUpdate = false
+        mesh.updateMatrix()
+        mesh.matrixWorld.copy(mesh.matrix)
         mesh.visible = level === 0
         group.add(mesh)
         return mesh
@@ -514,6 +557,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
       const m = levels[k]
       m.position.set(ox, 0, oz)
       m.updateMatrix()
+      m.matrixWorld.copy(m.matrix)
     }
     ch.box.copy(ch.base.boundingBox!).translate(wrapShift.set(ox, 0, oz))
   }
@@ -525,8 +569,8 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material): Terrai
   return {
     group,
     heightAt(x, z) {
-      const wx = x >= -halfSize && x < halfSize ? x : wrapCoord(x, size)
-      const wz = z >= -halfSize && z < halfSize ? z : wrapCoord(z, size)
+      const wx = x >= -halfSize && x < halfSize ? x : x - size * Math.floor(x * invSize + 0.5)
+      const wz = z >= -halfSize && z < halfSize ? z : z - size * Math.floor(z * invSize + 0.5)
       const gx = (wx + halfSize) * invCell
       const gz = (wz + halfSize) * invCell
       const cx = Math.min(perSide - 1, Math.floor(gx * invCells))

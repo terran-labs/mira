@@ -33,7 +33,7 @@ import { forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, sin, smoothstep, texture, time, uniform,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, renderGroup, sin, texture, time, uniform,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -48,7 +48,7 @@ import { KIND_VOLCANIC } from './settings'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin } from './noise'
-import { distanceToPolyline } from './raster'
+import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
 import type { HeightSampler } from './sampler'
@@ -276,8 +276,8 @@ export function coverPresetRows(): Record<string, (number | boolean)[]> {
 }
 
 /** The share of each treadmill's reach that plants are drawn to, by graphics level. Read by the shaders. */
-const reachScale = uniform(1)
-const invReachScale = uniform(1)
+const reachScale = uniform(1).setGroup(renderGroup)
+const invReachScale = uniform(1).setGroup(renderGroup)
 const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> => {
   const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
   return t.mul(t).mul(float(3).sub(t.mul(2)))
@@ -290,33 +290,33 @@ const invHermite = (x: GroundNode, e1: number | GroundNode, invSpan: number | Gr
  * and its strength as 0.35 in a calm to 1.6 in a gale), so gusts cross a meadow the way
  * the clouds and the sea are going. `gustPhase` advances faster in a stronger wind.
  */
-const windDir = uniform(new THREE.Vector2(0.86, 0.51))
-const windAmp = uniform(1)
-const gustPhase = uniform(0)
+const windDir = uniform(new THREE.Vector2(0.86, 0.51)).setGroup(renderGroup)
+const windAmp = uniform(1).setGroup(renderGroup)
+const gustPhase = uniform(0).setGroup(renderGroup)
 
 /** Turns plant colours round the colour wheel (terrain.floraHue). */
-const hueTurn = uniform(new THREE.Matrix3())
+const hueTurn = uniform(new THREE.Matrix3()).setGroup(renderGroup)
 /** 1 when terrain.floraHue is non-zero; uniform guard skips mat3*vec3 on every grass pixel at default 0. */
-const hueOn = uniform(0)
+const hueOn = uniform(0).setGroup(renderGroup)
 
 /**
  * What presses the grass down: up to four vehicles and two points on the nearest one's
  * trail, each (x, z, radius in metres, how hard 0..1). Unused ones press with 0.
  */
 const BENDERS = 6
-const benders = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)))
-const benderInvSpan = Array.from({ length: BENDERS }, () => uniform(1 / 0.65))
+const benders = Array.from({ length: BENDERS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)).setGroup(renderGroup))
+const benderInvSpan = Array.from({ length: BENDERS }, () => uniform(1 / 0.65).setGroup(renderGroup))
 /** 1 when at least one hover/jet wash bender has w > 0.001; skips all 6 bender checks on wheeled scenes. */
-const anyBender = uniform(0)
+const anyBender = uniform(0).setGroup(renderGroup)
 const TRAIL_TAPS = [[0.22, 0.6], [0.5, 0.3]] as const
 /**
  * Tracks left by what touches the ground (wheels, treads, a Zorb): see swish.ts. One map for
  * the module, like the benders, since only one cover is drawn at a time.
  */
 const swish = new SwishField()
-const swishCentre = uniform(new THREE.Vector2())
-const swishTop = uniform(1)
-const swishBend = uniform(0)
+const swishCentre = uniform(new THREE.Vector2()).setGroup(renderGroup)
+const swishTop = uniform(1).setGroup(renderGroup)
+const swishBend = uniform(0).setGroup(renderGroup)
 /** How far a plant in a track is laid over at full strength (cover.swishBend 1): 80 degrees. */
 const LAY = 1.4
 /** Ground vehicles' footprints: half length and half width in metres, by kind. */
@@ -352,6 +352,7 @@ class Batch {
   /** Plants written so far in this pass, and last uploaded count. */
   k = 0
   private lastCount = -1
+  private layerVisible = true
 
   constructor(shape: THREE.BufferGeometry, readonly room: number, material: THREE.Material) {
     const count = room
@@ -372,8 +373,12 @@ class Batch {
     g.setAttribute('aPlantTint', this.tint)
     g.setAttribute('aGround', this.ground)
     this.mesh = new THREE.Mesh(g, material)
+    this.mesh.visible = false
     this.mesh.frustumCulled = false
     this.mesh.matrixAutoUpdate = false
+    this.mesh.matrixWorldAutoUpdate = false
+    this.mesh.updateMatrix()
+    this.mesh.matrixWorld.copy(this.mesh.matrix)
   }
 
   begin(): void { this.k = 0 }
@@ -390,10 +395,16 @@ class Batch {
     G[k4] = sG[s4]; G[k4 + 1] = sG[s4 + 1]; G[k4 + 2] = sG[s4 + 2]; G[k4 + 3] = sG[s4 + 3]
   }
 
-  /** Draw what was added, uploading only that much. */
+  setLayerVisible(on: boolean): void {
+    this.layerVisible = on
+    this.mesh.visible = on && this.geometry.instanceCount > 0
+  }
+
+  /** Draw what was added, uploading only that much. Hide empty batches so Three skips per-object render prep. */
   end(): void {
     const count = this.k
     this.geometry.instanceCount = count
+    this.mesh.visible = this.layerVisible && count > 0
     if (count === 0 && this.lastCount === 0) return
     const first = this.lastCount < 0
     this.lastCount = count
@@ -465,11 +476,12 @@ class Layer {
   private nearLowZ = Number.NaN
   private readonly nearSpawns: { x: number; z: number }[] = []
   private nearMonument = false
-  private readonly nearArchs: { x: number; z: number; dirX: number; dirZ: number; radius: number }[] = []
-  private readonly nearCaves: { x: number; z: number; clearRadius: number }[] = []
+  private nearMonR2 = 0
+  private readonly nearArchs: { x: number; z: number; dirX: number; dirZ: number; alongHalf: number; acrossHalf: number }[] = []
+  private readonly nearCaves: { x: number; z: number; r2: number }[] = []
   private readonly nearPiers: { x: number; z: number; pr2: number }[] = []
   private readonly nearPools: { x: number; z: number; radius: number }[] = []
-  private readonly nearRivers: { bounds: { minX: number; maxX: number; minZ: number; maxZ: number }; points: readonly { x: number; z: number }[]; width: number }[] = []
+  private readonly nearRivers: { bounds: { minX: number; maxX: number; minZ: number; maxZ: number }; points: readonly { x: number; z: number }[]; halfW: number }[] = []
   private hasNearLava = false
   private hasNearCavern = false
   private readonly forestOcc: SceneryOccupancy
@@ -898,7 +910,12 @@ class Layer {
     }
   }
 
-  set visible(on: boolean) { for (const m of this.meshes) m.visible = on }
+  set visible(on: boolean) {
+    for (let i = 0; i < this.batches.length; i++) {
+      this.batches[i].near.setLayerVisible(on)
+      this.batches[i].far?.setLayerVisible(on)
+    }
+  }
 
   /** How many plants this layer draws now. */
   get drawn(): number { let n = 0; for (const b of this.batches) n += b.near.drawn + (b.far?.drawn ?? 0); return n }
@@ -937,14 +954,17 @@ class Layer {
 
     const monument = data.monument
     if (monument) {
-      const mr = treadRad + monument.radius + 4
+      const mClear = monument.radius + 4
+      const mr = treadRad + mClear
       let dx = cx - monument.x
       if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
       let dz = cz - monument.z
       if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
       this.nearMonument = dx * dx + dz * dz <= mr * mr
+      this.nearMonR2 = mClear * mClear
     } else {
       this.nearMonument = false
+      this.nearMonR2 = 0
     }
 
     const nearArchs = this.nearArchs
@@ -958,7 +978,12 @@ class Layer {
         if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
         let dz = cz - site.z
         if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-        if (dx * dx + dz * dz <= ar * ar) nearArchs.push(site)
+        if (dx * dx + dz * dz <= ar * ar) {
+          nearArchs.push({
+            x: site.x, z: site.z, dirX: site.dirX, dirZ: site.dirZ,
+            alongHalf: site.radius + 5, acrossHalf: site.radius * 0.65,
+          })
+        }
       }
     }
 
@@ -973,7 +998,7 @@ class Layer {
         if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
         let dz = cz - c.z
         if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-        if (dx * dx + dz * dz <= cr * cr) nearCaves.push(c)
+        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius })
       }
     }
 
@@ -1034,14 +1059,15 @@ class Layer {
     for (let i = 0; i < lavaRivers.length; i++) {
       const r = lavaRivers[i]
       const b = r.bounds
+      const halfW = r.width * 0.5
       const rcx = (b.minX + b.maxX) * 0.5, rcz = (b.minZ + b.maxZ) * 0.5
-      const rhx = (b.maxX - b.minX) * 0.5 + riverPad + r.width * 0.5
-      const rhz = (b.maxZ - b.minZ) * 0.5 + riverPad + r.width * 0.5
+      const rhx = (b.maxX - b.minX) * 0.5 + riverPad + halfW
+      const rhz = (b.maxZ - b.minZ) * 0.5 + riverPad + halfW
       let dx = cx - rcx
       if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
       let dz = cz - rcz
       if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-      if (Math.abs(dx) <= rhx && Math.abs(dz) <= rhz) nearRivers.push(r)
+      if (Math.abs(dx) <= rhx && Math.abs(dz) <= rhz) nearRivers.push({ bounds: b, points: r.points, halfW })
     }
     this.hasNearLava = nearLake || nearPools.length > 0 || nearRivers.length > 0
   }
@@ -1080,9 +1106,9 @@ class Layer {
     }
     const rivers = this.nearRivers
     for (let i = 0; i < rivers.length; i++) {
-      const r = rivers[i], b = r.bounds, span = best + r.width * 0.5
+      const r = rivers[i], b = r.bounds, span = best + r.halfW
       if (x < b.minX - span || x > b.maxX + span || z < b.minZ - span || z > b.maxZ + span) continue
-      const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+      const d = distanceToPolylineCapped(r.points, false, x, z, span) - r.halfW
       if (d < best) {
         best = d
         if (best <= 0) return 0
@@ -1115,7 +1141,7 @@ class Layer {
       const b = r.bounds
       const reach = best < FLOW_REACH ? best : FLOW_REACH
       if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
-      const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+      const d = distanceToPolylineCapped(r.points, false, x, z, reach + r.halfW) - r.halfW
       if (d < best) {
         if (d <= 0) return 1
         best = d
@@ -1177,12 +1203,11 @@ class Layer {
     }
     if (this.nearMonument) {
       const monument = data.monument!
-      const mr = monument.radius + 4
       let mdx = wx - monument.x
       if (mdx > halfWorld) mdx -= worldSize; else if (mdx < -halfWorld) mdx += worldSize
       let mdz = wz - monument.z
       if (mdz > halfWorld) mdz -= worldSize; else if (mdz < -halfWorld) mdz += worldSize
-      if (mdx * mdx + mdz * mdz < mr * mr) return false
+      if (mdx * mdx + mdz * mdz < this.nearMonR2) return false
     }
     // Dry, gentle ground, off the roads.
     const road = roadDistAt(data, wx, wz, this.halfSize, this.invCell, this.maxRoadF)
@@ -1213,7 +1238,7 @@ class Layer {
         if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
         const along = dx * site.dirX + dz * site.dirZ
         const across = dx * site.dirZ - dz * site.dirX
-        const edge = Math.max(Math.abs(along) - site.radius - 5, Math.abs(across) - site.radius * 0.65)
+        const edge = Math.max(Math.abs(along) - site.alongHalf, Math.abs(across) - site.acrossHalf)
         if (edge < archEdgeCut) return false
       }
     }
@@ -1227,7 +1252,7 @@ class Layer {
         if (cdx > halfWorld) cdx -= worldSize; else if (cdx < -halfWorld) cdx += worldSize
         let cdz = wz - c.z
         if (cdz > halfWorld) cdz -= worldSize; else if (cdz < -halfWorld) cdz += worldSize
-        if (cdx * cdx + cdz * cdz < c.clearRadius * c.clearRadius) return false
+        if (cdx * cdx + cdz * cdz < c.r2) return false
       }
     }
     const piers = this.nearPiers
@@ -1246,8 +1271,12 @@ class Layer {
     // (Motes are the embers in the air there: they stay.)
     const bankMargin = this.hasNearLava && this.kind !== 'motes' ? bankMarginNow() : 0
     if (bankMargin > 0 && data.settings.kind === KIND_VOLCANIC) {
-      const ragged = 0.6 * unit(hash2(Math.floor(wx * 0.3), Math.floor(wz * 0.3), this.seed + 11), 4) + 0.4 * unit(phash2(cx, cz, this.seed + 13, cells), 6)
-      if (!bankAllowsPlant(this.lavaEdgeNear(wx, wz, bankMargin * 1.3), bankMargin, ragged)) return false
+      const edge = this.lavaEdgeNear(wx, wz, bankMargin * 1.3)
+      if (edge <= bankMargin * 1.22) {
+        if (edge <= bankMargin * 0.62) return false
+        const ragged = 0.6 * unit(hash2(Math.floor(wx * 0.3), Math.floor(wz * 0.3), this.seed + 11), 4) + 0.4 * unit(phash2(cx, cz, this.seed + 13, cells), 6)
+        if (!bankAllowsPlant(edge, bankMargin, ragged)) return false
+      }
     }
     if (minPadDist2 < PAD_FEATHER_2) {
       const minPadDist = Math.sqrt(minPadDist2)
@@ -1332,7 +1361,8 @@ export function flowAt(sampler: HeightSampler, x: number, z: number, aboveSea: n
     const b = r.bounds
     const reach = best < FLOW_REACH ? best : FLOW_REACH
     if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
-    const d = distanceToPolyline(r.points, false, x, z) - r.width * 0.5
+    const halfW = r.width * 0.5
+    const d = distanceToPolylineCapped(r.points, false, x, z, reach + halfW) - halfW
     if (d < best) {
       if (d <= 0) return 1
       best = d
@@ -1406,7 +1436,7 @@ export function clumpAt(g: Ground, x: number, z: number, period: number, seed: n
  * exposure has risen so glowing plants keep their colour instead of burning out to white.
  * Set each frame by GroundCover.
  */
-const glowScale = uniform(1)
+const glowScale = uniform(1).setGroup(renderGroup)
 
 /** Placement, wind and distance thinning in the vertex stage; colour, light and glow after. */
 function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
@@ -1442,7 +1472,12 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       const d2 = viewOrigin.xyz.dot(viewOrigin.xyz).toVar()
       If(d2.lessThan(goneAt.mul(goneAt)), () => {
         const d = d2.sqrt().toVar()
-        const sz = param.y.mul(invHermite(d, goneAt.sub(dReach.mul(0.2)), invBandReach))
+        const fadeStart = goneAt.sub(dReach.mul(0.2)).toVar()
+        const sz = float(param.y).toVar()
+        // ~75% of visible grass tufts lie closer than fadeStart: skip fade Hermite there.
+        If(d.greaterThan(fadeStart), () => {
+          sz.mulAssign(invHermite(d, fadeStart, invBandReach))
+        })
         out.assign(vec2(sz, d))
       })
     })
@@ -1456,6 +1491,17 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   material.name = 'groundcover'
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wind = windDir as any
+  // Compute yaw-rotated local offset once per visible vertex so worldPos and vegBlend vSoil share cos/sin.
+  const turned = Fn(() => {
+    const out = vec3(0, 0, 0).toVar()
+    const sz = size.toVar()
+    If(sz.greaterThan(0.001), () => {
+      const c = cos(param.x).toVar()
+      const s = sin(param.x).toVar()
+      out.assign(vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz))
+    })
+    return out
+  })().toVar()
   // Culled grass tufts (behind camera, outside horizontal cone, or past drawn reach — >60%
   // of the 360-degree treadmill) collapse to origin with zero scale. Guarding yaw trig, wind,
   // vehicle benders, swish track texture fetch, and vertex soil noise skips all of that ALU per vertex.
@@ -1463,11 +1509,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const out = vec3(origin).toVar()
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
-      const c = cos(param.x).toVar()
-      const s = sin(param.x).toVar()
-      const turned = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz).toVar()
       // Clump lean: the whole plant shears sideways with height.
-      const up = local.y.mul(sz).toVar()
+      const up = turned.y.toVar()
       const lean = vec3(param.z, 0, param.w).mul(up)
       // Wind: a slow gust front crossing the world plus each plant's own flutter, bending the
       // tips and leaving the roots still. Skip wind trig on root vertices where tipness == 0.
@@ -1511,16 +1554,26 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
           // Skip swish range check, texture fetch, and lay-over trig when swish is inactive or outside map.
           If(hasSwish, () => {
             const edge = foot.sub(swishCentre).abs().toVar()
-            const inMap = invHermite(edge.x.max(edge.y), SWISH_N * SWISH_CELL * 0.5 - 3, 1 / 3).toVar()
-            If(inMap.greaterThan(0.001), () => {
+            const edgeMax = edge.x.max(edge.y).toVar()
+            const swishHalf = SWISH_N * SWISH_CELL * 0.5
+            If(edgeMax.lessThan(swishHalf), () => {
+              const inMap = float(1).toVar()
+              If(edgeMax.greaterThan(swishHalf - 3), () => {
+                inMap.assign(invHermite(edgeMax, swishHalf - 3, 1 / 3))
+              })
               const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0)).toVar()
-              lying.assign(hermite(track.z.mul(swishTop).min(1), 0, 1).mul(inMap))
-              If(lying.greaterThan(0.001), () => {
-                const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127).toVar()
-                const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8))).toVar()
-                const angle = lying.mul(swishBend).mul(LAY).min(1.54).toVar()
-                const sA = sin(angle).toVar()
-                laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+              If(track.z.greaterThan(0.001), () => {
+                const raw = track.z.mul(swishTop).min(1).toVar()
+                const h = float(1).toVar()
+                If(raw.lessThan(0.999), () => { h.assign(hermite(raw, 0, 1)) })
+                lying.assign(h.mul(inMap))
+                If(lying.greaterThan(0.001), () => {
+                  const swept = vec2(track.x, track.y).mul(255 / 127).sub(128 / 127).toVar()
+                  const fall = swept.mul(inverseSqrt(swept.dot(swept).max(1e-8))).toVar()
+                  const angle = lying.mul(swishBend).mul(LAY).min(1.54).toVar()
+                  const sA = sin(angle).toVar()
+                  laid.assign(vec3(fall.x.mul(sA), cos(angle).sub(1), fall.y.mul(sA)).mul(up))
+                })
               })
             })
           })
@@ -1556,7 +1609,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const out = vec3(0, 1, 0).toVar()
     If(size.greaterThan(0.001), () => {
       const groundN = vec3(gAttr.x, gAttr.y, gAttr.z)
-      const n = normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16)))
+      const n = vec3(groundN).toVar()
+      If(tipness.greaterThan(0.001), () => {
+        n.assign(normalize(mix(groundN, vec3(0, 1, 0), tipness.mul(0.16))))
+      })
       out.assign(cameraViewMatrix.mul(vec4(n, 0)).xyz)
     })
     return out
@@ -1587,13 +1643,10 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
       // Where this vertex stands: with the preview on, its own place, so a wide plant's roots
-      // follow the ground's colour across it; off, the plant's foot, skipping yaw cos/sin.
+      // follow the ground's colour across it; reuse yaw-rotated `turned` to skip duplicate cos/sin.
       const at = vec3(origin).toVar()
       If(blendU.x.greaterThan(0.5), () => {
-        const c = cos(param.x).toVar()
-        const s = sin(param.x).toVar()
-        const off = vec2(local.x.mul(c).add(local.z.mul(s)), local.z.mul(c).sub(local.x.mul(s))).mul(sz).mul(blendU.x).toVar()
-        at.assign(vec3(origin.x.add(off.x), origin.y, origin.z.add(off.y)))
+        at.assign(vec3(origin.x.add(turned.x.mul(blendU.x)), origin.y, origin.z.add(turned.z.mul(blendU.x))))
       })
       const surface = look
         ? look.groundSurface(at, groundAttr.y, groundAttr.w)
@@ -1603,12 +1656,25 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
         // The ground as the terrain draws it here, the shade plants leave on it included.
         out.assign(vec4(soilCol.mul(float(1).sub(puddleShadeNode(at.x, at.z))), surface.roughness))
       }).Else(() => {
-        const mine = plantColour()
-        const dReach = drawnReach.toVar()
-        const far = hermite(dist, dReach.mul(0.45), invFarReach)
-        const showMine = own.mul(float(1).sub(far.mul(0.55)))
-        const contact = hermite(local.y.mul(sz), 0, 1 / 0.22).mul(0.45).add(0.55)
-        out.assign(vec4(mix(soilCol, mine, showMine).mul(contact), 1))
+        const col = vec3(soilCol).toVar()
+        If(own.greaterThan(0.001), () => {
+          const mine = plantColour()
+          const dReach = drawnReach.toVar()
+          const far = float(0).toVar()
+          If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
+          const showMine = own.mul(float(1).sub(far.mul(0.55)))
+          col.assign(mix(soilCol, mine, showMine))
+        })
+        const h = local.y.mul(sz).toVar()
+        const contact = float(0.55).toVar()
+        If(h.greaterThan(0.001), () => {
+          If(h.lessThan(0.22), () => {
+            contact.assign(hermite(h, 0, 1 / 0.22).mul(0.45).add(0.55))
+          }).Else(() => {
+            contact.assign(1)
+          })
+        })
+        out.assign(vec4(col.mul(contact), 1))
       })
     })
     return out
@@ -1628,16 +1694,24 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const sz = size.toVar()
     If(sz.greaterThan(0.001).and(blendU.x.greaterThan(0.5)), () => {
       const dReach = drawnReach.toVar()
-      const far = hermite(dist, dReach.mul(0.45), invFarReach)
+      const far = float(0).toVar()
+      If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
       // How dense the growth round the foot is: one blurred read of the coverage map the
       // terrain shades itself with, faded with distance exactly as the terrain's shade is.
       const dense = float(0).toVar()
       if (coverMap) {
         const shadeReach = reachScale.mul(SHADE_REACH).toVar()
-        const near = invHermite(dist, shadeReach.mul(0.5), invShadeSpan).toVar()
-        If(near.greaterThan(0.001), () => {
-          const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r
-          dense.assign(hermite(d, 0.1, 1 / 0.7).mul(near))
+        If(dist.lessThan(shadeReach.mul(0.95)), () => {
+          const near = float(1).toVar()
+          If(dist.greaterThan(shadeReach.mul(0.5)), () => { near.assign(invHermite(dist, shadeReach.mul(0.5), invShadeSpan)) })
+          const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r.toVar()
+          If(d.greaterThan(0.1), () => {
+            If(d.lessThan(0.8), () => {
+              dense.assign(hermite(d, 0.1, 1 / 0.7).mul(near))
+            }).Else(() => {
+              dense.assign(near)
+            })
+          })
         })
       }
       out.assign(vec4(own, local.y.mul(sz), float(1).sub(far.mul(0.55)), dense))
@@ -1675,9 +1749,11 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   const vertEmissive: any = varying(Fn(() => {
     const out = vec3(0, 0, 0).toVar()
     const sz = size.toVar()
-    If(sz.greaterThan(0.001).and(glow.greaterThan(0.001)), () => {
+    // Uniform-guard glowScale so daytime frames skip distance Hermite, hueTurn, and pulse sin() on all glowing flora.
+    If(sz.greaterThan(0.001).and(glow.greaterThan(0.001)).and(glowScale.greaterThan(0.001)), () => {
       const dReach = drawnReach.toVar()
-      const far = hermite(dist, dReach.mul(0.45), invFarReach)
+      const far = float(0).toVar()
+      If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
       const g = glow.mul(float(1).sub(far)).toVar()
       If(g.greaterThan(0.001), () => {
         const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
@@ -1696,8 +1772,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
 }
 
 /** The ground's tint under dense growth, and how strongly it is applied. */
-const shadeTint = uniform(new THREE.Color(1, 1, 1))
-const shadeStrength = uniform(1)
+const shadeTint = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
+const shadeStrength = uniform(1).setGroup(renderGroup)
 
 // ---------------------------------------------------------------------------------------
 
@@ -1787,17 +1863,38 @@ export class GroundCover implements System {
           const delta = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z)).toVar()
           const d2 = delta.dot(delta).toVar()
           If(d2.lessThan(maxR.mul(maxR)), () => {
-            const dist = d2.sqrt().toVar()
-            const near = invHermite(dist, shadeReach.mul(0.5), invReachScale.mul(1 / (0.45 * SHADE_REACH)))
+            const halfReach = shadeReach.mul(0.5).toVar()
+            const near = float(1).toVar()
+            const mip = float(0).toVar()
+            // Foreground terrain within min(20 m, halfReach) has near === 1 and mip === 0: skip sqrt() and both Hermites.
+            If(d2.greaterThan(400).or(d2.greaterThan(halfReach.mul(halfReach))), () => {
+              const dist = d2.sqrt().toVar()
+              If(dist.greaterThan(halfReach), () => {
+                near.assign(invHermite(dist, halfReach, invReachScale.mul(1 / (0.45 * SHADE_REACH))))
+              })
+              If(dist.greaterThan(20), () => {
+                If(dist.lessThan(65), () => {
+                  mip.assign(hermite(dist, 20, 1 / 45).mul(1.5))
+                }).Else(() => {
+                  mip.assign(1.5)
+                })
+              })
+            })
             const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING)).toVar()
             const o = 1.6 / SHADE_N
-            const mip = hermite(dist, 20, 1 / 45).mul(1.5).toVar()
             const d = texture(t, uv).level(mip).r
               .add(texture(t, uv.add(vec2(o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
-              .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2)
-            out.assign(baseCol.mul(mix(vec3(1), shadeTint, hermite(d, 0.1, 1 / 0.7).mul(near).mul(shadeStrength).mul(0.75))))
+              .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2).toVar()
+            // Bare ground/roads/rocks (d <= 0.1) have zero cover shade: skip Hermite, mix, and vec3 multiply.
+            If(d.greaterThan(0.1), () => {
+              const shadeW = float(1).toVar()
+              If(d.lessThan(0.8), () => {
+                shadeW.assign(hermite(d, 0.1, 1 / 0.7))
+              })
+              out.assign(baseCol.mul(mix(vec3(1), shadeTint, shadeW.mul(near).mul(shadeStrength).mul(0.75))))
+            })
           })
         })
         // The soft shade a plant leaves at its foot (terrain.vegBlend): one read, none while it is off.
@@ -1953,12 +2050,10 @@ export class GroundCover implements System {
     puddles.end()
   }
 
-  /** The night life's meshes, so every warm-up draw includes their material. */
+  /** Night life meshes: revealed during covered entry so their transparent shaders compile up front. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.group.visible) return
-    for (const layer of this.layers) {
-      if (layer.kind === 'motes') yield* layer.meshes
-    }
+    for (const layer of this.layers) if (layer.kind === 'motes') yield* layer.meshes
   }
 
   /** The sliders that decide what is planted, as one value to compare. */

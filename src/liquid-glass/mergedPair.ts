@@ -6,7 +6,7 @@ type N = any
 
 /** A horizontally aligned circle and capsule in one container, in CSS points. */
 export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'vec4'>, viewport: N, ratio: N,
-  sample: (p: N) => N, filtered: (p: N, width: N) => N, blurred: (p: N) => N, pressLift?: Node<'float'>, strength?: Node<'float'>, tuning?: RegularUniforms) {
+  sample: (p: N) => N, filtered: (p: N, width: N) => N, blurred: (p: N) => N, pressLift?: Node<'float'>, strength?: Node<'float'>, tuning?: RegularUniforms, knownInvSize?: N) {
   return Fn(() => {
     const size = viewport.xy as Node<'vec2'>
     const uvCur = uv().toVar()
@@ -78,7 +78,9 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
           const light = float(.9).sub(luma.mul(.59))
           const lOver = max(luma.sub(.5), 0).toVar()
           const opacity = light.add(dark.mul(lOver.mul(lOver)).mul(1.22).div(max(luma,.001)))
-          const hair = hairMask.mul(slope.pow(1.7))
+          const hair = hairMask.toVar()
+          // Outside the saddle blend (~80%+ of hairline pixels), slope === 1 so 1^1.7 === 1: skip pow().
+          If(slope.lessThan(0.999), () => { hair.mulAssign(slope.pow(1.7)) })
           const gyOverSlope = gradient.y.mul(invSlope).toVar()
           const direction = float(1).sub(gyOverSlope.mul(gyOverSlope).mul(mix(.69, 1, dark)))
           hairAtten.assign(float(1).sub(opacity.mul(hair).mul(direction).mul(tuning?.edges.y ?? 1).min(1)))
@@ -109,7 +111,7 @@ export function mergedGlassPair(original: N, circle: Node<'vec4'>, pill: Node<'v
         })
         // Fetch blurred(uvCur) once and reuse it in both folded() contrast and regularGlass().
         const wideBlur = blurred(uvCur).toVar()
-        const invSize = vec2(1).div(size).toVar()
+        const invSize = (knownInvSize ?? vec2(1).div(size)).toVar()
         // The native seven-point phase capture has 7.7% more horizontal
         // travel and 3% more transmitted contrast through the facing tips.
         const travel = vec2(float(1).add(neck.mul(.077)), 1)

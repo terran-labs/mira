@@ -54,7 +54,7 @@ import { longFrames } from '../../core/longFrames'
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, abs, select, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
+  Fn, If, Loop, abs, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step,  uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastBloom } from './FastBloomNode'
@@ -263,6 +263,10 @@ interface Built {
   /** Both blur passes sleep when the lens is wholly in air. */
   focusHorizontal: N | null
   focusTex: N | null
+  /** Volumetric fog march and bilateral filters: sleep underwater, on airless worlds, or when faded out. */
+  fogMarched: N | null
+  fogAveraged: N | null
+  fogVolume: N | null
   /** Ambient occlusion and contact shadow nodes, for their live settings. */
   aoNode: N | null
   sssNode: N | null
@@ -759,8 +763,8 @@ export class PostChain {
     const focusAmount = spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
     u.optics.value = effects ? submergedOptics(lens?.kind, lens?.depth ?? 0) * underwaterOptics.value * fade : 0
     u.focus.value = focusAmount
-    // Volumetric fog is light through air: gone with the lens in water or lava, as the sun rays are.
-    u.fog.value = spec.fogSteps > 0 ? volumetricFogAmount(1, fade, cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0) : 0
+    // Volumetric fog is light through air: gone with the lens in water or lava, or on airless worlds.
+    u.fog.value = spec.fogSteps > 0 && air > 0 ? volumetricFogAmount(1, fade, cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0) : 0
     u.focusSplit.value = cover === 'split' ? 1 : 0
     const focusNear = P.postUnderwaterFocusNear.value
     const focusFar = Math.max(P.postUnderwaterFocusFar.value, focusNear + 1)
@@ -800,16 +804,20 @@ export class PostChain {
     const built = b
     const sunLit = sunVis > 0.001
     const debugView = Math.round(P.postDebug.value)
-    if (built.maskTex) built.maskTex.autoUpdate = sunLit && (shaftAmount > 0 || debugView === 3)
-    if (built.sunSeenTex) built.sunSeenTex.autoUpdate = sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3)
-    if (built.raysTex) built.raysTex.autoUpdate = sunLit && shaftAmount > 0
-    if (built.raysFirstTex) built.raysFirstTex.autoUpdate = sunLit && shaftAmount > 0
+    updateFocusPass(built.maskTex, sunLit && (shaftAmount > 0 || debugView === 3) ? 1 : 0)
+    updateFocusPass(built.sunSeenTex, sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0)
+    updateFocusPass(built.raysTex, sunLit && shaftAmount > 0 ? 1 : 0)
+    updateFocusPass(built.raysFirstTex, sunLit && shaftAmount > 0 ? 1 : 0)
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
     // The active and manually pinned levels prepare through ordinary covered draws.
     // Only neighbouring presets necessarily pass through renderCovered.
     const focusPassStrength = this.covered ? 1 : focusAmount
     updateFocusPass(built.focusHorizontal, focusPassStrength)
     updateFocusPass(built.focusTex, focusPassStrength)
+    const fogPassStrength = this.covered ? 1 : u.fog.value
+    updateFocusPass(built.fogMarched, fogPassStrength)
+    updateFocusPass(built.fogAveraged, fogPassStrength)
+    updateFocusPass(built.fogVolume, fogPassStrength)
     this.setGraphEffectsActive(built.clouds, built.froxelFog)
     this.drewGraph = true
     try {
@@ -1030,6 +1038,7 @@ export class PostChain {
     const xrEnabled = renderer.xr?.enabled
     const maskUpdate = graph.maskTex?.autoUpdate
     const raysUpdate = graph.raysTex?.autoUpdate
+    const raysFirstUpdate = graph.raysFirstTex?.autoUpdate
     const seenUpdate = graph.sunSeenTex?.autoUpdate
     // Drawn here so its pipeline exists before the first dive, whatever the lens is in now.
     const horizontalUpdate = graph.focusHorizontal?.autoUpdate
@@ -1037,9 +1046,17 @@ export class PostChain {
     const focusUpdate = graph.focusTex?.autoUpdate
     const focusStrength = this.u.focus.value
     if (graph.focusTex) { graph.focusTex.autoUpdate = true; this.u.focus.value = 1 }
+    const fogMarchedUpdate = graph.fogMarched?.autoUpdate
+    const fogAveragedUpdate = graph.fogAveraged?.autoUpdate
+    const fogVolumeUpdate = graph.fogVolume?.autoUpdate
+    const fogStrength = this.u.fog.value
+    if (graph.fogMarched) { graph.fogMarched.autoUpdate = true; this.u.fog.value = 1 }
+    if (graph.fogAveraged) graph.fogAveraged.autoUpdate = true
+    if (graph.fogVolume) graph.fogVolume.autoUpdate = true
     if (graph.maskTex) graph.maskTex.autoUpdate = true
     if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = true
     if (graph.raysTex) graph.raysTex.autoUpdate = true
+    if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = true
     let drew = false
     try {
       if (this.updateCloudPasses(graph)) this.resetHistory(graph)
@@ -1063,9 +1080,13 @@ export class PostChain {
       this.setGraphEffectsActive(clouds, froxelFog, beams)
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
+      if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = raysFirstUpdate
       if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
       if (graph.focusHorizontal) graph.focusHorizontal.autoUpdate = horizontalUpdate
       if (graph.focusTex) { graph.focusTex.autoUpdate = focusUpdate; this.u.focus.value = focusStrength }
+      if (graph.fogMarched) { graph.fogMarched.autoUpdate = fogMarchedUpdate; this.u.fog.value = fogStrength }
+      if (graph.fogAveraged) graph.fogAveraged.autoUpdate = fogAveragedUpdate
+      if (graph.fogVolume) graph.fogVolume.autoUpdate = fogVolumeUpdate
       if (drew) this.warmGraph = graph
       else {
         this.warmGraph = undefined
@@ -1349,6 +1370,9 @@ export class PostChain {
     let sunSeenRef: N = null
     let horizontalRef: N = null
     let focusRef: N = null
+    let fogMarchedRef: N = null
+    let fogAveragedRef: N = null
+    let fogVolumeRef: N = null
     // The volumetric cloud layer when it runs (its alpha is cover), for the shaft mask.
     let cloudCover: N = null
     const isTaau = aaMode === 1 || aaMode === 3
@@ -1487,8 +1511,15 @@ export class PostChain {
           const sum = raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
             .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
             .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
-            .add(raw.sample(p.add(px)).r)
-          out.assign(hermite(sum.mul(0.25), 0.45, 2.5))
+            .add(raw.sample(p.add(px)).r).toVar()
+          // Unoccluded open ground (avg >= 0.85 => sum >= 3.4) keeps out = 1 without running Hermite.
+          If(sum.lessThan(3.4), () => {
+            If(sum.greaterThan(1.8), () => {
+              out.assign(hermite(sum.mul(0.25), 0.45, 2.5))
+            }).Else(() => {
+              out.assign(0)
+            })
+          })
         })
         return out
       })
@@ -1544,10 +1575,13 @@ export class PostChain {
       // not count), wobble where this pixel reads from. One extra tap; strength follows heat.
       If(u.heat.greaterThan(0.001), () => {
         const below = color.sample(p.add(vec2(0, 0.025))).rgb.mul(u.exposure).toVar()
-        const redHot = hermite(below.r, 0.6, 1 / 1.6).toVar()
-        // Skip orange division, smoothstep, and three full-res sines on the ~95% of volcanic pixels not above lava.
-        If(redHot.greaterThan(0.001), () => {
-          const orange = hermite(below.r.sub(below.b).div(below.r.add(0.001)), 0.25, 1 / 0.35)
+        // Skip redHot Hermite, orange division, and three full-res sines on the ~95% of volcanic pixels not above orange lava.
+        If(below.r.greaterThan(0.6).and(below.r.mul(0.75).sub(below.b).greaterThan(0.00025)), () => {
+          const redHot = float(1).toVar()
+          If(below.r.lessThan(2.2), () => { redHot.assign(hermite(below.r, 0.6, 1 / 1.6)) })
+          const oFrac = below.r.sub(below.b).div(below.r.add(0.001)).toVar()
+          const orange = float(1).toVar()
+          If(oFrac.lessThan(0.6), () => { orange.assign(hermite(oFrac, 0.25, 1 / 0.35)) })
           const hot = redHot.mul(orange).toVar()
           If(hot.greaterThan(0.001), () => {
             const t = u.time
@@ -1578,7 +1612,9 @@ export class PostChain {
         const edgeLo = max(float(0.0312), lMax.mul(0.125)).toVar()
         // Skip edge orientation and blending math on flat sky/ground pixels (~75% of screen).
         If(range.greaterThan(edgeLo), () => {
-          const edge = smoothstep(edgeLo, max(float(0.0625), lMax.mul(0.25)), range)
+          const edgeHi = max(float(0.0625), lMax.mul(0.25)).toVar()
+          const edge = float(1).toVar()
+          If(range.lessThan(edgeHi), () => { edge.assign(smoothstep(edgeLo, edgeHi, range)) })
           const horiz = abs(lN.add(lS).sub(lM.mul(2)))
           const vert = abs(lW.add(lE).sub(lM.mul(2)))
           const avgH = cW.add(cE).mul(0.5)
@@ -1620,10 +1656,12 @@ export class PostChain {
     if (inlineCloud) {
       const compositeCloud = Fn(([inHdr]: [N]) => {
         const result = vec3(inHdr).toVar()
-        If(u.cloudActive.greaterThan(0), () => {
+        const vis = inlineCloud.visibility.toVar()
+        // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
+        If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
           const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv).toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }) : deck
-          const cloud = layers.mul(inlineCloud.visibility).toVar()
+          const cloud = layers.mul(vis).toVar()
           // A cloud in front of a ridge has the land's depth, so the sky fog pass below misses it.
           // Apply the same bank to the cloud's share before compositing it over the land.
           if (cloudBanks?.openBank) {
@@ -1698,12 +1736,18 @@ export class PostChain {
       averaged.renderTarget!.texture.name = 'Fog radiance and opacity, filtered'
       volume.renderTarget!.texture.name = 'Fog radiance and opacity, smoothed'
       disposables.push(marched, averaged, volume)
+      fogMarchedRef = marched; fogAveragedRef = averaged; fogVolumeRef = volume
       // At a surface the fog stops per pixel at the waterline, as the clouds do.
+      // Uniform-guard against u.fog <= 0.001 so sleeping fog passes are never read stale and skip screenMedium + 5 depth taps.
       const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
-      const visibility = float(1).sub(screenMedium(uv(), u.projInv, u.camWorld, wholeLens))
       const compositeMist = Fn(([inHdr]: [N]) => {
-        const mist = sampleCompositeFog(volume, depth, u.projInv, visibility).toVar()
-        return inHdr.mul(float(1).sub(mist.a)).add(mist.rgb)
+        const out = vec3(inHdr).toVar()
+        If(u.fog.greaterThan(0.001), () => {
+          const visibility = float(1).sub(screenMedium(uv(), u.projInv, u.camWorld, wholeLens))
+          const mist = sampleCompositeFog(volume, depth, u.projInv, visibility).toVar()
+          out.assign(inHdr.mul(float(1).sub(mist.a)).add(mist.rgb))
+        })
+        return out
       })
       hdr = compositeMist(hdr)
     }
@@ -1735,20 +1779,42 @@ export class PostChain {
       // vehicle stay sharp, the far bed and the open water soften. A sight line that rises
       // leaves the water at the surface, so the sky in the window overhead is as sharp as the
       // water under it is shallow.
-      const softnessHere = (p: N, centreLenSq: N = dot(u.focusSubject.xyz, u.focusSubject.xyz)) => {
+      const softnessHere = (p: N, centreLenSq: N = dot(u.focusSubject.xyz, u.focusSubject.xyz)) => Fn(() => {
+        const out = float(0).toVar()
         const view = getViewPosition(p, depth.sample(p).level(float(0)).r, u.projInv).toVar()
         const viewSq = dot(view, view).toVar()
         const invDist = inverseSqrt(max(viewSq, 1e-8)).toVar()
         const distance = viewSq.mul(invDist).toVar()
-        const ray = view.mul(invDist).toVar()
-        const rise = u.camWorld.mul(vec4(ray, 0)).y.toVar()
-        const path = select(rise.greaterThan(1e-4), min(distance, u.focusDepth.div(rise.max(1e-4))), distance)
-        const centre = u.focusSubject.xyz
-        const along = dot(centre, ray).toVar()
-        const off = centreLenSq.sub(along.mul(along)).max(0).sqrt()
-        const inside = invHermite(off, u.focusParams.z, u.focusParams.w).mul(step(0, along))
-        return hermite(path, u.focusParams.x, u.focusParams.y).mul(float(1).sub(inside))
-      }
+        // Near-field pixels cannot exceed focusNear: skip camWorld, rise division, subject sqrt, and Hermites.
+        If(distance.greaterThan(u.focusParams.x), () => {
+          const ray = view.mul(invDist).toVar()
+          const rise = u.camWorld.mul(vec4(ray, 0)).y.toVar()
+          const path = distance.toVar()
+          If(rise.greaterThan(1e-4), () => {
+            path.assign(min(distance, u.focusDepth.div(rise)))
+          })
+          If(path.greaterThan(u.focusParams.x), () => {
+            const soft = hermite(path, u.focusParams.x, u.focusParams.y).toVar()
+            // Skip vehicle-sphere sqrt and invHermite on ~95% of pixels outside the 3.6 m guard radius.
+            const edge = u.focusSubject.w
+            If(edge.greaterThan(0), () => {
+              const along = dot(u.focusSubject.xyz, ray).toVar()
+              If(along.greaterThan(0), () => {
+                const offSq = centreLenSq.sub(along.mul(along)).max(0).toVar()
+                If(offSq.lessThan(edge.mul(edge)), () => {
+                  const inside = float(1).toVar()
+                  If(offSq.greaterThan(u.focusParams.z.mul(u.focusParams.z)), () => {
+                    inside.assign(invHermite(offSq.sqrt(), u.focusParams.z, u.focusParams.w))
+                  })
+                  soft.mulAssign(float(1).sub(inside))
+                })
+              })
+            })
+            out.assign(soft)
+          })
+        })
+        return out
+      })()
       // Average each reduced pixel's full source footprint before blurring.
       const options = { resolutionScale: focusScale, type: THREE.HalfFloatType }
       const horizontal = Fn(() => {
@@ -1765,9 +1831,19 @@ export class PostChain {
             const at = p.add(footprint.mul(offset))
             // At the waterline, classify the texel before interpolating any sky colour.
             const q = (split ? at.mul(size).floor().add(0.5).mul(invSize) : at).toVar()
-            const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
-            if (split) w.mulAssign(step(0.999, screenMedium(q, u.projInv, u.camWorld, float(1))))
-            sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
+            if (split) {
+              If(screenMedium(q, u.projInv, u.camWorld, float(1)).greaterThanEqual(0.999), () => {
+                const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
+                If(w.greaterThan(0), () => {
+                  sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
+                })
+              })
+            } else {
+              const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
+              If(w.greaterThan(0), () => {
+                sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
+              })
+            }
           }
         }
         const width = Math.ceil(1 / focusScale)
@@ -1800,12 +1876,14 @@ export class PostChain {
         If(u.focus.greaterThan(0.001), () => {
           const at = uv().toVar()
           // Full-resolution softness for the mix keeps a near silhouette crisp; at a surface only
-          // the pixels below the waterline soften.
-          const wet = screenMedium(at, u.projInv, u.camWorld, float(1))
-          const share = hermite(softnessHere(at), 0, 1 / FOCUS_FULL).mul(min(u.focus, 1)).mul(wet).toVar()
-          If(share.greaterThan(0.001), () => {
-            const blurred = focusTex.sample(at).toVar()
-            c.assign(mix(sharp, blurred.rgb.mul(float(1).div(blurred.a.max(1e-5))), share.mul(step(1e-5, blurred.a))))
+          // the pixels below the waterline soften. Skip softnessHere on dry pixels in split-view.
+          const wet = screenMedium(at, u.projInv, u.camWorld, float(1)).toVar()
+          If(wet.greaterThan(0.001), () => {
+            const share = hermite(softnessHere(at), 0, 1 / FOCUS_FULL).mul(min(u.focus, 1)).mul(wet).toVar()
+            If(share.greaterThan(0.001), () => {
+              const blurred = focusTex.sample(at).toVar()
+              c.assign(mix(sharp, blurred.rgb.mul(float(1).div(blurred.a.max(1e-5))), share.mul(step(1e-5, blurred.a))))
+            })
           })
         })
         return c
@@ -1934,7 +2012,10 @@ export class PostChain {
           // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
           open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
           open.mulAssign(cloudOpen(p, direction))
-          emit.assign(godRayEmitter(dot(direction, this.burst.sun), this.godRays).mul(open))
+          // Skip godRayEmitter (sqrt, inverseSqrt, 2x exp) on sky pixels completely occluded by thick clouds.
+          If(open.greaterThan(0.0005), () => {
+            emit.assign(godRayEmitter(dot(direction, this.burst.sun), this.godRays).mul(open))
+          })
         })
         return vec4(emit, open, 0, open)
       })
@@ -2071,10 +2152,14 @@ export class PostChain {
                 const invDist = float(1).toVar()
                 const haze = float(CLOUD_AIR_SHARE).toVar()
                 If(solid.greaterThan(0.5), () => {
-                  view.assign(getViewPosition(at, d, u.projInv))
-                  const viewSq = dot(view, view).toVar()
-                  invDist.assign(inverseSqrt(max(viewSq, 1e-10)))
-                  haze.assign(u.shaftHaze.mul(float(1).sub(exp(viewSq.mul(invDist).mul(-1 / SHAFT_HAZE_DEPTH)))))
+                  If(u.shaftHaze.greaterThan(0.001), () => {
+                    view.assign(getViewPosition(at, d, u.projInv))
+                    const viewSq = dot(view, view).toVar()
+                    invDist.assign(inverseSqrt(max(viewSq, 1e-10)))
+                    haze.assign(u.shaftHaze.mul(float(1).sub(exp(viewSq.mul(invDist).mul(-1 / SHAFT_HAZE_DEPTH)))))
+                  }).Else(() => {
+                    haze.assign(0)
+                  })
                 })
                 If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
                   // Four taps half a texel of the quarter-size target apart: the first blur's jitter never shows.
@@ -2094,11 +2179,21 @@ export class PostChain {
                       invDist.assign(inverseSqrt(max(dot(view, view), 1e-10)))
                       skyOpen.assign(maskTex.sample(at).level(float(0)).a)
                     })
-                    const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz.toVar()
                     const share = mix(haze, float(1), skyOpen).mul(inAir).toVar()
-                    const cosSun = dot(ray, this.burst.sun).toVar()
-                    const lit = godRayLight(out, blurred, share, burstSwing(ray, this.burst, 3), cosSun, u.exposure, u.invExposure, this.godRays)
-                    out.assign(max(lit, vec3(0)))
+                    If(share.greaterThan(0.0005), () => {
+                      const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz.toVar()
+                      const cosSun = dot(ray, this.burst.sun).toVar()
+                      // Defer 3-octave 24-hash burstSwing until beam light and streak strength are actually active.
+                      const swing = Fn(() => {
+                        const s = float(0).toVar()
+                        If(blurred.r.greaterThan(0.0001).and(this.godRays.light.x.greaterThan(0.0005)).and(this.godRays.shape.x.greaterThan(0.0005)), () => {
+                          s.assign(burstSwing(ray, this.burst, 3))
+                        })
+                        return s
+                      })()
+                      const lit = godRayLight(out, blurred, share, swing, cosSun, u.exposure, u.invExposure, this.godRays)
+                      out.assign(max(lit, vec3(0)))
+                    })
                   })
                 })
               })
@@ -2187,15 +2282,17 @@ export class PostChain {
           if (flareOn) {
             If(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)).and(seenSun.greaterThan(0.001)), () => {
               const p = uv().toVar()
-              const toSun = p.sub(u.sunUv).mul(vec2(u.aspect, 1)).toVar()
-              const view = p.sub(0.5).mul(vec2(u.aspect, 1)).toVar()
-              const sunView = u.sunUv.sub(0.5).mul(vec2(u.aspect, 1)).toVar()
+              const aspect2 = vec2(u.aspect, 1)
+              const view = p.sub(0.5).mul(aspect2).toVar()
+              const sunView = u.sunUv.sub(0.5).mul(aspect2).toVar()
+              const toSun = view.sub(sunView).toVar()
               // Anamorphic streak is < 2e-7 outside |toSun.y| < 0.11; ghosts live in tiny discs.
               const dA = view.sub(sunView.mul(0.45)).toVar(), dA2 = dot(dA, dA).toVar()
               const dB = view.add(sunView.mul(0.25)).toVar(), dB2 = dot(dB, dB).toVar()
               const dC = view.add(sunView.mul(0.8)).toVar(), dC2 = dot(dC, dC).toVar()
               // Reworked: a wide soft warm glow along the lens's axis in place of the thin blue streak.
-              const inStreak = abs(toSun.y).lessThan(shaftRework ? 0.3 : 0.11).toVar()
+              const ay = abs(toSun.y).toVar()
+              const inStreak = ay.lessThan(shaftRework ? 0.3 : 0.11).toVar()
               const inA = dA2.lessThan(0.05 * 0.05).toVar()
               const inB = dB2.lessThan(0.022 * 0.022).toVar()
               const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
@@ -2205,25 +2302,29 @@ export class PostChain {
                 const flarePattern = vec3(0).toVar()
                 if (shaftRework) If(inStreak, () => {
                   // No line: two soft layers, the tighter one still tens of pixels tall, both gone within a third of the frame's width.
-                  const ay = abs(toSun.y).toVar(), ax = abs(toSun.x).toVar()
+                  const ax = abs(toSun.x).toVar()
                   const soft = exp(ay.mul(-24).add(ax.mul(-3.6))).mul(0.05).add(exp(ay.mul(-70).add(ax.mul(-6))).mul(0.05))
                   flarePattern.addAssign(vec3(1.0, 0.84, 0.6).mul(soft))
                 })
                 else If(inStreak, () => {
-                  const streak = exp(abs(toSun.y).mul(-140).add(abs(toSun.x).mul(-2.4)))
+                  const streak = exp(ay.mul(-140).add(abs(toSun.x).mul(-2.4)))
                   flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
                 })
                 If(inA, () => {
-                  const gA = invHermite(dA2.sqrt(), 0.035, 1 / 0.015)
+                  const gA = float(1).toVar()
+                  If(dA2.greaterThan(0.035 * 0.035), () => { gA.assign(invHermite(dA2.sqrt(), 0.035, 1 / 0.015)) })
                   flarePattern.addAssign(vec3(0.4, 0.7, 1.0).mul(gA).mul(0.07 * 2.2))
                 })
                 If(inB, () => {
-                  const gB = invHermite(dB2.sqrt(), 0.012, 100)
+                  const gB = float(1).toVar()
+                  If(dB2.greaterThan(0.012 * 0.012), () => { gB.assign(invHermite(dB2.sqrt(), 0.012, 100)) })
                   flarePattern.addAssign(vec3(1.0, 0.6, 0.3).mul(gB).mul(0.12 * 2.2))
                 })
                 If(inC, () => {
                   const ringD = dC2.sqrt().toVar()
-                  const gC = invHermite(ringD, 0.07, 50).mul(hermite(ringD, 0.045, 40))
+                  const gC = float(0).toVar()
+                  If(ringD.lessThan(0.07), () => { gC.assign(hermite(ringD, 0.045, 40)) })
+                    .Else(() => { gC.assign(invHermite(ringD, 0.07, 50)) })
                   flarePattern.addAssign(vec3(0.6, 1.0, 0.8).mul(gC).mul(0.02 * 2.2))
                 })
                 // A sun seen from under the line throws no flare; above it, as in air.
@@ -2261,7 +2362,9 @@ export class PostChain {
         const q = p.sub(0.5).mul(vec2(max(u.aspect, 1).mul(0.62), 1)).toVar()
         const q2 = dot(q, q).toVar()
         If(q2.greaterThan(0.32 * 0.32), () => {
-          cX.mulAssign(float(1).sub(u.vignette.mul(hermite(q2.sqrt(), 0.32, 1 / 0.58))))
+          const vMask = float(1).toVar()
+          If(q2.lessThan(0.9 * 0.9), () => { vMask.assign(hermite(q2.sqrt(), 0.32, 1 / 0.58)) })
+          cX.mulAssign(float(1).sub(u.vignette.mul(vMask)))
         })
       })
       // Grain: a dither everywhere (no banding in the sky) and a little more in the midtones.
@@ -2294,7 +2397,7 @@ export class PostChain {
     registerCoveredPassNode(pipeline)
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 

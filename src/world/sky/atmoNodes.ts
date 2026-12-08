@@ -15,7 +15,7 @@ import { terrainShadeCeiling } from '../weather/terrainShade'
 type N = any // TSL node
 
 const shapeValue = new Vector4(), lightValue = new Vector4(), extraValue = new Vector4()
-const derivedValue = new Vector4(), derived2Value = new Vector4()
+const derivedValue = new Vector4(), derived2Value = new Vector4(), derived3Value = new Vector4()
 const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3()
 const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 
@@ -25,6 +25,7 @@ const LUT_MAX_TEXEL = 1 - LUT_HALF_TEXEL
 const LUT_SUN_SCALE = (ATMO_LUT_SIZE - 1) / (2 * ATMO_LUT_SIZE)
 let lastDerivedR = NaN, lastDerivedH = NaN, lastDerivedAlt = NaN
 let lastDerived2R = NaN, lastDerived2H = NaN, lastDerived2Cloud = NaN
+let lastDerived3R = NaN, lastDerived3H = NaN, lastDerived3Alt = NaN, lastDerived3Limb = NaN, lastDerived3Air = NaN
 
 export const atmoU = {
   /** (planet radius, shell height, camera altitude, gate). */
@@ -53,6 +54,17 @@ export const atmoU = {
       derived2Value.set(-invH / RAYLEIGH_SCALE_SHARE, invH * LUT_SCALE, shell, 1 / Math.max(1e-6, shell))
     }
     return derived2Value
+  }),
+  /** Precomputed per-render (1 / (limb + 1), 1 / max(planetAir, 1e-3), 1 / R, orbit-surface blend). */
+  derived3: liveU(derived3Value, () => {
+    const r = atmoLive.radius, h = atmoLive.height, alt = atmoLive.altitude
+    const limb = atmoLive.limb, air = atmoLive.planetAir
+    if (r !== lastDerived3R || h !== lastDerived3H || alt !== lastDerived3Alt || limb !== lastDerived3Limb || air !== lastDerived3Air) {
+      lastDerived3R = r; lastDerived3H = h; lastDerived3Alt = alt; lastDerived3Limb = limb; lastDerived3Air = air
+      const t = Math.max(0, Math.min(1, (alt / Math.max(1e-6, h) - 0.1) / 0.9))
+      derived3Value.set(1 / (limb + 1), 1 / Math.max(air, 1e-3), 1 / Math.max(1e-6, r), t * t * (3 - 2 * t))
+    }
+    return derived3Value
   }),
   tauR: liveU(tauRValue, () => tauRValue.set(atmoLive.tauR[0], atmoLive.tauR[1], atmoLive.tauR[2])),
   tauM: liveU(tauMValue, () => tauMValue.set(atmoLive.tauM[0], atmoLive.tauM[1], atmoLive.tauM[2])),
@@ -163,7 +175,10 @@ export function setAtmoShadeMaps(shade: DataTexture | null, weather: DataTexture
 /** Copy a rebuilt table to the GPU's. A texture upload, never a shader build. */
 export function writeAtmoLut(lut: AtmoLut): void {
   const src = lut.data, toHalfFloat = DataUtils.toHalfFloat
-  for (let i = 0; i < lutData.length; i++) lutData[i] = toHalfFloat(src[i])
+  for (let i = 0; i < lutData.length; i++) {
+    const v = src[i]
+    lutData[i] = v === 0 ? 0 : (v === 1 ? 0x3c00 : toHalfFloat(v))
+  }
   lutTexture.needsUpdate = true
 }
 
@@ -182,7 +197,7 @@ export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
  * the air it crossed and whether it ends on the planet into `out` (vars the caller declared).
  * Call inside a shader function, under `If(atmoOn)`.
  */
-export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N): void {
+export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N, mieParams?: N): void {
   const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
   const top = atmoU.derived.x as N, rc = atmoU.derived.y as N
   const mu = direction.y as N
@@ -191,22 +206,40 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
   const discGround = R.sub(rs).mul(R.add(rs)).toVar() as N
   const ground = mu.lessThan(0.0).and(discGround.greaterThan(0.0))
   out.ground.assign(select(ground, 1.0, 0.0))
+  // Uniform guard skips the entire 8-12 step atmosphere raymarch on airless worlds (planetAir == 0).
   const discTop = top.sub(rs).mul(top.add(rs)).toVar() as N
-  If(discTop.greaterThan(0.0), () => {
+  If(atmoU.extra.w.greaterThan(1e-6).and(discTop.greaterThan(0.0)), () => {
     const b = rc.mul(mu).toVar() as N
     const rootTop = sqrt(discTop).toVar() as N
     const t0 = max(0.0, b.negate().sub(rootTop)).toVar() as N
     const t1 = rootTop.sub(b).toVar() as N
     If(ground, () => { t1.assign(min(t1, b.negate().sub(sqrt(max(discGround, 0.0))))) })
     If(t1.greaterThan(t0), () => {
+      const hasSunLight = atmoU.light.x.greaterThan(1e-6).toVar() as N
       const cosTheta = (cosThetaIn ?? dot(direction, sunDir).toVar()) as N
-      const c = cosTheta.mul(0.5).add(0.5).toVar() as N
-      const rPhase = float(0.05968310365946075).mul(float(1.0).add(c.mul(c))).toVar() as N
-      const g2 = g.mul(g).toVar() as N
-      const mDen = max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))
-      const invSqrtM = inverseSqrt(mDen).toVar() as N
-      const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).mul(invSqrtM).mul(invSqrtM).mul(invSqrtM).toVar() as N
+      const tauR = atmoU.tauR as N
+      const tauM = atmoU.tauM as N
+      const negTauR = tauR.negate().toVar() as N
+      const negTauM = tauM.negate().toVar() as N
+      const tauRPhase = vec3(0.0).toVar() as N
+      const tauMPhase = vec3(0.0).toVar() as N
+      const rcSunY = float(0.0).toVar() as N
+      const sunDotStep = float(0.0).toVar() as N
       const ds = t1.sub(t0).mul(invStepsU).toVar() as N
+      // Skip Rayleigh/Mie phase math on deep-night frames where sunScale == 0.
+      If(hasSunLight, () => {
+        const c = cosTheta.mul(0.5).add(0.5).toVar() as N
+        const rPhase = float(0.05968310365946075).mul(float(1.0).add(c.mul(c)))
+        const g2 = (mieParams ? mieParams.x : g.mul(g).toVar()) as N
+        const mieScale = (mieParams ? mieParams.y : float(0.07957747154594767).mul(float(1.0).sub(g2))) as N
+        const mDen = max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))
+        const invSqrtM = inverseSqrt(mDen).toVar() as N
+        const mPhase = mieScale.mul(invSqrtM).mul(invSqrtM).mul(invSqrtM)
+        tauRPhase.assign(tauR.mul(rPhase))
+        tauMPhase.assign(tauM.mul(mPhase))
+        rcSunY.assign(rc.mul(sunDir.y))
+        sunDotStep.assign(ds.mul(cosTheta))
+      })
       // Use CPU-precomputed reciprocals and scale terms out of the 8-12 step sky march.
       const negInvHr = atmoU.derived2.x as N
       const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
@@ -217,18 +250,10 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const hLutScale = atmoU.derived2.y as N
       const rc2 = atmoU.derived.w as N
       const b2 = b.mul(2.0).toVar() as N
-      const rcSunY = rc.mul(sunDir.y).toVar() as N
-      const tauR = atmoU.tauR as N
-      const tauM = atmoU.tauM as N
-      const negTauR = tauR.negate().toVar() as N
-      const negTauM = tauM.negate().toVar() as N
-      const tauRPhase = tauR.mul(rPhase).toVar() as N
-      const tauMPhase = tauM.mul(mPhase).toVar() as N
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       const t = t0.add(ds.mul(0.5)).toVar() as N
       const sunDot = rcSunY.add(t.mul(cosTheta)).toVar() as N
-      const sunDotStep = ds.mul(cosTheta).toVar() as N
       Loop(ATMO_MAX_STEPS, ({ i }: N) => {
         If(float(i).greaterThanEqual(steps), () => { Break() })
         const q = t.mul(t.add(b2)).toVar() as N
@@ -242,42 +267,49 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
         const eR2 = eR.mul(eR).toVar() as N
         const eM = exactMieQuartic ? eR2.mul(eR2) : exp(h.mul(negInvHm))
         const dM = eM.mul(dsOverHm).toVar() as N
-        const sunCos = sunDot.mul(invPr)
-        const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
-        const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
-        const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
-        // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
-        // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
-        const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
-        // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
-        If(shadeU.x.greaterThan(0.001).and(stepSun.greaterThan(1e-4)).and(h.lessThan(shade2U.x)), () => {
-          const py = rc.add(direction.y.mul(t)).toVar() as N
-          If(py.greaterThan(1.0), () => {
-            const px = direction.x.mul(t).toVar() as N, pz = direction.z.mul(t).toVar() as N
-            const flat = sqrt(px.mul(px).add(pz.mul(pz))).toVar() as N
-            // Arc length on the sphere is distance on the tile (shaftTile).
-            const k = select(flat.greaterThan(1e-4), R.mul(atan(flat.div(py))).div(max(flat, 1e-4)), float(0.0)).toVar() as N
-            const xz = vec2(shadeU.z.add(px.mul(k)), shadeU.w.add(pz.mul(k))).toVar() as N
-            const ceiling = terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5))
-            const soft = max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N
-            const lit = smoothstep(ceiling.sub(soft), ceiling.add(soft), h).toVar() as N
-            If(shade2U.y.greaterThan(0.001).and(h.lessThan(shade2U.z)).and(sunDir.y.greaterThan(0.03)), () => {
-              const reach = min(shade2U.z.sub(h).div(sunDir.y), float(SHAFT_CLOUD_REACH))
-              const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
-              lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
+        // Uniform guard skips 8-12 LUT fetches + vec3 exp() per sky pixel on deep-night frames (sunScale == 0).
+        If(hasSunLight, () => {
+          const sunCos = sunDot.mul(invPr)
+          const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+          const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+          const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
+          // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
+          // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
+          const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
+          // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
+          If(shadeU.x.greaterThan(0.001).and(stepSun.greaterThan(1e-4)).and(h.lessThan(shade2U.x)), () => {
+            const py = rc.add(direction.y.mul(t)).toVar() as N
+            If(py.greaterThan(1.0), () => {
+              const px = direction.x.mul(t).toVar() as N, pz = direction.z.mul(t).toVar() as N
+              const flat = sqrt(px.mul(px).add(pz.mul(pz))).toVar() as N
+              // Arc length on the sphere is distance on the tile (shaftTile).
+              const k = select(flat.greaterThan(1e-4), R.mul(atan(flat.div(py))).div(max(flat, 1e-4)), float(0.0)).toVar() as N
+              const xz = vec2(shadeU.z.add(px.mul(k)), shadeU.w.add(pz.mul(k))).toVar() as N
+              const ceiling = terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5))
+              const soft = max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N
+              const lit = smoothstep(ceiling.sub(soft), ceiling.add(soft), h).toVar() as N
+              If(shade2U.y.greaterThan(0.001).and(h.lessThan(shade2U.z)).and(sunDir.y.greaterThan(0.03)), () => {
+                const reach = min(shade2U.z.sub(h).div(sunDir.y), float(SHAFT_CLOUD_REACH))
+                const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
+                lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
+              })
+              stepSun.mulAssign(mix(float(1.0), lit, shadeU.x))
             })
-            stepSun.mulAssign(mix(float(1.0), lit, shadeU.x))
           })
-        })
-        If(stepSun.greaterThan(1e-4), () => {
-          const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
-          const gone = exp(negTauR.mul(midR).add(negTauM.mul(midM)))
-          light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(stepSun))
+          If(stepSun.greaterThan(1e-4), () => {
+            const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
+            const ext = negTauR.mul(midR).add(negTauM.mul(midM)).toVar() as N
+            // Skip vec3 exp() on planet-shadowed / deep-night steps where all 3 channels attenuate below 1.2e-7.
+            If(max(ext.x, max(ext.y, ext.z)).greaterThan(-16), () => {
+              const gone = exp(ext)
+              light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(stepSun))
+            })
+          })
+          sunDot.addAssign(sunDotStep)
         })
         colR.addAssign(dR)
         colM.addAssign(dM)
         t.addAssign(ds)
-        sunDot.addAssign(sunDotStep)
       })
       out.light.assign(light)
       out.through.assign(exp(negTauR.mul(colR).add(negTauM.mul(colM))))
@@ -319,9 +351,13 @@ export function cloudShellNode(direction: N): { dir: N; fade: N } {
           const s2 = float(1.0).sub(up.mul(up)).toVar() as N
           const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
           const ground2 = d.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL).toVar()
-          const grazing = abs(t.add(b)).mul(invShell) as N
-          const gt = clamp(grazing.mul(1 / 0.16), 0.0, 1.0).toVar() as N
-          out.assign(vec4(ground2.x, cloud, ground2.y, gt.mul(gt).mul(float(3.0).sub(gt.mul(2.0)))))
+          const grazing = abs(t.add(b)).mul(invShell).toVar() as N
+          const fadeW = float(1.0).toVar() as N
+          If(grazing.lessThan(0.16), () => {
+            const gt = grazing.mul(1 / 0.16).toVar() as N
+            fadeW.assign(gt.mul(gt).mul(float(3.0).sub(gt.mul(2.0))))
+          })
+          out.assign(vec4(ground2.x, cloud, ground2.y, fadeW))
         })
       })
     })

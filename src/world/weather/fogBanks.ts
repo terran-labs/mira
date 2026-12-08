@@ -4,7 +4,7 @@
  * and the camera. Environment owns one and feeds `input` to heightFog (fog.ts).
  */
 import * as THREE from 'three/webgpu'
-import { texture, uniform } from 'three/tsl'
+import { renderGroup, texture, uniform } from 'three/tsl'
 import { params } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
@@ -31,13 +31,17 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   // One texture for the life of the Environment; each world's map is written into it.
   const tex = createFogMapTexture()
   const mapNode = texture(tex) as N
-  const weights = uniform(new THREE.Vector2(0, 0)) as N
-  const invSize = uniform(1 / 2048) as N
-  const height = uniform(25) as N
-  const invHeight = uniform(1 / 25) as N
-  const detail = uniform(2) as N
-  const atCamera = uniform(new THREE.Vector3(0, 0, 0)) as N
-  const glow = uniform(1) as N
+  // In the shared render group, not the default per-object one: the banks are part of the
+  // height fog in nearly every material, and `atCamera` moving each frame dirtied every mesh's
+  // own uniform buffer in every pass. update() writes them once a frame, before any pass draws.
+  const shared = (node: N): N => node.setGroup(renderGroup)
+  const weights = shared(uniform(new THREE.Vector2(0, 0)))
+  const invSize = shared(uniform(1 / 2048))
+  const height = shared(uniform(25))
+  const invHeight = shared(uniform(1 / 25))
+  const detail = shared(uniform(2))
+  const atCamera = shared(uniform(new THREE.Vector3(0, 0, 0)))
+  const glow = shared(uniform(1))
   const weightsVec = weights.value as THREE.Vector2
   const atCameraVec = atCamera.value as THREE.Vector3
   let map: FogMap | null = null

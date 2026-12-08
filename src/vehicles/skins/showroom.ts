@@ -18,7 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt, length,
+  Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
   select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -376,40 +376,112 @@ export const hexCell = Fn(([p]: [N]) => {
   const g: N = select(dot(a, a).lessThan(dot(b, b)), a, b).toVar()
   const q: N = abs(g).toVar()
   return vec2(float(.5).sub(max(q.x, q.x.mul(.5).add(q.y.mul(.8660254)))), g.y)
-})
+}, { p: 'vec2', return: 'vec2' })
 
 /** Height of one scale, 0 in the groove to about 1 on its raised lip. */
-const scale = (p: N, lean: number): N => {
+const scaleFn = Fn(([p, lean]: [N, N]) => {
   const c = hexCell(p).toVar()
-  return hermite(c.x, 0, 1 / .13).mul(float(1).add(c.y.mul(lean * 2)))
-}
+  const lip = float(1).toVar()
+  If(c.x.lessThan(.13), () => { lip.assign(hermite(c.x, 0, 1 / .13)) })
+  return lip.mul(float(1).add(c.y.mul(lean.mul(2))))
+}, { p: 'vec2', lean: 'float', return: 'float' })
+
+const scaleFadeFn = Fn(([fpSq]: [N]) => {
+  const f = float(0).toVar()
+  If(fpSq.lessThan(.49), () => {
+    If(fpSq.greaterThan(.09), () => { f.assign(invHermite(fpSq.sqrt(), .3, 2.5)) }).Else(() => { f.assign(1) })
+  })
+  return f
+}, { fpSq: 'float', return: 'float' })
+
+const triplanarScaleFn = Fn(([posLocal, nLocal, invSpan, lean]: [N, N, N, N]) => {
+  const out = float(0).toVar()
+  const n: N = abs(nLocal).toVar(), n2: N = n.mul(n).toVar(), w4: N = n2.mul(n2).toVar()
+  const w: N = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+  const p: N = posLocal.mul(invSpan).toVar()
+  If(w.x.greaterThan(0.001), () => { out.addAssign(scaleFn(p.zy, lean).mul(w.x)) })
+  If(w.y.greaterThan(0.001), () => { out.addAssign(scaleFn(p.xz, lean).mul(w.y)) })
+  If(w.z.greaterThan(0.001), () => { out.addAssign(scaleFn(p.xy, lean).mul(w.z)) })
+  return out
+}, { posLocal: 'vec3', nLocal: 'vec3', invSpan: 'float', lean: 'float', return: 'float' })
+
+const scaleLitFn = Fn(([h, fade]: [N, N]) => {
+  const lh = float(1).toVar()
+  If(h.lessThan(.45), () => { lh.assign(hermite(h, 0, 1 / .45)) })
+  return mix(.88, lh, fade)
+}, { h: 'float', fade: 'float', return: 'float' })
 
 /**
  * Scales projected along the three body axes and blended by the surface normal, so the pattern
  * needs no UV unwrap and stays fixed to the body. Height is metres of relief. The relief fades
  * out as a scale shrinks toward a pixel, which is what stops distant paint from shimmering.
  */
-function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N, activeMask: N | null): ScaleField {
+function scaleHeight(cell: number, relief: number, lean: number, posFwSq: N, activeMask: N | null): ScaleField {
   const { size, invSize, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(1 / cell)
-  const footprint = posFootprint.mul(invSpan)
-  // Full relief down to about three pixels per scale, gone at about one and a half.
-  const fade = invHermite(footprint, .3, 2.5).toVar()
+  const fpSq = posFwSq.mul(invSpan.mul(invSpan)).toVar()
+  // Full relief down to about three pixels per scale, gone at about one and a half;
+  // compare squared footprint to skip sqrt() on both close-up and distant vehicle pixels.
+  const fade = scaleFadeFn(fpSq).toVar()
   const h = Fn(() => {
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
-      const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
-      const p = positionLocal.mul(invSpan).toVar()
-      If(w.x.greaterThan(0.001), () => { out.addAssign(scale(p.zy, lean).mul(w.x)) })
-      If(w.y.greaterThan(0.001), () => { out.addAssign(scale(p.xz, lean).mul(w.y)) })
-      If(w.z.greaterThan(0.001), () => { out.addAssign(scale(p.xy, lean).mul(w.z)) })
+      out.assign(triplanarScaleFn(positionLocal, normalLocal, invSpan, float(lean)))
     })
     return out
   })().toVar()
   // `lit` is 0 in a seam and 1 on a scale. Past the fade it settles on the average of the
   // pattern, so paint too far away to resolve its scales keeps the same overall tone.
-  return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit: mix(.88, hermite(h, 0, 1 / .45), fade).toVar(), fade }
+  const lit = Fn(() => {
+    const out = float(.88).toVar()
+    const runLit: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
+    If(runLit, () => {
+      out.assign(scaleLitFn(h, fade))
+    })
+    return out
+  })().toVar()
+  return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit, fade }
 }
+
+const tyreHeightFn = Fn(([p, nGeomX, fpSq]: [N, N, N]) => {
+  const out = float(0).toVar()
+  const fade = float(0).toVar()
+  If(fpSq.lessThan(.36), () => {
+    If(fpSq.greaterThan(.0225), () => { fade.assign(invHermite(fpSq.sqrt(), .15, 1 / .45)) }).Else(() => { fade.assign(1) })
+  })
+  If(fade.greaterThan(0.001), () => {
+    const r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar()
+    const invRSafe = inverseSqrt(r2.max(0.0025)).toVar()
+    const radius = r2.mul(invRSafe)
+    const angle = atan(p.y, p.z).toVar()
+    const anx = abs(nGeomX).toVar()
+    const sidewall = float(0).toVar()
+    If(anx.greaterThan(.5), () => {
+      If(anx.lessThan(.85), () => { sidewall.assign(hermite(anx, .5, 1 / .35)) }).Else(() => { sidewall.assign(1) })
+    })
+    const tread = float(0).toVar()
+    const ribs = float(0).toVar()
+    // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
+    If(sidewall.lessThan(0.999), () => {
+      const ax = abs(p.x).mul(invRSafe).toVar()
+      If(ax.greaterThan(.02), () => {
+        const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5)).toVar()
+        If(lug.greaterThan(.1), () => {
+          const lugH = float(1).toVar()
+          If(lug.lessThan(.2), () => { lugH.assign(hermite(lug, .1, 10)) })
+          const axH = float(1).toVar()
+          If(ax.lessThan(.07), () => { axH.assign(hermite(ax, .02, 20)) })
+          tread.assign(lugH.mul(axH))
+        })
+      })
+    })
+    If(sidewall.greaterThan(0.001), () => {
+      ribs.assign(sin(angle.mul(96)).mul(.5).add(.5).mul(.25))
+    })
+    out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
+  })
+  return out
+}, { p: 'vec3', nGeomX: 'float', fpSq: 'float', return: 'float' })
 
 /**
  * Tyre relief in the wheel's own frame (axle along x): chevron lugs across the tread, a centre
@@ -418,27 +490,14 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
 function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
-  const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar(), invRSafe = inverseSqrt(r2.max(0.0025)).toVar(), radius = r2.mul(invRSafe)
-  const footprint = length(fwidth(positionGeometry)).mul(invRSafe).mul(1 / .12)
-  const fade = invHermite(footprint, .15, 1 / .45).toVar()
+  const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)), invRSafe = inverseSqrt(r2.max(0.0025))
+  const fw = fwidth(positionGeometry)
+  const fpSq = dot(fw, fw).mul(invRSafe.mul(invRSafe)).mul(1 / .0144).toVar()
+  if (!activeMask) return tyreHeightFn(p, normalGeometry.x, fpSq).toVar()
   return Fn(() => {
     const out = float(0).toVar()
-    const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
-    If(run, () => {
-      const angle = atan(p.y, p.z).toVar()
-      const sidewall = hermite(abs(normalGeometry.x), .5, 1 / .35).toVar()
-      const tread = float(0).toVar()
-      const ribs = float(0).toVar()
-      // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
-      If(sidewall.lessThan(0.999), () => {
-        const ax = abs(p.x).mul(invRSafe).toVar()
-        const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5))
-        tread.assign(hermite(lug, .1, 10).mul(hermite(ax, .02, 20)))
-      })
-      If(sidewall.greaterThan(0.001), () => {
-        ribs.assign(sin(angle.mul(96)).mul(.5).add(.5).mul(.25))
-      })
-      out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
+    If(activeMask.greaterThan(0.5), () => {
+      out.assign(tyreHeightFn(p, normalGeometry.x, fpSq))
     })
     return out
   })().toVar()
@@ -456,6 +515,28 @@ function tyreHeight(activeMask: N | null): N {
  */
 export const TRACK_LUGS = { pitch: .16, depth: .022, chevron: 28, fill: .42, width: .6 } as const
 
+const trackLugFn = Fn(([across, phase, fwPhase]: [N, N, N]) => {
+  const half = TRACK_LUGS.fill * .5
+  const fade = float(0).toVar()
+  If(fwPhase.lessThan(.35), () => {
+    If(fwPhase.greaterThan(.15), () => { fade.assign(invHermite(fwPhase, .15, 5)) }).Else(() => { fade.assign(1) })
+  })
+  const raised = float(0).toVar()
+  If(fade.greaterThan(0.001), () => {
+    // Since 0.06 < 0.5, smoothstep(0, 0.06, across) * smoothstep(1, 0.94, across) === smoothstep(0, 0.06, min(across, 1 - across)).
+    const phOff = abs(fract(phase).sub(.5)).toVar()
+    If(phOff.lessThan(half + .07), () => {
+      const lugW = float(1).toVar()
+      If(phOff.greaterThan(half - .03), () => { lugW.assign(invHermite(phOff, half - .03, 10)) })
+      const edgeA = across.min(float(1).sub(across)).toVar()
+      const edgeW = float(1).toVar()
+      If(edgeA.lessThan(.06), () => { edgeW.assign(hermite(edgeA, 0, 1 / .06)) })
+      raised.assign(lugW.mul(edgeW))
+    })
+  })
+  return vec2(raised, fade)
+}, { across: 'float', phase: 'float', fwPhase: 'float', return: 'vec2' })
+
 /**
  * Track lug relief from the belt's own coordinates: `uv` u runs across the belt 0 to 1, v along
  * it in metres. `scroll` is how far the belt has moved, in metres: the lugs sit at v - scroll, so
@@ -464,27 +545,16 @@ export const TRACK_LUGS = { pitch: .16, depth: .022, chevron: 28, fill: .42, wid
  * plain rubber rather than a shimmer. `raised` is 1 on a lug and 0 in the gap between.
  */
 function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N } {
-  const { pitch, depth, chevron, fill } = TRACK_LUGS
+  const { pitch, depth, chevron } = TRACK_LUGS
   const across = uv().x, along = uv().y.sub(scroll)
   // Lug phase: the arms sweep back from the centre line by the chevron angle.
   const sweep = width * Math.tan(chevron * Math.PI / 180)
   const phase = along.add(abs(across.sub(.5)).mul(sweep)).mul(1 / pitch).toVar()
-  const half = fill * .5
   // The relief lives in the lug walls, a tenth of the pitch, so it fades sooner than the
   // scales do: full down to about seven pixels per lug, gone at about three.
-  const fade = invHermite(fwidth(phase), .15, 5).toVar()
-  // Skip lug shaping past the fade distance where both height (mul fade) and groove (mix fade) drop out.
-  const raised = Fn(() => {
-    const out = float(0).toVar()
-    If(fade.greaterThan(0.001), () => {
-      // Since 0.06 < 0.5, smoothstep(0, 0.06, across) * smoothstep(1, 0.94, across) === smoothstep(0, 0.06, min(across, 1 - across)).
-      out.assign(
-        invHermite(abs(fract(phase).sub(.5)), half - .03, 10)
-          .mul(hermite(across.min(float(1).sub(across)), 0, 1 / .06)),
-      )
-    })
-    return out
-  })().toVar()
+  const fwPhase = fwidth(phase).toVar()
+  const res = trackLugFn(across, phase, fwPhase).toVar()
+  const raised = res.x, fade = res.y
   return { height: raised.mul(depth).mul(fade), raised, fade }
 }
 /** A scroll value wrapped to one lug pitch, which is exact for the pattern and keeps float precision. */
@@ -493,6 +563,17 @@ export function wrapTrackScroll(metres: number): number {
   return r < 0 ? r + p : r
 }
 
+const bumpNormalStepFn = Fn(([dhx, dhy, sx, sy, base, faceDir]: [N, N, N, N, N, N]) => {
+  const out = vec3(base).toVar()
+  If(abs(dhx).add(abs(dhy)).greaterThan(1e-7), () => {
+    const r1 = cross(sy, base).toVar(), r2 = cross(base, sx)
+    const det = dot(sx, r1).mul(faceDir).toVar()
+    const gradient = sign(det).mul(dhx.mul(r1).add(dhy.mul(r2)))
+    out.assign(normalize(abs(det).mul(base).sub(gradient)))
+  })
+  return out
+}, { dhx: 'float', dhy: 'float', sx: 'vec3', sy: 'vec3', base: 'vec3', faceDir: 'float', return: 'vec3' })
+
 /**
  * Bump a view space normal from a height in metres. Mikkelsen's surface gradient method, as in
  * three's BumpMapNode, but with true screen derivatives of a procedural height so the relief
@@ -500,20 +581,13 @@ export function wrapTrackScroll(metres: number): number {
  */
 const bumpNormal = Fn(([height, base]: [N, N]) => {
   // Derivatives stay in uniform control flow; skip Mikkelsen cross/dot/normalize on flat/distant pixels.
-  const dhx = dFdx(height).toVar(), dhy = dFdy(height).toVar()
-  const sx = dFdx(positionView).toVar(), sy = dFdy(positionView).toVar()
-  const out = vec3(base).toVar()
-  If(abs(dhx).add(abs(dhy)).greaterThan(1e-7), () => {
-    const r1 = cross(sy, base).toVar(), r2 = cross(base, sx)
-    const det = dot(sx, r1).mul(faceDirection).toVar()
-    const gradient = sign(det).mul(dhx.mul(r1).add(dhy.mul(r2)))
-    out.assign(normalize(abs(det).mul(base).sub(gradient)))
-  })
-  return out
+  const dhx = dFdx(height), dhy = dFdy(height)
+  const sx = dFdx(positionView), sy = dFdy(positionView)
+  return bumpNormalStepFn(dhx, dhy, sx, sy, base, faceDirection)
 })
 
 /** Three decorrelated values in 0 to 1 for a lattice cell. */
-const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), dot(c, vec3(269.5, 183.3, 246.1)), dot(c, vec3(113.5, 271.9, 124.6)))).mul(43758.5453)))
+const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), dot(c, vec3(269.5, 183.3, 246.1)), dot(c, vec3(113.5, 271.9, 124.6)))).mul(43758.5453)), { c: 'vec3', return: 'vec3' })
 
 /**
  * Build the material a mesh uses at a tier above 0. `sources` are the materials the mesh was
@@ -554,7 +628,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     })
   }
   const hasScale = roles.some(r => LOOK[r].cell > 0)
-  const posFootprint: N | null = (hasScale || tier === 3) ? length(fwidth(positionLocal)).toVar() : null
+  const posFw: N | null = (hasScale || tier === 3) ? fwidth(positionLocal) : null
+  const posFwSq: N | null = posFw ? dot(posFw, posFw).toVar() : null
   let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
   // 1 everywhere except in the seams between scales.
@@ -608,7 +683,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       roughnessAdd = roughnessAdd ? roughnessAdd.add(tr) : tr
     } else if (look.cell > 0) {
       const key = `${look.cell}`
-      if (!scales.has(key)) { const field = scaleHeight(look.cell, look.relief, look.lean, posFootprint!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
+      if (!scales.has(key)) { const field = scaleHeight(look.cell, look.relief, look.lean, posFwSq!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
       const field = scales.get(key)!
       height = height.add(field.height.mul(mask))
       lit = lit.sub(float(1).sub(field.lit).mul(mask))
@@ -642,16 +717,21 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   if (tier === 3) {
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
     // catch the sun and the sky as the vehicle turns. Fades before a flake reaches a pixel.
-    const near = invHermite(posFootprint!.mul(400), .25, 1 / .65)
-    const flakeWeight = paintControls().flakes.mul(flake).mul(near)
-    normal = Fn(([base, w]: [N, N]) => {
+    // Guard footprint Hermite and hash3 behind paint/accent flake mask and active flakes uniform.
+    const flakeAmt = paintControls().flakes.mul(flake)
+    normal = Fn(([base, amt]: [N, N]) => {
       const out = vec3(base).toVar()
-      If(w.greaterThan(0.001), () => {
-        const cell = floor(positionLocal.mul(400))
-        out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.34).mul(w))))
+      If(amt.greaterThan(0.001), () => {
+        const fpSq = posFwSq!.mul(160000).toVar()
+        If(fpSq.lessThan(.81), () => {
+          const w = amt.toVar()
+          If(fpSq.greaterThan(.0625), () => { w.mulAssign(invHermite(fpSq.sqrt(), .25, 1 / .65)) })
+          const cell = floor(positionLocal.mul(400))
+          out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.34).mul(w))))
+        })
       })
       return out
-    })(normal, flakeWeight)
+    })(normal, flakeAmt)
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.
@@ -725,8 +805,14 @@ function buildGlow(source: Standard, accent: T.Color | null): T.Material {
   const level = uniform(1).onObjectUpdate(({ object }) => Number(object?.userData.glow ?? 1))
   // Accent hue, glow gain, level, and night exposure are uniform per draw: hoist out of fragment.
   const vGlowTint: N = varying(glowTint(accentOf(source, accent), .3).mul(level).mul(GLOW_GAIN).mul(hotExposureNode()), 'vGlowTint')
-  // Hottest where the view looks straight into it, thinner toward the lip.
-  const core = clamp(abs(dot(normalView, positionViewDirection)), 1e-5, 1).pow(.6).mul(.75).add(.25)
+  // Hottest where the view looks straight into it, thinner toward the lip; skip dot + pow(0.6) when port glow is off.
+  const core = Fn(() => {
+    const out = float(0).toVar()
+    If(level.greaterThan(0.001), () => {
+      out.assign(clamp(abs(dot(normalView, positionViewDirection)), 1e-5, 1).pow(.6).mul(.75).add(.25))
+    })
+    return out
+  })()
   material.colorNode = vGlowTint.mul(core)
   return material
 }
@@ -761,7 +847,8 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.forceSinglePass = true
   // The tint is the owner vehicle's accent Color object where there is one, so it follows
   // setColors; a model shown alone falls back to the colour it was authored with.
-  const vCanopyTint: N = varying(glowTint(accentOf(source, accent), .34).mul(CANOPY_GAIN), 'vCanopyTint')
+  // Uniform per draw: evaluate directly instead of spending a vec3 varying slot.
+  const canopyTint: N = glowTint(accentOf(source, accent), .34).mul(CANOPY_GAIN)
   // faceDirection is 1 on the outside and -1 seen from within.
   const isOutside = faceDirection.greaterThan(0)
   let strength: N
@@ -779,8 +866,8 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   } else {
     // Keep fwidth outside non-uniform control flow for WGSL derivative rules.
     const invCanopyCell = 1 / CANOPY_CELL
-    const footprint = length(fwidth(positionLocal)).mul(invCanopyCell)
-    const latticeFade = invHermite(footprint, .3, 2.5).toVar()
+    const invCanopyCellSq = invCanopyCell * invCanopyCell
+    const canopyFw = fwidth(positionLocal)
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
     strength = Fn(() => {
@@ -790,16 +877,19 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
         const rBase = float(1).sub(facing).toVar()
         const rim = rBase.mul(rBase).mul(rBase.sqrt())
         const latticeBand = float(0).toVar()
-        If(latticeFade.greaterThan(0.001), () => {
+        const fpSq = dot(canopyFw, canopyFw).mul(invCanopyCellSq).toVar()
+        If(fpSq.lessThan(.49), () => {
+          const latticeFade = float(1).toVar()
+          If(fpSq.greaterThan(.09), () => { latticeFade.assign(invHermite(fpSq.sqrt(), .3, 2.5)) })
           const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
           const p = positionLocal.mul(invCanopyCell).toVar()
           const edge = float(0).toVar()
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
           If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
           If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
-          const lattice = invHermite(edge, 0, 1 / .07).mul(latticeFade).toVar()
-          // Only evaluate the travelling sine band on hex lattice edges (~14% of canopy pixels).
-          If(lattice.greaterThan(0.001), () => {
+          // Only evaluate Hermite and the travelling sine band on hex lattice edges (~14% of canopy pixels).
+          If(edge.lessThan(.07), () => {
+            const lattice = invHermite(edge, 0, 1 / .07).mul(latticeFade).toVar()
             const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).toVar()
             const b2 = b1.mul(b1).toVar()
             const band = b2.mul(b2).mul(b2)
@@ -816,7 +906,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.blendSrcAlpha = T.OneFactor; material.blendDstAlpha = T.OneMinusSrcAlphaFactor
   // Not dimmed with the night exposure as the wings and thrusters are: the canopy is faint to
   // begin with, and that dimming (measured at 0.15 at 23:00) removed it altogether.
-  material.colorNode = vCanopyTint.mul(strength)
+  material.colorNode = canopyTint.mul(strength)
   material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(select(isOutside, float(1), float(.2)))
   return material
 }
@@ -938,6 +1028,10 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   const built = new Set<T.Material>()
   const plainCanopies = new Map<T.Mesh, T.Material>()
   let current = -1, far = false, remote = false, distance = 0
+  /** Whether a detail callback has given this model its distance yet, and whether it has a vehicle to give one. */
+  let placed = false
+  let owned = false
+  for (let p: T.Object3D | null = root; p && !owned; p = p.parent) owned = typeof p.userData.registerVehicleDetail === 'function'
   // Warming state (see the note beside WARM_FRAMES); declared here because `use` must know of the proxies.
   let warm: Warm | null = null, warmedTier = -1, warmedLevel = -1, lastWarmTier = -1, lastWarmLevel = -1, level = -1
   let warmQuality = effectiveQuality(), warmRevision = coveredRevision
@@ -1199,6 +1293,14 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     let tier = Math.max(0, Math.min(3, Math.round(vehicleShading.value))) as ShadingTier
     far = paintFar(distance, remote, far)
     if (remote) tier = far ? 0 : Math.min(tier, 2) as ShadingTier
+    // A reduced model (markReducedShowroomDetail) waits for its first distance in plain paint. A jet
+    // builds a gear pose's medium model from Jet.update, after the frame's detail callbacks, so its
+    // first refresh had no distance (0, not yet known remote) and dressed it in the closest tier:
+    // that frame built the tier's shader in play for a model 140 m away that then went straight
+    // back to plain (the 'Merged static surfaces showroom 2' stall on a Galaxy Z Fold8). A reduced
+    // model is only shown beyond the near distance, where plain paint applies anyway. Once placed
+    // it follows its distance as before; a model with no vehicle (a viewer) is never held.
+    if (!placed && owned && reducedDetail.has(root)) tier = 0
     use(tier)
     const scene = sceneOf()
     const env = scene ? scene.environment : null
@@ -1212,7 +1314,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     lastBoundCanopy = canopyOn
     bindLook(tier, scene)
   }
-  const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; refresh(); stepWarm() })
+  const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm() })
   const unsubscribe = params.onChange(id => {
     if (id === paintCanopy.def.id) {
       // The switch changes which material a canopy gets, so the built tiers are stale.

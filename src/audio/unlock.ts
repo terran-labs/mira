@@ -59,19 +59,21 @@ const listeners = new Set<() => void>()
 /**
  * audio.sampleRate only takes effect when the context is made, so a choice has to survive the
  * reload the setting asks for. Kept in localStorage like the other per-device preferences
- * (glass tint, vehicle); the default (0, the device's rate) clears the entry.
+ * (glass tint, vehicle); choosing the default clears the entry. The default is not always 0
+ * (32 kHz on Android Chromium), so 0, the device's rate, is kept too when it was chosen.
  */
 const SAMPLE_RATE_KEY = 'mira.audioSampleRate'
 if (typeof localStorage !== 'undefined') {
   try {
-    const saved = Number(localStorage.getItem(SAMPLE_RATE_KEY))
-    if (saved >= 8000) params.set(sampleRate.def.id, saved)
+    const raw = localStorage.getItem(SAMPLE_RATE_KEY), saved = Number(raw)
+    if (raw !== null && raw !== '' && (saved === 0 || saved >= 8000)) params.set(sampleRate.def.id, saved)
   } catch { /* Storage is optional. */ }
   params.onChange(id => {
     if (id !== sampleRate.def.id) return
     try {
-      if (sampleRate.value >= 8000) localStorage.setItem(SAMPLE_RATE_KEY, String(sampleRate.value))
-      else localStorage.removeItem(SAMPLE_RATE_KEY)
+      const value = sampleRate.value
+      if (value === sampleRate.def.default || !(value === 0 || value >= 8000)) localStorage.removeItem(SAMPLE_RATE_KEY)
+      else localStorage.setItem(SAMPLE_RATE_KEY, String(value))
     } catch { /* Storage is optional. */ }
   })
 }

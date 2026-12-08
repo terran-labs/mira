@@ -14,7 +14,6 @@
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, clamp, float, instanceIndex, mx_noise_float, uniform, uv, vec3 } from 'three/tsl'
-import { nearestImage } from '../../../shared/wrap'
 import { lavaBankEmbers } from '../../../shared/previewParams'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -47,27 +46,43 @@ const unit = (h: number, shift: number) => ((h >>> shift) & 1023) / 1023
  */
 export function emberSites(sources: BankSources, cameraX: number, cameraZ: number, reach: number, most: number, out: EmberSite[] = []): EmberSite[] {
   out.length = 0
-  const size = sources.worldSize, reach2 = reach * reach
+  const size = sources.worldSize, half = size * 0.5, invSize = size > 0 ? 1 / size : 0, reach2 = reach * reach
   const add = (x: number, y: number, z: number, key: number, lane: number) => {
-    const wx = size > 0 ? nearestImage(x, cameraX, size) : x, wz = size > 0 ? nearestImage(z, cameraZ, size) : z
-    const dx = wx - cameraX, dz = wz - cameraZ
+    let dx = x - cameraX, dz = z - cameraZ
+    if (size > 0) {
+      if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+      if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
+    }
     if (dx * dx + dz * dz > reach2) return
     const h = hash2(key, lane, 401)
-    out.push({ x: wx, y, z: wz, seed: unit(h, 0), rank: unit(h, 10) * 0.999 + unit(h, 20) * 0.001 })
+    out.push({ x: cameraX + dx, y, z: cameraZ + dz, seed: unit(h, 0), rank: unit(h, 10) * 0.999 + unit(h, 20) * 0.001 })
   }
   let lane = 0
   for (const strip of sources.strips) {
     const pts = strip.points
+    const off = strip.half * 0.82
     let key = 0
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], c = pts[i + 1]
       const dx = c.x - a.x, dz = c.z - a.z, len = Math.sqrt(dx * dx + dz * dz)
       if (len < 1e-6) continue
-      const ux = dx / len, uz = dz / len, steps = Math.max(1, Math.round(len / 2.5))
+      const steps = Math.max(1, Math.round(len / 2.5))
+      let mdx = a.x + dx * 0.5 - cameraX, mdz = a.z + dz * 0.5 - cameraZ
+      if (size > 0) {
+        if (mdx > half || mdx < -half) mdx -= size * Math.round(mdx * invSize)
+        if (mdz > half || mdz < -half) mdz -= size * Math.round(mdz * invSize)
+      }
+      const segLimit = reach + off + len * 0.5 + 1
+      if (mdx * mdx + mdz * mdz > segLimit * segLimit) {
+        key += steps * 2
+        continue
+      }
+      const invLen = 1 / len
+      const ux = dx * invLen, uz = dz * invLen
+      const invSteps = 1 / steps
       for (let s = 0; s < steps; s++) {
-        const t = (s + 0.5) / steps, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
+        const t = (s + 0.5) * invSteps, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
         // Just inside each edge: off the crust, where gas and sparks come up.
-        const off = strip.half * 0.82
         add(x - uz * off, y, z + ux * off, key++, lane)
         add(x + uz * off, y, z - ux * off, key++, lane + 1)
       }
@@ -75,10 +90,20 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
     lane += 2
   }
   for (const disc of sources.discs) {
-    const steps = Math.max(6, Math.round(disc.radius * 2 * Math.PI / 2.5))
-    for (let i = 0; i < steps; i++) {
-      const a = i / steps * Math.PI * 2, r = Math.max(0, disc.radius - 1.2)
-      add(disc.x + Math.cos(a) * r, disc.surface, disc.z + Math.sin(a) * r, i, lane)
+    const r = Math.max(0, disc.radius - 1.2)
+    let wdx = disc.x - cameraX, wdz = disc.z - cameraZ
+    if (size > 0) {
+      if (wdx > half || wdx < -half) wdx -= size * Math.round(wdx * invSize)
+      if (wdz > half || wdz < -half) wdz -= size * Math.round(wdz * invSize)
+    }
+    const lim = reach + r + 1
+    if (wdx * wdx + wdz * wdz <= lim * lim) {
+      const steps = Math.max(6, Math.round(disc.radius * 2 * Math.PI / 2.5))
+      const stepA = (Math.PI * 2) / steps
+      for (let i = 0; i < steps; i++) {
+        const a = i * stepA
+        add(disc.x + Math.cos(a) * r, disc.surface, disc.z + Math.sin(a) * r, i, lane)
+      }
     }
     lane++
   }
@@ -134,26 +159,47 @@ export class LavaBankEmbers {
       // Nothing outside the inscribed circle: the corners cost a compare.
       If(d2.lessThan(0.25), () => {
         const d = d2.sqrt().mul(2).toVar()
-        const tc = clamp(d.mul(INV_EMBER_CORE), 0, 1).toVar()
-        const core = float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2))))
+        const core = float(0).toVar()
+        // Core vanishes past d = 0.22 (d2 = 0.0121): skip core Hermite on 95% of the ember halo.
+        If(d2.lessThan(0.0121), () => {
+          const tc = d.mul(INV_EMBER_CORE).toVar()
+          core.assign(float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2)))))
+        })
         const fade = float(1).sub(d).toVar()
         out.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
       })
       return out
     })()
     this.fumeMaterial.name = 'Lava bank fumes'
+    const vFumeSeed = float(instanceIndex).mul(7.31).toVarying('vFumeSeed')
     this.fumeMaterial.opacityNode = Fn(() => {
       const out = float(0).toVar()
       const q = (uv() as N).sub(0.5).mul(2).toVar()
       // A wide low envelope, soft on every side, with drifting noise inside it: gas, not a disc.
-      const tx = clamp(q.x.abs().sub(0.15).mul(INV_FUME_X), 0, 1).toVar()
-      const ty = clamp(q.y.abs().sub(0.1).mul(INV_FUME_Y), 0, 1).toVar()
-      const envelope = float(1).sub(tx.mul(tx).mul(float(3).sub(tx.mul(2)))).mul(float(1).sub(ty.mul(ty).mul(float(3).sub(ty.mul(2))))).toVar()
-      If(envelope.greaterThan(0.002), () => {
-        const seed = float(instanceIndex).mul(7.31).toVar()
-        const n = mx_noise_float(vec3(q.x.mul(1.6).add(seed), q.y.mul(2.4).sub(this.fumeClock.mul(0.35)), this.fumeClock.mul(0.12).add(seed.mul(0.37)))).mul(0.5).add(0.5)
-        const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
-        out.assign(envelope.mul(envelope).mul(tn.mul(tn).mul(float(3).sub(tn.mul(2)))))
+      const ax = q.x.abs().toVar(), ay = q.y.abs().toVar()
+      const envX = float(1).toVar()
+      If(ax.greaterThan(0.15), () => {
+        const tx = clamp(ax.sub(0.15).mul(INV_FUME_X), 0, 1).toVar()
+        envX.assign(float(1).sub(tx.mul(tx).mul(float(3).sub(tx.mul(2)))))
+      })
+      If(envX.greaterThan(0.002), () => {
+        const envY = float(1).toVar()
+        If(ay.greaterThan(0.1), () => {
+          const ty = clamp(ay.sub(0.1).mul(INV_FUME_Y), 0, 1).toVar()
+          envY.assign(float(1).sub(ty.mul(ty).mul(float(3).sub(ty.mul(2)))))
+        })
+        const envelope = envX.mul(envY).toVar()
+        If(envelope.greaterThan(0.002), () => {
+          const n = mx_noise_float(vec3(q.x.mul(1.6).add(vFumeSeed), q.y.mul(2.4).sub(this.fumeClock.mul(0.35)), this.fumeClock.mul(0.12).add(vFumeSeed.mul(0.37)))).mul(0.5).add(0.5).toVar()
+          If(n.greaterThan(0.25), () => {
+            const nf = float(1).toVar()
+            If(n.lessThan(0.85), () => {
+              const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
+              nf.assign(tn.mul(tn).mul(float(3).sub(tn.mul(2))))
+            })
+            out.assign(envelope.mul(envelope).mul(nf))
+          })
+        })
       })
       return out
     })()
@@ -163,6 +209,7 @@ export class LavaBankEmbers {
       mesh.instanceColor?.setUsage(THREE.StreamDrawUsage)
       mesh.frustumCulled = false
       mesh.count = 0
+      mesh.visible = false
       applyCurve(mesh.material as THREE.Material)
       registerAcrossWater(mesh, 'above')
       parent.add(mesh)
@@ -190,7 +237,13 @@ export class LavaBankEmbers {
       shareEmbers = Math.min(1, look.embers * amount)
       shareFumes = Math.min(1, look.fumes * amount)
     }
-    if (shareEmbers <= 0 && shareFumes <= 0) { this.embers.count = 0; this.fumes.count = 0; return }
+    if (shareEmbers <= 0 && shareFumes <= 0) {
+      this.embers.count = 0
+      this.embers.visible = false
+      this.fumes.count = 0
+      this.fumes.visible = false
+      return
+    }
     const cx = camera.position.x, cz = camera.position.z
     const dcx = cx - this.sitedX, dcz = cz - this.sitedZ
     if (sources !== this.sitedFor || !(dcx * dcx + dcz * dcz < RESITE_SQ)) {
@@ -230,7 +283,17 @@ export class LavaBankEmbers {
       n++
     }
     this.embers.count = n
-    if (n) { this.embers.instanceMatrix.needsUpdate = true; if (this.embers.instanceColor) this.embers.instanceColor.needsUpdate = true }
+    this.embers.visible = n > 0
+    if (n) {
+      this.embers.instanceMatrix.clearUpdateRanges()
+      this.embers.instanceMatrix.addUpdateRange(0, n * 16)
+      this.embers.instanceMatrix.needsUpdate = true
+      if (this.embers.instanceColor) {
+        this.embers.instanceColor.clearUpdateRanges()
+        this.embers.instanceColor.addUpdateRange(0, n * 3)
+        this.embers.instanceColor.needsUpdate = true
+      }
+    }
 
     // Fumes rise from the lowest-ranked places only, a few at a time.
     const fumeCount = Math.min(sites.length, Math.round(FUME_MAX * shareFumes))
@@ -262,7 +325,17 @@ export class LavaBankEmbers {
       f++
     }
     this.fumes.count = f
-    if (f) { this.fumes.instanceMatrix.needsUpdate = true; if (this.fumes.instanceColor) this.fumes.instanceColor.needsUpdate = true }
+    this.fumes.visible = f > 0
+    if (f) {
+      this.fumes.instanceMatrix.clearUpdateRanges()
+      this.fumes.instanceMatrix.addUpdateRange(0, f * 16)
+      this.fumes.instanceMatrix.needsUpdate = true
+      if (this.fumes.instanceColor) {
+        this.fumes.instanceColor.clearUpdateRanges()
+        this.fumes.instanceColor.addUpdateRange(0, f * 3)
+        this.fumes.instanceColor.needsUpdate = true
+      }
+    }
   }
 
   dispose(): void {

@@ -187,18 +187,84 @@ export interface FogSun {
  * Mean of exp(-a) between two scaled heights, the closed form shared by both layers. `ec` is
  * exp(-ac): the camera's term, the same for every pixel, so it arrives as a uniform.
  */
-function meanExp(ac: N, ec: N, ap: N): N {
-  const apv = ap.toVar() as N
-  const d = apv.sub(ac).toVar() as N
+const meanExp = Fn(([ac, ec, ap]: [N, N, N]) => {
+  const d = ap.sub(ac).toVar() as N
   const out = float(0).toVar() as N
-  // Skip exp(-ap) and division on near-level sight lines (flat plains, roads, sea level).
+  // Skip exp(-ap) and division on near-level sight lines (flat plains, roads, sea level)
+  // and skip exp(-ap) when ap >= 14 (exp(-14) < 8.4e-7, high peaks or above valley banks).
   If(abs(d).lessThan(1e-3), () => {
     out.assign(ec.mul(float(1).sub(d.mul(0.5))))
+  }).ElseIf(ap.greaterThanEqual(14), () => {
+    If(ec.greaterThan(1e-6), () => {
+      out.assign(ec.div(d))
+    })
   }).Else(() => {
-    out.assign(ec.sub(exp(apv.negate())).div(d))
+    out.assign(ec.sub(exp(ap.negate())).div(d))
   })
   return out
-}
+}, { ac: 'float', ec: 'float', ap: 'float', return: 'float' })
+
+const bankProfile = Fn(([lo, hi, topV, invSoft]: [N, N, N, N]) => {
+  const res = float(1).toVar() as N
+  // When both ray endpoints lie below the bank top, profile is identically 1; skip div + both exp() calls.
+  If(hi.greaterThan(topV), () => {
+    const aHi = hi.sub(topV).mul(invSoft) as N
+    If(lo.lessThan(topV), () => {
+      const below = clamp(topV.sub(lo).div(max(hi.sub(lo), 1e-3)), 0.0, 1.0).toVar() as N
+      res.assign(below.add(float(1).sub(below).mul(meanExp(float(0), float(1), aHi))))
+    }).Else(() => {
+      // Both endpoints lie above the bank top (below == 0): skip division and below blend.
+      // Above 14 scale heights (exp(-14) < 8.4e-7), skip both exp() calls and meanExp division completely.
+      const aLo = lo.sub(topV).mul(invSoft).toVar() as N
+      If(aLo.lessThan(14), () => {
+        res.assign(meanExp(aLo, exp(aLo.negate()), aHi))
+      }).Else(() => {
+        res.assign(0)
+      })
+    })
+  })
+  return res
+}, { lo: 'float', hi: 'float', topV: 'float', invSoft: 'float', return: 'float' })
+
+const hazeTransmittanceFn = Fn(([L, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights]: [N, N, N, N, N, N, N, N, N, N, N]) => {
+  const above = max(y.sub(sea), -5.0).toVar() as N
+  const aerialMean = float(1).toVar() as N
+  If(aerialDensity.greaterThan(1e-7).or(planetary.greaterThan(0.5).and(uniformDensity.greaterThan(1e-7))), () => {
+    aerialMean.assign(meanExp(camU.z, camU.w, above.mul(ah)))
+  })
+  const dist = L.mul(uniformDensity).mul(select(planetary.greaterThan(0.5), aerialMean, 1.0)).toVar() as N
+  const hazeTau = float(0).toVar() as N
+  If(density.greaterThan(1e-7), () => {
+    hazeTau.assign(density.mul(L).mul(meanExp(camU.x, camU.y, above.mul(invHeight))))
+  })
+  const tau = hazeTau.add(dist.mul(dist)).toVar() as N
+  const tauA = aerialDensity.mul(L).mul(aerialMean).toVar() as N
+  const t = vec3(1).toVar() as N
+  If(aerialDensity.greaterThan(1e-7), () => {
+    If(tau.greaterThan(1e-7).or(tauA.greaterThan(1e-7)), () => {
+      If(tau.greaterThanEqual(14), () => {
+        t.assign(vec3(0))
+      }).Else(() => {
+        t.assign(exp(vec3(tau, tau, tau).add(weights.mul(tauA)).negate()))
+      })
+    })
+  }).Else(() => {
+    If(tau.greaterThan(1e-7), () => {
+      If(tau.greaterThanEqual(14), () => {
+        t.assign(vec3(0))
+      }).Else(() => {
+        const s = exp(tau.negate()).toVar()
+        t.assign(vec3(s, s, s))
+      })
+    })
+  })
+  const share = tauA.div(tau.add(tauA).add(1e-6))
+  return vec4(t, share)
+}, {
+  L: 'float', y: 'float', sea: 'float', density: 'float', invHeight: 'float',
+  uniformDensity: 'float', planetary: 'float', aerialDensity: 'float', ah: 'float',
+  camU: 'vec4', weights: 'vec3', return: 'vec4',
+})
 
 /**
  * The scene fog node for a colour and a per channel factor. three's own `fog()` takes one
@@ -338,29 +404,12 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     }
     return camTerms
   })
-  const above = max(y.sub(sea), -5.0).toVar() as N
   // The aerial layer's mean density along the sight line, for its own depth below. With the
   // planetary atmosphere on, the uniform fog thins by it too: looking down from 500 m the
   // sight line is mostly thin air, and an even fog over its whole length veiled the island.
   const ah = live(1 / AERIAL_HEIGHT, () => 1 / aerialHeightNow())
   const aerialDensity = live(0, () => aerialDensityNow())
   const planetary = live(0, () => atmoLive.on)
-  const aerialMean = Fn(() => {
-    const out = float(1).toVar() as N
-    If((aerialDensity as N).greaterThan(1e-7).or((planetary as N).greaterThan(0.5).and((uniformDensity as N).greaterThan(1e-7))), () => {
-      out.assign(meanExp(camU.z, camU.w, above.mul(ah)))
-    })
-    return out
-  })().toVar() as N
-  const dist = L.mul(uniformDensity).mul(select(planetary.greaterThan(0.5), aerialMean, 1.0)).toVar() as N
-  const hazeTau = Fn(() => {
-    const out = float(0).toVar() as N
-    If((density as N).greaterThan(1e-7), () => {
-      out.assign((density as N).mul(L).mul(meanExp(camU.x, camU.y, above.mul(invHeight))))
-    })
-    return out
-  })().toVar() as N
-  const tau = hazeTau.add(dist.mul(dist)).toVar() as N
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)
   let openBankDepth: ((ray: BankRay) => N) | undefined
@@ -387,26 +436,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // soft) above. The ray's height runs linearly from the camera's to the pixel's, so the
         // share of it below the top is exact, and the part above takes meanExp in closed form.
         const lo = min(cam.y, y).toVar() as N, hi = max(cam.y, y).toVar() as N
-        // Defer 1 / max(hi - lo, 1e-3) until a bank sample actually rises above its top.
-        const invSpan = float(-1).toVar() as N
         const invValleySoft = invValleyFalloff as N
-        const profile = (top: N, invSoft: N): N => {
-          const res = float(1).toVar() as N
-          const topV = top.toVar() as N
-          // When both ray endpoints lie below the bank top, profile is identically 1; skip div + both exp() calls.
-          If(hi.greaterThan(topV), () => {
-            If(invSpan.lessThan(0), () => {
-              invSpan.assign(float(1).div(max(hi.sub(lo), 1e-3)))
-            })
-            const below = clamp(topV.sub(lo).mul(invSpan), 0.0, 1.0).toVar() as N
-            const aLo = max(lo.sub(topV), 0.0).mul(invSoft).toVar() as N
-            const aHi = max(hi.sub(topV), 0.0).mul(invSoft) as N
-            const ec = float(1).toVar() as N
-            If(aLo.greaterThan(0), () => { ec.assign(exp(aLo.negate())) })
-            res.assign(below.add(float(1).sub(below).mul(meanExp(aLo, ec, aHi))))
-          })
-          return res
-        }
+        const profile = (top: N, invSoft: N): N => bankProfile(lo, hi, top, invSoft) as N
         // Each sample brings its own valley fog top: a ray over a hollow to a far peak takes the
         // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
         // separately and skip exp() evaluations wherever a sample carries zero bank weight.
@@ -451,13 +482,16 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
             out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)))
           } else {
           const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
-          const st = clamp(y.sub(bankTop).mul(invSummitSpan), 0.0, 1.0).toVar() as N
-          const summit = st.mul(st).mul(float(3).sub(st.mul(2)))
-          // With one fog for land, sea and sky (weather.unifiedFog) the summit rule is off: the sky beside a
-          // peak takes the mist its sight line crosses, and a peak faded out of the banks stood dark against
-          // it (Alpine and Volcanic at night, Chrome, 7 December 2026). The height profile above already
-          // gives a line that climbs out of a bank only the part of it inside.
-          out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit.mul(float(1).sub(unifiedFogOn)))))
+          // Below bankTop (~80% of foggy terrain) or with unifiedFog on, summit fade is 0: skip Hermite.
+          If(y.lessThanEqual(bankTop).or(unifiedFogOn.greaterThan(0.5)), () => {
+            out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)))
+          }).Else(() => {
+            const st = y.sub(bankTop).mul(invSummitSpan).toVar() as N
+            If(st.lessThan(1.0), () => {
+              const summit = st.mul(st).mul(float(3).sub(st.mul(2)))
+              out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
+            })
+          })
           }
         })
       })
@@ -469,22 +503,12 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
 
   // The aerial layer, per channel. Zero when weather.aerial is 0 or there is no air.
   const weights = live(new THREE.Vector3(1, 1, 1), () => aerialWeights(weightsValue))
-  const tauA = (aerialDensity as N).mul(L).mul(aerialMean).toVar() as N
   // The height haze and aerial layer, per channel, and the fog banks, grey: the whole fog is
-  // what both let through, 1 - tHaze * tBank. Reuse transmittance directly across all channels,
-  // and compute a single scalar exp() when aerial scattering is inactive.
-  const tHaze = Fn(() => {
-    const out = vec3(1).toVar() as N
-    If((aerialDensity as N).greaterThan(1e-7), () => {
-      out.assign(exp(vec3(tau, tau, tau).add((weights as N).mul(tauA)).negate()))
-    }).Else(() => {
-      If(tau.greaterThan(1e-7), () => {
-        const s = exp(tau.negate()).toVar()
-        out.assign(vec3(s, s, s))
-      })
-    })
-    return out
-  })().toVar() as N
+  // what both let through, 1 - tHaze * tBank. Computed in one typed WGSL helper so the aerial
+  // and non-aerial branches never duplicate hazeTau/aerialMean in every fogged fragment shader.
+  const hazeRes = hazeTransmittanceFn(L, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
+  const tHaze = hazeRes.xyz as N
+  const aerialShare = hazeRes.w as N
   const tBank = Fn(() => {
     const out = float(1).toVar() as N
     const tb = float(tauBank as N).toVar() as N
@@ -532,8 +556,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           const c2 = c1.mul(c1).toVar() as N
           const c4 = c2.mul(c2).toVar() as N
           const lobe = c4.mul(c4) as N
-          const share = tauA.div(tau.add(tauA).add(1e-6)) as N
-          out.assign(vec3(sCol).mul(lobe.mul(share).mul(AERIAL_SUN_GLOW).mul(sun.litFn ? sun.litFn() : (sun.lit ?? float(1)))))
+          out.assign(vec3(sCol).mul(lobe.mul(aerialShare).mul(AERIAL_SUN_GLOW).mul(sun.litFn ? sun.litFn() : (sun.lit ?? float(1)))))
         })
       })
       return out

@@ -17,7 +17,7 @@
  * when the headlights go on or off.
  */
 import * as THREE from 'three/webgpu'
-import { renderGroup, uniform, vec3 } from 'three/tsl'
+import { If, renderGroup, uniform, vec3 } from 'three/tsl'
 import { waterHeadlightGlint } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -29,14 +29,17 @@ const sharedGlint = uniform(waterHeadlightGlint.value).setGroup(renderGroup).onR
 export class WaterLightingModel extends THREE.PhysicalLightingModel {
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
     if (input.lightNode?.light?.isSpotLight !== true) { super.direct(input, builder); return }
-    // The stock term, with its diffuse share written to a variable nothing reads. This keeps the
-    // specular term three.js's own (its Fresnel, its GGX, its energy compensation) across upgrades.
-    const unused = vec3(0).toVar()
-    super.direct({
-      ...input,
-      lightColor: input.lightColor.mul(sharedGlint),
-      reflectedLight: { ...input.reflectedLight, directDiffuse: unused },
-    }, builder)
+    // Guard spot-light GGX specular BRDF behind non-zero scaled lightColor so daytime ocean/lakes
+    // and nighttime water outside the headlight cones skip full PBR specular evaluation twice per pixel.
+    const scaled = input.lightColor.mul(sharedGlint).toVar()
+    If(scaled.r.add(scaled.g).add(scaled.b).greaterThan(1e-5), () => {
+      const unused = vec3(0).toVar()
+      super.direct({
+        ...input,
+        lightColor: scaled,
+        reflectedLight: { ...input.reflectedLight, directDiffuse: unused },
+      }, builder)
+    })
   }
 }
 

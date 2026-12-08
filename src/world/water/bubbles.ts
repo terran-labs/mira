@@ -1,4 +1,3 @@
-import { nearestImage } from '../../../shared/wrap'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, float, uv, vec2, vec3, vec4 } from 'three/tsl'
@@ -205,13 +204,22 @@ export class UnderwaterBubbles {
           const ring=float(0).toVar()
           If(d2.greaterThan(0.36),()=>{
             const r=d2.sqrt().toVar()
-            ring.assign(hermite(r,0.6,1/0.26).mul(invHermite(r,1,1/0.14)))
+            // Rise [0.6, 0.86] and fall [0.86, 1.0] meet at r = 0.86 (d2 = 0.7396) without overlapping.
+            If(d2.lessThan(0.7396),()=>{
+              ring.assign(hermite(r,0.6,1/0.26))
+            }).Else(()=>{
+              ring.assign(invHermite(r,1,1/0.14))
+            })
           })
           const hlD=p.sub(vec2(-.3,.36)).toVar()
           const hlD2=hlD.dot(hlD).toVar()
           const highlight=float(0).toVar()
           If(hlD2.lessThan(0.09),()=>{
-            highlight.assign(invHermite(hlD2.sqrt(),0.3,1/0.28))
+            If(hlD2.lessThanEqual(0.0004),()=>{
+              highlight.assign(1)
+            }).Else(()=>{
+              highlight.assign(invHermite(hlD2.sqrt(),0.3,1/0.28))
+            })
           })
           If(ring.add(highlight).greaterThan(0),()=>{
             const rgb=vec3(...BUBBLE_TINT).mul(vGain.x).add(highlight.mul(vGain.y))
@@ -249,7 +257,7 @@ export class UnderwaterBubbles {
     if (!count) return
     this.ventCarry-=count
     this.ventPulse=(this.ventPulse+1)%4
-    const eye=this.camera.position,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5
+    const eye=this.camera.position,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=1/size
     const sites=this.terrain.thermalVentSites?.()
     if(!sites||sites.length===0)return
     const capacity=bubbleCapacity(graphicsLevel.value)
@@ -257,8 +265,8 @@ export class UnderwaterBubbles {
     for(let i=0;i<sites.length;i++) {
       const site=sites[i]
       const dsx=site.x-eye.x,dsz=site.z-eye.z
-      const x=dsx<=halfSize&&dsx>=-halfSize?site.x:nearestImage(site.x,eye.x,size)
-      const z=dsz<=halfSize&&dsz>=-halfSize?site.z:nearestImage(site.z,eye.z,size)
+      const x=dsx<halfSize&&dsx>=-halfSize?site.x:site.x-size*Math.floor(dsx*invSize+0.5)
+      const z=dsz<halfSize&&dsz>=-halfSize?site.z:site.z-size*Math.floor(dsz*invSize+0.5)
       const dx=eye.x-x,dz=eye.z-z,dy=eye.y-site.y-site.height
       if(dx*dx+dz*dz+dy*dy>3025) continue
       let px=x,pz=z,y=site.y+site.height

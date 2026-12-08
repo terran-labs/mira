@@ -16,12 +16,6 @@ const EMPTY: readonly TerrainRoadPath[] = []
 
 /** Only marked, shallow water crossings are safe for wheels. Lava never qualifies. */
 export function isRoadFord(terrain: Terrain, x: number, z: number): boolean {
-  const liquid = terrain.liquidHeightAt?.(x, z)
-  const ground = terrain.heightAt(x, z)
-  if (liquid == null || !Number.isFinite(liquid) || !Number.isFinite(ground) ||
-      liquid - ground > MAX_FORD_DEPTH) return false
-  const kind = terrain.liquidKindAt?.(x, z)
-  if (kind === 'lava' || (liquid > ground && kind !== 'water')) return false
   const roads = terrain.roadPaths?.() ?? EMPTY
   let segments = cache.get(roads)
   if (!segments) {
@@ -42,7 +36,9 @@ export function isRoadFord(terrain: Terrain, x: number, z: number): boolean {
     }
     cache.set(roads, segments)
   }
+  if (segments.length === 0) return false
   const wrapSize = terrain.wrapSize
+  let onSegment = false
   for (let i = 0; i < segments.length; i++) {
     const s = segments[i]
     const px = wrapSize ? nearestImage(x, s.ax, wrapSize) : x
@@ -54,7 +50,14 @@ export function isRoadFord(terrain: Terrain, x: number, z: number): boolean {
     if (t < 0) t = 0
     else if (t > 1) t = 1
     const rx = relX - t * s.dx, rz = relZ - t * s.dz
-    if (rx * rx + rz * rz <= s.radius2) return true
+    if (rx * rx + rz * rz <= s.radius2) { onSegment = true; break }
   }
-  return false
+  if (!onSegment) return false
+  const liquid = terrain.liquidHeightAt?.(x, z)
+  const ground = terrain.heightAt(x, z)
+  if (liquid == null || !Number.isFinite(liquid) || !Number.isFinite(ground) ||
+      liquid - ground > MAX_FORD_DEPTH) return false
+  const kind = terrain.liquidKindAt?.(x, z)
+  if (kind === 'lava' || (liquid > ground && kind !== 'water')) return false
+  return true
 }

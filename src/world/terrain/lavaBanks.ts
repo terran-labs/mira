@@ -131,15 +131,18 @@ const NO_HIT = 1e9
  */
 export function bankAt(sources: BankSources, x: number, z: number, reach: number, out: BankHit): boolean {
   out.distance = NO_HIT; out.dirX = 0; out.dirZ = 0; out.surface = 0
-  const size = sources.worldSize, invSize = size > 0 ? 1 / size : 0
+  const size = sources.worldSize, halfSize = size * 0.5, invSize = size > 0 ? 1 / size : 0
   let best = reach
   const discs = sources.discs
   for (let di = 0; di < discs.length; di++) {
     const disc = discs[di]
-    let dx = disc.x - x, dz = disc.z - z
-    if (invSize > 0) { dx -= size * Math.round(dx * invSize); dz -= size * Math.round(dz * invSize) }
+    let dx = disc.x - x
+    if (invSize > 0 && (dx > halfSize || dx < -halfSize)) dx -= size * Math.round(dx * invSize)
     const span = best + disc.radius
-    if (dx >= span || dx <= -span || dz >= span || dz <= -span) continue
+    if (dx >= span || dx <= -span) continue
+    let dz = disc.z - z
+    if (invSize > 0 && (dz > halfSize || dz < -halfSize)) dz -= size * Math.round(dz * invSize)
+    if (dz >= span || dz <= -span) continue
     const c2 = dx * dx + dz * dz
     if (c2 >= span * span) continue
     const centre = Math.sqrt(c2), d = centre > disc.radius ? centre - disc.radius : 0
@@ -155,14 +158,21 @@ export function bankAt(sources: BankSources, x: number, z: number, reach: number
       const a = pts[i], c = pts[i + 1]
       const sx = c.x - a.x, sz = c.z - a.z, len2 = sx * sx + sz * sz
       if (len2 < 1e-12) continue
-      let ax = a.x - x, az = a.z - z
+      let ax = a.x - x
       if (invSize > 0) {
-        ax -= size * Math.round((ax + sx * 0.5) * invSize)
-        az -= size * Math.round((az + sz * 0.5) * invSize)
+        const mx = ax + sx * 0.5
+        if (mx > halfSize || mx < -halfSize) ax -= size * Math.round(mx * invSize)
       }
       const span = best + halfW
-      const bx = ax + sx, bz = az + sz
-      if ((ax < bx ? ax : bx) > span || (ax > bx ? ax : bx) < -span || (az < bz ? az : bz) > span || (az > bz ? az : bz) < -span) continue
+      const bx = ax + sx
+      if ((ax < bx ? ax : bx) > span || (ax > bx ? ax : bx) < -span) continue
+      let az = a.z - z
+      if (invSize > 0) {
+        const mz = az + sz * 0.5
+        if (mz > halfSize || mz < -halfSize) az -= size * Math.round(mz * invSize)
+      }
+      const bz = az + sz
+      if ((az < bz ? az : bz) > span || (az > bz ? az : bz) < -span) continue
       let t = -(ax * sx + az * sz) / len2
       if (t < 0) t = 0
       else if (t > 1) t = 1
@@ -267,11 +277,22 @@ class BankWindow {
     // Sources within reach of the rectangle, so a texel asks only those.
     const local = nearSources(sources, (ix0 + ix1 + 1) * 0.5 * cell, (iz0 + iz1 + 1) * 0.5 * cell, (ix1 - ix0 + 1) * 0.5 * cell + reach, (iz1 - iz0 + 1) * 0.5 * cell + reach)
     const none = local.strips.length === 0 && local.discs.length === 0
+    if (none) {
+      const far = this.far
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (iz & FIELD_MASK) * FIELD_N
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const o = (row + (ix & FIELD_MASK)) * 4
+          d[o] = far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0
+        }
+      }
+      return (ix1 - ix0 + 1) * (iz1 - iz0 + 1)
+    }
     for (let iz = iz0; iz <= iz1; iz++) {
       const row = (iz & FIELD_MASK) * FIELD_N, wz = (iz + 0.5) * cell
       for (let ix = ix0; ix <= ix1; ix++) {
         const o = (row + (ix & FIELD_MASK)) * 4
-        if (none || !bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) { d[o] = this.far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; continue }
+        if (!bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) { d[o] = this.far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; continue }
         d[o] = half(hit.distance); d[o + 1] = half(hit.dirX); d[o + 2] = half(hit.dirZ); d[o + 3] = half(hit.surface)
       }
     }
@@ -287,17 +308,33 @@ class BankWindow {
 
 /** The sources that can reach a rectangle (centre, half extents), each strip cut to the stretches that can. */
 function nearSources(sources: BankSources, cx: number, cz: number, hx: number, hz: number): BankSources {
-  const size = sources.worldSize, wrap = size > 0
-  const rel = (v: number, c: number) => (wrap ? v - c - size * Math.round((v - c) / size) : v - c)
-  const discs = sources.discs.filter(d => Math.abs(rel(d.x, cx)) < hx + d.radius && Math.abs(rel(d.z, cz)) < hz + d.radius)
+  const size = sources.worldSize, wrap = size > 0, invSize = wrap ? 1 / size : 0, halfSize = size * 0.5
+  const discs: BankDisc[] = []
+  for (let i = 0; i < sources.discs.length; i++) {
+    const d = sources.discs[i]
+    let dx = d.x - cx
+    if (wrap && (dx > halfSize || dx < -halfSize)) dx -= size * Math.round(dx * invSize)
+    if (Math.abs(dx) >= hx + d.radius) continue
+    let dz = d.z - cz
+    if (wrap && (dz > halfSize || dz < -halfSize)) dz -= size * Math.round(dz * invSize)
+    if (Math.abs(dz) < hz + d.radius) discs.push(d)
+  }
   const strips: BankStrip[] = []
-  for (const strip of sources.strips) {
-    const pts = strip.points
+  for (let si = 0; si < sources.strips.length; si++) {
+    const strip = sources.strips[si], pts = strip.points, hxHalf = hx + strip.half, hzHalf = hz + strip.half
     let run: { x: number; y: number; z: number }[] | null = null
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], c = pts[i + 1]
-      const ax = rel(a.x, cx), az = rel(a.z, cz), bx = ax + (c.x - a.x), bz = az + (c.z - a.z)
-      const reaches = Math.min(ax, bx) < hx + strip.half && Math.max(ax, bx) > -hx - strip.half && Math.min(az, bz) < hz + strip.half && Math.max(az, bz) > -hz - strip.half
+      let ax = a.x - cx
+      if (wrap && (ax > halfSize || ax < -halfSize)) ax -= size * Math.round(ax * invSize)
+      const bx = ax + (c.x - a.x)
+      let reaches = (ax < bx ? ax : bx) < hxHalf && (ax > bx ? ax : bx) > -hxHalf
+      if (reaches) {
+        let az = a.z - cz
+        if (wrap && (az > halfSize || az < -halfSize)) az -= size * Math.round(az * invSize)
+        const bz = az + (c.z - a.z)
+        reaches = (az < bz ? az : bz) < hzHalf && (az > bz ? az : bz) > -hzHalf
+      }
       if (reaches) { if (!run) run = [a]; run.push(c) }
       else if (run) { strips.push({ points: run, half: strip.half }); run = null }
     }
@@ -337,6 +374,10 @@ const groundLookB: N = live(groundB, () => {
     1 / Math.max(0.05, published.look.sinter),
   )
 })
+/** Tightest horizontal reach (m) where either scorch (1.3 * scorchReach) or slope bounce (2 * bounceReach) can be non-zero. */
+const maxBankReach: N = live(20, () =>
+  Math.min(BANK_FAR_REACH - 0.5, Math.max(1.3 * published.look.scorchReach, published.look.bounce > 0 ? 2 * published.look.bounceReach : 0)),
+)
 const INV_NEAR_SPAN = 1 / (FIELD_N * BANK_NEAR_CELL), INV_FAR_SPAN = 1 / (FIELD_N * BANK_FAR_CELL)
 
 /**
@@ -388,18 +429,26 @@ export function bankSample(worldXZ: N, cameraDistance: N): N {
  */
 export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughness: N, clock: N): { colour: N; roughness: N; light: N } {
   // Share one guarded bankSample + away/above calculation across both scorch/sinter colour and emissive light.
-  // Sentinel x = -1 marks pixels with bankOn off, beyond BANK_FAR_RANGE, or outside BANK_FAR_REACH - 0.5.
+  // Sentinel x = -1 marks pixels with bankOn off, beyond BANK_FAR_RANGE, or outside the active look's maxBankReach.
   const bankHit = Fn(() => {
     const out = vec4(-1, 0, 0, 0).toVar()
     If(bankOn.greaterThan(0.5).and(cameraDistance.lessThan(BANK_FAR_RANGE)), () => {
       const s = bankSample(p.xz, cameraDistance).toVar()
-      If(s.x.lessThan(BANK_FAR_REACH - 0.5), () => {
+      If(s.x.lessThan(maxBankReach), () => {
         const above = max(p.y.sub(s.w), 0).toVar()
         const away = vec2(s.x, above.mul(0.6)).length()
         out.assign(vec4(away, s.y, s.z, above))
       })
     })
     return out
+  })().toVar()
+  // Share one far-distance fade Hermite between scorch shares and slope bounce light.
+  const bankFade = Fn(() => {
+    const fade = float(1).toVar()
+    If(bankHit.x.greaterThanEqual(0).and(cameraDistance.greaterThan(BANK_FAR_RANGE * 0.7)), () => {
+      fade.assign(invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3)))
+    })
+    return fade
   })().toVar()
   // (scorch share, sinter share, ash share, pitted) and the light, each a variable of the fragment stage.
   const shares = Fn(() => {
@@ -408,36 +457,61 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       const away = bankHit.x
       const scorchT = away.mul(groundLookA.y).toVar()
       If(scorchT.lessThan(1.3), () => {
-        const fade = invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3))
+        const fade = bankFade
         const n1 = mx_noise_float(vec3(p.x.mul(0.31), p.y.mul(0.2), p.z.mul(0.31)))
         const n2 = mx_noise_float(vec3(p.x.mul(1.3), p.y.mul(0.9), p.z.mul(1.3)).add(17.3)).toVar()
         const ragged = n1.mul(0.34).add(n2.mul(0.14)).toVar()
         const scorchAt = scorchT.add(ragged).toVar()
-        const char: N = invHermite(scorchAt, 0.34, 1 / 0.66).mul(groundLookA.z).mul(fade)
-        const sinterT: N = away.mul(groundLookB.w).add(ragged.mul(0.9))
-        const sinter: N = invHermite(sinterT, 0.45, 1 / 0.6).mul(fade)
-        const ash: N = hermite(scorchAt, 0.5, 1 / 0.45).mul(groundLookA.w)
+        const charH = float(0).toVar()
+        If(scorchAt.lessThan(1.0), () => {
+          If(scorchAt.greaterThan(0.34), () => { charH.assign(invHermite(scorchAt, 0.34, 1 / 0.66)) })
+            .Else(() => { charH.assign(1) })
+        })
+        const char: N = charH.mul(groundLookA.z).mul(fade)
+        const sinterT: N = away.mul(groundLookB.w).add(ragged.mul(0.9)).toVar()
+        const sinterH = float(0).toVar()
+        If(sinterT.lessThan(1.05), () => {
+          If(sinterT.greaterThan(0.45), () => { sinterH.assign(invHermite(sinterT, 0.45, 1 / 0.6)) })
+            .Else(() => { sinterH.assign(1) })
+        })
+        const sinter: N = sinterH.mul(fade)
+        const ashH = float(0).toVar()
+        If(scorchAt.greaterThan(0.5), () => {
+          If(scorchAt.lessThan(0.95), () => { ashH.assign(hermite(scorchAt, 0.5, 1 / 0.45)) })
+            .Else(() => { ashH.assign(1) })
+        })
+        const ash: N = ashH.mul(groundLookA.w)
         out.assign(vec4(char, sinter, ash, n2.mul(0.5).add(0.5)))
       })
     })
     return out
   })().toVar()
-  const basalt = vec3(0.021, 0.017, 0.016).mul(shares.w.mul(0.7).add(0.3))
-  const ashen = mix(basalt, vec3(0.05, 0.044, 0.041), shares.z)
-  const crust = vec3(...BANK_CRUST_RGB).mul(shares.w.mul(0.5).add(0.55))
-  const scorched: N = mix(mix(vec3(colour), ashen, shares.x), crust, shares.y).toVar()
+  // Skip scorch/crust colour and roughness blending across the ~98% of terrain pixels with no lava bank effect.
+  const scorchSurface = Fn(() => {
+    const out = vec4(vec3(colour), float(roughness)).toVar()
+    If(shares.x.add(shares.y).greaterThan(0.001), () => {
+      const basalt = vec3(0.021, 0.017, 0.016).mul(shares.w.mul(0.7).add(0.3))
+      const ashen = mix(basalt, vec3(0.05, 0.044, 0.041), shares.z)
+      const crust = vec3(...BANK_CRUST_RGB).mul(shares.w.mul(0.5).add(0.55))
+      out.xyz.assign(mix(mix(vec3(colour), ashen, shares.x), crust, shares.y))
+      out.w.assign(mix(mix(float(roughness), float(0.82), shares.x), float(0.55), shares.y))
+    })
+    return out
+  })().toVar()
+  const scorched: N = scorchSurface.xyz
   const light = Fn(() => {
     const out = vec3(0).toVar()
     If(bankHit.x.greaterThanEqual(0), () => {
       const away = bankHit.x
       const above = bankHit.w
-      const fade = invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3)).toVar()
+      const fade = bankFade
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
-      const t = away.mul(groundLookB.y).toVar()
-      If(t.lessThan(2), () => {
+      const t: N = away.mul(groundLookB.y).toVar()
+      If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
         const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
         const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
-        const glow = float(1).div(t.mul(t).mul(4).add(1)).mul(invHermite(t, 1.2, 1.25))
+        const glow = float(1).div(t.mul(t).mul(4).add(1)).toVar()
+        If(t.greaterThan(1.2), () => { glow.mulAssign(invHermite(t, 1.2, 1.25)) })
         // Even black crust returns some of so strong a light, so the contact glows too.
         out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
       })
@@ -445,12 +519,19 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       If(shares.y.greaterThan(0.02).and(cameraDistance.lessThan(38)).and(groundLookB.z.greaterThan(0.001)), () => {
         // Cooling cracks: the seams between plates of crust a hand or two across, lit only in the
         // stretches still parting, so most of the contact is dark. Check parting first to skip 9-tap Voronoi crackle.
-        const parting = hermite(mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9)), 0.1, 2.5).toVar()
-        If(parting.greaterThan(0.001), () => {
-          const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35)))
-          const fissure = invHermite(seam, 0.012, 1 / 0.038).mul(parting).mul(shares.y).mul(shares.y)
-          const pulse = sin(clock.mul(0.7).add(p.x.mul(0.37)).add(p.z.mul(0.29))).mul(0.3).add(0.7)
-          out.addAssign(BANK_GLOW.mul(fissure.mul(pulse).mul(groundLookB.z).mul(invHermite(cameraDistance, 24, 1 / 14)).mul(0.55)))
+        const partN = mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9)).toVar()
+        If(partN.greaterThan(0.1), () => {
+          const parting = float(1).toVar()
+          If(partN.lessThan(0.5), () => { parting.assign(hermite(partN, 0.1, 2.5)) })
+          const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35))).toVar()
+          // Skip fissure Hermite, pulse sin(), and distance Hermite outside hairline cracks (seam >= 0.05).
+          If(seam.lessThan(0.05), () => {
+            const fissure = invHermite(seam, 0.012, 1 / 0.038).mul(parting).mul(shares.y).mul(shares.y)
+            const pulse = sin(clock.mul(0.7).add(p.x.mul(0.37)).add(p.z.mul(0.29))).mul(0.3).add(0.7)
+            const distFade = float(1).toVar()
+            If(cameraDistance.greaterThan(24), () => { distFade.assign(invHermite(cameraDistance, 24, 1 / 14)) })
+            out.addAssign(BANK_GLOW.mul(fissure.mul(pulse).mul(groundLookB.z).mul(distFade).mul(0.55)))
+          })
         })
       })
     })
@@ -458,7 +539,7 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
   })()
   return {
     colour: scorched,
-    roughness: mix(mix(float(roughness), float(0.82), shares.x), float(0.55), shares.y),
+    roughness: scorchSurface.w,
     light,
   }
 }

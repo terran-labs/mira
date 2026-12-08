@@ -3,7 +3,7 @@ import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { warmCoveredFleet, type StageCoveredPose } from './coveredFleet'
 import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
-import { flashSwitches } from './flashSwitches'
+import { flashSwitches, rendererAntialias } from './flashSwitches'
 import { installPresentLate } from './presentLate'
 import { BlankFrameRecorder } from './blankFrames'
 import { LossRecorder } from './lossRecord'
@@ -34,13 +34,85 @@ import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, wit
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapMs, loadingProgress, lobbyVehiclePreload, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
 import { thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
+
+/**
+ * Phase-locked frame-rate pacer for `gfx.frameCap`.
+ * Advances an ideal cadence (`1000 / capHz`) with half-vsync tolerance instead of snapping
+ * `lastDraw = now` to jittered rAF wake times, so 60 fps on 60/120 Hz holds 60 fps under rAF
+ * jitter (instead of beating down to 30/40 fps) and 90 fps on 120 Hz draws 3 of every 4 vsyncs.
+ */
+export class FramePacer {
+  private nextDraw = 0
+  private capHz = 0
+  due(now: number, capHz: number): boolean {
+    if (!(capHz > 0)) { this.capHz = 0; this.nextDraw = 0; return true }
+    if (capHz !== this.capHz || this.nextDraw === 0) {
+      this.capHz = capHz
+      return true
+    }
+    const period = 1000 / capHz
+    const tol = Math.min(4, period * 0.35)
+    return now >= this.nextDraw - tol
+  }
+  drawn(now: number, capHz: number): void {
+    if (!(capHz > 0)) { this.capHz = 0; this.nextDraw = 0; return }
+    const period = 1000 / capHz
+    if (capHz !== this.capHz || this.nextDraw === 0) {
+      this.capHz = capHz
+      this.nextDraw = now + period
+      return
+    }
+    // Keep ideal cadence across normal rAF jitter; re-anchor after missed vsyncs/stalls so we never burst.
+    if (now - this.nextDraw <= period * 0.4) {
+      const next = this.nextDraw + period
+      this.nextDraw = Math.min(next, now + period * 1.5)
+    } else {
+      this.nextDraw = now + period
+    }
+  }
+  reset(): void { this.capHz = 0; this.nextDraw = 0 }
+}
+
+type RapierWorldInternals = RAPIER.World & {
+  physicsPipeline?: { step(...args: unknown[]): void }
+  softBodies?: { len(): number }
+  gravity?: unknown
+  integrationParameters?: unknown
+  islands?: unknown
+  broadPhase?: unknown
+  narrowPhase?: unknown
+  bodies?: unknown
+  colliders?: unknown
+  impulseJoints?: unknown
+  multibodyJoints?: unknown
+  ccdSolver?: unknown
+}
+
+/**
+ * Step Rapier without its per-step soft-body JS map rescan when the world has no soft bodies.
+ * In @dimforge/rapier3d-compat, World.step() calls mapNewSoftBodies() every 60 Hz tick, which
+ * walks every rigid body and collider handle across the WASM/JS boundary (~70% of physics CPU
+ * on mobile). Standard create/remove calls already keep the JS handle maps synchronized.
+ */
+export function stepPhysicsWorld(world: RAPIER.World): void {
+  const w = world as RapierWorldInternals
+  if (w.physicsPipeline && w.softBodies && w.softBodies.len() === 0 && w.bodies && w.colliders) {
+    w.physicsPipeline.step(
+      w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase,
+      w.bodies, w.colliders, w.softBodies, w.impulseJoints, w.multibodyJoints,
+      w.ccdSolver, undefined, undefined,
+    )
+    return
+  }
+  world.step()
+}
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
@@ -127,8 +199,22 @@ const CLIMB_SHARES = 6
 /** Longest the Applying veil stands for a covered climb before the climb is abandoned (CoveredClimbRun). */
 const CLIMB_VEIL_MS = 8_000
 
+/**
+ * The scene never moves, so its own matrix is not recomposed each frame. In three r187 a node that
+ * recomposes its matrix forces its whole subtree to recompute world matrices, and the renderer
+ * walks the scene for every scene render (each shadow cascade, the prepass, the main pass). With
+ * the root auto-updating, every node was multiplied in every one of those walks, including static
+ * subtrees that already keep their own matrices (matrixAutoUpdate false and updateMatrix() when
+ * moved). Nodes under any auto-updating ancestor, such as a vehicle, are unaffected.
+ */
+function staticScene(): THREE.Scene {
+  const scene = new THREE.Scene()
+  scene.matrixAutoUpdate = false
+  return scene
+}
+
 export class Game {
-  readonly scene = new THREE.Scene()
+  readonly scene = staticScene()
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 20000)
   readonly input = new Input()
   renderer!: THREE.WebGPURenderer
@@ -215,10 +301,11 @@ export class Game {
     if ((forceWebGL || !webgpuUsable(probe)) && !canCreateWebGL2()) throw new NoGraphicsError(`no WebGL 2 context; WebGPU ${forceWebGL ? 'not tried (?webgl=1)' : `adapter probe: ${probe}`}`)
     const started = await timeStartup('renderer.init (adapter, device, context)', () => startRenderer((webgl, freshCanvas) => {
       if (freshCanvas) this.replaceCanvas()
-      // ?samples=1 (core/flashSwitches.ts): one sample, no multisampling anywhere.
+      // ?samples=1 / ?samples=4 (core/flashSwitches.ts): single-sample by default on phones/tablets
+      // (Medium..Ultra use Zero-MRT TAAU; Low/Minimal/shed share single-sample pipelines with no 4x MSAA stall).
       // ?presentLate=1 (presentLate.ts): installed on the canvas before three takes its context.
       if (!webgl && flashSwitches.presentLate) installPresentLate(this.canvas)
-      this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: !flashSwitches.samples1, forceWebGL: webgl, alpha: !flashSwitches.canvasOpaque })
+      this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: rendererAntialias(deviceClassSync(), flashSwitches), forceWebGL: webgl, alpha: !flashSwitches.canvasOpaque })
       this.observeRenderer?.()
       return this.renderer
     }, { forceWebGL, deadlineMs: gpuDeadlineMs(location.search), probe, skipWebGPU: probe === 'timeout' ? 'the WebGPU adapter probe stalled; started WebGL 2' : undefined }))
@@ -617,7 +704,7 @@ export class Game {
       }
       const physicsStep = longFrames.start()
       const stepStart = profile ? performance.now() : 0
-      this.world.step()
+      stepPhysicsWorld(this.world)
       if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
       if (longFrames.tracing) this.traceSystems(this.postPhysicsSystems, 'postPhysics', FIXED_DT, 0, profile)
@@ -637,19 +724,27 @@ export class Game {
     const afterPhysics = performance.now()
     this.performance.physicsMs = afterPhysics - physicsStart
     const alpha = this.accumulator * INV_FIXED_DT
+    const view = this.view()
+    const capHz = flashSwitches.frameCap30 ? 30 : frameCapHz()
+    const pacing = capHz > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = now - this.lastDraw
+    const capped = pacing && (flashSwitches.frameCap30 ? sinceDraw < 30 : !this.framePacer.due(now, capHz))
     const updateStart = afterPhysics
-    if (longFrames.tracing) this.traceSystems(this.updateSystems, 'update', frameDt, alpha, profile)
-    else if (profile) profile.run(this.updateSystems, 'update', frameDt, alpha)
-    else {
-      const list = this.updateSystems
-      for (let i = 0; i < list.length; i++) list[i].update!(frameDt, alpha)
+    this.updateDt += frameDt
+    if (!capped) {
+      const stepUpdateDt = Math.min(0.1, this.updateDt)
+      this.updateDt = 0
+      if (longFrames.tracing) this.traceSystems(this.updateSystems, 'update', stepUpdateDt, alpha, profile)
+      else if (profile) profile.run(this.updateSystems, 'update', stepUpdateDt, alpha)
+      else {
+        const list = this.updateSystems
+        for (let i = 0; i < list.length; i++) list[i].update!(stepUpdateDt, alpha)
+      }
     }
     const renderStart = performance.now()
     // Startup needs real world draws. Once ready, the opaque galaxy can run the
     // simulation without linking newly arrived vehicles in an invisible world draw.
     // Descent and explicit captures submit their own draws.
     longFrames.end('System updates', updateStart)
-    const view = this.view()
     this.lossRecorder?.frame()
     longFrames.renderContext(view, this.scene.userData.playerVehicleCache?.current)
     // A lost device draws nothing: no render, no buffer, no pipeline (see frame()).
@@ -659,11 +754,6 @@ export class Game {
     // the surface drawn into two frames behind the one shown.
     const held = flashSwitches.presentHold && this.gpuBusy && view === 'playing'
     if (held) this.presentHeldFrames++
-    // ?frameCap=30 (flashSwitches.ts) or the frame-rate cap setting (gfx.frameCap, 60 on phones by default):
-    // pace play and visible lobby/descent draws so a 120 Hz mobile shell does not overheat before play.
-    const capMs = flashSwitches.frameCap30 ? 30 : frameCapMs()
-    const pacing = capMs > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = now - this.lastDraw
-    const capped = pacing && sinceDraw < capMs
     let draw = !held && !capped && !this.applyingQuality && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.worldDrawDue(view)
     // Hide the underlying world canvas once the opaque galaxy fully covers it and startup draws
     // have settled, so the browser compositor stops blending an unseen WebGPU layer every frame.
@@ -726,6 +816,8 @@ export class Game {
       if (view === 'playing') this.rememberVehicleLevel(this.quality.governor.level)
       longFrames.end('Render submission', renderStart)
       this.lastDraw = now; this.draws++
+      if (pacing && !flashSwitches.frameCap30) this.framePacer.drawn(now, capHz)
+      else this.framePacer.reset()
       // A render invocation without draw calls (or an earlier covered draw) is not this frame.
       if (watchingDraw && this.renderer.info.render.drawCalls > previousDraws) recordStartupGameDraw(view === 'playing')
     }
@@ -1468,10 +1560,11 @@ export class Game {
       // Use exact destination targets, including the direct-to-canvas Minimal path.
       if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
       const entryLevel = governor.level
-      // Cinematic and Ultra change cascade counts, and a severely throttled device (thermal
-      // status >= 3) only pre-warms its immediate lower relief level to avoid GPU watchdog resets.
+      // Cinematic and Ultra change cascade counts; phones/tablets and severely throttled devices
+      // only pre-warm their immediate lower relief level to avoid long hot shader-compile boots.
+      const mobile = deviceClassSync() !== 'desktop'
       const severeThermal = (thermalStatus() ?? 0) >= 3
-      const lowest = entryLevel > 3 || severeThermal ? Math.max(0, entryLevel - 1) : 0
+      const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
       for (let lower = entryLevel - 1; lower >= lowest; lower--) {
         const level = lower as QualityLevel
         const preset = this.quality.renderPreset(level, true)
@@ -1669,6 +1762,8 @@ export class Game {
     }
   }
   private lastDraw = 0
+  private readonly framePacer = new FramePacer()
+  private updateDt = 0
   private renderDt = 0
   /** World draws so far; the frame-rate meter counts these while a cap paces play (FrameMetrics.draws). */
   private draws = 0

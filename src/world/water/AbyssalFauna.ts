@@ -829,10 +829,19 @@ export class AbyssalFauna {
     // Two numbers that are the creature's own (0..1), for its tempo and for how often it pulses.
     const own1 = pose.z.mul(7.13).add(0.17).fract(), own2 = pose.z.mul(13.7).add(0.61).fract()
     /** A front at `at` moving along `x`: brightest at the front, with a tail fading behind it. */
-    const front = (x: Node, at: Node, tail: number): Node => {
-      const fade = hermite(x, at.sub(tail), 1 / tail).toVar()
-      return invHermite(x, at, 1 / 0.06).mul(fade).mul(fade)
-    }
+    const front = (x: Node, at: Node, tail: number): Node => Fn(() => {
+      const out = float(0).toVar()
+      const lo = at.sub(tail).toVar()
+      If(x.greaterThan(lo).and(x.lessThan(at.add(0.06))), () => {
+        If(x.lessThan(at), () => {
+          const fade = hermite(x, lo, 1 / tail).toVar()
+          out.assign(fade.mul(fade))
+        }).Else(() => {
+          out.assign(invHermite(x, at, 1 / 0.06))
+        })
+      })
+      return out
+    })()
     // A second colour a step round the wheel, for gradients along a tentacle or a wing.
     const hue2 = vec3(hue.z.mul(0.6).add(hue.x.mul(0.45)), hue.x.mul(0.3).add(hue.y.mul(0.5)), hue.y.mul(0.35).add(hue.z.mul(0.75)))
     // Faint by day, alive from dusk. The eye's exposure opens up in the dark, so a little light
@@ -846,20 +855,32 @@ export class AbyssalFauna {
     // camera never fills the view. A flared creature can be brighter than white, which bloom
     // turns into a starburst: its light is capped, and dimmed near the lens with its opacity.
     const range = positionWorld.sub(cameraPosition).length().toVar()
-    const close = hermite(range, 1, 1 / 3).toVar()
-    const through = range.mul(negInvRange).exp().mul(close)
-    // From the air only their light comes up through the surface, dimmer the deeper they swim.
-    // Uniform-guard air-view depth extinction exp() so underwater camera views (wet == 1) skip it on every vertex.
+    const close = Fn(() => {
+      const c = float(1).toVar()
+      If(range.lessThan(4), () => {
+        If(range.greaterThan(1), () => { c.assign(hermite(range, 1, 1 / 3)) }).Else(() => { c.assign(0) })
+      })
+      return c
+    })().toVar()
     const level = uniform(0).setGroup(renderGroup).onRenderUpdate(() => this.level)
     const wet = cameraInWaterNode
+    // Skip both distance and air-view depth exp() when inside the 1 m lens cutout (close == 0) or deep under water.
     const seen = Fn(() => {
-      const atten = float(1).toVar()
-      If(wet.lessThan(0.999), () => {
-        atten.assign(wet.add(float(1).sub(wet).mul(level.sub(positionWorld.y).max(0).mul(-1 / 4.5).exp().mul(0.7))))
+      const out = float(0).toVar()
+      If(close.greaterThan(0.001), () => {
+        const through = range.mul(negInvRange).exp().mul(close).toVar()
+        const atten = float(1).toVar()
+        If(wet.lessThan(0.999), () => {
+          const depth = level.sub(positionWorld.y).max(0).toVar()
+          const airAtten = float(0).toVar()
+          If(depth.lessThan(63), () => { airAtten.assign(depth.mul(-1 / 4.5).exp().mul(0.7)) })
+          atten.assign(wet.add(float(1).sub(wet).mul(airAtten)))
+        })
+        out.assign(through.mul(atten))
       })
-      return through.mul(atten)
+      return out
     })()
-    const material = () => { const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide }); m.fog = false; return m }
+    const material = () => { const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true }); m.fog = false; return m }
 
     // Jellies. The bell snaps shut and eases open: the skewed sine spends longer relaxing. Each
     // keeps its own tempo.
@@ -910,60 +931,69 @@ export class AbyssalFauna {
         isArm,
       ).toVarying('vJellyFrontPath')
       const vJellyHue2 = vJellyHueEmit.xyz
-      const pulse = Fn(() => {
-        const pVal = front(vJellyFrontPath.z, vJellyFrontPath.x, 0.4).toVar()
-        // Woken, it pulses again and again; calm jellies (~95%) skip the second front completely.
-        If(flare.greaterThan(0.001), () => {
-          pVal.assign(pVal.max(front(vJellyFrontPath.z, vJellyFrontPath.y, 0.45).mul(flare)))
-        })
-        return pVal
-      })().toVar()
-      // Warmer and paler where the pulse is passing.
-      const lit1 = hue.add(vJellyHue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
-
+      const vJellyCS = vec2(close, seen.mul(tint.w)).toVarying('vJellyCS')
+      const vJellyBase = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).toVarying('vJellyBase')
       // Branch bell vs ribbon shading in the fragment stage so bell pixels skip tentacle sin()
-      // waves and ribbon pixels skip bell rim/canal/crown calculations.
+      // waves, ribbon pixels skip bell rim/canal/crown math, and faded jellies skip pulse fronts and all fragment work.
       const jellyOut = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
-        If(isRibbon.lessThan(0.5), () => {
-          // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
-          // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
-          // flashes round the margin as it arrives there.
-          const toCam = cameraPosition.sub(positionWorld).toVar()
-          const invDist = inverseSqrt(toCam.dot(toCam).max(1e-8))
-          const graze = float(1).sub(attribute('normal', 'vec3').dot(toCam).abs().mul(invDist)).toVar(), rim = graze.mul(graze).toVar()
-          const canal = hermite(sin(part.y.mul(Math.PI * 16)).abs(), 0.78, 1 / 0.22).toVar()
-          const margin = hermite(along, 0.8, 1 / 0.2).toVar()
-          const crown = invHermite(along, 0, 1 / 0.45)
-          // The whole dome holds a little light, like a lantern's paper.
-          const p95 = pulse.mul(0.95).toVar()
-          const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(p95.add(0.06))).add(margin.mul(p95.add(0.16))).add(0.045))
-            .add(vJellyHue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
-          const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
-          out.assign(vec4(bellGlow, bellAlpha))
-        }).Else(() => {
-          // A ribbon slides from the first colour to the second toward its tip. The broad arms
-          // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
-          // each node lights as the pulse reaches it.
-          const tip = invHermite(along, 0.7, 1 / 0.3).toVar()
-          // smoothstep(0.5, 0.95, sin*0.5 + 0.5) === smoothstep(0.0, 0.9, sin)
-          const node = hermite(sin(along.mul(Math.PI * 14).add(part.y.mul(40))), 0, 1 / 0.9).toVar()
-          const ribLight = float(0).toVar()
-          // Each ribbon strip is purely an oral arm (root=0.24 -> isArm=1) or a tentacle (root=0.945 -> isArm=0).
-          If(vJellyFrontPath.w.greaterThan(0.5), () => {
-            const armLight = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.25).add(0.75).mul(pulse.mul(0.75).add(0.07))
-            ribLight.assign(armLight)
-          }).Else(() => {
-            ribLight.assign(node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035))
+        If(vJellyCS.y.greaterThan(0.001), () => {
+          const pulse = front(vJellyFrontPath.z, vJellyFrontPath.x, 0.4).toVar()
+          // Woken, it pulses again and again; calm jellies (~95%) skip the second front completely.
+          If(flare.greaterThan(0.001), () => {
+            pulse.assign(pulse.max(front(vJellyFrontPath.z, vJellyFrontPath.y, 0.45).mul(flare)))
           })
-          const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(ribLight).mul(tip)
-          const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
-          out.assign(vec4(ribbonGlow, ribbonAlpha))
+          // Warmer and paler where the pulse is passing.
+          const lit1 = hue.add(vJellyHue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
+          If(isRibbon.lessThan(0.5), () => {
+            // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
+            // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
+            // flashes round the margin as it arrives there.
+            const toCam = cameraPosition.sub(positionWorld).toVar()
+            const invDist = inverseSqrt(toCam.dot(toCam).max(1e-8))
+            const graze = float(1).sub(attribute('normal', 'vec3').dot(toCam).abs().mul(invDist)).toVar(), rim = graze.mul(graze).toVar()
+            const canalIn = sin(part.y.mul(Math.PI * 16)).abs().toVar()
+            const canal = float(0).toVar()
+            If(canalIn.greaterThan(0.78), () => { canal.assign(hermite(canalIn, 0.78, 1 / 0.22)) })
+            // Crown (along < 0.45) and margin (along > 0.8) never overlap: skip both Hermites across the mid-bell.
+            const margin = float(0).toVar()
+            const crown = float(0).toVar()
+            If(along.lessThan(0.45), () => {
+              crown.assign(invHermite(along, 0, 1 / 0.45))
+            }).ElseIf(along.greaterThan(0.8), () => {
+              margin.assign(hermite(along, 0.8, 1 / 0.2))
+            })
+            // The whole dome holds a little light, like a lantern's paper.
+            const p95 = pulse.mul(0.95).toVar()
+            const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(p95.add(0.06))).add(margin.mul(p95.add(0.16))).add(0.045))
+              .add(vJellyHue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
+            const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
+            out.assign(vec4(bellGlow, bellAlpha))
+          }).Else(() => {
+            // A ribbon slides from the first colour to the second toward its tip. The broad arms
+            // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
+            // each node lights as the pulse reaches it.
+            const tip = float(1).toVar()
+            If(along.greaterThan(0.7), () => { tip.assign(invHermite(along, 0.7, 1 / 0.3)) })
+            // smoothstep(0.5, 0.95, sin*0.5 + 0.5) === smoothstep(0.0, 0.9, sin)
+            const nodeSin = sin(along.mul(Math.PI * 14).add(part.y.mul(40))).toVar()
+            const node = float(0).toVar()
+            If(nodeSin.greaterThan(0), () => { node.assign(hermite(nodeSin, 0, 1 / 0.9)) })
+            const ribLight = float(0).toVar()
+            // Each ribbon strip is purely an oral arm (root=0.24 -> isArm=1) or a tentacle (root=0.945 -> isArm=0).
+            If(vJellyFrontPath.w.greaterThan(0.5), () => {
+              const armLight = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.25).add(0.75).mul(pulse.mul(0.75).add(0.07))
+              ribLight.assign(armLight)
+            }).Else(() => {
+              ribLight.assign(node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035))
+            })
+            const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(ribLight).mul(tip)
+            const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
+            out.assign(vec4(ribbonGlow, ribbonAlpha))
+          })
         })
         return out
       })().toVar()
-      const vJellyCS = vec2(close, seen.mul(tint.w)).toVarying('vJellyCS')
-      const vJellyBase = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).toVarying('vJellyBase')
       const shine = jellyOut.xyz.mul(vJellyHueEmit.w).toVar()
       const film = jellyOut.w
       m.colorNode = vJellyBase.add(shine.min(1.1)).mul(vJellyCS.x)
@@ -996,11 +1026,22 @@ export class AbyssalFauna {
       const bx = lx.mul(cb).sub(ly.mul(sb)).toVar(), by = lx.mul(sb).add(ly.mul(cb))
       m.positionNode = vec3(at.x.add(bx.mul(ch)).add(lz.mul(sh)), at.y.add(by), at.z.sub(bx.mul(sh)).add(lz.mul(ch)))
       // Seen from below it shows its pale belly, from above its dark back; hoist smooth vertex skin + close.
-      const belly = hermite(positionWorld.y.sub(cameraPosition.y), -0.3, 1 / 0.6).toVar()
+      const belly = Fn(() => {
+        const dy = positionWorld.y.sub(cameraPosition.y).toVar()
+        const b = float(0).toVar()
+        If(dy.greaterThan(-0.3), () => {
+          If(dy.lessThan(0.3), () => { b.assign(hermite(dy, -0.3, 1 / 0.6)) }).Else(() => { b.assign(1) })
+        })
+        return b
+      })().toVar()
       const skin = vec3(0.03, 0.055, 0.1).mul(float(1).sub(belly)).add(vec3(0.12, 0.17, 0.2).mul(belly)).mul(float(1).sub(span.mul(0.35))).mul(lit)
       const vMantaSkinClose = vec4(skin.mul(wet), close).toVarying('vMantaSkinClose')
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
-      const edge = invHermite(inside, 0, 1 / 0.16).mul(float(1).sub(isTail.mul(0.65)))
+      const edge = Fn(() => {
+        const e = float(0).toVar()
+        If(inside.lessThan(0.16), () => { e.assign(invHermite(inside, 0, 1 / 0.16).mul(float(1).sub(isTail.mul(0.65)))) })
+        return e
+      })()
       // The pulses keep the manta's own tempo, and swell and sink on a slow period that is its
       // own too (30 to 50 seconds): half strength between swells, full at the top of one or woken.
       const tide = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5).toVar()
@@ -1011,18 +1052,33 @@ export class AbyssalFauna {
         swell,
         phase.sub(time.mul(own1.mul(0.9).add(1.7))),
       ).toVarying('vMantaWave')
-      const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5).toVar(), run = pulse.mul(pulse).mul(vMantaWave.y).toVar()
-      // Guard wing fin-ray and wash shading behind isTail < 0.5 so tail pixels skip fract/Hermite.
+      // Guard manta pulse sin(), edge Hermite, wing fin-ray fract/Hermite, and wash behind visible fade > 0.001.
       const shine = Fn(() => {
-        const em = hue.mul(edge.mul(run.mul(0.45).add(0.22))).toVar()
-        const washOut = vec3(0, 0, 0).toVar()
-        If(isTail.lessThan(0.5), () => {
-          const ray = invHermite(chord.mul(5).fract().sub(0.5).abs(), 0.02, 1 / 0.07).mul(hermite(span, 0.1, 1 / 0.25))
-          const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035))
-          em.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))))
-          washOut.assign(wash.mul(emissionBase))
+        const out = vec3(0, 0, 0).toVar()
+        If(vMantaHueSeen.w.greaterThan(0.001), () => {
+          const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5).toVar()
+          const run = pulse.mul(pulse).mul(vMantaWave.y).toVar()
+          const em = hue.mul(edge.mul(run.mul(0.45).add(0.22))).toVar()
+          const washOut = vec3(0, 0, 0).toVar()
+          If(isTail.lessThan(0.5), () => {
+            const ray = float(0).toVar()
+            If(span.greaterThan(0.1), () => {
+              const rOff = chord.mul(5).fract().sub(0.5).abs().toVar()
+              If(rOff.lessThan(0.09), () => {
+                const rW = float(1).toVar()
+                If(rOff.greaterThan(0.02), () => { rW.assign(invHermite(rOff, 0.02, 1 / 0.07)) })
+                const sW = float(1).toVar()
+                If(span.lessThan(0.35), () => { sW.assign(hermite(span, 0.1, 1 / 0.25)) })
+                ray.assign(rW.mul(sW))
+              })
+            })
+            const wash = hue.mul(float(1).sub(span.mul(0.6))).mul(run.mul(0.05).add(0.035))
+            em.addAssign(vMantaHueSeen.xyz.mul(ray.mul(run.mul(0.4).add(0.06))))
+            washOut.assign(wash.mul(emissionBase))
+          })
+          out.assign(em.mul(vMantaWave.x).add(washOut))
         })
-        return em.mul(vMantaWave.x).add(washOut)
+        return out
       })().toVar()
       m.colorNode = vMantaSkinClose.xyz.add(shine.min(1.1)).mul(vMantaSkinClose.w)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(vMantaHueSeen.w)

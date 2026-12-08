@@ -1,4 +1,7 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
+import { markWatchedCurveTree } from '../world/curve'
+import { BodyState } from './bodyState'
+import { VehicleMatrixWalk } from './matrixWalk'
 import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
@@ -102,8 +105,26 @@ export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'bugg
  */
 export const vehicleDetail = { holdNear: false }
 
+/**
+ * Reasons a vehicle is not drawn (Vehicle.setHidden). Bits, so reasons combine: a vehicle shows
+ * only when none applies.
+ */
+export const VehicleHidden = {
+  /** A staged arrival holds the vehicle out of sight until it is released (Materialize). */
+  conceal: 1,
+  /** Behind the camera or over the horizon of a round world (RoundCull). */
+  cull: 2,
+} as const
+export type VehicleHidden = typeof VehicleHidden[keyof typeof VehicleHidden]
+
 export abstract class Vehicle implements System {
   readonly object = new THREE.Group()
+  /**
+   * Why the vehicle is hidden (VehicleHidden bits); it is drawn only while none applies. Each
+   * owner sets and clears only its own reason, so an arrival's concealment and the round-world
+   * cull cannot undo each other. Written through setHidden; read through hiddenBy.
+   */
+  private hiddenReasons = 0
   private readonly visualDetails=new Set<VehicleDetail>()
   private readonly visualDetailList: VehicleDetail[] = []
   private remoteShadowOff = false
@@ -115,6 +136,13 @@ export abstract class Vehicle implements System {
   /** HUD hint: a wet buggy with closed wings and the shared escape lift enabled. */
   get canLiftOut():boolean {return !this.wingsOpen&&this.liquidState.wingLiftAvailable}
   readonly body: RAPIER.RigidBody
+  /**
+   * The body's position, rotation and velocities, read from Rapier once per change (bodyState.ts).
+   * For readers that use the numbers at once: the objects are reused, so never keep or change them.
+   */
+  readonly state: BodyState
+  /** This vehicle's own matrix walk (matrixWalk.ts): parts recomposed only when moved, none while culled. */
+  private readonly matrixWalk: VehicleMatrixWalk
   /** Control state for this step. Written by the player or by the network layer. */
   readonly input: InputState = emptyInput()
   /**
@@ -264,12 +292,16 @@ export abstract class Vehicle implements System {
         .setCanSleep(false)
         .setCcdEnabled(true),
     )
+    this.state = new BodyState(this.body, game.world)
+    this.matrixWalk = new VehicleMatrixWalk(this.object)
     registerLiquidTerrain(this.body,terrain,this.liquidState)
     // Gear leaves from the middle of the cockpit (weapons/cockpit.ts): just below the driver's
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
     this.object.userData.vehicleHeat=this.liquidState
     this.object.userData.rigidCurveRoot = true
+    // Walked for the curve only when a part or material under it changes (curve.ts markWatchedCurveTree).
+    markWatchedCurveTree(this.object)
     this.object.userData.vehicleColors=this.liveColors
     // How the grass reads this vehicle (src/world/terrain/groundcover.ts): what it is and
     // how it touches the ground. A function, so a userData copy (JSON) leaves it out.
@@ -292,6 +324,24 @@ export abstract class Vehicle implements System {
       }
     }
     game.scene.add(this.object)
+  }
+
+  /** The reasons this vehicle is hidden, as VehicleHidden bits; 0 when it is drawn. */
+  get hiddenBy(): number { return this.hiddenReasons }
+  /** Hide or show the vehicle for one reason; it shows only when no reason remains. */
+  setHidden(reason: VehicleHidden, hidden: boolean): void {
+    const next = hidden ? this.hiddenReasons | reason : this.hiddenReasons & ~reason
+    if (next === this.hiddenReasons) return
+    this.hiddenReasons = next
+    this.object.visible = next === 0
+    // Only the cull skips the parts' matrices: a concealed arrival's ghost copies them (arrivalLook.ts).
+    this.matrixWalk.setCulled((next & VehicleHidden.cull) !== 0)
+  }
+  /** Drop every reason and show the vehicle: a parked model given out again or reset for reuse. */
+  clearHidden(): void {
+    this.hiddenReasons = 0
+    this.object.visible = true
+    this.matrixWalk.setCulled(false)
   }
 
   /** Collision groups for chassis colliders. */
@@ -366,14 +416,15 @@ export abstract class Vehicle implements System {
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
     // while zorbSpeed is 0.
     this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
-    if (!entryVelocity || this.zorbed) entryVelocity = this.body.linvel()
+    // Through the snapshot (bodyState.ts): copied below, before applyForces can change the body.
+    if (!entryVelocity || this.zorbed) entryVelocity = this.state.linvel()
     const evHorizSq = entryVelocity.x * entryVelocity.x + entryVelocity.z * entryVelocity.z
     this.liquidState.entrySpeed = evHorizSq > 0 ? Math.sqrt(evHorizSq) : 0
     // The buggy's liquid hull softens what the controller did this step, measured from here.
     this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z)
-    if(!this.zorbed){const w=this.body.angvel();this.liquidState.preW.set(w.x,w.y,w.z)}
-    if (!entryPos) entryPos = this.body.translation()
-    if (!entryRot) entryRot = this.body.rotation()
+    if(!this.zorbed){const w=this.state.angvel();this.liquidState.preW.set(w.x,w.y,w.z)}
+    if (!entryPos) entryPos = this.state.translation()
+    if (!entryRot) entryRot = this.state.rotation()
     this.stepPos.x = entryPos.x; this.stepPos.y = entryPos.y; this.stepPos.z = entryPos.z
     this.stepRot.x = entryRot.x; this.stepRot.y = entryRot.y; this.stepRot.z = entryRot.z; this.stepRot.w = entryRot.w
     // Forward means launch thrust while the escape field owns motion. Feeding it
@@ -706,17 +757,20 @@ export abstract class Vehicle implements System {
   }
 
   postPhysics(dt: number): void {
-    const rawT = this.body.translation()
+    // The first reads after the step, through the snapshot (bodyState.ts), so the frame's later
+    // readers (bots, audio, effects, net) are answered from it. A ground guard that moves the
+    // body marks it stale, and the second read below goes back to Rapier.
+    const rawT = this.state.translation()
     const kinematic = this.body.isKinematic()
     const moved = this.guardGround(rawT, kinematic)
     this.prevPos.copy(this.currPos)
     this.prevQuat.copy(this.currQuat)
-    const t = moved ? this.body.translation() : rawT
-    const r = this.body.rotation()
+    const t = moved ? this.state.translation() : rawT
+    const r = this.state.rotation()
     this.currPos.set(t.x, t.y, t.z)
     this.currQuat.set(r.x, r.y, r.z, r.w)
     if (this.zorb.active) {
-      const v = kinematic ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.body.linvel())
+      const v = kinematic ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.state.linvel())
       this.zorb.observe(v, this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat), this.game.world.gravity, dt, this.terrain)
       this.zorb.capSpin(kinematic)
     }

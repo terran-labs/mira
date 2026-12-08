@@ -8,7 +8,7 @@
  * pass both burns the ground and lights it.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, atan, attribute, exp, float, mx_noise_float, positionView, positionWorld, smoothstep, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { Fn, If, atan, attribute, exp, float, mx_noise_float, positionLocal, positionView, positionWorld, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { impactScorchDark } from './params'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -51,26 +51,55 @@ export class ScorchMarks {
     const s: N = attribute('scorchState', 'vec4') // birth, life, seed, darkness
     const age: N = this.clock.sub(s.x).toVar(), life: N = s.y.max(0.1).toVar()
     const liveBool: N = age.greaterThanEqual(0).and(age.lessThan(life)).toVar()
-    const live: N = liveBool.select(float(1), float(0)).toVar()
     // Guard heat exp() behind live && age < 1.8 s (exp(-12) < 6.2e-6) and guard view length sqrt behind live.
     const heat: N = Fn(() => {
       const h = float(0).toVar()
       If(liveBool.and(age.lessThan(1.8)), () => { h.assign(exp(age.mul(-1 / 0.15))) })
       return h
     })()
-    const fade: N = float(1).sub(smoothstep(life.mul(0.55), life, age)).mul(hermite(age, 0, 12.5)).mul(s.w).mul(live)
+    const fade: N = Fn(() => {
+      const f = float(0).toVar()
+      // Skip smoothstep division and rise Hermite on expired scorch ring slots.
+      If(liveBool, () => {
+        const lifeStart = life.mul(0.55).toVar()
+        const env = float(1).toVar()
+        If(age.lessThan(0.08), () => { env.mulAssign(hermite(age, 0, 12.5)) })
+        If(age.greaterThan(lifeStart), () => { env.mulAssign(float(1).sub(smoothstep(lifeStart, life, age))) })
+        f.assign(env.mul(s.w))
+      })
+      return f
+    })()
     const dark: N = uniform(impactScorchDark.value).onFrameUpdate(() => impactScorchDark.value)
     const closeGrain: N = Fn(() => {
       const f = float(0).toVar()
-      If(liveBool, () => { f.assign(invHermite(positionView.length(), 80, 1 / 40)) })
+      If(liveBool, () => {
+        const d2 = positionView.dot(positionView).toVar()
+        If(d2.lessThan(6400), () => {
+          If(d2.greaterThan(1600), () => {
+            f.assign(invHermite(d2.sqrt(), 80, 1 / 40))
+          }).Else(() => {
+            f.assign(1)
+          })
+        })
+      })
       return f
     })()
     // Carry per-instance life/heat/darkness and close-grain fade in one vec4 varying so expired
     // scorches and outer quad corners skip atan, 3 sines, 2 simplex noises, and exp per fragment.
-    const vScorch: N = vec4(heat, fade.mul(dark), closeGrain, s.z).toVarying('vScorch')
-    const vGlow: N = attribute('scorchGlow', 'vec3').mul(hotExposureNode()).toVarying('vScorchGlow')
+    const heatV: N = heat.toVar()
+    const vScorch: N = vec4(heatV, fade.mul(dark), closeGrain, s.z).toVarying('vScorch')
+    const vGlow: N = Fn(() => {
+      const c = vec3(0, 0, 0).toVar()
+      If(liveBool.and(heatV.greaterThan(0.001)), () => {
+        c.assign(attribute('scorchGlow', 'vec3').mul(hotExposureNode()))
+      })
+      return c
+    })().toVarying('vScorchGlow')
+    // Collapse expired scorch ring slots to zero area at the vertex stage so mixed-age pools rasterize 0 pixels for dead marks.
+    const collapsedPos: N = positionLocal.mul(liveBool.select(float(1), float(0)))
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'gear scorch beyond water' : 'gear scorch', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+      m.positionNode = collapsedPos
       m.blending = T.CustomBlending; m.blendSrc = T.OneFactor; m.blendDst = T.OneMinusSrcAlphaFactor
       // Guard 10-wave-sine waterHalfWeight, atan, 3 sines, 2 simplex noises, and exp behind active
       // scorch life and inscribed disc (rSq < 1.0) so outer corners and expired slots skip all math.
@@ -93,21 +122,54 @@ export class ScorchMarks {
             })
             const edge: N = float(0.36).add(a.mul(5).add(seed.mul(6.28)).sin().mul(0.03)).add(a.mul(11).add(seed.mul(17)).sin().mul(0.015))
               .add(coarse.mul(0.09)).add(fine.mul(0.035)).toVar()
-            const soft: N = invHermite(r, edge.add(0.04), 1 / 0.34)
-            const patchy: N = hermite(fine.mul(0.7).add(coarse.mul(0.5)), -0.55, 1 / 1.2).mul(0.75).add(0.25).toVar()
-            const core: N = float(1).sub(smoothstep(0, edge, r).mul(0.45))
-            const inside: N = soft.mul(patchy).mul(core)
+            const edgePlus: N = edge.add(0.04).toVar()
+            const soft: N = float(0).toVar()
+            If(r.lessThan(edgePlus), () => {
+              If(r.greaterThan(edge.sub(0.30)), () => {
+                soft.assign(invHermite(r, edgePlus, 1 / 0.34))
+              }).Else(() => {
+                soft.assign(1)
+              })
+            })
             const rim: N = float(0).toVar()
             If(vScorch.x.greaterThan(0.001), () => {
               const band: N = r.sub(edge.sub(0.04)).mul(1 / 0.035).toVar()
-              rim.assign(exp(band.mul(band).negate()))
+              const bandSq: N = band.mul(band).toVar()
+              // exp(-12) < 6.2e-6: skip exp() outside the thin glowing scorch rim band.
+              If(bandSq.lessThan(12.0), () => { rim.assign(exp(bandSq.negate())) })
             })
             // 16th power as 4 squarings instead of pow(16) log2/exp2 per pixel; skip sin() and squarings outside the ray band.
             const rays: N = float(0).toVar()
             If(vScorch.y.greaterThan(0.001).and(r.greaterThan(edge.sub(0.1))).and(r.lessThan(edge.add(0.5))), () => {
               const rSin: N = a.mul(6.5).add(seed.mul(20)).sin().abs().toVar()
               const r2: N = rSin.mul(rSin).toVar(), r4: N = r2.mul(r2).toVar(), r8: N = r4.mul(r4).toVar(), r16: N = r8.mul(r8)
-              rays.assign(r16.mul(invHermite(r, edge.add(0.5), 2)).mul(hermite(r, edge.sub(0.1), 10)))
+              // Rise [edge - 0.1, edge] and fall [edge, edge + 0.5] meet at edge without overlapping.
+              const rayEnv = float(0).toVar()
+              If(r.lessThan(edge), () => {
+                rayEnv.assign(hermite(r, edge.sub(0.1), 10))
+              }).Else(() => {
+                rayEnv.assign(invHermite(r, edge.add(0.5), 2))
+              })
+              rays.assign(r16.mul(rayEnv))
+            })
+            const inside: N = float(0).toVar()
+            const patchy: N = float(0).toVar()
+            If(soft.greaterThan(0.001).or(rays.greaterThan(0.001)), () => {
+              const pNoise: N = fine.mul(0.7).add(coarse.mul(0.5)).toVar()
+              const pH = float(0).toVar()
+              If(pNoise.greaterThan(-0.55), () => {
+                If(pNoise.lessThan(0.65), () => { pH.assign(hermite(pNoise, -0.55, 1 / 1.2)) })
+                  .Else(() => { pH.assign(1) })
+              })
+              patchy.assign(pH.mul(0.75).add(0.25))
+              // Skip smoothstep(0, edge, r) division on outer half of scorch quad where soft == 0 or r >= edge.
+              If(soft.greaterThan(0.001), () => {
+                const core = float(0.55).toVar()
+                If(r.lessThan(edge), () => {
+                  core.assign(float(1).sub(smoothstep(0, edge, r).mul(0.45)))
+                })
+                inside.assign(soft.mul(patchy).mul(core))
+              })
             })
             const col: N = vGlow.mul(vScorch.x.mul(rim.mul(2.4))).mul(hw)
             const op: N = inside.max(rays.mul(0.4).mul(patchy)).mul(vScorch.y).mul(hw)

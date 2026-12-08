@@ -5,6 +5,7 @@ import {Fn,If,attribute,cameraPosition,cross,float,inverseSqrt,max,positionLocal
 import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
 import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
+import {HeightEnvelope} from '../../world/water/heightEnvelope'
 
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
@@ -42,7 +43,8 @@ const invHermite=(x:any,hi:number,invSpan:number):T.Node<'float'>=>{
 export class RibbonBatch {
   readonly mesh:T.Mesh<T.BufferGeometry,T.MeshBasicNodeMaterial|T.MeshStandardNodeMaterial>
   readonly beyond:T.Mesh<T.BufferGeometry,T.MeshBasicNodeMaterial|T.MeshStandardNodeMaterial>
-  readonly clock=uniform(0)
+  /** Set once a frame by the effects update; shared render group, so one copy per pass rather than per mesh. */
+  readonly clock=uniform(0).setGroup(renderGroup)
   /** Tyre marks: multiplies every alpha (markParams.ts). */
   readonly strength=uniform(1)
   /** Tyre marks: share of each side that fades to nothing. */
@@ -55,6 +57,8 @@ export class RibbonBatch {
   private cursor=0
   private count=0
   private live=0
+  /** Heights the live quads reach: their ends, padded by half their width (a mark's sides, a trail facing the camera). */
+  private readonly heights=new HeightEnvelope()
   private oldest=0
   private serial=0
   private readonly expiry:Float64Array
@@ -95,7 +99,7 @@ export class RibbonBatch {
     // rgb, and in w how deep a print the ground takes (tyre marks only; see treads.ts).
     const tint=attribute('fxColor','vec4')
     const makeMaterial = (half: 'near' | 'far') => {
-      const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:additive?T.AdditiveBlending:T.NormalBlending})
+      const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if(mark){
         // On shared-blend MRTs, velocity has alpha one and must pass through in full.
         m.blendEquation=T.AddEquation;m.blendSrc=T.SrcAlphaFactor;m.blendDst=T.OneMinusSrcAlphaFactor
@@ -103,8 +107,19 @@ export class RibbonBatch {
         m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
         const r=attribute('fxRun','vec2')
         // Evaluate quad view distance and far fade in the vertex stage to skip per-fragment sqrt and smoothstep.
-        const viewDistV=positionView.length().toVar()
-        const vRibbonDistFar=vec2(viewDistV,invHermite(viewDistV,160,1/90)).toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
+        const vRibbonDistFar=Fn(()=>{
+          const d2=positionView.dot(positionView).toVar()
+          const out=vec2(160,0).toVar()
+          If(d2.lessThan(25600),()=>{
+            const viewDistV=d2.sqrt().toVar()
+            const farV=float(1).toVar()
+            If(viewDistV.greaterThan(70),()=>{
+              farV.assign(invHermite(viewDistV,160,1/90))
+            })
+            out.assign(vec2(viewDistV,farV))
+          })
+          return out
+        })().toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
         const viewDist=vRibbonDistFar.x
         const far=vRibbonDistFar.y
         // What reaches the camera of anything painted on the ground here: all of it in air; under
@@ -125,9 +140,14 @@ export class RibbonBatch {
               const filtered=float(.7).toVar()
               const rim=float(0).toVar()
               // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
+              // Within 20 m (~60% of visible tracks), fade70 == 0: skip Hermite and blend mix.
               If(viewDist.lessThan(70),()=>{
-                const fade70=hermite(viewDist,20,0.02).toVar()
-                filtered.assign(fade70.mix(mark(u.x,u.y,tint.w,viewDist),float(.7)))
+                const fade70=float(0).toVar()
+                If(viewDist.greaterThan(20),()=>{
+                  fade70.assign(hermite(viewDist,20,0.02))
+                })
+                const pattern=mark(u.x,u.y,tint.w,viewDist)
+                filtered.assign(fade70.greaterThan(0).select(fade70.mix(pattern,float(.7)),pattern))
                 rim.assign(body.mul(markShoulder(nodeOps,u.x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
               })
               const amount=body.mul(markAcross(nodeOps,u.x,this.softness)).mul(filtered).clamp(0,1).mul(s)
@@ -162,8 +182,17 @@ export class RibbonBatch {
         const vTrail=Fn(()=>{
           const out=vec4(0,0,0,0).toVar()
           If(trailAlive,()=>{
-            const base=d.z.mul(invHermite(trailAge,1,additive?1:1/0.35))
-            const a=this.side?base.mul(hermite(this.clock.sub(d.x),0,this.invFadeIn)):base
+            const lifeFade=float(1).toVar()
+            if(additive){
+              lifeFade.assign(invHermite(trailAge,1,1))
+            }else{
+              If(trailAge.greaterThan(0.65),()=>{ lifeFade.assign(invHermite(trailAge,1,1/0.35)) })
+            }
+            const a=d.z.mul(lifeFade).toVar()
+            if(this.side){
+              const elapsed=this.clock.sub(d.x).toVar()
+              If(elapsed.lessThan(this.fadeIn),()=>{ a.mulAssign(hermite(elapsed,0,this.invFadeIn)) })
+            }
             out.assign(vec4(tint.xyz.mul(additive?hotExposureNode():unlitShadeNode()),a))
           })
           return out
@@ -186,7 +215,8 @@ export class RibbonBatch {
     const baseOrder = additive ? 2 : 1
     this.mesh=new T.Mesh(g,makeMaterial('near'));this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
     this.beyond=new T.Mesh(g,makeMaterial('far'))
-    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder)
+    // The far-side clone is skipped while the camera and every live quad are on one side of the sea (heights).
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder, undefined, this.heights.extent(this.clock))
     // For checks and tools that measure what the batch draws.
     this.mesh.userData.ribbon=this
   }
@@ -232,9 +262,10 @@ export class RibbonBatch {
     runArr[b8]=startA;runArr[b8+1]=OPEN_END;runArr[b8+2]=startA;runArr[b8+3]=OPEN_END
     runArr[b8+4]=startB;runArr[b8+5]=OPEN_END;runArr[b8+6]=startB;runArr[b8+7]=OPEN_END
     this.expiry[i]=now+life
+    this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
     this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true;this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true
     this.run.addUpdateRange(b8,8);this.run.needsUpdate=true
-    this.mesh.geometry.setDrawRange(0,this.count*6)
+    this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
     return i+this.capacity*serial
   }
   /**
@@ -296,9 +327,10 @@ export class RibbonBatch {
     tintArr[b16+8]=cr;tintArr[b16+9]=cg;tintArr[b16+10]=cb;tintArr[b16+11]=1
     tintArr[b16+12]=cr;tintArr[b16+13]=cg;tintArr[b16+14]=cb;tintArr[b16+15]=1
     this.expiry[i]=now+life
+    this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
     this.position.addUpdateRange(b12,12);this.position.needsUpdate=true;this.data.addUpdateRange(b12,12);this.data.needsUpdate=true
     this.tint.addUpdateRange(b16,16);this.tint.needsUpdate=true;side.addUpdateRange(b16,16);side.needsUpdate=true
-    this.mesh.geometry.setDrawRange(0,this.count*6)
+    this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
     return i+this.capacity*serial
   }
   /** The ring slot of quad `id`, or -1 if it is none or has since been reused. */
@@ -325,7 +357,7 @@ export class RibbonBatch {
    * little longer than they need. Once none is left, the ring starts again from empty.
    */
   expire(){
-    if(this.live===0){if(this.count>0)this.clear();return}
+    if(this.live===0){if(this.count>0)this.clear();this.settle();return}
     const now=this.clock.value,a=this.position.array as Float32Array,cap=this.capacity
     let changed=false
     while(this.live>0&&this.expiry[this.oldest]<=now){
@@ -340,6 +372,21 @@ export class RibbonBatch {
     }
     if(changed&&this.live>0)this.position.needsUpdate=true
     if(this.live===0&&this.count>0)this.clear()
+    this.settle()
+  }
+  /**
+   * Once a frame, from expire(), before anything is drawn: an empty batch (nothing emitted, or
+   * everything expired and cleared) is hidden, so it costs no draw call in any pass; one with
+   * quads is shown with its full range (restored if a warm-up's undo zeroed it). A batch the gear
+   * warm-up has exposed for a warm draw (three vertices in an empty batch, weapons/warm.ts) is
+   * left as it is: its pipelines are built there and in covered entry (EffectWorld).
+   */
+  private settle(){
+    const g=this.mesh.geometry,want=this.count*6
+    if(this.count>0){
+      if(g.drawRange.count!==want)g.setDrawRange(0,want)
+      if(!this.mesh.visible)this.mesh.visible=true
+    }else if(g.drawRange.count===0&&this.mesh.visible)this.mesh.visible=false
   }
   /**
    * Move every stored quad by (dx, dz), for a world seam (see ParticleBatch.shift for why the
@@ -354,6 +401,7 @@ export class RibbonBatch {
     this.position.clearUpdateRanges();this.position.addUpdateRange(0,a.length);this.position.needsUpdate=true
   }
   clear(){
+    this.heights.clear()
     this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)
     this.position.clearUpdateRanges();this.data.clearUpdateRanges();this.tint.clearUpdateRanges();this.run.clearUpdateRanges();this.side?.clearUpdateRanges()
   }

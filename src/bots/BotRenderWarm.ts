@@ -115,7 +115,8 @@ export class BotRenderWarm {
       vehicle.teleport(position, heading)
       vehicle.object.position.copy(vehicle.body.translation())
       vehicle.object.quaternion.copy(vehicle.body.rotation())
-      vehicle.object.visible = true
+      // Whatever hid it in its last life (a cull, a concealment) does not carry over.
+      vehicle.clearHidden()
       vehicle.setParked(false)
     }
     if (current) this.checkedOut.set(vehicle, this.generation)
@@ -145,6 +146,8 @@ export class BotRenderWarm {
 
   private reset(vehicle: Vehicle): void {
     vehicle.resetForWorld()
+    // A model parked while culled would draw nothing in the next covered warm-up.
+    vehicle.clearHidden()
     vehicle.body.setBodyType(RAPIER.RigidBodyType.Dynamic, false)
     vehicle.body.resetForces(false)
     vehicle.body.resetTorques(false)

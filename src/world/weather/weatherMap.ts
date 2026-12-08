@@ -63,6 +63,7 @@ const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Ma
 function tileNoise(
   cells: number, lx: number, lz: number, seed: number,
   x0: Int32Array, x1: Int32Array, wx: Float32Array,
+  target: Float32Array = new Float32Array(cells * cells), scale = 1, accumulate = false,
 ): Float32Array {
   let s = (Math.imul(Math.abs(Math.floor(seed)) + 1, 0x9e3779b1) ^ Math.imul(lx * 131 + lz, 0x85ebca6b)) >>> 0 || 1
   const g = new Float32Array(lx * lz)
@@ -70,23 +71,44 @@ function tileNoise(
     s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0
     g[i] = s * (1 / 4294967296)
   }
-  const out = new Float32Array(cells * cells)
   const invCells = 1 / cells, sx = lx * invCells, sz = lz * invCells
   // Per column: the two lattice columns and the eased weight between them.
   for (let x = 0; x < cells; x++) {
     const f = (x + 0.5) * sx, i = Math.floor(f), t = f - i
     x0[x] = i % lx; x1[x] = (i + 1) % lx; wx[x] = t * t * (3 - 2 * t)
   }
-  for (let z = 0, o = 0; z < cells; z++) {
-    const f = (z + 0.5) * sz, i = Math.floor(f), t = f - i, wz = t * t * (3 - 2 * t)
-    const r0 = (i % lz) * lx, r1 = ((i + 1) % lz) * lx
-    for (let x = 0; x < cells; x++, o++) {
-      const a = g[r0 + x0[x]], b = g[r0 + x1[x]], c = g[r1 + x0[x]], d = g[r1 + x1[x]], w = wx[x]
-      const top = a + (b - a) * w
-      out[o] = top + (c + (d - c) * w - top) * wz
+  if (accumulate) {
+    for (let z = 0, o = 0; z < cells; z++) {
+      const f = (z + 0.5) * sz, i = Math.floor(f), t = f - i, wz = t * t * (3 - 2 * t)
+      const r0 = (i % lz) * lx, r1 = ((i + 1) % lz) * lx
+      for (let x = 0; x < cells; x++, o++) {
+        const a = g[r0 + x0[x]], b = g[r0 + x1[x]], c = g[r1 + x0[x]], d = g[r1 + x1[x]], w = wx[x]
+        const top = a + (b - a) * w
+        target[o] += (top + (c + (d - c) * w - top) * wz) * scale
+      }
+    }
+  } else if (scale !== 1) {
+    for (let z = 0, o = 0; z < cells; z++) {
+      const f = (z + 0.5) * sz, i = Math.floor(f), t = f - i, wz = t * t * (3 - 2 * t)
+      const r0 = (i % lz) * lx, r1 = ((i + 1) % lz) * lx
+      for (let x = 0; x < cells; x++, o++) {
+        const a = g[r0 + x0[x]], b = g[r0 + x1[x]], c = g[r1 + x0[x]], d = g[r1 + x1[x]], w = wx[x]
+        const top = a + (b - a) * w
+        target[o] = (top + (c + (d - c) * w - top) * wz) * scale
+      }
+    }
+  } else {
+    for (let z = 0, o = 0; z < cells; z++) {
+      const f = (z + 0.5) * sz, i = Math.floor(f), t = f - i, wz = t * t * (3 - 2 * t)
+      const r0 = (i % lz) * lx, r1 = ((i + 1) % lz) * lx
+      for (let x = 0; x < cells; x++, o++) {
+        const a = g[r0 + x0[x]], b = g[r0 + x1[x]], c = g[r1 + x0[x]], d = g[r1 + x1[x]], w = wx[x]
+        const top = a + (b - a) * w
+        target[o] = top + (c + (d - c) * w - top) * wz
+      }
     }
   }
-  return out
+  return target
 }
 
 /** Box blur, wrapping, radius `r` cells, in place (separable sliding window). */
@@ -144,13 +166,14 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
   blurWrap(lift, gn, 1)
 
   const x0 = new Int32Array(n), x1 = new Int32Array(n), wx = new Float32Array(n)
-  const front = tileNoise(n, 2, 2, seed, x0, x1, wx)
-  const patch = tileNoise(n, 5, 5, seed + 11, x0, x1, wx)
-  const broken = tileNoise(n, 11, 11, seed + 23, x0, x1, wx)
+  // Accumulate weighted noise layers directly into shared buffers to eliminate 3x 256 KB allocations.
+  const fieldArr = tileNoise(n, 2, 2, seed, x0, x1, wx, new Float32Array(n * n), 0.5, false)
+  tileNoise(n, 5, 5, seed + 11, x0, x1, wx, fieldArr, 0.32, true)
+  tileNoise(n, 11, 11, seed + 23, x0, x1, wx, fieldArr, 0.18, true)
   // Streets: rows drawn out along x, the wind's usual set.
   const streets = tileNoise(n, 3, 14, seed + 37, x0, x1, wx)
-  const kindField = tileNoise(n, 3, 3, seed + 53, x0, x1, wx)
-  const kindFine = tileNoise(n, 8, 8, seed + 71, x0, x1, wx)
+  const kindArr = tileNoise(n, 3, 3, seed + 53, x0, x1, wx, new Float32Array(n * n), 0.7, false)
+  tileNoise(n, 8, 8, seed + 71, x0, x1, wx, kindArr, 0.3, true)
   const moist = tileNoise(n, 4, 4, seed + 97, x0, x1, wx)
 
   // The planet's usual kind: a sheet where it does not heap, towers where its tops spread.
@@ -170,9 +193,9 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
       const l0 = lift[r0 + c0] + (lift[r0 + c1] - lift[r0 + c0]) * tx
       const up = l0 + (lift[r1 + c0] + (lift[r1 + c1] - lift[r1 + c0]) * tx - l0) * tz
 
-      const kind = Math.min(1, Math.max(0, usual + (kindField[i] * 0.7 + kindFine[i] * 0.3 - 0.5) * 0.7 + up * upScale))
+      const kind = Math.min(1, Math.max(0, usual + (kindArr[i] - 0.5) * 0.7 + up * upScale))
       // Fronts and clearings; heaped cloud breaks into streets, a sheet stays whole.
-      const field = front[i] * 0.5 + patch[i] * 0.32 + broken[i] * 0.18
+      const field = fieldArr[i]
       const ht = Math.min(1, Math.max(0, (kind - 0.2) * invHeapedSpan))
       const heaped = ht * ht * (3 - 2 * ht)
       const ct = Math.min(1, Math.max(0, (field + (streets[i] - 0.5) * 0.3 * heaped - 0.22) * invCoverSpan))
@@ -207,14 +230,26 @@ export interface WeatherSample { coverage: number; kind: number; moisture: numbe
 export function sampleWeatherMap(map: WeatherMapData, x: number, z: number, out: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }): WeatherSample {
   const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
-  const x0 = ((ix % n) + n) % n, x1 = (x0 + 1) % n, z0 = ((iz % n) + n) % n, z1 = (z0 + 1) % n
-  const d = map.data
-  const at = (c: number) => {
-    const a = d[(z0 * n + x0) * 4 + c], b = d[(z0 * n + x1) * 4 + c], e = d[(z1 * n + x0) * 4 + c], f = d[(z1 * n + x1) * 4 + c]
-    const top = a + (b - a) * tx
-    return (top + (e + (f - e) * tx - top) * tz) * (1 / 255)
+  let x0: number, x1: number, z0: number, z1: number
+  if ((n & (n - 1)) === 0) {
+    const mask = n - 1
+    x0 = ix & mask; x1 = (x0 + 1) & mask
+    z0 = (iz & mask) * n; z1 = ((iz + 1) & mask) * n
+  } else {
+    x0 = ((ix % n) + n) % n; x1 = x0 + 1 < n ? x0 + 1 : 0
+    z0 = (((iz % n) + n) % n) * n; z1 = z0 + n < n * n ? z0 + n : 0
   }
-  out.coverage = at(0); out.kind = at(1); out.moisture = at(2); out.lift = at(3)
+  const i00 = (z0 + x0) * 4, i10 = (z0 + x1) * 4, i01 = (z1 + x0) * 4, i11 = (z1 + x1) * 4
+  const d = map.data
+  const inv255 = 1 / 255
+  const w00 = (1 - tx) * (1 - tz) * inv255
+  const w10 = tx * (1 - tz) * inv255
+  const w01 = (1 - tx) * tz * inv255
+  const w11 = tx * tz * inv255
+  out.coverage = d[i00] * w00 + d[i10] * w10 + d[i01] * w01 + d[i11] * w11
+  out.kind = d[i00 + 1] * w00 + d[i10 + 1] * w10 + d[i01 + 1] * w01 + d[i11 + 1] * w11
+  out.moisture = d[i00 + 2] * w00 + d[i10 + 2] * w10 + d[i01 + 2] * w01 + d[i11 + 2] * w11
+  out.lift = d[i00 + 3] * w00 + d[i10 + 3] * w10 + d[i01 + 3] * w01 + d[i11 + 3] * w11
   return out
 }
 

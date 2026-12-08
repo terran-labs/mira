@@ -14,7 +14,6 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
  */
 import * as THREE from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
@@ -36,32 +35,53 @@ class Builder {
    * c at a and cTop at b. Normals point out from the axis.
    */
   tube(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, seg: number, c: THREE.Color, cTop: THREE.Color, phase = 0): this {
-    const axis = b.clone().sub(a)
-    const len = axis.length()
-    axis.normalize()
-    const side = Math.abs(axis.y) < 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)
-    const u = side.clone().cross(axis).normalize()
-    const v = axis.clone().cross(u).normalize()
-    const slope = (r0 - r1) / len
-    const dir = (i: number) => {
-      const t = ((i + phase) / seg) * Math.PI * 2
-      return u.clone().multiplyScalar(Math.cos(t)).addScaledVector(v, Math.sin(t))
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    const invLen = 1 / len
+    const ax = dx * invLen, ay = dy * invLen, az = dz * invLen
+    let ux: number, uy: number, uz: number
+    if (Math.abs(ay) < 0.95) {
+      ux = az; uy = 0; uz = -ax
+    } else {
+      ux = 0; uy = -az; uz = ay
     }
+    const invU = 1 / Math.sqrt(ux * ux + uy * uy + uz * uz)
+    ux *= invU; uy *= invU; uz *= invU
+    const vx = ay * uz - az * uy, vy = az * ux - ax * uz, vz = ax * uy - ay * ux
+    const slope = (r0 - r1) * invLen
+    const invNormLen = 1 / Math.sqrt(1 + slope * slope)
+    const sax = ax * slope, say = ay * slope, saz = az * slope
+    const step = (Math.PI * 2) / seg
+    let t0 = phase * step
+    let cA = Math.cos(t0), sA = Math.sin(t0)
+    let daX = ux * cA + vx * sA, daY = uy * cA + vy * sA, daZ = uz * cA + vz * sA
+    let naX = (daX + sax) * invNormLen, naY = (daY + say) * invNormLen, naZ = (daZ + saz) * invNormLen
+    const ar = c.r, ag = c.g, ab = c.b, br = cTop.r, bg = cTop.g, bb = cTop.b
+    const pos = this.pos, nor = this.nor, col = this.col
     for (let i = 0; i < seg; i++) {
-      const da = dir(i)
-      const db = dir(i + 1)
-      const quad: [THREE.Vector3, number, THREE.Vector3, THREE.Color][] = [
-        [a, r0, da, c], [a, r0, db, c], [b, r1, db, cTop],
-        [a, r0, da, c], [b, r1, db, cTop], [b, r1, da, cTop],
-      ]
+      const t1 = (i + 1 + phase) * step
+      const cB = Math.cos(t1), sB = Math.sin(t1)
+      const dbX = ux * cB + vx * sB, dbY = uy * cB + vy * sB, dbZ = uz * cB + vz * sB
+      const nbX = (dbX + sax) * invNormLen, nbY = (dbY + say) * invNormLen, nbZ = (dbZ + saz) * invNormLen
+      pos.push(
+        a.x + daX * r0, a.y + daY * r0, a.z + daZ * r0,
+        a.x + dbX * r0, a.y + dbY * r0, a.z + dbZ * r0,
+        b.x + dbX * r1, b.y + dbY * r1, b.z + dbZ * r1,
+      )
+      nor.push(naX, naY, naZ, nbX, nbY, nbZ, nbX, nbY, nbZ)
+      col.push(ar, ag, ab, ar, ag, ab, br, bg, bb)
       // A cone's tip quad collapses to one triangle; skip the degenerate half.
-      const tris = r1 === 0 ? quad.slice(0, 3) : quad
-      for (const [o, r, d, cc] of tris) {
-        this.pos.push(o.x + d.x * r, o.y + d.y * r, o.z + d.z * r)
-        const nn = d.clone().addScaledVector(axis, slope).normalize()
-        this.nor.push(nn.x, nn.y, nn.z)
-        this.col.push(cc.r, cc.g, cc.b)
+      if (r1 !== 0) {
+        pos.push(
+          a.x + daX * r0, a.y + daY * r0, a.z + daZ * r0,
+          b.x + dbX * r1, b.y + dbY * r1, b.z + dbZ * r1,
+          b.x + daX * r1, b.y + daY * r1, b.z + daZ * r1,
+        )
+        nor.push(naX, naY, naZ, nbX, nbY, nbZ, naX, naY, naZ)
+        col.push(ar, ag, ab, br, bg, bb, br, bg, bb)
       }
+      daX = dbX; daY = dbY; daZ = dbZ
+      naX = nbX; naY = nbY; naZ = nbZ
     }
     return this
   }
@@ -104,27 +124,42 @@ const stems: Record<number, { height: number; radius: number; tip: number; lean:
 function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   const b = new Builder()
   const { height, radius, tip, lean } = stems[species]
+  const invHeight = 1 / height
+  const drBase = (tip - radius) * invHeight
+  const leanSlope = lean * invHeight
   const rings = [-0.5, 0, 0.28, 0.65, 1.2, height]
   const soil = C(0x493b2b)
-  function vertex(y: number, side: number) {
-    const a = side * Math.PI / 6
-    const root = radius * 0.65 * (1 + 0.45 * Math.cos(3 * a)) * Math.exp(-y * 2)
-    const r = radius + (tip - radius) * y / height + root
-    const dr = (tip - radius) / height - 2 * root
-    const da = -radius * 0.65 * 1.35 * Math.sin(3 * a) * Math.exp(-y * 2)
-    const nx = Math.cos(a) + Math.sin(a) * da / r
-    const nz = Math.sin(a) - Math.cos(a) * da / r
-    const normal = V(nx, -dr - lean / height * nx, nz).normalize()
-    b.pos.push(lean * y / height + r * Math.cos(a), y, r * Math.sin(a))
-    b.nor.push(normal.x, normal.y, normal.z)
-    const col = bark.clone().lerp(crown, Math.max(0, y / height)).lerp(soil, Math.min(1, Math.exp(-2 * y)))
-    b.col.push(col.r, col.g, col.b)
+  const sr = soil.r, sg = soil.g, sb = soil.b
+  const br = bark.r, bg = bark.g, bb = bark.b
+  const cr = crown.r, cg = crown.g, cb = crown.b
+  const pos = b.pos, nor = b.nor, col = b.col
+  function vertex(y: number, side: number, expY: number, soilW: number) {
+    const a = side * (Math.PI / 6)
+    const ca = Math.cos(a), sa = Math.sin(a)
+    const root = radius * 0.65 * (1 + 0.45 * Math.cos(3 * a)) * expY
+    const r = radius + (tip - radius) * y * invHeight + root
+    const dr = drBase - 2 * root
+    const da = -radius * 0.65 * 1.35 * Math.sin(3 * a) * expY
+    const invR = 1 / r
+    const nx = ca + sa * da * invR
+    const ny = -dr - leanSlope * nx
+    const nz = sa - ca * da * invR
+    const invN = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz)
+    pos.push(leanSlope * y + r * ca, y, r * sa)
+    nor.push(nx * invN, ny * invN, nz * invN)
+    const tCrown = y > 0 ? y * invHeight : 0
+    const mr = br + (cr - br) * tCrown
+    const mg = bg + (cg - bg) * tCrown
+    const mb = bb + (cb - bb) * tCrown
+    col.push(mr + (sr - mr) * soilW, mg + (sg - mg) * soilW, mb + (sb - mb) * soilW)
   }
   for (let row = 1; row < rings.length; row++) {
     const lo = rings[row - 1], hi = rings[row]
+    const expLo = Math.exp(-lo * 2), expHi = Math.exp(-hi * 2)
+    const soilLo = expLo < 1 ? expLo : 1, soilHi = expHi < 1 ? expHi : 1
     for (let i = 0; i < 12; i++) {
-      vertex(lo, i); vertex(hi, i); vertex(hi, i + 1)
-      vertex(lo, i); vertex(hi, i + 1); vertex(lo, i + 1)
+      vertex(lo, i, expLo, soilLo); vertex(hi, i, expHi, soilHi); vertex(hi, i + 1, expHi, soilHi)
+      vertex(lo, i, expLo, soilLo); vertex(hi, i + 1, expHi, soilHi); vertex(lo, i + 1, expLo, soilLo)
     }
   }
   return b
@@ -252,12 +287,23 @@ export class Trees implements System {
   private patchCX = new Float64Array(0)
   private patchCY = new Float64Array(0)
   private patchCZ = new Float64Array(0)
+  private patchR = new Float64Array(0)
   private patchOx = new Float64Array(0)
   private patchOz = new Float64Array(0)
   private patchHorizBase: number[] = []
   private patchTopAngleR = 0
   private patchMaxD2: number[] = []
   private patchMaxD2DrawDist = -1
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly cullSphere = new THREE.Sphere()
+  private readonly lastCamMat = new Float64Array(16)
+  private lastProj0 = NaN
+  private lastCamQx = NaN
+  private lastCamQy = NaN
+  private lastCamQz = NaN
+  private lastCamQw = NaN
+  private cullDirty = true
   private lastUpdCamX = NaN
   private lastUpdCamY = NaN
   private lastUpdCamZ = NaN
@@ -274,6 +320,8 @@ export class Trees implements System {
 
   constructor(private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera, private readonly world: RAPIER.World) {
     this.group.name = 'trees'
+    this.group.matrixAutoUpdate = false
+    this.group.matrixWorldAutoUpdate = false
     applyCurve(this.material, 'instance')
     applyCurve(this.glow, 'instance')
     scene.add(this.group)
@@ -364,6 +412,9 @@ export class Trees implements System {
       mesh.castShadow = false
       mesh.receiveShadow = true
       mesh.matrixAutoUpdate = false
+      mesh.matrixWorldAutoUpdate = false
+      mesh.updateMatrix()
+      mesh.matrixWorld.copy(mesh.matrix)
       this.patches.push(mesh)
       this.group.add(mesh)
     }
@@ -371,16 +422,25 @@ export class Trees implements System {
     this.patchCX = new Float64Array(nPatches)
     this.patchCY = new Float64Array(nPatches)
     this.patchCZ = new Float64Array(nPatches)
+    this.patchR = new Float64Array(nPatches)
     this.patchOx = new Float64Array(nPatches)
     this.patchOz = new Float64Array(nPatches)
     for (let i = 0; i < nPatches; i++) {
-      const sc = this.patches[i].boundingSphere!.center
-      this.patchCX[i] = sc.x
-      this.patchCY[i] = sc.y
-      this.patchCZ[i] = sc.z
+      const bs = this.patches[i].boundingSphere!
+      this.patchCX[i] = bs.center.x
+      this.patchCY[i] = bs.center.y
+      this.patchCZ[i] = bs.center.z
+      this.patchR[i] = bs.radius
     }
     this.lastUpdCamX = NaN
+    this.cullDirty = true
     markStaticCurveTree(this.group)
+  }
+
+  /** Ensure all tree patches are visible during covered discovery so every species material compiles up front. */
+  prepareCoveredDraw(): void {
+    for (let i = 0; i < this.patches.length; i++) this.patches[i].visible = true
+    this.cullDirty = true
   }
 
   interact(body: RAPIER.RigidBody, dt: number): void { this.springs?.step(body, dt) }
@@ -393,15 +453,14 @@ export class Trees implements System {
     this.lastZ = pz
     const { trees, size, seed } = this.sampler.data
     const half = size * 0.5
+    const invSize = 1 / size
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
     if (this.capsules.size > 0) {
       for (const [i, existing] of this.capsules) {
         const k = i * TREE_STRIDE
-        const tx = trees[k], tz = trees[k + 2]
-        const rdx = tx - px, rdz = tz - pz
-        const x = rdx <= half && rdx >= -half ? tx : nearestImage(tx, px, size)
-        const z = rdz <= half && rdz >= -half ? tz : nearestImage(tz, pz, size)
-        const dx = x - px, dz = z - pz
+        let dx = trees[k] - px, dz = trees[k + 2] - pz
+        if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+        if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
         if (dx * dx + dz * dz > 4225) {
           this.world.removeCollider(existing.collider, true)
           this.capsules.delete(i)
@@ -433,12 +492,11 @@ export class Trees implements System {
           const species = trees[k + 4]
           const stem = stems[species]
           if (!stem) continue
-          const tx = trees[k], tz = trees[k + 2]
-          const rdx = tx - px, rdz = tz - pz
-          const x = rdx <= half && rdx >= -half ? tx : nearestImage(tx, px, size)
-          const z = rdz <= half && rdz >= -half ? tz : nearestImage(tz, pz, size)
-          const dx = x - px, dz = z - pz
+          let dx = trees[k] - px, dz = trees[k + 2] - pz
+          if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+          if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
           if (dx * dx + dz * dz > 4225) continue
+          const x = px + dx, z = pz + dz
           const existing = this.capsules.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
           const scale = trees[k + 3], hash = hash2(i, 7, seed)
@@ -470,24 +528,46 @@ export class Trees implements System {
     const nPatches = patches.length
     if (nPatches === 0) return
     const c = this.camera.position
+    const q = this.camera.quaternion
     const camX = c.x, camY = c.y, camZ = c.z
     const drawDist = this.drawDistance
     const hs = horizonState()
     const curved = hs.invR > 0
     const hx = hs.x, hz = hs.z, hR = hs.R, eyeDist = curved ? hs.eyeAngleMargin * hR : 0
-    if (
-      camX === this.lastUpdCamX && camY === this.lastUpdCamY && camZ === this.lastUpdCamZ
-      && hx === this.lastUpdHx && hz === this.lastUpdHz && hR === this.lastUpdHR
-      && eyeDist === this.lastUpdEyeDist && drawDist === this.lastUpdDrawDist
-    ) return
+    const proj0 = this.camera.projectionMatrix.elements[0]
+    const hasFrustum = (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
+    const poseMoved = camX !== this.lastUpdCamX || camY !== this.lastUpdCamY || camZ !== this.lastUpdCamZ
+      || q.x !== this.lastCamQx || q.y !== this.lastCamQy || q.z !== this.lastCamQz || q.w !== this.lastCamQw
+    if (hasFrustum && (poseMoved || this.cullDirty)) {
+      this.camera.updateMatrixWorld()
+      this.lastCamQx = q.x; this.lastCamQy = q.y; this.lastCamQz = q.z; this.lastCamQw = q.w
+    }
+    const camInv = this.camera.matrixWorldInverse.elements
+    let changed = this.cullDirty || poseMoved
+      || proj0 !== this.lastProj0
+      || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
+      || eyeDist !== this.lastUpdEyeDist || drawDist !== this.lastUpdDrawDist
+    if (!changed && hasFrustum) {
+      for (let i = 0; i < 16; i++) {
+        if (camInv[i] !== this.lastCamMat[i]) { changed = true; break }
+      }
+    }
+    if (!changed) return
+    this.cullDirty = false
+    this.lastProj0 = proj0
     this.lastUpdCamX = camX; this.lastUpdCamY = camY; this.lastUpdCamZ = camZ
     this.lastUpdHx = hx; this.lastUpdHz = hz; this.lastUpdHR = hR
     this.lastUpdEyeDist = eyeDist; this.lastUpdDrawDist = drawDist
+    if (hasFrustum) {
+      for (let i = 0; i < 16; i++) this.lastCamMat[i] = camInv[i]
+      this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
     const size = this.sampler.data.size
     const half = size * 0.5
     const invSize = 1 / size
     const horizBase = this.patchHorizBase
-    if (curved && this.patchTopAngleR !== hR) {
+    if (curved && (this.patchTopAngleR !== hR || horizBase.length !== nPatches)) {
       this.patchTopAngleR = hR
       horizBase.length = nPatches
       for (let i = 0; i < nPatches; i++) {
@@ -501,12 +581,13 @@ export class Trees implements System {
       this.patchMaxD2DrawDist = drawDist
       maxD2s.length = nPatches
       for (let i = 0; i < nPatches; i++) {
-        const maxD = drawDist + patches[i].boundingSphere!.radius
+        const maxD = drawDist + this.patchR[i]
         maxD2s[i] = maxD * maxD
       }
     }
-    const patchCX = this.patchCX, patchCY = this.patchCY, patchCZ = this.patchCZ
+    const patchCX = this.patchCX, patchCY = this.patchCY, patchCZ = this.patchCZ, patchR = this.patchR
     const patchOx = this.patchOx, patchOz = this.patchOz
+    const inv2R = curved ? 0.5 / hR : 0
     for (let i = 0; i < nPatches; i++) {
       const p = patches[i]
       const scx = patchCX[i], scy = patchCY[i], scz = patchCZ[i]
@@ -518,6 +599,7 @@ export class Trees implements System {
         patchOz[i] = oz
         p.position.set(ox, 0, oz)
         p.updateMatrix()
+        p.matrixWorld.copy(p.matrix)
       }
       const cx = scx + ox, cz = scz + oz
       const dx = cx - camX, dy = scy - camY, dz = cz - camZ
@@ -528,7 +610,23 @@ export class Trees implements System {
       if (curved) {
         const hdx = cx - hx, hdz = cz - hz
         const hDist = eyeDist + horizBase[i]
-        p.visible = hdx * hdx + hdz * hdz <= hDist * hDist
+        if (hdx * hdx + hdz * hdz > hDist * hDist) {
+          p.visible = false
+          continue
+        }
+      }
+      if (hasFrustum) {
+        const r = patchR[i]
+        // Round-world curvature drops distant patches straight down in Y; expand the bounding
+        // sphere downward by the conservative curve drop so visible horizon trees never clip.
+        let drop = 0
+        if (curved) {
+          const dFar = Math.sqrt(dx * dx + dz * dz) + r
+          drop = Math.min(hR, dFar * dFar * inv2R)
+        }
+        this.cullSphere.center.set(cx, scy - drop * 0.5, cz)
+        this.cullSphere.radius = r + drop * 0.5 + 12
+        p.visible = this.frustum.intersectsSphere(this.cullSphere)
       } else {
         p.visible = true
       }

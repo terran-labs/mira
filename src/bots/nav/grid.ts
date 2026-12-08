@@ -138,6 +138,12 @@ function limitsFor(profile: NavProfile): Limits {
 }
 
 const SQRT2 = Math.SQRT2
+const INV_SQRT2 = 1 / SQRT2
+const DIAG_RUN = FINE * SQRT2
+const INV_DIAG_RUN = 1 / DIAG_RUN
+const DIAG_QUARTER = DIAG_RUN * 0.5
+const INV_DIAG_QUARTER = 1 / DIAG_QUARTER
+const INV_TWO_FINE = 1 / (2 * FINE)
 const DX = [1, -1, 0, 0, 1, 1, -1, -1]
 const DZ = [0, 0, 1, -1, 1, -1, 1, -1]
 
@@ -159,7 +165,8 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   let stamp = 0
   /** Per profile: the cost of each of the 8 steps out of every cell. NaN until computed. */
   let edgeCaches: { key: string; cost: Float32Array }[] = []
-  let obstacles: readonly TerrainStaticObstacle[] | null = null
+  let groundObs: { x: number; z: number; r: number; r2: number }[] | null = null
+  let flyObs: { x: number; z: number; r: number; r2: number; topY: number }[] | null = null
   const heap = new NodeHeap()
   const lastQuery = { expansions: 0, capped: false }
 
@@ -180,7 +187,8 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     }
     ground.fill(NaN)
     edgeCaches = []
-    obstacles = null
+    groundObs = null
+    flyObs = null
     road.fill(0)
     seen.fill(0)
     closed.fill(0)
@@ -224,23 +232,38 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   let gradX = 0
   let gradZ = 0
 
-  function getObstacles(): readonly TerrainStaticObstacle[] {
-    if (obstacles === null) obstacles = terrain.staticObstacles?.() ?? []
-    return obstacles
+  function ensureObstacles(): void {
+    if (groundObs !== null) return
+    const raw: readonly TerrainStaticObstacle[] = terrain.staticObstacles?.() ?? []
+    const gOut: { x: number; z: number; r: number; r2: number }[] = []
+    const fOut: { x: number; z: number; r: number; r2: number; topY: number }[] = []
+    for (let i = 0; i < raw.length; i++) {
+      const o = raw[i]
+      if (!o.airOnly) gOut.push({ x: o.x, z: o.z, r: o.radius, r2: o.radius * o.radius })
+      const fr = o.radius + 14
+      fOut.push({ x: o.x, z: o.z, r: fr, r2: fr * fr, topY: o.topY })
+    }
+    groundObs = gOut
+    flyObs = fOut
   }
 
   function blockedByObstacle(x: number, z: number): boolean {
-    const obs = getObstacles()
-    if (!obs.length) return false
+    if (groundObs === null) ensureObstacles()
+    const obs = groundObs!
+    const len = obs.length
+    if (len === 0) return false
     const size = terrain.size, halfSize = half
-    for (let i = 0; i < obs.length; i++) {
+    for (let i = 0; i < len; i++) {
       const o = obs[i]
-      if (o.airOnly) continue
       let dx = o.x - x
-      if (dx > halfSize || dx < -halfSize) dx = wrapDelta(x, o.x, size)
+      if (dx > halfSize) { dx -= size; if (dx > halfSize) dx = wrapDelta(x, o.x, size) }
+      else if (dx < -halfSize) { dx += size; if (dx < -halfSize) dx = wrapDelta(x, o.x, size) }
+      if (dx >= o.r || dx <= -o.r) continue
       let dz = o.z - z
-      if (dz > halfSize || dz < -halfSize) dz = wrapDelta(z, o.z, size)
-      if (dx * dx + dz * dz < o.radius * o.radius) return true
+      if (dz > halfSize) { dz -= size; if (dz > halfSize) dz = wrapDelta(z, o.z, size) }
+      else if (dz < -halfSize) { dz += size; if (dz < -halfSize) dz = wrapDelta(z, o.z, size) }
+      if (dz >= o.r || dz <= -o.r) continue
+      if (dx * dx + dz * dz < o.r2) return true
     }
     return false
   }
@@ -257,9 +280,13 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       liquid[k] = liquidAt(x, z)
     }
     if (L.mode === LIQUID_BLOCKED && ground[k] < liquid[k] + WET_CLEARANCE && !isRoadFord(terrain, x, z)) return false
-    const x0 = clampF(fx - 1), x1 = clampF(fx + 1), z0 = clampF(fz - 1), z1 = clampF(fz + 1)
-    gradX = (surface(fz * nf + x1, L.mode) - surface(fz * nf + x0, L.mode)) / ((x1 - x0) * FINE)
-    gradZ = (surface(z1 * nf + fx, L.mode) - surface(z0 * nf + fx, L.mode)) / ((z1 - z0) * FINE)
+    const x0 = fx > 0 ? fx - 1 : 0
+    const x1 = fx + 1 < nf ? fx + 1 : nf - 1
+    const z0 = fz > 0 ? fz - 1 : 0
+    const z1 = fz + 1 < nf ? fz + 1 : nf - 1
+    const row = fz * nf
+    gradX = (surface(row + x1, L.mode) - surface(row + x0, L.mode)) * (x1 - x0 === 2 ? INV_TWO_FINE : INV_FINE)
+    gradZ = (surface(z1 * nf + fx, L.mode) - surface(z0 * nf + fx, L.mode)) * (z1 - z0 === 2 ? INV_TWO_FINE : INV_FINE)
     return gradX * gradX + gradZ * gradZ <= L.slopeSq
   }
 
@@ -282,18 +309,23 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
    */
   function halfStep(ax: number, az: number, bx: number, bz: number, L: Limits): number {
     if (!stand(bx, bz, L)) return Infinity
-    const diagonal = ax !== bx && az !== bz
-    const run = diagonal ? FINE * SQRT2 : FINE
-    const ux = (bx - ax) * FINE / run
-    const uz = (bz - az) * FINE / run
+    const ddx = bx - ax, ddz = bz - az
+    const diagonal = ddx !== 0 && ddz !== 0
     const sa = surface(az * nf + ax, L.mode)
     const sb = surface(bz * nf + bx, L.mode)
-    if (diagonal && bx - ax === bz - az) {
-      const mid = (surface(az * nf + bx, L.mode) + surface(bz * nf + ax, L.mode)) / 2
-      const q = run / 2
-      return q * (factor((mid - sa) / q, ux, uz, L) + factor((sb - mid) / q, ux, uz, L))
+    if (diagonal) {
+      const ux = ddx * INV_SQRT2
+      const uz = ddz * INV_SQRT2
+      if (ddx === ddz) {
+        const mid = (surface(az * nf + bx, L.mode) + surface(bz * nf + ax, L.mode)) * 0.5
+        const f1 = factor((mid - sa) * INV_DIAG_QUARTER, ux, uz, L)
+        if (f1 === Infinity) return Infinity
+        const f2 = factor((sb - mid) * INV_DIAG_QUARTER, ux, uz, L)
+        return f2 === Infinity ? Infinity : DIAG_QUARTER * (f1 + f2)
+      }
+      return DIAG_RUN * factor((sb - sa) * INV_DIAG_RUN, ux, uz, L)
     }
-    return run * factor((sb - sa) / run, ux, uz, L)
+    return FINE * factor((sb - sa) * INV_FINE, ddx, ddz, L)
   }
 
   // ---- roads ----------------------------------------------------------------------------
@@ -366,11 +398,13 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
    * surface, or Infinity when any sample fails. Standing and cross slope use the nearest
    * fine node; grade uses the exact heights.
    */
-  function segmentCost(ax: number, az: number, bx: number, bz: number, L: Limits): number {
+  function segmentCost(ax: number, az: number, bx: number, bz: number, L: Limits, maxCost = Infinity): number {
     const dx = bx - ax, dz = bz - az
     const lenSq = dx * dx + dz * dz
     if (lenSq < 1e-12) return 0
     const len = Math.sqrt(lenSq)
+    // Lower bound: even on straight flat road, cost >= len * L.road.
+    if (len * (roadCells > 0 ? L.road : 1) > maxCost) return Infinity
     const n = Math.ceil(len * INV_FINE)
     const invN = 1 / n
     const run = len * invN, invRun = 1 / run
@@ -398,6 +432,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       if (f === Infinity) return Infinity
       const cell = cellOf(z) * nc + cellOf(x)
       cost += run * f * roadMultiplier(prevCell, cell, L)
+      if (cost > maxCost) return Infinity
       prev = y
       prevCell = cell
     }
@@ -408,20 +443,26 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
 
   const centreX = (cell: number) => -half + ((cell % nc) + 0.5) * CELL
   const centreZ = (cell: number) => -half + (Math.floor(cell / nc) + 0.5) * CELL
-  const cellStands = (cell: number, L: Limits) => stand(2 * (cell % nc) + 1, 2 * Math.floor(cell / nc) + 1, L)
 
   /** The usable cell nearest (x, z) within SNAP_CELLS, or -1. */
   function snap(x: number, z: number, L: Limits, radius = SNAP_CELLS): number {
     const ci = cellOf(x)
     const cj = cellOf(z)
-    if (cellStands(cj * nc + ci, L)) return cj * nc + ci
+    if (stand(2 * ci + 1, 2 * cj + 1, L)) return cj * nc + ci
     let best = -1
     let bestD = Infinity
-    for (let j = Math.max(0, cj - radius); j <= Math.min(nc - 1, cj + radius); j++) {
-      for (let i = Math.max(0, ci - radius); i <= Math.min(nc - 1, ci + radius); i++) {
-        const c = j * nc + i
-        const d = (centreX(c) - x) ** 2 + (centreZ(c) - z) ** 2
-        if (d < bestD && cellStands(c, L)) { bestD = d; best = c }
+    const j0 = Math.max(0, cj - radius), j1 = Math.min(nc - 1, cj + radius)
+    const i0 = Math.max(0, ci - radius), i1 = Math.min(nc - 1, ci + radius)
+    for (let j = j0; j <= j1; j++) {
+      const dz = -half + (j + 0.5) * CELL - z
+      const dz2 = dz * dz
+      if (dz2 >= bestD) continue
+      const row = j * nc
+      const fz = 2 * j + 1
+      for (let i = i0; i <= i1; i++) {
+        const dx = -half + (i + 0.5) * CELL - x
+        const d = dx * dx + dz2
+        if (d < bestD && stand(2 * i + 1, fz, L)) { bestD = d; best = row + i }
       }
     }
     return best
@@ -470,7 +511,9 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       if (cell === goal) { lastQuery.expansions = expansions; lastQuery.capped = false; return { end: goal, reached: true } }
       const i = cell % nc
       const j = (cell - i) / nc
-      const ch = hAt(i, j)
+      const cdi = i > gi ? i - gi : gi - i
+      const cdj = j > gj ? j - gj : gj - j
+      const ch = (cdi > cdj ? cdi + DIAG_EXTRA * cdj : cdj + DIAG_EXTRA * cdi) * hScale
       if (ch < bestH || (ch === bestH && g[cell] < g[best])) { bestH = ch; best = cell }
       if (++expansions > maxExpansions) { capped = true; break }
       const fx = 2 * i + 1
@@ -497,7 +540,9 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
           seen[next] = stamp
           g[next] = value
           parent[next] = cell
-          heap.push(next, value + hAt(ni, nj))
+          const ndi = ni > gi ? ni - gi : gi - ni
+          const ndj = nj > gj ? nj - gj : gj - nj
+          heap.push(next, value + (ndi > ndj ? ndi + DIAG_EXTRA * ndj : ndj + DIAG_EXTRA * ndi) * hScale)
         }
       }
     }
@@ -518,8 +563,9 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       let take = a + 1
       let misses = 0
       for (let t = a + 2; t < path.length && t <= a + PULL_LOOK; t++) {
-        const c = segmentCost(path[a].x, path[a].z, path[t].x, path[t].z, L)
-        if (c <= (path[t].g - path[a].g) * PULL_SLACK + 0.5) { take = t; misses = 0 } else if (++misses >= 3) break
+        const budget = (path[t].g - path[a].g) * PULL_SLACK + 0.5
+        const c = segmentCost(path[a].x, path[a].z, path[t].x, path[t].z, L, budget)
+        if (c <= budget) { take = t; misses = 0 } else if (++misses >= 3) break
       }
       out.push(path[take])
       a = take
@@ -535,8 +581,10 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       const p = path[i]
       const nextP = path[i + 1]
       const dpx = p.x - last.x, dpz = p.z - last.z
-      if (dpx * dpx + dpz * dpz < MIN_SPACING_SQ &&
-        segmentCost(last.x, last.z, nextP.x, nextP.z, L) <= (nextP.g - last.g) * PULL_SLACK + 0.5) continue
+      if (dpx * dpx + dpz * dpz < MIN_SPACING_SQ) {
+        const budget = (nextP.g - last.g) * PULL_SLACK + 0.5
+        if (segmentCost(last.x, last.z, nextP.x, nextP.z, L, budget) <= budget) continue
+      }
       kept.push(p)
     }
     if (path.length > 1) kept.push(path[path.length - 1])
@@ -566,27 +614,42 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     // plain line sample would slip past on a crag.
     const samples = Math.max(1, Math.ceil(len / (FINE / 2)))
     const tops = new Float64Array(samples + 1)
-    const obs = getObstacles()
-    const size = terrain.size
+    if (flyObs === null) ensureObstacles()
+    const obs = flyObs!
+    const obsLen = obs.length
+    const size = terrain.size, halfSize = half
+    let lastFx = -1, lastFz = -1, lastSurfTop = -Infinity
     for (let s = 0; s <= samples; s++) {
       const t = s / samples
       const sx = from.x + (to.x - from.x) * t
       const sz = from.z + (to.z - from.z) * t
       const fx = fineIndex(sx)
       const fz = fineIndex(sz)
-      let top = -Infinity
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const y = surface(clampF(fz + dz) * nf + clampF(fx + dx), LIQUID_SURFACE)
-          if (y > top) top = y
+      if (fx !== lastFx || fz !== lastFz) {
+        lastFx = fx; lastFz = fz
+        let surfTop = -Infinity
+        for (let dz = -1; dz <= 1; dz++) {
+          const rOff = clampF(fz + dz) * nf
+          for (let dx = -1; dx <= 1; dx++) {
+            const y = surface(rOff + clampF(fx + dx), LIQUID_SURFACE)
+            if (y > surfTop) surfTop = y
+          }
         }
+        lastSurfTop = surfTop
       }
-      for (let oi = 0; oi < obs.length; oi++) {
+      let top = lastSurfTop
+      for (let oi = 0; oi < obsLen; oi++) {
         const o = obs[oi]
-        const dx = wrapDelta(sx, o.x, size)
-        const dz = wrapDelta(sz, o.z, size)
-        const r = o.radius + 14
-        if (dx * dx + dz * dz <= r * r && o.topY > top) top = o.topY
+        if (o.topY <= top) continue
+        let dx = o.x - sx
+        if (dx > halfSize) { dx -= size; if (dx > halfSize) dx = wrapDelta(sx, o.x, size) }
+        else if (dx < -halfSize) { dx += size; if (dx < -halfSize) dx = wrapDelta(sx, o.x, size) }
+        if (dx > o.r || dx < -o.r) continue
+        let dz = o.z - sz
+        if (dz > halfSize) { dz -= size; if (dz > halfSize) dz = wrapDelta(sz, o.z, size) }
+        else if (dz < -halfSize) { dz += size; if (dz < -halfSize) dz = wrapDelta(sz, o.z, size) }
+        if (dz > o.r || dz < -o.r) continue
+        if (dx * dx + dz * dz <= o.r2) top = o.topY
       }
       tops[s] = top
     }

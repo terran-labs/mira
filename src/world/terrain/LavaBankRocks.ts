@@ -18,13 +18,13 @@
  * beyond (discrete levels of detail, docs/PERFORMANCE-STANDARDS.md).
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, clamp, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, clamp, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { nearestImage } from '../../../shared/wrap'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { hash2 } from './noise'
 import { BANK_LOOKS, type BankSources, bankGround, bankStyleNow } from './lavaBanks'
+import { freezeMatrix } from '../staticMatrix'
 
 type N = any // TSL node
 
@@ -92,9 +92,9 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
     if (rise > 1.5) return
     const h = hash2(serial++, lane, seed)
     const levee = run(along * 0.11, lane * 7 + seed)
-    const tangent = Math.atan2(-nx, nz)
     // A levee lobe: long along the bank, low, in runs that break (rank low where the run is strong).
     if (levee > 0.42) {
+      const tangent = Math.atan2(-nx, nz)
       const strength = Math.min(1, (levee - 0.42) / 0.35)
       // Toes of very different sizes, some pushed out over the bank and some held back: a row
       // of equal stones reads as a kerb.
@@ -198,11 +198,16 @@ export class LavaBankRocks {
   private blocks: Block[] = []
   private size = 0
   private anyVisible = false
+  private lastCamX = NaN
+  private lastCamZ = NaN
+  private lastDrawn = 0
   /** Stones planted for the world now drawn, whatever share of them shows. */
   planted = 0
 
   constructor(parent: THREE.Object3D) {
     this.group.name = 'lava-bank-rocks'
+    // Each bank block moves only to re-seat across the seam (update): kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     parent.add(this.group)
     const share = (uniform(0) as N).setGroup(renderGroup).onRenderUpdate(() => rockShareNow())
     const rank = attribute('rank', 'float') as N
@@ -211,19 +216,45 @@ export class LavaBankRocks {
     // A stone below the share is not drawn: collapsed to a point, in the vertex stage.
     material.positionNode = (positionLocal as N).mul(step(rank, share))
     const p = positionWorld as N
-    const camDist = p.sub(cameraPosition).length()
+    // Hoist per-stone camera distance to a vertex varying so bankGround, fine-noise fade, and rockFade
+    // share one vertex sqrt() instead of a per-fragment length().
+    const camDist = p.sub(cameraPosition).length().toVarying('vRockCamDist')
     // Cooled basalt: near black, a little iron brown and grey in broad patches, finer mottle on it.
-    const broad = (mx_noise_float(p.mul(0.9)) as N).mul(0.5).add(0.5)
-    const fine = (mx_noise_float(p.mul(5.3).add(11.1)) as N).mul(0.5).add(0.5)
+    // Skip the fine 5.3/m 3D Perlin noise past 70 m (coarse LOD stones) where it falls below a pixel.
+    const broad = (mx_noise_float(p.mul(0.9)) as N).mul(0.5).add(0.5).toVar()
+    const fine = Fn(() => {
+      const f = float(0.5).toVar()
+      If(camDist.lessThan(70), () => {
+        const raw = (mx_noise_float(p.mul(5.3).add(11.1)) as N).mul(0.5).add(0.5)
+        If(camDist.greaterThan(35), () => {
+          const ft = clamp(camDist.sub(35).mul(1 / 35), 0, 1).toVar()
+          const fade = float(1).sub(ft.mul(ft).mul(float(3).sub(ft.mul(2))))
+          f.assign(mix(float(0.5), raw, fade))
+        }).Else(() => {
+          f.assign(raw)
+        })
+      })
+      return f
+    })().toVar()
     const basalt = mix(vec3(0.014, 0.011, 0.01), vec3(0.075, 0.056, 0.046), broad.mul(broad).mul(0.75).add(fine.mul(0.25)))
     const rough = mix(float(0.42), float(0.88), fine.mul(0.6).add(broad.mul(0.4)))
     const bank = bankGround(p, normalWorld, camDist, basalt, rough, time)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
     // A stone takes a little more of the lava's glow than open ground: it stands up into it.
-    const rockFadeT = clamp(camDist.sub(ROCK_FAR * 0.8).mul(1 / (ROCK_FAR * 0.2)), 0, 1).toVar()
-    const rockFade = float(1).sub(rockFadeT.mul(rockFadeT).mul(float(3).sub(rockFadeT.mul(2))))
-    material.emissiveNode = bank.light.mul(1.15).mul(rockFade)
+    // Skip rockFade Hermite on the nearest 80% of stone draw range (camDist <= ROCK_FAR * 0.8 -> rockFade == 1).
+    material.emissiveNode = Fn(() => {
+      const rockFade = float(1).toVar()
+      If(camDist.greaterThan(ROCK_FAR * 0.8), () => {
+        If(camDist.lessThan(ROCK_FAR), () => {
+          const rockFadeT = clamp(camDist.sub(ROCK_FAR * 0.8).mul(1 / (ROCK_FAR * 0.2)), 0, 1).toVar()
+          rockFade.assign(float(1).sub(rockFadeT.mul(rockFadeT).mul(float(3).sub(rockFadeT.mul(2)))))
+        }).Else(() => {
+          rockFade.assign(0)
+        })
+      })
+      return bank.light.mul(1.15).mul(rockFade)
+    })()
     applyCurve(material)
     this.material = material
   }
@@ -232,6 +263,9 @@ export class LavaBankRocks {
   rebuild(sources: BankSources, ground: BankGround, seed: number): void {
     this.clear()
     this.size = ground.size
+    this.lastCamX = NaN
+    this.lastCamZ = NaN
+    this.lastDrawn = 0
     const stones = plantBankStones(sources, ground, seed)
     this.planted = stones.length
     if (!stones.length) return
@@ -276,6 +310,7 @@ export class LavaBankRocks {
       }
       const group = new THREE.Group()
       group.position.set(cx, 0, cz)
+      freezeMatrix(fine); freezeMatrix(coarse); freezeMatrix(group)
       group.add(fine, coarse)
       this.group.add(group)
       this.blocks.push({ group, fine, coarse, x: cx, z: cz })
@@ -300,22 +335,42 @@ export class LavaBankRocks {
         b.coarse.visible = false
       }
       this.anyVisible = false
+      this.lastCamX = NaN
+      this.lastDrawn = 0
       return 0
     }
+    if (cameraX === this.lastCamX && cameraZ === this.lastCamZ) return this.lastDrawn
+    this.lastCamX = cameraX
+    this.lastCamZ = cameraZ
     let drawn = 0
     const size = this.size
+    const half = size * 0.5
+    const invSize = size > 0 ? 1 / size : 0
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i]
-      const x = nearestImage(b.x, cameraX, size), z = nearestImage(b.z, cameraZ, size)
-      const dx = x - cameraX, dz = z - cameraZ
+      let dx = b.x - cameraX
+      let x = b.x
+      if (size > 0 && (dx > half || dx < -half)) {
+        dx -= Math.round(dx * invSize) * size
+        x = cameraX + dx
+      }
+      let dz = b.z - cameraZ
+      let z = b.z
+      if (size > 0 && (dz > half || dz < -half)) {
+        dz -= Math.round(dz * invSize) * size
+        z = cameraZ + dz
+      }
       const d2 = dx * dx + dz * dz
       const fine = d2 < ROCK_NEAR_SQ, coarse = !fine && d2 < ROCK_FAR_SQ
       if (b.fine.visible !== fine) b.fine.visible = fine
       if (b.coarse.visible !== coarse) b.coarse.visible = coarse
-      if (b.group.position.x !== x || b.group.position.z !== z) { b.group.position.set(x, 0, z); b.group.updateMatrixWorld() }
-      if (fine || coarse) drawn++
+      if (fine || coarse) {
+        if (b.group.position.x !== x || b.group.position.z !== z) { b.group.position.set(x, 0, z); b.group.updateMatrix(); b.group.updateMatrixWorld() }
+        drawn++
+      }
     }
     this.anyVisible = drawn > 0
+    this.lastDrawn = drawn
     return drawn
   }
 

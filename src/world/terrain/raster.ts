@@ -84,6 +84,63 @@ export function distanceToPolyline(pts: readonly P2[], closed: boolean, x: numbe
   return Math.sqrt(best)
 }
 
+/** Distance from (x, z) to the nearest segment of a polyline within `cap`, or Infinity if none is within `cap`. */
+export function distanceToPolylineCapped(pts: readonly P2[], closed: boolean, x: number, z: number, cap: number): number {
+  if (!(cap > 0)) return Infinity
+  let best = cap * cap * (1 + 1e-12)
+  let pad = cap + 1e-6
+  let found = false
+  const ptsLen = pts.length
+  const segs = closed ? ptsLen : ptsLen - 1
+  for (let s = 0; s < segs; s++) {
+    const a = pts[s]
+    const b = pts[s + 1 < ptsLen ? s + 1 : 0]
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z
+    if (x < (ax < bx ? ax : bx) - pad || x > (ax > bx ? ax : bx) + pad) continue
+    if (z < (az < bz ? az : bz) - pad || z > (az > bz ? az : bz) + pad) continue
+    const dx = bx - ax
+    const dz = bz - az
+    const len2 = dx * dx + dz * dz
+    let t = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const px = ax + dx * t - x
+    const pz = az + dz * t - z
+    const d2 = px * px + pz * pz
+    if (d2 < best) {
+      best = d2
+      pad = Math.sqrt(d2) + 1e-6
+      found = true
+    }
+  }
+  return found ? Math.sqrt(best) : Infinity
+}
+
+/** True if (x, z) is strictly closer than `dist` to any segment of `pts`, with AABB rejection and early exit. */
+export function withinPolyline(pts: readonly P2[], closed: boolean, x: number, z: number, dist: number): boolean {
+  if (!(dist > 0)) return false
+  const ptsLen = pts.length
+  const segs = closed ? ptsLen : ptsLen - 1
+  const pad = dist + 1e-6
+  const r2 = dist * dist * (1 + 1e-12)
+  for (let s = 0; s < segs; s++) {
+    const a = pts[s]
+    const b = pts[s + 1 < ptsLen ? s + 1 : 0]
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z
+    if (x < (ax < bx ? ax : bx) - pad || x > (ax > bx ? ax : bx) + pad) continue
+    if (z < (az < bz ? az : bz) - pad || z > (az > bz ? az : bz) + pad) continue
+    const dx = bx - ax
+    const dz = bz - az
+    const len2 = dx * dx + dz * dz
+    let t = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const px = ax + dx * t - x
+    const pz = az + dz * t - z
+    const d2 = px * px + pz * pz
+    if (d2 <= r2 && Math.sqrt(d2) < dist) return true
+  }
+  return false
+}
+
 // cos and sin of 4 and 9 degrees, as literals: the tracers must not depend on Math.cos.
 export const TURN_GENTLE: readonly [number, number] = [0.9975640502598242, 0.0697564737441253]
 export const TURN_HAIRPIN: readonly [number, number] = [0.9876883405951378, 0.15643446504023087]

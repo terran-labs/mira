@@ -162,25 +162,36 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
           const swell = noise(vec2(round.mul(3.4).add(offset.x), t.mul(0.03))).mul(0.05)
           const sag = noise(vec2(round.mul(7.3).add(offset.y), t.mul(0.05))).mul(0.02)
           const d = dRough.sub(swell.add(sag)).toVar() as N
-          // Evaluate below-hem noise/div/exp only when d < 0.01 and above-hem exp only when d > -0.01.
-          const below = float(0.0).toVar() as N
-          const above = float(0.0).toVar() as N
-          If(d.lessThan(0.01), () => {
+          // Evaluate only the active side of the hem: skip Hermite outside the 0.02 transition seam
+          // and skip below-hem noise/div/exp where exp(-(d / 0.115)^2) < 1e-4.
+          const band = float(0.0).toVar() as N
+          If(d.lessThanEqual(-0.01), () => {
+            If(d.greaterThan(-0.36), () => {
+              const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
+              const df = d.div(feather).toVar() as N
+              band.assign(exp(df.mul(df).negate()))
+            })
+          }).ElseIf(d.greaterThanEqual(0.01), () => {
+            band.assign(exp(d.mul(-1 / 0.13)))
+          }).Else(() => {
             const feather = noise(vec2(round.mul(4.6).sub(offset.x), t.mul(0.04))).mul(0.035).add(0.08)
             const df = d.div(feather).toVar() as N
-            below.assign(exp(df.mul(df).negate()))
+            const below = exp(df.mul(df).negate())
+            const above = exp(d.max(0.0).mul(-1 / 0.13))
+            band.assign(mix(below, above, hermite(d, -0.01, 50.0)))
           })
-          If(d.greaterThan(-0.01), () => {
-            above.assign(exp(d.max(0.0).mul(-1 / 0.13)))
-          })
-          const band = mix(below, above, hermite(d, -0.01, 50.0)).toVar() as N
           // Skip 2 gradient noises and breathe sin() across sky pixels outside the low aurora arc.
           If(band.greaterThan(0.001), () => {
             const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
             const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
-            const reach = hermite(toward, 0.05, 1 / 0.55)
+            const reach = float(1.0).toVar()
+            If(toward.lessThan(0.6), () => { reach.assign(hermite(toward, 0.05, 1 / 0.55)) })
             const breathe = u.breathe as N
-            light.assign(mix(low, high, hermite(d, 0.02, 5.0).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
+            const dMix = float(0.0).toVar()
+            If(d.greaterThan(0.02), () => {
+              If(d.lessThan(0.22), () => { dMix.assign(hermite(d, 0.02, 5.0).mul(0.45)) }).Else(() => { dMix.assign(0.45) })
+            })
+            light.assign(mix(low, high, dMix).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
           })
         })
       })
@@ -193,8 +204,10 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
         const w1 = noise(q.mul(0.7).add(vec2(t.mul(0.021), t.mul(-0.013)))).toVar() as N
         const hem = float(0.12).add(w1.mul(0.04)).toVar() as N
         const dy = y.sub(hem).toVar() as N
-        const rise = hermite(dy, 0, 1 / 0.07).toVar() as N
-        If(rise.greaterThan(0.001), () => {
+        // hermite(dy, 0, 1 / 0.07) > 0.001 iff dy > 0.0013: skip rise Hermite below the curtain hem.
+        If(dy.greaterThan(0.0013), () => {
+          const rise = float(1.0).toVar() as N
+          If(dy.lessThan(0.07), () => { rise.assign(hermite(dy, 0, 1 / 0.07)) })
           const w2 = noise(q.mul(1.9).add(vec2(t.mul(-0.017), t.mul(0.024)))).toVar() as N
           const fold = q.x.mul(1.1).add(q.y.mul(0.75)).add(w1.mul(2.1)).add(w2.mul(0.5)).toVar() as N
           const fold2 = q.x.mul(-0.7).add(q.y.mul(1.2)).add(w2.mul(1.7)).sub(t.mul(0.03))
@@ -206,41 +219,68 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
           // Skip normalize/poleSide, fine ray gradient noise, and vertical exp() in dark gaps between curtains.
           If(sheets.greaterThan(0.001), () => {
             const flat = normalize(direction.xz.add(vec2(1e-5, 0))) as N
-            const toward = dot(flat, pole) as N
-            const poleSide = hermite(toward, -0.55, 1 / 1.3).mul(0.88).add(0.12)
+            const toward = dot(flat, pole).toVar() as N
+            const poleSide = float(0.12).toVar() as N
+            If(toward.greaterThan(-0.55), () => {
+              If(toward.lessThan(0.75), () => { poleSide.assign(hermite(toward, -0.55, 1 / 1.3).mul(0.88).add(0.12)) })
+                .Else(() => { poleSide.assign(1.0) })
+            })
             const fall = exp(dy.max(0.0).mul(-2.2))
             // Fine rays along the sheet. They ride the sky plane, so they lean toward the zenith.
             const fine = noise(vec2(fold.mul(5.5), t.mul(0.16))).mul(0.5).add(0.5)
             const rays = mix(float(0.55), float(1.0), fine)
-            light.assign(mix(low, high, hermite(dy, 0.1, 2.0)).mul(sheets.mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
+            const dyMix = float(0.0).toVar() as N
+            If(dy.greaterThan(0.1), () => {
+              If(dy.lessThan(0.6), () => { dyMix.assign(hermite(dy, 0.1, 2.0)) }).Else(() => { dyMix.assign(1.0) })
+            })
+            light.assign(mix(low, high, dyMix).mul(sheets.mul(rays).mul(rise).mul(fall).mul(poleSide).mul(0.7)))
           })
         })
       })
     }).Else(() => {
       // 3. A diffuse glow: gas turning over on itself, with no edge anywhere.
       If(y.greaterThan(0.03).and(y.lessThan(0.95)), () => {
-        const veil = hermite(y, 0.03, 1 / 0.19).mul(float(1.0).sub(hermite(y, 0.35, 1 / 0.6))).toVar() as N
+        // Rise [0.03, 0.22] and fall [0.35, 0.95] are disjoint; middle [0.22, 0.35] skips both Hermites.
+        const veil = float(1.0).toVar() as N
+        If(y.lessThan(0.22), () => { veil.assign(hermite(y, 0.03, 1 / 0.19)) })
+          .ElseIf(y.greaterThan(0.35), () => { veil.assign(float(1.0).sub(hermite(y, 0.35, 1 / 0.6))) })
         If(veil.greaterThan(0.001), () => {
           const p = direction.xz.mul(float(1.0).div(y.add(0.2))).add(offset)
           const q = p.mul(0.45).toVar() as N
           const warp = vec2(noise(q.add(vec2(t.mul(0.012), 0.0))), noise(q.add(vec2(5.2, t.mul(-0.01))))).toVar() as N
           const g1 = noise(q.mul(1.3).add(warp.mul(1.6)).add(vec2(0.0, t.mul(0.015))))
           const g2 = noise(q.mul(2.7).sub(warp).add(vec2(t.mul(-0.02), 3.1)))
-          const gas = hermite(g1.mul(0.7).add(g2.mul(0.3)), -0.25, 1.0).toVar() as N
-          // Skip normalize/poleSide and colour mix when gas^2 < 1e-4.
-          If(gas.greaterThan(0.01), () => {
-            const flat = normalize(direction.xz.add(vec2(1e-5, 0))) as N
-            const toward = dot(flat, pole) as N
-            const poleSide = hermite(toward, -0.55, 1 / 1.3).mul(0.88).add(0.12)
-            light.assign(mix(low, high, gas.mul(0.35).add(hermite(y, 0.3, 2.0).mul(0.3))).mul(gas.mul(gas).mul(veil).mul(poleSide).mul(0.8)))
+          const gIn = g1.mul(0.7).add(g2.mul(0.3)).toVar() as N
+          // Skip Hermite, normalize/poleSide, and colour mix when gas == 0 (gIn <= -0.25).
+          If(gIn.greaterThan(-0.25), () => {
+            const gas = float(1.0).toVar() as N
+            If(gIn.lessThan(0.75), () => { gas.assign(hermite(gIn, -0.25, 1.0)) })
+            If(gas.greaterThan(0.01), () => {
+              const flat = normalize(direction.xz.add(vec2(1e-5, 0))) as N
+              const toward = dot(flat, pole).toVar() as N
+              const poleSide = float(0.12).toVar() as N
+              If(toward.greaterThan(-0.55), () => {
+                If(toward.lessThan(0.75), () => { poleSide.assign(hermite(toward, -0.55, 1 / 1.3).mul(0.88).add(0.12)) })
+                  .Else(() => { poleSide.assign(1.0) })
+              })
+              const yMix = float(0.0).toVar() as N
+              If(y.greaterThan(0.3), () => {
+                If(y.lessThan(0.8), () => { yMix.assign(hermite(y, 0.3, 2.0).mul(0.3)) }).Else(() => { yMix.assign(0.3) })
+              })
+              light.assign(mix(low, high, gas.mul(0.35).add(yMix)).mul(gas.mul(gas).mul(veil).mul(poleSide).mul(0.8)))
+            })
           })
         })
       })
     })
-    // Washed out close to the moon. Skip moon dot + smoothstep when no aurora light was emitted.
+    // Washed out close to the moon. Skip moon Hermite on ~98% of sky pixels outside the moon cone (dot <= 0.9).
     const out = vec3(0.0).toVar() as N
     If(light.x.add(light.y).add(light.z).greaterThan(1e-4), () => {
-      const nearMoon = hermite(dot(direction, moonDir), 0.9, 10.0)
+      const mDot = dot(direction, moonDir).toVar() as N
+      const nearMoon = float(0.0).toVar() as N
+      If(mDot.greaterThan(0.9), () => {
+        If(mDot.lessThan(1.0), () => { nearMoon.assign(hermite(mDot, 0.9, 10.0)) }).Else(() => { nearMoon.assign(1.0) })
+      })
       out.assign(light.mul(u.gate as N).mul(float(1.0).sub(nearMoon.mul(0.6))))
     })
     return out

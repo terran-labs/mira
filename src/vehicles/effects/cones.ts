@@ -165,15 +165,32 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
       const surfaceNormal = vec3(radial, eye.w).mul(vCone.w)
       const toEye = eye.xyz.sub(positionGeometry).mul(vec3(eye.w, eye.w, 1))
       const facing = abs(dot(surfaceNormal, normalize(toEye))).toVar() as N
-      const up = hermite(radial.y, -0.2, 1 / 1.2)
+      const up = float(0).toVar()
+      // Lower 40% of cone (radial.y <= -0.2) has up == 0: skip Hermite.
+      If(radial.y.greaterThan(-0.2), () => {
+        up.assign(hermite(radial.y, -0.2, 1 / 1.2))
+      })
       const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75))).toVar()
-      If(rim.greaterThan(0.0001), () => {
-        const fall = pow(float(1).sub(along), float(2.6)).mul(hermite(along, 0, 1 / CONE_ROOT))
+      If(rim.greaterThan(0.0001).and(along.lessThan(0.985)), () => {
+        const rootFade = float(1).toVar()
+        // Outer 68% of cone (along >= CONE_ROOT) has rootFade == 1: skip Hermite.
+        If(along.lessThan(CONE_ROOT), () => {
+          rootFade.assign(hermite(along, 0, 1 / CONE_ROOT))
+        })
+        const fall = pow(float(1).sub(along), float(2.6)).mul(rootFade)
         const rf = rim.mul(fall).toVar()
         If(rf.greaterThan(0.0001), () => {
           // The sea surface here: whether one is live, and how far above it this fragment is.
           const side = surfaceOffsetNode(positionWorld, haze.sea).toVar() as N
-          const below = float(1).sub(hermite(side.y, -SIDE_BAND, 1 / (2 * SIDE_BAND))).toVar() as N
+          const below = float(0).toVar()
+          // >98% of beam pixels lie outside the narrow [-SIDE_BAND, +SIDE_BAND] band: skip Hermite.
+          If(side.y.lessThan(SIDE_BAND), () => {
+            If(side.y.greaterThan(-SIDE_BAND), () => {
+              below.assign(float(1).sub(hermite(side.y, -SIDE_BAND, 1 / (2 * SIDE_BAND))))
+            }).Else(() => {
+              below.assign(1)
+            })
+          })
           // The half beyond the surface from the camera, as beyondSurfaceNode gives it.
           const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
           // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
@@ -182,21 +199,50 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
           // Skip depth copy fetch, fog-bank fetch, and 2x exp on the inactive water half.
           If(halfWeight.greaterThan(0.001), () => {
             // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
-            const ownSide = mix(hermite(side.y, 0, 1 / CONE_WATERLINE_SOFT), below, water.x) as N
-            const inland = hermite(water.z.sub(positionWorld.y), 0, 1 / SIDE_BAND)
-            const kept = mix(float(1), ownSide, side.x.mul(water.y)).mul(inland).toVar() as N
+            // Skip ownSide Hermite when beam never meets sea (side.x * water.y == 0) or outside [0, CONE_WATERLINE_SOFT].
+            const kept = float(1).toVar()
+            const seaClip = side.x.mul(water.y).toVar()
+            If(seaClip.greaterThan(0.001), () => {
+              const airSide = float(0).toVar()
+              If(side.y.greaterThan(0), () => {
+                If(side.y.lessThan(CONE_WATERLINE_SOFT), () => {
+                  airSide.assign(hermite(side.y, 0, 1 / CONE_WATERLINE_SOFT))
+                }).Else(() => {
+                  airSide.assign(1)
+                })
+              })
+              kept.assign(mix(float(1), mix(airSide, below, water.x), seaClip))
+            })
+            const inlandGap = water.z.sub(positionWorld.y).toVar()
+            If(inlandGap.lessThan(SIDE_BAND), () => {
+              If(inlandGap.greaterThan(0), () => {
+                kept.mulAssign(hermite(inlandGap, 0, 1 / SIDE_BAND))
+              }).Else(() => {
+                kept.assign(0)
+              })
+            })
             If(kept.greaterThan(0.001), () => {
               const soft = float(1).toVar()
               If(midPassCopyNode.greaterThan(0.5), () => {
                 const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-                soft.assign(hermite(positionView.z.sub(sceneZ), 0, 1 / CONE_SOFT_DEPTH))
+                const dz = positionView.z.sub(sceneZ).toVar()
+                If(dz.lessThan(CONE_SOFT_DEPTH), () => {
+                  If(dz.greaterThan(0), () => {
+                    soft.assign(hermite(dz, 0, 1 / CONE_SOFT_DEPTH))
+                  }).Else(() => {
+                    soft.assign(0)
+                  })
+                })
               })
               const shapeWeight = rf.mul(soft).toVar()
               If(shapeWeight.greaterThan(0.0001), () => {
                 // The haze here: height haze, plus the fog banks from the map at this place.
                 const height = float(0).toVar()
                 If(hasHeightHaze, () => {
-                  height.assign((haze.hazeD as N).mul(exp((positionWorld.y as N).sub(haze.sea).mul(haze.hazeInvH).negate())))
+                  const hArg = (positionWorld.y as N).sub(haze.sea).mul(haze.hazeInvH).toVar()
+                  If(hArg.lessThan(14), () => {
+                    height.assign((haze.hazeD as N).mul(exp(hArg.negate())))
+                  })
                 })
                 const bank = float(0).toVar()
                 If(hasBankHaze, () => {

@@ -171,12 +171,27 @@ export class ChargeField {
     const corner: N = positionGeometry
     const isOrb: N = seed.w.equal(ORB), isTip: N = seed.w.equal(TIP)
     const charge: N = where.w.clamp(0, 1).toVar(), origin: N = where.xyz
-    const eye: N = invHermite(cameraPosition.sub(origin).length(), EYE_FAR, 1 / (EYE_FAR - EYE_NEAR)).toVar()
     const reach: N = this.reach.mul(charge.mul(0.28).add(0.72)).toVar()
     const run: N = fract(seed.x.add(way.w.mul(0.46))).toVar()
     const rank: N = fract(seed.y)
     const moteLimit = this.detail.mul(charge.mul(0.48).add(0.52))
-    const shown: N = where.w.greaterThanEqual(0).and(isOrb.or(isTip).or(rank.lessThan(moteLimit)))
+    const shown: N = where.w.greaterThanEqual(0).and(isOrb.or(isTip).or(rank.lessThan(moteLimit))).toVar()
+    // Guard camera distance sqrt + invHermite behind active slots and squared EYE_FAR bound.
+    const eye: N = Fn(() => {
+      const e = float(0).toVar()
+      If(shown, () => {
+        const d = cameraPosition.sub(origin).toVar()
+        const d2 = d.dot(d).toVar()
+        If(d2.lessThan(EYE_FAR * EYE_FAR), () => {
+          If(d2.greaterThan(EYE_NEAR * EYE_NEAR), () => {
+            e.assign(invHermite(d2.sqrt(), EYE_FAR, 1 / (EYE_FAR - EYE_NEAR)))
+          }).Else(() => {
+            e.assign(1)
+          })
+        })
+      })
+      return e
+    })().toVar()
     const billboardOffset = cameraWorldMatrix.mul(vec4(corner.xy, 0, 0)).xyz
 
     const positionNode: N = Fn(() => {
@@ -185,11 +200,14 @@ export class ChargeField {
         const axis = way.xyz
         const focus = origin.add(axis.mul(reach)).toVar()
         If(isTip, () => {
-          // Only the short section beyond the body of the orb emits a directional glow.
-          const s = corner.y.add(0.5).toVar()
-          const centre = focus.add(axis.mul(s.mul(charge.mul(0.15).add(0.18))))
-          const side = cross(axis, cameraPosition.sub(focus)).toVar()
-          out.assign(centre.add(side.mul(inverseSqrt(max(dot(side, side), 1e-8))).mul(corner.x.mul(float(1).sub(s.mul(0.85))).mul(0.17))))
+          // Only the short section beyond the body of the orb emits a directional glow;
+          // collapse to zero area for the driver's own camera (eye >= 0.999) where tip alpha is 0.
+          If(eye.lessThan(0.999), () => {
+            const s = corner.y.add(0.5).toVar()
+            const centre = focus.add(axis.mul(s.mul(charge.mul(0.15).add(0.18))))
+            const side = cross(axis, cameraPosition.sub(focus)).toVar()
+            out.assign(centre.add(side.mul(inverseSqrt(max(dot(side, side), 1e-8))).mul(corner.x.mul(float(1).sub(s.mul(0.85))).mul(0.17))))
+          })
         }).Else(() => {
           const centre = vec3(focus).toVar()
           const diameter = float(0).toVar()
@@ -215,9 +233,17 @@ export class ChargeField {
     const meta: N = Fn(() => {
       const m = vec4(0, seed.w, 0, seed.z).toVar()
       If(shown, () => {
-        const envelope = hermite(run, 0, 1 / 0.13).mul(invHermite(run, 1, 5))
-        const power = isOrb.select(float(1), isTip.select(float(1).sub(eye), envelope))
-          .mul(charge.mul(0.57).add(0.43)).mul(hotExposureNode()).mul(this.glow)
+        const power = float(1).toVar()
+        If(isOrb.not(), () => {
+          If(isTip, () => {
+            power.assign(float(1).sub(eye))
+          }).Else(() => {
+            // Rise [0, 0.13] and fall [0.8, 1.0] never overlap: evaluate only the active Hermite.
+            If(run.lessThan(0.13), () => { power.assign(hermite(run, 0, 1 / 0.13)) })
+              .ElseIf(run.greaterThan(0.8), () => { power.assign(invHermite(run, 1, 5)) })
+          })
+        })
+        power.mulAssign(charge.mul(0.57).add(0.43).mul(hotExposureNode()).mul(this.glow))
         m.assign(vec4(power, seed.w, eye, seed.z))
       })
       return m
@@ -230,9 +256,13 @@ export class ChargeField {
         If(meta.y.greaterThan(1.5), () => {
           const weight = meta.x.mul(waterHalfWeight(positionWorld, half)).toVar()
           If(weight.greaterThan(0.001), () => {
-            const end = invHermite(xy.y, 1, 1 / 1.65)
-            const width = invHermite(xy.x.abs(), 1, 1)
-            out.assign(vec4(vec3(2.1, 0.37, 0.16).mul(width.mul(width)).mul(end), weight))
+            const ax = xy.x.abs().toVar()
+            If(ax.lessThan(1.0).and(xy.y.lessThan(1.0)), () => {
+              const end = float(1).toVar()
+              If(xy.y.greaterThan(-0.65), () => { end.assign(invHermite(xy.y, 1, 1 / 1.65)) })
+              const width = invHermite(ax, 1, 1).toVar()
+              out.assign(vec4(vec3(2.1, 0.37, 0.16).mul(width.mul(width)).mul(end), weight))
+            })
           })
         }).Else(() => {
           const r2 = xy.dot(xy).toVar()
@@ -242,7 +272,8 @@ export class ChargeField {
             If(weight.greaterThan(0.001), () => {
               // Project soft gas lobes through the sphere. Their emission falls continuously
               // with radius, so even the bright body has no solid silhouette.
-              const fade = invHermite(r2, 1, 2.5)
+              const fade = float(1).toVar()
+              If(r2.greaterThan(0.6), () => { fade.assign(invHermite(r2, 1, 2.5)) })
               const halo = exp(r2.mul(-3.9)).mul(fade).toVar()
               const body = exp(r2.mul(-9)).toVar()
               const red = vec3(1.55, 0.052, 0.018), warm = vec3(2.6, 0.82, 0.39)
@@ -260,9 +291,13 @@ export class ChargeField {
                 const shell = r2.mul(10).mul(exp(r2.mul(-6.4)))
                 const gas = red.mul(halo.mul(0.48)).add(vec3(1.38, 0.14, 0.075).mul(shell))
                 const core = warm.mul(body.mul(body).mul(1.3))
-                // At the driver's eye, leave the scene visible through the centre. The curved
-                // filaments carry the light around the reticle as well as through the shell.
-                const transmission = mix(float(1), hermite(r2, 0, 1 / 0.19).mul(0.53).add(0.23), meta.z)
+                // At the driver's eye, leave the scene visible through the centre; skip Hermite in 3rd-person (meta.z == 0).
+                const transmission = float(1).toVar()
+                If(meta.z.greaterThan(0.001), () => {
+                  const centreH = float(1).toVar()
+                  If(r2.lessThan(0.19), () => { centreH.assign(hermite(r2, 0, 1 / 0.19)) })
+                  transmission.assign(mix(float(1), centreH.mul(0.53).add(0.23), meta.z))
+                })
                 out.assign(vec4(gas.add(warm.mul(wisps).mul(halo)).add(core).mul(transmission), weight))
               }).Else(() => {
                 const core = body.mul(body)

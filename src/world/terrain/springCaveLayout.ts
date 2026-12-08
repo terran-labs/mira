@@ -83,7 +83,8 @@ function sampleSurfaceAlongRiver(pts: readonly { x: number; y: number; z: number
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i]
     const b = pts[i + 1]
-    const segLen = Math.hypot(b.x - a.x, b.z - a.z)
+    const dx = b.x - a.x, dz = b.z - a.z
+    const segLen = Math.sqrt(dx * dx + dz * dz)
     if (segLen < 1e-6) continue
     if (acc + segLen >= dist) {
       const t = Math.max(0, Math.min(1, (dist - acc) / segLen))

@@ -216,9 +216,13 @@ export class PesterCloud {
     for (const m of [this.light, this.haze]) { m.frustumCulled = false; m.visible = false }
     this.haze.renderOrder = 3
     this.light.renderOrder = 4
+    // Each sprite picks its half by its centre: the core and haze at the Pester's centre, a mote
+    // within reach of it (see heights), so both far halves draw only while a Pester could be
+    // past the sea from the camera's side.
+    const extent = { read: (out: { min: number; max: number; empty: boolean }) => this.heights(out) }
     this.detachHalves = [
-      attachWaterHalf(this.haze, this.hazeBeyond, 3),
-      attachWaterHalf(this.light, this.lightBeyond, 4),
+      attachWaterHalf(this.haze, this.hazeBeyond, 3, undefined, extent),
+      attachWaterHalf(this.light, this.lightBeyond, 4, undefined, extent),
     ]
     this.retier()
   }
@@ -248,6 +252,30 @@ export class PesterCloud {
     this.centre[i] = x; this.centre[i + 1] = y; this.centre[i + 2] = z; this.centre[i + 3] = Math.max(1e-3, energy)
     this.motion[i] = vx; this.motion[i + 1] = vy; this.motion[i + 2] = vz; this.motion[i + 3] = Math.min(1, Math.max(0, scatter))
   }
+
+  /**
+   * The heights the sprite centres of every live Pester can reach: a mote wanders at most 0.7 of
+   * its reach vertically (reach at most size * 1.12 breathe * 1.3 * 5 scattered, about 7.3 size)
+   * and trails its wake behind (|vy| * WAKE). Unknown while warming: the empty instance draws.
+   */
+  private heights(out: { min: number; max: number; empty: boolean }): boolean {
+    if (this.warming > 0) return false
+    const reach = 5.2 * pesterSize.value
+    let lo = Infinity, hi = -Infinity
+    for (let o = 0; o < CLOUD_ORBS; o++) {
+      if (!this.used[o]) continue
+      const y = this.centre[o * 4 + 1], r = reach + Math.abs(this.motion[o * 4 + 1]) * WAKE
+      if (!Number.isFinite(y) || !Number.isFinite(r)) return false
+      if (y - r < lo) lo = y - r
+      if (y + r > hi) hi = y + r
+    }
+    out.empty = !(lo <= hi)
+    out.min = lo; out.max = hi
+    return true
+  }
+
+  /** Whether the cloud is drawn or has warm-up frames left: update must run until it is not. */
+  get drawing(): boolean { return this.warming > 0 || this.light.visible }
 
   /** Draw one empty instance for a few frames, so the shaders compile before a first launch. */
   warm(): void {

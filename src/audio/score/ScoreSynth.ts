@@ -21,6 +21,7 @@
  * that drift against each other, a theremin, a male choir, tape echo and a very long hall.
  */
 import { midiHz, seeded, unit, type Levels, type Step } from './Composer'
+import { IdlePlug, TimedPlug } from '../Engine'
 import { kRate } from '../kRate'
 import { AirLevel } from '../airLevel'
 
@@ -46,15 +47,19 @@ const tanhCurve = (() => {
 export function hallImpulse(context: BaseAudioContext, seconds = 5.5, seed = 3141): AudioBuffer {
   const rate = context.sampleRate, length = Math.floor(rate * seconds), preDelay = Math.floor(rate * 0.018)
   const buffer = context.createBuffer(2, length, rate), random = seeded(seed)
+  const span = length - preDelay
+  const invSpan = span > 0 ? 1 / span : 0
+  const decayStep = span > 0 ? Math.exp(-5.2 * invSpan) : 1
   for (let channel = 0; channel < 2; channel++) {
     const data = buffer.getChannelData(channel)
-    let low = 0
+    let low = 0, env = 1
     for (let i = preDelay; i < length; i++) {
-      const t = (i - preDelay) / (length - preDelay)
-      // The one-pole lowpass closes as the tail decays.
+      const t = (i - preDelay) * invSpan
+      // The one-pole lowpass closes as the tail decays; geometric recurrence replaces 480k Math.exp() calls.
       const k = 0.55 - 0.47 * t
       low += k * ((random() * 2 - 1) - low)
-      data[i] = low * Math.exp(-5.2 * t) * (1 - t)
+      data[i] = low * env * (1 - t)
+      env *= decayStep
     }
   }
   return buffer
@@ -127,6 +132,25 @@ export class ScoreSynth {
   private readonly arpFilter: BiquadFilterNode
   private readonly arpVca: GainNode
   private readonly arpBus: GainNode
+  private readonly choirPlug: IdlePlug
+  private readonly highChoirPlug: IdlePlug
+  private readonly organPlug: IdlePlug
+  private readonly haloPlug: IdlePlug
+  private readonly arpPlug: IdlePlug
+  private readonly bassPlug: IdlePlug
+  private readonly leadPlug: IdlePlug
+  private readonly airPlug: IdlePlug
+  private readonly drumPlug: TimedPlug
+  private readonly drumVerbPlug: TimedPlug
+  private readonly riserPlug: TimedPlug
+  private readonly boomPlug: TimedPlug
+  private readonly crashPlug: TimedPlug
+  private readonly beepPlug: TimedPlug
+  private readonly brassPlug: TimedPlug
+  private readonly bellPlug: TimedPlug
+  private readonly tagPlug: TimedPlug
+  private readonly weatherPlug: TimedPlug
+  private readonly stringPlug: TimedPlug
   private readonly bassOscs: OscillatorNode[] = []
   private readonly bassFilter: BiquadFilterNode
   private readonly bassDrive: GainNode
@@ -238,7 +262,7 @@ export class ScoreSynth {
     const convolve = () => { const hall = own(c.createConvolver()); hall.buffer = hallImpulse(c, lite ? 1.6 : 5.5); reverb.connect(hall).connect(this.reverbSend) }
     const hallReady = !network ? (convolve(), Promise.resolve()) : context.audioWorklet.addModule(new URL('./hall.worklet.js', import.meta.url).href).then(() => {
       if (this.disposed) return
-      this.hall = own(new AudioWorkletNode(context, 'hall', { numberOfInputs: 1, channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2] }))
+      this.hall = own(new AudioWorkletNode(context, 'hall', { numberOfInputs: 1, channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2], processorOptions: lite ? { stages: 2 } : undefined }))
       reverb.connect(this.hall).connect(this.reverbSend)
     }).catch(convolve)
     const left = own(c.createDelay(1.5)), right = own(c.createDelay(1.5)), damp = filter('lowpass', 3200)
@@ -253,19 +277,21 @@ export class ScoreSynth {
     // a buzzing sawtooth into a string machine.
     this.padFilter = filter('lowpass', 700, 2.2)
     this.padBus = gain(0, this.pump, gain(0.7, reverb))
-    this.padFilter.connect(gain(0.7, this.padBus))
-    for (const [time, rate, depth, side] of [[0.013, 0.31, 0.003, -0.85], [0.019, 0.43, 0.004, 0.85]] as const) {
-      const delay = own(c.createDelay(0.05)); delay.delayTime.value = time
-      osc('sine', rate).connect(gain(depth, delay.delayTime))
-      this.padFilter.connect(delay); delay.connect(pan(side, gain(0.55, this.padBus)))
+    this.padFilter.connect(gain(lite ? 1 : 0.7, this.padBus))
+    if (!lite) {
+      for (const [time, rate, depth, side] of [[0.013, 0.31, 0.003, -0.85], [0.019, 0.43, 0.004, 0.85]] as const) {
+        const delay = own(c.createDelay(0.05)); delay.delayTime.value = time
+        osc('sine', rate).connect(gain(depth, delay.delayTime))
+        this.padFilter.connect(delay); delay.connect(pan(side, gain(0.55, this.padBus)))
+      }
     }
     const spread = [-0.7, 0, 0.7].map(p => pan(p, this.padFilter))
     for (let voice = 0; voice < 4; voice++) {
       const group: OscillatorNode[] = [], drift = gain(6)
       osc('sine', 0.09 + voice * 0.037).connect(drift)
-      for (let i = lite ? 1 : 0; i < 3; i++) {
+      for (let i = lite ? 2 : 0; i < 3; i++) {
         const o = osc('sawtooth'); o.detune.value = (i - 1) * 16 + (voice - 1.5) * 2; drift.connect(o.detune); kRate(o.detune)
-        o.connect(gain(0.1, spread[(i + voice) % 3])); group.push(o)
+        o.connect(gain(lite ? 0.16 : 0.1, spread[(i + voice) % 3])); group.push(o)
       }
       this.padOscs.push(group)
     }
@@ -279,7 +305,8 @@ export class ScoreSynth {
     sub.connect(gain(0.2, this.droneGain)); beat.connect(gain(0.2, this.droneGain)); fifth.connect(gain(0.1, this.droneGain)); this.drone.push(sub, beat, fifth)
 
     // Choir: saws through three formants, with vibrato, in a men's register.
-    this.choirGain = gain(0, sum, gain(0.9, reverb))
+    this.choirGain = gain(0)
+    this.choirPlug = new IdlePlug(this.choirGain, gain(1, sum, gain(0.9, reverb)), 6)
     const formants = ([[600, 10, 1], [1000, 10, 0.5], [2500, 9, 0.2]] as const).map(([hz, q, level]) => { const f = filter('bandpass', hz, q); f.connect(gain(level, this.choirGain)); return f })
     const vibrato = osc('sine', 5.1), vibratoDepth = gain(7)
     vibrato.connect(vibratoDepth)
@@ -291,7 +318,8 @@ export class ScoreSynth {
 
     // High choir: the same idea an octave up with brighter formants. It enters only at a release
     // or high in open air, so its arrival means something.
-    this.highChoirGain = gain(0, gain(0.6, sum), reverb)
+    this.highChoirGain = gain(0)
+    this.highChoirPlug = new IdlePlug(this.highChoirGain, gain(1, gain(0.6, sum), reverb), 4)
     const highFormants = ([[850, 9, 1], [1200, 10, 0.5], [2900, 9, 0.25]] as const).map(([hz, q, level]) => { const f = filter('bandpass', hz, q); f.connect(gain(level, this.highChoirGain)); return f })
     for (let i = 0; i < 2; i++) {
       const o = osc('sawtooth', 660); o.detune.value = i ? 8 : -8
@@ -304,62 +332,78 @@ export class ScoreSynth {
     // (8', 4', 2 2/3', 2', 1 1/3', 1'). Sines summed this way are what an organ actually is.
     const drawbars = new Float32Array([0, 1, 0.7, 0.45, 0.35, 0, 0.18, 0, 0.12]), pipes = c.createPeriodicWave(new Float32Array(drawbars.length), drawbars)
     this.organPan = pan(0, gain(0.5, sum))
-    this.organGain = gain(0, this.organPan, reverb)
+    this.organGain = gain(0)
+    const organOut = gain(1, this.organPan, reverb)
+    this.organPlug = new IdlePlug(this.organGain, organOut, 4)
     for (let voice = 0; voice < 4; voice++) { const o = osc('sine', 220); o.setPeriodicWave(pipes); o.connect(pan((voice - 1.5) * 0.4, gain(0.16, this.organGain))); this.organOscs.push(o) }
 
     // Halo: the chord two octaves up as bare sines, heard only through the hall. It grows with
     // the build, so the air above the music seems to open before the release lands.
-    this.haloGain = gain(0, reverb)
+    this.haloGain = gain(0)
+    this.haloPlug = new IdlePlug(this.haloGain, reverb, 7.5)
     const shiver = gain(0.5, this.haloGain); osc('sine', 0.23).connect(gain(0.35, shiver.gain))
     for (let voice = 0; voice < (lite ? 0 : 4); voice++) { const o = osc('sine', 880); o.detune.value = (voice - 1.5) * 5; o.connect(gain(0.25, shiver)); this.haloOscs.push(o) }
 
     // Sequencer: two low saws through a resonant filter, each note echoed by the delay.
     this.arpFilter = filter('lowpass', 500, 6)
     this.arpVca = gain(0)
-    this.arpBus = gain(0, sum, gain(0.6, delayIn), gain(0.35, reverb))
+    this.arpBus = gain(0)
+    this.arpPlug = new IdlePlug(this.arpBus, gain(1, sum, gain(0.6, delayIn), gain(0.35, reverb)), 2)
     this.arpFilter.connect(this.arpVca).connect(this.arpBus)
     for (const detune of [-7, 7]) { const o = osc('sawtooth'); o.detune.value = detune; o.connect(gain(0.4, this.arpFilter)); this.arpOscs.push(o) }
 
     // Bass: saw over a sine sub, filter envelope, then a drive stage that only bites in combat.
     this.bassFilter = filter('lowpass', 300, 3.5)
     this.bassDrive = gain(1); this.bassTrim = gain(1); this.bassVca = gain(0)
-    this.bassBus = gain(0, this.pump)
+    this.bassBus = gain(0)
+    this.bassPlug = new IdlePlug(this.bassBus, this.pump, 2)
     const shaper = own(c.createWaveShaper()); shaper.curve = tanhCurve; shaper.oversample = '2x'
     this.bassFilter.connect(this.bassDrive).connect(shaper).connect(this.bassTrim).connect(this.bassVca).connect(this.bassBus)
     for (const [type, level] of [['sawtooth', 0.2], ['sine', 0.22]] as const) { const o = osc(type, 55); o.connect(gain(level, this.bassFilter)); this.bassOscs.push(o) }
 
     // Low drums, all from sines and one noise loop: a heartbeat kick and a taiko-like drum.
     const noise = loop(whiteNoise(c))
-    this.drumBus = gain(0, sum)
+    this.drumBus = gain(0)
+    this.drumPlug = new TimedPlug(this.drumBus, sum)
     const drumVerb = gain(0.4, reverb)
+    const snareWet = gain(1)
+    this.drumVerbPlug = new TimedPlug(snareWet, drumVerb)
     this.kick = osc('sine', 50); this.kickVca = gain(0, this.drumBus); this.kick.connect(this.kickVca)
     const hatFilter = filter('highpass', 7500); this.hatVca = gain(0, this.drumBus); noise.connect(hatFilter).connect(this.hatVca)
-    const snareFilter = filter('bandpass', 600, 0.8); this.snareVca = gain(0, this.drumBus, drumVerb); noise.connect(snareFilter).connect(this.snareVca)
-    this.snareBody = osc('sine', 90); this.snareBodyVca = gain(0, this.drumBus, drumVerb); this.snareBody.connect(this.snareBodyVca)
+    const snareFilter = filter('bandpass', 600, 0.8); this.snareVca = gain(0, this.drumBus, snareWet); noise.connect(snareFilter).connect(this.snareVca)
+    this.snareBody = osc('sine', 90); this.snareBodyVca = gain(0, this.drumBus, snareWet); this.snareBody.connect(this.snareBodyVca)
 
     // Wind in the void: a band of noise that wanders, almost all of it in the hall.
-    this.airBus = gain(0, gain(0.3, sum), reverb)
+    this.airBus = gain(0)
+    this.airPlug = new IdlePlug(this.airBus, gain(1, gain(0.3, sum), reverb), 10)
     const airFilter = filter('bandpass', 1300, 1.2); osc('sine', 0.045).connect(gain(700, airFilter.frequency)); kRate(airFilter.frequency); noise.connect(airFilter).connect(this.airBus)
 
     // Riser and impact: the swell into a section and the drop that lands it.
-    this.riserFilter = filter('bandpass', 500, 1.6); this.riserVca = gain(0, sum, gain(0.5, reverb)); noise.connect(this.riserFilter).connect(this.riserVca)
-    this.boom = osc('sine', 40); this.boomVca = gain(0, sum); this.boom.connect(this.boomVca)
-    const crashFilter = filter('highpass', 3500); this.crashVca = gain(0, sum, gain(0.8, reverb)); noise.connect(crashFilter).connect(this.crashVca)
+    this.riserFilter = filter('bandpass', 500, 1.6); this.riserVca = gain(0); noise.connect(this.riserFilter).connect(this.riserVca)
+    this.riserPlug = new TimedPlug(this.riserVca, gain(1, sum, gain(0.5, reverb)))
+    this.boom = osc('sine', 40); this.boomVca = gain(0); this.boom.connect(this.boomVca)
+    this.boomPlug = new TimedPlug(this.boomVca, sum)
+    const crashFilter = filter('highpass', 3500); this.crashVca = gain(0); noise.connect(crashFilter).connect(this.crashVca)
+    this.crashPlug = new TimedPlug(this.crashVca, gain(1, sum, gain(0.8, reverb)))
 
     // Theremin: one gliding voice with vibrato and a slow attack. It sings; it never plinks.
     // It stands at a distance: less than half its direct sound, more of it in the hall, and a
     // narrower, slower vibrato (8 cents at 4.8 Hz, from 16 at 5.6) so it wails less.
-    this.leadBus = gain(0, gain(0.45, sum), gain(0.4, delayIn), gain(1.3, reverb))
+    this.leadBus = gain(0)
+    const leadOut = gain(1, gain(0.45, sum), gain(0.4, delayIn), gain(1.3, reverb))
+    this.leadPlug = new IdlePlug(this.leadBus, leadOut, 5)
     this.leadVca = gain(0, this.leadBus)
     const waver = gain(8); osc('sine', 4.8).connect(waver)
     for (const [type, level] of [['sine', 0.5], ['triangle', 0.2]] as const) { const o = osc(type, 440); waver.connect(o.detune); kRate(o.detune); o.connect(gain(level, this.leadVca)); this.leadOscs.push(o) }
     // Telemetry beep: a plain sine a long way off.
-    this.beep = osc('sine', 1000); this.beepVca = gain(0, gain(0.25, pan(0.4, sum)), gain(0.5, delayIn), reverb); this.beep.connect(this.beepVca)
+    this.beep = osc('sine', 1000); this.beepVca = gain(0); this.beep.connect(this.beepVca)
+    this.beepPlug = new TimedPlug(this.beepVca, gain(1, gain(0.25, pan(0.4, sum)), gain(0.5, delayIn), reverb))
 
     // Brass: two saws whose filter opens as the note swells, a pitch that scoops up into the
     // note, and vibrato that only arrives once the note is held. The horn of a 1970s polysynth.
     this.brassPan = pan(0, sum)
-    this.brassBus = gain(0, this.brassPan, gain(0.25, delayIn), gain(0.7, reverb))
+    this.brassBus = gain(0)
+    this.brassPlug = new TimedPlug(this.brassBus, gain(1, this.brassPan, gain(0.25, delayIn), gain(0.7, reverb)))
     this.brassFilter = filter('lowpass', 300, 1.3); this.brassVca = gain(0, this.brassBus); this.brassFilter.connect(this.brassVca)
     this.brassWaver = gain(0); osc('sine', 5.2).connect(this.brassWaver)
     for (const detune of [-9, 9]) { const o = osc('sawtooth', 220); o.detune.value = detune; this.brassWaver.connect(o.detune); kRate(o.detune); o.connect(gain(0.4, this.brassFilter)); this.brassOscs.push(o) }
@@ -367,7 +411,9 @@ export class ScoreSynth {
     // Bell: modal synthesis. A bell is a handful of pure tones at fixed, inharmonic ratios (hum,
     // prime, the minor-third tierce, quint, nominal and up), each dying at its own rate.
     this.bellPan = pan(0, gain(0.5, sum))
-    this.bellBus = gain(0, this.bellPan, reverb)
+    this.bellBus = gain(0)
+    const bellOut = gain(1, this.bellPan, reverb)
+    this.bellPlug = new TimedPlug(this.bellBus, bellOut)
     const partials = [[0.5, 0.25, 6], [1, 0.5, 4.5], [1.2, 0.35, 3.2], [1.5, 0.2, 2.4], [2.003, 0.45, 2], [2.5, 0.15, 1.2], [3, 0.2, 1], [4.01, 0.12, 0.6]] as const
     for (const [ratio, level, ring] of lite ? partials.slice(0, 5) : partials) {
       const o = osc('sine', 220 * ratio), vca = gain(0, this.bellBus); o.connect(vca)
@@ -378,7 +424,8 @@ export class ScoreSynth {
     this.glassBus = gain(0, gain(0.45, sum), gain(0.2, delayIn), gain(1.1, reverb))
 
     // Tag notes: a bright two-operator ping, for tag beams that have been turned into music.
-    this.tagBus = gain(0, sum, gain(0.35, delayIn), gain(0.5, reverb))
+    this.tagBus = gain(0)
+    this.tagPlug = new TimedPlug(this.tagBus, gain(1, sum, gain(0.35, delayIn), gain(0.5, reverb)))
     for (let i = 0; i < 3; i++) {
       const carrier = osc('sine', 880), modulator = osc('sine', 1760), index = gain(0, carrier.frequency), vca = gain(0, pan((i - 1) * 0.5, this.tagBus))
       modulator.connect(index); carrier.connect(vca)
@@ -387,14 +434,16 @@ export class ScoreSynth {
 
     // Space weather: one sine that sweeps. Falling, it is a whistler, the radio trace of distant
     // lightning; rising in short chirps, it is the dawn chorus of the magnetosphere.
-    this.weatherBus = gain(0, gain(0.35, sum), reverb)
+    this.weatherBus = gain(0)
+    this.weatherPlug = new TimedPlug(this.weatherBus, gain(1, gain(0.35, sum), reverb))
     this.sweep = osc('sine', 3000); this.sweepVca = gain(0); this.sweepPan = pan(0, this.weatherBus)
     this.sweep.connect(this.sweepVca).connect(this.sweepPan)
 
     // String section: three notes of the chord, each two saws, through the resonances of a
     // wooden body (the three peaking filters), bowed short. It drives the build and the climb.
     this.stringPan = pan(0, sum)
-    this.stringBus = gain(0, this.stringPan, gain(0.5, reverb))
+    this.stringBus = gain(0)
+    this.stringPlug = new TimedPlug(this.stringBus, gain(1, this.stringPan, gain(0.5, reverb)))
     this.stringVca = gain(0, this.stringBus)
     const body = [filter('lowpass', 3400, 0.7), filter('peaking', 290, 1.5), filter('peaking', 700, 2), filter('peaking', 2600, 2)]
     body.slice(1).forEach((f, n) => { f.gain.value = [4, 3, 5][n] })
@@ -423,10 +472,12 @@ export class ScoreSynth {
     for (let n = 0; n < (lite ? 0 : 8); n++) { const o = osc('sine', 30), vca = gain(0, this.riseBus); o.connect(vca); this.rise.push({ osc: o, vca }) }
 
     // Shimmer: an octave-up cascade (shimmer.worklet.js) fed from the pads, choir, strings,
-    // bell and theremin, and returned through the hall.
+    // bell and theremin, and returned through the hall. Lite mode never loads shimmer.worklet.js.
     const shimmerIn = gain(1)
     this.shimmerOut = gain(0, reverb, gain(0.25, sum))
-    for (const [from, amount] of [[this.padBus, 0.5], [this.pluckBus, 0.5], [this.glassBus, 0.8], [this.bellBus, 0.7], [this.leadBus, 0.4], [this.organGain, 0.4]] as const) from.connect(gain(amount, shimmerIn))
+    if (!lite) {
+      for (const [from, amount] of [[this.padBus, 0.5], [this.pluckBus, 0.5], [this.glassBus, 0.8], [bellOut, 0.7], [leadOut, 0.4], [organOut, 0.4]] as const) from.connect(gain(amount, shimmerIn))
+    }
 
     // Plucked strings, a sung choir and the shimmer are audio worklets. Each loads on its own:
     // if one fails, or a browser has no worklets, the score plays on without it.
@@ -440,7 +491,7 @@ export class ScoreSynth {
         this.choir = own(new AudioWorkletNode(context, 'choir', { numberOfInputs: 0, outputChannelCount: [2] }))
         this.choir.connect(gain(0.7, sum)); this.choir.connect(reverb); this.choir.connect(gain(0.6, shimmerIn))
         // The oscillator choirs were the fallback. Unplugged, they cost nothing.
-        this.choirGain.disconnect(); this.highChoirGain.disconnect()
+        this.choirPlug.unplug(); this.highChoirPlug.unplug()
         this.sing(0.01)
       }),
       lite ? Promise.resolve() : load(new URL('./shimmer.worklet.js', import.meta.url).href, () => {
@@ -509,8 +560,12 @@ export class ScoreSynth {
     this.glide(6, this.organPan.pan, side2, now, 0.3)
     this.glide(7, this.bellPan.pan, side2, now, 0.3)
     const men = unit(Math.max(level.choir, arc.release * 0.9, 0.2)) * trim.choir, women = unit(Math.max(arc.release, (level.choir - 0.5) * 2)) * trim.choir * carried1
-    this.glide(8, this.choirGain.gain, this.choir ? 0 : men * 0.5, now, 1.2)
-    this.glide(9, this.highChoirGain.gain, this.choir ? 0 : women * 0.45, now, 0.8)
+    const choirTarget = this.choir ? 0 : men * 0.5
+    const highChoirTarget = this.choir ? 0 : women * 0.45
+    this.choirPlug.step(choirTarget, now)
+    this.highChoirPlug.step(highChoirTarget, now)
+    this.glide(8, this.choirGain.gain, choirTarget, now, 1.2)
+    this.glide(9, this.highChoirGain.gain, highChoirTarget, now, 0.8)
     if (this.choir) {
       const pMen = this.choirMen ??= this.choir.parameters.get('men')
       const pWomen = this.choirWomen ??= this.choir.parameters.get('women')
@@ -524,19 +579,30 @@ export class ScoreSynth {
     this.glide(15, this.tagBus.gain, 0.5 * trim.tags, now)
     this.glide(16, this.weatherBus.gain, 0.5 * trim.weather, now)
     this.climb(arc, now)
-    this.glide(17, this.organGain.gain, unit(Math.max(arc.release, level.choir * 0.5)) * 0.5 * trim.organ * carried2, now, 0.8)
-    this.glide(18, this.haloGain.gain, unit(arc.tension * 0.7 + level.choir * 0.4) * 0.12 * trim.pad, now, 1.5)
-    this.glide(19, this.arpBus.gain, level.arp * 0.6 * trim.sequencer, now)
-    this.glide(20, this.bassBus.gain, level.bass * 0.5 * trim.bass, now)
+    const organTarget = unit(Math.max(arc.release, level.choir * 0.5)) * 0.5 * trim.organ * carried2
+    const haloTarget = unit(arc.tension * 0.7 + level.choir * 0.4) * 0.12 * trim.pad
+    const arpTarget = level.arp * 0.6 * trim.sequencer
+    const bassTarget = level.bass * 0.5 * trim.bass
+    this.organPlug.step(organTarget, now)
+    this.haloPlug.step(haloTarget, now)
+    this.arpPlug.step(arpTarget, now)
+    this.bassPlug.step(bassTarget, now)
+    this.glide(17, this.organGain.gain, organTarget, now, 0.8)
+    this.glide(18, this.haloGain.gain, haloTarget, now, 1.5)
+    this.glide(19, this.arpBus.gain, arpTarget, now)
+    this.glide(20, this.bassBus.gain, bassTarget, now)
     this.glide(21, this.bassDrive.gain, 0.5 + level.drive * 3.5, now)
     this.glide(22, this.bassTrim.gain, 1.5 - level.drive * 0.75, now)
     // The climb's drum roll and the release's heartbeat sound however calm the play is.
     this.glide(23, this.drumBus.gain, Math.max(level.drums, arc.tension > 0.5 ? 0.6 : 0, arc.release * 0.7) * 0.8 * trim.drums, now)
     // The lead's bus. `arc.lead` (time of day, the lobby) scales it; when it may sing at all it
     // keeps a floor, so a night theme over a moving mix is distant rather than lost.
-    this.glide(24, this.leadBus.gain, Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2 * trim.theremin * unit(arc.lead ?? 1), now, 1)
-    const airShare = scoreAirShare(this.air, this.wind)
-    this.airLevel.update(this.airBus.gain, level.air * .1 * trim.air * airShare, now, this.air < 1 ? .15 : 2, this.air === 0)
+    const leadTarget = Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2 * trim.theremin * unit(arc.lead ?? 1)
+    const airTarget = level.air * 0.1 * trim.air * scoreAirShare(this.air, this.wind)
+    this.leadPlug.step(leadTarget, now)
+    this.airPlug.step(airTarget, now)
+    this.glide(24, this.leadBus.gain, leadTarget, now, 1)
+    this.airLevel.update(this.airBus.gain, airTarget, now, this.air < 1 ? .15 : 2, this.air === 0)
     this.glide(26, this.pluckBus.gain, 0.5 * trim.pluck * (lobby ? lobby.pluck : 1), now)
     this.glide(27, this.glassBus.gain, 0.5 * trim.pluck * (lobby?.glass ?? 1), now, 1)
     this.glide(28, this.brassBus.gain, 0.45 * trim.brass * carried1, now)
@@ -550,6 +616,10 @@ export class ScoreSynth {
       if (pDecay) this.glide(31, pDecay, (this.lite ? 4 : 5.5) * (1 + 0.6 * arc.release + 0.5 * dUnit), now, 0.5, 1e-3)
     }
     if (this.braamUntil >= 0 && now > this.braamUntil) { this.braamVca.disconnect(); this.braamUntil = -1 }
+    this.drumPlug.step(now); this.drumVerbPlug.step(now)
+    this.riserPlug.step(now); this.boomPlug.step(now); this.crashPlug.step(now)
+    this.beepPlug.step(now); this.brassPlug.step(now); this.bellPlug.step(now)
+    this.tagPlug.step(now); this.weatherPlug.step(now); this.stringPlug.step(now)
   }
 
   /** Schedule one sixteenth of the composition at `time`. `duration` is one sixteenth in seconds. */
@@ -602,6 +672,7 @@ export class ScoreSynth {
     if (step.glass) this.glass(midiHz(step.glass.midi), t, step.glass.velocity, duration * step.glass.steps)
     if (step.brass) {
       const hz = midiHz(step.brass.midi), hold = duration * step.brass.steps, v = step.brass.velocity
+      this.brassPlug.wake(t + hold * 0.92 + 2.2)
       for (let i = 0; i < this.brassOscs.length; i++) {
         const freq = this.brassOscs[i].frequency
         freq.setValueAtTime(hz * 0.983, t)
@@ -614,6 +685,7 @@ export class ScoreSynth {
     if (step.bell && old > 0) {
       const hz = midiHz(step.bell.midi)
       const bellGain = 0.45 * step.bell.velocity
+      this.bellPlug.wake(t + 28)
       for (let i = 0; i < this.bellPartials.length; i++) {
         const p = this.bellPartials[i]
         p.osc.frequency.setValueAtTime(hz * p.ratio, t)
@@ -622,30 +694,35 @@ export class ScoreSynth {
     }
     if (step.tag) {
       const tag = this.tags[this.nextTag++ % this.tags.length], hz = midiHz(step.tag.midi), v = step.tag.velocity
+      this.tagPlug.wake(t + 1.5)
       tag.carrier.frequency.setValueAtTime(hz, t); tag.modulator.frequency.setValueAtTime(hz * 2, t)
       tag.index.gain.setValueAtTime(hz * 2.2 * v, t); tag.index.gain.setTargetAtTime(hz * 0.1, t, 0.05)
       tag.vca.gain.setTargetAtTime(0.4 * v, t, 0.002); tag.vca.gain.setTargetAtTime(0, t + 0.02, 0.12)
     }
     if (step.beep && old > 0) {
+      this.beepPlug.wake(t + duration * 1.2 + 0.2)
       this.beep.frequency.setValueAtTime(midiHz(step.beep) * this.doppler, t)
       this.beepVca.gain.setTargetAtTime(0.1, t, 0.004); this.beepVca.gain.setTargetAtTime(0, t + duration * 1.2, 0.008)
     }
     if (step.kick) {
+      this.drumPlug.wake(t + 1.3)
       this.kick.frequency.setValueAtTime(120, t); this.kick.frequency.exponentialRampToValueAtTime(38, t + 0.14)
       this.kickVca.gain.setTargetAtTime(0.65 * step.kick, t, 0.003); this.kickVca.gain.setTargetAtTime(0, t + 0.1, 0.11)
       // Sidechain: pads, drone and bass dip under the kick and swell back.
       this.pump.gain.setTargetAtTime(1 - 0.4 * this.drums * step.kick, t, 0.008); this.pump.gain.setTargetAtTime(1, t + 0.08, duration * 1.2)
     }
     if (step.snare) {
+      this.drumPlug.wake(t + 1.4); this.drumVerbPlug.wake(t + 1.4)
       this.snareVca.gain.setTargetAtTime(0.3 * step.snare, t, 0.002); this.snareVca.gain.setTargetAtTime(0, t + 0.015, 0.04)
       this.snareBody.frequency.setValueAtTime(125, t); this.snareBody.frequency.exponentialRampToValueAtTime(62, t + 0.16)
       this.snareBodyVca.gain.setTargetAtTime(0.6 * step.snare, t, 0.003); this.snareBodyVca.gain.setTargetAtTime(0, t + 0.05, 0.12)
     }
     const hat = step.openHat ?? step.hat
-    if (hat) { this.hatVca.gain.setTargetAtTime(0.1 * hat, t, 0.001); this.hatVca.gain.setTargetAtTime(0, t + 0.008, step.openHat ? 0.11 : 0.018) }
+    if (hat) { this.drumPlug.wake(t + (step.openHat ? 1.2 : 0.35)); this.hatVca.gain.setTargetAtTime(0.1 * hat, t, 0.001); this.hatVca.gain.setTargetAtTime(0, t + 0.008, step.openHat ? 0.11 : 0.018) }
     // A suspension resolving: only the one voice moves, and slowly enough to be heard moving.
     if (step.resolve) this.voice(step.resolve, t, 0.35)
     if (step.strings) {
+      this.stringPlug.wake(t + 1.0)
       const midis = step.strings.midi
       for (let voice = 0; voice < midis.length; voice++) {
         const hz = midiHz(midis[voice]), oscs = this.stringOscs[voice]
@@ -703,11 +780,12 @@ export class ScoreSynth {
     const rise = this.rise, len = rise.length
     if (!len) return
     const invLen = 1 / len
-    for (let n = 0; n < len; n++) {
+    let freq = 27.5 * Math.exp(LN2 * this.risePhase)
+    for (let n = 0; n < len; n++, freq *= 2) {
       const entry = rise[n]
       const place = (n + this.risePhase) * invLen
       // A partial that wraps from the top to the bottom is silent at both ends, so it can jump.
-      entry.osc.frequency.setTargetAtTime(27.5 * Math.exp(LN2 * place * len), now, place < 0.02 ? 0.001 : 0.05)
+      entry.osc.frequency.setTargetAtTime(freq, now, place < 0.02 ? 0.001 : 0.05)
       const s = Math.sin(Math.PI * place)
       entry.vca.gain.setTargetAtTime(0.5 * s * s, now, 0.05)
     }
@@ -718,11 +796,13 @@ export class ScoreSynth {
    * handful of quick rising chirps. `place` is -1..1 across the stereo field.
    */
   whistler(time: number, from: number, to: number, seconds: number, place: number, level = 1): void {
+    this.weatherPlug.wake(time + seconds * 2.5 + 0.2)
     this.sweepPan.pan.setValueAtTime(place, time)
     this.sweep.frequency.setValueAtTime(from, time); this.sweep.frequency.exponentialRampToValueAtTime(to, time + seconds)
     this.sweepVca.gain.setTargetAtTime(0.4 * level, time, seconds * 0.12); this.sweepVca.gain.setTargetAtTime(0, time + seconds * 0.6, seconds * 0.15)
   }
   chorus(time: number, chirps: number, place: number): void {
+    this.weatherPlug.wake(time + chirps * 0.19 + 0.6)
     for (let n = 0; n < chirps; n++) {
       const at = time + n * 0.19, from = 1400 + 300 * (n % 3)
       this.sweepPan.pan.setValueAtTime(place, at)
@@ -742,6 +822,7 @@ export class ScoreSynth {
 
   /** A noise swell that rises for `seconds` and is cut dead where the next section lands. */
   riser(time: number, seconds: number): void {
+    this.riserPlug.wake(time + seconds + 0.4)
     this.riserFilter.frequency.setValueAtTime(350, time); this.riserFilter.frequency.exponentialRampToValueAtTime(7000, time + seconds)
     this.riserVca.gain.setValueAtTime(0.0001, time); this.riserVca.gain.exponentialRampToValueAtTime(0.22, time + seconds)
     this.riserVca.gain.setTargetAtTime(0, time + seconds, 0.02)
@@ -749,6 +830,7 @@ export class ScoreSynth {
 
   /** A sub drop and a crash. Also used directly for a capture or a win. */
   impact(time: number = this.context.currentTime + 0.02, strength = 1): void {
+    this.boomPlug.wake(time + 5.5); this.crashPlug.wake(time + 6.5)
     this.boom.frequency.setValueAtTime(95, time); this.boom.frequency.exponentialRampToValueAtTime(33, time + 0.9)
     this.pump.gain.setTargetAtTime(1, time, 0.01); this.dry.gain.setTargetAtTime(0.46, time, 0.004); this.hushAt = Infinity
     this.boomVca.gain.setTargetAtTime(0.5 * strength, time, 0.004); this.boomVca.gain.setTargetAtTime(0, time + 0.15, 0.5)
