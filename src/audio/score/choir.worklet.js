@@ -88,12 +88,13 @@ class Choir extends AudioWorkletProcessor {
       const loud = 0.75 + 0.25 * Math.sin(singer.swell)
       singer.step = step; singer.loud = loud
       const sum = sums[(singer.part < 2 ? 0 : 2) + singer.side]
-      let phase = singer.phase
+      let p4096 = singer.phase * 4096
+      const step4096 = step * 4096
       for (let i = 0; i < frames; i++) {
-        phase += step; if (phase >= 1) phase -= 1
-        sum[i] += PULSE[(phase * 4096) | 0] * loud
+        p4096 += step4096; if (p4096 >= 4096) p4096 -= 4096
+        sum[i] += PULSE[p4096 | 0] * loud
       }
-      singer.phase = phase
+      singer.phase = p4096 * (1 / 4096)
     }
     const breathScale = 0.03 / 4294967296
     for (let b = 0; b < 4; b++) {
@@ -105,10 +106,10 @@ class Choir extends AudioWorkletProcessor {
       const b00 = b0[0], b01 = b0[1], b02 = b0[2], b03 = b0[3], b04 = b0[4]
       const a10 = a1[0], a11 = a1[1], a12 = a1[2], a13 = a1[3], a14 = a1[4]
       const a20 = a2[0], a21 = a2[1], a22 = a2[2], a23 = a2[3], a24 = a2[4]
-      const g0 = gain[0], g1 = gain[1], g2 = gain[2], g3 = gain[3], g4 = gain[4]
+      const scale = level * 0.5
+      const gs0 = gain[0] * scale, gs1 = gain[1] * scale, gs2 = gain[2] * scale, gs3 = gain[3] * scale, gs4 = gain[4] * scale
       let y10 = y1[0], y11 = y1[1], y12 = y1[2], y13 = y1[3], y14 = y1[4]
       let y20 = y2[0], y21 = y2[1], y22 = y2[2], y23 = y2[3], y24 = y2[4]
-      const scale = level * 0.5
       let x1 = bank.x1, x2 = bank.x2
       for (let i = 0; i < frames; i++) {
         // A little breath in every throat.
@@ -121,7 +122,7 @@ class Choir extends AudioWorkletProcessor {
         const v3 = b03 * dx - a13 * y13 - a23 * y23; y23 = y13; y13 = v3
         const v4 = b04 * dx - a14 * y14 - a24 * y24; y24 = y14; y14 = v4
         x2 = x1; x1 = x
-        out[i] += (v0 * g0 + v1 * g1 + v2 * g2 + v3 * g3 + v4 * g4) * scale
+        out[i] += v0 * gs0 + v1 * gs1 + v2 * gs2 + v3 * gs3 + v4 * gs4
       }
       bank.x1 = x1; bank.x2 = x2
       y1[0] = y10; y1[1] = y11; y1[2] = y12; y1[3] = y13; y1[4] = y14

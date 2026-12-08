@@ -39,33 +39,33 @@ class Shimmer extends AudioWorkletProcessor {
       if (!output) continue
       const line = this.lines[channel], back = this.returns[channel]
       let write = this.write, head = this.head, dark = this.dark[channel]
+      let at1 = head + halfGrain
+      if (at1 >= grain) at1 -= grain
       if (input) {
         for (let i = 0; i < frames; i++) {
           // What went up an octave a moment ago returns, duller, to go up again.
           dark += 0.3 * (back[(write - echo) & mask] - dark)
           line[write] = input[i] + feedback * dark
           // Reading twice as fast as writing: the gap to the write head closes by one sample a sample.
-          let at1 = head + halfGrain
-          if (at1 >= grain) at1 -= grain
           const base = write - grain
           const out = line[(base + head) & mask] * winSq[head] + line[(base + at1) & mask] * winSq[at1]
           back[write] = out
           output[i] = out
           write = (write + 1) & mask
           if (++head >= grain) head = 0
+          if (++at1 >= grain) at1 = 0
         }
       } else {
         for (let i = 0; i < frames; i++) {
           dark += 0.3 * (back[(write - echo) & mask] - dark)
           line[write] = feedback * dark
-          let at1 = head + halfGrain
-          if (at1 >= grain) at1 -= grain
           const base = write - grain
           const out = line[(base + head) & mask] * winSq[head] + line[(base + at1) & mask] * winSq[at1]
           back[write] = out
           output[i] = out
           write = (write + 1) & mask
           if (++head >= grain) head = 0
+          if (++at1 >= grain) at1 = 0
         }
       }
       this.dark[channel] = dark

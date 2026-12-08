@@ -59,13 +59,13 @@ class Pluck extends AudioWorkletProcessor {
       if (voice.level < 0.0002) continue
       const { line, length, blend, loss } = voice, l = 0.5 - voice.pan * 0.5, r = 0.5 + voice.pan * 0.5
       const keep = loss * (1 - blend), mixNext = loss * blend
-      let at = voice.at, peak = 0
+      let at = voice.at, peak = 0, sample = line[at]
       for (let i = 0; i < frames; i++) {
-        const next = at + 1 === length ? 0 : at + 1, sample = line[at]
-        line[at] = keep * sample + mixNext * line[next]
+        const next = at + 1 === length ? 0 : at + 1, nextVal = line[next]
+        line[at] = keep * sample + mixNext * nextVal
         left[i] += sample * l; right[i] += sample * r
         if (sample > peak) peak = sample; else if (-sample > peak) peak = -sample
-        at = next
+        at = next; sample = nextVal
       }
       voice.at = at
       // Track the envelope so a finished string frees its voice.
