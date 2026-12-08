@@ -193,3 +193,11 @@ export const waterNightGlow = defineParam({
 export const waterBioWake = defineParam({
   id: 'water.bioWake', label: 'Glow stirred by vehicles', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })
+/**
+ * Keep the sea out of the player's cockpit: the water's surface is not drawn inside the tub and
+ * canopy of the vehicle being driven (vehicleCutout.ts, issue 424). 0 draws it through, as
+ * before. On in the beta for the owner to judge (client uniform, nothing rebuilt).
+ */
+export const waterVehicleCutout = defineParam<number>({
+  id: 'water.vehicleCutout', label: 'Keep water out of the cockpit (preview)', group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
