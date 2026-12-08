@@ -357,10 +357,13 @@ export class MiraBuggySkin implements BuggySkin {
     const tyre = smoothBuggyWheel(12).children[0] as THREE.Mesh
     this.midTyres = new THREE.InstancedMesh(tyre.geometry, tyre.material, 4)
     this.midTyres.name = 'Mid tyres'; this.midTyres.frustumCulled = false
+    // Shadows land on the mid detail as on the full one (the near tyres): the same shader as theirs.
+    this.midTyres.receiveShadow = true
     this.midTyres.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     const arm = distantBuggyArm()
     this.midArms = new THREE.InstancedMesh(arm.geometry, arm.material, 4)
     this.midArms.name = 'Mid suspension'; this.midArms.frustumCulled = false
+    this.midArms.receiveShadow = true
     this.midArms.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.midTyres, this.midArms)
     midBody.visible = farBody.visible = this.midTyres.visible = this.midArms.visible = false
