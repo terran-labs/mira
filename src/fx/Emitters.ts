@@ -130,8 +130,19 @@ export class Emitters implements System {
       const climb = select(standing, float(0), float(1).sub(rem.mul(rem)).mul(tall).mul(0.62).add(tall.mul(0.12)))
       const drift = this.wind.mul(age).mul(lifetime).mul(select(standing, float(0), float(0.16))).toVar()
       const base = origin.add(vec3(angle.cos().mul(reach).add(drift.x), climb, angle.sin().mul(reach).add(drift.y))).toVar()
-      const grow = hermite(age, 0, select(standing, float(5), float(1 / 0.12))).toVar()
-      const die = invHermite(age, select(standing, float(0.7), float(0.45)), select(standing, float(1 / 0.3), float(1 / 0.55))).toVar()
+      // grow [0, 0.2/0.12] and die [0.7/0.45, 1.0] never overlap: skip both Hermites across middle life.
+      const growDie = Fn(() => {
+        const g = float(1).toVar(), d = float(1).toVar()
+        If(standing, () => {
+          If(age.lessThan(0.2), () => { g.assign(hermite(age, 0, 5)) })
+            .ElseIf(age.greaterThan(0.7), () => { d.assign(invHermite(age, 0.7, 1 / 0.3)) })
+        }).Else(() => {
+          If(age.lessThan(0.12), () => { g.assign(hermite(age, 0, 1 / 0.12)) })
+            .ElseIf(age.greaterThan(0.45), () => { d.assign(invHermite(age, 0.45, 1 / 0.55)) })
+        })
+        return vec2(g, d)
+      })().toVar()
+      const grow = growDie.x, die = growDie.y
       const width = config.x.mul(select(standing, float(1.5).add(own.y.mul(1.1)), float(0.85).sub(age.mul(0.2)))).mul(L.width.mul(0.6)).toVar()
       // Skip standing breathe sin() on the ~66% rising lick particles.
       const height = Fn(() => {
@@ -151,8 +162,17 @@ export class Emitters implements System {
       flame.positionNode = uprightQuad(base, width, height, lean)
       const flow = this.clock.mul(float(1.9).add(random.x.mul(1.1))).add(random.y.mul(23))
       const vFlame = varying(vec4(own.x, own.y, flow, standing.select(0, 1)))
-      // A layer fades out as the lens comes up to it: one layer filling the view is a smeared pane.
-      const clear = hermite(base.sub(cameraPosition).length(), 2.5, 1 / 6.5)
+      // A layer fades out as the lens comes up to it: skip sqrt + Hermite beyond 9 m or inside 2.5 m.
+      const clear = Fn(() => {
+        const camDelta = base.sub(cameraPosition).toVar()
+        const camD2 = camDelta.dot(camDelta).toVar()
+        const c = float(1).toVar()
+        If(camD2.lessThan(81.0), () => {
+          If(camD2.greaterThan(6.25), () => { c.assign(hermite(camD2.sqrt(), 2.5, 1 / 6.5)) })
+            .Else(() => { c.assign(0) })
+        })
+        return c
+      })()
       // Pack cooling factor, wisp strength, and exposure into one vertex varying.
       const vFlameMeta = varying(vec3(
         select(standing, float(1), float(0.82).sub(age.mul(0.45))),
@@ -226,7 +246,12 @@ export class Emitters implements System {
           const core = float(0).toVar()
           const ax = ep.x.abs().toVar()
           If(ax.lessThan(0.5), () => {
-            core.assign(invHermite(ax, 0.08, 1 / 0.42).mul(invHermite(ep.y.abs(), 0.25, 1 / 0.75)))
+            const axW = float(1).toVar()
+            If(ax.greaterThan(0.08), () => { axW.assign(invHermite(ax, 0.08, 1 / 0.42)) })
+            const ay = ep.y.abs().toVar()
+            const ayW = float(1).toVar()
+            If(ay.greaterThan(0.25), () => { ayW.assign(invHermite(ay, 0.25, 1 / 0.75)) })
+            core.assign(axW.mul(ayW))
           })
           const haloBase = invHermite(r2.sqrt(), 0, 1).toVar()
           out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
@@ -254,10 +279,11 @@ export class Emitters implements System {
       sprite.scaleNode = vec2(size, size)
       const q = uv().mul(2).sub(1).toVar()
       // Pack per-puff fade*smoke and young into one vec2 varying, and hoist per-puff noise offsets + warm colour to vertex stage.
-      const vSmokeMeta = vec2(
-        smokeOp,
-        invHermite(age, 0, 2.5),
-      ).toVarying('vVentSmokeMeta')
+      const vSmokeMeta = Fn(() => {
+        const y = float(0).toVar()
+        If(age.lessThan(0.4), () => { y.assign(invHermite(age, 0, 2.5)) })
+        return vec2(smokeOp, y)
+      })().toVarying('vVentSmokeMeta')
       const vSmokeOff = vec4(
         random.mul(41).add(vec2(0, this.clock.mul(-0.12))),
         random.mul(17).add(vec2(this.clock.mul(0.05), this.clock.mul(-0.2))),
@@ -271,11 +297,19 @@ export class Emitters implements System {
         const r2 = float(q.dot(q)).toVar()
         If(vSmokeMeta.x.greaterThan(0.001).and(r2.lessThan(0.8464)), () => {
           const ragged = float(fireNoise(q.mul(1.8).add(vSmokeOff.xy))).toVar()
-          const puffBase = invHermite(r2.sqrt().add(ragged.mul(0.35)), 0, 1 / 0.92).toVar()
-          If(puffBase.greaterThan(0.001), () => {
+          const pIn = r2.sqrt().add(ragged.mul(0.35)).toVar()
+          If(pIn.lessThan(0.92), () => {
+            const puffBase = invHermite(pIn, 0, 1 / 0.92).toVar()
             const veil = float(fireNoise(q.mul(3.7).add(vSmokeOff.zw)))
             const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3))
-            const warm = vSmokeMeta.y.mul(invHermite(q.y, -0.7, 1 / 1.2).mul(0.6).add(0.4))
+            const warm = float(0).toVar()
+            If(vSmokeMeta.y.greaterThan(0.001), () => {
+              const qyW = float(1).toVar()
+              If(q.y.greaterThan(-0.7), () => {
+                If(q.y.lessThan(0.5), () => { qyW.assign(invHermite(q.y, -0.7, 1 / 1.2)) }).Else(() => { qyW.assign(0) })
+              })
+              warm.assign(vSmokeMeta.y.mul(qyW.mul(0.6).add(0.4)))
+            })
             const col = mix(smokeGrey, vWarmCol, warm).mul(ragged.mul(0.45).add(0.75))
             out.assign(vec4(col, puff.mul(vSmokeMeta.x)))
           })
