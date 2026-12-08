@@ -34,6 +34,7 @@ const BIOME_ODDS: readonly Readonly<Record<PeakType, number>>[] = [
   { cone: 0, horn: 0.1, mesa: 0.8, crater: 0.1 }, // Badlands
   { cone: 0.25, horn: 0, mesa: 0, crater: 0.75 }, // Moon
   { cone: 0.4, horn: 0, mesa: 0.5, crater: 0.1 }, // Mire
+  { cone: 0.12, horn: 0, mesa: 0.43, crater: 0.45 }, // Ares IV: mesas and old craters, a few low shields
 ]
 
 const PEAK_TYPES: readonly PeakType[] = ['cone', 'horn', 'mesa', 'crater']

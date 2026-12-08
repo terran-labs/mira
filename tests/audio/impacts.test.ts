@@ -13,7 +13,7 @@ describe('impact sounds', () => {
   it('knows what every world is made of', () => {
     for (const planet of PLANETS) expect(SURFACES, planet.id).toContain(surfaceOf(planet.id))
     // Every world has been given a surface on purpose; none falls through to the default.
-    const named = new Set(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp'])
+    const named = new Set(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp', 'ares'])
     expect(PLANETS.map(p => p.id).filter(id => !named.has(id))).toEqual([])
     expect(surfaceOf('desert')).toBe('sand'); expect(surfaceOf('obsidian')).toBe('glass'); expect(surfaceOf('moon')).toBe('dust')
     expect(surfaceOf('alpine', 10, 80)).toBe('soil'); expect(surfaceOf('alpine', 120, 80)).toBe('snow')

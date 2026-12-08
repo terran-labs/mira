@@ -57,7 +57,7 @@ export interface BanterBots {
   readonly navigator?: Navigator
 }
 
-const LOOKS = ['volcanic', 'desert', 'alpine', 'island', 'icy', 'obsidian', 'badlands', 'lunar', 'swampy']
+const LOOKS = ['volcanic', 'desert', 'alpine', 'island', 'icy', 'obsidian', 'badlands', 'lunar', 'swampy', 'rust-red']
 const FEATURE_PHRASES: Record<string, [string, string]> = {
   vent: ['the lava vent', 'the hot spring'], peak: ['the peak', 'the peak'], summit: ['the summit', 'the summit'],
   shore: ['the lava shore', 'the shore'], 'road-end': ['the end of the road', 'the end of the road'],

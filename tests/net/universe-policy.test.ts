@@ -35,14 +35,14 @@ const volcano = (humans: number, now: number) => observe(planet('volcanic'), now
 const spare = (id = 'spare') => planet('volcanic', id)
 
 describe('universe lifecycle', () => {
-  it('bootstraps exactly the nine recipe anchors in recipe order and never retires an anchor', () => {
+  it('bootstraps exactly one anchor per recipe, in recipe order, and never retires an anchor', () => {
     const planets: UniversePlanet[] = []
     for (const biome of RECIPE_IDS) {
       expect(decideUniverseLifecycle({ planets: [...planets].reverse(), lastCreatedAt: {} }, 0))
         .toEqual({ type: 'create', biome, kind: 'anchor' })
       planets.push(observe(planet(biome), oldEnough))
     }
-    expect(planets).toHaveLength(9)
+    expect(planets).toHaveLength(RECIPE_IDS.length)
     expect(decideUniverseLifecycle({ planets, lastCreatedAt: {} }, oldEnough)).toBeNull()
   })
 
@@ -67,7 +67,7 @@ describe('universe lifecycle', () => {
       .toEqual({ type: 'create', biome: 'volcanic', kind: 'overflow' })
     const full = snapshot(volcano(4, now), desert, ...['a', 'b', 'c'].map(id =>
       observe(spare(id), now, { connectedHumans: 4 })))
-    expect(full.planets).toHaveLength(12)
+    expect(full.planets).toHaveLength(RECIPE_IDS.length + 3)
     expect(decideUniverseLifecycle(full, now)).toEqual({ type: 'create', biome: 'volcanic', kind: 'overflow' })
   })
 

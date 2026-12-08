@@ -104,6 +104,7 @@ const BIOME_GRADE: readonly { tint: RGB; colour: number; light: number }[] = [
   { tint: [1.1, 0.96, 0.86], colour: 0.95, light: 0.95 }, // badlands: red dust
   { tint: [1.0, 1.0, 1.0], colour: 0.55, light: 0.95 },   // moon: grey
   { tint: [0.94, 1.04, 0.92], colour: 0.95, light: 0.86 }, // swamp: damp and mossy
+  { tint: [1.08, 0.94, 0.84], colour: 0.7, light: 0.9 },   // ares: dusted with rust
 ]
 
 const grade = (c: RGB, g: { tint: RGB; colour: number; light: number }): RGB => {

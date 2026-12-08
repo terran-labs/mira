@@ -6,6 +6,8 @@ const FIELDS = [
   [0.55, 0.52], [0.85, 0.40], [0.10, 1.00],
   [0.60, 0.48], [0.06, 1.16], [0.14, 1.05],
   [0.88, 0.36], [0.94, 0.24], [0.52, 0.55],
+  // 9 Ares IV: thin air and no magnetic field to speak of: rare, and faint when it comes.
+  [0.92, 0.26],
 ] as const
 
 /** Shared storm activity. A cycle leaves room on both sides for the whole burst. */

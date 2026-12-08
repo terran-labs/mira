@@ -133,7 +133,8 @@ describe('galaxy layout', () => {
   it('orders the system as its worlds are: molten inside, dry, then wet and living, then frozen; the Moon circles Alpine', () => {
     const places = orbitLayout(recipeBodies, 0)
     const lanes = PLANETS.map((recipe, i) => ({ id: recipe.id, place: places[i] })).filter(l => l.place.parent === undefined).sort((a, b) => a.place.orbit - b.place.orbit).map(l => l.id)
-    expect(lanes).toEqual(['volcanic', 'obsidian', 'desert', 'badlands', 'swamp', 'archipelago', 'alpine', 'ice'])
+    // Ares IV is cold and far out: past Alpine, inside the ice.
+    expect(lanes).toEqual(['volcanic', 'obsidian', 'desert', 'badlands', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
     expect(places[PLANETS.findIndex(r => r.id === 'moon')].parent).toBe(PLANETS.findIndex(r => r.id === 'alpine'))
   })
   it('keeps deterministic lane tilts and reference ellipse shapes', () => {
@@ -149,8 +150,13 @@ describe('galaxy layout', () => {
   })
   it('sizes worlds by their bodies, with moons much smaller than planets', () => {
     const radius = (id: string) => worldRadius(PLANETS.find(recipe => recipe.id === id)!.body!.size)
-    const planets = PLANETS.filter(recipe => !['moon', 'ice'].includes(recipe.id)).map(recipe => radius(recipe.id))
-    for (const moon of ['moon', 'ice']) expect(radius(moon)).toBeLessThan(Math.min(...planets) * 0.7)
+    // Ares IV is a small planet on purpose (about half an ordinary world across): smaller than every other planet, larger than the moons.
+    const planets = PLANETS.filter(recipe => !['moon', 'ice', 'ares'].includes(recipe.id)).map(recipe => radius(recipe.id))
+    for (const moon of ['moon', 'ice']) {
+      expect(radius(moon)).toBeLessThan(Math.min(...planets) * 0.7)
+      expect(radius(moon)).toBeLessThan(radius('ares'))
+    }
+    expect(radius('ares')).toBeLessThan(Math.min(...planets))
     expect(radius('swamp')).toBeGreaterThan(radius('alpine'))
     // Every recipe says what kind of body it is.
     for (const recipe of PLANETS) expect(recipe.body, recipe.id).toBeDefined()

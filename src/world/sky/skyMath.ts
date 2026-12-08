@@ -41,6 +41,11 @@ export interface SkyParams {
   nightBrightness: number
   /** Atmospheric density multiplier (0 vacuum, 1 Earthlike, >1 dense). Defaults to 1. */
   atmosphere?: number
+  /**
+   * 0 to 1: how far the low sun's glow and the twilight keep the cold blue a dusty red-scattering air
+   * really gives them (sky.blueSunset, issue 449), where every other world leans them warm. Defaults to 0.
+   */
+  blueSunset?: number
 }
 
 export const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))
@@ -210,7 +215,7 @@ export function twilightShape(dir: Vec3, sun: Vec3): number {
  */
 const _twDir: Vec3 = [0.9995, 0.03, 0]
 const _twSun: Vec3 = [0.99875, 0.05, 0]
-let _twR0 = NaN, _twR1 = NaN, _twR2 = NaN, _twRay = NaN, _twTurb = NaN, _twMie = NaN, _twG = NaN, _twAtm = NaN
+let _twR0 = NaN, _twR1 = NaN, _twR2 = NaN, _twRay = NaN, _twTurb = NaN, _twMie = NaN, _twG = NaN, _twAtm = NaN, _twBlue = NaN
 const _twCache: RGB = [0, 0, 0]
 export function twilightTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   const rc = p.rayleighColor
@@ -218,7 +223,7 @@ export function twilightTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
   if (
     rc[0] === _twR0 && rc[1] === _twR1 && rc[2] === _twR2 &&
     p.rayleigh === _twRay && p.turbidity === _twTurb &&
-    p.mieCoefficient === _twMie && p.mieDirectionalG === _twG && atm === _twAtm
+    p.mieCoefficient === _twMie && p.mieDirectionalG === _twG && atm === _twAtm && blueShare(p) === _twBlue
   ) {
     out[0] = _twCache[0]; out[1] = _twCache[1]; out[2] = _twCache[2]
     return out
@@ -231,15 +236,25 @@ export function twilightTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
     const raw = Number.isFinite(out[i]) ? out[i] * invRawLum : 0
     out[i] = TWILIGHT_MIX[0] * TWILIGHT_WARM[i] + TWILIGHT_MIX[1] * scatter[i] * invScatterLum + TWILIGHT_MIX[2] * raw
   }
+  // A blue-sunset world's twilight is the cold blue its dust passes forward (sky.blueSunset).
+  const blue = blueShare(p)
+  if (blue > 0) for (let i = 0; i < 3; i++) out[i] += (ICE_BLUE[i] * Math.max(out[0], out[1], out[2]) / ICE_BLUE[2] - out[i]) * blue
   const invM = 1 / Math.max(out[0], out[1], out[2], BETA_EPSILON)
   out[0] *= invM; out[1] *= invM; out[2] *= invM
   _twR0 = rc[0]; _twR1 = rc[1]; _twR2 = rc[2]
-  _twRay = p.rayleigh; _twTurb = p.turbidity; _twMie = p.mieCoefficient; _twG = p.mieDirectionalG; _twAtm = atm
+  _twRay = p.rayleigh; _twTurb = p.turbidity; _twMie = p.mieCoefficient; _twG = p.mieDirectionalG; _twAtm = atm; _twBlue = blue
   _twCache[0] = out[0]; _twCache[1] = out[1]; _twCache[2] = out[2]
   return out
 }
 /** Twilight's share of warm orange, the air's scattering colour and the raw horizon. */
 const TWILIGHT_WARM: RGB = [1.62, 0.89, 0.49]
+/**
+ * The ice blue of a sunset seen through fine red dust (issue 449): the dust scatters red away to the sides
+ * and blue forward, so the glow round a low sun is blue and the rest of the sky stays butterscotch.
+ */
+export const ICE_BLUE: RGB = [0.62, 0.88, 1.45]
+/** A sky's blue-sunset share, 0 to 1 (SkyParams.blueSunset). */
+export const blueShare = (p: SkyParams): number => { const b = Number(p.blueSunset); return b > 0 ? Math.min(1, b) : 0 }
 const TWILIGHT_MIX = [0.5, 0.3, 0.2]
 const _scatter: RGB = [0, 0, 0]
 
@@ -279,20 +294,22 @@ export const SAT_LEAN = 0.85
  * The colour a low sun's glow leans toward, luminance 1: mostly warm orange, then the colour
  * the air scatters, so a violet world's sunrise is rose and a butterscotch one's amber.
  */
-let _glR0 = NaN, _glR1 = NaN, _glR2 = NaN
+let _glR0 = NaN, _glR1 = NaN, _glR2 = NaN, _glBlue = NaN
 const _glCache: RGB = [0, 0, 0]
 export function glowTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
-  const rc = p.rayleighColor
-  if (rc[0] === _glR0 && rc[1] === _glR1 && rc[2] === _glR2) {
+  const rc = p.rayleighColor, blue = blueShare(p)
+  if (rc[0] === _glR0 && rc[1] === _glR1 && rc[2] === _glR2 && blue === _glBlue) {
     out[0] = _glCache[0]; out[1] = _glCache[1]; out[2] = _glCache[2]
     return out
   }
   const scatter = nightTint(p, _scatter)
   const invSl = 1 / Math.max(luminance(scatter), BETA_EPSILON)
   for (let i = 0; i < 3; i++) out[i] = 0.6 * TWILIGHT_WARM[i] + 0.4 * scatter[i] * invSl
+  // On a blue-sunset world the glow leans to ice blue instead: the cold hue is kept, not warmed (sky.blueSunset).
+  if (blue > 0) for (let i = 0; i < 3; i++) out[i] += (ICE_BLUE[i] - out[i]) * blue
   const invL = 1 / Math.max(luminance(out), BETA_EPSILON)
   out[0] *= invL; out[1] *= invL; out[2] *= invL
-  _glR0 = rc[0]; _glR1 = rc[1]; _glR2 = rc[2]
+  _glR0 = rc[0]; _glR1 = rc[1]; _glR2 = rc[2]; _glBlue = blue
   _glCache[0] = out[0]; _glCache[1] = out[1]; _glCache[2] = out[2]
   return out
 }

@@ -25,6 +25,7 @@ const finishes: readonly Finish[] = [
   { face: 'rockDark', trim: 'rockLight', lamp: 0xffba70, polish: 0.13, courseHeight: 0.85, rake: 0.13, patina: 0.76 }, // oxblood stone and cream bedding
   { face: 'groundLight', trim: 'darkRockA', lamp: 0xe3edff, polish: 0.38, courseHeight: 2.8, rake: 0, patina: 0.09 }, // regolith ceramic and graphite
   { face: 'darkRockB', trim: 'groundLight', lamp: 0x83ee97, polish: 0.46, courseHeight: 1.8, rake: -0.35, patina: 0.68 }, // wet bronze and olive deposits
+  { face: 'rockLight', trim: 'darkRockA', lamp: 0x8fd0ff, polish: 0.16, courseHeight: 1.6, rake: 0.2, patina: 0.62 }, // rust sandstone, basalt trim and a cold blue lamp
 ]
 
 export const architectureFinish = (look: number): Finish => finishes[look] ?? finishes[0]

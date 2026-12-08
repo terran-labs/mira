@@ -13,6 +13,8 @@
  * short pattern matters more than famous ratios: chains built only from 3:2, 4:3 and 5:4 that
  * fit these lanes repeat after hundreds of turns and still let seven planets bunch, while this
  * one never has more than six in a quarter of the sky, and that for under 3% of the time.
+ * (That was for eight planets. With Ares IV, issue 449, there are nine: still never more than
+ * six in a quarter of the sky, but for 11% of the time, and five for about half of it.)
  *
  * The phases hold every triple of neighbours at Laplace's angle: the three-body angle that is
  * constant in a chain stays at 180 degrees, as Io, Europa and Ganymede's does (laplaceTriple).
@@ -122,8 +124,12 @@ export function laplaceAngles(turns: readonly number[], phases: readonly number[
  * each over its whole repeat). Keyed by the turns. Every triple's Laplace angle is 180 degrees.
  */
 const KNOWN_PHASES: Readonly<Record<string, readonly number[]>> = {
-  // The nine shipped worlds: eight planets (the Moon goes with Alpine). At most six in a quarter of the sky, for 2.6% of the pattern.
+  // The nine worlds before Ares IV: eight planets (the Moon goes with Alpine). At most six in a quarter of the sky, for 2.6% of the pattern.
   '41,24,16,11,8,6,4,3': laplaceHeld([41, 24, 16, 11, 8, 6, 4, 3], 0.6935, [1, 1, 1, 12, 6, 19]),
+  // The ten shipped worlds since Ares IV (issue 449): nine planets and Alpine's Moon. One more lane is one more
+  // planet to keep apart: at most six of the nine in a quarter of the sky, for 11% of the pattern. A search of
+  // 40,000 sets of phases that hold the Laplace angles found none better.
+  '40,25,17,12,9,7,5,4,3': laplaceHeld([40, 25, 17, 12, 9, 7, 5, 4, 3], 0.3115, [37, 10, 34, 45, 25, 7, 43]),
 }
 
 /**

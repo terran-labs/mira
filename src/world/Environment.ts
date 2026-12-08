@@ -62,7 +62,7 @@ const NIGHT_SKY_DIR_LEN = Math.hypot(0.58, 0.48, -0.66)
 const NIGHT_SKY_DIR_X = 0.58 / NIGHT_SKY_DIR_LEN
 const NIGHT_SKY_DIR_Y = 0.48 / NIGHT_SKY_DIR_LEN
 const NIGHT_SKY_DIR_Z = -0.66 / NIGHT_SKY_DIR_LEN
-/** Polar aurora [horizonRGB, crestRGB] pairs indexed by `terrain.look` (0..8). */
+/** Polar aurora [horizonRGB, crestRGB] pairs indexed by `terrain.look`. */
 const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [number, number, number]][] = [
   [[0.18, 0.96, 0.56], [0.95, 0.24, 0.42]], // 0 volcanic
   [[0.96, 0.72, 0.24], [0.30, 0.48, 0.96]], // 1 desert
@@ -73,6 +73,7 @@ const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [nu
   [[0.20, 0.92, 0.76], [0.94, 0.36, 0.52]], // 6 badlands
   [[0.00, 0.00, 0.00], [0.00, 0.00, 0.00]], // 7 moon
   [[0.22, 0.98, 0.44], [0.16, 0.82, 0.88]], // 8 swamp
+  [[0.34, 0.62, 1.00], [0.62, 0.40, 0.92]], // 9 ares: faint, cold blue to violet
 ]
 
 const LUNAR_STORM_PALETTE = [[0.35, 0.55, 0.83], [0.54, 0.38, 0.74]] as const
@@ -637,7 +638,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let lastShadowFloor = Number.NaN, cachedSinShadowFloor = 0
   // Cache SkyParams-only and (sun, SkyParams) atmospheric scattering outputs so steady-hour frames
   // skip ~10 full skyRadiance / Preetham evaluations + exp/pow calls while staying bit-identical.
-  let spRC0 = NaN, spRC1 = NaN, spRC2 = NaN, spR = NaN, spT = NaN, spMC = NaN, spMG = NaN, spNB = NaN, spAt = NaN
+  let spRC0 = NaN, spRC1 = NaN, spRC2 = NaN, spR = NaN, spT = NaN, spMC = NaN, spMG = NaN, spNB = NaN, spAt = NaN, spBlue = NaN
   let sunC0 = NaN, sunC1 = NaN, sunC2 = NaN
   let midFlatValid = false
   let sunlightValid = false
@@ -776,11 +777,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const spSame =
       sp.rayleighColor[0] === spRC0 && sp.rayleighColor[1] === spRC1 && sp.rayleighColor[2] === spRC2 &&
       sp.rayleigh === spR && sp.turbidity === spT && sp.mieCoefficient === spMC &&
-      sp.mieDirectionalG === spMG && sp.nightBrightness === spNB && curAtmo === spAt
+      sp.mieDirectionalG === spMG && sp.nightBrightness === spNB && curAtmo === spAt && (sp.blueSunset ?? 0) === spBlue
     if (!spSame) {
       spRC0 = sp.rayleighColor[0]; spRC1 = sp.rayleighColor[1]; spRC2 = sp.rayleighColor[2]
       spR = sp.rayleigh; spT = sp.turbidity; spMC = sp.mieCoefficient
-      spMG = sp.mieDirectionalG; spNB = sp.nightBrightness; spAt = curAtmo
+      spMG = sp.mieDirectionalG; spNB = sp.nightBrightness; spAt = curAtmo; spBlue = sp.blueSunset ?? 0
       betaR(sp, cachedBetaR)
       sky.betaR.value.set(cachedBetaR[0], cachedBetaR[1], cachedBetaR[2])
       betaM(sp, cachedBetaM)
