@@ -43,17 +43,17 @@ export function createCaveRock(look: TerrainMaterial): CaveRock {
   const inside = float(1).sub(skin).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
-  // Guard ground vs rock groundColour evaluations (2 inline copies instead of 4) so cavern interiors
-  // (skin=0) and outer skirts (inside=0) skip the unused terrain noise graph while halving WGSL size.
+  // Call the shared groundColour WGSL helper (one function body instead of two inline copies) while
+  // guarding cavern interiors (skin=0) and outer skirts (inside=0) to skip unused evaluations.
   material.colorNode = Fn(() => {
     const ny = normalGeometry.y.toVar()
     const groundCol = vec3(0).toVar()
     If(inside.lessThan(0.999), () => {
-      groundCol.assign(look.groundColour(p, ny, volcanic))
+      groundCol.assign(look.groundColourShared(p, ny, volcanic, false))
     })
     const rockCol = vec3(0).toVar()
     If(inside.greaterThan(0.001), () => {
-      rockCol.assign(look.groundColour(p, ny, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, inside)))
+      rockCol.assign(look.groundColourShared(p, ny, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, inside)))
     })
     const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, inside)))
     return blended.mul(light)

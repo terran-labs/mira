@@ -20,7 +20,7 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
@@ -505,15 +505,12 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
             out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)))
           } else {
           const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
-          // Below bankTop (~80% of foggy terrain) or with unifiedFog on, summit fade is 0: skip Hermite.
+          // Below bankTop (~80% of foggy terrain) or with unifiedFog on, summit fade is 0.
           If(y.lessThanEqual(bankTop).or(unifiedFogOn.greaterThan(0.5)), () => {
             out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)))
           }).Else(() => {
-            const st = y.sub(bankTop).mul(invSummitSpan).toVar() as N
-            If(st.lessThan(1.0), () => {
-              const summit = st.mul(st).mul(float(3).sub(st.mul(2)))
-              out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
-            })
+            const keep = float(1).sub(smoothstep(0, 1, y.sub(bankTop).mul(invSummitSpan)))
+            out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(keep))
           })
           }
         })

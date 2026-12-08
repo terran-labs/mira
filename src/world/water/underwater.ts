@@ -105,15 +105,6 @@ export function airFogOf(fogNode: unknown): unknown {
   return fogNode && typeof fogNode === 'object' ? airUnder.get(fogNode) ?? fogNode : fogNode
 }
 
-const hermiteNode = (x: N, lo: number, invSpan: number): T.Node<'float'> => {
-  const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
-  return s.mul(s).mul(float(3).sub(s.mul(2)))
-}
-const invHermiteNode = (x: N, hi: number, invSpan: number): T.Node<'float'> => {
-  const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
-  return s.mul(s).mul(float(3).sub(s.mul(2)))
-}
-
 const MIRE_JADE_V = vec3(...MIRE_JADE)
 const MIRE_OLIVE_V = vec3(...MIRE_OLIVE)
 const MIRE_AMBER_V = vec3(...MIRE_AMBER)
@@ -142,14 +133,11 @@ const causticPatternFn = Fn(([proj, sunDisp, tNow]: [N, N, N]) => {
   // |sunDisp| <= 0.09 bounds |s2 - s| <= 0.514, so |s| >= 0.92 guarantees both lines and lines2 are 0.
   const absS = s.abs().toVar()
   If(absS.lessThan(0.92), () => {
-    const lines = float(0).toVar()
-    If(absS.lessThan(0.4), () => { lines.assign(invHermiteNode(absS, 0.4, 2.5)) })
+    const lines = float(1).sub(smoothstep(0, 0.4, absS)).toVar()
     const shift = r.add(sunDisp).toVar()
     const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
     const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
-    const absS2 = s2.abs().toVar()
-    const lines2 = float(0).toVar()
-    If(absS2.lessThan(0.4), () => { lines2.assign(invHermiteNode(absS2, 0.4, 2.5)) })
+    const lines2 = float(1).sub(smoothstep(0, 0.4, s2.abs())).toVar()
     If(lines.greaterThan(0.001).or(lines2.greaterThan(0.001)), () => {
       const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
       const mainSq = lines.mul(lines).toVar()
@@ -169,21 +157,14 @@ const mireBiofilmFn = Fn(([p, up, below, tNow]: [N, N, N, N]) => {
     const fine = sin(p.x.mul(0.71).add(p.z.mul(0.37))).mul(sin(p.z.mul(0.83).sub(p.x.mul(0.29))))
     const matIn = a.mul(0.72).add(fine.mul(0.28)).add(0.22).toVar()
     If(matIn.greaterThan(0.08), () => {
-      const mats = float(1).toVar()
-      If(matIn.lessThan(0.62), () => { mats.assign(hermiteNode(matIn, 0.08, 1 / 0.54)) })
+      const mats = smoothstep(0.08, 0.62, matIn)
       const breath = sin(tNow.mul(0.17).add(p.x.mul(0.043)).add(p.z.mul(0.031))).mul(0.18).add(0.82)
       const warm = sin(p.x.mul(0.057).sub(p.z.mul(0.049))).mul(0.5).add(0.5).mul(0.45)
-      const upH = float(1).toVar()
-      If(up.lessThan(0.6), () => { upH.assign(hermiteNode(up, 0.15, 1 / 0.45)) })
+      const upH = smoothstep(0.15, 0.6, up)
       glow.assign(mix(MIRE_JADE_V, MIRE_AMBER_V, warm).mul(mats.mul(breath).mul(upH).mul(BIOFILM_LEVEL)))
     })
   }).ElseIf(up.lessThan(-0.15).and(below.greaterThan(4)), () => {
-    const negUp = up.negate().toVar()
-    const downH = float(1).toVar()
-    If(negUp.lessThan(0.6), () => { downH.assign(hermiteNode(negUp, 0.15, 1 / 0.45)) })
-    const belH = float(1).toVar()
-    If(below.lessThan(22), () => { belH.assign(hermiteNode(below, 4, 1 / 18)) })
-    glow.assign(MIRE_BOUNCE_V.mul(downH.mul(belH).mul(BOUNCE_LEVEL)))
+    glow.assign(MIRE_BOUNCE_V.mul(smoothstep(0.15, 0.6, up.negate()).mul(smoothstep(4, 22, below)).mul(BOUNCE_LEVEL)))
   })
   return glow
 }, { p: 'vec3', up: 'float', below: 'float', tNow: 'float', return: 'vec3' })
@@ -198,10 +179,8 @@ const algalBandFn = Fn(([depth]: [N]) => {
       const d2 = d.mul(d).toVar()
       If(d2.lessThan(12.0), () => { sum.addAssign(exp(d2.negate())) })
     }
-    const fLo = float(1).toVar()
-    If(depth.lessThan(ALGAL_FROM + 4), () => { fLo.assign(hermiteNode(depth, ALGAL_FROM, 0.25)) })
-    const fHi = float(1).toVar()
-    If(depth.greaterThan(ALGAL_TO - 6), () => { fHi.assign(invHermiteNode(depth, ALGAL_TO, 1 / 6)) })
+    const fLo = smoothstep(ALGAL_FROM, ALGAL_FROM + 4, depth)
+    const fHi = float(1).sub(smoothstep(ALGAL_TO - 6, ALGAL_TO, depth))
     b.assign(sum.min(1).mul(fLo).mul(fHi))
   })
   return b
@@ -229,9 +208,7 @@ const mireVentWispFn = Fn(([vent, camPos, view, waterDist, flatView, invFlatSq, 
         const offSq = off.dot(off).toVar()
         const rSq = radius.mul(radius).toVar()
         If(offSq.lessThan(rSq.mul(12)), () => {
-          const hFade = float(1).toVar()
-          If(height.lessThan(1.5), () => { hFade.assign(hermiteNode(height, 0, 1 / 1.5)) })
-            .ElseIf(height.greaterThan(VENT_HEIGHT * 0.45), () => { hFade.assign(invHermiteNode(height, VENT_HEIGHT, 1 / (VENT_HEIGHT * 0.55))) })
+          const hFade = smoothstep(0, 1.5, height).mul(float(1).sub(smoothstep(VENT_HEIGHT * 0.45, VENT_HEIGHT, height)))
           const wisp = exp(offSq.div(rSq).negate()).mul(hFade)
           out.assign(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL))
         })
@@ -256,9 +233,7 @@ const mireWaterGlowFn = Fn(([camPos, view, waterDist, cLevel, kept, extinction, 
       const inMist = waterDist.min(float(MIST_HEIGHT).div(view.y.abs().max(0.12))).toVar()
       const amount = float(1).sub(exp(inMist.mul(-1 / (MIST_FALLOFF * 3))))
       const far = exp(waterDist.sub(inMist.mul(0.5)).mul(extinction).negate())
-      const edH = float(1).toVar()
-      If(endDepth.lessThan(20), () => { edH.assign(hermiteNode(endDepth, 8, 1 / 12)) })
-      glow.addAssign(MIRE_MIST_V.mul(amount.mul(far).mul(edH).mul(MIST_LEVEL)))
+      glow.addAssign(MIRE_MIST_V.mul(amount.mul(far).mul(smoothstep(8, 20, endDepth)).mul(MIST_LEVEL)))
     })
   })
   If(view.y.greaterThan(0.02), () => {
@@ -267,9 +242,7 @@ const mireWaterGlowFn = Fn(([camPos, view, waterDist, cLevel, kept, extinction, 
       const at = camPos.xz.add(view.xz.mul(toSurface)).toVar()
       const mottle = sin(at.x.mul(0.21).add(tNow.mul(0.08))).mul(sin(at.y.mul(0.17).sub(tNow.mul(0.06)))).mul(0.4)
         .add(sin(at.x.mul(0.57).sub(at.y.mul(0.43)).add(tNow.mul(0.05))).mul(0.15)).add(0.55)
-      const vyS = float(1).toVar()
-      If(view.y.lessThan(0.3), () => { vyS.assign(hermiteNode(view.y, 0.02, 1 / 0.28)) })
-      glow.addAssign(MIRE_SHEEN_V.mul(mottle.mul(exp(toSurface.min(waterDist).mul(extinction).negate())).mul(vyS).mul(UNDERSIDE_LEVEL)))
+      glow.addAssign(MIRE_SHEEN_V.mul(mottle.mul(exp(toSurface.min(waterDist).mul(extinction).negate())).mul(smoothstep(0.02, 0.3, view.y)).mul(UNDERSIDE_LEVEL)))
     })
   })
   return glow
@@ -282,11 +255,7 @@ const lavaMediumFn = Fn(([camPos, view, tint, lit, kept, tNow]: [N, N, N, N, N, 
   const cell = c1.mul(0.5).add(0.5)
   const kp = camPos.add(view.mul(2)).mul(1.85).add(vec3(tNow.mul(0.7), tNow.mul(-1.15), 0)).toVar()
   const k1 = sin(kp.x.add(sin(kp.z.mul(0.91).sub(kp.y.mul(0.67))))).mul(sin(kp.y.mul(0.79).add(sin(kp.x.mul(0.63).add(kp.z.mul(0.71))))))
-  const crustN = k1.mul(0.5).add(0.5).toVar()
-  const crust = float(0).toVar()
-  If(crustN.greaterThan(0.62), () => {
-    If(crustN.lessThan(0.75), () => { crust.assign(hermiteNode(crustN, 0.62, 1 / 0.13)) }).Else(() => { crust.assign(1) })
-  })
+  const crust = smoothstep(0.62, 0.75, k1.mul(0.5).add(0.5))
   const upward = view.y.mul(0.5).add(0.5)
   const glow = tint.mul(mix(float(0.55), float(1.5), upward)).mul(cell.mul(0.9).add(0.4)).mul(float(1).sub(crust.mul(0.75)))
   return mix(glow, lit.add(tint.mul(0.25)), kept)
@@ -383,14 +352,6 @@ export class Underwater {
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
       const below = causticLevel.sub(p.y).toVar()
       const lit = vec3(output.rgb).toVar()
-      const hermite = (x: N, lo: number, invSpan: number): T.Node<'float'> => {
-        const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
-        return s.mul(s).mul(float(3).sub(s.mul(2)))
-      }
-      const invHermite = (x: N, hi: number, invSpan: number): T.Node<'float'> => {
-        const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
-        return s.mul(s).mul(float(3).sub(s.mul(2)))
-      }
       const receivesBedLight = !waterSurfaceMaterials.has(mat)
         && !mat.isSpriteNodeMaterial && !mat.isMeshBasicNodeMaterial && !mat.isPointsNodeMaterial
         && mat.blending !== T.AdditiveBlending
@@ -404,29 +365,25 @@ export class Underwater {
           // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
           If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)), () => {
             // The focus is lost with depth (waterEffectsMath.ts causticDepthFade): exactly none by CAUSTIC_FADE_TO.
-            // Guard shallow smoothstep (division), deep fade, and far distance sqrt + Hermite to their active bands.
-            const near = exp(below.mul(-0.07)).toVar()
-            const depthTop = mix(causticDepth.x, causticDepth.y, here).toVar()
-            If(below.lessThan(depthTop), () => {
-              near.mulAssign(smoothstep(0.05, depthTop, below))
-            })
-            If(below.greaterThan(CAUSTIC_FADE_FROM), () => {
-              near.mulAssign(invHermite(below, CAUSTIC_FADE_TO, 1 / (CAUSTIC_FADE_TO - CAUSTIC_FADE_FROM)))
-            })
+            const depthTop = mix(causticDepth.x, causticDepth.y, here)
+            const near = exp(below.mul(-0.07))
+              .mul(smoothstep(0.05, depthTop, below))
+              .mul(float(1).sub(smoothstep(CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, below)))
+              .toVar()
             If(distSq.greaterThan(1600), () => {
-              near.mulAssign(invHermite(distSq.sqrt(), 160, 1 / 120))
+              near.mulAssign(float(1).sub(smoothstep(40, 160, distSq.sqrt())))
             })
             const nearGain = near.mul(causticGain).toVar()
             If(nearGain.greaterThan(0.002), () => {
               const flatN = dpx.cross(dpy).toVar()
               const nLen2 = max(flatN.dot(flatN), 1e-10).toVar()
               const ny2 = flatN.y.mul(flatN.y).toVar()
-              // ny <= 0.12 (ny^2 <= 0.0144 * nLen2): vertical wall skips inverseSqrt, Hermite, and all 10 caustic sin()s.
-              // ny >= 0.55 (ny^2 >= 0.3025 * nLen2, >75% of seabed floors): upFace == 1, skipping inverseSqrt and Hermite.
+              // ny <= 0.12 (ny^2 <= 0.0144 * nLen2): vertical wall skips inverseSqrt, smoothstep, and all 10 caustic sin()s.
+              // ny >= 0.55 (ny^2 >= 0.3025 * nLen2, >75% of seabed floors): upFace == 1, skipping inverseSqrt.
               If(ny2.greaterThan(nLen2.mul(0.0144)), () => {
                 const upFace = float(1).toVar()
                 If(ny2.lessThan(nLen2.mul(0.3025)), () => {
-                  upFace.assign(hermite(flatN.y.abs().mul(inverseSqrt(nLen2)), 0.12, 1 / 0.43))
+                  upFace.assign(smoothstep(0.12, 0.55, flatN.y.abs().mul(inverseSqrt(nLen2))))
                 })
                 const proj = p.xz.sub(causticSunShift.mul(below))
                 const delta = causticPatternFn(proj, causticSunDisp, time)
@@ -454,10 +411,8 @@ export class Underwater {
             // Which way the surface faces: the derivative normal, turned toward the lens.
             const toward = flat.dot(cameraPosition.sub(p))
             const up: N = flat.y.mul(inverseSqrt(max(flat.dot(flat), 1e-12))).mul(select(toward.lessThan(0), float(-1), float(1))).toVar()
-            const deep = float(1).toVar()
-            If(below.lessThan(6), () => { deep.assign(hermite(below, 1, 0.2)) })
             const glow = mireBiofilmFn(p, up, below, time)
-            lit.addAssign(glow.mul(mire.mul(deep).mul(here)))
+            lit.addAssign(glow.mul(mire.mul(smoothstep(1, 6, below)).mul(here)))
           })
         })
       }
@@ -514,11 +469,7 @@ export class Underwater {
         // Beyond the surface, the sky and the peaks share the same overhead window.
         const window = float(1).toVar()
         If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
-          const vyH = float(0).toVar()
-          If(view.y.greaterThan(0.45), () => { vyH.assign(hermite(view.y, 0.45, 1 / 0.27)) })
-          const apH = float(1).toVar()
-          If(airPath.lessThan(12), () => { apH.assign(hermite(airPath, 0, 1 / 12)) })
-          window.assign(mix(float(1), vyH, apH))
+          window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
         })
         const kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
         const water = vec3(0).toVar()
@@ -533,9 +484,8 @@ export class Underwater {
           If(causticGain.greaterThan(0.001), () => {
             shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
           })
-          // The last tenth of a submerged ridge dissolves over a visibility length; kept >= 0.1 skips Hermite.
-          const residual = float(kept).toVar()
-          If(kept.lessThan(0.1), () => { residual.assign(kept.mul(hermite(kept, 0, 10))) })
+          // The last tenth of a submerged ridge dissolves over a visibility length.
+          const residual = kept.mul(smoothstep(0, 0.1, kept))
           water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
           // The Mire by night: the water's own light along the sight line.
           If(mire.greaterThan(0.001), () => {

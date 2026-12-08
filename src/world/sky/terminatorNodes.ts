@@ -17,19 +17,12 @@
 import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
   Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, positionWorld, renderGroup, select, sin,
-  sqrt, uniform, uniformArray, vec3, vec4,
+  smoothstep, sqrt, uniform, uniformArray, vec3, vec4,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 
 type N = any // TSL node
-
-const hermite = (x: N, e0: number, invSpan: number): Node<'float'> => {
-  const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
-  return t.mul(t).mul(float(3).sub(t.mul(2)))
-}
-const invHermite = (x: N, e1: number, invSpan: number): Node<'float'> =>
-  float(1).sub(hermite(x, e1, invSpan))
 
 const live = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 const frameValue = new Vector4(), sunValue = new Vector3(0, 1, 0), nightValue = new Vector3(0, -1, 0)
@@ -68,24 +61,15 @@ const sunKeys: N = (uniformArray(keyValues, 'vec3') as N).setGroup(renderGroup).
 /** True while sky.orbitalTerminator is on (and sky.planetaryAtmo with it). */
 export const terminatorOn: N = terminatorU.frame.w.greaterThan(0.5)
 
-/** terminator.softenedHeight: skip Hermite and mix for |h| <= 0.2 and |h| >= 0.5. */
+/** terminator.softenedHeight via native WGSL smoothstep (branchless, exact match). */
 const softenedFn = Fn(([hv, invSoft]: [N, N]) => {
-  const out = float(hv).toVar()
-  const ah = abs(hv).toVar()
-  If(ah.lessThan(0.5), () => {
-    If(ah.lessThanEqual(0.2), () => { out.assign(hv.mul(invSoft)) })
-      .Else(() => { out.assign(hv.mul(mix(invSoft as N, float(1) as N, hermite(ah, 0.2, 1 / 0.3) as N))) })
-  })
-  return out
+  return hv.mul(mix(invSoft as N, float(1) as N, smoothstep(0.2, 0.5, abs(hv))))
 }, { hv: 'float', invSoft: 'float', return: 'float' })
 const softened = (h: N): N => softenedFn(h, terminatorU.shape.x)
 
-/** terminator.nearWeight against the camera's own sun height: skip Hermite beyond NEAR_BAND. */
+/** terminator.nearWeight against the camera's own sun height via native WGSL smoothstep. */
 const nearFn = Fn(([hv, camSunY]: [N, N]) => {
-  const out = float(0).toVar()
-  const dh = abs(hv.sub(camSunY)).toVar()
-  If(dh.lessThan(NEAR_BAND), () => { out.assign(invHermite(dh, 0, 1 / NEAR_BAND)) })
-  return out
+  return float(1).sub(smoothstep(0, NEAR_BAND, abs(hv.sub(camSunY))))
 }, { hv: 'float', camSunY: 'float', return: 'float' })
 const near = (h: N): N => nearFn(h, terminatorU.shape.y)
 
@@ -139,8 +123,7 @@ export function lightAt(h: N): N {
       out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
     }).Else(() => {
       If(hs.lessThan(MOON_RISE), () => {
-        If(hs.lessThanEqual(-0.2), () => { out.assign(terminatorU.nightLight) })
-          .Else(() => { out.assign(terminatorU.nightLight.mul(invHermite(hs, -0.2, 1 / (MOON_RISE + 0.2)))) })
+        out.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, MOON_RISE, hs))))
       })
     })
     return mix(out, terminatorU.camLight, near(height))
@@ -149,14 +132,11 @@ export function lightAt(h: N): N {
 
 const ambientScaleFn = Fn(([height, k, invSoft, camSunY]: [N, N, N, N]) => {
   const hs = softenedFn(height, invSoft).toVar()
-  const lum = float(0).toVar()
-  If(hs.lessThan(AMBIENT_HEIGHTS[1]), () => {
-    If(hs.lessThanEqual(-0.2), () => { lum.assign(k.x) })
-      .Else(() => { lum.assign(mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2)))) })
-  }).Else(() => {
-    If(hs.greaterThanEqual(0.45), () => { lum.assign(k.z) })
-      .Else(() => { lum.assign(mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1])))) })
-  })
+  const lum = select(
+    hs.lessThan(AMBIENT_HEIGHTS[1]),
+    mix(k.x, k.y, smoothstep(-0.2, AMBIENT_HEIGHTS[1], hs)),
+    mix(k.y, k.z, smoothstep(AMBIENT_HEIGHTS[1], 0.45, hs)),
+  )
   return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), nearFn(height, camSunY))
 }, { height: 'float', k: 'vec4', invSoft: 'float', camSunY: 'float', return: 'float' })
 
@@ -165,16 +145,8 @@ export function ambientScaleAt(h: N): N {
   return ambientScaleFn(h, terminatorU.ambient, terminatorU.shape.x, terminatorU.shape.y)
 }
 
-/** terminator.nightAt as nodes: skip Hermite across full day (hs >= 0) and full night (hs <= -0.2). */
-export const nightAtNode = (h: N): N => Fn(([hv]: [N]) => {
-  const out = float(0).toVar()
-  const hs = softened(hv).toVar()
-  If(hs.lessThan(0), () => {
-    If(hs.lessThanEqual(-0.2), () => { out.assign(1) })
-      .Else(() => { out.assign(invHermite(hs, -0.2, 5)) })
-  })
-  return out
-})(h)
+/** terminator.nightAt as nodes via native WGSL smoothstep. */
+export const nightAtNode = (h: N): N => float(1).sub(smoothstep(-0.2, 0, softened(h)))
 
 /** True where a place's direct light is the sun's (terminator.sunLit). */
 export const sunLitNode = (h: N): N => softened(h).greaterThan(SUN_SET_HEIGHT)
@@ -203,7 +175,7 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
       if (fullNightMoon !== undefined) {
         const hs = softened(hv).toVar()
         If(hs.lessThanEqual(SUN_SET_HEIGHT), () => {
-          remote.mulAssign(mix(float(1), fullNightMoon, invHermite(hs, -0.2, 5)))
+          remote.mulAssign(mix(float(1), fullNightMoon, float(1).sub(smoothstep(-0.2, 0, hs))))
         })
       }
       out.assign(mix(remote, sunlight, near(hv)))
@@ -270,14 +242,8 @@ export function shadowTrust(world: N): N {
     If(terminatorOn, () => {
       const delta = world.xz.sub(terminatorU.frame.xy).toVar()
       const invR = terminatorU.frame.z
-      const a2 = dot(delta, delta).mul(invR.mul(invR)).toVar()
-      If(a2.greaterThan(0.04), () => {
-        If(a2.lessThan(0.2), () => {
-          out.assign(invHermite(a2, 0.04, 1 / 0.16))
-        }).Else(() => {
-          out.assign(0)
-        })
-      })
+      const a2 = dot(delta, delta).mul(invR.mul(invR))
+      out.assign(float(1).sub(smoothstep(0.04, 0.2, a2)))
     })
     return out
   })()

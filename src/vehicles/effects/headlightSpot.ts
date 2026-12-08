@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, exp, float, mix, positionWorld, renderGroup, uniform } from 'three/tsl'
+import { Fn, If, exp, float, mix, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterSight } from '../../world/water/sight'
 
@@ -13,24 +13,15 @@ const extinction = uniform(0).setGroup(renderGroup).onRenderUpdate(() => waterSi
 /** Keep the first few metres at the original power. Farther out, a grazing bed loses
  * one power of distance to the lamp and another to the angle of incidence. */
 export function grazingGain(distance: T.Node<'float'>, scale: T.Node<'float'>) {
-  const t = distance.sub(3).mul(1 / 9).clamp(0, 1).toVar()
-  return mix(float(1), scale, t.mul(t).mul(float(3).sub(t.mul(2)))).pow2()
+  return mix(float(1), scale, smoothstep(3, 12, distance)).pow2()
 }
 
 const headlightWaterAttenFn = Fn(([lc, lightVec, range, worldY, camWater, ext]: [T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>]) => {
   const out = lc.toVar()
-  // Outside the spotlight cone or reach (~95% of underwater fragments), lc is zero: skip length(), exp(), and 3 Hermites.
+  // Outside the spotlight cone or reach (~95% of underwater fragments), lc is zero: skip length(), exp(), and smoothsteps.
   If(range.x.greaterThan(1).and(lc.x.add(lc.y).add(lc.z).greaterThan(1e-6)), () => {
     const d = lightVec.length().toVar()
-    const far = float(0).toVar()
-    If(d.greaterThan(3), () => {
-      If(d.lessThan(12), () => {
-        const farT = d.sub(3).mul(1 / 9).toVar()
-        far.assign(farT.mul(farT).mul(float(3).sub(farT.mul(2))))
-      }).Else(() => {
-        far.assign(1)
-      })
-    })
+    const far = smoothstep(3, 12, d).toVar()
     // Re-aiming wet spots picks up the underwater source gain. Reserve that gain
     // for the extended beam so the ground immediately in front keeps its exposure.
     const throwGain = mix(float(1), range.x, far).pow2().mul(mix(range.z.reciprocal(), float(1), far))
@@ -41,21 +32,8 @@ const headlightWaterAttenFn = Fn(([lc, lightVec, range, worldY, camWater, ext]: 
       const extraPath = d.mul(float(1).sub(range.x.reciprocal())).mul(far)
       transmission.assign(exp(extraPath.mul(ext).mul(camWater).min(3)))
     })
-    const belowGap = range.y.sub(worldY).toVar()
-    const below = float(0).toVar()
-    If(belowGap.greaterThan(0), () => {
-      If(belowGap.lessThan(0.5), () => {
-        const belowT = belowGap.mul(2).toVar()
-        below.assign(belowT.mul(belowT).mul(float(3).sub(belowT.mul(2))))
-      }).Else(() => {
-        below.assign(1)
-      })
-    })
-    const depthMix = float(1).toVar()
-    If(range.x.lessThan(1.25), () => {
-      const depthMixT = range.x.sub(1).mul(4).toVar()
-      depthMix.assign(depthMixT.mul(depthMixT).mul(float(3).sub(depthMixT.mul(2))))
-    })
+    const below = smoothstep(0, 0.5, range.y.sub(worldY))
+    const depthMix = smoothstep(1, 1.25, range.x)
     out.mulAssign(throwGain.mul(transmission).mul(mix(float(1), below, depthMix)))
   })
   return out

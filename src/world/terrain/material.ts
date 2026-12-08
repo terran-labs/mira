@@ -382,6 +382,8 @@ export interface TerrainMaterial {
   /** Update the rolling high-resolution RoadField around the active camera position. */
   updateRoadCamera(camX: number, camZ: number): void
   groundColour(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly?: boolean): GroundNode
+  /** Shared WGSL function variant for materials that sample both ground and rock modes (e.g. cave-rock). */
+  groundColourShared(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly: boolean): GroundNode
   /**
    * The ground's colour and roughness at a point that is not one of its own pixels (a plant's
    * root, issue #330), from one evaluation of the ground. The roughness is the natural ground's:
@@ -577,7 +579,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const accentMode = uniform(new THREE.Vector3(0, 0, 0))
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ground = (at: any, normalY: any, rockMask: any, rockOnly = false) => {
+  const ground = (at: any, normalY: any, rockMask: any, rockOnly: boolean | GroundNode = false) => {
+    const isDynamicRock = typeof rockOnly !== 'boolean'
     const slow = at === p ? terrainSlow : slowNoise(at).toVar()
     const huge = slow.x
     const big = at === p ? terrainMidSlow.x : mx_noise_float(at.mul(0.012)).toVar()
@@ -588,41 +591,46 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Soil to cliff rock: the slope band widens about its old midpoint (0.27) and its edge wanders
     // with four octaves, so rock comes in as tongues and patches, not a contour line. The extra
     // wander needs some slope, so level ground never grows rock.
-    const cliff = (rockOnly ? float(1) : Fn(() => {
-      const c = float(0).toVar()
-      const wSlope = float(0).toVar()
-      If(slope.greaterThan(0.02), () => {
-        const sh = float(1).toVar()
-        If(slope.lessThan(0.12), () => { sh.assign(hermite(slope, 0.02, 10)) })
-        wSlope.assign(huge.mul(0.05).add(big.mul(0.07)).add(grit.mul(0.035)).mul(uBlend).mul(sh))
-      })
-      const x = slope.add(mid.mul(uBlend.mul(0.07).add(0.05))).add(wSlope).toVar()
-      If(x.greaterThan(uBlendParams.x), () => {
-        If(x.lessThan(uBlendHi.x), () => { c.assign(hermite(x, uBlendParams.x, uBlendParams.y)) })
-          .Else(() => { c.assign(1) })
-      })
-      return c
-    })()).toVar()
+    const computeCliff = () => {
+      const sh = smoothstep(0.02, 0.12, slope)
+      const wSlope = huge.mul(0.05).add(big.mul(0.07)).add(grit.mul(0.035)).mul(uBlend).mul(sh)
+      const x = slope.add(mid.mul(uBlend.mul(0.07).add(0.05))).add(wSlope)
+      return smoothstep(uBlendParams.x, uBlendHi.x, x)
+    }
+    const cliff = (rockOnly === true
+      ? float(1)
+      : isDynamicRock
+        ? Fn(() => {
+          const c = float(1).toVar()
+          If((rockOnly as GroundNode).lessThan(0.5), () => { c.assign(computeCliff()) })
+          return c
+        })()
+        : computeCliff()
+    ).toVar()
     let col: GroundNode
-    if (rockOnly) {
+    if (rockOnly === true) {
       const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
       col = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
     } else {
-      const soil = mix(pal.groundDark, pal.groundLight, hermite(huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)), -1.1, 1 / 2.2))
-      // Skip cliff strata sin(), rock mix, and scree talus on ~75% of terrain pixels (flat/gentle ground).
+      // Skip cliff strata sin(), rock mix, and scree talus on ~75% of terrain pixels (flat/gentle ground),
+      // and skip soil blend when rockOnly is dynamically 1 (cave-rock interiors).
       col = Fn(() => {
-        const soilCol = soil.toVar()
-        const out = vec3(soilCol).toVar()
+        const out = vec3(0).toVar()
         const c = cliff.toVar()
+        const soilCol = vec3(0).toVar()
+        If(c.lessThan(0.999), () => {
+          soilCol.assign(mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)))))
+          out.assign(soilCol)
+        })
         If(c.greaterThan(0.001), () => {
           const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
           const rock = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35)).toVar()
-          const rockMix = mix(soilCol, rock, c).toVar()
+          const rockMix = select(c.greaterThanEqual(0.999), rock, mix(soilCol, rock, c)).toVar()
           out.assign(rockMix)
           // Scree and talus only live in the cliff-foot transition band (0 < cliff < 1).
           const screeAmt = c.mul(float(1).sub(c)).mul(4).mul(uScree).mul(0.7).toVar()
           If(screeAmt.greaterThan(0.001), () => {
-            const stones = hermite(grit.add(mid.mul(0.6)), -0.6, 1 / 1.3)
+            const stones = smoothstep(-0.6, 0.7, grit.add(mid.mul(0.6)))
             const talus = mix(soilCol.mul(0.88), rock.mul(1.1), stones)
             out.assign(mix(rockMix, talus, screeAmt))
           })
@@ -639,10 +647,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const amt = float(0).toVar()
       const rm = rockMask.toVar()
       If(rm.greaterThan(0.0001), () => {
-        const basalt = mix(pal.darkRockA, pal.darkRockB, hermite(big.mul(0.7).add(mid.mul(0.3)), -0.8, 1 / 1.6))
+        const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
         // The basalt mask is one value per 4 m vertex: break its border up where it is neither 0 nor 1.
         const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
-        const clamped = basaltEdge.mul(float(0.5).add(hermite(slope, 0.03, 1 / 0.17).mul(0.4))).clamp(0, 1).toVar()
+        const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1).toVar()
         c.assign(mix(baseC, basalt, clamped))
         amt.assign(clamped)
       })
@@ -652,24 +660,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const rockAmount = basaltRes.w
 
     // Shore to inland ground: a taller band whose top edge drifts by metres, so the beach ends in
-    // tongues and patches of strand, not along one height. Guard Hermite + vec3 mix on inland terrain.
+    // tongues and patches of strand, not along one height. Guard mix on inland terrain.
     const preShore = col
     col = Fn(() => {
       const out = vec3(preShore).toVar()
-      if (rockOnly) {
+      const rockShore = () => {
         const dy = at.y.sub(sea).toVar()
         If(dy.lessThan(5.0), () => {
-          const sa = float(0.4).toVar()
-          If(dy.greaterThan(0), () => { sa.assign(invHermite(dy, 0, 0.2).mul(0.4)) })
-          out.assign(mix(out, pal.shore, sa))
+          out.assign(mix(out, pal.shore, float(1).sub(smoothstep(0, 5, dy)).mul(0.4)))
         })
-      } else {
+      }
+      const groundShore = () => {
         const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
         If(strand.lessThan(uBlendHi.y), () => {
-          const sa = float(0.9).toVar()
-          If(strand.greaterThan(uBlendParams.z), () => { sa.assign(invHermite(strand, uBlendParams.z, uBlendParams.w).mul(0.9)) })
-          out.assign(mix(out, pal.shore, sa))
+          out.assign(mix(out, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
         })
+      }
+      if (rockOnly === true) {
+        rockShore()
+      } else if (isDynamicRock) {
+        If((rockOnly as GroundNode).greaterThan(0.5), rockShore).Else(groundShore)
+      } else {
+        groundShore()
       }
       return out
     })()
@@ -685,22 +697,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const baseC = vec3(preAccent).toVar()
         const out = vec3(baseC).toVar()
         If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
-          const where = hermite(slow.w, 0, 1 / 0.45).toVar()
+          const where = smoothstep(0, 0.45, slow.w).toVar()
           If(where.greaterThan(0.001), () => {
             const streak = float(0).toVar()
             const c = cliff.toVar()
             If(c.greaterThan(0.01).and(accentMode.y.lessThan(0.99)), () => {
-              streak.assign(hermite(mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9)), 0.2, 1 / 0.45).mul(c))
+              streak.assign(smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(c))
             })
             const margin = float(0).toVar()
             If(accentMode.y.greaterThan(0.01), () => {
               const up = at.y.sub(sea).toVar()
-              // Rise [1.5, 4.0] and fall [7.0, 16.0] never overlap; skip both Hermites and mid Hermite outside (1.5, 16.0).
               If(up.greaterThan(1.5).and(up.lessThan(16.0)), () => {
-                const upBand = float(1).toVar()
-                If(up.lessThan(4.0), () => { upBand.assign(hermite(up, 1.5, 0.4)) })
-                  .ElseIf(up.greaterThan(7.0), () => { upBand.assign(invHermite(up, 7, 1 / 9)) })
-                margin.assign(upBand.mul(float(1).sub(c)).mul(hermite(mid, -0.3, 1 / 0.6)))
+                const upBand = smoothstep(1.5, 4.0, up).mul(float(1).sub(smoothstep(7.0, 16.0, up)))
+                margin.assign(upBand.mul(float(1).sub(c)).mul(smoothstep(-0.3, 0.3, mid)))
               })
             })
             out.assign(mix(baseC, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
@@ -718,12 +727,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const z = float(0).toVar()
       If(alpine.greaterThan(0.5), () => {
         const zIn = at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend)).toVar()
-        // Low meadows (~70% of Alpine terrain) have zIn <= uSnowParams.z -> zVal == 0; skip all 3 Hermites and 2 mixes.
         If(zIn.greaterThan(uSnowParams.z), () => {
-          const zVal = float(1).toVar()
-          If(zIn.lessThan(uSnowHi.y), () => { zVal.assign(hermite(zIn, uSnowParams.z, uSnowParams.w)) })
+          const zVal = smoothstep(uSnowParams.z, uSnowHi.y, zIn).toVar()
           z.assign(zVal)
-          const tundra = mix(color(0x8a8452), color(0x6f6a5c), hermite(mid, -0.4, 1))
+          const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
           out.assign(mix(baseC, tundra, zVal.mul(float(1).sub(cliff))))
         })
       })
@@ -732,17 +739,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     col = alpineRes.xyz
     const zone = alpineRes.w
 
-    // Uniform-guard snow calculation on snowless worlds (snowLine = 1e6), and gate Hermites by slope and height bounds.
+    // Uniform-guard snow calculation on snowless worlds (snowLine = 1e6), and gate by slope and height bounds.
     const snow = Fn(() => {
       const s = float(0).toVar()
       If(snowLine.lessThan(10000).and(slope.lessThan(0.5)), () => {
         const sIn = at.y.add(big.mul(22)).add(mid.mul(6)).add(huge.mul(16).add(grit.mul(3)).mul(uBlend)).toVar()
         If(sIn.greaterThan(uSnowParams.x), () => {
-          const sH = float(1).toVar()
-          If(sIn.lessThan(uSnowHi.x), () => { sH.assign(hermite(sIn, uSnowParams.x, uSnowParams.y)) })
-          const slH = float(1).toVar()
-          If(slope.greaterThan(0.22), () => { slH.assign(invHermite(slope, 0.22, 1 / 0.28)) })
-          s.assign(sH.mul(slH))
+          s.assign(smoothstep(uSnowParams.x, uSnowHi.x, sIn).mul(float(1).sub(smoothstep(0.22, 0.5, slope))))
         })
       })
       return s
@@ -751,6 +754,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     col = mix(col, snowColour, snow)
 
   return { col, cliff, mid, big, zone, snow, rockAmount }
+  }
+  const sharedGroundFns: [GroundNode | null, GroundNode | null] = [null, null]
+  const getSharedGroundFn = (): GroundNode => {
+    const idx = rich ? 1 : 0
+    let fn = sharedGroundFns[idx]
+    if (!fn) {
+      fn = Fn(([at, ny, rMask, rOnly]: [GroundNode, GroundNode, GroundNode, GroundNode]) => {
+        return ground(at, ny, rMask, rOnly).col
+      }, { at: 'vec3', ny: 'float', rMask: 'float', rOnly: 'float', return: 'vec3' })
+      sharedGroundFns[idx] = fn
+    }
+    return fn
   }
 
   let base = ground(p, surfaceNormal.y, volcanic)
@@ -2041,6 +2056,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     },
     groundColour(at, normalY, rockMask, rockOnly) {
       return ground(at, normalY, rockMask, rockOnly).col
+    },
+    groundColourShared(at, normalY, rockMask, rockOnly) {
+      return getSharedGroundFn()(at, normalY, rockMask, float(rockOnly ? 1 : 0))
     },
     groundSurface(at, normalY, rockMask) {
       const g = ground(at, normalY, rockMask)
