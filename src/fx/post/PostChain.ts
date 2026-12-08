@@ -2010,15 +2010,17 @@ export class PostChain {
           if (flareOn) {
             If(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)).and(seenSun.greaterThan(0.001)), () => {
               const p = uv().toVar()
-              const toSun = p.sub(u.sunUv).mul(vec2(u.aspect, 1)).toVar()
-              const view = p.sub(0.5).mul(vec2(u.aspect, 1)).toVar()
-              const sunView = u.sunUv.sub(0.5).mul(vec2(u.aspect, 1)).toVar()
+              const aspect2 = vec2(u.aspect, 1)
+              const view = p.sub(0.5).mul(aspect2).toVar()
+              const sunView = u.sunUv.sub(0.5).mul(aspect2).toVar()
+              const toSun = view.sub(sunView).toVar()
               // Anamorphic streak is < 2e-7 outside |toSun.y| < 0.11; ghosts live in tiny discs.
               const dA = view.sub(sunView.mul(0.45)).toVar(), dA2 = dot(dA, dA).toVar()
               const dB = view.add(sunView.mul(0.25)).toVar(), dB2 = dot(dB, dB).toVar()
               const dC = view.add(sunView.mul(0.8)).toVar(), dC2 = dot(dC, dC).toVar()
               // Reworked: a wide soft warm glow along the lens's axis in place of the thin blue streak.
-              const inStreak = abs(toSun.y).lessThan(shaftRework ? 0.3 : 0.11).toVar()
+              const ay = abs(toSun.y).toVar()
+              const inStreak = ay.lessThan(shaftRework ? 0.3 : 0.11).toVar()
               const inA = dA2.lessThan(0.05 * 0.05).toVar()
               const inB = dB2.lessThan(0.022 * 0.022).toVar()
               const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
@@ -2028,12 +2030,12 @@ export class PostChain {
                 const flarePattern = vec3(0).toVar()
                 if (shaftRework) If(inStreak, () => {
                   // No line: two soft layers, the tighter one still tens of pixels tall, both gone within a third of the frame's width.
-                  const ay = abs(toSun.y).toVar(), ax = abs(toSun.x).toVar()
+                  const ax = abs(toSun.x).toVar()
                   const soft = exp(ay.mul(-24).add(ax.mul(-3.6))).mul(0.05).add(exp(ay.mul(-70).add(ax.mul(-6))).mul(0.05))
                   flarePattern.addAssign(vec3(1.0, 0.84, 0.6).mul(soft))
                 })
                 else If(inStreak, () => {
-                  const streak = exp(abs(toSun.y).mul(-140).add(abs(toSun.x).mul(-2.4)))
+                  const streak = exp(ay.mul(-140).add(abs(toSun.x).mul(-2.4)))
                   flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
                 })
                 If(inA, () => {
