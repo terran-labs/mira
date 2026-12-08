@@ -14,6 +14,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { buggyCreepSpeed, buggyCreepSteerScale, buggyHandbrakeStop } from '../../src/vehicles/buggyParams'
 import { Hovercraft, hoverCreepSpeed } from '../../src/vehicles/Hovercraft'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { omegaCreepSpeed, omegaCreepSteerScale, omegaHandbrakeStop } from '../../shared/omegaParams'
 import { makeBed } from '../vehicles/harness'
 import { axis, cruise, pos, resetParams, spawn, speed } from '../vehicles/miraScenarios'
 
@@ -205,5 +207,85 @@ describe('Hovercraft precision brake + throttle creep (#463)', () => {
     expect(h.creeping).toBe(false)
     const vFast = h.body.linvel()
     expect(Math.hypot(vFast.x, vFast.z)).toBeGreaterThan(6)
+  })
+})
+
+describe('Omega brake-drift and slow-speed precision creep (#463)', () => {
+  it('creeps smoothly forward and reverse from standstill with tighter turn radius, holds on brake-only, and drifts on high-speed brake + throttle', async () => {
+    const target = omegaCreepSpeed.value
+    const bed = await makeBed()
+    const o = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0))
+    o.isLocal = false
+    bed.run(0.8)
+
+    // 1. Forward creep from standstill
+    const startZ = o.body.translation().z
+    o.input.brakes = true
+    o.input.y = 1
+    bed.run(1.5)
+    expect(o.creeping).toBe(true)
+    expect(o.handbraking).toBe(false)
+    const vFwd = o.body.linvel()
+    const fwdSpeed = Math.hypot(vFwd.x, vFwd.z)
+    expect(fwdSpeed).toBeGreaterThan(target * 0.6)
+    expect(fwdSpeed).toBeLessThan(target * 1.3)
+    expect(o.body.translation().z).toBeLessThan(startZ - 2)
+
+    // 2. Brake alone stops and holds
+    o.input.y = 0
+    bed.run(1.2)
+    expect(o.creeping).toBe(false)
+    expect(o.handbraking).toBe(false)
+    const vStop = o.body.linvel()
+    expect(Math.hypot(vStop.x, vStop.z)).toBeLessThan(0.25)
+
+    // 3. Reverse creep from standstill
+    const midZ = o.body.translation().z
+    o.input.y = -1
+    bed.run(1.5)
+    expect(o.creeping).toBe(true)
+    const vRev = o.body.linvel()
+    const revSpeed = Math.hypot(vRev.x, vRev.z)
+    expect(revSpeed).toBeGreaterThan(target * 0.6)
+    expect(revSpeed).toBeLessThan(target * 1.3)
+    expect(o.body.translation().z).toBeGreaterThan(midZ + 2)
+
+    // 4. Turn radius during creep is strictly tighter than normal low-speed turning
+    const normalBed = await makeBed()
+    const oNormal = normalBed.add(new Omega(normalBed.game, normalBed.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0))
+    oNormal.isLocal = false
+    normalBed.run(0.8)
+    oNormal.input.x = 1
+    oNormal.input.y = 0.25
+    normalBed.run(1.0)
+    const baseCircle = measureTurnRadius(normalBed, oNormal, 1.5)
+
+    const creepBed = await makeBed()
+    const oCreep = creepBed.add(new Omega(creepBed.game, creepBed.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0))
+    oCreep.isLocal = false
+    creepBed.run(0.8)
+    oCreep.input.brakes = true
+    oCreep.input.x = 1
+    oCreep.input.y = 1
+    creepBed.run(1.0)
+    expect(oCreep.creeping).toBe(true)
+    const creepCircle = measureTurnRadius(creepBed, oCreep, 1.5)
+    expect(omegaCreepSteerScale.value).toBeGreaterThan(1)
+    expect(creepCircle.radius).toBeLessThan(baseCircle.radius * 0.8)
+
+    // 5. High-speed Shift + throttle engages rear handbrake drift cleanly
+    const driftBed = await makeBed()
+    const oDrift = driftBed.add(new Omega(driftBed.game, driftBed.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0))
+    oDrift.isLocal = false
+    driftBed.run(0.8)
+    oDrift.input.y = 1
+    driftBed.run(2.5)
+    oDrift.input.brakes = true
+    oDrift.input.x = 1
+    driftBed.run(0.4)
+    expect(oDrift.handbraking).toBe(true)
+    expect(oDrift.creeping).toBe(false)
+    const vDrift = oDrift.body.linvel()
+    expect(Math.hypot(vDrift.x, vDrift.z)).toBeGreaterThan(omegaHandbrakeStop.value)
   })
 })

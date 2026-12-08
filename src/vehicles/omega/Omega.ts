@@ -30,7 +30,11 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
-import { omegaCrabAngle, omegaGrip, omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSuspensionLift, omegaTireScale } from '../../../shared/omegaParams'
+import {
+  omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaGrip, omegaHandbrakeGrip, omegaHandbrakeStop,
+  omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSuspensionLift, omegaTireScale,
+} from '../../../shared/omegaParams'
+import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
 import { Vehicle, type WheelEffect, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
@@ -73,6 +77,11 @@ const COAST = 0.35
 /** Below this speed (m/s) with no throttle, the tyres hold the truck where it is. */
 const HOLD_SPEED = 1.5
 const DEADZONE = 0.05
+/** Maximum per-axle steering angle (rad) during precision creep (48 deg). */
+const CREEP_MAX_STEER = 48 * Math.PI / 180
+/** Closed-cabin water cutout volumes (issue 424): fitted inside glass and doors, clear of fenders. */
+export const OMEGA_COCKPIT_4X4: CockpitVolume = { centre: [0, 0.34, 0.45], half: [0.88, 0.62, 1.42], radius: 0.28 }
+export const OMEGA_COCKPIT_6X6: CockpitVolume = { centre: [0, 0.34, 1.05], half: [0.88, 0.62, 2.02], radius: 0.28 }
 /** Tyre forces act this share of the way up from the contact to the centre of mass: a tall truck leans, not rolls. */
 const ROLL_RELIEF = 0.78
 /** How fast input eases (1/s), and how fast the tyre size and lift settings take effect (per second). */
@@ -140,6 +149,12 @@ export class Omega extends Vehicle {
   private steerInput = 0
   private crabInput = 0
   private throttle = 0
+  /** High-speed Shift + throttle rear handbrake drift (issue 463). */
+  handbrake = false
+  get handbraking(): boolean { return this.handbrake }
+  /** Slow-speed / stopped Shift + throttle precision creep (issue 463). */
+  creep = false
+  get creeping(): boolean { return this.creep }
   /** Forward speed, m/s, and how hard the body is being pushed along itself, for the driver's sway. */
   private forwardSpeed = 0
   private accel = 0
@@ -242,6 +257,12 @@ export class Omega extends Vehicle {
   /** The origin's height over level ground at rest, which moves with the tyres and the lift. */
   override restHeight(): number { return -(HUB_Y - this.lift) + this.wheelRadius }
 
+  /** Dynamic water cutout (issue 424): keeps cabin dry with roof panels on, floods when convertible top is open. */
+  cockpitCutout(): CockpitVolume | null {
+    if (this.roofOpen > 0.1) return null
+    return this.build.is6x6 ? OMEGA_COCKPIT_6X6 : OMEGA_COCKPIT_4X4
+  }
+
   /** The foremost point of the body, its front bumper: where a winch is tied (issue 452's pattern). */
   noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.28, -(OMEGA.length / 2 + 0.05)) }
   /** The nose as `update` draws it at blend `alpha`. */
@@ -292,6 +313,8 @@ export class Omega extends Vehicle {
     this.landedThisStep = false
     if (this.zorbed) {
       // In the ball the wheels hang and nothing is driven.
+      this.handbrake = false
+      this.creep = false
       for (let i = 0; i < n; i++) {
         this.drop[i] += (build.travel - this.drop[i]) * Math.min(1, dt * 6)
         this.load[i] = 0; this.windS[i] = this.windF[i] = 0
@@ -316,16 +339,36 @@ export class Omega extends Vehicle {
 
     const gravity = -this.game.world.gravity.y
     const grip = omegaGrip.value * build.grip
+    const speedSq = vx * vx + vy * vy + vz * vz
+    const brakes = this.input.brakes
+    const rawThrottle = Math.abs(this.input.y) > DEADZONE ? this.input.y : 0
+    const throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
+    const human = !this.botDriven && !this.object.userData.autopilot
+    const handbrakeGate = this.creep ? Math.max(omegaHandbrakeStop.value, omegaCreepSpeed.value + 1) : omegaHandbrakeStop.value
+    this.handbrake = brakes && human && omegaHandbrakeGrip.value > 0 && Math.abs(rawThrottle) > DEADZONE && speedSq > handbrakeGate * handbrakeGate
+    this.creep = brakes && !this.handbrake && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
+
     LIMITS.steerAngle = omegaSteerAngle.value; LIMITS.rearSteer = omegaRearSteer.value; LIMITS.crabAngle = omegaCrabAngle.value; LIMITS.grip = grip
     omegaSteering(this.steerInput, this.crabInput, forward, 2 * OMEGA_HUB_Z, Math.max(1, gravity), LIMITS, STEER)
+    if (this.creep && omegaCreepSteerScale.value > 1) {
+      const scale = omegaCreepSteerScale.value
+      STEER.front = clamp(STEER.front * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+      const rearBoost = scale * (1 + (scale - 1) * 1.4)
+      STEER.rear = clamp(STEER.rear * rearBoost, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+    }
 
     const m = this.massUnits, share = m / n
     const travel = build.travel, radius = this.wheelRadius, bumpY = this.bumpY, hubX = this.hubX
     const spring = share * G0 / (travel / 2), damper = 2 * DAMPING * Math.sqrt(spring * share)
     const top = omegaSpeed.value * build.speed
     const power = omegaPower.value * 1000 * (m / REAL_KG) / n
-    const brakes = this.input.brakes, throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
     const pods = build.gear === 'tracks', reach = POD_REACH * this.tyre
+    const creepCurvature = this.creep && Math.abs(STEER.same) < 0.05
+      ? (Math.tan(STEER.front) - Math.tan(STEER.rear)) / (2 * OMEGA_HUB_Z)
+      : 0
+    const creepBaseTarget = this.creep
+      ? Math.sign(throttle || rawThrottle) * omegaCreepSpeed.value * Math.min(1, Math.abs(throttle || rawThrottle))
+      : 0
     DOWN.set(-r01, -r11, -r21)
 
     let grounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
@@ -397,14 +440,28 @@ export class Omega extends Vehicle {
       this.load[i] = support
       if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))
 
-      // The tyre. Sideways it is always a brush; along itself it drives, brakes, coasts or holds.
+      // The tyre. Sideways it is always a brush; along itself it drives, creeps, drifts, coasts or holds.
       this.windS[i] += vS * dt
       let side = -(BRUSH_K * this.windS[i] + BRUSH_DAMP / dt * vS) * share
       let along: number
-      const hold = brakes || (throttle === 0 && Math.abs(vF) < HOLD_SPEED)
-      if (hold) {
-        this.windF[i] += vF * dt
-        along = -(BRUSH_K * this.windF[i] + BRUSH_DAMP / dt * vF) * share
+      const rearLoose = this.handbrake && !wheel.front
+      const fullBrake = brakes && !this.handbrake && !this.creep
+      const hold = fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)
+      if (this.creep) {
+        // 4/6-motor electric differential along the 4WS turning circle so tyres never scrub in tight circles.
+        const diffScale = creepCurvature !== 0
+          ? clamp((1 + creepCurvature * lx) * cos + (creepCurvature * -lz) * sin, 0.1, 2.2)
+          : 1
+        const slipF = vF - creepBaseTarget * diffScale
+        this.windF[i] += slipF * dt
+        along = -(BRUSH_K * this.windF[i] + BRUSH_DAMP / dt * slipF) * share
+      } else if (hold) {
+        // Under high-speed rear handbrake drift, ease longitudinal lock as slip angle builds so the slide stays catchable.
+        const slipAngle = rearLoose ? Math.atan2(Math.abs(vS), Math.abs(vF)) : 0
+        const recovery = rearLoose ? clamp(slipAngle / (40 * Math.PI / 180), 0, 1) : 0
+        const targetVF = rearLoose ? vF * (1 - recovery) : vF
+        this.windF[i] += targetVF * dt
+        along = -(BRUSH_K * this.windF[i] + BRUSH_DAMP / dt * targetVF) * share
       } else {
         this.windF[i] = 0
         if (throttle === 0) along = -vF * share * COAST
@@ -418,7 +475,8 @@ export class Omega extends Vehicle {
         }
       }
       // Never more than the ground gives: grip times load, shared between the two directions.
-      const cap = grip * gripAt(this.terrain, POINT.x, POINT.z) * support
+      const wheelGrip = rearLoose ? grip * omegaHandbrakeGrip.value : grip
+      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
       const asked = Math.hypot(side, along)
       if (asked > cap) {
         const keep = asked > 0 ? cap / asked : 0
@@ -479,6 +537,8 @@ export class Omega extends Vehicle {
 
   override teleport(position: THREE.Vector3, heading = 0): void {
     super.teleport(position, heading)
+    this.handbrake = false
+    this.creep = false
     this.windS.fill(0); this.windF.fill(0)
     this.steerInput = this.crabInput = this.throttle = 0
     this.tyre = this.build.tyre * omegaTireScale.value

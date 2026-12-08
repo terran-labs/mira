@@ -55,10 +55,12 @@ describe('the retired classic buggy',()=>{
   for(const query of ['','vehicle=buggy-classic','vehicle=buggy','vehicle=buggy-syn3h'])expect(prepareResume(new URLSearchParams(query),storage)?.p,query).toEqual([10,12,20])
   expect(prepareResume(new URLSearchParams('vehicle=jet'),storage)).toBeNull()
  })
- it('ships no model file at all: every vehicle is generated',()=>{
-  // Everything under public/ is copied into the build as is. The original models are source
-  // material in tools/models, which the build never copies and the game never requests.
+ it('ships no unapproved model files: only owner-authorized Cyber/Omega geometry GLBs may live under public/',()=>{
+  // Everything under public/ is copied into the build as is. Retired original models stay source
+  // material in tools/models. Only owner-authorized geometry-only Cyber/Omega GLBs (8 Dec 2026;
+  // zero-texture invariant held by tests/ops/runtime-assets.test.ts) are permitted under public/.
   const walk=(dir:URL):string[]=>existsSync(dir)?readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(new URL(`${e.name}/`,dir)):[new URL(e.name,dir).pathname]):[]
-  expect(walk(new URL('public/',root)).filter(f=>/\.(glb|gltf|fbx|obj|blend|bin)$/i.test(f))).toEqual([])
+  const allowed=/\/public\/models\/vehicles\/(cyber|omega)[^/]*\.glb$/
+  expect(walk(new URL('public/',root)).filter(f=>/\.(glb|gltf|fbx|obj|blend|bin)$/i.test(f)&&!allowed.test(f))).toEqual([])
  })
 })

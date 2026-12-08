@@ -29,3 +29,11 @@ export const omegaCrabAngle = omega('crabAngle', 'Crab steer, degrees', 22, 0, 4
  * sinks to the bed and drives there, and this sets how fast (its pull over this is its pace).
  */
 export const omegaLavaDrag = omega('lavaDrag', 'Lava drag while wading, 1/s', 3, 0.5, 12, 0.1)
+/** Rear axle grip multiplier while high-speed Shift + throttle brake-drift is held (0 disables drift). */
+export const omegaHandbrakeGrip = omega('handbrakeGrip', 'Handbrake rear grip', 0.55, 0, 1.2, 0.05)
+/** Speed (m/s) above which Shift + throttle triggers rear handbrake drift and below which it creeps. */
+export const omegaHandbrakeStop = omega('handbrakeStop', 'Handbrake below this, creep or brake (m/s)', 4, 0, 15, 0.5)
+/** Precision creep speed (m/s) when both brake and throttle are held below omega.handbrakeStop (0 disables). */
+export const omegaCreepSpeed = omega('creepSpeed', 'Creep speed with brake + throttle (m/s)', 3, 0, 10, 0.25)
+/** Steering multiplier during brake + throttle precision creep to tighten low-speed turn radius. */
+export const omegaCreepSteerScale = omega('creepSteerScale', 'Creep turn-radius tighten', 1.45, 1, 2, 0.05)

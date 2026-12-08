@@ -13,6 +13,11 @@ import {
   COCKPIT_VOLUMES, cockpitDistance, cockpitVolumeOf, insideCockpit, refreshCutout, setCutoutSubject,
 } from '../../src/world/water/vehicleCutout'
 import { waterVehicleCutout } from '../../src/world/water/params'
+import { CYBER_COCKPIT, LEVIATHAN_COCKPIT, Cyber } from '../../src/vehicles/cyber/Cyber'
+import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
+import { OMEGA_COCKPIT_4X4, OMEGA_COCKPIT_6X6, Omega } from '../../src/vehicles/omega/Omega'
+import { OMEGA_EYE, OMEGA_SEAT } from '../../src/vehicles/omega/omegaBody'
+import { makeBed } from '../vehicles/harness'
 
 const buggy = COCKPIT_VOLUMES.buggy
 /** The driver's eye in each vehicle's frame (MiraBuggy RIDE_HEIGHT, GameJet eye, lowwing eye). */
@@ -180,5 +185,64 @@ describe('what the water\'s shader is given each frame', () => {
     const customKind = refreshCutout(++frame)
     expect(customKind.box.w).toBe(1)
     expect([customKind.box.x, customKind.box.y, customKind.box.z]).toEqual([...closedCabin.half])
+  })
+
+  it('keeps Cyber dry in Standard and Leviathan 6x6 Boat Mode and toggles Omega dry/flooded with convertible roof', async () => {
+    const bed = await makeBed()
+    waterVehicleCutout.value = 1
+
+    // Cyber Standard 4x4 vs Leviathan 6x6 sealed cabin cutout
+    const cyberStd = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 1.5, 0), 0, undefined, CYBER_CONFIG.standard))
+    cyberStd.object.updateMatrixWorld(true)
+    setCutoutSubject(() => cyberStd)
+    const stdState = refreshCutout(++frame)
+    expect(stdState.box.w).toBe(1)
+    expect([stdState.box.x, stdState.box.y, stdState.box.z]).toEqual([...CYBER_COCKPIT.half])
+    expect(cockpitDistance(0, 0.54, 0, CYBER_COCKPIT)).toBeLessThan(0) // driver eye inside
+    expect(cockpitDistance(1.2, 0.3, 0, CYBER_COCKPIT)).toBeGreaterThan(0) // outside fenders
+
+    const cyberLev = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(8, 1.8, 0), 0, undefined, CYBER_CONFIG.leviathan))
+    cyberLev.object.updateMatrixWorld(true)
+    setCutoutSubject(() => cyberLev)
+    const levState = refreshCutout(++frame)
+    expect(levState.box.w).toBe(1)
+    expect([levState.box.x, levState.box.y, levState.box.z]).toEqual([...LEVIATHAN_COCKPIT.half])
+    expect(cockpitDistance(0, 0.68, 0, LEVIATHAN_COCKPIT)).toBeLessThan(0)
+    expect(cockpitDistance(1.35, 0.4, 0, LEVIATHAN_COCKPIT)).toBeGreaterThan(0)
+
+    // Omega 4x4: roof closed -> dry cutout active; roof open -> null (flooded); roof closed again -> dry
+    const omega = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(-8, 1.8, 0), 0, 0))
+    omega.isLocal = false
+    omega.object.updateMatrixWorld(true)
+    setCutoutSubject(() => omega)
+    expect(omega.roofOpen).toBe(0)
+    const closedState = refreshCutout(++frame)
+    expect(closedState.box.w).toBe(1)
+    expect([closedState.box.x, closedState.box.y, closedState.box.z]).toEqual([...OMEGA_COCKPIT_4X4.half])
+    expect(cockpitDistance(OMEGA_EYE[0], OMEGA_EYE[1], OMEGA_EYE[2], OMEGA_COCKPIT_4X4)).toBeLessThan(0)
+    expect(cockpitDistance(OMEGA_SEAT[0], OMEGA_SEAT[1], OMEGA_SEAT[2], OMEGA_COCKPIT_4X4)).toBeLessThan(0)
+    expect(cockpitDistance(1.2, 0.3, 0, OMEGA_COCKPIT_4X4)).toBeGreaterThan(0)
+
+    // Open convertible roof panels via Space -> cutout disables (water fills open cabin)
+    omega.input.special = true
+    bed.run(0.6)
+    expect(omega.roofOpen).toBeGreaterThan(0.1)
+    expect(omega.cockpitCutout()).toBeNull()
+    expect(refreshCutout(++frame).box.w).toBe(0)
+
+    // Close convertible roof panels again -> dry cutout restores seamlessly
+    omega.input.special = false
+    bed.run(1.2)
+    expect(omega.roofOpen).toBeLessThanOrEqual(0.1)
+    expect(omega.cockpitCutout()).toBe(OMEGA_COCKPIT_4X4)
+    expect(refreshCutout(++frame).box.w).toBe(1)
+
+    // Omega 6x6 uses stretched closed cabin volume
+    const omega6 = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(-16, 1.8, 0), 0, 3))
+    omega6.object.updateMatrixWorld(true)
+    setCutoutSubject(() => omega6)
+    const sixState = refreshCutout(++frame)
+    expect(sixState.box.w).toBe(1)
+    expect([sixState.box.x, sixState.box.y, sixState.box.z]).toEqual([...OMEGA_COCKPIT_6X6.half])
   })
 })

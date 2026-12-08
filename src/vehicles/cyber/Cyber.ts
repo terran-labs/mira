@@ -24,6 +24,14 @@ import {
 } from './params'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape } from './shape'
 import type { CyberSkin } from './CyberSkin'
+import type { CockpitVolume } from '../../world/water/vehicleCutout'
+
+/**
+ * Sealed cabin water cutout volumes (issue 424), keeping water out of the stainless cockpit and
+ * enclosed vault in Boat Mode while leaving the exterior body and fenders meeting the waterline.
+ */
+export const CYBER_COCKPIT: CockpitVolume = { centre: [0, 0.34, 0.05], half: [0.80, 0.44, 1.15], radius: 0.28 }
+export const LEVIATHAN_COCKPIT: CockpitVolume = { centre: [0, 0.40, 0.45], half: [0.94, 0.52, 1.75], radius: 0.32 }
 
 /** 4x4 layout matching cyber-standard.glb arches: front z = -1.924, rear z = +1.776. */
 export const CYBER_WHEELS: readonly WheelSpec[] = [...axlePair(1.04, true), ...axlePair(-0.96, false)]
@@ -151,6 +159,11 @@ export class Cyber extends MiraBuggy {
   protected override get ownsQE(): boolean { return this.hasThrusters }
   protected override get freeRoll(): boolean {
     return this.hasThrusters && !this.zorbed && this.input.w < -0.15 && this.thrusterFuel > 0
+  }
+
+  /** Sealed stainless cabin water cutout (issue 424), stretched when Leviathan 6x6 is active. */
+  cockpitCutout(): CockpitVolume {
+    return this.config === CYBER_CONFIG.leviathan ? LEVIATHAN_COCKPIT : CYBER_COCKPIT
   }
 
   constructor(
