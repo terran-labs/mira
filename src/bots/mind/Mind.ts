@@ -147,7 +147,8 @@ export class Mind {
     this.personality = options.personality ?? personalityFor(options.seed, vehicle.kind)
     this.random = seededRandom(hashString(`mind:${options.seed}`))
     this.budget = options.navigator ? planningBudget(options.navigator) : null
-    this.minNormalY = 1 / Math.hypot(1, pilot.profile.maxGrade * 1.5)
+    const g = pilot.profile.maxGrade * 1.5
+    this.minNormalY = 1 / Math.sqrt(1 + g * g)
   }
 
   private pushAvoid(x: number, y: number, z: number): void {

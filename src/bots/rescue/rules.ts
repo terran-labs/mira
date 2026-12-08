@@ -154,8 +154,8 @@ for (let k = 0; k < 12; k++) {
 }
 
 function unitXZ(x: number, z: number): { x: number; z: number } {
-  const l = Math.hypot(x, z) || 1
-  return { x: x / l, z: z / l }
+  const invL = 1 / (Math.sqrt(x * x + z * z) || 1)
+  return { x: x * invL, z: z * invL }
 }
 
 export function pullDirection(

@@ -1212,8 +1212,9 @@ export class NetClient implements System {
     if (kind) shot.k = kind
     if (target) direction = [target.x - shot.o[0], target.y - shot.o[1], target.z - shot.o[2]]
     if (direction) {
-      const len = Math.hypot(...direction) || 1
-      shot.d = [direction[0] / len, direction[1] / len, direction[2] / len]
+      const dx = direction[0], dy = direction[1], dz = direction[2]
+      const invLen = 1 / (Math.sqrt(dx * dx + dy * dy + dz * dz) || 1)
+      shot.d = [dx * invLen, dy * invLen, dz * invLen]
     }
     this.lasers.spawn(this.id, shot)
     if (kind === 'red') this.gearCue('thunderFire', { x: shot.o[0], y: shot.o[1], z: shot.o[2] })
@@ -1940,7 +1941,7 @@ export class NetClient implements System {
     // the rammer bot, edge-triggered per pair, and only to a room that understands it (an older
     // room would credit our own player).
     if (this.isHost && this.bots) {
-      const live = liveBots(this.bots.vehicles, this.ctx.game.world).map(([id, v]) => { const l = v.body.linvel(); return [id, v, Math.hypot(l.x, l.z)] as const })
+      const live = liveBots(this.bots.vehicles, this.ctx.game.world).map(([id, v]) => { const l = v.body.linvel(); return [id, v, Math.sqrt(l.x * l.x + l.z * l.z)] as const })
       for (const r of this.botRams.step(now, live, (a, b) => this.touching(a, b))) this.send({ type: 'ram', other: r.other, bot: r.bot })
     }
     // On the host, our own player against our own bots: both are simulated here.

@@ -32,7 +32,7 @@ const coloured = new WeakSet<object>()
 game.add({
   postPhysics() {
     for (const bot of manager.vehicles) {
-      const p = bot.body.translation(), target = player.body.translation(), distance = Math.hypot(p.x - target.x, p.z - target.z)
+      const p = bot.body.translation(), target = player.body.translation(), dx = p.x - target.x, dz = p.z - target.z, distance = Math.sqrt(dx * dx + dz * dz)
       if (!metrics.initialDistance) metrics.initialDistance = distance
       metrics.minimumDistance = Math.min(metrics.minimumDistance, distance)
       game.world.contactPair(bot.body.collider(0), player.body.collider(0), manifold => { if (manifold.numContacts()) metrics.contact = true })
