@@ -1,10 +1,10 @@
-import { Mesh, Scene } from 'three/webgpu'
+import { Group, Mesh, MeshBasicMaterial, Scene } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
 import { lobbyVehiclePreload } from '../../src/core/quality'
 import { defaultForChannel } from '../../shared/params'
-import { drawLobbyLook } from '../../src/core/lobbyWarm'
+import { drawLobbyLook, warmVehicleLooks } from '../../src/core/lobbyWarm'
 import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
 
 afterEach(() => {
@@ -186,6 +186,58 @@ it('prepares a real idle look while the first world pipelines are pending and co
   await vi.advanceTimersByTimeAsync(100)
   expect(phases).toEqual([true, false])
   expect(game.confirmedVehicleLooks().has('player:jet')).toBe(true)
+})
+
+it.each(['complete', 'tap', 'replace'] as const)('yields between real cold meshes and confirms only a complete current pose (%s)', async end => {
+  const root = new Group(), scene = new Scene()
+  const hull = new Mesh(), fitting = new Mesh(), farPlume = new Mesh(), secondPose = new Mesh()
+  hull.add(fitting, farPlume)
+  hull.userData.splitAcrossWater = farPlume.userData.splitAcrossWater = true
+  farPlume.visible = false
+  root.add(hull, secondPose)
+  scene.add(root)
+  const confirmed = new Set<string>(), frames: number[] = [], discoveries: Mesh[][] = [], confirmations: Mesh[][] = []
+  let frame = 0, discovering = false
+  const batch = {
+    run(discover: boolean, draw: () => void) { discovering = discover; draw(); return !discover },
+    ready: async () => true,
+  } as CoveredPipelines
+  const work = warmVehicleLooks(async warm => {
+    if (warm.prepared?.('craft')) return
+    await warm.yieldFrame('Craft')
+    secondPose.visible = false
+    try { warm.draw('craft', root, 'craft') }
+    finally { secondPose.visible = true }
+    hull.visible = false
+    try { warm.draw('craft', root, 'craft') }
+    finally { hull.visible = true }
+  }, confirmed, async () => {
+    ++frame
+    expect([hull, fitting, farPlume, secondPose].every(mesh => mesh.layers.mask === 1)).toBe(true)
+    expect(hull.visible && secondPose.visible && !farPlume.visible).toBe(true)
+    if (end === 'tap' && discoveries.length) throw new Error('Tapped')
+  }, promise => promise, batch, (_kind, current, _key, parts = []) => {
+    drawLobbyLook(scene, current, parts, () => {
+      const drawn: Mesh[] = []
+      scene.traverseVisible(node => { if (node instanceof Mesh && node.layers.mask) drawn.push(node) })
+      if (discovering) { discoveries.push(drawn); frames.push(frame) }
+      else confirmations.push(drawn)
+    })
+  }, () => {
+    if (end === 'replace') fitting.material = new MeshBasicMaterial()
+    return null
+  }, true)
+  if (end === 'tap') {
+    await expect(work).rejects.toThrow('Tapped')
+    expect(discoveries).toEqual([[hull]])
+    expect(confirmations).toEqual([])
+  } else {
+    expect(await work).toBe(end === 'complete')
+    expect(discoveries).toEqual([[hull], [fitting], [farPlume], [secondPose]])
+    expect(new Set(frames).size).toBe(frames.length)
+    expect(confirmations).toEqual(end === 'replace' ? [[secondPose]] : [[hull, fitting, farPlume], [secondPose]])
+  }
+  expect(confirmed.has('craft')).toBe(end === 'complete')
 })
 
 it.each([true, false])('prepares every bot pose on the reachable reduced target of a pinned tier (geometry pass available: %s)', async geometryAvailable => {
