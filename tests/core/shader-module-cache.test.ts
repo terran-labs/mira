@@ -112,4 +112,25 @@ describe('installShaderModuleCache', () => {
     expect(backend.get(pB).module?.module).toBe(backend.get(pA).module?.module)
     expect(backend.get(pC).module?.module).not.toBe(backend.get(pA).module?.module)
   })
+
+  it('scopes nodeConst renaming per fn body so local index collisions between helpers and main still deduplicate', () => {
+    const { renderer, backend, device } = makeFakeRenderer()
+    installShaderModuleCache(renderer)
+
+    const a = `
+      fn fn10(x : f32) -> f32 { let nodeConst2 = x + 1.0; return nodeConst2; }
+      @fragment fn main() -> @location(0) vec4<f32> {
+        let nodeConst2 = fn10(0.5);
+        return vec4<f32>(nodeConst2, 0.0, 0.0, 1.0);
+      }`
+    const b = `
+      fn fn10(x : f32) -> f32 { let nodeConst2 = x + 1.0; return nodeConst2; }
+      @fragment fn main() -> @location(0) vec4<f32> {
+        let nodeConst3 = fn10(0.5);
+        return vec4<f32>(nodeConst3, 0.0, 0.0, 1.0);
+      }`
+    backend.createProgram({ code: a, stage: 'fragment', name: 'plume' })
+    backend.createProgram({ code: b, stage: 'fragment', name: 'kelp' })
+    expect(device.createShaderModule).toHaveBeenCalledTimes(1)
+  })
 })

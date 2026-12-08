@@ -19,7 +19,7 @@ import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts } from './seaShaft'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, clamp, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
-  screenCoordinate, select, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
+  screenCoordinate, select, sharedUniformGroup, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/quality'
@@ -1881,7 +1881,8 @@ export class SeabedLife implements System {
     // Where the full kelp form starts and finishes its way to the plain one (metres from the
     // camera), and 1 while water.kelpMorph is on. Off, the full form is drawn as it always was.
     const kelpMorphAt = new THREE.Vector3(0, 1, 0)
-    const kelpMorphU = uniform(kelpMorphAt).setGroup(renderGroup).onRenderUpdate(() => {
+    const kelpMorphGroup = sharedUniformGroup('kelpMorph', 2)
+    const kelpMorphU = uniform(kelpMorphAt).setGroup(kelpMorphGroup).onRenderUpdate(() => {
       const morphVal = waterKelpMorph.value
       if (!(morphVal > 0)) return kelpMorphAt.set(0, 1, 0)
       const reach = Math.max(0, waterKelpDetail.value) * KELP_LOD_REACH[levelNumber(qualityLevel.value)]
@@ -2115,15 +2116,18 @@ export class SeabedLife implements System {
       // How much of the way to the plain form this plant is: 1 at the detail distance and
       // beyond, 0 once the camera is the morph band nearer. Decided once a plant, from its
       // middle, exactly as `sortDetail` measures it, so a plant changes form when it is wholly
-      // plain in shape. The plain form's own way is all zeros: it never moves.
-      // Uniform-guard behind kelpMorphU.z > 0.5 so default kelp (water.kelpMorph == 0) skips
-      // modelWorldMatrix*vec4, length(), smoothstep(), and all 3 morph blend attribute adds.
+      // plain in shape. Torus-wrapping fOrig against cameraPosition matches each patch's
+      // integer worldSize wrap without pulling modelWorldMatrix ahead of floraParamsU in the
+      // object uniform buffer, so kelp shares its 82 KB fragment shader with seaweed and plumes.
       const toPlain: N = morphs ? Fn(() => {
         const w = float(0).toVar()
         If(kelpMorphU.z.greaterThan(0.5), () => {
-          const middle = modelWorldMatrix.mul(vec4(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z, 1)).xyz
-          const dVec = middle.sub(cameraPosition).toVar()
-          const dSq = dVec.dot(dVec).toVar()
+          const rawDx = fOrig.x.sub(cameraPosition.x).toVar()
+          const rawDz = fOrig.z.sub(cameraPosition.z).toVar()
+          const dx = rawDx.sub(floor(rawDx.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+          const dy = fOrig.y.add(fOrig.w.mul(0.5)).sub(cameraPosition.y)
+          const dz = rawDz.sub(floor(rawDz.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
+          const dSq = dx.mul(dx).add(dy.mul(dy)).add(dz.mul(dz)).toVar()
           If(dSq.greaterThan(kelpMorphU.x.mul(kelpMorphU.x)), () => {
             w.assign(hermite(dSq.sqrt(), kelpMorphU.x, kelpMorphU.y))
           })

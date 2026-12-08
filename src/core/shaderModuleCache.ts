@@ -49,22 +49,39 @@ const CANON_RE = /\b(nodeUniform|nodeVar|nodeConst|nodeVarying|fn)(\d+)(?=_sampl
  * allowing reuse even when a vertex-stage uniform shifts fragment uniform indices.
  */
 export function canonicalizeWgsl(code: string): string {
-  const seen = new Map<string, string>()
-  let u = 0, v = 0, c = 0, y = 0, f = 0
-  return code.replace(CANON_RE, (_m, prefix: string, num: string) => {
-    const key = `${prefix}${num}`
-    let mapped = seen.get(key)
-    if (mapped === undefined) {
-      const idx = prefix === 'nodeUniform' ? u++
-        : prefix === 'nodeVar' ? v++
-          : prefix === 'nodeConst' ? c++
+  const globalSeen = new Map<string, string>()
+  let u = 0, v = 0, y = 0, f = 0, gc = 0
+  // `let nodeConstN` declarations are function-local in WGSL, while `var<private> nodeVarN`,
+  // uniforms, varyings, and helper `fnN` names can be module-scoped. Resetting `nodeConst`
+  // per `fn` body prevents false cache misses when a vertex-stage expression shifts `main`'s
+  // `nodeConst` counter into or out of collision with an earlier helper function's local index.
+  const parts = code.split(/(?=\bfn\s+)/)
+  return parts.map((part, pi) => {
+    const localSeen = pi > 0 ? new Map<string, string>() : null
+    let lc = 0
+    return part.replace(CANON_RE, (_m, prefix: string, num: string) => {
+      const key = `${prefix}${num}`
+      if (prefix === 'nodeConst' && localSeen) {
+        let mapped = localSeen.get(key)
+        if (mapped === undefined) {
+          mapped = `nodeConst${lc++}`
+          localSeen.set(key, mapped)
+        }
+        return mapped
+      }
+      let mapped = globalSeen.get(key)
+      if (mapped === undefined) {
+        const idx = prefix === 'nodeUniform' ? u++
+          : prefix === 'nodeVar' ? v++
             : prefix === 'nodeVarying' ? y++
-              : f++
-      mapped = `${prefix}${idx}`
-      seen.set(key, mapped)
-    }
-    return mapped
-  })
+              : prefix === 'nodeConst' ? gc++
+                : f++
+        mapped = `${prefix}${idx}`
+        globalSeen.set(key, mapped)
+      }
+      return mapped
+    })
+  }).join('')
 }
 
 function cacheFor(device: object): Map<string, unknown> {
