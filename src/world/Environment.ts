@@ -34,10 +34,10 @@ import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAu
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
-import { writeAtmoLut } from './sky/atmoNodes'
+import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudBillow, postCloudDepth, postCloudLook, postCloudWeather } from '../fx/post/params'
 import { deckThickness, strataFor, type CloudSky } from '../fx/post/cloudLook'
-import { weatherCloudShadows } from '../../shared/previewParams'
+import { skyLimbShafts, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
@@ -642,7 +642,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         const bd = body.direction, bl = body.light
         slot.disk.value.set(bd[0], bd[1], bd[2], Math.sin(body.radius))
         slot.light.value.set(bl[0], bl[1], bl[2])
-        slot.color.value.set((body.color >> 16 & 255) * INV_255, (body.color >> 8 & 255) * INV_255, (body.color & 255) * INV_255, Number(body.parent))
+        slot.color.value.set((body.color >> 16 & 255) * INV_255, (body.color >> 8 & 255) * INV_255, (body.color & 255) * INV_255, body.kind === 'neighbour' ? 2 : Number(body.parent))
         const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
         if (strength > brightest) { brightest = strength; moonDirection = bd }
       }
@@ -687,6 +687,25 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.tauR[0] = atmo.tauR[0]; atmoLive.tauR[1] = atmo.tauR[1]; atmoLive.tauR[2] = atmo.tauR[2]
       atmoLive.tauM[0] = atmo.tauM[0]; atmoLive.tauM[1] = atmo.tauM[1]; atmoLive.tauM[2] = atmo.tauM[2]
     }
+
+    // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
+    // shadow and the weather map (atmoNodes.ts). Only with the planet's air and the sun up, and
+    // only where the level gives it a strength: off, nothing is swept and the march skips it.
+    const shafts = planetary && sun[1] > 0.004 ? Math.max(0, Math.min(1, skyLimbShafts.value)) * Math.min(1, sun[1] / 0.03) : 0
+    atmoShade.strength = shafts
+    if (shafts > 0) {
+      terrainShade.refresh(sunDirection)
+      setAtmoShadeMaps(terrainShade.map.value, weatherMap.texture)
+      atmoShade.invSize = 1 / Math.max(1, _terrain.size)
+      atmoShade.weatherInvSize = atmoShade.invSize
+      atmoShade.camX = camera.x; atmoShade.camZ = camera.z
+      atmoShade.cloudHeight = atmoLive.cloudHeight
+      // No land shadow or cloud stands higher than this: steps above it are not asked.
+      atmoShade.top = Math.max(atmoLive.cloudHeight, 260) + 60
+      atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5))
+    }
+    // The space sun: sharper the less air there is at the camera. With the planet's air off it is the shipped sun.
+    atmoShade.crisp = planetary ? spaceSunCrisp(skySpaceSun.value, atmoLive.air) : 0
 
     // Sky uniforms: the per sky terms the shader used to compute per vertex.
     const curAtmo = sp.atmosphere ?? 1

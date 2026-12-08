@@ -136,7 +136,9 @@ export function effectiveDayLength(setting: number = sunDayLength.value, planetI
       cached = dayLengthForOrbit(planetOrbit(planetId))
       orbitDayLengthCache.set(planetId, cached)
     }
-    return cached
+    // Never under the floor (sun.dayFloor, "Minimum automatic day"): an inner world's orbit alone
+    // gave 165 s, and the lobby turned a saved world on that clock faster than the floor allows.
+    return Math.max(cached, dayFloor.value)
   }
   return setting > 0 ? setting : 0
 }
