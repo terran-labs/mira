@@ -3,7 +3,8 @@ import { Quaternion, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
-import { ZorbShield } from '../../src/vehicles/zorb'
+import { Tank } from '../../src/vehicles/Tank'
+import { zorbRadius, ZorbShield, ZORB_DEFAULT_CAM_OFFSET } from '../../src/vehicles/zorb'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -38,7 +39,8 @@ function open(kind: VehicleKind, site: Site, style: number) {
   h.terrain.normalAt = (x, _z, out) => out.set(-Math.tan(slope) * (site === 'gully' && x < 0 ? -1 : 1), 1, 0).normalize()
   const wet = site === 'water' || site === 'lava'
   if (wet) Object.assign(h.terrain, { liquidKindAt: () => site, liquidHeightAt: () => 12 })
-  const v = createVehicle(h.game, h.terrain, kind, new Vector3(0, site === 'air' ? 150 : wet ? 13 : 3, 0))
+  const position = new Vector3(0, site === 'air' ? 150 : wet ? 13 : 3, 0)
+  const v = kind === 'tank' ? new Tank(h.game, h.terrain, position) : createVehicle(h.game, h.terrain, kind, position)
   const shield = new ZorbShield(h.game.scene)
   try {
     v.isLocal = false
@@ -96,6 +98,10 @@ function open(kind: VehicleKind, site: Site, style: number) {
       shieldError = Math.max(shieldError, Math.abs(shield.mesh.scale.x - expectedRadius))
     }
     expect(v.zorb.collider!.radius(), `${site} final radius`).toBeCloseTo(v.zorb.target, 4)
+    if (kind === 'tank') {
+      expect(v.kind).toBe('tank')
+      expect(v.zorb.target).toBeCloseTo(zorbRadius(Number(params.get('zorb.size')!.value), ZORB_DEFAULT_CAM_OFFSET))
+    }
     expect(radiusError, `${site} collider growth`).toBeLessThan(1e-4)
     expect(shieldError, `${site} rendered growth`).toBeLessThan(1e-4)
     // A tolerance of one growth step permits discrete contact resolution but catches an
@@ -124,9 +130,10 @@ function open(kind: VehicleKind, site: Site, style: number) {
 describe('constant Zorb opening', () => {
   it.each(['air', 'flat', 'wall', 'gully', 'inverted slope', 'water', 'lava'] as const)(
     'opens at the configured rate with physical clearance in %s', site => open('buggy', site, 1))
-  for (const { kind } of VEHICLE_KINDS.filter(v => v.kind !== 'buggy')) {
+  for (const { kind } of VEHICLE_KINDS.filter(v => v.kind !== 'buggy' && v.kind !== 'tank')) {
     it(`pushes the ${kind} clear of the wall on schedule`, () => open(kind, 'wall', 2))
   }
+  it('pushes the real tank clear of the wall on schedule', () => open('tank', 'wall', 2))
   it('keeps the classic shield on its one-second opening', () => open('buggy', 'flat', 0))
   it('follows a retuned fast opening across a partial last step', () => {
     params.set('zorb.morphTime', .25)
