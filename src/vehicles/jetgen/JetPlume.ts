@@ -305,14 +305,13 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // turns pink, so the colours stay deep and the brightness comes from how much is added.
   // All 5 HSL->RGB conversions and hotExposure/dayBoost depend only on object uniforms: hoist & pack
   // the 4 exposure scalars into the .w lanes of the 4 colour varyings (saves 1 varying slot).
-  const tag = half === 'far' ? 'Far' : 'Near'
   const hotExp: N = hotExposureNode().toVar()
   const dayFactor: N = hermite(hotExp, 0.35, 1 / 0.6)
   const dayBoost: N = dayFactor.mul(look4.y).toVar()
-  const vPlumeCore: N = vec4(hsl(0, 1, .5), hotExp).toVarying(`vPlumeCore${tag}`)
-  const vPlumeShock: N = vec4(hsl(-10, 1, .6), dayBoost).toVarying(`vPlumeShock${tag}`)
-  const vPlumeDeep: N = vec4(mix(vec3(hsl(4, 1, .26)), vec3(hsl(4, 1, .11)), dayBoost.min(1)), float(1).add(dayBoost.mul(1.35))).toVarying(`vPlumeDeep${tag}`)
-  const vPlumeGlow: N = vec4(hsl(8, 1, .45), float(1).add(dayBoost.mul(.45))).toVarying(`vPlumeGlow${tag}`)
+  const vPlumeCore: N = vec4(hsl(0, 1, .5), hotExp).toVarying('vPlumeCore')
+  const vPlumeShock: N = vec4(hsl(-10, 1, .6), dayBoost).toVarying('vPlumeShock')
+  const vPlumeDeep: N = vec4(mix(vec3(hsl(4, 1, .26)), vec3(hsl(4, 1, .11)), dayBoost.min(1)), float(1).add(dayBoost.mul(1.35))).toVarying('vPlumeDeep')
+  const vPlumeGlow: N = vec4(hsl(8, 1, .45), float(1).add(dayBoost.mul(.45))).toVarying('vPlumeGlow')
   const core: N = vPlumeCore.xyz, shock: N = vPlumeShock.xyz, deepTint: N = vPlumeDeep.xyz, glow: N = vPlumeGlow.xyz
   const hotExpV: N = vPlumeCore.w, dayBoostV: N = vPlumeShock.w, coverScale: N = vPlumeDeep.w, addedScale: N = vPlumeGlow.w
   const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port))).toVar()
@@ -427,7 +426,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   // Also skip air-flame math when fully submerged (sub >= 0.999) and underwater math in air (sub <= 0.001).
   // Pass hw and rearView as explicit Fn parameters so node-graph inspections still discover rearView.
   // Pack offAxis (xy) and astern (z) into one vec3 varying (saves 1 varying slot).
-  const vPlumeRear: N = varying(vec3(radial.xy.mul(across).mul(rearView.yz), astern), `vPlumeRear${tag}`)
+  const vPlumeRear: N = varying(vec3(radial.xy.mul(across).mul(rearView.yz), astern), 'vPlumeRear')
   const offAxis: N = vPlumeRear.xy
   const lit: N = vPlumeRear.z
   const w: N = waterHalfWeight(positionWorld, half)

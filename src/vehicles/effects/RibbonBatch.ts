@@ -119,7 +119,7 @@ export class RibbonBatch {
             out.assign(vec2(viewDistV,farV))
           })
           return out
-        })().toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
+        })().toVarying('vRibbonDist')
         const viewDist=vRibbonDistFar.x
         const far=vRibbonDistFar.y
         // What reaches the camera of anything painted on the ground here: all of it in air; under
@@ -196,7 +196,7 @@ export class RibbonBatch {
             out.assign(vec4(tint.xyz.mul(additive?hotExposureNode():unlitShadeNode()),a))
           })
           return out
-        })().toVarying(half==='far'?'vTrailFar':'vTrailNear')
+        })().toVarying('vTrail')
         m.colorNode=vTrail.xyz
         const across0=float(1).sub(uv().x.sub(.5).abs().mul(2)).toVar()
         const across=across0.mul(across0)

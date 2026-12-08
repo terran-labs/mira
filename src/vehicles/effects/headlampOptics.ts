@@ -402,7 +402,7 @@ export function headlampGlareMaterial(half: 'near' | 'far', fading: N): T.MeshBa
       out.assign(vec4(light.xyz.mul(hotExposureNode()).mul(sideVert), sideVert))
     })
     return out
-  })().toVarying(half === 'far' ? 'vGlareFar' : 'vGlareNear') as N
+  })().toVarying('vGlare') as N
   // Three applies the lamp's instance matrix before positionNode. Retain that transform
   // on the active water half. The zero-duration profile keeps the shipped vertex path.
   const placed = fading.greaterThan(0).select(positionLocal, positionGeometry)

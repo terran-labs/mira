@@ -41,20 +41,19 @@ export function createCaveRock(look: TerrainMaterial): CaveRock {
   const inside = float(1).sub(skin).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
-  // Guard ground vs rock groundColour evaluations so cavern interiors (skin=0) and outer skirts (inside=0)
-  // skip the unused terrain noise graph, and skip lava glow sin() on non-volcanic caves.
+  // Guard ground vs rock groundColour evaluations (2 inline copies instead of 4) so cavern interiors
+  // (skin=0) and outer skirts (inside=0) skip the unused terrain noise graph while halving WGSL size.
   material.colorNode = Fn(() => {
-    const blended = vec3(0).toVar()
     const ny = normalGeometry.y.toVar()
-    If(inside.greaterThanEqual(0.999), () => {
-      blended.assign(look.groundColour(p, ny, volcanic.max(0.55), true).mul(stone.gain))
-    }).ElseIf(inside.lessThanEqual(0.001), () => {
-      blended.assign(look.groundColour(p, ny, volcanic))
-    }).Else(() => {
-      const groundCol = look.groundColour(p, ny, volcanic)
-      const rockCol = look.groundColour(p, ny, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, inside))
-      blended.assign(mix(groundCol, rockCol, inside))
+    const groundCol = vec3(0).toVar()
+    If(inside.lessThan(0.999), () => {
+      groundCol.assign(look.groundColour(p, ny, volcanic))
     })
+    const rockCol = vec3(0).toVar()
+    If(inside.greaterThan(0.001), () => {
+      rockCol.assign(look.groundColour(p, ny, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, inside)))
+    })
+    const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, inside)))
     return blended.mul(light)
   })()
   material.roughnessNode = Fn(() => {

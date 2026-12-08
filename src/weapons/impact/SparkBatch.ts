@@ -203,7 +203,7 @@ export class SparkBatch {
             cf.assign(vec4(vertColor, this.opacity.mul(remU.mul(remU.sqrt())).mul(halfWeight)))
           })
           return cf
-        })().toVarying(half === 'far' ? 'vSparkFarCF' : 'vSparkNearCF')
+        })().toVarying('vSparkCF')
         m.colorNode = vColFade.xyz
         m.opacityNode = quadShape.mul(vColFade.w)
       } else {
@@ -261,7 +261,7 @@ export class SparkBatch {
             sh.assign(vec4(vAspect, float(1).div(vAspect.sub(0.5).max(0.5)), float(1).div(vCore.mul(vCore)), streaked))
           })
           return sh
-        })().toVarying(half === 'far' ? 'vSparkFarSh' : 'vSparkNearSh')
+        })().toVarying('vSparkSh')
         const vLife: N = Fn(() => {
           const lf = vec4(0, 0, 0, 0).toVar()
           If(drawVert, () => {
@@ -284,7 +284,7 @@ export class SparkBatch {
             lf.assign(vec4(vFlicker, vFade, uEmber, uHot))
           })
           return lf
-        })().toVarying(half === 'far' ? 'vSparkFarLf' : 'vSparkNearLf')
+        })().toVarying('vSparkLf')
         const aspect: N = vShape.x, invTrailSpan: N = vShape.y, invCore2: N = vShape.z, streaked: N = vShape.w
         const flicker: N = vLife.x, fade: N = vLife.y, uEmber: N = vLife.z, uHot: N = vLife.w
         // Distance back from the quad's leading edge, in widths. The head is a round cap half a

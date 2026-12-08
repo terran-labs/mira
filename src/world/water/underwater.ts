@@ -24,7 +24,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, mx_noise_float, output, positionView, positionWorld,
+  Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld,
   fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
@@ -274,10 +274,14 @@ const mireWaterGlowFn = Fn(([camPos, view, waterDist, cLevel, kept, extinction, 
   return glow
 }, { camPos: 'vec3', view: 'vec3', waterDist: 'float', cLevel: 'float', kept: 'float', extinction: 'float', emergesF: 'float', isSurf: 'float', tNow: 'float', return: 'vec3' })
 
-/** Pure WGSL helper for submerged lava incandescent medium. */
+/** Pure WGSL helper for submerged lava incandescent medium (trig convection avoids pulling 190-line 3D simplex into all 100+ fogged shaders). */
 const lavaMediumFn = Fn(([camPos, view, tint, lit, kept, tNow]: [N, N, N, N, N, N]) => {
-  const cell = mx_noise_float(camPos.add(view.mul(3)).mul(0.35).add(vec3(0, tNow.mul(0.4), tNow.mul(0.15)))).mul(0.5).add(0.5)
-  const crustN = mx_noise_float(camPos.add(view.mul(2)).mul(0.8).add(vec3(tNow.mul(0.3), tNow.mul(-0.5), 0))).mul(0.5).add(0.5).toVar()
+  const cp = camPos.add(view.mul(3)).mul(0.85).add(vec3(0, tNow.mul(0.95), tNow.mul(0.35))).toVar()
+  const c1 = sin(cp.x.add(sin(cp.y.mul(0.73).add(cp.z.mul(0.61))))).mul(sin(cp.z.mul(0.89).sub(sin(cp.x.mul(0.57).sub(cp.y.mul(0.83))))))
+  const cell = c1.mul(0.5).add(0.5)
+  const kp = camPos.add(view.mul(2)).mul(1.85).add(vec3(tNow.mul(0.7), tNow.mul(-1.15), 0)).toVar()
+  const k1 = sin(kp.x.add(sin(kp.z.mul(0.91).sub(kp.y.mul(0.67))))).mul(sin(kp.y.mul(0.79).add(sin(kp.x.mul(0.63).add(kp.z.mul(0.71))))))
+  const crustN = k1.mul(0.5).add(0.5).toVar()
   const crust = float(0).toVar()
   If(crustN.greaterThan(0.62), () => {
     If(crustN.lessThan(0.75), () => { crust.assign(hermiteNode(crustN, 0.62, 1 / 0.13)) }).Else(() => { crust.assign(1) })
@@ -367,7 +371,11 @@ export class Underwater {
         const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
         return s.mul(s).mul(float(3).sub(s.mul(2)))
       }
-      if (!waterSurfaceMaterials.has(builder.material)) {
+      const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isPointsNodeMaterial?: boolean }
+      const receivesBedLight = !waterSurfaceMaterials.has(mat)
+        && !mat.isSpriteNodeMaterial && !mat.isMeshBasicNodeMaterial && !mat.isPointsNodeMaterial
+        && mat.blending !== T.AdditiveBlending
+      if (receivesBedLight) {
         // Uniform guard skips all caustic derivative and trig work on lava worlds and at night.
         If(causticGain.greaterThan(0.002), () => {
           // Keep derivatives in uniform control flow so shaders compile cleanly on WebGPU and WebGL 2.
@@ -417,7 +425,7 @@ export class Underwater {
       // The Mire by night: mats of biofilm glow on whatever faces up under the water, and their
       // light reaches the undersides of what hangs over them. Added as light of the surface's own,
       // so the water between it and the lens dims and tints it like anything else.
-      if (!waterSurfaceMaterials.has(builder.material)) {
+      if (receivesBedLight) {
         If(mire.greaterThan(0.001), () => {
           // Derivatives stay in uniform control flow (WebGPU and WebGL 2 both require it).
           const dpx = p.dFdx()

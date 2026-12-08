@@ -11,7 +11,7 @@ import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap, mx_noise_float,
+  Fn, If, Loop, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap, mx_noise_float,
   normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -1012,24 +1012,29 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * border with the next nearest (both in metres), z: the cell's own random number. Call inside Fn.
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const cells = (at: any, size: number) => {
-    const cellAt = at.mul(1 / size).toVar()
+  const cellsFn = Fn(([at, size]: [any, any]) => {
+    const cellAt = at.div(size).toVar()
     const cell = floor(cellAt).toVar()
     const fr = cellAt.sub(cell).toVar()
     const f1 = float(9).toVar()
     const f2 = float(9).toVar()
     const id = float(0).toVar()
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-      const h = hash2(cell.add(vec2(i, j))).toVar()
-      const r = vec2(i, j).add(h.mul(0.76).add(0.12)).sub(fr).toVar()
-      const d2 = r.dot(r).toVar()
-      f2.assign(min(f2, max(f1, d2)))
-      id.assign(select(d2.lessThan(f1), h.x, id))
-      f1.assign(min(f1, d2))
-    }
-    const near = f1.sqrt().toVar()
-    return vec3(near.mul(size), f2.sqrt().sub(near).mul(size), id)
-  }
+    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
+      Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
+        const off = vec2(float(i), float(j))
+        const h = hash2(cell.add(off)).toVar()
+        const r = off.add(h.mul(0.76).add(0.12)).sub(fr).toVar()
+        const d2 = r.dot(r).toVar()
+        f2.assign(min(f2, max(f1, d2)))
+        id.assign(select(d2.lessThan(f1), h.x, id))
+        f1.assign(min(f1, d2))
+      })
+    })
+    const near: GroundNode = f1.sqrt().toVar()
+    return vec3(near.mul(size) as GroundNode, f2.sqrt().sub(near).mul(size) as GroundNode, id)
+  }, { at: 'vec2', size: 'float', return: 'vec3' })
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const cells = (at: any, size: number) => cellsFn(at, float(size))
 
   /**
    * Shared near-road along-vector evaluation (within 64 m only): x slabJoint, y ribWave,

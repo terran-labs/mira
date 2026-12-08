@@ -276,10 +276,12 @@ export function surfaceOffsetNode(world: N, level?: N): N {
   return compute(world)
 }
 
-/** Per-fragment weight for either the near (camera-side) or far (beyond-water) half of a split batch. */
+/** Per-fragment weight for either the near (camera-side) or far (beyond-water) half of a split batch.
+ * Uses a uniform selector so near and far materials emit identical WGSL and share one GPU pipeline. */
 export function waterHalfWeight(world: N, half: 'near' | 'far', level?: N): N {
   const beyond = beyondSurfaceNode(world, level)
-  return half === 'far' ? beyond : float(1).sub(beyond)
+  const isFar = uniform(half === 'far' ? 1 : 0)
+  return mix(float(1).sub(beyond), beyond, isFar)
 }
 
 /**

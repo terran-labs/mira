@@ -17,7 +17,7 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
     transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false,
   })
   const p: N = uv()
-  const vTint: N = color(new THREE.Color(2.5, 1.25, 0.16)).mul(hotExposureNode()).toVarying(half === 'far' ? 'vLiftFarTint' : 'vLiftNearTint')
+  const vTint: N = color(new THREE.Color(2.5, 1.25, 0.16)).mul(hotExposureNode()).toVarying('vLiftTint')
   // Check narrow band (phaseDist < 1/7, ~28.6% of cylinder) BEFORE 10-wave-sine waterHalfWeight,
   // and branch non-overlapping end fades (y < 0.12 vs y > 0.8) so the middle 68% skips both Hermites.
   const shapeW = Fn(() => {

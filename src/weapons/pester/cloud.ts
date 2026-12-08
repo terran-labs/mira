@@ -168,7 +168,7 @@ export class PesterCloud {
         return out
       })().toVar()
       // Pack per-instance brightness into vInfo.w to drop the separate vCol vec3 varying.
-      const vInfo: N = vec4(coreFlag as N, moteWeight as N, fade.mul(hw) as N, bright as N).toVarying(half === 'far' ? 'vPesterFarInfo' : 'vPesterNearInfo')
+      const vInfo: N = vec4(coreFlag as N, moteWeight as N, fade.mul(hw) as N, bright as N).toVarying('vPesterInfo')
       const sideScaled: N = side.mul(hw).toVar()
       m.positionNode = lightPos
       m.scaleNode = vec2(sideScaled, sideScaled)
@@ -199,7 +199,7 @@ export class PesterCloud {
         If(hazeCentre.w.greaterThan(0), () => { out.assign(waterHalfWeight(hazeCentre.xyz, half)) })
         return out
       })().toVar()
-      const vAlpha: N = float(0.6).mul(float(1).sub(hazeMotion.w)).mul(hw).toVarying(half === 'far' ? 'vPesterHazeFar' : 'vPesterHazeNear')
+      const vAlpha: N = float(0.6).mul(float(1).sub(hazeMotion.w)).mul(hw).toVarying('vPesterHaze')
       const hSide: N = hazeSide.mul(hw).toVar()
       m.positionNode = hazeCentre.xyz
       m.scaleNode = vec2(hSide, hSide)

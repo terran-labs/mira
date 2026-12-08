@@ -181,10 +181,10 @@ export class ParticleBatch {
       })().toVar()
       const drawn = partVal.w.greaterThan(0.001).toVar()
       const visibleSize = size.mul(drawn.select(float(1), float(0))).toVar()
-      const vPart = partVal.toVarying(half === 'far' ? 'vPartFar' : 'vPartNear')
+      const vPart = partVal.toVarying('vPart')
       // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
       // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
-      const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying(half === 'far' ? 'vPartMetaFar' : 'vPartMetaNear')
+      const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying('vPartMeta')
       const flightLen = flight ? Fn(() => {
         const len = float(0).toVar()
         If(drawn, () => { len.assign(flight.length()) })

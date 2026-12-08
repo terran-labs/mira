@@ -79,7 +79,7 @@ export class GroundGlow {
           })
           return out
         })().toVar()
-        const vGlowCol: N = (litTint as N).mul(hotExposureNode()).toVarying(half === 'far' ? 'vFwGlowFarCol' : 'vFwGlowNearCol')
+        const vGlowCol: N = (litTint as N).mul(hotExposureNode()).toVarying('vFwGlowCol')
         material.colorNode = vGlowCol.mul(shape)
         material.opacityNode = shape.mul(fade)
         material.fog = false

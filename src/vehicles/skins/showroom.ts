@@ -605,7 +605,13 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // Canopies still tagged `glass` keep the reflective glass of the first version from the clear coat tier up.
   if (!merged && roles[0] === 'glass' && tier >= 2) return buildGlass(sources[0])
   if (!merged && roles[0] === 'glow') return buildGlow(sources[0], accent)
-  const physical = tier >= 2
+  const hasCoat = sources.some((source, i) => {
+    const role = roles[i]
+    const own = source instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
+    const coatVal = own ? (source instanceof T.MeshPhysicalMaterial ? source.clearcoat : 0) : LOOK[role].coat
+    return coatVal > 0
+  })
+  const physical = tier >= 2 && hasCoat
   const material = physical ? new T.MeshPhysicalNodeMaterial() : new T.MeshStandardNodeMaterial()
   const first = sources[0]
   material.name = `${first.name || meshName} showroom ${tier}`
@@ -988,12 +994,18 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     // every frame) is built without its emissive intensity: leave it out, or craft share only at
     // equal throttle.
     const role = roleOf(m, meshName), intensity = !merged && (role === 'glow' || role === 'canopy' || (role === 'glass' && paintCanopy.value)) ? '' : m.emissiveIntensity
+    const own = tier === 0 || m instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
+    const rawRough = m.roughness, rawMetal = m.metalness
+    const effRough = own ? rawRough : LOOK[role].roughness
+    const effMetal = own ? rawMetal : LOOK[role].metalness
+    const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
+    const effCoatRough = m instanceof T.MeshPhysicalMaterial ? m.clearcoatRoughness : .06
     return [
-    role, m.name, m instanceof T.MeshPhysicalMaterial ? `p${m.clearcoat}/${m.clearcoatRoughness}` : 's', m.roughness, m.metalness, intensity,
-    m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
-  ].join(':')
+      role, effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
+      m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+    ].join(':')
   })
-  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', meshName, decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ...surfaces].join('|')
+  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ...surfaces].join('|')
 }
 
 /** Runs the shared night and lava passes over whatever materials the meshes currently hold. */

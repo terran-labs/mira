@@ -260,7 +260,7 @@ export class TetherLook {
     tintAndLight(m)
     const along: N = attribute('gtAlong', 'vec4'), col: N = attribute('gtColor', 'vec4'), fade: N = attribute('gtFade', 'float')
     // Pack hotExposure and camera distance into one vec2 varying (saves 1 varying slot).
-    const vMeta: N = vec2(hotExposureNode(), positionWorld.distance(cameraPosition)).toVarying(sideHalf === 'far' ? 'vTetherFarMeta' : 'vTetherNearMeta')
+    const vMeta: N = vec2(hotExposureNode(), positionWorld.distance(cameraPosition)).toVarying('vTetherMeta')
     const w: N = waterHalfWeight(positionWorld, sideHalf)
     // Pass waterHalfWeight as an explicit Fn arg so node traversal keeps seeing it, while guarding
     // the full filament/pulse/sheath/bead ALU on the inactive water-half pass (w == 0) and faded cords.
@@ -335,8 +335,8 @@ export class TetherLook {
     const q: N = attribute('position', 'vec3').mul(2)
     m.positionNode = centre.xyz.add(axisU.xyz.mul(q.x)).add(axisV.xyz.mul(q.y))
     // Hoist per-instance colour*exposure and metadata to vertex varyings.
-    const vCol: N = col.xyz.mul(hotExposureNode()).toVarying(half === 'far' ? 'vTetherSparkFarCol' : 'vTetherSparkNearCol')
-    const vMeta: N = vec4(centre.w, axisU.w, axisV.w, col.w).toVarying(half === 'far' ? 'vTetherSparkFarMeta' : 'vTetherSparkNearMeta')
+    const vCol: N = col.xyz.mul(hotExposureNode()).toVarying('vTetherSparkCol')
+    const vMeta: N = vec4(centre.w, axisU.w, axisV.w, col.w).toVarying('vTetherSparkMeta')
     const p: N = uv().mul(2).sub(1)
     const w: N = waterHalfWeight(positionWorld, half)
     // Branch by spark kind and guard behind waterHalfWeight so each sprite computes only 1 of 4
