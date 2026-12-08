@@ -501,9 +501,9 @@ def build_wheel(radius, width, knobs):
     rim = 0.232            # an 18 inch rim whatever the tyre: a bigger tyre is more sidewall
     tyre = spin_profile('tyre', [
         (rim, -W * 0.80), (rim + 0.025, -W * 0.94), (R * 0.78, -W * 1.03), (R * 0.93, -W * 1.01), (R * 0.985, -W * 0.92), (R, -W * 0.74),
-        (R, W * 0.74), (R * 0.985, W * 0.92), (R * 0.93, W * 1.01), (R * 0.78, W * 1.03), (rim + 0.025, W * 0.94), (rim, W * 0.80)], 28, 'tyre')
+        (R, W * 0.74), (R * 0.985, W * 0.92), (R * 0.93, W * 1.01), (R * 0.78, W * 1.03), (rim + 0.025, W * 0.94), (rim, W * 0.80)], 24, 'tyre')
     pieces = [finish(tyre, False)]
-    count = 18 if not knobs else 14
+    count = 16 if not knobs else 14
     pitch = R * math.tau / count
     tall = 0.017 if not knobs else 0.045
     def place(b, k, shift):
@@ -520,20 +520,20 @@ def build_wheel(radius, width, knobs):
             place(box(f'shoulder{k}{sgn}', (wide, pitch * 0.68, tall + 0.004), (sgn * (W * 0.99 - wide / 2), 0, R + tall / 2 - 0.006), 'tyre'), k, half + 0.5)
             # Over the edge and down the sidewall: a slanted lug under each shoulder block, deeper under the long ones.
             deep = R * (0.135 if long else 0.085) * (1.5 if knobs else 1.0)
-            place(box(f'lug{k}{sgn}', (0.018 if not knobs else 0.05, pitch * 0.50, deep), (sgn * W * 1.005, 0, R * 0.975 - deep / 2), 'tyre', (0, sgn * 0.10, 0)), k, half + 0.5)
+            if knobs or long: place(box(f'lug{k}{sgn}', (0.018 if not knobs else 0.05, pitch * 0.50, deep), (sgn * W * 1.005, 0, R * 0.975 - deep / 2), 'tyre', (0, sgn * 0.10, 0)), k, half + 0.5)
     # The rim, on the outer side: a barrel, a dish falling to the hub, and the beadlock ring standing proud of both.
     face = -W * 0.80
-    barrel = spin_profile('barrel', [(rim + 0.004, W * 0.80), (rim - 0.02, W * 0.70), (rim - 0.03, face + 0.05), (rim - 0.012, face + 0.012), (rim + 0.004, face)], 28, 'wheel')
+    barrel = spin_profile('barrel', [(rim, W * 0.80), (rim - 0.02, W * 0.70), (rim - 0.03, face + 0.05), (rim - 0.012, face + 0.012), (rim, face)], 20, 'wheel')
     pieces.append(finish(barrel, False))
-    dish = spin_profile('dish', [(rim - 0.03, face + 0.05), (rim * 0.55, face + 0.115), (0.095, face + 0.10), (0.085, face + 0.055), (0.0, face + 0.055)], 28, 'matte')
+    dish = spin_profile('dish', [(rim - 0.03, face + 0.05), (rim * 0.55, face + 0.115), (0.095, face + 0.10), (0.085, face + 0.055), (0.0, face + 0.055)], 20, 'matte')
     pieces.append(finish(dish, False))
     ring_in, ring_out, proud = rim - 0.028, rim + 0.022, face - 0.014
-    ring = spin_profile('beadlock', [(ring_in - 0.004, face + 0.02), (ring_in, proud), (ring_out, proud), (ring_out + 0.005, face + 0.006)], 36, 'gloss')
+    ring = spin_profile('beadlock', [(ring_in - 0.004, face + 0.02), (ring_in, proud), (ring_out, proud), (ring_out + 0.005, face + 0.006), (ring_in - 0.004, face + 0.02)], 24, 'gloss')
     pieces.append(finish(ring, False))
     mid = (ring_in + ring_out) / 2
-    for k in range(18):
-        bolt = spin_profile(f'bolt{k}', [(0.0, proud - 0.007), (0.0075, proud - 0.007), (0.009, proud - 0.001)], 5, 'wheel')
-        bolt.matrix_world = Matrix.Rotation(k / 18 * math.tau, 4, 'X') @ Matrix.Translation((0, 0, mid))
+    for k in range(12):
+        bolt = spin_profile(f'bolt{k}', [(0.0, proud - 0.007), (0.0075, proud - 0.007), (0.009, proud - 0.001), (0.0, proud - 0.001)], 5, 'wheel')
+        bolt.matrix_world = Matrix.Rotation(k / 12 * math.tau, 4, 'X') @ Matrix.Translation((0, 0, mid))
         pieces.append(finish(bolt, False))
     # Six twin spokes, leaning in from the ring to the hub, with a nut between each pair's feet.
     for k in range(6):
@@ -542,10 +542,10 @@ def build_wheel(radius, width, knobs):
             spoke = box(f'spoke{k}{twin}', (0.045, 0.030, length), (face + 0.052, twin * 0.034, 0.070 + length / 2), 'wheel', (twin * -0.10, -0.22, 0))
             spoke.matrix_world = Matrix.Rotation(k / 6 * math.tau, 4, 'X') @ spoke.matrix_world
             pieces.append(finish(spoke, False))
-        nut = spin_profile(f'nut{k}', [(0.0, face + 0.030), (0.011, face + 0.030), (0.013, face + 0.055)], 6, 'gloss')
+        nut = spin_profile(f'nut{k}', [(0.0, face + 0.030), (0.011, face + 0.030), (0.013, face + 0.055), (0.0, face + 0.055)], 6, 'gloss')
         nut.matrix_world = Matrix.Rotation((k + 0.5) / 6 * math.tau, 4, 'X') @ Matrix.Translation((0, 0, 0.070))
         pieces.append(finish(nut, False))
-    cap = spin_profile('cap', [(0.0, face + 0.028), (0.040, face + 0.028), (0.048, face + 0.040), (0.048, face + 0.055)], 20, 'gloss')
+    cap = spin_profile('cap', [(0.0, face + 0.028), (0.040, face + 0.028), (0.048, face + 0.040), (0.048, face + 0.055), (0.0, face + 0.055)], 16, 'gloss')
     pieces.append(finish(cap, False))
     return join('omega-wheel', pieces)
 
@@ -649,6 +649,7 @@ def distant(name, target, sides):
     whole.hide_render = True
     return whole
 lod1, lod2 = distant('omega-lod1', 2150, 12), distant('omega-lod2', 380, 6)
+print('OMEGA audit body skin alone: open edges %d, edges shared by more than two faces %d, signed volume %.4f' % audit(body_far))
 for o in (shell, glass, roof, steering, wheel, lod1, lod2) + ((pod,) if pod else ()):
     print(f'OMEGA audit {o.name}: {tris(o)} triangles, open edges %d, edges shared by more than two faces %d, signed volume %.4f' % audit(o))
 close = tris(shell) + len(AXLES) * 2 * tris(pod or wheel) + tris(wheel)

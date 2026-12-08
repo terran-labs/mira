@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Space Gecko style guide</title>
+<style>
+  :root { --bg:#14110f; --card:#1f1b18; --line:#3a332d; --ink:#f3ece4; --dim:#b3a698; --skin:#ee7a10; --cyan:#52dcff; --gold:#c99a3c; --ok:#7fd69a; --no:#f08a7a; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif }
+  header { padding:28px 20px 18px; border-bottom:1px solid var(--line) }
+  h1 { margin:0 0 6px; font-size:28px } h2 { margin:0 0 10px; font-size:21px } h3 { margin:0 0 6px; font-size:16px }
+  main { max-width:1180px; margin:0 auto; padding:0 20px 120px }
+  section { padding:30px 0; border-bottom:1px solid var(--line) }
+  p { margin:0 0 10px; max-width:74ch } .dim { color:var(--dim) } small { color:var(--dim) }
+  blockquote { margin:8px 0; padding:8px 14px; border-left:3px solid var(--skin); background:var(--card); border-radius:0 8px 8px 0; max-width:78ch }
+  blockquote cite { display:block; font-size:13px; color:var(--dim); font-style:normal; margin-top:4px }
+  nav { position:sticky; top:0; z-index:5; background:rgba(20,17,15,.94); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); padding:8px 20px; display:flex; gap:14px; flex-wrap:wrap; font-size:14px }
+  nav a { color:var(--dim); text-decoration:none } nav a:hover { color:var(--ink) }
+  .two { display:grid; grid-template-columns:minmax(0,340px) minmax(0,1fr); gap:24px; align-items:start }
+  .two img { width:100%; border-radius:12px; display:block }
+  ul { margin:0 0 10px; padding-left:20px } li { margin:3px 0; max-width:74ch }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:99px; border:1px solid var(--line); color:var(--dim); margin-right:6px }
+  .tag.built { border-color:var(--ok); color:var(--ok) } .tag.prop { border-color:var(--gold); color:var(--gold) } .tag.wrong { border-color:var(--no); color:var(--no) }
+  .views { display:flex; gap:6px; margin:10px 0 14px; flex-wrap:wrap }
+  button { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 12px; cursor:pointer }
+  button[aria-pressed=true] { border-color:var(--skin); background:#3a2412 }
+  button:focus-visible, .card:focus-visible { outline:2px solid var(--cyan); outline-offset:2px }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:14px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden }
+  .card.yes { border-color:var(--ok) } .card.no { border-color:var(--no); opacity:.62 }
+  .card img { width:100%; aspect-ratio:1; display:block; cursor:zoom-in; background:#b6aca4 }
+  .card .body { padding:10px 12px 12px } .card p { font-size:14px; color:var(--dim); margin:2px 0 8px }
+  .card .row { display:flex; gap:6px } .card .row button { flex:1; padding:5px 6px; font-size:14px }
+  .card .yesb[aria-pressed=true] { border-color:var(--ok); background:#163222 } .card .nob[aria-pressed=true] { border-color:var(--no); background:#3a1a15 }
+  .card input { width:100%; margin-top:8px; font:inherit; font-size:14px; color:var(--ink); background:#15120f; border:1px solid var(--line); border-radius:8px; padding:6px 8px }
+  .nums { font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums }
+  .sw { display:flex; gap:10px; flex-wrap:wrap; margin:10px 0 } .sw div { width:118px; font-size:12px; color:var(--dim) }
+  .sw i { display:block; height:54px; border-radius:10px; border:1px solid var(--line); margin-bottom:4px }
+  .plans { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; margin:12px 0 }
+  .plans figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px; text-align:center }
+  .plans figcaption { font-size:13px; color:var(--dim); margin-top:6px }
+  .opts { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; margin:12px 0 }
+  .opt { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; cursor:pointer }
+  .opt[aria-pressed=true] { border-color:var(--ok) } .opt .bars { display:flex; height:60px; border-radius:8px; overflow:hidden; margin-bottom:8px }
+  .opt .bars span { flex:1 } .opt p { font-size:14px; color:var(--dim); margin:0 }
+  #tray { position:fixed; left:0; right:0; bottom:0; background:rgba(31,27,24,.97); border-top:1px solid var(--line); padding:10px 20px; display:flex; gap:12px; align-items:center; z-index:6 }
+  #tray span { flex:1; font-size:14px; color:var(--dim) } #tray button { background:#3a2412; border-color:var(--skin) }
+  dialog { background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:14px; padding:16px; max-width:min(1100px,94vw) }
+  dialog::backdrop { background:rgba(0,0,0,.72) } dialog .four { display:grid; grid-template-columns:repeat(4,1fr); gap:8px } dialog img { width:100%; border-radius:8px; display:block }
+  dialog .top { display:flex; justify-content:space-between; align-items:start; gap:12px; margin-bottom:10px }
+  table { border-collapse:collapse; font-size:14px; margin:8px 0 } th, td { text-align:left; padding:5px 12px 5px 0; border-bottom:1px solid var(--line); vertical-align:top } th { color:var(--dim); font-weight:500 }
+  @media (max-width:760px) { .two { grid-template-columns:1fr } dialog .four { grid-template-columns:repeat(2,1fr) } h1 { font-size:23px } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Space Gecko style guide</h1>
+  <p class="dim">Working draft, 8 December 2026. Everything here is a Blender preview with no image textures. Nothing on this page is in the game yet. Mark the heads you like and the ones you don't, then press <b>Copy my picks</b> and paste the result into the thread.</p>
+</header>
+<nav><a href="#who">Who he is</a><a href="#art">The art</a><a href="#head">Head rules</a><a href="#studies">Head studies</a><a href="#eyes">Eyes and mouth</a><a href="#suit">Suit</a><a href="#rest">Hands, tail, boots, tunic</a><a href="#board">Hoverboard</a><a href="#status">Status</a></nav>
+<main>
+
+<section id="who">
+  <h2>Who he is</h2>
+  <blockquote>He's serious but friendly, highly competent, and technologically advanced. He lives on an orbital laboratory above a planet which his species has consciously crafted and evolved for maximum flourishing, peace, and abundance for all. He owns a personal spacecraft which he can use to visit other planets and even warp to other parts of the galaxy to go on various adventures.<cite>Owner, 8 December 2026</cite></blockquote>
+  <blockquote>We're going for photorealistic alien creature in a sci-fi movie/anime style.<cite>Owner, 8 December 2026</cite></blockquote>
+  <p>What that means for the design: upright and unhurried, precise in how he moves. Friendly comes from the eyes and the set of the head, not from a grin. Every piece of his kit should look engineered by a culture that had centuries to get it right: few parts, clean joins, light where it does a job.</p>
+</section>
+
+<section id="art">
+  <h2>The reference art</h2>
+  <div class="two">
+    <img src="img/reference.jpg" alt="The owner's reference painting of the gecko: head, neck, collar, chest armour and cape">
+    <div>
+      <p>This painting is the anchor. What it shows, and what the model must keep:</p>
+      <ul>
+        <li><b>Skin:</b> warm golden orange with very fine scales, lighter under the jaw and down the throat.</li>
+        <li><b>Eyes:</b> large and stylised, cobalt, with rays in the iris, a dark rim, a big catchlight and a firm dark upper lid line.</li>
+        <li><b>Neck:</b> thick, and not long: about three quarters of the head's height shows above the collar.</li>
+        <li><b>Collar:</b> a broad ring the neck rises through. Blue light comes up off its rim and fades.</li>
+        <li><b>Chest:</b> pale plates that meet in tight seams, a glowing hexagonal core with a honeycomb in it, amber light running in the seams with short cyan ends.</li>
+        <li><b>Cloth:</b> heavy cream fabric from a ring at each shoulder, in deep soft folds.</li>
+      </ul>
+      <p class="dim">One caution on reading it: the painting is face on, so a gecko's long snout is pointing straight at you and looks short. My first heads copied that flat view literally and came out as frogs.</p>
+    </div>
+  </div>
+</section>
+
+<section id="head">
+  <h2>Head rules</h2>
+  <blockquote>Look at actual gecko heads, real and cartoon. Your proportions aren't even close to being correct yet. He doesn't need a giant visible cartoon smile either.<cite>Owner, 8 December 2026</cite></blockquote>
+  <p>Seen from above, the difference between the three is plain. The outlines below are drawn to the same width.</p>
+  <div class="plans">
+    <figure><svg viewBox="0 0 200 200" width="170" role="img" aria-label="Frog head from above: wider than long, blunt"><path d="M100 150 C40 150 18 122 18 92 C18 62 52 46 100 46 C148 46 182 62 182 92 C182 122 160 150 100 150Z" fill="#6a5a4c" stroke="#f08a7a" stroke-width="2"/><circle cx="52" cy="72" r="15" fill="#f08a7a"/><circle cx="148" cy="72" r="15" fill="#f08a7a"/></svg><figcaption><span class="tag wrong">wrong</span>Frog: wider than long, blunt, eyes standing up out of the top. My versions 1, 2, 4 and 5.</figcaption></figure>
+    <figure><svg viewBox="0 0 200 200" width="170" role="img" aria-label="Gecko head from above: a wedge, widest behind the eyes"><path d="M100 14 C84 14 74 30 62 66 C50 100 22 112 22 142 C22 172 58 186 100 186 C142 186 178 172 178 142 C178 112 150 100 138 66 C126 30 116 14 100 14Z" fill="#6a5a4c" stroke="#7fd69a" stroke-width="2"/><ellipse cx="50" cy="104" rx="11" ry="17" fill="#7fd69a" transform="rotate(-24 50 104)"/><ellipse cx="150" cy="104" rx="11" ry="17" fill="#7fd69a" transform="rotate(24 150 104)"/></svg><figcaption><span class="tag built">right</span>Gecko: a wedge. Widest behind the eyes at the jaw hinge, narrowing to a rounded snout. Eyes on the sides, turned part way forward.</figcaption></figure>
+    <figure><svg viewBox="0 0 200 200" width="170" role="img" aria-label="Snake-like head from above: too narrow"><path d="M100 10 C88 10 82 30 78 70 C74 110 60 124 60 150 C60 176 80 190 100 190 C120 190 140 176 140 150 C140 124 126 110 122 70 C118 30 112 10 100 10Z" fill="#6a5a4c" stroke="#f08a7a" stroke-width="2"/><circle cx="72" cy="112" r="8" fill="#f08a7a"/><circle cx="128" cy="112" r="8" fill="#f08a7a"/></svg><figcaption><span class="tag wrong">wrong</span>Too far the other way: narrow skull, small eyes. My version 3 read as a turtle.</figcaption></figure>
+  </div>
+  <table>
+    <tr><th>Rule</th><th>Target</th></tr>
+    <tr><td>Width against length</td><td>0.75 to 0.9. The head is longer than it is wide. A frog is over 1.</td></tr>
+    <tr><td>Height against width</td><td>About 0.55. Flat on top, deeper at the back than at the snout.</td></tr>
+    <tr><td>Widest point</td><td>About a third of the way from the back, behind the eyes.</td></tr>
+    <tr><td>Snout</td><td>About half the head's length ahead of the eyes, narrowing to roughly half the full width, rounded at the tip.</td></tr>
+    <tr><td>Eyes</td><td>On the sides, turned 35 to 60 degrees out from straight ahead. Large: each about a quarter of the head's length.</td></tr>
+    <tr><td>Mouth</td><td>A fine line along the jaw's edge from the snout back to under the eye, with a slight upturn at its end. No painted smile.</td></tr>
+    <tr><td>Neck</td><td>Narrower than the head. Short and thick.</td></tr>
+  </table>
+  <p class="dim">Sources: the general anatomy above is from zoo and species pages on leopard, crested and day geckos, and from drawing guides that all build the head as an egg with convex sides and a pointed front. I found no measured head diagrams, so the ratios are my own reading and are the first thing to correct if they look off to you.</p>
+</section>
+
+<section id="studies">
+  <h2>Head studies</h2>
+  <p>Twelve heads from one builder. Each is a set of numbers (length, width, taper, eye size, how far the eyes turn forward, pupil), so any two can be blended and any single feature can be moved without redoing the rest. Tell me which are closest and what to take from each.</p>
+  <div class="views" role="group" aria-label="View">
+    <button data-view="front" aria-pressed="true">Front</button><button data-view="three" aria-pressed="false">Three-quarter</button><button data-view="side" aria-pressed="false">Side</button><button data-view="top" aria-pressed="false">From above</button>
+  </div>
+  <div class="grid" id="grid"></div>
+</section>
+
+<section id="eyes">
+  <h2>Eyes and mouth</h2>
+  <blockquote>Why are you going with round eyeballs? The reference image's eyeballs are substantially more stylized.<cite>Owner, 8 December 2026</cite></blockquote>
+  <ul>
+    <li><span class="tag built">built</span><b>Eyes are lenses, not balls.</b> Each is a broad shallow dome set into the head, nearly filled by its iris, with a little white at the corners.</li>
+    <li><span class="tag built">built</span><b>The iris is painted in layers:</b> a dark rim, cobalt, a lighter ring, rays running out from the pupil, then one large catchlight high on the same side in both eyes and a small one opposite.</li>
+    <li><span class="tag built">built</span><b>Upper lid:</b> a firm dark line that is heavier in the middle. This carries "serious".</li>
+    <li><span class="tag prop">your call</span><b>Pupil:</b> round as in the painting, or a gecko's upright slit. Studies A, C, D and L use the slit.</li>
+    <li><span class="tag built">built</span><b>Mouth:</b> the jaw's own edge as a fine line. Study K has none at all.</li>
+  </ul>
+  <div class="sw">
+    <div><i style="background:#0a1a5c"></i>Iris rim</div><div><i style="background:#1646d0"></i>Iris</div><div><i style="background:#3f84ee"></i>Iris rays and ring</div><div><i style="background:#0b0c10"></i>Pupil, lid line</div><div><i style="background:#5a2408"></i>Mouth line, nostrils</div>
+  </div>
+</section>
+
+<section id="suit">
+  <h2>Suit</h2>
+  <blockquote>Metal is much too shiny. Plates should integrate more cleanly into each other with smooth seams rather than large irregular gaps. Glowing lines should integrate into the gaps and flow with it rather than being pasted on as an afterthought.<cite>Owner, 8 December 2026</cite></blockquote>
+  <blockquote>His chest armor should be a different color and style than his pants and sleeves. He should have the highest-tech-looking armor around his central core and other smooth, more matte materials around his extremities.<cite>Owner, 8 December 2026</cite></blockquote>
+  <blockquote>The blue glow is part of a force field atmospheric calibration system built into his suit, not some kind of levitating halo. It should be more of a glowing rim coming up from the collar rather than its own actual structure.<cite>Owner, 8 December 2026</cite></blockquote>
+  <h3>Rules</h3>
+  <ul>
+    <li><span class="tag prop">to build</span><b>One shell, scored:</b> the chest becomes one continuous shell with fine seams cut into it, not separate plates sitting on a dark body. Seams are hairlines of even width.</li>
+    <li><span class="tag prop">to build</span><b>Light lives in the seams:</b> amber runs along chosen seams from the core outward and ends in short cyan lengths. No strips laid on top of plates.</li>
+    <li><span class="tag prop">to build</span><b>Two zones:</b> the torso round the core is the high-technology piece. Arms and legs are a plainer, matte under-suit with a few fine lines, so the eye goes to the chest and the face.</li>
+    <li><span class="tag prop">to build</span><b>Finish:</b> satin, never mirror. Titanium or magnesium that has been bead-blasted, with a soft highlight.</li>
+    <li><span class="tag built">built</span><b>Core:</b> a gold hexagonal bezel, a bright ring, and a honeycomb of seven cells.</li>
+    <li><span class="tag built">built</span><b>Collar and field:</b> a broad ring whose top edge is lit; the light rises about a hand's width and fades. No floating ring.</li>
+    <li><span class="tag prop">colours</span>The suit takes the player's colour 1 and the skin takes colour 2, so every choice below is only his default.</li>
+  </ul>
+  <h3>Chest against limbs: pick a pairing</h3>
+  <div class="opts" id="suits">
+    <div class="opt" tabindex="0" role="button" aria-pressed="false" data-suit="Pearl and graphite"><div class="bars"><span style="background:linear-gradient(135deg,#f4efe6,#d9d1c3)"></span><span style="background:#c99a3c;flex:.12"></span><span style="background:#4b4d52"></span></div><h3>Pearl and graphite</h3><p>Pearl ceramic chest with gold seams. Matte graphite arms and legs. The strongest contrast; reads most like the painting's chest.</p></div>
+    <div class="opt" tabindex="0" role="button" aria-pressed="false" data-suit="Titanium and sand"><div class="bars"><span style="background:linear-gradient(135deg,#d8d4cc,#b3aea4)"></span><span style="background:#c99a3c;flex:.12"></span><span style="background:#cdbfa6"></span></div><h3>Titanium and sand</h3><p>Satin titanium chest. Soft sand-coloured matte limbs, close to the cape. Calm and light; least contrast.</p></div>
+    <div class="opt" tabindex="0" role="button" aria-pressed="false" data-suit="Ivory and slate blue"><div class="bars"><span style="background:linear-gradient(135deg,#efe7d8,#d2c7b2)"></span><span style="background:#c99a3c;flex:.12"></span><span style="background:#4a5f73"></span></div><h3>Ivory and slate blue</h3><p>Ivory chest. Slate blue matte limbs that sit with the Omega's paint and his eyes.</p></div>
+  </div>
+  <div class="sw">
+    <div><i style="background:#ee7a10"></i>Skin</div><div><i style="background:#f6a650"></i>Skin, underside</div><div><i style="background:#c99a3c"></i>Gold seams, rings</div><div><i style="background:#ff7a10"></i>Amber energy</div><div><i style="background:#52dcff"></i>Field and cyan ends</div><div><i style="background:#e9dcc6"></i>Cloth</div>
+  </div>
+</section>
+
+<section id="rest">
+  <h2>Hands, tail, boots, tunic</h2>
+  <div class="two">
+    <img src="img/figure.jpg" alt="The current whole figure: titanium armour, short cape, tail, boots">
+    <div>
+      <p class="dim">The picture is the current whole figure. Its head and chest are superseded by this guide; the boots, tail and cape are the parts to judge.</p>
+      <ul>
+        <li><span class="tag built">built</span><b>Hands:</b> bare skin, a broad flat palm and three large, flat, gentle lobes with a suction pad under each. No nails. <small>"Fingers are much flatter and larger, gentle lobes. No nails."</small></li>
+        <li><span class="tag built">built</span><b>Tail:</b> five jointed parts so it can swish. It hangs close behind him and low, clear of the tunic. <small>"His tail should also drape much lower so as not to make the tunic look weird."</small></li>
+        <li><span class="tag built">built</span><b>Boots:</b> rounded space boots on a dark sole, a line of cyan light round the sole's edge, an amber chevron on the instep, a small heel light. <small>"Boots are starting to look good."</small></li>
+        <li><span class="tag built">built</span><b>Tunic:</b> simulated cloth from the collar over both shoulders, ending above the knee on foot. A shorter one when he sits in a vehicle. <small>"His tunic should be shorter."</small></li>
+        <li><span class="tag built">built</span><b>Neck:</b> shortened. <small>"His current neck is too long."</small></li>
+        <li><span class="tag prop">to build</span><b>Rebreather:</b> a small twin-cylinder mouthpiece that comes up when he is under water with the cabin open, with a few bubbles on each breath. Built on the old driver; to be redone on this one.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="board">
+  <h2>Hoverboard</h2>
+  <blockquote>Hoverboard should use similar maglev-style glows as the hovercraft does, but it should be one continuous glow wave underneath the whole board rather than separate coils in different areas of the craft. You can keep it clean and simple: a glowing force field for the board with the maglev underneath. You don't need hard structures on the board.<cite>Owner, 8 December 2026</cite></blockquote>
+  <ul>
+    <li><span class="tag prop">to build</span><b>The board is light, not a thing:</b> a snowboard-shaped force field with a brighter edge, the same blue as his collar's field.</li>
+    <li><span class="tag prop">to build</span><b>Underneath:</b> one continuous maglev glow running the board's whole length as a travelling wave, in the hovercraft's style but unbroken.</li>
+    <li><span class="tag prop">to build</span><b>It only glides.</b> Speed comes from the energy grapple, on the ground or off another vehicle, and the grapple can flip him into the air.</li>
+  </ul>
+</section>
+
+<section id="status">
+  <h2>Status</h2>
+  <table>
+    <tr><th>Piece</th><th>Where it is</th></tr>
+    <tr><td>Head</td><td>Not settled. Twelve studies above; waiting on your picks.</td></tr>
+    <tr><td>Chest armour</td><td>To be rebuilt as one scored shell with light in the seams.</td></tr>
+    <tr><td>Arms and legs</td><td>To be rebuilt as a matte under-suit, in the pairing you choose.</td></tr>
+    <tr><td>Boots, tail, hands, tunic, collar and field</td><td>Built in Blender. Open to changes.</td></tr>
+    <tr><td>In the game</td><td>Nothing yet. The model is about 23,000 triangles and has to be cut down, the game's shading has to be written to match these previews, and the loader is not started.</td></tr>
+    <tr><td>Walking, hoverboard</td><td>Not started. Issue 459.</td></tr>
+  </table>
+</section>
+</main>
+
+<div id="tray"><span id="summary">Nothing marked yet.</span><button id="copy">Copy my picks</button></div>
+<dialog id="zoom"><div class="top"><div><h2 id="ztitle"></h2><p class="dim" id="znote"></p><p class="nums" id="znums"></p></div><button id="zclose" aria-label="Close">Close</button></div><div class="four" id="zfour"></div></dialog>
+
+<script>
+const STUDIES = [
+  ['a','Leopard gecko','Nearest to the real animal: a clear wedge, eyes on the sides, slit pupils.','0.78 wide to long, eyes turned 62°, slit pupil'],
+  ['b','Day gecko','Sleek and long in the snout, smaller eyes with round pupils.','0.60 wide to long, eyes turned 60°, round pupil'],
+  ['c','Crested gecko','A sharper triangle with a ridge over each eye.','0.81 wide to long, eyes turned 58°, slit pupil, brow ridge'],
+  ['d','Tokay','A big, blocky, powerful head with large eyes.','0.86 wide to long, eyes turned 55°, slit pupil'],
+  ['e','True to the art','The reference painting taken literally: broad and short, big round eyes turned to the front.','1.01 wide to long, eyes turned 22°, round pupil, brow'],
+  ['f','Art and day gecko','Half way between the painting and a real head.','0.85 wide to long, eyes turned 38°, round pupil'],
+  ['g','Hero','Serious first, friendly second: narrower eyes under a firm brow, a longer jaw.','0.74 wide to long, eyes turned 45°, narrow eye, brow'],
+  ['h','Young','Shorter snout, very large eyes. The friendliest and the least serious.','0.94 wide to long, eyes turned 35°, very large eye'],
+  ['i','Elder','Long in the snout with heavy lids: calm, old, wise.','0.65 wide to long, eyes turned 55°, heavy lid'],
+  ['j','Anime','A gecko\'s wedge with the largest, roundest eyes it will carry.','0.86 wide to long, eyes turned 38°, largest eye'],
+  ['k','Sleek','Smooth and minimal: a narrow head, almond eyes, no mouth line at all.','0.66 wide to long, eyes turned 50°, no mouth line'],
+  ['l','Broad wedge','Very wide at the jaw, narrowing hard to the snout.','0.87 wide to long, eyes turned 50°, slit pupil'],
+];
+const VIEWS = { front:'Front', three:'Three-quarter', side:'Side', top:'From above' };
+const KEY = 'gecko-style-picks-v1';
+let state = { view:'front', marks:{}, notes:{}, suit:'' };
+try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')) } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)) } catch {} };
+const grid = document.getElementById('grid');
+function card([k, name, note, nums]) {
+  const el = document.createElement('article'); el.className = 'card'; el.dataset.k = k;
+  el.innerHTML = `<img alt="Head study ${k.toUpperCase()}, ${name}" loading="lazy"><div class="body"><h3>${k.toUpperCase()}. ${name}</h3><p>${note}</p><div class="nums">${nums}</div>
+    <div class="row" style="margin-top:8px"><button class="yesb" aria-pressed="false">Closer</button><button class="nob" aria-pressed="false">Not this</button></div>
+    <input aria-label="Note on study ${k.toUpperCase()}" placeholder="What to take or change"></div>`;
+  el.querySelector('img').addEventListener('click', () => zoom(k));
+  el.querySelector('.yesb').addEventListener('click', () => mark(k, 'yes'));
+  el.querySelector('.nob').addEventListener('click', () => mark(k, 'no'));
+  const input = el.querySelector('input'); input.value = state.notes[k] || '';
+  input.addEventListener('input', () => { state.notes[k] = input.value; save(); summary() });
+  return el;
+}
+STUDIES.forEach(s => grid.appendChild(card(s)));
+function mark(k, v) { state.marks[k] = state.marks[k] === v ? '' : v; save(); paint() }
+function paint() {
+  document.querySelectorAll('.views button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === state.view));
+  document.querySelectorAll('.card').forEach(el => {
+    const k = el.dataset.k, m = state.marks[k] || '';
+    el.querySelector('img').src = `img/head-${k}-${state.view}.jpg`;
+    el.classList.toggle('yes', m === 'yes'); el.classList.toggle('no', m === 'no');
+    el.querySelector('.yesb').setAttribute('aria-pressed', m === 'yes'); el.querySelector('.nob').setAttribute('aria-pressed', m === 'no');
+  });
+  document.querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', o.dataset.suit === state.suit));
+  summary();
+}
+function text() {
+  const yes = STUDIES.filter(s => state.marks[s[0]] === 'yes'), no = STUDIES.filter(s => state.marks[s[0]] === 'no');
+  const line = s => `${s[0].toUpperCase()} (${s[1]})` + (state.notes[s[0]] ? `: ${state.notes[s[0]]}` : '');
+  const out = ['Gecko style guide picks'];
+  out.push('Closer: ' + (yes.length ? yes.map(line).join('; ') : 'none marked'));
+  out.push('Not this: ' + (no.length ? no.map(line).join('; ') : 'none marked'));
+  const loose = STUDIES.filter(s => !state.marks[s[0]] && state.notes[s[0]]);
+  if (loose.length) out.push('Notes: ' + loose.map(line).join('; '));
+  out.push('Suit pairing: ' + (state.suit || 'not chosen'));
+  return out.join('\n');
+}
+function summary() {
+  const yes = Object.values(state.marks).filter(v => v === 'yes').length, no = Object.values(state.marks).filter(v => v === 'no').length;
+  document.getElementById('summary').textContent = yes || no || state.suit ? `${yes} closer, ${no} not this` + (state.suit ? `, suit: ${state.suit}` : '') : 'Nothing marked yet.';
+}
+document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => { state.view = b.dataset.view; save(); paint() }));
+document.querySelectorAll('.opt').forEach(o => { const pick = () => { state.suit = state.suit === o.dataset.suit ? '' : o.dataset.suit; save(); paint() }; o.addEventListener('click', pick); o.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick() } }) });
+document.getElementById('copy').addEventListener('click', async () => {
+  const b = document.getElementById('copy');
+  try { await navigator.clipboard.writeText(text()); b.textContent = 'Copied' } catch { b.textContent = 'Copy failed: select the text below'; document.getElementById('summary').textContent = text() }
+  setTimeout(() => b.textContent = 'Copy my picks', 1800);
+});
+const dialog = document.getElementById('zoom');
+function zoom(k) {
+  const s = STUDIES.find(x => x[0] === k);
+  document.getElementById('ztitle').textContent = `${k.toUpperCase()}. ${s[1]}`; document.getElementById('znote').textContent = s[2]; document.getElementById('znums').textContent = s[3];
+  document.getElementById('zfour').innerHTML = Object.keys(VIEWS).map(v => `<figure style="margin:0"><img src="img/head-${k}-${v}.jpg" alt="${s[1]}, ${VIEWS[v]}"><figcaption class="nums">${VIEWS[v]}</figcaption></figure>`).join('');
+  dialog.showModal();
+}
+document.getElementById('zclose').addEventListener('click', () => dialog.close());
+dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close() });
+paint();
+</script>
+</body>
+</html>
