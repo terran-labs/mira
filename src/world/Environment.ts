@@ -766,8 +766,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sky.auroraStrength.value = lunarStorm ? 0.55 : P.skyAurora.value * airVis
       auroraLit = aurora.drawn ? gate * sky.auroraStrength.value : 0
       sky.aurora.gate.value = aurora.style === 0 ? gate : auroraLit
-      sky.aurora.height.value = skyAuroraHeight.value
-      sky.aurora.clock.value = sky.curtainClock.value
+      const ah = skyAuroraHeight.value
+      sky.aurora.height.value = ah
+      sky.aurora.invHeight.value = 1 / Math.max(1e-4, ah)
+      const ac = sky.curtainClock.value
+      sky.aurora.clock.value = ac
+      sky.aurora.breathe.value = Math.sin(ac * 0.21) * 0.12 + 0.88
       sky.aurora.seed.value = auroraSeed(worldSeed.value)
       turnPole(dt)
     } else if (aurora.style > 0) {
@@ -777,9 +781,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moon, sky.cloudCoverage.value)
       sky.aurora.gate.value = auroraLit
       if (auroraLit > 0 || !Number.isFinite(poleHeading)) {
-        sky.aurora.height.value = skyAuroraHeight.value
+        const ah = skyAuroraHeight.value
+        sky.aurora.height.value = ah
+        sky.aurora.invHeight.value = 1 / Math.max(1e-4, ah)
         // Its own clock, kept under an hour so the shader's noise keeps its precision.
-        sky.aurora.clock.value = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
+        const ac = (sky.aurora.clock.value + dt * skyAuroraSpeed.value) % 3600
+        sky.aurora.clock.value = ac
+        sky.aurora.breathe.value = Math.sin(ac * 0.21) * 0.12 + 0.88
         sky.aurora.seed.value = auroraSeed(worldSeed.value)
         turnPole(dt)
       }

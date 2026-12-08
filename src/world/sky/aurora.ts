@@ -54,7 +54,11 @@ export const AURORA_MIN_LEVEL = 2
  *  - seed: 0..1 from the world's seed: where in the pattern this world's sky sits.
  */
 export function createAuroraUniforms() {
-  return { style: uniform(0), gate: uniform(0), clock: uniform(0), height: uniform(1), pole: uniform(new Vector2(0, -1)), seed: uniform(0) }
+  return {
+    style: uniform(0), gate: uniform(0), clock: uniform(0),
+    height: uniform(1), invHeight: uniform(1), breathe: uniform(0.88),
+    pole: uniform(new Vector2(0, -1)), seed: uniform(0),
+  }
 }
 export type AuroraUniforms = ReturnType<typeof createAuroraUniforms>
 
@@ -139,7 +143,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
     }
     const t = u.clock as N
     // Elevation in the display's own terms. Defer plane projection, normalize, and pole dot inside active branches.
-    const y = direction.y.div(u.height as N).toVar() as N
+    const y = direction.y.mul(u.invHeight as N).toVar() as N
     const pole = u.pole as N
     const offset = vec2((u.seed as N).mul(37.0), (u.seed as N).mul(-23.0)).toVar() as N
     const light = vec3(0.0).toVar() as N
@@ -175,7 +179,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
             const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
             const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
             const reach = hermite(toward, 0.05, 1 / 0.55)
-            const breathe = sin(t.mul(0.21)).mul(0.12).add(0.88)
+            const breathe = u.breathe as N
             light.assign(mix(low, high, hermite(d, 0.02, 5.0).mul(0.45)).mul(band.mul(rays).mul(stretch).mul(reach).mul(breathe).mul(0.8)))
           })
         })
