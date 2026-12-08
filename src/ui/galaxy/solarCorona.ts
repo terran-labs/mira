@@ -8,18 +8,21 @@ uniform float sunRadius;
 uniform float travel;
 out vec4 result;
 
-float hash3(vec3 p) {
-  p = fract(p * .1031);
-  p += dot(p, p.yzx + 33.33);
-  return fract((p.x + p.y) * p.z);
-}
 float vapor(vec3 p) {
   vec3 c = floor(p), f = fract(p);
   f = f*f*(3.0-2.0*f);
-  return mix(mix(mix(hash3(c), hash3(c+vec3(1,0,0)),f.x),
-                 mix(hash3(c+vec3(0,1,0)),hash3(c+vec3(1,1,0)),f.x),f.y),
-             mix(mix(hash3(c+vec3(0,0,1)), hash3(c+vec3(1,0,1)),f.x),
-                 mix(hash3(c+vec3(0,1,1)), hash3(c+vec3(1)),f.x),f.y),f.z);
+  // Vectorize the 8 lattice corner hashes across two vec4 lanes (36 calls/pixel).
+  vec3 cScaled = c * .1031;
+  vec3 p0 = fract(cScaled), p1 = fract(cScaled + .1031);
+  vec4 px = vec4(p0.x, p1.x, p0.x, p1.x), py = vec4(p0.y, p0.y, p1.y, p1.y);
+  vec4 pxy = px * py, sxy = px + py;
+  vec4 d0 = pxy + sxy * (p0.z + 33.33) + p0.z * 33.33;
+  vec4 d1 = pxy + sxy * (p1.z + 33.33) + p1.z * 33.33;
+  vec4 h0 = fract((sxy + 2.0 * d0) * (p0.z + d0));
+  vec4 h1 = fract((sxy + 2.0 * d1) * (p1.z + d1));
+  vec4 hZ = mix(h0, h1, f.z);
+  vec2 hY = mix(hZ.xy, hZ.zw, f.y);
+  return mix(hY.x, hY.y, f.x);
 }
 float hermite(float x, float e0, float invSpan) { float t = clamp((x - e0) * invSpan, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 float invHermite(float x, float e1, float invSpan) { float t = clamp((e1 - x) * invSpan, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
@@ -44,12 +47,13 @@ void main() {
     float turn = turnBase + .48*curl + .3*z;
     vec3 tube = vec3(cos(turn),sin(turn),tubeZ);
     float haze = vapor(5.5*tube + curl) + .30*vapor(14.*tube+vec3(curl,z,0.));
-    float filament = 8.0*turn + 5.4*haze + 1.6*curl;
-    // A folded sheet glows along the tangent; noise softens and breaks each arc.
-    float ribbon = exp(-8.*abs(sin(filament)));
-    float wisps = hermite(haze,.32,1.0/0.7);
+    float wisps = haze > .32 ? hermite(haze,.32,1.0/0.7) : 0.0;
     gas += (.12 + .68*wisps)*(.7 + .3*curl);
-    thread += ribbon*wisps;
+    if (wisps > 0.0) {
+      float filament = 8.0*turn + 5.4*haze + 1.6*curl;
+      // A folded sheet glows along the tangent; noise softens and breaks each arc.
+      thread += exp(-8.*abs(sin(filament))) * wisps;
+    }
   }
   gas *= 1.0/9.0; thread *= 1.0/9.0;
   float corona = exp(-.54*limb) * (1.3*gas+3.8*thread);

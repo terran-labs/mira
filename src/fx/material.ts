@@ -566,7 +566,15 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const halo = float(0).toVar()
         If(gap1.lessThan(0.16), () => { halo.assign(invHermite(gap1, 0, 1 / 0.16)) })
         const halo2 = halo.mul(halo).toVar()
-        const tone = hermite(n1, 0.47, 1 / 0.06).mul(0.6).add(hermite(n2, 0.47, 1 / 0.06).mul(0.4)).toVar()
+        const t1 = float(0).toVar()
+        If(n1.greaterThan(0.47), () => {
+          If(n1.lessThan(0.53), () => { t1.assign(hermite(n1, 0.47, 1 / 0.06)) }).Else(() => { t1.assign(1) })
+        })
+        const t2 = float(0).toVar()
+        If(n2.greaterThan(0.47), () => {
+          If(n2.lessThan(0.53), () => { t2.assign(hermite(n2, 0.47, 1 / 0.06)) }).Else(() => { t2.assign(1) })
+        })
+        const tone = t1.mul(0.6).add(t2.mul(0.4)).toVar()
         const plate = mix(hotCol.mul(0.26), crustBase.mul(tone.mul(1.8).add(0.5)), cover)
           .add(underglow.mul(halo2.mul(0.5).add(tone.mul(0.12))))
           .add(hotCol.mul(halo2.mul(0.2).add(tone.mul(0.05))))
@@ -576,11 +584,23 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // 2. Convection: broad bands following the field's contours, bright where melt wells up
         // and sinking to crimson and charcoal in the eddies between.
         const bands = sin(n1.mul(2.1).add(n2.mul(0.9)).mul(6.283)).mul(0.5).add(0.5)
-        const upwell = hermite(n2, 0.52, 1 / 0.34)
-        const eddy = invHermite(n1, 0.22, 1 / 0.38)
+        const upwell = float(0).toVar()
+        If(n2.greaterThan(0.52), () => { upwell.assign(hermite(n2, 0.52, 1 / 0.34)) })
+        const eddy = float(0).toVar()
+        If(n1.lessThan(0.6), () => { eddy.assign(invHermite(n1, 0.22, 1 / 0.38)) })
         const heat = float(0.42).add(bands.sub(0.5).mul(0.5)).add(upwell.mul(0.5)).sub(eddy.mul(0.42).mul(cover.add(0.4))).clamp(0, 1).toVar()
-        const cool = mix(hotCol.mul(0.16), crustBase.add(underglow.mul(0.2)), cover.mul(0.7))
-        const ramp = mix(mix(mix(cool, hotCol.mul(0.42), hermite(heat, 0, 1 / 0.35)), hotCol.mul(0.95), hermite(heat, 0.35, 1 / 0.33)), gold, hermite(heat, 0.72, 1 / 0.28).mul(0.85))
+        // The three temperature ramps [0, 0.35], [0.35, 0.68], [0.72, 1.0] never overlap: branch to run at most 1 Hermite.
+        const ramp = vec3(0).toVar()
+        If(heat.lessThan(0.35), () => {
+          const cool = mix(hotCol.mul(0.16), crustBase.add(underglow.mul(0.2)), cover.mul(0.7))
+          ramp.assign(mix(cool, hotCol.mul(0.42), hermite(heat, 0, 1 / 0.35)))
+        }).ElseIf(heat.lessThan(0.68), () => {
+          ramp.assign(mix(hotCol.mul(0.42), hotCol.mul(0.95), hermite(heat, 0.35, 1 / 0.33)))
+        }).ElseIf(heat.greaterThan(0.72), () => {
+          ramp.assign(mix(hotCol.mul(0.95), gold, hermite(heat, 0.72, 1 / 0.28).mul(0.85)))
+        }).Else(() => {
+          ramp.assign(hotCol.mul(0.95))
+        })
         out.assign(mix(baseFar, ramp, keep))
       }).Else(() => {
         // 3. Veins: a dark glassy crust dusted with ash, a branching net of thin bright rivers and
