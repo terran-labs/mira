@@ -841,8 +841,9 @@ export class AlienSkyMesh extends Mesh {
             const tanSq = max(0.0, float(1.0).sub(along.mul(along))).toVar()
             const distance = sqrt(tanSq).toVar()
             const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001).toVar()
-            const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance)).toVar()
-            If(skyNeed.and(along.greaterThan(0)).and(limb.greaterThan(0)), () => {
+            // Skip limb smoothstep (division + Hermite) on >99% of sky pixels outside the moon disc.
+            If(skyNeed.and(along.greaterThan(0)).and(distance.lessThan(disk.w.add(aa))), () => {
+              const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance)).toVar()
               // By day a body is paled by the lit air in front of it (sunTerms.w). With sky.orbitalTerminator that is
               // the air this ray crosses, none above it, and the planet's sphere alone hides a body (`open` below).
               const visibility = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w))
