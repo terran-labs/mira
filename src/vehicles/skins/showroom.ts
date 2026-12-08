@@ -742,8 +742,14 @@ function buildGlow(source: Standard, accent: T.Color | null): T.Material {
   const level = uniform(1).onObjectUpdate(({ object }) => Number(object?.userData.glow ?? 1))
   // Accent hue, glow gain, level, and night exposure are uniform per draw: hoist out of fragment.
   const vGlowTint: N = varying(glowTint(accentOf(source, accent), .3).mul(level).mul(GLOW_GAIN).mul(hotExposureNode()), 'vGlowTint')
-  // Hottest where the view looks straight into it, thinner toward the lip.
-  const core = clamp(abs(dot(normalView, positionViewDirection)), 1e-5, 1).pow(.6).mul(.75).add(.25)
+  // Hottest where the view looks straight into it, thinner toward the lip; skip dot + pow(0.6) when port glow is off.
+  const core = Fn(() => {
+    const out = float(0).toVar()
+    If(level.greaterThan(0.001), () => {
+      out.assign(clamp(abs(dot(normalView, positionViewDirection)), 1e-5, 1).pow(.6).mul(.75).add(.25))
+    })
+    return out
+  })()
   material.colorNode = vGlowTint.mul(core)
   return material
 }

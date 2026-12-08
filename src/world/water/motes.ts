@@ -124,8 +124,13 @@ export class Motes {
       If(inSphere, () => {
         const inLiquid = invHermite(displaced.y.sub(this.surface), -0.08, 1 / 0.16).toVar()
         If(inLiquid.greaterThan(0.001), () => {
-          const localLen = localLenSq.sqrt().toVar()
-          const edge = invHermite(localLen, BOX * 0.3, 1 / (BOX * 0.2)).mul(hermite(localLen, 0.2, 1 / 0.6))
+          // BOX * 0.3 = 4.2 > 0.8: near-lens and outer-shell fades never overlap; skip sqrt and both Hermites in [0.8, 4.2] m.
+          const edge = float(1).toVar()
+          If(localLenSq.lessThan(0.64), () => {
+            edge.assign(hermite(localLenSq.sqrt(), 0.2, 1 / 0.6))
+          }).ElseIf(localLenSq.greaterThan((BOX * 0.3) * (BOX * 0.3)), () => {
+            edge.assign(invHermite(localLenSq.sqrt(), BOX * 0.3, 1 / (BOX * 0.2)))
+          })
           const twinkle = sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65).toVar()
           const level = mix(float(0.35), float(0.9), this.lava).toVar()
           If(veil.greaterThan(0.001), () => {
