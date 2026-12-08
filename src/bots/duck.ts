@@ -122,7 +122,7 @@ export class DuckFollower {
     knownOwnSpeed?: number,
   ): DuckAim {
     const leader = this.leader!
-    const v = knownVel ?? leader.body.linvel(), q = leader.body.rotation()
+    const v = knownVel ?? leader.state.linvel(), q = leader.state.rotation()
     // The leader's nose: three's (0, 0, -1) turned by its rotation, flattened.
     const fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
     const invFl = 1 / (Math.sqrt(fx * fx + fz * fz) || 1), nx = fx * invFl, nz = fz * invFl

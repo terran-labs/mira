@@ -1959,7 +1959,7 @@ export class NetClient implements System {
         entries.length = live.length
         for (let i = 0; i < live.length; i++) {
           const [id, v] = live[i]
-          const l = v.body.linvel()
+          const l = v.state.linvel()
           const speed = Math.sqrt(l.x * l.x + l.z * l.z)
           const row = entries[i]
           if (row) { row[0] = id; row[1] = v; row[2] = speed }

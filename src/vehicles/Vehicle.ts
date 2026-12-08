@@ -1,4 +1,5 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
+import { BodyState } from './bodyState'
 import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
@@ -133,6 +134,11 @@ export abstract class Vehicle implements System {
   /** HUD hint: a wet buggy with closed wings and the shared escape lift enabled. */
   get canLiftOut():boolean {return !this.wingsOpen&&this.liquidState.wingLiftAvailable}
   readonly body: RAPIER.RigidBody
+  /**
+   * The body's position, rotation and velocities, read from Rapier once per change (bodyState.ts).
+   * For readers that use the numbers at once: the objects are reused, so never keep or change them.
+   */
+  readonly state: BodyState
   /** Control state for this step. Written by the player or by the network layer. */
   readonly input: InputState = emptyInput()
   /**
@@ -282,6 +288,7 @@ export abstract class Vehicle implements System {
         .setCanSleep(false)
         .setCcdEnabled(true),
     )
+    this.state = new BodyState(this.body, game.world)
     registerLiquidTerrain(this.body,terrain,this.liquidState)
     // Gear leaves from the middle of the cockpit (weapons/cockpit.ts): just below the driver's
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
@@ -399,14 +406,15 @@ export abstract class Vehicle implements System {
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
     // while zorbSpeed is 0.
     this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
-    if (!entryVelocity || this.zorbed) entryVelocity = this.body.linvel()
+    // Through the snapshot (bodyState.ts): copied below, before applyForces can change the body.
+    if (!entryVelocity || this.zorbed) entryVelocity = this.state.linvel()
     const evHorizSq = entryVelocity.x * entryVelocity.x + entryVelocity.z * entryVelocity.z
     this.liquidState.entrySpeed = evHorizSq > 0 ? Math.sqrt(evHorizSq) : 0
     // The buggy's liquid hull softens what the controller did this step, measured from here.
     this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z)
-    if(!this.zorbed){const w=this.body.angvel();this.liquidState.preW.set(w.x,w.y,w.z)}
-    if (!entryPos) entryPos = this.body.translation()
-    if (!entryRot) entryRot = this.body.rotation()
+    if(!this.zorbed){const w=this.state.angvel();this.liquidState.preW.set(w.x,w.y,w.z)}
+    if (!entryPos) entryPos = this.state.translation()
+    if (!entryRot) entryRot = this.state.rotation()
     this.stepPos.x = entryPos.x; this.stepPos.y = entryPos.y; this.stepPos.z = entryPos.z
     this.stepRot.x = entryRot.x; this.stepRot.y = entryRot.y; this.stepRot.z = entryRot.z; this.stepRot.w = entryRot.w
     // Forward means launch thrust while the escape field owns motion. Feeding it
@@ -739,17 +747,20 @@ export abstract class Vehicle implements System {
   }
 
   postPhysics(dt: number): void {
-    const rawT = this.body.translation()
+    // The first reads after the step, through the snapshot (bodyState.ts), so the frame's later
+    // readers (bots, audio, effects, net) are answered from it. A ground guard that moves the
+    // body marks it stale, and the second read below goes back to Rapier.
+    const rawT = this.state.translation()
     const kinematic = this.body.isKinematic()
     const moved = this.guardGround(rawT, kinematic)
     this.prevPos.copy(this.currPos)
     this.prevQuat.copy(this.currQuat)
-    const t = moved ? this.body.translation() : rawT
-    const r = this.body.rotation()
+    const t = moved ? this.state.translation() : rawT
+    const r = this.state.rotation()
     this.currPos.set(t.x, t.y, t.z)
     this.currQuat.set(r.x, r.y, r.z, r.w)
     if (this.zorb.active) {
-      const v = kinematic ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.body.linvel())
+      const v = kinematic ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.state.linvel())
       this.zorb.observe(v, this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat), this.game.world.gravity, dt, this.terrain)
       this.zorb.capSpin(kinematic)
     }
