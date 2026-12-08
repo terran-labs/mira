@@ -28,7 +28,7 @@
  * builds nothing. Everything here that is not a node is plain maths, for the tests.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Fn, Loop, clamp, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, clamp, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { PostTier } from './gate'
 import { lowSunAmount } from './gate'
 
@@ -416,23 +416,38 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeigh
  * angle between the sight line and the sun.
  */
 export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle: N, exposure: N, invExposure: N, g: GodRayUniforms): N {
-  const lum = vec3(0.2126, 0.7152, 0.0722)
-  const cosVal = cosAngle.toVar()
-  const shareVal = share.toVar()
-  const streakT = clamp(sqrt(max(float(1).sub(cosVal), 0).mul(2)).sub(STREAK_FROM).mul(INV_STREAK_SPAN), 0, 1).toVar()
-  const streaked = streakT.mul(streakT).mul(float(3).sub(streakT.mul(2)))
-  const x = blurred.r.mul(max(swing.mul(streaked).mul(g.shape.x).add(1), STREAK_FLOOR)).mul(shareVal).mul(g.light.x).toVar()
-  // The beam lifts the pixel's own colour by a share of itself (blue sky stays blue, and a beam
-  // shows on a bright sky) and adds warm light.
-  const lift = x.mul(g.shape.w).toVar()
-  const warm = x.mul(g.light.z).toVar()
-  // The shoulder, on the exposed brightness the two add together: never more than the ceiling,
-  // however bright the source or the pixel.
-  const added = dot(colour, lum).mul(exposure).mul(lift).add(g.norm.z.mul(warm))
-  const rolled = float(1).div(added.mul(g.norm.w).add(1))
-  // Air whose way to the sun is shut is a little darker, most toward the sun.
-  const nearT = clamp(cosVal.sub(0.35).mul(INV_NEAR_SPAN), 0, 1).toVar()
-  const near = nearT.mul(nearT).mul(float(3).sub(nearT.mul(2)))
-  const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(shareVal))
-  return colour.mul(dark).add(colour.mul(lift).add(g.tint.mul(warm).mul(invExposure)).mul(rolled))
+  return Fn(() => {
+    const lum = vec3(0.2126, 0.7152, 0.0722)
+    const cosVal = cosAngle.toVar()
+    const shareVal = share.toVar()
+    const out = vec3(colour).toVar()
+    // Skip darkening Hermite when blurred.g >= 0.999 or cosVal <= 0.35.
+    If(g.light.y.greaterThan(0.0005).and(blurred.g.lessThan(0.999)).and(cosVal.greaterThan(0.35)), () => {
+      const nearT = clamp(cosVal.sub(0.35).mul(INV_NEAR_SPAN), 0, 1).toVar()
+      const near = nearT.mul(nearT).mul(float(3).sub(nearT.mul(2)))
+      const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(shareVal))
+      out.mulAssign(dark)
+    })
+    // Skip streak sqrt, luminance dot, and shoulder division when beam light is zero.
+    If(blurred.r.greaterThan(0.0001).and(g.light.x.greaterThan(0.0005)), () => {
+      const streakMul = float(1).toVar()
+      const swingVal = swing.toVar()
+      If(g.shape.x.greaterThan(0.0005).and(swingVal.abs().greaterThan(0.0005)), () => {
+        const streakT = clamp(sqrt(max(float(1).sub(cosVal), 0).mul(2)).sub(STREAK_FROM).mul(INV_STREAK_SPAN), 0, 1).toVar()
+        const streaked = streakT.mul(streakT).mul(float(3).sub(streakT.mul(2)))
+        streakMul.assign(max(swingVal.mul(streaked).mul(g.shape.x).add(1), STREAK_FLOOR))
+      })
+      const x = blurred.r.mul(streakMul).mul(shareVal).mul(g.light.x).toVar()
+      // The beam lifts the pixel's own colour by a share of itself (blue sky stays blue, and a beam
+      // shows on a bright sky) and adds warm light.
+      const lift = x.mul(g.shape.w).toVar()
+      const warm = x.mul(g.light.z).toVar()
+      // The shoulder, on the exposed brightness the two add together: never more than the ceiling,
+      // however bright the source or the pixel.
+      const added = dot(colour, lum).mul(exposure).mul(lift).add(g.norm.z.mul(warm))
+      const rolled = float(1).div(added.mul(g.norm.w).add(1))
+      out.addAssign(colour.mul(lift).add(g.tint.mul(warm).mul(invExposure)).mul(rolled))
+    })
+    return out
+  })()
 }
