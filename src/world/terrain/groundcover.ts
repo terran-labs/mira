@@ -1442,7 +1442,12 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
       const d2 = viewOrigin.xyz.dot(viewOrigin.xyz).toVar()
       If(d2.lessThan(goneAt.mul(goneAt)), () => {
         const d = d2.sqrt().toVar()
-        const sz = param.y.mul(invHermite(d, goneAt.sub(dReach.mul(0.2)), invBandReach))
+        const fadeStart = goneAt.sub(dReach.mul(0.2)).toVar()
+        const sz = float(param.y).toVar()
+        // ~75% of visible grass tufts lie closer than fadeStart: skip fade Hermite there.
+        If(d.greaterThan(fadeStart), () => {
+          sz.mulAssign(invHermite(d, fadeStart, invBandReach))
+        })
         out.assign(vec2(sz, d))
       })
     })
@@ -1511,8 +1516,13 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
           // Skip swish range check, texture fetch, and lay-over trig when swish is inactive or outside map.
           If(hasSwish, () => {
             const edge = foot.sub(swishCentre).abs().toVar()
-            const inMap = invHermite(edge.x.max(edge.y), SWISH_N * SWISH_CELL * 0.5 - 3, 1 / 3).toVar()
-            If(inMap.greaterThan(0.001), () => {
+            const edgeMax = edge.x.max(edge.y).toVar()
+            const swishHalf = SWISH_N * SWISH_CELL * 0.5
+            If(edgeMax.lessThan(swishHalf), () => {
+              const inMap = float(1).toVar()
+              If(edgeMax.greaterThan(swishHalf - 3), () => {
+                inMap.assign(invHermite(edgeMax, swishHalf - 3, 1 / 3))
+              })
               const track = texture(swish.texture, foot.mul(1 / (SWISH_N * SWISH_CELL))).level(float(0)).toVar()
               lying.assign(hermite(track.z.mul(swishTop).min(1), 0, 1).mul(inMap))
               If(lying.greaterThan(0.001), () => {
@@ -1628,14 +1638,16 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
     const sz = size.toVar()
     If(sz.greaterThan(0.001).and(blendU.x.greaterThan(0.5)), () => {
       const dReach = drawnReach.toVar()
-      const far = hermite(dist, dReach.mul(0.45), invFarReach)
+      const far = float(0).toVar()
+      If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
       // How dense the growth round the foot is: one blurred read of the coverage map the
       // terrain shades itself with, faded with distance exactly as the terrain's shade is.
       const dense = float(0).toVar()
       if (coverMap) {
         const shadeReach = reachScale.mul(SHADE_REACH).toVar()
-        const near = invHermite(dist, shadeReach.mul(0.5), invShadeSpan).toVar()
-        If(near.greaterThan(0.001), () => {
+        If(dist.lessThan(shadeReach.mul(0.95)), () => {
+          const near = float(1).toVar()
+          If(dist.greaterThan(shadeReach.mul(0.5)), () => { near.assign(invHermite(dist, shadeReach.mul(0.5), invShadeSpan)) })
           const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r
           dense.assign(hermite(d, 0.1, 1 / 0.7).mul(near))
         })
@@ -1675,9 +1687,11 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   const vertEmissive: any = varying(Fn(() => {
     const out = vec3(0, 0, 0).toVar()
     const sz = size.toVar()
-    If(sz.greaterThan(0.001).and(glow.greaterThan(0.001)), () => {
+    // Uniform-guard glowScale so daytime frames skip distance Hermite, hueTurn, and pulse sin() on all glowing flora.
+    If(sz.greaterThan(0.001).and(glow.greaterThan(0.001)).and(glowScale.greaterThan(0.001)), () => {
       const dReach = drawnReach.toVar()
-      const far = hermite(dist, dReach.mul(0.45), invFarReach)
+      const far = float(0).toVar()
+      If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
       const g = glow.mul(float(1).sub(far)).toVar()
       If(g.greaterThan(0.001), () => {
         const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
