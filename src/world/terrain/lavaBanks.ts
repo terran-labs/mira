@@ -308,17 +308,33 @@ class BankWindow {
 
 /** The sources that can reach a rectangle (centre, half extents), each strip cut to the stretches that can. */
 function nearSources(sources: BankSources, cx: number, cz: number, hx: number, hz: number): BankSources {
-  const size = sources.worldSize, wrap = size > 0
-  const rel = (v: number, c: number) => (wrap ? v - c - size * Math.round((v - c) / size) : v - c)
-  const discs = sources.discs.filter(d => Math.abs(rel(d.x, cx)) < hx + d.radius && Math.abs(rel(d.z, cz)) < hz + d.radius)
+  const size = sources.worldSize, wrap = size > 0, invSize = wrap ? 1 / size : 0, halfSize = size * 0.5
+  const discs: BankDisc[] = []
+  for (let i = 0; i < sources.discs.length; i++) {
+    const d = sources.discs[i]
+    let dx = d.x - cx
+    if (wrap && (dx > halfSize || dx < -halfSize)) dx -= size * Math.round(dx * invSize)
+    if (Math.abs(dx) >= hx + d.radius) continue
+    let dz = d.z - cz
+    if (wrap && (dz > halfSize || dz < -halfSize)) dz -= size * Math.round(dz * invSize)
+    if (Math.abs(dz) < hz + d.radius) discs.push(d)
+  }
   const strips: BankStrip[] = []
-  for (const strip of sources.strips) {
-    const pts = strip.points
+  for (let si = 0; si < sources.strips.length; si++) {
+    const strip = sources.strips[si], pts = strip.points, hxHalf = hx + strip.half, hzHalf = hz + strip.half
     let run: { x: number; y: number; z: number }[] | null = null
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], c = pts[i + 1]
-      const ax = rel(a.x, cx), az = rel(a.z, cz), bx = ax + (c.x - a.x), bz = az + (c.z - a.z)
-      const reaches = Math.min(ax, bx) < hx + strip.half && Math.max(ax, bx) > -hx - strip.half && Math.min(az, bz) < hz + strip.half && Math.max(az, bz) > -hz - strip.half
+      let ax = a.x - cx
+      if (wrap && (ax > halfSize || ax < -halfSize)) ax -= size * Math.round(ax * invSize)
+      const bx = ax + (c.x - a.x)
+      let reaches = (ax < bx ? ax : bx) < hxHalf && (ax > bx ? ax : bx) > -hxHalf
+      if (reaches) {
+        let az = a.z - cz
+        if (wrap && (az > halfSize || az < -halfSize)) az -= size * Math.round(az * invSize)
+        const bz = az + (c.z - a.z)
+        reaches = (az < bz ? az : bz) < hzHalf && (az > bz ? az : bz) > -hzHalf
+      }
       if (reaches) { if (!run) run = [a]; run.push(c) }
       else if (run) { strips.push({ points: run, half: strip.half }); run = null }
     }
@@ -358,6 +374,10 @@ const groundLookB: N = live(groundB, () => {
     1 / Math.max(0.05, published.look.sinter),
   )
 })
+/** Tightest horizontal reach (m) where either scorch (1.3 * scorchReach) or slope bounce (2 * bounceReach) can be non-zero. */
+const maxBankReach: N = live(20, () =>
+  Math.min(BANK_FAR_REACH - 0.5, Math.max(1.3 * published.look.scorchReach, published.look.bounce > 0 ? 2 * published.look.bounceReach : 0)),
+)
 const INV_NEAR_SPAN = 1 / (FIELD_N * BANK_NEAR_CELL), INV_FAR_SPAN = 1 / (FIELD_N * BANK_FAR_CELL)
 
 /**
@@ -409,18 +429,26 @@ export function bankSample(worldXZ: N, cameraDistance: N): N {
  */
 export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughness: N, clock: N): { colour: N; roughness: N; light: N } {
   // Share one guarded bankSample + away/above calculation across both scorch/sinter colour and emissive light.
-  // Sentinel x = -1 marks pixels with bankOn off, beyond BANK_FAR_RANGE, or outside BANK_FAR_REACH - 0.5.
+  // Sentinel x = -1 marks pixels with bankOn off, beyond BANK_FAR_RANGE, or outside the active look's maxBankReach.
   const bankHit = Fn(() => {
     const out = vec4(-1, 0, 0, 0).toVar()
     If(bankOn.greaterThan(0.5).and(cameraDistance.lessThan(BANK_FAR_RANGE)), () => {
       const s = bankSample(p.xz, cameraDistance).toVar()
-      If(s.x.lessThan(BANK_FAR_REACH - 0.5), () => {
+      If(s.x.lessThan(maxBankReach), () => {
         const above = max(p.y.sub(s.w), 0).toVar()
         const away = vec2(s.x, above.mul(0.6)).length()
         out.assign(vec4(away, s.y, s.z, above))
       })
     })
     return out
+  })().toVar()
+  // Share one far-distance fade Hermite between scorch shares and slope bounce light.
+  const bankFade = Fn(() => {
+    const fade = float(1).toVar()
+    If(bankHit.x.greaterThanEqual(0).and(cameraDistance.greaterThan(BANK_FAR_RANGE * 0.7)), () => {
+      fade.assign(invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3)))
+    })
+    return fade
   })().toVar()
   // (scorch share, sinter share, ash share, pitted) and the light, each a variable of the fragment stage.
   const shares = Fn(() => {
@@ -429,10 +457,7 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       const away = bankHit.x
       const scorchT = away.mul(groundLookA.y).toVar()
       If(scorchT.lessThan(1.3), () => {
-        const fade = float(1).toVar()
-        If(cameraDistance.greaterThan(BANK_FAR_RANGE * 0.7), () => {
-          fade.assign(invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3)))
-        })
+        const fade = bankFade
         const n1 = mx_noise_float(vec3(p.x.mul(0.31), p.y.mul(0.2), p.z.mul(0.31)))
         const n2 = mx_noise_float(vec3(p.x.mul(1.3), p.y.mul(0.9), p.z.mul(1.3)).add(17.3)).toVar()
         const ragged = n1.mul(0.34).add(n2.mul(0.14)).toVar()
@@ -479,13 +504,10 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     If(bankHit.x.greaterThanEqual(0), () => {
       const away = bankHit.x
       const above = bankHit.w
-      const fade = float(1).toVar()
-      If(cameraDistance.greaterThan(BANK_FAR_RANGE * 0.7), () => {
-        fade.assign(invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3)))
-      })
+      const fade = bankFade
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
       const t = away.mul(groundLookB.y).toVar()
-      If(t.lessThan(2), () => {
+      If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
         const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
         const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
         const glow = float(1).div(t.mul(t).mul(4).add(1)).toVar()

@@ -359,17 +359,20 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       for (let i = 0; i < LAVA_CONTACTS; i++) {
         const c = contacts[i], w = wakes[i]
         If(c.w.greaterThan(0).and(w.z.greaterThan(0)), () => {
-          const d = positionWorld.xz.sub(c.xz).toVar()
-          // Nearest point of the wake segment, 0 at the vehicle and 1 at the tail.
-          const t = d.dot(w.xy).mul(w.w).clamp(0, 1).toVar()
-          const off = d.sub(w.xy.mul(t)).toVar()
-          const width = max(c.w, float(0.25)).mul(mix(float(1.5), float(0.6), t)).toVar()
-          const o2 = off.dot(off).toVar()
-          If(o2.lessThan(width.mul(width)), () => {
-            const inY = invHermite(positionWorld.y.sub(c.y).abs(), 0.5, 1 / 3)
-            const tail = float(1).sub(t)
-            const s = float(1).sub(smoothstep(width.mul(0.2), width, o2.sqrt())).mul(tail).mul(w.z).mul(inY).toVar()
-            If(s.greaterThan(band), () => { band.assign(s) })
+          const dy = positionWorld.y.sub(c.y).abs().toVar()
+          If(dy.lessThan(3.5), () => {
+            const d = positionWorld.xz.sub(c.xz).toVar()
+            // Nearest point of the wake segment, 0 at the vehicle and 1 at the tail.
+            const t = d.dot(w.xy).mul(w.w).clamp(0, 1).toVar()
+            const off = d.sub(w.xy.mul(t)).toVar()
+            const width = max(c.w, float(0.25)).mul(mix(float(1.5), float(0.6), t)).toVar()
+            const o2 = off.dot(off).toVar()
+            If(o2.lessThan(width.mul(width)), () => {
+              const inY = invHermite(dy, 0.5, 1 / 3)
+              const tail = float(1).sub(t)
+              const s = float(1).sub(smoothstep(width.mul(0.2), width, o2.sqrt())).mul(tail).mul(w.z).mul(inY).toVar()
+              If(s.greaterThan(band), () => { band.assign(s) })
+            })
           })
         })
       }
@@ -643,9 +646,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const tone = t1.mul(0.6).add(t2.mul(0.4)).toVar()
         const plate = mix(hotCol.mul(0.26), crustBase.mul(tone.mul(1.8).add(0.5)), cover)
           .add(underglow.mul(halo2.mul(0.5).add(tone.mul(0.12))))
-          .add(hotCol.mul(halo2.mul(0.2).add(tone.mul(0.05))))
-        const molt = mix(hotCol, gold, rift.mul(rift))
-        out.assign(mix(baseFar, mix(plate, molt, rift), keep))
+          .add(hotCol.mul(halo2.mul(0.2).add(tone.mul(0.05)))).toVar()
+        If(rift.greaterThan(0.001), () => {
+          plate.assign(mix(plate, mix(hotCol, gold, rift.mul(rift)), rift))
+        })
+        out.assign(mix(baseFar, plate, keep))
       }).ElseIf(macroStyle.lessThan(2.5), () => {
         // 2. Convection: broad bands following the field's contours, bright where melt wells up
         // and sinking to crimson and charcoal in the eddies between.
@@ -719,8 +724,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         })
         const ash = vec3(0.06, 0.054, 0.056).mul(crustDim).mul(ashH).mul(cover)
         const glass = crustBase.mul(1.3).add(ash).add(underglow.mul(0.06)).add(hotCol.mul(mix(float(0.1), float(0.02), cover)))
-          .add(hotCol.mul(pocket.mul(pocket)).mul(0.32)).add(hotCol.mul(near1Sq).mul(0.07))
-        out.assign(mix(baseFar, mix(glass, mix(hotCol, gold, vein.mul(vein)).mul(1.15), vein), keep))
+          .add(hotCol.mul(pocket.mul(pocket)).mul(0.32)).add(hotCol.mul(near1Sq).mul(0.07)).toVar()
+        If(vein.greaterThan(0.001), () => {
+          glass.assign(mix(glass, mix(hotCol, gold, vein.mul(vein)).mul(1.15), vein))
+        })
+        out.assign(mix(baseFar, glass, keep))
       })
     })
     return out

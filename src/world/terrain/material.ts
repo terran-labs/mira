@@ -405,7 +405,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uPadCount = uniform(0)
   const padUniforms = Array.from({ length: MAX_PADS }, () => uniform(new THREE.Vector2(1e6, 1e6)))
 
-  const camDist = p.sub(cameraPosition).length().toVar()
+  // Every terrain distance ramp caps at <= 505 m; skip sqrt() on distant horizon pixels past 510 m.
+  const camDist = Fn(() => {
+    const rel = p.sub(cameraPosition).toVar()
+    const d2 = rel.dot(rel).toVar()
+    const d = float(510).toVar()
+    If(d2.lessThan(510 * 510), () => { d.assign(d2.sqrt()) })
+    return d
+  })().toVar()
   const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> => {
     const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
     return t.mul(t).mul(float(3).sub(t.mul(2)))
@@ -910,10 +917,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })().toVar()
-  // Share one world-space pixel footprint between surface sparkle, normal-map resolution gating and
-  // the road looks' pattern filtering (1 sqrt instead of 3).
+  // Share one world-space squared pixel footprint (derivatives stay in uniform control flow);
+  // defer sqrt() to narrow resolution transition bands and active Alpine road-look pixels.
   const pDx = p.dFdx().toVar(), pDy = p.dFdy().toVar()
-  const worldFootprint = max(pDx.dot(pDx), pDy.dot(pDy)).sqrt().toVar()
+  const worldFootprintSq = max(pDx.dot(pDx), pDy.dot(pDy)).toVar()
 
   // ---- Alpine road looks (#319, `terrain.alpineRoadLook`) ----------------------------------------
   // Three ways to draw Alpine's made road, picked by one uniform so that switching builds nothing:
@@ -1036,7 +1043,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = vec4(0, 0, 0, 0).toVar()
     const d = roadDist.toVar()
     const dCam = camDist.toVar()
-    const foot = worldFootprint.toVar()
+    const footSq = worldFootprintSq.toVar()
     const q = vec2(p.x, p.z).toVar()
     const m = mid.toVar()
     const f = fine.toVar()
@@ -1045,6 +1052,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const nearTex = texBlend.toVar()
     const rutFade = rutPadFade.toVar()
     If(uLookOn.greaterThan(0.5).and(d.lessThan(LOOK_REACH)).and(dCam.lessThan(505)), () => {
+      const foot = footSq.sqrt().toVar()
       const keep = roadFade.mul(float(1).sub(padMask))
       If(uLook.lessThan(1.5), () => {
         // 1 Causeway: irregular fitted flagstones, nearest and second-nearest of 9 jittered points.
@@ -1193,8 +1201,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const along = roadAlong.toVar()
     const nearTex = texBlend.toVar()
     const rutFade = rutPadFade.toVar()
-    const foot = worldFootprint.toVar()
+    const footSq = worldFootprintSq.toVar()
     If(uLookOn.greaterThan(0.5).and(d.lessThan(LOOK_REACH)).and(dCam.lessThan(505)), () => {
+      const foot = footSq.sqrt().toVar()
       const keep = roadFade.mul(float(1).sub(padMask)).toVar()
       // Stone holds damp in patches a few tens of metres across: that is what catches the sun.
       const damp = hermite(bg.add(m.mul(0.35)), -0.1, 1 / 0.6)
@@ -1368,7 +1377,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const lMeadow = meadow.toVar()
       const lZone = zone.toVar()
       const lRib = ribWave.toVar()
-      const lFoot = worldFootprint.toVar()
+      const lFootSq = worldFootprintSq.toVar()
       const lNear = texBlend.toVar()
       If(pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001)).or(lookAmt.greaterThan(0.001)), () => {
         // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
@@ -1406,6 +1415,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           c.assign(mix(baseCol, roadShade, pAmt.mul(mix(float(0.94), float(1), track))))
         })
         If(lookAmt.greaterThan(0.001), () => {
+          const lFoot = lFootSq.sqrt().toVar()
           const coloured = lookColour(c, pat, aux, lk, lD, lM, lF, lMeadow, lZone, lRib, lFoot, lNear)
           const aggregate = mix(color(0x564f42), color(0x7c7462), hermite(lF, -0.5, 1))
           const join = mix(c, aggregate, invHermite(lD, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)))
@@ -1493,12 +1503,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const dCam = camDist.toVar()
     // Guard loose-surface mask, grain footprint, smoothstep, floor, and 3D Simplex noise to close resolved pixels.
     If(uResponse.greaterThan(0.001).and(dCam.lessThan(35)), () => {
-      const fp45 = worldFootprint.mul(45).toVar()
-      If(fp45.lessThan(0.75), () => {
+      const footSq = worldFootprintSq.toVar()
+      If(footSq.lessThan((0.75 / 45) * (0.75 / 45)), () => {
         const lse = max(snowAmount, accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount))).mul(float(1).sub(paved)).toVar()
         If(lse.greaterThan(0.001), () => {
           const grainVisibility = float(1).toVar()
-          If(fp45.greaterThan(0.25), () => { grainVisibility.assign(invHermite(fp45, 0.25, 2)) })
+          If(footSq.greaterThan((0.25 / 45) * (0.25 / 45)), () => { grainVisibility.assign(invHermite(footSq.sqrt().mul(45), 0.25, 2)) })
           const distVis = float(1).toVar()
           If(dCam.greaterThan(6), () => { distVis.assign(invHermite(dCam, 6, 1 / 29)) })
           const amount = lse.mul(grainVisibility).mul(distVis).mul(uResponse).toVar()
@@ -1541,21 +1551,29 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add(shoulderBevelNode().mul(0.14)))
         z.assign(mix(z, roadRough, pAmt))
       })
+      If(uLookOn.greaterThan(0.5), () => {
+        const patZ = lookPat.z.toVar()
+        const auxY = lookAux.y.toVar()
+        If(patZ.add(auxY).greaterThan(0.001), () => {
+          const ps = patternStrength.toVar()
+          z.assign(mix(z, mix(float(0.88), lookAux.x, ps), patZ))
+          z.assign(mix(z, float(0.42), auxY.mul(ps)))
+        })
+      })
       return z
     })()
-    zoned = mix(zoned, mix(float(0.88), lookAux.x, patternStrength), lookPat.z)
-    zoned = mix(zoned, float(0.42), lookAux.y.mul(patternStrength))
     return mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08)
   }
 
   const buildNormal = (richSurface: boolean) => Fn(() => {
     const dist = camDist.toVar()
-    const footprint = worldFootprint.toVar()
+    const footSq = worldFootprintSq.toVar()
     const resolved = (frequency: number) => Fn(() => {
       const w = float(0).toVar()
-      const fp = footprint.mul(frequency).toVar()
-      If(fp.lessThan(0.75), () => {
-        If(fp.greaterThan(0.25), () => { w.assign(invHermite(fp, 0.25, 2)) })
+      const hiSq = (0.75 / frequency) * (0.75 / frequency)
+      const loSq = (0.25 / frequency) * (0.25 / frequency)
+      If(footSq.lessThan(hiSq), () => {
+        If(footSq.greaterThan(loSq), () => { w.assign(invHermite(footSq.sqrt().mul(frequency), 0.25, 2)) })
           .Else(() => { w.assign(1) })
       })
       return w
