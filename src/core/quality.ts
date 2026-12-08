@@ -287,6 +287,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.lodRadius': [32, 32, 32, 40, 64, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
+  'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
   'post.temporal': [false, false, false, false, false, true],

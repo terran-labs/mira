@@ -16,8 +16,9 @@ import {
   bedCast, bedCoord, bedHardness, bedNose, bedsSeen, geologyDistanceShare, geologyRoughness, geologyShade, geologyStyle, geologyTier, partingBand, ribExposure,
 } from '../../src/world/terrain/cliffGeology'
 import { MACRO_FROM, MACRO_FULL, macroDistanceShare } from '../../src/world/terrain/macroRelief'
-import { presetCell, type QualityLevel } from '../../src/core/quality'
+import { presetFor, type QualityLevel } from '../../src/core/quality'
 import { terrainCliffGeology } from '../../shared/previewParams'
+import { terrainCliffGeologyDetail } from '../../src/world/terrain/material'
 
 const steps = (n: number): number[] => Array.from({ length: n + 1 }, (_, i) => i / n)
 const desert = geologyStyle(1)
@@ -28,9 +29,16 @@ describe('what a level draws', () => {
     for (const detail of [0, 1, 2, 5, Number.NaN]) expect(geologyTier(0, detail)).toBe(0)
   })
 
-  it('is the level\'s own tier with it on: none at Minimal and Low, beds at Medium, everything from High', () => {
-    const row = ([0, 1, 2, 3, 4, 5] as QualityLevel[]).map(level => presetCell('terrain.cliffGeologyDetail', level))
-    expect(row.map(detail => geologyTier(1, Number(detail)))).toEqual([0, 0, 1, 2, 2, 2])
+  it.each([
+    ['desktop', [0, 0, 1, 2, 2, 2]],
+    ['mobile', [0, 0, 0, 1, 2, 2]],
+  ] as const)('applies the %s detail tiers only when cliff geology is enabled', (profile, expected) => {
+    for (const [i, tier] of expected.entries()) {
+      const detail = presetFor(i as QualityLevel, profile)[terrainCliffGeologyDetail.def.id]
+      expect(detail).toBe(tier)
+      expect(geologyTier(1, Number(detail))).toBe(tier)
+      expect(geologyTier(0, Number(detail))).toBe(0)
+    }
     expect(geologyTier(1, 9)).toBe(2)
     expect(geologyTier(1, -3)).toBe(0)
     expect(geologyTier(1, Number.NaN)).toBe(0)

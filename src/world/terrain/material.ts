@@ -1372,6 +1372,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
+  const resolved = (frequency: number) => Fn(() => {
+    const w = float(0).toVar()
+    const hiSq = (0.75 / frequency) * (0.75 / frequency)
+    const loSq = (0.25 / frequency) * (0.25 / frequency)
+    If(worldFootprintSq.lessThan(hiSq), () => {
+      If(worldFootprintSq.greaterThan(loSq), () => { w.assign(invHermite(worldFootprintSq.sqrt().mul(frequency), 0.25, 2)) })
+        .Else(() => { w.assign(1) })
+    })
+    return w
+  })()
+
   /**
    * The three close octaves of grain (3.1, 8.7 and 23 to the metre), each weighted as the normal weights
    * it and faded before it is finer than a pixel. The normal computed these and nothing else saw them;
@@ -1381,14 +1392,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const closeGrain = Fn(() => {
     const out = vec3(0).toVar()
     If(camDist.lessThan(60).and(uDetail.greaterThan(0)), () => {
-      const seen = (frequency: number) => invHermite(worldFootprint.mul(frequency), 0.25, 2)
-      const r31 = seen(3.1).toVar()
+      const r31 = resolved(3.1).toVar()
       If(r31.greaterThan(0.001), () => {
         out.x.assign(mx_noise_float(p.mul(3.1)).mul(0.05).mul(r31))
-        const r87 = seen(8.7).toVar()
+        const r87 = resolved(8.7).toVar()
         If(r87.greaterThan(0.001), () => {
           out.y.assign(mx_noise_float(p.mul(8.7)).mul(0.02).mul(r87))
-          const r23 = seen(23).toVar()
+          const r23 = resolved(23).toVar()
           If(r23.greaterThan(0.001), () => { out.z.assign(mx_noise_float(p.mul(23)).mul(0.008).mul(r23)) })
         })
       })
@@ -1409,7 +1419,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    */
   const hardOf = (id: GroundNode): GroundNode => sin(id.mul(BED_HARD.k).add(BED_HARD.p)).mul(0.5).add(0.5)
   const castOf = (id: GroundNode): GroundNode => sin(id.mul(BED_CAST.k).add(BED_CAST.p))
-  const bedPixelOf = (): GroundNode => worldFootprint.div(geologyRock.x).mul(1.3)
+  const bedPixelOf = (): GroundNode => worldFootprintSq.sqrt().div(geologyRock.x).mul(1.3)
   const geologyBed: GroundNode = Fn(() => {
     const out = vec4(0, 0, 0, 0.5).toVar()
     If(uGeology.greaterThan(0.5).and(camDist.lessThan(GEOLOGY_REACH)), () => {
@@ -1777,17 +1787,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   const buildNormal = (richSurface: boolean) => Fn(() => {
     const dist = camDist.toVar()
-    const footSq = worldFootprintSq.toVar()
-    const resolved = (frequency: number) => Fn(() => {
-      const w = float(0).toVar()
-      const hiSq = (0.75 / frequency) * (0.75 / frequency)
-      const loSq = (0.25 / frequency) * (0.25 / frequency)
-      If(footSq.lessThan(hiSq), () => {
-        If(footSq.greaterThan(loSq), () => { w.assign(invHermite(footSq.sqrt().mul(frequency), 0.25, 2)) })
-          .Else(() => { w.assign(1) })
-      })
-      return w
-    })()
     const height = float(0).toVar()
     If(dist.lessThan(220), () => {
       const fade = float(1).toVar()
