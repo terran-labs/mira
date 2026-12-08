@@ -24,14 +24,14 @@
  *
  * The feed is emitted into the build and served by the dev server; nothing loads it until a
  * player opens Updates or an update is found. A build for a release (MIRA_RELEASE_VERSION
- * set, as tools/release.sh does) fails unless that version has a valid digest, so a release
- * never ships without words for its own players.
+ * set, as tools/release.sh does) requires a valid digest and its Pacific day's summary.
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join, resolve, dirname } from 'node:path'
 import { bannedWords } from './lib/public-words.mjs'
+import { parseVersion } from './lib/release-version.mjs'
 import { fileURLToPath } from 'node:url'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -73,6 +73,49 @@ export function parseDigest(text) {
   if (bullets.length < 2 || bullets.length > 5) problems.push(`it needs two to five "- " bullets (it has ${bullets.length})`)
   if (bullets.length !== rest.length) problems.push('after the summary, every line must be a "- " bullet')
   return { summary, digest: bullets.join('\n'), problems }
+}
+
+/** Daily copy is plain prose. Keep paragraph breaks but unwrap editorial line wrapping. */
+export function parseDaySummary(text) {
+  const lines = text.trim().replace(/\r\n?/g, '\n').split('\n').map(line => line.trim())
+  const paragraphs = lines.join('\n').split(/\n{2,}/).filter(Boolean)
+  const summary = paragraphs.map(p => p.replace(/\n/g, ' ')).join('\n\n')
+  const problems = []
+  if (!paragraphs.length || paragraphs.length > 3) problems.push('write one to three paragraphs')
+  if (lines.some(line => /^(?:#{1,6}(?:\s|$)|[-*+]\s|\d+[.)]\s|>|\x60{3}|~{3}|(?:=+|-+)\s*$)/.test(line))) {
+    problems.push('use plain paragraphs without headings or lists')
+  }
+  if (/\b(?:TODO|FIXME)\b/i.test(summary)) problems.push('remove editorial placeholders')
+  if (/[\u2013\u2014]|--/.test(summary)) problems.push('remove long or doubled dashes')
+  const banned = bannedWords(summary)
+  if (banned.length) problems.push(`remove banned words: ${banned.join(', ')}`)
+  return { summary, problems }
+}
+
+// The version encodes the Pacific release day, even when a deploy finishes after midnight.
+function versionDay(version) {
+  try {
+    const { yy, month, day } = parseVersion(version)
+    return `${2000 + yy}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  } catch {
+    return null // Historical entries without a calendar version have no daily summary.
+  }
+}
+
+function readDaySummary(day, notesRoot) {
+  const file = join(notesRoot, 'days', day + '.md')
+  if (!existsSync(file)) return null
+  const { summary, problems } = parseDaySummary(readFileSync(file, 'utf8'))
+  if (problems.length) throw new Error(`Day summary ${file} is not ready:\n  ${problems.join('\n  ')}`)
+  return summary
+}
+
+export function requireDaySummary(version, notesRoot) {
+  const day = versionDay(version)
+  if (!day) throw new Error(`Cannot determine release day from version "${version}"`)
+  const summary = readDaySummary(day, notesRoot)
+  if (summary === null) throw new Error(`No day summary for ${day}. Write ${join(notesRoot, 'days', day + '.md')} before building this release.`)
+  return summary
 }
 
 /** Production releases from history.tsv: version to its Pacific time. */
@@ -184,7 +227,7 @@ function trainChanges(graph, from, to) {
     tips.push(graph.get(hash).parents[1] ?? hash)
   }
   return tips
-    .filter(tip => graph.has(tip))
+    .filter(tip => graph.has(tip) && !excluded.has(tip))
     .map(tip => ({ title: graph.get(tip).subject, commit: graph.get(tip).short }))
     .filter(c => forPlayers(c.title))
     .reverse()
@@ -200,13 +243,14 @@ function readDigest(repo, version) {
   return parsed
 }
 
-/** Throw a clear error unless the version being released has a valid player digest. */
+/** Require both the version's player digest and its day's curated summary for a release. */
 export function requireDigest(version, repo = REPO) {
   if (!VERSION.test(String(version))) throw new Error(`MIRA_RELEASE_VERSION "${version}" is not a version like v26.11.1604`)
   if (!readDigest(repo, version)) {
     throw new Error(`No player digest for v${bare(version)}. Write ${digestPath(repo, version)} before building this release: ` +
       `a summary under ${SUMMARY_MAX} characters, then two to five "- " bullets of what players will notice (release-notes/README.md).`)
   }
+  requireDaySummary(version, join(repo, 'release-notes'))
 }
 
 /** A time as history.tsv writes it: "2026-11-16 13:42 PST", in Pacific time. */
@@ -241,9 +285,9 @@ export function buildFeeds(repo = REPO, limit = LIMIT, building = process.env.MI
   // This build's own version, until history has its production row: a beta now, perhaps
   // production later with the same bytes (the view decides by hostname).
   const own = built && !promoted.has(built) ? built : null
+  const recorded = own && allBetas.find(b => b.version === own)
   if (own) {
-    const beta = allBetas.find(b => b.version === own)
-    dates.set(own, beta?.date || pacificStamp(now))
+    dates.set(own, recorded?.date || pacificStamp(now))
     versions.add(own)
   }
   const words = (version) => {
@@ -252,33 +296,48 @@ export function buildFeeds(repo = REPO, limit = LIMIT, building = process.env.MI
     return { summary: digest?.summary ?? (existsSync(notes) ? notesSummary(readFileSync(notes, 'utf8')) : ''), digest: digest?.digest ?? '' }
   }
   const ordered = [...versions].filter(version => dates.has(version)).sort((a, b) => compare(b, a))
-  const ownHead = own ? gitHead(repo) : ''
+  const ownHead = own ? recorded?.commit || gitHead(repo) : ''
   const graph = readGraph(repo, [...commits.values(), ...allBetas.map(b => b.commit), ownHead])
   // Betas never promoted, each under the next release after it (or under this build).
   const unpromoted = allBetas.filter(b => !promoted.has(b.version) && b.version !== own).sort((a, b) => compare(a.version, b.version))
   const entries = ordered.map((version, i) => {
     const previous = ordered[i + 1] ?? null
     const commit = version === own ? ownHead : commits.get(version)
-    const previousCommit = previous ? commits.get(previous) : null
-    const betas = unpromoted
+    const previousCommit = previous === own && own ? ownHead : commits.get(previous)
+    const matchingBetas = unpromoted
       .filter(b => compare(b.version, version) < 0 && (!previous || compare(b.version, previous) > 0))
-      .map((b, j, list) => ({
-        version: b.version, date: b.date, ...words(b.version), url: `${BETA_NOTES}v${b.version}.md`,
-        changes: trainChanges(graph, j ? list[j - 1].commit : previousCommit, b.commit),
-      }))
+    const betas = matchingBetas.map((b, j, list) => ({
+      version: b.version, date: b.date, ...words(b.version), url: `${BETA_NOTES}v${b.version}.md`,
+      changes: trainChanges(graph, j ? list[j - 1].commit : previousCommit, b.commit),
+    }))
     const entry = {
       version, date: dates.get(version), ...words(version),
       url: `${GITHUB}v${version}`,
       channel: version === own ? 'beta' : 'production',
-      changes: trainChanges(graph, betas.length ? betas[betas.length - 1].commit || previousCommit : previousCommit, commit),
+      changes: trainChanges(graph, matchingBetas.at(-1)?.commit || previousCommit, commit),
     }
     if (betas.length) entry.betas = betas
     return entry
   })
   const releases = entries.slice(0, limit), rest = entries.slice(limit)
-  const recent = own ? { build: own, releases } : { releases }
+  const chunk = releases => {
+    const keys = new Set()
+    for (const release of releases) {
+      keys.add(versionDay(release.version))
+      for (const beta of release.betas ?? []) keys.add(versionDay(beta.version))
+    }
+    const days = {}
+    for (const day of keys) {
+      if (!day) continue
+      const summary = readDaySummary(day, join(repo, 'release-notes'))
+      if (summary !== null) days[day] = summary
+    }
+    return { releases, days }
+  }
+  const recent = chunk(releases)
+  if (own) recent.build = own
   if (rest.length) recent.older = `/${OLDER_FILE}`
-  const older = rest.length ? { releases: rest } : null
+  const older = rest.length ? chunk(rest) : null
   // Nothing banned reaches players in any field of either file: the build fails instead
   // (public-words.mjs).
   for (const [name, feed] of [[FEED_FILE, recent], [OLDER_FILE, older]]) {
@@ -299,13 +358,13 @@ function gitHead(repo) {
 
 /**
  * What the feed is built from, as one string that changes when any of it does: history.tsv,
- * betas.tsv and every notes and player digest file, by name, size and modification time.
+ * betas.tsv, notes, player digests and daily summaries, by name, size and modification time.
  * Commits are not part of it: the ones the feed names never change.
  */
 export function feedInputs(repo = REPO) {
   const notes = join(repo, 'release-notes')
   const files = ['history.tsv', 'betas.tsv']
-  for (const dir of ['releases', 'player']) {
+  for (const dir of ['releases', 'player', 'days']) {
     if (existsSync(join(notes, dir))) for (const name of readdirSync(join(notes, dir)).sort()) files.push(`${dir}/${name}`)
   }
   return files.map(file => {

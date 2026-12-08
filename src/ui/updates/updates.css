@@ -41,6 +41,8 @@
 .mira-shell.exploration-ui .update-day-count { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; color: var(--s3-dim); font: 500 12px/1.4 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
 .mira-shell.exploration-ui .update-day-line .accordion-arrow { color: var(--s3-dim); }
 .mira-shell.exploration-ui .update-day-summary { color: var(--s3-ink); font-size: 16px; line-height: 1.45; }
+.mira-shell.exploration-ui .update-day-para { display: block; }
+.mira-shell.exploration-ui .update-day-para + .update-day-para { margin-top: .6em; }
 /* Open, the day's releases carry their own headlines: the day's line would only repeat them. */
 .mira-shell.exploration-ui .update-releases { display: grid; gap: 2px; padding: 2px 0 14px; }
 .mira-shell.exploration-ui .update-release { border: 0; background: none; }

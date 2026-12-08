@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { dayEntry } from '../../src/ui/updates/about'
+import { describe, expect, it, vi } from 'vitest'
 import { parseInline, parseMarkdown, safeHref, type Inline } from '../../src/ui/updates/markdown'
-import { DayPager, EMPTY_LINE, olderUrl, parseFeed, planUpdates, versionDay } from '../../src/ui/updates/days'
+import { DayPager, EMPTY_LINE, olderUrl, parseDaySummaries, parseFeed, planUpdates, versionDay } from '../../src/ui/updates/days'
 import { FEED_URL, VERSIONS_URL } from '../../src/ui/updates/feed'
 import { bareVersion, compareVersions, isNewer, latestVersion } from '../../src/ui/updates/version'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -80,6 +81,8 @@ describe('the release feed', () => {
     mkdirSync(join(repo, 'release-notes', 'player'), { recursive: true })
     expect(() => requireDigest('26.11.1699', repo)).toThrow(/No player digest for v26\.11\.1699/)
     writeFileSync(join(repo, 'release-notes', 'player', 'v26.11.1699.md'), 'Short\n\n- One.\n- Two.\n')
+    mkdirSync(join(repo, 'release-notes', 'days'))
+    writeFileSync(join(repo, 'release-notes', 'days', '2026-11-16.md'), 'The buggy now keeps its wheels on uneven ground.\n')
     expect(() => requireDigest('v26.11.1699', repo)).not.toThrow()
   })
   it('lists the version being released first, before history has its row', () => {
@@ -115,6 +118,42 @@ describe('Updates grouped by day', () => {
       rel('26.11.2308', '2026-11-23 23:37 PST'),
     ],
   }
+
+  it('renders curated paragraphs as separate text spans inside the day toggle', () => {
+    const body = {
+      releases: [rel('26.11.2400', '2026-11-23 23:58 PST', 'Release headline')],
+      days: { '2026-11-24': 'First\nparagraph.\r\n \r\n<second>\n\nThird.', '2026-11-23': 'Wrong day' },
+    }
+    const [day] = planUpdates(parseFeed(body), null, parseDaySummaries(body)).days
+    // Record nodes created by the real day renderer in the CPU suite.
+    class Element extends EventTarget {
+      constructor(readonly tag: string) { super() }
+      className = ''
+      textContent = ''
+      dataset = {}
+      children: Element[] = []
+      append(...nodes: Element[]) { this.children.push(...nodes) }
+      setAttribute() {}
+      insertAdjacentHTML() {}
+    }
+    vi.stubGlobal('document', { createElement: (tag: string) => new Element(tag) })
+    try {
+      const item = dayEntry({ ...day, expanded: false }) as unknown as Element
+      const toggle = item.children[0].children[0]
+      expect(toggle.tag).toBe('button')
+      const summary = toggle.children.find(el => el.className === 'update-day-summary')!
+      expect(summary.tag).toBe('span')
+      expect(summary.children.map(el => [el.tag, el.className, el.textContent])).toEqual(
+        ['First paragraph.', '<second>', 'Third.'].map(p => ['span', 'update-day-para', p]))
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('keeps a busy legacy day readable and every release accessible', () => {
+    const releases = Array.from({ length: 98 }, (_, i) => rel(`26.11.${2400 + i}`, '', `Headline ${i}`))
+    const [day] = planUpdates(parseFeed({ releases }), null, parseDaySummaries({})).days
+    expect(day.summary).toBe('Headline 97 · Headline 96 · Headline 95')
+    expect(day.releases).toHaveLength(98)
+  })
 
   it('groups by the Pacific day in the version, never the date text or the viewer\'s zone', () => {
     // Bug: v26.11.2400, cut at 00:36 Pacific, filed under 23 November for a player in New York
@@ -225,6 +264,17 @@ describe('Show more reaches the first release', () => {
     const shown = pager.days().slice(0, pager.shown)
     expect(shown.every(d => d.releases.length === 2)).toBe(true)
     expect(pager.needsOlder).toBe(true)
+  })
+
+  it('completes the visible split day and reads older-only copy when paging', () => {
+    const split = new DayPager(parseFeed({ releases: history.slice(0, 1) }), '/older.json', null,
+      { '2026-11-30': 'Latest copy.' })
+    split.addOlder(parseFeed({ releases: history.slice(1) }), {
+      '2026-11-30': 'Stale copy.', '2026-11-29': 'Older first.\n\nOlder second.',
+    })
+    expect(split.days()[0]).toMatchObject({ summary: 'Latest copy.' })
+    expect(split.days()[0].releases).toHaveLength(2)
+    expect(split.next()[0]).toMatchObject({ key: '2026-11-29', summary: 'Older first.\n\nOlder second.' })
   })
 
   it('fetches the older file once, then steps down to the very first release', () => {

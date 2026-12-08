@@ -52,6 +52,12 @@ function notesDir() {
   return root
 }
 
+function checkNotes(root, version) {
+  return spawnSync(process.execPath, [join(here, 'release-notes.mjs'), 'check', version], {
+    encoding: 'utf8', env: { ...process.env, MIRA_RELEASE_NOTES_DIR: root },
+  })
+}
+
 test('a train\'s notes are unused versions newer than every used one; an old stray is not', () => {
   const root = notesDir()
   try {
@@ -86,17 +92,43 @@ test('the check command fails with the fix named: rename a train\'s notes to the
     // A train's notes, far newer than any real tag, written for the day before.
     writeFileSync(join(root, 'releases', 'v27.1.121.md'), notesFor('27.1.121'))
     writeFileSync(join(root, 'player', 'v27.1.121.md'), digestFor())
-    const run = (v) => spawnSync(process.execPath, [join(here, 'release-notes.mjs'), 'check', v], { encoding: 'utf8', env: { ...process.env, MIRA_RELEASE_NOTES_DIR: root } })
-    const missing = run('v27.1.201')
+    const missing = checkNotes(root, 'v27.1.201')
     assert.equal(missing.status, 1)
     assert.match(missing.stderr, /Fix: node tools\/release-notes\.mjs rename v27\.1\.121 v27\.1\.201/)
-    assert.equal(run('v27.1.121').status, 0)
     // Renamed by hand, contents left: the heading and link are named, before anything is built.
     writeFileSync(join(root, 'releases', 'v27.1.201.md'), notesFor('27.1.121'))
     writeFileSync(join(root, 'player', 'v27.1.201.md'), digestFor())
-    const stale = run('v27.1.201')
+    const stale = checkNotes(root, 'v27.1.201')
     assert.equal(stale.status, 1)
     assert.match(stale.stderr, /heading is "## Mira v27\.1\.121"/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('the check command requires a valid daily summary for the version\'s Pacific date', () => {
+  const root = notesDir()
+  try {
+    const version = '27.1.201'
+    writeFileSync(join(root, 'releases', `v${version}.md`), notesFor(version))
+    writeFileSync(join(root, 'player', `v${version}.md`), digestFor())
+    const days = join(root, 'days')
+    mkdirSync(days)
+    const summary = 'Your tyres hold the sand on tight turns.\n'
+    writeFileSync(join(days, '2027-01-01.md'), summary)
+
+    const missing = checkNotes(root, `v${version}`)
+    assert.equal(missing.status, 1)
+    assert.match(missing.stderr, /No day summary for 2027-01-02/)
+
+    const path = join(days, '2027-01-02.md')
+    writeFileSync(path, '')
+    const malformed = checkNotes(root, `v${version}`)
+    assert.equal(malformed.status, 1)
+    assert.match(malformed.stderr, /Day summary .*2027-01-02\.md is not ready/)
+
+    writeFileSync(path, summary)
+    const valid = checkNotes(root, `v${version}`)
+    assert.equal(valid.status, 0, valid.stderr)
+    assert.match(valid.stdout, /daily summary is ready/)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

@@ -185,17 +185,31 @@ export interface UpdatesPlan { days: DayEntry[]; empty: string | null }
 
 export const EMPTY_LINE = 'No release notes yet.'
 
-/** Each distinct player-facing headline appears once in the daily overview. */
-export function daySummary(releases: readonly Release[]): string {
-  const seen = new Set<string>()
-  let out = ''
-  for (let i = 0; i < releases.length; i++) {
-    const s = releases[i].summary
-    if (!s || seen.has(s)) continue
-    seen.add(s)
-    out = out ? `${out} · ${s}` : s
+/** Normalized plain text, keyed by the release version's Pacific calendar day. */
+export type DaySummaries = Readonly<Record<string, string>>
+
+export function parseDaySummaries(body: unknown): DaySummaries {
+  const days = body && typeof body === 'object' && 'days' in body ? body.days : null
+  const summaries: Record<string, string> = {}
+  if (!days || typeof days !== 'object' || Array.isArray(days)) return summaries
+  for (const [key, value] of Object.entries(days)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || typeof value !== 'string') continue
+    const paragraphs = value.trim().split(/\r?\n[^\S\r\n]*\r?\n/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    if (paragraphs.length) summaries[key] = paragraphs.slice(0, 3).join('\n\n')
   }
-  return out
+  return summaries
+}
+
+/** Legacy feeds have only release headlines. Keep the overview short and leave the rest in the list. */
+export function daySummary(releases: readonly Release[]): string {
+  const headlines = new Set<string>()
+  for (const release of releases) {
+    const title = release.summary.trim()
+    if (!title) continue
+    headlines.add(title.length > 70 ? title.slice(0, 69).trimEnd() + '…' : title)
+    if (headlines.size === 3) break
+  }
+  return [...headlines].join(' · ')
 }
 
 function entry(release: Release, dayKey: string, running: string | null, open: boolean): ReleaseEntry {
@@ -214,7 +228,7 @@ function entry(release: Release, dayKey: string, running: string | null, open: b
  * The whole view: one entry per Pacific day, newest first, the newest day expanded with its
  * newest release open. `running` is this build's version (null on a dev build).
  */
-export function planUpdates(releases: readonly Release[], running: string | null): UpdatesPlan {
+export function planUpdates(releases: readonly Release[], running: string | null, summaries: DaySummaries = {}): UpdatesPlan {
   const byDay = new Map<string, { day: NonNullable<ReturnType<typeof versionDay>>; releases: Release[] }>()
   const versions = new Map<string, Release>()
   for (const release of releases) {
@@ -237,7 +251,7 @@ export function planUpdates(releases: readonly Release[], running: string | null
     return {
       key: group.day.key,
       label: `${group.day.day} ${MONTHS[group.day.month - 1]}${group.day.year === newestYear ? '' : ` ${group.day.year}`}`,
-      summary: daySummary(list),
+      summary: summaries[group.day.key] || daySummary(list),
       count: `${formatInt(n)} ${n === 1 ? 'release' : 'releases'}`,
       playing: releaseEntries.some(r => r.playing),
       isNew: releaseEntries.some(r => r.isNew),
@@ -281,19 +295,20 @@ export class DayPager {
   /** The older history file still to fetch, or null once fetched (or when there is none). */
   older: string | null
   shown: number
-  constructor(recent: readonly Release[], older: string | null, private readonly running: string | null) {
+  constructor(recent: readonly Release[], older: string | null, private readonly running: string | null, private summaries: DaySummaries = {}) {
     this.releases = [...recent]; this.older = older
     this.shown = this.days().length
   }
   /** Every day that may be shown now, newest first (complete days only while more history waits). */
   days(): DayEntry[] {
-    if (!this.cachedDays) this.cachedDays = completeDays(planUpdates(this.releases, this.running).days, this.older !== null)
+    if (!this.cachedDays) this.cachedDays = completeDays(planUpdates(this.releases, this.running, this.summaries).days, this.older !== null)
     return this.cachedDays
   }
   /** The next press needs the older file first. */
   get needsOlder(): boolean { return this.shown >= this.days().length && this.older !== null }
   /** The older releases arrived: merge them; the file is not fetched again. */
-  addOlder(past: readonly Release[]): void {
+  addOlder(past: readonly Release[], summaries: DaySummaries = {}): void {
+    this.summaries = { ...summaries, ...this.summaries }
     this.releases = parseFeed({ releases: [...this.releases, ...past] }); this.older = null; this.cachedDays = null
   }
   /** The next DAY_STEP days, closed, and marks them shown. */

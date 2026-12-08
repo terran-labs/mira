@@ -2,6 +2,7 @@
 // Calendar versions, release notes and GitHub releases for Mira. See release-notes/README.md.
 //
 //   node tools/release-notes.mjs next [--date <ISO time>]
+//   node tools/release-notes.mjs check <version>
 //   node tools/release-notes.mjs versions
 //   node tools/release-notes.mjs draft <version> <from-tag> <to-tag> [--force]
 //   node tools/release-notes.mjs render <version> [--assets <dir>]
@@ -13,7 +14,7 @@
 
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { bannedWords, PLAYER_WORDS } from './lib/public-words.mjs'
-import { parseDigest } from './release-feed.mjs'
+import { parseDigest, requireDaySummary } from './release-feed.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { compareVersions, isVersion, kindLine, matchReleases, nextVersion, parseHistory, parseVersion, releasesFromTsv } from './lib/release-version.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-// MIRA_RELEASE_NOTES_DIR: another release-notes folder (releases/, player/, history.tsv), for tests.
+// MIRA_RELEASE_NOTES_DIR: another release-notes folder, for tests.
 const NOTES_ROOT = process.env.MIRA_RELEASE_NOTES_DIR || join(REPO, 'release-notes')
 const NOTES_DIR = join(NOTES_ROOT, 'releases')
 const PLAYER_DIR = join(NOTES_ROOT, 'player')
@@ -493,11 +494,15 @@ async function main(argv) {
       return 0
     }
     case 'check': {
-      // release.sh, before anything is built: do these notes name the version it will ship?
+      // Before building, check the versioned notes and the summary for its Pacific date.
       const tag = parseVersion(positional[0] ?? '').tag
       const read = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : null)
       const problems = versionProblems(tag, read(notesPath(tag)), read(join(PLAYER_DIR, `${tag}.md`)))
-      if (!problems.length) { console.log(`Notes and player digest name ${tag}`); return 0 }
+      if (!problems.length) {
+        requireDaySummary(tag, NOTES_ROOT)
+        console.log(`Notes and player digest name ${tag}; daily summary is ready`)
+        return 0
+      }
       for (const p of problems) console.error(`  ${p}`)
       const other = unshippedNotes(knownVersions()).filter((v) => v !== tag)
       if (other.length === 1 && !existsSync(notesPath(tag))) {

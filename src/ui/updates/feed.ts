@@ -10,7 +10,7 @@
  * Both files are fetched from the site root without a Referer: the Worker serves a pinned
  * (?v=) page's assets by its Referer, and these must describe the live site, not the pin.
  */
-import { olderUrl, parseFeed, type Release } from './days'
+import { olderUrl, parseDaySummaries, parseFeed, type DaySummaries, type Release } from './days'
 import { bareVersion, isNewer, latestVersion } from './version'
 
 declare const __MIRA_BUILD__: string | undefined
@@ -37,7 +37,11 @@ export function pinnedVersion(search = entrySearch): string | null {
 const rootFetch = (url: string) => fetch(url, { cache: 'no-cache', referrerPolicy: 'no-referrer', credentials: 'omit' })
 
 /** The feed: its releases, and where the older history is when there is more (days.ts olderUrl). */
-export interface Feed { releases: Release[]; older: string | null }
+export interface Feed { releases: Release[]; days: DaySummaries; older: string | null }
+
+function readFeed(body: unknown): Feed {
+  return { releases: parseFeed(body, location.hostname), days: parseDaySummaries(body), older: olderUrl(body) }
+}
 
 let feed: Promise<Feed> | undefined
 /** Share the current request until a newer build is detected. Retry after a failure. */
@@ -45,7 +49,7 @@ export function loadFeedInfo(refresh = false): Promise<Feed> {
   if (refresh) feed = undefined
   const request = feed ??= rootFetch(FEED_URL)
     .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json() })
-    .then(body => ({ releases: parseFeed(body, location.hostname), older: olderUrl(body) }))
+    .then(readFeed)
   request.catch(() => { if (feed === request) feed = undefined })
   return feed
 }
@@ -53,17 +57,17 @@ export function loadFeedInfo(refresh = false): Promise<Feed> {
 /** The feed's releases, newest first. */
 export const loadFeed = (): Promise<Release[]> => loadFeedInfo().then(f => f.releases)
 
-const older = new Map<string, Promise<Release[]>>()
+const older = new Map<string, Promise<Feed>>()
 /**
  * The older history named by the feed. Called only when the player presses Show more, never
  * before: the first load carries the recent releases alone. A failure is not cached.
  */
-export function loadOlder(url: string): Promise<Release[]> {
+export function loadOlder(url: string): Promise<Feed> {
   let request = older.get(url)
   if (!request) {
     request = rootFetch(url)
       .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json() })
-      .then(body => parseFeed(body, location.hostname))
+      .then(readFeed)
     request.catch(() => older.delete(url))
     older.set(url, request)
   }
