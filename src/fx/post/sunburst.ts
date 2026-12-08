@@ -19,7 +19,7 @@
  * `sunburstPatternCpu` is the same maths in plain numbers, for the mean and for tests.
  */
 import { Vector3 } from 'three/webgpu'
-import { Fn, If, acos, clamp, dot, exp, float, floor, fract, inverseSqrt, max, mix, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, acos, clamp, dot, exp, float, floor, fract, inverseSqrt, max, mix, uniform, vec2, vec3, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -50,7 +50,9 @@ export function rawSunburstCpu(x: number, y: number, time: number, phase: number
   let sum = 0
   for (let o = 0; o < octaves; o++) {
     const k = OCTAVES[o]
-    sum += Math.pow(noiseCpu(x * k.freq + k.offset + phase, y * k.freq + k.offset, time * k.rate + phase * 1.7), k.power) * k.weight
+    const n = noiseCpu(x * k.freq + k.offset + phase, y * k.freq + k.offset, time * k.rate + phase * 1.7)
+    const n2 = n * n
+    sum += (k.power === 2 ? n2 : k.power === 3 ? n2 * n : n2 * n2) * k.weight
   }
   return sum
 }
@@ -58,7 +60,7 @@ export function rawSunburstCpu(x: number, y: number, time: number, phase: number
 export const SUNBURST_GAMMA = 3
 /** Soft ceiling on the cubed pattern: x / (1 + x / ceiling). */
 export const SUNBURST_CEILING = 0.4
-const shapeCpu = (raw: number) => { const x = Math.pow(raw, SUNBURST_GAMMA); return x / (1 + x / SUNBURST_CEILING) }
+const shapeCpu = (raw: number) => { const x = raw * raw * raw; return x / (1 + x / SUNBURST_CEILING) }
 /**
  * Means for the full burst (three octaves) and the simpler one (two: no fine streaks),
  * precomputed from `shapeCpu(rawSunburstCpu(...))` over 109 time steps x 256 angles to avoid
@@ -115,12 +117,18 @@ export function sunburstPattern(around: N, time: N, phase: N, octaves: 2 | 3, si
     sum = sum.add(powered.mul(k.weight))
   }
   const s = sum.toVar()
-  const cubed = s.mul(s).mul(s).toVar()
-  const shaped = cubed.mul(1 / SUNBURST_MEAN[octaves]).div(cubed.mul(1 / SUNBURST_CEILING).add(1))
-  if (!silk) return shaped
-  // The silk pattern replaces the cubed one whole, on a uniform: with it at 0 the value is the cubed pattern's own.
-  const pattern = shaped.toVar()
-  If(silk.greaterThan(0.5), () => { pattern.assign(s.mul(1 / SILK_MEAN[octaves])) })
+  if (!silk) {
+    const cubed = s.mul(s).mul(s).toVar()
+    return cubed.mul(1 / SUNBURST_MEAN[octaves]).div(cubed.mul(1 / SUNBURST_CEILING).add(1))
+  }
+  // Branch on silk uniform so silk mode skips cubing and the soft-ceiling GPU division completely.
+  const pattern = float(0).toVar()
+  If(silk.greaterThan(0.5), () => {
+    pattern.assign(s.mul(1 / SILK_MEAN[octaves]))
+  }).Else(() => {
+    const cubed = s.mul(s).mul(s).toVar()
+    pattern.assign(cubed.mul(1 / SUNBURST_MEAN[octaves]).div(cubed.mul(1 / SUNBURST_CEILING).add(1)))
+  })
   return pattern
 }
 
@@ -177,7 +185,9 @@ export function burstSwing(ray: N, b: BurstUniforms, octaves: 2 | 3): N {
       // Skip acos(), exp(), and all hashes inside the sun core (angle < 0.012) or outside the burst cone.
       If(cosA.greaterThan(b.cosCutoff).and(cosA.lessThan(0.99993)), () => {
         const angle = acos(cosA).toVar()
-        const reach = smoothstep(BURST_CORE, BURST_CORE * 4, angle).mul(exp(angle.mul(b.negInvReach))).toVar()
+        const coreT = clamp(angle.sub(BURST_CORE).mul(1 / (BURST_CORE * 3)), 0, 1).toVar()
+        const coreFade = coreT.mul(coreT).mul(float(3).sub(coreT.mul(2)))
+        const reach = coreFade.mul(exp(angle.mul(b.negInvReach))).toVar()
         If(reach.greaterThan(0.001), () => {
           const around = vec2(dot(r, b.across), dot(r, b.up)).toVar()
           const burst = sunburstPattern(around.mul(inverseSqrt(max(dot(around, around), 1e-10))).toVar(), b.time, b.phase, octaves, b.silk)
