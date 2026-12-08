@@ -438,7 +438,11 @@ export function cloudVolumeStrata(
       // Higher needs more: domes. An anvil lets the top spread again.
       // Check against the strict mathematical upper bound (0.75 coarse, 1.0 + FOLD_LIFT full) before
       // running spherical acos, inverseSqrt, meander sines, and 8-corner 3D lattice hashes.
-      const need: N = threshold.add(h.mul(h).sub(0.2).mul(roundness)).sub(hermite(h, 0.55, 1 / 0.35).mul(anvil)).sub(blur.mul(0.5)).toVar()
+      const anvilW = float(0).toVar()
+      If(h.greaterThan(0.55), () => {
+        If(h.lessThan(0.9), () => { anvilW.assign(hermite(h, 0.55, 1 / 0.35).mul(anvil)) }).Else(() => { anvilW.assign(anvil) })
+      })
+      const need: N = threshold.add(h.mul(h).sub(0.2).mul(roundness)).sub(anvilW).sub(blur.mul(0.5)).toVar()
       const maxField = select(coarse.greaterThan(0.5), float(0.75), float(1.0 + FOLD_LIFT))
       If(need.lessThan(maxField), () => {
         // Defer spherical arc-length acos + sqrt until the sample is inside the cloud layer and clearable.
@@ -467,7 +471,10 @@ export function cloudVolumeStrata(
           const approx = oct1.add(0.25).toVar()
           If(approx.greaterThan(need), () => {
             const envelope = envelopeAt()
-            result.assign(hermite(approx, need, 10).mul(envelope))
+            const da = approx.sub(need).toVar()
+            const ah = float(1).toVar()
+            If(da.lessThan(0.1), () => { ah.assign(hermite(da, 0, 10)) })
+            result.assign(ah.mul(envelope))
           })
         }).Else(() => {
           // Exact early-out: octaves 2 + 3 and the lift sum to at most 0.6, so empty air skips both octaves.
@@ -557,11 +564,19 @@ export function cloudVolumeStrata(
         const w = h.div(top).toVar()
         within.assign(w)
         // Heaped cloud rounds off toward its top; a flat sheet keeps its body: roundness is the planet's.
-        const profile = hermite(h, 0, 12.5).mul(invHermite(w, 0.35, 1 / 0.65)).toVar()
+        const baseProf = float(1).toVar()
+        If(h.lessThan(0.08), () => { baseProf.assign(hermite(h, 0, 12.5)) })
+        const topProf = float(1).toVar()
+        If(w.greaterThan(0.35), () => { topProf.assign(invHermite(w, 0.35, 1 / 0.65)) })
+        const profile = baseProf.mul(topProf).toVar()
+        const anvilH = float(0).toVar()
+        If(h.greaterThan(0.6), () => {
+          If(h.lessThan(0.9), () => { anvilH.assign(hermite(h, 0.6, 1 / 0.3)) }).Else(() => { anvilH.assign(1) })
+        })
         const local = clamp(
           atlasCoverBase.add(weather.r.mul(atlasCoverScale))
             .add(weather.a.mul(atlasLiftScale))
-            .add(hermite(h, 0.6, 1 / 0.3).mul(kind).mul(atlasAnvilScale)),
+            .add(anvilH.mul(kind).mul(atlasAnvilScale)),
           0, COVER_MOST).toVar()
         If(profile.mul(local).greaterThan(0.004), () => {
           // Higher in its profile a column needs more: heads round off, and a tower's is the tallest.
@@ -576,9 +591,13 @@ export function cloudVolumeStrata(
             // The base shape with creases cut into it by the cell noise.
             const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
             If(body.greaterThan(need), () => {
-              const edge = w.mul(0.03).add(0.025).add(blur.mul(1.5))
-              const td = clamp(body.sub(need).div(edge), 0, 1).toVar()
-              const dense = td.mul(td).mul(float(3).sub(td.mul(2))).toVar()
+              const edge = w.mul(0.03).add(0.025).add(blur.mul(1.5)).toVar()
+              const diff = body.sub(need).toVar()
+              const dense = float(1).toVar()
+              If(diff.lessThan(edge), () => {
+                const td = diff.div(edge).toVar()
+                dense.assign(td.mul(td).mul(float(3).sub(td.mul(2))))
+              })
               If(coarse.greaterThan(0.5), () => {
                 result.assign(dense.mul(density))
               }).Else(() => {
@@ -655,8 +674,12 @@ export function cloudVolumeStrata(
       // Exact upper bound: fibre <= 1, so skip fibre noise where streak*0.62 + 0.38 cannot clear 0.5.
       If(streak.mul(0.62).add(0.38).mul(patchScale).greaterThan(0.5), () => {
         const fibre = layerNoise(bent, cirrusLong.mul(3), cirrusAcross.mul(3), invCirrusLong.mul(1 / 3), invCirrusAcross.mul(1 / 3), 5.9)
-        const d = hermite(streak.mul(0.62).add(fibre.mul(0.38)).mul(patchScale), 0.5, 1 / 0.42).toVar()
-        out.assign(d.mul(d).mul(0.5).add(d.mul(0.08)))
+        const cIn = streak.mul(0.62).add(fibre.mul(0.38)).mul(patchScale).toVar()
+        If(cIn.greaterThan(0.5), () => {
+          const d = float(1).toVar()
+          If(cIn.lessThan(0.92), () => { d.assign(hermite(cIn, 0.5, 1 / 0.42)) })
+          out.assign(d.mul(d).mul(0.5).add(d.mul(0.08)))
+        })
       })
     })
     return out
@@ -678,12 +701,20 @@ export function cloudVolumeStrata(
       // Exact upper bound: lumps <= 1, so skip lumps noise where rows*0.55 + 0.45 cannot clear 0.58.
       If(hasRip.and(rows.mul(0.55).add(0.45).mul(ripScale).greaterThan(0.58)), () => {
         const lumps = layerNoise(g, midLumps, midLumps, invMidLumps, invMidLumps, ev.mul(0.1).add(6.1))
-        rippled.assign(hermite(rows.mul(0.55).add(lumps.mul(0.45)).mul(ripScale), 0.58, 1 / 0.28))
+        const rIn = rows.mul(0.55).add(lumps.mul(0.45)).mul(ripScale).toVar()
+        If(rIn.greaterThan(0.58), () => {
+          If(rIn.lessThan(0.86), () => { rippled.assign(hermite(rIn, 0.58, 1 / 0.28)) }).Else(() => { rippled.assign(1) })
+        })
       })
       const lensShape = float(0).toVar()
       If(hasLens, () => {
         // A lens is smooth inside and soft at its rim, drawn out along x, with a trace of the rows in it.
-        lensShape.assign(hermite(layerNoise(g, lensLong, lensAcross, invLensLong, invLensAcross, 4.4).mul(patch.mul(0.5).add(0.75)), 0.62, 1 / 0.18).mul(rows.mul(0.2).add(0.8)))
+        const lIn = layerNoise(g, lensLong, lensAcross, invLensLong, invLensAcross, 4.4).mul(patch.mul(0.5).add(0.75)).toVar()
+        If(lIn.greaterThan(0.62), () => {
+          const lh = float(1).toVar()
+          If(lIn.lessThan(0.8), () => { lh.assign(hermite(lIn, 0.62, 1 / 0.18)) })
+          lensShape.assign(lh.mul(rows.mul(0.2).add(0.8)))
+        })
       })
       out.assign(mix(rippled, lensShape, lens))
     })
@@ -715,31 +746,45 @@ export function cloudVolumeStrata(
       // Algebraic identity on the shell sphere (|point - centre| = radius + altitude):
       // dot(direction, (point - centre) / |point - centre|) = (b + t) / (radius + altitude).
       const across = select(invR.greaterThan(0), abs(b.add(t)).mul(invShellRadius), abs(direction.y)).toVar()
-      // Seen from above, a thin layer shows over the planet and fades out beyond its
-      // edge: a veil against black space reads as a grey smudge.
-      const overPlanet = float(1).toVar()
-      If(invR.greaterThan(0).and(origin.y.greaterThan(altitude)), () => {
-        overPlanet.assign(hermite(planetShareFrom(direction, relSq, b), 0, 1 / 0.06))
-      })
-      const alpha = float(1).sub(exp(tau.div(across.max(0.3)).negate())).mul(seen).mul(hermite(across, 0.04, 1 / 0.18)).mul(overPlanet).min(THIN_LAYER_CAP).toVar()
-      // Skip Henyey-Greenstein scattering, 2x exp(), ambient, and haze mix on zero-alpha limb/space pixels.
-      If(alpha.greaterThan(0.0005), () => {
-        // The light of the layer's own place (sky.orbitalTerminator); off, the camera's as it was.
-        const sunHere = float(0).toVar()
-        If(terminatorOn, () => { sunHere.assign(drawnSunHeight(point.sub(centre).normalize())) })
-        const here = placeLight(sunHere, sunlight, lightDir, fullNightMoon)
-        const lightHere = here.sunlight.toVar()
-        const direct = vec3(0).toVar()
-        If(max(lightHere.r, max(lightHere.g, lightHere.b)).greaterThan(0.001), () => {
-          const cos = dot(direction, here.toward).toVar()
-          // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
-          const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
-          direct.assign(lightHere.mul(shade).mul(directScale(cos)))
+      // Limb pixels with across <= 0.04 have hermite(across, 0.04, 1/0.18) == 0: skip exp() and planetShareFrom().
+      If(across.greaterThan(0.04), () => {
+        // Seen from above, a thin layer shows over the planet and fades out beyond its
+        // edge: a veil against black space reads as a grey smudge.
+        const overPlanet = float(1).toVar()
+        If(invR.greaterThan(0).and(origin.y.greaterThan(altitude)), () => {
+          const ps = planetShareFrom(direction, relSq, b).toVar()
+          If(ps.lessThan(0.06), () => {
+            If(ps.greaterThan(0), () => { overPlanet.assign(hermite(ps, 0, 1 / 0.06)) }).Else(() => { overPlanet.assign(0) })
+          })
         })
-        const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(here.ambient)
-        // The horizon's haze lies under the layer: none of it is in the way from above.
-        const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(invHermite(origin.y, altitude.mul(0.5), invHazeSpan)))
-        out.assign(vec4(colour.mul(alpha), alpha))
+        const acrossW = float(1).toVar()
+        If(across.lessThan(0.22), () => { acrossW.assign(hermite(across, 0.04, 1 / 0.18)) })
+        const alpha = float(1).sub(exp(tau.div(across.max(0.3)).negate())).mul(seen).mul(acrossW).mul(overPlanet).min(THIN_LAYER_CAP).toVar()
+        // Skip Henyey-Greenstein scattering, 2x exp(), ambient, and haze mix on zero-alpha limb/space pixels.
+        If(alpha.greaterThan(0.0005), () => {
+          // The light of the layer's own place (sky.orbitalTerminator); off, the camera's as it was.
+          const sunHere = float(0).toVar()
+          If(terminatorOn, () => { sunHere.assign(drawnSunHeight(point.sub(centre).normalize())) })
+          const here = placeLight(sunHere, sunlight, lightDir, fullNightMoon)
+          const lightHere = here.sunlight.toVar()
+          const direct = vec3(0).toVar()
+          If(max(lightHere.r, max(lightHere.g, lightHere.b)).greaterThan(0.001), () => {
+            const cos = dot(direction, here.toward).toVar()
+            // Lit from behind, thick parts are dark and thin ones glow; lit from the front, thick parts are bright.
+            const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
+            direct.assign(lightHere.mul(shade).mul(directScale(cos)))
+          })
+          const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(here.ambient)
+          // The horizon's haze lies under the layer: none of it is in the way from above.
+          const baseCol = direct.add(ambient).mul(albedo).toVar()
+          const colour = vec3(baseCol).toVar()
+          If(hazeMix.greaterThan(0.001), () => {
+            const hm = float(1).toVar()
+            If(origin.y.greaterThan(altitude.mul(0.5)), () => { hm.assign(invHermite(origin.y, altitude.mul(0.5), invHazeSpan)) })
+            colour.assign(mix(baseCol, hazeColour, hazeMix.mul(hm)))
+          })
+          out.assign(vec4(colour.mul(alpha), alpha))
+        })
       })
     })
     return out
@@ -854,7 +899,14 @@ export function cloudVolumeStrata(
       If(deckHits.or(midHits).or(cirrusHits), () => {
         // The horizon's haze, which every layer fades into as the sky does.
         const air = source.clouds.haze
-        const band = invHermite(direction.y, SKY_HAZE_TOP * 0.35, 1 / (SKY_HAZE_TOP * 0.65)).toVar()
+        const band = float(0).toVar()
+        If(direction.y.lessThan(SKY_HAZE_TOP), () => {
+          If(direction.y.greaterThan(SKY_HAZE_TOP * 0.35), () => {
+            band.assign(invHermite(direction.y, SKY_HAZE_TOP * 0.35, 1 / (SKY_HAZE_TOP * 0.65)))
+          }).Else(() => {
+            band.assign(1)
+          })
+        })
         const hasHaze = air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)
         const hazeColour = vec3(horizon).toVar()
         const column = float(0).toVar()
@@ -918,7 +970,10 @@ export function cloudVolumeStrata(
           If(hasLowSun, () => {
             const cos = dot(direction, deckDir).toVar()
             // Toward the sun the powder term would dull the silver lining: take it looking away.
-            powderShare.assign(powder.mul(invHermite(cos, -0.3, 1)))
+            If(cos.lessThan(0.7), () => {
+              If(cos.greaterThan(-0.3), () => { powderShare.assign(powder.mul(invHermite(cos, -0.3, 1))) })
+                .Else(() => { powderShare.assign(powder) })
+            })
             hasPowder.assign(powderShare.greaterThan(0.001))
             // A low sun's light crosses the deck at a slant: the shadow samples reach further.
             // The step is cached per frame for the camera's own light; a place far round the planet has its own slant.
@@ -958,7 +1013,11 @@ export function cloudVolumeStrata(
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
           const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2).toVar()
           // The horizon's haze lies under the deck: none of it is in the way from above.
-          const underDeck = invHermite(origin.y, base, invThickness)
+          const underDeck = float(1).toVar()
+          If(origin.y.greaterThan(base), () => {
+            If(origin.y.lessThan(base.add(thickness)), () => { underDeck.assign(invHermite(origin.y, base, invThickness)) })
+              .Else(() => { underDeck.assign(0) })
+          })
           const deckHazeWeight = band.mul(underDeck).toVar()
           const hasDeckHaze = (air ? deckHazeWeight.greaterThan(0.001).and(air.strength.greaterThan(0)) : deckHazeWeight.greaterThan(0.001)).toVar()
           const along = start.add(jitter.mul(step)).toVar()
