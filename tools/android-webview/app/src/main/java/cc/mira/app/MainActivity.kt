@@ -2,22 +2,39 @@ package cc.mira.app
 
 import android.app.Activity
 import android.app.GameManager
+import android.content.ActivityNotFoundException
+import android.content.ContentValues
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.os.PowerManager
+import android.provider.MediaStore
+import android.util.Base64
 import android.util.Log
-import android.window.OnBackInvokedDispatcher
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
 import android.webkit.WebResourceRequest
-import android.content.Intent
-import android.content.ActivityNotFoundException
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.window.OnBackInvokedDispatcher
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.Executors
 
 
 /** Fullscreen shell for the flavor's Mira site. */
@@ -25,8 +42,15 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private var power: PowerManager? = null
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var chooserRequest = 0
+    private var dismissPopup: (() -> Unit)? = null
+    private var reportPort: WebMessagePort? = null
+    private val reportWorker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val reportScript by lazy { resources.openRawResource(R.raw.report_bridge).bufferedReader().use { it.readText() } }
 
-    /** What the page may ask the host. Every method runs on a WebView thread, so it only reads. */
+    /** Read-only telemetry. Android injects this interface into every document frame. */
     inner class MiraNative {
         /** Android's thermal status: 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown. */
         @JavascriptInterface fun thermalStatus(): Int = power?.currentThermalStatus ?: 0
@@ -39,9 +63,120 @@ class MainActivity : Activity() {
         @JavascriptInterface fun version(): String = "mira-android ${BuildConfig.VERSION_NAME}"
     }
 
+    private fun isMiraUrl(url: Uri): Boolean =
+        url.scheme == "https" && url.host in setOf("mira.cc", "beta.mira.cc") &&
+            url.port in setOf(-1, 443) && url.userInfo == null
+
+    /** Only the top document of this exact HTTPS origin receives the privileged port. */
+    private fun connectReports(url: Uri) {
+        if (!isMiraUrl(url) || reportPort != null) return
+        val origin = Uri.parse("https://${url.host}")
+        val handshake = UUID.randomUUID().toString()
+        val (host, page) = web.createWebMessageChannel()
+        reportPort = host
+        host.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+            override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                val data = message.data ?: return
+                if (reportPort !== port) return
+                val separator = data.indexOf('\n')
+                if (separator < 0) return
+                fun args() = runCatching { JSONArray(data.substring(separator + 1)) }.getOrNull()
+                fun reply(id: Long, ok: Boolean) {
+                    if (reportPort === port) port.postMessage(WebMessage("[$id,$ok]"))
+                }
+                when (data.substring(0, separator)) {
+                    "openExternal" -> {
+                        val args = args() ?: return
+                        reply(args.optLong(0), openExternalUrl(Uri.parse(args.optString(1))))
+                    }
+                    "saveImage" -> reportWorker.execute {
+                        val args = args() ?: return@execute
+                        val saved = savePngToPictures(args.optString(1), args.optString(2))
+                        main.post { reply(args.optLong(0), saved) }
+                    }
+                }
+            }
+        })
+        web.evaluateJavascript("$reportScript(${JSONObject.quote(origin.toString())},${JSONObject.quote(handshake)})") { ready ->
+            if (ready == "true" && reportPort === host) web.postWebMessage(WebMessage(handshake, arrayOf(page)), origin)
+            else {
+                page.close()
+                if (reportPort === host) disconnectReports()
+            }
+        }
+    }
+
+    private fun disconnectReports() {
+        reportPort?.close()
+        reportPort = null
+    }
+
+    private fun openExternalUrl(url: Uri): Boolean {
+        if (url.scheme !in setOf("http", "https") || url.host.isNullOrBlank() || url.userInfo != null) return false
+        val browserIntent = Intent(Intent.ACTION_VIEW, url).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            selector = Intent(Intent.ACTION_VIEW, Uri.fromParts("https", "", null)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            }
+        }
+        return try {
+            startActivity(browserIntent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            Log.w(TAG, "No browser available for external link")
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun savePngToPictures(base64Png: String, rawName: String): Boolean {
+        val payload = base64Png.substringAfter(',', base64Png).trim()
+        if (payload.isEmpty() || payload.length > 36_000_000) return false
+        val bytes = try {
+            Base64.decode(payload, Base64.DEFAULT)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        if (bytes.size < PNG_SIGNATURE.size || PNG_SIGNATURE.indices.any { bytes[it] != PNG_SIGNATURE[it] }) return false
+        val cleaned = rawName.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._-]"), "-")
+            .trim('-', '.')
+        val baseName = if (cleaned.isEmpty()) {
+            "mira-screenshot"
+        } else if (cleaned.endsWith(".png", ignoreCase = true)) {
+            cleaned.dropLast(4).ifEmpty { "mira-screenshot" }
+        } else {
+            cleaned
+        }
+        val safeName = "${baseName.take(180)}.png"
+        val resolver = contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Mira")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        var row: Uri? = null
+        return try {
+            row = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            val stream = resolver.openOutputStream(row) ?: throw IllegalStateException("No output stream")
+            stream.use { it.write(bytes) }
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            check(resolver.update(row, values, null, null) == 1)
+            true
+        } catch (error: Exception) {
+            row?.let { runCatching { resolver.delete(it, null, null) } }
+            Log.w(TAG, "Failed to save screenshot", error)
+            false
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        chooserRequest = savedInstanceState?.getInt("chooserRequest") ?: 0
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         power = getSystemService(PowerManager::class.java)
@@ -57,20 +192,114 @@ class MainActivity : Activity() {
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
-        web.webChromeClient = WebChromeClient()
-        web.addJavascriptInterface(MiraNative(), "MiraNative")
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val url = request.url
-                if (url.scheme == "https" && url.host in setOf("mira.cc", "beta.mira.cc") &&
-                    url.port in setOf(-1, 443) && url.userInfo == null) return false
-                if (request.isForMainFrame && url.scheme in setOf("http", "https")) {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, url))
-                    } catch (_: ActivityNotFoundException) {
-                        Log.w(TAG, "No browser available for external link")
+        web.settings.setSupportMultipleWindows(true)
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                if (!isUserGesture) return false
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                dismissPopup?.invoke()
+                val popup = WebView(this@MainActivity)
+                var handled = false
+                lateinit var cleanup: Runnable
+                fun finishPopup() {
+                    if (handled) return
+                    handled = true
+                    dismissPopup = null
+                    main.removeCallbacks(cleanup)
+                    popup.stopLoading()
+                    main.post { popup.destroy() }
+                }
+                cleanup = Runnable { finishPopup() }
+                dismissPopup = { finishPopup() }
+                fun routeTarget(target: Uri?): Boolean {
+                    val urlText = target?.toString() ?: return false
+                    if (urlText == "about:blank") return false
+                    if (handled) return true
+                    if (isMiraUrl(target)) {
+                        web.post { web.loadUrl(urlText) }
+                    } else {
+                        openExternalUrl(target)
+                    }
+                    finishPopup()
+                    return true
+                }
+                popup.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(popupView: WebView, request: WebResourceRequest): Boolean =
+                        !request.isForMainFrame || routeTarget(request.url)
+
+                    override fun onPageStarted(popupView: WebView?, url: String?, favicon: Bitmap?) {
+                        val target = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                        if (target != null) routeTarget(target)
                     }
                 }
+                main.postDelayed(cleanup, 10_000)
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
+            ): Boolean {
+                if (callback == null) return false
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = callback
+                // A superseded picker's result can arrive after the next one has opened.
+                chooserRequest = chooserRequest % 65534 + 1
+                val intent = (params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }).apply {
+                    if (params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    val acceptTypes = params?.acceptTypes.orEmpty().flatMap { it.split(',') }.mapNotNull {
+                        val type = it.trim().lowercase()
+                        when {
+                            '/' in type -> type
+                            type.startsWith('.') -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.drop(1))
+                            else -> null
+                        }
+                    }.distinct()
+                    if (acceptTypes.isNotEmpty()) {
+                        type = if (acceptTypes.size == 1) acceptTypes[0] else "*/*"
+                        if (acceptTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+                    } else if (type.isNullOrBlank()) {
+                        type = "*/*"
+                    }
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, chooserRequest)
+                } catch (_: ActivityNotFoundException) {
+                    filePathCallback?.onReceiveValue(null)
+                    filePathCallback = null
+                } catch (_: SecurityException) {
+                    filePathCallback?.onReceiveValue(null)
+                    filePathCallback = null
+                }
+                return true
+            }
+        }
+        web.addJavascriptInterface(MiraNative(), "MiraNative")
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                disconnectReports()
+            }
+            override fun onPageFinished(view: WebView, url: String) {
+                if (view.url == url) connectReports(Uri.parse(url))
+            }
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url
+                if (isMiraUrl(url)) return false
+                if (request.isForMainFrame) openExternalUrl(url)
                 return true
             }
         }
@@ -112,12 +341,50 @@ class MainActivity : Activity() {
         web.loadUrl("https://${BuildConfig.HOST}/")
     }
 
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != chooserRequest) return
+        val callback = filePathCallback ?: return
+        filePathCallback = null
+        if (resultCode != RESULT_OK || data == null) {
+            callback.onReceiveValue(null)
+            return
+        }
+        val uris = buildList<Uri> {
+            data.data?.let(::add)
+            data.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i).uri?.let(::add)
+                }
+            }
+        }.distinct()
+        val parsed = if (uris.isNotEmpty()) {
+            uris.toTypedArray()
+        } else {
+            WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+        }
+        callback.onReceiveValue(parsed?.filter { it.scheme == "content" }?.takeIf { it.isNotEmpty() }?.toTypedArray())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("chooserRequest", chooserRequest)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
+        dismissPopup?.invoke()
+        disconnectReports()
+        reportWorker.shutdown()
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
         thermalListener?.let { power?.removeThermalStatusListener(it) }
         super.onDestroy()
     }
 
     companion object {
         const val TAG = "Mira"
+        private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
     }
 }

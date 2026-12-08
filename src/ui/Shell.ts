@@ -2114,6 +2114,7 @@ export class Shell implements System {
       })()
       if (!result) { say('The view could not be captured', false); return }
       if (result.outcome === 'blocked' && result.file) { this.shotReadyKind = kind; this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
+      if (result.outcome === 'failed') { say('The picture could not be saved', false); return }
       if (result.outcome !== 'cancelled') say(result.outcome === 'shared' ? 'Shared' : 'Saved', true)
     } catch { say('The view could not be captured', false) } finally {
       for (const control of buttons) control.disabled = false

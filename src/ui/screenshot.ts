@@ -10,6 +10,8 @@
  * (phones, where files can be shared) or a download, and nowhere else.
  */
 
+import { withDeadline } from '../core/renderOptions'
+
 /** What a key does on the pause screen. Only while paused; in play none of these apply. */
 export type PausedKeyAction = 'shot' | 'resume' | null
 /** The keys that drive. While paused, all but S resume; S takes the screenshot. */
@@ -60,7 +62,7 @@ export function encodeShot(frame: HTMLCanvasElement, mark?: ShotMark): Promise<B
   return new Promise(resolve => frame.toBlob(blob => resolve(blob), 'image/png'))
 }
 
-export type ShotOutcome = 'shared' | 'saved' | 'cancelled' | 'blocked'
+export type ShotOutcome = 'shared' | 'saved' | 'cancelled' | 'blocked' | 'failed'
 
 /** The picture as a file the share sheet can take, or null where files cannot be shared. */
 export function shareableShot(blob: Blob, name: string): File | null {
@@ -82,6 +84,77 @@ export async function shareShot(file: File): Promise<ShotOutcome> {
   }
 }
 
+interface NativeShotBridge {
+  saveImage?: (base64Png: string, fileName: string) => boolean | Promise<boolean>
+  openExternal?: (url: string) => boolean | Promise<boolean>
+}
+
+const nativeShotBridge = (): NativeShotBridge | undefined =>
+  typeof window === 'undefined' ? undefined : (window as Window & { MiraNative?: NativeShotBridge }).MiraNative
+
+function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : ''
+        const comma = result.indexOf(',')
+        resolve(comma >= 0 ? result.slice(comma + 1) : result)
+      }
+      reader.onerror = () => reject(reader.error ?? new Error('Could not read image blob'))
+      reader.readAsDataURL(blob)
+    })
+  }
+  return blob.arrayBuffer().then(buffer => {
+    const bytes = new Uint8Array(buffer)
+    const chunks: string[] = []
+    for (let i = 0; i < bytes.length; i += 0x4000) {
+      chunks.push(String.fromCharCode(...bytes.subarray(i, i + 0x4000)))
+    }
+    return btoa(chunks.join(''))
+  })
+}
+
+/** Copy the PNG image onto the system clipboard synchronously within the caller's gesture. */
+export function copyShotToClipboard(blob: Blob): Promise<boolean> {
+  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.write !== 'function' || typeof ClipboardItem === 'undefined') {
+    return Promise.resolve(false)
+  }
+  try {
+    return navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]).then(() => true, () => false)
+  } catch {
+    return Promise.resolve(false)
+  }
+}
+
+/** True when the native Android shell exposes an external-browser opener. */
+export function hasNativeExternalOpen(): boolean {
+  return typeof nativeShotBridge()?.openExternal === 'function'
+}
+
+/** A regular browser needs window.open in the click handler. A native rejection or lost reply
+ * leaves the sheet in charge of offering a fresh link without launching the browser twice. */
+export async function openExternalUrl(url: string): Promise<boolean> {
+  const bridge = nativeShotBridge()
+  try {
+    if (bridge?.openExternal) {
+      const result = await withDeadline(Promise.resolve(bridge.openExternal(url)), 5000)
+      return result.ok && result.value === true
+    }
+    window.open(url, '_blank', 'noopener,noreferrer')
+    return true
+  } catch { return false }
+}
+
+/** Save a screenshot PNG through the native shell bridge when running inside the Android app. */
+export async function saveShotNatively(blob: Blob, name: string): Promise<boolean> {
+  const bridge = nativeShotBridge()
+  // The Android bridge accepts 36 million base64 characters, or 27 million PNG bytes.
+  if (!bridge?.saveImage || !blob.size || blob.size > 27_000_000) return false
+  const result = await withDeadline(blobToBase64(blob).then(bytes => bridge.saveImage!(bytes, name)), 10000)
+  return result.ok && result.value === true
+}
+
 /** Save the picture as a download. */
 export function downloadShot(blob: Blob, name: string): ShotOutcome {
   const url = URL.createObjectURL(blob)
@@ -94,11 +167,15 @@ export function downloadShot(blob: Blob, name: string): ShotOutcome {
 
 /**
  * Hand the picture to the player: the share sheet on touch screens where the browser can share
- * files (a download is awkward on a phone), otherwise a download. A dismissed sheet is
- * cancelled, not an error. A sheet the browser refused for lack of a fresh tap is 'blocked'.
+ * files (a download is awkward on a phone), the native Android gallery bridge when inside the app,
+ * otherwise a download. A dismissed sheet is cancelled, not an error. A sheet the browser refused
+ * for lack of a fresh tap is 'blocked'.
  */
 export async function deliverShot(blob: Blob, name: string, preferShare: boolean): Promise<{ outcome: ShotOutcome; file: File | null }> {
   const file = preferShare ? shareableShot(blob, name) : null
   if (file) return { outcome: await shareShot(file), file }
+  if (nativeShotBridge()) {
+    return { outcome: await saveShotNatively(blob, name) ? 'saved' : 'failed', file: null }
+  }
   return { outcome: downloadShot(blob, name), file: null }
 }
