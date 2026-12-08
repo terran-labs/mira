@@ -157,7 +157,13 @@ const clumpShadeFn = Fn(([height, density]: [N, N]) => {
   const out = float(1).toVar()
   // Shade sits only above the root (height > 0) and below CLUMP_SHADE_TOP (0.3 m) in dense growth.
   If(height.greaterThan(0.0001).and(height.lessThan(CLUMP_SHADE_TOP)).and(density.greaterThan(0.001)).and(blendU.z.greaterThan(0.001)), () => {
-    const bump = hermite(height, 0, 1 / CLUMP_SHADE_AT).mul(invHermite(height, CLUMP_SHADE_TOP, 1 / (CLUMP_SHADE_TOP - CLUMP_SHADE_AT)))
+    // Rise [0, CLUMP_SHADE_AT] and fall [CLUMP_SHADE_AT, CLUMP_SHADE_TOP] never overlap: evaluate only the active Hermite.
+    const bump = float(0).toVar()
+    If(height.lessThan(CLUMP_SHADE_AT), () => {
+      bump.assign(hermite(height, 0, 1 / CLUMP_SHADE_AT))
+    }).Else(() => {
+      bump.assign(invHermite(height, CLUMP_SHADE_TOP, 1 / (CLUMP_SHADE_TOP - CLUMP_SHADE_AT)))
+    })
     out.assign(float(1).sub(density.mul(blendU.z).mul(CLUMP_SHADE).min(0.9).mul(bump)))
   })
   return out
