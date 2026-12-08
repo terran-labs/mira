@@ -408,7 +408,10 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       const away = bankHit.x
       const scorchT = away.mul(groundLookA.y).toVar()
       If(scorchT.lessThan(1.3), () => {
-        const fade = invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3))
+        const fade = float(1).toVar()
+        If(cameraDistance.greaterThan(BANK_FAR_RANGE * 0.7), () => {
+          fade.assign(invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3)))
+        })
         const n1 = mx_noise_float(vec3(p.x.mul(0.31), p.y.mul(0.2), p.z.mul(0.31)))
         const n2 = mx_noise_float(vec3(p.x.mul(1.3), p.y.mul(0.9), p.z.mul(1.3)).add(17.3)).toVar()
         const ragged = n1.mul(0.34).add(n2.mul(0.14)).toVar()
@@ -431,13 +434,17 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     If(bankHit.x.greaterThanEqual(0), () => {
       const away = bankHit.x
       const above = bankHit.w
-      const fade = invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3)).toVar()
+      const fade = float(1).toVar()
+      If(cameraDistance.greaterThan(BANK_FAR_RANGE * 0.7), () => {
+        fade.assign(invHermite(cameraDistance, BANK_FAR_RANGE * 0.7, 1 / (BANK_FAR_RANGE * 0.3)))
+      })
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
       const t = away.mul(groundLookB.y).toVar()
       If(t.lessThan(2), () => {
         const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
         const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
-        const glow = float(1).div(t.mul(t).mul(4).add(1)).mul(invHermite(t, 1.2, 1.25))
+        const glow = float(1).div(t.mul(t).mul(4).add(1)).toVar()
+        If(t.greaterThan(1.2), () => { glow.mulAssign(invHermite(t, 1.2, 1.25)) })
         // Even black crust returns some of so strong a light, so the contact glows too.
         out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
       })
@@ -447,10 +454,15 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
         // stretches still parting, so most of the contact is dark. Check parting first to skip 9-tap Voronoi crackle.
         const parting = hermite(mx_noise_float(vec3(p.x.mul(0.6), p.y.mul(0.4), p.z.mul(0.6)).add(7.9)), 0.1, 2.5).toVar()
         If(parting.greaterThan(0.001), () => {
-          const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35)))
-          const fissure = invHermite(seam, 0.012, 1 / 0.038).mul(parting).mul(shares.y).mul(shares.y)
-          const pulse = sin(clock.mul(0.7).add(p.x.mul(0.37)).add(p.z.mul(0.29))).mul(0.3).add(0.7)
-          out.addAssign(BANK_GLOW.mul(fissure.mul(pulse).mul(groundLookB.z).mul(invHermite(cameraDistance, 24, 1 / 14)).mul(0.55)))
+          const seam = crackle(p.xz.mul(2.1).add(vec2(mx_noise_float(vec3(p.x.mul(0.9), 3.1, p.z.mul(0.9))), mx_noise_float(vec3(p.x.mul(0.9), 8.7, p.z.mul(0.9)))).mul(0.35))).toVar()
+          // Skip fissure Hermite, pulse sin(), and distance Hermite outside hairline cracks (seam >= 0.05).
+          If(seam.lessThan(0.05), () => {
+            const fissure = invHermite(seam, 0.012, 1 / 0.038).mul(parting).mul(shares.y).mul(shares.y)
+            const pulse = sin(clock.mul(0.7).add(p.x.mul(0.37)).add(p.z.mul(0.29))).mul(0.3).add(0.7)
+            const distFade = float(1).toVar()
+            If(cameraDistance.greaterThan(24), () => { distFade.assign(invHermite(cameraDistance, 24, 1 / 14)) })
+            out.addAssign(BANK_GLOW.mul(fissure.mul(pulse).mul(groundLookB.z).mul(distFade).mul(0.55)))
+          })
         })
       })
     })
