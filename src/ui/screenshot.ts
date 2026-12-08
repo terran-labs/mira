@@ -149,7 +149,8 @@ export async function openExternalUrl(url: string): Promise<boolean> {
 /** Save a screenshot PNG through the native shell bridge when running inside the Android app. */
 export async function saveShotNatively(blob: Blob, name: string): Promise<boolean> {
   const bridge = nativeShotBridge()
-  if (!bridge?.saveImage || !blob.size || blob.size > 8 * 1024 * 1024) return false
+  // The Android bridge accepts 36 million base64 characters, or 27 million PNG bytes.
+  if (!bridge?.saveImage || !blob.size || blob.size > 27_000_000) return false
   const result = await withDeadline(blobToBase64(blob).then(bytes => bridge.saveImage!(bytes, name)), 10000)
   return result.ok && result.value === true
 }
