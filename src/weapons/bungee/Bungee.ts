@@ -36,6 +36,7 @@ import { drapeCord, type CordSurface } from './drape'
 import { PHASE_WRAP, SLACK_RGB, TAUT_RGB, TETHER_SEGMENTS, TetherLook, paintGlow, reducedMotion, tetherColor } from './tether'
 import { HeldFire } from '../heldFire'
 import { curveAttachment } from '../../world/curve'
+import { NOSE_FALLBACK, NOSE_LEVER, noseWorld, pointVelocity, pullPoint } from '../nose'
 
 type Vec3 = [number, number, number]
 
@@ -48,6 +49,11 @@ export interface BungeeVehicle {
   drawnCentre?(alpha: number, out: THREE.Vector3): THREE.Vector3
   /** The centre of mass as drawn this frame (Vehicle.drawnCom). */
   drawnCom?(alpha: number, out: THREE.Vector3): THREE.Vector3
+  /** The nose tip in the body's frame and as drawn this frame (Vehicle.noseLocal, drawnNose): the owner's end of a cord. */
+  noseLocal?(out: THREE.Vector3): THREE.Vector3
+  drawnNose?(alpha: number, out: THREE.Vector3): THREE.Vector3
+  /** In its Zorb ball (Vehicle.zorbed): the pull acts at the centre of mass, so the ball does not wobble. */
+  readonly zorbed?: boolean
   /** Its paint (Vehicle.colors): a taut cord glows in its owner's colour. */
   readonly colors?: { readonly body: string; readonly accent: string }
 }
@@ -367,7 +373,7 @@ export class Bungee implements System {
     if (!c) return 0
     if (c.hook) return c.hook.travelled
     const me = this.hooks.vehicleOf(c.owner)
-    return me ? this.span(c, bodyCom(me.body, this.ctrlCom)) : c.rest
+    return me ? this.span(c, this.ownerEnd(me, this.ctrlCom)) : c.rest
   }
 
   /** 0 to 1: active grapple length divided by bungee.length, for the gear selector ring gauge. */
@@ -408,7 +414,8 @@ export class Bungee implements System {
   launch(direction?: [number, number, number]): boolean {
     const me = this.hooks.vehicleOf(this.hooks.self())
     if (!me || !bungeeAllowed.value || this.mine || this.game.time < this.readyAt) return false
-    const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control)
+    // From the nose tip (issue 452), not the cockpit.
+    const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
     if (direction) aim.d.set(...direction).normalize()
     const vel = aim.d.clone().multiplyScalar(bungeeHookSpeed.value)
     this.startHook(this.hooks.self(), aim.o, vel)
@@ -571,7 +578,7 @@ export class Bungee implements System {
     const owner = this.hooks.vehicleOf(from)
     // Not here yet: nothing to measure from, and nothing is pulled or drawn until it is.
     if (!owner) return true
-    const a = bodyCom(owner.body)
+    const a = this.ownerEnd(owner, new THREE.Vector3())
     return this.nearestTo(new THREE.Vector3(...wire.at), a).distanceTo(a) <= longest * bungeeSnap.value
   }
 
@@ -706,7 +713,7 @@ export class Bungee implements System {
       this.lastPress = this.game.time
     }
     const me = this.hooks.vehicleOf(c.owner)
-    const length = me ? this.span(c, bodyCom(me.body, this.ctrlCom)) : c.rest
+    const length = me ? this.span(c, this.ownerEnd(me, this.ctrlCom)) : c.rest
     const t = this.tuning()
     // Reeling in never winds the stretch past where the pull saturates: holding the reel
     // against a stuck load waits instead of storing an ever larger spring.
@@ -753,7 +760,7 @@ export class Bungee implements System {
     const h = c.hook!
     const owner = this.hooks.vehicleOf(c.owner)
     if (!owner) { this.remove(c.owner); return }
-    const ref = bodyCom(owner.body, this.ctrlCom)
+    const ref = this.ownerEnd(owner, this.ctrlCom)
     const size = this.hooks.wrapSize()
     if (size > 0) {
       h.pos.x = nearestImage(h.pos.x, ref.x, size)
@@ -865,8 +872,11 @@ export class Bungee implements System {
     const owner = this.hooks.vehicleOf(c.owner)
     if (!owner) return null
     const la = owner.body.linvel()
-    const a = bodyCom(owner.body, this.pullA)
+    // The owner's end is its nose tip (issue 452), and that point's own velocity, spin included: with the
+    // centre's alone a light craft swinging on its cord was never damped, and whipped.
+    const a = this.ownerEnd(owner, this.pullA)
     const va = this.pullVa.set(la.x, la.y, la.z)
+    if (!owner.zorbed) pointVelocity(la, owner.body.angvel(), bodyCom(owner.body, this.pullCom), a, va)
     if (predicted) predictInto(a, va, this.hooks.lagOf(c.owner))
     const ma = massOf(owner.body)
     const out = this.pullEnds
@@ -917,7 +927,10 @@ export class Bungee implements System {
     const owner = this.hooks.vehicleOf(c.owner)!
     if (ownsA) {
       this.impulseScratch.x = dir.x * j; this.impulseScratch.y = dir.y * j; this.impulseScratch.z = dir.z * j
-      owner.body.applyImpulse(this.impulseScratch, true)
+      // A winch on the bumper: the pull acts part of the way out to the nose (NOSE_LEVER), so the nose lifts
+      // and the vehicle swings to face its load without being whipped round. In the Zorb it acts at the centre.
+      if (owner.zorbed) owner.body.applyImpulse(this.impulseScratch, true)
+      else owner.body.applyImpulseAtPoint(this.impulseScratch, pullPoint(bodyCom(owner.body, this.pullCom), noseWorld(owner, this.pullNose), NOSE_LEVER, this.pullAt), true)
     }
     if (ownsB) {
       this.impulseScratch.x = -dir.x * j; this.impulseScratch.y = -dir.y * j; this.impulseScratch.z = -dir.z * j
@@ -970,6 +983,22 @@ export class Bungee implements System {
   /**
    * Where a cord meets a vehicle: its centre of mass as rendered this frame, into `out`.
    */
+  /** The owner's end of its cord in the simulation: its nose tip, or its centre of mass while it is in the Zorb. */
+  private ownerEnd(vehicle: BungeeVehicle, out: THREE.Vector3): THREE.Vector3 {
+    return vehicle.zorbed ? bodyCom(vehicle.body, out) : noseWorld(vehicle, out)
+  }
+  private readonly noseAim = new THREE.Vector3()
+  private readonly pullCom = new THREE.Vector3()
+  private readonly pullNose = new THREE.Vector3()
+  private readonly pullAt = { x: 0, y: 0, z: 0 }
+  /** Where the owner's end of a cord is drawn: its nose tip as rendered this frame (local, remote and bot alike). */
+  private hitchNose(vehicle: BungeeVehicle, out: THREE.Vector3): THREE.Vector3 {
+    if (vehicle.drawnNose) return vehicle.drawnNose(this.alpha, out)
+    const object = vehicle.object
+    const centre = vehicle.drawnCentre ? vehicle.drawnCentre(this.alpha, this.drawC) : object.position
+    if (vehicle.noseLocal) vehicle.noseLocal(out); else out.set(NOSE_FALLBACK[0], NOSE_FALLBACK[1], NOSE_FALLBACK[2])
+    return out.applyQuaternion(object.quaternion).add(centre)
+  }
   private hitch(vehicle: BungeeVehicle, out: THREE.Vector3): THREE.Vector3 {
     if (vehicle.drawnCom) return vehicle.drawnCom(this.alpha, out)
     const object = vehicle.object
@@ -986,7 +1015,7 @@ export class Bungee implements System {
     if (!owner || c.slot < 0) { look.hideCord(c.slot); return }
     // Drawn between the rendered (interpolated) vehicles, not the physics bodies, so the cord
     // stays on the roof at any frame rate.
-    const a = curveAttachment(owner.object.position, this.hitch(owner, this.drawA))
+    const a = curveAttachment(owner.object.position, this.hitchNose(owner, this.drawA))
     const b = this.drawB
     const size = this.hooks.wrapSize()
     if (c.hook) b.copy(c.hook.pos)
@@ -1082,7 +1111,7 @@ export class Bungee implements System {
       // A graphics level change alters the segment count: that cord's effect simply ends.
       if (rope.done || rope.pos.length !== look.segments + 1) { look.freeCord(l.slot); this.loose.splice(k, 1); continue }
       const owner = this.hooks.vehicleOf(l.owner)
-      const a = owner ? this.hitch(owner, this.drawA) : null
+      const a = owner ? this.hitchNose(owner, this.drawA) : null
       let b: THREE.Vector3 | null = null
       if (l.to !== null) { const v = this.hooks.vehicleOf(l.to); if (v) b = this.hitch(v, this.drawB) } else if (l.anchor) b = this.drawB.copy(l.anchor)
       // Both ends in the same image of the wrapping world as the rope itself.
@@ -1122,7 +1151,7 @@ export class Bungee implements System {
     const me = this.hooks.vehicleOf(this.hooks.self())
     const show = !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && me
     if (!show) { this.look.showMarker(this.marker, false); return }
-    const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control)
+    const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
     // The aim may pass the camera's target; check what the hook itself would meet first.
     const path = this.castHook(aim.o, aim.d, bungeeLength.value, me.body)
     if (!path) { this.look.showMarker(this.marker, false); return }
