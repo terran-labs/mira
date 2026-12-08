@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../shared/previewParams'
 import { TROJANS_MOST, TROJAN_ANGLE, TROJAN_SIZE, orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
-import { OUTER_TURNS, TURNS_MOST, bunching, resonantOrbit, resonantTurns, searchPhases, spreadPhases } from '../../src/ui/galaxy/resonance'
+import { OUTER_TURNS, TURNS_MOST, bunching, laplaceAngles, laplaceHeld, laplaceTriple, resonantOrbit, resonantTurns, searchPhases, spreadPhases } from '../../src/ui/galaxy/resonance'
 import { ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 import { dayFloor } from '../../src/world/sky/dayParams'
 import { planetDayLength } from '../../src/world/sky/dayCycle'
@@ -107,15 +107,48 @@ describe('the resonant chain', () => {
     expect(count[8]).toBe(0)
     expect(count[7]).toBe(0)
     // Six together is rare, and most of the time no quarter holds more than four.
-    expect(count[6] / steps).toBeLessThan(0.01)
+    expect(count[6] / steps).toBeLessThan(0.03)
     expect((count[2] + count[3] + count[4]) / steps).toBeGreaterThan(0.6)
     // What it does not do, said plainly: all eight can still be on one half of the sky at once.
     expect(half).toBe(8)
     // The same from the chain's own arithmetic, which is what the search used.
     const worst = bunching(turns, spreadPhases(turns), turns[0] * 1440)
     expect(worst.most).toBe(6)
-    expect(worst.share).toBeLessThan(0.01)
+    expect(worst.share).toBeLessThan(0.03)
     expect(bunching(turns, spreadPhases(turns), turns[0] * 720, 1 / 3).most).toBeLessThanOrEqual(7)
+  })
+
+  it('holds every triple of neighbours at Laplace\'s angle, 180 degrees, for all time', () => {
+    set(lobbyResonantOrbits, 1)
+    const on = primaries(orbitalPaths(bodies))
+    const turns = on.map(x => x.p.turns!), phases = spreadPhases(turns)
+    for (let k = 0; k + 2 < turns.length; k++) {
+      const [a, b, c] = laplaceTriple(turns, k)
+      // The angle is one of a rotation: its numbers sum to nothing. And it is constant: so does the same sum of the turns.
+      expect(a + b + c).toBe(0)
+      expect(a * turns[k] + b * turns[k + 1] + c * turns[k + 2]).toBe(0)
+      expect(a).toBeGreaterThan(0)
+    }
+    // Periods of 2:1 and 2:1 give Laplace's own angle, Io's, Europa's and Ganymede's: L1 - 3 L2 + 2 L3.
+    expect(laplaceTriple([4, 2, 1], 0)).toEqual([1, -3, 2])
+    // The outer three of the shipped chain (6, 4 and 3 turns: 3:2 and 4:3) hold twice that same form.
+    expect(laplaceTriple(turns, turns.length - 3)).toEqual([2, -6, 4])
+    for (const time of [0, 0.123, 0.5, 0.987, 41.25]) for (const angle of laplaceAngles(turns, phases, time)) expect(angle).toBeCloseTo(0.5, 6)
+    // From the planets' real places too, not only the chain's arithmetic.
+    const repeat = on[on.length - 1].p.turns! * 2 * Math.PI / on[on.length - 1].p.rate!
+    for (const t of [0, repeat * 0.31, repeat * 0.77]) {
+      const at = on.map(({ p }) => angle(p.positionAt(t)))
+      for (let k = 0; k + 2 < turns.length; k++) {
+        const [a, b, c] = laplaceTriple(turns, k)
+        const v = a * at[k] + b * at[k + 1] + c * at[k + 2]
+        // The orbits are tilted a few degrees, so a planet's place seen from above is a hair off its place along its own orbit.
+        expect(Math.abs((v - Math.floor(v)) - 0.5)).toBeLessThan(0.08)
+      }
+    }
+    // Any chain the search meets is held the same way.
+    for (const other of [[9, 7, 5, 3], [54, 36, 26, 19, 14, 11, 8, 6, 5]]) for (const a of laplaceAngles(other, spreadPhases(other), 0.4)) expect(a).toBeCloseTo(0.5, 6)
+    // By hand: L1 - 3 x 0.25 + 2 x 0 = 0.5 gives L1 = 1.25, a quarter of a turn.
+    expect(laplaceHeld([4, 2, 1], 0.25, [0])).toEqual([0.25, 0.25, 0])
   })
 
   it('bunches less than the shipped orbits do', () => {
@@ -165,7 +198,7 @@ describe('the resonant chain', () => {
       for (let k = 0; k + 1 < main.length; k++) expect(main[k + 1].orbit * (1 - main[k + 1].path!.eccentricity)).toBeGreaterThan(main[k].orbit * (1 + main[k].path!.eccentricity))
     }
     // The search gives every player the same answer.
-    expect(searchPhases([9, 7, 5, 3], 1, 30, 400)).toEqual(searchPhases([9, 7, 5, 3], 1, 30, 400))
+    expect(searchPhases([9, 7, 5, 3], 30, 400)).toEqual(searchPhases([9, 7, 5, 3], 30, 400))
   })
 })
 

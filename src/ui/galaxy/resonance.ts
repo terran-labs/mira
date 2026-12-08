@@ -12,8 +12,10 @@
  * turn counts are the smallest whole numbers that still leave every lane its clear space. A
  * short pattern matters more than famous ratios: chains built only from 3:2, 4:3 and 5:4 that
  * fit these lanes repeat after hundreds of turns and still let seven planets bunch, while this
- * one, with phases chosen for it, never has more than six in a quarter of the sky and that for
- * under 3% of the time.
+ * one never has more than six in a quarter of the sky, and that for under 3% of the time.
+ *
+ * The phases hold every triple of neighbours at Laplace's angle: the three-body angle that is
+ * constant in a chain stays at 180 degrees, as Io, Europa and Ganymede's does (laplaceTriple).
  *
  * What it cannot do, and no chain can for eight planets that fit this frame: keep the count to
  * three or four. The inner planet must turn about ten times as fast as the outer one, and even
@@ -90,52 +92,88 @@ export function bunching(turns: readonly number[], phases: readonly number[], sa
   return { most, share: samples > 0 ? count / samples : 0 }
 }
 
-/** Phases found ahead of time for the chains the shipped worlds make (resonance.test.ts checks each over its whole repeat). Keyed by the turns. */
+/**
+ * The three-body angle of planets k, k+1 and k+2 of a chain: whole numbers A, B, C with
+ * A + B + C = 0 for which A L(k) + B L(k+1) + C L(k+2) never changes, L being each planet's
+ * place round the Sun. For periods in the ratios 2:1 and 2:1 it is Laplace's own
+ * L1 - 3 L2 + 2 L3, the angle Io, Europa and Ganymede hold at 180 degrees, which keeps the
+ * three from ever lining up on one side. It is constant because the same sum of the turns is
+ * nothing: A T(k) + B T(k+1) + C T(k+2) = 0.
+ */
+export function laplaceTriple(turns: readonly number[], k: number): [number, number, number] {
+  const g1 = gcd(turns[k], turns[k + 1]), g2 = gcd(turns[k + 1], turns[k + 2])
+  const p1 = turns[k] / g1, q1 = turns[k + 1] / g1, p2 = turns[k + 1] / g2, q2 = turns[k + 2] / g2
+  const a = q1 * (p2 - q2), c = p2 * (p1 - q1)
+  return [a, -(a + c), c]
+}
+/** A chain's three-body angles now, in turns (0.5 is 180 degrees), for phases in turns at a time in repeats of the pattern. */
+export function laplaceAngles(turns: readonly number[], phases: readonly number[], time = 0): number[] {
+  const out: number[] = []
+  for (let k = 0; k + 2 < turns.length; k++) {
+    const [a, b, c] = laplaceTriple(turns, k)
+    const v = a * (phases[k] + turns[k] * time) + b * (phases[k + 1] + turns[k + 1] * time) + c * (phases[k + 2] + turns[k + 2] * time)
+    out.push(v - Math.floor(v))
+  }
+  return out
+}
+
+/**
+ * Phases found ahead of time for the chains the shipped worlds make (resonance.test.ts checks
+ * each over its whole repeat). Keyed by the turns. Every triple's Laplace angle is 180 degrees.
+ */
 const KNOWN_PHASES: Readonly<Record<string, readonly number[]>> = {
-  // The nine shipped worlds: eight planets (the Moon goes with Alpine). At most six in a quarter of the sky, for 0.4% of the pattern.
-  '41,24,16,11,8,6,4,3': [0.8783, 0.0246, 0.0981, 0.2385, 0.6714, 0.9742, 0.7986, 0],
+  // The nine shipped worlds: eight planets (the Moon goes with Alpine). At most six in a quarter of the sky, for 2.6% of the pattern.
+  '41,24,16,11,8,6,4,3': laplaceHeld([41, 24, 16, 11, 8, 6, 4, 3], 0.6935, [1, 1, 1, 12, 6, 19]),
+}
+
+/**
+ * Phases, in turns, that hold every triple's Laplace angle at 180 degrees: the outer planet at
+ * 0, the next at `second`, and each one inward the place the angle with the two beyond it
+ * requires. That place is one of A (the triple's first number) equally spaced; `branch` says
+ * which, per planet from the third outermost inward.
+ */
+export function laplaceHeld(turns: readonly number[], second: number, branch: readonly number[]): number[] {
+  const n = turns.length, phases = new Array<number>(n).fill(0)
+  if (n > 1) phases[n - 2] = second
+  for (let k = n - 3, i = 0; k >= 0; k--, i++) {
+    const [a, b, c] = laplaceTriple(turns, k)
+    const v = (0.5 - b * phases[k + 1] - c * phases[k + 2] + (((branch[i] ?? 0) % a) + a) % a) / a
+    phases[k] = v - Math.floor(v)
+  }
+  return phases
 }
 
 const cache = new Map<string, readonly number[]>()
 /**
- * Where each planet starts, in turns, so that the pattern keeps them spread: as few of them as
- * the search can manage ever share a quarter of the sky. A known chain
- * takes its phases from the table. Any other (a lobby with a saved or a copied world has one
- * more lane) is searched once, with the same seed every time so every player gets the same
- * answer, and kept.
+ * Where each planet starts, in turns: phases that hold every Laplace angle at 180 degrees and,
+ * among those, bunch the planets least. A known chain takes its phases from the table. Any
+ * other (a lobby with a saved or a copied world has one more lane) is searched once, with the
+ * same seed every time so every player gets the same answer, and kept.
  */
 export function spreadPhases(turns: readonly number[]): readonly number[] {
   const key = turns.join(',')
   const known = KNOWN_PHASES[key] ?? cache.get(key)
   if (known) return known
   // A light search: it runs once, in the lobby, when a chain is first met.
-  const found = searchPhases(turns, 1, 60, Math.min(900, turns[0] * 16))
+  const found = searchPhases(turns, 48, Math.min(900, turns[0] * 16))
   cache.set(key, found)
   return found
 }
 
 /**
- * A seeded search for phases: start from a few spreads and nudge one planet at a time, keeping
- * a nudge when the planets bunch less (fewer at the worst, or the worst for less of the time).
- * The outer planet's phase is held at 0: only the planets' places against each other matter.
+ * A seeded search among the phases that hold the Laplace angles: `trials` choices of the second
+ * planet's place and of each inner planet's branch, keeping the one that bunches least (fewest
+ * at the worst, then the worst for the least time).
  */
-export function searchPhases(turns: readonly number[], starts: number, nudges: number, samples: number): number[] {
+export function searchPhases(turns: readonly number[], trials: number, samples: number): number[] {
   const n = turns.length
   let seed = 421
   const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
-  const better = (a: { most: number; share: number }, b: { most: number; share: number }) => a.most < b.most || (a.most === b.most && a.share < b.share)
-  let best: number[] = new Array(n).fill(0), bestScore = { most: Infinity, share: 1 }
-  for (let start = 0; start < starts; start++) {
-    // The golden angle on from one to the next: the spread the lobby already started from.
-    const phases = Array.from({ length: n }, (_, k) => (k === n - 1 ? 0 : (start === 0 ? (n - 1 - k) * 0.381966 : random())) % 1)
-    let score = bunching(turns, phases, samples)
-    for (let i = 0; i < nudges; i++) {
-      const k = Math.floor(random() * (n - 1)), was = phases[k]
-      phases[k] = was + (random() - 0.5) * (i < nudges / 3 ? 0.5 : i < nudges * 2 / 3 ? 0.14 : 0.04)
-      const next = bunching(turns, phases, samples)
-      if (better(next, score)) score = next; else phases[k] = was
-    }
-    if (better(score, bestScore)) { bestScore = score; best = phases.map(p => p - Math.floor(p)) }
+  let best: number[] = laplaceHeld(turns, 0.381966, []), bestScore = bunching(turns, best, samples)
+  for (let trial = 0; trial < trials; trial++) {
+    const branch = Array.from({ length: Math.max(0, n - 2) }, () => Math.floor(random() * 64))
+    const phases = laplaceHeld(turns, random(), branch), score = bunching(turns, phases, samples)
+    if (score.most < bestScore.most || (score.most === bestScore.most && score.share < bestScore.share)) { best = phases; bestScore = score }
   }
   return best
 }
