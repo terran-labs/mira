@@ -443,15 +443,26 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
         const along = dot(positionWorld.xz, vec2(vSides.y, vSides.x.negate()))
         const patchy = mx_fractal_noise_float(vec3(q.x.mul(1.7), along.mul(.32), 0), octaves, 2, .5).mul(.5).add(.5).toVar()
         // Strips: a feathered profile across whose edge wanders, faded smoothly to nothing before the quad edge.
-        const edge = q.x.abs().add(patchy.sub(.5).mul(.4)).max(0)
-        const profile = invHermite(edge, 0.12, 1 / 0.88).pow(1.3).mul(invHermite(q.x.abs(), 0.82, 1 / 0.18)).toVar()
-        If(profile.greaterThan(0.001), () => {
-          lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
-          // Young foam is a blanket; with age it opens into patches over clear water, which thin until the last pieces go.
-          const open = age.mul(.85).add(.08).toVar()
-          const patches = hermite(patchy.mul(.62).add(lace.mul(.5)), open.sub(.13), 1 / 0.26)
-          const torn = hermite(patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)), 0.47, 1 / 0.21)
-          alpha.assign(profile.mul(select(kindLenSq.greaterThan(12.25), torn, patches.max(blanket.mul(.85)))).mul(fade).clamp(0, 1))
+        const absQx = q.x.abs().toVar()
+        const edge = absQx.add(patchy.sub(.5).mul(.4)).max(0)
+        const edgeBase = invHermite(edge, 0.12, 1 / 0.88).toVar()
+        const quadEdge = invHermite(absQx, 0.82, 1 / 0.18).toVar()
+        // Guard pow(1.3) and lace 3D FBM behind non-zero feathered strip profile.
+        If(edgeBase.greaterThan(0.001).and(quadEdge.greaterThan(0.001)), () => {
+          const profile = edgeBase.pow(1.3).mul(quadEdge).toVar()
+          If(profile.greaterThan(0.001), () => {
+            lace.assign(mx_fractal_noise_float(vec3(positionWorld.xz.mul(2.4), 3.7), octaves, 2, .55).mul(.5).add(.5))
+            // Young foam is a blanket; with age it opens into patches over clear water, which thin until the last pieces go.
+            const stripMask = float(0).toVar()
+            If(kindLenSq.greaterThan(12.25), () => {
+              stripMask.assign(hermite(patchy.mul(.65).add(lace.mul(.4)).sub(age.mul(.18)), 0.47, 1 / 0.21))
+            }).Else(() => {
+              const open = age.mul(.85).add(.08)
+              const patches = hermite(patchy.mul(.62).add(lace.mul(.5)), open.sub(.13), 1 / 0.26)
+              stripMask.assign(patches.max(blanket.mul(.85)))
+            })
+            alpha.assign(profile.mul(stripMask).mul(fade).clamp(0, 1))
+          })
         })
       })
       // Skip lighting mixes and age Hermite curves on all transparent corners and empty ring interiors.
