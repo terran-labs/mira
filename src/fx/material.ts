@@ -837,18 +837,23 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       const topBase = invHermite(y, L.reach, fireInvReachNode()).toVar()
       // Skip fold noises, y^0.8, and Gaussian column where the vertical envelope is already zero.
       If(foot.mul(topBase).greaterThan(0.001), () => {
-        // The whole column sways and folds, more the higher it is: slow, large, never a shear.
-        const w1 = fireNoise(vec2(qv.x.mul(1.1).add(seed.x.mul(37)), y.mul(1.5).sub(t.mul(0.6)))).toVar()
-        const w2 = fireNoise(vec2(qv.x.mul(2.4).add(seed.y.mul(19)), y.mul(3.1).sub(t.mul(1.2))))
-        const foldGain = float(0.7).toVar()
-        If(loose.lessThan(0.999), () => { foldGain.assign(mix(y.pow(0.8), float(0.7), loose)) })
-        const x = qv.x.add(w1.sub(0.5).mul(0.95).add(w2.sub(0.5).mul(0.4)).mul(foldGain).mul(turbulence)).toVar()
+        const w1 = float(0).toVar()
+        const x = float(0).toVar()
+        const computeFold = () => {
+          // The whole column sways and folds, more the higher it is: slow, large, never a shear.
+          w1.assign(fireNoise(vec2(qv.x.mul(1.1).add(seed.x.mul(37)), y.mul(1.5).sub(t.mul(0.6)))))
+          const w2 = fireNoise(vec2(qv.x.mul(2.4).add(seed.y.mul(19)), y.mul(3.1).sub(t.mul(1.2))))
+          const foldGain = float(0.7).toVar()
+          If(loose.lessThan(0.999), () => { foldGain.assign(mix(y.pow(0.8), float(0.7), loose)) })
+          x.assign(qv.x.add(w1.sub(0.5).mul(0.95).add(w2.sub(0.5).mul(0.4)).mul(foldGain).mul(turbulence)))
+        }
         // Envelope: a gaussian across, narrowing gently upward (a curtain for a fire line, broken into
         // uneven clumps), a soft foot, and a long fade to the top that starts at `reach`.
         const sideCore = float(0).toVar()
         If(spread.greaterThan(0.5), () => {
           sideCore.assign(hermite(fireNoise(vec2(qv.x.mul(2.3).add(seed.x.mul(5)), t.mul(0.15).add(seed.y.mul(9)))), 0.22, 1 / 0.48).mul(invHermite(absX, 0.5, 1 / 0.45)))
         }).Else(() => {
+          computeFold()
           const column = x.div(mix(float(0.5), float(0.22), y)).toVar()
           sideCore.assign(exp(column.mul(column).mul(-1.6)))
         })
@@ -859,6 +864,8 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
           If(topBase.lessThan(0.999), () => { top.assign(topBase.pow(1.4)) })
           const env = sideFoot.mul(top).toVar()
           If(env.greaterThan(0.001), () => {
+            // Defer w1/w2 fold noises and y^0.8 on fire lines (spread > 0.5) until after clump + top envelope culling.
+            If(spread.greaterThan(0.5), () => { computeFold() })
             // Strands: noise three times longer than wide, climbing, bent by the same fold.
             const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain).toVar()
             const yGrain = y.mul(L.grain).toVar()
