@@ -49,7 +49,7 @@
 import * as T from 'three/webgpu'
 import {wrapDistance} from '../../../shared/wrap'
 import {PAD_DECK_RADIUS} from '../../world/terrain/roadConstants'
-import {Fn,If,float,mix,mx_fractal_noise_float,smoothstep,vec3,vec4} from 'three/tsl'
+import {Fn,If,float,mix,mx_fractal_noise_float,vec3,vec4} from 'three/tsl'
 import type {CoveredWarm,Game,System} from '../../core/Game'
 import {RAPIER} from '../../core/physics'
 import type {Terrain} from '../../world/Terrain'
@@ -198,7 +198,8 @@ const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number,_unit?:N,pLen?:N)=>{
   const dist:N = pLen ?? p.length()
   const n=mx_fractal_noise_float(vec3(p.mul(1.6).add(seed.mul(17)),age.mul(1.4)),octaves,2,.5).toVar()
   const r=dist.add(n.mul(.25)).clamp(0,1).toVar()
-  const bodyBase=float(1).sub(r).toVar(),body=bodyBase.mul(bodyBase),core=float(1).sub(smoothstep(0,.5,r))
+  const bodyBase=float(1).sub(r).toVar(),body=bodyBase.mul(bodyBase)
+  const ct=float(0.5).sub(r).mul(2).clamp(0,1).toVar(),core=ct.mul(ct).mul(float(3).sub(ct.mul(2)))
   return {rgb:mix(vec3(.55,.75,1),vec3(1,1,1),core),alpha:body.mul(n.mul(.5).add(.8).clamp(.3,1.3)).mul(.45)}
 }
 /** Height the vehicle's origin rests at above the surface, as Vehicle.heightAboveSurface reads it. */
