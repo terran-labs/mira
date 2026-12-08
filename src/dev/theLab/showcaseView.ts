@@ -79,9 +79,9 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     }
     const link = el('a', 'feature-action')
     if (a.kind === 'inspect') {
-      link.textContent = a.label ?? 'Inspect in Void'
+      link.textContent = a.label ?? 'Inspect in The Forge'
       link.href = sectionLink(a.section, query, a.query)
-      // shell.ts turns a click on this into a move inside the Void, releasing this page first.
+      // shell.ts turns a click on this into a move inside The Forge, releasing this page first.
       link.dataset.specimen = feature.id
     } else {
       link.textContent = a.label ?? 'Playtest in World'
@@ -105,7 +105,7 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     art.innerHTML = specimenPrint(feature.print)
     const info = el('div', 'feature-info')
     const meta = el('div', 'feature-meta')
-    const badge = el('span', 'status-badge', feature.status)
+    const badge = el('span', 'status-badge', feature.status === 'Void Study' ? 'Forge Study' : feature.status)
     badge.dataset.status = feature.status
     meta.append(el('small', '', `${feature.category} · ${feature.issues.map(n => `#${n}`).join(' ')}`), badge)
     const title = el('h3', '', feature.title)

@@ -340,7 +340,8 @@ export class Shell implements System {
   /** Installed after main's startup URL readers, including this constructor. */
   setLobbyAddress(address: LobbyAddress): void {
     this.lobbyAddress = address
-    if (this.menuVisible) address.showLobby(); else address.showPlay(this.room)
+    if (!this.menuVisible) address.showPlay(this.room)
+    else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.showLobby()
     this.updateInvite()
   }
   private readonly previousSuspended: boolean
@@ -2642,18 +2643,16 @@ export class Shell implements System {
     sunKey.type = 'button'
     sunKey.className = 'galaxy-world-key'
     sunKey.setAttribute('aria-haspopup', 'dialog')
-    sunKey.textContent = 'Enter the Creation Void'
+    sunKey.textContent = 'Enter The Forge'
     sunKey.disabled = !sunPortal.value
     sunKey.addEventListener('click', () => this.galaxy?.activate('sun'))
     sunKey.addEventListener('focus', () => { focusedKey = sunKey; updateRing() })
     sunKey.addEventListener('blur', () => { focusedKey = undefined; ring.hidden = true })
     labels.append(sunKey)
-    const stopFlag = params.onChange(id => { if (id === sunPortal.def.id) sunKey.disabled = !sunPortal.value })
-    this.abort.signal.addEventListener('abort', stopFlag, { once: true })
     let pointingSun = false
     const updateRing = () => {
       const sun = this.galaxy?.sunScreen
-      if (sun && (focusedKey === sunKey || (!focusedKey && pointingSun))) {
+      if (sun && !sunKey.disabled && (focusedKey === sunKey || (!focusedKey && pointingSun))) {
         ring.style.translate = `${sun.x}px ${sun.y}px`
         ring.style.setProperty('--world-focus-diameter', `${2 * sun.radius + 12}px`)
         ring.classList.add('sun')
@@ -2675,6 +2674,22 @@ export class Shell implements System {
       ring.style.setProperty('--world-focus-diameter', `${Math.max(20, 2 * place.radius + 8)}px`)
       ring.hidden = false
     }
+    const syncSunHover = () => {
+      const canvas = this.galaxy?.canvas
+      const active = pointingSun && !sunKey.disabled
+      if (canvas) {
+        if (active) canvas.title = 'The Forge'
+        else canvas.removeAttribute('title')
+      }
+      this.overlay.classList.toggle('pointing-sun', active)
+      updateRing()
+    }
+    const stopFlag = params.onChange(id => {
+      if (id !== sunPortal.def.id) return
+      sunKey.disabled = !sunPortal.value
+      syncSunHover()
+    })
+    this.abort.signal.addEventListener('abort', stopFlag, { once: true })
     const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean }>()
     this.galaxyWorlds = worlds
     if (this.twins) {
@@ -3055,8 +3070,7 @@ export class Shell implements System {
       onPoint: id => {
         if (pointingSun !== (id === 'sun')) {
           pointingSun = id === 'sun'
-          this.overlay.classList.toggle('pointing-sun', pointingSun)
-          updateRing()
+          syncSunHover()
         }
         for (const [key, chip] of chips) chip.classList.toggle('is-pointed', key === id)
         planetCards.point(id)
@@ -3321,29 +3335,40 @@ export class Shell implements System {
       chip.classList.toggle('is-locked', !open && id !== current)
     }
   }
-  private async enterSun(opener: HTMLButtonElement): Promise<void> {
+  /** The same portal the Sun opens, before world loading can trigger autoplay. */
+  openForgeLink(address: LobbyAddress): boolean {
+    const entry = address.playURL()
+    if (!entry.searchParams.has('forge') || !sunPortal.value || !this.menuVisible || this.transitioning) return false
+    void this.enterSun(undefined, entry).finally(() => address.closeForge())
+    return true
+  }
+  private async enterSun(opener?: HTMLButtonElement, entry?: URL): Promise<void> {
     const galaxy = this.galaxy
-    if (!sunPortal.value || !galaxy?.live || this.creationOpen || this.transitioning ||
-      !this.menuVisible || this.overlay.inert || !this.element.classList.contains('galaxy-open') ||
+    if (!sunPortal.value || (!entry && !galaxy?.live) || this.creationOpen || this.transitioning ||
+      !this.menuVisible || this.overlay.inert || (!entry && !this.element.classList.contains('galaxy-open')) ||
       this.lobbySheets.some(sheet => sheet.isOpen)) return
     this.creationOpen = true
     const restoreKey = document.activeElement === opener
     this.overlay.inert = true
     const signal = this.abort.signal
-    const output = this.audio.unlock().then(() => this.audio.cueOutput).catch(() => undefined)
+    const output = entry ? Promise.resolve(undefined) : this.audio.unlock().then(() => this.audio.cueOutput).catch(() => undefined)
     try {
       const { visitCreationVoid } = await import('./galaxy/creationPortal')
       if (signal.aborted) return
-      const url = await visitCreationVoid(galaxy.sunScreen, output, this.lobbyAddress?.playURL() ?? new URL(location.href), signal, () => { galaxy.enabled = false })
+      const origin = entry ?? this.lobbyAddress?.playURL() ?? new URL(location.href)
+      if (!entry) origin.searchParams.delete('forge')
+      const sun = galaxy?.sunScreen
+      const disc = sun && sun.radius > 0 ? sun : { x: innerWidth / 2, y: innerHeight / 2, radius: 8 }
+      const url = await visitCreationVoid(disc, output, origin, signal, () => { if (galaxy) galaxy.enabled = false })
       if (url && !signal.aborted) location.assign(url.href)
     } catch {
-      if (!signal.aborted) this.say('The Creation Void could not open. Try the Sun again.')
+      if (!signal.aborted) this.say('The Forge could not open. Try the Sun again.')
     } finally {
       this.creationOpen = false
       if (!signal.aborted && this.menuVisible) {
         this.overlay.inert = false
-        galaxy.enabled = true
-        if (restoreKey) opener.focus({ preventScroll: true })
+        if (galaxy) galaxy.enabled = true
+        if (restoreKey) opener?.focus({ preventScroll: true })
       }
     }
   }

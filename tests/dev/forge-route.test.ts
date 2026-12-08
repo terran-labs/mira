@@ -1,0 +1,27 @@
+import { expect, it } from 'vitest'
+import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
+import { copyLabVisitSwitches } from '../../src/dev/theLab/visitURL'
+import { sections, sectionFromQuery } from '../../src/dev/theLab/routes'
+
+const route = (query: string) => Object.fromEntries(forgeRoute(new URLSearchParams(query)))
+
+it('opens each real section and defaults unknown routes to In This Build', () => {
+  for (const section of sections) expect(sectionFromQuery(forgeRoute(new URLSearchParams({ forge: section })))).toBe(section)
+  for (const forge of ['1', 'showcase', 'unknown', '']) expect(route('forge=' + forge)).toEqual({ section: 'in this build' })
+  expect(route('vehicle=jet&room=private')).toEqual({})
+})
+
+it('opens the actual workbench exhibits with their valid options', () => {
+  expect(route('forge=jet-headlights&scheme=dual-slit&pair=1&angle=pilot')).toEqual({ section: 'vehicles', vehicle: 'jet-headlights', scheme: 'dual-slit', pair: '1', angle: 'pilot' })
+  expect(route('forge=buggy-headlights&variant=slit&beam=warm&lights=1')).toMatchObject({ vehicle: 'buggy-headlights', variant: 'slit', beam: 'warm', lights: '1' })
+  for (const alias of ['hover-sub','hover-sub-morph']) expect(route('forge=' + alias + '&scheme=veil&morph=51')).toEqual({ section: 'vehicles', vehicle: 'hover-sub-morph', scheme: 'veil', morph: '51' })
+  for (const alias of ['volcanoes', 'planets']) expect(route('forge=' + alias)).toEqual({ section: 'planets', planet: 'volcanic', volcano: 'breached-caldera' })
+  expect(route('forge=planets&planet=ice&volcano=rift-spine&hour=5')).toMatchObject({ planet: 'ice', volcano: 'rift-spine', hour: '5' })
+  expect(route('forge=effects&lineup=0&item=waterfall&biome=alpine')).toMatchObject({ item: 'waterfall', lineup: '0', biome: 'alpine' })
+})
+
+it('drops foreign and malformed options and leaves the playtest free of entry routing and private tokens', () => {
+  const entry = new URL('https://beta.mira.cc/v/26.12.7/?forge=planets&room=secret&creator=secret&planet=constructor&volcano=invalid&hour=NaN&seed=999999&webgl=1&gfx=4')
+  expect(Object.fromEntries(forgeRoute(entry.searchParams))).toEqual({ section: 'planets', planet: 'volcanic', volcano: 'breached-caldera' })
+  expect(Object.fromEntries(copyLabVisitSwitches(entry, new URL('/', entry)).searchParams)).toEqual({ v: '26.12.7', webgl: '1', gfx: '4' })
+})

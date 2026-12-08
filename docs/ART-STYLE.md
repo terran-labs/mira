@@ -12,7 +12,7 @@ Give the central mountain a silhouette and a road suited to its biome. On volcan
 
 On every screen, the loading point opens into the sun at the center of the lobby. At rest, center the Mira wordmark vertically between the top safe area and the top of the outer orbit. Owner direction, 5 December 2026, issue #321.
 
-Entering the lobby Sun takes the player through soft plasma and a golden-white corona into the Creation Void. Keep the stage warm and alabaster, with a faint ground reflection beneath each specimen. Reduced motion uses a brief crossfade. Owner direction, 6 December 2026, issues #394 and #395.
+Entering the lobby Sun takes the player through soft plasma and a golden-white corona into The Forge. Keep the stage warm and alabaster, with a faint ground reflection beneath each specimen. Reduced motion uses a brief crossfade. Owner direction, 6 December 2026, issues #394 and #395. The owner named this space The Forge on 7 December 2026 (#418).
 
 Mira is a procedural, grounded, photorealistic-leaning sci-fi exploration world. Never build coarse low-poly geometric blobs or flat-faceted natural terrain objects. Everything must be procedurally generated in code (geometry and Three.js TSL node shaders), customizable via parameters where helpful, and visually cohesive across WebGPU and WebGL 2.
 

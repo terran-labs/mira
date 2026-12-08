@@ -35,7 +35,7 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
     const lifetime = new AbortController()
     const dialog = document.createElement('dialog')
     dialog.className = 'sun-portal'
-    dialog.setAttribute('aria-label', 'Creation Void')
+    dialog.setAttribute('aria-label', 'The Forge')
     const root = document.createElement('div')
     root.className = 'sun-portal-lab'
     root.inert = true
@@ -116,7 +116,7 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
         }
         draw(start)
       }
-      loading = window.setTimeout(() => { status.textContent = 'Opening Creation Void…' }, 2900)
+      loading = window.setTimeout(() => { status.textContent = 'Opening The Forge…' }, 2900)
       deadline = window.setTimeout(() => finish(undefined, new Error('Lab did not open')), 60000)
       void import('../../dev/theLab/mount').then(({ openCreationLab }) => {
         if (lifetime.signal.aborted) return
