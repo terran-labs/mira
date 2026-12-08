@@ -171,6 +171,13 @@ on shipped work, record it on the matching issue, or open one, before building a
 the owner's approval of that exact version in their own words. There is no standing
 approval.
 - Player digests (`release-notes/player/v*.md`) must start with a single-line summary strictly under 70 characters, followed by 2 to 5 `- ` bullets and no banned words (`tools/lib/public-words.mjs`). Always run `node tools/release-notes.mjs check <version>` before committing.
+- **What players read is edited, not logged.** Set by the owner on 8 December 2026, after a day's heading on the Updates page listed dozens of technical changes: "Focus on how it impacts the player's experience, not just a boring list of technical changes. Make it engaging, snarky, and worth reading." The standard is `release-notes/README.md`, "Writing for players". In short:
+  - Every day with a release has `release-notes/days/YYYY-MM-DD.md`, written or updated in the same change as that day's release. Plain paragraphs, no headings or bullets. "Keep it to 3 paragraphs tops, ideally one paragraph for most release days."
+  - Say what changes when the player drives, flies, dives or explores. A day of speed work is one or two sentences about the game running better, never a list of what was made faster.
+  - The voice is Terran Labs and Freed: human first, dry, a little snarky, declarative. No hype, no corporate filler, no rendering or programming terms.
+  - Every claim is something that shipped that day. Read the day's digests and notes before writing. Never invent a feature, a number, a reaction or a joke at a real person's expense.
+  - No banned words (`tools/lib/public-words.mjs`), and no em dashes, en dashes or double hyphens, in digests and day summaries alike.
+  - A release's own list of changes covers only what changed since the release or beta immediately before it, never the running total since the last production release.
 
 **Acceptance.** Nothing rides a release until whoever coordinates the work has reviewed the
 branch's diff and its frames and named its tip as accepted. Check that tip on the remote
