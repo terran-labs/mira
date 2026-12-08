@@ -324,7 +324,11 @@ export class HoverBody {
       this.setSubPose(fold, trim)
     }
   }
-  setVector(yaw: number): void { this.thruster.rotation.y = yaw }
+  setSubDetail(on: boolean): void {
+    if (this.fan) this.fan.object.visible = on
+    this.thruster.visible = on
+  }
+  setVector(yaw: number): void { if (this.thruster.visible) this.thruster.rotation.y = yaw }
   setThrottle(amount: number, running = true): void {
     // Zero throttle still idles outside a zorb; inside it the drive is completely quiet.
     const value = running ? .3 + Math.max(0, Math.min(1, amount)) * .7 : 0

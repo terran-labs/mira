@@ -6,7 +6,7 @@ import {hotExposureNode} from './hotExposure'
 
 import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './showroom'
 import { forceField, type ForceField } from './forceField'
-import { graphicsLevel, levelNumber } from '../../core/quality'
+import { graphicsLevel, levelNumber, resolvedQualityProfile } from '../../core/quality'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness } from '../effects/headlights'
@@ -557,8 +557,10 @@ export class MiraBuggySkin implements BuggySkin {
     this.detachDetail=registerVehicleDetail(this.object,(distance,remote,level)=>{
       lastDetail = detailLevel(distance, remote, lastDetail)
       const near = lastDetail === 0, mid = lastDetail === 1
-      // Interior wheel-hub stators, shocks, and suspension arms are sub-pixel beyond 30 m on remote buggies.
-      const subDetail = near && (!remote || distance < 30)
+      const isMobile = resolvedQualityProfile() === 'mobile'
+      // Interior wheel-hub stators, shocks, and suspension arms are sub-pixel beyond 16 m (mobile) / 30 m (desktop) on remote buggies.
+      const subDetail = near && (!remote || distance < (isMobile ? 16 : 30))
+      const showMidArms = mid && (!remote || !isMobile)
       const detailChanged = lastDetail !== prevDetail || subDetail !== prevSubDetail
       if (detailChanged) {
         prevDetail = lastDetail
@@ -568,13 +570,14 @@ export class MiraBuggySkin implements BuggySkin {
         this.struts!.visible = subDetail
         if (this.shocks) this.shocks.visible = subDetail
         for (let i = 0; i < this.stators.length; i++) this.stators[i].visible = subDetail && i === 0
-        midBody.visible = this.midTyres!.visible = this.midArms!.visible = mid
+        midBody.visible = this.midTyres!.visible = mid
+        this.midArms!.visible = showMidArms
         farBody.visible = lastDetail === 2
         if (near || mid) this.syncAllWheels()
       }
 
       // Sparks are a close-up detail; other players' buggies only show them nearby.
-      this.sparksAllowed=!remote||distance<(level===2?40:20)
+      this.sparksAllowed=!remote||distance<(isMobile?14:level===2?40:20)
       const cast=!remote||distance<(level===2?20:0)
       if (cast !== prevCast) {
         prevCast = cast

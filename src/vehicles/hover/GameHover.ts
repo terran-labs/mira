@@ -5,6 +5,7 @@ import { HoverBody, type HoverSpec } from './HoverBody'
 import { HOVER_EYE } from './kit'
 import { LOWWING, LOWWING_EYE } from './lowwing'
 import { JetPlume, createPlumeGeometry, shareable } from '../jetgen/JetPlume'
+import { resolvedQualityProfile } from '../../core/quality'
 import { defineParam } from '../../../shared/params'
 import { hoverSubMode, hoverSubMorphTime } from '../../../shared/previewParams'
 import { criticalEase as ease } from '../damp'
@@ -145,7 +146,7 @@ export class GameHover {
     const close = this.levels[0], t = close.thruster.position
     this.rear = { x: 0, y: t.y, z: t.z + .1, r: .37, ry: .12 }
     this.liftPorts = close.ports.map(([x, y, z]) => ({ x, y, z, r: PORT_RX, rz: PORT_RZ }))
-    this.plume = new JetPlume({ nozzles: [this.rear], ports: this.liftPorts }, this.geometry(), HOVER_SHAPE)
+    this.plume = new JetPlume({ nozzles: [this.rear], ports: this.liftPorts }, this.geometry(), HOVER_SHAPE, 5)
     this.plume.mesh.name = 'hover-thrust'
     this.object.add(this.plume.mesh)
     this.exhaust(0, 0, 2.5)
@@ -160,7 +161,13 @@ export class GameHover {
     this.attached = true
     this.levels[0].showroom(); this.levels[1].showroom()
     this.subLevels?.forEach(body => body.showroom())
-    this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => this.setLevel(detailLevel(distance, remote, this.level)))
+    this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => {
+      const next = detailLevel(distance, remote, this.level)
+      this.setLevel(next)
+      const subDetail = next === 0 && (!remote || distance < (resolvedQualityProfile() === 'mobile' ? 16 : 30))
+      this.levels[0].setSubDetail(subDetail)
+      this.subLevels?.[0].setSubDetail(subDetail)
+    })
   }
 
   setLevel(level: 0 | 1 | 2): void {

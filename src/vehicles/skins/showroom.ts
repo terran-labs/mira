@@ -425,8 +425,8 @@ const scaleLitFn = Fn(([h, fade]: [N, N]) => {
  * needs no UV unwrap and stays fixed to the body. Height is metres of relief. The relief fades
  * out as a scale shrinks toward a pixel, which is what stops distant paint from shimmering.
  */
-function scaleHeight(cell: number, relief: number, lean: number, posFwSq: N, activeMask: N | null): ScaleField {
-  const { size, invSize, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(1 / cell)
+function scaleHeight(cell: N, invCell: N, relief: N, lean: N, posFwSq: N, activeMask: N | null): ScaleField {
+  const { size, invSize, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(invCell)
   const fpSq = posFwSq.mul(invSpan.mul(invSpan)).toVar()
   // Full relief down to about three pixels per scale, gone at about one and a half;
   // compare squared footprint to skip sqrt() on both close-up and distant vehicle pixels.
@@ -435,7 +435,7 @@ function scaleHeight(cell: number, relief: number, lean: number, posFwSq: N, act
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
-      out.assign(triplanarScaleFn(positionLocal, normalLocal, invSpan, float(lean)))
+      out.assign(triplanarScaleFn(positionLocal, normalLocal, invSpan, lean))
     })
     return out
   })().toVar()
@@ -835,14 +835,31 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       const tr = float(1).sub(track.fade).mul(.08).mul(mask)
       roughnessAdd = roughnessAdd ? roughnessAdd.add(tr) : tr
     } else if (look.cell > 0) {
-      const key = `${look.cell}`
-      if (!scales.has(key)) { const field = scaleHeight(look.cell, look.relief, look.lean, posFwSq!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
-      const field = scales.get(key)!
-      height = height.add(field.height.mul(mask))
-      lit = lit.sub(float(1).sub(field.lit).mul(mask))
-      // Relief that has faded out still scatters light: unresolved bumps act as roughness.
-      const sr = float(1).sub(field.fade).mul(.16).mul(mask)
-      roughnessAdd = roughnessAdd ? roughnessAdd.add(sr) : sr
+      if (!merged) {
+        const initInvCell = 1 / look.cell
+        const scaleProps = perObjectVec4(new T.Vector4(look.cell, initInvCell, look.relief, look.lean), (paint, out, object) => {
+          const s = paint.sources[0]
+          if (!s) return undefined
+          const sLook = LOOK[roleOf(s, object?.name ?? '')]
+          return out.set(sLook.cell, sLook.cell > 0 ? 1 / sLook.cell : 0, sLook.relief, sLook.lean)
+        })
+        const field = scaleHeight(scaleProps.x, scaleProps.y, scaleProps.z, scaleProps.w, posFwSq!, null)
+        height = field.height
+        lit = field.lit
+        const sr: N = float(1).sub(field.fade).mul(.16)
+        roughnessAdd = roughnessAdd ? roughnessAdd.add(sr) : sr
+        heights.set('single-scale', height)
+        scales.set('single-scale', field)
+      } else {
+        const key = `${look.cell}`
+        if (!scales.has(key)) { const field = scaleHeight(float(look.cell), float(1 / look.cell), float(look.relief), float(look.lean), posFwSq!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
+        const field = scales.get(key)!
+        height = height.add(field.height.mul(mask))
+        lit = lit.sub(float(1).sub(field.lit).mul(mask))
+        // Relief that has faded out still scatters light: unresolved bumps act as roughness.
+        const sr = float(1).sub(field.fade).mul(.16).mul(mask)
+        roughnessAdd = roughnessAdd ? roughnessAdd.add(sr) : sr
+      }
     }
     if (role === 'paint' || role === 'accent') { flake = flake.add(mask); flip = flip.add(mask) }
   })
@@ -1214,7 +1231,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
     const effCoatRough = m instanceof T.MeshPhysicalMaterial ? m.clearcoatRoughness : .06
     if (!merged && tier > 0) {
-      const lookKey = LOOK[role].cell > 0 ? `sc${LOOK[role].cell}:${LOOK[role].relief}:${LOOK[role].lean}` : (role === 'tyre' || role === 'track' ? role : 'flat')
+      const lookKey = LOOK[role].cell > 0 ? 'sc' : (role === 'tyre' || role === 'track' ? role : 'flat')
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
         lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '',

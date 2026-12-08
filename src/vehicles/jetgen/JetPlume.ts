@@ -707,7 +707,7 @@ export class JetPlume implements ThrusterOutletSource {
   private readonly hsl = { h: 0, s: 0, l: 0 }
 
   /** `geometry`: a vehicle's own shared cones (createPlumeGeometry); by default built from the fittings. */
-  constructor(fittings: PlumeFittings, geometry?: THREE.BufferGeometry, shape: PlumeShape = JET_SHAPE) {
+  constructor(fittings: PlumeFittings, geometry?: THREE.BufferGeometry, shape: PlumeShape = JET_SHAPE, waterBoundsRadius = 12) {
     this.fittings = fittings; this.shapeOf = shape
     this.wet = Array.from({ length: fittings.nozzles.length + fittings.ports.length }, () => ({ x: 0, v: 0 }))
     this.nozzleSides = new Int8Array(fittings.nozzles.length)
@@ -728,7 +728,7 @@ export class JetPlume implements ThrusterOutletSource {
       thrusterWidth: this.widths, thrusterSubRear: this.subRear, thrusterSubPort: this.subPort, thrusterUnder: this.under,
       [PORT_JET_UNIFORM]: this.portJet,
     })
-    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, 24)
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, waterBoundsRadius)
     const first = fittings.nozzles[0]
     if (first) { this.rearView.y = 1 / first.r; this.rearView.z = 1 / (first.ry ?? first.r) }
     this.setLook()

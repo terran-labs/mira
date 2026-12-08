@@ -63,7 +63,7 @@ export class DuctFan {
   }
 
   update(dt: number, throttle: number, running: boolean): void {
-    if (!running || !(dt > 0)) return
+    if (!this.object.visible || !running || !(dt > 0)) return
     const clampedDt = dt < .1 ? dt : .1
     const clampedThrottle = throttle <= 0 ? 0 : throttle >= 1 ? 1 : throttle
     const idle = hoverFanIdleRpm.value
