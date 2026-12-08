@@ -19,25 +19,41 @@ class Pluck extends AudioWorkletProcessor {
   start(note) {
     const period = sampleRate / note.hz
     if (!(period > 4 && period < 4094)) return
-    // The quietest voice gives way.
-    const voice = this.voices.reduce((quiet, v) => v.level < quiet.level ? v : quiet)
+    // The quietest voice gives way (avoid Array.reduce closure on the audio thread).
+    const voices = this.voices
+    let voice = voices[0]
+    for (let i = 1; i < voices.length; i++) if (voices[i].level < voice.level) voice = voices[i]
     // The loop's lowpass delays by `blend` of a sample, so the line is cut to make up the rest.
     voice.length = Math.ceil(period); voice.blend = voice.length - period; voice.at = 0
     // Loop gain for the asked decay: -60 dB after `sustain` seconds of periods.
     voice.loss = Math.pow(10, -3 / (note.hz * note.sustain))
     // A soft pluck is a duller burst: smooth the noise more when the velocity is low.
     const smoothing = 0.15 + 0.75 * note.velocity
-    let last = 0, sum = 0
-    for (let i = 0; i < voice.length; i++) { last += smoothing * (this.random() - last); voice.line[i] = last; sum += last }
+    const line = voice.line, len = voice.length, invHalfRange = 1 / 2147483648
+    let last = 0, sum = 0, seed = this.seed
+    for (let i = 0; i < len; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      last += smoothing * (seed * invHalfRange - 1 - last)
+      line[i] = last; sum += last
+    }
+    this.seed = seed
     // Remove the average so the string does not carry a constant offset.
-    const mean = sum / voice.length
-    for (let i = 0; i < voice.length; i++) voice.line[i] = (voice.line[i] - mean) * note.velocity
-    voice.level = note.velocity
+    const mean = sum / len, vel = note.velocity
+    for (let i = 0; i < len; i++) line[i] = (line[i] - mean) * vel
+    voice.level = vel
   }
   process(_inputs, outputs) {
     const left = outputs[0][0], right = outputs[0][1] ?? left, frames = left.length
     const horizon = currentTime + frames / sampleRate
-    for (let n = this.pending.length - 1; n >= 0; n--) if (this.pending[n].t <= horizon) this.start(this.pending.splice(n, 1)[0])
+    const pending = this.pending
+    for (let n = pending.length - 1; n >= 0; n--) {
+      if (pending[n].t <= horizon) {
+        const note = pending[n]
+        const last = pending.pop()
+        if (n < pending.length) pending[n] = last
+        this.start(note)
+      }
+    }
     for (let vi = 0; vi < this.voices.length; vi++) {
       const voice = this.voices[vi]
       if (voice.level < 0.0002) continue
