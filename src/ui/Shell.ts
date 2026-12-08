@@ -251,6 +251,7 @@ const CLEAR_ICON = 'M7 7l10 10M17 7 7 17'
 const PAUSE_WHISPER_MS = 2500
 /** The pause screen's three buttons, drawn in the rail icons' line (24 px box, stroked). */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
+const DAYDREAM_ICON = 'M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10ZM17 4.2v3.6M15.2 6h3.6'
 type ShotKind = "shot" | "ultrashot" | "bugshot"
 const BUGSHOT_ICON = "M3 8h4l2-3h6l2 3h4v12H3ZM9 12a3 3 0 0 1 6 0v2a3 3 0 0 1-6 0ZM7 12h2m6 0h2m-10 3h2m6 0h2"
 const ULTRASHOT_ICON = 'M12 3a9 9 0 1 0 9 9M7 5l6 10m-8-4h12m-9 8 6-10m4-8 1.1 3.9L23 6l-3.9 1.1L18 11l-1.1-3.9L13 6l3.9-1.1Z'
@@ -440,7 +441,7 @@ export class Shell implements System {
     <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the controls" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Controls</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
-    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
+    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-word pause-long">Daydream</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
     <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-how">Click to resume</span><small hidden>The world carries on without you.</small></button>
     <aside class="spawn-help" role="status" hidden><strong>Controls</strong><div></div><small></small></aside>
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
@@ -816,6 +817,7 @@ export class Shell implements System {
     this.element.querySelector('.galaxy-ui')!.prepend(this.updateNotice.banner)
     foot.append(this.updateNotice.chip)
     this.element.querySelector('.pause-about')!.addEventListener('click', () => this.openAbout(), { signal })
+    this.element.querySelector('.pause-daydream')!.addEventListener('click', () => this.startDaydreamFromPause(), { signal })
     // The pause screen's other two buttons. They sit beside the veil, not on it, so a click on
     // one never also resumes.
     this.element.querySelector('.pause-exit')!.addEventListener('click', () => this.askExit(), { signal })
@@ -858,8 +860,23 @@ export class Shell implements System {
     // Follow the lock itself, not what was asked for: the browser can drop it on its own
     // (Escape, a switch of window, a system dialog) and can refuse a request.
     // Losing the lock (Escape) also returns the interface to Full, so nobody is left without panels.
-    document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) setInterfaceMode(0); this.syncPanels() }, { signal })
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement === this.game.canvas) {
+        this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0
+      } else {
+        this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0
+        setInterfaceMode(0)
+      }
+      this.syncPanels()
+    }, { signal })
     document.addEventListener('pointerlockerror', () => this.syncPanels(), { signal })
+    window.addEventListener('mira:daydream', ((event: CustomEvent<{ active: boolean }>) => {
+      if (!event.detail?.active && (this.daydreamScenicUnlocked || this.daydreamLockGraceUntil > 0)) {
+        this.daydreamScenicUnlocked = false
+        this.daydreamLockGraceUntil = 0
+        this.syncPanels()
+      }
+    }) as EventListener, { signal })
     const unsubscribeInterface = params.onChange(id => {
       if (id === interfaceMode.def.id) this.syncPanels()
       if ((id === skyPlanetTooltips.def.id && !skyPlanetTooltips.value) ||
@@ -1178,7 +1195,7 @@ export class Shell implements System {
   /** Idle driving must not take control while the player uses panels or enters text. */
   get daydreamBlocked(): boolean {
     const focused = document.activeElement
-    const editing = focused instanceof HTMLElement && (focused.matches('input, textarea, select') || focused.isContentEditable)
+    const editing = typeof HTMLElement !== 'undefined' && focused instanceof HTMLElement && (focused.matches('input, textarea, select') || focused.isContentEditable)
     return !this.playing || this.panelsWanted || this.userPaused || this.inviteOpen || this.exitAsking || this.aboutOpen || editing
   }
   get activePanel(): string { return this.panels.active }
@@ -2010,6 +2027,11 @@ export class Shell implements System {
     this.onTint?.(pair.body, pair.accent, true)
     this.audio.cue('click')
   }
+  /** Instant Daydream trigger from the Pause screen (wired to bots.daydream.engageNow in main.ts). */
+  onStartDaydream?: () => boolean | void
+  /** Keeps scenic driving view open across async pointerLock or unlocked-drag Daydream entered from Pause. */
+  private daydreamScenicUnlocked = false
+  private daydreamLockGraceUntil = 0
   /** Touch only: the panels are showing rather than the driving view. Never stored. */
   private touchPanels = false
   /**
@@ -2018,7 +2040,8 @@ export class Shell implements System {
    * chosen view is exactly the captured one.
    */
   private get drivingView(): boolean {
-    return document.pointerLockElement === this.game.canvas || (this.capturesCursor && interfaceMode.value >= 1)
+    return document.pointerLockElement === this.game.canvas
+      || (this.capturesCursor && (interfaceMode.value >= 1 || this.daydreamScenicUnlocked || performance.now() < this.daydreamLockGraceUntil))
   }
   private readonly interfaceVeil = new InterfaceVeil()
   /** Panels are wanted exactly when not in the driving view (or, on touch, when the menu state is on). */
@@ -2074,7 +2097,7 @@ export class Shell implements System {
     if (this.modeBeforeCard !== null) { setInterfaceMode(this.modeBeforeCard); this.modeBeforeCard = null }
   }
   /** Show the panels: on a desktop that is letting the cursor go. */
-  private showPanels(): void { if (this.capturesCursor) this.releaseCursor(); else this.touchPanels = true; this.syncPanels() }
+  private showPanels(): void { this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0; if (this.capturesCursor) this.releaseCursor(); else this.touchPanels = true; this.syncPanels() }
   /** Return to driving: on a desktop that is capturing the cursor, which needs a gesture. */
   private drive(): void { if (this.capturesCursor) void this.captureCursor(); else this.touchPanels = false; this.syncPanels() }
 
@@ -2094,6 +2117,7 @@ export class Shell implements System {
   }
   private requestPause(): void {
     if (!this.started || this.menuVisible || this.inviteOpen || this.aboutOpen) return
+    this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0
     this.releaseCursor()
     if (this.pauseControl) this.pauseControl.pause('user'); else this.applyPause(true, 'user')
   }
@@ -2102,6 +2126,19 @@ export class Shell implements System {
     if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null)
     // The click, tap or key that resumes is a gesture: go straight back to driving.
     if (this.capturesCursor) void this.captureCursor(); else { this.touchPanels = false; this.syncPanels() }
+  }
+  /** Dismiss Pause and drop straight into scenic Daydream (works even when idle Daydream is off). */
+  startDaydreamFromPause(): void {
+    if (!this.userPaused || this.shooting || this.aboutOpen || this.reportSheet?.isOpen) return
+    this.daydreamLockGraceUntil = performance.now() + 1000
+    this.daydreamScenicUnlocked = true
+    this.touchPanels = false
+    if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null)
+    if (typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    const started = this.onStartDaydream?.()
+    if (started === false) { this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0 }
+    if (this.capturesCursor) void this.captureCursor()
+    this.syncPanels()
   }
   private applyPause(paused: boolean, reason: 'user' | 'hidden' | null): void {
     if (paused) this.skyTooltip?.hide()

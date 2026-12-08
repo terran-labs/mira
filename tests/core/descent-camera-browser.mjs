@@ -97,7 +97,7 @@ try {
     const selectedShots = process.env.DESCENT_SHOTS?.split(',')
     for (const shot of ['orbit', 'flyby', 'crane', 'low'].filter(s => !selectedShots || selectedShots.includes(s))) {
       const reached = await page.waitForFunction(s => window.mira.camera.director.active && window.mira.camera.director.shot === s && window.mira.camera.directed, shot, { timeout: 90000 }).then(() => true, () => false)
-      if (!reached) { results.push({ id: `handback-${shot}`, skipped: 'the director did not reach this shot in 90 s (a fly-by needs speed)' }); await page.keyboard.press('KeyC'); await page.waitForTimeout(500); continue }
+      if (!reached) { results.push({ id: `handback-${shot}`, skipped: 'the director did not reach this shot in 90 s (a fly-by needs speed)' }); await page.keyboard.press('ShiftLeft'); await page.waitForTimeout(500); continue }
       await page.evaluate(record)
       await page.waitForFunction(() => window.__trace.length > 0)
       const keyAt = await page.evaluate(() => performance.now())

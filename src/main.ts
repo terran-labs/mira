@@ -334,6 +334,7 @@ async function main(): Promise<void> {
   }))
   if (glass) shell.driveGlassFrame = glass.driveFrame
   bots.daydream.setBlocker(() => shell.daydreamBlocked)
+  shell.onStartDaydream = () => bots.daydream.engageNow()
   // The HUD bridge, hints and the engine voice follow the slot.
   slot.onChange(setPlayer)
   // A vehicle arriving by a switch hangs in a small glowing cloud for a second, then drops.
