@@ -120,9 +120,22 @@ def audit(o):
     return open_edges, crowded, volume
 
 # ---- measurements ----------------------------------------------------------------------------------------------
-NOSE, TAIL = 2.84, -2.84                    # 5.68 m long
-AXLES = [1.85, -1.85]                       # the game's wheelbase, 3.70 m (the truck's is 3.635)
-TYRE_R, HUB_X, HUB_Z = 0.45, 0.905, 0.45
+# The four builds. Everything above the wheels is built once, at the standard truck's size, then carried to the
+# build's own size (`wide`, `tall`, and `ys`, where each station along the body goes); the wells and arches are
+# cut afterwards, where the game puts that build's wheels (Cyber.ts) and at their size.
+#   radius, hub: the tyre's radius and the hub's height in the body's frame (a lifted build's hub sits lower).
+#   hub_x: half the track. reach: how far out the arch's cladding stands. foot, head: half the arch's length at the sill and across its top.
+BUILDS = {
+    'standard': dict(axles=[1.924, -1.776], radius=0.45, hub=0.45, hub_x=0.905, reach=1.062, wide=1.0, tall=1.0, ys=None),
+    # Baja: lifted 0.14 on tyres 1.17 times the size, under wider arches that are still part of the body's line.
+    'baja': dict(axles=[1.924, -1.776], radius=0.527, hub=0.31, hub_x=0.905, reach=1.128, wide=1.0, tall=1.0, ys=None),
+    # Tracks: pods half again as large as before need a longer, squarer arch.
+    'tracks': dict(axles=[1.924, -1.776], radius=0.48, hub=0.36, hub_x=0.905, reach=1.110, wide=1.0, tall=1.0, ys=None, foot=0.88, head=0.60),
+    # Leviathan: a wider, taller body stretched over a third axle, with an arch for each rear wheel.
+    'leviathan': dict(axles=[2.061, -1.547, -2.918], radius=0.54, hub=0.54, hub_x=1.06, reach=1.305, wide=1.23, tall=1.145, ys=[3.02, 2.54, 1.96, 0.52, -1.02, -3.45, -4.00]),
+}
+B = BUILDS[CONFIG]
+AXLES, TYRE_R, HUB_X, HUB_Z = B['axles'], B['radius'], B['hub_x'], B['hub']
 # Stations from nose to tail. Each: y, the underside's height, the sill's half-width, the belt (x, z), the roof's edge (x, z), the roof's centre height.
 STATIONS = [
     (2.84, 0.62, 0.90, (0.960, 0.86), (0.930, 1.040), 1.050),   # the nose: an upright fascia under the lamp bar
@@ -148,10 +161,21 @@ def hull():
 
 whole = hull()
 
+def belt_at(y):
+    """The height of the crease along the body's side at `y`, at this build's size."""
+    ys = B['ys'] or [st[0] for st in STATIONS]
+    for i in range(len(ys) - 1):
+        if y <= ys[i] and (y >= ys[i + 1] or i == len(ys) - 2):
+            a, b = STATIONS[i][3][1], STATIONS[i + 1][3][1]
+            return (a + (b - a) * (y - ys[i]) / (ys[i + 1] - ys[i])) * B['tall']
+    return STATIONS[0][3][1] * B['tall']
+
 def arch(y, grow=0.0):
     """A wheel arch in the side view: flat across the top, sloping out to the sill. The truck's are trapezoids."""
-    top = HUB_Z + TYRE_R + 0.115 + grow
-    return [(y - TYRE_R - 0.30 - grow, 0.20), (y - TYRE_R * 0.62 - grow, top), (y + TYRE_R * 0.62 + grow, top), (y + TYRE_R + 0.30 + grow, 0.20)]
+    # The arch stops under the crease along the body's side, as the truck's does: it never breaks the shoulder.
+    top = min(HUB_Z + TYRE_R + 0.06, belt_at(y) - 0.018) + grow
+    foot, head = B.get('foot', TYRE_R + 0.30) + grow, B.get('head', TYRE_R * 0.62) + grow
+    return [(y - foot, 0.20), (y - head, top), (y + head, top), (y + foot, 0.20)]
 
 # The cabin's air: under the screen and the roof, leaning in with the sides.
 def lean(p):
@@ -171,11 +195,20 @@ OPENINGS = [
     prism('siderear', [(-0.13, 1.108), (-0.13, 1.505), (-0.84, 1.395), (-0.84, 1.12)], 'x', -1.3, 1.3, 'CyberGlass'),
 ]
 
-body = copy(whole, 'steel')
+# The wheels' tubs stand into the cabin's footwells and under its rear seat: take them out of the cabin's air,
+# so a well never opens into the cabin. The wells are placed at the build's size, so bring each back to the
+# standard truck's, where the cabin is cut.
+def back(y):
+    if not B['ys']: return y
+    ys, sy = B['ys'], [st[0] for st in STATIONS]
+    for i in range(len(ys) - 1):
+        if y <= ys[i] and (y >= ys[i + 1] or i == len(ys) - 2): return sy[i] + (sy[i + 1] - sy[i]) * (y - ys[i]) / (ys[i + 1] - ys[i])
+    return sy[0] + (y - ys[0])
 for i, y in enumerate(AXLES):
     for side in (-1, 1):
-        well = prism(f'well{i}{side}', arch(y), 'x', side * 0.56, side * 1.3, 'CyberLiner')
-        combine(body, well, 'DIFFERENCE')
+        tub = prism(f'tub{i}{side}', [(back(u), v / B['tall']) for u, v in arch(y, 0.03)], 'x', side * (HUB_X - 0.39) / B['wide'], side * 2.0, 'CyberInterior')
+        combine(cavity, tub, 'DIFFERENCE')
+body = copy(whole, 'steel')
 combine(body, cavity, 'DIFFERENCE', True)
 glass = []
 for opening in OPENINGS:
@@ -192,6 +225,18 @@ def seal(o):
     bmesh.ops.triangulate(bm, faces=bm.faces); bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(o.data); bm.free()
     return o
+# Shut lines: fine grooves where the doors, the front trunk's lid and the tailgate close.
+for side in (-1, 1):
+    for y in (1.30, 0.0, -0.87):
+        # A door's line stops above the wheel arch where a build's larger arch reaches it, so the two cuts never cross.
+        low = 0.41
+        if not B['ys']:
+            for a in AXLES:
+                outline = arch(a, 0.10); d = abs(y - a); foot, head, top = a - outline[0][0], a - outline[1][0], outline[1][1]
+                if d < foot: low = max(low, (top if d <= head else 0.20 + (top - 0.20) * (foot - d) / (foot - head)) + 0.05)
+        if low < 0.93: combine(body, box(f'doorline{side}{y}', (0.05, 0.005, 1.03 - low), (side * 1.024, y, (1.03 + low) / 2), 'CyberLiner'), 'DIFFERENCE')
+combine(body, box('lidline', (1.80, 0.005, 0.05), (0, 2.26, 1.125), 'CyberLiner'), 'DIFFERENCE')
+combine(body, box('gateline', (1.84, 0.05, 0.005), (0, -2.85, 0.93), 'CyberLiner'), 'DIFFERENCE')
 seal(body)
 for q in body.data.polygons:
     if body.data.materials[q.material_index].name == 'CyberGlass': q.material_index = 0
@@ -200,16 +245,6 @@ for pane in glass: seal(pane)
 parts = {'Body_Steel_0': [body], 'Body_Window_0': glass, 'Body_Cladding_0': [], 'Body_FrontLight_0': [], 'Body_RearLight_0': [], 'Body_Amber_0': [], 'Body_Tonneau_0': [], 'Body_Interior_0': [], 'Body_Seats_0': [], 'Body_Screen_0': []}
 
 # ---- cladding: arches that are part of the body's line, the sills, the lower fascia and the rear bumper ----------
-for i, y in enumerate(AXLES):
-    for side in (-1, 1):
-        outer = prism(f'arch{i}{side}', arch(y, 0.085), 'x', side * 0.99, side * 1.062, 'CyberCladding')
-        inner = prism(f'archcut{i}{side}', arch(y, -0.004), 'x', side * 0.8, side * 1.2, 'CyberCladding')
-        combine(outer, inner, 'DIFFERENCE')
-        combine(outer, box(f'archfoot{i}{side}', (0.5, 2.4, 0.4), (side * 1.02, y, 0.13), 'CyberCladding'), 'DIFFERENCE')
-        parts['Body_Cladding_0'].append(outer)
-for side in (-1, 1):
-    y0, y1 = AXLES[0] - TYRE_R - 0.36, AXLES[1] + TYRE_R + 0.36
-    parts['Body_Cladding_0'].append(box(f'sill{side}', (0.07, y0 - y1, 0.13), (side * 1.000, (y0 + y1) / 2, 0.395), 'CyberCladding'))
 # The fascia under the lamp bar is dark, and so is the bumper under it.
 parts['Body_Cladding_0'].append(prism('fascia', [(2.848, 0.985), (2.848, 0.66), (2.70, 0.415), (2.66, 0.44), (2.80, 0.67), (2.80, 0.985)], 'x', -0.90, 0.90, 'CyberCladding'))
 parts['Body_Cladding_0'].append(prism('rearbumper', [(-2.848, 0.90), (-2.848, 0.72), (-2.66, 0.40), (-2.62, 0.43), (-2.80, 0.74), (-2.80, 0.90)], 'x', -0.94, 0.94, 'CyberCladding'))
@@ -235,12 +270,14 @@ for k in range(9):
 
 # ---- the cabin: plain surfaces in a few colours, for the view from the seat -----------------------------------------
 I = parts['Body_Interior_0']
-I.append(box('floor', (1.78, 2.56, 0.04), (0, 0.38, 0.515), 'CyberInterior'))
-I.append(prism('dash', [(1.66, 0.98), (1.66, 1.105), (1.30, 1.085), (1.20, 1.03), (1.24, 0.80), (1.50, 0.80)], 'x', -0.86, 0.86, 'CyberInterior'))
+I.append(box('floor', (0.94, 2.56, 0.04), (0, 0.38, 0.515), 'CyberInterior'))
+# The dash: a flat shelf from door to door, as the truck's is, on a block between the footwells.
+I.append(prism('dash', [(1.66, 1.058), (1.66, 1.105), (1.30, 1.090), (1.21, 1.075), (1.23, 1.058)], 'x', -0.86, 0.86, 'CyberInterior'))
+I.append(box('dashblock', (0.90, 0.40, 0.26), (0, 1.44, 0.925), 'CyberInterior'))
 I.append(box('dashstrip', (1.60, 0.012, 0.014), (0, 1.198, 1.045), 'CyberHeadLamp'))
 I.append(box('console', (0.30, 1.30, 0.24), (0, 0.62, 0.66), 'CyberInterior'))
 I.append(box('rearwall', (1.74, 0.04, 0.70), (0, -0.88, 0.86), 'CyberInterior'))
-for side in (-1, 1): I.append(box(f'doorcard{side}', (0.03, 2.40, 0.46), (side * 0.885, 0.38, 0.80), 'CyberInterior'))
+for side in (-1, 1): I.append(box(f'doorcard{side}', (0.03, 1.10, 0.40), (side * 0.885, 0.26, 0.83), 'CyberInterior'))
 parts['Body_Screen_0'].append(box('screen', (0.46, 0.022, 0.27), (0, 1.185, 1.10), 'CyberScreen', (-0.22, 0, 0)))
 # The yoke: a squared wheel, left-hand drive.
 for at, size in (((-0.42, 1.06, 1.005), (0.34, 0.03, 0.035)), ((-0.42, 1.06, 0.915), (0.24, 0.03, 0.03)), ((-0.575, 1.06, 0.96), (0.035, 0.03, 0.12)), ((-0.265, 1.06, 0.96), (0.035, 0.03, 0.12))):
@@ -248,10 +285,53 @@ for at, size in (((-0.42, 1.06, 1.005), (0.34, 0.03, 0.035)), ((-0.42, 1.06, 0.9
 I.append(box('column', (0.05, 0.22, 0.05), (-0.42, 1.17, 0.94), 'CyberInterior', (0.35, 0, 0)))
 S = parts['Body_Seats_0']
 for x in (-0.42, 0.42):
-    for y, wide in ((0.52, 0.50), (-0.50, 0.50)):
-        S.append(box(f'squab{x}{y}', (wide, 0.50, 0.13), (x, y + 0.02, 0.70), 'CyberSeat'))
-        S.append(box(f'back{x}{y}', (wide - 0.02, 0.12, 0.62), (x, y - 0.27, 1.02), 'CyberSeat', (-0.16, 0, 0)))
-        S.append(box(f'rest{x}{y}', (0.24, 0.09, 0.16), (x, y - 0.335, 1.385), 'CyberSeat', (-0.16, 0, 0)))
+    S.append(box(f'squab{x}', (0.50, 0.50, 0.13), (x, 0.54, 0.70), 'CyberSeat'))
+    S.append(box(f'back{x}', (0.48, 0.12, 0.62), (x, 0.25, 1.02), 'CyberSeat', (-0.16, 0, 0)))
+    S.append(box(f'rest{x}', (0.24, 0.09, 0.16), (x, 0.185, 1.385), 'CyberSeat', (-0.16, 0, 0)))
+S.append(box('bench', (1.50, 0.48, 0.13), (0, -0.46, 0.70), 'CyberSeat'))
+S.append(box('benchback', (1.50, 0.12, 0.56), (0, -0.74, 0.99), 'CyberSeat', (-0.12, 0, 0)))
+for x in (-0.50, 0.0, 0.50): S.append(box(f'benchrest{x}', (0.24, 0.08, 0.14), (x, -0.785, 1.31), 'CyberSeat', (-0.12, 0, 0)))
+
+# ---- carry everything to this build's size, then cut the wells and set the arches where its wheels are --------------
+STANDARD_Y = [st[0] for st in STATIONS]
+def carry(v):
+    if B['ys']:
+        ys = B['ys']; y = v.y
+        for i in range(len(STANDARD_Y) - 1):
+            a, b = STANDARD_Y[i], STANDARD_Y[i + 1]
+            if y <= a and (y >= b or i == len(STANDARD_Y) - 2): y = ys[i] + (ys[i + 1] - ys[i]) * (v.y - a) / (b - a); break
+        else: y = ys[0] + (v.y - STANDARD_Y[0])
+        v.y = y
+    v.x *= B['wide']; v.z *= B['tall']
+for group in parts.values():
+    for o in group:
+        for v in o.data.vertices: carry(v.co)
+        o.data.update()
+for i, y in enumerate(AXLES):
+    for side in (-1, 1):
+        combine(body, prism(f'well{i}{side}', arch(y), 'x', side * (HUB_X - 0.36), side * (B['reach'] + 0.3), 'CyberLiner'), 'DIFFERENCE')
+seal(body)
+skin = 1.016 * B['wide']
+hi_y = max(v.co.y for v in body.data.vertices); lo_y = min(v.co.y for v in body.data.vertices)
+for i, y in enumerate(AXLES):
+    for side in (-1, 1):
+        # The arch: a band round the well, flush with the body at its inner edge and standing out to `reach`.
+        # Its top is held under the crease in the outline itself: a separate cut a hair from the band's own top leaves a fin.
+        outer = prism(f'arch{i}{side}', [(u, min(v, belt_at(y) - 0.012)) for u, v in arch(y, 0.075)], 'x', side * (skin - 0.03), side * B['reach'], 'CyberCladding')
+        combine(outer, prism(f'archcut{i}{side}', arch(y, -0.004), 'x', side * (skin - 0.3), side * (B['reach'] + 0.2), 'CyberCladding'), 'DIFFERENCE')
+        combine(outer, box(f'archfoot{i}{side}', (0.8, 3.0, 0.4), (side * skin, y, 0.13), 'CyberCladding'), 'DIFFERENCE')
+        # The cladding ends at the body's own ends.
+        for end, sign in ((hi_y - 0.03, 1), (lo_y + 0.03, -1)):
+            combine(outer, box(f'archend{i}{side}{sign}', (0.8, 2.0, 3.0), (side * skin, end + sign * 1.0, 1.0), 'CyberCladding'), 'DIFFERENCE')
+        parts['Body_Cladding_0'].append(seal(outer))
+for side in (-1, 1):
+    spans = sorted(AXLES, reverse=True); foot = B.get('foot', TYRE_R + 0.30) + 0.10
+    for front, rear in zip(spans, spans[1:]):
+        y0, y1 = front - foot, rear + foot
+        if y0 - y1 > 0.2: parts['Body_Cladding_0'].append(box(f'sill{side}{front}', (0.07, y0 - y1, 0.13), (side * (0.985 * B['wide']), (y0 + y1) / 2, 0.395), 'CyberCladding'))
+# The steel's folds are creased, not knife edges: a narrow chamfer on each.
+chamfer = body.modifiers.new('chamfer', 'BEVEL'); chamfer.width = 0.006; chamfer.segments = 1; chamfer.limit_method = 'ANGLE'; chamfer.angle_limit = math.radians(18)
+apply(body); seal(body)
 
 # ---- audit: nothing leaves here unless every solid is closed and faces out -----------------------------------------
 failed = False; objects = {}
@@ -266,7 +346,7 @@ for name, group in parts.items():
     for p in objects[name].data.polygons: p.use_smooth = False
 lamp_y = sum((v.co.y for v in objects['Body_FrontLight_0'].data.vertices)) / len(objects['Body_FrontLight_0'].data.vertices)
 tail_y = sum((v.co.y for v in objects['Body_RearLight_0'].data.vertices)) / len(objects['Body_RearLight_0'].data.vertices)
-if not (lamp_y > 2 and tail_y < -2): failed = True; print(f'AUDIT FAIL facing: head lamps at y {lamp_y:.2f}, tail lamps at y {tail_y:.2f}')
+if not (lamp_y > 2 and tail_y < -2 and lamp_y > tail_y): failed = True; print(f'AUDIT FAIL facing: head lamps at y {lamp_y:.2f}, tail lamps at y {tail_y:.2f}')
 total = sum(tris(o) for o in objects.values())
 lo = [min(v.co[i] for o in objects.values() for v in o.data.vertices) for i in range(3)]; hi = [max(v.co[i] for o in objects.values() for v in o.data.vertices) for i in range(3)]
 print(f'AUDIT {CONFIG}: {"FAILED" if failed else "passed"}; {total} triangles; {hi[1] - lo[1]:.3f} m long, {hi[0] - lo[0]:.3f} m wide with mirrors, {hi[2]:.3f} m high; nose at +Y (the game\'s -Z)')
@@ -309,24 +389,31 @@ if RENDER:
         try: setattr(sky, key, value)
         except Exception: pass
     nt.links.new(sky.outputs['Color'], nt.nodes['Background'].inputs['Color']); nt.nodes['Background'].inputs['Strength'].default_value = 0.22
-    ground = box('ground', (120, 120, 0.1), (0, 0, -0.05), 'CyberCladding'); ground.data.materials.clear(); ground.data.materials.append(material('floor', (0.20, 0.19, 0.18), 0.9))
+    ground = box('ground', (120, 120, 0.1), (0, 0, HUB_Z - (TYRE_R if CONFIG != 'tracks' else 0.62) - 0.05), 'CyberCladding'); ground.data.materials.clear(); ground.data.materials.append(material('floor', (0.20, 0.19, 0.18), 0.9))
     # Stand-in wheels, so the stance can be judged; the game mounts its own.
     for y in AXLES:
         for side in (-1, 1):
-            bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, segments=28, radius1=TYRE_R, radius2=TYRE_R, depth=0.30, matrix=Matrix.Translation((side * HUB_X, y, HUB_Z)) @ Matrix.Rotation(math.pi / 2, 4, 'Y'))
-            solid('standin', bm, 'CyberLiner')
+            if CONFIG == 'tracks':
+                # A track pod's outline, half again as large as the first ones: a triangle round the hub.
+                solid_pod = prism('standin', [(y - 0.83, HUB_Z - 0.62), (y - 0.20, HUB_Z + 0.30), (y + 0.20, HUB_Z + 0.30), (y + 0.83, HUB_Z - 0.62)], 'x', side * (HUB_X - 0.21), side * (HUB_X + 0.21), 'CyberLiner')
+            else:
+                bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, segments=28, radius1=TYRE_R, radius2=TYRE_R, depth=0.30 * TYRE_R / 0.45, matrix=Matrix.Translation((side * HUB_X, y, HUB_Z)) @ Matrix.Rotation(math.pi / 2, 4, 'Y'))
+                solid('standin', bm, 'CyberLiner')
     sun = bpy.data.lights.new('sun', 'SUN'); sun.energy = 2.6; sun.angle = 0.25
     so = bpy.data.objects.new('sun', sun); COLLECTION.objects.link(so); so.rotation_euler = (math.radians(50), 0, math.radians(-140))
-    cabin = bpy.data.lights.new('cabin', 'POINT'); cabin.energy = 8; co2 = bpy.data.objects.new('cabin', cabin); COLLECTION.objects.link(co2); co2.location = (0, 0.3, 1.45)
+    cabin = bpy.data.lights.new('cabin', 'POINT'); cabin.energy = 45; co2 = bpy.data.objects.new('cabin', cabin); COLLECTION.objects.link(co2); co2.location = (0, 0.75, 1.50 * B['tall'])
     cam = bpy.data.cameras.new('cam'); co = bpy.data.objects.new('cam', cam); COLLECTION.objects.link(co); scene.camera = co
     def shoot(name, at, look, lens=40):
         co.location = at; cam.lens = lens; cam.clip_start = 0.02
         co.rotation_euler = (Vector(look) - Vector(at)).to_track_quat('-Z', 'Y').to_euler()
         scene.render.filepath = os.path.join(OUT, f'{CONFIG}-{name}.png'); bpy.ops.render.render(write_still=True)
-    shoot('1-front', (-4.2, 6.6, 1.5), (0, 0.6, 0.8), 42)
-    shoot('2-rear', (4.4, -6.6, 1.9), (0, -0.4, 0.8), 42)
-    shoot('3-side', (-10.5, 0, 1.0), (0, 0, 0.9), 62)
-    shoot('4-above', (-3.2, 3.4, 6.0), (0, 0, 0.9), 42)
-    shoot('5-detail', (-2.9, 3.3, 1.15), (-0.95, 1.6, 0.85), 50)
-    shoot('6-seat', (-0.42, 0.42, 1.30), (-0.30, 3.0, 1.12), 20)
+    k = B['wide']; mid = (hi[1] + lo[1]) / 2; SHOTS = arg('--shots', '1,2,3,4,5,6').split(',')
+    def take(name, at, look, lens=40):
+        if name[0] in SHOTS: shoot(name, at, look, lens)
+    take('1-front', (-4.4 * k, hi[1] + 3.9 * k, 1.6 * k), (0, mid + 0.6, 0.8), 42)
+    take('2-rear', (4.6 * k, lo[1] - 3.9 * k, 2.0 * k), (0, mid - 0.4, 0.8), 42)
+    take('3-side', (-11.5 * k, mid, 1.0), (0, mid, 0.9), 62)
+    take('4-above', (-3.2, mid + 3.4, 6.4 * k), (0, mid, 0.9), 42)
+    take('5-detail', (-3.1 * k, AXLES[0] + 1.5, 1.15), (-0.95 * k, AXLES[0] - 0.2, 0.85), 50)
+    take('6-seat', (-0.42 * k, 0.50 * (B['ys'][3] / 0.45 if B['ys'] else 1), 1.34 * B['tall']), (-0.22 * k, 4.0, 1.04 * B['tall']), 17)
 print('CYBER done')
