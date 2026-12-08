@@ -688,3 +688,24 @@ export const weatherUnifiedFog = defineParam<number>({
   id: 'weather.unifiedFog', label: 'One fog for land, sea and sky (preview)',
   group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Aerial perspective from the planet's own air (issue 427). 1 gives far land the blue of
+ * Rayleigh scattering and the sunward glow of Mie, from each planet's own sky settings, along
+ * the curved sight line (src/world/sky/aerialPerspective.ts). 0 is the shipped thin aerial layer
+ * (weather.aerial), exactly. A world setting: everyone in a room sees the same distance.
+ */
+export const aerialScattering = defineParam<number>({
+  id: 'weather.aerialScattering', label: 'Aerial perspective from the planet\'s air (preview)',
+  group: 'Weather', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** Share of the sky's own Rayleigh air that stands between the camera and the land. Read only with weather.aerialScattering on. */
+export const aerialRayleigh = defineParam<number>({
+  id: 'weather.aerialRayleigh', label: 'Aerial perspective: blue air', group: 'Weather', scope: 'world',
+  default: 0.5, min: 0, max: 2, step: 0.05,
+})
+/** Share of the sky's own Mie haze (dust, vapour) that stands between the camera and the land. */
+export const aerialMie = defineParam<number>({
+  id: 'weather.aerialMie', label: 'Aerial perspective: sunward haze', group: 'Weather', scope: 'world',
+  default: 0.9, min: 0, max: 3, step: 0.05,
+})
