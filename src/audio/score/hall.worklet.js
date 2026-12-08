@@ -26,49 +26,67 @@ class Hall extends AudioWorkletProcessor {
     super()
     let seed = 60221
     const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
-    const line = seconds => ({ data: new Float32Array(1 << Math.ceil(Math.log2(seconds * sampleRate + 2))), delay: Math.max(1, Math.round(seconds * sampleRate)) })
+    const line = seconds => {
+      const data = new Float32Array(1 << Math.ceil(Math.log2(seconds * sampleRate + 2)))
+      return { data, mask: data.length - 1, delay: Math.max(1, Math.round(seconds * sampleRate)) }
+    }
     // Diffusion: each step's delays are spread through a window twice as long as the last.
     this.steps = [0.015, 0.03, 0.06, 0.12].map(span => ({
       lines: Array.from({ length: CHANNELS }, (_, c) => line(span * (c + random()) / CHANNELS + 0.0005)),
-      flip: Array.from({ length: CHANNELS }, () => random() < 0.5 ? -1 : 1),
+      flip: Float64Array.from({ length: CHANNELS }, () => random() < 0.5 ? -0.35355339 : 0.35355339),
     }))
     // The loop: eight delays from 100 to about 190 ms, no two sharing a common factor by design of the spacing.
     this.loop = Array.from({ length: CHANNELS }, (_, c) => line(0.1 * 2 ** (c / CHANNELS) + random() * 0.003))
     this.gain = new Float64Array(CHANNELS)
     this.dull = new Float64Array(CHANNELS)
     this.v = new Float64Array(CHANNELS)
+    this.lastDecay = NaN
     this.at = 0
   }
   process(inputs, outputs, parameters) {
     const inL = inputs[0][0], inR = inputs[0][1] ?? inL, outL = outputs[0][0], outR = outputs[0][1] ?? outL
-    const frames = outL.length, v = this.v, damping = parameters.damping[0]
-    for (let c = 0; c < CHANNELS; c++) this.gain[c] = Math.pow(10, -3 * this.loop[c].delay / sampleRate / parameters.decay[0])
+    const frames = outL.length, v = this.v, dull = this.dull, gain = this.gain, steps = this.steps, loop = this.loop
+    const oneMinusDamping = 1 - parameters.damping[0]
+    const decay = parameters.decay[0]
+    if (decay !== this.lastDecay) {
+      this.lastDecay = decay
+      const invScale = -3 / (sampleRate * decay)
+      for (let c = 0; c < CHANNELS; c++) gain[c] = Math.pow(10, loop[c].delay * invScale)
+    }
     let at = this.at
     for (let i = 0; i < frames; i++) {
       const l = inL ? inL[i] : 0, r = inR ? inR[i] : 0
-      for (let c = 0; c < CHANNELS; c++) v[c] = c & 1 ? r : l
-      for (const step of this.steps) {
+      v[0] = l; v[1] = r; v[2] = l; v[3] = r; v[4] = l; v[5] = r; v[6] = l; v[7] = r
+      for (let s = 0; s < 4; s++) {
+        const step = steps[s], lines = step.lines, flip = step.flip
         for (let c = 0; c < CHANNELS; c++) {
-          const { data, delay } = step.lines[c], mask = data.length - 1
+          const ln = lines[c], data = ln.data, mask = ln.mask
           data[at & mask] = v[c]
-          v[c] = data[(at - delay) & mask]
+          v[c] = data[(at - ln.delay) & mask]
         }
-        // Hadamard mix: three rounds of sums and differences, scaled to keep the energy.
-        for (let span = 1; span < CHANNELS; span <<= 1) for (let a = 0; a < CHANNELS; a += span << 1) for (let b = a; b < a + span; b++) { const x = v[b], y = v[b + span]; v[b] = x + y; v[b + span] = x - y }
-        for (let c = 0; c < CHANNELS; c++) v[c] *= step.flip[c] * 0.35355339
+        // Hadamard mix (8-channel unrolled): three rounds of sums and differences, scaled to keep the energy.
+        const a0 = v[0] + v[1], a1 = v[0] - v[1], a2 = v[2] + v[3], a3 = v[2] - v[3]
+        const a4 = v[4] + v[5], a5 = v[4] - v[5], a6 = v[6] + v[7], a7 = v[6] - v[7]
+        const b0 = a0 + a2, b2 = a0 - a2, b1 = a1 + a3, b3 = a1 - a3
+        const b4 = a4 + a6, b6 = a4 - a6, b5 = a5 + a7, b7 = a5 - a7
+        v[0] = (b0 + b4) * flip[0]; v[4] = (b0 - b4) * flip[4]
+        v[1] = (b1 + b5) * flip[1]; v[5] = (b1 - b5) * flip[5]
+        v[2] = (b2 + b6) * flip[2]; v[6] = (b2 - b6) * flip[6]
+        v[3] = (b3 + b7) * flip[3]; v[7] = (b3 - b7) * flip[7]
       }
       // Read what comes back round, duller and quieter, then mix every channel into every other.
       let sum = 0
       for (let c = 0; c < CHANNELS; c++) {
-        const { data, delay } = this.loop[c], back = data[(at - delay) & (data.length - 1)]
-        this.dull[c] += (1 - damping) * (back - this.dull[c])
-        sum += this.dull[c]
+        const ln = loop[c], back = ln.data[(at - ln.delay) & ln.mask]
+        const dc = dull[c] + oneMinusDamping * (back - dull[c])
+        dull[c] = dc
+        sum += dc
       }
       sum *= 2 / CHANNELS
       let left = 0, right = 0
       for (let c = 0; c < CHANNELS; c++) {
-        const back = this.dull[c] - sum, { data } = this.loop[c]
-        data[at & (data.length - 1)] = v[c] + back * this.gain[c]
+        const back = dull[c] - sum, ln = loop[c]
+        ln.data[at & ln.mask] = v[c] + back * gain[c]
         if (c & 1) right += back; else left += back
       }
       outL[i] = left * 0.36; outR[i] = right * 0.36

@@ -30,19 +30,23 @@ class Pluck extends AudioWorkletProcessor {
     let last = 0, sum = 0
     for (let i = 0; i < voice.length; i++) { last += smoothing * (this.random() - last); voice.line[i] = last; sum += last }
     // Remove the average so the string does not carry a constant offset.
-    for (let i = 0; i < voice.length; i++) voice.line[i] = (voice.line[i] - sum / voice.length) * note.velocity
+    const mean = sum / voice.length
+    for (let i = 0; i < voice.length; i++) voice.line[i] = (voice.line[i] - mean) * note.velocity
     voice.level = note.velocity
   }
   process(_inputs, outputs) {
     const left = outputs[0][0], right = outputs[0][1] ?? left, frames = left.length
-    for (let n = this.pending.length - 1; n >= 0; n--) if (this.pending[n].t <= currentTime + frames / sampleRate) this.start(this.pending.splice(n, 1)[0])
-    for (const voice of this.voices) {
+    const horizon = currentTime + frames / sampleRate
+    for (let n = this.pending.length - 1; n >= 0; n--) if (this.pending[n].t <= horizon) this.start(this.pending.splice(n, 1)[0])
+    for (let vi = 0; vi < this.voices.length; vi++) {
+      const voice = this.voices[vi]
       if (voice.level < 0.0002) continue
       const { line, length, blend, loss } = voice, l = 0.5 - voice.pan * 0.5, r = 0.5 + voice.pan * 0.5
+      const keep = loss * (1 - blend), mixNext = loss * blend
       let at = voice.at, peak = 0
       for (let i = 0; i < frames; i++) {
         const next = at + 1 === length ? 0 : at + 1, sample = line[at]
-        line[at] = loss * ((1 - blend) * sample + blend * line[next])
+        line[at] = keep * sample + mixNext * line[next]
         left[i] += sample * l; right[i] += sample * r
         if (sample > peak) peak = sample; else if (-sample > peak) peak = -sample
         at = next
