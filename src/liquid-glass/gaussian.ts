@@ -15,7 +15,7 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
   function pass(sample: (at: N) => N, horizontalAxis: boolean) {
     let value: N = null
     const uvCur = uv().toVar()
-    const stepScalar = (horizontalAxis ? invSize.x : invSize.y).toVar()
+    const stepScalar = (horizontalAxis ? invSize.x : invSize.y).toVarying(horizontalAxis ? 'vGlassBlurStepX' : 'vGlassBlurStepY')
     for (let i = 0; i < glassBlurTaps.length; i++) {
       const tap = glassBlurTaps[i]
       const at = tap.offset === 0

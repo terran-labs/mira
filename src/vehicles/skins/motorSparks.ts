@@ -34,13 +34,13 @@ function makeMaterial(): T.SpriteNodeMaterial {
     const r2=p.dot(p).toVar()
     const alpha=meta.x
     If(r2.lessThan(1.0).and(alpha.greaterThan(0.001)),()=>{
-      const r=r2.sqrt().toVar()
       If(meta.y.greaterThan(.5),()=>{
-        const hr=float(1).sub(r).toVar()
+        const hr=float(1).sub(r2.sqrt()).toVar()
         out.assign(hr.mul(hr).mul(hr.sqrt()).mul(alpha))
       }).Else(()=>{
-        If(r.greaterThan(.2),()=>{
-          const st=r.sub(.2).mul(1/.8).toVar()
+        // Inner spark core (r <= 0.2, r2 <= 0.04) has full alpha: skip sqrt() and Hermite.
+        If(r2.greaterThan(.04),()=>{
+          const st=r2.sqrt().sub(.2).mul(1/.8).toVar()
           const sf=float(1).sub(st.mul(st).mul(float(3).sub(st.mul(2)))).toVar()
           out.assign(sf.mul(sf).mul(alpha))
         }).Else(()=>{

@@ -57,16 +57,30 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
           const bottom = mix(corners.z, corners.w, sx)
           const radius = mix(top, bottom, step(0, local.y)).toVar()
           const q = vec2(absLocal.sub(box.zw).add(radius) as N).toVar()
-          const outer = max(q, vec2(0)).toVar()
-          const outerLen = length(outer).toVar()
-          const roundDistance = outerLen.add(min(max(q.x, q.y), 0)).sub(radius).toVar()
+          const maxQ = max(q.x, q.y).toVar()
+          // Interior pixels of a rounded rectangle (~90% of button/card area) have q.x <= 0 && q.y <= 0:
+          // outer === (0, 0), skipping length(outer) sqrt() and outer/outerLen division.
+          const outer = vec2(0).toVar()
+          const outerLen = float(0).toVar()
+          const roundDistance = maxQ.sub(radius).toVar()
+          If(maxQ.greaterThan(0), () => {
+            const o = max(q, vec2(0)).toVar()
+            const oLen = length(o).toVar()
+            outer.assign(o)
+            outerLen.assign(oLen)
+            roundDistance.assign(oLen.sub(radius))
+          })
           // Since capsule join >= 0, pixels already past the halo (14 px) or past AA coverage in clear mode
           // have zero contribution and skip gradient division, capsule exp(), and all shading.
           If(roundDistance.lessThan(haloPad), () => {
           // Keep the same filtered detail sample across the face. Switching to the
           // unfiltered composite at a fixed inset left a rectangle in short cards.
           const side = step(q.y, q.x).toVar()
-          const gradient = mix(vec2(side, float(1).sub(side)), outer.div(max(outerLen, 0.001)), step(0.001, outerLen)).mul(local.sign()).toVar()
+          const rawGrad = vec2(side, float(1).sub(side)).toVar()
+          If(outerLen.greaterThan(0.001), () => {
+            rawGrad.assign(outer.div(outerLen))
+          })
+          const gradient = rawGrad.mul(local.sign()).toVar()
           // SwiftUI's continuous capsule rolls into the cap a fraction of a
           // point before a circular arc would. Skip exp() on circles and rectangular cards.
           const short = min(box.z, box.w).toVar()
@@ -133,7 +147,7 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
     if (pair && filtered && blurred) {
       If(pair.z.greaterThan(0), () => {
         const merged = mergedGlassPair(result, glass.boxes.element(pair.x.toInt()), glass.boxes.element(pair.y.toInt()),
-          glass.viewport, pixelsPerPoint, sample, filtered, blurred, glass.presentation?.element(pair.y.toInt()).w, pair.z, tuning)
+          glass.viewport, pixelsPerPoint, sample, filtered, blurred, glass.presentation?.element(pair.y.toInt()).w, pair.z, tuning, invSize)
         if (glass.presentation) {
           result.addAssign(merged.sub(result).mul(glass.presentation.element(pair.x.toInt()).x))
         } else {
