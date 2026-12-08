@@ -1067,7 +1067,7 @@ export class AlienSkyMesh extends Mesh {
               // Guard both meteor exp() calls to the ~0.5% sky cone around the active streak (max tailLen 0.073).
               If(relSq.lessThan(0.012), () => {
                 const along = dot(rel, m.tan.xyz).toVar()
-                const perpSq = max(0.0, relSq.sub(along.mul(along))).toVar()
+                const perpSq = max(0.0, relSq.sub(along.mul(along))).toVar() as N
                 const invSizeSq = m.pack.x
                 const invTailLen = m.tan.w
                 const headGlow = float(0.0).toVar()
