@@ -748,6 +748,16 @@ export const aerialMie = defineParam<number>({
  * sparkle (issue 431, src/world/terrain/macroRelief.ts). 0 is the shipped ground, exactly. One
  * uniform: a change builds nothing.
  */
+/**
+ * Cliff geology (issue 448, src/world/terrain/cliffGeology.ts): the ground's rock takes the beds,
+ * partings, proud ledges and dust of the arches beside it, hard beds break through gentler slopes,
+ * and close ground takes its grain in colour and roughness as well as in the normal. 0 is the
+ * ground as it was, exactly. One uniform: a change builds nothing.
+ */
+export const terrainCliffGeology = defineParam<number>({
+  id: 'terrain.cliffGeology', label: 'Cliff geology: beds, partings and ledges (preview)',
+  group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
 export const terrainMacroNormalsAA = defineParam<number>({
   id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
   group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
