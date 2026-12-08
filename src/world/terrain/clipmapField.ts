@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, renderGroup, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -69,6 +69,7 @@ export class ClipmapField {
   readonly microGain = uniform(0)
   readonly finest = uniform(1)
   readonly morphBand = uniform(new T.Vector2(MORPH_START, MORPH_END))
+  private readonly invMorphSpan = uniform(1 / (MORPH_END - MORPH_START)).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-4, this.morphBand.value.y - this.morphBand.value.x))
   readonly maxMorphStep = uniform(1e10)
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
@@ -101,8 +102,16 @@ export class ClipmapField {
     const initial = grid.mul(step).add(origin)
     const delta = initial.sub(this.eye).abs().mul(invStep).toVar()
     const deltaMax = delta.x.max(delta.y).toVar()
+    const hermite = (x: GroundNode, lo: GroundNode | number, invSpan: GroundNode | number): T.Node<'float'> => {
+      const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
+      return s.mul(s).mul(float(3).sub(s.mul(2)))
+    }
+    const invHermite = (x: GroundNode, hi: GroundNode | number, invSpan: number): T.Node<'float'> => {
+      const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
+      return s.mul(s).mul(float(3).sub(s.mul(2)))
+    }
     // Both rows removed by a two-cell snap have already collapsed to the parent lattice.
-    const morph = step.lessThanEqual(this.maxMorphStep).select(smoothstep(this.morphBand.x, this.morphBand.y, deltaMax), 0)
+    const morph = step.lessThanEqual(this.maxMorphStep).select(hermite(deltaMax, this.morphBand.x, this.invMorphSpan), 0)
     const odd = grid.sub(grid.mul(0.5).floor().mul(2)).toVar()
     // The odd/odd vertex lies on the parent's anti-diagonal. Move along that edge.
     const collapse = vec2(odd.x.mul(float(1).sub(odd.y.mul(2))), odd.y)
@@ -170,8 +179,8 @@ export class ClipmapField {
       const relief = vec3(0).toVar()
       If(this.microGain.greaterThan(0).and(step.equal(this.finest)), () => {
         const mask = interpolateTri(unpackMicro(corner), unpackMicro(b), unpackMicro(c))
-        const range = float(1).sub(smoothstep(this.morphBand.x.sub(MORPH_START - MICRO_FADE_START), this.morphBand.x, deltaMax))
-        const strength = mask.mul(range).mul(smoothstep(1, 4, sample.x.sub(this.sea))).mul(this.microGain).mul(MICRO_HEIGHT).toVar()
+        const range = invHermite(deltaMax, this.morphBand.x, 1 / (MORPH_START - MICRO_FADE_START))
+        const strength = mask.mul(range).mul(hermite(sample.x.sub(this.sea), 1, 1 / 3)).mul(this.microGain).mul(MICRO_HEIGHT).toVar()
         // Skip all micro-relief trig on underwater, excluded, and outer-ring vertices.
         If(strength.greaterThan(1e-5), () => {
           const bend = clampedWorld.dot(this.profile.zw).toVar()
