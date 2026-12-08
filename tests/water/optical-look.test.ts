@@ -2,14 +2,14 @@
  * Water's optics (issue 442, src/world/water/opticalLook.ts), what must stay true: a crest glows
  * only looking toward a low sun, never at night, down-sun or in shade, and never past the sun's
  * own light; the bed loses red first in a blue sea and is never brighter than it shipped; the
- * Mire's green water keeps its green; off is off; and neither a frozen sea nor lava takes any
+ * water's own colour runs between the planet's two, red going first; the Mire keeps its green; off is off; and neither a frozen sea nor lava takes any
  * of it.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { waterOpticalLook } from '../../shared/previewParams'
-import { ABSORB_SPREAD, SSS_GAIN, SSS_SUN_LOW, absorbExtra, absorbRates, crestGlow, sssLobe, sssSunShare } from '../../src/world/water/opticalLook'
+import { ABSORB_SPREAD, SSS_GAIN, SSS_SUN_LOW, absorbExtra, absorbRates, bodyColour, bodyKeep, crestGlow, sssLobe, sssSunShare } from '../../src/world/water/opticalLook'
 
 const WILD = [NaN, Infinity, -Infinity, 1e9, -1e9]
 /** Deep water colours, linear: a blue sea, and the Mire's green. */
@@ -112,6 +112,41 @@ describe('colour lost with depth', () => {
   })
 })
 
+describe('the water\'s own colour with depth', () => {
+  /** A blue sea's shallow colour, linear. */
+  const SHALLOW: [number, number, number] = [0.15, 0.55, 0.5], MIRE_SHALLOW: [number, number, number] = [0.25, 0.4, 0.15]
+  it('runs from the shallow colour to the deep one, red going first in a blue sea', () => {
+    const rates = absorbRates(BLUE)
+    // At the surface the shallow colour, deep down the deep colour: the planet's own two.
+    expect(bodyColour(SHALLOW, BLUE, 0, rates)).toEqual(SHALLOW)
+    expect(bodyColour(SHALLOW, BLUE, 1, rates)).toEqual(BLUE)
+    for (const grade of [0.1, 0.3, 0.5, 0.8]) {
+      const shipped = bodyColour(SHALLOW, BLUE, grade, rates, 0), now = bodyColour(SHALLOW, BLUE, grade, rates)
+      // The sea's strongest channel is exactly as shipped; red has gone further toward the deep colour than green has.
+      expect(now[2]).toBeCloseTo(shipped[2], 12)
+      const gone = (i: number) => (SHALLOW[i] - now[i]) / (SHALLOW[i] - BLUE[i])
+      expect(gone(0)).toBeGreaterThan(gone(1))
+      expect(gone(1)).toBeGreaterThan(grade - 1e-9)
+      // Every channel stays between the planet's two colours: nothing new is invented.
+      for (let i = 0; i < 3; i++) { expect(now[i]).toBeGreaterThanOrEqual(Math.min(SHALLOW[i], BLUE[i]) - 1e-12); expect(now[i]).toBeLessThanOrEqual(Math.max(SHALLOW[i], BLUE[i]) + 1e-12) }
+    }
+    // Deeper is never redder.
+    let last = SHALLOW[0]
+    for (let g = 0; g <= 1.0001; g += 0.05) { const r = bodyColour(SHALLOW, BLUE, g, rates)[0]; expect(r).toBeLessThanOrEqual(last + 1e-12); last = r }
+  })
+
+  it('keeps the Mire green, is the shipped mix when off, and holds nothing non-finite', () => {
+    const rates = absorbRates(GREEN)
+    const mid = bodyColour(MIRE_SHALLOW, GREEN, 0.5, rates), shipped = bodyColour(MIRE_SHALLOW, GREEN, 0.5, rates, 0)
+    expect(mid[1]).toBeCloseTo(shipped[1], 12)
+    expect(mid[0]).toBeLessThan(shipped[0])
+    // Off: the shipped mix of the two colours, exactly.
+    for (const g of [0, 0.25, 0.6, 1]) for (let i = 0; i < 3; i++) expect(bodyColour(SHALLOW, BLUE, g, absorbRates(BLUE), 0)[i]).toBeCloseTo(SHALLOW[i] + (BLUE[i] - SHALLOW[i]) * g, 12)
+    expect(bodyKeep(0.3, 1)).toBeCloseTo(0.7, 12)
+    for (const v of WILD) { for (const out of [bodyKeep(v, 2), bodyKeep(0.3, v)]) { expect(Number.isFinite(out)).toBe(true); expect(out).toBeGreaterThanOrEqual(0); expect(out).toBeLessThanOrEqual(1) } }
+  })
+})
+
 describe('where it does not reach', () => {
   it('leaves a frozen sea and lava alone: their materials take none of it', () => {
     const root = resolve(import.meta.dirname, '../..')
@@ -122,6 +157,6 @@ describe('where it does not reach', () => {
     }
     // And in the water's own shader both parts sit behind the one switch.
     const surface = readFileSync(resolve(root, 'src/world/water/surface.ts'), 'utf8')
-    expect(surface.match(/opticalOn\.greaterThan\(0\.5\)/g)?.length).toBe(2)
+    expect(surface.match(/opticalOn\.greaterThan\(0\.5\)/g)?.length).toBe(3)
   })
 })

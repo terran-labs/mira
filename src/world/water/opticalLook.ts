@@ -18,6 +18,13 @@
  * in a blue sea, red and blue in the Mire's green. It applies where the water composites the
  * bed itself (the refraction path); where the bed shows by plain blending there is one share for
  * all three channels and this cannot act.
+ *
+ * The water's own colour with depth. So the same holds on every device, the water's body colour
+ * (what it sends back itself, drawn everywhere) runs from the planet's shallow colour to its
+ * deep one channel by channel too: the deep water's strongest channel exactly as shipped, the
+ * others reaching the deep colour sooner by the same rates. A blue sea's shallows go from
+ * aquamarine through teal to blue; the Mire's from olive to jade. Every channel stays between
+ * the planet's own two colours, and opacity is not touched.
  */
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
@@ -58,6 +65,22 @@ export function absorbRates(deep: readonly [number, number, number], out: [numbe
   for (let i = 0; i < 3; i++) out[i] = most > 1e-6 && Number.isFinite(deep[i]) ? 1 + ABSORB_SPREAD * (1 - clamp01(deep[i] / most)) : 1
   return out
 }
+/**
+ * How much of the shallow colour a channel still has where the shipped grade is `grade` (0 at
+ * the surface, 1 deep): the shipped share to the power of the channel's rate. The strongest
+ * channel (rate 1) is the shipped share exactly.
+ */
+export function bodyKeep(grade: number, rate: number): number {
+  const keep = 1 - clamp01(Number.isFinite(grade) ? grade : 1)
+  return Math.pow(keep, Number.isFinite(rate) && rate > 1 ? rate : 1)
+}
+/** The water's body colour at a grade: each channel between the planet's shallow and deep colours. With the setting off, the shipped mix. */
+export function bodyColour(shallow: readonly [number, number, number], deep: readonly [number, number, number], grade: number, rates: readonly [number, number, number], setting = 1): [number, number, number] {
+  const out: [number, number, number] = [0, 0, 0]
+  for (let i = 0; i < 3; i++) out[i] = deep[i] + (shallow[i] - deep[i]) * bodyKeep(grade, setting > 0.5 ? rates[i] : 1)
+  return out
+}
+
 /**
  * What the bed's light is multiplied by, per channel, on top of the shipped attenuation: the
  * extra each channel loses over `path` metres of water of the given clarity. 1 at no depth and

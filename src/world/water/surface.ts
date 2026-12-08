@@ -21,7 +21,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, inverseSqrt, Loop, max, min, mix, modelWorldMatrix,
+  abs, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, pow, inverseSqrt, Loop, max, min, mix, modelWorldMatrix,
   Fn, If, mx_noise_float, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, texture, time, uniform, uv, vec2, vec3, vec4, renderGroup,
 } from 'three/tsl'
 // The fragment's colour as the scene fog reads it (hazeCurve).
@@ -44,7 +44,7 @@ import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn } from './refraction'
-import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, SSS_SUN_LOW, sssSunShare } from './opticalLook'
+import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
 import { useWaterLighting } from './headlightGlint'
@@ -58,6 +58,7 @@ import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Sum = any
+const bodyRatesScratch: [number, number, number] = [1, 1, 1]
 
 const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>): THREE.Node<'float'> => {
   const shifted = lo === 0 ? x : x.sub(lo)
@@ -972,7 +973,27 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const path = waterPath(depth, grazingHere).toVar()
   const lagoon = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
   const grade = mode === 'river' ? mix(hermite(path, 0.3, 1 / 8.7), lagoon, settle) : lagoon
-  const body = mix(shallowColour, deepColour, grade)
+  // Water's optics (issue 442, opticalLook.ts): one switch for the crest light, the body's colour
+  // with depth and the bed's colour loss. 0 with water.opticalLook off.
+  const opticalOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (waterOpticalLook.value > 0.5 ? 1 : 0))
+  // Each channel's rate from the planet's deep water colour: 1 for its strongest, more for the others.
+  const bodyRatesValue = new THREE.Vector3(1, 1, 1)
+  const bodyRates = uniform(bodyRatesValue).setGroup(renderGroup).onRenderUpdate(() => {
+    const d = deepColour.value as THREE.Color
+    absorbRates([d.r, d.g, d.b], bodyRatesScratch)
+    return bodyRatesValue.set(bodyRatesScratch[0], bodyRatesScratch[1], bodyRatesScratch[2])
+  })
+  const shippedBody = mix(shallowColour, deepColour, grade)
+  // The body's colour with depth, channel by channel: the strongest channel as shipped, the others
+  // reaching the deep colour sooner. Off, the shipped mix and nothing else is evaluated.
+  const body = Fn(() => {
+    const out = vec3(shippedBody).toVar()
+    If(opticalOn.greaterThan(0.5), () => {
+      const keep = pow(vec3(float(1).sub(grade).clamp()), bodyRates)
+      out.assign((deepColour as Sum).add((shallowColour as Sum).sub(deepColour as Sum).mul(keep)))
+    })
+    return out
+  })()
   // Swell crests catch the light: a step toward the shallow colour, brightened. Only the swell:
   // when the chop lifted the colour too, every small cell was printed into the water's body.
   // Scaled by water.scatter: the water returns only a share of the light that falls on it (#77).
@@ -1268,7 +1289,6 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Light through a crest (issue 442, opticalLook.ts): the sun's light in the water's shallow colour,
   // where the view looks across the waves toward a low sun. Nothing with water.opticalLook off, at
   // night, down-sun, or on water that is not a crest: one uniform and three tests skip it.
-  const opticalOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (waterOpticalLook.value > 0.5 ? 1 : 0))
   const sunLowShare = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sssSunShare(sunDir.value.y))
   const crestLight = Fn(() => {
     const out = vec3(0).toVar()
