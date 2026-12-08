@@ -44,11 +44,14 @@ import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
 import {
+  BASE_DIP, BASE_LIFT, CIRRUS_FAR, CIRRUS_FLOOR, CIRRUS_NEAR, MID_FLOOR, MID_LEE, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, deckSlab, warpTiles,
+} from './cloudColumns'
+import {
   ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudZenith, fullNightMoonShare,
 } from './cloudLook'
 import {
-  postCloudBase, postCloudBillow, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
-  postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudSunset, postCloudWeather, postClouds,
+  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
+  postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
 type N = any
@@ -203,6 +206,8 @@ export function cloudVolumeStrata(
     tileScale: 1 / 1000, driftScale: 0, usualKind: 0.5, under2: new Vector3(),
     driftTile: new Vector2(), atlasCoverBase: 0, atlasCoverScale: 0, atlasLiftScale: 0, atlasAnvilScale: 0, atlasMoistScale: 0,
     midShell: new Vector4(0, 1e-6, 1, 1), cirrusShell: new Vector4(0, 1e-6, 1, 1),
+    // Issue 438, stage 2. The slab the march covers, in shares of the deck from its base (0 and 1 with no spread).
+    slabLow: 0, slabHigh: 1, spread: 0, breakup: 0, warp: 0, coupling: 0,
   }
   const lifts = [SUN_LIFT.low, SUN_LIFT.mid, SUN_LIFT.cirrus]
   const shares = { sun: 0, moon: 0 }
@@ -242,8 +247,16 @@ export function cloudVolumeStrata(
       s.tileScale = tiles * s.invTileSize
       s.driftScale = tiles * s.invCells
       s.usualKind = Math.min(1, Math.max(0, 0.1 + 0.42 * Math.min(1, s.strata.billow) + 0.4 * s.strata.anvil))
-      weatherNode.value = clouds.weatherMap?.texture ?? neutralWeatherTexture()
+      // Columns of differing height, and the noise moved so its tiles do not line up (cloudColumns.ts).
+      s.spread = Math.max(0, Math.min(1, postCloudBaseSpread.value))
+      s.breakup = Math.max(0, Math.min(1, postCloudBreakup.value))
+      const slab = deckSlab(s.spread)
+      s.slabLow = slab[0]; s.slabHigh = slab[1]
+      s.warp = warpTiles(tiles, s.breakup)
     }
+    // The thin layers read the map too (their share by place), in either look.
+    weatherNode.value = clouds.weatherMap?.texture ?? neutralWeatherTexture()
+    s.coupling = clouds.weatherMap ? Math.max(0, Math.min(1, postCloudOutflow.value)) * Math.max(0, Math.min(1, postCloudWeather.value)) : 0
     const postCloudVal = postClouds.value
     const atmoCap = Math.min(1, clouds.atmosphere)
     const cloudCap = Math.min(1, postCloudVal)
@@ -322,6 +335,12 @@ export function cloudVolumeStrata(
   const base = frameNumber(f => f.base)
   const thickness = frameNumber(f => f.thickness)
   const invThickness = frameNumber(f => f.invThickness)
+  // The slab the march covers: the deck, and with post.cloudBaseSpread the room under it for sheets and over it for towers.
+  const slabLow = frameNumber(f => f.slabLow), slabHigh = frameNumber(f => f.slabHigh)
+  const deckLow = frameNumber(f => f.base + f.slabLow * f.thickness)
+  const deckSpan = frameNumber(f => (f.slabHigh - f.slabLow) * f.thickness)
+  const spread = frameNumber(f => f.spread), breakup = frameNumber(f => f.breakup), warp = frameNumber(f => f.warp)
+  const coupling = frameNumber(f => f.coupling)
   const threshold = frameNumber(f => f.threshold)
   const lightStepUniform = frameNumber(f => f.lightStep)
   const lightKUniform = frameNumber(f => f.lightK)
@@ -538,37 +557,56 @@ export function cloudVolumeStrata(
     const result = float(0).toVar()
     // Height within this cloud, 0 its base and 1 its own top: what its light is graded by.
     const within = float(h).toVar()
-    If(h.greaterThan(0).and(h.lessThan(1)), () => {
+    If(h.greaterThan(slabLow).and(h.lessThan(slabHigh)), () => {
       const horizontal = point.xz.toVar()
       If(invR.greaterThan(0), () => {
         const angle = acos(clamp(radial.y.mul(invDist), -1, 1))
         horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(xz2.max(1e-8))).mul(angle).mul(radius)))
       })
       // The map is fixed to the ground, centred on the origin as the terrain is.
-      const weather = weatherNode.sample(horizontal.mul(invTileSize).add(0.5)).level(float(0)).toVar()
+      const place01 = horizontal.mul(invTileSize).toVar()
+      const weather = weatherNode.sample(place01.add(0.5)).level(float(0)).toVar()
       const kind = mix(usualKind, weather.g, weatherAmount).toVar()
       const k2 = kind.mul(2).toVar()
-      const top = min(1, mix(float(KIND_TOP.sheet), float(KIND_TOP.cumulus), clamp(k2, 0, 1))
-        .add(clamp(k2.sub(1), 0, 1).mul(KIND_TOP.tower - KIND_TOP.cumulus))
+      const cumulusShare = clamp(k2, 0, 1).toVar(), tower = clamp(k2.sub(1), 0, 1).toVar()
+      const sheet = float(1).sub(cumulusShare)
+      const top0 = min(1, mix(float(KIND_TOP.sheet), float(KIND_TOP.cumulus), cumulusShare)
+        .add(tower.mul(KIND_TOP.tower - KIND_TOP.cumulus))
         .add(weather.b.mul(atlasMoistScale))).toVar()
-      // Steps above this column's cloud top (h >= top) have profile == 0: skip h/top, profile, local, and 3D shape sample.
-      If(h.lessThan(top), () => {
-        const w = h.div(top).toVar()
+      // This column's own base and top (cloudColumns.ts columnSpan): a sheet dips into moist air, cumulus
+      // floats higher where it is dry, a tower rises over the deck. All 0 with post.cloudBaseSpread at 0.
+      const shift = spread.mul(cumulusShare.sub(tower).mul(float(1).sub(weather.b)).mul(BASE_LIFT).sub(sheet.mul(weather.b.mul(0.6).add(0.4)).mul(BASE_DIP))).toVar()
+      const rise = spread.mul(tower).mul(TOWER_RISE).toVar()
+      const hb = h.sub(shift).toVar()
+      const top = top0.add(rise).toVar()
+      // Steps under this column's base or above its top have no cloud: skip the profile, cover and 3D shape sample.
+      If(hb.greaterThan(0).and(hb.lessThan(top)), () => {
+        const w = hb.div(top).toVar()
         within.assign(w)
         // Heaped cloud rounds off toward its top; a flat sheet keeps its body: roundness is the planet's.
-        const profile = hermite(h, 0, 12.5).mul(invHermite(w, 0.35, 1 / 0.65)).toVar()
+        const profile = hermite(hb, 0, 12.5).mul(invHermite(w, 0.35, 1 / 0.65)).toVar()
         const local = clamp(
           atlasCoverBase.add(weather.r.mul(atlasCoverScale))
             .add(weather.a.mul(atlasLiftScale))
-            .add(hermite(h, 0.6, 1 / 0.3).mul(kind).mul(atlasAnvilScale)),
+            // A tower's shelf spreads near its own top, which rides up with the tower.
+            .add(hermite(hb.sub(rise), SHELF_FROM, 1 / SHELF_SPAN).mul(kind).mul(atlasAnvilScale)),
           0, COVER_MOST).toVar()
         If(profile.mul(local).greaterThan(0.004), () => {
           // Higher in its profile a column needs more: heads round off, and a tower's is the tallest.
           const need = float(1).sub(local.mul(COVER_FILL)).add(float(1).sub(profile).mul(PROFILE_CUT)).sub(blur.mul(0.5)).toVar()
           // The noise is the same size up as across, so a head is a ball; the wind carries it, and it
           // turns over slowly as it goes.
-          const placeXZ = horizontal.mul(tileScale).add(driftTile)
-          const place = vec3(placeXZ.x, lift.mul(tileScale).add(evShape), placeXZ.y).toVar()
+          // From orbit the noise's tiles lined up in a grid. Three things move them (cloudColumns.ts
+          // noiseOffset, all 0 with post.cloudBreakup at 0): a slow warp one wave to the world, so the grid's
+          // rows meander and the field still wraps; the weather's own pattern; and a lean with the wind as
+          // a column rises. Each is far gentler than a head is wide, so close cloud keeps its shape.
+          const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
+          const moved = vec2(sin(turn.x), sin(turn.y)).mul(warp)
+            .add(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
+          const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved)
+          // A sheet's noise is flatter than a head's and a tower's taller: each kind has its own proportions.
+          const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
+          const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
           const shape = shapeNode.sample(place).level(float(0)).toVar()
           If(shape.r.add(CREASE_CUT * 0.5).greaterThan(need), () => {
             const cells3 = dot(shape.gba, OCTAVE_WEIGHTS)
@@ -587,11 +625,11 @@ export function cloudVolumeStrata(
                   const wisps = detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0))
                   const fine = dot(wisps.rgb, OCTAVE_WEIGHTS)
                   // Curls at the base, round billows above: the detail turns over with height.
-                  const eaten = mix(fine, float(1).sub(fine), clamp(h.mul(4), 0, 1)).mul(detailWeight).toVar()
+                  const eaten = mix(fine, float(1).sub(fine), clamp(hb.mul(4), 0, 1)).mul(detailWeight).toVar()
                   // Eats most where the cloud is thin (its edge) and leaves the core whole.
                   kept.assign(clamp(dense.sub(eaten.mul(float(1).sub(dense))).div(float(1).sub(eaten.mul(0.6))), 0, 1))
                 })
-                result.assign(kept.mul(density).mul(h.mul(0.6).add(0.7)))
+                result.assign(kept.mul(density).mul(hb.min(1).mul(0.6).add(0.7)))
               })
             })
           })
@@ -705,8 +743,26 @@ export function cloudVolumeStrata(
     const altitude = shell.x, invShellRadius = shell.y, invHazeSpan = shell.w
     const out = vec4(0).toVar()
     const point = origin.add(direction.mul(t))
-    const g = tilePlace(point).add(drift.mul(invCells.mul(driftSpeed))).toVar()
-    const envelope = field(g).mul(amount)
+    const placed = tilePlace(point).toVar()
+    const g = placed.add(drift.mul(invCells.mul(driftSpeed))).toVar()
+    // The layer's share at this place (cloudColumns.ts, post.cloudOutflow): lens cloud stands in the lee
+    // of ground that lifts the air and on a storm's flank; cirrus streams downwind off a storm's top.
+    // The wind blows along x, as the streaks are drawn. Off, and with no map, the layer is even.
+    const share = float(1).toVar()
+    If(coupling.greaterThan(0.001), () => {
+      const at = placed.add(0.5)
+      const read = (upwind: number): N => weatherNode.sample(at.sub(vec2(upwind, 0))).level(float(0))
+      const storm = (w: N): N => clamp(w.g.mul(2).sub(1), 0, 1)
+      if (field === cirrusField) {
+        const near = read(CIRRUS_NEAR).toVar(), far = read(CIRRUS_FAR).toVar()
+        const from = (w: N): N => w.r.mul(max(storm(w), w.b.mul(0.6)))
+        share.assign(mix(float(1), clamp(max(from(near), from(far).mul(0.8)).mul(2.2).add(CIRRUS_FLOOR), 0, 1), coupling))
+      } else {
+        const w = read(MID_LEE).toVar()
+        share.assign(mix(float(1), clamp(max(w.a, w.r.mul(storm(w))).mul(1.7).add(MID_FLOOR), 0, 1), coupling))
+      }
+    })
+    const envelope = field(g).mul(amount).mul(share)
     const tau = (inlineDeck ? envelope.mul(shellDetail(g, field === cirrusField, lens)) : envelope).toVar()
     If(tau.greaterThan(0.002), () => {
       // A grazing sight line crosses more of a thin layer, and at the shell's own limb the
@@ -793,19 +849,19 @@ export function cloudVolumeStrata(
       const gapStart = float(1e9).toVar(), gap = float(0).toVar()
       if (!inlineDeck) If(cover.greaterThan(0.001), () => {
         If(invR.greaterThan(0), () => {
-          const outer = sphereHitsFrom(b, relSq, radius.add(base).add(thickness)).toVar()
+          const outer = sphereHitsFrom(b, relSq, radius.add(deckLow).add(deckSpan)).toVar()
           const s0 = max(0, outer.x).toVar()
           const e0 = min(stop, outer.y).toVar()
           start.assign(s0); end.assign(e0)
           // Starting below the layer: skip the empty distance to its inner boundary.
-          If(origin.y.lessThan(base), () => {
-            start.assign(max(s0, sphereHitsFrom(b, relSq, radius.add(base)).y))
+          If(origin.y.lessThan(deckLow), () => {
+            start.assign(max(s0, sphereHitsFrom(b, relSq, radius.add(deckLow)).y))
           })
           // From above the deck's base a sight line that dips under the deck crosses clear air
           // there. No step is spent on it: the march ends at the base, or, where the line comes
           // up through the deck again beyond the planet's curve, skips to that far crossing.
-          If(origin.y.greaterThanEqual(base), () => {
-            const inner = sphereHitsFrom(b, relSq, radius.add(base)).toVar()
+          If(origin.y.greaterThanEqual(deckLow), () => {
+            const inner = sphereHitsFrom(b, relSq, radius.add(deckLow)).toVar()
             If(inner.y.greaterThanEqual(inner.x).and(inner.x.greaterThan(s0)).and(inner.x.lessThan(e0)), () => {
               If(e0.greaterThan(inner.y), () => { gapStart.assign(inner.x); gap.assign(inner.y.sub(inner.x)) })
                 .Else(() => { end.assign(inner.x) })
@@ -814,11 +870,11 @@ export function cloudVolumeStrata(
         }).Else(() => {
           If(abs(direction.y).greaterThan(1e-5), () => {
             const invDirY = float(1).div(direction.y).toVar()
-            const a = base.sub(origin.y).mul(invDirY).toVar()
-            const bHit = base.add(thickness).sub(origin.y).mul(invDirY).toVar()
+            const a = deckLow.sub(origin.y).mul(invDirY).toVar()
+            const bHit = deckLow.add(deckSpan).sub(origin.y).mul(invDirY).toVar()
             start.assign(max(0, min(a, bHit))); end.assign(min(stop, max(a, bHit)))
           }).Else(() => {
-            If(origin.y.greaterThanEqual(base).and(origin.y.lessThanEqual(base.add(thickness))), () => { end.assign(stop) })
+            If(origin.y.greaterThanEqual(deckLow).and(origin.y.lessThanEqual(deckLow.add(deckSpan))), () => { end.assign(stop) })
           })
         })
       })
