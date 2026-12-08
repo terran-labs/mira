@@ -337,7 +337,15 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   })()
   // Shock diamonds and maglev rings: skip cos/pow/sqrt on outer sheath where bandMask == 0 (~50% of plume area),
   // on inactive cones, and skip 2x sqrt for ringHalo on rear cones (solid == 1) and night plumes (dayBoost == 0).
-  const bandMask: N = mix(hermite(along, 0.06, 1 / 0.14), float(1), port).mul(inner).mul(DIAMONDS.min(1))
+  const bandMask: N = Fn(() => {
+    const aW = float(1).toVar()
+    If(port.lessThan(0.999).and(along.lessThan(0.2)), () => {
+      const h = float(0).toVar()
+      If(along.greaterThan(0.06), () => { h.assign(hermite(along, 0.06, 1 / 0.14)) })
+      aW.assign(mix(h, float(1), port))
+    })
+    return aW.mul(inner).mul(DIAMONDS.min(1))
+  })()
   const bandPair: N = Fn(() => {
     const out = vec2(0, 0).toVar()
     const m = bandMask.toVar()
@@ -372,7 +380,16 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
     })
     return out
   })(rearView).toVar()
-  const spread: N = float(1).add(smoothstep(0, full.mul(.25).add(1e-3), beyond).mul(astern.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH - 1)).mul(sheath))
+  const spread: N = Fn(() => {
+    const s = float(1).toVar()
+    If(sheath.greaterThan(0.001).and(beyond.greaterThan(0)), () => {
+      const span = full.mul(.25).add(1e-3).toVar()
+      const w = float(1).toVar()
+      If(beyond.lessThan(span), () => { w.assign(smoothstep(0, span, beyond)) })
+      s.assign(float(1).add(w.mul(astern.mul(REAR_HALO_SWELL).add(SHEATH_WIDTH - 1)).mul(sheath)))
+    })
+    return s
+  })()
   // Under water the jet churns: its walls ripple, faster further out, never inside a deflector.
   // Skip atan + 2 sines when in air (sub == 0, ~98% of thruster frames) or cone is inactive.
   const churn: N = Fn(() => {
@@ -443,7 +460,11 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
           const haloSq: N = haloOut.mul(haloOut).toVar()
           sheathHaloMul.assign(mix(float(1), haloSq, l))
           If(radius.greaterThan(REAR_HALO_CLEAR), () => {
-            haloShapeVar.assign(hermite(radius, REAR_HALO_CLEAR, 1 / (REAR_HALO_LIP - REAR_HALO_CLEAR)).mul(haloSq).mul(hermite(facing, 0, 1 / 0.3)).mul(l))
+            const radH = float(1).toVar()
+            If(radius.lessThan(REAR_HALO_LIP), () => { radH.assign(hermite(radius, REAR_HALO_CLEAR, 1 / (REAR_HALO_LIP - REAR_HALO_CLEAR))) })
+            const facH = float(1).toVar()
+            If(facing.lessThan(0.3), () => { facH.assign(hermite(facing, 0, 1 / 0.3)) })
+            haloShapeVar.assign(radH.mul(haloSq).mul(facH).mul(l))
           })
         })
         const haloBase: N = haloShapeVar.mul(rv.x).mul(power)
@@ -507,13 +528,18 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
             If(relOff.greaterThan(0.72), () => {
               ring.assign(invHermite(relOff, 0.72, 1 / 0.28))
             }).ElseIf(relOff.lessThan(0.7), () => {
-              ring.assign(float(1).sub(invHermite(relOff, 0.3, 2.5).mul(.75)).max(0))
+              If(relOff.lessThanEqual(0.3), () => { ring.assign(0.25) })
+                .Else(() => { ring.assign(float(1).sub(invHermite(relOff, 0.3, 2.5).mul(.75)).max(0)) })
             })
-            bubble.assign(ring
-              .mul(hermite(along, 0.02, 10)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
+            const aRamp = float(1).toVar()
+            If(along.lessThan(0.12), () => { aRamp.assign(hermite(along, 0.02, 10)) })
+            bubble.assign(ring.mul(aRamp).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
           })
         })
-        const ring = invHermite(along, 0, 1 / 0.07).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4)).toVar()
+        const ring = float(0).toVar()
+        If(along.lessThan(0.07), () => {
+          ring.assign(invHermite(along, 0, 1 / 0.07).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4)))
+        })
         const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
           .mul(mix(float(1), float(.6), sheath)).toVar()
         const waterLight: N = vec3(.8, .93, 1).mul(rim.mul(.22).add(streak.mul(.12)).mul(wake).mul(energy).add(bubble.mul(.9)))

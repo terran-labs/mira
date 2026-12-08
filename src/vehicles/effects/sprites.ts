@@ -49,8 +49,14 @@ export type MarkAlpha = (u: N, v: N, tread: N, viewDist?: N) => N
  */
 export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
   const n = mx_fractal_noise_float(vec3(p.mul(2.1).add(seed.mul(41)), age.mul(.7)), octaves, 2, .5).toVar()
-  const r = (pLen ?? p.length()).add(n.mul(.38))
-  const body = invHermite(r, 0.12, 1 / 0.83)
+  const r = (pLen ?? p.length()).add(n.mul(.38)).toVar()
+  const body = Fn(() => {
+    const b = float(0).toVar()
+    If(r.lessThan(0.95), () => {
+      If(r.greaterThan(0.12), () => { b.assign(invHermite(r, 0.12, 1 / 0.83)) }).Else(() => { b.assign(1) })
+    })
+    return b
+  })()
   return { rgb: vec3(n.mul(.3).add(.88)), alpha: body.mul(n.mul(.5).add(.8).clamp(.35, 1.15)).mul(.31) }
 }
 
@@ -62,10 +68,20 @@ export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
 export function plasmaSprite(red: boolean): Sprite {
   return (p, seed, age, octaves, _life, pLen) => {
     if (pLen) {
-      const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
-      const heat = invHermite(pLen.add(n.mul(.32)), 0.05, 1 / 0.87).mul(n.mul(.35).add(1)).toVar()
-      const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
-      return { rgb: red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white), alpha: float(1) }
+      const rgb = Fn(() => {
+        const out = vec3(0, 0, 0).toVar()
+        const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
+        const pIn = pLen.add(n.mul(.32)).toVar()
+        If(pIn.lessThan(0.92), () => {
+          const hBase = float(1).toVar()
+          If(pIn.greaterThan(0.05), () => { hBase.assign(invHermite(pIn, 0.05, 1 / 0.87)) })
+          const heat = hBase.mul(n.mul(.35).add(1)).toVar()
+          const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
+          out.assign(red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white))
+        })
+        return out
+      })()
+      return { rgb, alpha: float(1) }
     }
     const rgb = Fn(() => {
       const out = vec3(0, 0, 0).toVar()
@@ -73,9 +89,14 @@ export function plasmaSprite(red: boolean): Sprite {
       // Outside |p| >= 1.24, |p| + n*0.32 >= 0.92 (since n >= -1) -> heat == 0; skip 3D FBM and sqrt.
       If(r2.lessThan(1.54), () => {
         const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
-        const heat = invHermite(r2.sqrt().add(n.mul(.32)), 0.05, 1 / 0.87).mul(n.mul(.35).add(1)).toVar()
-        const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
-        out.assign(red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white))
+        const pIn = r2.sqrt().add(n.mul(.32)).toVar()
+        If(pIn.lessThan(0.92), () => {
+          const hBase = float(1).toVar()
+          If(pIn.greaterThan(0.05), () => { hBase.assign(invHermite(pIn, 0.05, 1 / 0.87)) })
+          const heat = hBase.mul(n.mul(.35).add(1)).toVar()
+          const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
+          out.assign(red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white))
+        })
       })
       return out
     })()
@@ -90,11 +111,16 @@ export function plasmaSprite(red: boolean): Sprite {
  */
 export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
   if (pLen) {
-    const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
-    const r = pLen.add(n.mul(.22)).clamp(0, 1).toVar()
-    const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase.sqrt()), core = invHermite(r, 0, 1 / 0.35)
-    const rgb = mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6))
-    return { rgb, alpha: body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16) }
+    const out = Fn(() => {
+      const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
+      const r = pLen.add(n.mul(.22)).clamp(0, 1).toVar()
+      const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase.sqrt())
+      const core = float(0).toVar()
+      If(r.lessThan(0.35), () => { core.assign(invHermite(r, 0, 1 / 0.35)) })
+      const rgb = mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6))
+      return vec4(rgb, body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16))
+    })().toVar()
+    return { rgb: out.xyz, alpha: out.w }
   }
   const out = Fn(() => {
     const res = vec4(0, 0, 0, 0).toVar()
@@ -103,7 +129,9 @@ export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
     If(r2.lessThan(1.49), () => {
       const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
       const r = r2.sqrt().add(n.mul(.22)).clamp(0, 1).toVar()
-      const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase.sqrt()), core = invHermite(r, 0, 1 / 0.35)
+      const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase.sqrt())
+      const core = float(0).toVar()
+      If(r.lessThan(0.35), () => { core.assign(invHermite(r, 0, 1 / 0.35)) })
       const rgb = mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6))
       res.assign(vec4(rgb, body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16)))
     })
@@ -126,37 +154,53 @@ export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
 export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
   // The pattern gives way to a plain smear from 8 to 30 m away; reuse caller's view-distance varying when provided.
   const viewDist = distNode ?? positionView.length().toVarying('vMarkDist')
-  const near = invHermite(viewDist, 8, 1 / 22)
+  const near = Fn(() => {
+    const n = float(0).toVar()
+    If(viewDist.lessThan(30), () => {
+      If(viewDist.greaterThan(8), () => { n.assign(invHermite(viewDist, 8, 1 / 22)) }).Else(() => { n.assign(1) })
+    })
+    return n
+  })()
   const depth = tread.mul(near)
   const ribs = 6, lugs = 3
-  const fwU = fwidth(u).mul(ribs)
-  const fwV = fwidth(v).mul(lugs)
+  const fwU = fwidth(u).mul(ribs).toVar()
+  const fwV = fwidth(v).mul(lugs).toVar()
   const pattern = Fn(() => {
     const out = float(1).toVar()
     const d = depth.toVar()
     If(d.greaterThan(0.001), () => {
-      const ribFade = invHermite(fwU, 0.12, 1 / 0.23)
-      const ribDepth = d.mul(.16).mul(ribFade).toVar()
       const rib = float(1).toVar()
-      If(ribDepth.greaterThan(0.001), () => {
-        const wave = fract(u.mul(ribs)).sub(.5).abs().mul(2)
-        rib.assign(float(1).sub(ribDepth).add(hermite(wave, 0.15, 1 / 0.45).mul(ribDepth)))
+      If(fwU.lessThan(0.35), () => {
+        const ribFade = float(1).toVar()
+        If(fwU.greaterThan(0.12), () => { ribFade.assign(invHermite(fwU, 0.12, 1 / 0.23)) })
+        const ribDepth = d.mul(.16).mul(ribFade).toVar()
+        If(ribDepth.greaterThan(0.001), () => {
+          const wave = fract(u.mul(ribs)).sub(.5).abs().mul(2).toVar()
+          const wh = float(0).toVar()
+          If(wave.greaterThan(0.15), () => {
+            If(wave.lessThan(0.6), () => { wh.assign(hermite(wave, 0.15, 1 / 0.45)) }).Else(() => { wh.assign(1) })
+          })
+          rib.assign(float(1).sub(ribDepth).add(wh.mul(ribDepth)))
+        })
       })
       // Lug blocks: three chevrons to a quad, pointing along the mark. A whole number, so the
       // pattern runs on from one quad into the next.
-      const lugFade = invHermite(fwV, 0.12, 1 / 0.23)
-      const lugDepth = d.mul(.25).mul(lugFade).toVar()
       const lug = float(1).toVar()
-      If(lugDepth.greaterThan(0.001), () => {
-        const chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4))).toVar()
-        // Rise [0, 0.14] and fall [0.62, 0.78] never overlap; skip both Hermites on flat lug top [0.14, 0.62] and gap >= 0.78.
-        const chevronMask = float(0).toVar()
-        If(chevron.lessThan(0.78), () => {
-          chevronMask.assign(1)
-          If(chevron.lessThan(0.14), () => { chevronMask.assign(hermite(chevron, 0, 1 / 0.14)) })
-            .ElseIf(chevron.greaterThan(0.62), () => { chevronMask.assign(invHermite(chevron, 0.62, 1 / 0.16)) })
+      If(fwV.lessThan(0.35), () => {
+        const lugFade = float(1).toVar()
+        If(fwV.greaterThan(0.12), () => { lugFade.assign(invHermite(fwV, 0.12, 1 / 0.23)) })
+        const lugDepth = d.mul(.25).mul(lugFade).toVar()
+        If(lugDepth.greaterThan(0.001), () => {
+          const chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4))).toVar()
+          // Rise [0, 0.14] and fall [0.62, 0.78] never overlap; skip both Hermites on flat lug top [0.14, 0.62] and gap >= 0.78.
+          const chevronMask = float(0).toVar()
+          If(chevron.lessThan(0.78), () => {
+            chevronMask.assign(1)
+            If(chevron.lessThan(0.14), () => { chevronMask.assign(hermite(chevron, 0, 1 / 0.14)) })
+              .ElseIf(chevron.greaterThan(0.62), () => { chevronMask.assign(invHermite(chevron, 0.62, 1 / 0.16)) })
+          })
+          lug.assign(float(1).sub(lugDepth).add(chevronMask.mul(lugDepth)))
         })
-        lug.assign(float(1).sub(lugDepth).add(chevronMask.mul(lugDepth)))
       })
       out.assign(rib.mul(lug))
     })
