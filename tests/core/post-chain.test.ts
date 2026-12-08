@@ -87,6 +87,56 @@ describe('covered post graphs', () => {
     }
   })
 
+  it('uses the alternate scene target for every fleet pose and parks it once after the sweep', async () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const chain = new LivePostChain({ quality: { postTier: 'full', getQualityState: () => ({ level: 2 }) } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const draw = () => chain.render(renderer, scene, camera)
+    const pose = () => chain.drawCoveredVehicle(renderer, scene, camera)
+    const saved = P.postOn.value
+    try {
+      P.postOn.value = true
+      draw()
+      const live = chain['built']!
+      const targets: (THREE.RenderTarget | null)[] = []
+      vi.spyOn(renderer, 'render').mockImplementation(() => { targets.push(renderer.getRenderTarget()) })
+      const base: PostGraphPreset = { level: 2, tier: 'lite', shed: true, value: () => undefined }
+      let shrinkCount = 0
+      await expect(chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
+        expect(pose()).toBe(false)
+        draw()
+        const target = chain['warmGraph']!.scenePass.renderTarget
+        target.addEventListener('dispose', () => { if (target.width === 1 && target.height === 1) shrinkCount++ })
+        expect(target).not.toBe(live.scenePass.renderTarget)
+        for (let i = 0; i < 2; i++) {
+          expect(pose()).toBe(true)
+          expect(targets.at(-1)).toBe(target)
+          expect(target.width).toBeGreaterThan(1)
+        }
+        expect(shrinkCount).toBe(0)
+        throw new Error('entry cancelled')
+      } }, base)).rejects.toThrow('entry cancelled')
+      expect(shrinkCount).toBe(1)
+      expect(targets.at(-1)!.width).toBe(1)
+      expect(pipeline).toHaveBeenCalledTimes(2)
+      expect(chain.activeGraphKey).toBe(live.key)
+      expect(chain.vehicleWarmContext).toBe(live.scenePass)
+      const direct: PostGraphPreset = { level: 0, tier: 'off', value: () => undefined }
+      await chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
+        draw()
+        expect(pose()).toBe(true)
+        expect(targets.at(-1)).toBeNull()
+      } }, direct)
+      expect(chain.activeGraphKey).toBe(live.key)
+    } finally {
+      chain.dispose()
+      P.postOn.value = saved
+      pipeline.mockRestore()
+    }
+  })
+
   it('draws both underwater focus passes under the veil even when the camera is dry', () => {
     const previous = P.postUnderwaterFocus.value
     const chain = new LivePostChain({ quality: { postTier: 'lite' } }, { sunDirection: new THREE.Vector3(0, 1, 0) })

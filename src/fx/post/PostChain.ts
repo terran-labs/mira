@@ -283,6 +283,9 @@ export class PostChain {
   private warming = false
   private covered = false
   private warmPreset: PostGraphPreset | undefined
+  /** A successful full draw owns this destination until the current pose callback returns.
+   * Null is a direct canvas destination; undefined has not yet established a target. */
+  private warmGraph: Built | null | undefined
   private volumetricCloudsActive = false
   private coveredDraws = 0
   private activations = 0
@@ -453,22 +456,27 @@ export class PostChain {
   /** Draw selected geometry into its real targets. The previous covered world frame
    * established the graph and its lighting textures. Only geometry changes with the pose. */
   drawCoveredVehicle(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): boolean {
-    if (this.disposed || this.warming || this.drawingVehicle || (renderer as unknown as GuardedRenderer)._isDeviceLost ||
+    if (this.disposed || this.drawingVehicle || (renderer as unknown as GuardedRenderer)._isDeviceLost ||
         this.scope?.renderer !== renderer || this.scope.scene !== scene || this.scope.camera !== camera ||
         this.scope.backend !== renderer.backend || this.scope.device !== (renderer.backend as { device?: unknown } | undefined)?.device) return false
-    if (this.tier === 'off' && !this.drewGraph) {
-      renderer.render(scene, camera)
+    const graph = this.warming ? this.warmGraph : this.built
+    const clouds = this.volumetricCloudsActive
+    if (this.warming ? graph === null : this.tier === 'off' && !this.drewGraph) {
+      try {
+        this.setVolumetricCloudsActive(false)
+        renderer.render(scene, camera)
+      } finally { this.setVolumetricCloudsActive(clouds) }
       return true
     }
-    const graph = this.built
     const frame = (renderer as unknown as { _nodes?: { nodeFrame?: THREE.NodeFrame } })._nodes?.nodeFrame
-    if (!graph || !this.drewGraph || !frame) return false
+    if (!graph || (!this.warming && !this.drewGraph) || !frame) return false
     const saved = THREE.RendererUtils.saveRendererState(renderer)
     const { lighting, contextNode } = renderer
     const { name, overrideMaterial } = scene
     const layerMask = camera.layers.mask, xr = renderer.xr.enabled, frameRenderer = frame.renderer
     this.drawingVehicle = true
     try {
+      this.setVolumetricCloudsActive(graph.clouds)
       // Mirror RenderPipeline.render's linear working space. PassNode applies its
       // own MRT, lighting, cached shader context and opaque/transparent ordering.
       renderer.toneMapping = THREE.NoToneMapping
@@ -490,6 +498,7 @@ export class PostChain {
       throw error
     } finally {
       this.drawingVehicle = false
+      this.setVolumetricCloudsActive(clouds)
       frame.renderer = frameRenderer
       renderer.toneMapping = saved.toneMapping
       renderer.outputColorSpace = saved.outputColorSpace
@@ -569,7 +578,11 @@ export class PostChain {
       await warm.yieldFrame('Preparing post effects')
       if (this.disposed || this.generation !== generation) return
       this.warmPreset = preset
-      warm.draw()
+      const drewLive = this.drewGraph
+      try { warm.draw() } finally {
+        this.finishWarmGraph()
+        this.drewGraph = drewLive
+      }
     } finally {
       this.warmPreset = undefined
       this.warming = false
@@ -975,11 +988,13 @@ export class PostChain {
     const clouds = this.volumetricCloudsActive
     const tier = this.coveredTier(preset)
     if (tier === 'off') {
+      this.finishWarmGraph()
       this.rememberPreset(preset.level, 'off')
       try {
         this.setVolumetricCloudsActive(false)
         renderer.render(scene, camera)
         this.coveredDraws++
+        this.warmGraph = null
       } finally {
         this.setVolumetricCloudsActive(clouds)
       }
@@ -987,10 +1002,11 @@ export class PostChain {
     }
 
     const spec = this.describeGraph(renderer, scene, tier, preset)
+    if (this.warmGraph && this.warmGraph.key !== spec.key) this.finishWarmGraph()
     this.rememberPreset(preset.level, spec.key, preset.shed)
     this.pruneStandby()
     const active = this.built?.key === spec.key
-    let graph = active ? this.built! : this.standby.get(spec.key)
+    let graph = active ? this.built! : this.warmGraph ?? this.standby.get(spec.key)
     if (graph && this.needsCoveredGlass(graph, spec)) {
       const previous = graph
       graph = this.build(renderer, scene, camera, spec)
@@ -1001,6 +1017,7 @@ export class PostChain {
       this.makeStandbyRoom()
       graph = this.build(renderer, scene, camera, spec)
     }
+    if (!active) this.standby.delete(graph.key)
     const perspective = camera as THREE.PerspectiveCamera
     const cameraView = graph.temporalNode ? {
       aspect: perspective.aspect,
@@ -1048,16 +1065,22 @@ export class PostChain {
       if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
       if (graph.focusHorizontal) graph.focusHorizontal.autoUpdate = horizontalUpdate
       if (graph.focusTex) { graph.focusTex.autoUpdate = focusUpdate; this.u.focus.value = focusStrength }
-      if (active) {
-        // A same-graph draw can contain parked actors. Discard its history before gameplay.
-        this.resetHistory(graph)
-      } else if (drew && this.isNeighborKey(graph.key)) {
-        this.park(graph)
-      } else {
-        this.standby.delete(graph.key)
-        this.disposeGraph(graph)
+      if (drew) this.warmGraph = graph
+      else {
+        this.warmGraph = undefined
+        if (active) this.resetHistory(graph)
+        else this.disposeGraph(graph)
       }
     }
+  }
+
+  private finishWarmGraph(): void {
+    const graph = this.warmGraph
+    this.warmGraph = undefined
+    if (!graph) return
+    if (graph === this.built) this.resetHistory(graph)
+    else if (this.isNeighborKey(graph.key)) this.park(graph)
+    else this.disposeGraph(graph)
   }
 
   private coveredTier(preset: PostGraphPreset): PostTier {
