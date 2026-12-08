@@ -16,7 +16,7 @@ export type Contour = P[]
 const sub = (a: P, b: P): P => [a[0] - b[0], a[1] - b[1]]
 const add = (a: P, b: P): P => [a[0] + b[0], a[1] + b[1]]
 const mul = (a: P, k: number): P => [a[0] * k, a[1] * k]
-const len = (a: P) => Math.hypot(a[0], a[1])
+const len = (a: P) => Math.sqrt(a[0] * a[0] + a[1] * a[1])
 const unit = (a: P): P => mul(a, 1 / (len(a) || 1))
 
 /** Segments per full turn when an arc is flattened: fine enough to stay smooth at 4K. */

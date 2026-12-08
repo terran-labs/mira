@@ -65,7 +65,8 @@ export function wordmarkContours(d = WORDMARK_PATH): Contour[] {
     const points = loop.map(([x, y]): Point => [(x - WORDMARK_WIDTH / 2) / WORDMARK_HEIGHT, (WORDMARK_HEIGHT / 2 - y) / WORDMARK_HEIGHT])
     // Drop a repeated last point, which would make a zero-length edge.
     const [a, b] = [points[0], points[points.length - 1]]
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-9) points.pop()
+    const abx = a[0] - b[0], aby = a[1] - b[1]
+    if (abx * abx + aby * aby < 1e-18) points.pop()
     return points
   })
   const contours: Contour[] = loops.map(points => ({ points, area: signedArea(points), depth: 0, parent: -1 }))
@@ -99,8 +100,8 @@ function edgeNormals(contour: Contour): Point[] {
   // Anticlockwise loops have their inside on the left. For holes the filled side is outside.
   const sign = (contour.area > 0 ? 1 : -1) * (contour.depth % 2 === 0 ? 1 : -1)
   return contour.points.map((p, i) => {
-    const q = contour.points[(i + 1) % contour.points.length], dx = q[0] - p[0], dy = q[1] - p[1], length = Math.hypot(dx, dy) || 1
-    return [sign * dy / length, -sign * dx / length]
+    const q = contour.points[(i + 1) % contour.points.length], dx = q[0] - p[0], dy = q[1] - p[1], invLen = 1 / (Math.sqrt(dx * dx + dy * dy) || 1)
+    return [sign * dy * invLen, -sign * dx * invLen]
   })
 }
 
@@ -130,8 +131,8 @@ export function buildGlowBand(contours = wordmarkContours()): GlowBand {
     let length = 0
     for (let i = 0; i < count; i++) {
       along[i] = length
-      const q = points[(i + 1) % count]
-      length += Math.hypot(q[0] - points[i][0], q[1] - points[i][1])
+      const q = points[(i + 1) % count], edx = q[0] - points[i][0], edy = q[1] - points[i][1]
+      length += Math.sqrt(edx * edx + edy * edy)
     }
     const invLen = 1 / length
     for (let i = 0; i < count; i++) {
@@ -197,7 +198,7 @@ export function sampleOutline(count: number, seed = 1, contours = wordmarkContou
   for (const contour of contours) {
     const normals = edgeNormals(contour)
     for (const [i, p] of contour.points.entries()) {
-      const q = contour.points[(i + 1) % contour.points.length], length = Math.hypot(q[0] - p[0], q[1] - p[1])
+      const q = contour.points[(i + 1) % contour.points.length], edx = q[0] - p[0], edy = q[1] - p[1], length = Math.sqrt(edx * edx + edy * edy)
       edges.push({ p, q, n: normals[i], start: total, length }); total += length
     }
   }

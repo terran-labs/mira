@@ -153,7 +153,7 @@ function forStroke(s: Stroke, grow: number, use: (box: [number, number, number, 
   // A flat end is a plane across the stroke: round joins near it must not poke past it.
   const plane = (end: P, toward: P, reach: number) => {
     const ex = end[0], ey = end[1]
-    const dx = toward[0] - ex, dy = toward[1] - ey, invL = 1 / (Math.hypot(dx, dy) || 1)
+    const dx = toward[0] - ex, dy = toward[1] - ey, invL = 1 / (Math.sqrt(dx * dx + dy * dy) || 1)
     const reachSq = reach * reach
     return (x: number, y: number) => {
       const rx = x - ex, ry = y - ey
@@ -169,7 +169,7 @@ function forStroke(s: Stroke, grow: number, use: (box: [number, number, number, 
   for (let i = 0; i < n - 1; i++) {
     const a = s.points[i], b = s.points[i + 1], h0 = w(i), h1 = w(i + 1), m = Math.max(h0, h1)
     const buttA = i === 0 && s.start === 'butt', buttB = i === n - 2 && s.end === 'butt'
-    const ax = a[0], ay = a[1], dx = b[0] - ax, dy = b[1] - ay, L = Math.hypot(dx, dy) || 1e-9, invL = 1 / L, ux = dx * invL, uy = dy * invL
+    const ax = a[0], ay = a[1], dx = b[0] - ax, dy = b[1] - ay, L = Math.sqrt(dx * dx + dy * dy) || 1e-9, invL = 1 / L, ux = dx * invL, uy = dy * invL
     const dhInvL = (h1 - h0) * invL
     use([Math.min(ax, b[0]) - m, Math.min(ay, b[1]) - m, Math.max(ax, b[0]) + m, Math.max(ay, b[1]) + m], (x, y) => {
       const px = x - ax, py = y - ay, u = px * ux + py * uy, v = Math.abs(-px * uy + py * ux)
@@ -199,7 +199,7 @@ function simplifyLoop(loop: P[], tol: number): P[] {
 function simplify(points: P[], tol: number): P[] {
   if (points.length < 3) return points
   const a = points[0], b = points[points.length - 1]
-  const ax = a[0], ay = a[1], dx = b[0] - ax, dy = b[1] - ay, L = Math.hypot(dx, dy) || 1e-9
+  const ax = a[0], ay = a[1], dx = b[0] - ax, dy = b[1] - ay, L = Math.sqrt(dx * dx + dy * dy) || 1e-9
   let index = 0, best = 0
   if (L < 1e-6) {
     let bestSq = 0

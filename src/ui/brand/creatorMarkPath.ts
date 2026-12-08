@@ -40,15 +40,17 @@ const STAR_POINTS: [number, number][] = [...ICON_STAR.matchAll(/[ML]([\d.-]+) ([
 
 /** Distance from (x, y) to the star's outline, 0 inside it. */
 function starDistance(x: number, y: number): number {
-  let inside = false, best = Infinity
+  let inside = false, bestSq = Infinity
   for (let i = 0, j = STAR_POINTS.length - 1; i < STAR_POINTS.length; j = i++) {
     const [ax, ay] = STAR_POINTS[j], [bx, by] = STAR_POINTS[i]
     if ((by > y) !== (ay > y) && x < ((ax - bx) * (y - by)) / (ay - by) + bx) inside = !inside
     const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy
     const t = len ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len)) : 0
-    best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy))
+    const px = x - ax - t * dx, py = y - ay - t * dy
+    const dSq = px * px + py * py
+    if (dSq < bestSq) bestSq = dSq
   }
-  return inside ? 0 : best
+  return inside ? 0 : Math.sqrt(bestSq)
 }
 const WORLDS = { right: [185.3, 98.7, 11], top: [157.1, 56, 9], left: [46.4, 134.7, 8] } as const
 const KINDS: Record<CreatorMarkKind, { rings: [number, number][]; worlds: (keyof typeof WORLDS)[] }> = {
@@ -74,6 +76,8 @@ export function creatorMarkShape(kind: CreatorMarkKind = CREATOR_MARK, clearance
   const clearStroke = CREATOR_MARK_STROKE_PX * (128 / (clearanceAtPx * 1.15))
   // A world never shrinks below a dot that reads at the smallest size.
   const worlds = spec.worlds.map((w) => { const [x, y, r] = WORLDS[w]; return [x, y, Math.max(r, 1.6 * UNITS_PER_PX)] as const })
+  const cosTilt = Math.cos(TILT), sinTilt = Math.sin(TILT)
+  const clear = stroke * 0.5 + clearStroke * CREATOR_MARK_CLEARANCE
   let orbits = ''
   for (const [a, b] of spec.rings) {
     let run: string[] = [], length = 0, last: [number, number] | null = null
@@ -85,16 +89,15 @@ export function creatorMarkShape(kind: CreatorMarkKind = CREATOR_MARK, clearance
     for (let i = 0; i <= 720; i++) {
       const t = (i / 720) * Math.PI * 2
       const ex = a * Math.cos(t), ey = b * Math.sin(t)
-      const x = CENTRE[0] + ex * Math.cos(TILT) - ey * Math.sin(TILT)
-      const y = CENTRE[1] + ex * Math.sin(TILT) + ey * Math.cos(TILT)
+      const x = CENTRE[0] + ex * cosTilt - ey * sinTilt
+      const y = CENTRE[1] + ex * sinTilt + ey * cosTilt
       // Cut wherever the orbit would touch the star or a world, leaving the round cap (half a
       // stroke) plus CREATOR_MARK_CLEARANCE strokes of empty space. The orbits never move.
-      const clear = stroke * 0.5 + clearStroke * CREATOR_MARK_CLEARANCE
       const atStar = starDistance(x, y) < clear
-      const atWorld = worlds.some(([wx, wy, wr]) => Math.hypot(x - wx, y - wy) < wr + clear)
+      const atWorld = worlds.some(([wx, wy, wr]) => { const dx = x - wx, dy = y - wy, lim = wr + clear; return dx * dx + dy * dy < lim * lim })
       if (atStar || atWorld) flush()
       else {
-        if (last) length += Math.hypot(x - last[0], y - last[1])
+        if (last) { const dx = x - last[0], dy = y - last[1]; length += Math.sqrt(dx * dx + dy * dy) }
         last = [x, y]; run.push(`${r2(x)} ${r2(y)}`)
       }
     }

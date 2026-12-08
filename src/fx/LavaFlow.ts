@@ -19,7 +19,7 @@ export function traceDownhill(terrain: Ground, start: { x: number; z: number }, 
     if (h <= stopHeight) break
     const dx = terrain.heightAt(Math.max(-half, x - e), z) - terrain.heightAt(Math.min(half, x + e), z)
     const dz = terrain.heightAt(x, Math.max(-half, z - e)) - terrain.heightAt(x, Math.min(half, z + e))
-    const length = Math.hypot(dx, dz)
+    const length = Math.sqrt(dx * dx + dz * dz)
     if (length < 1e-8) break
     const invLen = 1 / length
     const ux = dx * invLen, uz = dz * invLen
@@ -49,8 +49,8 @@ export function buildRibbonGeometry(terrain: Ground, path: readonly { x: number;
     const previous = path[i > 0 ? i - 1 : 0]
     const next = path[i + 1 < n ? i + 1 : n - 1]
     const dx = next.x - previous.x, dz = next.z - previous.z
-    const length = Math.hypot(dx, dz) || 1
-    if (i > 0) distance += Math.hypot(p.x - previous.x, p.z - previous.z)
+    const length = Math.sqrt(dx * dx + dz * dz) || 1
+    if (i > 0) { const sdx = p.x - previous.x, sdz = p.z - previous.z; distance += Math.sqrt(sdx * sdx + sdz * sdz) }
     const scale = halfW / length
     const ox = -dz * scale, oz = dx * scale
     const lx = p.x - ox, lz = p.z - oz
