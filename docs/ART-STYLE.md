@@ -168,6 +168,15 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - With the switch on, land above a bank takes the mist its sight line crosses, as the sky beside it does. The rule that fades a surface standing above the banks out of them is off: with it, a peak stood dark against the misty sky round it (Alpine and Volcanic at night, Chrome, 7 December 2026).
 - Land, sea, vehicles and everything transparent keep the fog their own materials draw, which is the same function. Moving them onto the pass waits for the froxel volume of phase 2 (`#403`), because a pass knows only the depth behind a transparent thing.
 
+**Headlights are light in the mist (owner, 6 December 2026, `#403` stage 2a; beta preview `post.froxelFog`, Cinematic and Ultra).** The owner approved a froxel volume as the second phase of the unified fog. Its first stage draws what the march below cannot: a lamp's light scattered in the air it shines through, in three dimensions (`src/fx/post/froxelFog.ts`).
+
+- A beam is bright where the mist is thick (a fog bank, valley mist, the night's haze), thin in clear air and gone in none. Mist between the eye and the beam dims it.
+- It is brightest looking back along it toward the lamp, and it thins as the beam widens.
+- The simulated cones (the owner's choice of 18 November 2026, `src/vehicles/effects/cones.ts`) go dark while the volume draws the beams, so a beam is never drawn twice. Below Cinematic, and with the switch off, the cones are as shipped.
+- A swinging beam leaves no trail: the volume's blend with its last frame is let go where the light changed.
+- The volume ends 600 m from the camera and fades out over its last fifth.
+- The sun's shafts stay with the march below, transparent things do not read the volume, and the scene's fog stays in its materials. Those are stage 2b.
+
 **The air carries the sun's light (owner decision, 5 December 2026, `#328`; `post.volumetricFog`, Cinematic and Ultra).** The owner chose a sub-resolution march through the sun's shadows, filtered and brought to full resolution depth-aware, over a froxel grid. With the setting enabled (`src/fx/post/volumetricFog.ts`):
 
 - Haze and mist in shadow are dark, and in sunlight bright. The scene's haze and fog banks are drawn as if nothing shaded the air; this pass takes the sun's light back out of the part a ridge, an arch or a monolith shades, so the shadow shows as a shaft through the haze and the gaps beside it carry light. The shaft starts at the thing that casts it.

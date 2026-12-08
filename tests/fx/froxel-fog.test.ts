@@ -1,0 +1,195 @@
+/**
+ * The froxel volume (issue 403, stage 2a), what must stay true:
+ *
+ *  - A distance maps to one place in the volume and back, and a lookup never reads the slice in
+ *    the next tile of the atlas: either would draw one depth's light at another.
+ *  - A lamp lights only the air in its beam, by a bounded share, and the nearest lamps are the
+ *    ones kept. A list nobody refreshed lights nothing: a beam never lingers after its vehicle.
+ *  - A swinging beam lets its history go, and a cell with no history takes the new frame whole.
+ *  - The volume fades out before its far end, so nothing steps where it hands over.
+ *  - Levels below Cinematic do not build it, and production ships it off.
+ */
+import { describe, expect, it } from 'vitest'
+import { LEVELS, presetFor, type QualityLevel } from '../../src/core/quality'
+import {
+  FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_NEAR, atlasCell, atlasUv, froxelBlend, froxelCoordinate, froxelDistance,
+  froxelFade, froxelGrid, lampShare, sliceSpan, type FroxelLamp,
+} from '../../src/fx/post/froxelGrid'
+import { addFroxelLamp, beginFroxelLamps, froxelLampsNow } from '../../src/fx/post/froxelLamps'
+import * as P from '../../src/fx/post/params'
+
+describe('the grid', () => {
+  it('is none at 0 and the two sizes the levels use', () => {
+    expect(froxelGrid(0)).toBeNull()
+    expect(froxelGrid(Number.NaN)).toBeNull()
+    expect(froxelGrid(-8)).toBeNull()
+    expect(froxelGrid(48)).toMatchObject({ width: 96, height: 54, slices: 48, tilesX: 8, tilesY: 6, atlasWidth: 768, atlasHeight: 324 })
+    expect(froxelGrid(64)).toMatchObject({ width: 128, height: 72, slices: 64, tilesX: 8, tilesY: 8, atlasWidth: 1024, atlasHeight: 576 })
+    // Anything else is bounded: never a volume too big to afford.
+    for (const n of [1, 7, 20, 63, 100, 1e9]) {
+      const g = froxelGrid(n)!
+      expect(g.slices).toBeGreaterThanOrEqual(16)
+      expect(g.slices).toBeLessThanOrEqual(64)
+      expect(g.tilesX * g.tilesY).toBeGreaterThanOrEqual(g.slices)
+    }
+  })
+
+  it('maps a distance to a depth coordinate and back', () => {
+    expect(froxelDistance(0)).toBeCloseTo(FROXEL_NEAR, 9)
+    expect(froxelDistance(1)).toBeCloseTo(FROXEL_FAR, 6)
+    for (const d of [0.7, 1, 3, 12, 80, 300, 599]) expect(froxelDistance(froxelCoordinate(d))).toBeCloseTo(d, 6)
+    // Outside the volume it clamps to its ends, and never returns anything not finite.
+    expect(froxelCoordinate(0)).toBe(0)
+    expect(froxelCoordinate(-5)).toBe(0)
+    expect(froxelCoordinate(Number.NaN)).toBe(0)
+    expect(froxelCoordinate(1e9)).toBe(1)
+  })
+
+  it('has short slabs by the camera and long ones far off, end to end with no gap', () => {
+    const g = froxelGrid(48)!
+    let end = FROXEL_NEAR
+    for (let k = 0; k < g.slices; k++) {
+      const span = sliceSpan(g, k)
+      expect(span.near).toBeCloseTo(end, 6)
+      expect(span.far).toBeGreaterThan(span.near)
+      end = span.far
+    }
+    expect(end).toBeCloseTo(FROXEL_FAR, 4)
+    // A headlight's beam is about a metre wide near the vehicle: the first slabs are shorter than that.
+    expect(sliceSpan(g, 0).far - sliceSpan(g, 0).near).toBeLessThan(0.2)
+    expect(sliceSpan(g, 20).far - sliceSpan(g, 20).near).toBeLessThan(2)
+  })
+
+  it('never reads across a tile\'s border, and finds its cell again', () => {
+    for (const n of [48, 64]) {
+      const g = froxelGrid(n)!
+      for (let k = 0; k < g.slices; k += 5) for (const [u, v] of [[0, 0], [1, 1], [0.5, 0.5], [-3, 7], [0.999, 0.001]]) {
+        const at = atlasUv(g, u, v, k)
+        const tx = k % g.tilesX, ty = Math.floor(k / g.tilesX)
+        // Half a texel inside the tile on every side: a bilinear read touches no other slice.
+        expect(at.x * g.atlasWidth).toBeGreaterThanOrEqual(tx * g.width + 0.5 - 1e-9)
+        expect(at.x * g.atlasWidth).toBeLessThanOrEqual((tx + 1) * g.width - 0.5 + 1e-9)
+        expect(at.y * g.atlasHeight).toBeGreaterThanOrEqual(ty * g.height + 0.5 - 1e-9)
+        expect(at.y * g.atlasHeight).toBeLessThanOrEqual((ty + 1) * g.height - 0.5 + 1e-9)
+        expect(atlasCell(g, at.x, at.y).slice).toBe(k)
+      }
+      // A slice past either end reads the end slice, not a tile that is not there.
+      expect(atlasCell(g, atlasUv(g, 0.5, 0.5, -4).x, atlasUv(g, 0.5, 0.5, -4).y).slice).toBe(0)
+      expect(atlasCell(g, atlasUv(g, 0.5, 0.5, 999).x, atlasUv(g, 0.5, 0.5, 999).y).slice).toBe(g.slices - 1)
+    }
+  })
+})
+
+describe('the handover at the volume\'s far end', () => {
+  it('is whole through most of the volume and nothing at its end, with no step', () => {
+    expect(froxelFade(0)).toBe(1)
+    expect(froxelFade(FROXEL_FAR * (1 - FROXEL_HANDOFF))).toBe(1)
+    expect(froxelFade(FROXEL_FAR)).toBe(0)
+    expect(froxelFade(1e9)).toBe(0)
+    let previous = 1
+    for (let d = 0; d <= FROXEL_FAR + 20; d += 1) {
+      const f = froxelFade(d)
+      expect(f).toBeLessThanOrEqual(previous)
+      expect(previous - f).toBeLessThan(0.02)
+      previous = f
+    }
+  })
+})
+
+describe('the blend with the last frame', () => {
+  it('is the steady blend in still air and the whole new frame where there is no history', () => {
+    expect(froxelBlend(0.5, 0.5, 0.5, 0)).toBe(FROXEL_BLEND)
+    for (const [u, v, s] of [[-0.1, 0.5, 0.5], [0.5, 1.2, 0.5], [0.5, 0.5, -0.01], [0.5, 0.5, 1.01], [Number.NaN, 0.5, 0.5]]) expect(froxelBlend(u, v, s, 0)).toBe(1)
+  })
+
+  it('lets the history go as the light changes: a swinging beam leaves no trail', () => {
+    let previous = froxelBlend(0.5, 0.5, 0.5, 0)
+    for (let c = 0.05; c <= 1.0001; c += 0.05) {
+      const now = froxelBlend(0.5, 0.5, 0.5, c)
+      expect(now).toBeGreaterThanOrEqual(previous)
+      previous = now
+    }
+    // A beam that left a cell (all its light gone) is gone from it in one frame, and one that arrived is there in one.
+    expect(froxelBlend(0.5, 0.5, 0.5, 1)).toBe(1)
+    expect(froxelBlend(0.5, 0.5, 0.5, 5)).toBe(1)
+    expect(froxelBlend(0.5, 0.5, 0.5, Number.NaN)).toBe(1)
+    // A small flicker of the moving sample keeps most of the history.
+    expect(froxelBlend(0.5, 0.5, 0.5, 0.2)).toBeLessThan(0.2)
+  })
+})
+
+describe('a lamp in the volume', () => {
+  const lamp: FroxelLamp = { x: 10, y: 2, z: -5, dx: 1, dy: 0, dz: 0, reach: 18, slope: 0.25, r: 1, g: 0.9, b: 0.8 }
+
+  it('lights its beam and nothing else', () => {
+    expect(lampShare(lamp, 10.5, 2, -5)).toBeGreaterThan(0.5)
+    // Behind it, past its reach, and well outside the cone: nothing.
+    expect(lampShare(lamp, 9, 2, -5)).toBe(0)
+    expect(lampShare(lamp, 10 + 18.01, 2, -5)).toBe(0)
+    expect(lampShare(lamp, 15, 2 + 5, -5)).toBe(0)
+    expect(lampShare(lamp, 15, 2, -5 - 5)).toBe(0)
+  })
+
+  it('is brightest on its axis and dims along and across the beam', () => {
+    let previous = 1
+    for (let along = 0.2; along < 18; along += 0.4) {
+      const onAxis = lampShare(lamp, 10 + along, 2, -5)
+      expect(onAxis, `along ${along}`).toBeLessThanOrEqual(previous + 1e-12)
+      previous = onAxis
+      const radius = along * lamp.slope
+      expect(lampShare(lamp, 10 + along, 2 + radius * 0.5, -5)).toBeLessThanOrEqual(onAxis)
+      expect(lampShare(lamp, 10 + along, 2 + radius * 0.5, -5)).toBeGreaterThan(0)
+    }
+  })
+
+  it('is bounded and finite whatever it is given', () => {
+    const broken: FroxelLamp[] = [
+      { ...lamp, reach: 0 }, { ...lamp, reach: -3 }, { ...lamp, slope: 0 }, { ...lamp, slope: 1e9 },
+      { ...lamp, reach: Number.NaN }, { ...lamp, dx: Number.NaN }, { ...lamp, x: Number.POSITIVE_INFINITY },
+    ]
+    for (const l of [lamp, ...broken]) for (const p of [[10, 2, -5], [11, 2, -5], [1e6, -1e6, 3], [Number.NaN, 2, -5]]) {
+      const share = lampShare(l, p[0], p[1], p[2])
+      expect(Number.isFinite(share)).toBe(true)
+      expect(share).toBeGreaterThanOrEqual(0)
+      expect(share).toBeLessThanOrEqual(1)
+    }
+  })
+})
+
+describe('the lamps kept for the volume', () => {
+  it('are the nearest to the camera, and dark or broken ones are left out', () => {
+    beginFroxelLamps(0, 0, 0)
+    for (let i = 0; i < FROXEL_LAMPS + 6; i++) addFroxelLamp(100 - i * 5, 0, 0, 1, 0, 0, 18, 0.2, 1, 1, 1)
+    addFroxelLamp(1, 0, 0, 1, 0, 0, 18, 0.2, 0, 0, 0)
+    addFroxelLamp(1, 0, 0, 1, 0, 0, 0, 0.2, 1, 1, 1)
+    addFroxelLamp(Number.NaN, 0, 0, 1, 0, 0, 18, 0.2, 1, 1, 1)
+    const { lamps, count } = froxelLampsNow()
+    expect(count).toBe(FROXEL_LAMPS)
+    const kept = lamps.slice(0, count).map(l => l.x).sort((a, b) => a - b)
+    // The 14 were at 100, 95, ... 35: the nearest eight are 35 to 70.
+    expect(kept).toEqual([35, 40, 45, 50, 55, 60, 65, 70])
+  })
+
+  it('a list nobody refreshed lights nothing', () => {
+    beginFroxelLamps(0, 0, 0)
+    addFroxelLamp(5, 0, 0, 1, 0, 0, 18, 0.2, 1, 1, 1)
+    expect(froxelLampsNow().count).toBe(1)
+    // The next frame no vehicle drew: the same list is stale.
+    expect(froxelLampsNow().count).toBe(0)
+    beginFroxelLamps(0, 0, 0)
+    expect(froxelLampsNow().count).toBe(0)
+  })
+})
+
+describe('which levels build it', () => {
+  it('none below Cinematic, and production ships it off', () => {
+    const levels = LEVELS.map((_, i) => i as QualityLevel)
+    for (const level of levels) {
+      const slices = Number(presetFor(level)['post.froxelSlices'])
+      if (LEVELS[level].name === 'Cinematic' || LEVELS[level].name === 'Ultra') expect(froxelGrid(slices)).not.toBeNull()
+      else expect(froxelGrid(slices), LEVELS[level].name).toBeNull()
+    }
+    expect(P.postFroxelFog.def.default).toBe(0)
+    expect(P.postFroxelFog.def.betaDefault).toBe(1)
+  })
+})

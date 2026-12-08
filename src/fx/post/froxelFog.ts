@@ -1,0 +1,353 @@
+/**
+ * The froxel volume (issue 403, stage 2a): the air from the camera out to 600 m as a grid of
+ * cells of the view, lit where a lamp shines into it.
+ *
+ * What it adds to the picture: a vehicle's headlights scattering in the mist they shine
+ * through, in three dimensions. The beam is bright where the mist is thick (a fog bank, valley
+ * mist, the night's haze), thin in clear air and gone in none; it is cut off by nothing but
+ * its own reach; and mist between the eye and the beam dims it. Until now a beam in mist was a
+ * simulated cone on the lamp (vehicles/effects/cones.ts, the owner's choice of 18 November
+ * 2026). With the volume on, the cones go dark and the volume draws the beams.
+ *
+ * How:
+ *  - INJECT. One full-screen draw into a 2D atlas of the volume's slices (froxelGrid.ts). Each
+ *    texel is a cell: its place in the world, the mist there by the profiles the scene's fog
+ *    integrates (the height haze and the fog banks, fog.ts and fogMap.ts), and the lamps'
+ *    light scattered toward the eye by a forward phase. The sample point inside each cell
+ *    moves from frame to frame, and the cell is blended with where it was in the last frame's
+ *    volume (the temporal reprojection): the blend hides the moving sample, and is let go
+ *    where the light changed, so a swinging beam leaves no trail.
+ *  - INTEGRATE. One draw into a second atlas: each cell holds the light gathered along the
+ *    sight line from the camera to its far face, each slab's light dimmed by the mist in front.
+ *  - LOOK UP. The post chain reads the second atlas at each pixel's distance and adds the
+ *    light, faded to nothing over the last fifth of the volume's depth.
+ *
+ * What is not here (stage 2b, issue 403 stays open): the sun's shafts stay with the march
+ * (volumetricFog.ts), transparent things do not read the volume, and the scene's own fog
+ * stays in its materials. The volume adds light only; it hides nothing.
+ *
+ * Costs: two small draws a frame and two half-float atlases (three targets with the history).
+ * Off (post.froxelFog 0, or a level whose post.froxelSlices is 0) nothing is built or drawn.
+ * With no lamp lit the two draws are skipped and the lookup is one uniform test a pixel.
+ */
+import {
+  ClampToEdgeWrapping, HalfFloatType, LinearFilter, Matrix4, Node, NodeMaterial, NodeUpdateType, QuadMesh, RenderTarget, RendererUtils,
+  Vector3, Vector4, type Camera, type Texture, type WebGPURenderer,
+} from 'three/webgpu'
+import {
+  Break, Fn, If, Loop, acos, clamp, dot, exp, float, floor, fract, getViewPosition, int, inverseSqrt, log, max, min, mix, texture,
+  uniform, uniformArray, uv, vec2, vec3, vec4,
+} from 'three/tsl'
+import { curveFactor } from '../../world/curve'
+import { hazeNow } from '../../world/weather/fog'
+import type { FogBanksInput } from '../../world/weather/fog'
+import { fogValleyFalloff } from '../../../shared/previewParams'
+import { FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_NEAR, LAMP_ROOT, LAMP_SPREAD_KEEP, type FroxelGrid } from './froxelGrid'
+import { froxelLampsNow, setFroxelLampsActive } from './froxelLamps'
+import { postFroxelLampGain, postFroxelLampForward } from './params'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+const LOG_SPAN = Math.log(FROXEL_FAR / FROXEL_NEAR)
+/** Where in a cell the sample is taken, frame after frame: a low-discrepancy walk through its depth. */
+const JITTER = [0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875, 0.0625]
+
+const _quad = /*@__PURE__*/ new QuadMesh(new NodeMaterial())
+let _rendererState: unknown
+
+export class FroxelFogNode extends Node {
+  static get type(): string { return 'FroxelFogNode' }
+  readonly isFroxelFogNode = true
+  readonly updateBeforeType = NodeUpdateType.FRAME
+
+  private readonly targets: [RenderTarget, RenderTarget]
+  private readonly gathered: RenderTarget
+  private read = 0
+  private valid = false
+  private frame = 0
+  private lit = false
+
+  private readonly injectMaterial = new NodeMaterial()
+  private readonly gatherMaterial = new NodeMaterial()
+  private readonly historyNode: N
+  private readonly injectedNode: N
+  private readonly outNode: N
+
+  private readonly u = {
+    projInv: uniform(new Matrix4()), camWorld: uniform(new Matrix4()), camPos: uniform(new Vector3()),
+    /** Clip from world, for the last frame's camera: where a cell was. */
+    prevClipFromWorld: uniform(new Matrix4()), prevViewFromWorld: uniform(new Matrix4()),
+    hasHistory: uniform(0), jitter: uniform(0.5),
+    haze: uniform(new Vector4(0, 1 / 70, 0, 0)), // density, 1 / height, sea, valley slope
+    curve: uniform(new Vector4(0, 1e6, 0, 0)), // 1 / R, R
+    gain: uniform(1), forward: uniform(0.5),
+    lampCount: uniform(0),
+  }
+  private readonly lampPlace = Array.from({ length: FROXEL_LAMPS }, () => new Vector4())
+  private readonly lampAim = Array.from({ length: FROXEL_LAMPS }, () => new Vector4(0, 0, 1, 0))
+  private readonly lampLight = Array.from({ length: FROXEL_LAMPS }, () => new Vector4())
+  private readonly lampPlaceU: N = uniformArray(this.lampPlace, 'vec4')
+  private readonly lampAimU: N = uniformArray(this.lampAim, 'vec4')
+  private readonly lampLightU: N = uniformArray(this.lampLight, 'vec4')
+  /** 1 while there is light in the volume to look up. */
+  readonly active = uniform(0)
+  /** For tools and checks: lamps lit this frame, draws made so far, and the first lamp's place and light. */
+  readonly stats = { lamps: 0, draws: 0, first: [0, 0, 0, 0, 0, 0, 0] }
+
+  private readonly hazeState = { density: 0, height: 70, sea: 0 }
+  private readonly prevView = new Matrix4()
+  private readonly prevProj = new Matrix4()
+
+  constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined) {
+    super('float')
+    const opts = { depthBuffer: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping }
+    const a = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts), b = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
+    this.gathered = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
+    a.texture.name = 'Froxel light and mist A'; b.texture.name = 'Froxel light and mist B'
+    this.gathered.texture.name = 'Froxel light gathered along the view'
+    this.targets = [a, b]
+    this.historyNode = texture(a.texture)
+    this.injectedNode = texture(b.texture)
+    this.outNode = texture(this.gathered.texture)
+    this.injectMaterial.name = 'Froxel inject'
+    this.gatherMaterial.name = 'Froxel gather'
+    this.injectMaterial.fragmentNode = this.injectGraph()
+    this.gatherMaterial.fragmentNode = this.gatherGraph()
+  }
+
+  get renderTargets(): RenderTarget[] { return [this.targets[0], this.targets[1], this.gathered] }
+
+  /** The cell an atlas position is: (u, v) across the view and its slice index. */
+  private cell(): { view: N; slice: N } {
+    const g = this.grid
+    const at = uv().mul(vec2(g.tilesX, g.tilesY)).toVar()
+    const tile = floor(at).toVar()
+    return { view: fract(at), slice: tile.y.mul(g.tilesX).add(tile.x) }
+  }
+
+  /** Where in an atlas a view position of a slice is read: half a texel inside its tile. */
+  private atlasAt(view: N, slice: N): N {
+    const g = this.grid
+    const k = clamp(floor(slice), 0, g.slices - 1).toVar()
+    const ty = floor(k.mul(1 / g.tilesX)).toVar()
+    const tx = k.sub(ty.mul(g.tilesX))
+    const inside = clamp(view, vec2(0.5 / g.width, 0.5 / g.height), vec2(1 - 0.5 / g.width, 1 - 0.5 / g.height))
+    return vec2(tx, ty).add(inside).mul(vec2(1 / g.tilesX, 1 / g.tilesY))
+  }
+
+  private injectGraph(): N {
+    const g = this.grid, u = this.u, banks = this.banks
+    return Fn(() => {
+      const out = vec4(0).toVar()
+      const { view, slice } = this.cell()
+      If(slice.lessThan(g.slices - 0.5), () => {
+        // The cell's sight line, and the point in it sampled this frame.
+        const dirView = getViewPosition(view, float(1), u.projInv).normalize().toVar()
+        const direction = u.camWorld.mul(vec4(dirView, 0)).xyz.toVar()
+        const centre = float(FROXEL_NEAR).mul(exp(slice.add(0.5).mul(LOG_SPAN / g.slices))).toVar()
+        const distance = float(FROXEL_NEAR).mul(exp(slice.add(u.jitter).mul(LOG_SPAN / g.slices))).toVar()
+        // Its place in the flat world the lamps, the fog map and the heights are in: off the drawn
+        // sphere under the camera (curve.ts), as the march does (volumetricFog.ts).
+        const origin = u.camPos
+        const world = vec3(origin.add(direction.mul(distance))).toVar()
+        If(u.curve.x.greaterThan(0), () => {
+          const horizSq = dot(direction.xz, direction.xz).max(1e-10).toVar()
+          const invHoriz = inverseSqrt(horizSq).toVar()
+          const across = horizSq.mul(invHoriz).mul(distance).toVar()
+          const radialY = origin.y.add(u.curve.y).add(direction.y.mul(distance)).toVar()
+          const lenSq = across.mul(across).add(radialY.mul(radialY)).max(1e-8).toVar()
+          const invLen = inverseSqrt(lenSq).toVar()
+          const arc = acos(radialY.mul(invLen).clamp(-1, 1)).mul(u.curve.y).toVar()
+          world.assign(vec3(origin.x.add(direction.x.mul(invHoriz).mul(arc)), lenSq.mul(invLen).sub(u.curve.y), origin.z.add(direction.z.mul(invHoriz).mul(arc))))
+        })
+        // The mist here: the height haze and, where one lies, the fog bank (as the march reads them).
+        const above = max(world.y.sub(u.haze.z), 0).toVar()
+        const sigma = float(0).toVar()
+        If(u.haze.x.greaterThan(1e-7), () => { sigma.addAssign(u.haze.x.mul(exp(above.mul(u.haze.y).negate()))) })
+        if (banks) {
+          If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)), () => {
+            const bank = banks.map.sample(world.xz.mul(banks.invSize).add(0.5)).level(float(0)).toVar()
+            const w1 = banks.weights.x.mul(bank.r).toVar()
+            If(w1.greaterThan(1e-5), () => { sigma.addAssign(w1.mul(exp(above.div(banks.height.max(1)).negate()))) })
+            const w2 = banks.weights.y.mul(bank.g).toVar()
+            If(w2.greaterThan(1e-5), () => { sigma.addAssign(w2.mul(exp(max(above.sub(bank.b), 0).mul(u.haze.w)))) })
+          })
+        }
+        // The lamps' light scattered toward the eye. Each: nothing behind it or past its reach, brightest on
+        // its axis, thinning as the beam widens (froxelGrid.ts lampShare is this, term for term).
+        const light = vec3(0).toVar()
+        If(sigma.greaterThan(1e-7), () => {
+          Loop(FROXEL_LAMPS, ({ i }: { i: N }) => {
+            If(float(i).greaterThanEqual(u.lampCount), () => { Break() })
+            const place = this.lampPlaceU.element(i), aim = this.lampAimU.element(i)
+            const rel = world.sub(place.xyz).toVar()
+            const along = dot(rel, aim.xyz).toVar()
+            If(along.greaterThan(0).and(along.lessThan(place.w)), () => {
+              const offSq = max(dot(rel, rel).sub(along.mul(along)), 0).toVar()
+              const radius = along.mul(aim.w).add(LAMP_ROOT).toVar()
+              const invR2 = float(1).div(radius.mul(radius)).toVar()
+              const across = float(1).sub(min(offSq.mul(invR2), 1)).toVar()
+              If(across.greaterThan(0), () => {
+                const t = float(1).sub(along.div(place.w)).toVar()
+                const spread = min(invR2.mul(LAMP_ROOT * LAMP_ROOT * LAMP_SPREAD_KEEP).add(1 - LAMP_SPREAD_KEEP), 1)
+                // Forward scattering: brightest looking back along the beam toward the lamp.
+                const toEye = direction.negate()
+                const cosine = dot(rel.mul(inverseSqrt(max(dot(rel, rel), 1e-6))), toEye)
+                const phase = float(1).add(u.forward.mul(cosine)).max(0.05)
+                light.addAssign(this.lampLightU.element(i).xyz.mul(across.mul(across).mul(t).mul(t).mul(spread).mul(phase)))
+              })
+            })
+          })
+        })
+        const fresh: N = vec4(light.mul(sigma).mul(u.gain), sigma).toVar()
+        out.assign(fresh)
+        // Where this cell was in the last frame's volume, and the blend with it.
+        If(u.hasHistory.greaterThan(0.5), () => {
+          const drawn = vec4(origin.add(direction.mul(centre)), 1)
+          const clip = u.prevClipFromWorld.mul(drawn).toVar()
+          const was = u.prevViewFromWorld.mul(drawn).xyz.toVar()
+          const wasDistance = dot(was, was).max(1e-8).sqrt().toVar()
+          const s = log(wasDistance.mul(1 / FROXEL_NEAR)).mul(g.slices / LOG_SPAN).sub(0.5).toVar()
+          If(clip.w.greaterThan(1e-4).and(s.greaterThan(-0.5)).and(s.lessThan(g.slices - 0.5)), () => {
+            const ndc = clip.xy.div(clip.w)
+            const prevView = vec2(ndc.x.mul(0.5).add(0.5), ndc.y.mul(-0.5).add(0.5)).toVar()
+            If(prevView.x.greaterThan(0).and(prevView.x.lessThan(1)).and(prevView.y.greaterThan(0)).and(prevView.y.lessThan(1)), () => {
+              const k = floor(max(s, 0)).toVar(), f = clamp(s.sub(k), 0, 1)
+              const old: N = mix(
+                this.historyNode.sample(this.atlasAt(prevView, k)).level(float(0)),
+                this.historyNode.sample(this.atlasAt(prevView, min(k.add(1), g.slices - 1))).level(float(0)), f,
+              ).toVar()
+              // Let the history go where the light changed: a beam that swung away leaves no trail.
+              const now = dot(fresh.rgb, vec3(1 / 3)), then = dot(old.rgb, vec3(1 / 3))
+              const change = clamp(now.sub(then).abs().div(max(max(now, then), 1e-6)), 0, 1).toVar()
+              out.assign(mix(old, fresh, float(FROXEL_BLEND).add(change.mul(change).mul(1 - FROXEL_BLEND))))
+            })
+          })
+        })
+      })
+      return out
+    })()
+  }
+
+  private gatherGraph(): N {
+    const g = this.grid
+    return Fn(() => {
+      const out = vec4(0, 0, 0, 1).toVar()
+      const { view, slice } = this.cell()
+      If(slice.lessThan(g.slices - 0.5), () => {
+        const gatheredLight = vec3(0).toVar(), through = float(1).toVar()
+        const last = int(slice)
+        Loop(g.slices, ({ i }: { i: N }) => {
+          If(i.greaterThan(last), () => { Break() })
+          const k = float(i)
+          const cell = this.injectedNode.sample(this.atlasAt(view, k)).level(float(0)).toVar()
+          // The slab's depth: the far end less the near, by the same exponential spacing.
+          const near = float(FROXEL_NEAR).mul(exp(k.mul(LOG_SPAN / g.slices)))
+          const depth = near.mul(Math.exp(LOG_SPAN / g.slices) - 1).toVar()
+          gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
+          through.mulAssign(exp(cell.a.mul(depth).negate()))
+        })
+        out.assign(vec4(gatheredLight, through))
+      })
+      return out
+    })()
+  }
+
+  updateBefore(frame: N): boolean | undefined {
+    const renderer = frame.renderer as WebGPURenderer | null
+    if (!renderer) return undefined
+    const camera = this.camera, u = this.u
+    const { lamps, count } = froxelLampsNow()
+    const gain = Math.max(0, postFroxelLampGain.value)
+    const lit = count > 0 && gain > 0
+    this.stats.lamps = count
+    if (count > 0) { const l = lamps[0]; this.stats.first = [l.x, l.y, l.z, l.reach, l.r, l.g, l.b] }
+    // Nothing shining: no draw. One more frame is drawn after the last lamp goes out, so the history clears.
+    if (!lit && !this.lit) {
+      this.active.value = 0
+      setFroxelLampsActive(true)
+      this.valid = false
+      this.prevView.copy(camera.matrixWorldInverse); this.prevProj.copy(camera.projectionMatrix)
+      return undefined
+    }
+    this.lit = lit
+    this.active.value = 1
+    setFroxelLampsActive(true)
+    for (let i = 0; i < FROXEL_LAMPS; i++) {
+      const l = lamps[i], on = i < count
+      this.lampPlace[i].set(on ? l.x : 0, on ? l.y : 0, on ? l.z : 0, on ? l.reach : 0)
+      this.lampAim[i].set(on ? l.dx : 0, on ? l.dy : 0, on ? l.dz : 1, on ? l.slope : 0)
+      this.lampLight[i].set(on ? l.r : 0, on ? l.g : 0, on ? l.b : 0, 0)
+    }
+    u.lampCount.value = lit ? count : 0
+    u.gain.value = gain
+    u.forward.value = Math.min(0.95, Math.max(0, postFroxelLampForward.value))
+    ;(u.projInv.value as Matrix4).copy(camera.projectionMatrixInverse)
+    ;(u.camWorld.value as Matrix4).copy(camera.matrixWorld)
+    ;(u.camPos.value as Vector3).setFromMatrixPosition(camera.matrixWorld)
+    ;(u.prevClipFromWorld.value as Matrix4).multiplyMatrices(this.prevProj, this.prevView)
+    ;(u.prevViewFromWorld.value as Matrix4).copy(this.prevView)
+    u.hasHistory.value = this.valid ? 1 : 0
+    u.jitter.value = JITTER[this.frame++ % JITTER.length]
+    const h = hazeNow(this.hazeState)
+    ;(u.haze.value as Vector4).set(h.density, 1 / Math.max(1, h.height), h.sea, -1 / Math.max(1, fogValleyFalloff.value))
+    const cf = curveFactor()
+    ;(u.curve.value as Vector4).set(cf, 1 / Math.max(cf, 1e-6), 0, 0)
+
+    _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
+    const readTarget = this.targets[this.read], writeTarget = this.targets[1 - this.read]
+    this.historyNode.value = readTarget.texture
+    renderer.setRenderTarget(writeTarget)
+    _quad.material = this.injectMaterial; _quad.name = 'Froxel inject'
+    _quad.render(renderer)
+    this.injectedNode.value = writeTarget.texture as Texture
+    renderer.setRenderTarget(this.gathered)
+    _quad.material = this.gatherMaterial; _quad.name = 'Froxel gather'
+    _quad.render(renderer)
+    renderer.setRenderTarget(null)
+    RendererUtils.restoreRendererState(renderer, _rendererState as never)
+
+    this.read = 1 - this.read
+    this.valid = true
+    this.stats.draws++
+    this.prevView.copy(camera.matrixWorldInverse); this.prevProj.copy(camera.projectionMatrix)
+    return undefined
+  }
+
+  /**
+   * As a node it is 1: the lookup multiplies by it, which puts the volume in the picture's graph so
+   * its two draws run before each frame. (A pass texture node would do that too, but it reads at the
+   * screen's own position whatever it is asked, and the atlas came out tiled across the view.)
+   */
+  setup(): N { return float(1) }
+
+  dispose(): void {
+    setFroxelLampsActive(false)
+    this.targets[0].dispose(); this.targets[1].dispose(); this.gathered.dispose()
+    this.injectMaterial.dispose(); this.gatherMaterial.dispose()
+  }
+
+  /**
+   * The lamps' light gathered between the camera and `distance` metres along the view position
+   * `at` (0 to 1): rgb to add to the picture. Faded to nothing over the volume's last fifth.
+   */
+  lookup(at: N, distance: N): N {
+    const g = this.grid
+    return Fn(() => {
+      const out = vec3(0).toVar()
+      If(this.active.greaterThan(0.5), () => {
+        const d = clamp(distance, FROXEL_NEAR, FROXEL_FAR).toVar()
+        // In slabs: a cell holds the light to its far face, so the faces either side of the pixel are blended.
+        const c = log(d.mul(1 / FROXEL_NEAR)).mul(g.slices / LOG_SPAN).toVar()
+        const k = floor(c).toVar(), f = c.sub(k)
+        const far = this.outNode.sample(this.atlasAt(at, min(k, g.slices - 1))).level(float(0)).rgb.toVar()
+        const near = vec3(0).toVar()
+        If(k.greaterThan(0.5), () => { near.assign(this.outNode.sample(this.atlasAt(at, k.sub(1))).level(float(0)).rgb) })
+        const t = clamp(d.sub(FROXEL_FAR * (1 - FROXEL_HANDOFF)).mul(1 / (FROXEL_FAR * FROXEL_HANDOFF)), 0, 1).toVar()
+        out.assign(mix(near, far, f).mul(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2))))).mul(this as N))
+      })
+      return out
+    })()
+  }
+}

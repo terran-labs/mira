@@ -187,6 +187,18 @@ export const postVolumetricFog = defineParam({ id: 'post.volumetricFog', label: 
 export const postVolumetricFogLook = defineParam({ id: 'post.volumetricFogLook', label: 'Sun shaft look: 1 crisp, 2 golden, 3 dramatic, 0 sliders only', group: g, scope: c, default: 1, min: 0, max: 3, step: 1 })
 /** Steps each sight line takes. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
 export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps', label: 'Volumetric fog march steps (0 off)', group: g, scope: c, default: 12, min: 0, max: 24, step: 4, deferred: true })
+/**
+ * The froxel volume (issue 403, stage 2a; froxelFog.ts): headlights scattering in the mist, in three
+ * dimensions. The preview switch: 0 in production, 1 in the beta. A level owns whether it runs
+ * through post.froxelSlices.
+ */
+export const postFroxelFog = defineParam({ id: 'post.froxelFog', label: 'Headlight beams as light in the mist (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+/** Slabs of depth in the froxel volume. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
+export const postFroxelSlices = defineParam({ id: 'post.froxelSlices', label: 'Froxel volume depth slices (0 off)', group: g, scope: c, default: 48, min: 0, max: 64, step: 8, deferred: true })
+/** How bright a lamp's beam is in the mist, on top of the lamp's own brightness. */
+export const postFroxelLampGain = defineParam({ id: 'post.froxelLampGain', label: 'Froxel volume: beam brightness in mist', group: g, scope: c, default: 250, min: 0, max: 400, step: 1 })
+/** How much brighter a beam is seen looking back along it toward the lamp than from the side or behind (0 the same). */
+export const postFroxelLampForward = defineParam({ id: 'post.froxelLampForward', label: 'Froxel volume: forward scattering', group: g, scope: c, default: 0.5, min: 0, max: 0.95, step: 0.05 })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })
 /** The pass's own mist, on top of the scene's haze: extinction per metre at sea level. It glows where the sun is on it. */
 export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.00035, min: 0, max: 0.004, step: 0.00005 })
