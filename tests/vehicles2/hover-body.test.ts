@@ -249,7 +249,12 @@ it('shares plain hovercraft graphs while keeping each craft’s paint, lamps and
     mesh.material[channel]?.traverse(node => {
       const n = node as unknown as { updateType?: string; update?: (frame: unknown) => void; value?: unknown }
       if (n.updateType === 'object') n.update?.({ object: mesh, material: mesh.material })
-      if ('value' in n) values.push(n.value)
+      if ('value' in n) {
+        if (n.value instanceof T.Matrix4) {
+          const e = n.value.elements
+          for (let o = 0; o < 16; o += 4) values.push(new T.Color(e[o], e[o + 1], e[o + 2]))
+        } else values.push(n.value)
+      }
     })
     return values
   }
@@ -262,9 +267,9 @@ it('shares plain hovercraft graphs while keeping each craft’s paint, lamps and
       expect(a.material).toBe(b.material)
       const paintA = study(first).levels[level].object.userData.vehicleColors.body
       const paintB = study(second).levels[level].object.userData.vehicleColors.body
-      expect(valuesFor(a, 'colorNode')).toContain(paintA)
-      expect(valuesFor(b, 'colorNode')).toContain(paintB)
-      expect(valuesFor(b, 'colorNode')).not.toContain(paintA)
+      expect(valuesFor(a, 'colorNode')).toContainEqual(paintA)
+      expect(valuesFor(b, 'colorNode')).toContainEqual(paintB)
+      expect(valuesFor(b, 'colorNode')).not.toContainEqual(paintA)
 
       study(first).levels[level].setLights(true, true)
       study(second).levels[level].setLights(false, false)
@@ -279,7 +284,7 @@ it('shares plain hovercraft graphs while keeping each craft’s paint, lamps and
     first.dispose()
     disposedFirst = true
     expect(survivorDisposed).toBe(false)
-    expect(valuesFor(survivor, 'colorNode')).toContain(
+    expect(valuesFor(survivor, 'colorNode')).toContainEqual(
       study(second).levels[0].object.userData.vehicleColors.body,
     )
   } finally {

@@ -1711,9 +1711,19 @@ export class Game {
       }, () => this.startupWarm)
       if (!ok) recordEntryWarmIssue('Vehicle look did not submit')
     }
-    // Overlap async pipeline discovery across priority, near fleet, and current world so the GPU
-    // driver compiles all primary pipelines in parallel instead of draining worker threads 3 times.
-    if (batch) {
+    const runSweep = async (sweep: () => Promise<void>) => {
+      discover = !!batch
+      await sweep()
+      if (!batch) return
+      if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
+      check()
+      discover = false
+      if (batch.needsConfirmation) await sweep()
+    }
+    // On desktop, overlap async pipeline discovery across priority, near fleet, and current world so
+    // the driver compiles all primary pipelines in parallel. On mobile, bounded per-phase batches avoid
+    // spiking GPU-process memory and thermal throttling on PowerVR/Adreno shader compilers.
+    if (batch && deviceClassSync() === 'desktop') {
       const nearStaged = await stageFleet(true, batch)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
@@ -1743,14 +1753,24 @@ export class Game {
       }
       phaseAt = markPhase('alternates', phaseAt)
     } else {
+      if ((drewPriority || establish) && batch && discover) {
+        if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
+        check()
+        if (drewPriority) {
+          discover = false
+          try { drawPriority() }
+          finally { discover = true }
+        }
+      }
       await warmFleet(true)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
-      await warmCurrentWorld()
+      await runSweep(warmCurrentWorld)
       phaseAt = markPhase('world', phaseAt)
       await warmFleet(false)
       phaseAt = markPhase('fleetFar', phaseAt)
-      await warmAlternates()
+      if (batch) batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
+      await runSweep(warmAlternates)
       phaseAt = markPhase('alternates', phaseAt)
     }
     if (batch) {

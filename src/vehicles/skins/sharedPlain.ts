@@ -77,7 +77,7 @@ export function packedPaletteGraph(): PackedGraph {
   const cr0 = uniform(crMats[0]).onObjectUpdate(({ object, material }) => { fill(object, material); return crMats[0] })
   const cr1 = uniform(crMats[1]).onObjectUpdate(() => crMats[1])
   const cr2 = uniform(crMats[2]).onObjectUpdate(() => crMats[2])
-  const em0 = uniform(emMats[0]).onObjectUpdate(() => emMats[0])
+  const em0 = uniform(emMats[0]).onObjectUpdate(({ object, material }) => { fill(object, material); return emMats[0] })
   const em1 = uniform(emMats[1]).onObjectUpdate(() => emMats[1])
   const em2 = uniform(emMats[2]).onObjectUpdate(() => emMats[2])
   const idx = attribute('surfaceId', 'float').round().toVar()

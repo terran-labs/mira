@@ -70,14 +70,19 @@ it('shares distance graphs without mixing buggy paint, wing geometry or wheel ma
     return (part instanceof THREE.Mesh ? part : part.children[0]) as DistanceMesh
   }
   const colorsFor = (mesh: DistanceMesh) => {
-    const colors: THREE.Color[] = []
+    const hexes: number[] = []
     mesh.material.colorNode!.traverse(node => {
       if (node.updateType !== 'object' || !('isUniformNode' in node)) return
-      const uniform = node as unknown as { update(frame: { material: THREE.Material }): void; value: THREE.Color }
-      uniform.update({ material: mesh.material })
-      colors.push(uniform.value)
+      const uniform = node as unknown as { update(frame: { object: THREE.Object3D; material: THREE.Material }): void; value: unknown }
+      uniform.update({ object: mesh, material: mesh.material })
+      const v = uniform.value
+      if (v instanceof THREE.Color) hexes.push(v.getHex())
+      else if (v instanceof THREE.Matrix4) {
+        const e = v.elements
+        for (let o = 0; o < 16; o += 4) hexes.push(new THREE.Color(e[o], e[o + 1], e[o + 2]).getHex())
+      }
     })
-    return colors.map(color => color.getHex())
+    return hexes
   }
   try {
     await Promise.all([a.skin.ready, b.skin.ready])
