@@ -37,7 +37,7 @@ import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, 
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudBillow, postCloudDepth, postCloudLook, postCloudWeather } from '../fx/post/params'
 import { deckThickness, strataFor, type CloudSky } from '../fx/post/cloudLook'
-import { skyLimbShafts, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
+import { skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
@@ -752,8 +752,17 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const air = Math.max(0, atmosphereValue())
     const airVis = air > 1 ? 1 : air
     sky.starBrightness.value = night * P.skyStars.value
-    sky.starCellRadius.value = 0.24 - 0.12 * airVis
-    sky.starTwinkle.value = P.skyStarTwinkle.value * airVis
+    const effectiveAir = planetary ? atmoLive.air : airVis
+    const starAir = skyOrbitalStars.value > 0 ? effectiveAir : airVis
+    sky.starCellRadius.value = 0.24 - 0.12 * starAir
+    sky.starTwinkle.value = P.skyStarTwinkle.value * starAir
+    sky.orbitalStars.value = skyOrbitalStars.value
+    sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value : 0
+    sky.orbitalStarBoost.value = skyOrbitalStarBoost.value
+    sky.spaceClarity.value = 1 - effectiveAir
+    // In daylight the camera must first leave the dense lower air. The shader then
+    // masks individual sight lines against the bright atmospheric rim.
+    sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value)
     const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
@@ -1044,6 +1053,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     adapted = Number.isNaN(adapted) ? target : adapted + (target - adapted) * Math.min(1, dt * 2)
     const expAdapted = Math.exp(adapted)
     game.renderer.toneMappingExposure = P.skyExposure.value * expAdapted
+    sky.starExposure.value = game.renderer.toneMappingExposure
     scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, game.renderer.toneMappingExposure)
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure)

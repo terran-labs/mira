@@ -250,6 +250,7 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - The sun, the moons, a parent planet, the stars and comets are hidden by the planet's sphere and by terrain, and by nothing else. None of them fades at the level of the eye, and from high enough the sun is always in view. Haze is drawn only along a sight line that crosses the planet's air.
 - A moon or parent planet is paled only by lit air in front of it. Above the air it is at full strength.
 - The stars turn with the hour and the place, in the frame the sun and moons are placed in.
+- As the air thins, the brightest stars sharpen and stop twinkling. On a dark ground night the Milky Way is subtle. In orbit and on the airless Moon, cool outer arms surround a warmer core, with a dark dust lane breaking up the glow and the crowded field of faint stars. Keep the sunlit sky and the planet's face clear (owner playtest, 8 December 2026, #437).
 - The sun is a light in the sky, after the lobby's: a white core, a warm bloom and rays (`sky.sunLook`: 1 the lobby's haze and moving shafts, 2 eclipse streamers, 3 a starburst). The planet's edge cuts cleanly across all of it, and it sinks away as the sun goes behind the planet. It is fuller above the air and restrained from the ground, where the sky already carries the sun's glow. The owner has not yet chosen between the three looks.
 
 - **Orbital Sky Phase 2 (owner approved, 6 December 2026, `#387`; beta previews `sky.neighbourWorlds`, `sky.limbShafts`, `sky.spaceSun`).**

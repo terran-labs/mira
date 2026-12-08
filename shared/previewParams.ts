@@ -126,6 +126,18 @@ export const skySpaceSun = defineParam<number>({
   id: 'sky.spaceSun', label: 'Crisp sun above the air (preview)',
   group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
 })
+export const skyOrbitalStars = defineParam<number>({
+  id: 'sky.orbitalStars', label: 'Spectral stars above the atmosphere', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+export const skyMilkyWay = defineParam<number>({
+  id: 'sky.milkyWay', label: 'Milky Way band', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05,
+})
+export const skyOrbitalStarBoost = defineParam<number>({
+  id: 'sky.orbitalStarBoost', label: 'Orbital star brightness', group: 'Sky', scope: 'client',
+  default: 1, betaDefault: 2.2, min: 0.5, max: 4, step: 0.1,
+})
 export const skyPlanetaryAtmo = defineParam<number>({
   id: 'sky.planetaryAtmo', label: 'Planetary atmosphere (curved sky, clouds and haze)',
   group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,

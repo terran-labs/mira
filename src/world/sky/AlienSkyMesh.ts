@@ -35,6 +35,7 @@ import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } f
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
 import { spaceSunU, atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
+import { galacticSkyNode } from './galacticSky'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
@@ -316,6 +317,12 @@ export class AlienSkyMesh extends Mesh {
   /** Star and moon brightness (already scaled by night amount). */
   readonly starBrightness = uniform(0)
   readonly starFieldGain = uniform(0)
+  readonly orbitalStars = uniform(0)
+  readonly milkyWay = uniform(0)
+  readonly orbitalStarBoost = uniform(1)
+  readonly spaceClarity = uniform(0)
+  readonly daylightStarGain = uniform(0)
+  readonly starExposure = uniform(1)
   readonly starCellRadius = uniform(STAR_RADIUS)
   /** How far a star's light dips as it twinkles, 0 steady to 1 (sky.starTwinkle). */
   readonly starTwinkle = uniform(0.25)
@@ -793,7 +800,11 @@ export class AlienSkyMesh extends Mesh {
       const stars = this.starBrightness as N
       // Uniform guard: skip star-cell screen derivatives and hash math completely during bright daylight.
       const field = this.starFieldGain as N
-      const starsPossible = field.greaterThan(0.0).or(atmoOn.and((atmoU.extra.y as N).greaterThan(0.0)))
+      const legacyField = this.orbitalStars.lessThan(0.5)
+      const legacyMoon = stars.greaterThan(0).and(this.celestialEnabled.lessThan(0.5))
+      const originalPossible = field.greaterThan(0.0).or(atmoOn.and((atmoU.extra.y as N).greaterThan(0.0)))
+      const galacticPossible = legacyField.not().and(stars.greaterThan(0).or(this.daylightStarGain.greaterThan(0)))
+      const starsPossible = originalPossible.and(legacyField.or(legacyMoon)).or(galacticPossible)
       If(starsPossible, () => {
         // Above the air the stars are out by day wherever the sky is dark, and never in front of the planet.
         // Uniform-guard sky luminance dot + smoothstep so ground-level night skies (extra.y == 0) skip them.
@@ -808,13 +819,30 @@ export class AlienSkyMesh extends Mesh {
           })
         })
         // In the sky's own frame, so the stars turn with the hour and the place (the identity with sky.orbitalTerminator off).
-        const sp = (terminatorU.starFrame as N).mul(direction).mul(STAR_CELLS).toVar() as N
+        const skyDir = (terminatorU.starFrame as N).mul(direction).toVar() as N
+        const sp = skyDir.mul(STAR_CELLS).toVar() as N
         // Keep derivatives in uniform control flow (starsPossible is uniform); 1 sqrt instead of 2.
         const spDx = dFdx(sp).toVar() as N, spDy = dFdy(sp).toVar() as N
         const pixel = max(dot(spDx, spDx), dot(spDy, spDy)).sqrt().toVar() as N
         // Wherever the planet is not in the way, below the level of the eye too; else above the old horizon band.
         const starsClear = select(terminatorOn, open, select(skyY.greaterThan(-0.05), 1.0, 0.0))
-        If(skyNeed.and(starsHere.greaterThan(0.0)).and(starsClear.greaterThan(0.5)), () => {
+        const moon = float(0).toVar()
+        If(legacyMoon.and(skyNeed).and(starsHere.greaterThan(0)).and(starsClear.greaterThan(0.5)), () => {
+          moon.assign(hermite(dot(direction, sunDir.negate()), 0.99985, 1 / 0.00007))
+        })
+        If(galacticPossible.and(skyNeed).and(starsClear.greaterThan(0.5)), () => {
+          const dark = invHermite(dot(graded, vec3(0.2126, 0.7152, 0.0722)), 0.015, 1 / 0.32)
+          const gain = this.starBrightness.max(this.daylightStarGain).mul(dark)
+            .mul(open as Node<'float'>).mul(float(1).sub(moon)).toVar()
+          If(gain.greaterThan(0), () => {
+            const radiance = galacticSkyNode({ skyDir, pixelAngle: pixel.div(STAR_CELLS), gain,
+              starSize: this.starSize, radius: this.starCellRadius, twinkle: this.starTwinkle,
+              clarity: this.spaceClarity, orbitalStars: this.orbitalStars, milkyWay: this.milkyWay,
+              boost: this.orbitalStarBoost, exposure: this.starExposure })
+            texColor.addAssign(radiance.mul(Fex))
+          })
+        })
+        If(legacyField.and(skyNeed).and(starsHere.greaterThan(0.0)).and(starsClear.greaterThan(0.5)), () => {
           const cell = floor(sp)
           const h = hash3(cell).toVar()
           // 93% of star cells are empty (present == 0): skip sqrt, smoothstep, and sin() twinkle on them.
@@ -835,12 +863,10 @@ export class AlienSkyMesh extends Mesh {
               texColor.addAssign(tint.mul(core.mul(present).mul(twinkle).mul(starsHere).mul(0.6).mul(Fex)))
             })
           })
-          // Moon disc opposite the sun, so the moonlight direction has a visible source (skip when celestial moons active).
-          If(stars.greaterThan(0.0).and(this.celestialEnabled.lessThan(0.5)), () => {
-            const moonCos = dot(direction, sunDir.negate())
-            const moon = hermite(moonCos, 0.99985, 1 / 0.00007)
-            texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex))
-          })
+        })
+        // Moon disc opposite the sun, independent of the selected star field.
+        If(moon.greaterThan(0), () => {
+          texColor.addAssign(vec3(0.75, 0.8, 0.9).mul(moon).mul(stars).mul(0.5).mul(Fex))
         })
       })
 
