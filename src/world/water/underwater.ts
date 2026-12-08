@@ -387,8 +387,9 @@ export class Underwater {
             })
             // Vents: wisps of glowing gas over the bed's fissures, the nearest few.
             const flat = view.xz.toVar(), flatSq = flat.dot(flat).max(1e-4).toVar()
-            const invFlatSq = float(1).div(flatSq).toVar()
-            const thick = inverseSqrt(flatSq).min(2.5).toVar()
+            const invFlat = inverseSqrt(flatSq).toVar()
+            const invFlatSq = invFlat.mul(invFlat).toVar()
+            const thick = invFlat.min(2.5).toVar()
             for (const vent of mireGlowUniforms.vents) {
               If(vent.w.greaterThan(0.5), () => {
                 const along = vent.xz.sub(cameraPosition.xz).dot(flat).mul(invFlatSq).clamp(0, waterDist).toVar()
