@@ -68,32 +68,31 @@ const sunKeys: N = (uniformArray(keyValues, 'vec3') as N).setGroup(renderGroup).
 export const terminatorOn: N = terminatorU.frame.w.greaterThan(0.5)
 
 /** terminator.softenedHeight: skip Hermite and mix for |h| <= 0.2 and |h| >= 0.5. */
-const softened = (h: N): N => Fn(([hv]: [N]) => {
+const softenedFn = Fn(([hv, invSoft]: [N, N]) => {
   const out = float(hv).toVar()
   const ah = abs(hv).toVar()
   If(ah.lessThan(0.5), () => {
-    If(ah.lessThanEqual(0.2), () => { out.assign(hv.mul(terminatorU.shape.x)) })
-      .Else(() => { out.assign(hv.mul(mix(terminatorU.shape.x as N, float(1) as N, hermite(ah, 0.2, 1 / 0.3) as N))) })
+    If(ah.lessThanEqual(0.2), () => { out.assign(hv.mul(invSoft)) })
+      .Else(() => { out.assign(hv.mul(mix(invSoft as N, float(1) as N, hermite(ah, 0.2, 1 / 0.3) as N))) })
   })
   return out
-})(h)
+}, { hv: 'float', invSoft: 'float', return: 'float' })
+const softened = (h: N): N => softenedFn(h, terminatorU.shape.x)
+
 /** terminator.nearWeight against the camera's own sun height: skip Hermite beyond NEAR_BAND. */
-const near = (h: N): N => Fn(([hv]: [N]) => {
+const nearFn = Fn(([hv, camSunY]: [N, N]) => {
   const out = float(0).toVar()
-  const dh = abs(hv.sub(terminatorU.shape.y)).toVar()
+  const dh = abs(hv.sub(camSunY)).toVar()
   If(dh.lessThan(NEAR_BAND), () => { out.assign(invHermite(dh, 0, 1 / NEAR_BAND)) })
   return out
-})(h)
+}, { hv: 'float', camSunY: 'float', return: 'float' })
+const near = (h: N): N => nearFn(h, terminatorU.shape.y)
 
-/**
- * The turn from the camera's ground point to a flat world position: (bearing x, bearing z,
- * sin t, cos t). Call inside a shader function, under `If(terminatorOn)`.
- */
-export function flatFrame(world: N): N {
-  const delta = world.xz.sub(terminatorU.frame.xy).toVar()
+const flatFrameFn = Fn(([worldXZ, frameVec]: [N, N]) => {
+  const delta = worldXZ.sub(frameVec.xy).toVar()
   const d2 = dot(delta, delta).toVar()
   const invD = inverseSqrt(max(d2, 1e-8)).toVar()
-  const t = min(d2.mul(invD).mul(terminatorU.frame.z), Math.PI).toVar()
+  const t = min(d2.mul(invD).mul(frameVec.z), Math.PI).toVar()
   const st = float(0).toVar()
   const ct = float(1).toVar()
   // Degree-5/4 Horner series is exact to float32 (< 3e-7 error) within 0.25 rad of the camera
@@ -107,6 +106,14 @@ export function flatFrame(world: N): N {
     ct.assign(cos(t))
   })
   return (vec4 as N)(delta.mul(invD), st, ct)
+}, { worldXZ: 'vec2', frameVec: 'vec4', return: 'vec4' })
+
+/**
+ * The turn from the camera's ground point to a flat world position: (bearing x, bearing z,
+ * sin t, cos t). Call inside a shader function, under `If(terminatorOn)`.
+ */
+export function flatFrame(world: N): N {
+  return flatFrameFn(world.xz, terminatorU.frame)
 }
 
 /** A camera-frame sky direction's height over the place `frame` turns to (terminator.localSunHeight). */
@@ -139,21 +146,22 @@ export function lightAt(h: N): N {
   })(h)
 }
 
+const ambientScaleFn = Fn(([height, k, invSoft, camSunY]: [N, N, N, N]) => {
+  const hs = softenedFn(height, invSoft).toVar()
+  const lum = float(0).toVar()
+  If(hs.lessThan(AMBIENT_HEIGHTS[1]), () => {
+    If(hs.lessThanEqual(-0.2), () => { lum.assign(k.x) })
+      .Else(() => { lum.assign(mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2)))) })
+  }).Else(() => {
+    If(hs.greaterThanEqual(0.45), () => { lum.assign(k.z) })
+      .Else(() => { lum.assign(mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1])))) })
+  })
+  return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), nearFn(height, camSunY))
+}, { height: 'float', k: 'vec4', invSoft: 'float', camSunY: 'float', return: 'float' })
+
 /** terminator.ambientScaleAt as nodes: what the camera's sky light is multiplied by where the sun's height is `h`. */
 export function ambientScaleAt(h: N): N {
-  return Fn(([height]: [N]) => {
-    const hs = softened(height).toVar()
-    const k = terminatorU.ambient
-    const lum = float(0).toVar()
-    If(hs.lessThan(AMBIENT_HEIGHTS[1]), () => {
-      If(hs.lessThanEqual(-0.2), () => { lum.assign(k.x) })
-        .Else(() => { lum.assign(mix(k.x, k.y, hermite(hs, -0.2, 1 / (AMBIENT_HEIGHTS[1] + 0.2)))) })
-    }).Else(() => {
-      If(hs.greaterThanEqual(0.45), () => { lum.assign(k.z) })
-        .Else(() => { lum.assign(mix(k.y, k.z, hermite(hs, AMBIENT_HEIGHTS[1], 1 / (0.45 - AMBIENT_HEIGHTS[1])))) })
-    })
-    return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), near(height))
-  })(h)
+  return ambientScaleFn(h, terminatorU.ambient, terminatorU.shape.x, terminatorU.shape.y)
 }
 
 /** terminator.nightAt as nodes: skip Hermite across full day (hs >= 0) and full night (hs <= -0.2). */
