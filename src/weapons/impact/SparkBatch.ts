@@ -257,10 +257,15 @@ export class SparkBatch {
         const phb: N = Fn(([q2v, backv, trailv, invCore2v, xv, streakedv]: [N, N, N, N, N, N]) => {
           const res = vec3(0, 0, 0).toVar()
           If(q2v.lessThan(1.0), () => {
-            const narrow: N = mix(float(1), float(0.28), trailv.mul(streakedv)).toVar()
-            const cooled: N = mix(float(1), float(1).sub(trailv).max(1e-4).pow(1.8), streakedv)
+            const invNarrow2: N = float(1).toVar()
+            const cooled: N = float(1).toVar()
+            // Skip pow(1.8) and division on round non-streaked stars and on the head cap (trailv == 0).
+            If(streakedv.greaterThan(0.001).and(trailv.greaterThan(0.001)), () => {
+              const narrow: N = mix(float(1), float(0.28), trailv.mul(streakedv)).toVar()
+              invNarrow2.assign(float(1).div(narrow.mul(narrow)))
+              cooled.assign(mix(float(1), float(1).sub(trailv).max(1e-4).pow(1.8), streakedv))
+            })
             const edge: N = float(1).sub(q2v).toVar(), window: N = edge.mul(edge).toVar()
-            const invNarrow2: N = float(1).div(narrow.mul(narrow))
             const negQ2InvN2: N = q2v.negate().mul(invNarrow2).toVar()
             const cw: N = cooled.mul(window).toVar()
             // exp(-12) < 6.2e-6: skip pinpoint and bloom exp() outside their narrow luminous cores.
