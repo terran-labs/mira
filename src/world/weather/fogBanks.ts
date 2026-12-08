@@ -11,6 +11,8 @@ import { seaLevel } from '../seaLevel'
 import type { FogBanksInput } from './fog'
 import { FOG_BANK_DENSITY, FOG_BANK_GLOW, FOG_MAP_CELLS, type FogMap, buildFogMap, createFogMapTexture, fogAllDay, fogBankDetail, fogBankHeight, fogBanks, fogCoast, fogHourWeights, fogValley, sampleFogMap, writeFogMap } from './fogMap'
 import { atmosphereValue } from './params'
+import { postCloudFogBridge } from '../../fx/post/params'
+import { BRIDGE_DENSITY, bridgeHourShare, bridgeReach } from './fogBridge'
 
 type N = any // TSL node
 
@@ -18,8 +20,13 @@ export interface FogBanks {
   input: FogBanksInput
   /** The current map, for tests and tools (null before the first world). */
   readonly map: FogMap | null
-  /** Per frame: the hour shown (Environment's eased hour), the camera's position and the sun's height (sine of its elevation). */
-  update(hour: number, camera: THREE.Vector3, sunY?: number): void
+  /**
+   * Per frame: the hour shown (Environment's eased hour), the camera's position, the sun's height (sine of
+   * its elevation) and the cloud deck's base in metres over the sea (for the mist that rises toward it).
+   */
+  update(hour: number, camera: THREE.Vector3, sunY?: number, cloudBase?: number): void
+  /** Upload the map again after its rising mist channel was written (fogBridge.ts). */
+  refreshMap(): void
   dispose(): void
 }
 
@@ -38,6 +45,11 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   const detail = uniform(2) as N
   const atCamera = uniform(new THREE.Vector3(0, 0, 0)) as N
   const glow = uniform(1) as N
+  // The rising mist (fogBridge.ts): its weight (0 with post.cloudFogBridge off), 1 / its reach, and the map's value at the camera.
+  const bridge = uniform(0) as N
+  const invBridgeReach = uniform(1 / 100) as N
+  const bridgeAtCamera = uniform(0) as N
+  let lastBridge = NaN, lastReach = NaN
   const weightsVec = weights.value as THREE.Vector2
   const atCameraVec = atCamera.value as THREE.Vector3
   let map: FogMap | null = null
@@ -56,7 +68,8 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   let lastWCoast = NaN
   let lastWValley = NaN
   let lastWeightSum = 0
-  const sample = { coast: 0, valley: 0, top: 0 }
+  let lastBridgeOn = NaN
+  const sample = { coast: 0, valley: 0, top: 0, bridge: 0 }
   const hourWeights = { coast: 0, valley: 0 }
 
   const build = () => {
@@ -79,9 +92,10 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
 
   const banks: FogBanks = {
-    input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow },
+    input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow, bridge, invBridgeReach, bridgeAtCamera },
+    refreshMap() { if (map) { writeFogMap(tex, map); lastHadSample = false } },
     get map() { return map },
-    update(hour, camera, sunY = 1) {
+    update(hour, camera, sunY = 1, cloudBase = 300) {
       const rawAir = atmosphereValue()
       const air = rawAir < 0 ? 0 : rawAir > 2.5 ? 2.5 : rawAir
       const banksVal = fogBanks.value
@@ -107,7 +121,7 @@ export function createFogBanks(terrain: Terrain): FogBanks {
         detail.value = detailVal
       }
       if (
-        hour !== lastHour || air !== lastAir || banksVal !== lastBanks ||
+        hour !== lastHour || air !== lastAir || banksVal !== lastBanks || postCloudFogBridge.value !== lastBridgeOn ||
         allDayVal !== lastAllDay || coastVal !== lastCoast || valleyVal !== lastValley
       ) {
         lastHour = hour; lastAir = air; lastBanks = banksVal
@@ -120,23 +134,31 @@ export function createFogBanks(terrain: Terrain): FogBanks {
           wCoast = strength * coastVal * w.coast
           wValley = strength * valleyVal * w.valley
         }
+        // The mist rising toward the cloud keeps a share of itself through the day: cloud holds it.
+        const wBridge = strength > 0 && postCloudFogBridge.value > 0 ? strength * valleyVal * BRIDGE_DENSITY * bridgeHourShare(hourWeights.valley) : 0
+        if (wBridge !== lastBridge) { lastBridge = wBridge; bridge.value = wBridge }
+        lastBridgeOn = postCloudFogBridge.value
         if (wCoast !== lastWCoast || wValley !== lastWValley) {
           lastWCoast = wCoast
           lastWValley = wValley
           weightsVec.set(wCoast, wValley)
-          lastWeightSum = wCoast + wValley
         }
+        lastWeightSum = wCoast + wValley + wBridge
       }
+      const reach = bridgeReach(cloudBase, hVal)
+      if (reach !== lastReach) { lastReach = reach; invBridgeReach.value = 1 / reach }
       if (map && lastWeightSum > 0.0001) {
         if (!lastHadSample || camera.x !== lastCamX || camera.z !== lastCamZ) {
           lastCamX = camera.x; lastCamZ = camera.z; lastHadSample = true
           sampleFogMap(map, camera.x, camera.z, sample)
           // The map at the camera's ground position; the shader weights and profiles it.
           atCameraVec.set(sample.coast, sample.valley, sample.top)
+          bridgeAtCamera.value = sample.bridge
         }
       } else if (lastHadSample) {
         lastHadSample = false
         atCameraVec.set(0, 0, 0)
+        bridgeAtCamera.value = 0
       }
     },
     dispose() { stopCoastChange(); unsubscribe(); tex.dispose(); if (active === banks) active = null },

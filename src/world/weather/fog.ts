@@ -261,6 +261,13 @@ export interface FogBanksInput {
   atCamera: N
   /** How much brighter than the haze a bank's mist is: 1 at night, more by day. */
   glow: N
+  /**
+   * The mist rising from the banks toward the cloud (fogBridge.ts, the map's fourth channel): its weight
+   * (0 with post.cloudFogBridge off), 1 / the metres it thins to a third over, and the map's value at the camera.
+   */
+  bridge?: N
+  invBridgeReach?: N
+  bridgeAtCamera?: N
 }
 
 // positionView already carries the planet-curve bend applied in setupPositionView (curve.ts),
@@ -369,7 +376,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const bankDepthFor = (open?: BankRay) => Fn(() => {
       const cam = open?.cam ?? surfaceCam, pXZ = open?.pXZ ?? surfaceXZ, y = open?.y ?? surfaceY, L = open?.L ?? surfaceL
       const out = float(0).toVar() as N
-      If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)), () => {
+      const bridgeWeight: N = banks.bridge ?? float(0)
+      If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).add(bridgeWeight).greaterThan(0)), () => {
         // The map gives each place's coastal and valley density and its valley fog top; the
         // height profiles are integrated along the ray in closed form, so a ray that only dips
         // into a bank at its end takes only what it crosses.
@@ -403,7 +411,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // separately and skip exp() evaluations wherever a sample carries zero bank weight.
         // An open sight line (the sky's) takes the mist the camera stands in, the whole way: the map read
         // along it drew the map's own cells across the sky as hard-edged shapes (Chrome, 7 December 2026).
-        const atPixel = (open ? vec3(banks.atCamera) : mapAtXZ(pXZ)).toVar()
+        const atPixel = (open ? vec4(banks.atCamera, banks.bridgeAtCamera ?? float(0)) : mapAtXZ(pXZ)).toVar()
         const hasCoast = banks.weights.x.greaterThan(0.0001).toVar()
         const hasValley = banks.weights.y.greaterThan(0.0001).toVar()
         const coastSum = float(0).toVar() as N
@@ -419,6 +427,16 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
             valleySum.addAssign(atPixel.g.mul(profile(sea.add(atPixel.b), invValleySoft)))
           })
         })
+        // The rising mist (fogBridge.ts): a tall, thin column over each place's fog top, toward the cloud.
+        // Skipped whole with post.cloudFogBridge off, when its weight is 0.
+        const hasBridge = bridgeWeight.greaterThan(0.000001).toVar()
+        const bridgeSum = float(0).toVar() as N
+        const invReach: N = banks.invBridgeReach ?? float(0.01)
+        If(hasBridge, () => {
+          const here: N = banks.bridgeAtCamera ?? float(0)
+          If(here.greaterThan(0.0001), () => { bridgeSum.addAssign(here.mul(profile(sea.add(banks.atCamera.z), invReach))) })
+          If(atPixel.a.greaterThan(0.0001), () => { bridgeSum.addAssign(atPixel.a.mul(profile(sea.add(atPixel.b), invReach))) })
+        })
         const invParts = float(0.5).toVar() as N
         // Skip the midpoint texture fetch on close surfaces (< 28 m) where endpoints lie within 1-2 map cells.
         if (!open) If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
@@ -427,6 +445,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           If(hasValley.and(mid.g.greaterThan(0.0001)), () => {
             valleySum.addAssign(mid.g.mul(profile(sea.add(mid.b), invValleySoft)).mul(4))
           })
+          If(hasBridge.and(mid.a.greaterThan(0.0001)), () => { bridgeSum.addAssign(mid.a.mul(profile(sea.add(mid.b), invReach)).mul(4)) })
           invParts.assign(1 / 6)
         })
         const coast = float(0).toVar() as N
@@ -434,7 +453,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           coast.assign(coastSum.mul(invParts).mul(banks.weights.x).mul(profile(sea, banks.invHeight ?? float(1).div(banks.height))))
         })
         const valley = valleySum.mul(invParts).mul(banks.weights.y)
-        const total = coast.add(valley).toVar() as N
+        const total = coast.add(valley).add(bridgeSum.mul(invParts).mul(bridgeWeight)).toVar() as N
         If(total.greaterThan(0.00001), () => {
           // A sight line that ends on nothing takes what it crosses and no more. A surface standing
           // above the banks is faded out of them (the summit rule).
