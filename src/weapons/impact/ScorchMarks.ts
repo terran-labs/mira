@@ -93,14 +93,20 @@ export class ScorchMarks {
             })
             const edge: N = float(0.36).add(a.mul(5).add(seed.mul(6.28)).sin().mul(0.03)).add(a.mul(11).add(seed.mul(17)).sin().mul(0.015))
               .add(coarse.mul(0.09)).add(fine.mul(0.035)).toVar()
-            const soft: N = invHermite(r, edge.add(0.04), 1 / 0.34)
+            const soft: N = invHermite(r, edge.add(0.04), 1 / 0.34).toVar()
             const patchy: N = hermite(fine.mul(0.7).add(coarse.mul(0.5)), -0.55, 1 / 1.2).mul(0.75).add(0.25).toVar()
-            const core: N = float(1).sub(smoothstep(0, edge, r).mul(0.45))
-            const inside: N = soft.mul(patchy).mul(core)
+            const inside: N = float(0).toVar()
+            // Skip smoothstep(0, edge, r) division on outer half of scorch quad where soft == 0.
+            If(soft.greaterThan(0.001), () => {
+              const core: N = float(1).sub(smoothstep(0, edge, r).mul(0.45))
+              inside.assign(soft.mul(patchy).mul(core))
+            })
             const rim: N = float(0).toVar()
             If(vScorch.x.greaterThan(0.001), () => {
               const band: N = r.sub(edge.sub(0.04)).mul(1 / 0.035).toVar()
-              rim.assign(exp(band.mul(band).negate()))
+              const bandSq: N = band.mul(band).toVar()
+              // exp(-12) < 6.2e-6: skip exp() outside the thin glowing scorch rim band.
+              If(bandSq.lessThan(12.0), () => { rim.assign(exp(bandSq.negate())) })
             })
             // 16th power as 4 squarings instead of pow(16) log2/exp2 per pixel; skip sin() and squarings outside the ray band.
             const rays: N = float(0).toVar()
