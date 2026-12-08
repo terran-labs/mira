@@ -1,0 +1,430 @@
+/**
+ * The Omega, driven (issue 451): a heavy four-wheel-drive, four-wheel-steer truck, on the body
+ * of omegaBody.ts and the wheels of omegaWheels.ts.
+ *
+ * It is its own vehicle, not a buggy: no wings, no flight, and it does not float. It shares the
+ * buggy's wheel layout (`WheelSpec`, MiraBuggy.ts), so the suspension, tyres, steering, drive
+ * and wheel effects below loop over four wheels or six.
+ *
+ *   Wheels    One ray per wheel (two under a track pod) carries a spring and a damper. The
+ *             tyre is a brush: slip winds up a stiff spring in the ground plane, capped at
+ *             grip times load, so the truck parks on a slope and corners without creeping.
+ *   Drive     Every wheel is driven. The real figures (omega.power in kilowatts over 3,930 kg)
+ *             are scaled to the game's mass units, where the truck weighs MASS.
+ *   Steering  omegaChassis.ts `omegaSteering`: fronts, rears against them when slow, and crab
+ *             steer on Q and E, where every wheel turns the same way.
+ *   Roof      Space takes the four roof panels off and puts them back (`roofOpen`, 0 to 1).
+ *             `wingsOpen` stays false: other systems read it as flight.
+ *   Water     No reserve lift (buoyancy.ts `water.omega.buoyancy`, 0): it sinks to the bed,
+ *             keeps its weight on its tyres there and drives out. Lava is the shared crawl
+ *             every vehicle without a hull of its own gets (lava.ts).
+ *
+ * Nothing here moves the truck except forces (AGENTS.md: nothing but physics moves a player).
+ */
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../core/Game'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import type { Terrain } from '../../world/Terrain'
+import { omegaCrabAngle, omegaGrip, omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSuspensionLift, omegaTireScale } from '../../../shared/omegaParams'
+import { gripAt } from '../surfaceGrip'
+import { Vehicle, type WheelEffect, createWheelEffects } from '../Vehicle'
+import type { WheelSpec } from '../MiraBuggy'
+import { applyShowroom } from '../skins/showroom'
+import { vehicleDecoration } from '../skins/decoration'
+import { OMEGA, OMEGA_EYE, OmegaBody } from './omegaBody'
+import { OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaSteering, wheelZ, type OmegaBuild, type OmegaSteer, type OmegaSteerLimits } from './omegaChassis'
+import { OmegaWheels, POD_RADIUS } from './omegaWheels'
+
+/** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
+export const OMEGA_MASS = 118
+const REAL_KG = 3930
+/** Hub height in the body's frame at rest on standard tyres: the body's ground line plus a wheel radius. */
+const HUB_Y = OMEGA.groundY + OMEGA.wheelRadius
+/** The spring is set for standard gravity, so the truck rides higher on a light world. */
+const G0 = 9.81
+/** Damping as a share of critical. */
+const DAMPING = 0.55
+/** Past the bump stop the spring is this many times stiffer. */
+const BUMP_STIFFNESS = 4
+/** The most one wheel carries, as a multiple of its share of the weight: a hard landing is not a launch. */
+const LOAD_MAX = 6
+/** A ray that hits something steeper than this (the up axis's share of the normal) has found a wall, not ground. */
+const GROUND_MIN = 0.2
+/** The brush: stiffness (1/s^2) and the share of the slip cancelled each step. */
+const BRUSH_K = 225
+const BRUSH_DAMP = 0.5
+/** Most pull one wheel gives, and most braking, as multiples of its share of the weight. */
+const PULL = 1.35
+const BRAKE = 1.2
+/** Over the last share of its top speed the drive fades out. */
+const TOP_FADE = 0.12
+/** Reverse reaches this share of the top speed. */
+const REVERSE_SHARE = 0.35
+/** Rolling resistance with no throttle, 1/s. */
+const COAST = 0.35
+/** Below this speed (m/s) with no throttle, the tyres hold the truck where it is. */
+const HOLD_SPEED = 1.5
+const DEADZONE = 0.05
+/** Tyre forces act this share of the way up from the contact to the centre of mass: a tall truck leans, not rolls. */
+const ROLL_RELIEF = 0.55
+/** How fast input eases (1/s), and how fast the tyre size and lift settings take effect (per second). */
+const INPUT_SMOOTHING = 8
+const STANCE_RATE = 0.6
+/** Seconds the roof takes to come off or go back. */
+const ROOF_TIME = 1.4
+/** Wheel rays hit terrain only: never another vehicle. */
+const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+/** A pod's two rays stand this far either side of its hub, at size 1. */
+const POD_REACH = 0.38
+
+const moveToward = (v: number, target: number, step: number): number => v > target ? Math.max(target, v - step) : Math.min(target, v + step)
+const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > hi ? hi : v
+
+const ORIGIN = new THREE.Vector3(), DOWN = new THREE.Vector3(), POINT = new THREE.Vector3(), NORMAL = new THREE.Vector3()
+const FWD = new THREE.Vector3(), SIDE = new THREE.Vector3(), FORCE = new THREE.Vector3(), TORQUE = new THREE.Vector3()
+const NOSE = new THREE.Vector3()
+const STEER: OmegaSteer = { front: 0, rear: 0, same: 0 }
+const LIMITS: OmegaSteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, grip: 0 }
+
+export class Omega extends Vehicle {
+  readonly kind = OMEGA_KIND
+  readonly build: OmegaBuild
+  readonly wheels: readonly WheelSpec[]
+  readonly wheelCount: number
+  override readonly ridePosition = new THREE.Object3D()
+  /** The body and its driver, and the wheels. */
+  readonly craft: OmegaBody
+  readonly gear: OmegaWheels
+  /** 0 the roof on, 1 all four panels off and stowed. Eased; Space sets where it is going. */
+  roofOpen = 0
+
+  // Per wheel, in layout order.
+  /** Steering angle, radians about +Y. */
+  readonly steer: number[]
+  /** How far the hub hangs below its bump stop, metres: 0 fully compressed, `travel` at full droop. */
+  readonly drop: number[]
+  /** How far the wheel has turned about its axle, radians; for a pod, how far it rocks. */
+  readonly spin: number[]
+  /** The load on each tyre this step, in force units. */
+  readonly load: number[]
+  private readonly lastDrop: number[]
+  private readonly lastSteer: number[]
+  private readonly lastSpin: number[]
+  private readonly windS: number[]
+  private readonly windF: number[]
+  private readonly wheelEffects: readonly WheelEffect[]
+  getWheelEffects(): readonly WheelEffect[] { return this.wheelEffects }
+
+  /** Tyre size and lift in effect, eased toward the build's and the live settings. */
+  tyre: number
+  lift: number
+  private readonly chassis: RAPIER.Collider
+  private readonly massUnits: number
+  private readonly comLocal: { x: number; y: number; z: number }
+  private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+  private steerInput = 0
+  private crabInput = 0
+  private throttle = 0
+  /** Forward speed, m/s, and how hard the body is being pushed along itself, for the driver's sway. */
+  private forwardSpeed = 0
+  private accel = 0
+  private bump = 0
+  private sentRoof = NaN
+  private detachShowroom: (() => void) | undefined
+
+  constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0, config = 0) {
+    super(game, terrain, position, heading)
+    const build = this.build = omegaBuild(config)
+    this.config = build.id
+    this.wheels = build.wheels
+    const n = this.wheelCount = build.wheels.length
+    const zeros = () => build.wheels.map(() => 0)
+    this.steer = zeros(); this.spin = zeros(); this.load = zeros(); this.windS = zeros(); this.windF = zeros()
+    this.lastSteer = zeros(); this.lastSpin = zeros()
+    this.drop = build.wheels.map(() => build.travel / 2); this.lastDrop = [...this.drop]
+    this.wheelEffects = createWheelEffects(n)
+    this.tyre = build.tyre * omegaTireScale.value
+    this.lift = build.lift + omegaSuspensionLift.value
+
+    // One box for the body, from the sills to the roof. The wheels are rays, so the box never rests on the ground.
+    const extra = build.is6x6 ? OMEGA.stretch : 0
+    this.chassis = game.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(OMEGA.width / 2 - 0.08, 0.7, OMEGA.length / 2 + extra / 2)
+        .setTranslation(0, 0.28, extra / 2)
+        .setDensity(0)
+        .setFriction(0.5)
+        .setRestitution(0.15)
+        .setCollisionGroups(Vehicle.chassisGroups()),
+      this.body,
+    )
+    // The weight sits low, between the axles (batteries in the floor), over the middle of the wheels.
+    let centre = 0
+    for (const wheel of build.wheels) centre += wheelZ(wheel) / n
+    const m = this.massUnits = OMEGA_MASS * build.weight
+    const long = OMEGA.length + extra
+    this.comLocal = { x: 0, y: -0.28, z: centre }
+    this.body.setAdditionalMassProperties(m, this.comLocal, {
+      x: m / 12 * (1.6 * 1.6 + long * long), y: m / 12 * (OMEGA.width * OMEGA.width + long * long), z: m / 12 * (OMEGA.width * OMEGA.width + 1.6 * 1.6) * 1.5,
+    }, { x: 0, y: 0, z: 0, w: 1 }, true)
+    this.body.setLinearDamping(0.02)
+    this.body.setAngularDamping(0.6)
+
+    this.craft = new OmegaBody({ is6x6: build.is6x6 })
+    this.object.add(this.craft.object)
+    this.gear = new OmegaWheels(build.gear, n)
+    this.object.add(this.gear.object)
+    this.ridePosition.position.set(...OMEGA_EYE)
+    this.object.add(this.ridePosition)
+    // A cabin modelled to be sat in, and lamps that are faces of the body.
+    this.object.userData.cockpit = true
+    this.object.userData.ownLamps = true
+    if (typeof window !== 'undefined') this.detachShowroom = applyShowroom(this.object, vehicleDecoration)
+    this.placeWheels(1)
+  }
+
+  protected override bodyMass(): number { return this.massUnits }
+
+  /** A wheel's radius now; for a track pod, from its hub down to the bottom of its belt. */
+  get wheelRadius(): number { return (this.build.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * this.tyre }
+  /** Half the track at the hubs. */
+  get hubX(): number { return OMEGA.track + this.build.outset }
+  /** Hub height in the body's frame at the bump stop. */
+  private get bumpY(): number { return HUB_Y - this.lift + this.build.travel / 2 }
+
+  /** The origin's height over level ground at rest, which moves with the tyres and the lift. */
+  override restHeight(): number { return -(HUB_Y - this.lift) + this.wheelRadius }
+
+  /** The foremost point of the body, its front bumper: where a winch is tied (issue 452's pattern). */
+  noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.28, -(OMEGA.length / 2 + 0.05)) }
+  /** The nose as `update` draws it at blend `alpha`. */
+  drawnNose(alpha: number, out: THREE.Vector3): THREE.Vector3 {
+    return this.drawnCentre(alpha, out).add(this.noseLocal(NOSE).applyQuaternion(this.object.quaternion))
+  }
+
+  /** Draw with every roof panel in place and the driver showing, for a covered warm-up. */
+  drawCoveredGear(draw: () => void): void {
+    const restore = this.craft.exposeAllForWarm()
+    try { draw() } finally { restore() }
+  }
+
+  private cast(maxDist: number): RAPIER.RayColliderIntersection | null {
+    this.ray.origin = ORIGIN
+    this.ray.dir = DOWN
+    return this.game.world.castRayAndGetNormal(this.ray, maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, undefined, this.body)
+  }
+
+  protected applyForces(dt: number): void {
+    const b = this.body, build = this.build, n = this.wheelCount
+    const driven = !(this.stepPreReady ? this.stepKinematic : b.isKinematic())
+    for (let i = 0; i < n; i++) { this.lastDrop[i] = this.drop[i]; this.lastSteer[i] = this.steer[i]; this.lastSpin[i] = this.spin[i] }
+
+    // Space takes the roof off and puts it back. Read before the Zorb's hold, which rests the mechanisms.
+    this.roofOpen = moveToward(this.roofOpen, this.input.special && !this.zorbed ? 1 : 0, dt / ROOF_TIME)
+    // The live tyre size and lift ease in, so a slider does not throw the truck.
+    this.tyre = moveToward(this.tyre, build.tyre * omegaTireScale.value, STANCE_RATE * dt)
+    this.lift = moveToward(this.lift, build.lift + omegaSuspensionLift.value, STANCE_RATE * dt)
+
+    // Q and E are crab steer. The shared throttle latch clears `w` on the copy of the input a
+    // person's keys arrive in, so a person's crab steer is read from the controls themselves
+    // and written back, which also sends it to the other players' copies of this truck.
+    if (this.isLocal && !this.botDriven && !this.object.userData.autopilot && !this.zorbed) this.input.w = this.game.input.state?.w ?? this.input.w
+    const ease = Math.min(1, dt * INPUT_SMOOTHING)
+    this.steerInput += (clamp(this.input.x, -1, 1) - this.steerInput) * ease
+    this.crabInput += (clamp(this.input.w, -1, 1) - this.crabInput) * ease
+    this.throttle += (clamp(this.input.y, -1, 1) - this.throttle) * ease
+
+    const wasAirborne = this.wheelsGrounded === 0
+    this.landedThisStep = false
+    if (this.zorbed) {
+      // In the ball the wheels hang and nothing is driven.
+      for (let i = 0; i < n; i++) {
+        this.drop[i] += (build.travel - this.drop[i]) * Math.min(1, dt * 6)
+        this.load[i] = 0; this.windS[i] = this.windF[i] = 0
+        this.wheelEffects[i].grounded = false; this.wheelEffects[i].slip = 0
+      }
+      this.wheelsGrounded = 0
+      return
+    }
+
+    const q = this.stepPreReady ? this.stepRot : b.rotation(), p = this.stepPreReady ? this.stepPos : b.translation()
+    const x2 = q.x + q.x, y2 = q.y + q.y, z2 = q.z + q.z
+    const xx = q.x * x2, xy = q.x * y2, xz = q.x * z2, yy = q.y * y2, yz = q.y * z2, zz = q.z * z2, wx = q.w * x2, wy = q.w * y2, wz = q.w * z2
+    // Columns: the body's right, up and back in the world.
+    const r00 = 1 - (yy + zz), r10 = xy + wz, r20 = xz - wy
+    const r01 = xy - wz, r11 = 1 - (xx + zz), r21 = yz + wx
+    const r02 = xz + wy, r12 = yz - wx, r22 = 1 - (xx + yy)
+    const v = this.stepPreReady ? this.liquidState.preV : b.linvel(), w = this.stepPreReady ? this.liquidState.preW : b.angvel()
+    const vx = v.x, vy = v.y, vz = v.z, avx = w.x, avy = w.y, avz = w.z
+    const c = this.comLocal
+    const comX = p.x + r00 * c.x + r01 * c.y + r02 * c.z, comY = p.y + r10 * c.x + r11 * c.y + r12 * c.z, comZ = p.z + r20 * c.x + r21 * c.y + r22 * c.z
+    const forward = this.forwardSpeed = -(vx * r02 + vy * r12 + vz * r22)
+
+    const gravity = -this.game.world.gravity.y
+    const grip = omegaGrip.value * build.grip
+    LIMITS.steerAngle = omegaSteerAngle.value; LIMITS.rearSteer = omegaRearSteer.value; LIMITS.crabAngle = omegaCrabAngle.value; LIMITS.grip = grip
+    omegaSteering(this.steerInput, this.crabInput, forward, 2 * OMEGA_HUB_Z, Math.max(1, gravity), LIMITS, STEER)
+
+    const m = this.massUnits, share = m / n
+    const travel = build.travel, radius = this.wheelRadius, bumpY = this.bumpY, hubX = this.hubX
+    const spring = share * G0 / (travel / 2), damper = 2 * DAMPING * Math.sqrt(spring * share)
+    const top = omegaSpeed.value * build.speed
+    const power = omegaPower.value * 1000 * (m / REAL_KG) / n
+    const brakes = this.input.brakes, throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
+    const pods = build.gear === 'tracks', reach = POD_REACH * this.tyre
+    DOWN.set(-r01, -r11, -r21)
+
+    let grounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
+    for (let i = 0; i < n; i++) {
+      const wheel = this.wheels[i], eff = this.wheelEffects[i]
+      const yaw = this.steer[i] = (wheel.front ? STEER.front : STEER.rear * wheel.steerShare) + STEER.same
+      const lx = wheel.side * hubX, lz = wheelZ(wheel)
+      // A pod stands on two rays, fore and aft, and takes the higher ground of the two.
+      let dist = Infinity, rock = 0, hit: RAPIER.RayColliderIntersection | null = null, hitZ = lz
+      if (pods) {
+        let fore = Infinity, aft = Infinity
+        for (let end = -1; end <= 1; end += 2) {
+          const z = lz + end * reach
+          ORIGIN.set(p.x + r00 * lx + r01 * bumpY + r02 * z, p.y + r10 * lx + r11 * bumpY + r12 * z, p.z + r20 * lx + r21 * bumpY + r22 * z)
+          const found = this.cast(travel + radius + reach)
+          if (!found) continue
+          if (end < 0) fore = found.timeOfImpact; else aft = found.timeOfImpact
+          if (found.timeOfImpact < dist) { dist = found.timeOfImpact; hit = found; hitZ = z }
+        }
+        if (Number.isFinite(fore) && Number.isFinite(aft)) rock = clamp(Math.atan2(aft - fore, 2 * reach), -0.5, 0.5)
+        if (dist > travel + radius) hit = null
+      } else {
+        ORIGIN.set(p.x + r00 * lx + r01 * bumpY + r02 * lz, p.y + r10 * lx + r11 * bumpY + r12 * lz, p.z + r20 * lx + r21 * bumpY + r22 * lz)
+        hit = this.cast(travel + radius)
+        if (hit) dist = hit.timeOfImpact
+      }
+      const touching = hit !== null && hit.normal.x * r01 + hit.normal.y * r11 + hit.normal.z * r21 >= GROUND_MIN
+      if (!touching) {
+        // Off the ground the wheel hangs, and keeps turning with the motor.
+        this.drop[i] += (travel - this.drop[i]) * Math.min(1, dt * 8)
+        if (pods) this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6)
+        else this.spin[i] -= throttle * top / radius * dt
+        this.load[i] = 0; this.windS[i] = this.windF[i] = 0
+        eff.grounded = false; eff.slip = 0
+        continue
+      }
+      grounded++
+      NORMAL.set(hit!.normal.x, hit!.normal.y, hit!.normal.z)
+      POINT.set(
+        p.x + r00 * lx + r01 * bumpY + r02 * hitZ + DOWN.x * dist,
+        p.y + r10 * lx + r11 * bumpY + r12 * hitZ + DOWN.y * dist,
+        p.z + r20 * lx + r21 * bumpY + r22 * hitZ + DOWN.z * dist,
+      )
+      this.drop[i] = clamp(dist - radius, 0, travel)
+      eff.grounded = true; eff.point.copy(POINT); eff.normal.copy(NORMAL); eff.width = build.width
+
+      // The contact's velocity over the ground.
+      const rx = POINT.x - comX, ry = POINT.y - comY, rz = POINT.z - comZ
+      const cvx = vx + avy * rz - avz * ry, cvy = vy + avz * rx - avx * rz, cvz = vz + avx * ry - avy * rx
+      // The wheel's heading on the ground: the body's forward turned by the steering, laid on the surface.
+      const cos = Math.cos(yaw), sin = Math.sin(yaw)
+      FWD.set(-r02 * cos - r00 * sin, -r12 * cos - r10 * sin, -r22 * cos - r20 * sin)
+      FWD.addScaledVector(NORMAL, -FWD.dot(NORMAL))
+      if (FWD.lengthSq() < 1e-8) { eff.slip = 0; continue }
+      FWD.normalize()
+      SIDE.crossVectors(FWD, NORMAL)
+      const vF = cvx * FWD.x + cvy * FWD.y + cvz * FWD.z
+      const vS = cvx * SIDE.x + cvy * SIDE.y + cvz * SIDE.z
+      const vN = cvx * NORMAL.x + cvy * NORMAL.y + cvz * NORMAL.z
+      eff.slip = Math.abs(vS)
+      if (pods) this.spin[i] += (rock - this.spin[i]) * Math.min(1, dt * 12)
+      else this.spin[i] -= vF / radius * dt
+      if (!driven) continue
+
+      // Suspension: the spring over its travel, stiffer past the bump stop, and the damper.
+      const squeeze = travel - (dist - radius)
+      const support = clamp(spring * Math.min(squeeze, travel) + spring * BUMP_STIFFNESS * Math.max(0, squeeze - travel) - damper * vN, 0, share * G0 * LOAD_MAX)
+      this.load[i] = support
+      if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))
+
+      // The tyre. Sideways it is always a brush; along itself it drives, brakes, coasts or holds.
+      this.windS[i] += vS * dt
+      let side = -(BRUSH_K * this.windS[i] + BRUSH_DAMP / dt * vS) * share
+      let along: number
+      const hold = brakes || (throttle === 0 && Math.abs(vF) < HOLD_SPEED)
+      if (hold) {
+        this.windF[i] += vF * dt
+        along = -(BRUSH_K * this.windF[i] + BRUSH_DAMP / dt * vF) * share
+      } else {
+        this.windF[i] = 0
+        if (throttle === 0) along = -vF * share * COAST
+        else {
+          const sign = throttle > 0 ? 1 : -1, speed = vF * sign
+          if (speed < -0.5) along = throttle * BRAKE * share * G0
+          else {
+            const limit = sign > 0 ? top : top * REVERSE_SHARE
+            along = throttle * Math.min(PULL * share * G0, power / Math.max(speed, 1)) * clamp((limit - speed) / (TOP_FADE * limit), 0, 1)
+          }
+        }
+      }
+      // Never more than the ground gives: grip times load, shared between the two directions.
+      const cap = grip * gripAt(this.terrain, POINT.x, POINT.z) * support
+      const asked = Math.hypot(side, along)
+      if (asked > cap) {
+        const keep = asked > 0 ? cap / asked : 0
+        side *= keep; along *= keep
+        // A sliding tyre does not wind up further than it holds.
+        this.windS[i] *= keep; this.windF[i] *= keep
+      }
+      pushed += along
+
+      // The spring pushes at the contact; the tyre's force acts part of the way up to the centre of mass.
+      const sx = NORMAL.x * support, sy = NORMAL.y * support, sz = NORMAL.z * support
+      fx += sx; fy += sy; fz += sz
+      tx += ry * sz - rz * sy; ty += rz * sx - rx * sz; tz += rx * sy - ry * sx
+      const lift = ROLL_RELIEF * Math.max(0, -(rx * r01 + ry * r11 + rz * r21))
+      const ax = rx + r01 * lift, ay = ry + r11 * lift, az = rz + r21 * lift
+      const gx = FWD.x * along + SIDE.x * side, gy = FWD.y * along + SIDE.y * side, gz = FWD.z * along + SIDE.z * side
+      fx += gx; fy += gy; fz += gz
+      tx += ay * gz - az * gy; ty += az * gx - ax * gz; tz += ax * gy - ay * gx
+    }
+    this.wheelsGrounded = grounded
+    this.landedThisStep = wasAirborne && grounded > 0
+    if (this.landedThisStep) this.landingImpact = Math.max(0, -vy)
+    this.accel = pushed / m
+    this.bump = bump
+    if (!driven) return
+    if (fx !== 0 || fy !== 0 || fz !== 0) b.addForce(FORCE.set(fx, fy, fz), true)
+    if (tx !== 0 || ty !== 0 || tz !== 0) b.addTorque(TORQUE.set(tx, ty, tz), true)
+  }
+
+  /** Put each drawn wheel where the suspension has it, blended between the last two steps. */
+  private placeWheels(alpha: number): void {
+    const bumpY = this.bumpY, hubX = this.hubX, width = this.build.width * (1 + (omegaTireScale.value - 1) * 0.5)
+    for (let i = 0; i < this.wheelCount; i++) {
+      const wheel = this.wheels[i]
+      const drop = this.lastDrop[i] + (this.drop[i] - this.lastDrop[i]) * alpha
+      const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * alpha
+      const spin = this.lastSpin[i] + (this.spin[i] - this.lastSpin[i]) * alpha
+      this.gear.set(i, wheel.side * hubX, bumpY - drop, wheelZ(wheel), steer, spin, this.tyre, width)
+    }
+    this.gear.commit()
+  }
+
+  override update(dt: number, alpha: number): void {
+    super.update(dt, alpha)
+    if (!this.object.visible && !this.isLocal) return
+    this.placeWheels(alpha)
+    this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
+    if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
+  }
+
+  override teleport(position: THREE.Vector3, heading = 0): void {
+    super.teleport(position, heading)
+    this.windS.fill(0); this.windF.fill(0)
+    this.steerInput = this.crabInput = this.throttle = 0
+    this.tyre = this.build.tyre * omegaTireScale.value
+    this.lift = this.build.lift + omegaSuspensionLift.value
+  }
+
+  override dispose(): void {
+    this.detachShowroom?.()
+    this.gear.dispose()
+    this.craft.dispose()
+    super.dispose()
+  }
+}

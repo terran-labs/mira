@@ -1,0 +1,324 @@
+/**
+ * The Omega, driven (issue 451). What must stay true for every build (the standard truck, the
+ * lifted one, the tracked one, the six-wheeler):
+ *
+ *  - it rests upright on every wheel with nothing non-finite, and stays where it is;
+ *  - it moves under throttle and turns under steering;
+ *  - crab steer turns every wheel the same way, so it moves sideways without turning;
+ *  - Space takes all four roof panels off and puts them back, and never reads as flight;
+ *  - it sinks in water, stands on the bed, drives there and climbs out up a slope;
+ *  - nothing but physics moves it in lava or water, and it leaves a pool under its own power
+ *    (AGENTS.md, the owner's rule of 18 November 2026).
+ *
+ * Bugs these catch: a third axle that hangs in the air or tips the truck; a build that will
+ * not drive; rear wheels that fight a crab; a roof that leaves a panel behind; a truck that
+ * floats like a hovercraft; a truck a player can only leave a pool in by being moved.
+ * How fast, how tight or how high any build is, is tuning and is not asserted.
+ */
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { Input } from '../../src/core/Input'
+import type { Game } from '../../src/core/Game'
+import { params } from '../../shared/params'
+import { omegaTireScale } from '../../shared/omegaParams'
+import { vehicleConfigs } from '../../src/vehicles/configs'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
+import { LocalRescue } from '../../src/modes/Koth'
+import { BoundsGuard } from '../../src/modes/Tag'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { OMEGA_BUILDS, OMEGA_KIND, omegaSteering, type OmegaSteer } from '../../src/vehicles/omega/omegaChassis'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
+
+const BUILDS = OMEGA_BUILDS.map(b => [b.name, b.id] as const)
+
+function truck(config: number, y = 2, setup?: (h: ReturnType<typeof harness>) => void) {
+  const h = harness()
+  setup?.(h)
+  const input = new Input(new EventTarget() as unknown as Window)
+  const game = h.game as unknown as { input: Input; time: number }
+  game.input = input; game.time = 0
+  const v = new Omega(h.game, h.terrain, new THREE.Vector3(0, y, 0), 0, config)
+  v.isLocal = true
+  const up = () => { const r = v.body.rotation(); return 1 - 2 * (r.x * r.x + r.z * r.z) }
+  const heading = () => { const q = v.body.rotation(); return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x)) }
+  const finite = () => {
+    const p = v.body.translation(), q = v.body.rotation(), l = v.body.linvel(), w = v.body.angvel()
+    return [p.x, p.y, p.z, q.x, q.y, q.z, q.w, l.x, l.y, l.z, w.x, w.y, w.z, ...v.steer, ...v.drop, ...v.spin, ...v.load].every(Number.isFinite)
+  }
+  return { h, v, input, up, heading, finite }
+}
+
+/** Every non-physics write of the vehicle's position (as tests/vehicles2/no-reset.test.ts watches them). */
+function watchWrites(v: Vehicle): string[] {
+  const writes: string[] = []
+  const set = v.body.setTranslation.bind(v.body)
+  v.body.setTranslation = (p, wake) => { writes.push('setTranslation'); set(p, wake) }
+  const teleport = v.teleport.bind(v)
+  v.teleport = (p, h) => { writes.push('teleport'); teleport(p, h) }
+  return writes
+}
+
+describe('the Omega\'s builds', () => {
+  it('offers four, the standard truck first', () => {
+    expect(vehicleConfigs(OMEGA_KIND).map(c => [c.id, c.name])).toEqual([[0, 'Omega Stock'], [1, 'Massive Off-Road'], [2, 'Tracks'], [3, '6x6']])
+    expect(OMEGA_BUILDS.map(b => b.wheels.length)).toEqual([4, 4, 4, 6])
+  })
+
+  it.each(BUILDS)('%s rests upright on every wheel with nothing non-finite, at the height it reports', (_name, config) => {
+    const { h, v, up, finite } = truck(config)
+    h.step(v, 300)
+    expect(finite()).toBe(true)
+    expect(up()).toBeGreaterThan(0.97)
+    expect(v.wheelsGrounded).toBe(v.wheelCount)
+    expect(v.getWheelEffects()).toHaveLength(v.wheelCount)
+    for (const contact of v.getWheelEffects()) expect(contact.grounded).toBe(true)
+    // Parked, the height readout says it is on the ground.
+    expect(Math.abs(v.body.translation().y - v.restHeight())).toBeLessThan(0.08)
+    const before = v.body.translation(), y0 = before.y, x0 = before.x, z0 = before.z
+    h.step(v, 150)
+    const after = v.body.translation()
+    expect(Math.abs(after.y - y0)).toBeLessThan(0.03)
+    expect(Math.hypot(after.x - x0, after.z - z0)).toBeLessThan(0.2)
+  })
+
+  it.each(BUILDS)('%s moves forward under throttle, turns under steering and stops under the brake', (_name, config) => {
+    const { h, v, input, up, heading, finite } = truck(config)
+    h.step(v, 150)
+    const z0 = v.body.translation().z
+    Object.assign(input.state, { y: 1 })
+    h.step(v, 150)
+    expect(v.body.translation().z).toBeLessThan(z0 - 3) // -Z is forward
+    const h0 = heading()
+    Object.assign(input.state, { y: 0.5, x: 1 })
+    h.step(v, 100)
+    expect(Math.abs(heading() - h0)).toBeGreaterThan(0.1)
+    expect(up()).toBeGreaterThan(0.6)
+    Object.assign(input.state, { y: 0, x: 0, brakes: true })
+    h.step(v, 300)
+    const l = v.body.linvel()
+    expect(Math.hypot(l.x, l.z)).toBeLessThan(0.3)
+    expect(finite()).toBe(true)
+  })
+
+  it.each(BUILDS)('%s crab steers: every wheel turns the same way and it moves sideways without turning', (_name, config) => {
+    const { h, v, input, heading } = truck(config)
+    h.step(v, 150)
+    const h0 = heading(), x0 = v.body.translation().x, z0 = v.body.translation().z
+    // E, with gentle throttle: diagonally forward and to the right.
+    Object.assign(input.state, { w: 1, y: 0.3 })
+    h.step(v, 150)
+    for (const angle of v.steer) expect(angle).toBeCloseTo(v.steer[0], 10)
+    expect(v.steer[0]).toBeLessThan(-0.1)
+    expect(v.body.translation().x).toBeGreaterThan(x0 + 1)
+    expect(v.body.translation().z).toBeLessThan(z0 - 1)
+    expect(Math.abs(heading() - h0)).toBeLessThan(0.08)
+  })
+
+  it.each(BUILDS)('%s takes its tyre size live and still stands on every wheel', (_name, config) => {
+    const { h, v, up } = truck(config)
+    h.step(v, 200)
+    const y0 = v.body.translation().y
+    params.set(omegaTireScale.def.id, 1.4)
+    h.step(v, 300)
+    expect(v.body.translation().y).toBeGreaterThan(y0 + 0.05)
+    expect(v.wheelsGrounded).toBe(v.wheelCount)
+    expect(up()).toBeGreaterThan(0.97)
+  })
+
+  it.each(BUILDS)('%s is drawn in few draws, within the triangle budget, wheels and all', (_name, config) => {
+    const { v } = truck(config)
+    let draws = 0
+    v.object.traverse(o => { if (o instanceof THREE.Mesh) draws++ })
+    // The body's twelve (omega-craft.test.ts) and two for every wheel together: the rubber and the metal.
+    expect(draws).toBeLessThanOrEqual(14)
+    expect(v.gear.meshes).toHaveLength(2)
+    expect(v.craft.triangles + v.gear.triangles).toBeLessThanOrEqual(12000)
+    for (const mesh of v.gear.meshes) {
+      expect(Array.from(mesh.geometry.attributes.position.array).every(Number.isFinite)).toBe(true)
+      expect(Array.from(mesh.instanceMatrix.array).every(Number.isFinite)).toBe(true)
+    }
+    v.dispose()
+  })
+})
+
+describe('the Omega\'s steering', () => {
+  const limits = { steerAngle: 32, rearSteer: 9, crabAngle: 22, grip: 1.25 }
+  const at = (steer: number, crab: number, speed: number): OmegaSteer => omegaSteering(steer, crab, speed, 3.2, 9.81, limits, { front: 0, rear: 0, same: 0 })
+
+  it('slow, the rears turn against the fronts; fast, they stay straight and the fronts turn less', () => {
+    const slow = at(1, 0, 2), fast = at(1, 0, 40)
+    expect(slow.front).toBeLessThan(0)
+    expect(slow.rear).toBeGreaterThan(0)
+    expect(fast.rear).toBe(0)
+    expect(Math.abs(fast.front)).toBeLessThan(Math.abs(slow.front))
+    expect(Math.abs(slow.front)).toBeLessThanOrEqual(32 * Math.PI / 180 + 1e-9)
+  })
+
+  it('crab steer is one angle for every wheel, to the side asked for, and nothing when not asked', () => {
+    const right = at(0, 1, 3), left = at(0, -1, 3)
+    expect(right.front).toBe(0); expect(right.rear).toBe(0)
+    expect(right.same).toBeLessThan(0)
+    expect(left.same).toBeCloseTo(-right.same, 12)
+    expect(at(1, 0, 3).same).toBe(0)
+  })
+
+  it('is finite at every speed and input', () => {
+    for (const speed of [-60, -1, 0, 0.5, 1, 9, 25, 80]) for (const steer of [-1, 0, 1]) for (const crab of [-1, 0, 1]) {
+      const s = at(steer, crab, speed)
+      expect([s.front, s.rear, s.same].every(Number.isFinite)).toBe(true)
+    }
+  })
+})
+
+describe('the Omega\'s sky roof', () => {
+  it('Space takes all four panels off and puts them back, the driver stays at the wheel, and it never reads as flight', () => {
+    const { h, v, input } = truck(0)
+    h.step(v, 100)
+    v.update(0.02, 1)
+    expect(v.roofOpen).toBe(0)
+    expect(v.craft.roof.panels.every(panel => panel.visible)).toBe(true)
+    Object.assign(input.state, { special: true, x: 1 })
+    h.step(v, 150)
+    v.update(0.02, 1)
+    expect(v.roofOpen).toBe(1)
+    expect(v.craft.roof.open).toBe(1)
+    expect(v.craft.roof.panels.every(panel => !panel.visible)).toBe(true)
+    expect(v.wingsOpen).toBe(false)
+    // The gecko is there to be seen, and it works the wheel.
+    expect(v.craft.driver.object.visible).toBe(true)
+    expect(v.craft.driver.pose.wheel).not.toBe(0)
+    Object.assign(input.state, { special: false, x: 0 })
+    h.step(v, 150)
+    v.update(0.02, 1)
+    expect(v.roofOpen).toBe(0)
+    expect(v.craft.roof.panels.every(panel => panel.visible)).toBe(true)
+  })
+
+  it('a covered warm-up draws every panel and the driver, and puts the roof back as it was', () => {
+    const { h, v, input } = truck(0)
+    Object.assign(input.state, { special: true })
+    h.step(v, 150)
+    v.update(0.02, 1)
+    let seen = 0
+    v.drawCoveredGear(() => { seen = v.craft.roof.panels.filter(panel => panel.visible).length })
+    expect(seen).toBe(4)
+    expect(v.craft.roof.panels.every(panel => !panel.visible)).toBe(true)
+  })
+
+  it('has a winch point at the front of its nose', () => {
+    const { h, v } = truck(0)
+    h.step(v, 50)
+    v.update(0.02, 1)
+    const nose = v.noseLocal(new THREE.Vector3())
+    const box = new THREE.Box3().setFromObject(v.craft.object.clone())
+    expect(nose.z).toBeLessThan(box.min.z + 0.2)
+    expect(Math.abs(nose.x)).toBeLessThan(0.01)
+    const drawn = v.drawnNose(1, new THREE.Vector3())
+    expect(drawn.z).toBeLessThan(v.body.translation().z - 2)
+  })
+})
+
+describe('the Omega in a Zorb', () => {
+  it('hangs its wheels, drives nothing and stays finite', () => {
+    const { h, v, input, finite } = truck(0)
+    h.step(v, 100)
+    Object.assign(input.state, { zorb: true, y: 1 })
+    h.step(v, 200)
+    expect(v.zorbed).toBe(true)
+    expect(v.wheelsGrounded).toBe(0)
+    expect(finite()).toBe(true)
+  })
+})
+
+const SURFACE = 20
+
+describe('the Omega in water and lava', () => {
+  const pool = (liquid: 'lava' | 'water') => (h: ReturnType<typeof harness>) => {
+    h.terrain.liquidHeightAt = () => SURFACE
+    h.terrain.liquidKindAt = () => liquid
+  }
+
+  it.each(BUILDS)('%s sinks in deep water, stands on the bed and drives there', (_name, config) => {
+    const { h, v, input, up, finite } = truck(config, SURFACE + 1, pool('water'))
+    h.step(v, 1000)
+    // On the bed, not at the surface.
+    expect(v.body.translation().y).toBeLessThan(2)
+    expect(v.wheelsGrounded).toBe(v.wheelCount)
+    expect(up()).toBeGreaterThan(0.95)
+    const z0 = v.body.translation().z
+    Object.assign(input.state, { y: 1 })
+    h.step(v, 250)
+    expect(v.body.translation().z).toBeLessThan(z0 - 5)
+    expect(v.body.translation().y).toBeLessThan(2)
+    expect(finite()).toBe(true)
+  })
+
+  it.each(BUILDS)('%s climbs a 25 degree bed out of six metres of water', (_name, config) => {
+    // A ramp rising ahead (-Z) from z = -5, under water 6 m deep that ends where the ramp breaks the surface.
+    const angle = 25 * Math.PI / 180, depth = 6, shore = -5 - depth / Math.tan(angle)
+    const { h, v, input, up } = truck(config, 2, (h) => {
+      const along = new THREE.Vector3(0, Math.sin(angle), -Math.cos(angle)), normal = new THREE.Vector3(0, Math.cos(angle), Math.sin(angle))
+      const centre = new THREE.Vector3(0, 0, -5).addScaledVector(along, 40).addScaledVector(normal, -0.5)
+      h.world.createCollider(RAPIER.ColliderDesc.cuboid(30, 0.5, 40).setTranslation(centre.x, centre.y, centre.z)
+        .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), angle)).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+      h.terrain.liquidHeightAt = (_x, z) => z > shore ? depth : -Infinity
+      h.terrain.liquidKindAt = (_x, z) => z > shore ? 'water' : null
+    })
+    h.step(v, 150)
+    const writes = watchWrites(v)
+    Object.assign(input.state, { y: 1 })
+    let out = Infinity
+    for (let i = 0; i < 30 / 0.02 && out === Infinity; i++) {
+      h.step(v)
+      if (v.body.translation().y > depth + 2) out = i * 0.02
+    }
+    expect(out).toBeLessThan(30)
+    expect(up()).toBeGreaterThan(0.7)
+    expect(writes).toEqual([])
+  })
+
+  for (const liquid of ['lava', 'water'] as const) for (const start of ['floating', 'sunk'] as const) {
+    it.each(BUILDS)(`%s held ${start} in deep ${liquid} for a minute is moved by nothing but physics`, (_name, config) => {
+      const { h, v } = truck(config, start === 'floating' ? SURFACE + 1 : 1.5, pool(liquid))
+      const rescue = new LocalRescue(h.game as unknown as Game, h.terrain, v)
+      const bounds = new BoundsGuard(v, h.terrain)
+      const writes = watchWrites(v)
+      const game = h.game as unknown as { time: number }
+      for (let i = 0; i < 3000; i++) {
+        h.step(v)
+        game.time += 0.02
+        rescue.check()
+        bounds.postPhysics()
+      }
+      expect(writes).toEqual([])
+      const p = v.body.translation()
+      expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
+    }, 60_000)
+  }
+
+  // As tests/vehicles2/no-reset.test.ts holds every listed kind to: out of a round pool at walking pace or better.
+  const RADIUS = 25, BOUND_S = RADIUS / 1
+  for (const liquid of ['lava', 'water'] as const) for (const depth of [1.5, 4, 12]) for (const start of ['surface', 'bed'] as const) {
+    it.each(BUILDS)(`%s leaves ${depth} m of ${liquid} from the ${start} under its own power`, (_name, config) => {
+      const { h, v, input } = truck(config, start === 'surface' ? depth + 1 : 1.5, (h) => {
+        h.terrain.liquidHeightAt = (x, z) => Math.hypot(x, z) < RADIUS ? depth : -Infinity
+        h.terrain.liquidKindAt = (x, z) => Math.hypot(x, z) < RADIUS ? liquid : null
+      })
+      h.step(v, 150)
+      const writes = watchWrites(v)
+      let out = Infinity
+      for (let i = 0; i < BOUND_S / 0.02 && out === Infinity; i++) {
+        Object.assign(input.state, { y: 1 })
+        h.step(v)
+        const p = v.body.translation()
+        if (Math.hypot(p.x, p.z) > RADIUS + 2) out = i * 0.02
+      }
+      expect(out).toBeLessThan(BOUND_S)
+      expect(writes).toEqual([])
+    })
+  }
+})

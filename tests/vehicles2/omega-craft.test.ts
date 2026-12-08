@@ -104,7 +104,7 @@ describe('the gecko driver', () => {
 })
 
 describe('the Omega', () => {
-  it('is finite geometry within its budget, about 5 m by 2.2 m by 2 m, standing on its wheels', () => {
+  it('is finite geometry within its budget, about 5 m by 2.2 m, clear of the ground', () => {
     const omega = new OmegaBody()
     finite(omega.object)
     expect(omega.triangles).toBeLessThanOrEqual(12000)
@@ -114,9 +114,10 @@ describe('the Omega', () => {
     const size = box(omega.object).getSize(new T.Vector3()), low = box(omega.object).min.y
     expect(size.z).toBeGreaterThan(4.9); expect(size.z).toBeLessThan(5.6)
     expect(size.x).toBeGreaterThan(2.1); expect(size.x).toBeLessThan(2.6)
-    expect(size.y).toBeGreaterThan(1.85); expect(size.y).toBeLessThan(2.2)
-    // The tyres touch the ground under the origin, and nothing hangs below them.
-    expect(low).toBeCloseTo(OMEGA.groundY, 2)
+    // The body alone, sills to roof: its road wheels are the vehicle's (omegaWheels.ts), not the body's.
+    expect(size.y).toBeGreaterThan(1.5); expect(size.y).toBeLessThan(2.2)
+    // Nothing of the body hangs as low as the ground the wheels stand on: it has clearance.
+    expect(low).toBeGreaterThan(OMEGA.groundY + 0.3)
     for (const m of surfaces(omega.object).values()) { expect(m.map).toBeNull(); expect(m.normalMap).toBeNull(); expect(ROLES).toContain(roleOf(m)) }
     omega.dispose()
   })

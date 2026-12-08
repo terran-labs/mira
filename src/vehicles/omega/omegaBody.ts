@@ -12,8 +12,8 @@
  * steering wheel, the driver's four parts and the four roof panels. `is6x6` stretches the cargo bay and adds a third axle.
  *
  * Frame: +X right, +Y up, -Z forward, metres. The origin is the middle of the body between the
- * first and last axles, 0.95 m above the ground. This module is geometry only: wheels here are
- * drawn where they belong but nothing turns or springs them (the vehicle that wears this body does).
+ * first and last axles, 0.95 m above the ground. This module is the body only: the road wheels
+ * are drawn by omegaWheels.ts and sprung, steered and driven by Omega.ts. The spare on the gate is the body's.
  */
 import * as T from 'three/webgpu'
 import { GeckoDriver } from '../drivers/GeckoDriver'
@@ -97,15 +97,14 @@ export class OmegaBody {
     // The floor pan.
     b.box(trim, [OMEGA.width - 0.3, 0.06, long - 0.3], [0, sill - 0.02, mid])
 
-    // Wheel arches: squared trapezoids standing proud of the body, and the wheels under them.
+    // Wheel arches: squared trapezoids standing proud of the body. The wheels under them are not part of
+    // the body: they spin, steer and ride the suspension, and are drawn by omegaWheels.ts.
     const axles = omegaAxles(this.is6x6)
     for (const z of axles) for (const side of [-1, 1]) {
-      const x = side * OMEGA.track
       // The arch: a flat top and two raked legs.
       b.box(trim, [0.3, 0.07, 1.16], [side * (half - 0.02), 0.13, z])
       b.box(trim, [0.3, 0.07, 0.5], [side * (half - 0.02), -0.07, z - 0.7], [0.72, 0, 0])
       b.box(trim, [0.3, 0.07, 0.5], [side * (half - 0.02), -0.07, z + 0.7], [-0.72, 0, 0])
-      this.wheel(b, tyre, steel, trim, x, OMEGA.groundY + OMEGA.wheelRadius, z)
     }
 
     // Skid plates, front and rear: heavy steel, raked up to the bumpers.
