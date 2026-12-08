@@ -54,7 +54,7 @@ import { longFrames } from '../../core/longFrames'
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, abs, select, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
+  Fn, If, Loop, abs, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step,  uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastBloom } from './FastBloomNode'
@@ -1404,8 +1404,15 @@ export class PostChain {
           const sum = raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
             .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
             .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
-            .add(raw.sample(p.add(px)).r)
-          out.assign(hermite(sum.mul(0.25), 0.45, 2.5))
+            .add(raw.sample(p.add(px)).r).toVar()
+          // Unoccluded open ground (avg >= 0.85 => sum >= 3.4) keeps out = 1 without running Hermite.
+          If(sum.lessThan(3.4), () => {
+            If(sum.greaterThan(1.8), () => {
+              out.assign(hermite(sum.mul(0.25), 0.45, 2.5))
+            }).Else(() => {
+              out.assign(0)
+            })
+          })
         })
         return out
       })
@@ -1458,9 +1465,9 @@ export class PostChain {
       // not count), wobble where this pixel reads from. One extra tap; strength follows heat.
       If(u.heat.greaterThan(0.001), () => {
         const below = color.sample(p.add(vec2(0, 0.025))).rgb.mul(u.exposure).toVar()
-        const redHot = hermite(below.r, 0.6, 1 / 1.6).toVar()
-        // Skip orange division, smoothstep, and three full-res sines on the ~95% of volcanic pixels not above lava.
-        If(redHot.greaterThan(0.001), () => {
+        // Skip redHot Hermite, orange division, and three full-res sines on the ~95% of volcanic pixels not above lava.
+        If(below.r.greaterThan(0.6), () => {
+          const redHot = hermite(below.r, 0.6, 1 / 1.6).toVar()
           const orange = hermite(below.r.sub(below.b).div(below.r.add(0.001)), 0.25, 1 / 0.35)
           const hot = redHot.mul(orange).toVar()
           If(hot.greaterThan(0.001), () => {
@@ -1568,20 +1575,42 @@ export class PostChain {
       // vehicle stay sharp, the far bed and the open water soften. A sight line that rises
       // leaves the water at the surface, so the sky in the window overhead is as sharp as the
       // water under it is shallow.
-      const softnessHere = (p: N, centreLenSq: N = dot(u.focusSubject.xyz, u.focusSubject.xyz)) => {
+      const softnessHere = (p: N, centreLenSq: N = dot(u.focusSubject.xyz, u.focusSubject.xyz)) => Fn(() => {
+        const out = float(0).toVar()
         const view = getViewPosition(p, depth.sample(p).level(float(0)).r, u.projInv).toVar()
         const viewSq = dot(view, view).toVar()
         const invDist = inverseSqrt(max(viewSq, 1e-8)).toVar()
         const distance = viewSq.mul(invDist).toVar()
-        const ray = view.mul(invDist).toVar()
-        const rise = u.camWorld.mul(vec4(ray, 0)).y.toVar()
-        const path = select(rise.greaterThan(1e-4), min(distance, u.focusDepth.div(rise.max(1e-4))), distance)
-        const centre = u.focusSubject.xyz
-        const along = dot(centre, ray).toVar()
-        const off = centreLenSq.sub(along.mul(along)).max(0).sqrt()
-        const inside = invHermite(off, u.focusParams.z, u.focusParams.w).mul(step(0, along))
-        return hermite(path, u.focusParams.x, u.focusParams.y).mul(float(1).sub(inside))
-      }
+        // Near-field pixels cannot exceed focusNear: skip camWorld, rise division, subject sqrt, and Hermites.
+        If(distance.greaterThan(u.focusParams.x), () => {
+          const ray = view.mul(invDist).toVar()
+          const rise = u.camWorld.mul(vec4(ray, 0)).y.toVar()
+          const path = distance.toVar()
+          If(rise.greaterThan(1e-4), () => {
+            path.assign(min(distance, u.focusDepth.div(rise)))
+          })
+          If(path.greaterThan(u.focusParams.x), () => {
+            const soft = hermite(path, u.focusParams.x, u.focusParams.y).toVar()
+            // Skip vehicle-sphere sqrt and invHermite on ~95% of pixels outside the 3.6 m guard radius.
+            const edge = u.focusSubject.w
+            If(edge.greaterThan(0), () => {
+              const along = dot(u.focusSubject.xyz, ray).toVar()
+              If(along.greaterThan(0), () => {
+                const offSq = centreLenSq.sub(along.mul(along)).max(0).toVar()
+                If(offSq.lessThan(edge.mul(edge)), () => {
+                  const inside = float(1).toVar()
+                  If(offSq.greaterThan(u.focusParams.z.mul(u.focusParams.z)), () => {
+                    inside.assign(invHermite(offSq.sqrt(), u.focusParams.z, u.focusParams.w))
+                  })
+                  soft.mulAssign(float(1).sub(inside))
+                })
+              })
+            })
+            out.assign(soft)
+          })
+        })
+        return out
+      })()
       // Average each reduced pixel's full source footprint before blurring.
       const options = { resolutionScale: focusScale, type: THREE.HalfFloatType }
       const horizontal = Fn(() => {
@@ -1598,9 +1627,19 @@ export class PostChain {
             const at = p.add(footprint.mul(offset))
             // At the waterline, classify the texel before interpolating any sky colour.
             const q = (split ? at.mul(size).floor().add(0.5).mul(invSize) : at).toVar()
-            const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
-            if (split) w.mulAssign(step(0.999, screenMedium(q, u.projInv, u.camWorld, float(1))))
-            sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
+            if (split) {
+              If(screenMedium(q, u.projInv, u.camWorld, float(1)).greaterThanEqual(0.999), () => {
+                const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
+                If(w.greaterThan(0), () => {
+                  sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
+                })
+              })
+            } else {
+              const w = softnessHere(q, centreLenSq).mul(invSamples).toVar()
+              If(w.greaterThan(0), () => {
+                sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
+              })
+            }
           }
         }
         const width = Math.ceil(1 / focusScale)
@@ -1633,12 +1672,14 @@ export class PostChain {
         If(u.focus.greaterThan(0.001), () => {
           const at = uv().toVar()
           // Full-resolution softness for the mix keeps a near silhouette crisp; at a surface only
-          // the pixels below the waterline soften.
-          const wet = screenMedium(at, u.projInv, u.camWorld, float(1))
-          const share = hermite(softnessHere(at), 0, 1 / FOCUS_FULL).mul(min(u.focus, 1)).mul(wet).toVar()
-          If(share.greaterThan(0.001), () => {
-            const blurred = focusTex.sample(at).toVar()
-            c.assign(mix(sharp, blurred.rgb.mul(float(1).div(blurred.a.max(1e-5))), share.mul(step(1e-5, blurred.a))))
+          // the pixels below the waterline soften. Skip softnessHere on dry pixels in split-view.
+          const wet = screenMedium(at, u.projInv, u.camWorld, float(1)).toVar()
+          If(wet.greaterThan(0.001), () => {
+            const share = hermite(softnessHere(at), 0, 1 / FOCUS_FULL).mul(min(u.focus, 1)).mul(wet).toVar()
+            If(share.greaterThan(0.001), () => {
+              const blurred = focusTex.sample(at).toVar()
+              c.assign(mix(sharp, blurred.rgb.mul(float(1).div(blurred.a.max(1e-5))), share.mul(step(1e-5, blurred.a))))
+            })
           })
         })
         return c
@@ -2041,16 +2082,20 @@ export class PostChain {
                   flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
                 })
                 If(inA, () => {
-                  const gA = invHermite(dA2.sqrt(), 0.035, 1 / 0.015)
+                  const gA = float(1).toVar()
+                  If(dA2.greaterThan(0.035 * 0.035), () => { gA.assign(invHermite(dA2.sqrt(), 0.035, 1 / 0.015)) })
                   flarePattern.addAssign(vec3(0.4, 0.7, 1.0).mul(gA).mul(0.07 * 2.2))
                 })
                 If(inB, () => {
-                  const gB = invHermite(dB2.sqrt(), 0.012, 100)
+                  const gB = float(1).toVar()
+                  If(dB2.greaterThan(0.012 * 0.012), () => { gB.assign(invHermite(dB2.sqrt(), 0.012, 100)) })
                   flarePattern.addAssign(vec3(1.0, 0.6, 0.3).mul(gB).mul(0.12 * 2.2))
                 })
                 If(inC, () => {
                   const ringD = dC2.sqrt().toVar()
-                  const gC = invHermite(ringD, 0.07, 50).mul(hermite(ringD, 0.045, 40))
+                  const gC = float(0).toVar()
+                  If(ringD.lessThan(0.07), () => { gC.assign(hermite(ringD, 0.045, 40)) })
+                    .Else(() => { gC.assign(invHermite(ringD, 0.07, 50)) })
                   flarePattern.addAssign(vec3(0.6, 1.0, 0.8).mul(gC).mul(0.02 * 2.2))
                 })
                 // A sun seen from under the line throws no flare; above it, as in air.
