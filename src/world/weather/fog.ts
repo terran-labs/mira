@@ -293,7 +293,6 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   })
   const tintAmountU = live(tintAmount, () => (tintAmount = hazeTintAmount.value))
 
-  const valleyFalloff = live(fogValleyFalloff.value, () => fogValleyFalloff.value)
   let lastValleyFalloff = NaN, cachedInvValleyFalloff = 1
   const invValleyFalloff = live(1 / Math.max(fogValleyFalloff.value, 1e-4), () => {
     const v = fogValleyFalloff.value
@@ -349,6 +348,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // Fog banks (fogMap.ts): sampled where the sight line ends and, at full detail, half way
   // along it, using flat map coordinates, averaged with the camera's.
   if (banks) {
+    // Hoist 1 / (max(banks.height, valleyFalloff) * 3) to CPU so fog-bank summit fade skips per-pixel max + div.
+    const summitSpan = () => 1 / (3 * Math.max(Number(banks.height?.value) || 1, fogValleyFalloff.value, 1e-4))
+    const invSummitSpan = live(summitSpan(), summitSpan)
     // Inside its own shader function: If needs one, and heightFog builds its graph outside any.
     const bankDepth = Fn(() => {
       const out = float(0).toVar() as N
@@ -418,7 +420,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const total = coast.add(valley).toVar() as N
         If(total.greaterThan(0.00001), () => {
           const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
-          const st = clamp(y.sub(bankTop).div(banks.height.max(valleyFalloff).mul(3)), 0.0, 1.0).toVar() as N
+          const st = clamp(y.sub(bankTop).mul(invSummitSpan), 0.0, 1.0).toVar() as N
           const summit = st.mul(st).mul(float(3).sub(st.mul(2)))
           out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
         })
