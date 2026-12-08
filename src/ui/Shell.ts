@@ -3049,6 +3049,7 @@ export class Shell implements System {
     }
     // The planet card beside the world under the pointer (issue 411). It takes no pointer events.
     const coarsePointer = matchMedia('(pointer: coarse)')
+    let lobbyDock: HTMLElement | null = null
     const planetCards = this.planetCards = new PlanetTooltip(this.overlay, {
       enabled: () => lobbyPlanetCards.value === true,
       recipeOf: id => { const world = worlds.find(w => w.id === id); return world && !world.forming ? world.recipe ?? world.id : undefined },
@@ -3058,6 +3059,15 @@ export class Shell implements System {
       // A finger's first tap holds the card open; its button enters the world as a second tap does (issue 444).
       pinned: () => this.galaxy?.pinnedWorld,
       onEnter: id => this.galaxy?.activate(id),
+      // The lobby's own buttons (Settings, Welcome, Keep Mira): a held card stands clear of them when it can.
+      // Where it cannot (a phone on its side), they step out while the card is held, so they never lie over it.
+      avoid: () => {
+        const dock = lobbyDock ??= this.element.querySelector<HTMLElement>('.lobby-gear-dock')
+        if (!dock || dock.hidden) return undefined
+        const d = dock.getBoundingClientRect(), o = this.overlay.getBoundingClientRect()
+        return d.width > 0 && d.height > 0 ? { x: d.left - o.left, y: d.top - o.top, width: d.width, height: d.height } : undefined
+      },
+      onCover: covering => { this.element.classList.toggle('card-over-dock', covering) },
     })
     this.galaxy = new Galaxy(this.overlay, {
       worlds,

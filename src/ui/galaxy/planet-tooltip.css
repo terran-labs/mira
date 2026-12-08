@@ -149,6 +149,10 @@
 .planet-card.is-pinned.is-shown .pc-enter { pointer-events: auto; }
 .planet-card.is-pinned .pc-enter:active { background: linear-gradient(160deg, rgb(255 255 255 / .2), rgb(255 255 255 / .08)), color-mix(in oklab, var(--pc-sea) 38%, rgb(12 15 20 / .7)); }
 .planet-card.is-pinned .pc-enter:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+/* A held card that has no room to stand clear of the lobby's own buttons (a phone on its side): the
+   buttons step out while it is held, so they never lie over it or take a tap meant for it. Not a
+   slide and nothing moves: they are back the moment the card goes. */
+.mira-shell.card-over-dock .lobby-gear-dock { visibility: hidden; }
 /* A phone on its side is short: the held card drops its history so the button stays on screen. */
 @media (max-height: 460px) {
   .planet-card.is-pinned .pc-history { display: none; }

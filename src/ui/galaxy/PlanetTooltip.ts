@@ -95,8 +95,18 @@ export function planetCardShown(s: CardState): boolean {
  * away from the view's centre (where the sun is), flipped if that side has no room, and always
  * inside the view. If neither side fits (a narrow view), above or below the planet instead.
  * `coarse` (a finger) gives the strip: centred, at the edge farthest from the planet.
+ * `avoid` is something else on screen the card should stand clear of when there is room (the
+ * lobby's own buttons, for a card a tap holds open): a spot clear of it is taken before one that
+ * is not. Where no spot is clear the card goes where it otherwise would, and the caller is told
+ * by cardCovers.
  */
-export function placePlanetCard(place: CardPlace, host: { width: number; height: number }, box: { width: number; height: number }, coarse = false): { x: number; y: number; side: 'left' | 'right' | 'above' | 'below' } {
+export interface Rect { x: number; y: number; width: number; height: number }
+/** Whether a card with its top left corner at `at` lies over `other` at all. */
+export function cardCovers(at: { x: number; y: number }, box: { width: number; height: number }, other: Rect | undefined): boolean {
+  if (!other || !(other.width > 0) || !(other.height > 0)) return false
+  return at.x < other.x + other.width && at.x + box.width > other.x && at.y < other.y + other.height && at.y + box.height > other.y
+}
+export function placePlanetCard(place: CardPlace, host: { width: number; height: number }, box: { width: number; height: number }, coarse = false, avoid?: Rect): { x: number; y: number; side: 'left' | 'right' | 'above' | 'below' } {
   const clampX = (x: number) => Math.max(CARD_MARGIN, Math.min(host.width - box.width - CARD_MARGIN, x))
   const clampY = (y: number) => Math.max(CARD_MARGIN, Math.min(host.height - box.height - CARD_MARGIN, y))
   if (coarse) {
@@ -118,7 +128,13 @@ export function placePlanetCard(place: CardPlace, host: { width: number; height:
   const cx = host.width / 2, cy = host.height / 2
   const overSun = (s: Spot) => cx > s.x - SUN_CLEAR && cx < s.x + box.width + SUN_CLEAR && cy > s.y - SUN_CLEAR && cy < s.y + box.height + SUN_CLEAR
   const order = preferRight ? [right, left, above, below] : [left, right, above, below]
-  const pick = order.find(s => s.fits && !overSun(s)) ?? order.find(s => s.fits)
+  // Above or below the planet, a card may also slide along to stand beside what it must avoid, while it still fits.
+  if (avoid) for (const spot of [above, below]) {
+    const x = avoid.x - box.width - CARD_MARGIN
+    if (x >= CARD_MARGIN) order.push({ ...spot, x })
+  }
+  const clear = (s: Spot) => !cardCovers(s, box, avoid)
+  const pick = order.find(s => s.fits && !overSun(s) && clear(s)) ?? order.find(s => s.fits && clear(s)) ?? order.find(s => s.fits && !overSun(s)) ?? order.find(s => s.fits)
   if (pick) return { x: pick.x, y: pick.y, side: pick.side }
   // Nowhere fits whole (a view barely larger than the card): over or under the planet, whichever has more room.
   const up = place.y > host.height / 2
@@ -156,6 +172,10 @@ export interface PlanetTooltipOptions {
   pinned?(): string | undefined
   /** The "Enter this world" button was pressed for this world. */
   onEnter?(worldId: string): void
+  /** Where the lobby's own buttons stand, in the host's CSS pixels: a held card keeps clear of them when it can. */
+  avoid?(): Rect | undefined
+  /** Told when a held card has to lie over those buttons after all (a tight view), and when it no longer does. */
+  onCover?(covering: boolean): void
 }
 
 export class PlanetTooltip {
@@ -214,6 +234,9 @@ export class PlanetTooltip {
   /** A card is written for the world now pointed at. */
   private live = false
   private strip = false
+  /** A held card lies over the lobby's buttons: told once each way. */
+  private covering = false
+  private cover(now: boolean): void { if (now !== this.covering) { this.covering = now; this.options.onCover?.(now) } }
   /** The card is held open with its button showing. */
   get pinnedOpen(): boolean { return this.held && this.shown }
   /** Half the pointed world's caption width, read once when it is pointed at. */
@@ -226,7 +249,7 @@ export class PlanetTooltip {
     if (this.live && this.pointed !== undefined) for (const p of places) if (p.id === this.pointed) { place = p; break }
     const on = planetCardShown({ enabled: this.options.enabled(), hasCard: this.live, descending, place })
     // Going: it stays where it last stood while the sweep takes it away. Nothing moves.
-    if (!on || !place) { this.show(false, descending); return }
+    if (!on || !place) { this.cover(false); this.show(false, descending); return }
     // Held open by a tap: the full card beside its planet, with its tail and the button. Under a finger
     // that is still down: the strip, far from the finger. The two are different sizes: measure again.
     const held = this.options.pinned?.() === this.pointed
@@ -236,7 +259,9 @@ export class PlanetTooltip {
     this.element.classList.toggle('is-strip', coarse)
     if (!this.measured) { this.box.width = this.element.offsetWidth; this.box.height = this.element.offsetHeight; this.measured = true }
     this.at.x = place.x; this.at.y = place.y; this.at.radius = place.radius; this.at.caption = this.caption
-    const at = placePlanetCard(this.at, { width: this.host.clientWidth, height: this.host.clientHeight }, this.box, coarse)
+    const avoid = held ? this.options.avoid?.() : undefined
+    const at = placePlanetCard(this.at, { width: this.host.clientWidth, height: this.host.clientHeight }, this.box, coarse, avoid)
+    this.cover(held && cardCovers(at, this.box, avoid))
     this.element.style.transform = `translate3d(${Math.round(at.x)}px, ${Math.round(at.y)}px, 0)`
     this.element.dataset.side = at.side
     const tail = planetCardTail(this.at, at, this.box)
@@ -291,5 +316,5 @@ export class PlanetTooltip {
   /** How much of the card the dissolve has uncovered now, 0 to 1. */
   get uncovered(): number { return this.wipe }
 
-  dispose(): void { this.element.remove() }
+  dispose(): void { this.cover(false); this.element.remove() }
 }
