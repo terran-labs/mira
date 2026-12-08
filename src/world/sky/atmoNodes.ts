@@ -8,7 +8,7 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 
 type N = any // TSL node
@@ -73,6 +73,91 @@ lutTexture.wrapS = lutTexture.wrapT = ClampToEdgeWrapping
 lutTexture.generateMipmaps = false
 lutTexture.needsUpdate = true
 const lutNode: N = texture(lutTexture)
+
+// Shafts in the planet's air (issue 387, sky.limbShafts). Each step of a sky ray asks whether
+// the sun reaches it: the land's shadow stands over it (the terrain shade, weather/terrainShade.ts)
+// or a cloud lies between it and the sun (the weather map, weather/weatherMap.ts). A step in
+// shade scatters less, so the light between mountains and cloud shows as shafts through the
+// shell, from under it and from orbit. Both maps lie on the flat tile, so a step's place on the
+// round planet is turned back onto it (curve.ts: arc length on the sphere is distance on the tile).
+// Two samplers in the sky's own shader, read only while the strength is above nothing.
+
+/** The shade's softness: a step's light fades over this many metres of height round a shadow's top, and no less than a share of the step. */
+export const SHAFT_SOFT = 18, SHAFT_STEP_SOFT = 0.3
+/** Weather cover between which a cloud goes from letting the sun through to its full shade. */
+export const SHAFT_CLOUD_FROM = 0.5, SHAFT_CLOUD_TO = 0.85
+/** The most a cloud takes of a step's sun: its shade is never black, light comes round it. */
+export const SHAFT_CLOUD_MOST = 0.7
+/** A cloud's shade is looked for no further than this toward a low sun, metres along the ground. */
+export const SHAFT_CLOUD_REACH = 2600
+
+const ramp = (from: number, to: number, x: number) => { const t = Math.min(1, Math.max(0, (x - from) / (to - from))); return t * t * (3 - 2 * t) }
+/** Share of the sun reaching a point `height` high where the land's shadow tops out at `ceiling`: 0 deep in it, 1 clear of it. */
+export function shaftLand(height: number, ceiling: number, soft: number): number {
+  if (!Number.isFinite(height + ceiling + soft)) return 1
+  const s = Math.max(1e-3, soft)
+  return ramp(ceiling - s, ceiling + s, height)
+}
+/** Share of the sun a cloud of weather cover `cover` lets through, under a sky whose cloud setting is `amount` (0 to 1). */
+export function shaftCloud(cover: number, amount: number): number {
+  if (!Number.isFinite(cover + amount)) return 1
+  return 1 - SHAFT_CLOUD_MOST * Math.min(1, Math.max(0, amount)) * ramp(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover)
+}
+/** A step's sun after the shade, at `strength` (sky.limbShafts): between the step's own sun and none of it. */
+export function shaftSun(stepSun: number, land: number, cloud: number, strength: number): number {
+  const k = Math.min(1, Math.max(0, Number.isFinite(strength) ? strength : 0))
+  const lit = Math.min(1, Math.max(0, land)) * Math.min(1, Math.max(0, cloud))
+  const out = stepSun * (1 - k + k * (Number.isFinite(lit) ? lit : 1))
+  return Number.isFinite(out) ? Math.min(Math.max(0, stepSun), Math.max(0, out)) : 0
+}
+/**
+ * Where a point of the round planet lies on the flat tile, as metres from the camera: (`px`,
+ * `pz`) level from the camera and `py` from the planet's centre, for a planet of radius
+ * `radius`. Nothing for a point on the far half of the planet: the tile does not reach there.
+ */
+export function shaftTile(px: number, py: number, pz: number, radius: number): { x: number; z: number } | null {
+  const flat = Math.hypot(px, pz)
+  if (!(py > 0) || !Number.isFinite(flat + py + radius)) return null
+  if (flat < 1e-6) return { x: 0, z: 0 }
+  const k = radius * Math.atan(flat / py) / flat
+  return { x: px * k, z: pz * k }
+}
+
+/** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). */
+export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0 }
+const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
+blankHalf.name = 'Limb shaft shade stand-in'
+blankHalf.needsUpdate = true
+const blankByte = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat)
+blankByte.name = 'Limb shaft weather stand-in'
+blankByte.needsUpdate = true
+const shadeNode: N = texture(blankHalf)
+const weatherNode: N = texture(blankByte)
+const shadeValue = new Vector4(), shade2Value = new Vector4()
+const shadeU: N = liveU(shadeValue, () => shadeValue.set(atmoShade.strength, atmoShade.invSize, atmoShade.camX, atmoShade.camZ))
+const shade2U: N = liveU(shade2Value, () => shade2Value.set(atmoShade.top, atmoShade.cloud, atmoShade.cloudHeight, atmoShade.weatherInvSize))
+/**
+ * How far the sun has sharpened, 0 to 1 (issue 387, sky.spaceSun): none in the planet's full
+ * air, all of it above the air, by the setting. `air` is the air at the camera, 1 at the sea
+ * to 0 in space.
+ */
+export function spaceSunCrisp(setting: number, air: number): number {
+  if (!Number.isFinite(setting + air)) return 0
+  const thin = 1 - Math.min(1, Math.max(0, air))
+  return Math.min(1, Math.max(0, setting)) * thin * thin * (3 - 2 * thin)
+}
+/** The space sun's share now, for the sky's shader: 0 leaves the sun exactly as shipped. */
+export const spaceSunU: N = liveU(0, () => atmoShade.crisp)
+
+/**
+ * Hand the shader the world's terrain shade and weather map (their textures: red is the
+ * shadow's top and the cloud cover). A swap of textures, never a shader build. Null for none.
+ */
+export function setAtmoShadeMaps(shade: DataTexture | null, weather: DataTexture | null): void {
+  const s = shade ?? blankHalf, w = weather ?? blankByte
+  if (shadeNode.value !== s) shadeNode.value = s
+  if (weatherNode.value !== w) weatherNode.value = w
+}
 
 /** Copy a rebuilt table to the GPU's. A texture upload, never a shader build. */
 export function writeAtmoLut(lut: AtmoLut): void {
@@ -163,6 +248,26 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
         // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
         // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
         const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
+        // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
+        If(shadeU.x.greaterThan(0.001).and(stepSun.greaterThan(1e-4)).and(h.lessThan(shade2U.x)), () => {
+          const py = rc.add(direction.y.mul(t)).toVar() as N
+          If(py.greaterThan(1.0), () => {
+            const px = direction.x.mul(t).toVar() as N, pz = direction.z.mul(t).toVar() as N
+            const flat = sqrt(px.mul(px).add(pz.mul(pz))).toVar() as N
+            // Arc length on the sphere is distance on the tile (shaftTile).
+            const k = select(flat.greaterThan(1e-4), R.mul(atan(flat.div(py))).div(max(flat, 1e-4)), float(0.0)).toVar() as N
+            const xz = vec2(shadeU.z.add(px.mul(k)), shadeU.w.add(pz.mul(k))).toVar() as N
+            const ceiling = shadeNode.sample(xz.mul(shadeU.y).add(0.5)).level(float(0)).r as N
+            const soft = max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N
+            const lit = smoothstep(ceiling.sub(soft), ceiling.add(soft), h).toVar() as N
+            If(shade2U.y.greaterThan(0.001).and(h.lessThan(shade2U.z)).and(sunDir.y.greaterThan(0.03)), () => {
+              const reach = min(shade2U.z.sub(h).div(sunDir.y), float(SHAFT_CLOUD_REACH))
+              const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
+              lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
+            })
+            stepSun.mulAssign(mix(float(1.0), lit, shadeU.x))
+          })
+        })
         If(stepSun.greaterThan(1e-4), () => {
           const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
           const gone = exp(negTauR.mul(midR).add(negTauM.mul(midM)))

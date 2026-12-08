@@ -176,6 +176,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
   // an aurora. Minimal and Low keep the dome's auroras.
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
+  // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
+  // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
+  // at Minimal, Low and Medium, whose sky takes few steps. Shipped default is 0; betaDefault is 1.
+  'sky.limbShafts': [0, 0, 0, D, D, D],
   'post.bloom': highOn,
   'post.heat': highOn,
   'post.temporal': [false, false, false, false, true, true],

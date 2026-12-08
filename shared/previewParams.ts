@@ -95,6 +95,37 @@ export const lobbyCelestial = defineParam<number>({
  * from the ground, a glowing rim round the planet from high up, space above it. 0 is the
  * flat-world sky, clouds and fog as shipped.
  */
+/**
+ * Issue 387, Orbital Sky Phase 2. Three previews, each 0 in production and on in the beta.
+ *
+ * sky.neighbourWorlds: every world's sky carries its near neighbours in the lobby's solar system
+ * and, where it has no moon of its own in the lobby, one or two small moons
+ * (src/world/sky/ephemeris.ts). Off, a world sees only its own moon or the planet it circles, as
+ * shipped. A world setting: everyone in a room sees the same sky.
+ */
+export const skyNeighbourWorlds = defineParam<number>({
+  id: 'sky.neighbourWorlds', label: 'Neighbour planets and small moons in every sky (preview)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/**
+ * sky.limbShafts: the land's shadow and the clouds' shade the sunlight in the planet's air
+ * (src/world/sky/atmoNodes.ts), so light grazing past mountains and cloud shows as shafts in the
+ * sky, from low flight and from orbit. The strength of the shade, 0 none. Levels own where it
+ * runs (PRESET_TABLE): none at Minimal, Low and Medium. A client setting: it is a look.
+ */
+export const skyLimbShafts = defineParam<number>({
+  id: 'sky.limbShafts', label: 'Shafts in the planet\'s air from mountains and cloud (preview)',
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+/**
+ * sky.spaceSun: the sun sharpens as the air thins with height: a harder disc, a tighter corona,
+ * less haze round it and fine diffraction spikes (src/world/sky/AlienSkyMesh.ts). 0 is the sun
+ * as shipped at every height. A client setting: it is a look.
+ */
+export const skySpaceSun = defineParam<number>({
+  id: 'sky.spaceSun', label: 'Crisp sun above the air (preview)',
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
 export const skyPlanetaryAtmo = defineParam<number>({
   id: 'sky.planetaryAtmo', label: 'Planetary atmosphere (curved sky, clouds and haze)',
   group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,

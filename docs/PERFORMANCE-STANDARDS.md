@@ -110,6 +110,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
+| `sky.limbShafts` | 0 | 0 | 0 | default | default | default |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
 | `weather.cloudShadows` | 0 | 0 | 0 | default | default | default |
 | `post.underwaterFocus` | 0 | 0 | 0 | default | default | default |
@@ -128,6 +129,8 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 <!-- /generated:presets -->
 
 Round-planet day and night (beta preview `sky.orbitalTerminator`, issue #358, 5 December 2026) adds no draw, pass, material or texture, and switching it in play builds no shader: every part of it sits behind one uniform test in shaders that are built either way (`src/world/sky/terminatorNodes.ts`). Off, each lit fragment pays that test in the sun light, the sky light, the shadow lookup and the fog. On, each lit fragment works out its place on the planet (a sine, a cosine and an inverse square root) three times, once each for the sun's direction, its colour and the sky light, and the fog once more; the sky's march reads a channel of the table it already samples; a cloud ray works out its light once; and the sun's look costs three noise lookups on sky pixels within a right angle of the sun. Its frame cost has not been measured on the reference phone or on desktop: measure it with `tools/device-bench.mjs` and `tools/quality-frame-cost.mjs` before it leaves preview.
+
+Orbital Sky Phase 2 (issue #387, 7 December 2026). Shafts in the planet's air (`sky.limbShafts`, beta preview; `src/world/sky/atmoNodes.ts`) run at High, Cinematic and Ultra and only with the planet's air on and the sun up. Each step of a sky ray under the cloud deck's height reads the terrain shade once and, under cloud, the weather map once: at most two more texture reads a step on sky pixels, 8 to 12 steps at those levels. Both are in the sky's own shader, which had two samplers and now has four; the ground's shader is untouched (the Volcanic ground at Ultra stays at 16 of 16). They are in the shader from the start behind a uniform, so the setting and the level build nothing. While on, the terrain shade is kept swept for the sun as the fog and the land shadow keep it. Neighbour planets and small moons (`sky.neighbourWorlds`) use the sky's existing eight body slots: no new draw, texture or pass, and at most eight discs where there were one. The space sun (`sky.spaceSun`) changes numbers in the sun's existing terms and adds one spike term within a right angle of the sun above the air. None of the three has been measured for frame cost.
 
 The ionosphere aurora (`sky.ionoLayers`, setting `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
 
