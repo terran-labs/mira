@@ -1,4 +1,4 @@
-import { Fn, If, clamp, dot, float, max, min, mix, smoothstep, vec2, vec3 } from 'three/tsl'
+import { Fn, If, clamp, dot, float, max, min, mix, vec2, vec3 } from 'three/tsl'
 
 type N = any // Composable TSL expression, as in PostChain.
 
@@ -61,7 +61,8 @@ export function glassOptics(localHalf: N, distance: N, gradient: N, screen: N, s
       // A broad window and a dark surround, reflected by the very same surface.
       // reflect((0,0,-1), n) dot w === 2 * n.z * dot(n, w) - w.z for unit normal n.
       const winDot = nz.mul(2).mul(dot(normal, vec3(-0.6209349, -0.7010556, 0.3505278))).sub(0.3505278)
-      const window = smoothstep(-0.15, 0.8, winDot)
+      const wt = clamp(winDot.add(0.15).mul(1 / 0.95), 0, 1).toVar()
+      const window = wt.mul(wt).mul(float(3).sub(wt.mul(2)))
       environment.assign(mix(vec3(0.12, 0.13, 0.15), vec3(1.12, 1.15, 1.18), window))
     }).Else(() => {
       through.assign(sample(screen))
