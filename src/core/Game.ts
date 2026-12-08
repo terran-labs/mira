@@ -1329,30 +1329,32 @@ export class Game {
       }
       check()
     }
-    const draw = (vehicleKind?: string, view: 'all' | 'first' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
+    const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
       for (const system of this.systems) system.prepareCoveredDraw?.()
       for (const system of this.systems) system.prepareWorldDraw?.()
       const culled: THREE.Object3D[] = []
-      if (view === 'all') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
+      if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
       const layerMasks: number[] = []
       try {
-        const systemsWithHiddenMeshes = view === 'settled' ? [] : this.systems
-        for (const system of systemsWithHiddenMeshes) {
-          // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
-          // the arrival silhouette registered when the buggy skin attaches) change with a pose.
-          const meshes = vehicleRoot ? system.precompileVehicleMeshes?.()
-            : view === 'first' ? system.precompileFirstMeshes?.()
-            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()
-          if (!meshes) continue
+        const expose = (meshes?: Iterable<THREE.Object3D>) => {
+          if (!meshes) return
           for (const mesh of meshes) {
             for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
               if (!object.visible) { hidden.push(object); object.visible = true }
             }
           }
+        }
+        const systemsWithHiddenMeshes = view === 'settled' ? [] : this.systems
+        for (const system of systemsWithHiddenMeshes) {
+          // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
+          // the arrival silhouette registered when the buggy skin attaches) change with a pose.
+          expose(vehicleRoot ? system.precompileVehicleMeshes?.()
+            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
+          if (view === 'entry') expose(system.precompileFirstMeshes?.())
         }
         if (omit) for (const unit of omit) {
           layerMasks.push(unit.layers.mask)
@@ -1394,13 +1396,40 @@ export class Game {
         else submit()
       })
     }
-    const sweep = async () => {
+    const withArrivals = (submit: () => void) => {
+      const level = this.quality?.governor?.level
+      if (level !== undefined && effects?.drawReliefEffects) effects.drawReliefEffects(level, submit)
+      else submit()
+    }
+    const warmCurrentWorld = async () => {
+      if (discover) {
+        // Share actual materials across the draws. A single scenery group can contain most
+        // of the cold shaders. Layer masks leave child lights and transforms intact.
+        const groups = Array.from({ length: CLIMB_SHARES }, () => [] as THREE.Object3D[])
+        const materials = new Map<THREE.Material | THREE.Material[], number>()
+        withArrivals(() => this.scene.traverse(object => {
+          const material = (object as THREE.Mesh).material
+          if (!material) return
+          const index = materials.get(material) ?? materials.size % groups.length
+          materials.set(material, index)
+          groups[index].push(object)
+        }))
+        for (const group of groups) {
+          if (!group.length) continue
+          await yieldFrame('Preparing world')
+          withArrivals(() => draw(undefined, 'entry', undefined, groups.filter(other => other !== group).flat()))
+        }
+      } else {
+        for (let i = 0; i < 2; i++) {
+          await yieldFrame('Preparing world')
+          withArrivals(() => draw(undefined, 'entry'))
+        }
+      }
+    }
+    const warmAlternates = async () => {
       const chain = this.postChain
       const governor = this.quality?.governor
       if (chain?.warmCovered && governor?.auto) {
-        // Bind the full target with its dormant effects before preparing the reduced one.
-        // A slow entry can reach its deadline before the later scenery and vehicle sweeps.
-        draw(undefined, 'first')
         const full = this.quality.renderPreset(governor.level, true)
         const shed = this.quality.renderPreset(governor.level, true, true)
         if (chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)) {
@@ -1420,29 +1449,6 @@ export class Game {
           }
           await chain.warmCovered({ yieldFrame, draw: () => withGear(() =>
             drawFleet(shed.level, true, fullDraw, chain.drawCoveredVehicle ? nextPose : undefined)) }, shed)
-        }
-      }
-      if (discover) {
-        // Share actual materials across the draws. A single scenery group can contain most
-        // of the cold shaders. Layer masks leave child lights and transforms intact.
-        const groups = Array.from({ length: CLIMB_SHARES }, () => [] as THREE.Object3D[])
-        const materials = new Map<THREE.Material | THREE.Material[], number>()
-        this.scene.traverse(object => {
-          const material = (object as THREE.Mesh).material
-          if (!material) return
-          const index = materials.get(material) ?? materials.size % groups.length
-          materials.set(material, index)
-          groups[index].push(object)
-        })
-        for (const group of groups) {
-          if (!group.length) continue
-          await yieldFrame('Preparing world')
-          draw(undefined, 'all', undefined, groups.filter(other => other !== group).flat())
-        }
-      } else {
-        for (let i = 0; i < 2; i++) {
-          await yieldFrame('Preparing world')
-          draw()
         }
       }
       const warm: CoveredWarm = {
@@ -1543,20 +1549,29 @@ export class Game {
         finally { discover = true }
       }
     }
-    // A full world or an adjacent preset can spend its entire budget before the
-    // last parked vehicle is reached. Prepare the finite fleet first on its real target.
     const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
       check()
       const abort = () => reject(signal.reason)
       signal.addEventListener('abort', abort, { once: true })
       work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
     })
-    if (fleet.length) {
+    // On a synchronous driver the first stage has no persistent native receipts.
+    // Its staged poses still belong to this entry and need no second submission.
+    const directNear = new Set<string>()
+    const warmFleet = async (near: boolean) => {
+      if (!fleet.length) return
       let fleetDiscovery = false
       const ok = await warmCoveredFleet(async warm => {
-        for (const priority of [true, false]) for (const system of fleet) {
-          const prepare = priority ? system.warmEntryFleet : system.warmCovered
-          if (!prepare || (!priority && prepare === system.warmEntryFleet)) continue
+        if (!batch && near && warm.stage) {
+          const stage = warm.stage
+          warm.stage = pose => { directNear.add(pose.key); stage(pose) }
+        } else if (!near && directNear.size) {
+          const prepared = warm.prepared
+          warm.prepared = key => directNear.has(key) || !!prepared?.(key)
+        }
+        for (const system of fleet) {
+          const prepare = near ? system.warmEntryFleet ?? system.warmCovered : system.warmCovered
+          if (!prepare || (!near && (!system.warmEntryFleet || prepare === system.warmEntryFleet))) continue
           check()
           await prepare.call(system, warm)
         }
@@ -1570,16 +1585,25 @@ export class Game {
       }, () => this.startupWarm)
       if (!ok) recordEntryWarmIssue('Vehicle look did not submit')
     }
-    beginScenery?.()
-    await sweep()
-    if (batch) {
-      const ready = await batch.ready()
-      if (!ready) recordEntryWarmIssue('Pipeline compilation failed')
+    const runSweep = async (sweep: () => Promise<void>) => {
+      discover = !!batch
+      await sweep()
+      if (!batch) return
+      if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
       check()
       discover = false
-      // Discovery uses the actual scene and renderer cache. Parked models or changed
-      // passes get confirmed again, while an unchanged entry needs only its final draw.
       if (batch.needsConfirmation) await sweep()
+    }
+    // Near vehicles supply the real arrival silhouette geometry. Confirm the
+    // destination and its arrivals before distant fleet looks or the relief graph
+    // can spend the remainder of the covered entry.
+    await warmFleet(true)
+    beginScenery?.()
+    await runSweep(warmCurrentWorld)
+    await warmFleet(false)
+    batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+    await runSweep(warmAlternates)
+    if (batch) {
       // The confirmation draws can leave partially filled world and shadow targets.
       // Refresh them from the settled scene before lifting cover.
       batch = null

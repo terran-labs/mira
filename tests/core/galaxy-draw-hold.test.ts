@@ -300,15 +300,58 @@ it.each([true, false])('prepares every bot pose on the reachable reduced target 
       return geometryAvailable
     },
   }
-  const arrivals = vi.fn((_level: number, draw: () => void) => draw())
+  const arrivals = vi.fn((_level: number, draw: () => void) => { if (reduced) renders.push('arrivals'); draw() })
   game.systems = [{ drawReliefEffects: arrivals, drawReliefFleet(all: boolean, submit: (roots: Mesh[]) => void) {
     expect(all).toBe(true)
     submit([vehicle]); submit([vehicle]); submit([vehicle])
   } }]
   await game.warmEntry(new AbortController().signal, () => Infinity)
-  expect(arrivals).toHaveBeenCalledOnce()
-  expect(renders).toEqual(geometryAvailable ? ['world', 'vehicle', 'vehicle'] : ['world', 'vehicle', 'world', 'vehicle', 'world'])
+  expect(renders).toEqual(geometryAvailable ? ['arrivals', 'world', 'vehicle', 'vehicle'] : ['arrivals', 'world', 'vehicle', 'world', 'vehicle', 'world'])
   expect(terrain.layers.mask).not.toBe(0)
+})
+
+it('draws near actors and their real arrival on current terrain before a distant pose can stall entry', async () => {
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => frame())
+  const game = flightGame(), near = new Mesh(), far = new Mesh(), terrain = new Mesh(), plume = new Mesh()
+  plume.visible = false
+  game.scene.add(near, far, terrain, plume)
+  game.renderer.backend = {}
+  game.quality.governor = { level: 2, auto: false }
+  let arrival = false, nearDraws = 0
+  const phases: string[] = []
+  game.postChain = {
+    render() {
+      if (terrain.layers.mask && plume.visible && arrival) phases.push('world')
+    },
+    drawCoveredVehicle() {
+      if (near.layers.mask) { nearDraws++; phases.push('near') }
+      return true
+    },
+  }
+  const system = {
+    warmInLobby: true,
+    async warmEntryFleet(warm: import('../../src/core/Game').CoveredWarm) {
+      if (!warm.prepared?.('near')) warm.stage!({ key: 'near', owner: near, expose: draw => draw('buggy', near) })
+    },
+    async warmCovered(warm: import('../../src/core/Game').CoveredWarm) {
+      expect(warm.prepared?.('near')).toBe(true)
+      await this.warmEntryFleet(warm)
+      phases.push('far')
+      throw new Error('distant pose delayed')
+    },
+    drawReliefEffects(_level: number, draw: () => void) {
+      arrival = true
+      try { draw() } finally { arrival = false }
+    },
+    precompileMeshes() { return [plume] },
+  }
+  game.systems = [system]
+  await expect(game.warmEntry(new AbortController().signal, () => Infinity)).rejects.toThrow('distant pose delayed')
+  expect(phases[0]).toBe('near')
+  expect(nearDraws).toBe(1)
+  expect(phases).toContain('world')
+  expect(phases.at(-1)).toBe('far')
+  expect(plume.visible).toBe(false)
 })
 
 it('releases an unfinished skin load on a planet tap without submitting its stale draw', async () => {

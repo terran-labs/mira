@@ -7,7 +7,7 @@ import { fwidth } from 'three/tsl'
 import { channel } from '../../core/channel'
 import { liquidSelected } from '../../ui/glassMaterial'
 import type { GlassPost } from './GlassPost'
-import { registerCoveredPassNode } from '../../core/coveredPipelines'
+import { registerCoveredPassNode, withDiscardedSceneTarget } from '../../core/coveredPipelines'
 import { sceneGIContext } from './sceneGIContext'
 import { longFrames } from '../../core/longFrames'
 /**
@@ -1010,7 +1010,8 @@ export class PostChain {
       }
       if (this.updateCloudPasses(graph)) this.resetHistory(graph)
       this.setVolumetricCloudsActive(graph.clouds)
-      graph.pipeline.render()
+      if (clipped) withDiscardedSceneTarget(graph.scenePass.renderTarget, () => graph.pipeline.render())
+      else graph.pipeline.render()
       if (graph.glass) this.glass!.render(graph.glass, graph.pipeline, true)
       this.coveredDraws++
       drew = true
