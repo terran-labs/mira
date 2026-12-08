@@ -38,8 +38,12 @@ class Choir extends AudioWorkletProcessor {
       this.singers.push({ part, side: (part + n) % 2, hz: 220, target: 220, phase: random(), tune: 1 + (random() - 0.5) * 0.008, rate: 4.4 + random() * 1.6, depth: 0.003 + random() * 0.004, vibrato: random() * 6.283, swell: random() * 6.283, swellRate: 0.07 + random() * 0.12, step: 0, loud: 1 })
     }
     this.glide = 0.001
-    // Four filter banks: men left, men right, women left, women right. Five formants each.
-    this.banks = Array.from({ length: 4 }, () => ({ x1: 0, x2: 0, y1: new Float64Array(5), y2: new Float64Array(5), b0: new Float64Array(5), a1: new Float64Array(5), a2: new Float64Array(5), gain: new Float64Array(5) }))
+    // Two shared formant coefficient sets (men, women) and four stereo filter states (men L/R, women L/R).
+    const makeCoeffs = () => ({ b0: new Float64Array(5), a1: new Float64Array(5), a2: new Float64Array(5), gain: new Float64Array(5) })
+    this.menCoeffs = makeCoeffs()
+    this.womenCoeffs = makeCoeffs()
+    this.lastOpen = NaN
+    this.banks = Array.from({ length: 4 }, (_, b) => ({ x1: 0, x2: 0, y1: new Float64Array(5), y2: new Float64Array(5), coeffs: b < 2 ? this.menCoeffs : this.womenCoeffs }))
     this.sums = Array.from({ length: 4 }, () => new Float32Array(128))
     this.port.onmessage = event => {
       const { notes, glide } = event.data
@@ -47,52 +51,66 @@ class Choir extends AudioWorkletProcessor {
       this.glide = 1 - Math.exp(-128 / (sampleRate * Math.max(0.01, glide)))
     }
   }
-  /** Set a bank's formants for a mouth that is `open` between "oo" (0) and "ah" (1). */
-  shape(bank, voice, open) {
+  /** Set a section's formants for a mouth that is `open` between "oo" (0) and "ah" (1). */
+  shape(coeffs, voice, open) {
+    const twoPiInvSr = (2 * Math.PI) / sampleRate
     for (let f = 0; f < 5; f++) {
-      const hz = voice.oo[f] + (voice.ah[f] - voice.oo[f]) * open, w = 2 * Math.PI * hz / sampleRate, alpha = Math.sin(w) / (2 * hz / voice.width[f]), a0 = 1 + alpha
-      bank.b0[f] = alpha / a0; bank.a1[f] = -2 * Math.cos(w) / a0; bank.a2[f] = (1 - alpha) / a0
-      bank.gain[f] = voice.ooGain[f] + (voice.ahGain[f] - voice.ooGain[f]) * open
+      const hz = voice.oo[f] + (voice.ah[f] - voice.oo[f]) * open, w = hz * twoPiInvSr, alpha = Math.sin(w) / (2 * hz / voice.width[f]), invA0 = 1 / (1 + alpha)
+      coeffs.b0[f] = alpha * invA0; coeffs.a1[f] = -2 * Math.cos(w) * invA0; coeffs.a2[f] = (1 - alpha) * invA0
+      coeffs.gain[f] = voice.ooGain[f] + (voice.ahGain[f] - voice.ooGain[f]) * open
     }
   }
   process(_inputs, outputs, parameters) {
     const left = outputs[0][0], right = outputs[0][1] ?? left, frames = left.length
     const men = parameters.men[0], women = parameters.women[0], open = parameters.open[0]
     if (men < 0.0005 && women < 0.0005) return true
-    for (const sum of this.sums) sum.fill(0, 0, frames)
-    for (const singer of this.singers) {
+    if (open !== this.lastOpen) {
+      this.lastOpen = open
+      this.shape(this.menCoeffs, MEN, open)
+      this.shape(this.womenCoeffs, WOMEN, open)
+    }
+    const sums = this.sums, invSr = 1 / sampleRate, blockRad = (2 * Math.PI * frames) * invSr
+    for (let b = 0; b < 4; b++) sums[b].fill(0, 0, frames)
+    const singers = this.singers
+    for (let si = 0; si < singers.length; si++) {
+      const singer = singers[si]
       // A section that is not singing costs nothing.
       if ((singer.part < 2 ? men : women) < 0.0005) { singer.hz = singer.target; continue }
       // Pitch, vibrato and the breathing swell move slowly, so once per block is enough.
       singer.hz += (singer.target - singer.hz) * this.glide
-      singer.vibrato += 2 * Math.PI * singer.rate * frames / sampleRate
-      singer.swell += 2 * Math.PI * singer.swellRate * frames / sampleRate
-      singer.step = singer.hz * singer.tune * (1 + singer.depth * Math.sin(singer.vibrato) + (this.random() - 0.5) * 0.002) / sampleRate
-      singer.loud = 0.75 + 0.25 * Math.sin(singer.swell)
-      const sum = this.sums[(singer.part < 2 ? 0 : 2) + singer.side]
+      singer.vibrato += singer.rate * blockRad
+      singer.swell += singer.swellRate * blockRad
+      const step = singer.hz * singer.tune * (1 + singer.depth * Math.sin(singer.vibrato) + (this.random() - 0.5) * 0.002) * invSr
+      const loud = 0.75 + 0.25 * Math.sin(singer.swell)
+      singer.step = step; singer.loud = loud
+      const sum = sums[(singer.part < 2 ? 0 : 2) + singer.side]
       let phase = singer.phase
       for (let i = 0; i < frames; i++) {
-        phase += singer.step; if (phase >= 1) phase -= 1
-        sum[i] += PULSE[(phase * 4096) | 0] * singer.loud
+        phase += step; if (phase >= 1) phase -= 1
+        sum[i] += PULSE[(phase * 4096) | 0] * loud
       }
       singer.phase = phase
     }
     for (let b = 0; b < 4; b++) {
       const level = b < 2 ? men : women
       if (level < 0.0005) continue
-      const bank = this.banks[b], sum = this.sums[b], out = b % 2 ? right : left
-      this.shape(bank, b < 2 ? MEN : WOMEN, open)
+      const bank = this.banks[b], sum = sums[b], out = b & 1 ? right : left
+      const { b0, a1, a2, gain } = bank.coeffs, y1 = bank.y1, y2 = bank.y2
+      const scale = level * 0.5
+      let x1 = bank.x1, x2 = bank.x2
       for (let i = 0; i < frames; i++) {
         // A little breath in every throat.
         const x = sum[i] + (this.random() - 0.5) * 0.03
+        const dx = x - x2
         let y = 0
         for (let f = 0; f < 5; f++) {
-          const v = bank.b0[f] * (x - bank.x2) - bank.a1[f] * bank.y1[f] - bank.a2[f] * bank.y2[f]
-          bank.y2[f] = bank.y1[f]; bank.y1[f] = v; y += v * bank.gain[f]
+          const v = b0[f] * dx - a1[f] * y1[f] - a2[f] * y2[f]
+          y2[f] = y1[f]; y1[f] = v; y += v * gain[f]
         }
-        bank.x2 = bank.x1; bank.x1 = x
-        out[i] += y * level * 0.5
+        x2 = x1; x1 = x
+        out[i] += y * scale
       }
+      bank.x1 = x1; bank.x2 = x2
     }
     return true
   }
