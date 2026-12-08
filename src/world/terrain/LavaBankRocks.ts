@@ -20,7 +20,6 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, clamp, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { nearestImage } from '../../../shared/wrap'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { hash2 } from './noise'
@@ -315,16 +314,30 @@ export class LavaBankRocks {
     }
     let drawn = 0
     const size = this.size
+    const half = size * 0.5
+    const invSize = size > 0 ? 1 / size : 0
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i]
-      const x = nearestImage(b.x, cameraX, size), z = nearestImage(b.z, cameraZ, size)
-      const dx = x - cameraX, dz = z - cameraZ
+      let dx = b.x - cameraX
+      let x = b.x
+      if (size > 0 && (dx > half || dx < -half)) {
+        dx -= Math.round(dx * invSize) * size
+        x = cameraX + dx
+      }
+      let dz = b.z - cameraZ
+      let z = b.z
+      if (size > 0 && (dz > half || dz < -half)) {
+        dz -= Math.round(dz * invSize) * size
+        z = cameraZ + dz
+      }
       const d2 = dx * dx + dz * dz
       const fine = d2 < ROCK_NEAR_SQ, coarse = !fine && d2 < ROCK_FAR_SQ
       if (b.fine.visible !== fine) b.fine.visible = fine
       if (b.coarse.visible !== coarse) b.coarse.visible = coarse
-      if (b.group.position.x !== x || b.group.position.z !== z) { b.group.position.set(x, 0, z); b.group.updateMatrixWorld() }
-      if (fine || coarse) drawn++
+      if (fine || coarse) {
+        if (b.group.position.x !== x || b.group.position.z !== z) { b.group.position.set(x, 0, z); b.group.updateMatrixWorld() }
+        drawn++
+      }
     }
     this.anyVisible = drawn > 0
     return drawn

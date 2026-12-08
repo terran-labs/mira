@@ -125,11 +125,20 @@ export function landSunlight(world: N): N {
 const landShadeOf = Fn(([cell, height]: [N, N]) => {
   const out = float(0).toVar()
   const e = clamp(cell.a.sub(LAND_EDGE_FROM).mul(LAND_EDGE_INV_SPAN), 0, 1).toVar()
-  // Skip height clearance and second Hermite on open sunlit cells (~80% of daytime terrain).
+  // Skip height clearance and Hermites on open sunlit cells (~80% of daytime terrain) and
+  // skip the clearance/edge Hermites on shaded interior ground pixels where cell.b >= dh and e >= 1.
   If(e.greaterThan(0.001), () => {
-    const u = clamp(cell.b.add(landSoft).sub(max(height.sub(cell.g), 0)).mul(landInvSoft), 0, 1).toVar()
-    const under = u.mul(u).mul(float(3).sub(u.mul(2)))
-    out.assign(e.mul(e).mul(float(3).sub(e.mul(2))).mul(under))
+    const edge = float(1).toVar()
+    If(e.lessThan(1), () => {
+      edge.assign(e.mul(e).mul(float(3).sub(e.mul(2))))
+    })
+    const dh = max(height.sub(cell.g), 0).toVar()
+    If(cell.b.greaterThanEqual(dh), () => {
+      out.assign(edge)
+    }).Else(() => {
+      const u = clamp(cell.b.add(landSoft).sub(dh).mul(landInvSoft), 0, 1).toVar()
+      out.assign(edge.mul(u.mul(u).mul(float(3).sub(u.mul(2)))))
+    })
   })
   return out
 })
@@ -201,20 +210,21 @@ export function sweepTerrainShade(
   // Specialize power-of-two grids (SHADE_CELLS = 256) outside the inner loops to drop 4 branches/cell.
   let a = toward > 0 ? cells - 1 : 0
   if (alongX) {
-    if (isPow2) {
+    if (isPow2 && cells > 1) {
       a = (a - toward) & mask
       for (let n = 1; n < totalPasses; n++) {
         const from = (a + toward) & mask
+        const iStart = ((sideFloor & mask) << shift) + from
+        let t0 = travel[iStart], o0 = out[iStart]
         for (let b = 0; b < cells; b++) {
-          const b0Raw = b + sideFloor
-          const i0 = ((b0Raw & mask) << shift) + from
-          const i1 = (((b0Raw + 1) & mask) << shift) + from
-          const t0 = travel[i0], o0 = out[i0]
-          const walked = t0 + (travel[i1] - t0) * f
-          const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
+          const i1 = (((b + sideFloor + 1) & mask) << shift) + from
+          const t1 = travel[i1], o1 = out[i1]
+          const walked = t0 + (t1 - t0) * f
+          const shade = o0 + (o1 - o0) * f - dropBase - walked * curve2L
           const i = (b << shift) + a
           const g = ground[i]
           if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
+          t0 = t1; o0 = o1
         }
         a = (a - toward) & mask
       }
@@ -238,21 +248,22 @@ export function sweepTerrainShade(
         a = ((a - toward) % cells + cells) % cells
       }
     }
-  } else if (isPow2) {
+  } else if (isPow2 && cells > 1) {
     a = (a - toward) & mask
     for (let n = 1; n < totalPasses; n++) {
       const fromRow = ((a + toward) & mask) << shift
       const aRow = a << shift
+      const iStart = fromRow + (sideFloor & mask)
+      let t0 = travel[iStart], o0 = out[iStart]
       for (let b = 0; b < cells; b++) {
-        const b0Raw = b + sideFloor
-        const i0 = fromRow + (b0Raw & mask)
-        const i1 = fromRow + ((b0Raw + 1) & mask)
-        const t0 = travel[i0], o0 = out[i0]
-        const walked = t0 + (travel[i1] - t0) * f
-        const shade = o0 + (out[i1] - o0) * f - dropBase - walked * curve2L
+        const i1 = fromRow + ((b + sideFloor + 1) & mask)
+        const t1 = travel[i1], o1 = out[i1]
+        const walked = t0 + (t1 - t0) * f
+        const shade = o0 + (o1 - o0) * f - dropBase - walked * curve2L
         const i = aRow + b
         const g = ground[i]
         if (shade > g) { out[i] = shade; travel[i] = walked + length } else { out[i] = g; travel[i] = 0 }
+        t0 = t1; o0 = o1
       }
       a = (a - toward) & mask
     }
@@ -289,16 +300,48 @@ export const LAND_SHADED_OVER = 0.5
  * negative), or with `share` the share of cells in shadow, 0 to 1. The cells are metres across:
  * unsmoothed, the edge of a shadow follows them in steps.
  */
+let blurRowDirtyA = new Uint8Array(SHADE_CELLS)
+let blurRowDirtyB = new Uint8Array(SHADE_CELLS)
+const HALF_ONE = 0x3c00
+
 export function blurShade(shade: Float32Array, ground: Float32Array, cells: number, share = false, out = new Float32Array(cells * cells), scratch = new Float32Array(cells * cells)): Float32Array {
-  for (let i = 0; i < out.length; i++) {
-    const clear = Math.max(0, shade[i] - ground[i])
-    out[i] = share ? (clear > LAND_SHADED_OVER ? 1 : 0) : clear
+  if (blurRowDirtyA.length < cells) {
+    blurRowDirtyA = new Uint8Array(cells)
+    blurRowDirtyB = new Uint8Array(cells)
   }
+  let dirty = blurRowDirtyA
+  let nextDirty = blurRowDirtyB
+  let anyRow = 0
+  for (let j = 0; j < cells; j++) {
+    const row = j * cells
+    let rowHas = 0
+    if (share) {
+      for (let i = 0; i < cells; i++) {
+        const idx = row + i
+        const v = shade[idx] - ground[idx] > LAND_SHADED_OVER ? 1 : 0
+        out[idx] = v
+        if (v !== 0) rowHas = 1
+      }
+    } else {
+      for (let i = 0; i < cells; i++) {
+        const idx = row + i
+        const clear = shade[idx] - ground[idx]
+        const v = clear > 0 ? clear : 0
+        out[idx] = v
+        if (v !== 0) rowHas = 1
+      }
+    }
+    dirty[j] = rowHas
+    anyRow |= rowHas
+  }
+  if (!anyRow) return out
   const last = cells - 1
   for (let pass = 0; pass < 2; pass++) {
     for (let j = 0; j < cells; j++) {
       const row = j * cells
-      if (last === 0) {
+      if (!dirty[j]) {
+        scratch.fill(0, row, row + cells)
+      } else if (last === 0) {
         scratch[row] = out[row]
       } else {
         scratch[row] = (out[row + last] + 2 * out[row] + out[row + 1]) * 0.25
@@ -310,13 +353,22 @@ export function blurShade(shade: Float32Array, ground: Float32Array, cells: numb
       }
     }
     for (let j = 0; j < cells; j++) {
-      const rowUp = (j === 0 ? last : j - 1) * cells
+      const jUp = j === 0 ? last : j - 1
+      const jDn = j === last ? 0 : j + 1
       const rowMid = j * cells
-      const rowDn = (j === last ? 0 : j + 1) * cells
+      if (!(dirty[jUp] | dirty[j] | dirty[jDn])) {
+        out.fill(0, rowMid, rowMid + cells)
+        nextDirty[j] = 0
+        continue
+      }
+      nextDirty[j] = 1
+      const rowUp = jUp * cells
+      const rowDn = jDn * cells
       for (let i = 0; i < cells; i++) {
         out[rowMid + i] = (scratch[rowUp + i] + 2 * scratch[rowMid + i] + scratch[rowDn + i]) * 0.25
       }
     }
+    const tmp = dirty; dirty = nextDirty; nextDirty = tmp
   }
   return out
 }
@@ -351,6 +403,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const invSize = uniform(1 / 2048) as N
   const ground = new Float32Array(cells * cells), shade = new Float32Array(cells * cells), travel = new Float32Array(cells * cells)
   const clear = new Float32Array(cells * cells), covered = new Float32Array(cells * cells), scratch = new Float32Array(cells * cells)
+  const groundHalf = new Uint16Array(cells * cells)
   const swept = new THREE.Vector3()
   let sweptCurve = -1
   let groundStale = true, sweptAt = -Infinity, sweeps = 0
@@ -382,16 +435,20 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       blurShade(shade, ground, cells, true, covered, scratch)
       if (rebuiltGround) {
         for (let i = 0, o = 0; i < shade.length; i++, o += 4) {
-          data[o] = toHalfFloat(shade[i])
-          data[o + 1] = toHalfFloat(ground[i])
-          data[o + 2] = toHalfFloat(clear[i])
-          data[o + 3] = toHalfFloat(covered[i])
+          const g = ground[i], s = shade[i], c = clear[i], cov = covered[i]
+          const gh = g === 0 ? 0 : toHalfFloat(g)
+          groundHalf[i] = gh
+          data[o] = s === g ? gh : toHalfFloat(s)
+          data[o + 1] = gh
+          data[o + 2] = c === 0 ? 0 : toHalfFloat(c)
+          data[o + 3] = cov === 0 ? 0 : (cov === 1 ? HALF_ONE : toHalfFloat(cov))
         }
       } else {
         for (let i = 0, o = 0; i < shade.length; i++, o += 4) {
-          data[o] = toHalfFloat(shade[i])
-          data[o + 2] = toHalfFloat(clear[i])
-          data[o + 3] = toHalfFloat(covered[i])
+          const s = shade[i], c = clear[i], cov = covered[i]
+          data[o] = s === ground[i] ? groundHalf[i] : toHalfFloat(s)
+          data[o + 2] = c === 0 ? 0 : toHalfFloat(c)
+          data[o + 3] = cov === 0 ? 0 : (cov === 1 ? HALF_ONE : toHalfFloat(cov))
         }
       }
       tex.needsUpdate = true

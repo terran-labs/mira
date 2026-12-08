@@ -528,6 +528,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const w = currentSeaDetailSnapshot().windStrength
     return capParamsVec.set(0.68 - w * 0.16, 1 / (0.26 + w * 0.08), 0.55 - w * 0.22, 1 / (0.29 + w * 0.08))
   })
+  // Precompute windCap = smoothstep(0.22, 0.88, seaWindStrength) once per frame on CPU instead of per water pixel.
+  const windCap = uniform(0).setGroup(renderGroup).onRenderUpdate(() => {
+    const w = currentSeaDetailSnapshot().windStrength
+    const t = Math.max(0, Math.min(1, (w - 0.22) * (1 / 0.66)))
+    return t * t * (3 - 2 * t)
+  })
   const underWindowOpacity = uniform(waterUnderWindowOpacity.value).setGroup(renderGroup).onRenderUpdate(() => waterUnderWindowOpacity.value)
   const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7).normalize()).setGroup(renderGroup)
   const sunLightCol = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
@@ -945,47 +951,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
   const crestN = crest.mul(invAmpTotal).mul(shoalHere).toVar()
-  // What the water itself sends back: the shallow tint where little of it lies along the
-  // sight line, the deep colour once the line has crossed about a clarity's worth.
-  // A river is a few metres deep at most: it darkens over its own depths, so its pools read deep.
-  // The sea grades as a lagoon does: the shallow colour holds over the first few metres (with the
-  // bed showing through, from the opacity), eases to a band between the planet's two colours, and
-  // drops to the deep colour past the shelf. Both colours are the planet's own, so a murky world
-  // stays murky. A river keeps its short ramp.
   const grazingHere = bentGrazing(p, cameraPosition).toVar()
-  const path = waterPath(depth, grazingHere).toVar()
-  // Lagoon intervals [1.5, 9] and [9, 30] are disjoint; deep ocean (path >= 30) skips both Hermites.
-  const lagoon = Fn(() => {
-    const g = float(0).toVar()
-    If(path.greaterThan(1.5), () => {
-      If(path.lessThan(9), () => { g.assign(hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND)) })
-        .ElseIf(path.lessThan(30), () => { g.assign(float(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))) })
-        .Else(() => { g.assign(1) })
+  // Sight-line path through the water column: shared by above-water lagoon colour and opacity,
+  // skipped completely on underwater underside pixels (faceDirection < 0).
+  const path = Fn(() => {
+    const pOut = float(0).toVar()
+    If(faceDirection.greaterThan(0), () => {
+      pOut.assign(waterPath(depth, grazingHere))
     })
-    return g
-  })()
-  const grade = mode === 'river' ? mix(hermite(path, 0.3, 1 / 8.7), lagoon, settle) : lagoon
-  const body = mix(shallowColour, deepColour, grade).toVar()
-  // Swell crests catch the light: a step toward the shallow colour, brightened. Only the swell:
-  // when the chop lifted the colour too, every small cell was printed into the water's body.
-  // Scaled by water.scatter: the water returns only a share of the light that falls on it (#77).
-  // Lit as a paint at full strength, it covered the bed by day and glowed cyan by moonlight.
+    return pOut
+  })().toVar()
   const scatter = uniform(waterScatter.value).setGroup(renderGroup).onRenderUpdate(() => waterScatter.value)
-  const lifted = Fn(() => {
-    const c = vec3(body).toVar()
-    If(crestN.greaterThan(0.2), () => {
-      const ch = float(1).toVar()
-      If(crestN.lessThan(1.0), () => { ch.assign(hermite(crestN, 0.2, 1.25)) })
-      c.assign(mix(body, shallowColour.mul(1.15), ch.mul(0.25).mul(visual.min(1.5))))
-    })
-    return c.mul(scatter)
-  })()
 
   // Foam: only visible from above (faceDirection > 0); underwater underside pixels skip all foam noises.
-  const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66).toVar()
   const capCrest = Fn(() => {
     const c = float(0).toVar()
-    If(windCap.greaterThan(0.001).and(crestN.greaterThan(capParams.x)), () => {
+    If(faceDirection.greaterThan(0).and(windCap.greaterThan(0.001)).and(crestN.greaterThan(capParams.x)), () => {
       c.assign(hermite(crestN, capParams.x, capParams.y))
     })
     return c
@@ -1052,22 +1033,28 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     })
     return vec2(clear, band)
   })().toVar()
-  const shoreClear = (lakeShore ? mix(float(1), lakeShore.x, settle) : stillShore(lap)).toVar()
+  const shoreClear = Fn(() => {
+    const c = float(1).toVar()
+    If(faceDirection.greaterThan(0), () => {
+      c.assign(lakeShore ? mix(float(1), lakeShore.x, settle) : stillShore(lap))
+    })
+    return c
+  })().toVar()
   let foam: Sum = lakeShore ? lakeShore.y.mul(settle) : float(0)
   if (mode !== 'river') {
-    const half = shoreWidth.mul(0.5).toVar()
-    // How far, in metres, this pixel lies from the middle of the foam band, which laps a quarter of
-    // its width in and out.
-    const fromBand = abs(toShore.add(rx.mul(half.mul(0.3))).add(lap.mul(half.mul(0.5))).sub(shoreOffset)).toVar()
     const shoreBand = Fn(() => {
       const f = float(0).toVar()
-      // The lace noise only where the band can be: everywhere else costs one compare.
-      If(faceDirection.greaterThan(0).and(fromBand.lessThan(half)).and(depth.greaterThan(0)), () => {
-        const lace = mx_noise_float(vec3(p.x.mul(1.3), p.z.mul(1.3), time.mul(0.3))).mul(0.5).add(0.5)
-        const broken = hermite(lace.mul(0.7).add(breakup.mul(0.4)), 0.42, 1 / 0.38)
-        // Feathered both ways from the middle: no edge, inner or outer, is ever a line.
-        const profile = invHermite(fromBand, 0, invShoreHalf).toVar()
-        f.assign(profile.mul(profile).mul(broken))
+      // The lace noise and band offset only where above-water pixels are over wet ground.
+      If(faceDirection.greaterThan(0).and(depth.greaterThan(0)), () => {
+        const half = shoreWidth.mul(0.5).toVar()
+        const fromBand = abs(toShore.add(rx.mul(half.mul(0.3))).add(lap.mul(half.mul(0.5))).sub(shoreOffset)).toVar()
+        If(fromBand.lessThan(half), () => {
+          const lace = mx_noise_float(vec3(p.x.mul(1.3), p.z.mul(1.3), time.mul(0.3))).mul(0.5).add(0.5)
+          const broken = hermite(lace.mul(0.7).add(breakup.mul(0.4)), 0.42, 1 / 0.38)
+          // Feathered both ways from the middle: no edge, inner or outer, is ever a line.
+          const profile = invHermite(fromBand, 0, invShoreHalf).toVar()
+          f.assign(profile.mul(profile).mul(broken))
+        })
       })
       return f
     })()
@@ -1163,29 +1150,30 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // (Its clarity eases back to standing water's as it settles into some.)
   const viewY = toCam.y.mul(invDist)
   const opacityShared = { grazing: grazingHere, path, viewY }
-  // Free river pixels (settle == 0) and settled pool pixels (settle == 1) evaluate only one opacity path,
-  // avoiding double Beer-Lambert exp() + Fresnel pow5 along 99% of every river.
-  const clearness = mode === 'river'
-    ? Fn(() => {
-      const out = float(1).toVar()
-      const s = settle.toVar()
-      If(s.lessThanEqual(0.001), () => {
-        out.assign(waterOpacityNode(depth, float(0), 2, float(0), opacityShared))
-      }).ElseIf(s.greaterThanEqual(0.999), () => {
-        out.assign(waterOpacityNode(depth, float(0), 1, float(0), opacityShared))
-      }).Else(() => {
-        out.assign(mix(waterOpacityNode(depth, float(0), 2, float(0), opacityShared), waterOpacityNode(depth, float(0), 1, float(0), opacityShared), s))
-      })
-      return out
-    })()
-    : waterOpacityNode(depth, float(0), 1, float(0), opacityShared)
-  const baseOpacity = clearness.mul(shoreClear).toVar()
-  const behindIsAbove = mode === 'sea' ? float(1).sub(sightLineMeetsBed(surfaceY, depth, baseOpacity, grazingHere, bedAt)) : float(0)
-  // Faded to clear at the shore, the foam band excepted: it lies on clear water. A sight line
-  // that leaves the water without meeting the bed is whole as before (it meets the bed at once
-  // where the water is shallow, so this never redraws the shoreline).
-  const surfaceOpacity = max(max(baseOpacity, behindIsAbove), foam.mul(0.9)).mul(riverFade)
-  const above = mix(lifted, color(FOAM), foam.mul(0.9))
+  // Build surfaceOpacity lazily inside a Fn so underwater underside pixels (faceDirection < 0)
+  // skip Beer-Lambert exp(), Fresnel pow5, and sightLineMeetsBed completely.
+  const evalSurfaceOpacity = Fn(() => {
+    const clearness = mode === 'river'
+      ? Fn(() => {
+        const out = float(1).toVar()
+        const s = settle.toVar()
+        If(s.lessThanEqual(0.001), () => {
+          out.assign(waterOpacityNode(depth, float(0), 2, float(0), opacityShared))
+        }).ElseIf(s.greaterThanEqual(0.999), () => {
+          out.assign(waterOpacityNode(depth, float(0), 1, float(0), opacityShared))
+        }).Else(() => {
+          out.assign(mix(waterOpacityNode(depth, float(0), 2, float(0), opacityShared), waterOpacityNode(depth, float(0), 1, float(0), opacityShared), s))
+        })
+        return out
+      })()
+      : waterOpacityNode(depth, float(0), 1, float(0), opacityShared)
+    const baseOpacity = clearness.mul(shoreClear).toVar()
+    const behindIsAbove = mode === 'sea' ? float(1).sub(sightLineMeetsBed(surfaceY, depth, baseOpacity, grazingHere, bedAt)) : float(0)
+    // Faded to clear at the shore, the foam band excepted: it lies on clear water. A sight line
+    // that leaves the water without meeting the bed is whole as before (it meets the bed at once
+    // where the water is shallow, so this never redraws the shoreline).
+    return max(max(baseOpacity, behindIsAbove), foam.mul(0.9)).mul(riverFade)
+  })
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
   // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
@@ -1223,7 +1211,25 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     // The water takes no cast shadows, so the sun's light on its body cannot be shaded on its
     // own. A cloud's shadow takes WATER_BODY_SUN of its shade off the body's colour instead: the
     // share of the body's light that is the sun's by day (weather/cloudShadow.ts).
-    If(faceDirection.greaterThan(0), () => { out.assign(vec3(above).mul(landLit.oneMinus().mul(LAND_SHADE_SEA - 1).add(1)).mul(float(1).sub(float(1).sub(waterCloudLit).mul(WATER_BODY_SUN)))) })
+    If(faceDirection.greaterThan(0), () => {
+      // Lagoon intervals [1.5, 9] and [9, 30] are disjoint; deep ocean (path >= 30) skips both Hermites.
+      const g = float(0).toVar()
+      If(path.greaterThan(1.5), () => {
+        If(path.lessThan(9), () => { g.assign(hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND)) })
+          .ElseIf(path.lessThan(30), () => { g.assign(float(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))) })
+          .Else(() => { g.assign(1) })
+      })
+      const grade = mode === 'river' ? mix(hermite(path, 0.3, 1 / 8.7), g, settle) : g
+      const body = mix(shallowColour, deepColour, grade).toVar()
+      const c = vec3(body).toVar()
+      If(crestN.greaterThan(0.2), () => {
+        const ch = float(1).toVar()
+        If(crestN.lessThan(1.0), () => { ch.assign(hermite(crestN, 0.2, 1.25)) })
+        c.assign(mix(body, shallowColour.mul(1.15), ch.mul(0.25).mul(visual.min(1.5))))
+      })
+      const above = mix(c.mul(scatter), color(FOAM), foam.mul(0.9))
+      out.assign(vec3(above).mul(landLit.oneMinus().mul(LAND_SHADE_SEA - 1).add(1)).mul(float(1).sub(float(1).sub(waterCloudLit).mul(WATER_BODY_SUN))))
+    })
     return out
   })()
   // Anisotropic grazing low-sun specular glitter column plus distant micro-facets kept alive toward the horizon.
@@ -1287,7 +1293,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   material.opacityNode = Fn(() => {
     const out = float(0).toVar()
     If(faceDirection.greaterThan(0), () => {
-      out.assign(surfaceOpacity)
+      out.assign(evalSurfaceOpacity())
     }).Else(() => {
       out.assign(mix(float(1), underWindowOpacity, window).mul(mediumHere(cameraInWaterNode, 1)))
     })
