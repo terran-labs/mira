@@ -12,6 +12,7 @@ import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
 import { curveParam } from '../world/curve'
 import { installLongFrameRenderer } from './longFrameRenderer'
+import { installUniformBufferSkip } from './uniformBufferSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
 /**
  * Game: owns the renderer, scene, physics world and the fixed step loop.
@@ -334,6 +335,7 @@ export class Game {
     }, undefined, new URLSearchParams(location.search).has('gpuTrace'))
     installLongFrameRenderer(this.renderer)
     installWebGPUWriteCoalescer(this.renderer)
+    installUniformBufferSkip(this.renderer)
     this.blankFrames = new BlankFrameRecorder(this.renderer as never, {
       level: () => this.quality.governor.level,
       rung: () => this.quality.governor.rung,
