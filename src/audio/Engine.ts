@@ -199,6 +199,28 @@ export class IdlePlug {
     }
   }
 }
+/**
+ * A note-triggered sub-voice that connects only while a scheduled note or its tail is sounding.
+ * `wake(until)` connects immediately and extends the disconnect deadline; `step(now)` disconnects
+ * once `now > until`.
+ */
+export class TimedPlug {
+  private plugged = false
+  private until = -1
+  constructor(private readonly from: AudioNode, private readonly to: AudioNode) {}
+  get connected(): boolean { return this.plugged }
+  wake(until: number): void {
+    if (!this.plugged) { this.from.connect(this.to); this.plugged = true }
+    if (until > this.until) this.until = until
+  }
+  step(now: number): void {
+    if (this.plugged && now > this.until) {
+      this.plugged = false
+      this.until = -1
+      try { this.from.disconnect(this.to) } catch { /* already disconnected */ }
+    }
+  }
+}
 /** A fixed graph avoids allocating or clicking when a respawn changes vehicle kind. */
 export class Engine {
   private readonly nodes: AudioNode[] = []
@@ -212,9 +234,11 @@ export class Engine {
   private readonly scrub: GainNode
   private readonly scrubBand: BiquadFilterNode
   private readonly scrubBody: GainNode
-  /** The scrub chain and the wing field, unplugged while silent (IdlePlug). */
+  /** Silent sub-voices unplugged while quiet (IdlePlug). */
   private readonly scrubPlug: IdlePlug
   private readonly fieldPlug: IdlePlug
+  private readonly dirtPlug: IdlePlug
+  private windPlug?: IdlePlug
   private readonly grit: OscillatorNode
   private readonly gritDepth: GainNode
   private readonly filter: BiquadFilterNode
@@ -246,7 +270,7 @@ export class Engine {
     this.filter=own(context.createBiquadFilter());this.filter.type='lowpass';this.filter.Q.value=.6;this.filter.connect(this.roar)
     for (const ratio of [1,2.003]) { const o=own(context.createOscillator());o.type='triangle';o.frequency.value=36*ratio;const g=own(context.createGain());g.gain.value=ratio===1?.4:.1;o.connect(g).connect(this.tone);o.start();this.sources.push(o);this.oscillators.push(o) }
     const n=own(context.createBufferSource());n.buffer=noise;n.loop=true;n.connect(this.filter)
-    this.dirtFilter=own(context.createBiquadFilter());this.dirtFilter.type='bandpass';this.dirtFilter.frequency.value=180;this.dirtFilter.Q.value=.6;n.connect(this.dirtFilter).connect(this.dirt);n.start();this.sources.push(n)
+    this.dirtFilter=own(context.createBiquadFilter());this.dirtFilter.type='bandpass';this.dirtFilter.frequency.value=180;this.dirtFilter.Q.value=.6;n.connect(this.dirtFilter);this.dirtPlug=new IdlePlug(this.dirtFilter,this.dirt,.8);n.start();this.sources.push(n)
     this.pulse=own(context.createOscillator());this.pulseDepth=own(context.createGain());this.pulseDepth.gain.value=0;this.pulseDepth.connect(this.tone.gain);this.pulse.connect(this.pulseDepth).connect(this.dirt.gain);this.pulse.start();this.sources.push(this.pulse)
     // The wing field sounds only for a jet or open wings; unplugged otherwise (IdlePlug, five time constants of its 0.2 s glide).
     const field=own(context.createOscillator());field.type='sine';field.frequency.value=147;field.start();this.sources.push(field)
@@ -272,7 +296,7 @@ export class Engine {
   get nodeCount():number {return this.disposed?0:this.nodes.length}
   setWind(buffer: AudioBuffer): void {
     if(this.windSource || this.disposed)return
-    const s=this.context.createBufferSource(),f=this.context.createBiquadFilter();s.buffer=seamlessBuffer(this.context,buffer);s.loop=true;f.type='lowpass';f.frequency.value=1600;s.connect(f).connect(this.wind);s.start();this.windSource=s;this.sources.push(s);this.nodes.push(s,f)
+    const s=this.context.createBufferSource(),f=this.context.createBiquadFilter();s.buffer=seamlessBuffer(this.context,buffer);s.loop=true;f.type='lowpass';f.frequency.value=1600;s.connect(f);this.windPlug=new IdlePlug(f,this.wind,1.8);s.start();this.windSource=s;this.sources.push(s);this.nodes.push(s,f)
   }
   private setTarget(slot: number, param: AudioParam, value: number, now: number, time = 0.12, relEps = 0): void {
     const pv = this.paramVal[slot]
@@ -294,6 +318,7 @@ export class Engine {
     }
     if (!enabled) {
       this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
+      this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
       if (this.silentSettled) return
       this.setTarget(3, this.tone.gain, 0, now)
       this.setTarget(4, this.roar.gain, 0, now)
@@ -350,6 +375,7 @@ export class Engine {
       }
     }
     this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
+    this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
   }
   /** Fade before stopping sources; all intermediate nodes are explicitly disconnected. */
   dispose(immediate = false): void {

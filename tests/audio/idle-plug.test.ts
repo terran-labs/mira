@@ -1,7 +1,7 @@
 // IdlePlug (src/audio/Engine.ts) unplugs a silent sub-voice so the audio thread skips it. Bug it
 // catches: a chain cut while its fade can still be heard, or left unplugged when it should sound.
 import { describe, expect, it, vi } from 'vitest'
-import { IdlePlug } from '../../src/audio/Engine'
+import { IdlePlug, TimedPlug } from '../../src/audio/Engine'
 
 const nodes = () => {
   const to = {} as AudioNode
@@ -43,5 +43,26 @@ describe('IdlePlug', () => {
     expect(plug.connected).toBe(true)
     plug.step(0, 3)
     expect(plug.connected).toBe(false)
+  })
+})
+
+describe('TimedPlug', () => {
+  it('connects on wake, extends on overlapping notes, and disconnects past its deadline', () => {
+    const to = {} as AudioNode
+    const from = { connect: vi.fn(), disconnect: vi.fn() } as unknown as AudioNode & { connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }
+    const plug = new TimedPlug(from, to)
+    expect(plug.connected).toBe(false)
+    plug.wake(2)
+    expect(plug.connected).toBe(true)
+    expect(from.connect).toHaveBeenCalledOnce()
+    plug.wake(1.5) // shorter deadline never shortens an active tail
+    plug.step(1.8)
+    expect(plug.connected).toBe(true)
+    plug.wake(3.5)
+    plug.step(2.5)
+    expect(plug.connected).toBe(true)
+    plug.step(3.6)
+    expect(plug.connected).toBe(false)
+    expect(from.disconnect).toHaveBeenCalledWith(to)
   })
 })

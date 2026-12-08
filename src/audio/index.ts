@@ -91,7 +91,7 @@ export class GameAudio implements System {
   private engine?: Engine
   private cueBus?: GainNode
   private uiCueBus?: GainNode
-  private vehicleImpactCeiling?: { input: AudioNode; dispose: () => void }
+  private vehicleImpactCeiling?: { input: AudioNode; retain: () => void; release: () => void; dispose: () => void }
   private worldBus?: GainNode
   private remoteBus?: GainNode
   private ambience?: UnderwaterAmbience
@@ -309,7 +309,7 @@ export class GameAudio implements System {
     limiter.threshold.value = -6; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = .003; limiter.release.value = .15
     const ceiling=context.createWaveShaper(),curve=new Float32Array(4097)
     for(let i=0;i<curve.length;i++){const x=i/(curve.length-1)*2-1,a=Math.abs(x);curve[i]=Math.sign(x)*(a<=.8?a:.8+.15*(1-Math.exp(-(a-.8)/.15)))}
-    ceiling.curve=curve;ceiling.oversample='2x'
+    ceiling.curve=curve;ceiling.oversample=deviceClassSync()!=='desktop'?'none':'2x'
     this.submerge = context.createBiquadFilter(); this.submerge.type = 'lowpass'; this.submerge.frequency.value = 20000
     kRate(this.submerge.frequency, this.submerge.Q) // glided on entering and leaving water; see kRate.ts
     this.meter = context.createAnalyser(); this.meter.fftSize = 2048; this.meterData = new Float32Array(this.meter.fftSize)
@@ -616,11 +616,13 @@ export class GameAudio implements System {
     const gain = this.contacts.admit(other ?? 'relayed', strength, now)
     if (!gain) return
     this.crashes.suppress(now)
-    const ceilingBus = this.vehicleImpactCeiling?.input
+    const impactCeiling = this.vehicleImpactCeiling
+    const ceilingBus = impactCeiling?.input
+    impactCeiling?.retain()
     const output = this.output(at, ceilingBus ?? this.effects!)
     let stop: () => void
     stop = synthImpact(this.context, output.node, { kind: 'vehicle', hull: me?.kind, other: other?.kind, strength, gain, seed: ++this.impactSeed }, () => {
-      this.cueStops.delete(stop); output.dispose()
+      this.cueStops.delete(stop); output.dispose(); impactCeiling?.release()
     }, ceilingBus ? { sharedCeiling: true } : undefined)
     this.cueStops.add(stop)
   }

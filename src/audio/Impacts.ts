@@ -100,12 +100,21 @@ const CEILING = (() => {
   }
   return curve
 })()
-/** Shared soft ceiling bus for vehicle impacts, rounding crashes without per-hit allocation. */
-export function createImpactCeiling(context: BaseAudioContext, output: AudioNode): { input: AudioNode; dispose: () => void } {
+/** Shared soft ceiling bus for vehicle impacts, connected only while a contact rings. */
+export function createImpactCeiling(context: BaseAudioContext, output: AudioNode): { input: AudioNode; retain: () => void; release: () => void; dispose: () => void } {
   const into = context.createGain(), ceiling = context.createWaveShaper()
   into.gain.value = 0.5; ceiling.curve = CEILING; ceiling.oversample = '2x'
-  into.connect(ceiling).connect(output)
-  return { input: into, dispose: () => { into.disconnect(); ceiling.disconnect() } }
+  into.connect(ceiling)
+  let active = 0
+  return {
+    input: into,
+    retain() { if (active++ === 0) ceiling.connect(output) },
+    release() {
+      if (active <= 0) return
+      if (--active === 0) { try { ceiling.disconnect(output) } catch { /* already disconnected */ } }
+    },
+    dispose() { active = 0; into.disconnect(); ceiling.disconnect() },
+  }
 }
 /** Below this closing speed two vehicles touching make no sound. */
 export const CONTACT_FLOOR = 0.5
