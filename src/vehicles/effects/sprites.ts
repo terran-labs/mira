@@ -149,7 +149,14 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
       const lug = float(1).toVar()
       If(lugDepth.greaterThan(0.001), () => {
         const chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4))).toVar()
-        lug.assign(float(1).sub(lugDepth).add(hermite(chevron, 0, 1 / 0.14).mul(invHermite(chevron, 0.62, 1 / 0.16)).mul(lugDepth)))
+        // Rise [0, 0.14] and fall [0.62, 0.78] never overlap; skip both Hermites on flat lug top [0.14, 0.62] and gap >= 0.78.
+        const chevronMask = float(0).toVar()
+        If(chevron.lessThan(0.78), () => {
+          chevronMask.assign(1)
+          If(chevron.lessThan(0.14), () => { chevronMask.assign(hermite(chevron, 0, 1 / 0.14)) })
+            .ElseIf(chevron.greaterThan(0.62), () => { chevronMask.assign(invHermite(chevron, 0.62, 1 / 0.16)) })
+        })
+        lug.assign(float(1).sub(lugDepth).add(chevronMask.mul(lugDepth)))
       })
       out.assign(rib.mul(lug))
     })

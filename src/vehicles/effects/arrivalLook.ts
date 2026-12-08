@@ -238,7 +238,12 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
       const lit = f2.mul(fadeLevel).toVar()
       If(day.greaterThan(0.001), () => {
         lit.assign(mix(f2, facing.pow(.6), day).mul(fadeLevel))
-        const rim = hermite(facing, .15, 1 / .3).mul(invHermite(facing, .45, 1 / .35))
+        // Rim rises [0.15, 0.45] and falls [0.45, 0.8] without overlapping; skip outside (0.15, 0.8).
+        const rim = float(0).toVar()
+        If(facing.greaterThan(0.15).and(facing.lessThan(0.8)), () => {
+          If(facing.lessThan(0.45), () => { rim.assign(hermite(facing, .15, 1 / .3)) })
+            .Else(() => { rim.assign(invHermite(facing, .45, 1 / .35)) })
+        })
         const daytime = u.accent.mul(.22).mul(hermite(facing, .5, 2.5)).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
         col.addAssign(daytime.mul(fadeLevel).mul(day))
         op.assign(mix(lit.mul(.8), fadeLevel.mul(hermite(facing, .1, 4)).mul(1.6), day))

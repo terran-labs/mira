@@ -278,7 +278,13 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
       const qx = lensRay.x as N, qy = lensRay.y as N
       const radial = uBasis.mul(qx).add(vBasis.mul(qy)).mul(lensRay.w).toVar() as N
       // Compute lens-only core/bowl masks inside lens > 0.5 so chrome bezels & jet pods skip 3 smoothsteps.
-      const inB = hermite(r, SHROUD - .02, 25).mul(invHermite(r, BOWL - .03, 1 / .06)).toVar() as N
+      // Rise [0.38, 0.42] and fall [0.99, 1.05] never overlap: skip both Hermites across bowl interior [0.42, 0.99].
+      const inB = float(0).toVar() as N
+      If(r.greaterThan(SHROUD - .02).and(r.lessThan(BOWL + .03)), () => {
+        inB.assign(1)
+        If(r.lessThan(SHROUD + .02), () => { inB.assign(hermite(r, SHROUD - .02, 25)) })
+          .ElseIf(r.greaterThan(BOWL - .03), () => { inB.assign(invHermite(r, BOWL - .03, 1 / .06)) })
+      })
       const inC = invHermite(r, CORE - .03, 1 / .06).toVar() as N
       const rest = max(float(1).sub(inB).sub(inC), float(0)) as N
       const innerSum = aim.mul(rest).toVar() as N

@@ -158,9 +158,16 @@ export class ParticleBatch {
         const out = vec4(0, 0, 0, 0).toVar()
         If(visible, () => {
           const c = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
-          const a = fire
-            ? hermite(unit, 0, 10).mul(invHermite(unit, 1, 1 / 0.28)).mul(this.opacity).mul(halfWeight)
-            : this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(additive ? .8 : .4)).mul(halfWeight)
+          let a: T.Node<'float'>
+          if (fire) {
+            const env = float(1).toVar()
+            // Rise [0, 0.1] and fall [0.72, 1.0] never overlap: skip both Hermites across middle 62% of life.
+            If(unit.lessThan(0.1), () => { env.assign(hermite(unit, 0, 10)) })
+              .ElseIf(unit.greaterThan(0.72), () => { env.assign(invHermite(unit, 1, 1 / 0.28)) })
+            a = env.mul(this.opacity).mul(halfWeight)
+          } else {
+            a = this.opacity.mul(unit.mul(Math.PI).sin().max(0).mul(additive ? .8 : .4)).mul(halfWeight)
+          }
           out.assign(vec4(c, a))
         })
         return out
