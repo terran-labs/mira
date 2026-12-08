@@ -105,6 +105,10 @@ export class Omega extends Vehicle {
   readonly gear: OmegaWheels
   /** 0 the roof on, 1 all four panels off and stowed. Eased; Space sets where it is going. */
   roofOpen = 0
+  /** Smoothed crab-steer command (-1..1), exposed for HUD and OmegaVoice audio. */
+  get crabLevel(): number { return this.crabInput }
+  /** Q and E belong exclusively to crab steer on the Omega; ThrottleLatch uses R/F. */
+  protected override get ownsQE(): boolean { return true }
 
   // Per wheel, in layout order.
   /** Steering angle, radians about +Y. */

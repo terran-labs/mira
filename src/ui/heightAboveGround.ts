@@ -23,7 +23,7 @@ export interface GroundedVehicle {
 }
 
 /** Kinds whose `wheelsGrounded` is a real contact count. */
-const COUNTS_CONTACT: ReadonlySet<string> = new Set(['buggy', 'buggy-syn3h', 'buggy-classic', 'tank', 'cyber'])
+const COUNTS_CONTACT: ReadonlySet<string> = new Set(['buggy', 'buggy-syn3h', 'buggy-classic', 'tank', 'cyber', 'omega'])
 /** No vehicle's origin sits further than this above its contact surfaces; bounds a bad sample. */
 const MAX_REST_HEIGHT = 3
 

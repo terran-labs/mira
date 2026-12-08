@@ -10,6 +10,9 @@ import { HeadlightSpot } from './effects/headlightSpot'
 import { canonicalVehicleKind, createVehicle, isVehicleAvailable, type VehicleKind } from './index'
 import { resolveVehicleConfig, vehicleConfigs } from './configs'
 import { CYBER_CONFIG, LEVIATHAN_REST_HEIGHT } from './cyber/params'
+import { OMEGA } from './omega/omegaBody'
+import { omegaBuild } from './omega/omegaChassis'
+import { POD_RADIUS } from './omega/omegaWheels'
 import type { PlayerSlot } from './PlayerSlot'
 import { REST_HEIGHT, type Vehicle } from './Vehicle'
 import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
@@ -70,6 +73,11 @@ function cacheKey(kind: VehicleKind, config = 0): string {
 function swapRestHeight(kind: string, config = 0): number {
   const key = canonicalVehicleKind(kind)
   if (key === 'cyber' && config === CYBER_CONFIG.leviathan) return LEVIATHAN_REST_HEIGHT
+  if (key === 'omega') {
+    const b = omegaBuild(config)
+    const r = (b.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * b.tyre
+    return -(OMEGA.groundY + OMEGA.wheelRadius - b.lift) + r
+  }
   return REST_HEIGHT[key] ?? 0.7
 }
 
@@ -128,7 +136,7 @@ export function createVehicleSwapper(
   let detach = attachEffects(slot.current)
   let disposed = false
   // Read when the swapper is made, after the channel's defaults: a preview kind is warmed only where it is offered.
-  const kinds = (['jet', 'hovercraft', 'tank', 'cyber', 'buggy'] as const).filter(isVehicleAvailable)
+  const kinds = (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'buggy'] as const).filter(isVehicleAvailable)
   const warmStats = { pending: true, current: null as string | null, get active() { return slot.current } }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null

@@ -12,8 +12,8 @@ import type { VehicleKind } from '../index'
 import { registerVehicleConfigs, type VehicleConfig } from '../configs'
 import { axlePair, type WheelSpec } from '../MiraBuggy'
 
-/** The kind's name. `VehicleKind` gains it when the vehicle is wired into the game (the next slice). */
-export const OMEGA_KIND = 'omega' as VehicleKind
+/** The kind's name. */
+export const OMEGA_KIND = 'omega' as const
 
 /** Half the standard wheelbase: a WheelSpec's `axle` is a share of this (1 the front axle). */
 export const OMEGA_HUB_Z = 1.6

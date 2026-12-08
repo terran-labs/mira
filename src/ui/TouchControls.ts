@@ -503,7 +503,16 @@ export class TouchControls {
   private syncHint(): void { if (this.hint) this.hint.hidden = this.driven || !this.active }
   private readonly thrust = new Set<string>()
   private readonly trimResetters: (() => void)[] = []
-  private syncThrust(): void { this.input.external.z = Number(this.thrust.has('throttleUp')) - Number(this.thrust.has('throttleDown')) }
+  private syncThrust(): void {
+    const val = Number(this.thrust.has('throttleUp')) - Number(this.thrust.has('throttleDown'))
+    if (this.kind === 'omega') {
+      this.input.external.z = 0
+      this.input.external.w = val
+    } else {
+      this.input.external.z = val
+      this.input.external.w = 0
+    }
+  }
   setVehicleKind(kind: VehicleKind): void {
     this.reset(); this.kind = kind; this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
@@ -521,21 +530,31 @@ export class TouchControls {
 
   private syncModeButtons(): void {
     const kind = this.kind
-    const hasTrim = kind === 'jet' || this.hoverSubEnabled
+    const isOmega = kind === 'omega'
+    const hasTrim = kind === 'jet' || isOmega || this.hoverSubEnabled
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
-    const hideThrottle = kind !== 'jet' && !this.hoverSubActive
-    for (let i = 0; i < this.throttleButtons.length; i++) this.throttleButtons[i].hidden = hideThrottle
+    const hideThrottle = kind !== 'jet' && !isOmega && !this.hoverSubActive
+    for (let i = 0; i < this.throttleButtons.length; i++) {
+      const btn = this.throttleButtons[i]
+      btn.hidden = hideThrottle
+      const up = btn.dataset.action === 'throttleUp'
+      const label = btn.querySelector('.glass-press-label') ?? btn
+      label.textContent = isOmega ? (up ? 'CRAB R' : 'CRAB L') : (up ? 'THR +' : 'THR −')
+      if (isOmega) btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
+      else btn.removeAttribute('aria-label')
+    }
     const special = this.specialButton
     if (special) {
       // The Liquid Glass press gathers a button's text into one label (src/fx/post/GlassPress.ts): write into it when it is there.
       const subMode = this.hoverSubActive || this.hoverCanDive
       const label = special.querySelector('.glass-press-label') ?? special
-      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : 'WINGS'
+      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
+      else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
       else special.removeAttribute('aria-label')
       // Neither has anything on Space: the tank, and the Cyber truck (no wings).
       special.hidden = kind === 'tank' || kind === 'cyber'

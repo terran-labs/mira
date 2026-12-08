@@ -1,5 +1,6 @@
 import { UnderwaterAmbience } from './UnderwaterAmbience'
 import { hoverJumpFeedback, underwaterAmbience } from '../../shared/previewParams'
+import { omegaSpeed } from '../../shared/omegaParams'
 import { holdGain } from './holdGain'
 import { kRate } from './kRate'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
@@ -830,6 +831,21 @@ export class GameAudio implements System {
     out.repulsorLoad=v.object.userData?.repulsorLoad
     out.repulsorBurst=v.object.userData?.repulsorBurst
     out.thrusterLoad=v.object.userData?.thrusterLoad ?? 0
+    out.grounded=v.wheelsGrounded>0
+    if(v.kind==='omega'){
+      const om=v as { roofOpen?: number; crabLevel?: number; build?: { speed?: number } }
+      out.roofOpen=om.roofOpen ?? 0
+      out.crab=om.crabLevel ?? v.input.w
+      out.topSpeed=omegaSpeed.value*(om.build?.speed ?? 1)
+      let sub=0
+      if(this.terrain?.liquidKindAt?.(p.x,p.z)==='water'){
+        const surf=this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity
+        if(Number.isFinite(surf))sub=THREE.MathUtils.clamp((surf-p.y)/1.5,0,1)
+      }
+      out.submerged=sub
+    }else{
+      out.roofOpen=0;out.crab=0;out.submerged=0;out.topSpeed=undefined
+    }
     out.zorbed=v.zorbed
     out.kind=v.kind
     out.speed=Math.sqrt(velocity.x*velocity.x+velocity.y*velocity.y+velocity.z*velocity.z)

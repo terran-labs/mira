@@ -19,6 +19,6 @@ export const TANK_AVAILABLE = false
  * defaults are applied after modules load.
  */
 export function isVehicleAvailable(kind: string): boolean {
-  if (kind === 'cyber') return newTrucks.value > 0
+  if (kind === 'cyber' || kind === 'omega') return newTrucks.value > 0
   return kind !== 'tank' || TANK_AVAILABLE
 }

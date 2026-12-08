@@ -20,22 +20,24 @@ export const VEHICLE_GLYPHS: readonly { id: VehicleKind; label: string; glyph: s
   { id: 'tank', label: 'Tank', glyph: 'M6 3.4h8l1.6 2.2H21v1.2h-5.4l.4 1H20l2 2-2 2.4H4l-2-2.4 2-2h2Z' },
   // A folded wedge: one crease from the nose over the roof's peak to the tail.
   { id: 'cyber', label: 'Cyber', glyph: 'M1.6 9.4 2.4 6.8 10.2 2.6 21.6 5.4 22.4 9.4h-1.9a2.9 2.9 0 0 0-5.6 0H9.3a2.9 2.9 0 0 0-5.6 0ZM6.5 7.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Zm11.2 0a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z' },
+  // Squared upright off-road EV truck with flat bonnet, tall roof and rear spare.
+  { id: 'omega', label: 'Omega', glyph: 'M2 9.4V5.6h5.4l1.5-3.2h8.6l1.3 3.2h2.2l.8 1.2v2.6h-1.6a2.9 2.9 0 0 0-5.6 0H9.4a2.9 2.9 0 0 0-5.6 0ZM6.6 7.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Zm10.8 0a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z' },
 ]
 /**
  * The vehicles a player can choose, in play only: the lobby offers planets, not vehicles
  * (owner's ruling, 15 November 2026). A new player lands in the Buggy; a returning player
  * lands in the one they last chose. The glyph table, less any vehicle hidden in this build.
  */
-export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && isVehicleAvailable(vehicle.id))
+export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && vehicle.id !== 'omega' && isVehicleAvailable(vehicle.id))
 /**
  * The vehicles this player may choose right now: PLAY_VEHICLES, plus any in preview whose
- * setting is on (the Cyber truck, vehicles.newTrucks). Read live, because the channel's
+ * setting is on (the Cyber and Omega trucks, vehicles.newTrucks). Read live, because the channel's
  * defaults and the owner's own switch arrive after this module loads. Bots take PLAY_VEHICLES.
  */
 export function playVehicles(): readonly { id: VehicleKind; label: string; glyph: string }[] {
-  return isVehicleAvailable('cyber') ? PLAY_VEHICLES_WITH_PREVIEWS : PLAY_VEHICLES
+  return isVehicleAvailable('cyber') || isVehicleAvailable('omega') ? PLAY_VEHICLES_WITH_PREVIEWS : PLAY_VEHICLES
 }
-const PLAY_VEHICLES_WITH_PREVIEWS = VEHICLE_GLYPHS.filter(vehicle => vehicle.id === 'cyber' || isVehicleAvailable(vehicle.id))
+const PLAY_VEHICLES_WITH_PREVIEWS = VEHICLE_GLYPHS.filter(vehicle => vehicle.id === 'cyber' || vehicle.id === 'omega' || isVehicleAvailable(vehicle.id))
 /** One radio option shared by the Game card and the in-play switcher. */
 export function vehicleOption(option: { id: string; label: string; glyph?: string }, selected: boolean): HTMLButtonElement {
   const button = document.createElement('button')

@@ -18,12 +18,13 @@ import type { Vehicle } from './Vehicle'
 import { resolveVehicleConfig } from './configs'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { CyberSkin } from './cyber/CyberSkin'
+import { Omega } from './omega/Omega'
 
 /**
  * 'buggy' and 'buggy-syn3h' are the Mira buggy, the default. 'buggy-classic' was the Mars
  * Explorer buggy with its own physics and model.
  */
-export type VehicleKind = 'buggy' | 'buggy-classic' | 'buggy-syn3h' | 'jet' | 'hovercraft' | 'tank' | 'cyber'
+export type VehicleKind = 'buggy' | 'buggy-classic' | 'buggy-syn3h' | 'jet' | 'hovercraft' | 'tank' | 'cyber' | 'omega'
 
 /**
  * Every vehicle `createVehicle` builds, with a display name, for tools that list them (the
@@ -40,7 +41,8 @@ export const VEHICLE_KINDS: readonly { kind: VehicleKind; name: string }[] = [
   { kind: 'hovercraft', name: 'Hovercraft' },
   { kind: 'tank', name: 'Tank' },
   { kind: 'cyber', name: 'Cyber' },
-].filter(vehicle => vehicle.kind === 'cyber' || isVehicleAvailable(vehicle.kind)) as readonly { kind: VehicleKind; name: string }[]
+  { kind: 'omega', name: 'Omega' },
+].filter(vehicle => vehicle.kind === 'cyber' || vehicle.kind === 'omega' || isVehicleAvailable(vehicle.kind)) as readonly { kind: VehicleKind; name: string }[]
 
 /** Models load over HTTP, so only in a browser. Headless tests keep the primitive visuals. */
 const hasDom = typeof document !== 'undefined'
@@ -54,7 +56,7 @@ const hasDom = typeof document !== 'undefined'
  */
 export function canonicalVehicleKind(kind: string | null | undefined): VehicleKind {
   // A hidden kind (src/vehicles/available.ts) is drawn as the buggy.
-  return kind === 'jet' || kind === 'hovercraft' || ((kind === 'tank' || kind === 'cyber') && isVehicleAvailable(kind)) ? kind : 'buggy'
+  return kind === 'jet' || kind === 'hovercraft' || ((kind === 'tank' || kind === 'cyber' || kind === 'omega') && isVehicleAvailable(kind)) ? kind : 'buggy'
 }
 
 export function createVehicle(
@@ -66,7 +68,7 @@ export function createVehicle(
   /** The kind's configuration (configs.ts); one it does not offer builds the standard one. */
   config = 0,
 ): Vehicle {
-  const builtKind = kind === 'cyber' ? 'cyber' : canonicalVehicleKind(kind)
+  const builtKind = kind === 'cyber' || kind === 'omega' ? kind : canonicalVehicleKind(kind)
   const resolvedConfig = resolveVehicleConfig(builtKind, config)
   const vehicle = buildVehicle(game, terrain, kind, position, heading, resolvedConfig)
   vehicle.config = resolveVehicleConfig(vehicle.kind, resolvedConfig)
@@ -93,6 +95,8 @@ function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position:
         const build = cyberBuildFor(config)
         return new Cyber(game, terrain, position, heading, hasDom ? () => new CyberSkin(build.wheels, build.shape, build.config) : undefined, build.config)
       }
+      case 'omega':
+        return new Omega(game, terrain, position, heading, config)
       // 'buggy-classic' and anything unknown land here too: see `canonicalVehicleKind`.
       case 'buggy':
       case 'buggy-syn3h':

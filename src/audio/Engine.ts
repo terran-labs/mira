@@ -2,10 +2,11 @@ import { holdGain } from './holdGain'
 import { hullRoarCutoff, hullRoarShare } from './atmoAcoustics'
 import { kRate } from './kRate'
 import { dirtVolume, engineIdle, engineRange, engineVolume, slipVolume, windVolume } from './params'
+import { OmegaVoice, type OmegaMotion } from './omegaVoice'
 
 export function repulsorHumGain(load = 0): number { return load * .27 * engineVolume.value }
 
-export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
+export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 const INV_55 = 1 / 55
 const INV_600 = 1 / 600
@@ -169,7 +170,7 @@ export function voiceProfile(m: MotionAudio, out: VoiceProfileOut = { pitch: 0, 
  * fields. The jet's engines are what keep it up, so its wings change nothing here.
  */
 export function motorLevel(m: MotionAudio): number {
-  return m.wings && m.kind?.startsWith('buggy') ? 0 : 1
+  return (m.wings && m.kind?.startsWith('buggy')) || m.kind === 'omega' ? 0 : 1
 }
 /**
  * A sub-voice that is unplugged at its source while its gain is silent. Web Audio computes only
@@ -246,6 +247,9 @@ export class Engine {
   private readonly thrusterGain: GainNode
   private readonly thrusterBand: BiquadFilterNode
   private readonly thrusterPlug: IdlePlug
+  readonly omega: OmegaVoice
+  private readonly omegaMotion: OmegaMotion = { speed: 0, throttle: 0, grounded: true, submerged: 0, roofOpen: 0, crab: 0, topSpeed: 42 }
+  private omegaAt = NaN
   private windPlug?: IdlePlug
   private readonly grit: OscillatorNode
   private readonly gritDepth: GainNode
@@ -305,6 +309,8 @@ export class Engine {
     white.connect(this.thrusterBand).connect(thrusterIn)
     white.connect(thrusterHiss).connect(thrusterIn)
     this.thrusterPlug=new IdlePlug(thrusterIn,this.thrusterGain,.5)
+    // Omega EV voice (omegaVoice.ts): unplugged at its output via IdlePlug whenever not driving an Omega.
+    this.omega=new OmegaVoice(context,this.vehicleGain)
     // The params update() glides each frame, computed once per quantum (kRate.ts). The gains
     // stay a-rate: the pulse and grit oscillators modulate them at audio rate.
     kRate(...this.oscillators.map(o=>o.frequency),this.filter.frequency,this.filter.Q,this.dirtFilter.frequency,this.dirtFilter.Q,this.pulse.frequency,
@@ -328,6 +334,8 @@ export class Engine {
   update(motion: MotionAudio, enabled = true, knownNow?: number, transmission = 1): void {
     if(this.disposed)return
     const now = knownNow ?? this.context.currentTime
+    const omegaDt = Number.isFinite(this.omegaAt) ? Math.max(0, Math.min(0.1, now - this.omegaAt)) : 0.016
+    this.omegaAt = now
     const zorbed = Boolean(motion.zorbed)
     if (zorbed !== this.zorbed) {
       this.zorbed = zorbed
@@ -335,6 +343,7 @@ export class Engine {
       this.vehicleGain.gain.linearRampToValueAtTime(this.zorbed ? 0 : 1, now + .2)
     }
     if (!enabled) {
+      this.omega.update(this.omegaMotion, omegaDt, false, now, 0)
       this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
       this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
       this.thrusterPlug.step(this.paramVal[16], now)
@@ -399,6 +408,19 @@ export class Engine {
         this.setTarget(14,this.gritDepth.gain,scrub.grit*.8,now,.2);this.setTarget(15,this.grit.frequency,scrub.rate,now,.2,5e-4)
       }
     }
+    if (motion.kind === 'omega') {
+      const om = this.omegaMotion
+      om.speed = motion.speed
+      om.throttle = motion.throttle
+      om.grounded = motion.grounded ?? !motion.airborne
+      om.submerged = motion.submerged ?? 0
+      om.roofOpen = motion.roofOpen ?? 0
+      om.crab = motion.crab ?? 0
+      om.topSpeed = motion.topSpeed ?? 42
+      this.omega.update(om, omegaDt, !this.zorbed, now, transmission)
+    } else if (this.omega.connected) {
+      this.omega.update(this.omegaMotion, omegaDt, false, now, 0)
+    }
     this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
     this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
     this.thrusterPlug.step(this.paramVal[16], now)
@@ -406,6 +428,7 @@ export class Engine {
   /** Fade before stopping sources; all intermediate nodes are explicitly disconnected. */
   dispose(immediate = false): void {
     if(this.disposed)return;this.disposed=true
+    this.omega.dispose()
     if(immediate){for(const source of this.sources){source.onended=null;source.stop()}for(const node of this.nodes)node.disconnect();this.sources.length=0;this.nodes.length=0;return}
     const now=this.context.currentTime
     for(const g of [this.tone,this.roar,this.dirt,this.wind,this.field,this.scrub,this.pulseDepth,this.thrusterGain]){holdGain(g.gain, now);g.gain.linearRampToValueAtTime(0,now+.04)}

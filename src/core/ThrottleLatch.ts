@@ -36,7 +36,7 @@ export class ThrottleLatch {
     if (edges) for (const edge of edges) {
       // Vehicles with dedicated Q/E actions (Cyber thrusters, Omega crab-walk) reserve Q/E exclusively;
       // ThrottleLatch still responds to R/F and gamepad controls on those vehicles.
-      if (ownsQE && (edge.source === 'KeyE' || edge.source === 'KeyQ')) continue
+      if (ownsQE && (edge.source === 'KeyE' || edge.source === 'KeyQ' || edge.source === 'touchUp' || edge.source === 'touchDown')) continue
       if (edge.source === 'disconnectedPad') {
         if (this.firstSource === 'triggers' || this.firstSource === 'dpad' ||
             this.firstSource === 'rightStick' || this.firstSource === 'driveStick') this.reset()
