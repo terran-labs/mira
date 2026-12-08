@@ -63,6 +63,7 @@ export class FastBloomNode extends Node {
   readonly updateBeforeType = NodeUpdateType.FRAME
 
   private _resolutionScale = 0.25
+  private _activeMips = MIPS
   private _lastW = -1
   private _lastH = -1
   private _lastScale = -1
@@ -136,6 +137,11 @@ export class FastBloomNode extends Node {
     this._lastScale = this._resolutionScale
     let w = Math.max(1, Math.floor(width * this._resolutionScale))
     let h = Math.max(1, Math.floor(height * this._resolutionScale))
+    // On mobile phones (0.25x scale -> base <= 440 px, e.g. 346x156 on Pixel 11 Pro), a 3-level
+    // Dual-Kawase pyramid skips the tiny 43x19 d3/u2 passes (-2 WebGPU render passes/frame) while
+    // widening the top tent radius slightly to preserve the same soft halo.
+    const activeMips = this._resolutionScale <= 0.25 && w <= 440 && h <= 440 ? 3 : MIPS
+    this._activeMips = activeMips
     this._baseHalfInvSize.value.set(0.5 / w, 0.5 / h)
     for (let i = 0; i < MIPS; i++) {
       if (this._downTargets[i].width !== w || this._downTargets[i].height !== h) {
@@ -147,7 +153,10 @@ export class FastBloomNode extends Node {
         }
       }
       if (i > 0) this._downInvSizes[i - 1].value.set(1 / Math.max(1, w * 2), 1 / Math.max(1, h * 2))
-      if (i > 0) this._upInvSizes[i - 1].value.set(0.75 / w, 0.75 / h)
+      if (i > 0) {
+        const tent = activeMips === 3 && i === 2 ? 1.15 : 0.75
+        this._upInvSizes[i - 1].value.set(tent / w, tent / h)
+      }
       w = Math.max(1, Math.floor(w / 2))
       h = Math.max(1, Math.floor(h / 2))
     }
@@ -197,21 +206,42 @@ export class FastBloomNode extends Node {
     _quadMesh.name = 'Bloom.bright'
     _quadMesh.render(renderer)
 
-    // 2. 3x 5-tap Dual-Kawase downsamples (d0 -> d1 -> d2 -> d3).
+    // 2. Dual-Kawase downsamples. In 3-mip mobile mode, write down2 directly into _upTargets[2]
+    // (same dimensions as _downTargets[2]) so up1 reads it cleanly without running down3 or up2.
     const downCount = MIPS - 1
-    for (let i = 0; i < downCount; i++) {
-      renderer.setRenderTarget(this._downTargets[i + 1])
-      _quadMesh.material = this._separableBlurMaterials[i]
-      _quadMesh.name = DOWN_NAMES[i]
+    if (this._activeMips === 3) {
+      renderer.setRenderTarget(this._downTargets[1])
+      _quadMesh.material = this._separableBlurMaterials[0]
+      _quadMesh.name = DOWN_NAMES[0]
       _quadMesh.render(renderer)
-    }
 
-    // 3. 3x 4-tap Dual-Kawase tent upsamples (d3 -> u2 -> u1 -> u0).
-    for (let i = downCount - 1; i >= 0; i--) {
-      renderer.setRenderTarget(this._upTargets[i])
-      _quadMesh.material = this._separableBlurMaterials[downCount + i]
-      _quadMesh.name = UP_NAMES[i]
+      renderer.setRenderTarget(this._upTargets[2])
+      _quadMesh.material = this._separableBlurMaterials[1]
+      _quadMesh.name = DOWN_NAMES[1]
       _quadMesh.render(renderer)
+
+      // 3. 2x 4-tap Dual-Kawase tent upsamples (u2 -> u1 -> u0).
+      for (let i = 1; i >= 0; i--) {
+        renderer.setRenderTarget(this._upTargets[i])
+        _quadMesh.material = this._separableBlurMaterials[downCount + i]
+        _quadMesh.name = UP_NAMES[i]
+        _quadMesh.render(renderer)
+      }
+    } else {
+      for (let i = 0; i < downCount; i++) {
+        renderer.setRenderTarget(this._downTargets[i + 1])
+        _quadMesh.material = this._separableBlurMaterials[i]
+        _quadMesh.name = DOWN_NAMES[i]
+        _quadMesh.render(renderer)
+      }
+
+      // 3. 3x 4-tap Dual-Kawase tent upsamples (d3 -> u2 -> u1 -> u0).
+      for (let i = downCount - 1; i >= 0; i--) {
+        renderer.setRenderTarget(this._upTargets[i])
+        _quadMesh.material = this._separableBlurMaterials[downCount + i]
+        _quadMesh.name = UP_NAMES[i]
+        _quadMesh.render(renderer)
+      }
     }
 
     renderer.setRenderTarget(null)

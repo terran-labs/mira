@@ -1,11 +1,10 @@
-import { glassStyle } from '../../ui/inspector/params'
 import { bankShimmerNow } from '../../world/terrain/lavaBanks'
 import { monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
 import { submergedOptics } from '../../world/water/opticsMath'
 import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
 import { channel } from '../../core/channel'
-import { liquidSelected } from '../../ui/glassMaterial'
+import { flatShaderSelected, glassShaderSelected } from '../../ui/glassMaterial'
 import type { GlassPost } from './GlassPost'
 import { registerCoveredPassNode } from '../../core/coveredPipelines'
 import { sceneGIContext } from './sceneGIContext'
@@ -503,9 +502,13 @@ export class PostChain {
   attachGlass(glass: GlassPost) { this.glass = glass }
   get glassPrepared() { return !!this.built?.glass }
 
+  private isWebGPU(renderer = this.scope?.renderer): boolean {
+    return Boolean((renderer?.backend as { device?: unknown } | undefined)?.device)
+  }
+
   /** A post setting may select a parked graph, or a new one needing the Applying veil. */
   get selectedGlassPrepared(): boolean {
-    if (!this.scope || !this.glass || !liquidSelected()) return false
+    if (!this.scope || !this.glass || !glassShaderSelected(this.isWebGPU())) return false
     const tier = P.postOn.value ? postTier({ on: true, tier: this.host.quality.postTier ?? 'full',
       shed: 1 - Math.min(1, Math.max(0, this.host.quality.postBudget ?? 1)) }) : 'base'
     if (tier === 'off') return false
@@ -531,7 +534,7 @@ export class PostChain {
     if (this.presetKeys.get(preset.level) !== key) return false
     if (key === 'off') return true
     const graph = this.built?.key === key ? this.built : this.standby.get(key)
-    return !!graph && (!this.glass || glassStyle.value !== 0 || preset.level < 2 || !!graph.glass)
+    return !!graph && (!this.glass || !glassShaderSelected(this.isWebGPU(), preset.level) || !!graph.glass)
   }
 
   /** Whether applying the live post settings (optionally at `shedOverride`) requires building a cold graph. */
@@ -541,7 +544,7 @@ export class PostChain {
     const budget = this.host.quality.postBudget
     const shed = shedOverride ?? (1 - Math.min(1, Math.max(0, budget ?? 1)))
     const qualityTier = this.host.quality.postTier ?? 'full'
-    const glassOnly = !P.postOn.value && !!this.glass && liquidSelected()
+    const glassOnly = !P.postOn.value && !!this.glass && glassShaderSelected(this.isWebGPU())
     const tier = glassOnly ? 'base' : postTier({ on: P.postOn.value, tier: qualityTier, shed })
     if (tier === 'off') return false
     const spec = this.describeGraph(scope.renderer, scope.scene, tier)
@@ -594,7 +597,7 @@ export class PostChain {
     const shed = 1 - Math.min(1, Math.max(0, budget ?? 1))
     const level = this.host.quality.getQualityState?.().level
     const qualityTier = this.host.quality.postTier ?? 'full'
-    const glassOnly = !P.postOn.value && !!this.glass && liquidSelected()
+    const glassOnly = !P.postOn.value && !!this.glass && glassShaderSelected(this.isWebGPU(renderer), level)
     const tier = glassOnly ? 'base' : postTier({ on: P.postOn.value, tier: qualityTier, shed })
     // The quality level owns which effects exist, through their strengths. Tier only
     // separates the look alone (base) from a chain that draws effects (lite, full).
@@ -829,9 +832,11 @@ export class PostChain {
     this.setGraphEffectsActive(built.clouds, built.froxelFog)
     this.drewGraph = true
     try {
-      if (this.cleanFrame || (built.glass && (!liquidSelected() || (level ?? 0) < 2))) built.pipeline.render()
-      else {
-        if (this.glass?.covered || !built.glass) built.pipeline.render()
+      if (this.cleanFrame || (built.glass && (!glassShaderSelected(this.isWebGPU(renderer), level) || (level ?? 0) < 2))) {
+        if (built.glass?.flatMode) this.glass!.renderPlain(built.glass)
+        else built.pipeline.render()
+      } else {
+        if ((this.glass?.covered && !built.glass?.flatMode) || !built.glass) built.pipeline.render()
         if (built.glass) this.glass!.render(built.glass, built.pipeline)
         else this.glass?.release('glass graph not prepared')
       }
@@ -944,7 +949,10 @@ export class PostChain {
       ? volumetricFogSpec(Number(vPostVolumetricFog), Number(vPostVolumetricFogSteps), Number(vPostVolumetricFogScale))
       : ZERO_FOG_SPEC
     const light = effects && vPostContact > 0 ? this.resolveSun(scene) : null
-    const glassOnly = !vPostOn && !!this.glass && glassStyle.value === 0 && (preset?.level ?? this.host.quality.getQualityState?.().level ?? 0) >= 2
+    const activeLevel = preset?.level ?? this.host.quality.getQualityState?.().level ?? 0
+    const webgpu = this.isWebGPU(renderer)
+    const glassOnly = !vPostOn && !!this.glass && glassShaderSelected(webgpu, activeLevel)
+    const flatGlass = !!this.glass && flatShaderSelected(webgpu, activeLevel)
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(vPostToneMap)] ?? renderer.toneMapping
     const debug = Math.round(vPostDebug)
     // The upscaler is kept through a shed of the effects too (issue 445, gate.ts antialiasFor): it is the
@@ -958,7 +966,7 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
@@ -973,9 +981,9 @@ export class PostChain {
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
-  private preparesGlass(): boolean {
+  private preparesGlass(renderer = this.scope?.renderer): boolean {
     const level = this.warmPreset?.level ?? this.host.quality.getQualityState?.().level
-    return !!this.glass && glassStyle.value === 0 && (level ?? 2) >= 2 && (!!this.warmPreset || this.glass.covered)
+    return !!this.glass && glassShaderSelected(this.isWebGPU(renderer), level ?? 2) && (!!this.warmPreset || this.glass.covered)
   }
 
   private needsCoveredGlass(graph: Built, spec: GraphSpec): boolean {
@@ -1130,7 +1138,7 @@ export class PostChain {
   }
 
   private coveredTier(preset: PostGraphPreset): PostTier {
-    if (this.glass && glassStyle.value === 0 && preset.level >= 2 && !postValue(P.postOn, preset)) return 'base'
+    if (this.glass && glassShaderSelected(this.isWebGPU(), preset.level) && !postValue(P.postOn, preset)) return 'base'
     return postTier({ on: postValue(P.postOn, preset), tier: preset.tier, shed: preset.shed ? 1 : 0 })
   }
 
@@ -2436,16 +2444,24 @@ export class PostChain {
     const b = interleavedGradientNoise(screenCoordinate.yx.add(vec2(17, 59)))
     // Both mapped and graded() emit alpha 1.0; avoid evaluating display twice via display.rgb + display.a.
     let out: N = vec4(display.rgb.add(a.sub(b).mul(1 / 255)), float(1))
-    const glass = this.glass && this.preparesGlass() && !debug
-      ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables) : undefined
+    const flatMode = flatShaderSelected(this.isWebGPU(renderer), this.warmPreset?.level ?? this.host.quality.getQualityState?.().level ?? 2)
+    const glass = this.glass && this.preparesGlass(renderer) && !debug
+      ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables, flatMode) : undefined
     // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
     const aoDebugTex: N = aoNode ? aoNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : null)
     if (debug === 1 && aoDebugTex) out = vec4(vec3(aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
     if (debug === 2 && contactTex) out = vec4(vec3(contactTex), 1)
     if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
-    const pipeline = new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)
-    pipeline.outputColorTransform = false
-    registerCoveredPassNode(pipeline)
+    // In flatMode, composeFlatGlass outputs `out` bit-identically when bounds are empty.
+    // Reuse its pipeline so we skip compiling a duplicate ~170 KB PostChain composite shader.
+    const reuseFlat = Boolean(glass?.flatMode && !debug)
+    const pipeline = reuseFlat
+      ? glass!.pipeline
+      : new THREE.RenderPipeline(renderer, velocity ? out.context({ velocity }) : out)
+    if (!reuseFlat) {
+      pipeline.outputColorTransform = false
+      registerCoveredPassNode(pipeline)
+    }
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
     return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }

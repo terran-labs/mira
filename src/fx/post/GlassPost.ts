@@ -1,9 +1,10 @@
-import { currentTint, onPaintedTint, liquidSelected, presentLiquid, respectReducedTransparency } from '../../ui/glassMaterial'
+import { currentTint, glassShaderSelected, onPaintedTint, presentLiquid, respectReducedTransparency } from '../../ui/glassMaterial'
 import * as THREE from 'three/webgpu'
 import { float, max, renderOutput, rtt, uniform, uv, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { registerCoveredComposite } from '../../core/coveredPipelines'
 import { composeGlass } from '../../liquid-glass/compose'
+import { composeFlatGlass } from '../../liquid-glass/composeFlat'
 import { regularSettings as settings, regularOverrides } from './regularSettings'
 import { regularTransfer } from '../../liquid-glass/regularTuning'
 import { createGlassGaussian } from '../../liquid-glass/gaussian'
@@ -89,7 +90,7 @@ export class GlassPost {
       this.lastReason = 'drive started'
       this.changedAt = 0
     }
-    if (!liquidSelected()) {
+    if (!glassShaderSelected(this.isWebGPU())) {
       this.timing.monitoring = false
       if ('driveGlass' in root.dataset) {
         this.clearRail()
@@ -138,6 +139,9 @@ export class GlassPost {
   private lastPerPoint = NaN
   private readonly buffer = new THREE.Vector2()
   private renderer?: THREE.WebGPURenderer
+  private isWebGPU(): boolean {
+    return !this.renderer || Boolean((this.renderer.backend as { device?: unknown } | undefined)?.device)
+  }
 
   private readonly tuning = {
     inkResponse: uniform(1), face: uniform(new THREE.Vector4()), panel: uniform(new THREE.Vector2()), edges: uniform(new THREE.Vector3()),
@@ -168,6 +172,7 @@ export class GlassPost {
     if (growth) root.style.setProperty('--glass-extra-scale', String(1 + growth))
     else root.style.removeProperty('--glass-extra-scale')
     this.controls?.tune(growth)
+    if (this.controls?.flatMode) this.controls.invalidate()
     this.revision++
     this.wake()
   }
@@ -184,13 +189,14 @@ export class GlassPost {
   }
 
   build(out: N, color: N, renderer: THREE.WebGPURenderer, toneMap: THREE.ToneMapping, velocity: N,
-    temporalNode: N, scenePass: N, disposables: { dispose?(): void }[]) {
+    temporalNode: N, scenePass: N, disposables: { dispose?(): void }[], flatMode = false) {
     let blur: ReturnType<typeof createGlassGaussian> | undefined
     let resting: THREE.RenderPipeline | undefined
     this.renderer = renderer
     const search = new URLSearchParams(location.search)
     const first = !this.controls
     const glass = this.controls ??= new GlassButton(renderer.domElement, search.get('glassSet') === 'one' ? 1 : gameplayGlassSlots, this.wake)
+    glass.flatMode = flatMode
     if (first) glass.tune(settings.growth.value)
     const finished: N = this.mode === 'target' ? rtt(out, null, null, { type: THREE.HalfFloatType }) : null
     if (finished) disposables.push(finished)
@@ -207,7 +213,7 @@ export class GlassPost {
     let blurred: ((at: N) => N) | undefined
     if (blurMode !== 'direct') {
       const source = finished ?? color
-      const useMips = blurMode === 'mip'
+      const useMips = !flatMode && blurMode === 'mip'
       const targetTexture = finished ? finished.value : temporalNode ? temporalNode.getTextureNode().value : scenePass.getTexture('output')
       if (targetTexture) {
         // Generating a full 10-level mipmap chain on the full-res rgba16float scene texture costs
@@ -231,7 +237,7 @@ export class GlassPost {
           return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
         }
         const correction = finished ? vec3(0) : original.rgb.sub(renderOutput(vec4(color.sample(uv()).rgb, 1), toneMap, renderer.outputColorSpace).rgb).toVar()
-        if (!useMips && !glass.clearMaterial) {
+        if (!useMips && (flatMode || !glass.clearMaterial)) {
           blur = createGlassGaussian(blurSample, glass.viewport, this.frost, glass.bounds)
           for (const pass of blur.passes) registerCoveredComposite(pass)
           const gaussian = blur
@@ -241,6 +247,17 @@ export class GlassPost {
         filtered = (coord, footprint) => displaySample(coord, footprint).add(correction)
       }
     }
+    const pipelineFor = (output: N) => {
+      const pass = new THREE.RenderPipeline(renderer, velocity ? output.context({ velocity }) : output)
+      pass.outputColorTransform = false
+      registerCoveredComposite(pass)
+      disposables.push(pass)
+      return pass
+    }
+    if (flatMode) {
+      const pipeline = pipelineFor(composeFlatGlass(original, glass, blurred))
+      return { pipeline, resting: undefined, blur, restore: undefined, flatMode: true }
+    }
     const regular = glass.clearMaterial ? undefined : { ...this.tuning, exposure: blur?.exposure }
     if (glass.pressOnly && glass.pairSlots && blurred) {
       const rest = composeGlass(original, sample, glass, this.material, filtered, blurred, false, regular)
@@ -249,20 +266,29 @@ export class GlassPost {
       registerCoveredComposite(resting)
       disposables.push(resting)
     }
-    const pipelineFor = (output: N) => {
-      const pass = new THREE.RenderPipeline(renderer, velocity ? output.context({ velocity }) : output)
-      pass.outputColorTransform = false
-      registerCoveredComposite(pass)
-      disposables.push(pass)
-      return pass
-    }
     const pipeline = pipelineFor(composeGlass(original, sample, glass, this.material, filtered, blurred, true, regular))
     const restore = pipelineFor(composeGlass(original, sample, glass, this.material, filtered, blurred, true, regular, false))
-    return { pipeline, resting, blur, restore }
+    return { pipeline, resting, blur, restore, flatMode: false }
+  }
+
+  renderPlain(graph: ReturnType<GlassPost['build']>) {
+    const controls = this.controls
+    if (controls) {
+      const b = controls.bounds.value
+      const x = b.x, y = b.y, z = b.z, w = b.w
+      b.set(1e6, 1e6, -1e6, -1e6)
+      try { graph.pipeline.render() } finally { b.set(x, y, z, w) }
+    } else {
+      graph.pipeline.render()
+    }
   }
 
   render(graph: ReturnType<GlassPost['build']>, plain: THREE.RenderPipeline, covered = this.covered) {
     const controls = this.controls!
+    if (controls.flatMode !== graph.flatMode) {
+      controls.flatMode = graph.flatMode
+      controls.invalidate()
+    }
     if (!this.graphReady && this.driving && !covered) this.setDriveSurface(!this.driveBlock)
     this.graphReady = true
     if (!covered && this.driving && this.driveBlock) {
@@ -287,7 +313,7 @@ export class GlassPost {
     graph.blur?.update(view.x, view.y, covered || controls.hasSurface)
     if (covered) {
       graph.resting?.render()
-      graph.restore.render()
+      graph.restore?.render()
     }
     if (!covered && !controls.hasSurface) plain.render()
     else {
@@ -298,12 +324,12 @@ export class GlassPost {
     if (!covered) {
       const on = controls.available
       if (on && !this.showing) {
-        this.record(true, 'Liquid selected')
+        this.record(true, graph.flatMode ? 'Flat shader selected' : 'Liquid selected')
       } else if (!on) {
         this.record(false, controls.reducedTransparency ? 'transparency preference' : 'interface frost disabled')
       }
       controls.present()
-      if (on && controls.nativeCards.size) {
+      if (!graph.flatMode && on && controls.nativeCards.size && graph.restore) {
         const renderer = this.renderer!
         this.railActive = true
         this.rail.draw(renderer.domElement, controls.nativeCards, renderer.backend as unknown as {device?: GPUDevice; context?: GPUCanvasContext})
@@ -323,7 +349,7 @@ export class GlassPost {
           renderer.setScissorTest(previousTest)
         }
       } else this.clearRail()
-      if (this.driving) this.setDrivePresent(on)
+      if (this.driving && !graph.flatMode) this.setDrivePresent(on)
       if (controls.animating) this.wake()
     }
   }
@@ -333,7 +359,7 @@ export class GlassPost {
     this.setDrivePresent(false)
     if (this.graphReady) this.controls?.hide()
     this.graphReady = false
-    if (this.driving && liquidSelected()) this.setDriveSurface(false)
+    if (this.driving && glassShaderSelected(this.isWebGPU())) this.setDriveSurface(false)
     else delete document.documentElement.dataset.driveGlass
     this.record(false, reason)
   }

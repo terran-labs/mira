@@ -16,6 +16,17 @@ export const LIQUID_TUNING_GROUPS: readonly string[] = ['Glass', 'Clear lens']
 export const liquidQualityHint = 'Liquid glass needs Medium quality or higher'
 export const liquidEligible = () => qualityLevel.value >= 2
 export const liquidSelected = () => glassStyle.value === GLASS_LIQUID && liquidEligible()
+const isAndroidUA = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
+/**
+ * On Android WebGPU, CSS backdrop-filter over a live WebGPU canvas forces Chrome's Skia
+ * compositor to copy and sync the full swapchain texture every frame (~2 to 3 ms, -5 FPS).
+ * Render Flat's frosted surfaces inside WebGPU GlassPost instead, matching Flat's exact look
+ * while keeping desktop Chrome, iOS WebKit, WebGL, and ?ui=flat on CSS.
+ */
+export const flatShaderSelected = (isWebGPU = true, level = qualityLevel.value) =>
+  isAndroidUA && isWebGPU && glassStyle.value === GLASS_FLAT && level >= 2 && visitStyle === null
+export const glassShaderSelected = (isWebGPU = true, level = qualityLevel.value) =>
+  (glassStyle.value === GLASS_LIQUID && level >= 2) || flatShaderSelected(isWebGPU, level)
 
 // The selected style starts shader preparation. The painted style changes only when a
 // renderer presents its first frame. A retiring renderer cannot clear its successor.
@@ -77,6 +88,21 @@ export function onPaintedTint(listener: () => void) {
 // Each entry is the opacity and neutral fill at the next quarter of the slider.
 const frostFill = [[0, 0], [.57, .265], [.58, .235], [.73, .13], [.975, .089]]
 const flatFill = [[0, 0], [.64, .237], [.65, .207], [.78, .124], [.98, .089]]
+/** Exact RGBA match to CSS --interface-tint and Flat's held / active color-mix states. */
+export function flatFillRgba(percent: number, held = false, active = false): [number, number, number, number] {
+  const t = Math.max(0, Math.min(100, percent)) / 25
+  const i = Math.min(3, Math.floor(t))
+  const fraction = t - i
+  const [a0, g0] = flatFill[i], [a1, g1] = flatFill[i + 1]
+  const a = a0 + (a1 - a0) * fraction
+  const g = g0 + (g1 - g0) * fraction
+  const whiteMix = active ? (held ? 0.44 : 0.22) : held ? 0.32 : 0
+  if (whiteMix <= 0) return [g, g, g, a]
+  const baseWeight = 1 - whiteMix
+  const aOut = whiteMix + baseWeight * a
+  const cOut = aOut > 1e-5 ? (whiteMix + baseWeight * a * g) / aOut : 1
+  return [cOut, cOut, cOut, aOut]
+}
 function fill(values: number[][], percent: number) {
   const t = percent / 25, i = Math.min(3, Math.floor(t)), fraction = t - i
   const [a, grey] = values[i], [b, nextGrey] = values[i + 1]

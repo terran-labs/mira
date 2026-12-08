@@ -27,7 +27,7 @@ import { parallelRoomName } from './net/parallel'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
 import { PauseState, type PauseControl } from './core/pause'
-import { liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
+import { glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { shareLocation } from './ui/players/shareLocation'
@@ -167,15 +167,17 @@ async function main(): Promise<void> {
   if (liquidSelected()) {
     void loadGlass().catch(error => console.warn('Glass shader unavailable, using CSS', error))
   }
+  const isWebGPU = () => Boolean((game.renderer?.backend as { device?: unknown } | undefined)?.device)
+  const driveGlassActive = () => glassShaderSelected(isWebGPU())
   let postCheckQueued = false
   const materialChanged = params.onChange((id) => {
-    if (id.startsWith('post.') && post && glass && shell.playing && liquidSelected()) {
+    if (id.startsWith('post.') && post && glass && shell.playing && driveGlassActive()) {
       // A preset writes several parameters synchronously. Inspect the final graph before the next draw.
       if (!postCheckQueued) {
         postCheckQueued = true
         queueMicrotask(() => {
           postCheckQueued = false
-          if (shell.playing && liquidSelected() && !post!.selectedGlassPrepared && !shell.transitioning) {
+          if (shell.playing && driveGlassActive() && !post!.selectedGlassPrepared && !shell.transitioning) {
             shell.applyGlassMaterial(async () => {})
           }
         })
@@ -183,29 +185,31 @@ async function main(): Promise<void> {
       return
     }
     if (id !== glassStyle.def.id && id !== 'gfx.quality') return
-    if (!liquidSelected()) {
+    if (!driveGlassActive()) {
       shell.driveGlassFrame = undefined
       glass?.release(glassStyle.value === 0 ? liquidQualityHint : 'CSS material selected')
       shell.refreshLobbyGlass()
       return
     }
     if (!post) {
-      if (glass) {
-        shell.driveGlassFrame = glass.driveFrame
-        shell.refreshLobbyGlass()
-      } else {
-        void loadGlass().catch(error => console.warn('Glass shader unavailable, using CSS', error))
+      if (liquidSelected()) {
+        if (glass) {
+          shell.driveGlassFrame = glass.driveFrame
+          shell.refreshLobbyGlass()
+        } else {
+          void loadGlass().catch(error => console.warn('Glass shader unavailable, using CSS', error))
+        }
       }
       return
     }
-    if (glass && (id === 'gfx.quality' || post.glassPrepared)) {
+    if (glass && (id === 'gfx.quality' || post.selectedGlassPrepared)) {
       shell.driveGlassFrame = glass.driveFrame
       shell.refreshLobbyGlass()
       return
     }
     void shell.applyGlassMaterial(async () => {
       if (!glass) await loadGlass()
-      if (!liquidSelected()) return
+      if (!driveGlassActive()) return
       shell.driveGlassFrame = glass!.driveFrame
       shell.refreshLobbyGlass()
     })
@@ -237,7 +241,7 @@ async function main(): Promise<void> {
     environment = game.add(createEnvironment(game, terrain), 'Environment and sky')
     game.add({ dispose: stopMaterial }, 'Interface material preference')
     post = new PostChain(game, environment)
-    if (liquidSelected()) {
+    if (driveGlassActive()) {
       try {
         await loadGlass()
         if (glass && !post.glassPrepared) post.attachGlass(glass)

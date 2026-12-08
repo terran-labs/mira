@@ -1,4 +1,4 @@
-import { respectReducedTransparency } from '../../ui/glassMaterial'
+import { currentTint, flatFillRgba, respectReducedTransparency } from '../../ui/glassMaterial'
 import { paintedInset, GlassMotionClock } from '../../liquid-glass/paintedSurface'
 import { GlassPress, pressAllowances, type RestBox } from './GlassPress'
 import { insideScroller } from '../../liquid-glass/scrolling'
@@ -62,6 +62,8 @@ export class GlassButton {
   readonly nativeClip = new Vector4()
   readonly nativeCards = new Map<HTMLElement, HTMLElement>()
   readonly viewport = uniform(new Vector4())
+  /** When true, render Flat's frosted fill and active ring without Liquid swelling or tuning UI. */
+  flatMode = false
   private readonly query = new URLSearchParams(location.search)
   /** Press expansion is on unless the address turns it off (?glassPress=off) or the material cannot draw it. */
   private readonly pressEnabled = this.query.get('glass') !== 'target' && this.query.get('glassPress') !== 'off'
@@ -255,8 +257,8 @@ export class GlassButton {
     this.nativeCards.clear()
     const available = this.available
     const stack = this.cardStack
-    const scrolls = stack && (stack.scrollHeight > stack.clientHeight || stack.scrollWidth > stack.clientWidth)
-    this.showTuning(available && !this.clearMaterial)
+    const scrolls = !this.flatMode && stack && (stack.scrollHeight > stack.clientHeight || stack.scrollWidth > stack.clientWidth)
+    this.showTuning(!this.flatMode && available && !this.clearMaterial)
     const c = this.canvas.getBoundingClientRect()
     const rects = this.rectScratch
     const controlCount = this.controls.length
@@ -314,22 +316,36 @@ export class GlassButton {
       if (!rect.width || !rect.height || rect.bottom <= clip.top || rect.top >= clip.bottom ||
         rect.right <= clip.left || rect.left >= clip.right) continue
       const hovered = b.matches(':hover')
-      const token = b.matches('[aria-pressed="true"], .is-current, :active, .held') ? '--glass-body-on' : hovered ? '--glass-body-hover' : '--glass-body'
-      const rgba = isCard ? CARD_RGBA : readGlassTint(style.getPropertyValue(token).trim())
-      const filter = isCard || forceDefaultFilter ? DEFAULT_FILTER : GLASS_FROST_RE.exec(style.getPropertyValue('--glass-frost').trim())
-      if (!rgba || !filter) continue
       const pressed = this.isPressed(b) || b.matches(':active, .held')
+      const active = b.matches('[aria-pressed="true"], .is-current')
+      let rgba: readonly [number, number, number, number] | null
+      let blurPx: number
+      let sat: number
+      if (this.flatMode) {
+        rgba = flatFillRgba(currentTint(), !isCard && pressed, !isCard && active)
+        const isOpenCard = isCard && b.classList.contains('is-open')
+        blurPx = isOpenCard ? 18 : 14
+        sat = isOpenCard ? 1.35 : 1.25
+      } else {
+        const token = active || pressed ? '--glass-body-on' : hovered ? '--glass-body-hover' : '--glass-body'
+        rgba = isCard ? CARD_RGBA : readGlassTint(style.getPropertyValue(token).trim())
+        const filter = isCard || forceDefaultFilter ? DEFAULT_FILTER : GLASS_FROST_RE.exec(style.getPropertyValue('--glass-frost').trim())
+        if (!rgba || !filter) continue
+        blurPx = +filter[1]
+        sat = +filter[2]
+      }
       const i = this.drawn.size
       // Sidebar cards keep the command face at every height. Notices retain their panel face.
       const panelWeight = isCard && b.matches('.performance-recommendation') ? Math.max(0, Math.min(1, (rect.height - 52) / 64)) : 0
-      const press = this.pressEnabled && b.matches(pressable) ? this.pressFor(b) : undefined
-      ;(this.presentation.array[i] as Vector4).set(alpha, panelWeight, textFaceLimit, press ? 0 : Number(!isCard && pressed))
+      const press = !this.flatMode && this.pressEnabled && b.matches(pressable) ? this.pressFor(b) : undefined
+      const third = this.flatMode ? Number(!isCard && active) : textFaceLimit
+      ;(this.presentation.array[i] as Vector4).set(alpha, panelWeight, third, press ? 0 : Number(!isCard && pressed))
       ;(this.clips.array[i] as Vector4).set(clip.left - c.left, clip.top - c.top, clip.right - c.left, clip.bottom - c.top)
       const half = Math.min(rect.width, rect.height) * 0.5
       boxes[i].set(rect.left - c.left + rect.width * 0.5, rect.top - c.top + rect.height * 0.5, rect.width * 0.5, rect.height * 0.5)
       ;(this.radii.array[i] as Vector4).set(parseRadius(style.borderTopLeftRadius, half, sx), parseRadius(style.borderTopRightRadius, half, sx), parseRadius(style.borderBottomLeftRadius, half, sx), parseRadius(style.borderBottomRightRadius, half, sx))
-      ;(this.bodies.array[i] as Vector4).set(rgba[0], rgba[1], rgba[2], Math.min(rgba[3], 0.065))
-      ;(this.filters.array[i] as Vector4).set(+filter[1], +filter[2], Number(hoverMatches && hovered), Number(pressed))
+      ;(this.bodies.array[i] as Vector4).set(rgba[0], rgba[1], rgba[2], this.flatMode ? rgba[3] : Math.min(rgba[3], 0.065))
+      ;(this.filters.array[i] as Vector4).set(blurPx, sat, Number(hoverMatches && hovered), Number(pressed))
       if (press) {
         press.bind(boxes[i], this.radii.array[i] as Vector4, this.presentation.array[i] as Vector4)
         press.on = b.getAttribute('aria-pressed') === 'true'
