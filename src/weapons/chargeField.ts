@@ -171,12 +171,27 @@ export class ChargeField {
     const corner: N = positionGeometry
     const isOrb: N = seed.w.equal(ORB), isTip: N = seed.w.equal(TIP)
     const charge: N = where.w.clamp(0, 1).toVar(), origin: N = where.xyz
-    const eye: N = invHermite(cameraPosition.sub(origin).length(), EYE_FAR, 1 / (EYE_FAR - EYE_NEAR)).toVar()
     const reach: N = this.reach.mul(charge.mul(0.28).add(0.72)).toVar()
     const run: N = fract(seed.x.add(way.w.mul(0.46))).toVar()
     const rank: N = fract(seed.y)
     const moteLimit = this.detail.mul(charge.mul(0.48).add(0.52))
-    const shown: N = where.w.greaterThanEqual(0).and(isOrb.or(isTip).or(rank.lessThan(moteLimit)))
+    const shown: N = where.w.greaterThanEqual(0).and(isOrb.or(isTip).or(rank.lessThan(moteLimit))).toVar()
+    // Guard camera distance sqrt + invHermite behind active slots and squared EYE_FAR bound.
+    const eye: N = Fn(() => {
+      const e = float(0).toVar()
+      If(shown, () => {
+        const d = cameraPosition.sub(origin).toVar()
+        const d2 = d.dot(d).toVar()
+        If(d2.lessThan(EYE_FAR * EYE_FAR), () => {
+          If(d2.greaterThan(EYE_NEAR * EYE_NEAR), () => {
+            e.assign(invHermite(d2.sqrt(), EYE_FAR, 1 / (EYE_FAR - EYE_NEAR)))
+          }).Else(() => {
+            e.assign(1)
+          })
+        })
+      })
+      return e
+    })().toVar()
     const billboardOffset = cameraWorldMatrix.mul(vec4(corner.xy, 0, 0)).xyz
 
     const positionNode: N = Fn(() => {
@@ -238,9 +253,13 @@ export class ChargeField {
         If(meta.y.greaterThan(1.5), () => {
           const weight = meta.x.mul(waterHalfWeight(positionWorld, half)).toVar()
           If(weight.greaterThan(0.001), () => {
-            const end = invHermite(xy.y, 1, 1 / 1.65)
-            const width = invHermite(xy.x.abs(), 1, 1)
-            out.assign(vec4(vec3(2.1, 0.37, 0.16).mul(width.mul(width)).mul(end), weight))
+            const ax = xy.x.abs().toVar()
+            If(ax.lessThan(1.0).and(xy.y.lessThan(1.0)), () => {
+              const end = float(1).toVar()
+              If(xy.y.greaterThan(-0.65), () => { end.assign(invHermite(xy.y, 1, 1 / 1.65)) })
+              const width = invHermite(ax, 1, 1).toVar()
+              out.assign(vec4(vec3(2.1, 0.37, 0.16).mul(width.mul(width)).mul(end), weight))
+            })
           })
         }).Else(() => {
           const r2 = xy.dot(xy).toVar()

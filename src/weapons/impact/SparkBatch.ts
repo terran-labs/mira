@@ -139,7 +139,20 @@ export class SparkBatch {
     const corner: N = positionGeometry
     const u: N = t.div(life).clamp(0, 1).toVar()
     const tint: N = attribute('sparkTint', 'vec3')
-    const colour: N = mix(tint, mix(mix(vec3(6, 5.4, 4.4), tint, hermite(u, 0, 5)), tint.mul(vec3(0.9, 0.35, 0.25)), hermite(u, 0.45, 1 / 0.55)), this.heat)
+    const colour: N = Fn(() => {
+      const out = vec3(tint).toVar()
+      If(this.heat.greaterThan(0.001), () => {
+        const hot = vec3(tint).toVar()
+        // White-hot birth [0, 0.2] and red-ember cooling [0.45, 1.0] never overlap.
+        If(u.lessThan(0.2), () => {
+          hot.assign(mix(vec3(6, 5.4, 4.4), tint, hermite(u, 0, 5)))
+        }).ElseIf(u.greaterThan(0.45), () => {
+          hot.assign(mix(tint, tint.mul(vec3(0.9, 0.35, 0.25)), hermite(u, 0.45, 1 / 0.55)))
+        })
+        out.assign(mix(tint, hot, this.heat))
+      })
+      return out
+    })()
     // Skip hotExposure / colour ramp evaluation on expired ring-buffer spark slots.
     const vertColor: N = Fn(() => {
       const c = vec3(0, 0, 0).toVar()
@@ -228,7 +241,12 @@ export class SparkBatch {
             const vAspect: N = baseLength.div(baseWidth.max(1e-5)).max(1).toVar()
             const pixels: N = baseWidth.div(away.max(1e-3).mul(0.004)).mul(1.5)
             const vCore: N = float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55).toVar()
-            sh.assign(vec4(vAspect, float(1).div(vAspect.sub(0.5).max(0.5)), float(1).div(vCore.mul(vCore)), hermite(vAspect, 1.2, 1 / 1.8)))
+            const streaked: N = float(0).toVar()
+            If(vAspect.greaterThan(1.2), () => {
+              If(vAspect.lessThan(3.0), () => { streaked.assign(hermite(vAspect, 1.2, 1 / 1.8)) })
+                .Else(() => { streaked.assign(1) })
+            })
+            sh.assign(vec4(vAspect, float(1).div(vAspect.sub(0.5).max(0.5)), float(1).div(vCore.mul(vCore)), streaked))
           })
           return sh
         })().toVarying(half === 'far' ? 'vSparkFarSh' : 'vSparkNearSh')
@@ -236,12 +254,22 @@ export class SparkBatch {
           const lf = vec4(0, 0, 0, 0).toVar()
           If(drawVert, () => {
             const id: N = instanceIndex.toFloat().toVar()
-            // Its own shimmer, and a sputter as it dies: no two stars burn alike.
-            const shimmer: N = sin(this.clock.mul(41).add(id.mul(12.9898))).mul(sin(this.clock.mul(27.3).add(id.mul(78.233)))).mul(0.2).add(0.82)
-            const gutter: N = fract(sin(floor(this.clock.mul(24)).add(id.mul(7.13))).mul(43758.5453)).greaterThan(0.35).select(float(1), float(0.25))
-            const vFlicker: N = shimmer.mul(mix(float(1), gutter, hermite(u, 0.7, 1 / 0.3).mul(0.6)))
+            // Its own shimmer, and a sputter as it dies: skip gutter sin/fract/Hermite for the first 70% of life.
+            const shimmer: N = sin(this.clock.mul(41).add(id.mul(12.9898))).mul(sin(this.clock.mul(27.3).add(id.mul(78.233)))).mul(0.2).add(0.82).toVar()
+            const vFlicker: N = float(shimmer).toVar()
+            If(u.greaterThan(0.7), () => {
+              const gutter: N = fract(sin(floor(this.clock.mul(24)).add(id.mul(7.13))).mul(43758.5453)).greaterThan(0.35).select(float(1), float(0.25))
+              vFlicker.assign(shimmer.mul(mix(float(1), gutter, hermite(u, 0.7, 1 / 0.3).mul(0.6))))
+            })
             const vFade: N = float(1).sub(u).max(1e-4).pow(1.2)
-            lf.assign(vec4(vFlicker, vFade, hermite(u, 0.5, 2), hermite(u, 0.35, 1 / 0.6)))
+            const uEmber: N = float(0).toVar()
+            If(u.greaterThan(0.5), () => { uEmber.assign(hermite(u, 0.5, 2)) })
+            const uHot: N = float(0).toVar()
+            If(u.greaterThan(0.35), () => {
+              If(u.lessThan(0.95), () => { uHot.assign(hermite(u, 0.35, 1 / 0.6)) })
+                .Else(() => { uHot.assign(1) })
+            })
+            lf.assign(vec4(vFlicker, vFade, uEmber, uHot))
           })
           return lf
         })().toVarying(half === 'far' ? 'vSparkFarLf' : 'vSparkNearLf')

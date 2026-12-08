@@ -72,7 +72,16 @@ export class ScorchMarks {
     const dark: N = uniform(impactScorchDark.value).onFrameUpdate(() => impactScorchDark.value)
     const closeGrain: N = Fn(() => {
       const f = float(0).toVar()
-      If(liveBool, () => { f.assign(invHermite(positionView.length(), 80, 1 / 40)) })
+      If(liveBool, () => {
+        const d2 = positionView.dot(positionView).toVar()
+        If(d2.lessThan(6400), () => {
+          If(d2.greaterThan(1600), () => {
+            f.assign(invHermite(d2.sqrt(), 80, 1 / 40))
+          }).Else(() => {
+            f.assign(1)
+          })
+        })
+      })
       return f
     })()
     // Carry per-instance life/heat/darkness and close-grain fade in one vec4 varying so expired
@@ -103,16 +112,14 @@ export class ScorchMarks {
             })
             const edge: N = float(0.36).add(a.mul(5).add(seed.mul(6.28)).sin().mul(0.03)).add(a.mul(11).add(seed.mul(17)).sin().mul(0.015))
               .add(coarse.mul(0.09)).add(fine.mul(0.035)).toVar()
-            const soft: N = invHermite(r, edge.add(0.04), 1 / 0.34).toVar()
-            const patchy: N = hermite(fine.mul(0.7).add(coarse.mul(0.5)), -0.55, 1 / 1.2).mul(0.75).add(0.25).toVar()
-            const inside: N = float(0).toVar()
-            // Skip smoothstep(0, edge, r) division on outer half of scorch quad where soft == 0 or r >= edge.
-            If(soft.greaterThan(0.001), () => {
-              const core = float(0.55).toVar()
-              If(r.lessThan(edge), () => {
-                core.assign(float(1).sub(smoothstep(0, edge, r).mul(0.45)))
+            const edgePlus: N = edge.add(0.04).toVar()
+            const soft: N = float(0).toVar()
+            If(r.lessThan(edgePlus), () => {
+              If(r.greaterThan(edge.sub(0.30)), () => {
+                soft.assign(invHermite(r, edgePlus, 1 / 0.34))
+              }).Else(() => {
+                soft.assign(1)
               })
-              inside.assign(soft.mul(patchy).mul(core))
             })
             const rim: N = float(0).toVar()
             If(vScorch.x.greaterThan(0.001), () => {
@@ -134,6 +141,25 @@ export class ScorchMarks {
                 rayEnv.assign(invHermite(r, edge.add(0.5), 2))
               })
               rays.assign(r16.mul(rayEnv))
+            })
+            const inside: N = float(0).toVar()
+            const patchy: N = float(0).toVar()
+            If(soft.greaterThan(0.001).or(rays.greaterThan(0.001)), () => {
+              const pNoise: N = fine.mul(0.7).add(coarse.mul(0.5)).toVar()
+              const pH = float(0).toVar()
+              If(pNoise.greaterThan(-0.55), () => {
+                If(pNoise.lessThan(0.65), () => { pH.assign(hermite(pNoise, -0.55, 1 / 1.2)) })
+                  .Else(() => { pH.assign(1) })
+              })
+              patchy.assign(pH.mul(0.75).add(0.25))
+              // Skip smoothstep(0, edge, r) division on outer half of scorch quad where soft == 0 or r >= edge.
+              If(soft.greaterThan(0.001), () => {
+                const core = float(0.55).toVar()
+                If(r.lessThan(edge), () => {
+                  core.assign(float(1).sub(smoothstep(0, edge, r).mul(0.45)))
+                })
+                inside.assign(soft.mul(patchy).mul(core))
+              })
             })
             const col: N = vGlow.mul(vScorch.x.mul(rim.mul(2.4))).mul(hw)
             const op: N = inside.max(rays.mul(0.4).mul(patchy)).mul(vScorch.y).mul(hw)
