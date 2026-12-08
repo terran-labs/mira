@@ -136,8 +136,8 @@ const ratios = new Map<number, RGB>()
 const ratiosFast: (RGB | undefined)[] = new Array(256)
 
 /**
- * A tyre mark's tone relative to the ground it is on, per channel: below 1 darker, above 1
- * paler (the renderer multiplies the lit ground by it, RibbonBatch). Darkening is eased on
+ * A tyre mark's authored tone relative to the ground, per channel. RibbonBatch uses the
+ * contrast to shade the underlying surface. Darkening is eased on
  * ground that is already dark, down to DARK_KEEP of it on near-black ground, so a mark there
  * does not read as a black stripe. Cached per planet and surface, so a wheel allocates nothing.
  */
@@ -163,5 +163,5 @@ export function markRatio(look: number, kind: SurfaceKind, t: Tone): Readonly<RG
 }
 /** Share of a mark's darkening kept on near-black ground. */
 export const DARK_KEEP = 0.55
-/** The most a mark can lighten the ground, as a multiple. */
+/** Upper limit on the authored mark-to-ground colour ratio. */
 export const MAX_RATIO = 1.5

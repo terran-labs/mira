@@ -10,7 +10,7 @@ import {HeadlampBatch,headlampMounts,headlampOptics,type HeadlampMount} from './
 import { fishLamp } from '../../world/water/fishLamp'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
-import {mayHaveWaterSplit} from '../../world/water/sideOfSurface'
+import {hasWaterSplit,mayHaveWaterSplit} from '../../world/water/sideOfSurface'
 import {hazeNow} from '../../world/weather/fog'
 import {activeFogBanks} from '../../world/weather/fogBanks'
 /** The beam's colour (the spot lights', effects/index.ts). */
@@ -130,6 +130,7 @@ class EffectWorld implements System {
   constructor(readonly game:Game){
     // Every sprite and the tyre mark are generated in the shader (sprites.ts); nothing is loaded.
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
+    this.marks.mesh.visible=this.marks.beyond.visible=false
     this.lamps.frustumCulled=false;this.lamps.count=0
     this.lamps.instanceMatrix.setUsage(T.StreamDrawUsage)
     addCurvePivots(this.lamps.geometry, 512)
@@ -266,7 +267,7 @@ class EffectWorld implements System {
   private readonly coneHazeState={density:0,height:40,sea:0}
   private readonly coneEye=new T.Vector3()
   registerWarm(){
-    // Empty ribbons have no triangles to submit until this covered draw.
+    // Keep sleeping ribbons registered. The covered draw exposes their live materials on both water halves.
     this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond,...this.headlamps.meshes])
   }
   // Idle particle parents hide themselves after a draw. Entry and quality preparation
@@ -340,6 +341,10 @@ class EffectWorld implements System {
       list[i].update(dt, drawDistSq, rateScale, lavaRateScale, nightRamp)
       this.maxConeLevel=Math.max(this.maxConeLevel,list[i].coneLevel)
     }
+    // Sample after wheel updates so the first new strip draws on the frame it is laid.
+    const showMarks=this.marks.strength.value>0 && this.marks.used>0
+    this.marks.mesh.visible=showMarks
+    this.marks.beyond.visible=showMarks && hasWaterSplit()
     // Other vehicles' headlights on the ground, from dusk to dawn as the real spot lights.
     const sources=this.poolSources;sources.length=0
     const enabled=headlightsEnabled.value
@@ -885,8 +890,7 @@ class VehicleEffects {
           const laid=wheelMark(style,kind,wheelLiq-y,this.slide[i],wheelLaid),wet=laid.wet
           if(needsMark){
             const alpha=laid.alpha
-            // The mark's tone relative to the ground (groundTone.markRatio): the renderer
-            // multiplies the lit ground under it by this.
+            // Carry the surface's authored contrast into the tyre shader.
             const c=markRatio(look,kind,style)
             markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
             if(!hasMark){

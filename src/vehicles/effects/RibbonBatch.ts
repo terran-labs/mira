@@ -1,3 +1,4 @@
+import {applyCurve} from '../../world/curve'
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
 import {Fn,If,attribute,cameraPosition,cross,float,inverseSqrt,max,positionLocal,positionView,positionWorld,renderGroup,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
@@ -22,7 +23,7 @@ const invHermite=(x:any,hi:number,invSpan:number):T.Node<'float'>=>{
  * One global capped quad ring, after VhiclSkidmarks.cs 20-24, 96-195. Two uses:
  *
  * - Tyre marks (`mark` given, see `tyreMarkAlpha`): each quad carries its tone relative to the
- *   ground (a per channel ratio, below 1 darker), its tread depth and, per corner, its alpha,
+ *   ground (a per-channel ratio used for contrast), its tread depth and, per corner, its alpha,
  *   when it was laid and its distance from where the mark began and to where it ended. The
  *   shader turns those into soft edges, soft ends, an ease in behind the tyre (`markEnvelope`)
  *   and a gradual fade over the mark's life, scaled by the `strength`, `softness` and `fadeIn`
@@ -49,7 +50,7 @@ export class RibbonBatch {
   /** Seconds a newly laid stretch takes to ease in to full strength: tyre marks, and facing trails. */
   readonly fadeIn=uniform(.35)
   private readonly invFadeIn=uniform(1/.35).setGroup(renderGroup).onRenderUpdate(()=>1/Math.max(this.fadeIn.value,1e-3))
-  /** Tyre marks: strength of the paler rim of displaced ground beside a print (markParams.ts). */
+  /** Tyre marks: strength of the lighter shoulder relative to the trough (markParams.ts). */
   readonly shoulder=uniform(1)
   private cursor=0
   private count=0
@@ -89,15 +90,15 @@ export class RibbonBatch {
     g.setAttribute('position',this.position);g.setAttribute('uv',new T.BufferAttribute(uvs,2));g.setAttribute('fxAge',this.data);g.setAttribute('fxColor',this.tint);g.setIndex(new T.BufferAttribute(indices,1));g.setDrawRange(0,0)
     if(mark)g.setAttribute('fxRun',this.run)
     if(o.facing){this.side=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.StreamDrawUsage);g.setAttribute('fxSide',this.side)}
-    // Tyre marks multiply the picture already drawn: out = 2 x src x dst, so a shader colour
-    // of 0.5 leaves the ground as it is, less darkens it and more lightens it.
+    // Marks attenuate destination RGB and preserve its alpha on both canvas and HDR targets.
     const d=attribute('fxAge','vec3'),age=this.clock.sub(d.x).div(d.y)
     // rgb, and in w how deep a print the ground takes (tyre marks only; see treads.ts).
     const tint=attribute('fxColor','vec4')
     const makeMaterial = (half: 'near' | 'far') => {
       const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if(mark){
-        m.blendEquation=T.AddEquation;m.blendSrc=T.DstColorFactor;m.blendDst=T.SrcColorFactor
+        // On shared-blend MRTs, velocity has alpha one and must pass through in full.
+        m.blendEquation=T.AddEquation;m.blendSrc=T.SrcAlphaFactor;m.blendDst=T.OneMinusSrcAlphaFactor
         m.blendEquationAlpha=T.AddEquation;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor
         m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
         const r=attribute('fxRun','vec2')
@@ -113,7 +114,7 @@ export class RibbonBatch {
         // Pass `seen` as an explicit Fn parameter so node graph traversals inspect waterSightNodes
         // while wrong water-half and >160 m faded quads still skip tread pattern, markAlong/Across/Shoulder.
         m.colorNode=Fn(([s]:[any])=>{
-          const out=vec3(.5).toVar()
+          const coverage=float(0).toVar()
           If(s.greaterThan(0.001),()=>{
             const arrive=this.clock.sub(d.x).mul(this.invFadeIn).clamp(0,1)
             const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
@@ -130,13 +131,17 @@ export class RibbonBatch {
                 rim.assign(body.mul(markShoulder(nodeOps,u.x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
               })
               const amount=body.mul(markAcross(nodeOps,u.x,this.softness)).mul(filtered).clamp(0,1).mul(s)
-              const invTint=vec3(1).sub(tint.xyz).toVar()
-              out.assign(vec3(1).sub(invTint.mul(amount)).add(invTint.max(0).mul(rim)).mul(.5))
+              // Keep surface contrast, including pale frost, as a shade of the receiving pixel.
+              const contrast=tint.xyz.sub(1).abs().dot(vec3(.2126,.7152,.0722)).clamp(0,1)
+              coverage.assign(amount.sub(rim).max(0).mul(contrast).clamp(0,1))
             })
           })
-          return out
+          // A neutral RGB fragment could still write velocity in the main MRT.
+          coverage.lessThanEqual(.001).discard()
+          return vec4(0,0,0,coverage)
         })(seen)
         m.opacityNode=float(1)
+        applyCurve(m)
       }else{
         const trailAge=age.toVar()
         const trailAlive=trailAge.lessThan(1).and(d.z.greaterThan(0.001)).toVar()
