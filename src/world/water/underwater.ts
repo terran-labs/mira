@@ -219,18 +219,22 @@ export class Underwater {
                 const rx95 = r.x.mul(-0.95).toVar(), ry165 = r.y.mul(1.65).toVar()
                 const s = sin(r.x.mul(1.9).add(t)).add(sin(rx95.add(ry165).add(t1))).add(sin(rx95.sub(ry165).sub(t2))).toVar()
                 // |causticSunDisp| <= 0.09 bounds |s2 - s| <= 0.514, so |s| >= 0.92 guarantees both lines and lines2 are 0.
-                If(s.abs().lessThan(0.92), () => {
-                  const lines = invHermite(s.abs(), 0.4, 2.5).toVar()
-                  // A slow second pattern dims and brightens the network so it never reads as a grid.
-                  const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-                  const mainSq = lines.mul(lines).toVar()
+                const absS = s.abs().toVar()
+                If(absS.lessThan(0.92), () => {
+                  const lines = invHermite(absS, 0.4, 2.5).toVar()
                   const shift = r.add(causticSunDisp).toVar()
                   const sx95 = shift.x.mul(-0.95).toVar(), sy165 = shift.y.mul(1.65).toVar()
                   const s2 = sin(shift.x.mul(1.9).add(t)).add(sin(sx95.add(sy165).add(t1))).add(sin(sx95.sub(sy165).sub(t2)))
                   const lines2 = invHermite(s2.abs(), 0.4, 2.5).toVar()
-                  const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
-                  const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
-                  lit.mulAssign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)).add(vec3(1, 1, 1)))
+                  // Skip both patch sin() calls and RGB blend when neither main nor dispersed caustic line is active.
+                  If(lines.greaterThan(0.001).or(lines2.greaterThan(0.001)), () => {
+                    // A slow second pattern dims and brightens the network so it never reads as a grid.
+                    const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21))).mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
+                    const mainSq = lines.mul(lines).toVar()
+                    const dispDelta = lines2.mul(lines2).sub(mainSq).toVar()
+                    const caustRgb = vec3(mainSq.add(dispDelta.mul(0.35)), mainSq, mainSq.add(dispDelta.mul(0.25)))
+                    lit.mulAssign(caustRgb.mul(patch.mul(nearGain).mul(upFace).mul(1.9)).add(vec3(1, 1, 1)))
+                  })
                 })
               })
             })
@@ -261,10 +265,13 @@ export class Underwater {
               // Broad mats with bare mud between them (mireGlow.ts biofilmMats), breathing slowly.
               const a = sin(p.x.mul(0.19).add(sin(p.z.mul(0.13)).mul(1.7))).mul(sin(p.z.mul(0.23).sub(sin(p.x.mul(0.11)).mul(1.3))))
               const fine = sin(p.x.mul(0.71).add(p.z.mul(0.37))).mul(sin(p.z.mul(0.83).sub(p.x.mul(0.29))))
-              const mats = hermite(a.mul(0.72).add(fine.mul(0.28)).add(0.22), 0.08, 1 / 0.54)
-              const breath = sin(time.mul(0.17).add(p.x.mul(0.043)).add(p.z.mul(0.031))).mul(0.18).add(0.82)
-              const warm = sin(p.x.mul(0.057).sub(p.z.mul(0.049))).mul(0.5).add(0.5).mul(0.45)
-              glow.assign(mix(jade, amber, warm).mul(mats.mul(breath).mul(hermite(up, 0.15, 1 / 0.45)).mul(BIOFILM_LEVEL)))
+              const mats = hermite(a.mul(0.72).add(fine.mul(0.28)).add(0.22), 0.08, 1 / 0.54).toVar()
+              // Skip breath/warm sin() calls and up-facing Hermite on bare mud gaps between mats.
+              If(mats.greaterThan(0.001), () => {
+                const breath = sin(time.mul(0.17).add(p.x.mul(0.043)).add(p.z.mul(0.031))).mul(0.18).add(0.82)
+                const warm = sin(p.x.mul(0.057).sub(p.z.mul(0.049))).mul(0.5).add(0.5).mul(0.45)
+                glow.assign(mix(jade, amber, warm).mul(mats.mul(breath).mul(hermite(up, 0.15, 1 / 0.45)).mul(BIOFILM_LEVEL)))
+              })
             }).ElseIf(up.lessThan(-0.15), () => {
               glow.assign(mireBounceCol.mul(hermite(up.negate(), 0.15, 1 / 0.45).mul(hermite(below, 4, 1 / 18)).mul(BOUNCE_LEVEL)))
             })

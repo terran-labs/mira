@@ -132,7 +132,8 @@ export class Motes {
             // A calm low glow with a slow swell now and then, on each mote's own period of 11 to
             // 29 s (mireGlow.ts planktonPulse): no two keep time, and nothing sparkles.
             const swell = sin(time.div(seed.x.mul(18).add(11)).add(seed.y).mul(Math.PI * 2)).mul(0.5).add(0.5).toVar()
-            const pulse = swell.mul(swell).mul(swell).mul(swell).mul(0.78).add(0.22)
+            const swell2 = swell.mul(swell).toVar()
+            const pulse = swell2.mul(swell2).mul(0.78).add(0.22)
             // Clusters: plankton gathers where three slow waves through the water agree, and the
             // water between is left dark. The waves drift, so the veils do.
             const at = displaced
