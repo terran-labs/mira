@@ -31,7 +31,7 @@
  */
 import { InstancedBufferAttribute, Matrix4, StreamDrawUsage, Vector3, Vector4, type BufferGeometry, type Material, type Object3D } from 'three/webgpu'
 import { rigidCurve } from '../../shared/previewParams'
-import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, sin, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, select, sin, sqrt, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 
 /**
@@ -250,6 +250,30 @@ const bentGrazingFn = Fn(([worldPoint, camera]: [any, any]) => {
   })
   return out
 })
+
+/** The sea melts into the horizon's haze over the last quarter of the way to its own horizon. */
+export const HORIZON_MELT_FROM = 0.75
+/** On a flat world the sea has no horizon of its own: the melt is this band of grazing sine. */
+export const HORIZON_MELT_FLAT = 0.18
+/**
+ * bentGrazing at the share `u` of the way to the horizon, for a camera `height` metres over a
+ * sea on a planet of radius 1 / `invR`: sqrt(h / 2R) (1 / u - u), 0 on the horizon itself.
+ * HORIZON_MELT_FLAT on a flat world.
+ */
+export function horizonMeltGrazing(height: number, invR: number, u = HORIZON_MELT_FROM): number {
+  if (!(invR > 0)) return HORIZON_MELT_FLAT
+  return Math.sqrt(Math.max(0, height) * invR * 0.5) * (1 / u - u)
+}
+/**
+ * horizonMeltGrazing as a node: the grazing sine under which a sea pixel is within the last
+ * quarter of the way to the sea's horizon, for this camera's height over the pixel.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function horizonMeltWidth(worldPoint: any, camera: any) {
+  const invR = curveState.z
+  const curved = sqrt(max(camera.y.sub(worldPoint.y), 0.05).mul(invR).mul(0.5)).mul(1 / HORIZON_MELT_FROM - HORIZON_MELT_FROM)
+  return select(invR.greaterThan(0), curved, float(HORIZON_MELT_FLAT))
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function bentGrazing(worldPoint: any, camera: any) {

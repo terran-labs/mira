@@ -75,6 +75,7 @@ import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writ
 import { rayGlowShare } from '../../world/sky/skyMath'
 import { CLOUD_AIR_SHARE, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayLight, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
+import { seaShieldOpen } from '../../world/water/seaShield'
 import { REFERENCE_HEIGHT, lensCoverNow, meniscusProfile, screenMedium, screenSurfacePx, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
 import type { TerrainShade } from '../../world/weather/terrainShade'
@@ -1761,6 +1762,8 @@ export class PostChain {
         const emit = float(0).toVar()
         If(open.greaterThan(0.001), () => {
           const direction = skyDirection(p).toVar()
+          // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
+          open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
           open.mulAssign(cloudOpen(p, direction))
           emit.assign(godRayEmitter(dot(direction, this.burst.sun), this.godRays).mul(open))
         })
@@ -1774,6 +1777,8 @@ export class PostChain {
         const needDir = sky ? open.greaterThan(0.001).or(u.rayShare.greaterThan(0.0001)) : open.greaterThan(0.001)
         If(needDir, () => {
           const direction = skyDirection(p).toVar()
+          // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
+          open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
           // Skip cloud field evaluation on solid ground/vehicle pixels (~55% of the screen).
           If(open.greaterThan(0.001), () => { open.mulAssign(cloudOpen(p, direction)) })
           // maskTex.rgb is only read inside applySunEffects where burstSwing is non-zero (dot > cosCutoff);
@@ -1882,6 +1887,9 @@ export class PostChain {
             const at = uv().toVar()
             const d = depth.r.toVar()
             const solid = float(1).sub(step(0.99995, d)).toVar()
+            // The open ocean past the seabed's horizon is at the far plane too, and is not sky: without
+            // this the glare and the whole of the shafts were laid over the water (water/seaShield.ts, #414).
+            If(solid.lessThan(0.5), () => { solid.assign(float(1).sub(seaShieldOpen(u.camPos.y, skyDirection(at).y))) })
             // Light through air: at a surface the rays stop per pixel at the waterline (the whole-lens
             // case is the CPU's dryness, already in u.shafts). Skip shaft and glare math below the waterline.
             const inAir = float(1).sub(screenMedium(at, u.projInv, u.camWorld, float(0))).toVar()

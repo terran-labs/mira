@@ -159,8 +159,11 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
                 const isSky = sampleDepth.greaterThanEqual(0.9999)
                 // Underwater Snell's window looking at open sky (~90% of window pixels) is valid
                 // without reconstructing bent view/world coordinates (skips 2 mat4 multiplies).
-                const validBent = float(1).toVar()
-                If(fromAbove.or(isSky.not()), () => {
+                // Seen from above, a bent sample at the far plane is never something under the water: it is
+                // the sky drawn behind the sea past the seabed's horizon, and it passed the height test
+                // below because the far plane under a downward ray is under the surface too (#414).
+                const validBent = select(fromAbove.and(isSky), float(0), float(1)).toVar()
+                If(isSky.not(), () => {
                   const view = getViewPosition(bent, sampleDepth, cameraProjectionMatrixInverse).toVar()
                   // Check view-space depth before cameraWorldMatrix multiply to skip mat4 on foreground objects.
                   If(view.z.lessThan(positionView.z), () => {

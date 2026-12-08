@@ -73,6 +73,8 @@ export interface CloudShadowState {
   setting: number
   /** Sine of the light's height: the sun by day, the moon by night. */
   lightY: number
+  /** skyMath.lightHandover at the sun's height: 0 as the moon takes over the light, 1 otherwise. Absent reads as 1. */
+  handover?: number
   /** The low deck's cover (the planet's coverage times its cumulus share) and the air's amount. */
   cover: number
   atmosphere: number
@@ -87,7 +89,7 @@ export interface CloudShadowState {
  */
 export function cloudShadowStrength(s: CloudShadowState): number {
   if (!s.matchesClouds || !(s.setting > 0) || !(s.cover > 0) || !(s.atmosphere > 0)) return 0
-  const k = Math.min(1, s.setting) * cloudShadowFade(s.lightY) * Math.min(1, s.atmosphere) * CLOUD_SHADOW_DARKEST
+  const k = Math.min(1, s.setting) * cloudShadowFade(s.lightY) * Math.min(1, Math.max(0, s.handover ?? 1)) * Math.min(1, s.atmosphere) * CLOUD_SHADOW_DARKEST
   return Number.isFinite(k) ? Math.max(0, k) : 0
 }
 
