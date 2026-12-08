@@ -43,7 +43,7 @@ import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
-import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog } from './weather/fog'
+import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor } from './curve'
 import { advanceCloudDrift } from './weather/clouds'
@@ -114,6 +114,8 @@ export interface Environment extends System {
   readonly hour: number
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
   readonly fogBanks: FogBanks
+  /** The scene fog's layers (weather/fog.ts), for the pass that gives the sky the same banks (weather/unifiedFog.ts). */
+  readonly fogLayers: FogLayers
   /** How high the land's shadow stands over the world (src/world/weather/terrainShade.ts), for lit air. */
   readonly terrainShade: TerrainShade
 }
@@ -1243,6 +1245,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
   return {
     fogBanks: banks,
+    fogLayers: haze,
     terrainShade,
     sunDirection,
     sunColor,

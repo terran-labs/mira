@@ -76,10 +76,11 @@ import { rayGlowShare } from '../../world/sky/skyMath'
 import { CLOUD_AIR_SHARE, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayLight, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { seaShieldOpen } from '../../world/water/seaShield'
+import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { REFERENCE_HEIGHT, lensCoverNow, meniscusProfile, screenMedium, screenSurfacePx, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
 import type { TerrainShade } from '../../world/weather/terrainShade'
-import type { FogBanksInput } from '../../world/weather/fog'
+import type { FogBanksInput, FogLayers } from '../../world/weather/fog'
 import { motionBlurred } from './motion'
 import { params, type Param, type ParamValue } from '../../../shared/params'
 import type { CoveredWarm } from '../../core/Game'
@@ -179,6 +180,8 @@ export interface SunSource {
   readonly terrainShade?: TerrainShade
   /** The world's fog banks, whose mist the volumetric fog shades. */
   readonly fogBanks?: { readonly input: FogBanksInput }
+  /** The scene fog's layers, so the sky's pixels take the same fog banks as the land's (weather/unifiedFog.ts). */
+  readonly fogLayers?: FogLayers
 }
 
 /** three's tone mapping constants for post.toneMap 0, 1, 2. */
@@ -1580,6 +1583,7 @@ export class PostChain {
       })
       hdr = rcas(hdr)
     }
+    const cloudBanks = (this.sun as SunSource).fogLayers
     if (inlineCloud) {
       const compositeCloud = Fn(([inHdr]: [N]) => {
         const result = vec3(inHdr).toVar()
@@ -1587,11 +1591,66 @@ export class PostChain {
           const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv).toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }) : deck
           const cloud = layers.mul(inlineCloud.visibility).toVar()
+          // A cloud in front of a ridge has the land's depth, so the sky fog pass below misses it.
+          // Apply the same bank to the cloud's share before compositing it over the land.
+          if (cloudBanks?.openBank) {
+            const weights = cloudBanks.openBank.input.weights
+            If(cloud.a.greaterThan(0.003).and(unifiedFogOn.greaterThan(0.5)).and(weights.x.add(weights.y).greaterThan(0)), () => {
+              const p = uv().toVar()
+              If(depth.sample(p).level(float(0)).r.lessThan(0.99995), () => {
+                const direction = u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz.toVar()
+                const share = skyBankFactor(cloudBanks, u.camPos, direction)!.toVar()
+                If(share.greaterThan(0.0005), () => { cloud.assign(vec4(mix(cloud.rgb, cloudBanks.bankColor.mul(cloud.a), share), cloud.a)) })
+              })
+            })
+          }
           result.assign(result.mul(float(1).sub(cloud.a)).add(cloud.rgb))
         })
         return result
       })
       hdr = compositeCloud(hdr)
+    }
+    // One fog for land, sea and sky (issue 389): the sky's pixels take the fog banks the land's
+    // materials draw, by the same sums. Over the clouds, which stand behind the mist, and under
+    // the volumetric fog, which lies in it. A sky pixel is at the far plane with no sea in the way.
+    const skyBanks = (this.sun as SunSource).fogLayers
+    if (skyBanks?.openBank) {
+      const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
+      const bankOnSky = Fn(([inHdr]: [N]) => {
+        const out = vec3(inHdr).toVar()
+        // Two uniform tests before the depth read: nothing is fetched with the switch off or no banks out.
+        const weights = skyBanks.openBank!.input.weights
+        If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
+          const p = uv().toVar()
+          // A pixel on a ridge's edge is part land and part sky, and its depth is the land's: left out, the
+          // sky's share of it kept the clear sky's colour, a dark line along every silhouette against the
+          // mist (Alpine at night). So a pixel beside the sky counts as sky. The land in it is in the same
+          // mist already, so the little extra on it does not show.
+          const far = depth.sample(p).level(float(0)).r.toVar()
+          // Half the sky's share on such an edge pixel: all of it drew a pale rim where none drew a dark one.
+          const edge = float(1).toVar()
+          If(far.lessThan(0.99995), () => {
+            edge.assign(0.5)
+            const t = u.invScreenSize
+            far.assign(max(
+              max(depth.sample(p.add(vec2(t.x, 0))).level(float(0)).r, depth.sample(p.sub(vec2(t.x, 0))).level(float(0)).r),
+              max(depth.sample(p.add(vec2(0, t.y))).level(float(0)).r, depth.sample(p.sub(vec2(0, t.y))).level(float(0)).r),
+            ))
+          })
+          If(far.greaterThanEqual(0.99995), () => {
+            const direction = u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz.toVar()
+            // The sea's edge is tested from a little higher than the camera stands, which lowers it by two or
+            // three pixels: on the drawn sea's own horizon the shield stood a pixel or two over the water, and
+            // the sky in that sliver went without its mist, a dark line along a pale horizon (Mire at night).
+            If(seaShieldOpen(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), direction.y).greaterThan(0.5), () => {
+              const share = skyBankFactor(skyBanks, u.camPos, direction)!.mul(edge).mul(float(1).sub(screenMedium(p, u.projInv, u.camWorld, wholeLens))).toVar()
+              If(share.greaterThan(0.0005), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
+            })
+          })
+        })
+        return out
+      })
+      hdr = bankOnSky(hdr)
     }
     if (fogSteps > 0) {
       // Volumetric fog lies in front of the clouds, so it goes over them. The march is filtered

@@ -26,6 +26,7 @@ import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from 
 import { seaLevel } from '../seaLevel'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM } from './fogMap'
 import { atmosphereValue, storminess } from './params'
+import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
 
 type N = any // TSL node
@@ -213,7 +214,16 @@ export const weatherFogNode = Fn(([color, factor]: [N, N]) => vec4(mix((output a
  *   const haze = L.hazeFactor.mul(easedShare)         // the surface's own curve
  *   mix(mix(output.rgb, L.hazeColor, haze), L.bankColor, L.bankFactor)
  */
-export interface FogLayers { color: N; factor: N; hazeColor: N; hazeFactor: N; bankColor: N; bankFactor: N }
+export interface FogLayers {
+  color: N; factor: N; hazeColor: N; hazeFactor: N; bankColor: N; bankFactor: N
+  /**
+   * The fog banks' optical depth along a sight line that ends on nothing (the sky's), by the
+   * same sums as a surface's, and the sea level they stand on. Absent with no banks.
+   */
+  openBank?: { depth: (ray: BankRay) => N; sea: N; input: FogBanksInput }
+}
+/** A sight line from `cam` to the flat world place `pXZ` at height `y`, `L` metres long. */
+export interface BankRay { cam: N; pXZ: N; y: N; L: N }
 const layersByNode = new WeakMap<object, FogLayers>()
 /** The weather fog node for `layers`, remembered so fogLayersOf can find the layers again. */
 export function weatherFog(layers: FogLayers): N {
@@ -344,6 +354,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const tau = hazeTau.add(dist.mul(dist)).toVar() as N
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)
+  let openBankDepth: ((ray: BankRay) => N) | undefined
 
   // Fog banks (fogMap.ts): sampled where the sight line ends and, at full detail, half way
   // along it, using flat map coordinates, averaged with the camera's.
@@ -352,7 +363,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const summitSpan = () => 1 / (3 * Math.max(Number(banks.height?.value) || 1, fogValleyFalloff.value, 1e-4))
     const invSummitSpan = live(summitSpan(), summitSpan)
     // Inside its own shader function: If needs one, and heightFog builds its graph outside any.
-    const bankDepth = Fn(() => {
+    // One builder for every sight line: this surface's (no argument), and one that ends on nothing,
+    // the sky's (unifiedFog.ts), so a hill and the sky beside it cross the same mist (issue 389).
+    const surfaceCam = cam, surfaceXZ = pXZ, surfaceY = y, surfaceL = L
+    const bankDepthFor = (open?: BankRay) => Fn(() => {
+      const cam = open?.cam ?? surfaceCam, pXZ = open?.pXZ ?? surfaceXZ, y = open?.y ?? surfaceY, L = open?.L ?? surfaceL
       const out = float(0).toVar() as N
       If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).greaterThan(0)), () => {
         // The map gives each place's coastal and valley density and its valley fog top; the
@@ -386,7 +401,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // Each sample brings its own valley fog top: a ray over a hollow to a far peak takes the
         // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
         // separately and skip exp() evaluations wherever a sample carries zero bank weight.
-        const atPixel = mapAtXZ(pXZ).toVar()
+        // An open sight line (the sky's) takes the mist the camera stands in, the whole way: the map read
+        // along it drew the map's own cells across the sky as hard-edged shapes (Chrome, 7 December 2026).
+        const atPixel = (open ? vec3(banks.atCamera) : mapAtXZ(pXZ)).toVar()
         const hasCoast = banks.weights.x.greaterThan(0.0001).toVar()
         const hasValley = banks.weights.y.greaterThan(0.0001).toVar()
         const coastSum = float(0).toVar() as N
@@ -404,7 +421,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         })
         const invParts = float(0.5).toVar() as N
         // Skip the midpoint texture fetch on close surfaces (< 28 m) where endpoints lie within 1-2 map cells.
-        If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
+        if (!open) If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
           const mid = mapAtXZ(vec2(cam.x, cam.z).add(pXZ).mul(0.5)).toVar()
           If(hasCoast, () => { coastSum.addAssign(mid.r.mul(4)) })
           If(hasValley.and(mid.g.greaterThan(0.0001)), () => {
@@ -419,15 +436,26 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const valley = valleySum.mul(invParts).mul(banks.weights.y)
         const total = coast.add(valley).toVar() as N
         If(total.greaterThan(0.00001), () => {
+          // A sight line that ends on nothing takes what it crosses and no more. A surface standing
+          // above the banks is faded out of them (the summit rule).
+          if (open) {
+            out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)))
+          } else {
           const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
           const st = clamp(y.sub(bankTop).mul(invSummitSpan), 0.0, 1.0).toVar() as N
           const summit = st.mul(st).mul(float(3).sub(st.mul(2)))
-          out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
+          // With one fog for land, sea and sky (weather.unifiedFog) the summit rule is off: the sky beside a
+          // peak takes the mist its sight line crosses, and a peak faded out of the banks stood dark against
+          // it (Alpine and Volcanic at night, Chrome, 7 December 2026). The height profile above already
+          // gives a line that climbs out of a bank only the part of it inside.
+          out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit.mul(float(1).sub(unifiedFogOn)))))
+          }
         })
       })
       return out
     })
-    tauBank = bankDepth().toVar()
+    tauBank = bankDepthFor()().toVar()
+    openBankDepth = (ray: BankRay) => bankDepthFor(ray)()
   }
 
   // The aerial layer, per channel. Zero when weather.aerial is 0 or there is no air.
@@ -540,6 +568,6 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       return out
     })() as N
     : fogged
-  return { color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor }
+  return { color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor, openBank: banks && openBankDepth ? { depth: openBankDepth, sea, input: banks } : undefined }
 }
 const weightsValue = new THREE.Vector3()

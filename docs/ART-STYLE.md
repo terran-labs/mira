@@ -162,6 +162,15 @@ On Alpine and Ice Moon, the aurora alternates low arcs and tall curtains on succ
 
 Daytime haze should leave mid-distance terrain readable. At night, mist is warm ash on Volcanic, smoky violet on Obsidian, and cool moonlight on Alpine. Valley mist thins gradually above the basin without drawing a white line across slopes (owner, 6 December 2026, issue #378).
 
+**One fog for land, sea and sky (owner, 6 December 2026, `#389`; beta preview `weather.unifiedFog`).** The playtest report (v26.12.644): in foggy areas, near terrain has visibly more fog applied than the adjacent skybox right at the horizon beside it. The owner chose one depth-driven pass over every pixel, in two phases; this is the first step of phase 1.
+
+- Standing in a fog bank, the sky is in the bank too. The sky's pixels take the banks from a pass over the depth buffer (`src/world/weather/unifiedFog.ts`), by the sums and with the lit colour the land's materials use, so a hill in a bank no longer stands against a clear horizon.
+- The sky above a bank is clear. A sight line that climbs takes only the mist it crosses, so the sky overhead is as clear as the bank is shallow, and from above the banks the sky has none.
+- The sky takes the mist the camera stands in. A bank seen from outside is still a pale mass on the ground under a clear sky.
+- A cloud drawn in front of land takes the sky's mist as well. Left out, a night cloud across a peak stood as a dark blob on the pale mountain.
+- With the switch on, land above a bank takes the mist its sight line crosses, as the sky beside it does. The rule that fades a surface standing above the banks out of them is off: with it, a peak stood dark against the misty sky round it (Alpine and Volcanic at night, Chrome, 7 December 2026).
+- Land, sea, vehicles and everything transparent keep the fog their own materials draw, which is the same function. Moving them onto the pass waits for the froxel volume of phase 2 (`#403`), because a pass knows only the depth behind a transparent thing.
+
 **The air carries the sun's light (owner decision, 5 December 2026, `#328`; `post.volumetricFog`, Cinematic and Ultra).** The owner chose a sub-resolution march through the sun's shadows, filtered and brought to full resolution depth-aware, over a froxel grid. With the setting enabled (`src/fx/post/volumetricFog.ts`):
 
 - Haze and mist in shadow are dark, and in sunlight bright. The scene's haze and fog banks are drawn as if nothing shaded the air; this pass takes the sun's light back out of the part a ridge, an arch or a monolith shades, so the shadow shows as a shaft through the haze and the gaps beside it carry light. The shaft starts at the thing that casts it.
