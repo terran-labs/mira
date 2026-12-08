@@ -169,7 +169,17 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const vCover = vGeomRQ.x, vDist = vGeomRQ.y, vRQ = vGeomRQ.zw
   const lenVert = half.mul(2).sub(radius).mul(invRad).max(1e-3).toVar()
   const aheadVert = q.y.mul(half).sub(half.sub(radius)).mul(invRad)
-  const vShape = vec4(hermite(size, 0.05, 1 / 0.09), hermite(lenVert, 1.3, 1 / 1.7), float(1).div(lenVert), aheadVert).toVarying('vSprayShape')
+  const vShape = Fn(() => {
+    const bd = float(0).toVar()
+    If(size.greaterThan(0.05), () => {
+      If(size.lessThan(0.14), () => { bd.assign(hermite(size, 0.05, 1 / 0.09)) }).Else(() => { bd.assign(1) })
+    })
+    const sm = float(0).toVar()
+    If(lenVert.greaterThan(1.3), () => {
+      If(lenVert.lessThan(3.0), () => { sm.assign(hermite(lenVert, 1.3, 1 / 1.7)) }).Else(() => { sm.assign(1) })
+    })
+    return vec4(bd, sm, float(1).div(lenVert), aheadVert)
+  })().toVarying('vSprayShape')
   const bigDrop = vShape.x, vStretchMix = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
 
   // Branch strictly by particle kind (mist / wisp / droplet) so each fragment runs only its own
@@ -182,11 +192,15 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
       // Skip noise, trig, and pow on near-camera/faded mist and on outer quad corners (qLen >= 1.1045 -> mistEnv == 0).
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(4.0)).and(qLenSq.lessThan(1.22)), () => {
         const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5).toVar()
-        const mistBase = invHermite(qLenSq.sqrt().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)), 0.04, 1 / 0.88).toVar()
-        If(mistBase.greaterThan(0.001), () => {
+        const mIn = qLenSq.sqrt().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)).toVar()
+        If(mIn.lessThan(0.92), () => {
+          const mistBase = float(1).toVar()
+          If(mIn.greaterThan(0.04), () => { mistBase.assign(invHermite(mIn, 0.04, 1 / 0.88)) })
           const mistEnv = mistBase.pow(1.8)
           const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
-          const alpha = rawAlpha.mul(hermite(vDist, 4.0, 1 / 6.0))
+          const dFade = float(1).toVar()
+          If(vDist.lessThan(10.0), () => { dFade.assign(hermite(vDist, 4.0, 1 / 6.0)) })
+          const alpha = rawAlpha.mul(dFade)
           if (lava) {
             const heat = rawAlpha.clamp(0, 1)
             out.assign(vec4(mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), puffAlpha.mul(alpha)))
@@ -210,8 +224,10 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         // coarse in [0,1] => (coarse - 0.5)*0.32 >= -0.16, so radial >= 1.12 always yields envelope == 0.
         If(radial.lessThan(1.12), () => {
           const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5).toVar()
-          const envelope = invHermite(radial.add(coarse.sub(.5).mul(.32)), 0.08, 1 / 0.88).toVar()
-          If(envelope.greaterThan(0.001), () => {
+          const eIn = radial.add(coarse.sub(.5).mul(.32)).toVar()
+          If(eIn.lessThan(0.96), () => {
+            const envelope = float(1).toVar()
+            If(eIn.greaterThan(0.08), () => { envelope.assign(invHermite(eIn, 0.08, 1 / 0.88)) })
             const fine = mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5)
             const tex = coarse.mul(.48).add(fine.mul(.58))
             const cut = ageFrac.mul(.26).add(.26).toVar()
@@ -221,7 +237,9 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
               const fallFade = float(1).toVar()
               If(fall.greaterThan(0.001), () => { fallFade.assign(float(1).sub(fall).max(1e-4).pow(.85)) })
               const wispAlpha = lacy.mul(envelope).mul(fallFade).mul(.76).toVar()
-              const alpha = rawAlpha.mul(hermite(vDist, 3.0, 1 / 4.5))
+              const dFade = float(1).toVar()
+              If(vDist.lessThan(7.5), () => { dFade.assign(hermite(vDist, 3.0, 1 / 4.5)) })
+              const alpha = rawAlpha.mul(dFade)
               if (lava) {
                 const heat = rawAlpha.clamp(0, 1).toVar()
                 const molten = mix(vec3(.12, .04, .02), mix(vec3(2.2, .45, .05), vec3(3.4, 1.5, .3), heat), hermite(heat, 0.15, 1 / 0.45))

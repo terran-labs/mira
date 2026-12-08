@@ -105,8 +105,9 @@ export class Motes {
               // smoothstep(0.2, 2.6, radius) saturates to 1 (force == 0) past 2.6 m (6.76 m^2).
               If(radiusSq.lessThan(6.76), () => {
                 const invRadius = inverseSqrt(radiusSq.max(1e-6)).toVar()
-                const radius = radiusSq.mul(invRadius)
-                const force = invHermite(radius, 0.2, 1 / 2.4).mul(source.velocity.w)
+                const fScale = float(1).toVar()
+                If(radiusSq.greaterThan(0.04), () => { fScale.assign(invHermite(radiusSq.mul(invRadius), 0.2, 1 / 2.4)) })
+                const force = fScale.mul(source.velocity.w)
                 out.addAssign(radial.add(flow.cross(radial).mul(.32)).mul(invRadius.min(2.5)).mul(force))
               })
             })
@@ -122,8 +123,10 @@ export class Motes {
     const moteAlphaVert = Fn(() => {
       const out = float(0).toVar()
       If(inSphere, () => {
-        const inLiquid = invHermite(displaced.y.sub(this.surface), -0.08, 1 / 0.16).toVar()
-        If(inLiquid.greaterThan(0.001), () => {
+        const dySurf = displaced.y.sub(this.surface).toVar()
+        If(dySurf.lessThan(0.08), () => {
+          const inLiquid = float(1).toVar()
+          If(dySurf.greaterThan(-0.08), () => { inLiquid.assign(invHermite(dySurf, -0.08, 1 / 0.16)) })
           // BOX * 0.3 = 4.2 > 0.8: near-lens and outer-shell fades never overlap; skip sqrt and both Hermites in [0.8, 4.2] m.
           const edge = float(1).toVar()
           If(localLenSq.lessThan(0.64), () => {
