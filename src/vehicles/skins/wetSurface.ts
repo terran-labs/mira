@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraViewMatrix, float, materialColor, materialRoughness, mix, normalViewGeometry, positionWorld, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, float, int, materialColor, materialRoughness, mix, normalViewGeometry, positionWorld, renderGroup, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { applyBounce, lightBounce } from '../../world/lightRig'
 import { vehicleWetBounce, type VehicleWetBounceState } from '../wetBounce'
 import { drawOwner } from './lavaGlow'
@@ -110,14 +110,25 @@ export function wetDarkening(role: SurfaceRole, roughness: number): number {
 
 const coatings = new WeakSet<T.Material>()
 const roles = new Map<string, N>()
+/** Surfaces a merged material's darkening table holds: the packed palette's slots (sharedPlain.ts PALETTE_SLOTS). */
+const POROSITY_SLOTS = 12
+/**
+ * How much a film darkens each surface, as uniforms: one value, or a table indexed by the merged
+ * surface. Values, not literals in the graph, so materials that differ only in them build the same
+ * shader: a distant jet's flaps, gear and nozzle, and every merged body, share programs instead of
+ * compiling one each (about 70 to 83 KB of WGSL apiece). A table shorter than POROSITY_SLOTS is
+ * padded with its first value, which is what any other surface read before.
+ */
 function porosity(values: number[]): N {
   const key = values.join(',')
   let result = roles.get(key)
   if (result) return result
-  result = float(values[0])
-  if (values.some(v => v !== values[0])) {
+  if (values.every(v => v === values[0])) result = uniform(values[0])
+  else {
+    const table = values.slice()
+    while (table.length < POROSITY_SLOTS) table.push(values[0])
     const id = attribute<'float'>('surfaceId', 'float').round()
-    for (let i = 1; i < values.length; i++) if (values[i] !== values[0]) result = id.equal(i).select(values[i], result)
+    result = (uniformArray(table, 'float') as N).element(int(id))
   }
   roles.set(key, result)
   return result

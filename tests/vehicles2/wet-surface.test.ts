@@ -151,3 +151,48 @@ it.each([['WGSL', T.WGSLNodeBuilder], ['GLSL', T.GLSLNodeBuilder]] as const)(
     } finally { material.dispose(); geometry.dispose() }
   },
 )
+
+/**
+ * The graph a material's colour builds, as text: node kinds, literal values, and uniform
+ * kinds only (a uniform's value is data, not shader code). Equal text, equal shader.
+ */
+function shapeOf(node: unknown, seen = new Map<unknown, number>()): string {
+  if (!node || typeof node !== 'object') return String(node)
+  if (seen.has(node)) return `#${seen.get(node)}`
+  seen.set(node, seen.size)
+  const n = node as { constructor: { name: string }; isConstNode?: boolean; isUniformNode?: boolean; value?: unknown; getChildren?: () => Iterable<unknown> }
+  const own = n.isConstNode ? `=${JSON.stringify(n.value)}` : n.isUniformNode ? '(u)' : ''
+  const kids = n.getChildren ? [...n.getChildren()].map((c) => shapeOf(c, seen)).join(',') : ''
+  return `${n.constructor.name}${own}[${kids}]`
+}
+
+it('builds one shader for materials that differ only in how much a film darkens them', () => {
+  const coated = (darkening: number[], merged = false) => {
+    const m = new T.MeshStandardNodeMaterial({ roughness: 0.5 })
+    addWetSurface(m, null, darkening)
+    return m
+  }
+  // A jet's flap, gear and nozzle: one surface each, different amounts.
+  const [a, b, c] = [coated([0.1]), coated([0.3025]), coated([0.035])]
+  expect(shapeOf(a.colorNode)).toBe(shapeOf(b.colorNode))
+  expect(shapeOf(b.colorNode)).toBe(shapeOf(c.colorNode))
+  expect(shapeOf(a.roughnessNode)).toBe(shapeOf(c.roughnessNode))
+  // Merged bodies: a table by surface, whatever the amounts and however many surfaces.
+  const [d, e] = [coated([0.1, 0.34, 0.035]), coated([0.2, 0.1, 0.1, 0.34, 0.035])]
+  expect(shapeOf(d.colorNode)).toBe(shapeOf(e.colorNode))
+  // The amounts are still there, as uniform values.
+  const values = (m: T.MeshStandardNodeMaterial) => {
+    const out: unknown[] = []
+    const walk = (x: unknown, seen = new Set<unknown>()) => {
+      if (!x || typeof x !== 'object' || seen.has(x)) return
+      seen.add(x)
+      const n = x as { isUniformNode?: boolean; value?: unknown; array?: unknown[]; getChildren?: () => Iterable<unknown> }
+      if (n.isUniformNode) out.push(n.array ?? n.value)
+      if (n.getChildren) for (const k of n.getChildren()) walk(k, seen)
+    }
+    walk(m.colorNode)
+    return out
+  }
+  expect(values(b)).toContainEqual(0.3025)
+  expect(values(e).some((v) => Array.isArray(v) && v.length === 12 && v[0] === 0.2 && v[3] === 0.34 && v[11] === 0.2)).toBe(true)
+})
