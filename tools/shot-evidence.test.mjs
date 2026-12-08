@@ -1,4 +1,3 @@
-// Prepared only. These tests have not been run.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createShotEvidence,createShotDecision} from './shot-evidence.mjs'
@@ -139,4 +138,21 @@ test('throw after sound rejects applied evidence and clears active hit',()=>{
   assert.equal(createShotDecision().seal(f.capture()).ok,false)
   const count=f.remote.snapshot().events.length;f.play('laserHit')
   assert.equal(f.remote.snapshot().events.length,count)
+})
+
+test('a retried tag requires fresh evidence from the current shooter and victim', () => {
+  const f = fixture()
+  f.remote.emitted(10); f.report(); f.receive(); f.setScore(1)
+  for (const [shooter, victim] of [[2, 1], [1, 2]]) {
+    f.local.startAttempt('human', shooter, victim)
+    f.remote.startAttempt('human', shooter, victim)
+    assert.equal(createShotDecision().seal(f.capture()).ok, false)
+    const hit = { ...f.hit, shooter, victim }
+    f.remote.emitted(hit.shot)
+    const stale = { ...hit, shooter: victim, victim: shooter }
+    f.report(stale); f.receive(stale)
+    assert.equal(createShotDecision().seal(f.capture()).ok, false)
+    f.report(hit); f.receive(hit)
+    assert.equal(createShotDecision().seal(f.capture()).ok, true)
+  }
 })

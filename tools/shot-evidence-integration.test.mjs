@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import * as vm from 'node:vm'
 import * as path from 'node:path'
+import { PerspectiveCamera, Vector3 } from 'three'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const childMode = process.argv[2] === '--fixture-child'
@@ -24,6 +25,7 @@ async function fixtureChild(scenario) {
   assert.equal(source.indexOf(start, begin + 1), -1, 'gameplay seam must be unique')
   // Keep imports, preflight, check(), evidence capture, catch/finally, marker and exit intact.
   const instrumented = source.slice(0, begin) + `try {
+    if (globalThis.__checkLavaView) globalThis.__checkLavaView(aimAtLava, lavaObserverSample)
     clients.push(...globalThis.__fixtureClients)
     // One browser per page, as open() launches them: the fixture's pages get one each.
     for (const _ of globalThis.__fixtureClients) browsers.push(await launch())
@@ -42,6 +44,31 @@ async function fixtureChild(scenario) {
     },
     process: { env, argv: ['node', 'net-smoke.mjs', 'https://example.invalid/'], exit: code => { exitCode = code; throw exitSignal } },
     setTimeout, clearTimeout, performance,
+  }
+  if (scenario === 'lava-view') sandbox.__checkLavaView = (aim, sample) => {
+    const camera = new PerspectiveCamera(55, 1, 0.1, 1000)
+    const object = { position: new Vector3(50, 4.5, 80), visible: true }
+    const remotes = new Map()
+    sandbox.window = {
+      miraNet: { remotes },
+      mira: {
+        game: { camera }, player: { object },
+        terrain: { heightAt: () => 4, liquidKindAt: () => 'lava' },
+        camera: { setCinematicPose(eye, target) {
+          camera.position.copy(eye); camera.lookAt(target); camera.updateMatrixWorld()
+        } },
+      },
+    }
+    assert.equal(sample(2).reason, 'missing peer')
+    remotes.set(2, { vehicle: { object, hiddenBy: 0 }, lastPushedAt: 0 })
+    assert.equal(sample(2).inView, false)
+    aim({ x: 50, z: 80, ground: 3, lavaAt: 5 })
+    assert.equal(sample(2).inView, true)
+    assert.equal(sample(2).visible, true)
+    object.visible = false
+    remotes.get(2).vehicle.hiddenBy = 1
+    assert.equal(sample(2).visible, false)
+    assert.equal(sample(2).hiddenBy, 1)
   }
   const context = vm.createContext(sandbox)
   const phase = label => ({ label, shooter: 2, victim: label === 'human' ? 1 : 65280, emitted: [], events: [], overflow: scenario === 'overflow' })
@@ -117,6 +144,11 @@ const acceptance = r => JSON.parse(r.output.find(line => line.startsWith('SHOT E
 if (childMode) {
   await fixtureChild(process.argv[3])
 } else {
+  test('the lava observer frames the actual remote and retains its visibility state', () => {
+    const r = run('lava-view')
+    assert.equal(r.exitCode, 0, r.output.join('\n'))
+    assert.equal(hasOK(r), true)
+  })
   test('default uses original marker/exit without collector evaluation or evidence output', () => {
     const r = run('default')
     assert.equal(r.exitCode, 0); assert.equal(hasOK(r), true)

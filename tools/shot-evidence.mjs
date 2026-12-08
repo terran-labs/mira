@@ -9,8 +9,12 @@ export function createShotEvidence(now = () => performance.now()) {
     p.events.push({kind,...triple,at:now()})
   }
   return {
+    startAttempt(label,shooter,victim) {
+      phases.set(label,{label,shooter,victim,emitted:[],events:[],overflow:false})
+      current=label
+    },
     begin(label,shooter,victim) {
-      if(!phases.has(label)) phases.set(label,{label,shooter,victim,emitted:[],events:[],overflow:false})
+      if(!phases.has(label)) this.startAttempt(label,shooter,victim)
       current=label
     },
     emitted(shot) {

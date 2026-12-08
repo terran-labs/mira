@@ -231,6 +231,28 @@ const audioCalls = (page) => evidenceEnabled
   ? page.evaluate(() => ({ calls: [...window.__audioCalls], evidence: window.__shotEvidence.snapshot('human') }))
   : page.evaluate(() => window.__audioCalls)
 
+function aimAtLava({ x, z, ground, lavaAt }) {
+  const mira = window.mira
+  const target = mira.player.object.position.clone().set(x, Math.max(ground + 0.6, lavaAt - 0.5), z)
+  const eye = target.clone()
+  eye.z += 12
+  eye.y = Math.max(lavaAt, mira.terrain.heightAt(eye.x, eye.z)) + 10
+  mira.camera.setCinematicPose(eye, target, 55)
+}
+
+function lavaObserverSample(id) {
+  const peer = window.miraNet.remotes.get(id)
+  if (!peer?.vehicle) return { visible: false, reason: peer ? 'missing vehicle' : 'missing peer' }
+  const { object, hiddenBy } = peer.vehicle
+  const mira = window.mira, camera = mira.game.camera
+  const p = object.position, ndc = p.clone().project(camera)
+  const depth = -p.clone().applyMatrix4(camera.matrixWorldInverse).z
+  const inView = depth >= camera.near && depth <= camera.far && Math.abs(ndc.x) <= 1 && Math.abs(ndc.y) <= 1
+  const liquid = mira.terrain.liquidKindAt(p.x, p.z)
+  return { visible: object.visible === true, inView, liquid, hiddenBy, position: p.toArray(),
+    projected: [ndc.x, ndc.y], depth, peerAgeMs: Math.round(performance.now() - peer.lastPushedAt) }
+}
+
 const results = []
 const shotEvidencePath = evidenceEnabled ? join(evidenceDir, 'shot-evidence.json') : null
 const evidenceWriteFailures = []
@@ -547,11 +569,18 @@ try {
     window.mira.player.teleport(p, 0)
   })
   await wait(3300)
-  const scoreBefore = await H.evaluate((id) => { window.__shotEvidence?.begin('human',id,window.miraNet.id); return window.miraNet.game.scores[id] ?? 0 }, idV)
+  // A dropped connection may leave the other player holding "it". Start both samples
+  // with this attempt's roles, even when the previous attempt used the same shot number.
+  const [scoreBefore] = await Promise.all([
+    H.evaluate(id => {
+      window.__shotEvidence?.startAttempt('human', id, window.miraNet.id)
+      return window.miraNet.game.scores[id] ?? 0
+    }, idV),
+    V.evaluate(id => window.__shotEvidence?.startAttempt('human', window.miraNet.id, id), idH),
+  ])
   for (let i = 0; i < 6; i++) {
     await V.evaluate((id) => {
       const n = window.miraNet
-      window.__shotEvidence?.begin('human',n.id,id)
       const target = n.remotes.get(id).vehicle.body.translation()
       n.fire(undefined, target)
     }, idH)
@@ -895,6 +924,8 @@ try {
           await a.evaluate(() => window.mira.params.set('world.geyserInterval', 0))
           await b.waitForFunction(() => window.mira.params.get('world.geyserInterval')?.value === 0, null, { timeout: 5000 }).catch(() => {})
         }
+        // Keep Alice's normal remote rendering active, with the lake in the camera's view.
+        await a.evaluate(aimAtLava, lavaSpot)
         const stuckBase = await b.evaluate(() => window.miraNet.stats.stuck)
         await b.evaluate(({ x, z, lavaAt, ground }) => {
           const v = window.mira.player.object.position.clone()
@@ -905,10 +936,11 @@ try {
           outB: await a.evaluate((id) => window.miraNet.game.koth.out[id] ?? 0, idB),
           // B's own line, from its own physics (the room's echo is for everyone else).
           stuck: await b.evaluate(() => ({ count: window.miraNet.stats.stuck, visible: window.mira.player.object.visible, hud: document.getElementById('hud').textContent.match(/in the lava: off the hill[^\n]*/i)?.[0] ?? null })),
-          visibleOnA: await a.evaluate((id) => window.miraNet.remotes.get(id)?.vehicle.object.visible === true, idB),
-        }), (v) => v.stuck.count === stuckBase + 1 && v.stuck.visible && v.stuck.hud && v.outB > 0 && v.visibleOnA)
-        const { outB, stuck, visibleOnA } = sunk.value
-        check('lava sticks B: it sits out of the hill count but stays in the world', stuck.count === stuckBase + 1 && stuck.visible && stuck.hud && outB > 0 && visibleOnA, { stuck, outB, visibleOnA, waitedMs: sunk.waitedMs })
+          observer: await a.evaluate(lavaObserverSample, idB),
+        }), (v) => v.stuck.count === stuckBase + 1 && v.stuck.visible && v.stuck.hud && v.outB > 0 && v.observer.visible && v.observer.inView && v.observer.liquid === 'lava')
+        const { outB, stuck, observer } = sunk.value
+        const visibleOnA = observer.visible && observer.inView && observer.liquid === 'lava'
+        check('lava sticks B: it sits out of the hill count but stays in the world', stuck.count === stuckBase + 1 && stuck.visible && stuck.hud && outB > 0 && visibleOnA, { stuck, outB, visibleOnA, observer, waitedMs: sunk.waitedMs })
         // Nothing but physics moves a player (AGENTS.md): after the old return delay and more, B is
         // still where it sank, still off the hill, and its line still says so: a steady line, not a
         // flicker. The pad is far from the lake, so a return would show as metres moved.
@@ -921,6 +953,7 @@ try {
         const stillOut = await a.evaluate((id) => window.miraNet.game.koth.out[id] ?? 0, idB)
         check('B stays in the lava, never moved to its pad, off the hill with a steady line', after.visible && after.moved < 8 && after.hud && stillOut > 0, { ...after, stillOut })
       } finally {
+        await a.evaluate(() => window.mira.camera.clearCinematicPose(0))
         if (prevGeyser !== null && prevGeyser !== 0) {
           await a.evaluate((v) => window.mira.params.set('world.geyserInterval', v), prevGeyser)
         }
