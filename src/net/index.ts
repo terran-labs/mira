@@ -1306,7 +1306,7 @@ export class NetClient implements System {
       // Round world: other players and bots simulated elsewhere behind the camera or over the
       // horizon are not drawn (roundCull.ts), as the bots this client simulates are not. Through
       // the cull reason only, so an arrival's concealment is never undone here.
-      this.remoteCull.begin(this.ctx.game.camera)
+      this.remoteCull.begin(this.ctx.game.camera, this.ctx.game.scene)
       for (const r of this.remotes.values()) r.vehicle.setHidden(VehicleHidden.cull, this.remoteCull.hidden(r.vehicle.object.position))
     }
     this.placeHill()

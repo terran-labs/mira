@@ -768,7 +768,7 @@ export class BotManager implements System {
     // On a round world most of the map is behind the planet. A bot there still drives (its
     // physics is the host's to run) but there is nothing of it to draw (roundCull.ts, which
     // also serves remote players and bots simulated elsewhere).
-    this.cull.begin(this.game.camera)
+    this.cull.begin(this.game.camera, this.game.scene)
     for (const bot of this.bots) bot.setHidden(VehicleHidden.cull, this.cull.hidden(bot.body.translation()))
   }
   /**

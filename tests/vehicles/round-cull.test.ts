@@ -3,10 +3,10 @@
 // culled vehicle; a vehicle drawn behind the camera on a round world; a nearby vehicle behind
 // the camera vanishing while its shadow could still fall into view.
 import { afterEach, describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { DirectionalLight, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { curveParam, updateCurve } from '../../src/world/curve'
-import { RoundCull } from '../../src/vehicles/roundCull'
+import { BEHIND_SLACK, RoundCull } from '../../src/vehicles/roundCull'
 import { Vehicle, VehicleHidden } from '../../src/vehicles/Vehicle'
 import { vehicleShadowFar } from '../../src/vehicles/skins/mergeStatic'
 
@@ -98,5 +98,67 @@ describe('round-world cull', () => {
     cull.begin(camera)
     expect(cull.hidden({ x: 300, y: 20, z: -20 })).toBe(true)
     expect(cull.hidden({ x: 20, y: 20, z: -300 })).toBe(false)
+  })
+})
+
+describe('round-world cull and the shadow light', () => {
+  /** A scene whose shadow light travels along `d` (from its position toward its target). */
+  function lit(d: [number, number, number]) {
+    const scene = new Scene(), light = new DirectionalLight()
+    light.castShadow = true
+    light.position.set(-d[0] * 500, -d[1] * 500, -d[2] * 500)
+    scene.add(light, light.target)
+    scene.updateMatrixWorld()
+    return scene
+  }
+  // Just behind the camera (which looks along -z), well within shadow reach.
+  const behind = { x: 3, y: 20, z: Math.min(25, vehicleShadowFar.value - 5) }
+
+  it('skips a vehicle behind the camera within shadow reach when the light travels against the view', () => {
+    const camera = roundCamera(), cull = new RoundCull()
+    cull.begin(camera, lit([0, -0.5, 0.87]))
+    expect(cull.hidden(behind)).toBe(true)
+    // Still drawn ahead, whatever the light.
+    expect(cull.hidden({ x: 0, y: 20, z: -30 })).toBe(false)
+  })
+
+  it('keeps it when its shadow could be thrown forward, overhead included, and without a scene', () => {
+    const camera = roundCamera(), cull = new RoundCull()
+    cull.begin(camera, lit([0, -0.5, -0.87]))
+    expect(cull.hidden(behind)).toBe(false)
+    // Straight down, with the camera pitched down: going down the ray goes forward.
+    camera.lookAt(0, 10, -40); camera.updateMatrixWorld()
+    cull.begin(camera, lit([0, -1, 0]))
+    expect(cull.hidden(behind)).toBe(false)
+    camera.lookAt(0, 20, -1); camera.updateMatrixWorld()
+    cull.begin(camera)
+    expect(cull.hidden(behind)).toBe(false)
+  })
+
+  it('skips only vehicles whose every shadow point lies behind the camera plane', () => {
+    const camera = roundCamera(), cull = new RoundCull(), look = new Vector3()
+    let seed = 5
+    const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+    let culledNear = 0
+    for (let trial = 0; trial < 400; trial++) {
+      camera.position.set(0, 20, 0)
+      camera.lookAt((rand() - 0.5) * 2, 20 + (rand() - 0.6) * 1.5, -1); camera.updateMatrixWorld()
+      updateCurve(camera.position, SIZE)
+      const d = new Vector3((rand() - 0.5) * 2, -0.05 - rand(), (rand() - 0.5) * 2).normalize()
+      cull.begin(camera, lit([d.x, d.y, d.z]))
+      camera.getWorldDirection(look)
+      const p = { x: (rand() - 0.5) * 80, y: 20 + (rand() - 0.5) * 30, z: (rand() - 0.5) * 80 }
+      if (!cull.hidden(p)) continue
+      const near = Math.hypot(p.x, p.y - 20, p.z) <= vehicleShadowFar.value
+      if (!near) continue
+      culledNear++
+      // Any point of a body within BEHIND_SLACK of p, carried any distance along the light.
+      for (let k = 0; k < 20; k++) {
+        const o = new Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).setLength(BEHIND_SLACK * 0.99 * rand())
+        const q = new Vector3(p.x, p.y, p.z).add(o).addScaledVector(d, rand() * 500)
+        expect(q.sub(camera.position).dot(look)).toBeLessThan(0)
+      }
+    }
+    expect(culledNear).toBeGreaterThan(20)
   })
 })
