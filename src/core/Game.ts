@@ -39,6 +39,40 @@ import { PipelineCounter } from './performanceHistory'
 import { thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 
+type RapierWorldInternals = RAPIER.World & {
+  physicsPipeline?: { step(...args: unknown[]): void }
+  softBodies?: { len(): number }
+  gravity?: unknown
+  integrationParameters?: unknown
+  islands?: unknown
+  broadPhase?: unknown
+  narrowPhase?: unknown
+  bodies?: unknown
+  colliders?: unknown
+  impulseJoints?: unknown
+  multibodyJoints?: unknown
+  ccdSolver?: unknown
+}
+
+/**
+ * Step Rapier without its per-step soft-body JS map rescan when the world has no soft bodies.
+ * In @dimforge/rapier3d-compat, World.step() calls mapNewSoftBodies() every 60 Hz tick, which
+ * walks every rigid body and collider handle across the WASM/JS boundary (~70% of physics CPU
+ * on mobile). Standard create/remove calls already keep the JS handle maps synchronized.
+ */
+export function stepPhysicsWorld(world: RAPIER.World): void {
+  const w = world as RapierWorldInternals
+  if (w.physicsPipeline && w.softBodies && w.softBodies.len() === 0 && w.bodies && w.colliders) {
+    w.physicsPipeline.step(
+      w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase,
+      w.bodies, w.colliders, w.softBodies, w.impulseJoints, w.multibodyJoints,
+      w.ccdSolver, undefined, undefined,
+    )
+    return
+  }
+  world.step()
+}
+
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
   draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D): void
@@ -614,7 +648,7 @@ export class Game {
       }
       const physicsStep = longFrames.start()
       const stepStart = profile ? performance.now() : 0
-      this.world.step()
+      stepPhysicsWorld(this.world)
       if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
       if (longFrames.tracing) this.traceSystems(this.postPhysicsSystems, 'postPhysics', FIXED_DT, 0, profile)
@@ -1436,10 +1470,11 @@ export class Game {
       // Use exact destination targets, including the direct-to-canvas Minimal path.
       if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
       const entryLevel = governor.level
-      // Cinematic and Ultra change cascade counts, and a severely throttled device (thermal
-      // status >= 3) only pre-warms its immediate lower relief level to avoid GPU watchdog resets.
+      // Cinematic and Ultra change cascade counts; phones/tablets and severely throttled devices
+      // only pre-warm their immediate lower relief level to avoid long hot shader-compile boots.
+      const mobile = deviceClassSync() !== 'desktop'
       const severeThermal = (thermalStatus() ?? 0) >= 3
-      const lowest = entryLevel > 3 || severeThermal ? Math.max(0, entryLevel - 1) : 0
+      const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
       for (let lower = entryLevel - 1; lower >= lowest; lower--) {
         const level = lower as QualityLevel
         const preset = this.quality.renderPreset(level, true)

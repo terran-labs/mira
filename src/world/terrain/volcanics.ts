@@ -544,6 +544,11 @@ export class Volcanics implements System {
       this.group.add(this.clip.group)
       this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
       this.apron.frustumCulled = false
+      this.apron.matrixAutoUpdate = false
+      this.apron.matrixWorldAutoUpdate = false
+      this.apron.updateMatrix()
+      this.apron.matrixWorld.copy(this.apron.matrix)
+      markStaticCurveTree(this.apron)
       this.group.add(this.apron)
     }
 
@@ -570,6 +575,7 @@ export class Volcanics implements System {
       mesh.matrixWorldAutoUpdate = false
       mesh.updateMatrix()
       mesh.matrixWorld.copy(mesh.matrix)
+      markStaticCurveTree(mesh)
       geometry.computeBoundingSphere()
       geometry.computeBoundingBox()
       const bs = geometry.boundingSphere!
