@@ -110,8 +110,17 @@ test('the check command requires a valid daily summary for the version\'s Pacifi
     const version = '27.1.201'
     writeFileSync(join(root, 'releases', `v${version}.md`), notesFor(version))
     writeFileSync(join(root, 'player', `v${version}.md`), digestFor())
+
+    const legacy = checkNotes(root, `v${version}`)
+    assert.equal(legacy.status, 0, legacy.stderr)
+    assert.equal(legacy.stdout.trim(), `Notes and player digest name v${version}`)
+
     const days = join(root, 'days')
     mkdirSync(days)
+    const empty = checkNotes(root, `v${version}`)
+    assert.equal(empty.status, 1)
+    assert.match(empty.stderr, /No day summary for 2027-01-02/)
+
     const summary = 'Your tyres hold the sand on tight turns.\n'
     writeFileSync(join(days, '2027-01-01.md'), summary)
 
