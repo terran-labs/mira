@@ -132,6 +132,7 @@ export abstract class Vehicle implements System {
   private readonly visualDetailList: VehicleDetail[] = []
   private remoteShadowOff = false
   private shadowChildCount = -1
+  private shadowStructure = -1
   private readonly authoredShadow = new WeakMap<THREE.Mesh, boolean>()
   readonly liquidState=createLiquidState()
   get lavaDepth():number {return this.liquidState.lavaDepth}
@@ -894,9 +895,14 @@ export abstract class Vehicle implements System {
   /** Distance-cull shadow casting on remote/bot vehicles without touching authored non-casters. */
   private applyRemoteShadow(off: boolean): void {
     const children = this.object.children.length
-    if (off === this.remoteShadowOff && (!off || children === this.shadowChildCount)) return
+    // A detail model built or swapped in below the top level (a jet's medium and far models)
+    // changes the walk's structure version, not the child count: either sends this round again,
+    // so a model shown after the cut casts no shadow either.
+    const version = this.matrixWalk.structureVersion
+    if (off === this.remoteShadowOff && (!off || (children === this.shadowChildCount && version === this.shadowStructure))) return
     this.remoteShadowOff = off
     this.shadowChildCount = children
+    this.shadowStructure = version
     this.object.traverse(o => {
       if (!(o instanceof THREE.Mesh)) return
       let authored = this.authoredShadow.get(o)

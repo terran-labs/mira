@@ -35,7 +35,11 @@ export class VehicleMatrixWalk {
   private stale = true
   private culled = false
   private readonly listening = new WeakSet<Object3D>()
-  private readonly markStale = () => { this.stale = true }
+  private changes = 0
+  private readonly markStale = () => { this.stale = true; this.changes++ }
+
+  /** Counts parts added or removed anywhere below the root (once walked): a model built and shown later changes it. */
+  get structureVersion(): number { return this.changes }
 
   constructor(private readonly root: Object3D) {
     const walk = this
