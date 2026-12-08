@@ -10,6 +10,7 @@ import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
 import { cleanKind } from '../../shared/protocol'
 import { canonicalVehicleKind, createVehicle, isVehicleAvailable, VEHICLE_KINDS } from '../../src/vehicles'
+import { isVehicleSelectable, setCreatorSession } from '../../src/vehicles/available'
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import { createVehicleSwapper } from '../../src/vehicles/swap'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
@@ -21,7 +22,10 @@ import { Engine, motorLevel } from '../../src/audio/Engine'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
+afterEach(() => {
+  setCreatorSession(null)
+  for (const p of params.all()) params.set(p.def.id, p.def.default)
+})
 
 function makeFakeAudioContext() {
   const links = new Set<string>()
@@ -89,15 +93,25 @@ describe('Omega (#451) shared registration and preview gating', () => {
 
     // Preview off by default (production)
     expect(isVehicleAvailable('omega')).toBe(false)
+    expect(isVehicleSelectable('omega')).toBe(false)
     expect(playVehicles().some(v => v.id === 'omega')).toBe(false)
     expect(canonicalVehicleKind('omega')).toBe('buggy')
     expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('buggy-syn3h')
-    // Preview on (beta)
+    // Preview on (beta), regular player: remote trucks render, but switcher only shows Buggy, Hovercraft, Jet.
     params.set('vehicles.newTrucks', 1)
+    setCreatorSession(false)
     expect(isVehicleAvailable('omega')).toBe(true)
-    expect(playVehicles().some(v => v.id === 'omega')).toBe(true)
+    expect(isVehicleSelectable('omega')).toBe(false)
+    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft'])
     expect(canonicalVehicleKind('omega')).toBe('omega')
-    expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('omega')
+    expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('buggy-syn3h')
+    // Authenticated admin/creator + preview on: offered in switcher with config 0 as strict default.
+    setCreatorSession(true)
+    expect(isVehicleSelectable('omega')).toBe(true)
+    expect(playVehicles().some(v => v.id === 'omega')).toBe(true)
+    const chosen = sanitizeVehicleChoice({ vehicleKind: 'omega' })
+    expect(chosen.vehicleKind).toBe('omega')
+    expect(vehicleConfigFor(chosen, 'omega')).toBe(0)
     // Bots never pick preview trucks
     expect(PLAY_VEHICLES.some(v => v.id === 'omega' || v.id === 'cyber')).toBe(false)
   })
@@ -137,6 +151,7 @@ describe('Omega (#451) shared registration and preview gating', () => {
     expect(omega6.zorbed).toBe(true)
     swapper.dispose()
 
+    setCreatorSession(true)
     const saved = sanitizeVehicleChoice({ vehicleKind: 'omega', vehicleConfigs: { omega: 3, cyber: 2 } })
     expect(vehicleConfigFor(saved, 'omega')).toBe(3)
     expect(vehicleConfigFor(saved, 'cyber')).toBe(2)

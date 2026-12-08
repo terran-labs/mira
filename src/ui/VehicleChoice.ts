@@ -1,5 +1,5 @@
 import type { VehicleKind } from '../vehicles'
-import { isVehicleAvailable } from '../vehicles/available'
+import { isVehicleAvailable, isVehicleSelectable } from '../vehicles/available'
 import { cleanVehicleConfig } from '../../shared/protocol'
 
 export interface VehicleChoice {
@@ -30,12 +30,11 @@ export const VEHICLE_GLYPHS: readonly { id: VehicleKind; label: string; glyph: s
  */
 export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && vehicle.id !== 'omega' && isVehicleAvailable(vehicle.id))
 /**
- * The vehicles this player may choose right now: PLAY_VEHICLES, plus any in preview whose
- * setting is on (the Cyber and Omega trucks, vehicles.newTrucks). Read live, because the channel's
- * defaults and the owner's own switch arrive after this module loads. Bots take PLAY_VEHICLES.
+ * The vehicles this player may choose right now: PLAY_VEHICLES, plus any early-access trucks
+ * when both vehicles.newTrucks is enabled and this player has admin access. Bots take PLAY_VEHICLES.
  */
 export function playVehicles(): readonly { id: VehicleKind; label: string; glyph: string }[] {
-  return isVehicleAvailable('cyber') || isVehicleAvailable('omega') ? PLAY_VEHICLES_WITH_PREVIEWS : PLAY_VEHICLES
+  return isVehicleSelectable('cyber') || isVehicleSelectable('omega') ? PLAY_VEHICLES_WITH_PREVIEWS : PLAY_VEHICLES
 }
 const PLAY_VEHICLES_WITH_PREVIEWS = VEHICLE_GLYPHS.filter(vehicle => vehicle.id === 'cyber' || vehicle.id === 'omega' || isVehicleAvailable(vehicle.id))
 /** One radio option shared by the Game card and the in-play switcher. */

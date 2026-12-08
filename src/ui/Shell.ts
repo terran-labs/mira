@@ -8,6 +8,8 @@ import { FpsMeter } from './FpsMeter'
 import { setLiveText } from './liveText'
 import { clipSearchResults } from './panelGlass'
 import { liquidSelected } from './glassMaterial'
+import { CREATOR_KEY_EVENT } from '../core/creatorKey'
+import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
 import { PORTAL_OPENED } from './creatorKeyRow'
 import { bindPortalHeading } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
@@ -761,6 +763,13 @@ export class Shell implements System {
     closeAll.innerHTML = '<span aria-hidden="true" class="nav-chevrons">»</span><span>Close controls</span>'
     this.inspector.element.append(closeAll)
     closeAll.addEventListener('click', () => this.returnToDriving(), { signal })
+    const refreshOpenSwitcher = () => {
+      if (!this.vehicleSwitcher?.open) return
+      this.vehicleSwitcher.close()
+      this.openVehicleSwitcher()
+    }
+    window.addEventListener(CREATOR_KEY_EVENT, refreshOpenSwitcher, { signal })
+    window.addEventListener(VEHICLE_ACCESS_EVENT, refreshOpenSwitcher, { signal })
     // Phones: a tap on the open game beside the panels closes them (the owner, 26 November 2026:
     // "tapping anywhere left of the panels ... should, of course, close the panels"), and does
     // nothing else: the touch never reaches the game, so no shot and no steer. Only a tap: a

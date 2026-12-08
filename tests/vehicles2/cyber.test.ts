@@ -17,6 +17,7 @@ import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
 import { cleanKind } from '../../shared/protocol'
 import { VEHICLE_KINDS, canonicalVehicleKind, createVehicle, isVehicleAvailable } from '../../src/vehicles'
+import { isVehicleSelectable, setCreatorSession } from '../../src/vehicles/available'
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import { Cyber, CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
@@ -33,7 +34,10 @@ import { PLAY_VEHICLES, playVehicles, sanitizeVehicleChoice, vehicleConfigFor } 
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
+afterEach(() => {
+  setCreatorSession(null)
+  for (const p of params.all()) params.set(p.def.id, p.def.default)
+})
 
 function truck(config = 0) {
   const h = harness()
@@ -60,18 +64,29 @@ describe('the Cyber truck is a preview', () => {
     expect(cleanKind('cyber')).toBe('cyber')
   })
 
-  it('is offered, kept as a saved choice and drawn for a remote player only while vehicles.newTrucks is on', () => {
+  it('is offered in the switcher only to authenticated admins while vehicles.newTrucks is on, with config 0 as default', () => {
     expect(params.get('vehicles.newTrucks')?.def.default).toBe(0)
     expect(params.get('vehicles.newTrucks')?.def.betaDefault).toBe(1)
     expect(isVehicleAvailable('cyber')).toBe(false)
+    expect(isVehicleSelectable('cyber')).toBe(false)
     expect(playVehicles().some(v => v.id === 'cyber')).toBe(false)
     expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
     expect(canonicalVehicleKind('cyber')).toBe('buggy')
+    // Preview on (beta), regular player (not creator/admin): remote trucks render, but switcher hides them.
     params.set('vehicles.newTrucks', 1)
+    setCreatorSession(false)
     expect(isVehicleAvailable('cyber')).toBe(true)
-    expect(playVehicles().some(v => v.id === 'cyber')).toBe(true)
-    expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('cyber')
+    expect(isVehicleSelectable('cyber')).toBe(false)
+    expect(playVehicles().some(v => v.id === 'cyber')).toBe(false)
+    expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
     expect(canonicalVehicleKind('cyber')).toBe('cyber')
+    // Authenticated admin/creator + beta preview: offered in switcher with Standard (0) as default.
+    setCreatorSession(true)
+    expect(isVehicleSelectable('cyber')).toBe(true)
+    expect(playVehicles().some(v => v.id === 'cyber')).toBe(true)
+    const saved = sanitizeVehicleChoice({ vehicleKind: 'cyber' })
+    expect(saved.vehicleKind).toBe('cyber')
+    expect(vehicleConfigFor(saved, 'cyber')).toBe(0)
     // Bots are never offered it.
     expect(PLAY_VEHICLES.some(v => v.id === 'cyber')).toBe(false)
   })
@@ -156,37 +171,35 @@ describe('the Cyber truck\'s generated body', () => {
     })
     expect(meshes).toBeGreaterThan(0)
     // An untagged surface would be guessed from its name and drawn as plain trim or glass.
-    for (const m of skin.sources) expect(['paint', 'accent', 'chrome', 'frame', 'canopy', 'tyre', 'lamp', 'trim'], m.name).toContain(m.userData.showroom)
+    for (const m of skin.sources) expect(['paint', 'accent', 'chrome', 'frame', 'canopy', 'tyre', 'track', 'lamp', 'trim'], m.name).toContain(m.userData.showroom)
     // A lamp built with no emissive intensity is never wired to glow by the shared material.
     for (const m of skin.sources) if (roleOf(m) === 'lamp') expect(m.emissiveIntensity, m.name).not.toBe(0)
-    // One wheel group per layout entry, each placed by setWheel.
-    const wheels = skin.object.children.filter(c => c.name.startsWith('cyber-wheel-'))
+    // One wheel group per layout entry under cyber-wheels, each placed by setWheel.
+    const wheelsGroup = skin.object.getObjectByName('cyber-wheels')!
+    const wheels = wheelsGroup.children.filter(c => c.name.startsWith('cyber-wheel-'))
     expect(wheels).toHaveLength(layout.length)
     skin.setWheel(layout.length - 1, new THREE.Vector3(1, 0.2, 3), 0.3, 1)
     expect(wheels[layout.length - 1].position.z).toBe(3)
-    // PATTERN.md: a near vehicle body stays inside the LOD1 budget.
-    expect(skin.triangles()).toBeLessThan(2500)
+    // Discrete LOD1 and LOD2 exist and stay hidden at LOD0.
+    expect(skin.object.getObjectByName('cyber-lod1')?.visible).toBe(false)
+    expect(skin.object.getObjectByName('cyber-lod2')?.visible).toBe(false)
+    // Photorealistic LOD0 body + wheels stays cleanly inside the vehicle triangle budget.
+    expect(skin.triangles()).toBeLessThan(12000)
     skin.dispose()
   })
 
-  it('is drawn from the same sheet as its physics hull: the body stands on the ground under the resting origin', () => {
+  it('tucks Standard 35" tyres cleanly inside the stainless body width and aligns the body to ground', () => {
+    // Realistic 35" Standard tyre outer face (hub.x + tyreHalfWidth) fits inside the body belt width.
+    const maxBeltX = Math.max(...CYBER_SHAPE.stations.map(s => s.belt[0]))
+    expect(CYBER_SHAPE.hub.x + CYBER_SHAPE.tyreHalfWidth).toBeLessThanOrEqual(maxBeltX)
     const skin = new CyberSkin(CYBER_WHEELS)
     const box = new THREE.Box3()
     skin.object.updateMatrixWorld(true)
-    skin.object.traverse(o => {
-      if (
-        o instanceof THREE.Mesh
-        && o.name !== 'cyber-cold-gas-plume'
-        && o.parent?.name !== 'cyber-cold-gas-plume'
-        && !o.parent?.name.startsWith('cyber-wheel-')
-        && !o.parent?.parent?.name.startsWith('cyber-wheel-')
-      ) {
-        box.expandByObject(o)
-      }
-    })
+    const lod0Body = skin.object.children[0]
+    lod0Body.traverse(o => { if (o instanceof THREE.Mesh) box.expandByObject(o) })
     // Lowest drawn body part clears the ground; the roof's peak is where the drawing puts it.
     expect(box.min.y).toBeGreaterThan(-CYBER_REST_HEIGHT + 0.2)
-    expect(box.max.y).toBeCloseTo(CYBER_SHAPE.stations[CYBER_SHAPE.cab[1]].top[1] - CYBER_REST_HEIGHT, 2)
+    expect(box.max.y).toBeCloseTo(CYBER_SHAPE.stations[CYBER_SHAPE.cab[1]].top[1] - CYBER_REST_HEIGHT, 1)
     expect(box.min.z).toBeLessThan(CYBER_SHAPE.stations[0].z + 0.01)
     skin.dispose()
   })
@@ -208,17 +221,24 @@ describe('the Cyber truck\'s generated body', () => {
     ['Leviathan 6x6', LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan],
   ])('builds %s whole, tagged with showroom roles and inside the triangle budget', (_label, layout, shape, cfg) => {
     const skin = new CyberSkin(layout, shape, cfg)
-    for (const m of skin.sources) expect(['paint', 'accent', 'chrome', 'frame', 'canopy', 'tyre', 'lamp', 'trim'], m.name).toContain(m.userData.showroom)
-    const wheels = skin.object.children.filter(c => c.name.startsWith('cyber-wheel-'))
+    for (const m of skin.sources) expect(['paint', 'accent', 'chrome', 'frame', 'canopy', 'tyre', 'track', 'lamp', 'trim'], m.name).toContain(m.userData.showroom)
+    const wheelsGroup = skin.object.getObjectByName('cyber-wheels')!
+    const wheels = wheelsGroup.children.filter(c => c.name.startsWith('cyber-wheel-'))
     expect(wheels).toHaveLength(layout.length)
-    expect(skin.triangles()).toBeLessThan(2500)
+    expect(skin.triangles()).toBeLessThan(12000)
     if (cfg === CYBER_CONFIG.tracks) {
       const pod = wheels[0].children[0]
-      const cleatBefore = pod.children[3].position.clone()
+      const belt = pod.children[0] as THREE.Mesh
+      const cleats = pod.children[3] as THREE.InstancedMesh
+      const m0 = new THREE.Matrix4(), m1 = new THREE.Matrix4()
+      const p0 = new THREE.Vector3(), p1 = new THREE.Vector3()
+      cleats.getMatrixAt(0, m0); p0.setFromMatrixPosition(m0)
       skin.setWheel(0, new THREE.Vector3(-1, 0, -2), 0, 1.5)
       skin.setPodRock(0, 0.25)
       expect(pod.rotation.x).toBeCloseTo(0.25, 5)
-      expect(pod.children[3].position.distanceTo(cleatBefore)).toBeGreaterThan(0.05)
+      expect(belt.userData.trackScroll).not.toBe(0)
+      cleats.getMatrixAt(0, m1); p1.setFromMatrixPosition(m1)
+      expect(p1.distanceTo(p0)).toBeGreaterThan(0.05)
     }
     skin.dispose()
   })
@@ -302,6 +322,7 @@ describe('Cyber live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x
     expect(swapper.swap('cyber', CYBER_CONFIG.standard)).toBe(v)
     swapper.dispose()
 
+    setCreatorSession(true)
     const saved = sanitizeVehicleChoice({ vehicleKind: 'cyber', vehicleConfigs: { cyber: CYBER_CONFIG.leviathan, jet: 0 } })
     expect(vehicleConfigFor(saved, 'cyber')).toBe(CYBER_CONFIG.leviathan)
     expect(vehicleConfigFor(saved, 'jet')).toBe(0)

@@ -1,4 +1,6 @@
 import { formatInt } from '../formatNumber'
+import { CREATOR_KEY_EVENT } from '../../core/creatorKey'
+import { VEHICLE_ACCESS_EVENT } from '../../vehicles/available'
 import { configOption, vehicleOption } from '../VehicleChoice'
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
@@ -324,6 +326,9 @@ export class Inspector {
     document.addEventListener('pointerdown', event => { if (!(event.target as Element).closest('.wi-row, .wi-tooltip')) this.hideTooltip() }, { signal })
     this.vehicleControl = this.vehicleSwitch()
     this.vehicleControl.dataset.search = `vehicle colour color body accent randomize ${this.options.vehicles().options.map(o => o.label.toLowerCase()).join(' ')}`
+    const refreshVehicles = () => this.syncVehicles()
+    window.addEventListener(CREATOR_KEY_EVENT, refreshVehicles, { signal })
+    window.addEventListener(VEHICLE_ACCESS_EVENT, refreshVehicles, { signal })
     this.nameControl = this.nameEditor()
     // Escape in the name field cancels the edit. This runs before the shell's own Escape,
     // which only blurs a text field (and the blur would otherwise save).
@@ -740,7 +745,10 @@ export class Inspector {
   private vehicleSwitch(): HTMLElement {
     const wrap = document.createElement('div'); wrap.className = 'wi-vehicle'
     const group = document.createElement('div'); group.className = 'wi-vehicle-picker'; group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Vehicle')
-    for (const option of this.options.vehicles().options) {
+    const initialOptions = this.options.vehicles().options
+    this.vehiclePickerGroup = group
+    this.lastVehicleOptions = initialOptions
+    for (const option of initialOptions) {
       const button = vehicleOption(option, false)
       button.tabIndex = -1
       group.append(button)
@@ -792,6 +800,8 @@ export class Inspector {
     }
     wrap.append(tint); return wrap
   }
+  private vehiclePickerGroup?: HTMLElement
+  private lastVehicleOptions?: readonly { id: string; label: string; glyph?: string }[]
   private configPicker?: HTMLElement
   private lastConfigList?: readonly { id: number; name: string; about?: string }[]
   private lastVehicleConfig = -1
@@ -800,13 +810,25 @@ export class Inspector {
     const vehicles = this.options.vehicles()
     const configs = vehicles.configs
     const config = vehicles.config ?? 0
+    const optionsChanged = vehicles.options !== this.lastVehicleOptions
     if (
+      !optionsChanged &&
       vehicles.current === this.lastVehicleCurrent &&
       vehicles.pending === this.lastVehiclePending &&
       vehicles.note === this.lastVehicleNote &&
       configs === this.lastConfigList &&
       config === this.lastVehicleConfig
     ) return
+    if (optionsChanged && this.vehiclePickerGroup) {
+      this.lastVehicleOptions = vehicles.options
+      this.vehiclePickerGroup.replaceChildren()
+      for (const option of vehicles.options) {
+        const button = vehicleOption(option, false)
+        button.tabIndex = -1
+        this.vehiclePickerGroup.append(button)
+      }
+      this.vehicleControl.dataset.search = `vehicle colour color body accent randomize ${vehicles.options.map(o => o.label.toLowerCase()).join(' ')}`
+    }
     this.lastVehicleCurrent = vehicles.current
     this.lastVehiclePending = vehicles.pending
     this.lastVehicleNote = vehicles.note

@@ -109,6 +109,7 @@ import { RemoteArrivals } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
+import { setCreatorSession } from '../vehicles/available'
 import { grappleGroundHeight } from '../weapons/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
@@ -1438,6 +1439,7 @@ export class NetClient implements System {
     this.voiceRoom++
     this.voice?.dispose()
     this.voice = undefined
+    setCreatorSession(null)
     this.disposed = true
     if (this.seamVehicle) (this.seamVehicle.object as THREE.Object3D<VehicleObjectEvents>).removeEventListener('tileshift', this.onTileShift)
     this.offRescue()
@@ -2469,6 +2471,7 @@ export class NetClient implements System {
         this.clock.seed(msg.serverTime)
         this.players.clear()
         for (const p of msg.players) this.players.set(p.id, p)
+        setCreatorSession(this.players.get(this.id)?.role === 'creator')
         this.game = normalizeGame(msg.game)
         this.roomKind = msg.roomKind ?? null
         this.botTraits.clear()
