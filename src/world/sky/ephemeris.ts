@@ -1,8 +1,8 @@
-import { orbitalPaths, planetSolarHour, solarDeclination, type OrbitBody } from '../../ui/galaxy/Galaxy'
+import { orbitalPaths, planetSolarHour, solarDeclination, trojanPaths, type OrbitBody } from '../../ui/galaxy/Galaxy'
 import { ORDINARY_BODY, PLANETS } from '../planets'
 import { sunDirection, type Vec3 } from './skyMath'
 import { defineParam } from '../../../shared/params'
-import { skyNeighbourWorlds } from '../../../shared/previewParams'
+import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../../shared/previewParams'
 import { planetDayLength } from './dayCycle'
 
 export const MAX_CELESTIAL_BODIES = 8
@@ -25,7 +25,9 @@ export const NEIGHBOUR_RADIUS = [0.0045, 0.02] as const
 /** A small moon's drawn radius, radians at the default scale: the first and the second. */
 export const MOONLET_RADIUS = [0.021, 0.012] as const
 /** What a body in the sky is: a world's own moon, the planet it circles, a neighbour planet, or a small moon with no world of its own. */
-export type CelestialKind = 'moon' | 'parent' | 'neighbour' | 'moonlet'
+/** A Trojan companion's drawn radius, radians at the default scale: the one ahead and the one behind. Smaller than any moon. */
+export const TROJAN_RADIUS = [0.0085, 0.0068] as const
+export type CelestialKind = 'moon' | 'parent' | 'neighbour' | 'moonlet' | 'trojan'
 const hash01 = (text: string, salt: number) => {
   let h = 2166136261 ^ salt
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
@@ -62,13 +64,16 @@ export function celestialSystem(bodies: readonly Body[]) {
     for (let k = 0; k < others.length && k < NEIGHBOUR_WORLDS_MOST && list.length < MAX_CELESTIAL_BODIES; k++) list.push(others[k])
     proximate[idx] = list
   }
-  return { bodies, paths, indexById, neighbors, proximate }
+  // Trojan companions (issue 421, lobby.resonantOrbits): a planet sees its own two, 60 degrees either side of the Sun.
+  return { bodies, paths, indexById, neighbors, proximate, trojans: trojanPaths(bodies), resonant: lobbyResonantOrbits.value }
 }
 let system: ReturnType<typeof celestialSystem> | undefined
+let systemBodies: readonly Body[] | undefined
 let landed: string | undefined
 let landedPrefix: string | undefined
 export function enterCelestialSystem(bodies: readonly Body[], id: string) {
   system = celestialSystem(bodies)
+  systemBodies = bodies
   landed = id
   landedPrefix = id.split('~')[0]
 }
@@ -115,6 +120,23 @@ function projectAt(
     const phase = (1 - (direction[0] * light[0] + direction[1] * light[1] + direction[2] * light[2])) * 0.5
     out.push({ id: model.bodies[i].id, direction, radius, orbitalRadius, parent, kind, light, phase, color: model.bodies[i].color })
   }
+  // Its Trojan companions: on its own orbit a sixth of a turn ahead and behind, so each stands
+  // 60 degrees from the Sun in its sky, lit from the side. They are where the lobby draws them.
+  for (const trojan of model.trojans ?? []) {
+    if (trojan.parent !== index || out.length >= MAX_CELESTIAL_BODIES) continue
+    const at = trojan.positionAt(time)
+    const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
+    _offset[0] = ox; _offset[1] = oy; _offset[2] = oz
+    const centerDistance = Math.sqrt(ox * ox + oy * oy + oz * oz)
+    const direction = sunDirection(planetSolarHour(_offset, spin), latitude, azimuth, undefined, solarDeclination(_offset))
+    direction[1] -= observer.radius / centerDistance
+    const invLength = 1 / Math.sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+    direction[0] *= invLength; direction[1] *= invLength; direction[2] *= invLength
+    const radius = TROJAN_RADIUS[trojan.lead > 0 ? 0 : 1] * scale / celestialScale.def.default
+    const light = sunDirection(planetSolarHour(at, spin), latitude, azimuth, undefined, solarDeclination(at))
+    const phase = (1 - (direction[0] * light[0] + direction[1] * light[1] + direction[2] * light[2])) * 0.5
+    out.push({ id: `${model.bodies[index].id}:trojan${trojan.lead > 0 ? 'L4' : 'L5'}`, direction, radius, orbitalRadius: Math.asin(Math.min(1, trojan.radius / centerDistance)), parent: false, kind: 'trojan', light, phase, color: 0x9a938b })
+  }
   // Small moons for a world with none in the lobby (and that is not a moon itself): they circle
   // it in the lobby's own space, so their place and their phase follow the same sun as everything else.
   const id = model.bodies[index].id
@@ -155,6 +177,8 @@ export function spinForSolarHour(position: readonly [number, number, number], ho
   return (planetSolarHour(position, 0) - hour) * Math.PI / 12
 }
 export function surfaceSky(recipe: string, time: number, hour: number, latitude: number, azimuth: number, sun: Vec3) {
+  // The chain moves the planets: a system made under the other setting is made again.
+  if (system && system.resonant !== lobbyResonantOrbits.value) system = celestialSystem(systemBodies ?? system.bodies)
   system ??= celestialSystem(PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] })))
   const id = landedPrefix === recipe && landed ? landed : recipe
   const index = system.indexById.get(id) ?? -1
