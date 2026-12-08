@@ -427,7 +427,8 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const pPos = push.max(0).toVar()
         If(pPos.greaterThan(0.001), () => {
           const pulse: N = sin(time.mul(look4.w).add(portSeed).mul(Math.PI * 2)).mul(float(.35).sub(jetPort.mul(.25))).add(1)
-          pushFactor.assign(float(1).add(pPos.mul(pulse)).add(push.min(0)).max(0))
+          // pPos > 0 implies push > 0 (min(push, 0) === 0) and pulse >= 0.65 > 0.
+          pushFactor.assign(float(1).add(pPos.mul(pulse)))
         })
         const power: N = strBright.mul(flicker).mul(pushFactor).toVar()
         const sheathHaloMul = float(1).toVar()
@@ -483,14 +484,17 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
         const seed = cell.x.mul(12.9898).add(cell.y.mul(78.233)).add(portSeed.mul(37.7)).add(side.mul(5.3)).add(sheath.mul(2.1)).toVar()
         const b1 = fract(sin(seed).mul(43758.5453))
         const bubble = float(0).toVar()
-        // Skip 2x sin() hashes, length(), and 2x smoothstep() on ~55% of underwater jet cells with no bubble.
-        If(b1.greaterThan(float(1).sub(under.y.mul(.45))), () => {
+        // Skip 2x sin() hashes, sqrt(), div(), and 3x Hermite on empty cells, nozzle root, and outside bubble radius.
+        If(along.greaterThan(0.02).and(b1.greaterThan(float(1).sub(under.y.mul(.45)))), () => {
           const b2 = fract(sin(seed.add(1.7)).mul(24634.6345)).toVar(), b3 = fract(sin(seed.add(3.1)).mul(12345.678))
           const size = b2.mul(.16).add(.14).toVar()
-          const offset = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).length()
-          const relOff = offset.div(size).toVar()
-          bubble.assign(invHermite(relOff, 0.72, 1 / 0.28).sub(invHermite(relOff, 0.3, 2.5).mul(.75)).max(0)
-            .mul(hermite(along, 0.02, 10)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
+          const dCell = inCell.sub(vec2(b3.sub(.5).mul(.45), b2.sub(.5).mul(.45))).toVar()
+          const dCellSq = dCell.dot(dCell).toVar()
+          If(dCellSq.lessThan(size.mul(size)), () => {
+            const relOff = dCellSq.sqrt().div(size).toVar()
+            bubble.assign(invHermite(relOff, 0.72, 1 / 0.28).sub(invHermite(relOff, 0.3, 2.5).mul(.75)).max(0)
+              .mul(hermite(along, 0.02, 10)).mul(float(1).sub(along.mul(.6))).mul(energy.min(1)))
+          })
         })
         const ring = invHermite(along, 0, 1 / 0.07).mul(under.z).mul(energy.min(1)).mul(rim.mul(.6).add(.4)).toVar()
         const waterAlpha: N = clamp(rim.mul(.3).add(streak.mul(.12)).add(.04).mul(wake).mul(energy.min(1.2)).add(bubble.mul(.55)).add(ring.mul(.3)), 0, .7)
