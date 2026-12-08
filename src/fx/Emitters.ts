@@ -140,7 +140,7 @@ export class Emitters implements System {
           const breathe = sin(this.clock.mul(float(2.6).add(random.x.mul(2))).add(random.y.mul(40))).mul(0.1).add(0.95)
           out.assign(tall.mul(float(0.34).add(own.x.mul(0.3))).mul(grow.mul(0.7).add(0.3)).mul(breathe))
         }).Else(() => {
-          out.assign(width.mul(float(1.5).sub(age.mul(0.3))).mul(L.height.div(L.width).max(0.6)))
+          out.assign(width.mul(float(1.5).sub(age.mul(0.3))).mul(L.aspect))
         })
         return out
       })().toVar()

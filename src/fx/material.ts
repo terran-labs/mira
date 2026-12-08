@@ -167,13 +167,13 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     return hermite(dv, 0, invShoalLip).mul(shoalFloor.add(float(1).sub(shoalFloor).mul(hermite(dv, 0, invShoalDepth))))
   }
   const swellLanes = [swellLen.x, swellLen.y, swellLen.z, swellLen.w] as const
-  const swellAt = (w: Node<'vec2'>, cell: Node<'float'>, depth: Node<'float'>) => Fn(() => {
+  const swellAt = (w: Node<'vec2'>, c3In: Node<'float'>, invCell2In: Node<'float'>, depth: Node<'float'>) => Fn(() => {
     const out = float(0).toVar()
     const sh = shoal(depth).toVar()
     // Skip all 4 swell sin() waves on buried/dry clipmap vertices under islands and mountains.
     If(sh.greaterThan(0.001), () => {
       const h = float(0).toVar()
-      const c3 = cell.mul(3).toVar(), invCell2 = float(0.5).div(cell.max(1e-5)).toVar()
+      const c3 = c3In.toVar(), invCell2 = invCell2In.toVar()
       for (let i = 0; i < SWELL; i++) {
         const u = swell[i]
         If(u.w.notEqual(0).and(c3.lessThan(swellLanes[i])), () => {
@@ -191,11 +191,15 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   if (o.clipmap) {
     const grid = clipmapNodes()
     const w = grid.world
-    material.positionNode = vec3(grid.local.x, swellAt(w, grid.fadeCell, altitude.sub(bedAt(w, true))), grid.local.y)
+    material.positionNode = vec3(grid.local.x, swellAt(w, grid.fadeCell.mul(3), float(0.5).div(grid.fadeCell.max(1e-5)), altitude.sub(bedAt(w, true))), grid.local.y)
   } else {
-    const spacing = uniform(3).onObjectUpdate(({ object }) => (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3)
+    const spacingVec = new Vector2(9, 0.5 / 3)
+    const spacingParams = uniform(spacingVec).onObjectUpdate(({ object }) => {
+      const s = (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3
+      return spacingVec.set(s * 3, 0.5 / Math.max(s, 1e-5))
+    })
     const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz.toVar()
-    material.positionNode = positionLocal.add(vec3(0, swellAt(w, spacing, positionGeometry.y.sub(bedAt(w, true))), 0))
+    material.positionNode = positionLocal.add(vec3(0, swellAt(w, spacingParams.x, spacingParams.y, positionGeometry.y.sub(bedAt(w, true))), 0))
   }
 
   // Shared by every pattern drawn on this surface: the distance, bubbles, the vehicle collars
@@ -790,14 +794,17 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
 // TSL nodes of mixed type, as in vehicles/effects/sprites.ts whose noise and ramp these share.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 type F = Node<'float'>
-export interface FireLookNodes { width: F; height: F; flow: F; grain: F; filament: F; reach: F; light: F; cover: F; warmth: F; haze: F; emberSize: F; emberLight: F; smoke: F }
+export interface FireLookNodes { width: F; height: F; aspect: F; flow: F; grain: F; filament: F; reach: F; light: F; cover: F; warmth: F; haze: F; emberSize: F; emberLight: F; smoke: F }
 let fireLookShared: FireLookNodes | null = null
 let fireInvReachShared: F | null = null
 export function fireLookNodes(): FireLookNodes {
   if (fireLookShared) return fireLookShared
   const keys = ['width', 'height', 'flow', 'grain', 'filament', 'reach', 'light', 'cover', 'warmth', 'haze', 'emberSize', 'emberLight', 'smoke'] as const
   const group = (u: unknown, read: () => number) => (u as { setGroup(g: unknown): { onRenderUpdate(f: () => number): F } }).setGroup(renderGroup).onRenderUpdate(read)
-  return fireLookShared = Object.fromEntries(keys.map((k) => [k, group(uniform(p.fireLook()[k]), () => p.fireLook()[k])])) as unknown as FireLookNodes
+  const readAspect = () => { const fl = p.fireLook(); return Math.max(fl.height / Math.max(1e-4, fl.width), 0.6) }
+  const entries = keys.map((k) => [k, group(uniform(p.fireLook()[k]), () => p.fireLook()[k])])
+  entries.push(['aspect', group(uniform(readAspect()), readAspect)])
+  return fireLookShared = Object.fromEntries(entries) as unknown as FireLookNodes
 }
 function fireInvReachNode(): F {
   if (fireInvReachShared) return fireInvReachShared
