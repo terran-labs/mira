@@ -1,6 +1,7 @@
 import type { CoveredWarm, System } from './Game'
 import type { CoveredPipelines } from './coveredPipelines'
 import type { Mesh, Object3D } from 'three/webgpu'
+import { applyCurveMaterials, curveParam } from '../world/curve'
 
 /** A caster override or a post quad cannot confirm the selected vehicle paint. */
 export function tracksLobbyLook(root?: Object3D, parts: readonly Object3D[] = []) {
@@ -19,9 +20,14 @@ export function tracksLobbyLook(root?: Object3D, parts: readonly Object3D[] = []
 /** Include both real water halves, even when the current camera hides the far one. */
 function visitLook(root: Object3D | undefined, parts: readonly Object3D[], visit: (node: Object3D) => void): void {
   const seen = new Set<Object3D>()
+  const round = curveParam.value > 0
   const walk = (node: Object3D, waterHalf = false) => {
     if ((!node.visible && !waterHalf) || seen.has(node)) return
     seen.add(node)
+    // These temporarily attached materials can be absent from the world's normal
+    // curve walk. Apply the same hook before fingerprinting or submitting the look.
+    const material = (node as Mesh).material
+    if (round && material) applyCurveMaterials(material)
     visit(node)
     for (const child of node.children) walk(child, node.userData.splitAcrossWater && child.userData.splitAcrossWater)
   }

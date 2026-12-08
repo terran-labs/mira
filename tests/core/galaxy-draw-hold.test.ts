@@ -5,6 +5,7 @@ import { CoveredPipelines } from '../../src/core/coveredPipelines'
 import { lobbyVehiclePreload } from '../../src/core/quality'
 import { defaultForChannel } from '../../shared/params'
 import { drawLobbyLook, warmVehicleLooks } from '../../src/core/lobbyWarm'
+import { curveParam, syncCurveObject } from '../../src/world/curve'
 import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
 
 afterEach(() => {
@@ -186,6 +187,24 @@ it('prepares a real idle look while the first world pipelines are pending and co
   await vi.advanceTimersByTimeAsync(100)
   expect(phases).toEqual([true, false])
   expect(game.confirmedVehicleLooks().has('player:jet')).toBe(true)
+})
+
+it.each([0, 1])('prepares the same position shader as the live world for newly attached vehicle materials (curve %s)', round => {
+  const original = curveParam.value, scene = new Scene(), unrelated = new MeshBasicMaterial()
+  const paints = [new MeshBasicMaterial(), new MeshBasicMaterial()]
+  const actor = new Mesh(undefined, paints), other = new Mesh(undefined, unrelated)
+  try {
+    curveParam.value = round
+    scene.add(actor, other)
+    drawLobbyLook(scene, actor, [], () => {
+      for (const paint of paints) expect(Object.hasOwn(paint, 'setupPositionView')).toBe(!!round)
+      expect(Object.hasOwn(unrelated, 'setupPositionView')).toBe(false)
+    })
+    const versions = paints.map(paint => paint.version)
+    syncCurveObject(scene, !!round)
+    expect(paints.map(paint => paint.version)).toEqual(versions)
+    expect(Object.hasOwn(unrelated, 'setupPositionView')).toBe(!!round)
+  } finally { curveParam.value = original }
 })
 
 it.each(['complete', 'tap', 'replace'] as const)('yields between real cold meshes and confirms only a complete current pose (%s)', async end => {
