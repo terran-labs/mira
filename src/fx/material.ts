@@ -867,10 +867,10 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
             // Defer w1/w2 fold noises and y^0.8 on fire lines (spread > 0.5) until after clump + top envelope culling.
             If(spread.greaterThan(0.5), () => { computeFold() })
             // Strands: noise three times longer than wide, climbing, bent by the same fold.
-            const fine = x.mul(mix(float(1), float(2.6), spread)).mul(L.grain).toVar()
-            const yGrain = y.mul(L.grain).toVar()
-            const s1 = fireNoise(vec2(fine.mul(2.1).add(seed.x.mul(11)), yGrain.mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
-            const s2 = fireNoise(vec2(fine.mul(4.9).add(seed.y.mul(7)), yGrain.mul(1.9).sub(t.mul(2.6))))
+            const fine = x.mul(mix(float(1), float(2.6), float(spread))).mul(float(L.grain)).toVar()
+            const yGrain = y.mul(float(L.grain)).toVar()
+            const s1 = fireNoise(vec2(fine.mul(2.1).add(float(seed.x).mul(11)), yGrain.mul(0.8).sub(t.mul(1.5)).add(w1.mul(1.2))))
+            const s2 = fireNoise(vec2(fine.mul(4.9).add(float(seed.y).mul(7)), yGrain.mul(1.9).sub(t.mul(2.6))))
             const strands = s1.mul(0.65).add(s2.mul(0.35)).toVar()
             // Thinning: the strands must be denser the higher they are to show at all, over a wide soft band.
             const y06 = y.mul(0.6).toVar()
