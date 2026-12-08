@@ -195,7 +195,11 @@ export class ParticleBatch {
         const out = vec4(0, 0, 0, 0).toVar()
         If(pLenSq.lessThan(1.0).and(vPart.w.greaterThan(0.001)), () => {
           const pLen = pLenSq.sqrt().toVar()
-          const round = invHermite(pLen, 1, 1 / 0.16)
+          // Inner 70.6% of the disc (pLen <= 0.84, pLenSq <= 0.7056) has round === 1: skip Hermite.
+          const round = float(1).toVar()
+          If(pLenSq.greaterThan(0.7056), () => {
+            round.assign(invHermite(pLen, 1, 1 / 0.16))
+          })
           const s = sprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w, pLen)
           if (fire) {
             const w = vPart.w.mul(round).toVar()
