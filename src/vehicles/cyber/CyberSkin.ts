@@ -225,12 +225,12 @@ export class CyberSkin implements BuggySkin {
   private readonly rotor = setRole(new T.MeshStandardMaterial({ color: 0xb0b8c0, roughness: 0.26, metalness: 0.92, name: 'cyber-rotor' }), 'chrome')
   private readonly paint = setRole(new T.MeshStandardMaterial({ color: 0x282d34, roughness: 0.42, metalness: 0.55, name: 'cyber-tonneau' }), 'paint')
   private readonly accent = setRole(new T.MeshStandardMaterial({ color: 0xb81a18, roughness: 0.34, metalness: 0.38, name: 'cyber-accent' }), 'accent')
-  /** Photorealistic dark-tinted armored automotive glass: low roughness, clearcoat Fresnel reflection, ZERO force-field hex. */
+  /** Photorealistic obsidian-smoked armored automotive glass: low roughness, clearcoat Fresnel reflection, ZERO force-field hex. */
   private readonly canopy = (() => {
     const m = setRole(new T.MeshPhysicalMaterial({
-      color: 0x060a10, roughness: 0.05, metalness: 0.14,
-      clearcoat: 1.0, clearcoatRoughness: 0.03, ior: 1.52,
-      transparent: true, opacity: 0.84, depthWrite: false, side: T.DoubleSide,
+      color: 0x030508, roughness: 0.04, metalness: 0.16,
+      clearcoat: 1.0, clearcoatRoughness: 0.02, ior: 1.52,
+      transparent: true, opacity: 0.88, depthWrite: false, side: T.DoubleSide,
       name: 'cyber-glass',
     }), 'trim')
     m.userData.glass = true
@@ -240,8 +240,8 @@ export class CyberSkin implements BuggySkin {
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xf4f8ff, emissive: 0xeef6ff, emissiveIntensity: 1, roughness: 0.16, name: 'cyber-headlight' }), 'lamp')
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x3e0505, emissive: 0xff1608, emissiveIntensity: 1, roughness: 0.22, name: 'cyber-taillight' }), 'lamp')
   private readonly amber = setRole(new T.MeshStandardMaterial({ color: 0x562204, emissive: 0xff7808, emissiveIntensity: 0.85, roughness: 0.22, name: 'cyber-amber' }), 'lamp')
-  private readonly tyre = setRole(new T.MeshStandardMaterial({ color: 0x141619, roughness: 0.90, metalness: 0.02, name: 'cyber-tyre' }), 'tyre')
-  private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x16181c, roughness: 0.88, metalness: 0.04, name: 'cyber-track' }), 'track')
+  private readonly tyre = setRole(new T.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.93, metalness: 0.0, name: 'cyber-tyre' }), 'tyre')
+  private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x0d0e11, roughness: 0.91, metalness: 0.02, name: 'cyber-track' }), 'track')
 
   readonly headGlow = this.head.emissive
   readonly tailGlow = this.tail.emissive
