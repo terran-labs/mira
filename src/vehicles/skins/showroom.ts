@@ -1022,6 +1022,10 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   const built = new Set<T.Material>()
   const plainCanopies = new Map<T.Mesh, T.Material>()
   let current = -1, far = false, remote = false, distance = 0
+  /** Whether a detail callback has given this model its distance yet, and whether it has a vehicle to give one. */
+  let placed = false
+  let owned = false
+  for (let p: T.Object3D | null = root; p && !owned; p = p.parent) owned = typeof p.userData.registerVehicleDetail === 'function'
   // Warming state (see the note beside WARM_FRAMES); declared here because `use` must know of the proxies.
   let warm: Warm | null = null, warmedTier = -1, warmedLevel = -1, lastWarmTier = -1, lastWarmLevel = -1, level = -1
   let warmQuality = effectiveQuality(), warmRevision = coveredRevision
@@ -1286,6 +1290,14 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     let tier = Math.max(0, Math.min(3, Math.round(vehicleShading.value))) as ShadingTier
     far = paintFar(distance, remote, far)
     if (remote) tier = far ? 0 : Math.min(tier, 2) as ShadingTier
+    // A reduced model (markReducedShowroomDetail) waits for its first distance in plain paint. A jet
+    // builds a gear pose's medium model from Jet.update, after the frame's detail callbacks, so its
+    // first refresh had no distance (0, not yet known remote) and dressed it in the closest tier:
+    // that frame built the tier's shader in play for a model 140 m away that then went straight
+    // back to plain (the 'Merged static surfaces showroom 2' stall on a Galaxy Z Fold8). A reduced
+    // model is only shown beyond the near distance, where plain paint applies anyway. Once placed
+    // it follows its distance as before; a model with no vehicle (a viewer) is never held.
+    if (!placed && owned && reducedDetail.has(root)) tier = 0
     use(tier)
     const scene = sceneOf()
     const env = scene ? scene.environment : null
@@ -1299,7 +1311,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     lastBoundCanopy = canopyOn
     bindLook(tier, scene)
   }
-  const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; refresh(); stepWarm() })
+  const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm() })
   const unsubscribe = params.onChange(id => {
     if (id === paintCanopy.def.id) {
       // The switch changes which material a canopy gets, so the built tiers are stale.

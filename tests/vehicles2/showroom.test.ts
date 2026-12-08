@@ -79,6 +79,24 @@ describe('showroom vehicle shading',()=>{
   expect(drawnFor(built.colorNode,body)).toContain(paint.color)
   dispose()
  })
+ it('keeps a reduced detail model plain until its first distance, so a late gear pose builds no close tier in play',()=>{
+  // A jet builds a gear pose's medium model after the frame's detail callbacks: its first
+  // refresh has no distance yet. The model is only shown where plain paint applies anyway.
+  params.set(vehicleShading.def.id,3)
+  const owner=new T.Group(),root=new T.Group(),paint=setRole(std('Body'),'paint'),body=new T.Mesh(box(),paint)
+  root.add(body);owner.add(root)
+  let detail:(distance:number,remote:boolean,level:number)=>void=()=>{}
+  owner.userData.registerVehicleDetail=(fn:typeof detail)=>{detail=fn;return()=>{}}
+  markReducedShowroomDetail(root)
+  const dispose=applyShowroom(root,()=>{})
+  expect(body.material).toBe(paint)
+  // Placed far away: still plain. Placed close: it follows its distance as before.
+  detail(140,true,3)
+  expect(body.material).toBe(paint)
+  detail(8,true,3)
+  expect(body.material).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
+  dispose()
+ })
  it('drops remote vehicles to plain materials at distance, with hysteresis, and never gives them flakes',()=>{
   params.set(vehicleShading.def.id,3)
   const owner=new T.Group(),root=new T.Group();owner.add(root)
