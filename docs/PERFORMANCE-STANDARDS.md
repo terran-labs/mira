@@ -271,7 +271,8 @@ pass (issues #398 and #399, 6 December 2026).
   after entry, through play, a quality change down and back up, four bots arriving and a
   vehicle switch, and fails on any. With `gfx.lobbyVehiclePreload` enabled (beta default)
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
-  player vehicles, bot reserve looks, Zorb shields and weapons one look per available frame.
+  player vehicles, bot reserve looks, Zorb shields and weapons one cold mesh per available
+  frame, then confirms the complete look.
   With the setting off or parallel compilation unavailable, they prepare under entry cover. A
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
   destination's actual rendering layout. Independent player vehicles, bot models, gear
