@@ -38,6 +38,55 @@ describe('post chain hook', () => {
 })
 
 describe('covered post graphs', () => {
+  it('warms vehicle colour, velocity, normals and depth on the live passes without presenting a post frame', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    const chain = new LivePostChain({ quality: { postTier: 'full' } }, { sunDirection: sun.position })
+    const settings: [Param<ParamValue>, ParamValue][] = [[P.postOn, true], [P.postTemporal, true], [P.postAAMode, 0], [P.postContact, 1]]
+    const saved = settings.map(([p]) => p.value)
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    try {
+      settings.forEach(([p, value]) => { p.value = value })
+      expect(chain.drawCoveredVehicle(renderer, scene, camera)).toBe(false)
+      chain.render(renderer, scene, camera)
+      const graph = chain['built']!
+      expect(graph.scenePass.getMRT()).toBeTruthy()
+      const outerContext = renderer.contextNode, outerLighting = renderer.lighting
+      const outerTarget = new THREE.RenderTarget()
+      renderer.setRenderTarget(outerTarget, 2, 1)
+      const targets: (THREE.RenderTarget | null)[] = []
+      const geometry = vi.spyOn(renderer, 'render').mockImplementation(() => {
+        const target = renderer.getRenderTarget()
+        targets.push(target)
+        expect(renderer.getMRT()).toBe((target === graph.prePass!.renderTarget ? graph.prePass : graph.scenePass)!.getMRT())
+        expect(renderer.contextNode).not.toBe(outerContext)
+        expect(renderer.toneMapping).toBe(THREE.NoToneMapping)
+        expect(graph.sssNode.updateBefore({ renderer })).toBe(false)
+      })
+      expect(chain.drawCoveredVehicle(renderer, scene, camera)).toBe(true)
+      expect(targets).toEqual([graph.prePass!.renderTarget, graph.scenePass.renderTarget])
+      expect(pipeline).toHaveBeenCalledOnce()
+      expect(renderer.getRenderTarget()).toBe(outerTarget)
+      expect(renderer.getActiveCubeFace()).toBe(2)
+      expect(renderer.getActiveMipmapLevel()).toBe(1)
+      geometry.mockImplementationOnce(() => { throw new Error('device failure') })
+      expect(() => chain.drawCoveredVehicle(renderer, scene, camera)).toThrow('device failure')
+      expect(renderer.getRenderTarget()).toBe(outerTarget)
+      expect(renderer.lighting).toBe(outerLighting)
+      expect(renderer.contextNode).toBe(outerContext)
+      expect(renderer.getMRT()).toBeNull()
+      outerTarget.dispose()
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      settings.forEach(([p], i) => { p.value = saved[i] })
+    }
+  })
+
   it('draws both underwater focus passes under the veil even when the camera is dry', () => {
     const previous = P.postUnderwaterFocus.value
     const chain = new LivePostChain({ quality: { postTier: 'lite' } }, { sunDirection: new THREE.Vector3(0, 1, 0) })

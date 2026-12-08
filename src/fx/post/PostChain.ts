@@ -257,8 +257,8 @@ interface Built {
   cloudPasses: Array<{ autoUpdate: boolean; textureNeedsUpdate: boolean }>
   clouds: boolean
   worldRevision: number
-  /** The scene pass, for its render target's sample count (blank frame report). */
-  scenePass: { renderTarget?: { samples?: number } } | null
+  scenePass: ReturnType<typeof pass>
+  prePass: ReturnType<typeof pass> | null
   pipeline: THREE.RenderPipeline
   disposables: Array<{ dispose?(): void }>
 }
@@ -448,6 +448,55 @@ export class PostChain {
   get activeGraphKey(): string { return this.drewGraph && this.built ? this.built.key : 'off' }
   /** The actual scene-pass identity used to prepare vehicles. Direct draws use the renderer itself. */
   get vehicleWarmContext(): object | null { return this.built?.scenePass ?? null }
+  private drawingVehicle = false
+
+  /** Draw selected geometry into its real targets. The previous covered world frame
+   * established the graph and its lighting textures. Only geometry changes with the pose. */
+  drawCoveredVehicle(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): boolean {
+    if (this.disposed || this.warming || this.drawingVehicle || (renderer as unknown as GuardedRenderer)._isDeviceLost ||
+        this.scope?.renderer !== renderer || this.scope.scene !== scene || this.scope.camera !== camera ||
+        this.scope.backend !== renderer.backend || this.scope.device !== (renderer.backend as { device?: unknown } | undefined)?.device) return false
+    if (this.tier === 'off' && !this.drewGraph) {
+      renderer.render(scene, camera)
+      return true
+    }
+    const graph = this.built
+    const frame = (renderer as unknown as { _nodes?: { nodeFrame?: THREE.NodeFrame } })._nodes?.nodeFrame
+    if (!graph || !this.drewGraph || !frame) return false
+    const saved = THREE.RendererUtils.saveRendererState(renderer)
+    const { lighting, contextNode } = renderer
+    const { name, overrideMaterial } = scene
+    const layerMask = camera.layers.mask, xr = renderer.xr.enabled, frameRenderer = frame.renderer
+    this.drawingVehicle = true
+    try {
+      // Mirror RenderPipeline.render's linear working space. PassNode applies its
+      // own MRT, lighting, cached shader context and opaque/transparent ordering.
+      renderer.toneMapping = THREE.NoToneMapping
+      renderer.outputColorSpace = THREE.ColorManagement.workingColorSpace
+      renderer.xr.enabled = false
+      frame.renderer = renderer
+      ++frame.frameId
+      if (graph.prePass) frame.updateBeforeNode(graph.prePass)
+      frame.updateBeforeNode(graph.scenePass)
+      return true
+    } catch (error) {
+      // Three's PassNode restores these only after render() returns successfully.
+      THREE.RendererUtils.restoreRendererState(renderer, saved)
+      renderer.lighting = lighting
+      renderer.contextNode = contextNode
+      scene.name = name
+      scene.overrideMaterial = overrideMaterial
+      camera.layers.mask = layerMask
+      throw error
+    } finally {
+      this.drawingVehicle = false
+      frame.renderer = frameRenderer
+      renderer.toneMapping = saved.toneMapping
+      renderer.outputColorSpace = saved.outputColorSpace
+      renderer.xr.enabled = xr
+      if (saved.activeCubeFace || saved.activeMipmapLevel) renderer.setRenderTarget(saved.renderTarget, saved.activeCubeFace, saved.activeMipmapLevel)
+    }
+  }
   private drewGraph = false
   private lastShaftReach = Number.NaN
   private lastGlareReach = Number.NaN
@@ -781,6 +830,7 @@ export class PostChain {
         this.restoredTargets += restored
       }
     } catch (error) {
+      this.drewGraph = false
       this.setVolumetricCloudsActive(false)
       throw error
     }
@@ -1420,6 +1470,15 @@ export class PostChain {
       })
     }
 
+    // The scene's lighting context still samples these textures while preparing
+    // a vehicle. A new pose needs its exact normal/caster/beauty layouts, while
+    // the existing screen-space lighting suffices. Returning false lets the next
+    // ordinary pass refresh the texture even if it falls in this same frame.
+    for (const node of [aoNode, sssNode, giNode, giFilteredRef]) {
+      if (!node) continue
+      const updateBefore = node.updateBefore.bind(node)
+      node.updateBefore = (frame: N) => this.drawingVehicle ? false : updateBefore(frame)
+    }
     const cloudPasses: Built['cloudPasses'] = []
     let cloudHistory: CloudTemporal | undefined
     let inlineCloud: { volume: N; visibility: N } | null = null
@@ -2124,7 +2183,7 @@ export class PostChain {
     registerCoveredPassNode(pipeline)
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass: scenePass as never }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass, prePass }
   }
 }
 
