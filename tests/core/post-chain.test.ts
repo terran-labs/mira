@@ -103,6 +103,10 @@ describe('covered post graphs', () => {
       const targets: (THREE.RenderTarget | null)[] = []
       vi.spyOn(renderer, 'render').mockImplementation(() => { targets.push(renderer.getRenderTarget()) })
       const base: PostGraphPreset = { level: 2, tier: 'lite', shed: true, value: () => undefined }
+      const canvas = renderer.getCanvasTarget()
+      const previousScissor = new THREE.Vector4(8, 9, 320, 220)
+      canvas.setScissor(previousScissor)
+      canvas.setScissorTest(false)
       let shrinkCount = 0
       await expect(chain.warmCovered({ yieldFrame: async () => {}, draw: () => {
         expect(pose()).toBe(false)
@@ -114,9 +118,21 @@ describe('covered post graphs', () => {
         target.addEventListener('dispose', () => { if (target.width === 1 && target.height === 1) shrinkCount++ })
         expect(target).not.toBe(live.scenePass.renderTarget)
         for (let i = 0; i < 2; i++) {
+          pipeline.mockImplementationOnce(() => {
+            alternate.scenePass.setSize(640, 360)
+            expect(target.scissorTest).toBe(true)
+            expect(target.scissor.toArray()).toEqual([0, 0, 4, 4])
+            expect(target.viewport.toArray()).toEqual([0, 0, 640, 360])
+            expect(canvas.getScissorTest()).toBe(true)
+            expect(canvas.getScissor(new THREE.Vector4()).toArray()).toEqual([0, 0, 4, 4])
+            expect(live.scenePass.renderTarget.scissorTest).toBe(false)
+          })
           expect(pose()).toBe(true)
           expect(pipeline.mock.contexts.at(-1)).toBe(alternate.pipeline)
           expect(target.width).toBeGreaterThan(1)
+          expect(target.scissorTest).toBe(false)
+          expect(canvas.getScissorTest()).toBe(false)
+          expect(canvas.getScissor(new THREE.Vector4())).toEqual(previousScissor)
         }
         expect(shrinkCount).toBe(0)
         throw new Error('entry cancelled')
