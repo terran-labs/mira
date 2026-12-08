@@ -58,13 +58,15 @@ describe('dense atmosphere', () => {
     }
   })
 
-  it('gives dense atmospheres to Mire and Obsidian while keeping baseline planets at 1 and Moon at 0', () => {
+  it('gives dense atmospheres to Mire and Obsidian and thin air to Ares IV, while keeping baseline planets at 1 and Moon at 0', () => {
     const denseIds = new Set(['swamp', 'obsidian'])
     for (const p of PLANETS) {
       applyPlanet(p.id, 1, { source: 'preset' })
       const air = params.get('world.atmosphere')?.value
       if (p.id === 'moon') expect(air, p.id).toBe(0)
       else if (denseIds.has(p.id)) expect(air, p.id).toBeGreaterThan(1)
+      // Thin, not airless: sound, haze and a sky, at about a third of the usual.
+      else if (p.id === 'ares') { expect(air, p.id).toBeGreaterThan(0.2); expect(air, p.id).toBeLessThan(0.45) }
       else expect(air, p.id).toBe(1)
     }
     expect(lobbyLook('swamp').airDepth).toBeGreaterThan(lobbyLook('alpine').airDepth)

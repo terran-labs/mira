@@ -5,8 +5,9 @@
  * repeat of the pattern they never bunch past a stated bound; companions ride exactly 60 degrees
  * ahead of and behind their planets and stand 60 degrees from the Sun in those planets' skies.
  *
- * The bound is what is true, not what was hoped: for eight planets that fit this frame no chain
- * keeps every quarter of the sky to three or four. See src/ui/galaxy/resonance.ts.
+ * The bound is what is true, not what was hoped: for the planets that fit this frame no chain
+ * keeps every quarter of the sky to three or four, and with Ares IV there are nine of them
+ * (issue 449), which bunch more than eight did. See src/ui/galaxy/resonance.ts.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../shared/previewParams'
@@ -59,7 +60,7 @@ describe('the resonant chain', () => {
     const on = primaries(orbitalPaths(bodies))
     expect(on.map(x => x.id)).toEqual(off.map(x => x.id))
     const turns = on.map(x => x.p.turns!)
-    expect(turns).toEqual([41, 24, 16, 11, 8, 6, 4, 3])
+    expect(turns).toEqual([40, 25, 17, 12, 9, 7, 5, 4, 3])
     for (const t of turns) expect(Number.isInteger(t) && t > 0).toBe(true)
     const outer = on[on.length - 1].p
     // The outer orbit is the one the spacing gave, so the framing and the far edge do not move.
@@ -82,7 +83,7 @@ describe('the resonant chain', () => {
     for (let k = 0; k + 1 < on.length; k++) expect(on[k].p.rate!).toBeGreaterThan(on[k + 1].p.rate!)
   })
 
-  it('never bunches more than six of the eight planets into a quarter of the sky, over the whole pattern', () => {
+  it('never bunches more than six of the nine planets into a quarter of the sky, over the whole pattern', () => {
     set(lobbyResonantOrbits, 1)
     const on = primaries(orbitalPaths(bodies))
     const turns = on.map(x => x.p.turns!), outer = on[on.length - 1].p
@@ -103,18 +104,21 @@ describe('the resonant chain', () => {
       steps++
     }
     expect(steps).toBeGreaterThan(30000)
-    // Zero pile-ups of seven or eight, ever: the pattern repeats, so this is all of time.
+    // Zero pile-ups of seven, eight or nine, ever: the pattern repeats, so this is all of time.
+    expect(count[9]).toBe(0)
     expect(count[8]).toBe(0)
     expect(count[7]).toBe(0)
-    // Six together is rare, and most of the time no quarter holds more than four.
-    expect(count[6] / steps).toBeLessThan(0.03)
-    expect((count[2] + count[3] + count[4]) / steps).toBeGreaterThan(0.6)
-    // What it does not do, said plainly: all eight can still be on one half of the sky at once.
-    expect(half).toBe(8)
+    // Six together happens a ninth of the time (it was under 3% with eight planets), and no quarter
+    // holds more than five for nearly all the rest. Four or fewer is two fifths of the time, not most of it.
+    expect(count[6] / steps).toBeLessThan(0.12)
+    expect((count[2] + count[3] + count[4] + count[5]) / steps).toBeGreaterThan(0.85)
+    expect((count[2] + count[3] + count[4]) / steps).toBeGreaterThan(0.35)
+    // What it does not do, said plainly: all nine can still be on one half of the sky at once.
+    expect(half).toBe(9)
     // The same from the chain's own arithmetic, which is what the search used.
     const worst = bunching(turns, spreadPhases(turns), turns[0] * 1440)
     expect(worst.most).toBe(6)
-    expect(worst.share).toBeLessThan(0.03)
+    expect(worst.share).toBeLessThan(0.12)
     expect(bunching(turns, spreadPhases(turns), turns[0] * 720, 1 / 3).most).toBeLessThanOrEqual(7)
   })
 
@@ -131,8 +135,10 @@ describe('the resonant chain', () => {
     }
     // Periods of 2:1 and 2:1 give Laplace's own angle, Io's, Europa's and Ganymede's: L1 - 3 L2 + 2 L3.
     expect(laplaceTriple([4, 2, 1], 0)).toEqual([1, -3, 2])
-    // The outer three of the shipped chain (6, 4 and 3 turns: 3:2 and 4:3) hold twice that same form.
-    expect(laplaceTriple(turns, turns.length - 3)).toEqual([2, -6, 4])
+    // The outer three of the shipped chain (5, 4 and 3 turns: 5:4 and 4:3) hold L1 - 2 L2 + L3, four times over.
+    expect(laplaceTriple(turns, turns.length - 3)).toEqual([4, -8, 4])
+    // The chain before Ares IV ended 6, 4, 3 (3:2 and 4:3): twice Laplace's own form.
+    expect(laplaceTriple([41, 24, 16, 11, 8, 6, 4, 3], 5)).toEqual([2, -6, 4])
     for (const time of [0, 0.123, 0.5, 0.987, 41.25]) for (const angle of laplaceAngles(turns, phases, time)) expect(angle).toBeCloseTo(0.5, 6)
     // From the planets' real places too, not only the chain's arithmetic.
     const repeat = on[on.length - 1].p.turns! * 2 * Math.PI / on[on.length - 1].p.rate!
@@ -165,9 +171,9 @@ describe('the resonant chain', () => {
     set(lobbyResonantOrbits, 1)
     for (const { p, id } of primaries(orbitalPaths(bodies))) {
       const year = 2 * Math.PI / p.rate!
-      // Every planet goes round in minutes: the innermost in about three, the outermost in under three quarters of an hour.
+      // Every planet goes round in minutes: the innermost in about four, the outermost in under an hour (it was three quarters before a ninth lane).
       expect(year, id).toBeGreaterThan(150)
-      expect(year, id).toBeLessThan(2700)
+      expect(year, id).toBeLessThan(3600)
       expect(planetDayLength(id!), id).toBeGreaterThanOrEqual(240)
     }
   })

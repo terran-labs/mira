@@ -34,8 +34,16 @@ const hash01 = (text: string, salt: number) => {
   h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13
   return (h >>> 0) / 4294967296
 }
-/** How many small moons a world has when it has no moon in the lobby: one or two, by its name. */
-export const moonletCount = (id: string) => 1 + Number(hash01(id, 7) > 0.55)
+/** A recipe's own count of small moons, where it states one (PlanetBody.moonlets). */
+const statedMoonlets = (id: string): number | undefined => PLANETS.find(p => p.id === id)?.body?.moonlets
+/** How many small moons a world has when it has no moon in the lobby: its recipe's count, or one or two by its name. */
+export const moonletCount = (id: string) => statedMoonlets(id) ?? 1 + Number(hash01(id, 7) > 0.55)
+/**
+ * Captured moonlets (a recipe that states its count, issue 449): close and quick. The inner one
+ * circles in under a third of the world's day at 2.8 radii, so it crosses the sky more than once
+ * a day; the outer takes a day and a quarter at 6.9 radii and hangs for days. In world days and radii.
+ */
+export const CAPTURED_MOONLETS: readonly { month: number; reach: number }[] = [{ month: 0.32, reach: 2.8 }, { month: 1.26, reach: 6.9 }]
 type Body = OrbitBody & { color: number }
 export function celestialSystem(bodies: readonly Body[]) {
   const paths = orbitalPaths(bodies)
@@ -144,10 +152,12 @@ function projectAt(
     const base = id.split('~')[0], day = planetDayLength(base)
     for (let k = 0, n = moonletCount(base); k < n && out.length < MAX_CELESTIAL_BODIES; k++) {
       // A month of several days, each moon its own; far enough out to clear the world, tilted off its equator.
-      const month = day * (5 + 6 * hash01(base, 11 + k) + 4 * k)
-      const turn = hash01(base, 23 + k) * Math.PI * 2 + (time % month) * 2 * Math.PI / month * (k % 2 ? -1 : 1)
+      const captured = statedMoonlets(base) !== undefined ? CAPTURED_MOONLETS[k] : undefined
+      const month = captured ? day * captured.month : day * (5 + 6 * hash01(base, 11 + k) + 4 * k)
+      // Captured moonlets both run the way the world turns; the others alternate.
+      const turn = hash01(base, 23 + k) * Math.PI * 2 + (time % month) * 2 * Math.PI / month * (captured ? 1 : k % 2 ? -1 : 1)
       const tilt = (0.12 + 0.3 * hash01(base, 31 + k)) * (hash01(base, 37 + k) > 0.5 ? 1 : -1)
-      const reach = observer.radius * (5.5 + 3.5 * k)
+      const reach = observer.radius * (captured ? captured.reach : 5.5 + 3.5 * k)
       const at: [number, number, number] = [position[0] + Math.cos(turn) * reach, position[1] + Math.sin(turn) * Math.sin(tilt) * reach, position[2] + Math.sin(turn) * Math.cos(tilt) * reach]
       const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
       _offset[0] = ox; _offset[1] = oy; _offset[2] = oz

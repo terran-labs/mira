@@ -33,7 +33,7 @@ export interface Palette {
   seaDeep: number; seaShallow: number
 }
 
-export const LOOK_NAMES = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp'] as const
+export const LOOK_NAMES = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp', 'ares'] as const
 
 const WATER = { seaDeep: 0x0a3562, seaShallow: 0x2fc4bd }
 const PLAIN = { snow: 0xeef2f6, gloss: 0, seam: 0 }
@@ -115,6 +115,16 @@ export const PALETTES: readonly Palette[] = [
     roadDark: 0x3e3a22, roadLight: 0x524c2c, roadLine: 0xc8c890, ...PLAIN, seaDeep: 0x1c2412, seaShallow: 0x5a5a2c,
     sparkle: 0, accent: 0xb05a2a, accentShore: 1,
     track: 0.9,
+  },
+  // 9 Ares IV (issue 449): oxidised iron dust, rust and ochre, over dark basalt sand and outcrops,
+  // with hematite-dark slopes and pale frost on the heights. A dry world: its "sea" colours are the
+  // dark basalt plains the lobby's painted globe shows in the lowlands.
+  {
+    groundDark: 0x8a4a2a, groundLight: 0xc77a44, rockDark: 0x4a2c20, rockLight: 0x9a5a38,
+    darkRockA: 0x2e2220, darkRockB: 0x5a3a30, shore: 0x6e4630,
+    roadDark: 0x5a3626, roadLight: 0x7a4a32, roadLine: 0xe0b890, snow: 0xf2ece6, gloss: 0, seam: 0, seaDeep: 0x3a2620, seaShallow: 0x6a4030,
+    sparkle: 0.12, accent: 0x3c2a28, accentShore: 0,
+    track: 0.5,
   },
 ]
 

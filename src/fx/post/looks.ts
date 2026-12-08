@@ -34,6 +34,8 @@ export const BIOME_LOOKS: Record<RecipeId, Look> = {
   badlands: { gain: [1.06, 0.985, 0.94], lift: [0.018, 0.007, 0.003], contrast: 0.19, saturation: 1.07 },
   moon: { gain: [1.01, 1.01, 1.01], lift: [0.012, 0.012, 0.012], contrast: 0.16, saturation: 0.95 },
   swamp: { gain: [0.975, 1.04, 0.965], lift: [0.004, 0.017, 0.009], contrast: 0.16, saturation: 1.08 },
+  // Ares IV: warm and dusty, but with the blue channel left nearly whole so its blue sunsets stay blue.
+  ares: { gain: [1.06, 1.0, 0.975], lift: [0.014, 0.008, 0.004], contrast: 0.3, saturation: 1.06 },
 }
 
 /** terrain.kind: 0 volcanic, 1 desert, 2 alpine (src/world/planets.ts). */

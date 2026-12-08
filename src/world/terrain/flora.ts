@@ -1568,4 +1568,5 @@ export const FLORA: Record<number, Flora> = {
   6: { layers: () => desertLayers(), shade: 0x8a6050 },
   7: BARE,
   8: { layers: () => swampLayers(), shade: 0x6a6a48 },
+  9: BARE,
 }

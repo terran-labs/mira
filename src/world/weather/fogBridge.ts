@@ -1,0 +1,154 @@
+/**
+ * Fog and cloud as one body of moist air (issue 438, stage 3; preview `post.cloudFogBridge`).
+ *
+ * The fog banks (fogMap.ts) and the cloud deck's weather (weatherMap.ts) were each laid out from
+ * the ground alone and knew nothing of the other: a valley brimming with fog under a clear sky,
+ * a front pressed against a mountain with dry air at its foot. Here each reads the other once,
+ * on the CPU, when a world's maps are built:
+ *
+ *   fog to cloud   a foggy valley or coast is moist air, so the weather over it carries more
+ *                  cover, more moisture and a flatter, lower kind of cloud. With stage 2's
+ *                  heights (cloudColumns.ts) that is a low sheet dipping toward the fog.
+ *   cloud to fog   where cloud stands over fog, and where a front meets ground that lifts the
+ *                  air, mist rises off the valley's lake and up the flank toward the deck. That
+ *                  is the fog map's fourth channel, which the scene fog (fog.ts) draws as a
+ *                  tall, thin column over the bank's top.
+ *
+ * Nothing is added to a shader's textures: the fog reads a channel of the map it already has,
+ * and the clouds read the weather map they already have. With the preview off the bridge is
+ * all zeros and the weather is the map as built.
+ */
+import { postCloudFogBridge } from '../../fx/post/params'
+import { atmosphereValue } from './params'
+import { type FogMap, sampleFogMap } from './fogMap'
+import { type WeatherMapData, sampleWeatherMap } from './weatherMap'
+
+const clamp01 = (x: number): number => Math.max(0, Math.min(1, x))
+
+/** Cover and moisture a full fog bank adds to the weather over it, and how far it flattens the cloud's kind toward a sheet. */
+export const FEED_COVER = 0.3, FEED_MOISTURE = 0.45, FEED_SHEET = 0.55
+/** A coastal bank feeds the deck this share of what a valley's lake does: sea fog is shallower. */
+export const COAST_FEED = 0.6
+/** The rising mist's density at its foot as a share of a valley bank's, and the share of it that stays through the day under cloud. */
+export const BRIDGE_DENSITY = 0.3, BRIDGE_DAY = 0.4
+/** The mist thins to a third over this share of the way from the fog's top to the cloud's base, never under BRIDGE_REACH_LEAST metres. */
+export const BRIDGE_REACH = 0.4, BRIDGE_REACH_LEAST = 40
+
+/** How much moist air a fog map cell holds, 0 to 1: what it feeds the cloud over it. */
+export function fogFeed(valley: number, coast: number): number {
+  return clamp01(Math.max(valley, COAST_FEED * coast))
+}
+
+/**
+ * The rising mist at a place, 0 to 1. `valley` and `coast` are the fog map there; `coverage`,
+ * `moisture` and `lift` the weather map (before any feed). `air` is the world's atmosphere: an
+ * airless world has no mist.
+ */
+export function bridgeAt(valley: number, coast: number, coverage: number, moisture: number, lift: number, air: number): number {
+  if (!(air > 0)) return 0
+  const cover = clamp01(coverage), wet = clamp01(moisture)
+  // A lake of fog under cloud, or under moist air, steams up toward it.
+  const rising = fogFeed(valley, coast) * clamp01(0.7 * cover + 0.6 * wet)
+  // A front against ground that lifts the air drags mist up the flank, fog below or not.
+  const flank = clamp01(lift) * cover * 0.9
+  return clamp01(Math.max(rising, flank)) * Math.min(1, air)
+}
+
+/** Write the rising mist into the fog map's fourth channel from the weather over it. `weather` null or `on` false clears it. */
+export function writeFogBridge(fog: FogMap, weather: WeatherMapData | null, air: number, on: boolean): void {
+  const n = fog.cells, d = fog.data, cell = fog.size / n, half = fog.size * 0.5
+  if (!on || !weather || !(air > 0)) {
+    for (let i = 3; i < d.length; i += 4) d[i] = 0
+    return
+  }
+  const w = { coverage: 0, kind: 0, moisture: 0, lift: 0 }
+  for (let z = 0; z < n; z++) {
+    const wz = -half + (z + 0.5) * cell
+    for (let x = 0; x < n; x++) {
+      const o = (z * n + x) * 4
+      sampleWeatherMap(weather, -half + (x + 0.5) * cell, wz, w)
+      d[o + 3] = bridgeAt(d[o + 1], d[o], w.coverage, w.moisture, w.lift, air)
+    }
+  }
+}
+
+/** What a place's weather becomes over `feed` of moist air (fogFeed): [coverage, kind, moisture], each 0 to 1. */
+export function fedWeather(coverage: number, kind: number, moisture: number, feed: number, out: [number, number, number] = [0, 0, 0]): [number, number, number] {
+  const f = clamp01(feed)
+  out[0] = clamp01(coverage + FEED_COVER * f)
+  out[1] = clamp01(kind * (1 - FEED_SHEET * f))
+  out[2] = clamp01(moisture + FEED_MOISTURE * f)
+  return out
+}
+
+/** Feed a freshly built weather map from the fog under it, in place. The lift channel is the ground's and is left alone. */
+export function feedWeatherFromFog(weather: WeatherMapData, fog: FogMap, air: number): void {
+  if (!(air > 0)) return
+  const n = weather.cells, d = weather.data, cell = weather.size / n, half = weather.size * 0.5
+  const at = { coast: 0, valley: 0, top: 0 }, fed: [number, number, number] = [0, 0, 0]
+  for (let z = 0; z < n; z++) {
+    const wz = -half + (z + 0.5) * cell
+    for (let x = 0; x < n; x++) {
+      sampleFogMap(fog, -half + (x + 0.5) * cell, wz, at)
+      const feed = fogFeed(at.valley, at.coast)
+      if (feed < 0.004) continue
+      const o = (z * n + x) * 4
+      fedWeather(d[o] / 255, d[o + 1] / 255, d[o + 2] / 255, feed, fed)
+      d[o] = Math.round(255 * fed[0]); d[o + 1] = Math.round(255 * fed[1]); d[o + 2] = Math.round(255 * fed[2])
+    }
+  }
+}
+
+/** Metres over which the rising mist thins to a third, for a cloud base `cloudBase` metres over the sea and a fog top `fogTop`. */
+export function bridgeReach(cloudBase: number, fogTop: number): number {
+  const gap = Number.isFinite(cloudBase - fogTop) ? cloudBase - fogTop : 0
+  return Math.max(BRIDGE_REACH_LEAST, BRIDGE_REACH * gap)
+}
+
+/** How much of the rising mist the hour shows, given the valley fog's own share of its dawn peak: it never drops under BRIDGE_DAY, because cloud keeps it. */
+export function bridgeHourShare(valleyShare: number): number {
+  return Math.max(BRIDGE_DAY, clamp01(valleyShare))
+}
+
+/** What the bridge needs of the two maps' owners. */
+export interface BridgeFog {
+  readonly map: FogMap | null
+  /** Upload the map again after its fourth channel changed. */
+  refreshMap(): void
+}
+export interface BridgeWeather {
+  readonly map: WeatherMapData
+  /** Counts builds: a new number means the bytes are the map as built, unfed. */
+  readonly version: number
+  /** Build the map again as the ground alone gives it. */
+  rebuild(): void
+  /** Upload the bytes again after they were changed in place. */
+  refresh(): void
+}
+
+/**
+ * Keeps the two maps in step. Call `update()` once a frame: it does nothing until a map was
+ * rebuilt or the preview changed, then it re-couples them (a few milliseconds, at world build or
+ * on the settings change, never in steady play).
+ */
+export function createFogCloudBridge(fog: BridgeFog, weather: BridgeWeather): { update(): void; readonly on: boolean } {
+  let seenFog: FogMap | null = null, seenVersion = -1, seenOn = false, seenAir = NaN
+  return {
+    get on() { return seenOn },
+    update() {
+      const on = postCloudFogBridge.value > 0, air = Math.max(0, atmosphereValue())
+      const map = fog.map
+      if (map === seenFog && weather.version === seenVersion && on === seenOn && (air > 0) === (seenAir > 0)) return
+      // Weather that was fed must be the ground's own again before it is read or fed a second time.
+      const wasFed = seenOn && seenAir > 0 && weather.version === seenVersion
+      if (wasFed) weather.rebuild()
+      if (map) {
+        // The mist reads the weather as built; then the weather takes the fog's moisture.
+        writeFogBridge(map, weather.map, air, on)
+        fog.refreshMap()
+        if (on && air > 0) { feedWeatherFromFog(weather.map, map, air); weather.refresh() }
+      }
+      seenFog = map; seenVersion = weather.version; seenOn = on; seenAir = air
+    },
+  }
+}

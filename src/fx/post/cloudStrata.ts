@@ -44,14 +44,14 @@ import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
 import {
-  BASE_DIP, BASE_LIFT, CIRRUS_FAR, CIRRUS_FLOOR, CIRRUS_NEAR, MID_FLOOR, MID_LEE, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, deckSlab, warpTiles,
+  BASE_DIP, BASE_LIFT, CIRRUS_FAR, CIRRUS_FLOOR, CIRRUS_NEAR, MID_FLOOR, MID_LEE, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles,
 } from './cloudColumns'
 import {
   ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudZenith, fullNightMoonShare,
 } from './cloudLook'
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
-  postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSunset, postCloudWeather, postClouds,
+  postCloudFogBridge, postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
 type N = any
@@ -210,6 +210,7 @@ export function cloudVolumeStrata(
     slabLow: 0, slabHigh: 1, spread: 0, breakup: 0, warp: 0, coupling: 0,
   }
   const lifts = [SUN_LIFT.low, SUN_LIFT.mid, SUN_LIFT.cirrus]
+  const extremes = { version: -1, revision: -1, spread: NaN, kind: NaN, weather: NaN, slab: [0, 1] as [number, number] }
   const shares = { sun: 0, moon: 0 }
   const rgb: [number, number, number] = [0, 0, 0], sunVec: [number, number, number] = [0, 1, 0]
   const refresh = (frame?: { renderId?: number }): typeof s => {
@@ -252,6 +253,17 @@ export function cloudVolumeStrata(
       s.breakup = Math.max(0, Math.min(1, postCloudBreakup.value))
       const slab = deckSlab(s.spread)
       s.slabLow = slab[0]; s.slabHigh = slab[1]
+      // Stage 3 (post.cloudFogBridge): the march covers only the heights this world's weather reaches.
+      // Worked out again only when the map, the spread or the deck's own kind changes.
+      const held = clouds.weatherMap
+      if (postCloudFogBridge.value > 0 && held) {
+        const wAmt = Math.max(0, Math.min(1, postCloudWeather.value))
+        if (extremes.version !== held.version || extremes.revision !== held.revision || extremes.spread !== s.spread || extremes.kind !== s.usualKind || extremes.weather !== wAmt) {
+          extremes.version = held.version; extremes.revision = held.revision; extremes.spread = s.spread; extremes.kind = s.usualKind; extremes.weather = wAmt
+          columnExtremes(held.map.data, s.spread, s.usualKind, wAmt, MOIST_TOP * wAmt, extremes.slab)
+        }
+        s.slabLow = extremes.slab[0]; s.slabHigh = extremes.slab[1]
+      }
       s.warp = warpTiles(tiles, s.breakup)
     }
     // The thin layers read the map too (their share by place), in either look.

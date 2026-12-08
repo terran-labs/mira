@@ -13,6 +13,7 @@ export interface SkyPreset {
   'sky.mieCoefficient': number
   'sky.mieDirectionalG': number
   'sky.nightBrightness': number
+  'sky.blueSunset': number
   [id: string]: ParamValue
 }
 
@@ -21,36 +22,46 @@ export const SKY_PRESETS = {
   'Mars day': {
     'sky.rayleighR': 24, 'sky.rayleighG': 15, 'sky.rayleighB': 5.5, 'sky.rayleigh': 1,
     'sky.turbidity': 6, 'sky.mieCoefficient': 0.012, 'sky.mieDirectionalG': 0.75,
-    'sky.nightBrightness': 1, 'weather.cloudCoverage': 0.15, 'weather.fogDensity': 0.0002,
+    'sky.nightBrightness': 1, 'sky.blueSunset': 0, 'weather.cloudCoverage': 0.15, 'weather.fogDensity': 0.0002,
     'sun.timeOfDay': 16.5,
   },
   /** Preetham's Earth wavelengths. */
   'Earthlike': {
     'sky.rayleighR': 5.8045, 'sky.rayleighG': 13.5629, 'sky.rayleighB': 30.2659, 'sky.rayleigh': 1,
     'sky.turbidity': 2, 'sky.mieCoefficient': 0.005, 'sky.mieDirectionalG': 0.8,
-    'sky.nightBrightness': 1, 'weather.cloudCoverage': 0.4, 'weather.fogDensity': 0.0002,
+    'sky.nightBrightness': 1, 'sky.blueSunset': 0, 'weather.cloudCoverage': 0.4, 'weather.fogDensity': 0.0002,
     'sun.timeOfDay': 11,
   },
   /** Green scattering haze with a magenta sunset: the Mire's warm, wet sky. */
   'Mire green': {
     'sky.rayleighR': 8, 'sky.rayleighG': 30, 'sky.rayleighB': 11, 'sky.rayleigh': 1.2,
     'sky.turbidity': 4, 'sky.mieCoefficient': 0.006, 'sky.mieDirectionalG': 0.8,
-    'sky.nightBrightness': 1.5, 'weather.cloudCoverage': 0.55, 'weather.fogDensity': 0.0003,
+    'sky.nightBrightness': 1.5, 'sky.blueSunset': 0, 'weather.cloudCoverage': 0.55, 'weather.fogDensity': 0.0003,
     'sun.timeOfDay': 15,
   },
   /** Red and blue scattering with little green, low sun. */
   'Violet dusk': {
     'sky.rayleighR': 20, 'sky.rayleighG': 6, 'sky.rayleighB': 34, 'sky.rayleigh': 1,
     'sky.turbidity': 3, 'sky.mieCoefficient': 0.008, 'sky.mieDirectionalG': 0.85,
-    'sky.nightBrightness': 2, 'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.00025,
+    'sky.nightBrightness': 2, 'sky.blueSunset': 0, 'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.00025,
     'sun.timeOfDay': 17.4,
   },
   /** Pale winter scattering with low hazy golden-blue sunlight. */
   'Glacial haze': {
     'sky.rayleighR': 6.0, 'sky.rayleighG': 13.8, 'sky.rayleighB': 33.0, 'sky.rayleigh': 1.05,
     'sky.turbidity': 5.2, 'sky.mieCoefficient': 0.011, 'sky.mieDirectionalG': 0.84,
-    'sky.nightBrightness': 1.4, 'weather.cloudCoverage': 0.25, 'weather.fogDensity': 0.00024,
+    'sky.nightBrightness': 1.4, 'sky.blueSunset': 0, 'weather.cloudCoverage': 0.25, 'weather.fogDensity': 0.00024,
     'sun.timeOfDay': 15.8,
+  },
+  /**
+   * Ares IV's sky (issue 449): thin air full of fine rust dust. Butterscotch by day, from red scattering
+   * and a strong forward haze, and an ice-blue glow round the low sun, which sky.blueSunset keeps cold.
+   */
+  'Mars blue': {
+    'sky.rayleighR': 26, 'sky.rayleighG': 15.5, 'sky.rayleighB': 6, 'sky.rayleigh': 0.85,
+    'sky.turbidity': 7, 'sky.mieCoefficient': 0.014, 'sky.mieDirectionalG': 0.78,
+    'sky.nightBrightness': 1.6, 'sky.blueSunset': 1, 'weather.cloudCoverage': 0.08, 'weather.fogDensity': 0.00018,
+    'sun.timeOfDay': 15.5,
   },
 } satisfies Record<string, SkyPreset>
 

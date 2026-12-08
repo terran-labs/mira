@@ -156,6 +156,8 @@ export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'C
  */
 export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0, betaDefault: 0.65, min: 0, max: 1, step: 0.05 })
 export const postCloudBreakup = defineParam<number>({ id: 'post.cloudBreakup', label: 'Cloud pattern breakup from orbit (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
+/** Issue 438, stage 3 (world-scoped: it lays out the weather everyone in a room shares). */
+export { postCloudFogBridge } from '../../../shared/previewParams'
 export const postCloudOutflow = defineParam<number>({ id: 'post.cloudOutflow', label: 'High cloud gathers round storms and peaks (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
 export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient occlusion radius (m)', group: g, scope: c, default: 1.5, min: 0.2, max: 6, step: 0.1 })
 export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05, deferred: true })

@@ -15,7 +15,11 @@ import { planetWeather } from './weather/planetWeather'
  *  - parent: a moon's planet, by recipe id. A moon circles its planet, not the sun, and
  *    shares its planet's distance from the sun; its own heat is then not used for its place.
  */
-export interface PlanetBody { size: number; heat: number; density?: number; parent?: string }
+export interface PlanetBody {
+  size: number; heat: number; density?: number; parent?: string
+  /** Small captured moons in its sky, none by default: fast, close and lumpy, not round (issue 449). */
+  moonlets?: number
+}
 export const ORDINARY_BODY: PlanetBody = { size: 1, heat: 0.5 }
 export interface PlanetRecipe {
   id: string
@@ -193,6 +197,31 @@ export const PLANETS: readonly PlanetRecipe[] = [
       'terrain.volcanoHeight': 140, 'terrain.volcanoRadius': 440, 'terrain.calderaSize': 90,
       'terrain.mesaHeight': 46, 'terrain.cragDensity': 0.3, 'terrain.spireHeight': 40,
       'terrain.duneHeight': 1, 'terrain.roughness': 0.35, 'terrain.treeCover': 0,
+    },
+  },
+  {
+    // Ares IV (issue 449): a small cold rust desert under thin dusty air. A broad shield volcano with a
+    // wide caldera, rift canyons between mesas, old craters softened by dust, frost on the heights, no
+    // open liquid anywhere. Gravity is 0.38 of the usual; the sunsets are blue.
+    id: 'ares', label: BIOME_NAMES[9], centre: 'A shield volcano with a caldera you could lose a city in',
+    blurb: 'Rust dust, rift canyons and old craters under a butterscotch sky, in 0.38 of the gravity. The sunsets are blue.',
+    // Cold and far out: past the temperate band, inside the ice. Two captured moonlets cross its sky.
+    swatch: [0xc77a44, 0x4a2c20], body: { size: 0.65, heat: 0.25, density: 3.93, moonlets: 2 },
+    values: {
+      ...planetWeather('ares'),
+      ...SKY_PRESETS['Mars blue'], 'sky.aurora': 0.2, 'sky.meteors': 1.4,
+      'world.gravity': 3.72, 'world.atmosphere': 0.32,
+      'terrain.kind': 0, 'terrain.look': 9, 'terrain.dry': 1, 'terrain.craters': 0.55,
+      'world.seaKind': 1, 'world.lavaAltitude': -80,
+      'terrain.landShare': 0.75,
+      'terrain.islandRadius': 800, 'terrain.coastWobble': 0.22,
+      // The shield: low for its width (the widest the terrain allows), with a caldera a quarter of its radius across.
+      'terrain.volcanoHeight': 300, 'terrain.volcanoRadius': 480, 'terrain.calderaSize': 120,
+      'terrain.mesaHeight': 130, 'terrain.cragDensity': 0.26, 'terrain.spireHeight': 0,
+      'terrain.duneHeight': 7, 'terrain.roughness': 0.42, 'terrain.treeCover': 0,
+      'terrain.groundCover': 0,
+      // Frost on the summit and the highest rims only.
+      'terrain.snowLine': 0.72,
     },
   },
 ]

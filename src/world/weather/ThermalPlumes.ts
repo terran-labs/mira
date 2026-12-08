@@ -31,7 +31,7 @@ export const thermalSparkle = defineParam({ ...P, id: 'weather.thermalSparkle', 
 export const thermalSparkleSize = defineParam({ ...P, id: 'weather.thermalSparkleSize', label: 'Thermal sparkles: size', default: 1, min: 0.3, max: 3, step: 0.05 })
 
 /** A sparkle's colour by biome (terrain.look): sunlit dust on the hot and dry worlds, ice on the cold ones. */
-const SPARKLE_TINT = [0xffc890, 0xffe2b0, 0xe6f1ff, 0xfff3dc, 0xd4e8ff, 0xffc4b8, 0xffd9a2, 0xe8eef8, 0xe8f6cf].map(hex => new THREE.Color(hex))
+const SPARKLE_TINT = [0xffc890, 0xffe2b0, 0xe6f1ff, 0xfff3dc, 0xd4e8ff, 0xffc4b8, 0xffd9a2, 0xe8eef8, 0xe8f6cf, 0xffcfa0].map(hex => new THREE.Color(hex))
 /** Over a hot spring the motes lean toward its steam. */
 const SPARKLE_STEAM = new THREE.Color(0xdff6f4)
 /** What every sparkle leans toward at night: a cool, faint glint. */

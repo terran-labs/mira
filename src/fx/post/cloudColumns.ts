@@ -71,6 +71,38 @@ export function deckSlab(spread: number): [number, number] {
   return [-BASE_DIP * s + 0, 1 + TOWER_RISE * s]
 }
 
+/** Room left over the highest top and under the lowest base the weather map holds, for what lies between its cells. */
+export const EXTREME_MARGIN = 0.03
+
+/**
+ * The slab this world's weather actually fills: the lowest base and highest top of any column
+ * the weather map holds, never outside deckSlab's. A world with no towers has nothing over its
+ * cumulus, and the march need not step through that air (issue 438, stage 3).
+ *
+ * `data` is the weather map's bytes (cover, kind, moisture, lift per cell). `usualKind` and
+ * `weather` are the deck's: the kind it draws with the weather map's share at 0, and that share.
+ * A column's top rises with its kind and its moisture, and its base is lowest at a cell's corner,
+ * so the cells bound what the shader's bilinear read can give; the margin covers the rest.
+ */
+export function columnExtremes(data: ArrayLike<number>, spread: number, usualKind: number, weather: number, moistTop = MOIST_TOP * weather, out: [number, number] = [0, 1]): [number, number] {
+  const slab = deckSlab(spread), w = clamp01(weather), span: ColumnSpan = { base: 0, top: 0, rise: 0 }
+  let low = Infinity, high = -Infinity
+  // Kind and moisture are bytes: 65,536 pairs at most. Seen pairs are skipped.
+  const seen = new Uint8Array(65536)
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    const key = (data[i + 1] << 8) | data[i + 2]
+    if (seen[key]) continue
+    seen[key] = 1
+    columnSpan(usualKind + (data[i + 1] / 255 - usualKind) * w, data[i + 2] / 255, spread, moistTop, span)
+    if (span.base < low) low = span.base
+    if (span.top > high) high = span.top
+  }
+  if (!(high > low)) { out[0] = slab[0]; out[1] = slab[1]; return out }
+  out[0] = Math.max(slab[0], low - EXTREME_MARGIN) + 0
+  out[1] = Math.min(slab[1], high + EXTREME_MARGIN)
+  return out
+}
+
 /** The most the grid of noise tiles is sheared by the warp: metres across per metre along. */
 export const WARP_SHEAR = 0.28
 /** The warp never moves a place by more than this many tiles. */
