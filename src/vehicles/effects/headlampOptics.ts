@@ -529,7 +529,9 @@ export class HeadlampBatch {
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
     }
     this.housing.receiveShadow = this.pods.receiveShadow = true
-    this.detach = attachWaterHalf(this.glare, this.glareBeyond, GLARE_ORDER)
+    // Each glare picks its half by its lamp (glareAt), so the far half draws only while a lamp
+    // glaring in the last frame drawn is past the sea from the camera's side.
+    this.detach = attachWaterHalf(this.glare, this.glareBeyond, GLARE_ORDER, undefined, { read: out => this.glareHeights(out) })
     this.glareBeyond.count = 0
     this.housingQuat = this.housing.geometry.getAttribute('lampQuat') as T.InstancedBufferAttribute
     this.housingAim = this.housing.geometry.getAttribute('lampAim') as T.InstancedBufferAttribute
@@ -542,6 +544,21 @@ export class HeadlampBatch {
     this.housingAttrs = [this.housingQuat, this.housingAim, this.housingLight]
     this.podAttrs = [this.podQuat, this.podAim, this.podLight]
     this.glareAttrs = [this.glareLightAttr, this.glareAtAttr]
+  }
+
+  /** The heights of the lamps that glared in the last frame drawn. */
+  private glareHeights(out: { min: number; max: number; empty: boolean }): boolean {
+    const at = this.glareAtAttr.array as Float32Array, n = this.drawn.glares
+    let lo = Infinity, hi = -Infinity
+    for (let i = 0; i < n; i++) {
+      const y = at[i * 3 + 1]
+      if (!Number.isFinite(y)) return false
+      if (y < lo) lo = y
+      if (y > hi) hi = y
+    }
+    out.empty = !(lo <= hi)
+    out.min = lo; out.max = hi
+    return true
   }
 
   /** The draws to put in the scene; the glare's far half hangs from its near half. */

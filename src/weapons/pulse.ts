@@ -10,6 +10,7 @@ import { vehicleNightAmount } from '../vehicles/skins/nightReadability'
 import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
+import { readInstancedHeights } from '../world/water/heightEnvelope'
 import { sharedLook, warmGear } from './warm'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -130,7 +131,11 @@ export class RingEdges {
     for (let i = 0; i < EDGE_SLOTS; i++) this.mesh.setMatrixAt(i, this.hidden)
     this.beyond = new THREE.InstancedMesh(geometry, makeMat('far'), EDGE_SLOTS)
     this.beyond.instanceMatrix = this.mesh.instanceMatrix
-    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 3)
+    // The far half draws only while a ring reaches past the sea from the camera's side: the
+    // edge is chosen per fragment by unbent world position, inside each ring's quad.
+    this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 3, undefined, {
+      read: out => readInstancedHeights(this.mesh, this.prevHigh, out),
+    })
     game.scene.add(this.mesh)
     // The gear warm-up draws this batch, empty or not, while it is armed (warm.ts exposeBatch).
     // A frame counter of its own here used to drain only in commit, which no owner calls while

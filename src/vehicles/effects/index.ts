@@ -9,7 +9,8 @@ import {HeadlampBatch,headlampMounts,headlampOptics,type HeadlampMount} from './
 import { fishLamp } from '../../world/water/fishLamp'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
-import {mayHaveWaterSplit} from '../../world/water/sideOfSurface'
+import {farHalfWanted,mayHaveWaterSplit} from '../../world/water/sideOfSurface'
+import {readInstancedHeights} from '../../world/water/heightEnvelope'
 import {hazeNow} from '../../world/weather/fog'
 import {activeFogBanks} from '../../world/weather/fogBanks'
 /** The beam's colour (the spot lights', effects/index.ts). */
@@ -224,6 +225,8 @@ class EffectWorld implements System {
       const lampWater=this.cones.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
       if(lampWater){lampWater.clearUpdateRanges();lampWater.addUpdateRange(0,n*lampWater.itemSize);lampWater.needsUpdate=true}
   }
+  /** The heights the beams written last frame span, for their far half (sideOfSurface.ts farHalfWanted). */
+  private readonly coneExtent={read:(out:{min:number;max:number;empty:boolean})=>readInstancedHeights(this.cones,this.cones.count,out)}
   /** Both cone halves draw the same number of instances. */
   setConeCount(n:number){this.cones.count=this.conesBeyond.count=n}
   /** Other vehicles' headlights on the ground (pools.ts): one mesh, laid each frame in update. */
@@ -363,7 +366,9 @@ class EffectWorld implements System {
     const poolsOn=this.pools.drawn>0
     const waterSplit=(conesOn||poolsOn)?mayHaveWaterSplit():false
     this.cones.visible=conesOn
-    this.conesBeyond.visible=conesOn && waterSplit
+    // The far half of the beams draws only while a beam drawn last frame reaches past the sea from
+    // the camera's side (each fragment picks its half by unbent world position, inside its cone).
+    this.conesBeyond.visible=conesOn && waterSplit && farHalfWanted(this.coneExtent)
     this.pools.mesh.visible=poolsOn
     this.pools.beyond.visible=poolsOn && waterSplit
     this.stats.pools=this.pools.drawn

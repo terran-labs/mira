@@ -11,8 +11,8 @@ vi.mock('../../src/world/water/liquidWaves', async importOriginal => {
   const original = await importOriginal<typeof import('../../src/world/water/liquidWaves')>()
   return { ...original, liquidWaves: () => ({ components: swell.amplitudes.map(amplitude => ({ kx: 0, kz: 0, phase: 0, amplitude })) }) }
 })
-const { attachWaterHalf, holdWaterHalves, resetWaterSplitSurface, setWaterSplitSurface, syncWaterHalves } = await import('../../src/world/water/sideOfSurface')
-const { HeightEnvelope } = await import('../../src/world/water/heightEnvelope')
+const { attachWaterHalf, farHalfWanted, holdWaterHalves, resetWaterSplitSurface, setWaterSplitSurface, syncWaterHalves } = await import('../../src/world/water/sideOfSurface')
+const { HeightEnvelope, readInstancedHeights } = await import('../../src/world/water/heightEnvelope')
 
 const clock = { value: 0 }
 function batch() {
@@ -89,5 +89,36 @@ describe('far-side clones of world-space batches', () => {
       swell.amplitudes = [3, 3] // a 6 m swell: the surface can rise to 6 m, the margin is 7 m
       syncWaterHalves(40); expect(beyond.visible).toBe(true)
     } finally { detach() }
+  })
+})
+
+describe('instanced batches', () => {
+  it('bounds each written instance by its geometry and skips slots hidden by a zero matrix', () => {
+    // A 2 m quad in the xy plane: a ring edge.
+    const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial(), 3)
+    const out = { min: 0, max: 0, empty: false }
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0)
+    for (let i = 0; i < 3; i++) mesh.setMatrixAt(i, hidden)
+    expect(readInstancedHeights(mesh, 3, out)).toBe(true)
+    expect(out.empty).toBe(true)
+    // Stood up 3x at 20 m: its corners reach 17 to 23 m; one lying flat at 40 m.
+    mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(5, 20, 0).multiply(new THREE.Matrix4().makeScale(3, 3, 3)))
+    mesh.setMatrixAt(2, new THREE.Matrix4().makeTranslation(0, 40, 0).multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2)))
+    readInstancedHeights(mesh, 3, out)
+    expect(out.min).toBeCloseTo(17); expect(out.max).toBeCloseTo(40)
+    mesh.setMatrixAt(1, new THREE.Matrix4().makeTranslation(0, NaN, 0))
+    expect(readInstancedHeights(mesh, 3, out)).toBe(false)
+  })
+
+  it('tells an owner-managed clone (the headlight cones) when to draw, from the last live sync', () => {
+    const at = { min: 20, max: 30 }
+    const extent = { read: (out: { min: number; max: number; empty: boolean }) => { out.min = at.min; out.max = at.max; return true } }
+    setWaterSplitSurface(true, 0, true)
+    syncWaterHalves(); expect(farHalfWanted(extent)).toBe(true) // covered precompile: everything
+    syncWaterHalves(40); expect(farHalfWanted(extent)).toBe(false)
+    at.min = -5; expect(farHalfWanted(extent)).toBe(true) // a beam reaching down into the sea
+    at.min = 20; syncWaterHalves(-20); expect(farHalfWanted(extent)).toBe(true) // the camera dived
+    syncWaterHalves(1); expect(farHalfWanted(extent)).toBe(true) // the camera in the surface band
+    holdWaterHalves(true); syncWaterHalves(40); expect(farHalfWanted(extent)).toBe(true)
   })
 })

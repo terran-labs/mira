@@ -61,3 +61,33 @@ export class HeightEnvelope {
     return { read: out => this.read(clock.value, out) }
   }
 }
+
+/**
+ * Into `out`, the heights reached by the bounding box of `mesh`'s geometry under its first
+ * `count` instance matrices, for a batch placed at the world origin whose far half is chosen by
+ * unbent world position (a round world bends in view space: curve.ts applyCurve). A slot hidden by
+ * a zero matrix is skipped: it would otherwise pull the range to the origin's height. False
+ * (unknown) when a matrix holds a non-finite number.
+ */
+export function readInstancedHeights(mesh: { geometry: { boundingBox: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null; computeBoundingBox(): void }; instanceMatrix: { array: ArrayLike<number> } }, count: number, out: { min: number; max: number; empty: boolean }): boolean {
+  const g = mesh.geometry
+  if (!g.boundingBox) g.computeBoundingBox()
+  const b = g.boundingBox!
+  const cx = (b.min.x + b.max.x) * 0.5, cy = (b.min.y + b.max.y) * 0.5, cz = (b.min.z + b.max.z) * 0.5
+  const hx = (b.max.x - b.min.x) * 0.5, hy = (b.max.y - b.min.y) * 0.5, hz = (b.max.z - b.min.z) * 0.5
+  const m = mesh.instanceMatrix.array
+  let lo = Infinity, hi = -Infinity
+  for (let i = 0; i < count; i++) {
+    const o = i * 16
+    const e1 = m[o + 1], e5 = m[o + 5], e9 = m[o + 9]
+    if (m[o] === 0 && e1 === 0 && m[o + 2] === 0 && m[o + 4] === 0 && e5 === 0 && m[o + 6] === 0 && m[o + 8] === 0 && e9 === 0 && m[o + 10] === 0) continue
+    const y = e1 * cx + e5 * cy + e9 * cz + m[o + 13]
+    const r = Math.abs(e1) * hx + Math.abs(e5) * hy + Math.abs(e9) * hz
+    if (!Number.isFinite(y) || !Number.isFinite(r)) return false
+    if (y - r < lo) lo = y - r
+    if (y + r > hi) hi = y + r
+  }
+  out.empty = !(lo <= hi)
+  out.min = lo; out.max = hi
+  return true
+}
