@@ -21,7 +21,8 @@ import { vehicleDecoration } from '../skins/decoration'
 import { detailLevel, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
 import type { WheelSpec } from '../MiraBuggy'
 import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type PlumeShape, type PlumeWater, type ThrusterLook } from '../jetgen/JetPlume'
-import { CYBER_CONFIG } from './params'
+import { params } from '../../../shared/params'
+import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_SHAPE, type CyberShape, type Station } from './shape'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 
@@ -199,6 +200,10 @@ function buildFallbackBody(
   return { group, owned }
 }
 
+/** Base raw brushed 30X cold-rolled stainless steel and dark slatted vault colours. */
+const RAW_STAINLESS = new T.Color(0xc8cfd6)
+const RAW_TONNEAU = new T.Color(0x282d34)
+
 /** Cloned wheel or track pod animation handles mounted from GLB or fallback geometry. */
 interface GlbWheelHandle {
   readonly root: T.Group
@@ -270,6 +275,11 @@ export class CyberSkin implements BuggySkin {
   private detail: 0 | 1 | 2 = 0
   private lastHead: boolean | null = null
   private lastTail = -1
+  private readonly lastBodyColor = RAW_STAINLESS.clone()
+  private hasBodyColor = false
+  private readonly unlistenWrap = params.onChange(id => {
+    if (id === cyberWrapTint.def.id && this.hasBodyColor) this.applyStainlessWrap()
+  })
   private disposed = false
 
   constructor(private readonly layout: readonly WheelSpec[], shape: CyberShape = CYBER_SHAPE, config = 0) {
@@ -608,8 +618,16 @@ export class CyberSkin implements BuggySkin {
 
   setWings(): void {}
 
+  private applyStainlessWrap(): void {
+    const t = Math.max(0, Math.min(1, cyberWrapTint.value))
+    this.steel.color.copy(RAW_STAINLESS).lerp(this.lastBodyColor, t)
+    this.paint.color.copy(RAW_TONNEAU).lerp(this.lastBodyColor, t * 0.65)
+  }
+
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
-    this.paint.color.set(body)
+    this.lastBodyColor.set(body)
+    this.hasBodyColor = true
+    this.applyStainlessWrap()
     this.accent.color.set(accent)
   }
 
@@ -665,6 +683,7 @@ export class CyberSkin implements BuggySkin {
 
   dispose(): void {
     this.disposed = true
+    this.unlistenWrap()
     this.clearGeometry()
     this.plume?.dispose()
     this.plume = null

@@ -215,6 +215,25 @@ describe('the Cyber truck\'s generated body', () => {
     skin.dispose()
   })
 
+  it('defaults to raw brushed stainless steel and applies a subtle wrap tint from body color plus accent color on calipers', () => {
+    const skin = new CyberSkin(CYBER_WHEELS)
+    const steel = skin.mapGlbMaterial('CyberSteel')
+    const accent = skin.mapGlbMaterial('CyberAccent')
+    const rawR = steel.color.r, rawB = steel.color.b
+    expect(rawR).toBeGreaterThan(0.5)
+    expect(rawB).toBeGreaterThan(0.5)
+    skin.setColors(0x1040c8, 0xff2200)
+    // Subtle anodized wrap tint shifts steel toward body blue while staying bright metallic steel.
+    expect(steel.color.b).toBeGreaterThan(steel.color.r)
+    expect(steel.color.r).toBeGreaterThan(0.15)
+    expect(accent.color.r).toBeGreaterThan(0.8)
+    // Live registry toggle to 0 restores pure raw stainless immediately.
+    params.set('cyber.wrapTint', 0)
+    expect(steel.color.r).toBeCloseTo(rawR, 4)
+    expect(steel.color.b).toBeCloseTo(rawB, 4)
+    skin.dispose()
+  })
+
   it.each([
     ['Baja Knobby', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby],
     ['Tracks', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks],

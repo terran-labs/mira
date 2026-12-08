@@ -107,3 +107,12 @@ export const cyberWaterSteer = defineParam({
   id: 'cyber.waterSteer', label: 'Boat water steering', group: 'Cyber', scope: 'world',
   default: 1.15, min: 0.2, max: 2.5, step: 0.05,
 })
+
+/**
+ * Satin/anodized metallic wrap tint over Cyber's raw brushed 30X stainless steel exoskeleton
+ * (0 = raw brushed stainless silver, 0.32 = subtle anodized wrap tint from player Body Color).
+ */
+export const cyberWrapTint = defineParam({
+  id: 'cyber.wrapTint', label: 'Stainless wrap tint', group: 'Cyber', scope: 'client',
+  default: 0.32, min: 0, max: 1, step: 0.05,
+})
