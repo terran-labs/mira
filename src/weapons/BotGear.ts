@@ -4,7 +4,8 @@ import type { CordWire, YoinkWire } from '../../shared/protocol'
 import type { Game } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { BotGearAction, BotGearOption } from '../bots/gear'
-import { Bungee, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, type BungeeHooks } from './bungee/Bungee'
+import { Bungee, type BungeeHooks } from './bungee/Bungee'
+import { noseWorld } from './nose'
 import { Yoink, type YoinkHooks } from './yoink/Yoink'
 import { BigRed } from './BigRed'
 import { muzzleWorld } from './cockpit'
@@ -100,7 +101,8 @@ export class BotGear {
     const to = target.body.translation()
     const bungee = this.selected === 'bungee'
     // The gear leaves the cockpit (weapons/cockpit.ts); the old fixed muzzle only without one.
-    const from = muzzleWorld(this.vehicle.body, this.aimFromScratch, bungee ? BUNGEE_MUZZLE_UP : 0.4, bungee ? BUNGEE_MUZZLE_AHEAD : 2.4)
+    // The Grapple leaves the nose tip (issue 452, weapons/nose.ts): a bot aims from where its hook will start.
+    const from = bungee ? noseWorld(this.vehicle, this.aimFromScratch) : muzzleWorld(this.vehicle.body, this.aimFromScratch, 0.4, 2.4)
     const size = this.hooks.wrapSize()
     let dx = to.x - from.x
     const dy = to.y + this.aimUp - from.y

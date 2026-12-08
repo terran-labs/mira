@@ -84,9 +84,10 @@ export function castAim(game: Game, from: THREE.Vector3, dir: THREE.Vector3, ran
  * in metres in the vehicle's frame, only for a body with no cockpit registered.
  * `lift` tilts the straight-ahead aim upward, radians, for gear that likes to reach high.
  */
-export function aimFrom(game: Game, body: RAPIER.RigidBody, range: number, up = 0.4, ahead = 2.4, lift = 0, cameraAim = true): Aim {
+export function aimFrom(game: Game, body: RAPIER.RigidBody, range: number, up = 0.4, ahead = 2.4, lift = 0, cameraAim = true, origin?: THREE.Vector3): Aim {
   // The middle of the cockpit (weapons/cockpit.ts); `up` and `ahead` only for a body without one.
-  const o = muzzleWorld(body, new THREE.Vector3(), up, ahead)
+  // `origin`, if given, is where this gear leaves from instead (the Energy Grapple's nose tip, weapons/nose.ts).
+  const o = origin ? origin.clone() : muzzleWorld(body, new THREE.Vector3(), up, ahead)
   if (cameraAim && cursorAims(game)) {
     const cam = game.camera
     cam.getWorldPosition(_from)
