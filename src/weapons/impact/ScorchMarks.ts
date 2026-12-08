@@ -51,14 +51,24 @@ export class ScorchMarks {
     const s: N = attribute('scorchState', 'vec4') // birth, life, seed, darkness
     const age: N = this.clock.sub(s.x).toVar(), life: N = s.y.max(0.1).toVar()
     const liveBool: N = age.greaterThanEqual(0).and(age.lessThan(life)).toVar()
-    const live: N = liveBool.select(float(1), float(0)).toVar()
     // Guard heat exp() behind live && age < 1.8 s (exp(-12) < 6.2e-6) and guard view length sqrt behind live.
     const heat: N = Fn(() => {
       const h = float(0).toVar()
       If(liveBool.and(age.lessThan(1.8)), () => { h.assign(exp(age.mul(-1 / 0.15))) })
       return h
     })()
-    const fade: N = float(1).sub(smoothstep(life.mul(0.55), life, age)).mul(hermite(age, 0, 12.5)).mul(s.w).mul(live)
+    const fade: N = Fn(() => {
+      const f = float(0).toVar()
+      // Skip smoothstep division and rise Hermite on expired scorch ring slots.
+      If(liveBool, () => {
+        const lifeStart = life.mul(0.55).toVar()
+        const env = float(1).toVar()
+        If(age.lessThan(0.08), () => { env.mulAssign(hermite(age, 0, 12.5)) })
+        If(age.greaterThan(lifeStart), () => { env.mulAssign(float(1).sub(smoothstep(lifeStart, life, age))) })
+        f.assign(env.mul(s.w))
+      })
+      return f
+    })()
     const dark: N = uniform(impactScorchDark.value).onFrameUpdate(() => impactScorchDark.value)
     const closeGrain: N = Fn(() => {
       const f = float(0).toVar()
@@ -96,9 +106,12 @@ export class ScorchMarks {
             const soft: N = invHermite(r, edge.add(0.04), 1 / 0.34).toVar()
             const patchy: N = hermite(fine.mul(0.7).add(coarse.mul(0.5)), -0.55, 1 / 1.2).mul(0.75).add(0.25).toVar()
             const inside: N = float(0).toVar()
-            // Skip smoothstep(0, edge, r) division on outer half of scorch quad where soft == 0.
+            // Skip smoothstep(0, edge, r) division on outer half of scorch quad where soft == 0 or r >= edge.
             If(soft.greaterThan(0.001), () => {
-              const core: N = float(1).sub(smoothstep(0, edge, r).mul(0.45))
+              const core = float(0.55).toVar()
+              If(r.lessThan(edge), () => {
+                core.assign(float(1).sub(smoothstep(0, edge, r).mul(0.45)))
+              })
               inside.assign(soft.mul(patchy).mul(core))
             })
             const rim: N = float(0).toVar()
@@ -113,7 +126,14 @@ export class ScorchMarks {
             If(vScorch.y.greaterThan(0.001).and(r.greaterThan(edge.sub(0.1))).and(r.lessThan(edge.add(0.5))), () => {
               const rSin: N = a.mul(6.5).add(seed.mul(20)).sin().abs().toVar()
               const r2: N = rSin.mul(rSin).toVar(), r4: N = r2.mul(r2).toVar(), r8: N = r4.mul(r4).toVar(), r16: N = r8.mul(r8)
-              rays.assign(r16.mul(invHermite(r, edge.add(0.5), 2)).mul(hermite(r, edge.sub(0.1), 10)))
+              // Rise [edge - 0.1, edge] and fall [edge, edge + 0.5] meet at edge without overlapping.
+              const rayEnv = float(0).toVar()
+              If(r.lessThan(edge), () => {
+                rayEnv.assign(hermite(r, edge.sub(0.1), 10))
+              }).Else(() => {
+                rayEnv.assign(invHermite(r, edge.add(0.5), 2))
+              })
+              rays.assign(r16.mul(rayEnv))
             })
             const col: N = vGlow.mul(vScorch.x.mul(rim.mul(2.4))).mul(hw)
             const op: N = inside.max(rays.mul(0.4).mul(patchy)).mul(vScorch.y).mul(hw)
