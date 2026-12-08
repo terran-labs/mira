@@ -282,7 +282,8 @@ export class SunkenStructures implements System {
     const vSunkenSite = modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract().toVarying('vSunkenSite')
     mat.emissiveNode = Fn(() => {
       const out = vec3(0, 0, 0).toVar()
-      If(this.glowScale.greaterThan(0.001), () => {
+      // Skip conduitGlow entirely on non-inlay stone (~90% of sunken structure pixels have surf.x == 0).
+      If(this.glowScale.greaterThan(0.001).and(surf.x.greaterThan(0.001)), () => {
         const conduit = conduitGlow({
           color: attribute('color', 'vec3').mul(mottle.add(1)),
           mask: surf.x,
@@ -312,10 +313,12 @@ export class SunkenStructures implements System {
       If(vBeamScale.greaterThan(0.001), () => {
         const p = uv().toVar()
         const uEdge = invHermite(p.x.sub(0.5).abs(), 0, 2)
-        const vTop = invHermite(p.y, 0.18, 1 / 0.82)
+        const vTop = float(1).toVar()
+        If(p.y.greaterThan(0.18), () => { vTop.assign(invHermite(p.y, 0.18, 1 / 0.82)) })
         const uvMask = uEdge.mul(vTop).toVar()
         If(uvMask.greaterThan(0.001), () => {
-          const vBottom = hermite(p.y, 0, 12.5)
+          const vBottom = float(1).toVar()
+          If(p.y.lessThan(0.08), () => { vBottom.assign(hermite(p.y, 0, 12.5)) })
           const beamPulse = sin(this.clock.mul(1.25).sub(p.y.mul(2.4))).mul(0.16).add(0.84)
           out.assign(uvMask.pow(1.4).mul(vBottom).mul(beamPulse).mul(vBeamScale))
         })
@@ -346,7 +349,8 @@ export class SunkenStructures implements System {
       const r2 = disc.dot(disc).toVar()
       If(r2.lessThan(1.0).and(vAuraFade.greaterThan(0.001)).and(auraGain.greaterThan(0.001)), () => {
         const r = r2.sqrt().toVar()
-        const within = invHermite(r, 0.35, 1 / 0.65).toVar()
+        const within = float(1).toVar()
+        If(r.greaterThan(0.35), () => { within.assign(invHermite(r, 0.35, 1 / 0.65)) })
         const m = within.mul(vAuraFade).toVar()
         If(m.greaterThan(0.001), () => {
           const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(r.mul(1.1)).toVar()
