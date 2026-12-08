@@ -1,0 +1,137 @@
+/**
+ * Two looks the land's materials share, each a preview with no texture behind it.
+ *
+ * Wet shores (issue 429, terrain.wetShores). A beach ran dry and chalky straight into the
+ * waterline. Sand and rock just above the water are wet: darker and richer (water fills the
+ * pores, so less light comes back out) and glossy. A band up to WET_REACH metres above the sea,
+ * its top edge ragged by the ground's own noise, fades from wet at the water to dry. Sea water
+ * only: a lava shore, a frozen sea and dry land are left alone.
+ *
+ * Light through thin things (issue 430, terrain.subsurfaceLook). Grass already glows with the
+ * sun behind it (vegBlend.ts PlantLighting). Tree canopies beside it were opaque, and snow and
+ * sea ice took no light past the terminator. SubsurfaceLighting is the standard lighting plus,
+ * for each direct light: a wrap, so the surface is lit a little way past where its normal
+ * turns from the light, and a glow when the light is behind it. For leaves the glow comes
+ * through whatever the normal; for snow and ice only near grazing, where light skims in under
+ * the surface. Shadows are already in a light's colour, so nothing in shade glows.
+ *
+ * Plain numbers first (the tests hold them), then the same sums as shader nodes.
+ */
+import * as THREE from 'three/webgpu'
+import { Fn, If, diffuseColor, float, normalView, positionViewDirection, renderGroup, uniform, vec3 } from 'three/tsl'
+import { terrainSubsurfaceLook, terrainWetShores } from '../../../shared/previewParams'
+
+type N = any // TSL node
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
+const ease = (lo: number, hi: number, x: number) => { const t = clamp01((x - lo) / (hi - lo)); return t * t * (3 - 2 * t) }
+
+// Wet shores -------------------------------------------------------------------------------------
+
+/** The highest the wet band reaches above the sea, metres, and the least, where the ground's noise is lowest. */
+export const WET_REACH = 0.9, WET_REACH_LEAST = 0.4
+/** The share of the band, from the water up, that is fully wet. */
+export const WET_FULL_SHARE = 0.35
+/** Below this depth the bed is under water, and the water's own look takes over: the band fades out from WET_UNDER_FROM down to WET_UNDER_GONE. */
+export const WET_UNDER_FROM = -0.1, WET_UNDER_GONE = -0.5
+/** Wet ground's colour: each channel to this power, times this. Darker and more saturated, never grey. */
+export const WET_POWER = 1.45, WET_GAIN = 0.62
+/** Wet ground's roughness, by the ground's noise: a sheen, not a mirror. */
+export const WET_ROUGHNESS: readonly [number, number] = [0.12, 0.22]
+
+/** How wet the ground is `height` metres above the sea where the ground's noise is `noise` (-1 to 1): 0 dry to 1 wet. */
+export function shoreWetness(height: number, noise: number): number {
+  if (!Number.isFinite(height + noise)) return 0
+  const top = WET_REACH_LEAST + (WET_REACH - WET_REACH_LEAST) * clamp01(noise * 0.5 + 0.5)
+  return (1 - ease(top * WET_FULL_SHARE, top, height)) * ease(WET_UNDER_GONE, WET_UNDER_FROM, height)
+}
+/** One channel of the ground's colour at a wetness. */
+export function wetColour(channel: number, wet: number): number {
+  const c = Math.max(0, channel)
+  return c + (Math.pow(c, WET_POWER) * WET_GAIN - c) * clamp01(wet)
+}
+/** The ground's roughness at a wetness, where the ground's noise is `noise`. */
+export function wetRoughness(roughness: number, wet: number, noise: number): number {
+  const target = WET_ROUGHNESS[0] + (WET_ROUGHNESS[1] - WET_ROUGHNESS[0]) * clamp01(noise * 0.5 + 0.5)
+  return roughness + (target - roughness) * clamp01(wet)
+}
+/** Whether the band is drawn at all: the setting on, a water sea (not lava, not frozen). */
+export const wetShoresActive = (setting: number, lava: boolean, frozen: boolean): boolean => setting > 0.5 && !lava && !frozen
+
+// Light through thin things --------------------------------------------------------------------
+
+/** How far past its normal's turn a thin surface is still lit (the grass's own figure, vegBlend.ts TIP_WRAP). */
+export const SUBSURFACE_WRAP = 0.6
+/** The wrap's and the glow's strength, as multiples of the light times the surface's colour over pi. */
+export const SUBSURFACE_WRAP_GAIN = 0.55, SUBSURFACE_GLOW_GAIN = 0.9
+/** What the light takes on coming through: leaves warm it to gold-green, snow and ice cool it to pale cyan. */
+export const LEAF_TINT: readonly [number, number, number] = [1.12, 1.0, 0.5]
+export const SNOW_TINT: readonly [number, number, number] = [0.8, 0.97, 1.12]
+/** How much of the look each surface takes: a canopy all of it, snow and sea ice a share. */
+export const CANOPY_SHARE = 1, SNOW_SHARE = 0.45, ICE_SHARE = 0.55
+/** Snow and ice glow only where the light skims the surface: gone once the surface faces this far from it (as a cosine). */
+export const GRAZE_REACH = 0.25
+/** A tree's vertex is foliage by how much greener than red it is: bark and char are 0, every leaf colour 1. */
+export const CANOPY_GREEN = 24
+
+/** A tree vertex's share of canopy from its colour (linear red and green). */
+export const canopyWeight = (red: number, green: number): number => clamp01((green - red) * CANOPY_GREEN)
+
+/**
+ * What the look adds to one light's diffuse term, as a multiple of the light times the
+ * surface's colour over pi, per channel. `weight` is the surface's share (0 none), `nDotL` the
+ * cosine between its normal and the light, `lightBehind` how far the light is behind it from
+ * the camera (0 to 1). `grazing` is snow and ice: the glow only near the light's skim.
+ */
+export function subsurfaceLight(weight: number, nDotL: number, lightBehind: number, tint: readonly [number, number, number], grazing: boolean, strength = 1): [number, number, number] {
+  const w = clamp01(weight) * clamp01(strength)
+  if (!(w > 0) || !Number.isFinite(nDotL + lightBehind)) return [0, 0, 0]
+  const wrap = clamp01((nDotL + SUBSURFACE_WRAP) / (1 + SUBSURFACE_WRAP)) - clamp01(nDotL)
+  const b = clamp01(lightBehind)
+  const skim = grazing ? clamp01(nDotL / GRAZE_REACH + 1) : 1
+  const glow = b * b * b * SUBSURFACE_GLOW_GAIN * skim
+  return [w * (wrap * SUBSURFACE_WRAP_GAIN + glow * tint[0]), w * (wrap * SUBSURFACE_WRAP_GAIN + glow * tint[1]), w * (wrap * SUBSURFACE_WRAP_GAIN + glow * tint[2])]
+}
+
+// Shader nodes -----------------------------------------------------------------------------------
+
+/** 1 while terrain.subsurfaceLook is on. */
+export const subsurfaceU: N = (uniform(0) as N).setGroup(renderGroup).onRenderUpdate(() => (terrainSubsurfaceLook.value > 0.5 ? 1 : 0))
+/** The setting for the wet band, before the world's own conditions (a material adds lava and frozen seas). */
+export const wetShoresSetting = (): number => terrainWetShores.value
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type DirectInput = any
+
+/** The standard lighting plus the look above. `weight` is the surface's share as a node. */
+export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
+  constructor(private readonly weight: N, private readonly tint: readonly [number, number, number], private readonly grazing: boolean) { super() }
+
+  override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
+    super.direct(input, builder)
+    const { lightDirection, lightColor, reflectedLight } = input
+    const weight = this.weight, tint = this.tint, grazing = this.grazing
+    const extra = Fn(() => {
+      const out = vec3(0).toVar()
+      // One uniform skips all of it while the preview is off: nothing is added to the light.
+      If(subsurfaceU.greaterThan(0.5), () => {
+        const w = weight.clamp().toVar()
+        If(w.greaterThan(0.001), () => {
+          const nl = normalView.dot(lightDirection).toVar()
+          const wrap = nl.add(SUBSURFACE_WRAP).mul(1 / (1 + SUBSURFACE_WRAP)).clamp().sub(nl.clamp())
+          const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()
+          const through = behind.mul(behind).mul(behind).mul(grazing ? nl.mul(1 / GRAZE_REACH).add(1).clamp() : float(1))
+          out.assign(lightColor.mul(diffuseColor.rgb).mul(w)
+            .mul(vec3(wrap.mul(SUBSURFACE_WRAP_GAIN / Math.PI)).add(vec3(tint[0], tint[1], tint[2]).mul(through.mul(SUBSURFACE_GLOW_GAIN / Math.PI)))))
+        })
+      })
+      return out
+    })()
+    reflectedLight.directDiffuse.addAssign(extra)
+  }
+}
+
+/** Give a material the lighting above. Call before its first build. */
+export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean): void {
+  material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing)
+}

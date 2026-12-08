@@ -77,7 +77,7 @@ function vehicleGlow(vehicle:T.Object3D):Node<'vec3'> {
 const owners=new WeakMap<T.Object3D,T.Object3D|null>()
 let lastOwnerObj:T.Object3D|null=null
 let lastOwnerVal:T.Object3D|null=null
-const ownerOf=(object:T.Object3D|undefined|null):T.Object3D|null=>{
+export const drawOwner=(object:T.Object3D|undefined|null):T.Object3D|null=>{
  if(!object)return null
  if(object===lastOwnerObj)return lastOwnerVal
  let owner=owners.get(object)
@@ -105,8 +105,8 @@ function sharedPlane(vehicle:T.Object3D|null,frame:number):T.Vector4 {
 let shared:Node<'vec3'>|null=null
 function sharedGlow():Node<'vec3'> {
  if(shared)return shared
- const plane=uniform(new T.Vector4().copy(noPlane)).onObjectUpdate((frame:{object?:T.Object3D|null;frameId?:number})=>sharedPlane(ownerOf(frame.object),frame.frameId??-1))
- const heat=uniform(0).onObjectUpdate(({object})=>{const vehicle=ownerOf(object);return vehicle?(vehicle.userData.vehicleHeat as LiquidState).heat:0})
+ const plane=uniform(new T.Vector4().copy(noPlane)).onObjectUpdate((frame:{object?:T.Object3D|null;frameId?:number})=>sharedPlane(drawOwner(frame.object),frame.frameId??-1))
+ const heat=uniform(0).onObjectUpdate(({object})=>{const vehicle=drawOwner(object);return vehicle?(vehicle.userData.vehicleHeat as LiquidState).heat:0})
  return shared=glowFrom(plane,heat)
 }
 

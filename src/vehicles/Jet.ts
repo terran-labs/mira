@@ -1,3 +1,4 @@
+import type { VehicleSurfaceResponse } from './wetBounce'
 import { waterSinking } from './buoyancy'
 import { ballast, jetSubMode } from '../../shared/jetSubParams'
 import { JET_WATERLINE, jetSubConfig, SubPhysics } from './hover/subPhysics'
@@ -318,6 +319,20 @@ export class Jet extends Vehicle {
     if (this.throttleLatchState !== null) return this.throttleLatchState
     return this.hoverMode?clamp(this.input.z,-1,1):this.input.brakes?0:clamp(this.input.z,0,1)
   }
+  protected override sampleWetFootprint(response: VehicleSurfaceResponse) {
+    const size = this.size
+    for (let i = 0; i < hullVertices.length; i += 3) {
+      response.sample(size * hullVertices[i], size * hullVertices[i + 1], size * hullVertices[i + 2])
+    }
+    if (this.gearAmount > 0) {
+      const x = 1.75 * this.gearAmount * size, y = (-.083 - 1.2 * this.gearAmount) * size
+      response.sample(-x, y, -2.05 * size)
+      response.sample(x, y, -2.05 * size)
+      response.sample(-x, y, 1.45 * size)
+      response.sample(x, y, 1.45 * size)
+    }
+  }
+
   /** Input defaults false, so false means the original startup hover mode. */
   get hoverMode(): boolean {return !this.input.special}
   atmosDensity = 1.225

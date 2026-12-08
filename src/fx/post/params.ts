@@ -145,6 +145,18 @@ export const postCloudCirrusHeight = defineParam({ id: 'post.cloudCirrusHeight',
 export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+/**
+ * Issue 438, stage 2: each a uniform, off in production and on in the beta for the owner to judge.
+ * cloudBaseSpread: how far a column's base and top follow its weather (a moist sheet lower, dry
+ * cumulus higher, a tower well over the deck). 0 is one flat base, as before.
+ * cloudBreakup: a slow warp, a lean with the wind and a kind's own proportions, so the deck's
+ * noise tiles do not line up from orbit.
+ * cloudOutflow: the mid layer gathers in the lee of high ground and storms, the cirrus streams
+ * off storm tops. 0 spreads both evenly round the planet.
+ */
+export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0, betaDefault: 0.65, min: 0, max: 1, step: 0.05 })
+export const postCloudBreakup = defineParam<number>({ id: 'post.cloudBreakup', label: 'Cloud pattern breakup from orbit (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudOutflow = defineParam<number>({ id: 'post.cloudOutflow', label: 'High cloud gathers round storms and peaks (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
 export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient occlusion radius (m)', group: g, scope: c, default: 1.5, min: 0.2, max: 6, step: 0.1 })
 export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05, deferred: true })
 
@@ -193,6 +205,7 @@ export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps
  * through post.froxelSlices.
  */
 export const postFroxelFog = defineParam({ id: 'post.froxelFog', label: 'Headlight beams as light in the mist (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+export const postFroxelSun = defineParam<number>({ id: 'post.froxelSun', label: 'Sun and moon scattering in the froxel volume (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
 /** Slabs of depth in the froxel volume. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
 export const postFroxelSlices = defineParam({ id: 'post.froxelSlices', label: 'Froxel volume depth slices (0 off)', group: g, scope: c, default: 48, min: 0, max: 64, step: 8, deferred: true })
 /** How bright a lamp's beam is in the mist, on top of the lamp's own brightness. */

@@ -89,3 +89,42 @@ describe('sun rays under a liquid surface', () => {
     for (let a = 0; a <= 0.5; a += 0.01) { const d = rayDryness(a); expect(d).toBeLessThanOrEqual(last + 1e-12); expect(last - d).toBeLessThan(0.05); last = d }
   })
 })
+
+// Issue 445: shedding the effects must not strip the anti-aliasing or shade more pixels.
+import { antialiasFor, scenePixelShare } from '../../src/fx/post/gate'
+
+describe('anti-aliasing through a shed of the effects (issue 445)', () => {
+  /** A phone's level as the mobile presets set it: the level's own upscaler below the whole canvas. */
+  const phone = { debug: 0, aaMode: 0, temporal: false, taauPreset: true }
+
+  it('keeps the upscaler and its render scale, so a shed never shades more pixels', () => {
+    for (const taauScale of [0.65, 0.7, 0.75, 0.8, 0.85, 1]) {
+      const full = antialiasFor({ ...phone, taauScale, effects: true, shedOfEffects: false })
+      const shed = antialiasFor({ ...phone, taauScale, effects: false, shedOfEffects: true })
+      expect(shed, `scale ${taauScale}`).toEqual(full)
+      expect(shed.aaMode).toBe(3)
+      expect(shed.temporalOn).toBe(true)
+      expect(scenePixelShare(shed)).toBeLessThanOrEqual(scenePixelShare(full))
+    }
+  })
+
+  it('keeps whatever anti-aliasing the level had, of any kind', () => {
+    for (const aaMode of [0, 1, 2, 3]) for (const temporal of [false, true]) for (const taauPreset of [false, true]) {
+      const input = { debug: 0, aaMode, temporal, taauPreset, taauScale: 0.75 }
+      expect(antialiasFor({ ...input, effects: false, shedOfEffects: true })).toEqual(antialiasFor({ ...input, effects: true, shedOfEffects: false }))
+    }
+  })
+
+  it('a level that draws no effects of its own is as it was: the whole canvas, no temporal pass', () => {
+    const none = antialiasFor({ ...phone, taauScale: 0.75, effects: false, shedOfEffects: false })
+    expect(none).toEqual({ aaMode: 0, taauScale: 1, temporalOn: false })
+  })
+
+  it('never draws more than the canvas or less than half of it each way, whatever the setting holds', () => {
+    for (const taauScale of [-1, 0, 0.2, 0.5, 0.99, 1, 3, Number.NaN, Infinity]) {
+      const aa = antialiasFor({ ...phone, taauScale, effects: true, shedOfEffects: false })
+      expect(aa.taauScale).toBeGreaterThanOrEqual(0.5)
+      expect(aa.taauScale).toBeLessThanOrEqual(1)
+    }
+  })
+})

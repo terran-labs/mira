@@ -1410,7 +1410,7 @@ export class Inspector {
   /** The X an open panel shows on a phone (hidden elsewhere by phone-panels.css). */
   private panelClose(): HTMLButtonElement {
     const close = document.createElement('button'); close.type = 'button'; close.className = 'wi-card-close card-close'
-    close.setAttribute('aria-label', 'Close panels'); close.dataset.tip = 'Close panels'; close.innerHTML = CARD_CLOSE
+    close.setAttribute('aria-label', 'Close controls'); close.dataset.tip = 'Close controls'; close.innerHTML = CARD_CLOSE
     close.addEventListener('click', () => this.options.closePanels?.(), { signal: this.abort.signal })
     return close
   }

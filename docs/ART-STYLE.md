@@ -29,10 +29,14 @@ The round planet keeps its spherical terrain from the ground to orbit. Vehicles,
 
 ## 3. Natural Rocks, Boulders, Cobbles, Arches, and Mountains
 
+**The water's edge is wet (issue `#429`, 8 December 2026; beta preview `terrain.wetShores`).** With the preview on, sand and rock in a ragged band up to 0.9 m above a water sea are darker, richer and glossy, fading to dry (`src/world/terrain/surfaceLook.ts`). Wet ground is never grey and never a mirror. A lava shore, a frozen sea and the bed under the water are left as they are. Lakes, pools and rivers are not wetted yet: the terrain's shader knows the sea's level and no other.
+
 **Hollows hold shade (issue `#428`, 8 December 2026; beta preview `terrain.cavityAO`).** With the preview on, canyon floors, crater bowls, gullies and the feet of cliffs take less of the sky's light, from an occlusion baked out of the heights (`src/world/terrain/cavity.ts`), on every graphics level and every phone. It never goes below 0.35 of the open ground's light: a hollow is shaded, never black. Crevices are tinted a little darker and crests worn a little paler (`CREVICE_TINT`, `CREST_WEAR` in `src/world/terrain/material.ts`).
 
 - **Zero low-poly facets on natural rock:** Boulders, reef outcrops, seabed cobbles, rocky spires, vent chimneys, and natural stone arches must NEVER use flat shading (`flat: true`, flat face-per-triangle normals, or `toNonIndexed()`). Always weld smooth vertex normals across continuous rock surfaces.
 - **Organic silhouettes and weathered micro-detail:** Shape silhouettes with multi-octave domain-warped FBM / eroded rock contours and rich TSL world-space shaders: sedimentary strata bands, mineral grain, subtle normal bump relief, dark crevice ambient occlusion, spatial roughness variation, and sediment settling on upward faces.
+- **Mountains keep their rock at a distance (`#431`, 8 December 2026; beta preview `terrain.macroNormalsAA`, 0 in production):** a far flank is never smooth clay. Past the reach of the close grain, steep rock keeps its ledges and crags out to 1,200 m (`src/world/terrain/macroRelief.ts`); level ground and roads stay clean, and nothing finer than a pixel is drawn.
+- **Glossy ground does not glitter (`#431`):** Obsidian's glass, ice, snow, wet shore and decking take their highlight's width from how fast the shading normal turns across a pixel. A smooth surface close up stays as glossy as it was; deliberate glints stay points.
 - **Caves, overhangs and arches grow out of the slope (owner, 5 December 2026, `#288`):** no visible crease or pasted-on seam where rock emerges from a hillside. Rock that meets the ground is built as one solid with the hill (a rounded union in the rock field, `src/world/terrain/caves/`), leaves the slope tangent to it, and at the join takes the ground's own colour and normal (`rockMaterial.ts`). The hill's surface over a cavern is drawn with the terrain's own material. Enabled by default through `terrain.caves`.
 - **Quartz crystals vs rock mounds:** Hexagonal mineral quartz crystal prisms may keep sharp natural crystal planes, while their bedrock bases and mounds remain smooth weathered stone.
 - **Seabed crystals are slightly translucent, and their light moves (owner, 5 December 2026, `#314`; `water.crystalTranslucency`):** "The shape of these crystals is magnificent. I like the color. It would be even cooler if they were slightly translucent and the light moved slowly inside of them." With the setting enabled (`crystalGlow` in `src/world/terrain/bioGlow.ts`, drawn by `src/world/terrain/BenthicReef.ts`):
@@ -56,6 +60,8 @@ On 6 December 2026 the owner rejected a volcano with uniform switchbacks on one 
 ## 5. Vegetation, Biomes, and Placement
 
 **Planet colour grades (8 December 2026, #432).** In the beta preview, Moon rock should read silver, Obsidian shadows deep violet, Mire foliage emerald, and Archipelago water turquoise. Ice has a glacial blue cast and Badlands rock is terracotta. Keep orange-red detail in Volcanic lava, warm highlights on Desert sand, and cool whites on Alpine snow. `post.biomeLooks` selects the visual biome’s grade. Set it and `post.toneMap` to zero to restore the three original terrain grades and ACES.
+
+**Canopies, snow and ice take light through them (issue `#430`, 8 December 2026; beta preview `terrain.subsurfaceLook`).** With the preview on, a tree's foliage glows gold-green with the sun behind it, as the grass beside it already does, and its trunk stays opaque: a vertex is foliage by how much greener than red it is. No shipped world grows trees today (`terrain.treeCover` is 0 in every planet's recipe), so the canopy part shows only where plant cover is turned up. Snow and sea ice are lit a little past where they turn from the sun and glow pale where its light skims them; a snowfield facing away from the sun does not glow from within (`src/world/terrain/surfaceLook.ts`).
 
 - **Zero underwater mushrooms:** Keep procedural mushroom shapes and gill-glow shaders for future above-ground mushroom grottos alongside trees and cacti (`#37`); do not spawn mushrooms underwater.
 - **Springy grotto mushrooms (owner, 6 December 2026, issue #388).** The stem stays planted where it meets the soil. The bend grows along the stalk and the cap follows the angle at its tip in elder groves, fairy rings and table stands. Each cross section turns together, including on a slanted stalk. A buggy can make a medium stem deflect and rebound, and a small cap can lift its front wheels.
@@ -82,7 +88,16 @@ A vehicle skimming across water leaves successive V-shaped waves spreading behin
 The owner chose the full wake and approved the existing splash when a vehicle breaks the
 surface (6 December 2026, #372).
 
+When a buggy, jet or hovercraft leaves open water, keep the wet line on the vehicle as it drives away. Tyres and matte trim below that line darken and catch narrow highlights. Feather the line and let the sheen dry gradually. The underside also picks up a faint colour from the surface close beneath it, including red clay, snow and sand (owner direction, 8 December 2026, #443).
+
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
+
+**The lobby's holograms form and go in place, and the system holds still to be read (the owner, 8 December 2026, `#446`).**
+
+- A planet card and the Mira name never slide. They appear and go where they stand, by a holographic scan: a ragged, turbulent front, scan lines, and a bright cyan-white seam with sparks along it. A level cut that sweeps a panel reads as a slide and is not used (`src/ui/galaxy/planet-tooltip.css`, `cardScan` in `PlanetTooltip.ts`).
+- The name stands at its resting height whichever side of the galactic plane the camera is on, and plays the same dissolve going down as coming back up, and on the return from a world (`chaseWipe` in `src/ui/galaxy/Galaxy.ts`).
+- While a pointer rests on a planet or a tap holds its card open, the orbits and the view's slow drift ease to a stop, and ease back when it leaves. The worlds carry on from where they stood: they never jump (`motionGoal`, `stepMotionScale`).
+- Under reduced motion there is no scan and no easing: things are there or not.
 
 **Far land takes the colour of its planet's air (the owner, 8 December 2026, from 408 m over the Desert in clear weather, `#427`; beta preview `weather.aerialScattering`).** "Even without any fog, shouldn't distant mountainsides right near the horizon be much more blue than close ones? You need to simulate planetary atmospheric Mie scattering in a way that is realistic to the atmosphere of each planet."
 
@@ -124,6 +139,8 @@ direct lighting follow the astronomical sun (owner decision, 5 December 2026, #3
 
 In the lobby-synced sky, show the satellites that orbit the player's world. From a moon, show its parent planet. Their apparent sizes follow their distance from the surface, the lit side faces the sun, and the atmosphere softens the limb near the horizon. A moonless world has only starlight after dark (owner, 4 December 2026, #284).
 
+At blue hour, keep amber near the setting or rising sun and deepen the blue overhead. Across the sky from the sun, a rose Belt of Venus edges the rising indigo Earth shadow. In cold air or cirrus, the low sun can show a faint 22° halo with sundogs to either side. Atmospheric moons have a soft aureole around the disc and faint cool earthshine on the unlit surface. On the airless Moon, preserve the bare sky and the existing appearance of Alpine (owner direction, 8 December 2026, #441).
+
 On all nine planets, cool directional starlight reveals ridges, roads and crater walls at midnight. Sky fill keeps shaded slopes readable even when no moon is above the horizon. A visible moon or parent planet strengthens the relief, and an active aurora softly colours the ground below it (owner playtest, 5 December 2026, #334).
 
 On the airless Moon, stars stay crisp and steady above sunlit ground. At night, cool starlight reveals the crater slopes even with Alpine below the horizon. Alpine adds warmer planetshine when visible (owner playtest, 5 December 2026, #326).
@@ -159,6 +176,9 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - Each planet has its own mix (`CLOUD_STRATA`): rich cumulus under cirrus on Alpine and Archipelago, lens bands off Alpine's peaks, sparse cloud under a wide cirrus veil on Desert, tall anvil-topped cloud on Badlands, low stratus and a heavy mid layer on the Mire, dark ash-laden cloud on Volcanic and Obsidian. A world with no air has no cloud of any kind.
 - A cloud is never one flat colour. Its sunlit side is bright, its edge toward the sun carries a silver lining, its body has depth, its top takes the sky's colour and its base the horizon's glow and the lit ground's.
 - A world's weather is laid out in systems (`#438` stage 1, 8 December 2026; beta preview `weather.synoptic`). From orbit the cloud read as one even texture. With the setting on, lows draw cloud into spiral arms round a towering core, fronts lie as long bands across the globe, storm cells stand alone, a volcano trails a plume downwind of its summit, and highs clear whole basins to open sky with soft rims. Each planet has its own mix (`src/world/weather/synoptic.ts`): a desert is mostly clear with long thin fronts, the badlands have isolated cells in a vast clear sky, an archipelago has one great spiral among trade cumulus, the ice world a three-armed vortex, the mire an overcast shelf with breaks. High ground keeps its cap cloud under a high, thinner. Cloud is drawn exactly as before; only where it stands and what kind it is has changed.
+- Kinds of cloud stand at different heights (`#438` stage 2, 8 December 2026; beta previews `post.cloudBaseSpread`, `post.cloudBreakup`, `post.cloudOutflow`, each 0 in production). A moist sheet dips under the usual base, fair-weather cumulus floats higher where the air is dry, and a tower rises well over the deck and spreads its shelf at its own top (`src/fx/post/cloudColumns.ts`). No cloud is cut flat by the slab the march covers.
+- The low deck's noise must not read as a grid of tiles from orbit: a slow warp one wave to the world, the weather's own pattern and a lean with the wind move it, each far gentler than a head is wide, so close cloud keeps its shape.
+- The thin layers belong to the weather: lens cloud gathers in the lee of ground that lifts the air and on a storm's flank, and cirrus streams downwind off storm tops. Neither is an even stripe round the planet.
 - A thin layer (the mid layer, the cirrus) fades where its sheet is near the lens, by distance along the sight line. It no longer vanishes from the whole sky as the camera climbs toward it.
 - Where a level draws no volume (Minimal to Medium), the sky's flat cloud layer is lit at night as the volume is: by the night's own fill and twice the moon it took before.
 - A cloud is a volume all the way through it (owner, 8 December 2026, `#433`): "the clouds transition from 3D to a 2D shell as I punch through them. What's up with this? Can't you do better?" Flying into a cloud is what costs the frames, and when the governor shed every post effect the cloud volume went with them and the sky's flat layer came back in one frame. The volume is now kept through a shed, at a quarter resolution and twelve steps. Its steps gather toward the camera when the deck is close, and the temporal pass follows the deck's own curved slab instead of a flat plane at its middle height.
@@ -198,7 +218,7 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - The sky takes the mist the camera stands in. A bank seen from outside is still a pale mass on the ground under a clear sky.
 - A cloud drawn in front of land takes the sky's mist as well. Left out, a night cloud across a peak stood as a dark blob on the pale mountain.
 - With the switch on, land above a bank takes the mist its sight line crosses, as the sky beside it does. The rule that fades a surface standing above the banks out of them is off: with it, a peak stood dark against the misty sky round it (Alpine and Volcanic at night, Chrome, 7 December 2026).
-- Land, sea, vehicles and everything transparent keep the fog their own materials draw, which is the same function. Moving them onto the pass waits for the froxel volume of phase 2 (`#403`), because a pass knows only the depth behind a transparent thing.
+- Land, sea, vehicles and transparent surfaces keep the base fog their materials draw. The post pass knows the opaque depth behind a transparent surface.
 
 **Headlights are light in the mist (owner, 6 December 2026, `#403` stage 2a; beta preview `post.froxelFog`, Cinematic and Ultra).** The owner approved a froxel volume as the second phase of the unified fog. Its first stage draws what the march below cannot: a lamp's light scattered in the air it shines through, in three dimensions (`src/fx/post/froxelFog.ts`).
 
@@ -207,8 +227,9 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - A beam carries two and a half times the length of the simulated cone, and is not cut where the cone met the road: light in the air is hidden by whatever stands in front of it, pixel by pixel.
 - The simulated cones (the owner's choice of 18 November 2026, `src/vehicles/effects/cones.ts`) go dark while the volume draws the beams, so a beam is never drawn twice. Below Cinematic, and with the switch off, the cones are as shipped.
 - A swinging beam leaves no trail: the volume's blend with its last frame is let go where the light changed.
-- The volume ends 600 m from the camera and fades out over its last fifth.
-- The sun's shafts stay with the march below, transparent things do not read the volume, and the scene's fog stays in its materials. Those are stage 2b.
+- In the headlights-only mode the volume ends 600 m from the camera and fades out over its last fifth. The separate march supplies the sun shafts.
+
+**Sunlight and headlights share the mist (Stage 2b, 8 December 2026, `#403`).** On Cinematic and Ultra, the beta setting `post.froxelSun` lights the existing headlight volume from the sky and the active directional light. Look toward a low sun across an Alpine valley: the ridge should shade the mist below its shadow ceiling, while sunlit mist along the same sight line catches forward-scattered light. At dusk on Mire, the sky supplies a dim fill and the turning headlights pick out nearby banks. On the Moon the vacuum contributes no mist. Set `post.froxelSun` to 0 to compare the headlights and the separate sunlight march at the same camera position.
 
 **The air carries the sun's light (owner decision, 5 December 2026, `#328`; `post.volumetricFog`, Cinematic and Ultra).** The owner chose a sub-resolution march through the sun's shadows, filtered and brought to full resolution depth-aware, over a froxel grid. With the setting enabled (`src/fx/post/volumetricFog.ts`):
 

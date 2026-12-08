@@ -17,6 +17,7 @@ import { COLLIDER_MARGIN } from './collider'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { clipmapNodes } from '../water/clipmap'
+import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 
 /** Grip of a tyre or a body on the ice sheet: the heightfield's is 1. */
 export const SEA_ICE_FRICTION = 0.06
@@ -177,5 +178,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   material.colorNode = mix(ice.add(vec3(grain)), color(SEA_ICE.crack), cracks.mul(0.8))
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
   material.roughnessNode = mix(float(0.42), float(0.12), scour).add(ridge.mul(0.35)).add(cracks.mul(0.3))
+  // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
+  useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
   return material
 }

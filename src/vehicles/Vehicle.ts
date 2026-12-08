@@ -20,6 +20,7 @@ import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava
  */
 import { reportRescue } from '../core/rescueLog'
 import * as THREE from 'three/webgpu'
+import { VehicleSurfaceResponse, vehicleWetBounce } from './wetBounce'
 import type { Game, System } from '../core/Game'
 import { type InputState, emptyInput } from '../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
@@ -118,6 +119,8 @@ export const VehicleHidden = {
 export type VehicleHidden = typeof VehicleHidden[keyof typeof VehicleHidden]
 
 export abstract class Vehicle implements System {
+  private readonly surfaceResponse: VehicleSurfaceResponse
+  protected sampleWetFootprint(_response: VehicleSurfaceResponse): void {}
   readonly object = new THREE.Group()
   /**
    * Why the vehicle is hidden (VehicleHidden bits); it is drawn only while none applies. Each
@@ -299,6 +302,9 @@ export abstract class Vehicle implements System {
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
     this.object.userData.vehicleHeat=this.liquidState
+    this.surfaceResponse = new VehicleSurfaceResponse(terrain, this.object)
+    // Object3D.copy serializes userData. A visual clone must not copy the owner or its terrain.
+    Object.defineProperty(this.object.userData, 'vehicleWetBounce', { value: this.surfaceResponse })
     this.object.userData.rigidCurveRoot = true
     // Walked for the curve only when a part or material under it changes (curve.ts markWatchedCurveTree).
     markWatchedCurveTree(this.object)
@@ -780,6 +786,7 @@ export abstract class Vehicle implements System {
 
   /** Park a cached player body without releasing its shaders or stepping its controller. */
   setParked(parked: boolean): void {
+    if (parked) this.surfaceResponse.reset()
     this.throttleGesture.reset()
     this.body.setEnabled(!parked)
     if (parked) this.object.removeFromParent()
@@ -849,6 +856,12 @@ export abstract class Vehicle implements System {
     const pq = this.prevQuat, cq = this.currQuat
     if (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) this.object.quaternion.copy(cq)
     else this.object.quaternion.slerpQuaternions(pq, cq, alpha)
+    if (vehicleWetBounce.value > 0 && dt > 0) {
+      if (!this.zorbed) this.sampleWetFootprint(this.surfaceResponse)
+      this.surfaceResponse.finish(dt)
+    } else if (vehicleWetBounce.value === 0 && (this.surfaceResponse.wetness || this.surfaceResponse.groundGain)) {
+      this.surfaceResponse.reset()
+    }
     const details = this.visualDetailList
     const needDistance = !vehicleDetail.holdNear && (details.length > 0 || !this.isLocal || this.zorbShield !== null)
     const distance = needDistance ? (this.game.camera?.position.distanceTo(this.object.position) ?? 0) : 0
@@ -931,6 +944,7 @@ export abstract class Vehicle implements System {
    * clears motion and each controller's own mechanism state (wings, motor, suspension).
    */
   resetForWorld(): void {
+    this.surfaceResponse.reset()
     this.throttleGesture.reset()
     Object.assign(this.input, emptyInput())
     this.zorb.remove()
