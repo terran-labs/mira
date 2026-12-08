@@ -285,6 +285,9 @@ function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number
   return top
 }
 
+/** Seconds ChaseCamera holds manual scenic orbit/zoom during Daydream before gently resuming director shots. */
+export const DAYDREAM_ORBIT_HOLD_SECONDS = 11
+
 export class ChaseCamera implements System {
   target: THREE.Object3D | null = null
   private vehicle: CameraVehicle | null = null
@@ -376,21 +379,35 @@ export class ChaseCamera implements System {
       if (event.code === 'KeyC' && !event.repeat) {
         // Release old driving keys before entering roam, then capture its controls below.
         for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup', { code }))
-        params.set(camMode.def.id, (Math.round(camMode.value) + 1) % 5); event.preventDefault()
+        const nextMode = (Math.round(camMode.value) + 1) % 5
+        params.set(camMode.def.id, nextMode); event.preventDefault()
+        if (this.director.active) this.yieldDirector(nextMode !== 1)
       }
-      if (event.code === 'KeyZ') this.scopeHeld = true
-      if (event.code === 'Equal' || event.code === 'Minus') params.set(camDistance.def.id, camDistance.value + (event.code === 'Minus' ? 1 : -1) * 2 * camZoomSpeed.value)
+      if (event.code === 'KeyZ') { this.scopeHeld = true; if (this.director.active) this.yieldDirector(false) }
+      if (event.code === 'Equal' || event.code === 'Minus') {
+        if (this.director.active) this.yieldDirector(true)
+        params.set(camDistance.def.id, camDistance.value + (event.code === 'Minus' ? 1 : -1) * 2 * camZoomSpeed.value)
+      }
       if (Math.round(camMode.value) === 4 && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(event.code)) { event.stopImmediatePropagation(); event.preventDefault() }
     }) as EventListener, { capture: true })
     listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyZ') this.scopeHeld = false }) as EventListener)
     listen(window, 'blur', () => { this.keys.clear(); this.scopeHeld = false; this.dragging = false })
     listen(game.canvas, 'pointerdown', ((event: PointerEvent) => {
-      if (event.button === 2) { toggleRide(); event.preventDefault() }
-      if (event.button === 1 || event.button === 0 && event.altKey) { this.dragging = true; event.stopImmediatePropagation(); event.preventDefault() }
+      if (event.button === 2) {
+        toggleRide(); event.preventDefault()
+        if (this.director.active) this.yieldDirector(Math.round(camMode.value) !== 1)
+      }
+      const unlockedDaydreamDrag = event.button === 0 && event.pointerType !== 'touch' && this.director.active && document.pointerLockElement !== game.canvas && !this.game.input.suspended
+      if (event.button === 1 || (event.button === 0 && event.altKey) || unlockedDaydreamDrag) {
+        this.dragging = true; event.stopImmediatePropagation(); event.preventDefault()
+      }
     }) as EventListener, { capture: true })
     listen(window, 'pointerup', () => { this.dragging = false })
     listen(game.canvas, 'contextmenu', event => event.preventDefault())
-    listen(window, 'mira:daydream', ((event: CustomEvent<{ active: boolean }>) => { if (event.detail?.active) this.director.start(); else this.director.stop() }) as EventListener)
+    listen(window, 'mira:daydream', ((event: CustomEvent<{ active: boolean }>) => {
+      this.directorHoldUntil = -Infinity
+      if (event.detail?.active) this.director.start(); else this.director.stop()
+    }) as EventListener)
     listen(window, 'pointermove', ((event: PointerEvent) => {
       if ((!this.dragging && document.pointerLockElement !== game.canvas) || this.game.input.suspended) return
       this.look(event.movementX, event.movementY)
@@ -398,8 +415,16 @@ export class ChaseCamera implements System {
     // Touch aiming (src/ui/TouchControls.ts): finger travel in CSS px, treated as mouse travel.
     listen(window, 'mira:look', ((event: CustomEvent<{ dx: number; dy: number }>) => this.look(event.detail.dx, event.detail.dy)) as EventListener)
     // Touch pinch in the orbit camera (src/ui/tagStick.ts AimTouches): wheel pixels, positive out.
-    listen(window, 'mira:toggleRide', () => { if (!this.game.input.suspended) toggleRide() })
+    listen(window, 'mira:toggleRide', () => {
+      if (this.game.input.suspended) return
+      toggleRide()
+      if (this.director.active) this.yieldDirector(Math.round(camMode.value) !== 1)
+    })
     listen(window, 'mira:zoom', ((event: CustomEvent<{ deltaY: number }>) => { if (!this.game.input.suspended) this.zoom(event.detail.deltaY, 0, 'pinch') }) as EventListener)
+    const unlistenCamMode = params.onChange(id => {
+      if (id === camMode.def.id && this.director.active) this.yieldDirector(Math.round(camMode.value) !== 1)
+    })
+    this.unbind.push(unlistenCamMode)
     listen(game.canvas, 'wheel', ((event: WheelEvent) => {
       if (this.game.input.suspended) return
       event.preventDefault()
@@ -411,6 +436,7 @@ export class ChaseCamera implements System {
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; chase resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
     if (this.game.input.suspended || !Number.isFinite(dx) || !Number.isFinite(dy)) return
+    if (this.director.active) this.yieldDirector(true)
     const sensitivity = camSensitivity.value * (Math.round(camMode.value) === 1 ? 1 / Math.max(1, opticalZoom(this.game.camera.fov) * 0.7) : this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
     this.yaw -= dx * sensitivity; this.pitch = clamp(this.pitch - dy * sensitivity, -Math.PI * 0.49, Math.PI * 0.49)
     this.lastManual = this.elapsed
@@ -422,6 +448,7 @@ export class ChaseCamera implements System {
    * (zoomLimits) and is remembered for the session.
    */
   zoom(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): void {
+    if (this.director.active) this.yieldDirector(true)
     const mode = Math.round(camMode.value)
     const param = this.scopeHeld ? camScope : mode === 1 ? camRideFov : mode === 4 ? camRoamSpeed : camDistance
     if (param === camRideFov) {
@@ -445,12 +472,60 @@ export class ChaseCamera implements System {
   readonly director = new CameraDirector()
   /** True while the current cinematic pose is the director's, not the attract mode's. */
   private directed = false
+  /** Elapsed time until which CameraDirector holds off after manual scenic orbit/zoom in Daydream. */
+  private directorHoldUntil = -Infinity
   private readonly bend = { x: 0, y: 0, z: 0 }
   private readonly lookAt = new THREE.Vector3()
   private readonly shotPosition = new THREE.Vector3()
   private readonly shotTarget = new THREE.Vector3()
+
+  /**
+   * Seamlessly yield CameraDirector to player camera control during Daydream: seeds yaw/pitch
+   * and arm distance directly from the live camera pose so interrupting orbit/flyby/crane/low
+   * has zero visual jump, and holds off further director cuts for DAYDREAM_ORBIT_HOLD_SECONDS.
+   */
+  private yieldDirector(preservePose = true): void {
+    this.directorHoldUntil = this.elapsed + DAYDREAM_ORBIT_HOLD_SECONDS
+    if (!this.directed) return
+    this.directed = false
+    this.cinematic = null
+    this.blend = null
+    const camera = this.game.camera
+    const target = this.target
+    if (preservePose) {
+      this.euler.setFromQuaternion(camera.quaternion, 'YXZ')
+      this.yaw = this.shownYaw = this.euler.y
+      this.pitch = this.shownPitch = clamp(this.euler.x, -Math.PI * 0.49, Math.PI * 0.49)
+      this.shownRoll = 0
+      this.lastRotPitch = NaN
+      this.turn[0] = this.turn[1] = 0
+      this.lastManual = this.elapsed
+      if (target) {
+        this.previousTarget = target
+        this.previousPosition.copy(target.position)
+        this.pivotY = target.position.y
+        const [near, far] = zoomLimits(this.vehicle?.kind)
+        const baseOffset = Number.isFinite(this.offset) ? this.offset : (this.vehicle?.camOffset ?? camOffset.value)
+        this.distance = clamp(camera.position.distanceTo(target.position) - baseOffset, near, far)
+      }
+    } else if (target) {
+      this.previousTarget = target
+      this.previousPosition.copy(target.position)
+      this.pivotY = target.position.y
+    }
+  }
+
   private direct(dt: number): void {
     const vehicle = this.vehicle
+    const mode = Math.round(camMode.value)
+    const scenicChase = mode === 0 && !this.scopeHeld
+    // Never let CameraDirector override non-chase modes (Cockpit, Orbit, Stationary, Roam) or Scope.
+    if (this.director.active && !scenicChase) {
+      if (this.directed) this.yieldDirector(mode !== 1)
+      return
+    }
+    // Respect manual scenic orbit/zoom hold before gently resuming director shots in Chase mode.
+    if (this.director.active && this.elapsed < this.directorHoldUntil) return
     // A pose set from outside (the descent into a world, the lobby's tour) outranks the
     // director: it takes none of those frames and starts no shot under them.
     const free = !this.cinematic || this.directed
@@ -637,7 +712,9 @@ export class ChaseCamera implements System {
     }
 
     // CoreCamera.cs:642-703: delay manual recentering, follow velocity above 1m/s.
-    if ((mode === 0 || first) && this.elapsed - this.lastManual > camAutoDelay.value && speed > 1 && (first || flight || this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z > 1)) {
+    // In Chase mode during Daydream, hold manual scenic orbit longer so the camera feels relaxed.
+    const autoDelay = this.director.active && mode === 0 && !first ? Math.max(camAutoDelay.value, DAYDREAM_ORBIT_HOLD_SECONDS) : camAutoDelay.value
+    if ((mode === 0 || first) && this.elapsed - this.lastManual > autoDelay && speed > 1 && (first || flight || this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z > 1)) {
       const tq = target.quaternion
       const fwdX = -2 * (tq.x * tq.z + tq.w * tq.y), fwdY = -2 * (tq.y * tq.z - tq.w * tq.x), fwdZ = -(1 - 2 * (tq.x * tq.x + tq.y * tq.y))
       if (first || flight) this.direction.set(fwdX, fwdY, fwdZ)
@@ -693,7 +770,7 @@ export class ChaseCamera implements System {
       const time = 1.35 / (first ? camRideRotation.value : camAutoRotation.value)
       this.yaw = this.damp(this.yaw, wantedYaw, this.turn, 0, time, dt, true)
       this.pitch = clamp(this.damp(this.pitch, wantedPitch, this.turn, 1, first || flight ? time : time * (2 - breach), dt, false), -Math.PI * 0.49, Math.PI * 0.49)
-    } else if ((mode === 0 || first) && this.elapsed - this.lastManual > camAutoDelay.value) {
+    } else if ((mode === 0 || first) && this.elapsed - this.lastManual > autoDelay) {
       // Bleed off remaining spring velocity smoothly when slowing below 1 m/s so the view settles without snapping.
       if (this.turn[0] !== 0 || this.turn[1] !== 0) {
         const decay = Math.exp(-dt * 4.5)

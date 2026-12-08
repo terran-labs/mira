@@ -322,6 +322,7 @@ export class TouchControls {
       half = width * 0.5; radius = stickRadius(width)
       try { base.setPointerCapture(pointer) } catch { /* The window listeners below still follow it. */ }
       place(); base.classList.add('is-active')
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('mira:driveActivity'))
       if (!this.driven) { this.driven = true; writeDriven(); this.syncHint() }
     }
     const candidate = (event: PointerEvent): boolean => this.role(event) === 'drive'
@@ -455,6 +456,7 @@ export class TouchControls {
     button.addEventListener('pointerdown', (event) => {
       if (!this.active || this.input.suspended || stick.held) return
       event.preventDefault()
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('mira:driveActivity'))
       try { button.setPointerCapture(event.pointerId) } catch { /* The button's listeners still see it while it is over the button. */ }
       const mode = this.tag?.mode() ?? 'stream'
       clearTimeout(this.fadeTimer)

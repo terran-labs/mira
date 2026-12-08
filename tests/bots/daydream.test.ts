@@ -5,7 +5,8 @@ import { emptyInput, type InputState } from '../../src/core/Input'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import type { Terrain } from '../../src/world/Terrain'
-import { Daydream } from '../../src/bots/Daydream'
+import { Daydream, isDaydreamExitKey } from '../../src/bots/Daydream'
+import { camMode } from '../../src/core/ChaseCamera'
 import { DAYDREAM_OFF_POSITION, daydreamLabel, daydreamPositionFor, daydreamSecondsAt } from '../../src/bots/daydreamControl'
 import { Mind } from '../../src/bots/mind/Mind'
 import { personalityFor } from '../../src/bots/mind/personality'
@@ -183,22 +184,92 @@ describe('Daydream', () => {
     expect(player.object.userData.autopilot).toBeUndefined()
     daydream.dispose()
   })
-  it.each(['keydown', 'pointerdown', 'pointermove', 'touchstart', 'touchmove', 'wheel'])('releases immediately on %s without waiting for a frame', type => {
+  it('keeps Daydream active during camera controls and releases immediately on driving/gameplay inputs', () => {
     const events = new EventTarget()
     Object.assign(events, { location: { search: '' } })
+    const canvas = {}
     vi.stubGlobal('window', events)
+    vi.stubGlobal('document', { hidden: false, pointerLockElement: null })
     const { game } = harness(), terrain = flat(800)
+    ;(game as unknown as { canvas: unknown }).canvas = canvas
     const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0))
     const daydream = new Daydream(game, terrain, player)
     try {
       daydream.update(15)
       expect(daydream.active).toBe(true)
-      const event = new Event(type)
-      if (type === 'pointermove') Object.assign(event, { movementX: 1, movementY: 0 })
-      events.dispatchEvent(event)
+
+      // Camera controls MUST NOT exit Daydream: mouse look, wheel zoom, camera keys, right/middle/Alt/unlocked drag, raw touch.
+      for (const code of ['KeyC', 'KeyZ', 'Equal', 'Minus']) {
+        events.dispatchEvent(Object.assign(new Event('keydown'), { code }))
+        expect(daydream.active, `camera key ${code}`).toBe(true)
+      }
+      events.dispatchEvent(Object.assign(new Event('pointermove'), { movementX: 14, movementY: -6 }))
+      events.dispatchEvent(new Event('wheel'))
+      events.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'mouse', button: 2 }))
+      events.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'mouse', button: 1 }))
+      events.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'mouse', button: 0, altKey: true }))
+      events.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'mouse', button: 0, altKey: false }))
+      events.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch', button: 0 }))
+      events.dispatchEvent(new Event('touchstart'))
+      events.dispatchEvent(new Event('touchmove'))
+      expect(daydream.active).toBe(true)
+
+      // Roam mode (camMode === 4): WASD/QE/ShiftLeft fly the roam camera without exiting Daydream.
+      params.set(camMode.def.id, 4)
+      for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft']) {
+        expect(isDaydreamExitKey(code, true)).toBe(false)
+        events.dispatchEvent(Object.assign(new Event('keydown'), { code }))
+        expect(daydream.active, `roam key ${code}`).toBe(true)
+      }
+      params.set(camMode.def.id, 0)
+
+      // Driving/action keys release Daydream immediately without waiting for a frame.
+      for (const code of ['KeyW', 'ArrowUp', 'Space', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyX', 'KeyU', 'KeyL', 'Enter']) {
+        expect(isDaydreamExitKey(code, false)).toBe(true)
+        if (!daydream.active) { daydream.update(0); daydream.update(15) }
+        expect(daydream.active).toBe(true)
+        events.dispatchEvent(Object.assign(new Event('keydown'), { code }))
+        expect(daydream.active, `drive key ${code}`).toBe(false)
+        expect(daydream.idleFor).toBe(0)
+      }
+
+      // Pointer-locked left-click (fire) exits Daydream.
+      daydream.update(0); daydream.update(15)
+      expect(daydream.active).toBe(true)
+      ;(document as unknown as { pointerLockElement: unknown }).pointerLockElement = canvas
+      events.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'mouse', button: 0, altKey: false }))
       expect(daydream.active).toBe(false)
-      expect(daydream.idleFor).toBe(0)
-    } finally { daydream.dispose(); vi.unstubAllGlobals() }
+
+      // Touch driving stick / touch action button (`mira:driveActivity`) exits Daydream.
+      daydream.update(0); daydream.update(15)
+      expect(daydream.active).toBe(true)
+      events.dispatchEvent(new Event('mira:driveActivity'))
+      expect(daydream.active).toBe(false)
+    } finally {
+      params.set(camMode.def.id, 0)
+      daydream.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('engages immediately via engageNow() even when daydream.seconds is 0 and clears manual mode on release', () => {
+    const { game } = harness(), terrain = flat(800)
+    const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0))
+    const daydream = new Daydream(game, terrain, player)
+    params.set('daydream.seconds', 0)
+    expect(daydream.engageNow()).toBe(true)
+    expect(daydream.active).toBe(true)
+    expect(player.object.userData.autopilot).toBe(true)
+    // Stays active across update and fixedUpdate despite daydream.seconds === 0.
+    daydream.fixedUpdate(DT)
+    daydream.update(DT)
+    expect(daydream.active).toBe(true)
+    // Taking over releases manual mode, and idle time does not re-engage while daydream.seconds === 0.
+    daydream.noteActivity()
+    expect(daydream.active).toBe(false)
+    daydream.update(30)
+    expect(daydream.active).toBe(false)
+    daydream.dispose()
   })
   it('waits fifteen fresh seconds after UI closes and releases before physics when UI opens', () => {
     const { game, input } = harness(), terrain = flat(800)

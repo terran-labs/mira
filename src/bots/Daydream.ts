@@ -12,6 +12,7 @@
  */
 import { readGamepads } from '../../shared/gamepad'
 import { params, worldSeed } from '../../shared/params'
+import { camMode } from '../core/ChaseCamera'
 import type { Game, System } from '../core/Game'
 import { emptyInput } from '../core/Input'
 import type { Vehicle } from '../vehicles/Vehicle'
@@ -25,6 +26,24 @@ import type { Navigator, Pilot } from './pilot/types'
 
 /** Lively by design: the owner asked for rambunctious and playful. */
 export const DAYDREAM_PERSONALITY: Personality = { boldness: 0.7, curiosity: 0.85, sociability: 0.5, mischief: 0.7, patience: 0.35, archetype: 'explorer' }
+
+const ALWAYS_EXIT_KEYS = new Set([
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Space', 'ShiftRight', 'KeyR', 'KeyF', 'KeyX', 'KeyU', 'KeyL', 'Enter',
+])
+const ROAM_CAMERA_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'])
+const TOUCH_EXIT_SELECTOR = '.touch-actions button, .gear-selector, .gear-actions button, .gs-drum'
+
+/**
+ * True when pressing `code` is a driving/gameplay command that should hand control back to the
+ * player. Camera controls (`KeyC`, `KeyZ`, `Equal`, `Minus`, and `WASD`/`QE`/`ShiftLeft` while in
+ * Roam camera mode 4) keep Daydream active so the player can look around scenically.
+ */
+export function isDaydreamExitKey(code: string, roamMode: boolean): boolean {
+  if (ALWAYS_EXIT_KEYS.has(code)) return true
+  if (ROAM_CAMERA_KEYS.has(code)) return !roamMode
+  return false
+}
 
 export interface DaydreamOptions {
   /** UI state that must not allow automatic driving, including settings and text entry. */
@@ -47,6 +66,7 @@ export class Daydream implements System {
   private pilot: Pilot | null
   private readonly auto = emptyInput()
   private touched = false
+  private manual = false
   private specialBefore = false
   private engagements = 0
   private pill?: HTMLDivElement
@@ -64,11 +84,38 @@ export class Daydream implements System {
     this.blocked = options.blocked
     this.pilot = options.pilot !== undefined ? options.pilot : createPilot(player, terrain)
     if (typeof window !== 'undefined' && this.abort) {
-      const touch = () => this.noteActivity()
       const signal = this.abort.signal
-      // Capture phase: a control that stops propagation still counts as the player being there.
-      for (const type of ['keydown', 'pointerdown', 'touchstart', 'touchmove', 'wheel'] as const) window.addEventListener(type, touch, { capture: true, passive: true, signal })
-      window.addEventListener('pointermove', event => { if (event.movementX || event.movementY) touch() }, { capture: true, passive: true, signal })
+      // Capture phase: driving/gameplay controls hand the vehicle straight back, while scenic
+      // camera controls (look, orbit, zoom, ride toggle, camera mode, roam flight) keep Daydream active.
+      window.addEventListener('keydown', (event: KeyboardEvent) => {
+        const target = event.target
+        if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
+        const roam = Math.round(camMode.value) === 4
+        if (isDaydreamExitKey(event.code, roam)) this.noteActivity()
+        else if (!this.active) this.idleFor = 0
+      }, { capture: true, passive: true, signal })
+      window.addEventListener('pointerdown', (event: PointerEvent) => {
+        if (event.pointerType === 'touch') {
+          const target = event.target
+          if (typeof Element !== 'undefined' && target instanceof Element && target.closest(TOUCH_EXIT_SELECTOR)) this.noteActivity()
+          return
+        }
+        // Right-click toggles ride view; middle-click and Alt+left-click orbit; unlocked left-drag
+        // orbits while Daydream is active. Only pointer-locked left-click (fire) exits Daydream.
+        if (event.button === 0 && !event.altKey) {
+          const locked = typeof document !== 'undefined' && document.pointerLockElement === this.game.canvas
+          if (locked) this.noteActivity()
+          else if (!this.active) this.idleFor = 0
+        } else if (!this.active) {
+          this.idleFor = 0
+        }
+      }, { capture: true, passive: true, signal })
+      window.addEventListener('pointermove', (event: PointerEvent) => {
+        if (!this.active && (event.movementX || event.movementY)) this.idleFor = 0
+      }, { capture: true, passive: true, signal })
+      window.addEventListener('wheel', () => { if (!this.active) this.idleFor = 0 }, { capture: true, passive: true, signal })
+      // Touch driving stick (>= 8 px drag on drive side) and touch gameplay action buttons.
+      window.addEventListener('mira:driveActivity', () => this.noteActivity(), { signal })
       // ?daydream=5 sets the idle time for a quick look or an automated check; 0 turns it off.
       const override = new URLSearchParams(window.location.search).get('daydream')
       if (override !== null && override !== '') params.set(daydreamSeconds.def.id, Number(override) || 0, 'preset')
@@ -81,6 +128,19 @@ export class Daydream implements System {
     this.touched = true; this.idleFor = 0
     // Release during the input event, before the next physics step can write auto controls.
     if (this.active) this.release()
+  }
+
+  /**
+   * Start Daydream immediately (e.g. from Pause), even when idle Daydream (`daydream.seconds`)
+   * is set to 0 ("off"). Cleared automatically on release when the player drives or pauses.
+   */
+  engageNow(): boolean {
+    if (!this.pilot || this.player.detached || !this.player.body.isValid()) return false
+    this.manual = true
+    this.touched = false
+    this.idleFor = 0
+    if (!this.active) this.engage()
+    return this.active
   }
 
   /** The shell is created after the bot manager; bind its UI state once it exists. */
@@ -97,14 +157,15 @@ export class Daydream implements System {
     this.mind = null
     this.player = next
     this.pilot = this.options.pilot !== undefined ? this.options.pilot : createPilot(next, this.terrain)
-    this.idleFor = 0; this.touched = false
+    this.idleFor = 0; this.touched = false; this.manual = false
   }
 
   update(dt: number): void {
     const input = this.game.input
     const limit = daydreamSeconds.value
+    const allowed = this.manual || limit > 0
     if (
-      input.suspended || !this.pilot || !(limit > 0) || this.player.detached
+      input.suspended || !this.pilot || !allowed || this.player.detached
       || this.blocked?.() || (typeof document !== 'undefined' && document.hidden)
       || !this.player.body.isValid()
     ) {
@@ -127,14 +188,14 @@ export class Daydream implements System {
       return
     }
     this.idleFor += dt
-    if (!this.active && this.idleFor >= limit) this.engage()
+    if (!this.active && limit > 0 && this.idleFor >= limit) this.engage()
     // Every frame while daydreaming, so the text node is edited in place and only when the caption
     // changes: replacing it each frame re-checked the page's :has() rules (the pill is in body).
     if (this.active && this.pill && this.mind) {
       const caption = this.mind.caption
       if (caption !== this.lastCaption) {
         this.lastCaption = caption
-        setLiveText(this.pill, `Daydreaming: ${caption}. Touch any control to take over.`)
+        setLiveText(this.pill, `Daydreaming: ${caption}. Look around freely, or drive to take over.`)
       }
     }
   }
@@ -142,7 +203,7 @@ export class Daydream implements System {
   fixedUpdate(dt: number): void {
     if (!this.active || !this.mind) return
     // Physics runs before update. A pause or gamepad input must win on this step too.
-    if (!(daydreamSeconds.value > 0) || this.game.input.suspended || this.blocked?.() || (typeof document !== 'undefined' && document.hidden) || this.gamepadBusy()) { this.noteActivity(); return }
+    if (!(this.manual || daydreamSeconds.value > 0) || this.game.input.suspended || this.blocked?.() || (typeof document !== 'undefined' && document.hidden) || this.gamepadBusy()) { this.noteActivity(); return }
     this.mind.step(dt, this.auto)
     this.write(this.auto.x, this.auto.y, this.auto.z, this.auto.w, this.auto.brakes, this.auto.special)
   }
@@ -160,7 +221,7 @@ export class Daydream implements System {
     this.player.object.userData.autopilot = true
     this.active = true
     this.lastCaption = ''
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
       this.pill ??= this.createPill()
       this.pill.hidden = false
     }
@@ -169,6 +230,7 @@ export class Daydream implements System {
 
   private release(): void {
     this.active = false
+    this.manual = false
     delete this.player.object.userData.autopilot
     // Hand back only what this class put there: a thumb already on the touch stick has
     // written its own values by now, and those are the player's.
