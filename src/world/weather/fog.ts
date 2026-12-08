@@ -181,6 +181,10 @@ export interface FogSun {
    * and the terminator's nodes are not.
    */
   place?: N
+  /** Optional single-scope horizon colour builder reusing apply()'s view dir and distance. */
+  baseColorFn?: (dir: N, dist: N) => N
+  /** Optional single-scope airLit builder reusing apply()'s distance. */
+  litAtDistFn?: (dist: N) => N
   /** Simple uniform horizon fog colour for lightweight transparent FX/sprite fog (no terminator/aerial/banks). */
   fxColor?: N
 }
@@ -242,22 +246,11 @@ const hazeTransmittanceFn = Fn(([L, y, sea, density, invHeight, uniformDensity, 
   const tau = hazeTau.add(dist.mul(dist)).toVar() as N
   const tauA = aerialDensity.mul(L).mul(aerialMean).toVar() as N
   const t = vec3(1).toVar() as N
-  If(aerialDensity.greaterThan(1e-7), () => {
-    If(tau.greaterThan(1e-7).or(tauA.greaterThan(1e-7)), () => {
-      If(tau.greaterThanEqual(14), () => {
-        t.assign(vec3(0))
-      }).Else(() => {
-        t.assign(exp(vec3(tau, tau, tau).add(weights.mul(tauA)).negate()))
-      })
-    })
-  }).Else(() => {
-    If(tau.greaterThan(1e-7), () => {
-      If(tau.greaterThanEqual(14), () => {
-        t.assign(vec3(0))
-      }).Else(() => {
-        const s = exp(tau.negate()).toVar()
-        t.assign(vec3(s, s, s))
-      })
+  If(tau.add(tauA).greaterThan(1e-7), () => {
+    If(tau.greaterThanEqual(14), () => {
+      t.assign(vec3(0))
+    }).Else(() => {
+      t.assign(exp(vec3(tau, tau, tau).add(weights.mul(tauA)).negate()))
     })
   })
   const share = tauA.div(tau.add(tauA).add(1e-6))
@@ -655,13 +648,15 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const invL = inverseSqrt(lenSq).toVar() as N
     const distL = lenSq.mul(invL).toVar() as N
     const dir = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL).toVar() as N
+    const placeVal = sun?.place ? sun.place.toVar() : float(1)
+    const litOnceFn = sun?.litAtDistFn ? () => sun.litAtDistFn!(distL) : sun?.litFn
     const hRes = hazeTransmittanceFn(distL, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
     const tG = hRes.xyz as N
     const aShare = hRes.w as N
     const hasH = tG.x.add(tG.y).add(tG.z).lessThan(2.9999).toVar() as N
     const fCol = vec3(0).toVar() as N
     If(hasH, () => {
-      const baseCol = (color as N).toVar() as N
+      const baseCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL).mul(placeVal) : (color as N)).toVar() as N
       If((tintAmountU as N).greaterThan(0.001), () => {
         const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
         fCol.assign(mix(baseCol, (tintNormU as N).mul(lum), tintAmountU))
@@ -674,7 +669,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           If(c1.greaterThan(0.25), () => {
             const c2 = c1.mul(c1).toVar() as N
             const c4 = c2.mul(c2).toVar() as N
-            fCol.addAssign(vec3(sunColorU!).mul(c4.mul(c4).mul(aShare).mul(AERIAL_SUN_GLOW).mul(sun.litFn ? sun.litFn() : (sun.lit ?? float(1)))))
+            fCol.addAssign(vec3(sunColorU!).mul(c4.mul(c4).mul(aShare).mul(AERIAL_SUN_GLOW).mul(litOnceFn ? litOnceFn() : (sun.lit ?? float(1)))))
           })
         })
       }
@@ -682,7 +677,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     let tA: N = tG
     let hFac: N = vec3(1, 1, 1).sub(tG).toVar() as N
     if (sun) {
-      const airOnce = evalAerialInScope(y, distL, dir, sunDirU!, sun.litFn, sun.place ?? float(1))
+      const airOnce = evalAerialInScope(y, distL, dir, sunDirU!, litOnceFn, placeVal)
       tA = tG.mul(airOnce.through).toVar() as N
       hFac = vec3(1, 1, 1).sub(tA).toVar() as N
       If(aerialOn, () => {

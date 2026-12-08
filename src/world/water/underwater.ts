@@ -176,8 +176,7 @@ const algalBandFn = Fn(([depth]: [N]) => {
     const sum = float(0).toVar()
     for (const [at, half] of ALGAL_BANDS) {
       const d = depth.sub(at).mul(1 / half).toVar()
-      const d2 = d.mul(d).toVar()
-      If(d2.lessThan(12.0), () => { sum.addAssign(exp(d2.negate())) })
+      sum.addAssign(exp(d.mul(d).negate()))
     }
     const fLo = smoothstep(ALGAL_FROM, ALGAL_FROM + 4, depth)
     const fHi = float(1).sub(smoothstep(ALGAL_TO - 6, ALGAL_TO, depth))

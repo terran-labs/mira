@@ -33,36 +33,17 @@ const underwaterShaftsFn = Fn(([view, distance, level, sun, gain, camPos, tNow]:
     // geometrically replaces 5 exp() calls per underwater pixel with 2 exp() + 4 multiplies.
     const rawAtt = exp(sub.mul(-0.045)).toVar()
     const attStep = exp(stepVec.y.mul(0.045)).toVar()
-    const endSub = sub.sub(stepVec.y.mul(4))
-    // When all 5 samples remain submerged (depth == sub >= 0), phase and ripple advance linearly
-    // with constant step deltas and rawAtt <= 1, skipping per-step max/min/mul ops (~99% of pixels).
-    If(sub.greaterThanEqual(0).and(endSub.greaterThanEqual(0)), () => {
-      const ph = basePhase.add(slopePhase.mul(sub)).toVar()
-      const dPh = stepPhase.sub(slopePhase.mul(stepVec.y)).toVar()
-      const rp = baseRip.add(slopeRip.mul(sub)).toVar()
-      const dRp = stepRip.sub(slopeRip.mul(stepVec.y)).toVar()
-      Loop(5, () => {
-        const ripple = sin(rp).toVar()
-        const broad = sin(ph.add(ripple)).mul(0.5).add(0.5).toVar()
-        const fine = sin(ph.mul(2.7).sub(ripple)).mul(0.22).add(0.78)
-        result.addAssign(broad.mul(broad).mul(fine).mul(rawAtt))
-        ph.addAssign(dPh)
-        rp.addAssign(dRp)
-        rawAtt.mulAssign(attStep)
-      })
-    }).Else(() => {
-      Loop(5, () => {
-        const depth = sub.max(0).toVar()
-        const phase = basePhase.add(slopePhase.mul(depth)).toVar()
-        const ripple = sin(baseRip.add(slopeRip.mul(depth))).toVar()
-        const broad = sin(phase.add(ripple)).mul(0.5).add(0.5).toVar()
-        const fine = sin(phase.mul(2.7).sub(ripple)).mul(0.22).add(0.78)
-        result.addAssign(broad.mul(broad).mul(fine).mul(rawAtt.min(1)))
-        basePhase.addAssign(stepPhase)
-        baseRip.addAssign(stepRip)
-        sub.subAssign(stepVec.y)
-        rawAtt.mulAssign(attStep)
-      })
+    Loop(5, () => {
+      const depth = sub.max(0).toVar()
+      const phase = basePhase.add(slopePhase.mul(depth)).toVar()
+      const ripple = sin(baseRip.add(slopeRip.mul(depth))).toVar()
+      const broad = sin(phase.add(ripple)).mul(0.5).add(0.5).toVar()
+      const fine = sin(phase.mul(2.7).sub(ripple)).mul(0.22).add(0.78)
+      result.addAssign(broad.mul(broad).mul(fine).mul(rawAtt.min(1)))
+      basePhase.addAssign(stepPhase)
+      baseRip.addAssign(stepRip)
+      sub.subAssign(stepVec.y)
+      rawAtt.mulAssign(attStep)
     })
     const path = float(1).sub(exp(reach.mul(-0.09)))
     result.mulAssign(path.mul(gain).mul(0.2).mul(view.dot(sun).mul(0.25).add(0.65)))

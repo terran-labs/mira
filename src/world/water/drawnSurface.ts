@@ -484,8 +484,6 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
   seaState.rev++
 }
 
-const pickLaneFn = Fn(([v, lane]: [N, N]) => select(lane.lessThan(1.5), select(lane.lessThan(0.5), v.x, v.y), select(lane.lessThan(2.5), v.z, v.w)), { v: 'vec4', lane: 'float', return: 'float' })
-
 /** Read a clipmap vertex height from the CPU-baked 9x9 patch at relative integer coords `(gx, gz)`. */
 function sampleGrid(gx: N, gz: N): N {
   const cx = gx.clamp(0, PATCH_N - 1)
@@ -493,8 +491,8 @@ function sampleGrid(gx: N, gz: N): N {
   const idx = cz.mul(PATCH_N).add(cx).toVar()
   const slotF = floor(idx.add(0.5).mul(0.25)).toVar()
   const slot = slotF.toInt()
-  const lane = idx.sub(slotF.mul(4))
-  return pickLaneFn(gridPacked.element(slot) as N, lane)
+  const lane = idx.sub(slotF.mul(4)).toInt()
+  return (gridPacked.element(slot) as N).element(lane)
 }
 
 /**

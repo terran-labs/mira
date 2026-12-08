@@ -444,12 +444,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const fogDensityU = live(fogState.density, () => fogState.density * Math.max(0, atmosphereValue()))
   const fogLobe = live(FOG_LOBE_DAY, () => fogState.lobe)
   const view = fogDir as N
-  // How far the view ray points toward the sun's bearing. The horizontal part of the unit
-  // view ray is used as it is, not normalised: a ray looking down at the ground near the
-  // camera points nowhere near the sun, so it takes the neutral side colour. Normalising it
-  // gave every pixel the full glow of its compass bearing, which from above drew a bright
-  // wedge on the ground with its point under the camera. Level views are unchanged.
-  const cosA = vec2(view.x, view.z).dot(fogSunXZ) as N
   // The glow toward the sun is narrow, the darkening away from it broad. At a low sun the
   // glow narrows to the sky's own, so the far sea and land under it match the sky above.
   // Haze in front of a surface that faces away from the sun lies in that surface's own
@@ -472,11 +466,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const airLitLocal = mix(float(1), shade, sunUpVal)
     return mix(airLitLocal, float(1), smoothstepNode(float(400), float(1800), distVal))
   }, { sunUpVal: 'float', distVal: 'float', nWorld: 'vec3', sDir: 'vec3', return: 'float' })
-  const airLitFn = () => airLitHelper(sunUp as N, distCam, normalWorld, fogSunDir as N)
+  const airLitAt = (dist: N) => airLitHelper(sunUp as N, dist, normalWorld, fogSunDir as N)
+  const airLitFn = () => airLitAt(distCam)
   const side = fogSide as N
-  const fogColor = Fn(() => {
+  const evalFogColor = (viewDir: N, dist: N) => Fn(() => {
     const out = side.toVar() as N
-    const c = cosA.toVar() as N
+    const c = vec2(viewDir.x, viewDir.z).dot(fogSunXZ).toVar() as N
     // For c <= 0.05, c^fogLobe <= 0.05^4 = 6.25e-6; skip pow() and airLit (normalWorld dot + 2 smoothsteps).
     If(c.greaterThan(0.05), () => {
       const lobeW = float(0).toVar() as N
@@ -487,9 +482,23 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       }).Else(() => {
         lobeW.assign(pow(c, fogLobe as N))
       })
-      out.addAssign((fogTowardDelta as N).mul(lobeW.mul(airLitFn())))
+      out.addAssign((fogTowardDelta as N).mul(lobeW.mul(airLitAt(dist))))
     }).ElseIf(c.lessThan(0), () => {
       out.addAssign((fogAwayDelta as N).mul(c.negate()))
+    })
+    return out
+  })() as N
+  const evalFogBaseCol = (viewDir: N, dist: N) => Fn(() => {
+    const out = vec3(0.0).toVar() as N
+    If(viewDir.y.greaterThanEqual(0.35), () => {
+      out.assign(sky.haze.mid)
+    }).Else(() => {
+      const horiz = max(evalFogColor(viewDir, dist), vec3(0.0)).toVar() as N
+      If(viewDir.y.greaterThan(0.03), () => {
+        out.assign(mix(horiz, sky.haze.mid, smoothstepNode(0.03, 0.35, viewDir.y)))
+      }).Else(() => {
+        out.assign(horiz)
+      })
     })
     return out
   })() as N
@@ -504,22 +513,23 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const terrainShade = createTerrainShade(_terrain)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
   // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
-  const fogBaseCol = Fn(() => {
-    const out = vec3(0.0).toVar() as N
-    If(view.y.greaterThanEqual(0.35), () => {
-      out.assign(sky.haze.mid)
-    }).Else(() => {
-      const horiz = max(fogColor, vec3(0.0)).toVar() as N
-      If(view.y.greaterThan(0.03), () => {
-        out.assign(mix(horiz, sky.haze.mid, smoothstepNode(0.03, 0.35, view.y)))
-      }).Else(() => {
-        out.assign(horiz)
-      })
-    })
-    return out
-  })()
+  const fogBaseCol = evalFogBaseCol(view, distCam)
   const fogPlaceScale = fogScaleAt(positionWorld).toVar()
-  const haze = heightFog(fogBaseCol.mul(fogPlaceScale), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color, place: fogPlaceScale, fxColor: fogSide }, banks.input)
+  const haze = heightFog(
+    fogBaseCol.mul(fogPlaceScale),
+    fogDensityU,
+    {
+      direction: () => lightDirection,
+      color: () => sunColor,
+      litFn: () => airLitFn(),
+      litAtDistFn: (dist) => airLitAt(dist),
+      baseColorFn: (dir, dist) => evalFogBaseCol(dir, dist),
+      sky: () => hemi.color,
+      place: fogPlaceScale,
+      fxColor: fogSide,
+    },
+    banks.input,
+  )
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------
