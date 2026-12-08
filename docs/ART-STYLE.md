@@ -62,6 +62,8 @@ On 6 December 2026 the owner rejected a volcano with uniform switchbacks on one 
 - **Clean staging pads:** Paint staging aprons and materialization rings only where a physical pad visually exists, excluding grass and rocks cleanly inside pad boundaries.
 - On arrival at a new planet, the pad starts empty. The light column and cloud gather before the vehicle silhouette appears inside them. The solid vehicle appears when it can drive (owner, 4 December 2026, #302).
 
+- **Sea plants give way where they are touched (owner, 7 December 2026, `#417`; beta preview `water.shaftContact`):** the owner asked for "more of the sea vegetables" to "have more flexible colliders higher up their shafts". With the preview on, kelp, seaweed and lantern plumes answer a vehicle at any height (`src/world/terrain/seaShaft.ts`). A shaft curves aside at the height it is brushed: upright where it leaves the bed, out to the full push at the touch, trailing a little back above it. It never leans as one stiff rod from its root. The push on the vehicle is soft and weakens up the shaft, the root firm and the top nearly water. A plant parts round a moving hull and never stands against it: it turns a vehicle a little and slows it, and never lifts it, throws it or holds it.
+
 ### Underwater schools, vents and surfacing (5 December 2026)
 
 The approved underwater preview gives shoals room to part around a hull and its headlights.
