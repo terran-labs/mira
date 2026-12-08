@@ -9,6 +9,8 @@
 import { describe, expect, it } from 'vitest'
 import { BIOME_NAMES, RECIPE_IDS, recipeIdForLook } from '../../shared/recipes'
 import { PLANETS, planetById } from '../../src/world/planetRecipes'
+import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
+import { generatedWorldName, worldName } from '../../src/world/worldName'
 import { PLANET_LORE } from '../../src/world/planetFacts'
 import { LOOK_NAMES, PALETTES, paletteFor } from '../../src/world/terrain/palettes'
 import { SKY_PRESETS } from '../../src/world/sky/presets'
@@ -72,6 +74,16 @@ describe('the tenth world', () => {
     expect(ARCHETYPE_RADIUS).toHaveLength(RECIPE_IDS.length); expect(ARCHETYPE_MAX_HEIGHT).toHaveLength(RECIPE_IDS.length)
     expect(LANDMARK_MODES).toHaveLength(RECIPE_IDS.length)
     for (const planet of PLANETS) expect(PLANET_LORE[planet.id], planet.id).toBeDefined()
+  })
+})
+
+describe('its name', () => {
+  it('is Ares IV on the public world, and other public worlds keep the names they had', () => {
+    expect(worldName(canonicalNameSeed('ares'), canonicalSeed('ares'))).toBe('Ares IV')
+    expect(generatedWorldName(canonicalNameSeed('ares'))).toBe('Ares IV')
+    for (const id of RECIPE_IDS) if (id !== 'ares') expect(generatedWorldName(canonicalNameSeed(id)), id).not.toBe('Ares IV')
+    // A player's own world of the biome is named like any other.
+    expect(generatedWorldName(12345)).not.toBe('Ares IV')
   })
 })
 

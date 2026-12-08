@@ -12,6 +12,7 @@
  *
  * No renderer imports: the lobby, the server and tests all use this file.
  */
+import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
 
 const OPEN = [
   'Al', 'Am', 'Ar', 'As', 'Bel', 'Bry', 'Cal', 'Cae', 'Cor', 'Dra', 'Del', 'El', 'Es', 'Fen', 'Gal', 'Hal', 'Ith', 'Ka',
@@ -57,10 +58,19 @@ const TRIPLE_CONS = /([^aeiouy])\1\1/g
 const SEED_NUMERALS = ['', '', '', ' II', ' III', ' IV', ' V', ' VII', ' IX'] as const
 
 /**
+ * Worlds that have a name of their own, by name seed. The public Ares IV (issue 449) is named, not rolled:
+ * its seed is the one every public world of that recipe gets (shared/publicWorldIdentity.ts), so the lobby,
+ * the HUD, the server and a shared link all say the same. A player's own world of that biome keeps a rolled name.
+ */
+const GIVEN_NAMES: ReadonlyMap<number, string> = new Map([[canonicalNameSeed('ares'), 'Ares IV']])
+
+/**
  * A generated planet name for a name seed. Deterministic, pronounceable, from about
  * 48 x 20 x 40 x 24 combinations. Never empty, never a blocked word on its own.
  */
 export function generatedWorldName(nameSeed: number): string {
+  const given = GIVEN_NAMES.get(nameSeed)
+  if (given) return given
   const base = nameSeed | 0
   for (let attempt = 0; ; attempt++) {
     const a = mix32(base + attempt * 0x51ed27), b = mix32(a ^ 0x2545f491), c = mix32(b), d = mix32(c)
