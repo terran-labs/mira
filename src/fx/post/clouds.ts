@@ -229,12 +229,19 @@ export function cloudVolume(
       })
       const p = vec3(horizontal.x.mul(frequency).add(drift.x), h.mul(1.2), horizontal.y.mul(frequency).add(drift.y)).toVar()
       const oct1 = noise(p, cells, invCells).mul(0.5).toVar()
+      const layerAt = () => {
+        // Rise [0, 0.15] and fall [0.65, 1.0] never overlap: skip both Hermites across the middle 50% of cloud height.
+        const l = float(1).toVar()
+        If(h.lessThan(0.15), () => { l.assign(hermite(h, 0, 1 / 0.15)) })
+          .ElseIf(h.greaterThan(0.65), () => { l.assign(invHermite(h, 1, 1 / 0.35)) })
+        return l
+      }
       If(coarse.greaterThan(0.5), () => {
         // Light-march shadow taps only need low-frequency base density (3x fewer hashes);
         // defer vertical envelope smoothsteps until the coarse field clears the threshold.
         const approx = oct1.add(0.25).toVar()
         If(approx.greaterThan(threshold), () => {
-          const layer = hermite(h, 0, 1 / 0.15).mul(invHermite(h, 1, 1 / 0.35))
+          const layer = layerAt()
           result.assign(hermite(approx, threshold, 12.5).mul(layer).mul(density))
         })
       }).Else(() => {
@@ -246,7 +253,7 @@ export function cloudVolume(
           If(oct12.add(0.2).greaterThan(threshold), () => {
             const field = oct12.add(noise(p.mul(4).add(vec3(ev, 7.3, 19.1)), cells4, invCells4).mul(0.2)).toVar()
             If(field.greaterThan(threshold), () => {
-              const layer = hermite(h, 0, 1 / 0.15).mul(invHermite(h, 1, 1 / 0.35))
+              const layer = layerAt()
               // Sparse coverage must survive integration along a long, grazing ray: a low
               // threshold can fill most of the sky even when each individual sample is sparse.
               result.assign(hermite(field, threshold, 12.5).mul(layer).mul(density))
