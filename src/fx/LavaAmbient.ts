@@ -177,7 +177,13 @@ export class LavaAmbient implements System {
           const depth = bedDepth(home).toVar()
           If(depth.greaterThan(-0.12), () => {
             const open = hermite(depth, 0.35, 1 / 0.45).toVar()
-            const shore = hermite(depth, -0.12, 1 / 0.24).mul(invHermite(depth, 0.45, 2)).toVar()
+            // Shore band [-0.12, 0.12] and [0.45, 0.95] never overlap; skip on deep lava (depth >= 0.95).
+            const shore = float(0).toVar()
+            If(depth.lessThan(0.95), () => {
+              shore.assign(1)
+              If(depth.lessThan(0.12), () => { shore.assign(hermite(depth, -0.12, 1 / 0.24)) })
+                .ElseIf(depth.greaterThan(0.45), () => { shore.assign(invHermite(depth, 0.45, 2)) })
+            })
             const openWeight = float(0).toVar()
             If(open.greaterThan(0.001), () => {
               openWeight.assign(open.mul(patchAt(home)))
@@ -249,7 +255,12 @@ export class LavaAmbient implements System {
               If(open.greaterThan(0.001), () => { patch.assign(patchAt(home)) })
               whereRaw.assign(open.mul(patch.mul(0.7).add(0.3)))
             }).Else(() => {
-              const shore = hermite(depth, -0.12, 1 / 0.24).mul(invHermite(depth, 0.45, 2)).toVar()
+              const shore = float(0).toVar()
+              If(depth.lessThan(0.95), () => {
+                shore.assign(1)
+                If(depth.lessThan(0.12), () => { shore.assign(hermite(depth, -0.12, 1 / 0.24)) })
+                  .ElseIf(depth.greaterThan(0.45), () => { shore.assign(invHermite(depth, 0.45, 2)) })
+              })
               whereRaw.assign(shore)
               // open * patch * 0.45 <= 0.45, so shoreline sparks with shore >= 0.45 skip patchAt noise.
               If(open.greaterThan(0.001).and(shore.lessThan(0.45)), () => {
@@ -290,7 +301,9 @@ export class LavaAmbient implements System {
         const out = vec4(0, 0, 0, 0).toVar()
         const w = emberVert.w.toVar()
         If(w.greaterThan(0.02), () => {
-          const fade = hermite(age, 0, 10).mul(invHermite(age, 0.6, 2.5))
+          const fade = float(1).toVar()
+          If(age.lessThan(0.1), () => { fade.assign(hermite(age, 0, 10)) })
+            .ElseIf(age.greaterThan(0.6), () => { fade.assign(invHermite(age, 0.6, 2.5)) })
           const glowFlicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
           const glowCol = fireRamp(mix(float(1), float(0.2), age)).mul(glowFlicker).mul(this.dim).mul(L.emberLight).mul(1.5)
           out.assign(vec4(glowCol, fade.mul(w)))
@@ -302,7 +315,11 @@ export class LavaAmbient implements System {
         const out = float(0).toVar()
         const r2 = gp.dot(gp).toVar()
         If(vGlow.w.greaterThan(0.001).and(r2.lessThan(1.0)), () => {
-          const core = invHermite(gp.x.abs(), 0.08, 1 / 0.42).mul(invHermite(gp.y.abs(), 0.25, 1 / 0.75))
+          const core = float(0).toVar()
+          const ax = gp.x.abs().toVar()
+          If(ax.lessThan(0.5), () => {
+            core.assign(invHermite(ax, 0.08, 1 / 0.42).mul(invHermite(gp.y.abs(), 0.25, 1 / 0.75)))
+          })
           const haloBase = invHermite(r2.sqrt(), 0, 1).toVar()
           out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
         })
@@ -329,9 +346,13 @@ export class LavaAmbient implements System {
         If(emberCap.greaterThan(0.02).and(inBox.greaterThan(0.02)), () => {
           const depth = bedDepth(home).toVar()
           If(depth.greaterThan(-0.12).and(depth.lessThan(0.95)), () => {
-            const shore = hermite(depth, -0.12, 1 / 0.24).mul(invHermite(depth, 0.45, 2)).toVar()
+            const shore = float(1).toVar()
+            If(depth.lessThan(0.12), () => { shore.assign(hermite(depth, -0.12, 1 / 0.24)) })
+              .ElseIf(depth.greaterThan(0.45), () => { shore.assign(invHermite(depth, 0.45, 2)) })
             If(shore.greaterThan(0.02), () => {
-              const fade = hermite(age, 0, 10).mul(invHermite(age, 0.6, 2.5))
+              const fade = float(1).toVar()
+              If(age.lessThan(0.1), () => { fade.assign(hermite(age, 0, 10)) })
+                .ElseIf(age.greaterThan(0.6), () => { fade.assign(invHermite(age, 0.6, 2.5)) })
               const drift = this.wind.mul(age).mul(life).mul(0.6).toVar()
               outPos.assign(vec3(home.x.add(drift.x), this.level.add(0.04).add(swellLift(home)).add(age.mul(3.5)), home.y.add(drift.y)))
               outAlpha.assign(fade.mul(shore).mul(inBox).mul(emberCap).mul(0.26).mul(L.smoke))

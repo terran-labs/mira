@@ -207,7 +207,12 @@ export class Emitters implements System {
       sprite.fog = false
       sprite.positionNode = emberPos
       // Hoist per-ember lifetime/age/flicker sin(), opacity, and 5-stop fireRamp() into one vec4 varying.
-      const emberOp = hermite(age, 0, 1 / 0.06).mul(invHermite(age, 0.65, 1 / 0.35)).mul(config.z.min(1.5)).toVar()
+      const emberOp = Fn(() => {
+        const f = float(1).toVar()
+        If(age.lessThan(0.06), () => { f.assign(hermite(age, 0, 1 / 0.06)) })
+          .ElseIf(age.greaterThan(0.65), () => { f.assign(invHermite(age, 0.65, 1 / 0.35)) })
+        return f.mul(config.z.min(1.5))
+      })().toVar()
       const size = float(0.1).add(random.y.mul(0.13)).mul(L.emberSize).mul(emberOp.greaterThan(0.001).select(1, 0)).toVar()
       sprite.scaleNode = vec2(size, size)
       const emberFlicker = sin(seconds.mul(27).add(random.x.mul(60))).mul(0.22).add(0.78)
@@ -239,7 +244,12 @@ export class Emitters implements System {
       const drift = this.wind.mul(age).mul(lifetime).toVar()
       const sprite = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: NormalBlending })
       sprite.positionNode = origin.add(vec3(angle.cos().mul(radius).add(drift.x), age.mul(config.y), angle.sin().mul(radius).add(drift.y)))
-      const smokeOp = hermite(age, 0, 10).mul(invHermite(age, 0.45, 1 / 0.55)).mul(config.z).mul(0.34).mul(L.smoke).toVar()
+      const smokeOp = Fn(() => {
+        const f = float(1).toVar()
+        If(age.lessThan(0.1), () => { f.assign(hermite(age, 0, 10)) })
+          .ElseIf(age.greaterThan(0.45), () => { f.assign(invHermite(age, 0.45, 1 / 0.55)) })
+        return f.mul(config.z).mul(0.34).mul(L.smoke)
+      })().toVar()
       const size = config.x.mul(2.2).mul(age.add(0.5)).mul(smokeOp.greaterThan(0.001).select(1, 0)).toVar()
       sprite.scaleNode = vec2(size, size)
       const q = uv().mul(2).sub(1).toVar()
