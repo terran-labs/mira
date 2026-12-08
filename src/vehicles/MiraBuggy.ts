@@ -180,6 +180,7 @@ const SLIP_SLIDE = 4
 const SLIDE_RATIO = 0.8
 /** Tyre slip angles (degrees) between which grip falls to buggy.sideGrip; see tyre(). */
 const SIDE_ANGLE_GRIP = 40
+const TAN_SIDE_ANGLE_GRIP = Math.tan(SIDE_ANGLE_GRIP * INV_DEG)
 const SIDE_ANGLE_SLIDE = 70
 /** Speeds (m/s) over which that takes effect, so low speed handling keeps its grip. */
 const SIDE_SPEED_MIN = 6
@@ -1176,8 +1177,10 @@ export class MiraBuggy extends Vehicle {
     const rearLoose = this.handbrake && i >= 2
     const travelSq = slipX * slipX + hv.z * hv.z
     const fastTravel = travelSq > SIDE_SPEED_MIN * SIDE_SPEED_MIN
-    // Skip Math.atan2 and Math.sqrt during low-speed non-handbrake driving where neither recovery nor broadside runs.
-    const slipAngle = rearLoose || fastTravel ? Math.atan2(Math.abs(slipX), Math.abs(hv.z)) * DEG : 0
+    // Skip Math.atan2 and Math.sqrt during normal driving where neither handbrake recovery nor >40 deg broadside runs.
+    const absSlipX = Math.abs(slipX), absHvZ = Math.abs(hv.z)
+    const needSlipAngle = rearLoose || (fastTravel && absSlipX > absHvZ * TAN_SIDE_ANGLE_GRIP)
+    const slipAngle = needSlipAngle ? Math.atan2(absSlipX, absHvZ) * DEG : 0
     // As the tail steps out, let the rear tyres roll again. This leaves more of
     // their friction budget available to catch the slide under steering.
     const recovery = rearLoose ? THREE.MathUtils.smoothstep(slipAngle, 0, SIDE_ANGLE_GRIP) : 0
@@ -1210,7 +1213,7 @@ export class MiraBuggy extends Vehicle {
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
     // and bounces on instead of stopping dead. Only at speed: a parked or crawling tyre holds.
-    if (fastTravel) {
+    if (fastTravel && slipAngle > SIDE_ANGLE_GRIP) {
       const travel = Math.sqrt(travelSq)
       const broadside = THREE.MathUtils.smoothstep(slipAngle, SIDE_ANGLE_GRIP, SIDE_ANGLE_SLIDE) * THREE.MathUtils.smoothstep(travel, SIDE_SPEED_MIN, SIDE_SPEED_FULL)
       // On the ground a slide keeps buggy.sideHold of the tyre's grip, so it can be caught;
