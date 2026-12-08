@@ -113,7 +113,7 @@ ${ringHtml(RING_SHOTS.map(pic => `<figure class="welcome-shot"><video muted play
       <li><span><b class="welcome-pill">TAG</b></span>use it: hold, and drag to aim</li>
       <li><span><b class="welcome-pill">WINGS</b></span>wings; in the jet it reads <b class="welcome-pill">MODE</b> and switches between hover and cruise</li>
       <li><span><b class="welcome-pill">FLIP</b></span>on your side or roof: back onto your wheels</li>
-      <li><span><b class="welcome-pill">Panels</b></span>vehicle, game mode, world and chat</li>
+      <li><span><b class="welcome-pill">Controls</b></span>vehicle, game mode, world and chat</li>
     </ul>
   </section>
 </div>
