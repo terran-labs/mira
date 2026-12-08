@@ -644,10 +644,17 @@ class VehicleEffects {
     // cones for the player, bots and remote vehicles. Same batch and material: nothing is built
     // when one appears.
     if(night<=0||!hasCone(this.vehicle.kind)||this.vehicle.zorbed)return index
+    // The beam follows its lamp (the buggy's headlight setting; others' lamps are 1) times the
+    // kind's beam-only factor (cones.ts beamFactorFor). The lamps themselves are untouched.
+    const brightness=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
+    const pose=lampPoseFor(this.vehicle.kind)
+    // A hidden vehicle (culled behind the camera or over the horizon, or concealed) or a dark
+    // beam draws no cone: writeVehicleCones blanks its slots and reads none of the lengths, water
+    // or depths, so the ground march (up to 34 height and liquid samples per lamp) is skipped.
+    if(!this.vehicle.object.visible||brightness<=0)return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,this.lampMatrix,camera,pose,this.coneLengths,this.coneWater,this.coneDepths)
     this.root.updateWorldMatrix(true,true)
     // Each front lamp's cone runs along the pose's axis to where it meets the ground, or to the
     // reach (where it has faded out) when it misses: a jet high up points at nothing it lights.
-    const pose=lampPoseFor(this.vehicle.kind)
     this.root.getWorldQuaternion(coneQuat)
     for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
@@ -672,9 +679,7 @@ class VehicleEffects {
       }
       this.coneWater[k*2]=wet;this.coneWater[k*2+1]=sea?1:0
     }
-    // The beam follows its lamp (the buggy's headlight setting; others' lamps are 1) times the
-    // kind's beam-only factor (cones.ts beamFactorFor). The lamps themselves are untouched.
-    return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind),this.lampMatrix,camera,pose,this.coneLengths,this.coneWater,this.coneDepths)
+    return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,this.lampMatrix,camera,pose,this.coneLengths,this.coneWater,this.coneDepths)
   }
   /** Where the lamp points were last put, at the design size: the jet's move with the headlamp preview (lamps.ts JET_POD_POSE). */
   private readonly lampAt=new T.Vector3()
