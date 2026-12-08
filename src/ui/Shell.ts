@@ -112,6 +112,7 @@ import { PlanetTooltip } from './galaxy/PlanetTooltip'
 import { lobbyPlanetCards } from '../../shared/previewParams'
 import { isVehicleAvailable } from '../vehicles/available'
 import { zorbSpeed } from '../vehicles/zorb'
+import { arrivalLeadDue, materializeArrivalLead } from '../vehicles/effects/materializeParams'
 import './shell.css'
 import './exploration.css'
 import './theme-halo.css'
@@ -1548,14 +1549,16 @@ export class Shell implements System {
       await frame()
       if (game && !skip) { game.style.transition = `filter ${(length * 0.7 / 1000).toFixed(2)}s cubic-bezier(.1,.6,.3,1)`; game.style.filter = 'none' }
       const started = performance.now()
-      await new Promise<void>((resolve, reject) => { const step = () => { try { const t = skip || length === 0 ? 1 : Math.min(1, (performance.now() - started) / length); (pose = this.descentPose())(t); if (t < 1) requestAnimationFrame(step); else resolve() } catch (error) { reject(error) } }; step() })
+      // The vehicle starts to materialize while the camera is still on its way in (materialize.arrivalLead, issue 423).
+      let revealed = false
+      await new Promise<void>((resolve, reject) => { const step = () => { try { const t = skip || length === 0 ? 1 : Math.min(1, (performance.now() - started) / length); (pose = this.descentPose())(t); if (!revealed && t < 1) { const lead = arrivalLeadDue(t, length, materializeArrivalLead.value); if (lead >= 0) { revealed = true; this.onWorldArrival?.(lead) } } if (t < 1) requestAnimationFrame(step); else resolve() } catch (error) { reject(error) } }; step() })
       // The camera eases along the path a little behind it: let it settle into the follow
       // camera's place, then hand over with a blend (an instant cut where that is not offered).
       const end = this.descentEnd
       const settleBy = performance.now() + 1200
       while (view && end && !skip && view.position.distanceTo(end) >= 0.15 && performance.now() < settleBy) await frame()
       if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.8)
-      this.onWorldArrival?.()
+      if (!revealed) this.onWorldArrival?.()
       landed = true
     } catch (error) {
       console.warn('World descent failed', error)
@@ -1673,7 +1676,8 @@ export class Shell implements System {
   /** Start the visible arrival after the world is ready to draw. */
   onPrepareWorldArrival?: () => void
   onCancelWorldArrival?: () => void
-  onWorldArrival?: () => void
+  /** The vehicle's arrival starts. `lead` is seconds before the camera lands, when it starts early (issue 423). */
+  onWorldArrival?: (lead?: number) => void
   arrivalVehicle?: () => { x: number; z: number; heading: number; altitude: number }
   private descentTop?: Vector3
   private descentEnd?: Vector3

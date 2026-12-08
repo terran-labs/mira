@@ -51,6 +51,53 @@ export const materializeArcs=defineParam({
   default:0,min:0,max:1,step:.05,
 })
 
+/**
+ * Arriving on a world (issue 423; the owner, 8 December 2026: "have the player's vehicle start
+ * materializing sooner while the camera is still transitioning towards the launch site, and have
+ * the vehicle be in an X-ray state longer while it is materializing. It looks super cool, and I
+ * want to play into it."). Seconds before the camera's descent ends at which the vehicle's
+ * arrival starts. The arrival's hold is lengthened by the same time, so the vehicle is let go no
+ * later than it was: the extra is all spent as light. 0 is as shipped: the arrival starts once
+ * the camera has landed.
+ */
+export const materializeArrivalLead=defineParam({
+  id:'materialize.arrivalLead',label:'Arrival starts this long before the camera lands (seconds)',group:'Vehicle looks',scope:'world',
+  default:0,betaDefault:1.6,min:0,max:3,step:.05,
+})
+
+/**
+ * The share of every materialization's hold the vehicle stays wholly light (its X-ray state)
+ * before the scan line starts to climb and resolve it. 0 is as shipped: the scan starts at once.
+ */
+export const materializeXray=defineParam({
+  id:'materialize.xrayShare',label:'Materialize: share of the hold spent as light (X-ray)',group:'Vehicle looks',scope:'world',
+  default:0,betaDefault:.5,min:0,max:.85,step:.05,
+})
+
+/**
+ * How far the scan line has climbed (0 under the vehicle, 1 over it) at a share `progress` of
+ * the hold, with `xray` of the hold spent wholly light first. Always 0 at the start and 1 at the
+ * end, whatever the share, so the vehicle is never left part resolved when it is let go.
+ */
+export function scanProgress(progress:number,xray:number):number {
+  const p=Math.min(1,Math.max(0,Number.isFinite(progress)?progress:1))
+  const x=Math.min(.95,Math.max(0,Number.isFinite(xray)?xray:0))
+  return p<=x?0:(p-x)/(1-x)
+}
+
+/**
+ * Seconds of lead the arrival gets when it is started at share `t` (0 to 1) of a camera descent
+ * `lengthMs` long, or -1 while it is not yet due. `leadSeconds` is the setting. A descent shorter
+ * than the lead starts the arrival at its first frame; no descent (a skipped or instant one)
+ * gives no lead, and the arrival starts when it ends, as shipped.
+ */
+export function arrivalLeadDue(t:number,lengthMs:number,leadSeconds:number):number {
+  const lead=Math.max(0,Number.isFinite(leadSeconds)?leadSeconds:0)
+  if(!(lengthMs>0)||!(t<1))return t>=1?0:-1
+  const left=(1-Math.max(0,t))*lengthMs/1000
+  return lead>0&&left<=lead?left:-1
+}
+
 /** The pad motes share the arrival's hold duration. These tune only their path. */
 export const padMoteRadius = defineParam({
   id: 'materialize.padMoteRadius', label: 'Pad mote radius (m)', group: 'Vehicle looks', scope: 'world',
