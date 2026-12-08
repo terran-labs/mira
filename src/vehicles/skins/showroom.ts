@@ -778,7 +778,8 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.forceSinglePass = true
   // The tint is the owner vehicle's accent Color object where there is one, so it follows
   // setColors; a model shown alone falls back to the colour it was authored with.
-  const vCanopyTint: N = varying(glowTint(accentOf(source, accent), .34).mul(CANOPY_GAIN), 'vCanopyTint')
+  // Uniform per draw: evaluate directly instead of spending a vec3 varying slot.
+  const canopyTint: N = glowTint(accentOf(source, accent), .34).mul(CANOPY_GAIN)
   // faceDirection is 1 on the outside and -1 seen from within.
   const isOutside = faceDirection.greaterThan(0)
   let strength: N
@@ -833,7 +834,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.blendSrcAlpha = T.OneFactor; material.blendDstAlpha = T.OneMinusSrcAlphaFactor
   // Not dimmed with the night exposure as the wings and thrusters are: the canopy is faint to
   // begin with, and that dimming (measured at 0.15 at 23:00) removed it altogether.
-  material.colorNode = vCanopyTint.mul(strength)
+  material.colorNode = canopyTint.mul(strength)
   material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(select(isOutside, float(1), float(.2)))
   return material
 }
