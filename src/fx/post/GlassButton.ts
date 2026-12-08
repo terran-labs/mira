@@ -56,6 +56,8 @@ export class GlassButton {
   readonly clips = uniformArray(vectors(gameplayGlassSlots), 'vec4')
   readonly presentation = uniformArray(vectors(gameplayGlassSlots), 'vec4')
   readonly surfaceCount = uniform(0, 'int')
+  /** Union AABB (minX, minY, maxX, maxY) in CSS points over all active glass surfaces (inverted when empty). */
+  readonly bounds = uniform(new Vector4(1e6, 1e6, -1e6, -1e6))
   readonly nativeSlots = uniformArray(Array<number>(gameplayGlassSlots).fill(0), "float")
   readonly nativeClip = new Vector4()
   readonly nativeCards = new Map<HTMLElement, HTMLElement>()
@@ -366,6 +368,22 @@ export class GlassButton {
     this.advancePresses(true)
     this.updatePairStrength()
     this.surfaceCount.value = this.drawn.size
+    const n = this.drawn.size
+    if (n === 0) {
+      this.bounds.value.set(1e6, 1e6, -1e6, -1e6)
+    } else {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+      for (let idx = 0; idx < n; idx++) {
+        const b = boxes[idx]
+        const x0 = b.x - b.z, x1 = b.x + b.z, y0 = b.y - b.w, y1 = b.y + b.w
+        if (x0 < minX) minX = x0
+        if (y0 < minY) minY = y0
+        if (x1 > maxX) maxX = x1
+        if (y1 > maxY) maxY = y1
+      }
+      // Pad by 16 pt to cover press swell while pressed buttons animate.
+      this.bounds.value.set(minX - 16, minY - 16, maxX + 16, maxY + 16)
+    }
     this.lastLayoutMs = performance.now() - start
   }
 
@@ -477,6 +495,7 @@ export class GlassButton {
     this.drawn.clear()
     this.nativeCards.clear()
     this.surfaceCount.value = 0
+    this.bounds.value.set(1e6, 1e6, -1e6, -1e6)
     this.presentDirty = true
     this.present()
     this.dirty = true

@@ -98,7 +98,7 @@ export function kelpLod(level: number = qualityLevel.value): { reach: number; ba
   return { reach, band: on ? Math.min(reach, waterKelpMorph.value) : 0, hold: on && reach > 0 ? KELP_LOD_HOLD : 0 }
 }
 
-const PATCHES = 8
+const PATCHES = 12
 const MAX_COBBLES = 1800
 const MAX_SEAGRASS = 4200
 const MAX_KELP = 2200
@@ -2979,6 +2979,27 @@ export class SeabedLife implements System {
           ;(entry.detail.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = 0
         }
         continue
+      }
+      // Small benthic flora (30 cm seagrass, cobbles, plumes, seaweed) are sub-pixel and hidden
+      // behind Fresnel surface reflection when viewed from high above sea level on dry hills.
+      if (aboveSea) {
+        const alt = camY - sea
+        const n = entry.mesh.name
+        const tooHigh =
+          (n === 'seabed-grass' && alt > (isMobile ? 8 : 16)) ||
+          (isMobile && (
+            ((n === 'seabed-cobbles' || n === 'seabed-lanterns') && alt > 10) ||
+            (n === 'seabed-seaweed' && alt > 12) ||
+            (n === 'seabed-kelp' && alt > 26)
+          ))
+        if (tooHigh) {
+          entry.mesh.visible = false
+          if (entry.detail) {
+            entry.detail.mesh.visible = false
+            ;(entry.detail.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = 0
+          }
+          continue
+        }
       }
       if (!c) {
         entry.mesh.visible = true

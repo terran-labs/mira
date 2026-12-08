@@ -232,7 +232,7 @@ export class GlassPost {
         }
         const correction = finished ? vec3(0) : original.rgb.sub(renderOutput(vec4(color.sample(uv()).rgb, 1), toneMap, renderer.outputColorSpace).rgb).toVar()
         if (!useMips && !glass.clearMaterial) {
-          blur = createGlassGaussian(blurSample, glass.viewport, this.frost)
+          blur = createGlassGaussian(blurSample, glass.viewport, this.frost, glass.bounds)
           for (const pass of blur.passes) registerCoveredComposite(pass)
           const gaussian = blur
           blurred = at => gaussian.sample(at).add(correction)

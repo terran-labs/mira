@@ -1,4 +1,4 @@
-import { clamp, dot, mix, rtt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, clamp, dot, float, mix, rtt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 
 import { glassBlurTaps } from './gaussianKernel'
 
@@ -8,25 +8,43 @@ type N = any
 
 /** Display-space backdrop. The host supplies the scene colour at a two-point
  * footprint. Both partial-resolution targets are reused until the viewport changes. */
-export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScale?: N) {
+export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScale?: N, bounds?: N) {
   const points = viewport.xy.max(vec2(1))
   // 1 / (points / widthScale) === widthScale / points: eliminates one vec2 division per pixel in both blur passes.
   const invSize = (widthScale ? vec2(widthScale) : vec2(1)).div(points)
   function pass(sample: (at: N) => N, horizontalAxis: boolean) {
-    let value: N = null
-    const uvCur = uv().toVar()
-    const stepScalar = (horizontalAxis ? invSize.x : invSize.y).toVarying(horizontalAxis ? 'vGlassBlurStepX' : 'vGlassBlurStepY')
-    for (let i = 0; i < glassBlurTaps.length; i++) {
-      const tap = glassBlurTaps[i]
-      const at = tap.offset === 0
-        ? uvCur
-        : horizontalAxis
-          ? vec2(clamp(uvCur.x.add(stepScalar.mul(tap.offset)), 0, 1), uvCur.y)
-          : vec2(uvCur.x, clamp(uvCur.y.add(stepScalar.mul(tap.offset)), 0, 1))
-      const term = sample(at).mul(tap.weight)
-      value = value ? value.add(term) : term
+    const body = () => {
+      let value: N = null
+      const uvCur = uv().toVar()
+      const stepScalar = (horizontalAxis ? invSize.x : invSize.y).toVarying(horizontalAxis ? 'vGlassBlurStepX' : 'vGlassBlurStepY')
+      for (let i = 0; i < glassBlurTaps.length; i++) {
+        const tap = glassBlurTaps[i]
+        const at = tap.offset === 0
+          ? uvCur
+          : horizontalAxis
+            ? vec2(clamp(uvCur.x.add(stepScalar.mul(tap.offset)), 0, 1), uvCur.y)
+            : vec2(uvCur.x, clamp(uvCur.y.add(stepScalar.mul(tap.offset)), 0, 1))
+        const term = sample(at).mul(tap.weight)
+        value = value ? value.add(term) : term
+      }
+      return value ?? vec3(0)
     }
-    return value ?? vec3(0)
+    if (!bounds) return body()
+    // Skip the 13-tap blur (and 13x ACES tone-mapping in horizontal) outside the active glass
+    // union box + blur kernel reach (48 pt * widthScale + margin). Horizontal extends vertically
+    // so vertical taps near glass edges read exact blurred rows.
+    return Fn(() => {
+      const out = vec3(0).toVar()
+      const pixel = uv().mul(points).toVar()
+      const reach = (widthScale ? widthScale.mul(52) : float(52)).add(20).toVar()
+      const padX = float(24)
+      const padY = horizontalAxis ? reach : float(24)
+      If(pixel.x.greaterThanEqual(bounds.x.sub(padX)).and(pixel.x.lessThanEqual(bounds.z.add(padX)))
+        .and(pixel.y.greaterThanEqual(bounds.y.sub(padY)).and(pixel.y.lessThanEqual(bounds.w.add(padY)))), () => {
+        out.assign(body())
+      })
+      return out
+    })()
   }
   const horizontalRgb = pass(source, true)
   const horizontal = rtt(vec4(horizontalRgb, 1), 1, 1, { depthBuffer: false })

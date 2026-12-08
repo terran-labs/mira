@@ -9,6 +9,7 @@ export interface GlassSurfaces {
   pairSlots?: N
   nativeSlots?: N
   surfaceCount?: N
+  bounds?: N
   capacity: number
   viewport: N
   clips?: N // Visible scrollport in canvas coordinates.
@@ -33,7 +34,8 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
     const clearCutoff = float(0.5).div(pixelsPerPoint.max(1e-4)).toVar()
     const haloPad = clear.select(clearCutoff, float(14)).toVar()
     const pair = mergePair && filtered && blurred ? glass.pairSlots : undefined
-    Loop(glass.surfaceCount ?? glass.capacity, ({ i }: { i: N }) => {
+    const loopSurfaces = () => {
+      Loop(glass.surfaceCount ?? glass.capacity, ({ i }: { i: N }) => {
       const box: N = glass.boxes.element(i)
       const local = pixel.sub(box.xy).toVar()
       const absLocal = abs(local).toVar()
@@ -143,7 +145,15 @@ export function composeGlass(original: N, sample: (at: N) => N, glass: GlassSurf
           })
         })
       })
-    })
+      })
+    }
+    if (glass.bounds) {
+      const gb = glass.bounds
+      If(pixel.x.greaterThanEqual(gb.x.sub(haloPad)).and(pixel.x.lessThanEqual(gb.z.add(haloPad)))
+        .and(pixel.y.greaterThanEqual(gb.y.sub(haloPad)).and(pixel.y.lessThanEqual(gb.w.add(haloPad)))), loopSurfaces)
+    } else {
+      loopSurfaces()
+    }
     if (pair && filtered && blurred) {
       If(pair.z.greaterThan(0), () => {
         const merged = mergedGlassPair(result, glass.boxes.element(pair.x.toInt()), glass.boxes.element(pair.y.toInt()),
