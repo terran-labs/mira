@@ -7,7 +7,7 @@
  * snow caps match the surrounding mountain seamlessly without rebuilding shaders on quality changes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, mx_noise_float, normalGeometry, positionView, positionWorld, sin, smoothstep as smoothstepNode, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, mx_noise_float, normalGeometry, positionView, positionWorld, sin, uniform, vec2, vec3 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -405,9 +405,13 @@ export class SpringCaves implements System {
 
     const p = positionWorld
     const camDist = positionView.length().toVar()
+    const invHermite = (x: THREE.Node<'float'>, hi: number, invSpan: number): THREE.Node<'float'> => {
+      const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
+      return s.mul(s).mul(float(3).sub(s.mul(2)))
+    }
     const vCaveFade = vec2(
-      float(1).sub(smoothstepNode(150, 280, camDist)),
-      float(1).sub(smoothstepNode(60, 120, camDist)),
+      invHermite(camDist, 280, 1 / 130),
+      invHermite(camDist, 120, 1 / 60),
     ).toVarying('vCaveFade')
     const grain = Fn(() => {
       const g = float(0.94).toVar()
