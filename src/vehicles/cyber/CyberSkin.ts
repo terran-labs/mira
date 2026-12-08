@@ -413,6 +413,12 @@ export class CyberSkin implements BuggySkin {
         target.add(mesh)
       })
       mergeStatic(target, true)
+      // From the seat the glass is left out, so the view through the screen is clear and not seen through two
+      // dark panes (seen in a browser, 8 December 2026). The ride camera hides what is tagged and keeps the
+      // rest only on a vehicle not flagged as a whole cockpit; Cyber.ts lowers that flag.
+      let panes = 0
+      target.traverse(o => { if (o instanceof T.Mesh && o.material === this.canopy) { o.userData.hideInRide = true; panes++ } })
+      void panes
       target.position.set(0, groundY, 0)
       if (reduced) markReducedShowroomDetail(target)
     }

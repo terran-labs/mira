@@ -164,6 +164,15 @@ export class Cyber extends MiraBuggy {
     const build = cyberBuildFor(config)
     super(game, terrain, position, heading, 'cyber', skinFactory, { wheels: build.wheels, chassis: build.chassis })
     this.config = build.config
+    // The ride camera sits at the driver's eye: in the left front seat, ahead of the pillar between the doors,
+    // looking over the dash and the yoke. The buggy's default is the middle of the body at ride height, which
+    // in this cabin is between the front seat backs, with the pillars' trim either side like a tunnel (seen in
+    // a browser, 8 December 2026). Heights are over the ground, less the body's own; the Leviathan's cabin is
+    // the same one made wider, taller and a little further forward (blender/cyber_build.py, `wide`, `tall`, `ys`).
+    // Not a whole cockpit: from the seat the glass is left out (CyberSkin tags its panes) and everything else stays.
+    this.object.userData.cockpit = false
+    const six = build.config === CYBER_CONFIG.leviathan
+    this.ridePosition.position.set(six ? -0.517 : -0.42, (six ? 1.52 : 1.33) - build.shape.ground, six ? -0.49 : -0.42)
     this.hasThrusters = build.hasThrusters
   }
 
