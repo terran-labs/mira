@@ -452,8 +452,18 @@ export function coverMergeSupported(renderer: { backend?: unknown }): boolean {
   return (limits.maxStorageBuffersPerShaderStage ?? 0) >= 2 && (vertexStage === undefined || vertexStage >= 2)
 }
 
-/** Most batches one MergedCover draws: the number of shapes, full and far, of every plant layer of a world. A power of two (the row search halves it). */
-export const MAX_COVER_GROUPS = 32
+/** Most rows one MergedCover draws: two per shape (the near disc and an arc of sectors), full and far, of every plant layer of a world. A power of two (the row search halves it). */
+export const MAX_COVER_ROWS = 64
+/** Sectors round the camera that a batch's plants are sorted into, beyond the near disc. */
+const SECTORS = 32
+/** Sort keys: the near disc, then the sectors. */
+const KEYS = SECTORS + 1
+/** Metres round the camera within which plants are always drawn: a sector test there is not worth it. */
+const NEAR_DISC = 8
+/** The cosine of half a sector: the outer edge pushed out by its inverse touches the arc. */
+const SECTOR_HALF_COS = Math.cos(Math.PI / SECTORS)
+/** Metres added to the view test, for float rounding between this and the shader. */
+const CULL_SLACK = 0.5
 /** Floats per plant in the merged plant buffer: origin, param, tint and ground, a vec4 each. */
 const PLANT_FLOATS = 16
 /** Floats per shape vertex in the merged shape buffer: position, colour and aShape, a vec4 each. */
@@ -475,6 +485,15 @@ const SHAPE_FLOATS = 12
  * Each batch owns a fixed range of the plant buffer, as many plants as it has room for; when a
  * layer rewrites a batch its plants are copied there and only that range is uploaded, in one
  * write where the batches drew four. The shapes are uploaded once.
+ *
+ * The shader draws a plant only if its origin is in a wide cone ahead of the camera (sizeDist):
+ * about a third of the plants round the camera. The rest used to cost every one of their vertices
+ * the row search, the plant reads and the view transform before collapsing to nothing. So each
+ * batch's plants are sorted, when copied, into a near disc round the camera and 32 sectors
+ * beyond it, and just before each draw the rows are laid out for the camera drawing: the disc,
+ * and only the sectors where some plant could pass the shader's own test (sectorHidden). The
+ * test is on plant origins alone, as the shader's is, so the plants drawn are exactly the ones
+ * that were: wind, bending and tracks move vertices after that choice.
  */
 export class MergedCover {
   readonly mesh: THREE.Mesh
@@ -483,26 +502,46 @@ export class MergedCover {
   private readonly plantAt: Int32Array
   private readonly verts: Int32Array
   private readonly shapeAt: Int32Array
-  /** Plants each batch had in the table last written (-1 before the first). */
-  private readonly counted: Int32Array
+  private readonly reaches: Float64Array
+  /** Per batch: where its plants were sorted round (the camera then), and the farthest plant from there. */
+  private readonly centre: Float64Array
+  private readonly farR: Float64Array
+  /** Per batch, KEYS + 1 starts: the near disc's plants first, then each sector's, then the end. */
+  private readonly keyStart: Int32Array
+  /** Per batch and key, the lowest and highest plant origin. */
+  private readonly keyLow: Float32Array
+  private readonly keyHigh: Float32Array
   private readonly plants: THREE.StorageBufferAttribute
   private readonly shapes: THREE.StorageBufferAttribute
   private readonly rows: THREE.Vector4[]
+  private readonly reachRows: THREE.Vector4[]
   private readonly material: THREE.MeshStandardNodeMaterial
+  /** Rows written for the last draw, and the vertices it drew: for tests and the lab. */
+  private rowCount = 0
+  private drawn = 0
+  private readonly sortKey: Uint8Array
+  private readonly counts = new Int32Array(KEYS)
+  private readonly scratch: Float32Array
 
-  constructor(entries: readonly { batch: Batch; shape: THREE.BufferGeometry; reach: number }[], look: TerrainMaterial | null, coverMap: THREE.Texture | null) {
-    if (entries.length > MAX_COVER_GROUPS) throw new Error(`a world's cover has ${entries.length} shapes; one draw holds ${MAX_COVER_GROUPS}`)
+  constructor(entries: readonly { batch: Batch; shape: THREE.BufferGeometry; reach: number }[], look: TerrainMaterial | null, coverMap: THREE.Texture | null, private readonly camera: THREE.Camera) {
+    if (entries.length * 2 > MAX_COVER_ROWS) throw new Error(`a world's cover has ${entries.length} shapes; one draw holds ${MAX_COVER_ROWS >> 1}`)
     const n = entries.length
     this.batches = entries.map((e) => e.batch)
     this.plantAt = new Int32Array(n); this.verts = new Int32Array(n); this.shapeAt = new Int32Array(n)
-    this.counted = new Int32Array(n).fill(-1)
-    let plants = 0, shapeVerts = 0
+    this.reaches = Float64Array.from(entries, (e) => e.reach)
+    this.centre = new Float64Array(n * 2); this.farR = new Float64Array(n)
+    this.keyStart = new Int32Array(n * (KEYS + 1))
+    this.keyLow = new Float32Array(n * KEYS); this.keyHigh = new Float32Array(n * KEYS)
+    let plants = 0, shapeVerts = 0, room = 0
     for (let i = 0; i < n; i++) {
       this.plantAt[i] = plants; plants += entries[i].batch.room
+      room = Math.max(room, entries[i].batch.room)
       const g = entries[i].shape
       this.verts[i] = g.index ? g.index.count : g.getAttribute('position').count
       this.shapeAt[i] = shapeVerts; shapeVerts += this.verts[i]
     }
+    this.sortKey = new Uint8Array(room)
+    this.scratch = new Float32Array(room * PLANT_FLOATS)
     this.plants = new THREE.StorageBufferAttribute(new Float32Array(Math.max(1, plants) * PLANT_FLOATS), 4)
     this.plants.setUsage(THREE.StreamDrawUsage)
     // Shapes: each vertex's position, colour and aShape, as the batch's draw reads them (a
@@ -520,26 +559,22 @@ export class MergedCover {
     }
     this.shapes = new THREE.StorageBufferAttribute(shapeArr, 4)
     // Rows: (first vertex, first plant, vertices per plant, first shape vertex); unused rows
-    // start past any vertex. Reach rows: the layer's reach terms, as attributeInputs makes them.
-    this.rows = Array.from({ length: MAX_COVER_GROUPS }, () => new THREE.Vector4(1e9, 0, 1, 0))
-    const reachRows = Array.from({ length: MAX_COVER_GROUPS }, (_, i) => {
-      const reach = i < n ? entries[i].reach : 1
-      return new THREE.Vector4(reach, 5 / reach, 1 / (0.47 * reach), 0)
-    })
+    // start past any vertex. Reach rows: the row's layer's reach terms, as attributeInputs makes them.
+    this.rows = Array.from({ length: MAX_COVER_ROWS }, () => new THREE.Vector4(1e9, 0, 1, 0))
+    this.reachRows = Array.from({ length: MAX_COVER_ROWS }, () => new THREE.Vector4(1, 5, 1 / 0.47, 0))
     // TSL's array elements are dynamically typed, as everywhere the shaders here index one.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rowsNode: any = uniformArray(this.rows, 'vec4')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const reachNode: any = uniformArray(reachRows, 'vec4')
+    const reachNode: any = uniformArray(this.reachRows, 'vec4')
     const plantNode = storage(this.plants, 'vec4', this.plants.count).toReadOnly()
     const shapeNode = storage(this.shapes, 'vec4', this.shapes.count).toReadOnly()
-    // Which batch this vertex belongs to: the last row starting at or before it, by binary
-    // search (row starts never decrease; row 0 starts at 0). A batch with no plants starts where
-    // the next one does, so the next one is found.
+    // Which row this vertex belongs to: the last row starting at or before it, by binary
+    // search (row starts never decrease; row 0 starts at 0).
     const found = Fn(() => {
       const at = float(vertexIndex).toVar()
       const row = uint(0).toVar()
-      for (let step = MAX_COVER_GROUPS >> 1; step >= 1; step >>= 1) {
+      for (let step = MAX_COVER_ROWS >> 1; step >= 1; step >>= 1) {
         If(rowsNode.element(row.add(step)).x.lessThanEqual(at), () => { row.addAssign(step) })
       }
       return row
@@ -564,6 +599,13 @@ export class MergedCover {
       invFarReach: invReachScale.mul(reachRow.z) as unknown as CoverF,
     }
     this.material = coverMaterialFrom(inputs, look, coverMap)
+    // Nothing is read per vertex from the geometry, but three's own position node declares the
+    // attribute: one zero vertex repeated (stride 0), what three reads in place of a missing one,
+    // with no vertex count of its own to cap the draw. Bounds are set so nothing walks it.
+    const none = new THREE.InterleavedBuffer(new Float32Array(3), 0)
+    this.geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(none, 3, 0))
+    this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity)
+    this.geometry.boundingBox = new THREE.Box3(new THREE.Vector3(-Infinity, -Infinity, -Infinity), new THREE.Vector3(Infinity, Infinity, Infinity))
     this.geometry.setDrawRange(0, 0)
     this.mesh = new THREE.Mesh(this.geometry, this.material)
     this.mesh.name = 'groundcover-merged'
@@ -573,59 +615,163 @@ export class MergedCover {
     this.mesh.matrixWorldAutoUpdate = false
     this.mesh.updateMatrix()
     this.mesh.matrixWorld.copy(this.mesh.matrix)
+    // Laid out for the camera that draws it, just before it does.
+    this.mesh.onBeforeRender = (_renderer, _scene, camera) => this.layOut(camera)
     for (let i = 0; i < n; i++) this.batches[i].merged = (batch) => this.take(i, batch)
   }
 
-  /** Batch `i` was rewritten: copy its plants into its range and upload that. */
+  /**
+   * Batch `i` was rewritten: copy its plants into its range, sorted round the camera into the
+   * near disc and sectors (sortKey), and upload that.
+   */
   private take(i: number, batch: Batch): void {
     const count = batch.drawn
-    if (count === 0) return
-    const P = this.plants.array as Float32Array, at = this.plantAt[i]
+    const cam = this.camera.position, cx = cam.x, cz = cam.z
+    this.centre[i * 2] = cx; this.centre[i * 2 + 1] = cz
     const O = batch.originArr, Q = batch.paramArr, T = batch.tintArr, G = batch.groundArr
+    const keyOf = this.sortKey, counts = this.counts, ks = i * (KEYS + 1), kl = i * KEYS
+    counts.fill(0)
+    this.keyLow.fill(Infinity, kl, kl + KEYS); this.keyHigh.fill(-Infinity, kl, kl + KEYS)
+    let far = 0
     for (let k = 0; k < count; k++) {
-      const o = (at + k) * PLANT_FLOATS, k3 = k * 3, k4 = k * 4
+      const dx = O[k * 3] - cx, dz = O[k * 3 + 2] - cz, r2 = dx * dx + dz * dz, y = O[k * 3 + 1]
+      let key = 0
+      if (r2 >= NEAR_DISC * NEAR_DISC) {
+        key = 1 + Math.floor((Math.atan2(dz, dx) + Math.PI) * (SECTORS / (2 * Math.PI)))
+        if (key > SECTORS) key = SECTORS
+        if (r2 > far) far = r2
+      }
+      // A plant at an unreadable place is drawn with the near disc, which is always drawn.
+      if (!(y === y) || !(r2 === r2)) key = 0
+      keyOf[k] = key
+      counts[key]++
+      if (y < this.keyLow[kl + key]) this.keyLow[kl + key] = y
+      if (y > this.keyHigh[kl + key]) this.keyHigh[kl + key] = y
+    }
+    this.farR[i] = Math.sqrt(far)
+    let run = 0
+    for (let key = 0; key < KEYS; key++) { this.keyStart[ks + key] = run; run += counts[key] }
+    this.keyStart[ks + KEYS] = run
+    for (let key = 0; key < KEYS; key++) counts[key] = this.keyStart[ks + key]
+    const P = this.plants.array as Float32Array, at = this.plantAt[i]
+    for (let k = 0; k < count; k++) {
+      const o = (at + counts[keyOf[k]]++) * PLANT_FLOATS, k3 = k * 3, k4 = k * 4
       P[o] = O[k3]; P[o + 1] = O[k3 + 1]; P[o + 2] = O[k3 + 2]
       P[o + 4] = Q[k4]; P[o + 5] = Q[k4 + 1]; P[o + 6] = Q[k4 + 2]; P[o + 7] = Q[k4 + 3]
       P[o + 8] = T[k3]; P[o + 9] = T[k3 + 1]; P[o + 10] = T[k3 + 2]
       P[o + 12] = G[k4]; P[o + 13] = G[k4 + 1]; P[o + 14] = G[k4 + 2]; P[o + 15] = G[k4 + 3]
     }
+    if (count === 0) return
     markRange(this.plants, at * PLANT_FLOATS, count * PLANT_FLOATS)
     this.plants.needsUpdate = true
   }
 
-  /** Once a frame, after the layers: lay the batches' plants out in the vertex run. */
+  /** Once a frame, after the layers: show the mesh while any batch has plants (the rows are laid out per draw). */
   sync(): void {
-    const batches = this.batches
-    let changed = false
-    for (let i = 0; i < batches.length; i++) {
-      const b = batches[i], count = b.shown ? b.drawn : 0
-      if (count !== this.counted[i]) { this.counted[i] = count; changed = true }
+    let any = false
+    for (let i = 0; i < this.batches.length && !any; i++) { const b = this.batches[i]; any = b.shown && b.drawn > 0 }
+    this.mesh.visible = any
+  }
+
+  /**
+   * Whether no plant in batch `i`'s sector `s` can pass the shader's view test for `view` (the
+   * camera's world inverse): (view z <= 2.5 and |view x| <= 5 + 1.85 max(-z, 0)), applied to each
+   * plant's origin. The sector, between the near disc and the batch's farthest plant and between
+   * its lowest and highest origin, lies inside a prism of eight corners (the outer edge pushed out
+   * to touch the arc); if the box round their view positions misses the test, so does every plant.
+   */
+  private sectorHidden(i: number, s: number, view: ArrayLike<number>): boolean {
+    const kl = i * KEYS + 1 + s
+    const lo = this.keyLow[kl], hi = this.keyHigh[kl]
+    if (!(lo <= hi)) return true
+    const cx = this.centre[i * 2], cz = this.centre[i * 2 + 1]
+    const a0 = s * (2 * Math.PI / SECTORS) - Math.PI, a1 = a0 + 2 * Math.PI / SECTORS
+    const rIn = NEAR_DISC, rOut = Math.max(NEAR_DISC, this.farR[i]) / SECTOR_HALF_COS + 0.01
+    let xMin = Infinity, xMax = -Infinity, zMin = Infinity
+    // Also whether every corner is past the test's right edge, or its left: x beyond both
+    // 5 and 5 - 1.85 z (the edge is the larger of the two lines, so past both is a convex
+    // region, and a prism with every corner in it lies wholly in it).
+    let right = true, left = true
+    for (let c = 0; c < 8; c++) {
+      const a = c & 1 ? a1 : a0, r = c & 2 ? rOut : rIn, y = c & 4 ? hi : lo
+      const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r
+      const vx = view[0] * x + view[4] * y + view[8] * z + view[12]
+      const vz = view[2] * x + view[6] * y + view[10] * z + view[14]
+      if (vx < xMin) xMin = vx
+      if (vx > xMax) xMax = vx
+      if (vz < zMin) zMin = vz
+      const edge = Math.max(5, 5 - 1.85 * vz) + CULL_SLACK
+      if (!(vx > edge)) right = false
+      if (!(-vx > edge)) left = false
     }
-    if (!changed) return
-    let first = 0
-    for (let i = 0; i < batches.length; i++) {
-      this.rows[i].set(first, this.plantAt[i], this.verts[i], this.shapeAt[i])
-      first += this.counted[i] * this.verts[i]
+    if (right || left || zMin > 2.5 + CULL_SLACK) return true
+    const nearX = xMin <= 0 && xMax >= 0 ? 0 : Math.min(Math.abs(xMin), Math.abs(xMax))
+    return nearX > 5 + 1.85 * Math.max(-zMin, 0) + CULL_SLACK
+  }
+
+  /** Lay the rows out for `camera`: each batch's near disc and the runs of its sectors it may see. */
+  private layOut(camera: THREE.Camera): void {
+    const view = camera.matrixWorldInverse.elements, rows = this.rows, reachRows = this.reachRows
+    let row = 0, first = 0, written = 0
+    const push = (i: number, from: number, to: number) => {
+      if (to <= from) return
+      if (row + 1 > written) written = row + 1
+      const reach = this.reaches[i]
+      rows[row].set(first, this.plantAt[i] + from, this.verts[i], this.shapeAt[i])
+      reachRows[row].set(reach, 5 / reach, 1 / (0.47 * reach), 0)
+      first += (to - from) * this.verts[i]
+      row++
     }
+    for (let i = 0; i < this.batches.length; i++) {
+      const b = this.batches[i]
+      if (!b.shown || b.drawn === 0) continue
+      const ks = i * (KEYS + 1)
+      // Keys in order: the disc, then sectors; a run of drawn keys is a run of plants. An empty
+      // sector holds no plants, so it neither starts nor ends a run. The sectors round the
+      // camera's view are one arc, so with the disc that is at most two runs a batch; anything
+      // more is drawn whole rather than overflow the table.
+      let runFrom = -1, runs = 0
+      const start = row, firstBefore = first
+      for (let key = 0; key <= KEYS; key++) {
+        if (key > 0 && key < KEYS && this.keyStart[ks + key] === this.keyStart[ks + key + 1]) continue
+        const shown = key < KEYS && (key === 0 || !this.sectorHidden(i, key - 1, view))
+        if (shown && runFrom < 0) runFrom = key
+        if (!shown && runFrom >= 0) { push(i, this.keyStart[ks + runFrom], this.keyStart[ks + key]); runFrom = -1; runs++ }
+      }
+      if (runs > 2) { row = start; first = firstBefore; push(i, 0, this.keyStart[ks + KEYS]) }
+    }
+    // Rows past the last one kept, including any a batch drawn whole wrote and gave back, would
+    // be found by the search: they start past any vertex again.
+    for (let r = row, end = Math.max(this.rowCount, written); r < end; r++) rows[r].set(1e9, 0, 1, 0)
+    this.rowCount = row
+    this.drawn = first
     this.geometry.setDrawRange(0, first)
-    this.mesh.visible = first > 0
   }
 
-  /** Plants drawn, by batch, as they are in the plant buffer: for tests. */
+  /** Plants batch `i` holds, as they are in the plant buffer (sorted by key): for tests. */
   plantsOf(i: number): Float32Array {
-    const at = this.plantAt[i] * PLANT_FLOATS
-    return (this.plants.array as Float32Array).subarray(at, at + this.counted[i] * PLANT_FLOATS)
+    const at = this.plantAt[i] * PLANT_FLOATS, n = this.keyStart[i * (KEYS + 1) + KEYS]
+    return (this.plants.array as Float32Array).subarray(at, at + n * PLANT_FLOATS)
   }
 
-  /** The vertex shader's lookup, on the CPU: the batch, plant and shape vertex drawn at vertex `v`. For tests. */
+  /** The vertex shader's lookup, on the CPU: the row, plant and shape vertex drawn at vertex `v`. For tests. */
   locate(v: number): { row: number; plant: number; vertex: number } {
     let row = 0
-    for (let step = MAX_COVER_GROUPS >> 1; step >= 1; step >>= 1) if (this.rows[row + step].x <= v) row += step
+    for (let step = MAX_COVER_ROWS >> 1; step >= 1; step >>= 1) if (this.rows[row + step].x <= v) row += step
     const r = this.rows[row], rel = v - r.x, k = Math.floor(rel / r.z)
     return { row, plant: r.y + k, vertex: r.w + (rel - k * r.z) }
   }
 
-  get drawnVertices(): number { return this.geometry.drawRange.count }
+  /** Lay the rows out for `camera` now, as the draw would: for tests. */
+  layOutFor(camera: THREE.Camera): void { camera.updateMatrixWorld(); this.layOut(camera) }
+
+  /** Vertices of every plant the batches hold, and of those the last layout drew. */
+  get heldVertices(): number {
+    let n = 0
+    for (let i = 0; i < this.batches.length; i++) { const b = this.batches[i]; if (b.shown) n += b.drawn * this.verts[i] }
+    return n
+  }
+  get drawnVertices(): number { return this.drawn }
 
   dispose(): void {
     for (const b of this.batches) b.merged = null
@@ -2264,7 +2410,7 @@ export class GroundCover implements System {
         for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach })
       })
       if (entries.length > 0) {
-        this.merged = new MergedCover(entries, this.look, this.coverTex)
+        this.merged = new MergedCover(entries, this.look, this.coverTex, this.camera)
         this.group.add(this.merged.mesh)
       }
     }

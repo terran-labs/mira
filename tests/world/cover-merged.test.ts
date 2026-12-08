@@ -9,7 +9,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 
-interface BatchView { shown: boolean; drawn: number; originArr: Float32Array; paramArr: Float32Array; tintArr: Float32Array; groundArr: Float32Array; mesh: THREE.Mesh }
+interface BatchView { shown: boolean; drawn: number; room: number; originArr: Float32Array; paramArr: Float32Array; tintArr: Float32Array; groundArr: Float32Array; mesh: THREE.Mesh }
 interface LayerView { kind: string; allBatches: BatchView[]; visible: boolean }
 interface MergedView { verts: Int32Array; plantAt: Int32Array; shapeAt: Int32Array }
 
@@ -55,43 +55,97 @@ describe('merged ground cover draw', () => {
     } finally { plain.cover.dispose(); merged.cover.dispose() }
   })
 
-  it('holds every batch plant for plant and finds each vertex its plant and shape vertex', () => {
+  it('holds every batch plant, sorted, and finds each drawn vertex its plant and shape vertex', () => {
     const { cover, batches } = coverAt(true)
     try {
       const m = cover.mergedDraw!, v = m as unknown as MergedView
-      let first = 0
+      const rowsOf = (P: ArrayLike<number>, n: number) => Array.from({ length: n }, (_, k) => Array.from({ length: 16 }, (_, j) => P[k * 16 + j]).join(',')).sort()
       batches.forEach((b, i) => {
         const n = b.shown ? b.drawn : 0, P = m.plantsOf(i)
         expect(P.length).toBe(n * 16)
-        for (let k = 0; k < n; k++) {
-          const o = k * 16
-          expect([P[o], P[o + 1], P[o + 2]]).toEqual(Array.from(b.originArr.subarray(k * 3, k * 3 + 3)))
-          expect(Array.from(P.subarray(o + 4, o + 8))).toEqual(Array.from(b.paramArr.subarray(k * 4, k * 4 + 4)))
-          expect(Array.from(P.subarray(o + 8, o + 11))).toEqual(Array.from(b.tintArr.subarray(k * 3, k * 3 + 3)))
-          expect(Array.from(P.subarray(o + 12, o + 16))).toEqual(Array.from(b.groundArr.subarray(k * 4, k * 4 + 4)))
-        }
-        const verts = v.verts[i]
-        for (let k = 0; k < n; k++) for (const j of [0, verts >> 1, verts - 1]) {
-          expect(m.locate(first + k * verts + j)).toEqual({ row: i, plant: v.plantAt[i] + k, vertex: v.shapeAt[i] + j })
-        }
-        first += n * verts
+        const want = Array.from({ length: n }, (_, k) => [
+          ...b.originArr.subarray(k * 3, k * 3 + 3), 0, ...b.paramArr.subarray(k * 4, k * 4 + 4),
+          ...b.tintArr.subarray(k * 3, k * 3 + 3), 0, ...b.groundArr.subarray(k * 4, k * 4 + 4)].join(',')).sort()
+        expect(rowsOf(P, n)).toEqual(want)
       })
-      expect(m.drawnVertices).toBe(first)
+      // Every drawn vertex lands on a plant of its row's batch and a vertex of that batch's shape.
+      const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2000)
+      camera.position.set(pad.x - pad.dirZ * 45, 20, pad.z + pad.dirX * 45)
+      camera.lookAt(camera.position.x + 1, 18, camera.position.z)
+      m.layOutFor(camera)
+      expect(m.drawnVertices).toBeGreaterThan(0)
+      for (let at = 0; at < m.drawnVertices; at += 37) {
+        const L = m.locate(at)
+        const i = batches.findIndex((_, j) => L.plant >= v.plantAt[j] && L.plant < v.plantAt[j] + (batches[j].shown ? batches[j].drawn : 0))
+        expect(i).toBeGreaterThanOrEqual(0)
+        expect(L.vertex).toBeGreaterThanOrEqual(v.shapeAt[i])
+        expect(L.vertex).toBeLessThan(v.shapeAt[i] + v.verts[i])
+      }
+    } finally { cover.dispose() }
+  })
+
+  it('leaves out only plants the shader would not draw, for any camera pose', () => {
+    const { cover, batches } = coverAt(true)
+    try {
+      const m = cover.mergedDraw!, v = m as unknown as MergedView
+      const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2000)
+      let seed = 11
+      const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+      let kept = 0, held = 0
+      for (let pose = 0; pose < 60; pose++) {
+        // Round where the cover was planted, at any height, heading, pitch and a little roll.
+        camera.position.set(pad.x - pad.dirZ * 45 + (rand() - 0.5) * 40, (rand() - 0.2) * 60, pad.z + pad.dirX * 45 + (rand() - 0.5) * 40)
+        camera.rotation.set((rand() - 0.6) * 2.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.4, 'YXZ')
+        m.layOutFor(camera)
+        const view = camera.matrixWorldInverse.elements
+        // The plants drawn: every vertex run's plants.
+        const drawnPlant = new Set<number>()
+        for (let at = 0; at < m.drawnVertices;) {
+          const L = m.locate(at)
+          drawnPlant.add(L.plant)
+          const i = batches.findIndex((_, j) => L.plant >= v.plantAt[j] && L.plant < v.plantAt[j] + batches[j].drawn)
+          at += v.verts[i]
+        }
+        batches.forEach((b, i) => {
+          if (!b.shown) return
+          const P = m.plantsOf(i)
+          for (let k = 0; k < b.drawn; k++) {
+            const x = P[k * 16], y = P[k * 16 + 1], z = P[k * 16 + 2]
+            const vx = view[0] * x + view[4] * y + view[8] * z + view[12]
+            const vz = view[2] * x + view[6] * y + view[10] * z + view[14]
+            // The shader's own test (coverMaterialFrom sizeDist): a plant failing it draws nothing.
+            if (!(vz <= 2.5 && Math.abs(vx) <= Math.max(-vz, 0) * 1.85 + 5)) continue
+            held++
+            if (drawnPlant.has(v.plantAt[i] + k)) kept++
+          }
+        })
+      }
+      expect(held).toBeGreaterThan(1000)
+      expect(kept).toBe(held)
     } finally { cover.dispose() }
   })
 
   it('leaves a hidden layer out of the draw, and draws it again when shown', () => {
     const { cover, layers, batches } = coverAt(true)
     try {
-      const m = cover.mergedDraw!, before = m.drawnVertices
+      const m = cover.mergedDraw!
+      const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2000)
+      camera.position.set(pad.x - pad.dirZ * 45, 10, pad.z + pad.dirX * 45)
+      camera.lookAt(camera.position.x, 0, camera.position.z + 1)
+      m.layOutFor(camera)
+      const before = m.drawnVertices
       const hidden = layers.find((l) => l.allBatches.some((b) => b.drawn > 0))!
       const rows = new Set(hidden.allBatches.map((b) => batches.indexOf(b)))
       hidden.visible = false
       cover.update()
+      m.layOutFor(camera)
       expect(m.drawnVertices).toBeLessThan(before)
-      for (let v = 0; v < m.drawnVertices; v += 97) expect(rows.has(m.locate(v).row)).toBe(false)
+      const view2 = m as unknown as MergedView
+      const batchOf = (plant: number) => batches.findIndex((b, j) => plant >= view2.plantAt[j] && plant < view2.plantAt[j] + b.room)
+      for (let v = 0; v < m.drawnVertices; v += 97) expect(rows.has(batchOf(m.locate(v).plant))).toBe(false)
       hidden.visible = true
       cover.update()
+      m.layOutFor(camera)
       expect(m.drawnVertices).toBe(before)
     } finally { cover.dispose() }
   })
