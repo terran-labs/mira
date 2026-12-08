@@ -34,15 +34,7 @@ export function registerCoveredPassNode(node: object | null | undefined) {
   }
 }
 
-interface RenderObject {
-  object: { isQuadMesh?: boolean; isMesh?: boolean; isLine?: boolean; isPoints?: boolean; isBatchedMesh?: boolean; occlusionTest?: boolean }
-  material?: { name?: string; wireframe?: boolean }
-  pipeline: object
-  geometry: { indirect?: object | null }
-  scene: object
-  context?: { renderTarget?: object | null }
-  getDrawParameters?(): { vertexCount: number; instanceCount: number } | null
-}
+interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string } & object; pipeline: object; geometry: object; scene: object }
 interface CoveredBackend {
   device?: GPUDevice
   parallel?: unknown
@@ -59,39 +51,6 @@ function isPostQuad(object: RenderObject): boolean {
 interface FrameClock { frameId: number }
 type ConfirmedDraws = WeakMap<RenderObject, { pipeline: object; geometry: object; submitted: boolean }>
 const rendererDraws = new WeakMap<CoveredBackend, ConfirmedDraws>()
-
-// Only the selected beauty attachment is discarded. Shadow maps, reflections and
-// one-shot texture generators rendered inside that traversal still need their pixels.
-let discardedSceneTarget: object | undefined
-export function withDiscardedSceneTarget(target: object, draw: () => void): void {
-  const previous = discardedSceneTarget
-  discardedSceneTarget = target
-  try { draw() } finally { discardedSceneTarget = previous }
-}
-
-function submitDiscarded(backend: CoveredBackend, submit: CoveredBackend['draw'], ro: RenderObject, args: unknown[]): void {
-  const { object, getDrawParameters } = ro
-  if (!getDrawParameters || ro.geometry.indirect || object.isBatchedMesh || object.occlusionTest ||
-      !(object.isMesh || object.isLine || object.isPoints)) {
-    submit.call(backend, ro, ...args)
-    return
-  }
-  const vertices = object.isPoints ? 1 : object.isLine || ro.material?.wireframe ? 2 : 3
-  const owned = Object.hasOwn(ro, 'getDrawParameters')
-  ro.getDrawParameters = function () {
-    // Three already intersected drawRange and the material group, selected the index
-    // buffer and calculated the first vertex/instance. Preserve those and empty draws.
-    const params = getDrawParameters.call(this)
-    if (!params || params.vertexCount <= 0 || params.instanceCount <= 0) return params
-    // WebGL chooses draw*Instanced only for counts above one; keep the same native call.
-    return { ...params, vertexCount: Math.min(vertices, params.vertexCount), instanceCount: Math.min(2, params.instanceCount) }
-  }
-  try { submit.call(backend, ro, ...args) }
-  finally {
-    if (owned) ro.getDrawParameters = getDrawParameters
-    else delete ro.getDrawParameters
-  }
-}
 
 /** Use Three's async pipeline request on the exact render objects selected by the
  * production passes. The backend hooks are scoped to a single synchronous traversal.
@@ -169,9 +128,7 @@ export class CoveredPipelines {
         }
         const counts = (args[0] as { render?: { drawCalls: number } } | undefined)?.render
         const before = counts?.drawCalls
-        if (discardedSceneTarget && object.scene === scene && object.context?.renderTarget === discardedSceneTarget) {
-          submitDiscarded(this, submit, object, args)
-        } else submit.call(this, object, ...args)
+        submit.call(this, object, ...args)
         const submitted = counts !== undefined && before !== undefined && counts.drawCalls > before
         if (tracked) {
           matched = true

@@ -1,74 +1,8 @@
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
-import { CoveredPipelines, registerCoveredComposite, withDiscardedSceneTarget } from '../../src/core/coveredPipelines'
+import { CoveredPipelines, registerCoveredComposite } from '../../src/core/coveredPipelines'
 import { Group, Mesh } from 'three/webgpu'
 import { tracksLobbyLook } from '../../src/core/lobbyWarm'
-
-it('confirms the same draws and layouts with one primitive on a discarded beauty attachment', () => {
-  const scene = {}, discarded = {}, shadow = {}
-  type Draw = { firstVertex: number; firstInstance: number; vertexCount: number; instanceCount: number }
-  class RenderPart {
-    scene = scene
-    context = { renderTarget: discarded }
-    geometry: { indirect?: object } = {}
-    pipeline = {}
-    material = { wireframe: false }
-    object: { isMesh?: boolean; isLine?: boolean; isPoints?: boolean; isBatchedMesh?: boolean; occlusionTest?: boolean } = { isMesh: true }
-    // The backend receives the already intersected material group and draw range.
-    parameters: Draw | null = { firstVertex: 36, firstInstance: 4, vertexCount: 90, instanceCount: 50 }
-    getDrawParameters() { return this.parameters }
-  }
-  const [tri, line, point, wire, zero, empty, batchMesh, indirect, shadowCaster, generator, queried] =
-    Array.from({ length: 11 }, () => new RenderPart())
-  line.object = { isLine: true }; point.object = { isPoints: true }; wire.material.wireframe = true
-  tri.parameters!.instanceCount = 1
-  zero.parameters!.vertexCount = 0; empty.parameters = null
-  batchMesh.object.isBatchedMesh = true; indirect.geometry.indirect = {}
-  shadowCaster.context.renderTarget = shadow; generator.scene = {}; queried.object.occlusionTest = true
-  const parts = [tri, line, point, wire, zero, empty, batchMesh, indirect, shadowCaster, generator, queried]
-  const original = parts.map(part => part.getDrawParameters())
-  function collect(limited: boolean) {
-    const draws = new Map<RenderPart, Draw>()
-    const stats = { render: { drawCalls: 0 } }
-    const backend = { parallel: true, createRenderPipeline() {}, draw(part: RenderPart) {
-      const params = part.getDrawParameters()
-      if (params && params.vertexCount > 0 && params.instanceCount > 0) {
-        draws.set(part, { ...params })
-        stats.render.drawCalls++
-      }
-    } }
-    const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
-    const batch = CoveredPipelines.forRenderer(renderer, scene)!
-    const run = () => batch.run(false, () => parts.forEach(part => backend.draw(part)))
-    if (limited) withDiscardedSceneTarget(discarded, run)
-    else run()
-    return draws
-  }
-  const full = collect(false), limited = collect(true)
-  expect([...limited.keys()]).toEqual([...full.keys()])
-  for (const [part, vertices, instances] of [[tri, 3, 1], [line, 2, 2], [point, 1, 2], [wire, 2, 2]] as const) {
-    expect(limited.get(part)).toEqual({ ...full.get(part), vertexCount: vertices, instanceCount: instances })
-  }
-  for (const part of [batchMesh, indirect, shadowCaster, generator, queried]) expect(limited.get(part)).toEqual(full.get(part))
-  expect(parts.map(part => part.getDrawParameters())).toEqual(original)
-  expect(parts.every(part => !Object.hasOwn(part, 'getDrawParameters'))).toBe(true)
-})
-
-it('restores the original backend parameters when a discarded draw throws', () => {
-  const target = {}, scene = {}, original = () => ({ vertexCount: 12, instanceCount: 4 })
-  const part = { scene, object: { isMesh: true }, geometry: {}, pipeline: {}, context: { renderTarget: target }, getDrawParameters: original }
-  const submit = vi.fn(() => {
-    expect(part.getDrawParameters()).toEqual({ vertexCount: 3, instanceCount: 2 })
-    throw Error('device lost')
-  })
-  const backend = { parallel: true, createRenderPipeline() {}, draw: (_part: object) => submit() }
-  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
-  const batch = CoveredPipelines.forRenderer(renderer, scene)!
-  expect(() => withDiscardedSceneTarget(target, () => batch.run(false, () => backend.draw(part)))).toThrow('device lost')
-  expect(part.getDrawParameters).toBe(original)
-  submit.mockImplementationOnce(() => { expect(part.getDrawParameters()).toEqual({ vertexCount: 12, instanceCount: 4 }); throw Error('full draw') })
-  expect(() => batch.run(false, () => backend.draw(part))).toThrow('full draw')
-})
 
 it('requires the selected material to submit geometry before reusing a vehicle look', () => {
   const scene = {}, root = new Group(), body = new Mesh(), unrelated = new Mesh()

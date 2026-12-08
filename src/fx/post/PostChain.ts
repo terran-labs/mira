@@ -7,7 +7,7 @@ import { fwidth } from 'three/tsl'
 import { channel } from '../../core/channel'
 import { liquidSelected } from '../../ui/glassMaterial'
 import type { GlassPost } from './GlassPost'
-import { registerCoveredPassNode, withDiscardedSceneTarget } from '../../core/coveredPipelines'
+import { registerCoveredPassNode } from '../../core/coveredPipelines'
 import { sceneGIContext } from './sceneGIContext'
 import { longFrames } from '../../core/longFrames'
 /**
@@ -994,37 +994,15 @@ export class PostChain {
     if (graph.maskTex) graph.maskTex.autoUpdate = true
     if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = true
     if (graph.raysTex) graph.raysTex.autoUpdate = true
-    // The shed base composite reads this scene pass and its output is discarded.
-    // Keep the actual MSAA target, viewport, camera and native mesh draws without
-    // shading the full screen for each parked vehicle pose.
-    const clipped = !active && preset.shed && tier === 'base' && !graph.glass
-    const canvas = clipped ? renderer.getCanvasTarget() : null
-    const savedScissor = canvas?.getScissor(new THREE.Vector4())
-    const savedScissorTest = canvas?.getScissorTest() ?? false
     let drew = false
     try {
-      if (canvas) {
-        graph.scenePass.setScissor(0, 0, 4, 4)
-        canvas.setScissor(0, 0, 4, 4)
-        canvas.setScissorTest(true)
-      }
       if (this.updateCloudPasses(graph)) this.resetHistory(graph)
       this.setVolumetricCloudsActive(graph.clouds)
-      if (clipped) withDiscardedSceneTarget(graph.scenePass.renderTarget, () => graph.pipeline.render())
-      else graph.pipeline.render()
+      graph.pipeline.render()
       if (graph.glass) this.glass!.render(graph.glass, graph.pipeline, true)
       this.coveredDraws++
       drew = true
     } finally {
-      if (canvas && savedScissor) {
-        // r187 documents null to restore the normal, size-following pass scissor.
-        // @ts-expect-error The PassNode declaration omits its public null overload.
-        graph.scenePass.setScissor(null)
-        graph.scenePass.renderTarget.scissorTest = false
-        graph.scenePass.renderTarget.scissor.copy(graph.scenePass.renderTarget.viewport)
-        canvas.setScissor(savedScissor)
-        canvas.setScissorTest(savedScissorTest)
-      }
       // A thrown render can bypass Three's pipeline cleanup. Even a successful TRAA
       // draw changes the camera's view offset while jittering the covered frame.
       renderer.toneMapping = toneMapping
