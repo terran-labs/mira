@@ -17,7 +17,7 @@ import {
 } from '../../src/fx/post/volumetricFog'
 import { SHAFT_LOOKS, shaftLook } from '../../src/world/weather/shaftLooks'
 import {
-  LAND_SHADOW_MOST, blurShade, createTerrainShade, landShadow, landShadowAmount, landShadowSoftHeight, landShadowSoftness, landShadowStrength,
+  LAND_EDGE_REACH, LAND_SHADOW_MOST, blurShade, landEdgeSpan, createTerrainShade, landShadow, landShadowAmount, landShadowSoftHeight, landShadowSoftness, landShadowStrength,
   landSunlightAt, sampleShadeGround, sweepTerrainShade,
 } from '../../src/world/weather/terrainShade'
 
@@ -310,27 +310,33 @@ describe('land shadow on surfaces', () => {
     // or a bump the coarse cells did not sample must not shade itself.
     const rough = new Float32Array(cells * cells)
     for (let i = 0; i < rough.length; i++) rough[i] = 40 * Math.sin(i * 0.37) + 25 * Math.cos(i * 0.011)
-    const shade = sweepTerrainShade(rough, cells, size, { x: 1, y: 0.3, z: 0.2 }, 1 / 770)
+    const signed = new Float32Array(cells * cells)
+    const shade = sweepTerrainShade(rough, cells, size, { x: 1, y: 0.3, z: 0.2 }, 1 / 770, undefined, undefined, signed)
     for (let i = 0; i < shade.length; i++) {
       if (shade[i] !== rough[i]) continue
       for (const off of [-30, -3, 0, 3, 30]) expect(landSunlightAt(0, 0, rough[i], rough[i] + off, 2, strength)).toBe(1)
     }
     // Smoothing keeps both fields finite and in range, and puts no shadow on a world with none.
-    const clear = blurShade(shade, rough, cells), covered = blurShade(shade, rough, cells, true)
+    const clear = blurShade(shade, rough, cells), edge = blurShade(shade, rough, cells, signed)
     for (let i = 0; i < clear.length; i++) {
-      if (!(clear[i] >= 0) || !Number.isFinite(clear[i]) || !(covered[i] >= 0) || !(covered[i] <= 1 + 1e-6)) throw new Error(`cell ${i}: ${clear[i]} ${covered[i]}`)
+      if (!(clear[i] >= 0) || !Number.isFinite(clear[i]) || !(edge[i] >= -LAND_EDGE_REACH - 1e-6) || !(edge[i] <= LAND_EDGE_REACH + 1e-6)) throw new Error(`cell ${i}: ${clear[i]} ${edge[i]}`)
+      // A lit cell with lit cells all round it is lit: its edge field is not above nothing.
     }
     expect(Math.max(...blurShade(rough, rough, cells))).toBe(0)
-    expect(Math.max(...blurShade(rough, rough, cells, true))).toBe(0)
+    // A world with no shadow: the sweep of a light below the horizon leaves every cell lit.
+    const none = new Float32Array(cells * cells)
+    sweepTerrainShade(rough, cells, size, { x: 1, y: -0.2, z: 0 }, 1 / 770, undefined, undefined, none)
+    expect(Math.max(...blurShade(rough, rough, cells, none))).toBeLessThan(0)
   })
   it('throws a peak\'s shadow far across low ground under a low sun, and none toward the sun', () => {
     // A 100 m wall on a planet of radius 770 m, the sun 2.9 degrees up: the shadow runs some
     // 350 m before the planet's curve ends it.
     const low = { x: 1, y: 0.05, z: 0 }
-    const shade = sweepTerrainShade(wall, cells, size, low, 1 / 770)
-    const soft = landShadowSoftHeight(landShadowSoftness.def.default, 0.05)
-    const clear = blurShade(shade, wall, cells), covered = blurShade(shade, wall, cells, true)
-    const sunlight = (i: number, height = 0) => landSunlightAt(covered[5 * cells + i], clear[5 * cells + i], wall[5 * cells + i], height, soft, strength)
+    const signed = new Float32Array(cells * cells)
+    const shade = sweepTerrainShade(wall, cells, size, low, 1 / 770, undefined, undefined, signed)
+    const soft = landShadowSoftHeight(landShadowSoftness.def.default, 0.05), span = landEdgeSpan(landShadowSoftness.def.default, 0.05)
+    const clear = blurShade(shade, wall, cells), edge = blurShade(shade, wall, cells, signed)
+    const sunlight = (i: number, height = 0) => landSunlightAt(edge[5 * cells + i], clear[5 * cells + i], wall[5 * cells + i], height, soft, strength, span)
     for (const metres of [20, 100, 200, 300]) expect(sunlight(cells / 2 - metres / cell), `${metres} m`).toBeCloseTo(1 - strength, 6)
     // Past where the curve ends it, and on the sunward side, the ground is in full sun.
     expect(sunlight(cells - 9)).toBe(1) // 410 m down the shadow, round the tile's edge
@@ -341,8 +347,9 @@ describe('land shadow on surfaces', () => {
     expect(sunlight(cells / 2 - 10, top + soft)).toBe(1)
     expect(sunlight(cells / 2 - 10, 1)).toBeLessThan(0.5)
     // A higher sun shortens it.
-    const high = sweepTerrainShade(wall, cells, size, { x: 1, y: 1, z: 0 }, 1 / 770)
-    expect(landSunlightAt(blurShade(high, wall, cells, true)[5 * cells + cells / 2 - 20], 0, 0, 0, soft, strength)).toBe(1)
+    const highSigned = new Float32Array(cells * cells)
+    const high = sweepTerrainShade(wall, cells, size, { x: 1, y: 1, z: 0 }, 1 / 770, undefined, undefined, highSigned)
+    expect(landSunlightAt(blurShade(high, wall, cells, highSigned)[5 * cells + cells / 2 - 20], 0, 0, 0, soft, strength, landEdgeSpan(landShadowSoftness.def.default, Math.SQRT1_2))).toBe(1)
   })
   it('sweeps nothing while the land shadow is off', () => {
     const terrain = { size, heightAt: (x: number) => (Math.abs(x) < cell ? 100 : 0), onRegenerate: () => () => {} }
