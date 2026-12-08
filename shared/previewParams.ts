@@ -620,3 +620,15 @@ export const lavaBankMargin = defineParam<number>({ id: 'lava.bankMargin', label
 export const lavaBankRocks = defineParam<number>({ id: 'lava.bankRocks', label: 'Lava banks: levee lobes and clinker', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05, deferred: true })
 /** Embers and fumes along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
 export const lavaBankEmbers = defineParam<number>({ id: 'lava.bankEmbers', label: 'Lava banks: embers and fumes', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+
+/**
+ * One fog for land, sea and sky (issue 389, phase 1). The scene's fog banks lay on the land,
+ * the sea and the vehicles and not on the sky, so a hill in a bank stood out against a clear
+ * horizon beside it (the owner, v26.12.644). On, a depth-driven pass in the post chain gives
+ * the sky's pixels the banks by the same sums as the land's (src/world/weather/unifiedFog.ts).
+ * Off, the picture is as shipped. A client setting: it is how this device draws the same fog.
+ */
+export const weatherUnifiedFog = defineParam<number>({
+  id: 'weather.unifiedFog', label: 'One fog for land, sea and sky (preview)',
+  group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
