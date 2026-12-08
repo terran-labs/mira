@@ -18,7 +18,7 @@
  * beyond (discrete levels of detail, docs/PERFORMANCE-STANDARDS.md).
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, renderGroup, smoothstep, step, time, uniform, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, clamp, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { nearestImage } from '../../../shared/wrap'
 import { lavaBankRocks } from '../../../shared/previewParams'
@@ -221,7 +221,9 @@ export class LavaBankRocks {
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
     // A stone takes a little more of the lava's glow than open ground: it stands up into it.
-    material.emissiveNode = bank.light.mul(1.15).mul(float(1).sub(smoothstep(ROCK_FAR * 0.8, ROCK_FAR, camDist)))
+    const rockFadeT = clamp(camDist.sub(ROCK_FAR * 0.8).mul(1 / (ROCK_FAR * 0.2)), 0, 1).toVar()
+    const rockFade = float(1).sub(rockFadeT.mul(rockFadeT).mul(float(3).sub(rockFadeT.mul(2))))
+    material.emissiveNode = bank.light.mul(1.15).mul(rockFade)
     applyCurve(material)
     this.material = material
   }
