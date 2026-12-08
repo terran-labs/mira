@@ -1722,10 +1722,10 @@ export class Game {
       discover = false
       if (batch.needsConfirmation) await sweep()
     }
-    // On desktop, overlap async pipeline discovery across priority, near fleet, and current world so
-    // the driver compiles all primary pipelines in parallel. On mobile, bounded per-phase batches avoid
-    // spiking GPU-process memory and thermal throttling on PowerVR/Adreno shader compilers.
-    if (batch && deviceClassSync() === 'desktop') {
+    // Overlap async pipeline discovery across priority, near fleet, and current world on desktop
+    // and WebGPU mobile so Dawn's multi-threaded compiler saturates all CPU cores without inter-phase
+    // tail-straggler stalls. Keep bounded per-phase batches on mobile WebGL 2.
+    if (batch && (deviceClassSync() === 'desktop' || this.backend === 'webgpu')) {
       const nearStaged = await stageFleet(true, batch)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
