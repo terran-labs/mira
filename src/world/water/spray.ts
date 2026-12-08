@@ -171,7 +171,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
     })
     return out
   })().toVar()
-  const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
+  const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true })
   m.positionNode = vertPosHalf.xyz
   // Pack cover, distance, and rotated UV into one vec4 varying (dropping unused radius/half)
   // and affine shape/ahead/invLen into a second vec4 varying.
@@ -432,7 +432,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const vSides = sides.toVarying('vFoamSides')
   const strip = mix(A.xyz, B.xyz, t).add(vec3(sides.x, 0, sides.y).mul(mix(A.w, B.w, t).mul(q.x)))
   const disc = A.xyz.add(vec3(q.x, 0, q.y).mul(A.w))
-  const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
+  const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true })
   m.positionNode = select(ringRaw, disc, strip)
   // Hoist per-instance kindLenSq (avoids both vertex and fragment sqrt on S.xy), fade, age, and blanket to vertex varying.
   const fadeRaw = select(ringRaw, L.x, mix(L.x, L.y, t)), ageRaw = select(ringRaw, L.w, mix(L.z, L.w, t)).toVar()

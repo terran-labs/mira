@@ -28,7 +28,7 @@ function loosePaint(paintU: unknown, metalness = .15) {
 function forceField(tint: unknown) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   type N = any
-  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
+  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false })
   mat.fog = false
   const rim: N = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(2.2).toVar()
   const b1: N = sin(positionLocal.z.mul(9).add(positionLocal.y.mul(4)).sub(time.mul(1.6))).mul(.5).add(.5).toVar()

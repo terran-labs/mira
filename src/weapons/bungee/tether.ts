@@ -116,6 +116,7 @@ function tintAndLight(m: THREE.MeshBasicNodeMaterial): void {
   m.blendSrcAlpha = THREE.OneFactor
   m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   m.side = THREE.DoubleSide
+  m.forceSinglePass = true
   // Fog would mix its colour into pixels the falloff leaves at zero, and show the quad.
   m.fog = false
 }

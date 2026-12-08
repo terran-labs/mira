@@ -167,7 +167,7 @@ export class Emitters implements System {
         })
         return vec4(outPos, outStr)
       })().toVar()
-      const flame = new MeshBasicNodeMaterial({ side: DoubleSide })
+      const flame = new MeshBasicNodeMaterial({ side: DoubleSide, forceSinglePass: true })
       applyFireBlend(flame)
       flame.fog = false
       flame.positionNode = flameVert.xyz

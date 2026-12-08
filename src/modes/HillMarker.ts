@@ -67,7 +67,7 @@ export class HillMarker implements System {
       for (let i = 0; i < BANDS.length; i++) {
         const [lo, hi, alpha] = BANDS[i]
         const mat = new THREE.MeshBasicMaterial({
-          color: TINTS.free.clone(), transparent: true, opacity: alpha, depthWrite: false, side: THREE.DoubleSide,
+          color: TINTS.free.clone(), transparent: true, opacity: alpha, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
         })
         mats.push(mat)
         const band = new THREE.Mesh(bandGeos[i], mat)

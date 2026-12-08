@@ -223,7 +223,7 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 }
 
 function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide})
+  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
   m.fog = false
   const v = uv().y
   const liveRel = float(1).sub(u.release).toVar()

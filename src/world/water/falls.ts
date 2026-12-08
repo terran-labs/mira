@@ -365,7 +365,7 @@ export function buildFallSheet(
 
 /** Procedural streaks move in flight-time coordinates, accelerating as the sheet falls. */
 export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
-  const material = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: .3 })
+  const material = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, roughness: .3 })
   // Falling water: white ropes running down the sheet between clearer strands, at a scale that
   // still reads from across a valley (0.8 m strands averaged to a milky slab), carried down at
   // the fall's speed. Its sides fade over a fifth of its width, so it has no hard edge.

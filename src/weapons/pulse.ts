@@ -89,7 +89,7 @@ export class RingEdges {
     const makeMat = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: half === 'far' ? 'gear ring edge beyond water' : 'gear ring edge',
-        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       })
       m.blending = THREE.CustomBlending
       m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor
@@ -223,7 +223,7 @@ export class ImpactPulses {
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: (kind === 'glow' ? 'gear impact light' : 'gear impact ring') + (half === 'far' ? ' beyond water' : ''),
-        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       })
       const sw: N = shapeFor(half)
       m.colorNode = sw.mul(hotExposureNode())

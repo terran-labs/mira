@@ -96,7 +96,7 @@ export class RibbonBatch {
     // rgb, and in w how deep a print the ground takes (tyre marks only; see treads.ts).
     const tint=attribute('fxColor','vec4')
     const makeMaterial = (half: 'near' | 'far') => {
-      const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:additive?T.AdditiveBlending:T.NormalBlending})
+      const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if(mark){
         m.blendEquation=T.AddEquation;m.blendSrc=T.DstColorFactor;m.blendDst=T.SrcColorFactor
         m.blendEquationAlpha=T.AddEquation;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor

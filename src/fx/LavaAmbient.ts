@@ -237,7 +237,7 @@ export class LavaAmbient implements System {
         return vec4(outQuad, outStr)
       })().toVar()
 
-      const flame = new T.MeshBasicNodeMaterial({ side: T.DoubleSide })
+      const flame = new T.MeshBasicNodeMaterial({ side: T.DoubleSide, forceSinglePass: true })
       applyFireBlend(flame)
       flame.fog = false
       flame.positionNode = flameGeom.xyz

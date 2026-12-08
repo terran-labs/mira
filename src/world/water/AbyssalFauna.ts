@@ -880,7 +880,7 @@ export class AbyssalFauna {
       })
       return out
     })()
-    const material = () => { const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide }); m.fog = false; return m }
+    const material = () => { const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true }); m.fog = false; return m }
 
     // Jellies. The bell snaps shut and eases open: the skewed sine spends longer relaxing. Each
     // keeps its own tempo.

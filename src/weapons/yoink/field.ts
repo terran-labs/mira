@@ -14,7 +14,7 @@ export const liftFieldOptions: LiftFieldOptions = { radius: 3.2, height: 3.8, se
 function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
   const m = new THREE.MeshBasicNodeMaterial({
     name: half === 'far' ? 'gear yoink lift field beyond water' : 'gear yoink lift field',
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false,
   })
   const p: N = uv()
   const vTint: N = color(new THREE.Color(2.5, 1.25, 0.16)).mul(hotExposureNode()).toVarying(half === 'far' ? 'vLiftFarTint' : 'vLiftNearTint')
