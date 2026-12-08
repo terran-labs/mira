@@ -78,6 +78,12 @@ export function applySubmerge(filter: BiquadFilterNode, depth: number, time: num
   filter.Q.setTargetAtTime(0.7 + 3.2 * d, time, 0.08)
 }
 
+/** The dive's length is held to this range in seconds, whatever is asked for. */
+export const DESCENT_SECONDS = [1.2, 1.8] as const
+/** How far the sustained voices fall in pitch over the dive, in cents (half an octave). */
+export const DESCENT_CENTS = -600
+/** The dive's lowpass: open, closed, and its Q at the start, at DESCENT_Q_PEAK of the way and at the end. */
+export const DESCENT_OPEN_HZ = 20000, DESCENT_CLOSED_HZ = 160, DESCENT_Q = [0.7, 4.2, 0.85] as const, DESCENT_Q_PEAK = 0.6
 export const LAYERS = ['pad', 'drone', 'choir', 'organ', 'sequencer', 'pluck', 'strings', 'bass', 'drums', 'theremin', 'brass', 'bells', 'shimmer', 'air', 'tags', 'weather'] as const
 export type Layer = (typeof LAYERS)[number]
 /** Where the composition is in its arc, as the synthesiser needs it. Both 0..1. */
@@ -505,6 +511,50 @@ export class ScoreSynth {
 
   get nodeCount(): number { return this.nodes.length }
 
+  /**
+   * The dive into a world (issue 453): the sustained voices drop in pitch as if time were
+   * slowing, a resonant lowpass closes over the whole score and it fades to exact silence at
+   * `now + seconds`. Every ramp is on the audio clock, so a main thread that stalls building
+   * the world still ends in silence. The three nodes exist only for the dive: at rest the
+   * score's graph and its cost are exactly the shipped ones.
+   */
+  private descent?: { detune: ConstantSourceNode; filter: BiquadFilterNode; gain: GainNode; end: number }
+  /** True from beginDescent until resetDescent. Nothing new is scheduled meanwhile. */
+  get descending(): boolean { return !!this.descent }
+  /** The audio-clock time the current dive reaches silence, or -Infinity. */
+  get descentEnd(): number { return this.descent?.end ?? -Infinity }
+  private descentVoices(): OscillatorNode[] {
+    return [...this.padOscs.flat(), ...this.drone, ...this.choirOscs, ...this.organOscs, ...this.haloOscs, ...this.leadOscs]
+  }
+  beginDescent(seconds: number): void {
+    if (this.disposed) return
+    this.resetDescent()
+    const c = this.context, now = c.currentTime, s = Math.max(DESCENT_SECONDS[0], Math.min(DESCENT_SECONDS[1], seconds)), end = now + s
+    const detune = c.createConstantSource(); detune.offset.value = 0
+    detune.offset.setValueAtTime(0, now); detune.offset.linearRampToValueAtTime(DESCENT_CENTS, end)
+    // Added to each voice's own detune, so its tuning and its frequency automation are untouched.
+    for (const voice of this.descentVoices()) detune.connect(voice.detune)
+    detune.start(now)
+    const filter = c.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = DESCENT_OPEN_HZ; filter.Q.value = DESCENT_Q[0]
+    filter.frequency.setValueAtTime(DESCENT_OPEN_HZ, now); filter.frequency.exponentialRampToValueAtTime(DESCENT_CLOSED_HZ, end)
+    filter.Q.setValueAtTime(DESCENT_Q[0], now); filter.Q.linearRampToValueAtTime(DESCENT_Q[1], now + s * DESCENT_Q_PEAK); filter.Q.linearRampToValueAtTime(DESCENT_Q[2], end)
+    const gain = c.createGain(); gain.gain.value = 1
+    gain.gain.setValueAtTime(1, now); gain.gain.linearRampToValueAtTime(0, end)
+    filter.connect(gain); gain.connect(this.out)
+    this.swell.connect(filter); this.swell.disconnect(this.out)
+    this.descent = { detune, filter, gain, end }
+  }
+  /** Back to the plain score at once. Call it while the output is silent (GameAudio's loading hold). */
+  resetDescent(): void {
+    const d = this.descent
+    if (!d) return
+    this.descent = undefined
+    try { d.detune.stop() } catch { /* Never started in a closed context. */ }
+    d.detune.disconnect(); d.filter.disconnect(); d.gain.disconnect()
+    if (this.disposed) return
+    this.swell.disconnect(); this.swell.connect(this.out)
+  }
+
   /** Overall level of the score, for fading it in and out. */
   setLevel(level: number, seconds = 1.5): void {
     const now = this.context.currentTime
@@ -624,7 +674,7 @@ export class ScoreSynth {
 
   /** Schedule one sixteenth of the composition at `time`. `duration` is one sixteenth in seconds. */
   play(step: Step, time: number, duration: number): void {
-    if (this.disposed) return
+    if (this.disposed || this.descent) return
     const t = time
     if (step.chord) {
       const ch = step.chord
@@ -880,6 +930,7 @@ export class ScoreSynth {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.resetDescent()
     for (let i = 0; i < this.sources.length; i++) { try { this.sources[i].stop() } catch { /* never started in a closed context */ } }
     for (let i = 0; i < this.nodes.length; i++) this.nodes[i].disconnect()
   }

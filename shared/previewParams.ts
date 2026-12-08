@@ -808,3 +808,13 @@ export const terrainMacroNormalsAA = defineParam<number>({
   id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
   group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Water's optics (issue 442, src/world/water/opticalLook.ts). 1 lets wave crests glow with a low
+ * sun behind them, and takes the bed's colour away red first with depth where the water draws the
+ * bed itself. 0 is the shipped water, exactly. Each player's own: it changes only the picture.
+ */
+export const waterOpticalLook = defineParam<number>({
+  id: 'water.opticalLook', label: 'Glowing backlit crests and colour lost with depth (preview)',
+  group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
