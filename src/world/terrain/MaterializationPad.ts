@@ -17,6 +17,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import type { HeightSampler } from './sampler'
 import { PAD_DECK_RADIUS } from './roadConstants'
 import { materializationPointOf } from './spawn'
+import { freezeMatrix } from '../staticMatrix'
 
 const PAD_OUTER_RADIUS = PAD_DECK_RADIUS
 const MOTE_COUNT = 18
@@ -207,6 +208,7 @@ export class MaterializationPad implements System {
     padMesh.name = 'materialization-pad-deck'
     padMesh.receiveShadow = true
     padMesh.castShadow = false
+    freezeMatrix(padMesh)
     this.group.add(padMesh)
     this.padMesh = padMesh
 
@@ -271,10 +273,14 @@ export class MaterializationPad implements System {
     fxMesh.renderOrder = 2
     fxMesh.name = 'materialization-pad-motes'
     registerAcrossWater(fxMesh, 'above')
+    freezeMatrix(fxMesh)
     this.group.add(fxMesh)
     this.fxMesh = fxMesh
     fxMesh.visible = false
 
+    // Turned and placed per world and re-seated across the seam in place(): each change calls
+    // updateMatrix(), and otherwise it stays out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     scene.add(this.group)
     markStaticCurveTree(this.group)
     this.rebuild()
@@ -287,6 +293,7 @@ export class MaterializationPad implements System {
     this.topAngleInvR = -1
     this.lastPlaceCamX = NaN
     this.group.rotation.y = spot.heading
+    this.group.updateMatrix()
     this.place()
   }
 
@@ -312,6 +319,7 @@ export class MaterializationPad implements System {
   private place(): void {
     if (!this.camera) {
       this.group.position.set(this.pad.x, this.pad.y, this.pad.z)
+      this.group.updateMatrix()
       this.group.visible = true
       return
     }
@@ -333,6 +341,7 @@ export class MaterializationPad implements System {
     const wz = relZ > half || relZ < -half ? this.pad.z - size * Math.round(relZ * invSize) : this.pad.z
     if (this.group.position.x !== wx || this.group.position.z !== wz || this.group.position.y !== this.pad.y) {
       this.group.position.set(wx, this.pad.y, wz)
+      this.group.updateMatrix()
     }
     const dx = wx - cam.x, dz = wz - cam.z, distSq = dx * dx + dz * dz
     const maxD = this.drawDistance + PAD_OUTER_RADIUS

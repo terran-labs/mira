@@ -25,6 +25,7 @@ import {
 } from './springCaveLayout'
 import { buildSpringHood } from './caves/hoodVolume'
 import { type CaveRock, caveRockGeometry } from './caves/rockMaterial'
+import { freezeMatrix } from '../staticMatrix'
 
 interface PlacedCollider {
   collider: RAPIER.Collider
@@ -466,6 +467,8 @@ export class SpringCaves implements System {
     applyCurve(mat)
     this.material = mat
 
+    // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     scene.add(this.group)
     this.rebuild()
   }
@@ -518,6 +521,7 @@ export class SpringCaves implements System {
       const yaw = Math.atan2(c.dirX, c.dirZ)
       mesh.rotation.y = yaw
       mesh.position.set(c.x, c.y, c.z)
+      freezeMatrix(mesh)
       this.group.add(mesh)
 
       // Primitive Rapier cuboids for side buttresses, overhead roof arch, and rear chamber bulkhead.
@@ -590,6 +594,7 @@ export class SpringCaves implements System {
     mesh.receiveShadow = true
     mesh.name = 'spring-cave'
     mesh.position.set(c.x, 0, c.z)
+    freezeMatrix(mesh)
     this.group.add(mesh)
     // Vertices are world heights, so the collider and the mesh sit at height 0 (oy cancels c.y).
     const desc = RAPIER.ColliderDesc.trimesh(hood.positions, hood.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
@@ -678,6 +683,7 @@ export class SpringCaves implements System {
       const wz = dcz > halfSize || dcz < -halfSize ? c.z - size * Math.round(dcz * invSize) : c.z
       if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== entry.baseY) {
         entry.mesh.position.set(wx, entry.baseY, wz)
+        entry.mesh.updateMatrix()
       }
       const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
       const maxD = drawDist + c.clearRadius

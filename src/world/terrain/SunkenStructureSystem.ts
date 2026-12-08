@@ -27,6 +27,7 @@ import {
   SUNKEN_KIND, SUNKEN_MARKER_COLOR, buildSunkenLayout, buildSunkenShape, starshipRearTunnel, worldSunkenGlow,
   type SunkenSite,
 } from './sunkenStructures'
+import { freezeMatrix } from '../staticMatrix'
 
 interface Placed {
   site: SunkenSite
@@ -406,6 +407,8 @@ export class SunkenStructures implements System {
     applyCurve(auraMat)
     this.auraMaterial = auraMat
 
+    // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     scene.add(this.group)
     this.rebuild()
   }
@@ -470,6 +473,7 @@ export class SunkenStructures implements System {
       mesh.receiveShadow = true
       mesh.name = 'sunken-structure'
       mesh.userData.rigidCurveRoot = true
+      freezeMatrix(mesh)
       this.group.add(mesh)
 
       // The glow that fits the structure: an aura across a gate's bore, a column over the rest.
@@ -483,6 +487,7 @@ export class SunkenStructures implements System {
         beamMesh.name = gate ? 'sunken-gate-aura' : 'sunken-beam'
         // Every glow here is under the sea, whole: it draws before the water's surface.
         registerAcrossWater(beamMesh, 'below')
+        freezeMatrix(beamMesh)
         this.group.add(beamMesh)
       }
 
@@ -587,8 +592,8 @@ export class SunkenStructures implements System {
       const wx = dpx > halfSize || dpx < -halfSize ? site.x - size * Math.round(dpx * invSize) : site.x
       const wz = dpz > halfSize || dpz < -halfSize ? site.z - size * Math.round(dpz * invSize) : site.z
       if (p.mesh.position.x !== wx || p.mesh.position.z !== wz || p.mesh.position.y !== site.y) {
-        p.mesh.position.set(wx, site.y, wz)
-        if (p.beam) p.beam.position.set(wx, site.y, wz)
+        p.mesh.position.set(wx, site.y, wz); p.mesh.updateMatrix()
+        if (p.beam) { p.beam.position.set(wx, site.y, wz); p.beam.updateMatrix() }
       }
       const dx = wx - camX, dz = wz - camZ
       const distSq = dx * dx + dz * dz

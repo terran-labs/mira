@@ -24,6 +24,7 @@ import { clearSanctuary, sanctuaryVisit } from './sanctuaryVisit'
 import { monumentPhenomena } from '../../../shared/previewParams'
 import { channel } from '../../core/channel'
 import { landmarkAnswer } from '../../audio/params'
+import { freezeMatrix } from '../staticMatrix'
 
 interface PlacedCollider {
   collider: RAPIER.Collider
@@ -363,6 +364,9 @@ export class Monument implements System {
     applyCurve(fxMat)
     this.fxMaterial = fxMat
 
+    // The monument moves only to re-seat across the seam (mainGroup, update), and the
+    // architecture only per piece: kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group); freezeMatrix(this.mainGroup); freezeMatrix(this.archGroup)
     scene.add(this.group)
     this.rebuild()
   }
@@ -530,6 +534,7 @@ export class Monument implements System {
       mesh.receiveShadow = true
       mesh.name = 'monument-structure'
       mesh.rotation.y = yaw
+      freezeMatrix(mesh)
       this.mainGroup.add(mesh)
       this.solidMesh = mesh
 
@@ -566,6 +571,7 @@ export class Monument implements System {
       fxMesh.renderOrder = 2
       fxMesh.name = 'monument-resonance'
       registerAcrossWater(fxMesh, 'above')
+      freezeMatrix(fxMesh)
       this.mainGroup.add(fxMesh)
       this.fxMesh = fxMesh
 
@@ -599,6 +605,7 @@ export class Monument implements System {
       mesh.name = `monument-architecture-${a.kind}`
       mesh.rotation.y = yaw
       mesh.position.set(a.x, a.y, a.z)
+      freezeMatrix(mesh)
       this.archGroup.add(mesh)
       mesh.userData.rigidCurveRoot = true
 
@@ -720,6 +727,7 @@ export class Monument implements System {
       const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
       if (this.mainGroup.position.x !== wx || this.mainGroup.position.z !== wz || this.mainGroup.position.y !== m.y) {
         this.mainGroup.position.set(wx, m.y, wz)
+        this.mainGroup.updateMatrix()
       }
       const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
       const maxD = drawDist + m.radius
@@ -758,6 +766,7 @@ export class Monument implements System {
         const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
         if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
           entry.mesh.position.set(wx, a.y, wz)
+          entry.mesh.updateMatrix()
         }
         const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
         const maxD = drawDist + a.radius + 16

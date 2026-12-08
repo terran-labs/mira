@@ -24,6 +24,7 @@ import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { hash2 } from './noise'
 import { BANK_LOOKS, type BankSources, bankGround, bankStyleNow } from './lavaBanks'
+import { freezeMatrix } from '../staticMatrix'
 
 type N = any // TSL node
 
@@ -205,6 +206,8 @@ export class LavaBankRocks {
 
   constructor(parent: THREE.Object3D) {
     this.group.name = 'lava-bank-rocks'
+    // Each bank block moves only to re-seat across the seam (update): kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     parent.add(this.group)
     const share = (uniform(0) as N).setGroup(renderGroup).onRenderUpdate(() => rockShareNow())
     const rank = attribute('rank', 'float') as N
@@ -307,6 +310,7 @@ export class LavaBankRocks {
       }
       const group = new THREE.Group()
       group.position.set(cx, 0, cz)
+      freezeMatrix(fine); freezeMatrix(coarse); freezeMatrix(group)
       group.add(fine, coarse)
       this.group.add(group)
       this.blocks.push({ group, fine, coarse, x: cx, z: cz })
@@ -361,7 +365,7 @@ export class LavaBankRocks {
       if (b.fine.visible !== fine) b.fine.visible = fine
       if (b.coarse.visible !== coarse) b.coarse.visible = coarse
       if (fine || coarse) {
-        if (b.group.position.x !== x || b.group.position.z !== z) { b.group.position.set(x, 0, z); b.group.updateMatrixWorld() }
+        if (b.group.position.x !== x || b.group.position.z !== z) { b.group.position.set(x, 0, z); b.group.updateMatrix(); b.group.updateMatrixWorld() }
         drawn++
       }
     }

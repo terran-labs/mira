@@ -19,6 +19,7 @@ import { type TerrainMaterial } from './material'
 import { caveReliefNoise } from './springCaveLayout'
 import type { HeightSampler } from './sampler'
 import { worldArches, type ArchPlacement } from './archLayout'
+import { freezeMatrix } from '../staticMatrix'
 
 interface PlacedCollider {
   collider: RAPIER.Collider
@@ -253,6 +254,8 @@ export class NaturalArches implements System {
     applyCurve(mat)
     this.material = mat
 
+    // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     scene.add(this.group)
     this.rebuild()
   }
@@ -299,6 +302,7 @@ export class NaturalArches implements System {
       mesh.userData.rigidCurveRoot = true
       mesh.rotation.y = a.yaw
       mesh.position.set(a.x, a.y, a.z)
+      freezeMatrix(mesh)
       this.group.add(mesh)
 
       const cosY = Math.cos(a.yaw)
@@ -448,6 +452,7 @@ export class NaturalArches implements System {
       const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
       if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
         entry.mesh.position.set(wx, a.y, wz)
+        entry.mesh.updateMatrix()
       }
       const span = entry.span
       const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz

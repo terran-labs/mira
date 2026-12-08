@@ -27,6 +27,7 @@ import type { HeightSampler } from '../sampler'
 import type { CavernPlacement } from './cavernShape'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
+import { freezeMatrix } from '../../staticMatrix'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
@@ -92,6 +93,8 @@ export class Caverns implements System {
     private readonly caveRock: CaveRock,
   ) {
     this.group.name = 'caverns'
+    // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
+    freezeMatrix(this.group)
     scene.add(this.group)
     this.rebuild()
   }
@@ -131,6 +134,7 @@ export class Caverns implements System {
           mesh.castShadow = true
           mesh.receiveShadow = true
           mesh.position.set(c.centreX, 0, c.centreZ)
+          freezeMatrix(mesh)
           this.group.add(mesh)
         }
         ground.name = `cavern-ground-${voxel}m`
@@ -256,8 +260,8 @@ export class Caverns implements System {
         const level = levels[i]
         const on = (i === 0) === near
         if (on) {
-          if (level.ground.position.x !== wx || level.ground.position.z !== wz) level.ground.position.set(wx, 0, wz)
-          if (level.rock.position.x !== wx || level.rock.position.z !== wz) level.rock.position.set(wx, 0, wz)
+          if (level.ground.position.x !== wx || level.ground.position.z !== wz) { level.ground.position.set(wx, 0, wz); level.ground.updateMatrix() }
+          if (level.rock.position.x !== wx || level.rock.position.z !== wz) { level.rock.position.set(wx, 0, wz); level.rock.updateMatrix() }
         }
         if (level.ground.visible !== on) level.ground.visible = on
         const rockOn = on && rockInRange
