@@ -1,7 +1,7 @@
 import {hotExposureNode} from './hotExposure'
 import * as T from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import {Fn,If,positionWorld,renderGroup,smoothstep,uniform,vec3} from 'three/tsl'
+import {Fn,If,clamp,float,positionWorld,renderGroup,uniform,vec3} from 'three/tsl'
 import type {LiquidState} from '../lava'
 
 // TSL node types do not compose through arithmetic chains, so shader values stay loosely typed.
@@ -22,7 +22,8 @@ const glowFromFn = Fn(([plane, heat]: [N, N]) => {
  If(heat.greaterThan(.001),()=>{
   const dist=positionWorld.dot(plane.xyz).add(plane.w).toVar()
   If(dist.lessThan(.15),()=>{
-   const wet=smoothstep(.15,-.15,dist)
+   const wt=clamp(float(.15).sub(dist).mul(1/.3),0,1).toVar()
+   const wet=wt.mul(wt).mul(float(3).sub(wt.mul(2)))
    out.assign(vec3(.9,.055,.002).mul(heat.mul(heat).mul(wet).mul(hotExposureNode())))
   })
  })

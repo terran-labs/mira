@@ -1,6 +1,6 @@
 import {hotExposureNode} from './hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,attribute,float,smoothstep,uniform,uv,vec2,vec3} from 'three/tsl'
+import {Fn,If,attribute,float,uniform,uv,vec2,vec3} from 'three/tsl'
 
 /** Vehicle-local gravity for spark arcs, m/s². */
 const GRAVITY = 6
@@ -39,7 +39,8 @@ function makeMaterial(): T.SpriteNodeMaterial {
         const hr=float(1).sub(r).toVar()
         out.assign(hr.mul(hr).mul(hr.sqrt()).mul(alpha))
       }).Else(()=>{
-        const sf=float(1).sub(smoothstep(.2,1,r)).toVar()
+        const st=r.sub(.2).mul(1/.8).clamp(0,1).toVar()
+        const sf=float(1).sub(st.mul(st).mul(float(3).sub(st.mul(2)))).toVar()
         out.assign(sf.mul(sf).mul(alpha))
       })
     })

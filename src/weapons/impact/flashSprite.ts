@@ -4,7 +4,7 @@
  * exhaust glow sprite it replaced is a faint violet haze, never above a tenth opaque, and a
  * flash drawn with it could not be seen by day.
  */
-import { Fn, If, float, smoothstep, vec2, vec3 } from 'three/tsl'
+import { Fn, If, float, vec2, vec3 } from 'three/tsl'
 import type { Sprite } from '../../vehicles/effects/sprites'
 
 export const flashSprite: Sprite = (p) => {
@@ -14,7 +14,8 @@ export const flashSprite: Sprite = (p) => {
     const r2 = p.dot(p).toVar()
     If(r2.lessThan(1.0), () => {
       const r = r2.sqrt().toVar()
-      const core = float(1).sub(smoothstep(0, 0.16, r)).toVar()
+      const ct = r.mul(1 / 0.16).clamp(0, 1).toVar()
+      const core = float(1).sub(ct.mul(ct).mul(float(3).sub(ct.mul(2)))).toVar()
       const invR = float(1).sub(r).toVar()
       const halo = invR.mul(invR).mul(invR)
       out.assign(vec2(core.mul(2.5).add(1), core.add(halo.mul(0.6)).clamp(0, 1)))

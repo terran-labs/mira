@@ -1,6 +1,6 @@
 /** Amber light rising around a carried vehicle, computed from cylinder coordinates. */
 import * as THREE from 'three/webgpu'
-import { Fn, If, color, float, max, positionWorld, smoothstep, uniform, uv } from 'three/tsl'
+import { Fn, If, color, float, max, positionWorld, uniform, uv } from 'three/tsl'
 import type { Game } from '../../core/Game'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
@@ -36,7 +36,9 @@ function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: '
           const dotY = float(1).sub(phaseDist.mul(7)).toVar()
           accum.addAssign(dotX.mul(dotX).mul(dotX).mul(dotY.mul(dotY).mul(dotY)).mul(1.6))
         })
-        const edges = smoothstep(0, 0.12, y).mul(float(1).sub(smoothstep(0.8, 1, y)))
+        const e0 = y.mul(1 / 0.12).clamp(0, 1).toVar()
+        const e1 = y.sub(0.8).mul(5).clamp(0, 1).toVar()
+        const edges = e0.mul(e0).mul(float(3).sub(e0.mul(2))).mul(float(1).sub(e1.mul(e1).mul(float(3).sub(e1.mul(2)))))
         out.assign(accum.mul(edges).mul(breath).mul(hw))
       })
     })

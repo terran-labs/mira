@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, exp, float, mix, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl'
+import { Fn, If, exp, float, mix, positionWorld, renderGroup, uniform } from 'three/tsl'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterSight } from '../../world/water/sight'
 
@@ -13,7 +13,8 @@ const extinction = uniform(0).setGroup(renderGroup).onRenderUpdate(() => waterSi
 /** Keep the first few metres at the original power. Farther out, a grazing bed loses
  * one power of distance to the lamp and another to the angle of incidence. */
 export function grazingGain(distance: T.Node<'float'>, scale: T.Node<'float'>) {
-  return mix(float(1), scale, smoothstep(3, 12, distance)).pow2()
+  const t = distance.sub(3).mul(1 / 9).clamp(0, 1).toVar()
+  return mix(float(1), scale, t.mul(t).mul(float(3).sub(t.mul(2)))).pow2()
 }
 
 class HeadlightSpotNode extends T.SpotLightNode {
