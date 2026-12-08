@@ -7,6 +7,11 @@ import { WaterfallMist } from '../../src/world/water/mist'
 import { Shell } from '../../src/ui/Shell'
 import { Galaxy } from '../../src/ui/galaxy/Galaxy'
 
+function loadingAudio() {
+  const release = vi.fn()
+  return { release, holdLoadingAudio: vi.fn(() => release) }
+}
+
 function entry(systems: System[], gpuDone: () => Promise<void>) {
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
@@ -18,7 +23,7 @@ function entry(systems: System[], gpuDone: () => Promise<void>) {
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
     game, element: { append: vi.fn() }, overlay: {}, waitForEntryWorld: async () => {},
-    closeMenu: vi.fn(), showHelp: vi.fn(),
+    audio: loadingAudio(), closeMenu: vi.fn(), showHelp: vi.fn(),
   })
   const entering = shell.enterWithoutFlight()
   return { shell, render, entering, progress }
@@ -41,7 +46,7 @@ function flight() {
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
     game: { holdDraws: false }, ground: { staged: false }, overlay: { inert: false, style: { removeProperty: vi.fn() } },
-    element: { classList: { add: vi.fn(), remove: vi.fn() } }, galaxy, abort: new AbortController(),
+    audio: loadingAudio(), element: { classList: { add: vi.fn(), remove: vi.fn() } }, galaxy, abort: new AbortController(),
     descentPose: vi.fn(() => vi.fn()), waitForEntryWorld: vi.fn(async () => {}),
     warmEntryGraphics: vi.fn(async () => {}), releaseCursor: vi.fn(), closeMenu: vi.fn(), showHelp: vi.fn(),
   })
@@ -50,11 +55,16 @@ function flight() {
 
 it('keeps the galaxy pan free of world building and holds the cloud through the last warm draw, even on skip', async () => {
   const { shell, galaxy, input, page } = flight()
+  const dive = vi.spyOn(galaxy, 'descend')
+  shell.onPrepareWorldArrival = vi.fn(() => expect(shell.audio.release).not.toHaveBeenCalled())
+  shell.onWorldArrival = vi.fn(() => expect(shell.audio.release).toHaveBeenCalledOnce())
   let warmed!: () => void
   shell.warmEntryGraphics.mockImplementation(() => new Promise<void>(resolve => { warmed = resolve }))
   const build = vi.fn(() => { shell.started = true; expect(shell.ground.staged).toBe(true) })
   const arriving = shell.descent('desert', build)
   await shell.descent('desert', build)
+  expect(shell.audio.holdLoadingAudio).toHaveBeenCalledOnce()
+  expect(shell.audio.holdLoadingAudio.mock.invocationCallOrder[0]).toBeLessThan(dive.mock.invocationCallOrder[0])
   expect(shell.game.holdDraws).toBe(true)
   // A slow or hidden tab can exceed the old four-second deadline without drawing the cloud.
   await vi.advanceTimersByTimeAsync(5000)
@@ -78,11 +88,14 @@ it('keeps the galaxy pan free of world building and holds the cloud through the 
   expect(shell.warmEntryGraphics).toHaveBeenCalledOnce()
   expect(shell.game.holdDraws).toBe(true)
   expect(shell.overlay.style.opacity).toBeUndefined()
+  expect(shell.audio.release).not.toHaveBeenCalled()
   warmed()
   await vi.runAllTimersAsync()
   await arriving
   expect(shell.game.holdDraws).toBe(false)
   expect(shell.closeMenu).toHaveBeenCalledOnce()
+  expect(shell.onPrepareWorldArrival).toHaveBeenCalledOnce()
+  expect(shell.onWorldArrival).toHaveBeenCalledOnce()
 })
 
 it('returns a cancelled world switch to a usable lobby without preparing or revealing the destination', async () => {
@@ -100,6 +113,7 @@ it('returns a cancelled world switch to a usable lobby without preparing or reve
   expect(shell.warmEntryGraphics).not.toHaveBeenCalled()
   expect(shell.closeMenu).not.toHaveBeenCalled()
   expect(shell.game.holdDraws || shell.overlay.inert || shell.dropping).toBe(false)
+  expect(shell.audio.release).toHaveBeenCalledOnce()
 })
 
 it('takes gesture-only input immediately and joins from the lobby form once the flight is covered', () => {
@@ -119,16 +133,38 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
   expect(shell.onPlay).toHaveBeenCalledWith({ timeOfDay: 13 })
 })
 
+it('holds audio across a direct join without changing when terrain preparation begins', async () => {
+  const { shell } = flight()
+  let holds = 0
+  shell.audio.holdLoadingAudio = () => { holds++; return () => { holds-- } }
+  Object.assign(shell, {
+    stopAttract: vi.fn(), unlockAudio: vi.fn(), begin: () => { shell.started = true },
+    onPlay: () => {
+      expect(holds).toBe(1)
+      expect(shell.game.holdDraws || shell.ground.staged).toBe(false)
+    },
+    onPrepareWorldArrival: vi.fn(() => expect(holds).toBe(1)),
+    onWorldArrival: vi.fn(() => expect(holds).toBe(0)),
+  })
+  shell.play(false, true, undefined, 'desert')
+  expect(shell.game.holdDraws).toBe(true)
+  await vi.runAllTimersAsync()
+  expect(shell.onPrepareWorldArrival).toHaveBeenCalledOnce()
+  expect(shell.onWorldArrival).toHaveBeenCalledOnce()
+})
+
 it('holds input and stages a changed world until its destination draws are ready', async () => {
   let ready!: () => void, warmed!: () => void
   const ground = { staged: false }
   const closeMenu = vi.fn()
   const shell = Object.assign(Object.create(Shell.prototype), {
-    ground, game: { holdDraws: false }, overlay: { inert: false }, closeMenu, showHelp: vi.fn(),
+    ground, audio: loadingAudio(), game: { holdDraws: false }, overlay: { inert: false }, closeMenu, showHelp: vi.fn(),
     waitForEntryWorld: () => new Promise<void>(resolve => { ready = resolve }),
     warmEntryGraphics: vi.fn(() => new Promise<void>(resolve => { warmed = resolve })),
   })
   const apply = vi.fn(() => {
+    expect(shell.audio.holdLoadingAudio).toHaveBeenCalledOnce()
+    expect(shell.audio.release).not.toHaveBeenCalled()
     expect(ground.staged).toBe(true)
     expect(shell.game.holdDraws && shell.overlay.inert).toBe(true)
   })
@@ -140,11 +176,14 @@ it('holds input and stages a changed world until its destination draws are ready
   await Promise.resolve()
   expect(shell.warmEntryGraphics).toHaveBeenCalledOnce()
   expect(closeMenu).not.toHaveBeenCalled()
+  shell.onPrepareWorldArrival = vi.fn(() => expect(shell.audio.release).not.toHaveBeenCalled())
+  shell.onWorldArrival = vi.fn(() => expect(shell.audio.release).toHaveBeenCalledOnce())
   warmed()
   await entering
   expect(ground.staged).toBe(false)
   expect(shell.game.holdDraws).toBe(false)
   expect(closeMenu).toHaveBeenCalledOnce()
+  expect(shell.onWorldArrival).toHaveBeenCalledOnce()
 })
 
 it('opens play when GPU completion never arrives, even after a system fails', async () => {

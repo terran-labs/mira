@@ -103,6 +103,18 @@ export const lobbyCelestial = defineParam<number>({
  * (src/world/sky/ephemeris.ts). Off, a world sees only its own moon or the planet it circles, as
  * shipped. A world setting: everyone in a room sees the same sky.
  */
+/**
+ * Issue 421 (the owner's choice, 7 December 2026: a resonant chain with Trojan companions). The
+ * lobby's planets go round in whole-number turns of one repeating pattern, on the orbits Kepler's
+ * law gives those periods, with phases that keep them spread (src/ui/galaxy/resonance.ts): the
+ * shipped worlds never have more than six of their eight planets in one quarter of the sky. Small companions ride 60 degrees ahead of and behind two
+ * outer planets on their own orbits, and hang in those planets' skies. 0 is the system as
+ * shipped. A world setting: it moves the planets, so everyone in a room must agree on it.
+ */
+export const lobbyResonantOrbits = defineParam<number>({
+  id: 'lobby.resonantOrbits', label: 'Resonant orbits and Trojan companions (preview)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
 export const skyNeighbourWorlds = defineParam<number>({
   id: 'sky.neighbourWorlds', label: 'Neighbour planets and small moons in every sky (preview)',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
@@ -125,6 +137,18 @@ export const skyLimbShafts = defineParam<number>({
 export const skySpaceSun = defineParam<number>({
   id: 'sky.spaceSun', label: 'Crisp sun above the air (preview)',
   group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+export const skyOrbitalStars = defineParam<number>({
+  id: 'sky.orbitalStars', label: 'Spectral stars above the atmosphere', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+export const skyMilkyWay = defineParam<number>({
+  id: 'sky.milkyWay', label: 'Milky Way band', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05,
+})
+export const skyOrbitalStarBoost = defineParam<number>({
+  id: 'sky.orbitalStarBoost', label: 'Orbital star brightness', group: 'Sky', scope: 'client',
+  default: 1, betaDefault: 2.2, min: 0.5, max: 4, step: 0.1,
 })
 export const skyPlanetaryAtmo = defineParam<number>({
   id: 'sky.planetaryAtmo', label: 'Planetary atmosphere (curved sky, clouds and haze)',
@@ -551,6 +575,15 @@ export const underwaterOptics = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+export const hoverJumpFeedback = defineParam<boolean>({
+  id: 'hover.jumpFeedback', label: 'Jump sound and grass wash', group: 'Hovercraft',
+  scope: 'client', default: false, betaDefault: true,
+})
+export const hoverJumpGrassRadius = defineParam<number>({
+  id: 'hover.jumpGrassRadius', label: 'Jump wash extra grass radius (m)', group: 'Hovercraft',
+  scope: 'client', default: 4.5, min: 0, max: 12, step: 0.5,
+})
+
 export const hoverStunts = defineParam<number>({
   id: 'hover.stunts', label: 'Cliff air control', group: 'Hovercraft',
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
@@ -687,4 +720,25 @@ export const lavaBankEmbers = defineParam<number>({ id: 'lava.bankEmbers', label
 export const weatherUnifiedFog = defineParam<number>({
   id: 'weather.unifiedFog', label: 'One fog for land, sea and sky (preview)',
   group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Aerial perspective from the planet's own air (issue 427). 1 gives far land the blue of
+ * Rayleigh scattering and the sunward glow of Mie, from each planet's own sky settings, along
+ * the curved sight line (src/world/sky/aerialPerspective.ts). 0 is the shipped thin aerial layer
+ * (weather.aerial), exactly. A world setting: everyone in a room sees the same distance.
+ */
+export const aerialScattering = defineParam<number>({
+  id: 'weather.aerialScattering', label: 'Aerial perspective from the planet\'s air (preview)',
+  group: 'Weather', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** Share of the sky's own Rayleigh air that stands between the camera and the land. Read only with weather.aerialScattering on. */
+export const aerialRayleigh = defineParam<number>({
+  id: 'weather.aerialRayleigh', label: 'Aerial perspective: blue air', group: 'Weather', scope: 'world',
+  default: 0.5, min: 0, max: 2, step: 0.05,
+})
+/** Share of the sky's own Mie haze (dust, vapour) that stands between the camera and the land. */
+export const aerialMie = defineParam<number>({
+  id: 'weather.aerialMie', label: 'Aerial perspective: sunward haze', group: 'Weather', scope: 'world',
+  default: 0.9, min: 0, max: 3, step: 0.05,
 })

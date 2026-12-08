@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { CrashWatcher } from '../../src/audio/Impacts'
+import { audioAtmosphericAcoustics } from '../../src/audio/params'
 import { waterUnderwater } from '../../src/world/water/underwater'
 
 vi.mock('../../src/audio/score/ScoreSynth', async () => {
@@ -134,6 +135,33 @@ describe('underwater audio follows camera submersion', () => {
 
   afterEach(() => {
     params.set(waterUnderwater.def.id, savedUnder)
+  })
+
+  it('restores local engine and score air when the listener returns from vacuum or goes underwater', () => {
+    const previous = audioAtmosphericAcoustics.value
+    const h = audioHarness({ liquidHeightAt: () => 0, liquidKindAt: () => 'water' })
+    const air = { update: vi.fn() }
+    h.audio.airMix = air
+    try {
+      params.set(audioAtmosphericAcoustics.def.id, true)
+      const step = (y: number) => { h.camera.position.y = y; h.stepFrames(1) }
+      step(0)
+      const surface = h.audio.engine.update.mock.lastCall[3]
+      step(1e6)
+      expect(air.update.mock.lastCall?.[0]).toBe(0)
+      expect(h.audio.engine.update.mock.lastCall[3]).toBe(0)
+      expect(h.score.synth.air).toBe(0)
+      step(0)
+      expect(h.audio.engine.update.mock.lastCall[3]).toBe(surface)
+      expect(h.score.synth.air).toBe(surface)
+      step(-2)
+      expect(air.update.mock.lastCall?.[0]).toBeUndefined()
+      expect(h.audio.engine.update.mock.lastCall[3]).toBe(1)
+      expect(h.windCalls.at(-1)).toBe(false)
+    } finally {
+      params.set(audioAtmosphericAcoustics.def.id, previous)
+      h.dispose()
+    }
   })
 
   it('cameraSubmersion measures only camera depth beneath real non-frozen liquid', () => {

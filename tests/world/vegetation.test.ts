@@ -340,6 +340,34 @@ describe('vegetation', () => {
       expect(a.cover.pressed().length).toBe(0)
     })
 
+    it('pushes grass farther out during a hover jump and returns to the ordinary skirt', () => {
+      const { cover } = coverAt(start.x, start.z)
+      const hover = new THREE.Object3D()
+      const y = sampler.heightAt(start.x, start.z)
+      hover.position.set(start.x, y + 1.5, start.z)
+      cover.setVehicles(() => [hover])
+      const press = (wash: number) => {
+        hover.userData.hoverJumpWash = wash
+        cover.update(0)
+        return cover.pressed()[0]
+      }
+      try {
+        const skirt = press(0)
+        expect(press(1).r).toBeCloseTo(skirt.r)
+        const blast = press(0.75)
+        expect(blast.r).toBeGreaterThan(2 * skirt.r)
+        expect(blast.w).toBeGreaterThan(skirt.w)
+        expect(blast.w).toBeLessThanOrEqual(1.35)
+        expect(press(0.1).r).toBeLessThan(blast.r)
+        expect(press(0)).toEqual(skirt)
+        hover.position.y = y + 7
+        expect(press(0)).toBeUndefined()
+        expect(press(0.75).w).toBeGreaterThan(0)
+        hover.position.y = y + 11
+        expect(press(0.75)).toBeUndefined()
+      } finally { cover.dispose() }
+    })
+
     it('lets wheels, treads and a Zorb leave a track, and only hovercraft and jets flutter it', () => {
       const a = coverAt(start.x, start.z)
       const vehicle = (kind: string, zorbRadius = 0) => {
@@ -365,6 +393,10 @@ describe('vegetation', () => {
       for (const b of pressed) expect(Math.abs(b.z - start.z - 4) < 0.5 || Math.abs(b.z - start.z - 8) < 0.5).toBe(true)
       expect(pressed.some(b => Math.abs(b.z - start.z - 4) < 0.5)).toBe(true)
       expect(pressed.some(b => Math.abs(b.z - start.z - 8) < 0.5)).toBe(true)
+      // A boosted jet keeps its stronger wash independently of the hover jump cap.
+      jet.userData.repulsorLoad = 2
+      a.cover.update(0)
+      expect(a.cover.pressed().some(b => Math.abs(b.z - start.z - 8) < 0.5 && b.w > 1.35)).toBe(true)
     })
 
     it('builds night life only where the level and the room allow it', () => {

@@ -32,7 +32,7 @@ export interface VoiceHost {
   switches: VoiceSwitches
   name(id: number): string
   otherHumans(): number
-  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'>
+  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange'>>
   send(message: ClientMessage): void
   position(id: number): Position | undefined
   /** The shared per-player mute (chat's, src/net/chat.ts). */
@@ -302,16 +302,19 @@ export class VoiceControl {
   /** The comparison route (?voiceout=element) plays the received stream at a fixed level. */
   private elementSpeaker(id: number, stream: MediaStream): Speaker {
     const element = new Audio()
+    let loading = false
     const position = () => {
-      const silent = this.host.muted(id) || muted.value || masterVolume.value === 0
+      const silent = loading || this.host.muted(id) || muted.value || masterVolume.value === 0
       if (element.muted !== silent) element.muted = silent
       const volume = Math.min(1, Math.max(0, masterVolume.value))
       if (element.volume !== volume) element.volume = volume
     }
+    // The direct output bypasses Web Audio, so apply the hold before its first sample.
+    const offLoading = this.host.audio.onLoadingAudioChange?.(held => { loading = held; position() })
     position()
     element.srcObject = stream
     void element.play().catch(() => {})
-    return { position, dispose() { element.pause(); element.srcObject = null } }
+    return { position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
   }
 
   private summary(): string {

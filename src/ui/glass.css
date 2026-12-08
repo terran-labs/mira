@@ -373,12 +373,12 @@ html[data-glass-material="liquid"] :is(
   backdrop-filter: none;
 }
 
-/* The update banner is a container, not a button: keep it stationary when a button inside it is pressed. */
-.mira-shell.exploration-ui .update-banner.liquid-glass,
-.mira-shell.exploration-ui .update-banner.liquid-glass:is(:active, .held) { transform: none; transition: none; }
-html[data-glass-material="flat"] .mira-shell.exploration-ui .update-banner.liquid-glass,
-html[data-glass-material="flat"] .mira-shell.exploration-ui .update-banner.liquid-glass:is(:active, .held),
-html[data-glass-material="liquid"] .mira-shell.exploration-ui .update-banner.liquid-glass:not([data-glass-surface="shader"]):is(:active, .held) {
+/* Banner surfaces stay still when their contents or actions change. */
+.mira-shell.exploration-ui :is(.update-banner, .entry-warm-progress).liquid-glass,
+.mira-shell.exploration-ui :is(.update-banner, .entry-warm-progress).liquid-glass:is(:active, .held) { transform: none; transition: none; }
+html[data-glass-material="flat"] .mira-shell.exploration-ui :is(.update-banner, .entry-warm-progress).liquid-glass,
+html[data-glass-material="flat"] .mira-shell.exploration-ui :is(.update-banner, .entry-warm-progress).liquid-glass:is(:active, .held),
+html[data-glass-material="liquid"] .mira-shell.exploration-ui :is(.update-banner, .entry-warm-progress).liquid-glass:not([data-glass-surface="shader"]):is(:active, .held) {
   background: var(--interface-tint); border: 0; box-shadow: none; text-shadow: none;
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }

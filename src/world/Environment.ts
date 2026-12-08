@@ -33,11 +33,12 @@ import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunGlow, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
+import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { postCloudBase, postCloudBillow, postCloudDepth, postCloudLook, postCloudWeather } from '../fx/post/params'
 import { deckThickness, strataFor, type CloudSky } from '../fx/post/cloudLook'
-import { skyLimbShafts, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
+import { aerialMie, aerialRayleigh, aerialScattering, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
@@ -461,7 +462,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const t = clamp(view.y.sub(0.03).mul(1 / 0.32), 0.0, 1.0).toVar() as N
     return t.mul(t).mul(float(3).sub(t.mul(2)))
   })()
-  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, fogSkyBlend).mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color }, banks.input)
+  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, fogSkyBlend).mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color, place: fogScaleAt(positionWorld) }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------
@@ -690,6 +691,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.tauM[0] = atmo.tauM[0]; atmoLive.tauM[1] = atmo.tauM[1]; atmoLive.tauM[2] = atmo.tauM[2]
     }
 
+    // Aerial perspective (issue 427): the same air between the camera and the land. With the
+    // planetary sky off the air's state is still brought up to date for it.
+    const aerialWanted = aerialScattering.value > 0.5
+    if (aerialWanted && !planetary) updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value)
+    updateAerialLive(atmo, sp, sun[1], game.camera.position.y, aerialWanted, aerialRayleigh.value, aerialMie.value, terminator)
+
     // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
     // shadow and the weather map (atmoNodes.ts). Only with the planet's air and the sun up, and
     // only where the level gives it a strength: off, nothing is swept and the march skips it.
@@ -752,8 +759,17 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const air = Math.max(0, atmosphereValue())
     const airVis = air > 1 ? 1 : air
     sky.starBrightness.value = night * P.skyStars.value
-    sky.starCellRadius.value = 0.24 - 0.12 * airVis
-    sky.starTwinkle.value = P.skyStarTwinkle.value * airVis
+    const effectiveAir = planetary ? atmoLive.air : airVis
+    const starAir = skyOrbitalStars.value > 0 ? effectiveAir : airVis
+    sky.starCellRadius.value = 0.24 - 0.12 * starAir
+    sky.starTwinkle.value = P.skyStarTwinkle.value * starAir
+    sky.orbitalStars.value = skyOrbitalStars.value
+    sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value : 0
+    sky.orbitalStarBoost.value = skyOrbitalStarBoost.value
+    sky.spaceClarity.value = 1 - effectiveAir
+    // In daylight the camera must first leave the dense lower air. The shader then
+    // masks individual sight lines against the bright atmospheric rim.
+    sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value)
     const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
@@ -1018,6 +1034,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     syncCloudShadow()
     const towardSan = hcTowardSan
     for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
+    // What lights the land at night lights the cloud tops too (issue 434): the hemisphere light's own
+    // colour and half its ground bounce, as radiance, by the night's share. Nothing by day.
+    const fillNight = cloudSky.nightFill ?? (cloudSky.nightFill = [0, 0, 0])
+    fillNight[0] = night * (hemi.color.r + 0.5 * hemi.groundColor.r) * (1 / Math.PI)
+    fillNight[1] = night * (hemi.color.g + 0.5 * hemi.groundColor.g) * (1 / Math.PI)
+    fillNight[2] = night * (hemi.color.b + 0.5 * hemi.groundColor.b) * (1 / Math.PI)
     cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
 
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
@@ -1044,6 +1066,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     adapted = Number.isNaN(adapted) ? target : adapted + (target - adapted) * Math.min(1, dt * 2)
     const expAdapted = Math.exp(adapted)
     game.renderer.toneMappingExposure = P.skyExposure.value * expAdapted
+    sky.starExposure.value = game.renderer.toneMappingExposure
     scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, game.renderer.toneMappingExposure)
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure)
@@ -1272,6 +1295,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sky.orbitMap.dispose()
       atmoLive.on = 0
       atmoLive.local = 0
+      aerialLive.on = 0
       terminatorLive.on = 0
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)

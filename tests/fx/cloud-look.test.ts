@@ -9,7 +9,7 @@ import { RECIPE_IDS } from '../../shared/recipes'
 import { params, type Param } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import {
-  CLOUD_STRATA, MS_CONTRIBUTION, MS_OCTAVES, NO_CLOUDS, PHASE_CAP, STRATA_GAP, SUN_GONE, SUN_LIFT, beerPowder, cloudPhase, deckThickness, kindProfile, kindTop, layerLightShares, layerSunlight, multiScatter, silverPhase, strataAltitudes, strataFor, twilightGrade, cloudNightScattering, cloudZenith, nightColumnGain,
+  CLOUD_STRATA, MS_CONTRIBUTION, MS_OCTAVES, NO_CLOUDS, PHASE_CAP, STRATA_GAP, SUN_GONE, SUN_LIFT, beerPowder, cloudPhase, deckThickness, kindProfile, kindTop, layerLightShares, layerSunlight, multiScatter, silverPhase, strataAltitudes, strataFor, twilightGrade, cloudNightScattering, cloudZenith,
 } from '../../src/fx/post/cloudLook'
 import { PostChain } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
@@ -95,7 +95,9 @@ describe('cloud light', () => {
       const sky = env.clouds.sky!
       const dark = cloudZenith(sky, [0, 0, 0])
       const ambient = hemi.color.clone()
-      expect(dark).toEqual(sky.zenith)
+      // The cloud top takes the night's own fill, which is what lights the land (issue 434).
+      for (let i = 0; i < 3; i++) expect(dark[i]).toBeCloseTo(sky.zenith[i] + (sky.nightFill?.[i] ?? 0), 12)
+      expect(Math.max(...(sky.nightFill ?? [0]))).toBeGreaterThan(0)
       storm.mockReturnValue(1)
       env.update!(1, 0)
       expect(env.sunDirection.y).toBe(-0.756)
@@ -106,22 +108,19 @@ describe('cloud light', () => {
       const moonlight = env.sunColor.toArray()
       const horizon = env.horizonColor.toArray()
       const sideScatter = 0.05 + 0.09 * cloudPhase(0) + 0.004 * silverPhase(0)
-      expect(Math.max(...moonlight)).toBeGreaterThan(Math.max(...dark))
-      // The aurora only tints the diffusely lit cloud top. The ground's overhead
-      // light samples the whole auroral contribution and provides its upper bound.
+      // The aurora tints the diffusely lit cloud top.
       expect(top.some((radiance, i) => radiance > dark[i])).toBe(true)
-      for (let i = 0; i < 3; i++) {
-        expect(top[i]).toBeGreaterThanOrEqual(dark[i])
-        expect(top[i]).toBeLessThanOrEqual(dark[i] + tint[i])
-        // Away from the moon's silver lining the cloud should read against the sky
-        // as a silhouette, even with a full moon and peak Alpine aurora together.
-        const under = (horizon[i] + sky.toward[i]) * 0.5
-        const deck = top[i] * 0.18 + horizon[i] * 0.1
-        const shell = top[i] * 0.17 + horizon[i] * 0.1 + under * 0.07
-        const diffuse = Math.max(deck, shell) * scattering.ambient
-        const direct = moonlight[i] * scattering.moon * sideScatter
-        expect(diffuse + direct).toBeLessThan(dark[i])
-      }
+      // The owner, 8 December 2026: "Clouds at night are much, much too dark. They look weird and
+      // ominous." A moonlit cloud is at least a tenth as bright as the moonlit land's own light, and
+      // no brighter than it: softly lit, never a black blot and never a lamp.
+      const lum = (c: number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+      const under = [0, 1, 2].map(i => (horizon[i] + sky.toward[i]) * 0.5)
+      const diffuse = [0, 1, 2].map(i => Math.max(top[i] * 0.18 + horizon[i] * 0.1, top[i] * 0.17 + horizon[i] * 0.1 + under[i] * 0.07) * scattering.ambient)
+      const direct = [0, 1, 2].map(i => moonlight[i] * scattering.moon * sideScatter)
+      const cloud = lum([0, 1, 2].map(i => diffuse[i] + direct[i]))
+      const land = lum(hemi.color.toArray()) / Math.PI
+      expect(cloud).toBeGreaterThanOrEqual(0.1 * land)
+      expect(cloud).toBeLessThanOrEqual(1.5 * land)
     } finally {
       ephemeris.mockRestore(); storm.mockRestore()
       env.dispose?.()
@@ -144,24 +143,6 @@ describe('cloud light', () => {
     expect(cloudNightScattering(-0.756, 0).moon).toBe(0)
     expect(cloudNightScattering(-0.756, 0).ambient).toBeGreaterThan(0)
     expect(cloudNightScattering(-0.756, 3)).toEqual(cloudNightScattering(-0.756, 2))
-  })
-
-  it('deepens the combined column after dark while preserving its colour, thin edges and clear holes', () => {
-    const colour = 0.13
-    for (const t of [0, 0.4, 0.91, 0.999, 1]) {
-      const deepGain = nightColumnGain(t, x => x + 1, (a, b) => a * b)
-      for (const sunY of [1, 0, -0.1, -0.756]) {
-        const { night } = cloudNightScattering(sunY, 1)
-        const gain = 1 + night * (deepGain - 1)
-        const opacity = (1 - t) * gain
-        const premultiplied = colour * (1 - t) * gain
-        expect(1 - opacity).toBeCloseTo((1 - night) * t + night * t ** 8, 12)
-        expect(premultiplied).toBeCloseTo(colour * opacity, 12)
-        if (sunY >= 0) expect(gain).toBe(1)
-        if (t === 0 || t === 1) expect(opacity).toBe(1 - t)
-        else expect(opacity).toBeLessThan(1)
-      }
-    }
   })
 
   it('scatters most toward the sun, more back than sideways, and stays finite', () => {

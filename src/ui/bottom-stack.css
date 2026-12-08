@@ -40,7 +40,8 @@ html .mira-shell > .bottom-stack > #mira-build-notice { position: relative; inse
 html .mira-shell > .bottom-stack > .room-notice { order: 0; }
 html .mira-shell > .bottom-stack > .race-hud { order: 2; }
 html .mira-shell > .bottom-stack > .performance-recommendation { order: 3; }
-html .mira-shell > .bottom-stack > .entry-warm-progress { order: 4; }
+html .mira-shell > .bottom-stack > .entry-warm-progress { order: 4; pointer-events: none; }
+html .mira-shell > .bottom-stack > .entry-wait .entry-wait-retry { pointer-events: auto; }
 html .mira-shell > .bottom-stack > .pause-actions { position: relative; left: auto; bottom: auto; translate: none; order: 5; animation: bottom-stack-in .3s ease-out both; }
 html .mira-shell > .bottom-stack > .voice-chip { order: 6; }
 @keyframes bottom-stack-in { from { opacity: 0; } }

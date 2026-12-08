@@ -1,4 +1,5 @@
 import { holdGain } from './holdGain'
+import { hullRoarCutoff, hullRoarShare } from './atmoAcoustics'
 import { kRate } from './kRate'
 import { dirtVolume, engineIdle, engineRange, engineVolume, slipVolume, windVolume } from './params'
 
@@ -243,7 +244,7 @@ export class Engine {
     param.setTargetAtTime(value, now, time)
   }
   private silentSettled = false
-  update(motion: MotionAudio, enabled = true, knownNow?: number): void {
+  update(motion: MotionAudio, enabled = true, knownNow?: number, transmission = 1): void {
     if(this.disposed)return
     const now = knownNow ?? this.context.currentTime
     const zorbed = Boolean(motion.zorbed)
@@ -273,8 +274,8 @@ export class Engine {
     this.setTarget(1,oscs[1].frequency,p.pitch*2.003,now,.18,5e-4)
     const burst = motion.repulsorBurst ?? 0
     const engagement = burst > 0 ? burst * engineVolume.value : 0
-    this.setTarget(2,this.filter.frequency,p.cutoff,now,.12,5e-4);this.setTarget(3,this.tone.gain,m.engine*p.tone*motor,now)
-    this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor,now,engagement > 0 ? .025 : .12)
+    this.setTarget(2,this.filter.frequency,hullRoarCutoff(transmission,p.cutoff),now,.12,5e-4);this.setTarget(3,this.tone.gain,m.engine*p.tone*motor,now)
+    this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor*hullRoarShare(transmission),now,engagement > 0 ? .025 : .12)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)
     const dirtActive=ground>1e-4||this.paramVal[5]>1e-4
     this.setTarget(5,this.dirt.gain,ground,now)
@@ -285,7 +286,7 @@ export class Engine {
     }else if(this.paramVal[7]>1e-4||Number.isNaN(this.paramVal[7])){
       this.setTarget(7,this.pulseDepth.gain,0,now)
     }
-    this.setTarget(9,this.wind.gain,m.wind,now,.3)
+    this.setTarget(9,this.wind.gain,m.wind*transmission,now,.3)
     const isJet = motion.kind === 'jet'
     this.setTarget(10,this.field.gain,isJet ? repulsorHumGain(motion.repulsorLoad) : motion.wings ? .025 : 0,now,isJet ? .06 : .2)
     // Tyre scrub, on its own slider. Soft onset and release (0.12 s and 0.25 s) so it never clicks or whistles on and off.

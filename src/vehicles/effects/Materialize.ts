@@ -412,10 +412,16 @@ export class Materialize implements System {
     return promise
   }
 
-  revealArrival(vehicle:Vehicle):void {
+  /**
+   * Start a staged arrival's look. `lead` is how many seconds before the camera lands this is
+   * (issue 423): the hold is that much longer, so the vehicle is let go no later than it would
+   * have been and the extra time is spent as light.
+   */
+  revealArrival(vehicle:Vehicle,lead=0):void {
     const hold=this.find(vehicle)
     if(!hold?.staged)return
     hold.staged=false
+    if(lead>0&&Number.isFinite(lead))hold.seconds+=lead
     hold.wallStart=now()
     this.startLook(hold)
   }

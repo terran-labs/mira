@@ -6,7 +6,7 @@ try {
   await page.route('**/vehicle-audio-test', route => route.fulfill({ contentType: 'text/html', body: '<html><body>Vehicle audio test</body></html>' }))
   await page.goto(`${process.argv[2]}/vehicle-audio-test`)
   const results = await page.evaluate(async () => {
-    const { synthMaterialize, synthZorbPulse } = await import('/src/audio/VehicleCues.ts')
+    const { synthMaterialize, synthZorbPulse, synthHoverJump } = await import('/src/audio/VehicleCues.ts')
     const { noiseBuffer } = await import('/src/audio/Engine.ts')
     const result = {}
     for (const [name, at, cancel] of [['normal', 1, false], ['long', 2.5, false], ['early', .05, false], ['cancel', .5, true]]) {
@@ -39,6 +39,24 @@ try {
       if (i > .45 * 44100) tail = Math.max(tail, Math.abs(pulse[i]))
     }
     result.pulse = { peak, tail, ended: pulseEnded, invalid: pulse.some(v => !Number.isFinite(v)) ? 1 : 0 }
+    // Listen to the air and hull buses separately. In vacuum only the hull channel reaches the listener.
+    const jumpContext = new OfflineAudioContext(2, 44100, 44100)
+    const output = jumpContext.createChannelMerger(2)
+    output.connect(jumpContext.destination)
+    const air = jumpContext.createGain(), hull = jumpContext.createGain()
+    air.connect(output, 0, 0); hull.connect(output, 0, 1)
+    let jumpEnded = 0
+    synthHoverJump(jumpContext, air, hull, noiseBuffer(jumpContext), () => jumpEnded++)
+    const jump = await jumpContext.startRendering()
+    for (const [index, name] of ['jumpAir', 'jumpHull'].entries()) {
+      const data = jump.getChannelData(index)
+      let peak = 0, tail = 0
+      for (let i = 0; i < data.length; i++) {
+        peak = Math.max(peak, Math.abs(data[i]))
+        if (i > 0.65 * jump.sampleRate) tail = Math.max(tail, Math.abs(data[i]))
+      }
+      result[name] = { peak, tail, ended: jumpEnded, invalid: data.some(v => !Number.isFinite(v)) ? 1 : 0 }
+    }
     return result
   })
   for (const [name, r] of Object.entries(results)) {

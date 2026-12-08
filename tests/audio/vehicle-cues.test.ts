@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GameAudio } from '../../src/audio'
-import { synthMaterialize, synthZorbPulse } from '../../src/audio/VehicleCues'
+import { synthMaterialize, synthMaterializeDrop, synthZorbPulse } from '../../src/audio/VehicleCues'
 
-vi.mock('../../src/audio/VehicleCues', () => ({ synthMaterialize: vi.fn(), synthZorbPulse: vi.fn(() => vi.fn()) }))
+vi.mock('../../src/audio/VehicleCues', () => ({ synthMaterialize: vi.fn(), synthMaterializeDrop: vi.fn(), synthZorbPulse: vi.fn(() => vi.fn()) }))
 function fixture() {
   const audio = Object.assign(Object.create(GameAudio.prototype), {
     context: { state: 'running' }, enabled: true, paused: false, disposed: false,
-    materializing: new Map(), cueStops: new Set(), engine: { noise: {} },
+    materializing: new Map(), expiredCharges: new WeakSet(), cueStops: new Set(), engine: { noise: {} },
     output: vi.fn(() => ({ node: {}, dispose: vi.fn() })),
   }) as any
   vi.mocked(synthMaterialize).mockImplementation((_context, _output, _noise, end) => {
@@ -41,6 +41,27 @@ describe('switch sound lifecycle', () => {
     expect(audio.materializing.size).toBe(1)
     expect(audio.cueStops.size).toBe(1)
     expect(audio.materializing.get(vehicle)).not.toBe(first)
+  })
+  it('releases expired charges only for a real drop, once, and still lets a restart cancel the tail', () => {
+    const { audio, vehicle, position } = fixture()
+    vi.mocked(synthMaterializeDrop).mockImplementation((_context, _output, end) => vi.fn(end))
+    audio.materialize('materializeStart', position, vehicle, .75)
+    const [, , , expire, duration] = vi.mocked(synthMaterialize).mock.calls[0]
+    expect(duration).toBe(.75)
+    expire?.(true)
+    expect(audio.cueStops.size).toBe(0)
+    expect(audio.materializing.size).toBe(0)
+    expect(synthMaterializeDrop).not.toHaveBeenCalled()
+    audio.materialize('materializeRelease', position, vehicle)
+    audio.materialize('materializeRelease', position, vehicle)
+    expect(synthMaterializeDrop).toHaveBeenCalledOnce()
+    audio.materialize('materializeCancel', position, vehicle)
+    expect(audio.cueStops.size).toBe(0)
+    audio.materialize('materializeStart', position, vehicle)
+    vi.mocked(synthMaterialize).mock.calls[1][3]?.(true)
+    audio.materialize('materializeCancel', position, vehicle)
+    audio.materialize('materializeRelease', position, vehicle)
+    expect(synthMaterializeDrop).toHaveBeenCalledOnce()
   })
   it('does not start sounds while paused, locked, disposed or outside play', () => {
     for (const state of ['paused', 'locked', 'disposed', 'lobby']) {

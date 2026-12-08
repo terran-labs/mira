@@ -1,5 +1,7 @@
 import { defineParam, type LobbySettingsGroup } from '../../shared/params'
 
+export const audioAtmosphericAcoustics = defineParam<boolean>({ id: 'audio.atmosphericAcoustics', label: 'Atmospheric acoustics', group: 'Audio', scope: 'client', default: false, betaDefault: true })
+
 const mix = (id: string, label: string, value: number, lobbyGroup?: LobbySettingsGroup) => defineParam({
   id: `audio.${id}`, label, lobbyGroup, group: 'Audio', scope: 'client', default: value, min: 0, max: 1, step: 0.01,
 })

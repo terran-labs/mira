@@ -10,6 +10,7 @@ import {VEHICLE_KINDS,createVehicle} from '../../src/vehicles'
 import type {Vehicle} from '../../src/vehicles/Vehicle'
 import {Materialize,type MaterializeCue,headingOf,restHeight} from '../../src/vehicles/effects/Materialize'
 import {harness} from './harness'
+import {arrivalLeadDue,materializeArrivalLead,materializeXray,scanProgress} from '../../src/vehicles/effects/materializeParams'
 beforeAll(initPhysics)
 
 const KINDS=VEHICLE_KINDS.map(k=>k.kind)
@@ -450,5 +451,104 @@ describe('wall-clock bounds',()=>{
       expect(v.object.userData.materializing).toBeUndefined()
     }finally{clock.mockRestore()}
     m.dispose();v.dispose();h.world.free()
+  })
+})
+
+/**
+ * Arriving on a world (issue 423): the vehicle starts to materialize while the camera is still
+ * on its way in, and stays light (its X-ray state) for longer. What must stay true: the early
+ * start never lets the vehicle go later than it would have been, it is never left part
+ * resolved, and with both settings at 0 the arrival is the shipped one.
+ */
+describe('an arrival that starts before the camera lands',()=>{
+  it('is due once the descent has no more than the lead left, and gets that much lead',()=>{
+    const length=2400,lead=1.6
+    // Early in the descent it waits; from the lead point on it is due, with what is left as its lead.
+    expect(arrivalLeadDue(0,length,lead)).toBe(-1)
+    expect(arrivalLeadDue(.3,length,lead)).toBe(-1)
+    expect(arrivalLeadDue(.34,length,lead)).toBeCloseTo(.66*2.4,6)
+    expect(arrivalLeadDue(.9,length,lead)).toBeCloseTo(.24,6)
+    let fired=-1
+    for(let ms=0;ms<=length&&fired<0;ms+=16)if(arrivalLeadDue(ms/length,length,lead)>=0)fired=ms
+    // Within a frame of the lead point, and never after the camera has landed.
+    expect(length-fired).toBeLessThanOrEqual(lead*1000)
+    expect(length-fired).toBeGreaterThan(lead*1000-17)
+  })
+
+  it('a descent shorter than the lead starts it at once; no lead or no descent is the shipped arrival',()=>{
+    expect(arrivalLeadDue(0,900,1.6)).toBeCloseTo(.9,6)
+    // No lead set: not due until the camera has landed, then with no lead.
+    for(const t of[0,.5,.99])expect(arrivalLeadDue(t,2400,0)).toBe(-1)
+    expect(arrivalLeadDue(1,2400,0)).toBe(0)
+    expect(arrivalLeadDue(1,2400,1.6)).toBe(0)
+    // A skipped descent has no length: it ends at once, with no lead.
+    expect(arrivalLeadDue(1,0,1.6)).toBe(0)
+    for(const bad of[Number.NaN,-3])expect(arrivalLeadDue(.5,2400,bad)).toBe(-1)
+  })
+
+  it('holds the vehicle longer by the lead, so it is let go no later than before',async()=>{
+    const {h,v,m,step}=bed('buggy')
+    v.isLocal=true
+    const lead=1.6,leadSteps=Math.round(lead/FIXED_DT)
+    const done=m.begin(v,{stagedArrival:true,holdSeconds:HOLD})
+    step(30)
+    m.revealArrival(v,lead)
+    // Still held and still pinned through the lead and nearly all the hold.
+    step(leadSteps+HOLD_STEPS-2)
+    expect(m.isHeld(v)).toBe(true)
+    expect(v.object.userData.materializing).toBe(true)
+    // Let go by the time the lead and the hold have passed: at the moment the shipped arrival, started
+    // when the camera landed (a lead later), would have let it go.
+    step(3)
+    await done
+    expect(m.isMaterializing(v)).toBe(false)
+    expect(v.body.isDynamic()).toBe(true)
+    expect(v.object.visible).toBe(true)
+    m.dispose();v.dispose();h.world.free()
+  })
+
+  it('with no lead the hold is the shipped length, and a broken lead is no lead',async()=>{
+    for(const lead of[0,undefined,Number.NaN,-2]){
+      const {h,v,m,step}=bed('buggy')
+      const done=m.begin(v,{stagedArrival:true,holdSeconds:HOLD})
+      m.revealArrival(v,lead as number)
+      step(HOLD_STEPS-2)
+      expect(m.isHeld(v)).toBe(true)
+      step(3)
+      await done
+      expect(m.isMaterializing(v)).toBe(false)
+      m.dispose();v.dispose();h.world.free()
+    }
+  })
+})
+
+describe('the X-ray share of a materialization',()=>{
+  it('keeps the vehicle wholly light for that share, then resolves it completely',()=>{
+    for(const share of[.25,.5,.85]){
+      for(let i=0;i<=20;i++){const p=share*i/20;expect(scanProgress(p,share)).toBe(0)}
+      expect(scanProgress(1,share)).toBe(1)
+      let previous=0
+      for(let p=0;p<=1.0001;p+=.01){
+        const s=scanProgress(Math.min(1,p),share)
+        expect(s).toBeGreaterThanOrEqual(previous-1e-12)
+        expect(s).toBeLessThanOrEqual(1)
+        previous=s
+      }
+    }
+  })
+
+  it('at 0 is the shipped scan, and is bounded for any input',()=>{
+    for(const p of[0,.2,.5,.9,1])expect(scanProgress(p,0)).toBeCloseTo(p,12)
+    // Whatever it is given, it ends resolved: a vehicle is never let go half light.
+    for(const share of[-1,0,.5,.85,.99,5,Number.NaN])expect(scanProgress(1,share)).toBe(1)
+    for(const p of[-1,2,Number.NaN])for(const share of[0,.5]){const s=scanProgress(p,share);expect(s).toBeGreaterThanOrEqual(0);expect(s).toBeLessThanOrEqual(1)}
+  })
+
+  it('ships off in production and on in the beta',()=>{
+    expect(materializeArrivalLead.def.default).toBe(0)
+    expect(materializeArrivalLead.def.betaDefault).toBeGreaterThan(0)
+    expect(materializeXray.def.default).toBe(0)
+    expect(materializeXray.def.betaDefault).toBeGreaterThan(0)
+    expect(materializeXray.def.betaDefault).toBeLessThan(1)
   })
 })
