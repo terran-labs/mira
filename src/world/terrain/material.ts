@@ -1680,14 +1680,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * A glint (`sharp`) is meant to be a point and is left alone. With the preview off the
    * roughness passes through untouched.
    */
-  const steadyHighlight = (roughness: GroundNode, shadedNormal: GroundNode, sharp?: GroundNode): GroundNode => {
-    const nx = shadedNormal.dFdx(), ny = shadedNormal.dFdy()
+  const steadyHighlight = (roughness: GroundNode, shadedNormal: GroundNode, sharp?: GroundNode): GroundNode => Fn(() => {
+    const n = shadedNormal.toVar()
+    const nx = n.dFdx().toVar(), ny = n.dFdy().toVar()
     let kernel: GroundNode = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_GAIN).min(SPECULAR_AA_CAP)
     if (sharp) kernel = kernel.mul(float(1).sub(sharp.clamp(0, 1)))
     const r = float(roughness).toVar()
     const alpha = r.mul(r)
     return select(uFarRelief.greaterThan(0.5), alpha.mul(alpha).add(kernel).sqrt().sqrt().min(1), r)
-  }
+  })()
   const buildRoughness = (shadedNormal: GroundNode) => {
     const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.

@@ -231,12 +231,12 @@ function viewDrop(worldPoint: any, pivot?: any) {
  * The camera is the bend's anchor, so it is drawn where it is.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const bentGrazingFn = Fn(([worldPoint, camera]: [any, any]) => {
-  const invR = curveState.z
+const bentGrazingFn = Fn(([worldPoint, camera, curveSt, curveR]: [any, any, any, any]) => {
+  const invR = curveSt.z
   const out = float(0).toVar()
   If(invR.greaterThan(0), () => {
-    const R = curveRadiusU
-    const deltaXZ = worldPoint.xz.sub(curveState.xy).toVar()
+    const R = curveR
+    const deltaXZ = worldPoint.xz.sub(curveSt.xy).toVar()
     const d2 = deltaXZ.dot(deltaXZ).toVar()
     const t2 = d2.mul(invR.mul(invR)).toVar()
     const r = R.add(worldPoint.y).toVar()
@@ -262,7 +262,7 @@ const bentGrazingFn = Fn(([worldPoint, camera]: [any, any]) => {
     out.assign(toCam.y.mul(inverseSqrt(max(toCam.dot(toCam), 1e-12))))
   })
   return out
-})
+}, { worldPoint: 'vec3', camera: 'vec3', curveSt: 'vec4', curveR: 'float', return: 'float' })
 
 /** The sea melts into the horizon's haze over the last quarter of the way to its own horizon. */
 export const HORIZON_MELT_FROM = 0.75
@@ -290,7 +290,7 @@ export function horizonMeltWidth(worldPoint: any, camera: any) {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function bentGrazing(worldPoint: any, camera: any) {
-  return bentGrazingFn(worldPoint, camera)
+  return bentGrazingFn(worldPoint, camera, curveState, curveRadiusU)
 }
 
 /** 1 / R in use for drawing (0 when flat), as a shader node. */

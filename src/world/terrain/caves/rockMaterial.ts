@@ -45,28 +45,24 @@ export function createCaveRock(look: TerrainMaterial): CaveRock {
   material.name = 'cave-rock'
   // Call the shared groundColour WGSL helper (one function body instead of two inline copies) while
   // guarding cavern interiors (skin=0) and outer skirts (inside=0) to skip unused evaluations.
+  // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
+  // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
+  // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
   material.colorNode = Fn(() => {
     const ny = normalGeometry.y.toVar()
+    const stoneGain = stone.gain.toVar()
     const groundCol = vec3(0).toVar()
     If(inside.lessThan(0.999), () => {
       groundCol.assign(look.groundColourShared(p, ny, volcanic, false))
     })
     const rockCol = vec3(0).toVar()
     If(inside.greaterThan(0.001), () => {
-      rockCol.assign(look.groundColourShared(p, ny, volcanic.max(0.55), true).mul(mix(vec3(1), stone.gain, inside)))
+      rockCol.assign(look.groundColourShared(p, ny, volcanic.max(0.55), true).mul(mix(vec3(1), stoneGain, inside)))
     })
     const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, inside)))
     return blended.mul(light)
   })()
-  material.roughnessNode = Fn(() => {
-    const out = float(0.92).toVar()
-    If(inside.greaterThanEqual(0.999), () => {
-      out.assign(stone.roughness)
-    }).ElseIf(inside.greaterThan(0.001), () => {
-      out.assign(mix(float(0.92), stone.roughness, inside))
-    })
-    return out
-  })()
+  material.roughnessNode = mix(float(0.92), stone.roughness, inside)
   material.normalNode = stone.normal(inside)
   material.emissiveNode = Fn(() => {
     const out = vec3(0).toVar()
