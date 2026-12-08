@@ -99,7 +99,7 @@ export class ClipmapField {
     const invStep = float(1).div(step).toVar()
     const origin = model.element(3).xz.toVar()
     const grid = positionGeometry.xz.toVar()
-    const initial = grid.mul(step).add(origin)
+    const initial = grid.mul(step).add(origin).toVar()
     const delta = initial.sub(this.eye).abs().mul(invStep).toVar()
     const deltaMax = delta.x.max(delta.y).toVar()
     const hermite = (x: GroundNode, lo: GroundNode | number, invSpan: GroundNode | number): T.Node<'float'> => {
@@ -111,12 +111,21 @@ export class ClipmapField {
       return s.mul(s).mul(float(3).sub(s.mul(2)))
     }
     // Both rows removed by a two-cell snap have already collapsed to the parent lattice.
-    const morph = step.lessThanEqual(this.maxMorphStep).select(hermite(deltaMax, this.morphBand.x, this.invMorphSpan), 0)
-    const odd = grid.sub(grid.mul(0.5).floor().mul(2)).toVar()
-    // The odd/odd vertex lies on the parent's anti-diagonal. Move along that edge.
-    const collapse = vec2(odd.x.mul(float(1).sub(odd.y.mul(2))), odd.y)
-    const morphed = grid.sub(collapse.mul(morph))
-    const world: GroundNode = morphed.mul(step).add(origin)
+    // Skip morph Hermite, odd-parity floor, and collapse projection inside the non-morphing interior (~70%+ of vertices).
+    const world: GroundNode = Fn(() => {
+      const w = initial.toVar()
+      If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)), () => {
+        const morph = float(1).toVar()
+        If(deltaMax.lessThan(this.morphBand.y), () => {
+          morph.assign(hermite(deltaMax, this.morphBand.x, this.invMorphSpan))
+        })
+        const odd = grid.sub(grid.mul(0.5).floor().mul(2)).toVar()
+        // The odd/odd vertex lies on the parent's anti-diagonal. Move along that edge.
+        const collapse = vec2(odd.x.mul(float(1).sub(odd.y.mul(2))), odd.y)
+        w.assign(grid.sub(collapse.mul(morph)).mul(step).add(origin))
+      })
+      return w
+    })().toVar()
     const clampedWorld = world.clamp(this.eye.sub(this.halfTile), this.eye.add(this.halfTile)).toVar()
     const local = clampedWorld.sub(origin).mul(invStep).toVar()
     const at = clampedWorld.mul(this.invCell).add(this.halfPeriod).toVar()
@@ -178,25 +187,37 @@ export class ClipmapField {
     const micro = Fn(() => {
       const relief = vec3(0).toVar()
       If(this.microGain.greaterThan(0).and(step.equal(this.finest)), () => {
-        const mask = interpolateTri(unpackMicro(corner), unpackMicro(b), unpackMicro(c))
-        const range = invHermite(deltaMax, this.morphBand.x, 1 / (MORPH_START - MICRO_FADE_START))
-        const strength = mask.mul(range).mul(hermite(sample.x.sub(this.sea), 1, 1 / 3)).mul(this.microGain).mul(MICRO_HEIGHT).toVar()
-        // Skip all micro-relief trig on underwater, excluded, and outer-ring vertices.
-        If(strength.greaterThan(1e-5), () => {
-          const bend = clampedWorld.dot(this.profile.zw).toVar()
-          const sinBend = bend.sin().toVar(), cosBend = bend.cos().toVar()
-          const phase = clampedWorld.dot(this.profile.xy).add(sinBend.mul(1.5)).toVar()
-          const sinPhase = phase.sin().toVar(), cosPhase = phase.cos().toVar()
-          // Exact double-angle identities replace sin(2*phase) and cos(2*phase) (-2 trig calls).
-          const sin2Phase = sinPhase.mul(cosPhase).mul(2)
-          const cos2Phase = cosPhase.mul(cosPhase).sub(sinPhase.mul(sinPhase))
-          const second = this.harmonics.x, cross = this.harmonics.y
-          const main = float(1).sub(second).sub(cross).toVar()
-          const height = sinPhase.mul(main).add(sin2Phase.mul(second)).add(sinBend.mul(cross))
-          const derivative = cosPhase.mul(main).add(cos2Phase.mul(second).mul(2))
-          const slope = this.profile.xy.add(this.profile.zw.mul(cosBend.mul(1.5))).mul(derivative)
-            .add(this.profile.zw.mul(cosBend.mul(cross))).toVar()
-          relief.assign(vec3(float(height), slope.x, slope.y).mul(strength))
+        const aboveSea = sample.x.sub(this.sea).toVar()
+        If(deltaMax.lessThan(this.morphBand.x).and(aboveSea.greaterThan(1)), () => {
+          const mask = interpolateTri(unpackMicro(corner), unpackMicro(b), unpackMicro(c)).toVar()
+          If(mask.greaterThan(1e-5), () => {
+            const range = float(1).toVar()
+            If(deltaMax.greaterThan(this.morphBand.x.sub(MORPH_START - MICRO_FADE_START)), () => {
+              range.assign(invHermite(deltaMax, this.morphBand.x, 1 / (MORPH_START - MICRO_FADE_START)))
+            })
+            const seaFade = float(1).toVar()
+            If(aboveSea.lessThan(4), () => {
+              seaFade.assign(hermite(aboveSea, 1, 1 / 3))
+            })
+            const strength = mask.mul(range).mul(seaFade).mul(this.microGain).mul(MICRO_HEIGHT).toVar()
+            // Skip all micro-relief trig on underwater, excluded, and outer-ring vertices.
+            If(strength.greaterThan(1e-5), () => {
+              const bend = clampedWorld.dot(this.profile.zw).toVar()
+              const sinBend = bend.sin().toVar(), cosBend = bend.cos().toVar()
+              const phase = clampedWorld.dot(this.profile.xy).add(sinBend.mul(1.5)).toVar()
+              const sinPhase = phase.sin().toVar(), cosPhase = phase.cos().toVar()
+              // Exact double-angle identities replace sin(2*phase) and cos(2*phase) (-2 trig calls).
+              const sin2Phase = sinPhase.mul(cosPhase).mul(2)
+              const cos2Phase = cosPhase.mul(cosPhase).sub(sinPhase.mul(sinPhase))
+              const second = this.harmonics.x, cross = this.harmonics.y
+              const main = float(1).sub(second).sub(cross).toVar()
+              const height = sinPhase.mul(main).add(sin2Phase.mul(second)).add(sinBend.mul(cross))
+              const derivative = cosPhase.mul(main).add(cos2Phase.mul(second).mul(2))
+              const slope = this.profile.xy.add(this.profile.zw.mul(cosBend.mul(1.5))).mul(derivative)
+                .add(this.profile.zw.mul(cosBend.mul(cross))).toVar()
+              relief.assign(vec3(float(height), slope.x, slope.y).mul(strength))
+            })
+          })
         })
       })
       return relief
