@@ -1855,8 +1855,12 @@ export class SeabedLife implements System {
           If(hDistSq.lessThan(64.0), () => {
             const invHDist = inverseSqrt(max(hDistSq, 0.0625)).toVar()
             const hDist = hDistSq.mul(invHDist)
-            const vT = clamp(maxVert.sub(dy).div(maxVert.sub(height.mul(0.32)).max(1e-4)), 0, 1).toVar()
-            const inVert = vT.mul(vT).mul(float(3).sub(vT.mul(2)))
+            // maxVert - height*0.32 = height*0.33 + 4.0 >= 4.0; skip division and Hermite when dy <= height*0.32.
+            const inVert = float(1).toVar()
+            If(dy.greaterThan(height.mul(0.32)), () => {
+              const vT = clamp(maxVert.sub(dy).div(height.mul(0.33).add(4.0)), 0, 1).toVar()
+              inVert.assign(vT.mul(vT).mul(float(3).sub(vT.mul(2))))
+            })
             const inHoriz = invHermite(hDist, 1.3, 1 / 6.7)
             const radial = vec2(dx, dz).mul(invHDist)
             const sweep = travel.mul(vec3(radial, 1)).xy.toVar()
@@ -1986,13 +1990,13 @@ export class SeabedLife implements System {
     ).toVarying('vGrassBio')
     const grassGlowCol = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86)).toVarying('vGrassGlowCol')
     const tuftSwell = grassBio.y, grassFlare = grassBio.z
-    const tipDrop = hermite(grassBio.w, 0.8, 5)
     grassMat.emissiveNode = Fn(() => {
       const out = vec3(0).toVar()
-      const td = tipDrop.toVar()
-      If(td.greaterThan(0.001).and(kelpGlowU.greaterThan(0.001)), () => {
+      // Skip tip Hermite on the lower 80% of every seagrass blade (grassBio.w <= 0.8 -> tipDrop == 0).
+      If(grassBio.w.greaterThan(0.8).and(kelpGlowU.greaterThan(0.001)), () => {
         const nightW = tuftSwell.mul(nightVisNode).toVar()
         If(nightW.greaterThan(0.001).or(grassFlare.greaterThan(0.001)), () => {
+          const td = hermite(grassBio.w, 0.8, 5)
           const glint = sin(grassBio.x).mul(0.5).add(0.5).toVar()
           out.assign(
             grassGlowCol
@@ -2075,7 +2079,14 @@ export class SeabedLife implements System {
 
       const totX = swayX.add(lean.x).toVar()
       const totZ = swayZ.add(lean.y).toVar()
-      const dropY = min(fOrig.w.mul(0.16), totX.mul(totX).add(totZ.mul(totZ)).div(fOrig.w.mul(2.4).add(0.8)))
+      const dropY = Fn(() => {
+        const d = float(0).toVar()
+        const totSq = totX.mul(totX).add(totZ.mul(totZ)).toVar()
+        If(totSq.greaterThan(1e-6), () => {
+          d.assign(min(fOrig.w.mul(0.16), totSq.div(fOrig.w.mul(2.4).add(0.8))))
+        })
+        return d
+      })()
 
       const floraPos = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
       mat.positionNode = floraPos
