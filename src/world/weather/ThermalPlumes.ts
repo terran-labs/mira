@@ -126,8 +126,12 @@ export class ThermalPlumes implements System {
           })
           out.assign(max(core, ray).add(halo).mul(this.plumeGain))
         }).Else(() => {
-          const tw = clamp(d2.sqrt().sub(0.02).mul(INV_WISP_SPAN), 0, 1).toVar()
-          out.assign(float(1).sub(tw.mul(tw).mul(float(3).sub(tw.mul(2)))).mul(this.plumeGain))
+          If(d2.lessThanEqual(0.0004), () => {
+            out.assign(this.plumeGain)
+          }).Else(() => {
+            const tw = clamp(d2.sqrt().sub(0.02).mul(INV_WISP_SPAN), 0, 1).toVar()
+            out.assign(float(1).sub(tw.mul(tw).mul(float(3).sub(tw.mul(2)))).mul(this.plumeGain))
+          })
         })
       })
       return out

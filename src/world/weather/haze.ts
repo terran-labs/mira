@@ -20,7 +20,7 @@
  * for the fog node and the sky band, so the two can never drift apart.
  */
 import { defineParam } from '../../../shared/params'
-import { Fn, If, dot, exp, float, max, min, mix, pow, select, sqrt, vec2, vec3 } from 'three/tsl'
+import { Fn, If, dot, exp, float, max, min, mix, pow, sqrt, vec2, vec3 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -83,8 +83,13 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
       res.assign(u.mid)
     }).Else(() => {
       const horizon = evalHorizon(viewV)
-      const t = viewV.y.sub(0.03).mul(1 / 0.32).clamp(0, 1).toVar()
-      res.assign(mix(horizon, u.mid, t.mul(t).mul(float(3).sub(t.mul(2)))))
+      // All downward-looking terrain/ocean/road/vehicle pixels have viewV.y <= 0.03: skip Hermite and vec3 mix.
+      If(viewV.y.greaterThan(0.03), () => {
+        const t = viewV.y.sub(0.03).mul(1 / 0.32).clamp(0, 1).toVar()
+        res.assign(mix(horizon, u.mid, t.mul(t).mul(float(3).sub(t.mul(2)))))
+      }).Else(() => {
+        res.assign(horizon)
+      })
     })
     return res
   })() as N
@@ -147,9 +152,11 @@ export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
           spanOut.assign(min(height.mul(2).div(max(twoSlope, 2e-9)), float(SKY_HAZE_REACH)))
         }).Else(() => {
           const flatExponent = y.mul(SKY_HAZE_REACH).div(height).toVar()
-          const flatSpan = select(flatExponent.lessThan(0.001), float(SKY_HAZE_REACH).mul(float(1).sub(flatExponent.mul(0.5))),
-            height.div(max(y, 1e-9)).mul(float(1).sub(exp(flatExponent.negate()))))
-          spanOut.assign(flatSpan)
+          If(flatExponent.lessThan(0.001), () => {
+            spanOut.assign(float(SKY_HAZE_REACH).mul(float(1).sub(flatExponent.mul(0.5))))
+          }).Else(() => {
+            spanOut.assign(height.div(max(y, 1e-9)).mul(float(1).sub(exp(flatExponent.negate()))))
+          })
         })
         out.assign(camDensity ? camDensity.mul(spanOut) : density.mul(exp(max(u.camAbove, 0).div(height).negate())).mul(spanOut))
       })

@@ -225,9 +225,13 @@ export function cloudShellNode(direction: N): { dir: N; fade: N } {
           const s2 = float(1.0).sub(up.mul(up)).toVar() as N
           const arc = float(1.0).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(15 / 336))))))
           const ground2 = d.xz.mul(t.mul(arc)).mul(CLOUD_SHELL_DETAIL).toVar()
-          const grazing = abs(t.add(b)).mul(invShell) as N
-          const gt = clamp(grazing.mul(1 / 0.16), 0.0, 1.0).toVar() as N
-          out.assign(vec4(ground2.x, cloud, ground2.y, gt.mul(gt).mul(float(3.0).sub(gt.mul(2.0)))))
+          const grazing = abs(t.add(b)).mul(invShell).toVar() as N
+          const fadeW = float(1.0).toVar() as N
+          If(grazing.lessThan(0.16), () => {
+            const gt = grazing.mul(1 / 0.16).toVar() as N
+            fadeW.assign(gt.mul(gt).mul(float(3.0).sub(gt.mul(2.0))))
+          })
+          out.assign(vec4(ground2.x, cloud, ground2.y, fadeW))
         })
       })
     })

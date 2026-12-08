@@ -449,7 +449,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const tHaze = Fn(() => {
     const out = vec3(1).toVar() as N
     If((aerialDensity as N).greaterThan(1e-7), () => {
-      out.assign(exp(vec3(tau, tau, tau).add((weights as N).mul(tauA)).negate()))
+      If(tau.greaterThan(1e-7).or(tauA.greaterThan(1e-7)), () => {
+        out.assign(exp(vec3(tau, tau, tau).add((weights as N).mul(tauA)).negate()))
+      })
     }).Else(() => {
       If(tau.greaterThan(1e-7), () => {
         const s = exp(tau.negate()).toVar()
