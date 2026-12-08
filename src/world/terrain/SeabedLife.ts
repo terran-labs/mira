@@ -1828,6 +1828,15 @@ export class SeabedLife implements System {
   private cullHz = NaN
   private cullHR = NaN
   private cullEyeMargin = NaN
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly cullSphere = new THREE.Sphere()
+  private readonly lastCamMat = new Float64Array(16)
+  private lastProj0 = NaN
+  private lastCamQx = NaN
+  private lastCamQy = NaN
+  private lastCamQz = NaN
+  private lastCamQw = NaN
   private readonly unregisterPrePassSkip: () => void
   private built = false
   private builtSea = NaN
@@ -2800,7 +2809,9 @@ export class SeabedLife implements System {
       return
     }
     this.group.visible = true
-    const c = this.camera?.position
+    const cam = this.camera
+    const c = cam?.position
+    const q = cam?.quaternion
     const size = this.sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
@@ -2809,6 +2820,8 @@ export class SeabedLife implements System {
     const clarity = waterClarity.value
     const deepCutoffY = sea - Math.max(18, clarity * 1.8)
     const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
+    const proj0 = cam ? cam.projectionMatrix.elements[0] : 0
+    const hasFrustum = aboveSea && !!cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
     const morphOn = waterKelpMorph.value > 0
     const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1)
     const kelpHold = morphOn && kelpReach > 0 ? KELP_LOD_HOLD : 0
@@ -2825,10 +2838,18 @@ export class SeabedLife implements System {
     const curved = hs.invR > 0
     const hx = hs.x, hz = hs.z, hR = hs.R, eyeMargin = hs.eyeAngleMargin
     const camX = c ? c.x : NaN, camY = c ? c.y : NaN, camZ = c ? c.z : NaN
+    const camPoseMoved = !!c && (camX !== this.cullCx || camY !== this.cullCy || camZ !== this.cullCz
+      || (!!q && (q.x !== this.lastCamQx || q.y !== this.lastCamQy || q.z !== this.lastCamQz || q.w !== this.lastCamQw)))
+    if (hasFrustum && (camPoseMoved || this.cullDirty)) {
+      cam.updateMatrixWorld()
+      if (q) { this.lastCamQx = q.x; this.lastCamQy = q.y; this.lastCamQz = q.z; this.lastCamQw = q.w }
+    }
+    const camInv = hasFrustum ? cam.matrixWorldInverse.elements : null
     const densityChanged = density !== this.cullDensity
-    const cullChanged = this.cullDirty
+    let cullChanged = this.cullDirty
       || densityChanged
-      || (c ? (camX !== this.cullCx || camY !== this.cullCy || camZ !== this.cullCz) : !Number.isNaN(this.cullCx))
+      || (c ? camPoseMoved : !Number.isNaN(this.cullCx))
+      || proj0 !== this.lastProj0
       || sea !== this.cullSea
       || clarity !== this.cullClarity
       || maxDist !== this.cullMaxDist
@@ -2836,6 +2857,11 @@ export class SeabedLife implements System {
       || kelpHold !== this.cullKelpHold
       || kelpBand !== this.cullKelpBand
       || (curved ? (hx !== this.cullHx || hz !== this.cullHz || hR !== this.cullHR || eyeMargin !== this.cullEyeMargin) : this.cullHR !== 0)
+    if (!cullChanged && camInv) {
+      for (let i = 0; i < 16; i++) {
+        if (camInv[i] !== this.lastCamMat[i]) { cullChanged = true; break }
+      }
+    }
     if (!cullChanged) {
       for (let si = 0; si < this.shoalPatches.length; si++) {
         const sp = this.shoalPatches[si]
@@ -2844,6 +2870,7 @@ export class SeabedLife implements System {
       return
     }
     this.cullDirty = false
+    this.lastProj0 = proj0
     this.cullDensity = density
     this.cullCx = camX
     this.cullCy = camY
@@ -2858,6 +2885,11 @@ export class SeabedLife implements System {
     this.cullHz = curved ? hz : 0
     this.cullHR = curved ? hR : 0
     this.cullEyeMargin = curved ? eyeMargin : 0
+    if (cam && camInv) {
+      for (let i = 0; i < 16; i++) this.lastCamMat[i] = camInv[i]
+      this.projScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
 
     const hBase = this.patchHorizonBase
     if (curved && this.patchTopAngleR !== hR) {
@@ -2912,6 +2944,11 @@ export class SeabedLife implements System {
         const hdx = cx - hx, hdz = cz - hz
         const hDist = eyeDist + hBase[pi]
         visible = hdx * hdx + hdz * hdz <= hDist * hDist
+      }
+      if (visible && hasFrustum) {
+        this.cullSphere.center.set(cx, s.center.y, cz)
+        this.cullSphere.radius = s.radius + 16
+        visible = this.frustum.intersectsSphere(this.cullSphere)
       }
       entry.mesh.visible = visible
       if (entry.shoal && visible) this.partShoal(entry.shoal, dt, size)

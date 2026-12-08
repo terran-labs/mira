@@ -287,12 +287,23 @@ export class Trees implements System {
   private patchCX = new Float64Array(0)
   private patchCY = new Float64Array(0)
   private patchCZ = new Float64Array(0)
+  private patchR = new Float64Array(0)
   private patchOx = new Float64Array(0)
   private patchOz = new Float64Array(0)
   private patchHorizBase: number[] = []
   private patchTopAngleR = 0
   private patchMaxD2: number[] = []
   private patchMaxD2DrawDist = -1
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly cullSphere = new THREE.Sphere()
+  private readonly lastCamMat = new Float64Array(16)
+  private lastProj0 = NaN
+  private lastCamQx = NaN
+  private lastCamQy = NaN
+  private lastCamQz = NaN
+  private lastCamQw = NaN
+  private cullDirty = true
   private lastUpdCamX = NaN
   private lastUpdCamY = NaN
   private lastUpdCamZ = NaN
@@ -411,16 +422,25 @@ export class Trees implements System {
     this.patchCX = new Float64Array(nPatches)
     this.patchCY = new Float64Array(nPatches)
     this.patchCZ = new Float64Array(nPatches)
+    this.patchR = new Float64Array(nPatches)
     this.patchOx = new Float64Array(nPatches)
     this.patchOz = new Float64Array(nPatches)
     for (let i = 0; i < nPatches; i++) {
-      const sc = this.patches[i].boundingSphere!.center
-      this.patchCX[i] = sc.x
-      this.patchCY[i] = sc.y
-      this.patchCZ[i] = sc.z
+      const bs = this.patches[i].boundingSphere!
+      this.patchCX[i] = bs.center.x
+      this.patchCY[i] = bs.center.y
+      this.patchCZ[i] = bs.center.z
+      this.patchR[i] = bs.radius
     }
     this.lastUpdCamX = NaN
+    this.cullDirty = true
     markStaticCurveTree(this.group)
+  }
+
+  /** Ensure all tree patches are visible during covered discovery so every species material compiles up front. */
+  prepareCoveredDraw(): void {
+    for (let i = 0; i < this.patches.length; i++) this.patches[i].visible = true
+    this.cullDirty = true
   }
 
   interact(body: RAPIER.RigidBody, dt: number): void { this.springs?.step(body, dt) }
@@ -508,24 +528,46 @@ export class Trees implements System {
     const nPatches = patches.length
     if (nPatches === 0) return
     const c = this.camera.position
+    const q = this.camera.quaternion
     const camX = c.x, camY = c.y, camZ = c.z
     const drawDist = this.drawDistance
     const hs = horizonState()
     const curved = hs.invR > 0
     const hx = hs.x, hz = hs.z, hR = hs.R, eyeDist = curved ? hs.eyeAngleMargin * hR : 0
-    if (
-      camX === this.lastUpdCamX && camY === this.lastUpdCamY && camZ === this.lastUpdCamZ
-      && hx === this.lastUpdHx && hz === this.lastUpdHz && hR === this.lastUpdHR
-      && eyeDist === this.lastUpdEyeDist && drawDist === this.lastUpdDrawDist
-    ) return
+    const proj0 = this.camera.projectionMatrix.elements[0]
+    const hasFrustum = (this.camera as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
+    const poseMoved = camX !== this.lastUpdCamX || camY !== this.lastUpdCamY || camZ !== this.lastUpdCamZ
+      || q.x !== this.lastCamQx || q.y !== this.lastCamQy || q.z !== this.lastCamQz || q.w !== this.lastCamQw
+    if (hasFrustum && (poseMoved || this.cullDirty)) {
+      this.camera.updateMatrixWorld()
+      this.lastCamQx = q.x; this.lastCamQy = q.y; this.lastCamQz = q.z; this.lastCamQw = q.w
+    }
+    const camInv = this.camera.matrixWorldInverse.elements
+    let changed = this.cullDirty || poseMoved
+      || proj0 !== this.lastProj0
+      || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
+      || eyeDist !== this.lastUpdEyeDist || drawDist !== this.lastUpdDrawDist
+    if (!changed && hasFrustum) {
+      for (let i = 0; i < 16; i++) {
+        if (camInv[i] !== this.lastCamMat[i]) { changed = true; break }
+      }
+    }
+    if (!changed) return
+    this.cullDirty = false
+    this.lastProj0 = proj0
     this.lastUpdCamX = camX; this.lastUpdCamY = camY; this.lastUpdCamZ = camZ
     this.lastUpdHx = hx; this.lastUpdHz = hz; this.lastUpdHR = hR
     this.lastUpdEyeDist = eyeDist; this.lastUpdDrawDist = drawDist
+    if (hasFrustum) {
+      for (let i = 0; i < 16; i++) this.lastCamMat[i] = camInv[i]
+      this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
     const size = this.sampler.data.size
     const half = size * 0.5
     const invSize = 1 / size
     const horizBase = this.patchHorizBase
-    if (curved && this.patchTopAngleR !== hR) {
+    if (curved && (this.patchTopAngleR !== hR || horizBase.length !== nPatches)) {
       this.patchTopAngleR = hR
       horizBase.length = nPatches
       for (let i = 0; i < nPatches; i++) {
@@ -539,12 +581,13 @@ export class Trees implements System {
       this.patchMaxD2DrawDist = drawDist
       maxD2s.length = nPatches
       for (let i = 0; i < nPatches; i++) {
-        const maxD = drawDist + patches[i].boundingSphere!.radius
+        const maxD = drawDist + this.patchR[i]
         maxD2s[i] = maxD * maxD
       }
     }
-    const patchCX = this.patchCX, patchCY = this.patchCY, patchCZ = this.patchCZ
+    const patchCX = this.patchCX, patchCY = this.patchCY, patchCZ = this.patchCZ, patchR = this.patchR
     const patchOx = this.patchOx, patchOz = this.patchOz
+    const inv2R = curved ? 0.5 / hR : 0
     for (let i = 0; i < nPatches; i++) {
       const p = patches[i]
       const scx = patchCX[i], scy = patchCY[i], scz = patchCZ[i]
@@ -567,7 +610,23 @@ export class Trees implements System {
       if (curved) {
         const hdx = cx - hx, hdz = cz - hz
         const hDist = eyeDist + horizBase[i]
-        p.visible = hdx * hdx + hdz * hdz <= hDist * hDist
+        if (hdx * hdx + hdz * hdz > hDist * hDist) {
+          p.visible = false
+          continue
+        }
+      }
+      if (hasFrustum) {
+        const r = patchR[i]
+        // Round-world curvature drops distant patches straight down in Y; expand the bounding
+        // sphere downward by the conservative curve drop so visible horizon trees never clip.
+        let drop = 0
+        if (curved) {
+          const dFar = Math.sqrt(dx * dx + dz * dz) + r
+          drop = Math.min(hR, dFar * dFar * inv2R)
+        }
+        this.cullSphere.center.set(cx, scy - drop * 0.5, cz)
+        this.cullSphere.radius = r + drop * 0.5 + 12
+        p.visible = this.frustum.intersectsSphere(this.cullSphere)
       } else {
         p.visible = true
       }
