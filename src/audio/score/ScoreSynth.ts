@@ -39,15 +39,19 @@ const tanhCurve = (() => {
 export function hallImpulse(context: BaseAudioContext, seconds = 5.5, seed = 3141): AudioBuffer {
   const rate = context.sampleRate, length = Math.floor(rate * seconds), preDelay = Math.floor(rate * 0.018)
   const buffer = context.createBuffer(2, length, rate), random = seeded(seed)
+  const span = length - preDelay
+  const invSpan = span > 0 ? 1 / span : 0
+  const decayStep = span > 0 ? Math.exp(-5.2 * invSpan) : 1
   for (let channel = 0; channel < 2; channel++) {
     const data = buffer.getChannelData(channel)
-    let low = 0
+    let low = 0, env = 1
     for (let i = preDelay; i < length; i++) {
-      const t = (i - preDelay) / (length - preDelay)
-      // The one-pole lowpass closes as the tail decays.
+      const t = (i - preDelay) * invSpan
+      // The one-pole lowpass closes as the tail decays; geometric recurrence replaces 480k Math.exp() calls.
       const k = 0.55 - 0.47 * t
       low += k * ((random() * 2 - 1) - low)
-      data[i] = low * Math.exp(-5.2 * t) * (1 - t)
+      data[i] = low * env * (1 - t)
+      env *= decayStep
     }
   }
   return buffer
@@ -692,11 +696,12 @@ export class ScoreSynth {
     const rise = this.rise, len = rise.length
     if (!len) return
     const invLen = 1 / len
-    for (let n = 0; n < len; n++) {
+    let freq = 27.5 * Math.exp(LN2 * this.risePhase)
+    for (let n = 0; n < len; n++, freq *= 2) {
       const entry = rise[n]
       const place = (n + this.risePhase) * invLen
       // A partial that wraps from the top to the bottom is silent at both ends, so it can jump.
-      entry.osc.frequency.setTargetAtTime(27.5 * Math.exp(LN2 * place * len), now, place < 0.02 ? 0.001 : 0.05)
+      entry.osc.frequency.setTargetAtTime(freq, now, place < 0.02 ? 0.001 : 0.05)
       const s = Math.sin(Math.PI * place)
       entry.vca.gain.setTargetAtTime(0.5 * s * s, now, 0.05)
     }
