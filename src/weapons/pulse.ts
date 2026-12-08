@@ -73,7 +73,6 @@ export class RingEdges {
   readonly beyond: THREE.InstancedMesh
   private readonly look: THREE.InstancedBufferAttribute
   private next = 0
-  private warming = 0
   private wasLive = false
   private prevHigh = 0
   private readonly unwarm: () => void
@@ -133,7 +132,10 @@ export class RingEdges {
     this.beyond.instanceMatrix = this.mesh.instanceMatrix
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 3)
     game.scene.add(this.mesh)
-    this.unwarm = warmGear(game, [], () => { this.warming = 2 }, () => [this.mesh])
+    // The gear warm-up draws this batch, empty or not, while it is armed (warm.ts exposeBatch).
+    // A frame counter of its own here used to drain only in commit, which no owner calls while
+    // idle, so the empty batch and its far half drew for the rest of the session.
+    this.unwarm = warmGear(game, [], undefined, () => [this.mesh])
   }
 
   /** A range of `n` slots for one owner, taken once; its first index. */
@@ -155,9 +157,8 @@ export class RingEdges {
     const arr = this.look.array as Float32Array
     let high = 0
     for (let i = 0; i < EDGE_SLOTS; i++) if (arr[i * 4] > 0) high = i + 1
-    const live = high > 0 || this.warming > 0
+    const live = high > 0
     this.mesh.visible = live
-    if (this.warming > 0) this.warming--
     if (!live && !this.wasLive) return
     const uploadCount = Math.max(1, high, this.prevHigh)
     this.prevHigh = high

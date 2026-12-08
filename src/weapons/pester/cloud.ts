@@ -249,6 +249,9 @@ export class PesterCloud {
     this.motion[i] = vx; this.motion[i + 1] = vy; this.motion[i + 2] = vz; this.motion[i + 3] = Math.min(1, Math.max(0, scatter))
   }
 
+  /** Whether the cloud is drawn or has warm-up frames left: update must run until it is not. */
+  get drawing(): boolean { return this.warming > 0 || this.light.visible }
+
   /** Draw one empty instance for a few frames, so the shaders compile before a first launch. */
   warm(): void {
     this.warming = 2

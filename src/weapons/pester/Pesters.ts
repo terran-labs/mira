@@ -277,6 +277,10 @@ export class Pesters implements System {
           this.edges.look.commit()
         }
         this.cloud.update(this.game.time)
+      } else if (this.cloud.drawing) {
+        // A warm-up (../warm.ts) with no Pester out: its empty instance draws its frames and
+        // then stops, instead of drawing both halves of the cloud for the rest of the session.
+        this.cloud.update(this.game.time)
       }
       return
     }
