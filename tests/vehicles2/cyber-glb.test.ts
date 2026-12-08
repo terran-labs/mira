@@ -54,7 +54,7 @@ const KNOWN_MATS = new Set([
   'CyberSteel', 'CyberGlass', 'CyberCladding', 'CyberLiner', 'CyberTonneau',
   'CyberAlloy', 'CyberRotor', 'CyberTyre', 'CyberTrack',
   'CyberHeadLamp', 'CyberTailLamp', 'CyberAmberLamp', 'CyberAccent', 'CyberInterior',
-  'CyberSeat', 'CyberScreen',
+  'CyberSeat', 'CyberScreen', 'CyberInteriorLight',
 ])
 
 /**

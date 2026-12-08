@@ -253,8 +253,10 @@ export class CyberSkin implements BuggySkin {
     return m
   })()
   private readonly trim = setRole(new T.MeshStandardMaterial({ color: 0x1d2127, roughness: 0.86, metalness: 0.06, name: 'cyber-interior' }), 'trim')
-  /** Plain matte light grey seats; 'trim' keeps the vehicle's own colour and roughness. */
-  private readonly seat = setRole(new T.MeshStandardMaterial({ color: 0xa9adb2, roughness: 0.9, metalness: 0, name: 'cyber-seat' }), 'trim')
+  /** Matte charcoal seats; 'trim' keeps the vehicle's own colour and roughness. */
+  private readonly seat = setRole(new T.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.9, metalness: 0, name: 'cyber-seat' }), 'trim')
+  /** The cabin's light parts (the dash's top, the pillar and door-top trim), so the view from the seat is not a dark box. */
+  private readonly trimLight = setRole(new T.MeshStandardMaterial({ color: 0xb4b7bb, roughness: 0.82, metalness: 0, name: 'cyber-interior-light' }), 'trim')
   /** Dark centre screen with a faint cool glow (trim keeps its emission at every tier). */
   private readonly screen = setRole(new T.MeshStandardMaterial({ color: 0x07090c, emissive: 0x3a6c9a, emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.1, name: 'cyber-screen' }), 'trim')
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xf4f8ff, emissive: 0xeef6ff, emissiveIntensity: 1, roughness: 0.16, name: 'cyber-headlight' }), 'lamp')
@@ -267,7 +269,7 @@ export class CyberSkin implements BuggySkin {
   readonly tailGlow = this.tail.emissive
   readonly sources: readonly T.MeshStandardMaterial[] = [
     this.steel, this.frame, this.liner, this.darkAlloy, this.rotor, this.paint, this.accent,
-    this.canopy, this.trim, this.seat, this.screen, this.head, this.tail, this.amber, this.tyre, this.track,
+    this.canopy, this.trim, this.trimLight, this.seat, this.screen, this.head, this.tail, this.amber, this.tyre, this.track,
   ]
   readonly coveredExtraMeshes: T.Mesh[] = []
 
@@ -355,6 +357,7 @@ export class CyberSkin implements BuggySkin {
       case 'CyberAccent': return this.accent
       case 'CyberInterior': return this.trim
       case 'CyberSeat': return this.seat
+      case 'CyberInteriorLight': return this.trimLight
       case 'CyberScreen': return this.screen
       default: return this.frame
     }
