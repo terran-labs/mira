@@ -50,6 +50,21 @@ export const hovercraftPilotTuning = {
   subEntryDistance: 35,
   subExitDistance: 14,
   subCooldown: 4,
+  /** Water kept between the hull and the bed while cruising under, m; and how far ahead the bed is read, s of travel. */
+  seabedClearance: 2.5,
+  seabedLookahead: .8,
+  /** The shallowest a bot cruises under: above this it is at the surface. */
+  subShallowest: 1.5,
+}
+
+/**
+ * The depth to cruise at, metres under the surface: the depth wanted, but never nearer the bed than
+ * `clearance`, and never shallower than the hull needs. `bottom` is the least water between the
+ * surface and the bed here and a little way ahead, so a reef coming up is climbed before it arrives.
+ */
+export function subCruiseDepth(wanted: number, bottom: number, clearance = hovercraftPilotTuning.seabedClearance, shallowest = hovercraftPilotTuning.subShallowest): number {
+  if (!Number.isFinite(bottom)) return 0
+  return Math.max(0, Math.min(Math.max(0, wanted), Math.max(shallowest, bottom - clearance)))
 }
 
 const clamp = THREE.MathUtils.clamp
@@ -122,7 +137,8 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     // So is swinging round to face it: there is no reverse, so a big turn comes first.
     const facingErr = headingError(fx, fz, ux, uz)
     const absFacingErr = Math.abs(facingErr)
-    let surfacing = false
+    let surfacing = false, breaching = false
+    const hint = goal.subMode
     // Daydream shares this pilot, but the player's Space latch belongs to the player.
     if (vehicle.botDriven && !vehicle.isLocal && hoverSubMode.value) {
       const sub = vehicle.wingsOpen
@@ -134,24 +150,34 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
         const depth = surface - p.y
         const bottomClearance = Number.isFinite(surface) ? surface - terrain.heightAt(p.x, p.z) : -Infinity
         const minDepth = tune.subDepth * 2
-        surfacing = !throughWater || dist < tune.subExitDistance ||
-          bottomClearance < minDepth ||
-          waterDepth(p.x + dx * .5, p.z + dz * .5) < minDepth ||
-          waterDepth(goal.x, goal.z) < minDepth
-        const targetDepth = surfacing ? 0 : tune.subDepth
-        input.z = Number.isFinite(depth) ? clamp((depth - targetDepth) * .7 - v.y * .4, -1, 1) : 1
+        // A pod hint (types.ts subMode) keeps it under as long as there is water to be under; left to
+        // itself it surfaces near its goal and wherever the way ahead is shallow.
+        surfacing = hint
+          ? bottomClearance < tune.subShallowest + tune.seabedClearance
+          : !throughWater || dist < tune.subExitDistance ||
+            bottomClearance < minDepth ||
+            waterDepth(p.x + dx * .5, p.z + dz * .5) < minDepth ||
+            waterDepth(goal.x, goal.z) < minDepth
+        // The bed here and where it will be in most of a second: a reef is climbed before it arrives.
+        const ahead = waterDepth(p.x + vx * tune.seabedLookahead, p.z + vz * tune.seabedLookahead)
+        const bottom = Math.min(bottomClearance, Number.isFinite(ahead) ? ahead : bottomClearance)
+        const targetDepth = surfacing ? 0 : subCruiseDepth(goal.subDepth ?? tune.subDepth, bottom)
+        const inAir = Number.isFinite(depth) && depth < -.65
+        if (inAir && hint) input.z = 0 // Out of the water: hands off the planes, the hull follows its arc.
+        else if (hint === 'breach' && !surfacing) { input.z = 1; breaching = true }
+        else input.z = Number.isFinite(depth) ? clamp((depth - targetDepth) * .7 - v.y * .4, -1, 1) : 1
         if (surfacing && depth <= .75 && subCooldown === 0) {
           subLatch = !subLatch
           subCooldown = tune.subCooldown
         }
-      } else if (subCooldown === 0 && throughWater && dist >= tune.subEntryDistance &&
-        absFacingErr < tune.fullSteerAngle &&
+      } else if (subCooldown === 0 && throughWater && (hint === 'dive' || dist >= tune.subEntryDistance) &&
+        (hint === 'dive' || absFacingErr < tune.fullSteerAngle) &&
         'canEnterSub' in vehicle && vehicle.canEnterSub) {
         const surface = waterSurface(p.x, p.z)
         const bottomClearance = Number.isFinite(surface) ? surface - terrain.heightAt(p.x, p.z) : -Infinity
-        if (bottomClearance >= tune.subEntryDepth &&
-          waterDepth(p.x + dx * .5, p.z + dz * .5) >= tune.subEntryDepth &&
-          waterDepth(goal.x, goal.z) >= tune.subEntryDepth) {
+        if (bottomClearance >= tune.subEntryDepth && (hint === 'dive' ||
+          (waterDepth(p.x + dx * .5, p.z + dz * .5) >= tune.subEntryDepth &&
+          waterDepth(goal.x, goal.z) >= tune.subEntryDepth))) {
           subLatch = !subLatch
           subCooldown = tune.subCooldown
         }
@@ -231,6 +257,8 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const fastBy = closingSpeed - wantSpeed
     input.brakes = backOff <= 0 && (fastBy > tune.brakeMargin || (speedNow > wantSpeed + tune.brakeMargin && Math.abs(err) > 1.2))
     if (input.brakes) input.y = 0
+    // A breach is taken at full thrust, whatever the corner cap says.
+    if (breaching) { input.y = 1; input.brakes = false }
     return status
   }
 

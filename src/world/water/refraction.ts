@@ -86,8 +86,10 @@ type N = any
  * Make `material` composite the scene behind it itself, refracted, when the gate is on.
  * `slope` is the surface's world slope (sx, sz), `depth` the water depth at this pixel in
  * metres. Wraps setupOutput, after the fog, so the water's own colour is fogged as before.
+ * `absorb`, if given, is what the scene behind is multiplied by per channel when seen from above
+ * (water.opticalLook, opticalLook.ts): exactly 1 with that off.
  */
-export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N }, depth: N): void {
+export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N }, depth: N, absorb?: N): void {
   let lastRenderId = -1
   let lastRenderer: unknown = null
   let cachedOn = 0
@@ -183,7 +185,9 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
                 })
               })
             })
-            const behind = colour.sample(sampleUv).level(float(0)).rgb
+            const seen = colour.sample(sampleUv).level(float(0)).rgb
+            // Colour lost with depth, red first (opticalLook.ts): from above only, and times exactly 1 with it off.
+            const behind = absorb ? seen.mul(select(fromAbove, absorb, vec3(1))) : seen
             // What blending did, done here with the bent sample instead, and drawn whole.
             res.assign(vec4(mix(behind, res.rgb, res.a), 1))
           }).Else(() => {

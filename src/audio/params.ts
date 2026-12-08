@@ -3,6 +3,13 @@ import { deviceClassSync } from '../core/device'
 
 export const audioAtmosphericAcoustics = defineParam<boolean>({ id: 'audio.atmosphericAcoustics', label: 'Atmospheric acoustics', group: 'Audio', scope: 'client', default: false, betaDefault: true })
 
+/**
+ * Entering a world from the galaxy (issue 453): the music slows and falls in pitch, dims
+ * through a resonant filter and fades out under a generated whoosh for the length of the dive,
+ * in place of the 0.12 s cut. A preview: on in beta, off in production until the owner signs off.
+ */
+export const descentWarp = defineParam<boolean>({ id: 'audio.descentWarp', label: 'Warp fade on entering a world', group: 'Audio', scope: 'client', default: false, betaDefault: true })
+
 const mix = (id: string, label: string, value: number, lobbyGroup?: LobbySettingsGroup) => defineParam({
   id: `audio.${id}`, label, lobbyGroup, group: 'Audio', scope: 'client', default: value, min: 0, max: 1, step: 0.01,
 })

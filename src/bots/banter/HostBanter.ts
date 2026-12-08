@@ -14,6 +14,10 @@ import { BOT_ID_BASE, MODE_EXPLORE, MODE_TAG } from '../../../shared/protocol'
 import { PlayDirector, type PlayPerson } from '../play/PlayDirector'
 import { GrappleRideDirector } from '../play/GrappleRide'
 import { SkyTowDirector } from '../play/SkyTow'
+import { HoverPodBreach } from '../play/HoverPodBreach'
+import { createHovercraftPilot } from '../pilot/hovercraft'
+import { botsPodBreach } from '../params'
+import { hoverSubMode } from '../../../shared/previewParams'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { worldLavaAltitude } from '../../../shared/params'
 import { liveBots } from '../../net/bots'
@@ -108,6 +112,8 @@ export class HostBanter implements System {
   grappleRide: GrappleRideDirector | null = null
   /** Feisty bot jets occasionally hoisting fellow bots into the sky with Grapple. */
   skyTow: SkyTowDirector | null = null
+  /** Hovercraft bots breaching together (play/HoverPodBreach.ts, issue 455). */
+  podBreach: HoverPodBreach | null = null
   readonly structures = new StructurePlay()
   private sampleTime = 0
   private thinkTime = 0
@@ -157,7 +163,7 @@ export class HostBanter implements System {
     const elapsed = this.sampleTime
     this.sampleTime = 0
     const net = this.net
-    if (!this.net.connected || !this.net.isHost) { this.structures.clear(); this.skyTow?.dispose(); this.skyTow = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); this.grappleTargets.clear(); return }
+    if (!this.net.connected || !this.net.isHost) { this.structures.clear(); this.skyTow?.dispose(); this.skyTow = null; this.podBreach?.dispose(); this.podBreach = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); this.grappleTargets.clear(); return }
     this.director ??= new BanterDirector(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
     this.rescue ??= new HostRescue(this.terrain, {
       get isHost() { return net.isHost }, get connected() { return net.connected }, get mode() { return net.mode },
@@ -231,11 +237,21 @@ export class HostBanter implements System {
       say: (bot, text) => this.director?.announce(bot, text) ?? false,
     }, { seed: `${this.net.id}:${Date.now()}` })
     this.skyTow.update()
+    this.podBreach ??= new HoverPodBreach({
+      now: () => this.game.time,
+      explore: () => net.mode === MODE_EXPLORE && !this.bots.brainList.some((b) => b.raceGoal),
+      bots: () => this.bots.brainList.map((b, i) => ({ id: BOT_ID_BASE + i, brain: b, vehicle: b.vehicle })),
+      terrain: this.terrain,
+      rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
+      enabled: () => Boolean(botsPodBreach.value) && Boolean(hoverSubMode.value),
+      pilot: (vehicle) => createHovercraftPilot(vehicle, this.terrain),
+    })
+    this.podBreach.update()
     if (this.thinkTime >= THINK) { this.thinkTime = 0; this.director.tick() }
     this.cost.calls++; this.cost.ms += performance.now() - t0
   }
 
-  dispose(): void { this.structures.clear(); this.unsubscribe(); this.skyTow?.dispose(); this.grappleRide?.dispose(); this.play?.dispose(); this.rescue?.dispose() }
+  dispose(): void { this.structures.clear(); this.unsubscribe(); this.skyTow?.dispose(); this.podBreach?.dispose(); this.grappleRide?.dispose(); this.play?.dispose(); this.rescue?.dispose() }
 
   /**
    * The people the bots may play with, and whether each is busy or struggling right now: fast,

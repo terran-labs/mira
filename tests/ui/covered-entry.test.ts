@@ -9,7 +9,7 @@ import { Galaxy } from '../../src/ui/galaxy/Galaxy'
 
 function loadingAudio() {
   const release = vi.fn()
-  return { release, holdLoadingAudio: vi.fn(() => release) }
+  return { release, holdLoadingAudio: vi.fn((_options?: { descentSeconds?: number }) => release), cutLoadingFade: vi.fn() }
 }
 
 function entry(systems: System[], gpuDone: () => Promise<void>) {

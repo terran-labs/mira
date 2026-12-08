@@ -4,12 +4,13 @@ import { holdGain } from './holdGain'
 import { kRate } from './kRate'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
-import { audioAtmosphericAcoustics } from './params'
+import { audioAtmosphericAcoustics, descentWarp } from './params'
+import { synthDescentWhoosh, type DescentWhoosh } from './DescentWhoosh'
 import { touchdownFall } from '../world/water/spraySim'
 import * as THREE from 'three/webgpu'
 import type { System } from '../core/Game'
 import { params, worldGravity, worldSeed } from '../../shared/params'
-import { Engine, SLIP_ALLOW, unit, type MotionAudio } from './Engine'
+import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { synthCue, type Cue, type CueOptions } from './Cues'
 /** Seconds clear of the water before a skip's touchdown splashes again. */
 const SKIP_SPLASH_GAP=.15
@@ -373,11 +374,18 @@ export class GameAudio implements System {
   /** Resolves once the first unlock has built the mix. Nothing is downloaded or decoded. */
   async ready(): Promise<void> { await this.unlocking }
   /** The score plays in the lobby and in play alike; it hears which through `enabled`. */
-  setLobbyVisible(_visible: boolean): void {}
+  setLobbyVisible(visible: boolean): void { if (visible && this.loadingHolds === 0) this.score?.resetDescent() }
+  private descentWhoosh?: DescentWhoosh
   /** Fade every speaker path, including the score's sustained oscillators, before world loading can block frames. */
-  holdLoadingAudio(): () => void {
+  /**
+   * With `descentSeconds` (a dive into a world) and the warp preview on, the first hold fades
+   * over the dive instead (issue 453): the score slows and dims (Score.beginDescent), a whoosh
+   * plays, and the speaker gain reaches exact zero at `now + descentSeconds`, all scheduled now
+   * on the audio clock. With no options, or with the clock stopped, it is the 0.12 s cut.
+   */
+  holdLoadingAudio(options?: { descentSeconds?: number }): () => void {
     if (++this.loadingHolds === 1) {
-      this.fadeLoadingOutput(0, .12)
+      if (!this.warpLoadingOutput(options?.descentSeconds)) this.fadeLoadingOutput(0, .12)
       this.sweepScrapes(true)
       for (const listener of this.loadingListeners) listener(true)
     }
@@ -386,10 +394,41 @@ export class GameAudio implements System {
       if (released) return
       released = true
       if (--this.loadingHolds === 0) {
+        // The output is silent here, so the score returns to its plain self unheard.
+        this.descentWhoosh?.cut(0); this.score?.resetDescent()
         this.fadeLoadingOutput(1, .45)
         for (const listener of this.loadingListeners) listener(false)
       }
     }
+  }
+  /**
+   * A dive skipped by a tap or a key: silence within 0.12 s on the audio clock, whoosh included,
+   * before the world's building can block a frame. Nothing happens unless a hold is in place.
+   */
+  cutLoadingFade(): void {
+    if (this.loadingHolds === 0) return
+    this.fadeLoadingOutput(0, .12)
+    this.descentWhoosh?.cut(.12)
+  }
+  /** The dive's fade, if it can run: every ramp and stop scheduled now. False leaves the plain cut to the caller. */
+  private warpLoadingOutput(seconds?: number): boolean {
+    const output = this.loadingGain, context = this.context
+    if (!seconds || !(seconds > 0) || !descentWarp.value || !output || !context || this.disposed || this.paused || context.state !== 'running') return false
+    const now = output.context.currentTime, end = now + seconds
+    holdGain(output.gain, now)
+    // Level (or still rising from an earlier release) until the last fifth of a second, then to exact zero.
+    output.gain.linearRampToValueAtTime(1, Math.max(now, end - .2))
+    output.gain.linearRampToValueAtTime(0, end)
+    this.score?.beginDescent(seconds)
+    if (this.uiCueBus && cuesVolume.value > 0 && this.cueStops.size < 32) {
+      this.descentWhoosh?.stop()
+      // White noise: the band sweeps to 2.4 kHz, where the engine's red noise has almost nothing.
+      const whoosh = this.descentWhoosh = synthDescentWhoosh(context, this.uiCueBus, whiteBuffer(context), seconds, () => {
+        this.cueStops.delete(whoosh.stop); if (this.descentWhoosh === whoosh) this.descentWhoosh = undefined
+      })
+      this.cueStops.add(whoosh.stop)
+    }
+    return true
   }
   /** HTML media speakers used for voice diagnostics bypass the game mix and must follow the same hold. */
   onLoadingAudioChange(listener: (held: boolean) => void): () => void {

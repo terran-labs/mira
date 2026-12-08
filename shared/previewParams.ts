@@ -308,9 +308,14 @@ export const thermalVents = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Beads of water on the camera lens after it comes up out of the sea. Off, in production and in the beta
+ * (the owner, 8 December 2026, issue 457: "I don't like these water drops on the camera lens. Turn them
+ * off again."). The waterline's own meniscus is drawn either way. A player can still turn the beads on.
+ */
 export const surfacingDrops = defineParam<number>({
   id: 'water.surfacingDrops', label: 'Water beads after surfacing', group: 'Water', scope: 'client',
-  default: 1, min: 0, max: 1, step: 1,
+  default: 0, min: 0, max: 1, step: 1,
 })
 
 export const scenerySpringPhysics = defineParam<number>({
@@ -807,4 +812,14 @@ export const terrainSubsurfaceLook = defineParam<number>({
 export const terrainMacroNormalsAA = defineParam<number>({
   id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
   group: 'Terrain', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Water's optics (issue 442, src/world/water/opticalLook.ts). 1 lets wave crests glow with a low
+ * sun behind them, and takes the bed's colour away red first with depth where the water draws the
+ * bed itself. 0 is the shipped water, exactly. Each player's own: it changes only the picture.
+ */
+export const waterOpticalLook = defineParam<number>({
+  id: 'water.opticalLook', label: 'Glowing backlit crests and colour lost with depth (preview)',
+  group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
