@@ -316,8 +316,18 @@ export function hazeCurve(material: THREE.NodeMaterial, sea = false, precomputed
   m.setupFog = function waterFog(builder, output) {
     const fogged = base.call(this, builder, output)
     if (!builder.fogNode) return fogged
-    const viewDist = precomputedViewDist ?? positionView.length()
-    const share = mix(float(WATER_HAZE.near), float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from)))
+    const viewDist = (precomputedViewDist ?? positionView.length()).toVar()
+    const share = Fn(() => {
+      const s = float(WATER_HAZE.near).toVar()
+      If(viewDist.greaterThan(WATER_HAZE.from), () => {
+        If(viewDist.lessThan(WATER_HAZE.to), () => {
+          s.assign(mix(float(WATER_HAZE.near), float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from))))
+        }).Else(() => {
+          s.assign(1)
+        })
+      })
+      return s
+    })()
     // The medium this pixel is seen from (drawnSurface.ts): per pixel at the sea's surface.
     const inWater = mediumHere(cameraInWaterNode, 1)
     const keep = float(1).sub(share).mul(float(1).sub(inWater))
@@ -334,8 +344,18 @@ export function hazeCurve(material: THREE.NodeMaterial, sea = false, precomputed
     const hazed = mix(fogInput.rgb, layers.hazeColor as THREE.Node<'vec3'>, layers.hazeFactor as THREE.Node<'vec3'>)
     const eased = mix(hazed, plain.rgb, keep)
     // A small world's tangent can be much closer than the haze's distance scale.
-    const tangent = sea ? invHermite(abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition)), 0, 1 / 0.18)
-      .mul(hermite(viewDist, 12, 1 / 68)) : float(0)
+    const tangent = sea ? Fn(() => {
+      const t = float(0).toVar()
+      If(viewDist.greaterThan(12), () => {
+        const gAbs = abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition)).toVar()
+        If(gAbs.lessThan(0.18), () => {
+          const dW = float(1).toVar()
+          If(viewDist.lessThan(80), () => { dW.assign(hermite(viewDist, 12, 1 / 68)) })
+          t.assign(invHermite(gAbs, 0, 1 / 0.18).mul(dW))
+        })
+      })
+      return t
+    })() : float(0)
     const horizon = mix(eased, layers.hazeColor as THREE.Node<'vec3'>, tangent)
     const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
     // Seen from under the water near its surface, the underside's haze grows with the water the
@@ -388,10 +408,20 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const shoalFloor = uniform(0)
   const invShoalLip = uniform(1000)
   /** The shader's twin of `shoal()`. */
-  const shoalNode = (d: THREE.Node<'float'>) => {
+  const shoalNode = (d: THREE.Node<'float'>) => Fn(() => {
+    const out = float(0).toVar()
     const dv = d.toVar()
-    return hermite(dv, 0, invShoalLip).mul(shoalFloor.add(float(1).sub(shoalFloor).mul(hermite(dv, 0, invShoalDepth))))
-  }
+    If(dv.greaterThan(0), () => {
+      const lipT = dv.mul(invShoalLip).toVar()
+      const depT = dv.mul(invShoalDepth).toVar()
+      const lipW = float(1).toVar()
+      If(lipT.lessThan(1), () => { lipW.assign(lipT.mul(lipT).mul(float(3).sub(lipT.mul(2)))) })
+      const depW = float(1).toVar()
+      If(depT.lessThan(1), () => { depW.assign(shoalFloor.add(float(1).sub(shoalFloor).mul(depT.mul(depT).mul(float(3).sub(depT.mul(2)))))) })
+      out.assign(lipW.mul(depW))
+    })
+    return out
+  })()
   let source: WaveSource | null = null
   /** Total geometric amplitude, for normalising crest height. */
   const ampTotal = uniform(0)
@@ -582,14 +612,30 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const distSq = toCam.dot(toCam).toVar()
   const invDist = inverseSqrt(max(distSq, 1e-8)).toVar()
   const dist = distSq.mul(invDist).toVar()
-  const near = invHermite(dist, 60, 1 / 440).toVar()
+  const near = Fn(() => {
+    const n = float(0).toVar()
+    If(dist.lessThan(500), () => {
+      If(dist.lessThanEqual(60), () => { n.assign(1) })
+        .Else(() => { n.assign(invHermite(dist, 60, 1 / 440)) })
+    })
+    return n
+  })().toVar()
   const pDx = dFdx(p.xz).toVar(), pDy = dFdy(p.xz).toVar()
   const footprintSq = max(pDx.dot(pDx), pDy.dot(pDy)).max(1e-8).toVar()
   const invFootprint = inverseSqrt(footprintSq).toVar()
   const footprint = footprintSq.mul(invFootprint).toVar()
   const fpGone = footprint.mul(FOOTPRINT_GONE).toVar()
+  const fpWhole = footprint.mul(FOOTPRINT_WHOLE).toVar()
   const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toVar()
-  const resolved = (length: THREE.Node<'float'> | number) => hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
+  const resolved = (length: THREE.Node<'float'> | number) => Fn(() => {
+    const w = float(0).toVar()
+    const len = (typeof length === 'number' ? float(length) : length).toVar()
+    If(len.greaterThan(fpGone), () => {
+      If(len.lessThan(fpWhole), () => { w.assign(hermite(len, fpGone, invFpSpan)) })
+        .Else(() => { w.assign(1) })
+    })
+    return w
+  })()
   let lost: Sum = float(0)
   /** Fade one wave's slope (s, its peak slope) by the filter and record what was removed. */
   const filtered = (length: THREE.Node<'float'> | number, s: THREE.Node<'float'>) => {
@@ -601,8 +647,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   let sz: Sum = float(0)
   let crest: Sum = float(0)
   const isSea = mode === 'sea'
-  const camAlt = max(cameraPosition.y.sub(level), float(0))
-  const farBreak = (isSea ? max(hermite(camAlt, 55, 1 / 185), hermite(dist, 140, 1 / 480)).mul(altBreakup.min(2)) : float(0)).toVar()
+  const camAlt = max(cameraPosition.y.sub(level), float(0)).toVar()
+  const farBreak = (isSea ? Fn(() => {
+    const fb = float(0).toVar()
+    If(camAlt.greaterThan(55).or(dist.greaterThan(140)), () => {
+      const aW = float(0).toVar()
+      If(camAlt.greaterThan(55), () => {
+        If(camAlt.lessThan(240), () => { aW.assign(hermite(camAlt, 55, 1 / 185)) }).Else(() => { aW.assign(1) })
+      })
+      const dW = float(0).toVar()
+      If(dist.greaterThan(140), () => {
+        If(dist.lessThan(620), () => { dW.assign(hermite(dist, 140, 1 / 480)) }).Else(() => { dW.assign(1) })
+      })
+      fb.assign(max(aW, dW).mul(altBreakup.min(2)))
+    })
+    return fb
+  })() : float(0)).toVar()
   const macroT = seaNoiseTime.mul(0.06)
   // Guard all 4 far-sea phase-warp 3D Simplex noises behind farBreak > 0.001 so near/mid sea pixels skip them.
   const farWarp = isSea
@@ -633,7 +693,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const sZ = float(0).toVar()
       const cSum = float(0).toVar()
       const lSum = float(0).toVar()
-      const shadeDistFade = invHermite(dist, 150, 1 / 750).toVar()
+      const shadeDistFade = float(0).toVar()
+      If(dist.lessThan(900), () => {
+        If(dist.lessThanEqual(150), () => { shadeDistFade.assign(1) })
+          .Else(() => { shadeDistFade.assign(invHermite(dist, 150, 1 / 750)) })
+      })
       const pxUse = (isSea ? p.x.add(warpX) : p.x).toVar()
       const pzUse = (isSea ? p.z.add(warpZ) : p.z).toVar()
       const aboveWater = faceDirection.greaterThan(0).toVar()
@@ -726,12 +790,30 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         If(mode === 'river' ? hasChop : hasChop.or(needShoreNoise), () => {
           const q = vec3(p.x.mul(0.3).add(seaSeedOffset.x), p.z.mul(0.3).add(seaSeedOffset.y), driftHere).toVar()
           const n1 = mx_noise_float(q).toVar(), n2 = mx_noise_float(q.add(vec3(17.3, 5.1, 0))).toVar()
-          const rippleSeen = invHermite(dist, RIPPLE_SEEN[0], 1 / (RIPPLE_SEEN[1] - RIPPLE_SEEN[0])).toVar()
+          const rippleSeen = float(0).toVar()
+          If(dist.lessThan(RIPPLE_SEEN[1]), () => {
+            If(dist.lessThanEqual(RIPPLE_SEEN[0]), () => { rippleSeen.assign(1) })
+              .Else(() => { rippleSeen.assign(invHermite(dist, RIPPLE_SEEN[0], 1 / (RIPPLE_SEEN[1] - RIPPLE_SEEN[0]))) })
+          })
           nx.assign(n1)
           const rFpGone = footprint.mul(RIPPLE_FOOTPRINTS[0]).toVar()
+          const rFpWhole = footprint.mul(RIPPLE_FOOTPRINTS[1]).toVar()
           const invRFpSpan = invFootprint.mul(1 / (RIPPLE_FOOTPRINTS[1] - RIPPLE_FOOTPRINTS[0])).toVar()
-          const rippleResolved = (length: number) => hermite(float(length), rFpGone, invRFpSpan)
-          const facet = mix(float(1), mix(float(0.45), float(1), glitter), hermite(dist, 30, 1 / 120)).toVar()
+          const rippleResolved = (length: number) => Fn(() => {
+            const w = float(0).toVar()
+            const len = float(length)
+            If(len.greaterThan(rFpGone), () => {
+              If(len.lessThan(rFpWhole), () => { w.assign(hermite(len, rFpGone, invRFpSpan)) })
+                .Else(() => { w.assign(1) })
+            })
+            return w
+          })()
+          const facet = float(1).toVar()
+          If(dist.greaterThan(30), () => {
+            const gMix = mix(float(0.45), float(1), glitter)
+            If(dist.lessThan(150), () => { facet.assign(mix(float(1), gMix, hermite(dist, 30, 1 / 120))) })
+              .Else(() => { facet.assign(gMix) })
+          })
           const add = (gx: THREE.Node<'float'>, gz: THREE.Node<'float'>, length: number, slope: THREE.Node<'float'>, keep: THREE.Node<'float'>) => {
             const sl = slope.toVar(), kp = keep.toVar()
             lostDetail.addAssign(sl.mul(sl).mul(0.5).mul(float(1).sub(kp.mul(kp))))
@@ -872,19 +954,42 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // stays murky. A river keeps its short ramp.
   const grazingHere = bentGrazing(p, cameraPosition).toVar()
   const path = waterPath(depth, grazingHere).toVar()
-  const lagoon = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
+  // Lagoon intervals [1.5, 9] and [9, 30] are disjoint; deep ocean (path >= 30) skips both Hermites.
+  const lagoon = Fn(() => {
+    const g = float(0).toVar()
+    If(path.greaterThan(1.5), () => {
+      If(path.lessThan(9), () => { g.assign(hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND)) })
+        .ElseIf(path.lessThan(30), () => { g.assign(float(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))) })
+        .Else(() => { g.assign(1) })
+    })
+    return g
+  })()
   const grade = mode === 'river' ? mix(hermite(path, 0.3, 1 / 8.7), lagoon, settle) : lagoon
-  const body = mix(shallowColour, deepColour, grade)
+  const body = mix(shallowColour, deepColour, grade).toVar()
   // Swell crests catch the light: a step toward the shallow colour, brightened. Only the swell:
   // when the chop lifted the colour too, every small cell was printed into the water's body.
   // Scaled by water.scatter: the water returns only a share of the light that falls on it (#77).
   // Lit as a paint at full strength, it covered the bed by day and glowed cyan by moonlight.
   const scatter = uniform(waterScatter.value).setGroup(renderGroup).onRenderUpdate(() => waterScatter.value)
-  const lifted = mix(body, shallowColour.mul(1.15), hermite(crestN, 0.2, 1.25).mul(0.25).mul(visual.min(1.5))).mul(scatter)
+  const lifted = Fn(() => {
+    const c = vec3(body).toVar()
+    If(crestN.greaterThan(0.2), () => {
+      const ch = float(1).toVar()
+      If(crestN.lessThan(1.0), () => { ch.assign(hermite(crestN, 0.2, 1.25)) })
+      c.assign(mix(body, shallowColour.mul(1.15), ch.mul(0.25).mul(visual.min(1.5))))
+    })
+    return c.mul(scatter)
+  })()
 
   // Foam: only visible from above (faceDirection > 0); underwater underside pixels skip all foam noises.
-  const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66)
-  const capCrest = hermite(crestN, capParams.x, capParams.y)
+  const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66).toVar()
+  const capCrest = Fn(() => {
+    const c = float(0).toVar()
+    If(windCap.greaterThan(0.001).and(crestN.greaterThan(capParams.x)), () => {
+      c.assign(hermite(crestN, capParams.x, capParams.y))
+    })
+    return c
+  })().toVar()
   const mayCap = windCap.mul(capCrest).greaterThan(0.001)
   // Guard foam breakup 3D Simplex noise so deep calm sea pixels and underwater underside pixels skip it.
   const breakup = (mode === 'river'
@@ -915,7 +1020,16 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       })
       return l
     })()).toVar()
-  const stillShore = (lapping: THREE.Node<'float'>) => hermite(depth.add(lapping.mul(0.03).mul(hermite(depth, 0, 1 / 0.12))), 0, invShoreFade)
+  const stillShore = (lapping: THREE.Node<'float'>) => Fn(() => {
+    const c = float(1).toVar()
+    // >95% of ocean pixels have depth >= shoreFade + 0.05 -> stillShore == 1; skip both nested Hermites.
+    If(depth.lessThan(shoreFade.add(0.05)), () => {
+      const lapScale = float(1).toVar()
+      If(depth.lessThan(0.12), () => { lapScale.assign(hermite(depth, 0, 1 / 0.12)) })
+      c.assign(hermite(depth.add(lapping.mul(0.03).mul(lapScale)), 0, invShoreFade))
+    })
+    return c
+  })()
   // A river settled into still water has that water's shore: cleared over the last of its depth
   // and wearing its foam band, by the lake's own clock and noise, so the two sheets agree to the
   // pixel where they overlap. One branch, skipped along the free river; everything in it is made
