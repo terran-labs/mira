@@ -396,10 +396,12 @@ export const hexCell = Fn(([p]: [N]) => {
 })
 
 /** Height of one scale, 0 in the groove to about 1 on its raised lip. */
-const scale = (p: N, lean: number): N => {
+const scale = (p: N, lean: number): N => Fn(() => {
   const c = hexCell(p).toVar()
-  return hermite(c.x, 0, 1 / .13).mul(float(1).add(c.y.mul(lean * 2)))
-}
+  const lip = float(1).toVar()
+  If(c.x.lessThan(.13), () => { lip.assign(hermite(c.x, 0, 1 / .13)) })
+  return lip.mul(float(1).add(c.y.mul(lean * 2)))
+})()
 
 /**
  * Scales projected along the three body axes and blended by the surface normal, so the pattern
@@ -408,9 +410,15 @@ const scale = (p: N, lean: number): N => {
  */
 function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N, activeMask: N | null): ScaleField {
   const { size, invSize, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(1 / cell)
-  const footprint = posFootprint.mul(invSpan)
+  const footprint = posFootprint.mul(invSpan).toVar()
   // Full relief down to about three pixels per scale, gone at about one and a half.
-  const fade = invHermite(footprint, .3, 2.5).toVar()
+  const fade = Fn(() => {
+    const f = float(0).toVar()
+    If(footprint.lessThan(.7), () => {
+      If(footprint.greaterThan(.3), () => { f.assign(invHermite(footprint, .3, 2.5)) }).Else(() => { f.assign(1) })
+    })
+    return f
+  })().toVar()
   const h = Fn(() => {
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
@@ -425,7 +433,16 @@ function scaleHeight(cell: number, relief: number, lean: number, posFootprint: N
   })().toVar()
   // `lit` is 0 in a seam and 1 on a scale. Past the fade it settles on the average of the
   // pattern, so paint too far away to resolve its scales keeps the same overall tone.
-  return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit: mix(.88, hermite(h, 0, 1 / .45), fade).toVar(), fade }
+  const lit = Fn(() => {
+    const out = float(.88).toVar()
+    If(fade.greaterThan(0.001), () => {
+      const lh = float(1).toVar()
+      If(h.lessThan(.45), () => { lh.assign(hermite(h, 0, 1 / .45)) })
+      out.assign(mix(.88, lh, fade))
+    })
+    return out
+  })().toVar()
+  return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit, fade }
 }
 
 /**
@@ -436,21 +453,39 @@ function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
   // Use the same frame for the footprint so filtering follows each rotating tyre too.
   const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)).toVar(), invRSafe = inverseSqrt(r2.max(0.0025)).toVar(), radius = r2.mul(invRSafe)
-  const footprint = length(fwidth(positionGeometry)).mul(invRSafe).mul(1 / .12)
-  const fade = invHermite(footprint, .15, 1 / .45).toVar()
+  const footprint = length(fwidth(positionGeometry)).mul(invRSafe).mul(1 / .12).toVar()
+  const fade = Fn(() => {
+    const f = float(0).toVar()
+    If(footprint.lessThan(.6), () => {
+      If(footprint.greaterThan(.15), () => { f.assign(invHermite(footprint, .15, 1 / .45)) }).Else(() => { f.assign(1) })
+    })
+    return f
+  })().toVar()
   return Fn(() => {
     const out = float(0).toVar()
     const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
     If(run, () => {
       const angle = atan(p.y, p.z).toVar()
-      const sidewall = hermite(abs(normalGeometry.x), .5, 1 / .35).toVar()
+      const anx = abs(normalGeometry.x).toVar()
+      const sidewall = float(0).toVar()
+      If(anx.greaterThan(.5), () => {
+        If(anx.lessThan(.85), () => { sidewall.assign(hermite(anx, .5, 1 / .35)) }).Else(() => { sidewall.assign(1) })
+      })
       const tread = float(0).toVar()
       const ribs = float(0).toVar()
       // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
       If(sidewall.lessThan(0.999), () => {
         const ax = abs(p.x).mul(invRSafe).toVar()
-        const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5))
-        tread.assign(hermite(lug, .1, 10).mul(hermite(ax, .02, 20)))
+        If(ax.greaterThan(.02), () => {
+          const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5)).toVar()
+          If(lug.greaterThan(.1), () => {
+            const lugH = float(1).toVar()
+            If(lug.lessThan(.2), () => { lugH.assign(hermite(lug, .1, 10)) })
+            const axH = float(1).toVar()
+            If(ax.lessThan(.07), () => { axH.assign(hermite(ax, .02, 20)) })
+            tread.assign(lugH.mul(axH))
+          })
+        })
       })
       If(sidewall.greaterThan(0.001), () => {
         ribs.assign(sin(angle.mul(96)).mul(.5).add(.5).mul(.25))
@@ -489,16 +524,28 @@ function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N 
   const half = fill * .5
   // The relief lives in the lug walls, a tenth of the pitch, so it fades sooner than the
   // scales do: full down to about seven pixels per lug, gone at about three.
-  const fade = invHermite(fwidth(phase), .15, 5).toVar()
+  const fwPhase = fwidth(phase).toVar()
+  const fade = Fn(() => {
+    const f = float(0).toVar()
+    If(fwPhase.lessThan(.35), () => {
+      If(fwPhase.greaterThan(.15), () => { f.assign(invHermite(fwPhase, .15, 5)) }).Else(() => { f.assign(1) })
+    })
+    return f
+  })().toVar()
   // Skip lug shaping past the fade distance where both height (mul fade) and groove (mix fade) drop out.
   const raised = Fn(() => {
     const out = float(0).toVar()
     If(fade.greaterThan(0.001), () => {
       // Since 0.06 < 0.5, smoothstep(0, 0.06, across) * smoothstep(1, 0.94, across) === smoothstep(0, 0.06, min(across, 1 - across)).
-      out.assign(
-        invHermite(abs(fract(phase).sub(.5)), half - .03, 10)
-          .mul(hermite(across.min(float(1).sub(across)), 0, 1 / .06)),
-      )
+      const phOff = abs(fract(phase).sub(.5)).toVar()
+      If(phOff.lessThan(half + .07), () => {
+        const lugW = float(1).toVar()
+        If(phOff.greaterThan(half - .03), () => { lugW.assign(invHermite(phOff, half - .03, 10)) })
+        const edgeA = across.min(float(1).sub(across)).toVar()
+        const edgeW = float(1).toVar()
+        If(edgeA.lessThan(.06), () => { edgeW.assign(hermite(edgeA, 0, 1 / .06)) })
+        out.assign(lugW.mul(edgeW))
+      })
     })
     return out
   })().toVar()
@@ -659,7 +706,14 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   if (tier === 3) {
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
     // catch the sun and the sky as the vehicle turns. Fades before a flake reaches a pixel.
-    const near = invHermite(posFootprint!.mul(400), .25, 1 / .65)
+    const near = Fn(() => {
+      const fp = posFootprint!.mul(400).toVar()
+      const f = float(0).toVar()
+      If(fp.lessThan(.9), () => {
+        If(fp.greaterThan(.25), () => { f.assign(invHermite(fp, .25, 1 / .65)) }).Else(() => { f.assign(1) })
+      })
+      return f
+    })()
     const flakeWeight = paintControls().flakes.mul(flake).mul(near)
     normal = Fn(([base, w]: [N, N]) => {
       const out = vec3(base).toVar()
@@ -803,8 +857,14 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   } else {
     // Keep fwidth outside non-uniform control flow for WGSL derivative rules.
     const invCanopyCell = 1 / CANOPY_CELL
-    const footprint = length(fwidth(positionLocal)).mul(invCanopyCell)
-    const latticeFade = invHermite(footprint, .3, 2.5).toVar()
+    const footprint = length(fwidth(positionLocal)).mul(invCanopyCell).toVar()
+    const latticeFade = Fn(() => {
+      const f = float(0).toVar()
+      If(footprint.lessThan(.7), () => {
+        If(footprint.greaterThan(.3), () => { f.assign(invHermite(footprint, .3, 2.5)) }).Else(() => { f.assign(1) })
+      })
+      return f
+    })().toVar()
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
     strength = Fn(() => {
@@ -821,9 +881,9 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
           If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
           If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
           If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
-          const lattice = invHermite(edge, 0, 1 / .07).mul(latticeFade).toVar()
-          // Only evaluate the travelling sine band on hex lattice edges (~14% of canopy pixels).
-          If(lattice.greaterThan(0.001), () => {
+          // Only evaluate Hermite and the travelling sine band on hex lattice edges (~14% of canopy pixels).
+          If(edge.lessThan(.07), () => {
+            const lattice = invHermite(edge, 0, 1 / .07).mul(latticeFade).toVar()
             const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).toVar()
             const b2 = b1.mul(b1).toVar()
             const band = b2.mul(b2).mul(b2)
