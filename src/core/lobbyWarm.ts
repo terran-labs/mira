@@ -52,7 +52,7 @@ export function drawLobbyLook(scene: Object3D, root: Object3D | undefined, parts
 
 /** A pose can expose multiple real variants in one slice (for example a hovercraft's submerged fittings). */
 export async function warmVehicleLooks(prepare: (warm: CoveredWarm) => Promise<void>, confirmed: Set<string>,
-  yieldFrame: CoveredWarm['yieldFrame'], wait: NonNullable<CoveredWarm['wait']>, batch: CoveredPipelines | null,
+  yieldFrame: (label: string, discover: boolean) => Promise<void>, wait: NonNullable<CoveredWarm['wait']>, batch: CoveredPipelines | null,
   draw: CoveredWarm['draw'], beforeConfirmation?: () => Promise<void> | null | undefined): Promise<boolean> {
   const requested = new Set<string>()
   const sweep = async (discover: boolean) => {
@@ -66,7 +66,7 @@ export async function warmVehicleLooks(prepare: (warm: CoveredWarm) => Promise<v
     }
     await prepare({
       prepared: key => confirmed.has(key) || (!!batch && !discover && !requested.has(key)),
-      yieldFrame: label => { finishPose(); return yieldFrame(label) }, wait,
+      yieldFrame: label => { finishPose(); return yieldFrame(label, discover) }, wait,
       draw(kind, root, key, parts) {
         const submit = () => draw(kind, root, key, parts)
         if (!batch) { submit(); return }

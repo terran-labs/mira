@@ -274,8 +274,10 @@ pass (issues #398 and #399, 6 December 2026).
   player vehicles, bot reserve looks, Zorb shields and weapons one look per available frame.
   With the setting off or parallel compilation unavailable, they prepare under entry cover. A
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
-  destination's actual rendering layout. World materials are prepared under entry cover
-  and quality changes use the settings veil (`src/core/Game.ts`, issue #408, 7 December 2026).
+  destination's actual rendering layout. Each covered vehicle pose uses the retained
+  scene target and its normals and depth prepass where present. Ordinary covered world
+  draws prepare scenery and screen-space effects. Quality changes use the settings veil
+  (`src/core/Game.ts`, issue #408, 7 December 2026).
 - Covered entry allows 15 seconds without progress. It submits the available vehicles and
   their equipment before scenery and alternate quality levels. The scenery and quality
   sweeps then get 45 seconds on WebGPU and 90 seconds on WebGL 2.

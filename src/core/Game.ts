@@ -1302,12 +1302,12 @@ export class Game {
     let lastShaderWork = shaderWorkCount()
     let discover = !!batch
     let confirmationDraws = 0
-    const yieldFrame = async (label: string) => {
+    const yieldFrame = async (label: string, discovery = discover) => {
       check()
       progress?.(label)
       if (!batch) {
         await nextFrame()
-      } else if (!discover) {
+      } else if (!discovery) {
         // Confirmation submits real GPU draws. Pace across animation frames, and drain the
         // queue on warm/throttled devices so stacked draws cannot trip a 2s GPU watchdog.
         if (confirmationDraws > 0 && (thermalStatus() ?? 0) >= 2) {
@@ -1514,16 +1514,23 @@ export class Game {
       })
     }
     drawPriority()
-    if (drewPriority && batch && discover) {
+    const fleet = this.systems.filter(system => system.warmInLobby)
+    // A cold autoplay can arrive before there has been a live scene target. One
+    // normal covered draw establishes the production graph. The priority draws
+    // above already did that if the world has mist or the player has submarine fittings.
+    const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle
+    if (establish) draw(undefined, 'settled')
+    if ((drewPriority || establish) && batch && discover) {
       if (!await batch.ready()) recordEntryWarmIssue('Pipeline compilation failed')
       check()
-      discover = false
-      try { drawPriority() }
-      finally { discover = true }
+      if (drewPriority) {
+        discover = false
+        try { drawPriority() }
+        finally { discover = true }
+      }
     }
     // A full world or an adjacent preset can spend its entire budget before the
     // last parked vehicle is reached. Prepare the finite fleet first on its real target.
-    const fleet = this.systems.filter(system => system.warmInLobby)
     const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
       check()
       const abort = () => reject(signal.reason)
@@ -1537,15 +1544,15 @@ export class Game {
         if (!priority && system.warmEntryFleet === prepare) continue
         check()
         const fleetBatch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+        let fleetDiscovery = false
         const ok = await warmVehicleLooks(warm => prepare.call(system, warm), this.confirmedVehicleLooks(),
-          async label => {
-            check()
-            progress?.(label)
-            await nextFrame()
-            check()
+          (label, discovery) => {
+            fleetDiscovery = discovery
+            return yieldFrame(label, discovery)
           }, wait, fleetBatch, (kind, root, _key, parts) => {
             check()
             this.drawVehicleLook(16, kind, root, parts)
+            if (!fleetDiscovery) confirmationDraws++
             progress?.()
           }, () => this.startupWarm)
         if (!ok) recordEntryWarmIssue('Vehicle look did not submit')
@@ -1604,6 +1611,7 @@ export class Game {
   private postChain: (PostChain<THREE.WebGPURenderer, THREE.Scene, THREE.PerspectiveCamera> & {
     readonly activeGraphKey?: string | null
     readonly vehicleWarmContext?: object | null
+    drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
     coveredVariantKey?(preset: AdjacentRenderPreset): string | undefined
@@ -1660,12 +1668,15 @@ export class Game {
 
   private drawVehicleLook(frameMs: number, kind?: string, root?: THREE.Object3D, parts: readonly THREE.Object3D[] = []): void {
     const start = performance.now()
-    for (const system of this.systems) system.prepareCoveredDraw?.()
-    for (const system of this.systems) system.prepareWorldDraw?.()
+    // A newly attached buggy skin can supply fresh materialization fixtures. The
+    // water manager and volcano batches already ran for the ordinary covered draw.
+    for (const system of this.systems) if (system.precompileVehicleMeshes) system.prepareCoveredDraw?.()
     try {
       this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
-      drawLobbyLook(this.scene, root, parts, () => runGuarded(this.renderer as unknown as GuardedRenderer,
-        () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)))
+      drawLobbyLook(this.scene, root, parts, () => runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+        if (this.postChain?.drawCoveredVehicle) this.postChain.drawCoveredVehicle(this.renderer, this.scene, this.camera)
+        else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+      }))
     } finally {
       this.postChain?.setCovered?.(false)
       if (kind) recordCoveredVehicleDraw(kind, performance.now() - start)
