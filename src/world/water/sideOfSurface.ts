@@ -17,7 +17,7 @@
  * add to one at every fragment, so drawing both is drawing the thing once.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, mix, renderGroup, select, sin, smoothstep, uniform, vec2 } from 'three/tsl'
+import { Fn, If, abs, float, mix, renderGroup, select, sin, uniform, vec2 } from 'three/tsl'
 import { liquidWaves, type LiquidBody } from './liquidWaves'
 import { SEA_COMPONENTS } from './seaWaves'
 import { cameraInWaterNode } from './daylight'
@@ -29,6 +29,12 @@ type N = any
 const SEA: LiquidBody = { kind: 'sea', liquid: 'water', frozen: false }
 /** Half width of the soft band at the surface, metres: no hard seam between the halves. */
 export const SIDE_BAND = 0.1
+const INV_SIDE_SPAN = 1 / (2 * SIDE_BAND)
+
+const invSideHermite = (dy: N): THREE.Node<'float'> => {
+  const s = float(SIDE_BAND).sub(dy).mul(INV_SIDE_SPAN).clamp(0, 1).toVar()
+  return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
 
 const splitState = { active: 0, level: -1e9, swell: 0, managed: 0 }
 const splitVec = new THREE.Vector4(0, -1e9, 0, 0)
@@ -142,7 +148,7 @@ export function seaSurfaceNode(xz: N, level: N): N {
 const beyondSurfaceLiveFn = Fn(([pos]: [N]) => {
   const out = float(0).toVar()
   withLiveSurface(pos, undefined, (surf) => {
-    const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, pos.y.sub(surf))).toVar()
+    const below = invSideHermite(pos.y.sub(surf)).toVar()
     out.assign(mix(below, float(1).sub(below), cameraInWaterNode))
   })
   return out
@@ -159,7 +165,7 @@ export function beyondSurfaceNode(world: N, level?: N): N {
   const compute = Fn(([pos]: [N]) => {
     const out = float(0).toVar()
     withLiveSurface(pos, level, (surf) => {
-      const below = float(1).sub(smoothstep(-SIDE_BAND, SIDE_BAND, pos.y.sub(surf))).toVar()
+      const below = invSideHermite(pos.y.sub(surf)).toVar()
       out.assign(mix(below, float(1).sub(below), cameraInWaterNode))
     })
     return out
