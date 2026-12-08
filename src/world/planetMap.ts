@@ -307,7 +307,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const cratered = settings.craters > 0
   const craterScale = settings.craters / 0.7
   const seedI = seed | 0
-  const banded = settings.look === 1 || settings.look === 6
+  const banded = settings.look === 1 || settings.look === 6 || settings.look === 9
   // Craters too small for the tile's grid, on the sphere itself: a bowl lit from the map's
   // light, a bright rim, a darker floor. Worley cells at two scales, a share of them struck.
   const craterShade = (nx: number, ny: number, nz: number): number => {

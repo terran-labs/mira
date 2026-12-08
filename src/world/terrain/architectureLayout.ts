@@ -16,6 +16,7 @@ import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadCons
 import { ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
 import { archPierPositions } from './archLayout'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
+import { PALETTES } from './palettes'
 import type { Road } from './roads'
 import { HeightSampler } from './sampler'
 
@@ -623,7 +624,7 @@ export const architecturePass: TerrainPass = {
   run(data) {
     const s = new HeightSampler(data)
     const L = data.layout
-    const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
+    const look = Math.max(0, Math.min(PALETTES.length - 1, Math.round(data.settings.look)))
     const seed = subSeed(data.seed, 87)
     const next = rng(seed)
     const dry = data.settings.dry > 0

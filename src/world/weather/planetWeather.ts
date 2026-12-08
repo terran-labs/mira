@@ -53,6 +53,11 @@ export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
   badlands: { ...haze(0.002, 45, [1, 0.7, 0.45], 0.45), ...banks(0.15, 20, 0.5, 0.8), ...air() },
   /** The Mire's warm green mist, thick and low over the water, there all day. */
   swamp: { ...haze(0.00095, 30, [0.7, 0.9, 0.5], 0.5), ...banks(0.12, 15, 1, 1, 0.25), ...air(0.18, 0.9) },
+  /**
+   * Ares IV: fine ochre dust hung high in thin air, so far ground is rust, not blue. Hardly any fog:
+   * a little frost mist in the canyons before dawn.
+   */
+  ares: { ...haze(0.0034, 60, [1, 0.68, 0.42], 0.55), ...banks(0.06, 18, 0, 1), ...air(0.12, 1.1) },
   /** No air: no haze. */
   moon: { ...haze(0, 70, [1, 1, 1], 0), ...banks(0, 25, 0, 0), ...air(0, 0) },
 }

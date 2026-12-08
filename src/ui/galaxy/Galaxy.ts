@@ -374,7 +374,7 @@ export const TROJAN_SIZE = [0.26, 0.2] as const
 /**
  * The Trojan companions of a set of bodies, or none with the preview off. The outermost planets
  * with no moon of their own carry them (a moon's swing would cross a companion's place), one
- * ahead and one behind. A companion follows its planet's own path, a sixth of a turn apart in
+ * ahead and one behind. A world that states captured moonlets (issue 449) has moons of its own too. A companion follows its planet's own path, a sixth of a turn apart in
  * time, so it is on the same orbit at every instant whatever its shape.
  */
 export function trojanPaths(bodies: readonly OrbitBody[], canonical = false): TrojanPath[] {
@@ -382,7 +382,7 @@ export function trojanPaths(bodies: readonly OrbitBody[], canonical = false): Tr
   const paths = orbitalPaths(bodies, canonical)
   const hasMoon = new Set<number>()
   for (const p of paths) if (p?.parent !== undefined) hasMoon.add(p.parent)
-  const shells = paths.map((p, i) => ({ p, i })).filter(({ p, i }) => p && p.parent === undefined && p.turns !== undefined && p.rate && !hasMoon.has(i)).sort((a, b) => b.p.orbit - a.p.orbit).slice(0, TROJAN_SHELLS)
+  const shells = paths.map((p, i) => ({ p, i })).filter(({ p, i }) => p && p.parent === undefined && p.turns !== undefined && p.rate && !hasMoon.has(i) && !((bodies[i] as { moonlets?: number }).moonlets! > 0)).sort((a, b) => b.p.orbit - a.p.orbit).slice(0, TROJAN_SHELLS)
   const out: TrojanPath[] = []
   for (const { p, i } of shells) for (const [k, lead] of ([1, -1] as const).entries()) {
     const apart = TROJAN_ANGLE / p.rate!

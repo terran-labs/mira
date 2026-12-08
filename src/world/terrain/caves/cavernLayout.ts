@@ -28,10 +28,10 @@ import {
 
 /**
  * Biomes that get the prototype: bare rock and sand, where a roof without grass on it reads as
- * the hill it is. Volcanic, Desert, Obsidian, Badlands (indices into shared/recipes.ts
+ * the hill it is. Volcanic, Desert, Obsidian, Badlands, Ares IV (indices into shared/recipes.ts
  * BIOME_NAMES). Grassed worlds wait for ground cover that can grow on a cavern's roof.
  */
-export const CAVERN_LOOKS: readonly number[] = [0, 1, 5, 6]
+export const CAVERN_LOOKS: readonly number[] = [0, 1, 5, 6, 9]
 
 /** Sizes of the prototype, in metres. */
 const SHAPE = {

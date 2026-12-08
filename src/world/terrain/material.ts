@@ -22,7 +22,11 @@ import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { defineParam, params } from '../../../shared/params'
-import { alpineRoadLook, terrainMacroNormalsAA } from '../../../shared/previewParams'
+import { alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA } from '../../../shared/previewParams'
+import {
+  BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, RIB_FROM, RIB_FULL,
+  ROUGHNESS_MAX, ROUGHNESS_MIN, geologyStyle, geologyTier,
+} from './cliffGeology'
 import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
@@ -42,6 +46,9 @@ export const terrainMacroColour = defineParam({ ...R, id: 'terrain.macroColour',
 export const terrainAccent = defineParam({ ...R, id: 'terrain.accent', label: 'Ground: accent colour' })
 export const terrainRelief = defineParam({ ...R, id: 'terrain.relief', label: 'Ground: relief strength', default: 0.2 })
 export const terrainCliffRelief = defineParam({ ...R, id: 'terrain.cliffRelief', label: 'Ground: cliff rock relief', default: 0.35 })
+/** Cliff geology (cliffGeology.ts, issue 448): what a level draws (0 none, 1 beds, 2 all; the quality level sets it) and how strongly its ledges tilt the light. */
+export const terrainCliffGeologyDetail = defineParam({ id: 'terrain.cliffGeologyDetail', label: 'Ground: cliff geology detail (0 none, 1 beds, 2 full)', group: 'Terrain', scope: 'client', default: 2, min: 0, max: 2, step: 1 })
+export const terrainCliffGeologyRelief = defineParam({ id: 'terrain.cliffGeologyRelief', label: 'Ground: cliff geology ledge relief', group: 'Terrain', scope: 'client', default: 1, min: 0, max: 3, step: 0.05 })
 /**
  * How wide and how broken the borders between ground zones are (#254): soil to cliff rock, shore to
  * inland ground, basalt to soil, meadow to tundra to snow. 0 is the tight single band each had
@@ -521,6 +528,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uCliffRelief = uniform(terrainCliffRelief.value)
   /** Far rock relief and specular anti-aliasing (issue 431, macroRelief.ts): 1 on, 0 the ground as shipped. */
   const uFarRelief = uniform(terrainMacroNormalsAA.value > 0 ? 1 : 0)
+  /** Cliff geology (issue 448, cliffGeology.ts): its tier (0 off), ledge relief, and the planet's rock: (bed metres, tone, parting, cast) and (dust, ribs). */
+  const uGeology = uniform(geologyTier(terrainCliffGeology.value, terrainCliffGeologyDetail.value))
+  const uGeologyRelief = uniform(terrainCliffGeologyRelief.value)
+  const geologyRock = uniform(new THREE.Vector4(2.6, 0.42, 0.5, 0.08))
+  const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
   // Blend widths are uniforms: moving a slider never compiles a shader.
   const uBlend = uniform(terrainBlendWidth.value)
   const uBlendParams = uniform(new THREE.Vector4(0.16, 1 / 0.22, 2, 1 / 6))
@@ -1365,6 +1377,118 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
+  const resolved = (frequency: number) => Fn(() => {
+    const w = float(0).toVar()
+    const hiSq = (0.75 / frequency) * (0.75 / frequency)
+    const loSq = (0.25 / frequency) * (0.25 / frequency)
+    If(worldFootprintSq.lessThan(hiSq), () => {
+      If(worldFootprintSq.greaterThan(loSq), () => { w.assign(invHermite(worldFootprintSq.sqrt().mul(frequency), 0.25, 2)) })
+        .Else(() => { w.assign(1) })
+    })
+    return w
+  })()
+
+  /**
+   * The three close octaves of grain (3.1, 8.7 and 23 to the metre), each weighted as the normal weights
+   * it and faded before it is finer than a pixel. The normal computed these and nothing else saw them;
+   * with cliff geology on, colour and roughness read them too (issue 448). Nested, so a pixel past about
+   * 30 m skips the two finer noises and one past 12 m the finest.
+   */
+  const closeGrain = Fn(() => {
+    const out = vec3(0).toVar()
+    If(camDist.lessThan(60).and(uDetail.greaterThan(0)), () => {
+      const r31 = resolved(3.1).toVar()
+      If(r31.greaterThan(0.001), () => {
+        out.x.assign(mx_noise_float(p.mul(3.1)).mul(0.05).mul(r31))
+        const r87 = resolved(8.7).toVar()
+        If(r87.greaterThan(0.001), () => {
+          out.y.assign(mx_noise_float(p.mul(8.7)).mul(0.02).mul(r87))
+          const r23 = resolved(23).toVar()
+          If(r23.greaterThan(0.001), () => { out.z.assign(mx_noise_float(p.mul(23)).mul(0.008).mul(r23)) })
+        })
+      })
+    })
+    return out
+  })().toVar()
+  /** The grain as one number about -1 to 1, each octave back at its own size, for colour and roughness. */
+  const grainMix: GroundNode = closeGrain.x.mul(0.5 / 0.05).add(closeGrain.y.mul(0.3 / 0.02)).add(closeGrain.z.mul(0.2 / 0.008)).mul(invHermite(camDist, 6, 1 / 54))
+
+  /**
+   * Cliff geology (cliffGeology.ts, issue 448), worked out once a pixel and read by colour, roughness and
+   * the normal. `geologyBed` is (where the pixel lies in the beds, how much of them shows, how much of the
+   * pixel is rock, its bed's hardness); `geologyMark` is (the bed's tone, its cast, the parting, the dust on
+   * its top). All of it is skipped with the preview off, past GEOLOGY_REACH, and where there is neither
+   * cliff nor a slope for ribs. No noise is added: the beds are sines of the position and the slow fields
+   * the colour already has. A pixel's span in beds comes from the ground's own footprint, so no derivative
+   * is taken inside a branch.
+   */
+  const hardOf = (id: GroundNode): GroundNode => sin(id.mul(BED_HARD.k).add(BED_HARD.p)).mul(0.5).add(0.5)
+  const castOf = (id: GroundNode): GroundNode => sin(id.mul(BED_CAST.k).add(BED_CAST.p))
+  const bedPixelOf = (): GroundNode => worldFootprintSq.sqrt().div(geologyRock.x).mul(1.3)
+  const geologyBed: GroundNode = Fn(() => {
+    const out = vec4(0, 0, 0, 0.5).toVar()
+    If(uGeology.greaterThan(0.5).and(camDist.lessThan(GEOLOGY_REACH)), () => {
+      const slope = float(1).sub(surfaceNormal.y)
+      // Ribs are part of the full geology only (tier 2).
+      const ribBand = hermite(slope, RIB_FROM, 1 / (RIB_FULL - RIB_FROM)).mul(geologyDust.y).mul(select(uGeology.greaterThan(1.5), float(1), float(0))).toVar()
+      If(max(cliff, ribBand).greaterThan(0.01), () => {
+        const seen = invHermite(bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE))).toVar()
+        If(seen.greaterThan(0.001), () => {
+          const b0 = p.y.add(sin(p.x.mul(BED_WAVE.kx)).mul(BED_WAVE.ax)).add(sin(p.z.mul(BED_WAVE.kz)).mul(BED_WAVE.az)).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(geologyRock.x).toVar()
+          const b = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
+          const hard = hardOf(b.floor()).toVar()
+          // Hard beds stand out of a gentler slope as ribs; the cliff itself is rock already. Roads and snow stay as they are.
+          const rock = max(cliff, ribBand.mul(hermite(hard, 0.45, 1 / 0.25))).mul(float(1).sub(paved)).mul(float(1).sub(snowAmount))
+          out.assign(vec4(b, seen, rock, hard))
+        })
+      })
+    })
+    return out
+  })().toVar()
+  const geologyMark: GroundNode = Fn(() => {
+    const out = vec4(0.5, 0, 0, 0).toVar()
+    const bedIn = vec4(geologyBed).toVar()
+    If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
+      const b = bedIn.x, hard = bedIn.w
+      const bed = b.floor().toVar(), through = b.fract().toVar()
+      const edge = min(through, float(1).sub(through)).toVar()
+      const tone = float(hard).toVar(), cast = castOf(bed).toVar()
+      const parting = float(0).toVar(), dust = float(0).toVar()
+      If(uGeology.greaterThan(1.5), () => {
+        const bedPixel = bedPixelOf().toVar()
+        // A bed's tone runs into its neighbour's over a few pixels at their boundary.
+        const into = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5)).toVar()
+        If(into.greaterThan(0.001), () => {
+          const beside = bed.add(through.sub(0.5).sign()).toVar()
+          tone.assign(mix(hard, hardOf(beside), into))
+          cast.assign(mix(cast, castOf(beside), into))
+        })
+        // A parting is as open as its own number says, and breaks off where the stone has healed.
+        const band = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
+        If(band.greaterThan(0.001), () => {
+          const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
+          parting.assign(band.mul(open).mul(hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
+        })
+        // Pale dust lies on the top of a bed, least on a hard one and none in a parting.
+        dust.assign(hermite(through, 0.74, 1 / 0.2).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(geologyDust.x).mul(0.5))
+      })
+      out.assign(vec4(tone, cast, parting, dust))
+    })
+    return out
+  })().toVar()
+  /** How much of the pixel is geology: rock, and the beds resolved. */
+  const geologyShare: GroundNode = geologyBed.y.mul(geologyBed.z)
+  /** Metres a bed's proud nose stands out: 1 - x^4 across the bed, taller on a hard one. 0 with the preview off. */
+  const geologyLedge: GroundNode = Fn(() => {
+    const out = float(0).toVar()
+    const bedIn = vec4(geologyBed).toVar()
+    If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
+      const x = bedIn.x.fract().mul(2).sub(1).toVar(), x2 = x.mul(x).toVar()
+      out.assign(float(1).sub(x2.mul(x2)).mul(bedIn.w.mul(0.55).add(0.45)).mul(NOSE_HEIGHT).mul(geologyRock.x).mul(bedIn.y).mul(bedIn.z))
+    })
+    return out
+  })().toVar()
+
   const buildColour = () => {
     let col = base.col
     const before = col
@@ -1462,9 +1586,29 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const weathered = float(1).sub(bakedCavity.max(0).mul(CREVICE_TINT)).add(bakedCavity.min(0).negate().mul(CREST_WEAR))
     // Fine mineral grit across ground, roads, and pads so close surfaces never look like flat paint.
     const dry = col.mul(fine.mul(0.08).add(0.96)).mul(weathered)
-    // Wet sand and rock at the water's edge: darker and richer, never grey. Dry ground skips the power.
+    // Cliff geology (issue 448): the close grain in the colour of all ground, and the beds on its rock.
     return Fn(() => {
-      const out = vec3(dry).toVar()
+      const out: GroundNode = vec3(dry).toVar()
+      If(uGeology.greaterThan(1.5), () => {
+        // Grit, sand and soil vary by a tenth or so close up; a road keeps its made surface.
+        out.mulAssign(float(1).add(grainMix.mul(GRAIN_ALBEDO).mul(float(1).sub(paved))))
+      })
+      const share = float(geologyShare).toVar()
+      If(share.greaterThan(0.002), () => {
+        const seen = geologyBed.y, mark = vec4(geologyMark).toVar()
+        const through = geologyBed.x.fract(), edge = min(through, float(1).sub(through))
+        // Where a rib breaks through soil it is rock; then every bed takes its tone, its cast and its dust.
+        const ribRock = mix(pal.rockDark, pal.rockLight, mid.mul(0.3).add(0.45))
+        const stone: GroundNode = mix(out, ribRock, geologyBed.z.sub(cliff).max(0).mul(seen)).toVar()
+        // The foot of a bed and an overhang hold no light; nor does a parting.
+        const foot: GroundNode = mix(float(1), hermite(edge, 0, 1 / 0.3).mul(0.24).add(0.76), seen)
+        const light: GroundNode = float(1).add(mark.x.sub(0.5).mul(geologyRock.y).mul(seen)).mul(float(1).sub(mark.z.mul(geologyRock.z).mul(seen))).mul(foot)
+        const cast: GroundNode = mark.y.mul(geologyRock.w).mul(seen)
+        const lit = stone.mul(light).mul(vec3(float(1).add(cast), 1, float(1).sub(cast.mul(1.2))))
+        const lum = stone.dot(vec3(0.3, 0.55, 0.15))
+        const pale = mix(stone, vec3(lum), 0.6).mul(vec3(1.5, 1.46, 1.3))
+        out.assign(mix(out, mix(lit, pale, mark.w.mul(seen)), share))
+      })
       If(shoreWet.greaterThan(0.001), () => {
         out.assign(mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), shoreWet))
       })
@@ -1625,22 +1769,29 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return z
     })()
-    return steadyHighlight(wetted(mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08)), spark)
+    const shipped = mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08)
+    // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
+    const withGeology = Fn(() => {
+      const out = float(shipped).toVar()
+      If(uGeology.greaterThan(0.5), () => {
+        If(uGeology.greaterThan(1.5), () => { out.addAssign(grainMix.mul(GRAIN_ROUGHNESS * 0.5).mul(float(1).sub(paved)).mul(float(1).sub(spark.clamp(0, 1)))) })
+        const share = float(geologyShare).toVar()
+        If(share.greaterThan(0.002), () => {
+          // Hard beds a little polished, partings and dust rough, patina glossier, the grain breaking it up.
+          const mark = vec4(geologyMark).toVar()
+          const patina = hermite(big.add(fine.mul(0.25)), 0.1, 1 / 0.45)
+          const rock: GroundNode = float(0.86).sub(geologyBed.w.mul(0.14)).sub(patina.mul(0.14)).add(mark.z.mul(0.1)).add(mark.w.mul(0.1)).add(grainMix.mul(GRAIN_ROUGHNESS * 0.5)).clamp(ROUGHNESS_MIN, ROUGHNESS_MAX)
+          out.assign(mix(out, rock.sub(gloss), share))
+        })
+        out.assign(out.clamp(0.08, 1))
+      })
+      return out
+    })()
+    return steadyHighlight(wetted(select(uGeology.greaterThan(0.5), withGeology, shipped)), spark)
   }
 
   const buildNormal = (richSurface: boolean) => Fn(() => {
     const dist = camDist.toVar()
-    const footSq = worldFootprintSq.toVar()
-    const resolved = (frequency: number) => Fn(() => {
-      const w = float(0).toVar()
-      const hiSq = (0.75 / frequency) * (0.75 / frequency)
-      const loSq = (0.25 / frequency) * (0.25 / frequency)
-      If(footSq.lessThan(hiSq), () => {
-        If(footSq.greaterThan(loSq), () => { w.assign(invHermite(footSq.sqrt().mul(frequency), 0.25, 2)) })
-          .Else(() => { w.assign(1) })
-      })
-      return w
-    })()
     const height = float(0).toVar()
     If(dist.lessThan(220), () => {
       const fade = float(1).toVar()
@@ -1656,17 +1807,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(dist.lessThan(60).and(uDetail.greaterThan(0)), () => {
         // Nest monotonic resolution octaves (3.1 < 8.7 < 23/m) so pixels past ~30 m skip
         // 8.7/m & 23/m smoothsteps + noises and past ~12 m skip 23/m noise.
-        const close = float(0).toVar()
-        const r31 = resolved(3.1).toVar()
-        If(r31.greaterThan(0.001), () => {
-          close.addAssign(mx_noise_float(p.mul(3.1)).mul(0.05).mul(r31))
-          const r87 = resolved(8.7).toVar()
-          If(r87.greaterThan(0.001), () => {
-            close.addAssign(mx_noise_float(p.mul(8.7)).mul(0.02).mul(r87))
-            const r23 = resolved(23).toVar()
-            If(r23.greaterThan(0.001), () => { close.addAssign(mx_noise_float(p.mul(23)).mul(0.008).mul(r23)) })
-          })
-        })
+        // The three octaves are worked out once for the pixel (closeGrain above) and shared with colour and roughness.
+        const close = closeGrain.x.add(closeGrain.y).add(closeGrain.z).toVar()
         const ripple = float(0).toVar()
         const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(pavedLocal)).toVar()
         If(sandy.greaterThan(0.001), () => {
@@ -1732,7 +1874,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const crags = midN.mul(CRAG_HEIGHT).add(bigN.mul(BUTTRESS_HEIGHT)).mul(resolved(CRAG_FREQUENCY))
       height.addAssign(strata.add(crags).mul(cliffAmount).mul(float(1).sub(paved)).mul(share).mul(MACRO_GAIN))
     })
-    const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief).toVar()
+    // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
+    // nose is real metres of relief. With the preview off their height is 0 everywhere and this adds nothing.
+    const ledges = geologyLedge
+    const dH = vec2(height.dFdx(), height.dFdy()).mul(uRelief).add(vec2(ledges.dFdx(), ledges.dFdy()).mul(uGeologyRelief)).toVar()
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
     const n = (clipmap?.viewNormal ?? normalView).toVar()
@@ -1792,6 +1937,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (id === terrainMacroNormalsAA.def.id) { uFarRelief.value = terrainMacroNormalsAA.value > 0 ? 1 : 0; return }
+    if (id === terrainCliffGeology.def.id || id === terrainCliffGeologyDetail.def.id) { uGeology.value = geologyTier(terrainCliffGeology.value, terrainCliffGeologyDetail.value); return }
+    if (id === terrainCliffGeologyRelief.def.id) { uGeologyRelief.value = terrainCliffGeologyRelief.value; return }
     if (id === terrainBlendWidth.def.id) { uBlend.value = terrainBlendWidth.value; applyBlendAndSnow(); return }
     if (id === terrainScree.def.id) { uScree.value = terrainScree.value; return }
     if (id === terrainPadFeather.def.id || id === terrainPadShoulder.def.id) { applyPadEdge(); return }
@@ -1862,6 +2009,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       applyRoadStyle()
       accentMode.value.set(c.accent ? 1 : 0, c.accentShore, c.sparkle)
       gloss.value = c.gloss
+      const rock = geologyStyle(look)
+      geologyRock.value.set(rock.bed, rock.tone, rock.parting, rock.cast)
+      geologyDust.value.set(rock.silt, rock.ribs)
       const prof = ROAD_PROFILES[look] ?? ROAD_PROFILES[0]
       roadProfile.value.set(prof[0], prof[1], prof[2], prof[3])
       if (lavaSea) pal.shore.value.setHex(0x140a08)

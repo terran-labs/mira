@@ -13,6 +13,8 @@ export function reliefHarmonics(look: number): [number, number] {
   if (look === 1 || look === 3) return [0.16, 0.04]
   if (look === 2 || look === 4) return [0.06, 0.32]
   if (look === 7) return [0.12, 0.45]
+  // Ares IV: wind-laid dust over broken rock, between the dunes' profile and the rock's.
+  if (look === 9) return [0.24, 0.2]
   return [0.36, 0.14]
 }
 

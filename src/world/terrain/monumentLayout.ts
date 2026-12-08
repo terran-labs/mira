@@ -27,18 +27,18 @@ export const worldMonumentEffect = defineParam({
  * Which landmark design is drawn (src/world/terrain/monumentShapes.ts). -1 is the world's own:
  * the design that belongs to its look (`MonumentPlacement.kind`). 0..8 draws that design on
  * any world, for looking at them side by side: 0 Cleft, 1 Gnomon, 2 Oculus, 3 Tidal Arch,
- * 4 Spire, 5 Shard Crown, 6 Keystone Span, 7 Astrolabe, 8 Dolmen Sanctum. Changing it rebuilds
+ * 4 Spire, 5 Shard Crown, 6 Keystone Span, 7 Astrolabe, 8 Dolmen Sanctum, 9 Twin Pylons. Changing it rebuilds
  * the landmark's geometry and colliders in place; the placement, the material and its shaders
  * stay as they are. `?monumentVariant=-1..8` sets it for a visit (MonumentSystem.ts).
  */
 export const worldMonumentVariant = defineParam({
   id: 'world.monumentVariant',
-  label: "Landmark design (-1 world's own, 0..8 another world's)",
+  label: "Landmark design (-1 world's own, 0..9 another world's)",
   group: 'World',
   scope: 'world',
   default: -1,
   min: -1,
-  max: 8,
+  max: 9,
   step: 1,
 })
 
@@ -74,6 +74,7 @@ export const ARCHETYPE_RADIUS = [
   15, // 6 Badlands: Keystone Span
   14, // 7 Moon: Astrolabe
   14, // 8 Mire: Dolmen Sanctum
+  14, // 9 Ares IV: Twin Pylons
 ] as const
 
 /** Conservative unscaled maximum local height of each landmark design (metres, matches monumentShapes.ts). */
@@ -87,6 +88,7 @@ export const ARCHETYPE_MAX_HEIGHT = [
   27, // 6 Badlands: Keystone Span
   41, // 7 Moon: Astrolabe
   22, // 8 Mire: Dolmen Sanctum
+  31, // 9 Ares IV: Twin Pylons
 ] as const
 
 /**
@@ -214,7 +216,7 @@ export const monumentPass: TerrainPass = {
     const L = data.layout
     const mSeed = subSeed(data.seed, 80)
     const next = rng(mSeed)
-    const kind = Math.max(0, Math.min(8, Math.round(data.settings.look)))
+    const kind = Math.max(0, Math.min(ARCHETYPE_RADIUS.length - 1, Math.round(data.settings.look)))
     let scale = 0.88 + next() * 0.26
     let radius = Math.round((ARCHETYPE_RADIUS[kind] ?? 11) * scale)
     let monHeight = (ARCHETYPE_MAX_HEIGHT[kind] ?? 48) * scale

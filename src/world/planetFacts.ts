@@ -82,6 +82,10 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     history: 'A warm world that never drained, where the water and the land gave up arguing about the border. Everything here is growing, rotting or glowing, usually all three by nightfall.',
     temperature: [24, 38], weather: ['Spore mist', 'Green, low and all day'],
   },
+  ares: {
+    history: 'The fourth world out is small, cold and rusted through, and it kept its canyons as a receipt for the rivers it once had. Probes were landing here long before anyone drove it, and two captured rocks still hurry across its sky as if late for something.',
+    temperature: [-125, 20], weather: ['Ochre dust', 'Thin air, butterscotch days, blue sunsets'],
+  },
 }
 
 const num = (recipe: PlanetRecipe, id: string, fallback: number): number => {

@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import { planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves } from '../../../shared/previewParams'
-import { BIOME_NAMES } from '../../../shared/recipes'
+import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
 
@@ -133,7 +133,7 @@ export const terrainKind = defineParam({
 export const terrainLook = defineParam({
   ...P, id: 'terrain.look',
   label: `Biome: ${BIOME_NAMES.map((name, i) => `${i} ${name}`).join(', ')}`,
-  default: 0, min: 0, max: 8, step: 1,
+  default: 0, min: 0, max: RECIPE_IDS.length - 1, step: 1,
 })
 /** Where snow starts, as a fraction of the summit's height. 2 is above everything: no snow. */
 export const terrainSnowLine = defineParam({
@@ -237,7 +237,8 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
 export function massifArchetype(s: TerrainSettings): number {
   if (!s.massifStyle) return 0
   if (s.massifStyle > 1) return s.massifStyle - 1
-  if (s.look === 0 || s.look === 5) return 1
+  // Volcanic, Obsidian, and Ares IV's shield.
+  if (s.look === 0 || s.look === 5 || s.look === 9) return 1
   if (s.look === 2 || s.look === 3 || s.look === 4 || s.look === 7) return 2
   return 3
 }

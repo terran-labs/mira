@@ -28,6 +28,12 @@ export const skySunDisc = defineParam({ id: 'sky.sunDisc', label: 'Sun disc', gr
 export const skyExposure = defineParam({ id: 'sky.exposure', label: 'Exposure', group: 'Sky', scope: w, default: 0.3, min: 0.05, max: 3, step: 0.01 })
 /** 0 fixed exposure, 1 strong eye adaptation, so dusk and night stay readable. */
 export const skyAutoExposure = defineParam({ id: 'sky.autoExposure', label: 'Auto exposure', group: 'Sky', scope: w, default: 0.8, min: 0, max: 1, step: 0.01 })
+/**
+ * Blue sunsets (issue 449): 1 keeps the cold blue a dusty red-scattering sky gives the glow round a low sun
+ * and the twilight, where 0, every other world, leans them warm (skyMath.ts glowTint, twilightTint). A world
+ * setting: everyone in a room sees the same sunset.
+ */
+export const skyBlueSunset = defineParam({ id: 'sky.blueSunset', label: 'Blue sunsets (dusty air)', group: 'Sky', scope: w, default: 0, min: 0, max: 1, step: 0.05 })
 export const skyNightBrightness = defineParam({ id: 'sky.nightBrightness', label: 'Night sky', group: 'Sky', scope: w, default: 1, min: 0, max: 5, step: 0.01 })
 export const skyStars = defineParam({ id: 'sky.stars', label: 'Stars', group: 'Sky', scope: w, default: 1, min: 0, max: 3, step: 0.01 })
 /** How far each star's light dips as it twinkles: 0 steady, 1 down to dark. A slow swell, never a flicker. */
@@ -98,8 +104,8 @@ export const shadowFarCadence = defineParam({
 })
 /** UI action: 1 to 4 applies a preset from presets.ts, 0 does nothing. Personal, never sent. */
 export const skyPresetPicker = defineParam({
-  id: 'sky.preset', label: 'Preset 1 Mars 2 Earth 3 Green 4 Violet 5 Glacial', group: 'Sky', scope: 'client',
-  default: 0, min: 0, max: 5, step: 1, deferred: true,
+  id: 'sky.preset', label: 'Preset 1 Mars 2 Earth 3 Green 4 Violet 5 Glacial 6 Mars blue', group: 'Sky', scope: 'client',
+  default: 0, min: 0, max: 6, step: 1, deferred: true,
 })
 
 const _sky: SkyParams = {
@@ -116,5 +122,6 @@ export function currentSkyParams(): SkyParams {
   _sky.mieDirectionalG = skyMieDirectionalG.value
   _sky.nightBrightness = skyNightBrightness.value
   _sky.atmosphere = Math.max(0, atmosphereValue())
+  _sky.blueSunset = skyBlueSunset.value
   return _sky
 }
