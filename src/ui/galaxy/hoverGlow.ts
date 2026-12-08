@@ -99,8 +99,8 @@ float glowAura(int index, vec3 ray, float nearest, int found, float steady, floa
   vec3 off = oc + ray * along;                                   // from the centre to the ray's closest pass
   float offSq = dot(off, off);
   float r = w.w;
-  float maxR = r * 2.1;
-  if (offSq <= r * r || offSq > maxR * maxR) return 0.0;
+  float maxR = r * 2.05;
+  if (offSq <= r * r || offSq >= maxR * maxR) return 0.0;
   float invR = 1.0 / r;
   float missOverR = sqrt(offSq) * invR - 1.0;
   // Round the limb, in screen terms, so the tongues stay put as the world turns.
@@ -114,9 +114,16 @@ float glowAura(int index, vec3 ray, float nearest, int found, float steady, floa
   tongues = mix(tongues, 0.55, steady * 0.7);
   float flicker = oneMinusSteady > 0.001 ? 1.0 + 0.18 * sin(t * 6.0 + atan(plane.y, plane.x) * 5.0) * oneMinusSteady : 1.0;
   // Gone well before the edge of the search, so that edge never shows as a ring.
-  float inT = clamp(missOverR * 50.0, 0.0, 1.0);
-  float outT = clamp((missOverR - 0.55) * 2.0, 0.0, 1.0);
-  return exp(-missOverR / (0.14 + 0.4 * tongues)) * (inT * inT * (3.0 - 2.0 * inT)) * (1.0 - outT * outT * (3.0 - 2.0 * outT)) * (0.5 + tongues) * flicker;
+  // Rise [0, 0.02] and fall [0.55, 1.05] never overlap: evaluate only the active ramp.
+  float env = 1.0;
+  if (missOverR < 0.02) {
+    float inT = missOverR * 50.0;
+    env = inT * inT * (3.0 - 2.0 * inT);
+  } else if (missOverR > 0.55) {
+    float outT = (missOverR - 0.55) * 2.0;
+    env = 1.0 - outT * outT * (3.0 - 2.0 * outT);
+  }
+  return exp(-missOverR / (0.14 + 0.4 * tongues)) * env * (0.5 + tongues) * flicker;
 }
 vec4 planetGlow(vec3 ray, float nearest, int found) {
   if (uGlowIndex < 0 || uGlow.x <= 0.001) return vec4(0.0);

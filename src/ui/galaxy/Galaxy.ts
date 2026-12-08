@@ -1193,10 +1193,13 @@ uniform sampler2D uScene; uniform float uBlur; uniform vec2 uSize;
 out vec4 color;
 void main() {
   vec2 uv = gl_FragCoord.xy / uSize, d = (uv - 0.5) * uBlur;
+  if (dot(d, d) < 1e-7) { color = vec4(texture(uScene, uv).rgb, 1.0); return; }
   float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  vec2 stepUv = d * (1.0 / 12.0);
+  vec2 p = uv - stepUv * jitter;
   vec3 c = vec3(0.0);
-  for (int i = 0; i < 12; i++) c += texture(uScene, uv - d * ((float(i) + jitter) / 12.0)).rgb;
-  color = vec4(c / 12.0, 1.0);
+  for (int i = 0; i < 12; i++) { c += texture(uScene, p).rgb; p -= stepUv; }
+  color = vec4(c * (1.0 / 12.0), 1.0);
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
