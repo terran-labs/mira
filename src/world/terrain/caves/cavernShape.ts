@@ -244,3 +244,79 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   out.skin = smoothstep(0.4, 2.2, cavity - hill) * (1 - smoothstep(0.03, 0.5, body - hill))
   return out
 }
+
+/**
+ * Sample an entire vertical voxel column of `rockField` at fixed `(s, t)`, hoisting all
+ * column-invariant geometry (centreline, floor, tunnel/chamber plan terms, pillar distance,
+ * portal collar band) out of the `y` loop and skipping unused `skin` smoothsteps.
+ */
+export function rockFieldColumn(
+  c: CavernPlacement, s: number, t: number, y0: number, voxel: number, ny: number,
+  ground: number, out: Float32Array, start: number, stride: number,
+): void {
+  const sc = s < -c.apron ? -c.apron : s > c.length ? c.length : s
+  const ds = s - sc
+  const dt = t - centreline(c, sc)
+  const across = Math.sqrt(ds * ds + dt * dt)
+  const half = tunnelHalfAt(c, sc)
+  const floor = floorAt(c, sc)
+  const tubeBase = floor - bottomAt(c, sc)
+  const ea = across / half
+  const ea2 = ea * ea
+  const invTubeH = 1 / (c.tunnelHeight + floor - tubeBase)
+  const tubeScale = Math.min(half, c.tunnelHeight)
+  const tubeBelow = across - half
+  const es = (s - c.length) / c.chamberLong, et = (t - c.bend) / c.chamberWide
+  const plan2 = es * es + et * et
+  const planScale = Math.min(c.chamberLong, c.chamberWide)
+  const chamberScale = Math.min(planScale, c.chamberHeight)
+  const chamberBelow = (Math.sqrt(plan2) - 1) * planScale
+  const chamberFloorTop = floor + FLOOR_LIFT
+  const invChamberH = 1 / c.chamberHeight
+  const ps = s - (c.length + c.chamberLong * 0.22), pt = t - (c.bend - Math.sign(c.bend || 1) * c.chamberWide * 0.3)
+  const pr2 = ps * ps + pt * pt
+  const nearPillar = pr2 < 81
+  const pr = nearPillar ? Math.sqrt(pr2) : 0
+  const band = 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
+  const floorLow = floor - 0.5
+  const s085 = s * 0.085, t085 = t * 0.085
+  const s31 = s * 0.31, t31 = t * 0.31
+  const s20 = s * 0.2, t20 = t * 0.2
+
+  let fi = start
+  for (let j = 0; j < ny; j++, fi += stride) {
+    const y = y0 + j * voxel
+    const hill = ground - y
+    if (hill < -6) { out[fi] = hill; continue }
+    let tube: number
+    if (y >= tubeBase) {
+      const ey = (y - tubeBase) * invTubeH
+      tube = (Math.sqrt(ea2 + ey * ey) - 1) * tubeScale
+    } else tube = tubeBelow
+    let chamber: number
+    if (y >= chamberFloorTop) {
+      const ey = (y - chamberFloorTop) * invChamberH
+      chamber = (Math.sqrt(plan2 + ey * ey) - 1) * chamberScale
+    } else chamber = chamberBelow
+    let cavity = smoothMin(tube, chamber, 3)
+    const under = tubeBase - y
+    if (under > cavity) cavity = under
+    if (cavity > 6 && hill > 6) { out[fi] = cavity < hill ? cavity : hill; continue }
+    const lift = smoothstep(0.2, 2.6, y - floor)
+    if (lift > 0 && cavity < 4.5 && cavity > -4.5) {
+      cavity += lift * (1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3) + 0.3 * noise3(s31, y * 0.31, t31, c.seed + 977))
+    }
+    if (nearPillar) {
+      let pu = (y - floor) * invChamberH
+      pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
+      const flare = (2 * pu - 1) * (2 * pu - 1)
+      const pillar = 1.9 + 2.6 * flare * flare + 0.5 * noise3(s20, y * 0.16, t20, c.seed + 311) - pr
+      cavity = smoothMax(cavity, pillar, 2)
+    }
+    const shell = 2.1 - Math.abs(tube)
+    let collar = shell < band ? shell : band
+    if (y < floorLow) collar = -4
+    const body = smoothMax(hill, collar, 3)
+    out[fi] = smoothMin(body, cavity, 1.4)
+  }
+}

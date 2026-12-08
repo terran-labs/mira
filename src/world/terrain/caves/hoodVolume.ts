@@ -99,13 +99,54 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
 
   const field = new Float32Array(nx * ny * nz)
   const sample: HoodSample = { value: 0, skin: 0, vault: 0 }
+  const invArchH = 1 / c.archHeight
+  const wallBase = c.wallThick * 0.55
+  const thickSpan = c.roofThick - wallBase
+  const rear = -c.depthBack * 0.45
+  const sliceStride = ny * nx
   for (let k = 0; k < nz; k++) {
     const lz = z0 + k * VOXEL
+    const behind = lz < rear ? rear - lz : 0
+    const behind2 = behind * behind
+    const half = c.halfWidth * (0.9 + 0.12 * smoothstep(0, c.depthFront, lz))
+    const invHalf2 = 1 / (half * half)
+    const archScale = Math.min(half, c.archHeight)
+    const frontCap = c.depthFront + 0.6 - lz
+    const back = lz + c.depthBack + 3.5
+    const edgeZ = lz - z0
+    const kBase = k * sliceStride
     for (let i = 0; i < nx; i++) {
       const lx = x0 + i * VOXEL
       const hill = sampler.heightAt(worldX(lx, lz), worldZ(lx, lz)) - c.y
-      const edge = Math.min(lx - x0, x1 - lx, lz - z0)
-      for (let j = 0; j < ny; j++) field[(k * ny + j) * nx + i] = hoodField(c, lx, lz, y0 + j * VOXEL, hill, edge, sample).value
+      const edgeX = lx - x0 < x1 - lx ? lx - x0 : x1 - lx
+      const edge = edgeX < edgeZ ? edgeX : edgeZ
+      const edgeSink = 6 * (1 - smoothstep(0, 4, edge))
+      const across2 = lx * lx + behind2
+      const acrossNorm2 = across2 * invHalf2
+      const vaultBelow = Math.sqrt(across2) - half
+      let fi = kBase + i
+      for (let j = 0; j < ny; j++, fi += nx) {
+        const y = y0 + j * VOXEL
+        const ground = hill - y
+        let vault: number
+        if (y >= 0) {
+          const ey = y * invArchH
+          vault = (Math.sqrt(acrossNorm2 + ey * ey) - 1) * archScale
+        } else {
+          vault = vaultBelow
+        }
+        const up = y <= 0 ? 0 : y >= c.archHeight ? 1 : y * invArchH
+        const thick = wallBase + thickSpan * up
+        let shell = smoothMin(thick - vault, frontCap, 1.2)
+        if (back < shell) shell = back
+        shell -= edgeSink
+        let relief = 0
+        if (shell > -JOIN - 1 && vault > -3 && vault < thick + JOIN + 1) {
+          relief = 0.55 * fbm3(lx * 0.16 + 5, y * 0.2, lz * 0.16 - 3, c.seed, 3) + 0.14 * noise3(lx * 0.6, y * 0.6, lz * 0.6, c.seed + 71)
+        }
+        const body = smoothMax(ground, shell + relief, JOIN)
+        field[fi] = smoothMin(body, vault + 0.7 * relief, 0.9)
+      }
     }
   }
   const net = surfaceNets(field, nx, ny, nz)

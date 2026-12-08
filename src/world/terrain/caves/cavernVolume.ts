@@ -23,7 +23,7 @@ import { ROAD_DIST_CAP } from '../generate'
 import { smoothstep } from '../noise'
 import {
   CAVERN_REACH, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
-  centreline, floorAt, openGroundSink, planDistance, rockField, samplePatch, toLocal, toWorld,
+  centreline, floorAt, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld,
 } from './cavernShape'
 import { fieldGradient, surfaceNets } from './surfaceNets'
 
@@ -180,10 +180,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
       const s = s0 + i * voxel
       toWorld(c, s, t, world)
       const ground = fieldGround(s, t, heightBefore(world.x, world.z))
-      let fi = kBase + i
-      for (let j = 0; j < ny; j++, fi += nx) {
-        field[fi] = rockField(c, s, t, y0 + j * voxel, ground, sample).value
-      }
+      rockFieldColumn(c, s, t, y0, voxel, ny, ground, field, kBase + i, nx)
     }
   }
   const net = surfaceNets(field, nx, ny, nz)
