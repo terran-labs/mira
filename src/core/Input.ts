@@ -42,6 +42,42 @@ const HELD_DRIVE_KEYS = new Set([
   'ShiftLeft', 'ShiftRight',
 ])
 
+type ThrottleEdge = { source: string; direction: number; at: number; kind: 'press' | 'move' | 'cancel' }
+const NEUTRAL = .12
+const FULL_STROKE = .75
+// A channel must return near centre before another full stroke counts.
+class ThrottleAxis {
+  direction = 0
+  full = false
+  waitForNeutral = false
+
+  constructor(readonly name: string) {}
+
+  sample(value: number, input: Input): void {
+    const direction = Math.abs(value) > NEUTRAL ? Math.sign(value) : 0
+    if (!direction) {
+      if (this.direction && !this.full) input.throttleEdge(this.name, 0, 'cancel')
+      this.direction = 0
+      this.full = this.waitForNeutral = false
+      return
+    }
+    if (this.waitForNeutral) return
+    if (direction !== this.direction) {
+      if (this.direction) {
+        input.throttleEdge(this.name, 0, 'cancel')
+        this.waitForNeutral = true
+        return
+      }
+      this.direction = direction
+      input.throttleEdge(this.name, direction, 'move')
+    }
+    if (!this.full && Math.abs(value) >= FULL_STROKE) {
+      this.full = true
+      input.throttleEdge(this.name, direction, 'press')
+    }
+  }
+}
+
 export class Input {
   readonly state: InputState = emptyInput()
   /** Additive UI controls. Special and zorb remain toggles on state; see `toggleZorb`. */
@@ -53,7 +89,7 @@ export class Input {
   private paused = false
   get suspended(): boolean { return this.paused }
   set suspended(value: boolean) {
-    if (value && !this.paused) this.clearThrottle()
+    if (value && !this.paused) this.cancelThrottle()
     this.paused = value
   }
   /**
@@ -64,21 +100,62 @@ export class Input {
   private editing = false
   get typing(): boolean { return this.editing }
   set typing(value: boolean) {
-    if (value && !this.editing) this.clearThrottle()
+    if (value && !this.editing) this.cancelThrottle()
     this.editing = value
   }
 
-  throttleRevision = 0
-  private clearThrottle(): void {
-    this.throttlePresses.length = 0
-    this.throttleRevision++
+  private veilBlocksThrottle = false
+  get throttleBlocked() { return this.veilBlocksThrottle }
+  set throttleBlocked(value: boolean) {
+    if (value !== this.veilBlocksThrottle) this.cancelThrottle()
+    this.veilBlocksThrottle = value
   }
 
-  private readonly throttlePresses: { direction: number; at: number }[] = []
+  throttleRevision = 0
+  private readonly throttlePresses: ThrottleEdge[] = []
+  private readonly throttleButtons = new Set<string>()
+  private readonly triggers = new ThrottleAxis('triggers')
+  private readonly rightStick = new ThrottleAxis('rightStick')
+  private readonly dpad = new ThrottleAxis('dpad')
+  private readonly driveStick = new ThrottleAxis('driveStick')
+  private readonly touchDrive = new ThrottleAxis('touchDrive')
+  private readonly externalThrottle = new ThrottleAxis('externalThrottle')
+  private readonly throttleAxes = [this.triggers, this.rightStick, this.dpad, this.driveStick, this.touchDrive, this.externalThrottle]
+  private opposedPad = false
+
+  cancelThrottle(): void {
+    this.throttlePresses.length = 0
+    this.throttleRevision++
+    for (const axis of this.throttleAxes) axis.waitForNeutral = true
+  }
+  throttleEdge(source: string, direction: number, kind: ThrottleEdge['kind'], timeMs = performance.now()): void {
+    if (this.suspended || this.typing || this.state.zorb || this.throttleBlocked) return
+    if (this.throttlePresses.length >= 16) { this.throttlePresses.length = 0; this.throttleRevision++ }
+    this.throttlePresses.push({ source, direction, kind, at: timeMs / 1000 })
+  }
+  private throttleDown(source: string, direction: number, timeMs: number): void {
+    if (this.throttleButtons.has(source)) return
+    const overlap = this.throttleButtons.size > 0
+    this.throttleButtons.add(source)
+    if (overlap) this.cancelThrottle()
+    else this.throttleEdge(source, direction, 'press', timeMs)
+  }
   pressThrottle(direction: number, timeMs = performance.now()): void {
-    if (this.suspended || this.typing || this.state.zorb) return
-    if (this.throttlePresses.length >= 2) this.throttlePresses.shift()
-    this.throttlePresses.push({ direction, at: timeMs * 0.001 })
+    this.throttleDown(direction > 0 ? 'touchUp' : 'touchDown', direction, timeMs)
+  }
+  releaseThrottle(direction: number): void {
+    this.throttleButtons.delete(direction > 0 ? 'touchUp' : 'touchDown')
+  }
+  private get touchThrottleHeld(): boolean { return this.throttleButtons.has('touchUp') || this.throttleButtons.has('touchDown') }
+  conflictingThrottle(jet: boolean, source?: string): boolean {
+    if (this.opposedPad) return true
+    let count = this.throttleButtons.size - Number(source !== undefined && this.throttleButtons.has(source))
+    for (const axis of this.throttleAxes) {
+      if (!axis.direction || axis.name === source) continue
+      if (jet && (axis === this.driveStick || axis === this.touchDrive)) continue
+      count++
+    }
+    return count > (source === undefined ? 1 : 0)
   }
   takeThrottlePresses() { return this.throttlePresses.length ? this.throttlePresses.splice(0) : undefined }
 
@@ -94,9 +171,12 @@ export class Input {
         return
       }
       this.keys.add(e.code)
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.clearThrottle()
-      if (e.code === 'KeyE' || e.code === 'KeyR') this.pressThrottle(1, e.timeStamp)
-      if (e.code === 'KeyQ' || e.code === 'KeyF') this.pressThrottle(-1, e.timeStamp)
+      if (e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'KeyS' || e.code === 'ArrowDown') {
+        this.throttleEdge('driveKeys', 0, 'cancel', e.timeStamp)
+      }
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.cancelThrottle()
+      if (e.code === 'KeyE' || e.code === 'KeyR') this.throttleDown(e.code, 1, e.timeStamp)
+      if (e.code === 'KeyQ' || e.code === 'KeyF') this.throttleDown(e.code, -1, e.timeStamp)
       if (e.code === 'Space') {
         this.pressSpecial()
         e.preventDefault()
@@ -104,8 +184,8 @@ export class Input {
       if (e.code === 'KeyX') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
     })
-    target.addEventListener('keyup', (e) => this.keys.delete(e.code))
-    target.addEventListener('blur', () => { this.keys.clear(); this.clearThrottle() })
+    target.addEventListener('keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code) })
+    target.addEventListener('blur', () => { this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle() })
   }
 
   /**
@@ -174,10 +254,26 @@ export class Input {
       const p = pads[i]
       if (p && p.connected) { pad = p; break }
     }
+    const rt = pad?.buttons[7]?.value ?? 0, lt = pad?.buttons[6]?.value ?? 0
+    const up = !!pad?.buttons[12]?.pressed, down = !!pad?.buttons[13]?.pressed
+    const bothTriggers = rt > NEUTRAL && lt > NEUTRAL
+    const opposed = bothTriggers || (up && down)
+    if (opposed && !this.opposedPad) this.cancelThrottle()
+    this.opposedPad = opposed
+    // Opposed buttons sum to zero while both are still held. Only a physical
+    // release can rearm them for the next stroke.
+    if (bothTriggers) this.triggers.waitForNeutral = true
+    else this.triggers.sample(rt - lt, this)
+    this.rightStick.sample(-(pad?.axes[3] ?? 0), this)
+    if (up && down) this.dpad.waitForNeutral = true
+    else this.dpad.sample(Number(up) - Number(down), this)
+    this.driveStick.sample(-(pad?.axes[1] ?? 0), this)
+    this.touchDrive.sample(this.external.y ?? 0, this)
+    this.externalThrottle.sample(this.touchThrottleHeld ? 0 : this.external.z ?? 0, this)
     if (pad) {
       const a0 = pad.axes[0] ?? 0
       const px = Math.abs(a0) < 0.12 ? 0 : a0
-      const trigger = (pad.buttons[7]?.value ?? 0) - (pad.buttons[6]?.value ?? 0)
+      const trigger = rt - lt
       const a1 = pad.axes[1] ?? 0
       const py = Math.abs(trigger) > 0.05 ? trigger : -(Math.abs(a1) < 0.12 ? 0 : a1)
       if (px !== 0) s.x = px
@@ -189,7 +285,7 @@ export class Input {
       // Throttle (z) on the right stick's vertical axis, with the D-pad as a digital fallback.
       // The jet uses z to lift off. The hovercraft uses it for submarine trim.
       const a3 = pad.axes[3] ?? 0
-      const pz = -(Math.abs(a3) < 0.12 ? 0 : a3) || (pad.buttons[12]?.pressed ? 1 : 0) - (pad.buttons[13]?.pressed ? 1 : 0)
+      const pz = -(Math.abs(a3) < 0.12 ? 0 : a3) || (Number(up) - Number(down))
       if (pz !== 0) s.z = pz
       s.brakes = s.brakes || Boolean(pad.buttons[1]?.pressed)
       s.fire = s.fire || Boolean(pad.buttons[0]?.pressed)
@@ -203,6 +299,8 @@ export class Input {
     if (ext.z !== undefined) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
     if (ext.w !== undefined) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
     s.brakes ||= ext.brakes ?? false
+    if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
+    this.brakeWasDown = s.brakes
     s.fire ||= ext.fire ?? false
     return s
   }
@@ -214,12 +312,13 @@ export class Input {
    * input (the menus) keeps the toggles; this does not.
    */
   releaseAll(preserveHeld = false): void {
-    this.clearThrottle()
+    this.cancelThrottle()
     if (preserveHeld) {
       for (const code of this.keys) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
     } else {
       this.keys.clear()
     }
+    this.throttleButtons.clear()
     const s = this.state
     s.x = 0; s.y = 0; s.z = 0; s.w = 0
     s.brakes = false; s.special = false; s.fire = false; s.zorb = false
@@ -230,6 +329,7 @@ export class Input {
 
   /** Ask for Flip upright (the U key, or a touch button): the local vehicle takes it next step. */
   requestFlip(): void {
+    this.cancelThrottle()
     this.flipRequested = true
   }
 
@@ -259,7 +359,7 @@ export class Input {
    * close is the one that keeps them open.
    */
   pressSpecial(): void {
-    this.clearThrottle()
+    this.cancelThrottle()
     if (this.state.zorb) {
       this.state.zorb = false
       this.state.special = true
@@ -270,12 +370,13 @@ export class Input {
   }
 
   toggleZorb(): void {
-    this.clearThrottle()
+    this.cancelThrottle()
     this.state.zorb = !this.state.zorb
     if (this.state.zorb) this.state.special = false
   }
 
   /** Set by the game when the pointer is held on the canvas. */
   mouseFire = false
+  private brakeWasDown = false
   private padSpecialWasDown = false
 }

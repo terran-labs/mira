@@ -1,6 +1,38 @@
 /** The floating thumb stick's maths: deflection, dead zone, fixed base and drag threshold. */
 import { describe, expect, it } from 'vitest'
-import { DRAG_THRESHOLD, STICK_DEAD_ZONE, isDrag, stickRadius, stickResponse, stickVector } from '../../src/ui/TouchControls'
+import { Input } from '../../src/core/Input'
+import { ThrottleLatch } from '../../src/core/ThrottleLatch'
+import { bindThrottleButton, DRAG_THRESHOLD, STICK_DEAD_ZONE, isDrag, stickRadius, stickResponse, stickVector } from '../../src/ui/TouchControls'
+
+it.each([1, -1] as const)('treats overlapping fingers as one THR press and ignores lost capture after release (%s)', direction => {
+  const input = new Input(new EventTarget() as Window)
+  const button = Object.assign(new EventTarget(), { setPointerCapture() {} }) as unknown as HTMLButtonElement
+  const latch = new ThrottleLatch()
+  const reset = bindThrottleButton(button, input, direction, () => true, down => {
+    input.external.z = down ? direction : 0
+  }, new AbortController().signal)
+  const send = (type: string, pointerId: number) => button.dispatchEvent(Object.assign(new Event(type), { pointerId }))
+  const sample = () => latch.apply(input, { ...input.poll() }, true, 1 / 60)
+  send('pointerdown', 1); send('pointerdown', 2); send('pointerup', 1); send('lostpointercapture', 1)
+  sample()
+  expect(input.external.z).toBe(direction)
+  expect(latch.value).toBeNull()
+  send('pointerup', 2); send('lostpointercapture', 2)
+  send('pointerdown', 3); send('pointerup', 3); send('lostpointercapture', 3)
+  sample()
+  expect(input.external.z).toBe(0)
+  expect(latch.value).toBe(direction === 1 ? 1 : 0)
+  for (const interrupted of ['pointercancel', 'lostpointercapture', 'reset']) {
+    send('pointerdown', 4)
+    if (interrupted === 'reset') reset()
+    else send(interrupted, 4)
+    send('lostpointercapture', 4)
+    send('pointerdown', 5); send('pointerup', 5)
+    sample()
+    expect(latch.value).toBeNull()
+    expect(input.external.z).toBe(0)
+  }
+})
 
 describe('touch stick maths', () => {
   it('keeps the permanent stick radius: 0.34 of the base width', () => {
