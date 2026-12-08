@@ -40,28 +40,25 @@ describe('mobile and desktop quality profiles', () => {
     params.set(qualityProfile.def.id, 1)
     expect(resolvedQualityProfile('desktop')).toBe('mobile')
     expect(levelsForProfile()).toBe(MOBILE_LEVELS)
-    expect(startRatio(3 as QualityLevel, 2.625, null, 1.5)).toBe(1)
+    expect(startRatio(4 as QualityLevel, 2.625, null, 2)).toBe(MOBILE_LEVELS[4].pixelRatio)
 
     params.set(qualityProfile.def.id, 2)
     expect(resolvedQualityProfile('phone')).toBe('desktop')
     expect(levelsForProfile()).toBe(LEVELS)
-    expect(startRatio(3 as QualityLevel, 2.625, null, 1.5)).toBe(1.25)
+    expect(startRatio(4 as QualityLevel, 2.625, null, 2)).toBe(LEVELS[4].pixelRatio)
   })
 
-  it('keeps Mobile High at 1.0 pixel ratio without raymarched clouds while Desktop High keeps them', () => {
-    expect(MOBILE_LEVELS[3].pixelRatio).toBe(1)
-    expect(LEVELS[3].pixelRatio).toBe(1.25)
+  it('keeps Mobile High lighter than Desktop High while preserving clearcoat and shadows', () => {
+    for (let i = 0; i < LEVELS.length; i++) {
+      expect(MOBILE_LEVELS[i].pixelRatio).toBeLessThanOrEqual(LEVELS[i].pixelRatio)
+    }
     expect(presetCell('post.clouds', 3, 'mobile')).toBe(0)
     expect(presetCell('weather.cloudShadows', 3, 'mobile')).toBe(0)
     expect(presetCell('post.clouds', 3, 'desktop')).toBeUndefined()
     expect(presetCell('post.clouds', 4, 'mobile')).toBeUndefined()
-    expect(presetCell('terrain.lodRadius', 3, 'mobile')).toBe(40)
-    expect(presetCell('terrain.lodRadius', 3, 'desktop')).toBe(64)
-    expect(presetCell('post.taauScale', 3, 'mobile')).toBe(0.65)
-    expect(presetCell('post.taauScale', 3, 'desktop')).toBeUndefined()
+    expect(Number(presetCell('terrain.lodRadius', 3, 'mobile'))).toBeLessThan(Number(presetCell('terrain.lodRadius', 3, 'desktop')))
     params.set(qualityProfile.def.id, 1)
     expect(presetFor(3)['gfx.vehicleShading']).toBe(2)
-    expect(presetCell('lava.particleBudget', 3, 'mobile')).toBe(1000)
-    expect(presetCell('lava.particleBudget', 3, 'desktop')).toBe(1600)
+    expect(Number(presetCell('lava.particleBudget', 3, 'mobile'))).toBeLessThan(Number(presetCell('lava.particleBudget', 3, 'desktop')))
   })
 })

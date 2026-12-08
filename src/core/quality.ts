@@ -96,12 +96,12 @@ export const LEVELS: readonly LevelBudget[] = [
  * clearcoat vehicles, water detail, and ground cover.
  */
 export const MOBILE_LEVELS: readonly LevelBudget[] = [
-  { name: 'Minimal', pixelRatio: 0.7, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
-  { name: 'Low', pixelRatio: 0.85, targetFps: 30, shadows: 0, shading: 0, particles: 480, bots: 4, drawDistance: 1000, detail: 0.65, groundCover: true, effectsRate: 0.4, cheapShield: false, uiFrost: true, postTier: 'base' },
-  { name: 'Medium', pixelRatio: 0.85, targetFps: 60, shadows: 1, shading: 1, particles: 720, bots: 4, drawDistance: 1200, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
-  { name: 'High', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
-  { name: 'Cinematic', pixelRatio: 1.15, targetFps: 60, shadows: 2, shading: 2, particles: 1600, bots: 8, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
-  { name: 'Ultra', pixelRatio: 1.25, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: MAX_WORLD_BOTS, drawDistance: 2600, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
+  { name: 'Minimal', pixelRatio: 0.75, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
+  { name: 'Low', pixelRatio: 0.9, targetFps: 30, shadows: 0, shading: 0, particles: 480, bots: 4, drawDistance: 1000, detail: 0.65, groundCover: true, effectsRate: 0.4, cheapShield: false, uiFrost: true, postTier: 'base' },
+  { name: 'Medium', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 1, particles: 720, bots: 4, drawDistance: 1200, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'Cinematic', pixelRatio: 1.35, targetFps: 60, shadows: 2, shading: 2, particles: 1600, bots: 8, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'Ultra', pixelRatio: 1.5, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: MAX_WORLD_BOTS, drawDistance: 2600, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
 ]
 export function levelsForProfile(profile: QualityProfile = resolvedQualityProfile()): readonly LevelBudget[] {
   return profile === 'mobile' ? MOBILE_LEVELS : LEVELS
@@ -279,7 +279,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
   'post.temporal': [false, false, false, false, false, true],
-  'post.taauScale': [0.6, 0.6, 0.65, 0.65, 0.75, 0.85],
+  'post.taauScale': [0.65, 0.7, 0.75, 0.75, 0.8, 0.85],
   'post.ao': [0, 0, 0, 0, 0, D],
   'post.contact': [0, 0, 0, 0, 0, D],
   'post.clouds': [0, 0, 0, 0, D, D],
