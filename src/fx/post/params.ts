@@ -193,6 +193,7 @@ export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps
  * through post.froxelSlices.
  */
 export const postFroxelFog = defineParam({ id: 'post.froxelFog', label: 'Headlight beams as light in the mist (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+export const postFroxelSun = defineParam<number>({ id: 'post.froxelSun', label: 'Sun and moon scattering in the froxel volume (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
 /** Slabs of depth in the froxel volume. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
 export const postFroxelSlices = defineParam({ id: 'post.froxelSlices', label: 'Froxel volume depth slices (0 off)', group: g, scope: c, default: 48, min: 0, max: 64, step: 8, deferred: true })
 /** How bright a lamp's beam is in the mist, on top of the lamp's own brightness. */

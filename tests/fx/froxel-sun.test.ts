@@ -1,0 +1,110 @@
+import { expect, it, vi } from 'vitest'
+import { Color, GLSLNodeBuilder, Matrix4, PerspectiveCamera, QuadMesh, Scene, Vector3, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { float } from 'three/tsl'
+import { FroxelFogNode } from '../../src/fx/post/froxelFog'
+import { froxelGrid } from '../../src/fx/post/froxelGrid'
+import { FroxelSun, froxelTurnCut, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
+import { cloudShade } from '../../src/world/weather/cloudShadow'
+import { henyeyGreenstein, FOG_HAZE_GLOW } from '../../src/fx/post/volumetricFog'
+import type { TerrainShade } from '../../src/world/weather/terrainShade'
+
+function sunlight(): FroxelSunInputs {
+  return {
+    source: { sunDirection: new Vector3(0, 1, 0), sunColor: new Color(1, 0.8, 0.5), horizonColor: new Color(0.6, 0.7, 1) },
+    light: () => null, shadowsEnabled: () => false, reversedDepth: false, cloudVisibility: cloudShade,
+  }
+}
+
+it('recovers the scene weather optical depth from the local extinction in successive slabs', () => {
+  for (const density of [0, 0.0003, 0.005]) {
+    let depth = 0, previous = 0
+    for (const end of [0.6, 3, 22, 107, 468, 600]) {
+      depth += weatherExtinctionSlope(density) * (previous + end) / 2 * (end - previous)
+      expect(Math.exp(-depth)).toBeCloseTo(Math.exp(-((density * end) ** 2)), 12)
+      previous = end
+    }
+  }
+})
+
+it('retains registered history on translation and rejects it across fast camera turns', () => {
+  const old = new Matrix4().makeRotationY(1.8)
+  const view = old.clone().invert()
+  expect(froxelTurnCut(old.clone().setPosition(3, 5, 7), view)).toBe(false)
+  for (const angle of [-0.5, 0.5]) expect(froxelTurnCut(old.clone().multiply(new Matrix4().makeRotationX(angle)), view)).toBe(true)
+})
+
+it('refreshes terrain visibility for the live moon without cascades and suppresses all density in vacuum', () => {
+  const inputs = sunlight(), refresh = vi.fn(), moon = new Vector3(0.5, 0.8, 0)
+  inputs.source = { ...inputs.source, lightDirection: moon, terrainShade: { refresh } as unknown as TerrainShade }
+  inputs.source.sunDirection.y = -1
+  const model = new FroxelSun(inputs)
+  try {
+    model.update(1)
+    expect(refresh).toHaveBeenCalledWith(moon)
+    expect(model['sunlight'].value.length()).toBeGreaterThan(0)
+    expect(model['sky'].value.length()).toBeGreaterThan(0)
+    model.update(0)
+    expect(model.mist.value).toBe(0)
+    expect(model.weatherSlope.value).toBe(0)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  } finally { model.dispose() }
+})
+
+it('keeps sun, diffuse fill and headlights distinct in the slab transfer equation', () => {
+  const model = new FroxelSun(sunlight())
+  try {
+    model.update(1)
+    // CPU reference for a homogeneous slab in the red channel, using the live shader
+    // uniforms. The renderer checks generate both material graphs below.
+    const slab = (carrier: number, extra: number, lamp: number, cosine: number, visibility: number) => {
+      const sigma = carrier + extra
+      const phase = Math.min(model['phaseCap'].value, henyeyGreenstein(cosine, model['anisotropy'].value))
+      const sky = model['sky'].value.x * extra + model['carrierSky'].value.x * carrier
+      const direct = model['sunlight'].value.x * phase * visibility * (extra * model['shafts'].value + carrier * FOG_HAZE_GLOW)
+      const length = sigma > 0 ? -Math.expm1(-sigma * 80) / sigma : 80
+      return { light: (lamp * sigma + sky + direct) * length, opacity: -Math.expm1(-extra * 80) }
+    }
+    const bank = 0.01, clear = slab(0, 0, 10, 1, 1)
+    expect(clear.light).toBe(0)
+    const shade = slab(bank, 0, 0, 1, 0), sun = slab(bank, 0, 0, 1, 1)
+    expect(shade.light).toBeGreaterThan(0)
+    expect(shade.light).toBeLessThan(0.08)
+    expect(shade.opacity).toBe(0)
+    expect(sun.light).toBeGreaterThan(slab(bank, 0, 0, -1, 1).light)
+    expect(slab(bank, 0, 0, 1, 0.5).light).toBeCloseTo((shade.light + sun.light) / 2, 10)
+    for (const [carrier, extra] of [[0, bank], [weatherExtinctionSlope(0.002) * 80, 0]]) {
+      const dark = slab(carrier, extra, 0, 0, 0), lamp = slab(carrier, extra, 1, 0, 0)
+      expect(lamp.light).toBeGreaterThan(dark.light)
+      expect(lamp.opacity).toBeCloseTo(1 - Math.exp(-extra * 80), 12)
+    }
+  } finally { model.dispose() }
+})
+
+it.each([['WGSL', WGSLNodeBuilder], ['GLSL', GLSLNodeBuilder]] as const)(
+  'generates the lit atlas shader in %s with cascade and cloud visibility confined to injection', (lang, Builder) => {
+    const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    Object.assign(renderer, { _bindings: undefined })
+    Object.assign(renderer.backend, { renderer })
+    renderer.hasFeature = () => false
+    renderer.hasCompatibility = () => false
+    const camera = new PerspectiveCamera(), inputs = sunlight()
+    inputs.source = { ...inputs.source, terrainShade: { ceiling: () => float(5) } as unknown as TerrainShade }
+    const fog = new FroxelFogNode(froxelGrid(48)!, camera, undefined, inputs)
+    const shaders = (['injectMaterial', 'gatherMaterial'] as const).map(key => {
+      const builder = new Builder(new QuadMesh(fog[key]), renderer) as unknown as {
+        scene: Scene; camera: PerspectiveCamera; build(): void; fragmentShader: string
+      }
+      builder.scene = new Scene(); builder.camera = camera
+      builder.build()
+      return builder.fragmentShader
+    })
+    try {
+      const shadow = lang === 'WGSL' ? /:\s*texture_depth_2d/ : /uniform\s+(?:highp\s+)?sampler2DShadow/
+      const clouds = lang === 'WGSL' ? /:\s*texture_3d/ : /uniform\s+(?:highp\s+)?sampler3D/
+      expect(shaders[0]).toMatch(shadow)
+      expect(shaders[0]).toMatch(clouds)
+      expect(shaders[1]).not.toMatch(shadow)
+      expect(shaders[1]).not.toMatch(clouds)
+    } finally { fog.dispose() }
+  },
+)
