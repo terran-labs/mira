@@ -93,7 +93,7 @@ export class FroxelSun {
   scattering(world: N, ray: N, carrier: N, extra: N, slabDepth: N): N {
     // Haze and banks already colour the scene. Only directional illumination is added to them.
     const radiance = this.sky.mul(extra).add(this.carrierSky.mul(carrier)).toVar()
-    If(dot(this.sunlight, this.sunlight).greaterThan(0), () => {
+    If(dot(this.sunlight, this.sunlight).greaterThan(0).and(extra.add(carrier).greaterThan(1e-7)), () => {
       const visibility = float(1).toVar()
       const shade = this.inputs.source.terrainShade
       if (shade) {

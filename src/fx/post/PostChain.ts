@@ -79,7 +79,7 @@ import { seaShieldOpen } from '../../world/water/seaShield'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { FroxelFogNode } from './froxelFog'
-import { hasFreshFroxelLamps, setFroxelLampsActive } from './froxelLamps'
+import { hasFreshFroxelLamps, setFroxelLampsActive, setFroxelVolumeEnabled } from './froxelLamps'
 import { froxelGrid } from './froxelGrid'
 import { REFERENCE_HEIGHT, lensCoverNow, meniscusProfile, screenMedium, screenSurfacePx, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
@@ -1230,6 +1230,7 @@ export class PostChain {
     this.activeFroxelFog = froxelFog
     froxelFog?.restoreTargets()
     this.froxelBeams = beams
+    setFroxelVolumeEnabled(!!froxelFog && P.postFroxelLampGain.value > 0)
     setFroxelLampsActive(beams)
     this.u.cloudActive.value = Number(clouds)
     this.sun.setVolumetricCloudsActive?.(clouds)

@@ -53,9 +53,13 @@ export function froxelLampsNow(): { lamps: readonly FroxelLamp[]; count: number 
   return { lamps, count: fresh ? count : 0 }
 }
 
-const state = { active: 0 }
+const state = { active: 0, volumeEnabled: false }
 /** Set by the volume each frame it draws the beams, and to 0 when it stops. */
 export function setFroxelLampsActive(on: boolean): void { state.active = on ? 1 : 0 }
+/** Whether the active post graph has a live froxel volume consuming headlight lamps. */
+export function setFroxelVolumeEnabled(on: boolean): void { state.volumeEnabled = on }
+/** True when the post graph's froxel volume handles headlight beams (simulated cones can be skipped). */
+export function isFroxelVolumeEnabled(): boolean { return state.volumeEnabled }
 /** Whether the froxel volume is actively drawing the lamps' beams (simulated cones are redundant). */
 export function isFroxelLampsActive(): boolean { return state.active > 0 }
 /** 1 while the froxel volume is drawing the lamps' beams. */

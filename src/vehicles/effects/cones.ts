@@ -132,7 +132,7 @@ export const CONE_ORDER_BEYOND_WATER = CONE_ORDER - 32
 
 /** The cone batch: one instanced mesh for every vehicle's front lamps. */
 export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?: T.InstancedMesh): T.InstancedMesh {
-  const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending, fog: false })
+  const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true, blending: T.AdditiveBlending, fog: false })
   const depthTex = new GatedViewportDepthTexture()
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
   haze.bankMaps.push(m)

@@ -2,7 +2,7 @@ import { headlightLevel } from '../../world/headlightDaylight'
 import { underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness} from './headlights'
-import {beginFroxelLamps,isFroxelLampsActive} from '../../fx/post/froxelLamps'
+import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
@@ -371,7 +371,7 @@ class EffectWorld implements System {
     const terrain=this.terrain
     if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround)}
     const poolsOn=this.pools.drawn>0
-    const froxelBeams=conesOn && isFroxelLampsActive()
+    const froxelBeams=conesOn && isFroxelVolumeEnabled()
     if(froxelBeams){
       const gain=headlightCones.value*headlightBrightness.value
       const eye=this.game.camera.position

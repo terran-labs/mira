@@ -2255,9 +2255,10 @@ export class SeabedLife implements System {
     }
 
     // Kelp: a midrib with nodes, and float pods that glint as the fronds swing.
+    const kelpNodeU = uniform(new THREE.Vector2(5, 0))
     this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, p => veinGlow({
       color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: 5, scale: kelpGlowU.mul(0.7),
+      ribs: 1, nodes: kelpNodeU.x, chorus: kelpNodeU.y, scale: kelpGlowU.mul(0.7),
     }), true, true)
     // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
     const seaweedGlowU = uniform(new THREE.Vector2(4, 0))

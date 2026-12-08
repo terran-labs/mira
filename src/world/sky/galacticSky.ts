@@ -39,17 +39,22 @@ const lerp = (a: number, b: number, f: number) => a + (b - a) * f
 const fraction = (x: number) => x - Math.floor(x)
 
 // Eight lattice values with smooth trilinear interpolation. Hash four XY corners at once.
-function lattice4(n: Node<'vec4'>) {
-  const p = fract(n.mul(.1031)).toVar()
-  const q = p.mul(p.add(33.33)).toVar()
-  return fract(q.mul(q.add(q)))
-}
-function noise3(p: V): N {
+const galacticNoise3Fn: any = Fn(([p]: [V]) => {
   const i = floor(p).toVar(), f = fract(p).toVar()
   const u = f.mul(f).mul(vec3(3).sub(f.mul(2))).toVar()
   const key = vec4(0, 1, 57, 58).add(dot(i, vec3(1, 57, 113))).toVar()
-  const z = mix(lattice4(key), lattice4(key.add(113)), u.z).toVar()
+  const p0 = fract(key.mul(.1031)).toVar(), q0 = p0.mul(p0.add(33.33)).toVar(), l0 = fract(q0.mul(q0.add(q0)))
+  const p1 = fract(key.add(113).mul(.1031)).toVar(), q1 = p1.mul(p1.add(33.33)).toVar(), l1 = fract(q1.mul(q1.add(q1)))
+  const z = mix(l0, l1, u.z).toVar()
   return mix(mix(z.x, z.y, u.x), mix(z.z, z.w, u.x), u.y)
+}).setLayout({
+  name: 'galacticNoise3',
+  type: 'float',
+  inputs: [{ name: 'pPos', type: 'vec3' }],
+})
+
+function noise3(p: V): N {
+  return galacticNoise3Fn(p)
 }
 
 function noiseCpu(x: number, y: number, z: number): number {
@@ -120,50 +125,74 @@ export function sampleHero(direction: RGB, radius: number, pixelAngle: number, s
   return gain * peak * heroProfile(distance, radius, pixelAngle, size, peak * gain, clarity, h[1]) / Math.max(.001, exposure)
 }
 
-// Separate hash components drive occupancy, magnitude and spectral type.
-function starHash(cell: V): V {
-  const p = fract(cell.mul(vec3(.1031, .1030, .0973))).toVar()
-  const q = p.add(dot(p, p.yxz.add(33.33))).toVar()
-  return fract(q.xxy.add(q.yxx).mul(q.zyx))
-}
-function layer(tier: Tier, i: GalacticSkyInputs, mask: N, clarity: N): V {
-  const sp = i.skyDir.mul(CELLS[tier]).toVar(), h = starHash(floor(sp)).toVar()
+// Single-level WGSL function shared across all three star tiers (0, 1, 2).
+const galacticStarLayerFn: any = Fn(([tierF, cells, radScale, skyDir, pixelAngle, starSize, radiusU, twinkleU, gainU, milkyWayU, boostU, mask, clarity, tNow]: [N, N, N, V, N, N, N, N, N, N, N, N, N, N]) => {
+  const sp = skyDir.mul(cells).toVar()
+  const hp = fract(floor(sp).mul(vec3(.1031, .1030, .0973))).toVar()
+  const hq = hp.add(dot(hp, hp.yxz.add(33.33))).toVar()
+  const h = fract(hq.xxy.add(hq.yxx).mul(hq.zyx)).toVar()
   const light = vec3(0).toVar()
-  const chance = tier === 0 ? float(.04) : tier === 1 ? mask.mul(.15).add(.07) : mask.mul(.29)
+  const chance = float(0).toVar()
+  If(tierF.lessThan(0.5), () => { chance.assign(0.04) })
+    .ElseIf(tierF.lessThan(1.5), () => { chance.assign(mask.mul(.15).add(.07)) })
+    .Else(() => { chance.assign(mask.mul(.29)) })
   If(h.x.greaterThan(float(1).sub(chance)), () => {
     const offset = fract(sp).sub(.5).sub(h.sub(.5).mul(.16)).toVar()
     const dist2 = dot(offset, offset).toVar()
-    // Keep the brightest atmospheric pinpoints resolved at normal desktop render scale.
-    const baseRadius = i.radius.mul(RADIUS[tier])
-    const intrinsic = (tier === 0
-      ? baseRadius.mul(float(1).add(float(1).sub(clarity).mul(.55).mul(smoothstep(.90, .98, h.y))))
-      : baseRadius).toVar()
-    const wanted = max(intrinsic, i.pixelAngle.mul(CELLS[tier] * .5).mul(i.starSize)).toVar()
+    const baseRadius = radiusU.mul(radScale).toVar()
+    const intrinsic = float(baseRadius).toVar()
+    If(tierF.lessThan(0.5), () => {
+      intrinsic.assign(baseRadius.mul(float(1).add(float(1).sub(clarity).mul(.55).mul(smoothstep(.90, .98, h.y)))))
+    })
+    const wanted = max(intrinsic, pixelAngle.mul(cells.mul(.5)).mul(starSize)).toVar()
     const width = min(wanted, MAX_RADIUS).toVar()
-    const outer = tier === 0 ? min(MAX_RADIUS, width.mul(1.55)).toVar() : width
+    const outer = float(width).toVar()
+    If(tierF.lessThan(0.5), () => { outer.assign(min(MAX_RADIUS, width.mul(1.55))) })
     If(dist2.lessThan(outer.mul(outer)), () => {
       const d = dist2.sqrt().toVar(), core = float(1).sub(smoothstep(0, width, d)).toVar()
-      const mag = h.y, mag3 = mag.mul(mag).mul(mag)
-      const peak = tier === 0
-        ? mix(mag3.mul(.54).add(.10).add(smoothstep(.9, .98, mag).mul(1.90)), mag3.mul(1.3).add(.12).add(smoothstep(.9, .98, mag).mul(2.9)).mul(i.boost).div(2.2), clarity).toVar()
-        : tier === 1 ? mix(.32, 1.2, clarity).mul(mag3.mul(.8).add(.2)) : float(.46).mul(mask)
+      const mag = h.y, mag3 = mag.mul(mag).mul(mag).toVar()
+      const peak = float(0).toVar()
       const profile = float(core).toVar()
-      if (tier === 0) {
+      If(tierF.lessThan(0.5), () => {
+        peak.assign(mix(mag3.mul(.54).add(.10).add(smoothstep(.9, .98, mag).mul(1.90)), mag3.mul(1.3).add(.12).add(smoothstep(.9, .98, mag).mul(2.9)).mul(boostU).div(2.2), clarity))
         const halo = float(1).sub(smoothstep(0, outer, d)).toVar()
-        profile.addAssign(halo.mul(halo).mul(float(1).sub(core)).mul(.045).mul(smoothstep(.65, 1, clarity)).mul(smoothstep(HERO_CUTOFF, 4.2, peak.mul(i.gain))))
-      }
+        profile.addAssign(halo.mul(halo).mul(float(1).sub(core)).mul(.045).mul(smoothstep(.65, 1, clarity)).mul(smoothstep(HERO_CUTOFF, 4.2, peak.mul(gainU))))
+      }).ElseIf(tierF.lessThan(1.5), () => {
+        peak.assign(mix(.32, 1.2, clarity).mul(mag3.mul(.8).add(.2)))
+      }).Else(() => {
+        peak.assign(float(.46).mul(mask))
+      })
       const warm = mix(vec3(...AMBER), vec3(...GOLD), smoothstep(0, .36, h.z))
       const pale = mix(warm, vec3(...WHITE), smoothstep(.36, .72, h.z))
       const colour = mix(pale, vec3(...BLUE), smoothstep(.72, 1, h.z)).toVar()
       const spectral = mix(vec3(1), colour.div(dot(colour, vec3(...LUMA))), mix(.40, 1, clarity))
-      const twinkle = float(1).sub(i.twinkle.mul(sin(time.mul(h.z.mul(1.4).add(.6)).add(h.y.mul(6.2832))).mul(.5).add(.5)))
+      const twinkle = float(1).sub(twinkleU.mul(sin(tNow.mul(h.z.mul(1.4).add(.6)).add(h.y.mul(6.2832))).mul(.5).add(.5)))
       const spread = intrinsic.div(wanted).toVar()
-      // The ordinary main field survives at zero band strength. Fade the extra plane population.
-      const population = tier === 1 ? mix(min(i.milkyWay, 1), 1, h.x.greaterThan(.93).toFloat()) : float(1)
+      const population = float(1).toVar()
+      If(tierF.greaterThan(0.5).and(tierF.lessThan(1.5)), () => {
+        population.assign(mix(min(milkyWayU, 1), 1, h.x.greaterThan(.93).toFloat()))
+      })
       light.assign(spectral.mul(population).mul(peak).mul(profile).mul(spread.mul(spread)).mul(twinkle))
     })
   })
   return light
+}).setLayout({
+  name: 'galacticStarLayer',
+  type: 'vec3',
+  inputs: [
+    { name: 'pTier', type: 'float' }, { name: 'pCells', type: 'float' }, { name: 'pRadScale', type: 'float' },
+    { name: 'pSkyDir', type: 'vec3' }, { name: 'pPixelAng', type: 'float' }, { name: 'pStarSz', type: 'float' },
+    { name: 'pRadius', type: 'float' }, { name: 'pTwinkle', type: 'float' }, { name: 'pGain', type: 'float' },
+    { name: 'pMilky', type: 'float' }, { name: 'pBoost', type: 'float' }, { name: 'pMask', type: 'float' },
+    { name: 'pClarity', type: 'float' }, { name: 'pTime', type: 'float' },
+  ],
+})
+
+function layer(tier: Tier, i: GalacticSkyInputs, mask: N, clarity: N): V {
+  return galacticStarLayerFn(
+    float(tier), float(CELLS[tier]), float(RADIUS[tier]),
+    i.skyDir, i.pixelAngle, i.starSize, i.radius, i.twinkle, i.gain, i.milkyWay, i.boost, mask, clarity, time,
+  )
 }
 
 /** Scene-linear emission. The caller supplies the daytime/occlusion guard and atmospheric extinction. */

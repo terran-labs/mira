@@ -301,6 +301,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   'post.volumetricFog': [0, 0, 0, 0, 0, 0],
+  // Mobile froxel volume budget: 32 slices (64x36x32 = 73k cells) at Cinematic and 40 at Ultra,
+  // 3.4x lighter than Desktop's 48-slice atlas while keeping smooth volumetric headlight beams.
+  'post.froxelSlices': [0, 0, 0, 0, 32, 40],
   // Issue 445: a phone's High was carrying beta previews the desktop table places there, and its
   // Medium saved almost nothing over High, so a level drop bought no headroom for resolution.
   // Shafts in the planet's air: up to 12 texture reads a sky pixel. Cinematic and Ultra only.
