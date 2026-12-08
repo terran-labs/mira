@@ -92,7 +92,7 @@ interface DropLayerResult {
  */
 function dropLayer(
   q: N, scale: number, seedOffset: number, speedScale: number, sizeScale: number,
-  presenceMin: number, trailScale: number, t: N, frac: N, lava: N,
+  presenceMin: number, trailScale: number, t: N, frac: N, lava: N, clearBase: N, lavaSpeed: N,
 ): DropLayerResult {
   const p = q.mul(scale).toVar()
   const col = floor(p.x).toVar()
@@ -102,7 +102,7 @@ function dropLayer(
   // tau^1.5 acceleration without pow(0, ...) risk on Metal/GLSL compilers.
   const accel = tau.mul(tau.add(1e-4).sqrt())
   const stick = sin(t.mul(float(3.2).add(colSeed.mul(3.5))).add(colSeed.mul(6.283))).mul(0.07)
-  const slide = accel.mul(speedScale).mul(float(0.65).add(colSeed.mul(0.7))).mul(mix(float(1), float(0.42), lava)).add(stick)
+  const slide = accel.mul(speedScale).mul(float(0.65).add(colSeed.mul(0.7))).mul(lavaSpeed).add(stick)
   const sy = p.y.add(slide).toVar()
   const row = floor(sy).toVar()
   const cell = vec2(col, row).add(seedOffset).toVar()
@@ -115,7 +115,7 @@ function dropLayer(
     const hC = hash21(cell.add(vec2(31.1, 53.9))).toVar()
     const hD = hash21(cell.add(vec2(71.7, 13.3)))
 
-    const clearFront = float(0.62).sub(hermite(frac, 0.10, 1 / 0.86).mul(1.26)).add(sin(q.x.mul(5.5).add(hB.mul(6.283))).mul(0.08))
+    const clearFront = clearBase.add(sin(q.x.mul(5.5).add(hB.mul(6.283))).mul(0.08))
     const topClear = invHermite(q.y.sub(clearFront), 0, 1 / 0.36)
     const fade = topClear.mul(invHermite(frac.add(hB.mul(0.22)).min(1), 0.55, 1 / 0.45)).toVar()
     If(fade.greaterThan(0.001), () => {
@@ -139,7 +139,8 @@ function dropLayer(
         const bf = bVal.mul(fade).toVar()
         body.assign(bf)
         rim.assign(rVal.mul(fade))
-        If(bVal.greaterThan(0.001), () => {
+        // Lava droplets only use body, rim, and trail; skip all 3 water-bead highlight sqrts on lava.
+        If(bVal.greaterThan(0.001).and(lava.lessThan(0.5)), () => {
           const nx = lx.mul(invRad).toVar(), ny = ly.mul(invRad).toVar()
           // Guard each highlight/caustic sqrt behind its exact squared support radius.
           If(ny.greaterThan(-0.1), () => {
@@ -309,9 +310,11 @@ export class Waterline {
             })
 
             // Multi-scale organic droplets: sparser, crystal-clear centers, bright refractive highlights.
-            const large = dropLayer(q, 4.6, 3.7, 0.95, 1.0, 0.72, 1.0, t, frac, this.lava)
-            const medium = dropLayer(q.add(vec2(0.19, 0.07)), 9.2, 19.1, 0.58, 0.86, 0.68, 0.65, t, frac, this.lava)
-            const fine = dropLayer(q.add(vec2(0.41, 0.23)), 18.0, 47.3, 0.14, 0.66, 0.76, 0.0, t, frac, this.lava)
+            const clearBase = float(0.62).sub(hermite(frac, 0.10, 1 / 0.86).mul(1.26)).toVar()
+            const lavaSpeed = mix(float(1), float(0.42), this.lava).toVar()
+            const large = dropLayer(q, 4.6, 3.7, 0.95, 1.0, 0.72, 1.0, t, frac, this.lava, clearBase, lavaSpeed)
+            const medium = dropLayer(q.add(vec2(0.19, 0.07)), 9.2, 19.1, 0.58, 0.86, 0.68, 0.65, t, frac, this.lava, clearBase, lavaSpeed)
+            const fine = dropLayer(q.add(vec2(0.41, 0.23)), 18.0, 47.3, 0.14, 0.66, 0.76, 0.0, t, frac, this.lava, clearBase, lavaSpeed)
 
             const totalBody = max(max(large.body, medium.body.mul(0.88)), fine.body.mul(0.75)).toVar()
             const totalRim = max(max(large.rim, medium.rim.mul(0.85)), fine.rim.mul(0.65)).toVar()
@@ -328,7 +331,10 @@ export class Waterline {
               const edgeA = max(totalRim.mul(0.28), totalTopShade.mul(0.15)).toVar()
               const glowA = max(totalCaustic.mul(0.38), totalSpec.mul(0.85)).toVar()
               const waterAlpha = max(max(veilA, edgeA), glowA).clamp(0, 0.92).toVar()
-              const edge = hermite(max(abs(s.x), abs(s.y)), 0.32, 1 / 0.56).toVar()
+              const edge = float(0).toVar()
+              If(waterAlpha.greaterThan(0.001).or(refracting.greaterThan(0.5).and(totalBody.greaterThan(0.001))), () => {
+                edge.assign(hermite(max(abs(s.x), abs(s.y)), 0.32, 1 / 0.56))
+              })
               If(waterAlpha.greaterThan(0.001), () => {
                 const veilCol = vec3(1.05, 1.15, 1.22)
                 const edgeCol = mix(this.tint.mul(0.85), vec3(0.55, 0.72, 0.82), 0.55)
