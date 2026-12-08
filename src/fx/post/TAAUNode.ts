@@ -96,7 +96,8 @@ export class TAAUNode extends Node {
     updateProjectionMatrix?(): void
     projectionMatrix: Matrix4
   }
-  private readonly renderScale: number
+  private renderScale: number
+  private readonly _isSubRes = uniform(0)
 
   private readonly _targets: [RenderTarget, RenderTarget]
   private _readIndex = 0
@@ -127,6 +128,7 @@ export class TAAUNode extends Node {
     this.velocityNode = velocityNode
     this.camera = camera as TAAUNode['camera']
     this.renderScale = Math.max(0.5, Math.min(1, renderScale))
+    this._isSubRes.value = this.renderScale < 0.999 ? 1 : 0
 
     const opts = {
       depthBuffer: false,
@@ -149,6 +151,18 @@ export class TAAUNode extends Node {
   }
 
   getTextureNode(): N { return this._textureNode }
+  getRenderScale(): number { return this.renderScale }
+  /**
+   * Update the internal scene render scale live without rebuilding shaders or resetting history.
+   * Because history stays at full output resolution, neighborhood variance clipping absorbs
+   * the scale change cleanly with zero single-frame flash.
+   */
+  setRenderScale(scale: number): void {
+    const next = Math.max(0.5, Math.min(1, scale))
+    if (Math.abs(next - this.renderScale) < 1e-4) return
+    this.renderScale = next
+    this._isSubRes.value = next < 0.999 ? 1 : 0
+  }
 
   /** Expose backing targets so PostChain's reuseStats and disposal account for them. */
   get _historyRenderTarget(): RenderTarget { return this._targets[0] }
@@ -326,7 +340,6 @@ export class TAAUNode extends Node {
     const useZeroToOneDepth = builder.renderer.coordinateSystem === WebGPUCoordinateSystem || builder.renderer.reversedDepthBuffer === true
     const resolve = Fn(() => {
       const uvNode = uv().toVar()
-      const isSubRes = this.renderScale < 0.999
       const makeLowCoord = () => {
         const lowSize: N = vec2(this.beautyNode.size()).toVar()
         const lowMax: N = lowSize.sub(vec2(1, 1)).toVar()
@@ -334,16 +347,14 @@ export class TAAUNode extends Node {
         const baseTexel: N = ivec2(basePos).toVar()
         return { lowMax, baseTexel, bx: baseTexel.x, by: baseTexel.y }
       }
-      const outerCoord = isSubRes ? null : makeLowCoord()
 
-      const currentRgb = max(
-        (isSubRes ? this.beautyNode.sample(uvNode).level(float(0)).rgb : this.beautyNode.load(outerCoord!.baseTexel).rgb),
-        vec3(0),
-      ).toVar()
+      // Single shader for all render scales (0.5..1.0): at 1.0x linear sampling at texel center
+      // matches point load, while sub-resolution scales bilinearly upsample without rebuilding.
+      const currentRgb = max(this.beautyNode.sample(uvNode).level(float(0)).rgb, vec3(0)).toVar()
       const blended = vec3(currentRgb).toVar()
       // Guard reprojection, 4-tap neighborhood loads, and Catmull-Rom history fetches behind _hasHistory.
       If(this._hasHistory.greaterThan(0.5), () => {
-        const { lowMax, baseTexel, bx, by } = outerCoord ?? makeLowCoord()
+        const { lowMax, baseTexel, bx, by } = makeLowCoord()
         const lowMaxI: N = ivec2(lowMax).toVar()
         const historyUv = vec2(uvNode).toVar()
         const validUv = float(1).toVar()
@@ -437,24 +448,19 @@ export class TAAUNode extends Node {
           // frames where historyUv === uvNode (exact output texel center, so Catmull-Rom weights collapse to
           // w1 = 1, w0 = w2 = w3 = 0), a single bilinear history tap matches 5-tap Catmull-Rom while cutting
           // 4 full-res fetches and 30 ALU ops per pixel.
-          let histRgb: N
-          if (this.renderScale < 0.999) {
-            const hOut = vec3(0).toVar()
-            const flatSigma = sigma.x.add(sigma.y).add(sigma.z)
-            // Zero-velocity pixels (player vehicle moving with camera, stationary frames) reproject to
-            // exact output texel centers where 5-tap Catmull-Rom collapses identically to 1-tap bilinear.
-            const needCatmull = this.velocityNode
-              ? velDotSq.greaterThan(1e-10).and(flatSigma.greaterThan(0.003))
-              : this._stationary.lessThan(0.5).and(velDotSq.greaterThan(1e-10)).and(flatSigma.greaterThan(0.003))
-            If(needCatmull, () => {
-              hOut.assign(sampleHistoryCatmullRom(historyUv))
-            }).Else(() => {
-              hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
-            })
-            histRgb = hOut
-          } else {
-            histRgb = max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)).toVar()
-          }
+          const hOut = vec3(0).toVar()
+          const flatSigma = sigma.x.add(sigma.y).add(sigma.z)
+          // Zero-velocity pixels (player vehicle moving with camera, stationary frames) and native 1.0x
+          // reproject to exact output texel centers where 5-tap Catmull-Rom collapses to 1-tap bilinear.
+          const needCatmull = this.velocityNode
+            ? this._isSubRes.greaterThan(0.5).and(velDotSq.greaterThan(1e-10)).and(flatSigma.greaterThan(0.003))
+            : this._isSubRes.greaterThan(0.5).and(this._stationary.lessThan(0.5)).and(velDotSq.greaterThan(1e-10)).and(flatSigma.greaterThan(0.003))
+          If(needCatmull, () => {
+            hOut.assign(sampleHistoryCatmullRom(historyUv))
+          }).Else(() => {
+            hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
+          })
+          const histRgb: N = hOut
           const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc).toVar()
           const clampedHistRgb = yCoCgToRgb(histYcc)
 

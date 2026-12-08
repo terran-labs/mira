@@ -652,6 +652,7 @@ export class PostChain {
     this.rememberPreset(level, spec.key, tier !== qualityTier)
     this.pruneStandby(level)
     const reusing = this.activateGraph(renderer, scene, camera, spec)
+    if (this.built) this.syncTaauScale(this.built, spec)
 
     const u = this.u
     const expVal = Math.max(1e-4, renderer.toneMappingExposure)
@@ -957,7 +958,7 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}@${taauScale}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
@@ -979,6 +980,18 @@ export class PostChain {
 
   private needsCoveredGlass(graph: Built, spec: GraphSpec): boolean {
     return this.preparesGlass() && !spec.debug && !graph.glass
+  }
+
+  /** Update TAAU internal scene render scale live without rebuilding shaders or post targets. */
+  private syncTaauScale(graph: Built, spec: GraphSpec): void {
+    const isTaau = spec.aaMode === 1 || spec.aaMode === 3
+    const liveScale = isTaau ? spec.taauScale : 1
+    if (Math.abs(graph.scenePass.getResolutionScale() - liveScale) > 1e-4) {
+      graph.scenePass.setResolutionScale(liveScale)
+    }
+    if (graph.temporalNode && typeof graph.temporalNode.setRenderScale === 'function') {
+      graph.temporalNode.setRenderScale(liveScale)
+    }
   }
 
   /** Return whether this frame is reactivating previously parked targets. */
@@ -1037,6 +1050,7 @@ export class PostChain {
       graph = this.build(renderer, scene, camera, spec)
     }
     if (!active) this.standby.delete(graph.key)
+    this.syncTaauScale(graph, spec)
     const perspective = camera as THREE.PerspectiveCamera
     const cameraView = graph.temporalNode ? {
       aspect: perspective.aspect,
@@ -1989,9 +2003,9 @@ export class PostChain {
         return out
       })()
       const glow: N = fastBloom(vec4(exposed, 1), u.bloom, u.bloomRadius, u.bloomThreshold)
-      // Quarter-res Dual-Kawase bloom on lite/upscaled tiers and 0.35x on native Cinematic/Ultra
-      // cuts 5 full render passes per frame (12 -> 7) while keeping lava and light halos smooth.
-      glow.setResolutionScale(tier === 'full' && (!isTaau || taauScale >= 0.999) ? 0.35 : 0.25)
+      // Quarter-res Dual-Kawase bloom on lite/base tiers and 0.35x on full Cinematic/Ultra
+      // cuts 5 full render passes per frame (12 -> 7) without depending on live taauScale.
+      glow.setResolutionScale(tier === 'full' ? 0.35 : 0.25)
       disposables.push(glow)
       const glowTex: N = glow.getTextureNode()
       const addBloom = Fn(([inHdr]: [N]) => {

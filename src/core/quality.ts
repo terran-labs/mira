@@ -471,10 +471,10 @@ export function frameCapHz(): number { const hz = Number(frameCap.value); return
 export function frameCapMs(hz = frameCapHz()): number { return hz > 0 ? 1000 / hz * 0.9 : 0 }
 /**
  * The highest render scale the governor may climb to on its own, as a pixel ratio; the display's
- * own ratio still caps it. 1 on phones and tablets (on a Galaxy Z Fold8 the step from 1.0 to 1.25
- * added +56% pixels and +3 to 6 ms GPU, heating Chrome into thermal throttling), 2 on desktops.
+ * own ratio still caps it. 1.5 on phones and tablets (thermal-safe climbing holds phones at <= 1
+ * once warm at thermalHoldAt, while cool fillrate-rich GPUs can climb to 1.25 or 1.5), 2 on desktops.
  */
-export function defaultMaxPixelRatio(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 2 : 1 }
+export function defaultMaxPixelRatio(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 2 : 1.5 }
 export const maxPixelRatio = defineParam({ id: 'gfx.maxPixelRatio', label: 'Highest automatic render scale (pixel ratio)', group: 'Graphics', scope: 'client', default: defaultMaxPixelRatio(), min: 0.6, max: 3, step: 0.05 })
 export const MAX_RATIO_KEY = 'mira.graphics.maxPixelRatio'
 /**
@@ -498,9 +498,24 @@ export type RungKind = 'post' | 'resolution' | 'terrain'
 /**
  * Effective render settings at one rung. pixelRatio already includes the display cap. `post`
  * is the post-effects budget: 1 full, 0 faded out, always 0 when no post chain is active.
+ * `taauScale` is set when live dynamic TAAU scaling is active, sliding internal scene scale
+ * before shrinking output pixelRatio.
  * Shading, particles and shadows are the level's values, repeated here for diagnostics.
  */
-export interface RungSettings { kind: RungKind | 'base'; pixelRatio: number; vehicleShading: number; particles: number; shadows: number; post: number; terrainRadius?: number }
+export interface RungSettings { kind: RungKind | 'base'; pixelRatio: number; vehicleShading: number; particles: number; shadows: number; post: number; terrainRadius?: number; taauScale?: number }
+/**
+ * Dynamic TAAU internal scene render scale shed steps, richest first. Kept at or above
+ * TAAU_SCALE_FLOOR so temporal reconstruction stays sharp; below this the governor falls
+ * back to pixelRatio.
+ */
+export const TAAU_SCALE_LADDER = [0.85, 0.75, 0.65] as const
+export const TAAU_SCALE_FLOOR = 0.65
+/** The preset's starting TAAU internal render scale for a level and profile. */
+export function presetTaauScale(level: QualityLevel, profile: QualityProfile = resolvedQualityProfile()): number {
+  const cell = presetCell('post.taauScale', level, profile) ?? PRESET_TABLE['post.taauScale'][level]
+  const raw = cell === D ? Number(params.get('post.taauScale')?.def.default ?? 0.75) : Number(cell)
+  return Math.max(0.5, Math.min(1, Math.round((Number.isFinite(raw) ? raw : 0.75) * 20) / 20))
+}
 /**
  * The resolution axis, as pixel ratios from the richest down, the same for every level: the
  * governor climbs and sheds along it when render resolution is Auto. Its top is the display's
@@ -641,8 +656,8 @@ function snapInterval(ms: number): number {
   return ms
 }
 
-function sameSettings(a: RungSettings, b: RungSettings) { return a.pixelRatio === b.pixelRatio && a.post === b.post && a.terrainRadius === b.terrainRadius }
-function notAbove(a: RungSettings, b: RungSettings) { return a.pixelRatio <= b.pixelRatio && a.post <= b.post && (a.terrainRadius ?? 0) <= (b.terrainRadius ?? Infinity) }
+function sameSettings(a: RungSettings, b: RungSettings) { return a.pixelRatio === b.pixelRatio && a.post === b.post && a.terrainRadius === b.terrainRadius && a.taauScale === b.taauScale }
+function notAbove(a: RungSettings, b: RungSettings) { return a.pixelRatio <= b.pixelRatio && a.post <= b.post && (a.terrainRadius ?? 0) <= (b.terrainRadius ?? Infinity) && (a.taauScale ?? 0) <= (b.taauScale ?? Infinity) }
 
 /**
  * Automatic rungs for one level on this display, richest first. The level's own ratio is the
@@ -668,38 +683,57 @@ export function startRatio(level: QualityLevel, devicePixelRatio = 1, resolution
   const top = topRatio(devicePixelRatio, resolution, maxRatio)
   return renderResolution(resolution) === null ? Math.min(top, levelsForProfile(profile)[level].pixelRatio) : top
 }
-export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActive = false, resolution: number | null = null, maxRatio = maxPixelRatio.value, terrainAuto = false, profile: QualityProfile = resolvedQualityProfile()): RungSettings[] {
+export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActive = false, resolution: number | null = null, maxRatio = maxPixelRatio.value, terrainAuto = false, profile: QualityProfile = resolvedQualityProfile(), taauAuto = false): RungSettings[] {
   const budget = levelsForProfile(profile)[level], top = topRatio(devicePixelRatio, resolution, maxRatio), start = startRatio(level, devicePixelRatio, resolution, maxRatio, profile)
   const baseRadius = Number(presetCell('terrain.lodRadius', level, profile) ?? PRESET_TABLE['terrain.lodRadius'][level])
   // A pinned level can still earn the next prebuilt terrain radius on sustained headroom.
   let terrainRadius = terrainAuto ? TERRAIN_LOD_RADII.find(radius => radius > baseRadius) ?? baseRadius : undefined
-  const at = (pixelRatio: number, post: number, kind: RungKind | 'base'): RungSettings => ({ kind, pixelRatio, vehicleShading: budget.shading, particles: budget.particles, shadows: budget.shadows, post, terrainRadius })
+  const dynamicTaau = taauAuto && renderResolution(resolution) === null
+  const baseTaau = dynamicTaau ? presetTaauScale(level, profile) : undefined
+  const taauStepsDown: number[] = []
+  if (baseTaau !== undefined) {
+    let prev = baseTaau
+    for (const step of TAAU_SCALE_LADDER) {
+      if (step <= prev - 0.09 && step >= TAAU_SCALE_FLOOR - 1e-4) {
+        taauStepsDown.push(step)
+        prev = step
+      }
+    }
+  }
+  const minTaau = baseTaau !== undefined ? (taauStepsDown.at(-1) ?? Math.min(baseTaau, TAAU_SCALE_FLOOR)) : undefined
+  const at = (pixelRatio: number, post: number, kind: RungKind | 'base', taauScale = baseTaau): RungSettings => (
+    taauScale === undefined
+      ? { kind, pixelRatio, vehicleShading: budget.shading, particles: budget.particles, shadows: budget.shadows, post, terrainRadius }
+      : { kind, pixelRatio, vehicleShading: budget.shading, particles: budget.particles, shadows: budget.shadows, post, terrainRadius, taauScale }
+  )
   const ladder: RungSettings[] = []
   const push = (next: RungSettings) => { const last = ladder.at(-1); if (!last || !sameSettings(next, last)) ladder.push(next) }
-  // Above the level's start: the boost, resolution the governor earned with headroom, the post budget untouched.
-  if (top > start + 1e-9) push(at(top, postActive ? 1 : 0, 'resolution'))
-  for (const step of RESOLUTION_LADDER) if (step < top - 1e-9 && step > start + 1e-9) push(at(step, postActive ? 1 : 0, 'resolution'))
+  // Above the level's start: climb output pixelRatio up to top (sharper TAAU output canvas)
+  // before climbing to the next quality level.
+  if (top > start + 1e-9) push(at(top, postActive ? 1 : 0, 'resolution', baseTaau))
+  for (const step of RESOLUTION_LADDER) if (step < top - 1e-9 && step > start + 1e-9) push(at(step, postActive ? 1 : 0, 'resolution', baseTaau))
   if (terrainRadius !== undefined && terrainRadius > baseRadius) {
-    push(at(start, postActive ? 1 : 0, 'terrain'))
+    push(at(start, postActive ? 1 : 0, 'terrain', baseTaau))
     terrainRadius = baseRadius
   }
-  // The level's start, then the post budget fades, then resolution falls below the start.
-  push(at(start, postActive ? 1 : 0, 'base'))
-  push(at(start, 0, 'post'))
+  // The level's start, then the post budget fades, then dynamic TAAU scale slides down before pixelRatio.
+  push(at(start, postActive ? 1 : 0, 'base', baseTaau))
+  push(at(start, 0, 'post', baseTaau))
+  for (const step of taauStepsDown) push(at(start, 0, 'resolution', step))
   // Keep the display scale steady while easing the prebuilt terrain rings one step at a time.
   if (terrainRadius !== undefined) {
     for (let i = TERRAIN_LOD_RADII.length - 1; i >= 0; i--) {
       if (TERRAIN_LOD_RADII[i] >= terrainRadius) continue
       terrainRadius = TERRAIN_LOD_RADII[i]
-      push(at(start, 0, 'terrain'))
+      push(at(start, 0, 'terrain', minTaau))
     }
   }
   // A chosen render resolution is held: only Auto sheds along the axis, and never under the profile's floor.
   if (renderResolution(resolution) === null) {
     const floor = resolutionFloor(profile)
-    for (const step of RESOLUTION_LADDER) if (step < start - 1e-9 && step >= floor - 1e-9) push(at(step, 0, 'resolution'))
+    for (const step of RESOLUTION_LADDER) if (step < start - 1e-9 && step >= floor - 1e-9) push(at(step, 0, 'resolution', minTaau))
     // The floor itself, where the axis has no step on it.
-    if (floor < start - 1e-9 && (ladder.at(-1)?.pixelRatio ?? 0) > floor + 1e-9) push(at(floor, 0, 'resolution'))
+    if (floor < start - 1e-9 && (ladder.at(-1)?.pixelRatio ?? 0) > floor + 1e-9) push(at(floor, 0, 'resolution', minTaau))
   }
   return ladder
 }
@@ -725,6 +759,8 @@ export interface GovernorOptions {
   maxRatio?: number
   /** Terrain shares the resolution ladder when enabled and free of a manual distance pin. */
   terrainAuto?: boolean
+  /** TAAU internal render scale shares the resolution ladder when active and free of a manual pin. */
+  taauAuto?: boolean
 }
 
 /**
@@ -770,6 +806,7 @@ export class QualityGovernor {
   /** Highest automatic render scale, a pixel ratio (gfx.maxPixelRatio). */
   maxRatio: number
   private terrainAuto: boolean
+  private taauAuto: boolean
   /** Changes made by the governor itself, for diagnostics and oscillation tests. */
   changes = 0
   displayMs: number | null = null
@@ -803,6 +840,7 @@ export class QualityGovernor {
     this.frameCap = options.frameCap && options.frameCap > 0 ? options.frameCap : 0
     this.maxRatio = options.maxRatio ?? Number(maxPixelRatio.value)
     this.terrainAuto = options.terrainAuto ?? false
+    this.taauAuto = options.taauAuto ?? false
     this.ladder = this.ladderFor(this.level)
     this.rung = this.startRung()
   }
@@ -811,8 +849,11 @@ export class QualityGovernor {
     const ladder = level === this.level ? this.ladder : this.ladderFor(level)
     return ladder.findIndex(r => r.kind === 'base')
   }
-  /** True while the governor has climbed resolution above where the level starts. */
-  get boosted() { return this.settings.pixelRatio > this.ladder[this.startRung()].pixelRatio }
+  /** True while the governor has climbed resolution or TAAU scale above where the level starts. */
+  get boosted() {
+    const base = this.ladder[this.startRung()]
+    return this.settings.pixelRatio > base.pixelRatio || (this.settings.taauScale ?? 0) > (base.taauScale ?? 0)
+  }
   /** True while something is eased below where the level starts: the post budget or resolution. */
   get easing() { return this.rung > this.startRung() }
   /** The frame interval the cap allows, 0 for none. */
@@ -861,7 +902,10 @@ export class QualityGovernor {
     if (this.thermal < GOVERNOR.thermalDropAt || this.thermal <= before) return null
     const from = this.settings
     this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
-    this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level); this.rung = this.mapRung(from)
+    this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level)
+    // On a hot phone, also release any resolution boost above 1.0 so the lower level starts cool.
+    const mapped = this.mobile && this.resolution === null && from.pixelRatio > 1 ? { ...from, pixelRatio: 1 } : from
+    this.rung = this.mapRung(mapped)
     return this.change('thermal')
   }
   /**
@@ -929,7 +973,19 @@ export class QualityGovernor {
   }
   /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). */
   private get mobile() { return resolvedQualityProfile() === 'mobile' }
-  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.maxRatio, this.terrainAuto) }
+  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.maxRatio, this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
+  setTaauAuto(on: boolean, silent = false) {
+    if (this.taauAuto === on) return
+    const from = this.settings
+    this.taauAuto = on
+    this.ladder = this.ladderFor(this.level)
+    const base = this.ladder[this.startRung()]
+    this.rung = this.mapRung(on && from.pixelRatio <= base.pixelRatio ? { ...from, taauScale: base.taauScale } : from)
+    if (!silent) {
+      this.probe = null
+      this.change('manual', GOVERNOR.manualSettleMs)
+    }
+  }
   setTerrainAuto(on: boolean) {
     if (this.terrainAuto === on) return
     const from = this.settings
@@ -1020,7 +1076,16 @@ export class QualityGovernor {
   private climbTarget() {
     if (this.rung > 0) {
       const next = this.ladder[this.rung - 1]
-      if ((next.terrainRadius ?? 0) > (this.settings.terrainRadius ?? 0) && this.thermal >= GOVERNOR.thermalHoldAt) return null
+      if (this.thermal >= GOVERNOR.thermalHoldAt) {
+        if ((next.terrainRadius ?? 0) > (this.settings.terrainRadius ?? 0)) return null
+        // Thermal-safe mobile boost: once warm (thermalHoldAt), a phone may still recover
+        // shed rungs back to 1.0 / base TAAU scale, but never boosts above 1.0 or base TAAU.
+        if (this.mobile) {
+          const base = this.ladder[this.startRung()]
+          if (next.pixelRatio > 1 && next.pixelRatio > this.settings.pixelRatio) return null
+          if ((next.taauScale ?? 0) > (base?.taauScale ?? 1) && (next.taauScale ?? 0) > (this.settings.taauScale ?? 0)) return null
+        }
+      }
       return { level: this.level, rung: this.rung - 1, timing: this.timingOf(this.settings.kind) }
     }
     if (this.levelPinned || this.level >= this.ceiling || this.thermal >= GOVERNOR.thermalHoldAt) return null
@@ -1075,7 +1140,7 @@ export class QualityGovernor {
     if (slow && botStep && this.slowMs >= BOT_TIMING.shedMs && this.bots!.carried() > 0 && this.bots!.costly(target) && this.bots!.shed()) {
       this.slowMs = 0; this.settle = GOVERNOR.settleMs; this.botChanges++; return null
     }
-    // Climbing reverses it: the resolution comes back first, then the bots, then the effects.
+    // Climbing reverses it: the resolution and TAAU scale come back first, then the bots, then the effects.
     if (clean && this.bots !== null && this.ladder[this.rung]?.kind !== 'resolution' && this.cleanMs >= BOT_TIMING.climbMs && this.bots.carried() < this.bots.requested() && this.bots.climb()) {
       this.cleanMs = 0; this.settle = GOVERNOR.settleMs; this.botChanges++; return null
     }
@@ -1440,6 +1505,11 @@ export class QualityController implements QualitySource {
     else commit()
   }
   private handleManualPostChange(id: string, value: ParamValue) {
+    if (id === 'post.taauScale') {
+      this.governor.setTaauAuto(false)
+      this.publishQuality()
+      return
+    }
     const enabling = id !== 'post.on' && (typeof value === 'boolean' ? value : Number(value) > 0)
     const shedBlocked = enabling && this.governor.settings.post === 0
     const commit = () => {
@@ -1763,12 +1833,20 @@ export class QualityController implements QualitySource {
     }
     g.setTerrainAuto(adaptiveTerrainDetail.value && !!params.get('terrain.clipmap')?.value
       && this.overrides[autoTerrainDetail.def.id] !== false && !(terrainLodRadius.def.id in this.overrides))
+    const preset = presetFor(level)
+    const postOnVal = Boolean(this.overrides['post.on'] ?? preset['post.on'] ?? params.get('post.on')?.value)
+    const aaModeVal = Number(params.get('post.aaMode')?.value ?? 0)
+    const taauPresetVal = Boolean(params.get('post.taauPreset')?.value ?? true)
+    const levelEffects = budget.postTier === 'lite' || budget.postTier === 'full'
+    const taauActive = postOnVal && budget.postTier !== 'off' && (aaModeVal === 1 || aaModeVal === 3 || (aaModeVal === 0 && taauPresetVal && levelEffects))
+    g.setTaauAuto(taauActive && g.resolution === null && !('post.taauScale' in this.overrides), by === 'start')
     const s = g.settings
     this.appliedLevel = level
     if (qualityLevel.value !== level) this.write(qualityLevel.def.id, level)
     if (this.loading) storageWrite(this.session, LOAD_KEY, String(level))
     this.writePreset()
     if (s.terrainRadius !== undefined && s.terrainRadius !== terrainLodRadius.value) this.write(terrainLodRadius.def.id, s.terrainRadius)
+    if (s.taauScale !== undefined && Math.abs(s.taauScale - Number(params.get('post.taauScale')?.value ?? s.taauScale)) > 1e-4) this.write('post.taauScale', s.taauScale)
     if (this.deferPixelRatio) this.pendingPixelRatio = s.pixelRatio
     else this.renderer?.setPixelRatio(s.pixelRatio)
     if (this.terrain && (levelChanged || !this.terrainWritten)) { this.terrain.setRenderQuality?.({ level: legacyTier(level), quality: level, drawDistance: budget.drawDistance, detail: budget.detail, groundCover: budget.groundCover }); this.terrainWritten = true }
