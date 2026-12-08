@@ -168,7 +168,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
         up.assign(hermite(radial.y, -0.2, 1 / 1.2))
       })
       const rim = facing.mul(facing).mul(facing).mul(float(1).sub(up.mul(0.75))).toVar()
-      If(rim.greaterThan(0.0001), () => {
+      If(rim.greaterThan(0.0001).and(along.lessThan(0.985)), () => {
         const rootFade = float(1).toVar()
         // Outer 68% of cone (along >= CONE_ROOT) has rootFade == 1: skip Hermite.
         If(along.lessThan(CONE_ROOT), () => {
@@ -236,7 +236,10 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
                 // The haze here: height haze, plus the fog banks from the map at this place.
                 const height = float(0).toVar()
                 If(hasHeightHaze, () => {
-                  height.assign((haze.hazeD as N).mul(exp((positionWorld.y as N).sub(haze.sea).mul(haze.hazeInvH).negate())))
+                  const hArg = (positionWorld.y as N).sub(haze.sea).mul(haze.hazeInvH).toVar()
+                  If(hArg.lessThan(14), () => {
+                    height.assign((haze.hazeD as N).mul(exp(hArg.negate())))
+                  })
                 })
                 const bank = float(0).toVar()
                 If(hasBankHaze, () => {

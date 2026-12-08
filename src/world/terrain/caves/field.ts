@@ -11,16 +11,22 @@ import { hash2 } from '../noise'
 
 /** Smooth maximum (a rounded union of two solids): `k` is the rounding width in metres. */
 export function smoothMax(a: number, b: number, k: number): number {
-  if (k <= 0) return a > b ? a : b
-  const h = 0.5 + (0.5 * (a - b)) / k
-  if (h <= 0) return b
-  if (h >= 1) return a
-  return b + (a - b) * h + k * h * (1 - h)
+  const d = a - b
+  if (k <= 0) return d > 0 ? a : b
+  if (d <= -k) return b
+  if (d >= k) return a
+  const h = 0.5 + (0.5 * d) / k
+  return b + d * h + k * h * (1 - h)
 }
 
 /** Smooth minimum (a rounded cut of one solid by another): `k` is the rounding width in metres. */
 export function smoothMin(a: number, b: number, k: number): number {
-  return -smoothMax(-a, -b, k)
+  const d = b - a
+  if (k <= 0) return d > 0 ? a : b
+  if (d <= -k) return b
+  if (d >= k) return a
+  const h = 0.5 + (0.5 * d) / k
+  return b - d * h - k * h * (1 - h)
 }
 
 const INV_HALF_24 = 1 / 0x7fffff

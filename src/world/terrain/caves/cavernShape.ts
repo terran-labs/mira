@@ -283,11 +283,16 @@ export function rockFieldColumn(
   const s31 = s * 0.31, t31 = t * 0.31
   const s20 = s * 0.2, t20 = t * 0.2
 
+  const floorRelief = floor + 0.2
   let fi = start
   for (let j = 0; j < ny; j++, fi += stride) {
     const y = y0 + j * voxel
     const hill = ground - y
-    if (hill < -6) { out[fi] = hill; continue }
+    if (hill < -6) {
+      // y increases monotonically with j, so every remaining voxel above this height also has hill < -6.
+      for (; j < ny; j++, fi += stride) out[fi] = ground - (y0 + j * voxel)
+      break
+    }
     let tube: number
     if (y >= tubeBase) {
       const ey = (y - tubeBase) * invTubeH
@@ -302,8 +307,8 @@ export function rockFieldColumn(
     const under = tubeBase - y
     if (under > cavity) cavity = under
     if (cavity > 6 && hill > 6) { out[fi] = cavity < hill ? cavity : hill; continue }
-    const lift = smoothstep(0.2, 2.6, y - floor)
-    if (lift > 0 && cavity < 4.5 && cavity > -4.5) {
+    if (y > floorRelief && cavity < 4.5 && cavity > -4.5) {
+      const lift = smoothstep(0.2, 2.6, y - floor)
       cavity += lift * (1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3) + 0.3 * noise3(s31, y * 0.31, t31, c.seed + 977))
     }
     if (nearPillar) {
@@ -313,9 +318,11 @@ export function rockFieldColumn(
       const pillar = 1.9 + 2.6 * flare * flare + 0.5 * noise3(s20, y * 0.16, t20, c.seed + 311) - pr
       cavity = smoothMax(cavity, pillar, 2)
     }
-    const shell = 2.1 - Math.abs(tube)
-    let collar = shell < band ? shell : band
-    if (y < floorLow) collar = -4
+    let collar = -4
+    if (y >= floorLow) {
+      const shell = 2.1 - Math.abs(tube)
+      collar = shell < band ? shell : band
+    }
     const body = smoothMax(hill, collar, 3)
     out[fi] = smoothMin(body, cavity, 1.4)
   }
