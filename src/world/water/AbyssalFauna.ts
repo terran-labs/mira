@@ -921,49 +921,60 @@ export class AbyssalFauna {
       // Warmer and paler where the pulse is passing.
       const lit1 = hue.add(vJellyHue2.mul(0.5).add(0.1).sub(hue.mul(0.35)).mul(pulse.mul(0.6)))
 
+      const vJellyCS = vec2(close, seen.mul(tint.w)).toVarying('vJellyCS')
+      const vJellyBase = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).toVarying('vJellyBase')
       // Branch bell vs ribbon shading in the fragment stage so bell pixels skip tentacle sin()
-      // waves and ribbon pixels skip bell rim/canal/crown calculations.
+      // waves, ribbon pixels skip bell rim/canal/crown math, and faded jellies skip all fragment work.
       const jellyOut = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
-        If(isRibbon.lessThan(0.5), () => {
-          // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
-          // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
-          // flashes round the margin as it arrives there.
-          const toCam = cameraPosition.sub(positionWorld).toVar()
-          const invDist = inverseSqrt(toCam.dot(toCam).max(1e-8))
-          const graze = float(1).sub(attribute('normal', 'vec3').dot(toCam).abs().mul(invDist)).toVar(), rim = graze.mul(graze).toVar()
-          const canal = hermite(sin(part.y.mul(Math.PI * 16)).abs(), 0.78, 1 / 0.22).toVar()
-          const margin = hermite(along, 0.8, 1 / 0.2).toVar()
-          const crown = invHermite(along, 0, 1 / 0.45)
-          // The whole dome holds a little light, like a lantern's paper.
-          const p95 = pulse.mul(0.95).toVar()
-          const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(p95.add(0.06))).add(margin.mul(p95.add(0.16))).add(0.045))
-            .add(vJellyHue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
-          const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
-          out.assign(vec4(bellGlow, bellAlpha))
-        }).Else(() => {
-          // A ribbon slides from the first colour to the second toward its tip. The broad arms
-          // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
-          // each node lights as the pulse reaches it.
-          const tip = invHermite(along, 0.7, 1 / 0.3).toVar()
-          // smoothstep(0.5, 0.95, sin*0.5 + 0.5) === smoothstep(0.0, 0.9, sin)
-          const node = hermite(sin(along.mul(Math.PI * 14).add(part.y.mul(40))), 0, 1 / 0.9).toVar()
-          const ribLight = float(0).toVar()
-          // Each ribbon strip is purely an oral arm (root=0.24 -> isArm=1) or a tentacle (root=0.945 -> isArm=0).
-          If(vJellyFrontPath.w.greaterThan(0.5), () => {
-            const armLight = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.25).add(0.75).mul(pulse.mul(0.75).add(0.07))
-            ribLight.assign(armLight)
+        If(vJellyCS.y.greaterThan(0.001), () => {
+          If(isRibbon.lessThan(0.5), () => {
+            // The bell: a glassy film that thickens where the eye grazes it, eight canals down it and
+            // a margin, all faint at rest. The pulse lights the crown, runs down the canals and
+            // flashes round the margin as it arrives there.
+            const toCam = cameraPosition.sub(positionWorld).toVar()
+            const invDist = inverseSqrt(toCam.dot(toCam).max(1e-8))
+            const graze = float(1).sub(attribute('normal', 'vec3').dot(toCam).abs().mul(invDist)).toVar(), rim = graze.mul(graze).toVar()
+            const canal = hermite(sin(part.y.mul(Math.PI * 16)).abs(), 0.78, 1 / 0.22).toVar()
+            // Crown (along < 0.45) and margin (along > 0.8) never overlap: skip both Hermites across the mid-bell.
+            const margin = float(0).toVar()
+            const crown = float(0).toVar()
+            If(along.lessThan(0.45), () => {
+              crown.assign(invHermite(along, 0, 1 / 0.45))
+            }).ElseIf(along.greaterThan(0.8), () => {
+              margin.assign(hermite(along, 0.8, 1 / 0.2))
+            })
+            // The whole dome holds a little light, like a lantern's paper.
+            const p95 = pulse.mul(0.95).toVar()
+            const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(p95.add(0.06))).add(margin.mul(p95.add(0.16))).add(0.045))
+              .add(vJellyHue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
+            const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
+            out.assign(vec4(bellGlow, bellAlpha))
           }).Else(() => {
-            ribLight.assign(node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035))
+            // A ribbon slides from the first colour to the second toward its tip. The broad arms
+            // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
+            // each node lights as the pulse reaches it.
+            const tip = float(1).toVar()
+            If(along.greaterThan(0.7), () => { tip.assign(invHermite(along, 0.7, 1 / 0.3)) })
+            // smoothstep(0.5, 0.95, sin*0.5 + 0.5) === smoothstep(0.0, 0.9, sin)
+            const nodeSin = sin(along.mul(Math.PI * 14).add(part.y.mul(40))).toVar()
+            const node = float(0).toVar()
+            If(nodeSin.greaterThan(0), () => { node.assign(hermite(nodeSin, 0, 1 / 0.9)) })
+            const ribLight = float(0).toVar()
+            // Each ribbon strip is purely an oral arm (root=0.24 -> isArm=1) or a tentacle (root=0.945 -> isArm=0).
+            If(vJellyFrontPath.w.greaterThan(0.5), () => {
+              const armLight = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.25).add(0.75).mul(pulse.mul(0.75).add(0.07))
+              ribLight.assign(armLight)
+            }).Else(() => {
+              ribLight.assign(node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035))
+            })
+            const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(ribLight).mul(tip)
+            const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
+            out.assign(vec4(ribbonGlow, ribbonAlpha))
           })
-          const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(ribLight).mul(tip)
-          const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
-          out.assign(vec4(ribbonGlow, ribbonAlpha))
         })
         return out
       })().toVar()
-      const vJellyCS = vec2(close, seen.mul(tint.w)).toVarying('vJellyCS')
-      const vJellyBase = hue.mul(0.35).add(0.4).mul(lit).mul(0.5).mul(wet).toVarying('vJellyBase')
       const shine = jellyOut.xyz.mul(vJellyHueEmit.w).toVar()
       const film = jellyOut.w
       m.colorNode = vJellyBase.add(shine.min(1.1)).mul(vJellyCS.x)
