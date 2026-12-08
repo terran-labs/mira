@@ -405,15 +405,27 @@ export class SpringCaves implements System {
     this.group.visible = this.enabled
 
     const p = positionWorld
-    const camDist = positionView.length().toVar()
     const invHermite = (x: THREE.Node<'float'>, hi: number, invSpan: number): THREE.Node<'float'> => {
       const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
       return s.mul(s).mul(float(3).sub(s.mul(2)))
     }
-    const vCaveFade = vec2(
-      invHermite(camDist, 280, 1 / 130),
-      invHermite(camDist, 120, 1 / 60),
-    ).toVarying('vCaveFade')
+    const vCaveFade = Fn(() => {
+      const out = vec2(0, 0).toVar()
+      const d2 = positionView.dot(positionView).toVar()
+      If(d2.lessThan(78400), () => {
+        If(d2.lessThanEqual(3600), () => {
+          out.assign(vec2(1, 1))
+        }).Else(() => {
+          const camDist = d2.sqrt().toVar()
+          const wCoarse = float(1).toVar()
+          If(camDist.greaterThan(150), () => { wCoarse.assign(invHermite(camDist, 280, 1 / 130)) })
+          const wFine = float(0).toVar()
+          If(camDist.lessThan(120), () => { wFine.assign(invHermite(camDist, 120, 1 / 60)) })
+          out.assign(vec2(wCoarse, wFine))
+        })
+      })
+      return out
+    })().toVarying('vCaveFade')
     const grain = Fn(() => {
       const g = float(0.94).toVar()
       const wCoarse = vCaveFade.x.toVar()
