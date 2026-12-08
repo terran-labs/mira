@@ -1,6 +1,6 @@
 import type { Node } from 'three/webgpu'
 import { AdditiveBlending, Color, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, NormalBlending, PlaneGeometry, Scene, SpriteNodeMaterial, Vector2 } from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, float, floor, fract, mix, select, sin, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, float, floor, fract, mix, renderGroup, select, sin, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
 import { PARTICLE_SHARES, flameBody, flameHeight, flameTurbulence, particleBudget, windX, windZ } from './params'
@@ -27,8 +27,9 @@ export class Emitters implements System {
   private readonly vents: Vent[] = []
   private readonly materials = new Map<VentKind, VentMaterial>()
   private readonly meshes: Mesh<InstancedBufferGeometry, VentMaterial>[] = []
-  private readonly clock = uniform(0)
-  private readonly wind = uniform(new Vector2())
+  // Set once a frame in update and read by every vent draw: one write a pass, not one a draw.
+  private readonly clock = uniform(0).setGroup(renderGroup)
+  private readonly wind = uniform(new Vector2()).setGroup(renderGroup)
   private readonly tall = uniform(1)
   private readonly turbulence = uniform(1)
   private readonly body = uniform(0.85)

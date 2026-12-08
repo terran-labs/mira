@@ -85,6 +85,15 @@ export interface LavaOptions {
 }
 
 /**
+ * A lava material's uniform: every one is written once a frame or on a settings change by the
+ * material's own update, never per object, so it lives in the render group. One write a pass
+ * instead of one for each of the eight or nine clipmap rings sharing the material; the shared
+ * buffer is keyed by these very nodes (Bindings.getSharedBindGroup), so two lava materials
+ * never share values.
+ */
+const lavaUniform = ((value: unknown) => (uniform as (v: unknown) => { setGroup(g: typeof renderGroup): unknown })(value).setGroup(renderGroup)) as typeof uniform
+
+/**
  * Lava, alive. Unlit HDR colour, so it glows without lights and whatever the sun does.
  *
  *  - Open melt, creeping. Its temperature varies in broad slow regions folded by two nested
@@ -112,55 +121,55 @@ export interface LavaOptions {
 export function createLavaMaterial(options: LavaOptions | boolean = {}, legacyShoreline = false, legacyFar = false) {
   const o: LavaOptions = typeof options === 'boolean' ? { river: options, shoreline: legacyShoreline, far: legacyFar } : options
   const river = !!o.river
-  const clock = uniform(0), speed = uniform(0), scale = uniform(0), crust = uniform(0), glow = uniform(0)
+  const clock = lavaUniform(0), speed = lavaUniform(0), scale = lavaUniform(0), crust = lavaUniform(0), glow = lavaUniform(0)
   // 0..1: turns the glow down when the camera's exposure is turned up at night, so lava stays
   // orange instead of burning out to white, and drops cooled crust emission much further.
-  const dim = uniform(1), crustDim = uniform(1), crustGlowU = uniform(0.35), fissureGap = uniform(1.6)
+  const dim = lavaUniform(1), crustDim = lavaUniform(1), crustGlowU = lavaUniform(0.35), fissureGap = lavaUniform(1.6)
   /** The surface look (params.ts SURFACE_LOOKS), one uniform per number: a change builds nothing. */
   const lookKeys = ['flow', 'swirl', 'stretch', 'warmth', 'contrast', 'veins', 'veinWidth', 'cells', 'skin', 'skinDark', 'skinAtSinks', 'lap', 'margin', 'far'] as const
-  const lookUniform = (value: number) => uniform(value)
+  const lookUniform = (value: number) => lavaUniform(value)
   const look = Object.fromEntries(lookKeys.map((k) => [k, lookUniform(p.surfaceLook()[k])])) as Record<typeof lookKeys[number], ReturnType<typeof lookUniform>>
   /** The distant sea's pattern (lava.farTexture): 0 flat glow, 1 rifts, 2 convection, 3 veins; its size and strength. */
-  const macroStyle = uniform(0), macroScale = uniform(1), macroContrast = uniform(1)
+  const macroStyle = lavaUniform(0), macroScale = lavaUniform(1), macroContrast = lavaUniform(1)
   /** 1 at Medium quality and up: the domain warp and the bubbles. */
-  const detail = uniform(1)
-  const direction = uniform(new Vector2()), molten = uniform(new Color()), altitude = uniform(0)
+  const detail = lavaUniform(1)
+  const direction = lavaUniform(new Vector2()), molten = lavaUniform(new Color()), altitude = lavaUniform(0)
   /** The flow direction still lava creeps in, in world metres: what a river settles into. */
-  const stillDirection = uniform(new Vector2())
+  const stillDirection = lavaUniform(new Vector2())
   // Precomputed per-frame uniform reciprocals and HDR colour products (avoid per-pixel divs/muls across lava sea).
-  const invStretch = uniform(1), coordScale = uniform(0), flowMag = uniform(0)
-  const flowOffset = uniform(new Vector2()), stillFlowOffset = uniform(new Vector2())
-  const hotCol = uniform(new Vector3()), whiteCol = uniform(new Vector3()), amberCol = uniform(new Vector3())
-  const crustFloorCol = uniform(new Vector3()), crustEmberCol = uniform(new Vector3()), farCol = uniform(new Vector3())
-  const farBaseCol = uniform(new Vector3()), invFarWeight = uniform(1)
-  const farInvSize = uniform(1.6 / 150), farFlow = uniform(new Vector2()), farCover = uniform(0.35)
-  const farGold = uniform(new Vector3()), farCrustBase = uniform(new Vector3()), farUnderglow = uniform(new Vector3())
+  const invStretch = lavaUniform(1), coordScale = lavaUniform(0), flowMag = lavaUniform(0)
+  const flowOffset = lavaUniform(new Vector2()), stillFlowOffset = lavaUniform(new Vector2())
+  const hotCol = lavaUniform(new Vector3()), whiteCol = lavaUniform(new Vector3()), amberCol = lavaUniform(new Vector3())
+  const crustFloorCol = lavaUniform(new Vector3()), crustEmberCol = lavaUniform(new Vector3()), farCol = lavaUniform(new Vector3())
+  const farBaseCol = lavaUniform(new Vector3()), invFarWeight = lavaUniform(1)
+  const farInvSize = lavaUniform(1.6 / 150), farFlow = lavaUniform(new Vector2()), farCover = lavaUniform(0.35)
+  const farGold = lavaUniform(new Vector3()), farCrustBase = lavaUniform(new Vector3()), farUnderglow = lavaUniform(new Vector3())
   const bedMap = texture(NO_BED)
   /** (1 / tile size, half a texel, height the texture is relative to). */
-  const bedFrame = uniform(new Vector3(1 / 2048, 0, 0))
+  const bedFrame = lavaUniform(new Vector3(1 / 2048, 0, 0))
   const bedAt = (xz: Node<'vec2'>, vertex = false) => {
     const s = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5)))
     return (vertex ? s.level(float(0)) : s).r.add(bedFrame.z)
   }
   /** Active vehicles intersecting lava: (x, surfaceY, z, radius); radius 0 when unused. */
-  const contacts = Array.from({ length: LAVA_CONTACTS }, () => uniform(new Vector4(0, -1e6, 0, 0)))
+  const contacts = Array.from({ length: LAVA_CONTACTS }, () => lavaUniform(new Vector4(0, -1e6, 0, 0)))
   /** Each contact's wake: (back along its travel x, z in metres, motion 0..1, 1 / max(|w|^2, 1e-4)). */
-  const wakes = Array.from({ length: LAVA_CONTACTS }, () => uniform(new Vector4()))
+  const wakes = Array.from({ length: LAVA_CONTACTS }, () => lavaUniform(new Vector4()))
   // Which of the two contact looks runs, as uniforms: a vehicle stopping or starting, or the
   // preview toggling, changes a number and builds nothing. `haloOn` is the shipped collar;
   // `crackOn` is 1 only while the preview is on and some vehicle in lava is moving.
-  const haloOn = uniform(0), crackOn = uniform(0)
+  const haloOn = lavaUniform(0), crackOn = lavaUniform(0)
   let anyContact = false, anyMotion = false
-  const contactGlow = uniform(1), crackWiden = uniform(0), crackGlow = uniform(0)
+  const contactGlow = lavaUniform(1), crackWiden = lavaUniform(0), crackGlow = lavaUniform(0)
   // The bank (issue 401, lava.bankStyle; lavaBanks.ts BANK_LOOKS): (crust depth m, cover, warp,
   // fissure width), (fissure light, 1 while on, 0, 0) and the crust's colour in this light.
   // All uniforms: the shipped edge with the second at 0, and a change of look builds nothing.
-  const bankA = uniform(new Vector4()), bankB = uniform(new Vector4()), bankInv = uniform(new Vector4(1, 1, 1, 1)), bankCrustCol = uniform(new Vector3())
+  const bankA = lavaUniform(new Vector4()), bankB = lavaUniform(new Vector4()), bankInv = lavaUniform(new Vector4(1, 1, 1, 1)), bankCrustCol = lavaUniform(new Vector3())
   const bankLook: BankLook = bankLookNow()
   // Swell: (kx, kz, phase, amplitude) per component, precomputed wavelengths on CPU, and shoaling.
-  const swell = Array.from({ length: SWELL }, () => uniform(new Vector4()))
-  const swellLen = uniform(new Vector4(1000, 1000, 1000, 1000))
-  const invShoalDepth = uniform(1 / 1.6), shoalFloor = uniform(0.35), invShoalLip = uniform(1 / 0.3)
+  const swell = Array.from({ length: SWELL }, () => lavaUniform(new Vector4()))
+  const swellLen = lavaUniform(new Vector4(1000, 1000, 1000, 1000))
+  const invShoalDepth = lavaUniform(1 / 1.6), shoalFloor = lavaUniform(0.35), invShoalLip = lavaUniform(1 / 0.3)
   let source: WaveSource | null = null
   const shoal = (d: Node<'float'>) => Fn(() => {
     const out = float(0).toVar()
@@ -204,7 +213,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     material.positionNode = vec3(grid.local.x, swellAt(w, grid.fadeCell.mul(3), float(0.5).div(grid.fadeCell.max(1e-5)), altitude.sub(bedAt(w, true))), grid.local.y)
   } else {
     const spacingVec = new Vector2(9, 0.5 / 3)
-    const spacingParams = uniform(spacingVec).onObjectUpdate(({ object }) => {
+    const spacingParams = lavaUniform(spacingVec).onObjectUpdate(({ object }) => {
       const s = (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3
       return spacingVec.set(s * 3, 0.5 / Math.max(s, 1e-5))
     })
