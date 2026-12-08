@@ -662,7 +662,7 @@ export class AlienSkyMesh extends Mesh {
         const cheapRayLight = vec3(0.0).toVar() as N
         If(atmoOn, () => {
           const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
-          atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta)
+          atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta, this.mieParams as N)
           air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
           open.assign(float(1.0).sub(ray.ground))
           // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
@@ -865,20 +865,20 @@ export class AlienSkyMesh extends Mesh {
         })
         // In the sky's own frame, so the stars turn with the hour and the place (the identity with sky.orbitalTerminator off).
         const sp = (terminatorU.starFrame as N).mul(direction).mul(STAR_CELLS).toVar() as N
-        // Keep derivatives in uniform control flow (starsPossible is uniform); 1 sqrt instead of 2.
+        // Keep derivatives in uniform control flow (starsPossible is uniform); defer sqrt() to occupied star cells (7%).
         const spDx = dFdx(sp).toVar() as N, spDy = dFdy(sp).toVar() as N
-        const pixel = max(dot(spDx, spDx), dot(spDy, spDy)).sqrt().toVar() as N
+        const pixelSq = max(dot(spDx, spDx), dot(spDy, spDy)).toVar() as N
         // Wherever the planet is not in the way, below the level of the eye too; else above the old horizon band.
         const starsClear = select(terminatorOn, open, select(skyY.greaterThan(-0.05), 1.0, 0.0))
         If(skyNeed.and(starsHere.greaterThan(0.0)).and(starsClear.greaterThan(0.5)), () => {
           const cell = floor(sp)
           const h = hash3(cell).toVar()
-          // 93% of star cells are empty (present == 0): skip sqrt, smoothstep, and sin() twinkle on them.
+          // 93% of star cells are empty (present == 0): skip pixelSq.sqrt(), offset sqrt, smoothstep, and sin() twinkle on them.
           If(h.x.greaterThan(0.93), () => {
             const offset = fract(sp).sub(0.5).sub(h.sub(0.5).mul(STAR_JITTER)).toVar() as N
             const offsetSq = dot(offset, offset).toVar() as N
             const footprint = this.starSize
-            const wanted = max(this.starCellRadius, pixel.mul(footprint).mul(0.5)).toVar()
+            const wanted = max(this.starCellRadius, pixelSq.sqrt().mul(footprint).mul(0.5)).toVar()
             const radius = min(wanted, STAR_MAX_RADIUS).toVar()
             // ~70% of occupied star cells lie outside the star disc (offsetSq >= radius^2): skip sqrt/sin/smoothstep.
             If(offsetSq.lessThan(radius.mul(radius)), () => {

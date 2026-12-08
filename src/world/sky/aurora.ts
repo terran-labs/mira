@@ -181,7 +181,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
             band.assign(mix(below, above, hermite(d, -0.01, 50.0)))
           })
           // Skip 2 gradient noises and breathe sin() across sky pixels outside the low aurora arc.
-          If(band.greaterThan(0.001).and(toward.greaterThan(0.05)), () => {
+          If(band.greaterThan(0.001), () => {
             const rays = noise(vec2(round.mul(16.0).add(offset.y), t.mul(0.11))).mul(0.2).add(0.8)
             const stretch = noise(vec2(round.mul(2.9).add(offset.y.mul(0.5)), t.mul(0.025))).mul(0.3).add(0.75)
             const reach = float(1.0).toVar()

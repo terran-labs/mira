@@ -8,7 +8,7 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, renderGroup, select, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 
 type N = any // TSL node
@@ -111,7 +111,7 @@ export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
  * the air it crossed and whether it ends on the planet into `out` (vars the caller declared).
  * Call inside a shader function, under `If(atmoOn)`.
  */
-export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N): void {
+export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N, mieParams?: N): void {
   const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
   const top = atmoU.derived.x as N, rc = atmoU.derived.y as N
   const mu = direction.y as N
@@ -120,22 +120,40 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
   const discGround = R.sub(rs).mul(R.add(rs)).toVar() as N
   const ground = mu.lessThan(0.0).and(discGround.greaterThan(0.0))
   out.ground.assign(select(ground, 1.0, 0.0))
+  // Uniform guard skips the entire 8-12 step atmosphere raymarch on airless worlds (planetAir == 0).
   const discTop = top.sub(rs).mul(top.add(rs)).toVar() as N
-  If(discTop.greaterThan(0.0), () => {
+  If(atmoU.extra.w.greaterThan(1e-6).and(discTop.greaterThan(0.0)), () => {
     const b = rc.mul(mu).toVar() as N
     const rootTop = sqrt(discTop).toVar() as N
     const t0 = max(0.0, b.negate().sub(rootTop)).toVar() as N
     const t1 = rootTop.sub(b).toVar() as N
     If(ground, () => { t1.assign(min(t1, b.negate().sub(sqrt(max(discGround, 0.0))))) })
     If(t1.greaterThan(t0), () => {
+      const hasSunLight = atmoU.light.x.greaterThan(1e-6).toVar() as N
       const cosTheta = (cosThetaIn ?? dot(direction, sunDir).toVar()) as N
-      const c = cosTheta.mul(0.5).add(0.5).toVar() as N
-      const rPhase = float(0.05968310365946075).mul(float(1.0).add(c.mul(c))).toVar() as N
-      const g2 = g.mul(g).toVar() as N
-      const mDen = max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))
-      const invSqrtM = inverseSqrt(mDen).toVar() as N
-      const mPhase = float(0.07957747154594767).mul(float(1.0).sub(g2)).mul(invSqrtM).mul(invSqrtM).mul(invSqrtM).toVar() as N
+      const tauR = atmoU.tauR as N
+      const tauM = atmoU.tauM as N
+      const negTauR = tauR.negate().toVar() as N
+      const negTauM = tauM.negate().toVar() as N
+      const tauRPhase = vec3(0.0).toVar() as N
+      const tauMPhase = vec3(0.0).toVar() as N
+      const rcSunY = float(0.0).toVar() as N
+      const sunDotStep = float(0.0).toVar() as N
       const ds = t1.sub(t0).mul(invStepsU).toVar() as N
+      // Skip Rayleigh/Mie phase math on deep-night frames where sunScale == 0.
+      If(hasSunLight, () => {
+        const c = cosTheta.mul(0.5).add(0.5).toVar() as N
+        const rPhase = float(0.05968310365946075).mul(float(1.0).add(c.mul(c)))
+        const g2 = (mieParams ? mieParams.x : g.mul(g).toVar()) as N
+        const mieScale = (mieParams ? mieParams.y : float(0.07957747154594767).mul(float(1.0).sub(g2))) as N
+        const mDen = max(1e-6, float(1.0).sub(g.mul(2.0).mul(cosTheta)).add(g2))
+        const invSqrtM = inverseSqrt(mDen).toVar() as N
+        const mPhase = mieScale.mul(invSqrtM).mul(invSqrtM).mul(invSqrtM)
+        tauRPhase.assign(tauR.mul(rPhase))
+        tauMPhase.assign(tauM.mul(mPhase))
+        rcSunY.assign(rc.mul(sunDir.y))
+        sunDotStep.assign(ds.mul(cosTheta))
+      })
       // Use CPU-precomputed reciprocals and scale terms out of the 8-12 step sky march.
       const negInvHr = atmoU.derived2.x as N
       const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
@@ -146,18 +164,10 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const hLutScale = atmoU.derived2.y as N
       const rc2 = atmoU.derived.w as N
       const b2 = b.mul(2.0).toVar() as N
-      const rcSunY = rc.mul(sunDir.y).toVar() as N
-      const tauR = atmoU.tauR as N
-      const tauM = atmoU.tauM as N
-      const negTauR = tauR.negate().toVar() as N
-      const negTauM = tauM.negate().toVar() as N
-      const tauRPhase = tauR.mul(rPhase).toVar() as N
-      const tauMPhase = tauM.mul(mPhase).toVar() as N
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       const t = t0.add(ds.mul(0.5)).toVar() as N
       const sunDot = rcSunY.add(t.mul(cosTheta)).toVar() as N
-      const sunDotStep = ds.mul(cosTheta).toVar() as N
       Loop(ATMO_MAX_STEPS, ({ i }: N) => {
         If(float(i).greaterThanEqual(steps), () => { Break() })
         const q = t.mul(t.add(b2)).toVar() as N
@@ -171,26 +181,29 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
         const eR2 = eR.mul(eR).toVar() as N
         const eM = exactMieQuartic ? eR2.mul(eR2) : exp(h.mul(negInvHm))
         const dM = eM.mul(dsOverHm).toVar() as N
-        const sunCos = sunDot.mul(invPr)
-        const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
-        const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
-        const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
-        // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
-        // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
-        const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
-        If(stepSun.greaterThan(1e-4), () => {
-          const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
-          const ext = negTauR.mul(midR).add(negTauM.mul(midM)).toVar() as N
-          // Skip vec3 exp() on planet-shadowed / deep-night steps where all 3 channels attenuate below 1.2e-7.
-          If(max(ext.x, max(ext.y, ext.z)).greaterThan(-16), () => {
-            const gone = exp(ext)
-            light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(stepSun))
+        // Uniform guard skips 8-12 LUT fetches + vec3 exp() per sky pixel on deep-night frames (sunScale == 0).
+        If(hasSunLight, () => {
+          const sunCos = sunDot.mul(invPr)
+          const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+          const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+          const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
+          // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
+          // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
+          const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
+          If(stepSun.greaterThan(1e-4), () => {
+            const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
+            const ext = negTauR.mul(midR).add(negTauM.mul(midM)).toVar() as N
+            // Skip vec3 exp() on planet-shadowed / deep-night steps where all 3 channels attenuate below 1.2e-7.
+            If(max(ext.x, max(ext.y, ext.z)).greaterThan(-16), () => {
+              const gone = exp(ext)
+              light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(stepSun))
+            })
           })
+          sunDot.addAssign(sunDotStep)
         })
         colR.addAssign(dR)
         colM.addAssign(dM)
         t.addAssign(ds)
-        sunDot.addAssign(sunDotStep)
       })
       out.light.assign(light)
       out.through.assign(exp(negTauR.mul(colR).add(negTauM.mul(colM))))

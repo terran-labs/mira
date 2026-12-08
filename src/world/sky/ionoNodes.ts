@@ -106,7 +106,7 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
   If(gain.greaterThan(1e-4), () => {
     const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N
     const base = u.shell.x as N, top = u.shell.y as N, layers = u.shell.z as N
-    const rc = R.add(h0).toVar() as N, rIn = R.add(base).toVar() as N, rOut = R.add(top).toVar() as N
+    const rc = atmoU.derived.y as N, rIn = R.add(base).toVar() as N, rOut = R.add(top).toVar() as N
     const mu = direction.y as N
     const horizSq = dot(direction.xz, direction.xz).toVar() as N
     const invHoriz = inverseSqrt(max(horizSq, 1e-10)).toVar() as N
