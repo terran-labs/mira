@@ -31,7 +31,7 @@ export const OMEGA = { length: 5, width: 2.2, height: 2, stretch: 1.3, groundY: 
 export const OMEGA_SEAT: readonly [number, number, number] = [-0.45, -0.12, 0.22]
 export const OMEGA_WHEEL: readonly [number, number, number] = [-0.45, 0.2, -0.2]
 /** The first-person eye: ahead of the driver's snout, behind the screen. */
-export const OMEGA_EYE: readonly [number, number, number] = [-0.45, 0.62, -0.5]
+export const OMEGA_EYE: readonly [number, number, number] = [-0.45, 0.76, -0.62]
 
 /** The lightbar's letters, as rows of lit cells, top row first. */
 export const OMEGA_LETTERS: Readonly<Record<string, readonly string[]>> = {

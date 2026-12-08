@@ -205,8 +205,11 @@ export class Omega extends Vehicle {
     }
     this.ridePosition.position.set(...OMEGA_EYE)
     this.object.add(this.ridePosition)
-    // A cabin modelled to be sat in, and lamps that are faces of the body.
-    this.object.userData.cockpit = true
+    // A cabin modelled to be sat in: from the seat the ride camera keeps the bonnet, the dashboard, the wheel
+    // and the roof, and hides only the driver, whose head the eye would otherwise sit inside (ChaseCamera
+    // hideInRide). So the vehicle is not flagged `cockpit`, which would keep the driver too. Everyone else,
+    // and the chase view, still see the gecko. The lamps are faces of the body.
+    this.craft.driver.object.userData.hideInRide = true
     this.object.userData.ownLamps = true
     // Neptune Blue until whoever spawns it gives it its player's paint.
     this.setColors(OMEGA_COLOURS.paint, this.colors.accent)

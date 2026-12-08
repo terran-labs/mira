@@ -27,7 +27,8 @@ import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { LocalRescue } from '../../src/modes/Koth'
 import { BoundsGuard } from '../../src/modes/Tag'
 import { Omega } from '../../src/vehicles/omega/Omega'
-import { OMEGA_COLOURS } from '../../src/vehicles/omega/omegaBody'
+import { OMEGA_COLOURS, OMEGA_EYE } from '../../src/vehicles/omega/omegaBody'
+import { cockpitDistance, cockpitVolumeOf } from '../../src/world/water/vehicleCutout'
 import { BELT_LINKS, beltAt } from '../../src/vehicles/omega/omegaWheels'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { LAMP_POSES, lampPoseFor } from '../../src/vehicles/effects/lamps'
@@ -453,5 +454,73 @@ describe('the Omega\'s tracks', () => {
     const moving = Array.from(belt.instanceMatrix.array)
     expect(moving.every(Number.isFinite)).toBe(true)
     expect(moving.some((value, i) => Math.abs(value - parked[i]) > 1e-3)).toBe(true)
+  })
+})
+
+describe('the Omega from its driver\'s seat', () => {
+  /** Every vertex of what is shown under the truck, in the truck's frame. */
+  function shownPoints(v: Omega): THREE.Vector3[] {
+    v.object.updateMatrixWorld(true)
+    const inverse = v.object.matrixWorld.clone().invert(), out: THREE.Vector3[] = []
+    const walk = (o: THREE.Object3D) => {
+      if (!o.visible) return
+      if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh)) {
+        const p = o.geometry.attributes.position, m = new THREE.Matrix4().multiplyMatrices(inverse, o.matrixWorld)
+        for (let i = 0; i < p.count; i++) out.push(new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(m))
+      }
+      for (const child of o.children) walk(child)
+    }
+    walk(v.object)
+    return out
+  }
+
+  it('the ride view hides the driver and nothing else, so the eye is never inside the gecko', () => {
+    const { v } = truck(0)
+    // Not flagged as keeping every part: the ride camera then hides exactly what is tagged (ChaseCamera hideForRide).
+    expect(v.object.userData.cockpit).not.toBe(true)
+    const tagged: THREE.Object3D[] = []
+    v.object.traverse(o => { if (o.userData.hideInRide === true) tagged.push(o) })
+    expect(tagged).toEqual([v.craft.driver.object])
+    // With the driver away, nothing is within a quarter of a metre of the eye (PATTERN.md rule 3).
+    v.craft.driver.object.visible = false
+    const eye = new THREE.Vector3(...OMEGA_EYE)
+    expect(v.ridePosition.position.toArray()).toEqual([...OMEGA_EYE])
+    let nearest = Infinity
+    for (const p of shownPoints(v)) nearest = Math.min(nearest, p.distanceTo(eye))
+    expect(nearest).toBeGreaterThanOrEqual(0.25)
+  })
+
+  it('sees over the bonnet to the ground ahead, and straight up into the sky with the roof off', () => {
+    const { h, v, input } = truck(0)
+    v.craft.driver.object.visible = false
+    const eye = new THREE.Vector3(...OMEGA_EYE)
+    // Ahead of the screen and within the bonnet's width, nothing rises above a line 8 degrees below level.
+    let highest = -Infinity
+    for (const p of shownPoints(v)) if (p.z < v.craft.front + 1.4 && Math.abs(p.x) < 0.95) highest = Math.max(highest, Math.atan2(p.y - eye.y, eye.z - p.z))
+    expect(highest * 180 / Math.PI).toBeLessThan(-8)
+    // Roof on: a panel is overhead. Roof off: a line straight up from the eye meets nothing.
+    const overhead = () => {
+      v.object.updateMatrixWorld(true)
+      const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent))
+      const up = new THREE.Raycaster(eye.clone().applyMatrix4(v.object.matrixWorld), new THREE.Vector3(0, 1, 0).transformDirection(v.object.matrixWorld), 0, 3)
+      return up.intersectObject(v.object, true).filter(hit => shown(hit.object) && !(hit.object instanceof THREE.InstancedMesh)).length
+    }
+    v.update(0.02, 1)
+    expect(overhead()).toBeGreaterThan(0)
+    Object.assign(input.state, { special: true })
+    h.step(v, 150)
+    v.update(0.02, 1)
+    v.craft.driver.object.visible = false
+    expect(overhead()).toBe(0)
+  })
+
+  it('its cabin is the volume the water is cut from: the eye and the seats are in it, the bonnet, the bay and the sea beside it are not', () => {
+    const volume = cockpitVolumeOf('omega')!
+    expect(volume.radius).toBeLessThanOrEqual(Math.min(...volume.half))
+    const [x, y, z] = OMEGA_EYE
+    expect(cockpitDistance(x, y, z, volume)).toBeLessThan(0)
+    expect(cockpitDistance(x, y - 0.5, z, volume)).toBeLessThan(0)
+    expect(cockpitDistance(0.45, 0.2, 1.2, volume)).toBeLessThan(0)
+    for (const [px, py, pz] of [[0, 0.3, -1.6], [0, 0.3, 2.3], [1.3, 0.3, 0.5], [-1.3, 0.3, 0.5], [0, 1.2, 0.5], [0, -0.7, 0.5]]) expect(cockpitDistance(px, py, pz, volume), `${px}, ${py}, ${pz}`).toBeGreaterThan(0)
   })
 })
