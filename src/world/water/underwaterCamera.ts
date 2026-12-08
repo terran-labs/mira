@@ -12,6 +12,10 @@
  *   beyond the surface does that.
  * - crossing: the lens eases from its held height to the desired height over `duration`
  *   seconds along a smoothstep, never reversing and never faster than `maxSpeed`.
+ *   Both are measured against a still target. A target that is itself moving through the
+ *   surface (a hovercraft leaving the sea at 15 m/s, issue 456) takes the lens with it: its
+ *   own speed in the direction of the crossing is added to the limit, and the crossing
+ *   runs faster by that speed over `maxSpeed`. A still or bobbing target gets exactly the slow move.
  * - after a crossing, any remaining offset from the chase camera decays to exactly zero.
  */
 export interface LensOptions {
@@ -28,6 +32,8 @@ export interface LensOptions {
   /** Rate the held height relaxes after a passing crest, metres per second. */
   relax: number
 }
+/** The fastest a target is followed through the surface on its own speed, metres per second. */
+const RUN_MAX = 40
 export const lensDefaults: LensOptions = { band: .35, hold: .22, duration: 1, maxSpeed: 4, teleport: 6, relax: .25 }
 
 export interface LensState {
@@ -44,13 +50,15 @@ export interface LensState {
   offset: number
   /** Wave envelope: the held lens rides the recent highest (or lowest) surface, not each wave. */
   envelope: number
+  /** How far the desired height moved in the frame before this one, metres (signed). */
+  moved: number
 }
-export const newLensState = (): LensState => ({ side: 1, t: -1, from: 0, y: NaN, desired: NaN, offset: 0, envelope: NaN })
+export const newLensState = (): LensState => ({ side: 1, t: -1, from: 0, y: NaN, desired: NaN, offset: 0, envelope: NaN, moved: 0 })
 
 /** Reset to the chase camera's height on the side it is actually on. */
 export function resetLens(state: LensState, desired: number, surface: number, o: LensOptions = lensDefaults): number {
   state.side = desired >= surface ? 1 : -1
-  state.t = -1; state.offset = 0; state.desired = desired; state.envelope = surface
+  state.t = -1; state.offset = 0; state.desired = desired; state.envelope = surface; state.moved = 0
   state.y = state.side > 0 ? Math.max(desired, surface + o.hold) : Math.min(desired, surface - o.hold)
   state.offset = state.y - desired
   return state.y
@@ -62,9 +70,10 @@ export function resetLens(state: LensState, desired: number, surface: number, o:
  */
 export function stepLens(state: LensState, desired: number, surface: number, dt: number, o: LensOptions = lensDefaults): number {
   dt = dt < 0 ? 0 : dt > .25 ? .25 : dt
-  if (!Number.isFinite(surface)) { state.side = 1; state.t = -1; state.offset = 0; state.y = state.desired = desired; state.envelope = NaN; return desired }
+  if (!Number.isFinite(surface)) { state.side = 1; state.t = -1; state.offset = 0; state.y = state.desired = desired; state.envelope = NaN; state.moved = 0; return desired }
   if (!Number.isFinite(state.y) || !Number.isFinite(state.envelope) || Math.abs(desired - state.desired) > o.teleport) return resetLens(state, desired, surface, o)
-  state.desired = desired
+  const movedNow = desired - state.desired, movedBefore = state.moved
+  state.desired = desired; state.moved = movedNow
   // The envelope jumps to a crest on the held side at once and relaxes slowly afterwards,
   // so the held lens rides the swell instead of bobbing with every wave.
   const relax = o.relax * dt
@@ -81,10 +90,17 @@ export function stepLens(state: LensState, desired: number, surface: number, dt:
     // Settled -> start crossing, or target came back mid crossing -> ease back from here.
     state.side = state.side > 0 ? -1 : 1; state.t = 0; state.from = state.y - surface
   }
-  const previous = state.y, limit = o.maxSpeed * dt
+  // How far the target itself moved this frame the way the lens is going (up after a flip to above, down to below).
+  // The round of 8 December 2026 in a browser: a craft breaching at 15 m/s left its lens 5 m under it, held to 4 m/s.
+  // Sustained motion only: the lesser of this frame's and the last's, so one step of the target (a cut to another
+  // view) is not read as speed, and never more than RUN_MAX.
+  const now = state.side * movedNow, before = state.side * movedBefore, along = now < before ? now : before
+  const run = along > 0 ? (along < RUN_MAX * dt ? along : RUN_MAX * dt) : 0
+  const still = o.maxSpeed * dt
+  const previous = state.y, limit = still + run
   let y: number
   if (state.t >= 0) {
-    const nt = state.t + dt / o.duration
+    const nt = state.t + dt / o.duration * (still > 0 ? 1 + run / still : 1)
     state.t = nt > 1 ? 1 : nt
     const t = state.t
     const start = surface + state.from
@@ -104,7 +120,8 @@ export function stepLens(state: LensState, desired: number, surface: number, dt:
     let offset = state.offset
     if (offset !== 0) {
       const absOff = offset < 0 ? -offset : offset
-      const decay = absOff < limit ? absOff : limit
+      // Against the target, which the lens already moves with here: the still limit, not the target's pace again.
+      const decay = absOff < still ? absOff : still
       offset = offset > 0 ? offset - decay : offset + decay
       if (offset > -1e-4 && offset < 1e-4) offset = 0
       state.offset = offset
