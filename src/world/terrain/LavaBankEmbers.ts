@@ -134,8 +134,12 @@ export class LavaBankEmbers {
       // Nothing outside the inscribed circle: the corners cost a compare.
       If(d2.lessThan(0.25), () => {
         const d = d2.sqrt().mul(2).toVar()
-        const tc = clamp(d.mul(INV_EMBER_CORE), 0, 1).toVar()
-        const core = float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2))))
+        const core = float(0).toVar()
+        // Core vanishes past d = 0.22 (d2 = 0.0121): skip core Hermite on 95% of the ember halo.
+        If(d2.lessThan(0.0121), () => {
+          const tc = d.mul(INV_EMBER_CORE).toVar()
+          core.assign(float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2)))))
+        })
         const fade = float(1).sub(d).toVar()
         out.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
       })
@@ -146,14 +150,24 @@ export class LavaBankEmbers {
       const out = float(0).toVar()
       const q = (uv() as N).sub(0.5).mul(2).toVar()
       // A wide low envelope, soft on every side, with drifting noise inside it: gas, not a disc.
-      const tx = clamp(q.x.abs().sub(0.15).mul(INV_FUME_X), 0, 1).toVar()
-      const ty = clamp(q.y.abs().sub(0.1).mul(INV_FUME_Y), 0, 1).toVar()
-      const envelope = float(1).sub(tx.mul(tx).mul(float(3).sub(tx.mul(2)))).mul(float(1).sub(ty.mul(ty).mul(float(3).sub(ty.mul(2))))).toVar()
+      const ax = q.x.abs().toVar(), ay = q.y.abs().toVar()
+      const envX = float(1).toVar(), envY = float(1).toVar()
+      If(ax.greaterThan(0.15), () => {
+        const tx = clamp(ax.sub(0.15).mul(INV_FUME_X), 0, 1).toVar()
+        envX.assign(float(1).sub(tx.mul(tx).mul(float(3).sub(tx.mul(2)))))
+      })
+      If(ay.greaterThan(0.1), () => {
+        const ty = clamp(ay.sub(0.1).mul(INV_FUME_Y), 0, 1).toVar()
+        envY.assign(float(1).sub(ty.mul(ty).mul(float(3).sub(ty.mul(2)))))
+      })
+      const envelope = envX.mul(envY).toVar()
       If(envelope.greaterThan(0.002), () => {
         const seed = float(instanceIndex).mul(7.31).toVar()
-        const n = mx_noise_float(vec3(q.x.mul(1.6).add(seed), q.y.mul(2.4).sub(this.fumeClock.mul(0.35)), this.fumeClock.mul(0.12).add(seed.mul(0.37)))).mul(0.5).add(0.5)
-        const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
-        out.assign(envelope.mul(envelope).mul(tn.mul(tn).mul(float(3).sub(tn.mul(2)))))
+        const n = mx_noise_float(vec3(q.x.mul(1.6).add(seed), q.y.mul(2.4).sub(this.fumeClock.mul(0.35)), this.fumeClock.mul(0.12).add(seed.mul(0.37)))).mul(0.5).add(0.5).toVar()
+        If(n.greaterThan(0.25), () => {
+          const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
+          out.assign(envelope.mul(envelope).mul(tn.mul(tn).mul(float(3).sub(tn.mul(2)))))
+        })
       })
       return out
     })()
