@@ -205,7 +205,12 @@ export class UnderwaterBubbles {
           const ring=float(0).toVar()
           If(d2.greaterThan(0.36),()=>{
             const r=d2.sqrt().toVar()
-            ring.assign(hermite(r,0.6,1/0.26).mul(invHermite(r,1,1/0.14)))
+            // Rise [0.6, 0.86] and fall [0.86, 1.0] meet at r = 0.86 (d2 = 0.7396) without overlapping.
+            If(d2.lessThan(0.7396),()=>{
+              ring.assign(hermite(r,0.6,1/0.26))
+            }).Else(()=>{
+              ring.assign(invHermite(r,1,1/0.14))
+            })
           })
           const hlD=p.sub(vec2(-.3,.36)).toVar()
           const hlD2=hlD.dot(hlD).toVar()
