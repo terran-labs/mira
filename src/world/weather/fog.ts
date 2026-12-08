@@ -371,15 +371,18 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           const topV = top.toVar() as N
           // When both ray endpoints lie below the bank top, profile is identically 1; skip div + both exp() calls.
           If(hi.greaterThan(topV), () => {
-            If(invSpan.lessThan(0), () => {
-              invSpan.assign(float(1).div(max(hi.sub(lo), 1e-3)))
+            const aHi = hi.sub(topV).mul(invSoft) as N
+            If(lo.lessThan(topV), () => {
+              If(invSpan.lessThan(0), () => {
+                invSpan.assign(float(1).div(max(hi.sub(lo), 1e-3)))
+              })
+              const below = clamp(topV.sub(lo).mul(invSpan), 0.0, 1.0).toVar() as N
+              res.assign(below.add(float(1).sub(below).mul(meanExp(float(0), float(1), aHi))))
+            }).Else(() => {
+              // Both endpoints lie above the bank top (below == 0): skip invSpan division and below blend.
+              const aLo = lo.sub(topV).mul(invSoft).toVar() as N
+              res.assign(meanExp(aLo, exp(aLo.negate()), aHi))
             })
-            const below = clamp(topV.sub(lo).mul(invSpan), 0.0, 1.0).toVar() as N
-            const aLo = max(lo.sub(topV), 0.0).mul(invSoft).toVar() as N
-            const aHi = max(hi.sub(topV), 0.0).mul(invSoft) as N
-            const ec = float(1).toVar() as N
-            If(aLo.greaterThan(0), () => { ec.assign(exp(aLo.negate())) })
-            res.assign(below.add(float(1).sub(below).mul(meanExp(aLo, ec, aHi))))
           })
           return res
         }
@@ -420,9 +423,16 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const total = coast.add(valley).toVar() as N
         If(total.greaterThan(0.00001), () => {
           const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
-          const st = clamp(y.sub(bankTop).mul(invSummitSpan), 0.0, 1.0).toVar() as N
-          const summit = st.mul(st).mul(float(3).sub(st.mul(2)))
-          out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
+          // Below bankTop (~80% of foggy terrain), summit == 0 (skip Hermite); above bankTop + span, out stays 0.
+          If(y.lessThanEqual(bankTop), () => {
+            out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)))
+          }).Else(() => {
+            const st = y.sub(bankTop).mul(invSummitSpan).toVar() as N
+            If(st.lessThan(1.0), () => {
+              const summit = st.mul(st).mul(float(3).sub(st.mul(2)))
+              out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(float(1).sub(summit)))
+            })
+          })
         })
       })
       return out
