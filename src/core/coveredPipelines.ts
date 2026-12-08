@@ -60,16 +60,16 @@ export class CoveredPipelines {
   private readonly pending: Promise<void>[] = []
   needsConfirmation = false
   get pendingCount(): number { return this.pending.length }
-  private constructor(private readonly backend: CoveredBackend, private readonly clock: FrameClock, private readonly scene: object, private readonly confirmed: ConfirmedDraws) {}
+  private constructor(private readonly backend: CoveredBackend, private readonly clock: FrameClock, private readonly scene: object, private readonly confirmed: ConfirmedDraws, private readonly onProgress?: () => void) {}
 
-  static forRenderer(renderer: WebGPURenderer, scene: object): CoveredPipelines | null {
+  static forRenderer(renderer: WebGPURenderer, scene: object, onProgress?: () => void): CoveredPipelines | null {
     const backend = renderer.backend as unknown as CoveredBackend
     const clock = (renderer as unknown as { _nodes?: { nodeFrame?: FrameClock } })._nodes?.nodeFrame
     if (!clock || !(backend.device || backend.parallel) || typeof backend.createRenderPipeline !== 'function'
       || typeof backend.draw !== 'function') return null
     let draws = rendererDraws.get(backend)
     if (!draws) { draws = new WeakMap(); rendererDraws.set(backend, draws) }
-    return new CoveredPipelines(backend, clock, scene, draws)
+    return new CoveredPipelines(backend, clock, scene, draws, onProgress)
   }
 
   /** For a tracked look, return true when its selected materials have submitted geometry. */
@@ -150,8 +150,9 @@ export class CoveredPipelines {
       backend.draw = submit
       // Handle rejections immediately, including when the outer entry times out
       // before a system finishes.
-      for (const request of requests) this.pending.push(request.then(() => {}, error => {
+      for (const request of requests) this.pending.push(request.then(() => { this.onProgress?.() }, error => {
         this.failed = true
+        this.onProgress?.()
         console.warn('Covered graphics pipeline failed', error)
       }))
     }

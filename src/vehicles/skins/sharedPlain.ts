@@ -22,30 +22,42 @@ interface PackedGraph {
 // Each mesh owns its paint, lights and heat. The graph's cache keys contain the
 // packed layout, never an actor's colors, uniform instances, or material IDs.
 const packedSources = new WeakMap<T.Object3D, readonly Standard[]>()
+const packedSourcesByMat = new WeakMap<T.Material, readonly Standard[]>()
 const packedGraphs = new Map<string, PackedGraph>()
 let plainEmission: Emission | undefined
-// 1-entry hot cache: Three.js runs all 3*N uniform onObjectUpdate callbacks back-to-back for the same mesh.
+// 1-entry hot cache: Three.js runs uniform onObjectUpdate callbacks for the same mesh.
 let cachedPackedObj: T.Object3D | null = null
 let cachedPackedList: readonly Standard[] | undefined
-function getPackedSources(object: T.Object3D | null | undefined): readonly Standard[] | undefined {
-  if (!object) return undefined
-  if (object === cachedPackedObj) return cachedPackedList
-  cachedPackedObj = object
-  cachedPackedList = packedSources.get(object)
-  return cachedPackedList
+function getPackedSources(object: T.Object3D | null | undefined, material?: T.Material | null): readonly Standard[] | undefined {
+  if (object) {
+    if (object === cachedPackedObj && cachedPackedList) return cachedPackedList
+    const found = packedSources.get(object)
+    if (found) {
+      cachedPackedObj = object
+      cachedPackedList = found
+      return found
+    }
+  }
+  return material ? packedSourcesByMat.get(material) : undefined
 }
 
-const PALETTE_SLOTS = 12
+export function bindPackedSources(object: T.Object3D, material: T.Material, sources: readonly Standard[]): void {
+  packedSources.set(object, sources)
+  packedSourcesByMat.set(material, sources)
+  if (object === cachedPackedObj) cachedPackedList = sources
+}
+
+export const PALETTE_SLOTS = 12
 let sharedPaletteGraph: PackedGraph | undefined
 
-function packedPaletteGraph(): PackedGraph {
+export function packedPaletteGraph(): PackedGraph {
   if (sharedPaletteGraph) return sharedPaletteGraph
   // 3 mat4s for (color.rgb, roughness) + 3 mat4s for (emissive.rgb * intensity, metalness) = 12 slots.
   // Fixed uniform layout ensures every packed vehicle and LOD shares one vertex and one fragment shader.
   const crMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
   const emMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
-  const fill = (object: T.Object3D | null | undefined) => {
-    const list = getPackedSources(object)
+  const fill = (object: T.Object3D | null | undefined, material: T.Material | null | undefined) => {
+    const list = getPackedSources(object, material)
     const count = list ? Math.min(list.length, PALETTE_SLOTS) : 0
     for (let i = 0; i < count; i++) {
       const s = list![i]
@@ -62,7 +74,7 @@ function packedPaletteGraph(): PackedGraph {
       eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
     }
   }
-  const cr0 = uniform(crMats[0]).onObjectUpdate(({ object }) => { fill(object); return crMats[0] })
+  const cr0 = uniform(crMats[0]).onObjectUpdate(({ object, material }) => { fill(object, material); return crMats[0] })
   const cr1 = uniform(crMats[1]).onObjectUpdate(() => crMats[1])
   const cr2 = uniform(crMats[2]).onObjectUpdate(() => crMats[2])
   const em0 = uniform(emMats[0]).onObjectUpdate(() => emMats[0])
@@ -139,8 +151,7 @@ export function applySharedPlainShowroom(root: T.Object3D): () => void {
       source.userData.sharedShowroom = true
       const surfaces = mergedSurfaces.get(source)
       if (source instanceof T.MeshStandardNodeMaterial && surfaces) {
-        packedSources.set(object, surfaces)
-        if (object === cachedPackedObj) cachedPackedList = surfaces
+        bindPackedSources(object, source, surfaces)
         const graph = packedGraph(surfaces)
         source.colorNode = graph.colorNode
         source.roughnessNode = graph.roughnessNode

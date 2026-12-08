@@ -4,6 +4,7 @@ import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
 import { vehicleDecoration } from './decoration'
 import { heatOwner } from './lavaGlow'
 import { mergedSurfaces } from './mergeStatic'
+import { PALETTE_SLOTS, bindPackedSources, packedPaletteGraph } from './sharedPlain'
 import type { Decorate } from './showroom'
 
 type Paint = { body: THREE.Color; accent: THREE.Color }
@@ -131,10 +132,22 @@ export function decorateBuggyDistance(roots: readonly THREE.Object3D[], colors: 
   collect(near, true)
 
   return Object.assign((root: THREE.Object3D) => {
-    const applied: [StandardNode, DistanceGraph][] = []
+    const applied: [StandardNode, { decorated?: NonNullable<StandardNode['emissiveNode']> }][] = []
     if (heatOwner(root)) {
       for (const { mesh, plain, sources } of entries) {
         if (mesh.material !== plain) continue
+        if (sources.length <= PALETTE_SLOTS) {
+          bindPackedSources(mesh, plain, sources)
+          const graph = packedPaletteGraph()
+          plain.colorNode = graph.colorNode
+          plain.roughnessNode = graph.roughnessNode
+          plain.metalnessNode = graph.metalnessNode
+          plain.emissiveNode = graph.decorated ?? graph.emissiveNode
+          plain.userData.sharedShowroom = true
+          if (graph.decorated) plain.userData.nightReadable = plain.userData.lavaGlow = true
+          applied.push([plain, graph])
+          continue
+        }
         const graph = liveSources.has(plain) ? nearGraph(plain, sources) : distanceGraph(sources, colors)
         paintByMaterial.set(plain, colors)
         if (plain === lastPaintMat) lastPaintVal = colors

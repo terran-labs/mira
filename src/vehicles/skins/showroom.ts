@@ -1027,9 +1027,9 @@ function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?:
     const w2 = vec4(idx.equal(8).select(1, 0), idx.equal(9).select(1, 0), idx.equal(10).select(1, 0), idx.equal(11).select(1, 0)).toVar()
     const cr = cr0.mul(w0).add(cr1.mul(w1)).add(cr2.mul(w2)).toVar()
     const em = em0.mul(w0).add(em1.mul(w1)).add(em2.mul(w2)).toVar()
-    const vRM: N = vec2(cr.w, em.w).toVarying('vPlainRM')
-    material.colorNode = cr.xyz.toVarying('vPlainColor')
-    const vEmit: N = em.xyz.toVarying('vPlainEmit')
+    const vRM: N = vec2(cr.w, em.w).toVarying('vPackRM')
+    material.colorNode = cr.xyz.toVarying('vPackColor')
+    const vEmit: N = em.xyz.toVarying('vPackEmit')
     material.emissiveNode = stator ? vEmit.add(stator.glow) : vEmit
     material.roughnessNode = vRM.x
     material.metalnessNode = vRM.y

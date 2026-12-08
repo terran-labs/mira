@@ -1397,7 +1397,8 @@ export class Game {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
-    let batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+    const touchProgress = () => progress?.()
+    let batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
     const check = () => {
       signal.throwIfAborted()
       if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) throw new Error('GPU device lost during entry')
@@ -1726,7 +1727,7 @@ export class Game {
       if (batch.needsConfirmation) await warmCurrentWorld()
       phaseAt = markPhase('world', phaseAt)
       // Stage 2: overlap distant fleet poses and alternate relief targets into one async batch.
-      batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+      batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
       discover = !!batch
