@@ -709,7 +709,7 @@ export class AlienSkyMesh extends Mesh {
       const air = float(1.0).toVar() as N, open = float(1.0).toVar() as N
       const optics = this.optics as N
       // Planetary rays carry the column they actually crossed, including the distant limb.
-      const opticalAir = select(atmoOn, air, optics.x.mul(hermite(skyY, -0.015, 1 / 0.03)))
+      const opticalAir = select(atmoOn, air as Node<'float'>, optics.x.mul(hermite(skyY, -0.015, 1 / 0.03)) as Node<'float'>)
       const openSky = open.greaterThan(0.5)
       const raysStrength = (this.rays.strength as N).mul(this.raysOn).toVar()
       const sundiscColor = vec3(0.0).toVar() as N
@@ -1011,7 +1011,7 @@ export class AlienSkyMesh extends Mesh {
               // By day a body is paled by the lit air in front of it (sunTerms.w). With sky.orbitalTerminator that is
               // the air this ray crosses, none above it, and the planet's sphere alone hides a body (`open` below).
               const visibility = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w))
-              const surface = shadeCelestialBodyFn(direction, disk, slot.color as N, slot.light as N, along, tanSq, slot.phase, select(openSky, opticalAir.mul(optics.w), 0))
+              const surface = shadeCelestialBodyFn(direction, disk, slot.color as N, slot.light as N, along, tanSq, slot.phase, select(openSky, opticalAir.mul(this.optics.w), float(0)))
               // Air remains in front of the opaque globe. Background stars disappear even on its night side.
               const throughAir = mix(graded.add(night), surface, visibility.mul(Fex))
               texColor.addAssign(throughAir.sub(texColor).mul(limb.mul(open)))
