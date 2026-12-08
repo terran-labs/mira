@@ -201,7 +201,11 @@ export class BotRaces {
       if (dx * dx + dz * dz < 3600) nearby.push(c)
     }
     if (!nearby.includes(human) || nearby.length < 2) return
-    const distanceTo = (p: { x: number; z: number }) => Math.hypot((w ? nearestImage(p.x, fromX, w) : p.x) - fromX, (w ? nearestImage(p.z, fromZ, w) : p.z) - fromZ)
+    const distanceTo = (p: { x: number; z: number }) => {
+      const dx = (w ? nearestImage(p.x, fromX, w) : p.x) - fromX
+      const dz = (w ? nearestImage(p.z, fromZ, w) : p.z) - fromZ
+      return Math.sqrt(dx * dx + dz * dz)
+    }
     // Avoid shorelines and hazards. A finish needs space around it, not just a dry centre.
     const candidatesPlaces: { place: PointOfInterest; distance: number; score: number }[] = []
     for (const p of this.places()) {
@@ -230,7 +234,8 @@ export class BotRaces {
         const pts = route.points
         let length = 0
         for (let k = 1; k < pts.length; k++) {
-          length += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z)
+          const rdx = pts[k].x - pts[k - 1].x, rdz = pts[k].z - pts[k - 1].z
+          length += Math.sqrt(rdx * rdx + rdz * rdz)
         }
         // The grid may route the long way round a seam. Do not announce a two-minute race
         // that requires circumnavigating the planet; use only routes the planner can deliver.

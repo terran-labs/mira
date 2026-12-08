@@ -66,7 +66,10 @@ export class StructurePlay {
     const sites: (PlaySite & { bots: BotBrain[]; distance: number })[] = []
     const size = terrain.wrapSize
     const near = (v: number, ref: number) => size ? nearestImage(v, ref, size) : v
-    const distance = (a: Point, b: Point) => Math.hypot(near(a.x, b.x) - b.x, near(a.z, b.z) - b.z)
+    const distance = (a: Point, b: Point) => {
+      const dx = near(a.x, b.x) - b.x, dz = near(a.z, b.z) - b.z
+      return Math.sqrt(dx * dx + dz * dz)
+    }
     const consider = (candidate: PlaySite) => {
       const { site } = candidate
       const bots = free.filter(b => distance(b.vehicle.body.translation(), site) < tuning.structureRange.value)
@@ -188,11 +191,11 @@ export class StructurePlay {
           // A driver crossing the runway can still be outside the lane when braking must begin.
           const other = human.body.linvel()
           const held = yielding.get(human)
-          const otherSpeed = Math.hypot(other.x, other.z)
+          const otherSpeed = Math.sqrt(other.x * other.x + other.z * other.z)
           const rotation = human.body.rotation()
           const frontX = -2 * (rotation.x * rotation.z + rotation.w * rotation.y)
           const frontZ = 2 * (rotation.x * rotation.x + rotation.y * rotation.y) - 1
-          const frontLength = Math.hypot(frontX, frontZ) || 1
+          const frontLength = Math.sqrt(frontX * frontX + frontZ * frontZ) || 1
           const movingBackwards = other.x * frontX + other.z * frontZ < 0
           const witness = reverseStarts.get(human)
           let reverseDistance = 0

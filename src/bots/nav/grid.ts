@@ -544,7 +544,8 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     for (let i = 1; i < kept.length; i++) {
       const a = kept[i - 1]
       const b = kept[i]
-      const len = Math.hypot(b.x - a.x, b.z - a.z)
+      const bdx = b.x - a.x, bdz = b.z - a.z
+      const len = Math.sqrt(bdx * bdx + bdz * bdz)
       const n = Math.ceil(len / MAX_SPACING)
       for (let s = 1; s < n; s++) out.push({ x: a.x + (b.x - a.x) * s / n, z: a.z + (b.z - a.z) * s / n, g: a.g + (b.g - a.g) * s / n })
       out.push(b)
@@ -555,7 +556,8 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   // ---- aircraft ---------------------------------------------------------------------------
 
   function flyRoute(from: NavPoint, to: NavPoint, profile: NavProfile): Route {
-    const len = Math.hypot(to.x - from.x, to.z - from.z)
+    const fdx = to.x - from.x, fdz = to.z - from.z
+    const len = Math.sqrt(fdx * fdx + fdz * fdz)
     const n = Math.max(1, Math.ceil(len / FLY_STEP))
     const step = len / n
     // Highest surface (ground or liquid) along the line. The collider is linear between its
