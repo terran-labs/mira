@@ -9,7 +9,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, vec4, cameraPosition, clamp, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, vec4, cameraPosition, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, uniform, vec2, vec3 } from 'three/tsl'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
@@ -417,11 +417,23 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const airLitFn = Fn(() => {
     const out = float(1).toVar() as N
     If((sunUp as N).greaterThan(0.001).and(distCam.lessThan(1800)), () => {
-      const shadeT = clamp(dot(normalWorld, fogSunDir as N).sub(FOG_AIR_SHADE_FROM).mul(1 / (FOG_AIR_SHADE_TO - FOG_AIR_SHADE_FROM)), 0.0, 1.0).toVar() as N
-      const airLitLocal = mix(float(1), shadeT.mul(shadeT).mul(float(3).sub(shadeT.mul(2))), sunUp)
-      // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
-      const distT = clamp(distCam.sub(400).mul(1 / 1400), 0.0, 1.0).toVar() as N
-      out.assign(mix(airLitLocal, float(1), distT.mul(distT).mul(float(3).sub(distT.mul(2)))))
+      const sunDot = dot(normalWorld, fogSunDir as N).toVar() as N
+      // Sunlit surfaces (sunDot >= FOG_AIR_SHADE_TO, >65% of fragments) keep out = 1 and skip both Hermites.
+      If(sunDot.lessThan(FOG_AIR_SHADE_TO), () => {
+        const shade = float(0).toVar() as N
+        If(sunDot.greaterThan(FOG_AIR_SHADE_FROM), () => {
+          const shadeT = sunDot.sub(FOG_AIR_SHADE_FROM).mul(1 / (FOG_AIR_SHADE_TO - FOG_AIR_SHADE_FROM)).toVar() as N
+          shade.assign(shadeT.mul(shadeT).mul(float(3).sub(shadeT.mul(2))))
+        })
+        const airLitLocal = mix(float(1), shade, sunUp).toVar() as N
+        // Blend distant fog lighting toward neutral so far horizon silhouettes match the sky haze.
+        If(distCam.greaterThan(400), () => {
+          const distT = distCam.sub(400).mul(1 / 1400).toVar() as N
+          out.assign(mix(airLitLocal, float(1), distT.mul(distT).mul(float(3).sub(distT.mul(2)))))
+        }).Else(() => {
+          out.assign(airLitLocal)
+        })
+      })
     })
     return out
   })
@@ -455,11 +467,20 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // Swept only when something asks (the volumetric fog, the land shadow), so it costs nothing where both are off.
   const terrainShade = createTerrainShade(_terrain)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
-  const fogSkyBlend = Fn(() => {
-    const t = clamp(view.y.sub(0.03).mul(1 / 0.32), 0.0, 1.0).toVar() as N
-    return t.mul(t).mul(float(3).sub(t.mul(2)))
+  // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
+  const fogBaseCol = Fn(() => {
+    const out = max(fogColor, vec3(0.0)).toVar() as N
+    If(view.y.greaterThan(0.03), () => {
+      If(view.y.lessThan(0.35), () => {
+        const t = view.y.sub(0.03).mul(1 / 0.32).toVar() as N
+        out.assign(mix(out, sky.haze.mid, t.mul(t).mul(float(3).sub(t.mul(2)))))
+      }).Else(() => {
+        out.assign(sky.haze.mid)
+      })
+    })
+    return out
   })()
-  const haze = heightFog(mix(max(fogColor, vec3(0.0)), sky.haze.mid, fogSkyBlend).mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color }, banks.input)
+  const haze = heightFog(fogBaseCol.mul(fogScaleAt(positionWorld)), fogDensityU, { direction: () => lightDirection, color: () => sunColor, litFn: () => airLitFn(), sky: () => hemi.color }, banks.input)
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
 
   // State ---------------------------------------------------------------------------------

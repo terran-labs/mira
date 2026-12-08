@@ -216,13 +216,21 @@ export function fogScaleAt(world: N): N {
  * camera's own light; a place far round the planet is lit from another angle, or by the other
  * light, so its shadows fade out between about a fifth and a half of a radian away.
  */
+/** terminator.shadowTrust: skip Hermite on near ground (angleSq <= 0.04 => 1) and far side (>= 0.2 => 0). */
 export function shadowTrust(world: N): N {
   return Fn(() => {
     const out = float(1).toVar()
     If(terminatorOn, () => {
       const delta = world.xz.sub(terminatorU.frame.xy).toVar()
       const invR = terminatorU.frame.z
-      out.assign(invHermite(dot(delta, delta).mul(invR.mul(invR)), 0.04, 1 / 0.16))
+      const a2 = dot(delta, delta).mul(invR.mul(invR)).toVar()
+      If(a2.greaterThan(0.04), () => {
+        If(a2.lessThan(0.2), () => {
+          out.assign(invHermite(a2, 0.04, 1 / 0.16))
+        }).Else(() => {
+          out.assign(0)
+        })
+      })
     })
     return out
   })()
@@ -256,7 +264,8 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       If(terminatorOn, () => {
         const frame = flatFrame(world).toVar()
         const toward = select(sunLitNode(heightIn(frame, terminatorU.sun)), terminatorU.sun, terminatorU.night)
-        out.assign(cameraViewMatrix.transformDirection(directionIn(frame, toward)))
+        // directionIn rotates a unit vector and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
+        out.assign((cameraViewMatrix as N).mul(vec4(directionIn(frame, toward), 0)).xyz)
       })
       return out
     })()
