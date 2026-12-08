@@ -356,8 +356,14 @@ export class WaterfallMist {
               2, 2, 0.5,
             ).mul(0.5).add(0.5))
           })
-          const fbm = coarse.mul(0.62).add(fine.mul(0.38))
-          const wispMask = hermite(fbm.mul(sd.pow(0.7)), 0.18, 1 / 0.6)
+          const fbm = coarse.mul(0.62).add(fine.mul(0.38)).toVar()
+          // Skip sd.pow(0.7) + Hermite when fbm <= 0.18 (sd <= 1 => wispMask == 0) and skip pow(0.7) on solid core (sd >= 0.999).
+          const wispMask = float(0).toVar()
+          If(fbm.greaterThan(0.18), () => {
+            const sdPow = float(1).toVar()
+            If(sd.lessThan(0.999), () => { sdPow.assign(sd.pow(0.7)) })
+            wispMask.assign(hermite(fbm.mul(sdPow), 0.18, 1 / 0.6))
+          })
           const zBulge = float(0.28284271).toVar()
           const invNorm = float(1).toVar()
           // Orthonormal basis norm^2 is r2 + zBulge^2 = max(1, r2 + 0.08): skip inverseSqrt on the 92% interior

@@ -218,7 +218,11 @@ export class Emitters implements System {
         const out = float(0).toVar()
         const r2 = ep.dot(ep).toVar()
         If(vEmber.w.greaterThan(0.001).and(r2.lessThan(1.0)), () => {
-          const core = invHermite(ep.x.abs(), 0.08, 1 / 0.42).mul(invHermite(ep.y.abs(), 0.25, 1 / 0.75))
+          const core = float(0).toVar()
+          const ax = ep.x.abs().toVar()
+          If(ax.lessThan(0.5), () => {
+            core.assign(invHermite(ax, 0.08, 1 / 0.42).mul(invHermite(ep.y.abs(), 0.25, 1 / 0.75)))
+          })
           const haloBase = invHermite(r2.sqrt(), 0, 1).toVar()
           out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
         })
