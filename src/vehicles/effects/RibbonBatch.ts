@@ -102,8 +102,18 @@ export class RibbonBatch {
         m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
         const r=attribute('fxRun','vec2')
         // Evaluate quad view distance and far fade in the vertex stage to skip per-fragment sqrt and smoothstep.
-        const viewDistV=positionView.length().toVar()
-        const vRibbonDistFar=vec2(viewDistV,invHermite(viewDistV,160,1/90)).toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
+        const vRibbonDistFar=Fn(()=>{
+          const viewDistV=positionView.length().toVar()
+          const farV=float(1).toVar()
+          If(viewDistV.greaterThan(70),()=>{
+            If(viewDistV.lessThan(160),()=>{
+              farV.assign(invHermite(viewDistV,160,1/90))
+            }).Else(()=>{
+              farV.assign(0)
+            })
+          })
+          return vec2(viewDistV,farV)
+        })().toVarying(half==='far'?'vRibbonFarDist':'vRibbonNearDist')
         const viewDist=vRibbonDistFar.x
         const far=vRibbonDistFar.y
         // What reaches the camera of anything painted on the ground here: all of it in air; under

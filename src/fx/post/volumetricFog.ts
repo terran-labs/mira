@@ -45,7 +45,7 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
 import {
   Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, pow, renderGroup, rtt, screenCoordinate,
-  smoothstep, texture, uniform, uv, vec2, vec3, vec4,
+  texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { nightAmount } from '../../world/sky/skyMath'
@@ -461,10 +461,12 @@ export function volumetricFog(
           if (shade) {
             const ceiling = shade.map.sample(world.xz.mul(shade.invSize).add(0.5)).level(float(0)).r.toVar()
             const soft = max(float(TERRAIN_SHADE_SOFT), step.mul(FOG_SHADE_STEP_SOFT)).toVar()
+            const yRel = world.y.sub(ceiling).toVar()
             // Most march steps lie completely above the ridge shadow (lit stays 1) or deep below it (lit = 0).
-            If(world.y.lessThan(ceiling.add(soft)), () => {
-              If(world.y.greaterThan(ceiling.sub(soft)), () => {
-                lit.assign(smoothstep(ceiling.sub(soft), ceiling.add(soft), world.y))
+            If(yRel.lessThan(soft), () => {
+              If(yRel.greaterThan(soft.negate()), () => {
+                const t = yRel.add(soft).div(soft.mul(2)).toVar()
+                lit.assign(t.mul(t).mul(float(3).sub(t.mul(2))))
               }).Else(() => {
                 lit.assign(0)
               })

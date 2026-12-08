@@ -33,7 +33,7 @@ import { forestOccupancy } from './forest'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, sin, smoothstep, texture, time, uniform,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, sin, texture, time, uniform,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -1842,17 +1842,38 @@ export class GroundCover implements System {
           const delta = vec2(at.x, at.z).sub(vec2(cameraPosition.x, cameraPosition.z)).toVar()
           const d2 = delta.dot(delta).toVar()
           If(d2.lessThan(maxR.mul(maxR)), () => {
-            const dist = d2.sqrt().toVar()
-            const near = invHermite(dist, shadeReach.mul(0.5), invReachScale.mul(1 / (0.45 * SHADE_REACH)))
+            const halfReach = shadeReach.mul(0.5).toVar()
+            const near = float(1).toVar()
+            const mip = float(0).toVar()
+            // Foreground terrain within min(20 m, halfReach) has near === 1 and mip === 0: skip sqrt() and both Hermites.
+            If(d2.greaterThan(400).or(d2.greaterThan(halfReach.mul(halfReach))), () => {
+              const dist = d2.sqrt().toVar()
+              If(dist.greaterThan(halfReach), () => {
+                near.assign(invHermite(dist, halfReach, invReachScale.mul(1 / (0.45 * SHADE_REACH))))
+              })
+              If(dist.greaterThan(20), () => {
+                If(dist.lessThan(65), () => {
+                  mip.assign(hermite(dist, 20, 1 / 45).mul(1.5))
+                }).Else(() => {
+                  mip.assign(1.5)
+                })
+              })
+            })
             const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING)).toVar()
             const o = 1.6 / SHADE_N
-            const mip = hermite(dist, 20, 1 / 45).mul(1.5).toVar()
             const d = texture(t, uv).level(mip).r
               .add(texture(t, uv.add(vec2(o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
               .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
-              .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2)
-            out.assign(baseCol.mul(mix(vec3(1), shadeTint, hermite(d, 0.1, 1 / 0.7).mul(near).mul(shadeStrength).mul(0.75))))
+              .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2).toVar()
+            // Bare ground/roads/rocks (d <= 0.1) have zero cover shade: skip Hermite, mix, and vec3 multiply.
+            If(d.greaterThan(0.1), () => {
+              const shadeW = float(1).toVar()
+              If(d.lessThan(0.8), () => {
+                shadeW.assign(hermite(d, 0.1, 1 / 0.7))
+              })
+              out.assign(baseCol.mul(mix(vec3(1), shadeTint, shadeW.mul(near).mul(shadeStrength).mul(0.75))))
+            })
           })
         })
         // The soft shade a plant leaves at its foot (terrain.vegBlend): one read, none while it is off.

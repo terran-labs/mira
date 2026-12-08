@@ -216,7 +216,11 @@ export class UnderwaterBubbles {
           const hlD2=hlD.dot(hlD).toVar()
           const highlight=float(0).toVar()
           If(hlD2.lessThan(0.09),()=>{
-            highlight.assign(invHermite(hlD2.sqrt(),0.3,1/0.28))
+            If(hlD2.lessThanEqual(0.0004),()=>{
+              highlight.assign(1)
+            }).Else(()=>{
+              highlight.assign(invHermite(hlD2.sqrt(),0.3,1/0.28))
+            })
           })
           If(ring.add(highlight).greaterThan(0),()=>{
             const rgb=vec3(...BUBBLE_TINT).mul(vGain.x).add(highlight.mul(vGain.y))
