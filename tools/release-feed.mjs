@@ -320,6 +320,14 @@ export function buildFeeds(repo = REPO, limit = LIMIT, building = process.env.MI
     return entry
   })
   const releases = entries.slice(0, limit), rest = entries.slice(limit)
+  // A day's prose can mention every beta on that date. Check the whole feed before
+  // splitting it: a nested beta in the archive still counts as visible history.
+  const included = new Set()
+  for (const release of entries) {
+    included.add(release.version)
+    for (const beta of release.betas ?? []) included.add(beta.version)
+  }
+  const incompleteDays = new Set(unpromoted.filter(b => !included.has(b.version)).map(b => versionDay(b.version)))
   const chunk = releases => {
     const keys = new Set()
     for (const release of releases) {
@@ -328,7 +336,7 @@ export function buildFeeds(repo = REPO, limit = LIMIT, building = process.env.MI
     }
     const days = {}
     for (const day of keys) {
-      if (!day) continue
+      if (!day || incompleteDays.has(day)) continue
       const summary = readDaySummary(day, join(repo, 'release-notes'))
       if (summary !== null) days[day] = summary
     }
