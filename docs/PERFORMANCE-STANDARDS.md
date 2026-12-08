@@ -269,7 +269,10 @@ How the governor applies them:
   level number. Placement is by the kind of work a feature adds, and moving one is a one-line
   edit. A level never writes a world parameter.
 - **Other vehicles draw in full detail only within `vehicle.detailNear` metres** (table above;
-  `src/vehicles/skins/mergeStatic.ts`).
+  `src/vehicles/skins/mergeStatic.ts`). For the sculpted Cyber (#450) and Omega (#451) truck
+  meshes, the owner approved on 8 December 2026 a close LOD0 budget of 25,000 to 35,000
+  triangles stepping down aggressively to ~2,500 triangles at LOD1 and ~500 triangles at LOD2,
+  paired with real dark reflective automotive glass (no force-field hex shader).
 
 ## 4. Mesh density and levels of detail
 
@@ -366,8 +369,15 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   screen through its flight to the selected planet. Keep the game canvas hidden and its
   loop throttled during that flight. Apply the destination world, join its room and warm its
   graphics once the cloud covers the view. Keep that cover through preparation.
-- **No binary assets in ordinary play.** Owner's decision, 14 November 2026 (`AGENTS.md`,
-  generate it, do not ship it): geometry, shaders and audio are generated.
+- **No binary assets in ordinary play, with one dated truck-mesh exception.** Owner's decision,
+  14 November 2026 (`AGENTS.md`, generate it, do not ship it): geometry, shaders and audio are
+  generated. On 8 December 2026 the owner authorized pre-generated geometry-only `.glb` meshes
+  for Cyber (#450) and Omega (#451) under `public/models/vehicles/{cyber,omega}*.glb` with
+  strictly 0 embedded images or textures and 0 Draco WebAssembly decoders (materials and textures
+  stay procedural showroom PBR), enforced by `tools/runtime-assets-check.mjs` and blocking tests
+  (`tests/ops/runtime-assets.test.ts`, `tests/vehicles2/retired-kinds.test.ts`). Switcher
+  selection is gated to authenticated admins (`isVehicleSelectable`) while keeping remote
+  visibility (`isVehicleAvailable`) in shared rooms.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 
