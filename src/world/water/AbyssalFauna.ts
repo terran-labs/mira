@@ -28,14 +28,14 @@
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
 const hermite = (x: Node, lo: Node, invSpan: number): T.Node<'float'> => {
+  if (typeof lo === 'number' && invSpan > 0) return smoothstep(lo, lo + 1 / invSpan, x)
   const shifted = lo === 0 ? x : x.sub(lo)
-  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
-  return u.mul(u).mul(float(3).sub(u.mul(2)))
+  return smoothstep(0, 1, invSpan === 1 ? shifted : shifted.mul(invSpan))
 }
 const invHermite = (x: Node, lo: Node, invSpan: number): T.Node<'float'> => float(1).sub(hermite(x, lo, invSpan))
 import { defineParam } from '../../../shared/params'

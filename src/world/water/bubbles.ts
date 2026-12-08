@@ -1,6 +1,6 @@
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, float, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, float, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { graphicsLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 
@@ -187,14 +187,8 @@ export class UnderwaterBubbles {
       glint.mul(.35).add(.3).mul(fade),
       glint.mul(.5).add(.25).mul(fade),
     ).toVarying('vBubbleGain')
-    const hermite=(x:T.Node<'float'>,lo:number,invSpan:number):T.Node<'float'>=>{
-      const s=x.sub(lo).mul(invSpan).clamp(0,1).toVar()
-      return s.mul(s).mul(float(3).sub(s.mul(2)))
-    }
-    const invHermite=(x:T.Node<'float'>,hi:number,invSpan:number):T.Node<'float'>=>{
-      const s=float(hi).sub(x).mul(invSpan).clamp(0,1).toVar()
-      return s.mul(s).mul(float(3).sub(s.mul(2)))
-    }
+    const hermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> => smoothstep(lo, lo + 1 / invSpan, x)
+    const invHermite = (x: T.Node<'float'>, hi: number, invSpan: number): T.Node<'float'> => float(1).sub(smoothstep(hi - 1 / invSpan, hi, x))
     const shade=Fn(()=>{
       const out=vec4(0,0,0,0).toVar()
       const p=uv().mul(2).sub(1).toVar()

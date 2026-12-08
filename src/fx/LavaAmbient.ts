@@ -29,7 +29,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, float, floor, fract, mix, renderGroup, select, sin, texture, time, uniform, uv, varying, vec2, vec3, vec4,
+  Fn, If, attribute, cameraPosition, float, floor, fract, mix, renderGroup, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
@@ -52,11 +52,7 @@ const FIRES = 10, FIRE_SPREAD = 5
  */
 const KIND = { great: 0.05, tongue: 0.38, line: 0.5, ember: 0.84, spark: 0.93 } as const
 
-const hermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> => {
-  const shifted = lo === 0 ? x : x.sub(lo)
-  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
-  return u.mul(u).mul(float(3).sub(u.mul(2)))
-}
+const hermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> => smoothstep(lo, lo + 1 / invSpan, x)
 const invHermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> =>
   float(1).sub(hermite(x, lo, invSpan))
 

@@ -6,7 +6,7 @@
  * sea and the waterline on the lens meets the water where it is drawn.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, cameraPosition, float, mix, mx_noise_float, renderGroup, sin, uniform, vec3 } from 'three/tsl'
+import { Fn, If, cameraPosition, float, mix, mx_noise_float, renderGroup, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { worldSeed } from '../../../shared/params'
 import { prevailingWindBaseHeading, prevailingWindGustiness, prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
 import { gustiness, storminess, windSpeed } from '../weather/params'
@@ -352,9 +352,9 @@ export const seaFoamPhase = uniform(foamPhaseVec).setGroup(renderGroup).onRender
 const vec4Lane = (v: THREE.Node<'vec4'>, i: number): THREE.Node<'float'> => ([v.x, v.y, v.z, v.w] as const)[i]
 
 const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>): THREE.Node<'float'> => {
+  if (typeof lo === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(lo, lo + 1 / invSpan, x)
   const shifted = lo === 0 ? x : x.sub(lo)
-  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
-  return u.mul(u).mul(float(3).sub(u.mul(2)))
+  return smoothstep(0, 1, invSpan === 1 ? shifted : shifted.mul(invSpan))
 }
 
 /** Travelling gust bands modulated by wind heading and shared clock, in [0, 1]. */

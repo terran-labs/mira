@@ -66,11 +66,7 @@ export const waterLensDripSeconds = defineParam<number>({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-const hermite = (x: N, lo: number, invSpan: number): N => {
-  const shifted = lo === 0 ? x : x.sub(lo)
-  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
-  return u.mul(u).mul(float(3).sub(u.mul(2)))
-}
+const hermite = (x: N, lo: number, invSpan: number): N => smoothstep(lo, lo + 1 / invSpan, x)
 const invHermite = (x: N, lo: number, invSpan: number): N => float(1).sub(hermite(x, lo, invSpan))
 
 const hash21 = (p: N) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453))

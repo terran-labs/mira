@@ -19,9 +19,9 @@ const hash = (v: Node<'vec2'>) => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758
 // which says why each corner is hashed from its own coordinates: issue 362).
 const noise = Fn(([v]: [Node<'vec2'>]) => valueNoiseGraph(v)) as (v: Node<'vec2'>) => Node<'float'>
 const hermite = (x: Node<'float'>, lo: number | Node<'float'>, invSpan: number | Node<'float'>): Node<'float'> => {
+  if (typeof lo === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(lo, lo + 1 / invSpan, x)
   const shifted = lo === 0 ? x : x.sub(lo)
-  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
-  return u.mul(u).mul(float(3).sub(u.mul(2)))
+  return smoothstep(0, 1, invSpan === 1 ? shifted : shifted.mul(invSpan))
 }
 const invHermite = (x: Node<'float'>, lo: number | Node<'float'>, invSpan: number | Node<'float'>): Node<'float'> =>
   float(1).sub(hermite(x, lo, invSpan))

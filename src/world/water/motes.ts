@@ -81,8 +81,8 @@ export class Motes {
       hull: uniform(hull), velocity: uniform(velocity), axis: uniform(axis), lamps: lamps.map(lamp => uniform(lamp)),
     }))
     const hermite = (x: T.Node<'float'>, e0: number | T.Node<'float'>, invSpan: number): T.Node<'float'> => {
-      const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
-      return t.mul(t).mul(float(3).sub(t.mul(2)))
+      if (typeof e0 === 'number' && invSpan > 0) return smoothstep(e0, e0 + 1 / invSpan, x)
+      return smoothstep(0, 1, e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan))
     }
     const invHermite = (x: T.Node<'float'>, e1: number | T.Node<'float'>, invSpan: number): T.Node<'float'> =>
       float(1).sub(hermite(x, e1, invSpan))

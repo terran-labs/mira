@@ -55,9 +55,9 @@ export const waterSplashDepthGain=defineParam({id:'water.splash.depthGain',label
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const hermite = (x: N, lo: N, invSpan: number): N => {
+  if (typeof lo === 'number' && invSpan > 0) return smoothstep(lo, lo + 1 / invSpan, x)
   const shifted = lo === 0 ? x : x.sub(lo)
-  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
-  return u.mul(u).mul(float(3).sub(u.mul(2)))
+  return smoothstep(0, 1, invSpan === 1 ? shifted : shifted.mul(invSpan))
 }
 const invHermite = (x: N, lo: N, invSpan: number): N => float(1).sub(hermite(x, lo, invSpan))
 

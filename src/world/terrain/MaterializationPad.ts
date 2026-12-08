@@ -7,7 +7,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, fract, length, max, mix, mx_noise_float, positionLocal,
-  positionView, uniform, uv, vec2, vec3,
+  positionView, smoothstep, uniform, uv, vec2, vec3,
 } from 'three/tsl'
 import { padMoteRadius, padMoteSpeed } from '../../vehicles/effects/materializeParams'
 import type { System } from '../../core/Game'
@@ -120,10 +120,7 @@ export class MaterializationPad implements System {
       polygonOffsetUnits: -1,
     })
     const pos = positionLocal
-    const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => {
-      const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
-      return t.mul(t).mul(float(3).sub(t.mul(2)))
-    }
+    const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => smoothstep(e0, e0 + 1 / invSpan, x)
     const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
       float(1).sub(hermite(x, e1, invSpan))
     const r = length(vec2(pos.x, pos.z)).toVar()
@@ -146,55 +143,33 @@ export class MaterializationPad implements System {
       return out
     })().toVar()
 
-    // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks (skip Hermites and atan outside ring band).
+    // Perimeter glowing ring at r = 5.15 m broken by 8 clean sector ticks.
     const outerInlay = Fn(() => {
       const out = float(0).toVar()
       const dr = r.sub(5.15).abs().toVar()
       If(dr.lessThan(0.16), () => {
-        const ringW = float(1).toVar()
-        If(dr.greaterThan(0.06), () => { ringW.assign(invHermite(dr, 0.06, 10)) })
+        const ringW = invHermite(dr, 0.06, 10)
         const angle = atan(pos.x, pos.z)
-        const sectorPhase = fract(angle.mul(4 / Math.PI).add(0.5)).sub(0.5).abs().toVar()
-        If(sectorPhase.greaterThan(0.04), () => {
-          If(sectorPhase.lessThan(0.08), () => { out.assign(ringW.mul(hermite(sectorPhase, 0.04, 25))) })
-            .Else(() => { out.assign(ringW) })
-        })
+        const sectorPhase = fract(angle.mul(4 / Math.PI).add(0.5)).sub(0.5).abs()
+        out.assign(ringW.mul(hermite(sectorPhase, 0.04, 25)))
       })
       return out
     })()
     // Inner target ring at r = 1.85 m and forward exit chevron pointing toward -Z (volcano road).
-    const innerRing = Fn(() => {
-      const out = float(0).toVar()
-      const dr = r.sub(1.85).abs().toVar()
-      If(dr.lessThan(0.12), () => {
-        If(dr.greaterThan(0.04), () => { out.assign(invHermite(dr, 0.04, 12.5)) })
-          .Else(() => { out.assign(1) })
-      })
-      return out
-    })()
+    const innerRing = invHermite(r.sub(1.85).abs(), 0.04, 12.5)
     const chevron = Fn(() => {
       const out = float(0).toVar()
       const absPosX = abs(pos.x).toVar()
       If(pos.z.lessThanEqual(-2.6).and(absPosX.lessThanEqual(1.35)), () => {
-        const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85))).toVar()
-        If(fwdDist.lessThan(0.16), () => {
-          If(fwdDist.greaterThan(0.06), () => { out.assign(invHermite(fwdDist, 0.06, 10)) })
-            .Else(() => { out.assign(1) })
-        })
+        const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85)))
+        out.assign(invHermite(fwdDist, 0.06, 10))
       })
       return out
     })()
 
     const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron).toVar()
-    // Rise [4.5, 5.65] and fall [5.65, PAD_OUTER_RADIUS] meet at 5.65 without overlapping; skip inside r <= 4.5.
-    const trimMask = Fn(() => {
-      const m = float(0).toVar()
-      If(r.greaterThan(4.5).and(r.lessThan(PAD_OUTER_RADIUS)), () => {
-        If(r.lessThan(5.65), () => { m.assign(hermite(r, 4.5, 1 / 1.15)) })
-          .Else(() => { m.assign(invHermite(r, 5.65, 1 / (PAD_OUTER_RADIUS - 5.65))) })
-      })
-      return m
-    })().toVar()
+    // Rise [4.5, 5.65] and fall [5.65, PAD_OUTER_RADIUS] meet at 5.65 without overlapping.
+    const trimMask = hermite(r, 4.5, 1 / 1.15).mul(invHermite(r, 5.65, 1 / (PAD_OUTER_RADIUS - 5.65))).toVar()
     const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
     mat.colorNode = mix(deckColor, this.fxColor, inlay.mul(0.45))
     mat.roughnessNode = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))

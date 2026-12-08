@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, materialColor, max, mix, mx_noise_float, positionView, time, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, float, materialColor, max, mix, mx_noise_float, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
 import { KIND_VOLCANIC } from '../terrain/settings'
@@ -370,10 +370,7 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   // still reads from across a valley (0.8 m strands averaged to a milky slab), carried down at
   // the fall's speed. Its sides fade over a fifth of its width, so it has no hard edge.
   const p = uv()
-  const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => {
-    const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
-    return t.mul(t).mul(float(3).sub(t.mul(2)))
-  }
+  const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => smoothstep(e0, e0 + 1 / invSpan, x)
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpan))
   const rope = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); return r.mul(r).mul(r) }

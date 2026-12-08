@@ -45,7 +45,7 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
 import {
   Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, renderGroup, rtt, screenCoordinate,
-  texture, uniform, uniformArray, uv, vec2, vec3, vec4,
+  smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { lightHandover, nightAmount } from '../../world/sky/skyMath'
@@ -64,9 +64,9 @@ import {
 type N = any // TSL node
 
 const hermite = (x: N, lo: N | number, invSpan: N | number): Node<'float'> => {
+  if (typeof lo === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(lo, lo + 1 / invSpan, x)
   const shifted = lo === 0 ? x : x.sub(lo)
-  const u = shifted.mul(invSpan).clamp(0, 1).toVar()
-  return u.mul(u).mul(float(3).sub(u.mul(2)))
+  return smoothstep(0, 1, shifted.mul(invSpan))
 }
 
 /** The most cascades Environment builds (its QUALITY table); the shader has a slot for each. */
