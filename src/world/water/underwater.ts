@@ -412,8 +412,13 @@ export class Underwater {
                     // The wisp wanders as it rises.
                     const sway = vec2(sin(height.mul(0.35).add(time.mul(0.6)).add(vent.x)), sin(height.mul(0.28).sub(time.mul(0.5)).add(vent.z))).mul(swayAmp)
                     const off = rawOff.sub(sway).toVar()
-                    const wisp = exp(off.dot(off).div(radius.mul(radius)).negate()).mul(hermite(height, 0, 1 / 1.5)).mul(invHermite(height, VENT_HEIGHT, 1 / (VENT_HEIGHT * 0.55)))
-                    glow.addAssign(mireVentCol.mul(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL)))
+                    const offSq = off.dot(off).toVar()
+                    const rSq = radius.mul(radius).toVar()
+                    // exp(-12) < 6.2e-6: skip division, 2x exp(), and 2x Hermite when swayed offset exits wisp radius.
+                    If(offSq.lessThan(rSq.mul(12)), () => {
+                      const wisp = exp(offSq.div(rSq).negate()).mul(hermite(height, 0, 1 / 1.5)).mul(invHermite(height, VENT_HEIGHT, 1 / (VENT_HEIGHT * 0.55)))
+                      glow.addAssign(mireVentCol.mul(wisp.mul(thick).mul(exp(along.mul(extinction).negate())).mul(VENT_LEVEL)))
+                    })
                   })
                 })
               })
