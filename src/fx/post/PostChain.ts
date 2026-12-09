@@ -73,7 +73,7 @@ import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
 import { sunOpticsLive } from '../../world/sky/sunOptics'
-import { CLOUD_AIR_SHARE, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayLight, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
+import { CLOUD_AIR_SHARE, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { seaShieldOpen } from '../../world/water/seaShield'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
@@ -2240,18 +2240,17 @@ export class PostChain {
       const emitterMask = Fn(() => {
         const p = uv().toVar()
         const open = hermite(depth.sample(p).level(float(0)).r, 0.99995, 20000).toVar()
-        const emit = float(0).toVar()
+        // The emitter as if nothing stood in the way (b), on every pixel, terrain and cloud included: the
+        // reference the shade measures against (godRays.ts godRayShade, issue 493). The occluded light (r)
+        // is the same number times the openness, so an open ray's two blurs are equal by construction.
+        const direction = skyDirection(p).toVar()
+        const reference = godRayEmitter(dot(direction, this.burst.sun), this.godRays).toVar()
         If(open.greaterThan(0.001), () => {
-          const direction = skyDirection(p).toVar()
           // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
           open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
           open.mulAssign(cloudOpen(p, direction))
-          // Skip godRayEmitter (sqrt, inverseSqrt, 2x exp) on sky pixels completely occluded by thick clouds.
-          If(open.greaterThan(0.0005), () => {
-            emit.assign(godRayEmitter(dot(direction, this.burst.sun), this.godRays).mul(open))
-          })
         })
-        return vec4(emit, open, 0, open)
+        return vec4(reference.mul(open), open, reference, open)
       })
       const mask = shaftRework ? emitterMask : Fn(() => {
         const p = uv().toVar()
@@ -2404,7 +2403,8 @@ export class PostChain {
                     .add(raysTex.sample(at.add(flip)).level(float(0)))
                     .add(raysTex.sample(at.sub(flip)).level(float(0)))
                     .mul(0.25).toVar()
-                  If(blurred.r.greaterThan(0.0005).or(blurred.g.lessThan(0.995)), () => {
+                  // Only where the way to the sun is shut somewhere along it: an open ray's two blurs are equal.
+                  If(blurred.b.sub(blurred.r).greaterThan(1e-5), () => {
                     const skyOpen = float(0).toVar()
                     // Defer sky view projection and mask fetch so solid pixels skip maskTex and
                     // unlit sky pixels skip getViewPosition/inverseSqrt.
@@ -2417,8 +2417,7 @@ export class PostChain {
                     If(share.greaterThan(0.0005), () => {
                       const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz.toVar()
                       const cosSun = dot(ray, this.burst.sun).toVar()
-                      const lit = godRayLight(out, blurred, share, cosSun, u.exposure, u.invExposure, this.godRays)
-                      out.assign(max(lit, vec3(0)))
+                      out.assign(godRayShade(out, blurred, share, cosSun, this.godRays))
                     })
                   })
                 })
