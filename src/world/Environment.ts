@@ -43,7 +43,7 @@ import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCl
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
-import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
+import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
@@ -957,8 +957,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // In daylight the camera must first leave the dense lower air. The shader then
     // masks individual sight lines against the bright atmospheric rim.
     // On Mars the butterscotch day sky hides stars and the Milky Way (marsSky.marsDayStars, issue 493).
-    // Only inside the air: from orbit the day sky is black and the stars stay.
-    marsStarsByDay = 1 - (1 - marsDayStars(marsSky, sun[1])) * Math.min(1, effectiveAir / Math.max(atmo.air, 1e-3))
+    // Only inside the shell of air: from orbit the day sky is black and the stars stay. Measured by the camera's
+    // height against the shell's, not by the air's density there, which on this small planet is already about half
+    // its ground value 65 m up and left the stars and the galaxy at 40 percent over a daylit Mars (issue 493).
+    marsStarsByDay = 1 - (1 - marsDayStars(marsSky, sun[1])) * marsInsideAir(atmoLive.altitude, atmoLive.height)
     sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay
     const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis

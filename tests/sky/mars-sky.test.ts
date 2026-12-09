@@ -8,7 +8,7 @@ import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSprea
 import { presetFor } from '../../src/core/quality'
 import { curveRadius } from '../../src/world/curve'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { MARS_DISC_DEPTH_MOST, SUN_DISC_COS, createDustOptics, marsDayStars, marsDustOwnsAureole, marsWispAlpha, marsDustOptics, marsGlowClear, marsSunsetDisc, marsWispPatch, skyNoise2, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
+import { MARS_DISC_DEPTH_MOST, SUN_DISC_COS, createDustOptics, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsWispAlpha, marsDustOptics, marsGlowClear, marsSunsetDisc, marsWispPatch, skyNoise2, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
 import { atmoDiscE, atmoMarch, createAtmoState, duskTint, planetarySkyRadiance, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
 import { glowTint, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { sunOptics } from '../../src/world/sky/sunOptics'
@@ -286,6 +286,12 @@ describe('issue 493: the halo and the day stars', () => {
       // Shipped, the look was more than the sky's own light out there at a low sun.
       if (el === 8) expect(sunLookEnvelope(Math.cos(30 * D), shipped) / lum(s.at(dir(el + 21, 21)))).toBeGreaterThan(1)
     }
+  })
+  it('the day sky hides them from anywhere inside the shell of air, and only from orbit do they show by day', () => {
+    // The bug: 65 m up, where the air is already half as dense, the day stars and the galaxy came back at 40 percent.
+    for (const alt of [2, 65, 200, 350]) expect(marsInsideAir(alt, 720)).toBe(1)
+    expect(marsInsideAir(720, 720)).toBe(0)
+    expect(marsInsideAir(5000, 720)).toBe(0)
   })
   it('stars and the Milky Way are hidden by the Martian day sky, and back at night', () => {
     // The bug: the galaxy's band drawn across the noon sun on Mars.

@@ -343,3 +343,9 @@ export function marsDustOwnsAureole(active: boolean): number {
 export function marsDayStars(active: boolean, sunY: number): number {
   return active ? 1 - smooth(-0.1, 0.02, Number.isFinite(sunY) ? sunY : 1) : 1
 }
+
+/** 1 with the camera inside the planet's shell of air, falling to 0 between half its height and its top (orbit). */
+export function marsInsideAir(altitude: number, shellHeight: number): number {
+  const h = Math.max(1, Number(shellHeight) || 1)
+  return 1 - smooth(0.5 * h, h, Number.isFinite(altitude) ? altitude : 0)
+}
