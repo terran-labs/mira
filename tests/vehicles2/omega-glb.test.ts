@@ -12,7 +12,9 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { initPhysics } from '../../src/core/physics'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
-import { DROP_GLASS, OMEGA_GLBS, OMEGA_GLB_MATERIALS, omegaGlbRoofPose } from '../../src/vehicles/omega/omegaGlb'
+import {
+  DROP_GLASS, GLASS_SWING, OMEGA_GLBS, OMEGA_GLB_MATERIALS, ROOF_BAY_PITCH, ROOF_BAY_Z, omegaGlassPose, omegaRoofCrown, omegaRoofPanelPose,
+} from '../../src/vehicles/omega/omegaGlb'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { harness } from './harness'
@@ -117,28 +119,42 @@ describe('Omega sculpted meshes mounted', () => {
     expect(craft.glbMaterial('paint')!.color.getHex()).toBe(0x22aa44)
     expect(craft.glbMaterial('accent')!.color.getHex()).toBe(0xaa2244)
 
-    // Bug caught: with the roof off the roof panels stay overhead or the door glass sticks up out of the doors; closing does not restore them.
+    // Bug caught: the roof is not four Sky Panels that move on their own, or opening leaves one overhead, or the
+    // door glass sticks up out of the doors; closing does not restore them.
+    expect(parts.panels).toHaveLength(4)
+    for (const panel of parts.panels) expect(panel.children.length).toBeGreaterThan(0)
     craft.setRoofOpen(0)
-    expect(parts.roof.visible).toBe(true)
     expect(parts.drop.position.y).toBe(0)
-    const home = parts.roof.position.clone()
-    craft.setRoofOpen(0.4)
-    expect(parts.roof.position.y).toBeGreaterThan(home.y)
+    const homes = parts.panels.map(p => p.position.clone())
+    // Halfway: the front pair has gone back, the rear pair has not moved yet.
+    craft.setRoofOpen(0.45)
+    expect(parts.panels[0].position.z).toBeGreaterThan(homes[0].z + 0.5)
+    expect(parts.panels[2].position.distanceTo(homes[2])).toBeLessThan(1e-9)
     craft.setRoofOpen(1)
-    expect(parts.roof.visible).toBe(false)
+    for (const [i, panel] of parts.panels.entries()) {
+      expect(panel.visible).toBe(true)
+      // Every panel has gone back past the rear bay, under the solid rear roof.
+      expect(panel.position.z).toBeGreaterThan(ROOF_BAY_Z[1] + ROOF_BAY_PITCH / 2)
+      expect(panel.position.y).toBeLessThan(homes[i].y + 0.01)
+    }
     expect(parts.drop.position.y).toBeCloseTo(-DROP_GLASS, 6)
+    // The side panes have swung upright, the left one's top outward to -X, the right one's to +X.
+    expect(parts.glass.left.rotation.z).toBeGreaterThan(0.2)
+    expect(parts.glass.right.rotation.z).toBeLessThan(-0.2)
     craft.setRoofOpen(0)
-    expect(parts.roof.visible).toBe(true)
-    expect(parts.roof.position.distanceTo(home)).toBeLessThan(1e-9)
-    expect(parts.roof.scale.x).toBe(1)
+    for (const [i, panel] of parts.panels.entries()) {
+      expect(panel.position.distanceTo(homes[i])).toBeLessThan(1e-9)
+      expect(panel.rotation.x).toBe(0)
+    }
     expect(parts.drop.position.y).toBe(0)
+    expect(parts.glass.left.rotation.z).toBe(0)
 
-    // Bug caught: a covered warm-up with the roof off never draws (so never builds) the roof.
+    // Bug caught: a covered warm-up with the roof off draws the panels slid away, not in their closed places.
     craft.setRoofOpen(1)
-    let roofShown = false
-    v.drawCoveredGear(() => { roofShown = parts.roof.visible })
-    expect(roofShown).toBe(true)
-    expect(parts.roof.visible).toBe(false)
+    let homeInWarm = false
+    v.drawCoveredGear(() => { homeInWarm = parts.panels.every((p, i) => p.position.distanceTo(homes[i]) < 1e-9) })
+    expect(homeInWarm).toBe(true)
+    expect(parts.panels[0].position.z).toBeGreaterThan(homes[0].z + 1)
     craft.setRoofOpen(0)
 
     // Bug caught: the sculpted steering wheel does not turn with the driver's hands.
@@ -175,13 +191,44 @@ describe('Omega sculpted meshes mounted', () => {
     v.dispose()
   })
 
-  it('the roof pose is closed at 0, off at 1, and finite for any input', () => {
-    // Bug caught: a NaN opening from the network throws the roof to infinity.
-    for (const open of [NaN, -1, 0, 0.3, 0.7, 1, 2]) {
-      const pose = omegaGlbRoofPose(open)
-      expect([pose.lift, pose.scale, pose.drop].every(Number.isFinite)).toBe(true)
+  it('the Sky Panels are closed at 0, finite for any input, and the front pair always passes under the rear pair', () => {
+    // Bug caught: a NaN opening from the network throws a panel to infinity.
+    for (const open of [NaN, -1, 0, 0.3, 0.7, 1, 2]) for (let i = 0; i < 4; i++) {
+      const pose = omegaRoofPanelPose(i, open)
+      expect([pose.dy, pose.dz, pose.tilt].every(Number.isFinite)).toBe(true)
     }
-    expect(omegaGlbRoofPose(0)).toEqual({ lift: 0, scale: 1, drop: 0, shown: true })
-    expect(omegaGlbRoofPose(1).shown).toBe(false)
+    for (let i = 0; i < 4; i++) expect(omegaRoofPanelPose(i, 0)).toEqual({ dy: 0, dz: 0, tilt: 0 })
+    // Bug caught: two panels at the same place at the same height (they would cut through each other), or a
+    // panel standing proud of the roof it slides under. A panel's drop below the roof's line where it is now:
+    for (const is6x6 of [false, true]) {
+      const dropOf = (i: number, t: number) => {
+        const p = omegaRoofPanelPose(i, t, is6x6), z0 = ROOF_BAY_Z[i < 2 ? 0 : 1]
+        return { z: z0 + p.dz, drop: omegaRoofCrown(z0 + p.dz, is6x6) - omegaRoofCrown(z0, is6x6) - p.dy }
+      }
+      for (let k = 0; k <= 200; k++) {
+        const t = k / 200
+        for (const side of [0, 1]) {
+          const f = dropOf(side, t), r = dropOf(2 + side, t)
+          expect(f.drop).toBeGreaterThanOrEqual(-1e-9)
+          expect(r.drop).toBeGreaterThanOrEqual(-1e-9)
+          // Overlapping along the body: the front panel is under the rear one by more than a panel's thickness.
+          if (Math.abs(f.z - r.z) < ROOF_BAY_PITCH - 0.02 && (f.z > ROOF_BAY_Z[0] + 0.05)) expect(f.drop - r.drop, `t ${t}`).toBeGreaterThan(0.02)
+        }
+      }
+    }
+  })
+
+  it('the door glass drops to DROP_GLASS and is upright before it is a swing deep', () => {
+    // Bug caught: the glass dropped leaning in, so its top passed through the door card's sill.
+    expect(omegaGlassPose(0)).toEqual({ drop: 0, side: 0, back: 0, step: 0 })
+    expect(omegaGlassPose(1).drop).toBeCloseTo(DROP_GLASS, 9)
+    let last = -1
+    for (let k = 0; k <= 100; k++) {
+      const pose = omegaGlassPose(k / 100)
+      expect(pose.drop).toBeGreaterThanOrEqual(last)
+      last = pose.drop
+      if (pose.drop >= GLASS_SWING) expect(pose.side).toBeCloseTo(omegaGlassPose(1).side, 9)
+    }
+    for (const bad of [NaN, -3, 7]) expect(Object.values(omegaGlassPose(bad)).every(Number.isFinite)).toBe(true)
   })
 })

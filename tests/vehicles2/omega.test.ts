@@ -155,8 +155,10 @@ describe('the Omega\'s builds', () => {
 
   it.each(BUILDS)('%s is drawn in few draws, within the triangle budget, wheels and all', (_name, config) => {
     const { v } = truck(config)
-    // The body's twelve (omega-craft.test.ts) and two for every wheel together: the rubber and the metal.
-    expect(shownDraws(v.object)).toBeLessThanOrEqual(14)
+    // The body's twelve (omega-craft.test.ts), two for every wheel together (the rubber and the metal), and two
+    // for every wheel's linkages together (omegaLinkage.ts: the steel, the coilovers); tracks draw no linkages.
+    expect(shownDraws(v.object)).toBeLessThanOrEqual(16)
+    if (v.linkage) expect(v.linkage.object.children).toHaveLength(2)
     expect(v.gear.meshes).toHaveLength(2)
     expect(v.craft.triangles + v.gear.triangles).toBeLessThanOrEqual(12000)
     for (const mesh of v.gear.meshes) {

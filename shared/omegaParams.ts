@@ -5,8 +5,8 @@
  */
 import { defineParam } from './params'
 
-const omega = (id: string, label: string, initial: number, min: number, max: number, step: number) =>
-  defineParam({ id: `omega.${id}`, label, group: 'Omega', scope: 'world', default: initial, min, max, step })
+const omega = (id: string, label: string, initial: number, min: number, max: number, step: number, betaDefault?: number) =>
+  defineParam({ id: `omega.${id}`, label, group: 'Omega', scope: 'world', default: initial, min, max, step, ...(betaDefault !== undefined ? { betaDefault } : {}) })
 
 /** Motor power, all wheels together, in kilowatts (620 kW is about 830 hp). */
 export const omegaPower = omega('power', 'Power, kW', 620, 150, 1200, 10)
@@ -43,3 +43,26 @@ export const omegaHandbrakeStop = omega('handbrakeStop', 'Handbrake below this, 
 export const omegaCreepSpeed = omega('creepSpeed', 'Creep speed with brake + throttle (m/s)', 3, 0, 10, 0.25)
 /** Steering multiplier during brake + throttle precision creep to tighten low-speed turn radius. */
 export const omegaCreepSteerScale = omega('creepSteerScale', 'Creep turn-radius tighten', 1.45, 1, 2, 0.05)
+
+// ---- Wave 3A chassis (issue 451, issue 513). On by default in beta for the owner to sign off; production
+// keeps the values it shipped with, which leave the truck as it drove before.
+
+/**
+ * Share of the tyres' grip a full steering input asks for at speed (src/vehicles/chassis/SteeringRig.ts).
+ * 1.15 was the first truck's: 3.4 degrees of lock at 30 m/s. Higher turns harder at speed.
+ */
+export const omegaTurnShare = omega('turnShare', 'High-speed steering authority', 1.15, 0.8, 3, 0.05, 2.4)
+/** The least the front wheels turn at any speed, degrees (0: the grip curve alone). */
+export const omegaSteerFloor = omega('steerFloor', 'Least front steering at speed, degrees', 0, 0, 10, 0.25, 5.5)
+/** Speed (m/s) by which the rear wheels have stopped steering against the fronts. */
+export const omegaRearSteerFade = omega('rearSteerFade', 'Rear steering gone by, m/s', 30, 16, 60, 1, 50)
+/** Tail-fin stability coefficient (1/m): how hard the truck resists a turn at speed. The buggy's is 0.005. */
+export const omegaFinCoeff = omega('finCoeff', 'High-speed fin damping', 0.04, 0, 0.08, 0.002, 0.016)
+/** Airborne wheel gyro (#513): the pitch full throttle gives in the air, rad/s^2 (0 off). Brake pitches down. */
+export const omegaAirGyro = omega('airGyro', 'Airborne wheel gyro, rad/s^2', 0, 0, 4, 0.1, 1.6)
+/** Airborne steering reach (#513): 1 lets every wheel reach its slow-speed lock while in the air, 0 keeps the speed limits. */
+export const omegaAirSteerReach = omega('airSteerReach', 'Airborne full steering', 0, 0, 1, 0.05, 1)
+/** Spring rated for the world's gravity (1) or for Earth's (0): 1 keeps the stance on a light world. */
+export const omegaGravityPreload = omega('gravityPreload', 'Suspension follows gravity', 0, 0, 1, 0.05, 1)
+/** Seconds ahead the truck looks along its path for water or lava, to roll the windows up and close the roof in time (0 off). */
+export const omegaSealLookahead = omega('sealLookahead', 'Close windows before water, seconds ahead', 0, 0, 4, 0.1, 1.8)
