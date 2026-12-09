@@ -30,10 +30,10 @@
 import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
-  inverseSqrt, max, min, mix, renderGroup, rtt,
+  int, inverseSqrt, max, min, mix, renderGroup, rtt,
   screenCoordinate, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
-import { shellDetail, thinShellIntersection, visitHighLayers } from './cloudHighLayers'
+import { shellDetail, thinShellIntersection } from './cloudHighLayers'
 import { cloudMarchJitter } from './cloudTemporal'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
@@ -459,7 +459,7 @@ export function cloudVolumeStrata(
    * `blur` widens the cloud's edge for a march whose steps are long (a grazing sight line through
    * a kilometre of deck): detail finer than a step can only alias, so it is smoothed away.
    */
-  const sampleDensityLattice = Fn(([point, coarse, blur]: N[]) => {
+  const makeSampleDensityLattice = (coarse: boolean) => Fn(([point, blur]: N[]) => {
     const radial = point.sub(centre).toVar()
     const invDist = float(1).toVar()
     const xz2 = float(0).toVar()
@@ -478,9 +478,9 @@ export function cloudVolumeStrata(
       // Higher needs more: domes. An anvil lets the top spread again.
       // Check against the strict mathematical upper bound (0.75 coarse, 1.0 + FOLD_LIFT full) before
       // running spherical acos, inverseSqrt, meander sines, and 8-corner 3D lattice hashes.
-      const need: N = threshold.add(h.mul(h).sub(0.2).mul(roundness)).sub(hermite(h, 0.55, 1 / 0.35).mul(anvil)).sub(blur.mul(0.5)).toVar()
-      const maxField = select(coarse.greaterThan(0.5), float(0.75), float(1.0 + FOLD_LIFT))
-      If(need.lessThan(maxField), () => {
+      const baseNeed: N = threshold.add(h.mul(h).sub(0.2).mul(roundness)).sub(hermite(h, 0.55, 1 / 0.35).mul(anvil))
+      const need: N = (coarse ? baseNeed : baseNeed.sub(blur.mul(0.5))).toVar()
+      If(need.lessThan(coarse ? 0.75 : 1.0 + FOLD_LIFT), () => {
         // Defer spherical arc-length acos + sqrt until the sample is inside the cloud layer and clearable.
         const horizontal = point.xz.toVar()
         If(invR.greaterThan(0), () => {
@@ -494,7 +494,7 @@ export function cloudVolumeStrata(
         // Gentle: a stronger push shears heaped cloud into streaks.
         const p: N = vec3(gx.add(sin(gz.mul(wave3)).mul(0.14)), h.mul(1.6), gz.add(sin(gx.mul(wave4)).mul(0.14))).toVar()
         const oct1: N = noise(p, square, invSquare).mul(0.5).toVar()
-        If(coarse.greaterThan(0.5), () => {
+        if (coarse) {
           // Light-march shadow taps only need low-frequency base density (3x fewer hashes);
           // defer vertical envelope curves until the coarse field clears the threshold.
           const approx = oct1.add(0.25).toVar()
@@ -502,7 +502,7 @@ export function cloudVolumeStrata(
             const envelope = hermite(h, 0, 1 / 0.07).mul(invHermite(h, 0.88, 1 / 0.12)).mul(density)
             result.assign(hermite(approx, need, 10).mul(envelope))
           })
-        }).Else(() => {
+        } else {
           // Exact early-out: octaves 2 + 3 and the lift sum to at most 0.6, so empty air skips both octaves.
           If(oct1.add(0.5 + FOLD_LIFT).greaterThan(need), () => {
             const ev = evolve.toVar()
@@ -518,7 +518,7 @@ export function cloudVolumeStrata(
               })
             })
           })
-        })
+        }
       })
     })
     return vec2(result, h)
@@ -551,7 +551,7 @@ export function cloudVolumeStrata(
    * is cut by that, and the detail noise eats the edge that is left. A shadow tap (`coarse`)
    * stops at the shape: one weather read and one shape read.
    */
-  const sampleDensityAtlas = Fn(([point, coarse, blur]: N[]) => {
+  const makeSampleDensityAtlas = (coarse: boolean) => Fn(([point, blur]: N[]) => {
     const radial = point.sub(centre).toVar()
     const invDist = float(1).toVar()
     const xz2 = float(0).toVar()
@@ -605,7 +605,8 @@ export function cloudVolumeStrata(
           0, COVER_MOST).toVar()
         If(profile.mul(local).greaterThan(0.004), () => {
           // Higher in its profile a column needs more: heads round off, and a tower's is the tallest.
-          const need = float(1).sub(local.mul(COVER_FILL)).add(float(1).sub(profile).mul(PROFILE_CUT)).sub(blur.mul(0.5)).toVar()
+          const baseNeed = float(1).sub(local.mul(COVER_FILL)).add(float(1).sub(profile).mul(PROFILE_CUT))
+          const need = (coarse ? baseNeed : baseNeed.sub(blur.mul(0.5))).toVar()
           // The noise is the same size up as across, so a head is a ball; the wind carries it, and it
           // turns over slowly as it goes.
           // From orbit the noise's tiles lined up in a grid. Three things move them (cloudColumns.ts
@@ -625,12 +626,11 @@ export function cloudVolumeStrata(
             // The base shape with creases cut into it by the cell noise.
             const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
             If(body.greaterThan(need), () => {
-              const edge = w.mul(0.03).add(0.025).add(blur.mul(1.5))
-              const td = clamp(body.sub(need).div(edge), 0, 1).toVar()
-              const dense = td.mul(td).mul(float(3).sub(td.mul(2))).toVar()
-              If(coarse.greaterThan(0.5), () => {
+              const edge = coarse ? w.mul(0.03).add(0.025) : w.mul(0.03).add(0.025).add(blur.mul(1.5))
+              const dense = smoothstep(need, need.add(edge), body).toVar()
+              if (coarse) {
                 result.assign(dense.mul(density))
-              }).Else(() => {
+              } else {
                 const detailWeight = detailAmount.mul(float(1).sub(clamp(blur.mul(5), 0, 1))).toVar()
                 const kept = dense.toVar()
                 If(detailWeight.greaterThan(0.001), () => {
@@ -642,7 +642,7 @@ export function cloudVolumeStrata(
                   kept.assign(clamp(dense.sub(eaten.mul(float(1).sub(dense))).div(float(1).sub(eaten.mul(0.6))), 0, 1))
                 })
                 result.assign(kept.mul(density).mul(hb.min(1).mul(0.6).add(0.7)))
-              })
+              }
             })
           })
         })
@@ -650,7 +650,8 @@ export function cloudVolumeStrata(
     })
     return vec2(result, within)
   })
-  const sampleDensity = atlasLook ? sampleDensityAtlas : sampleDensityLattice
+  const sampleDensityFull = atlasLook ? makeSampleDensityAtlas(false) : makeSampleDensityLattice(false)
+  const sampleDensityCoarse = atlasLook ? makeSampleDensityAtlas(true) : makeSampleDensityLattice(true)
 
   // Since centre = (camPos.x, -radius, camPos.z), origin - centre = (0, origin.y + radius, 0),
   // so b = (origin.y + radius) * direction.y and relSq = (origin.y + radius)^2 are shared across all shells.
@@ -936,18 +937,7 @@ export function cloudVolumeStrata(
           radiance.addAssign(l.rgb.mul(transmission))
           transmission.mulAssign(float(1).sub(l.a))
         }
-        const drawHigh = (front: boolean) => visitHighLayers(front, name => {
-          const mid = name === 'mid'
-          const altitude = mid ? midAltitude : cirrusAltitude
-          const hits = mid ? midHits : cirrusHits
-          const layer = mid ? midLayer : cirrusLayer
-          const side = front ? origin.y.greaterThan(altitude) : origin.y.lessThanEqual(altitude)
-          If(hits.and(side), () => {
-            behind(layer(direction, mid ? tMid : tCirrus, mid ? midSeen : cirrusSeen, relSq, b, hazeColour, farHaze))
-          })
-        })
-        if (!options.skipHighLayers) drawHigh(true)
-
+        const runDeck = () => {
         if (inlineDeck) behind(inlineDeck)
         else If(deckHits, () => {
           const step = end.sub(start).sub(gap).mul(1 / marchSteps).toVar()
@@ -1026,7 +1016,7 @@ export function cloudVolumeStrata(
             stepIndex.addAssign(1)
             const distance = along.add(select(along.greaterThan(gapStart), gap, float(0))).toVar()
             const point = origin.add(direction.mul(distance)).toVar()
-            const sample = sampleDensity(point, float(0), stepBlur).toVar()
+            const sample = sampleDensityFull(point, stepBlur).toVar()
             const rho = sample.x
             If(rho.greaterThan(0.001), () => {
               const h = sample.y
@@ -1040,37 +1030,38 @@ export function cloudVolumeStrata(
               const directLight = vec3(0).toVar()
               // Skip shadow-march taps and beer/powder exp() when deck light is zero (dusk handover / dark night).
               If(hasLowSun, () => {
-                let depthToSun: N = null
+                // Evaluate coarse shadow-march taps through one Loop body so sampleDensityCoarse
+                // is emitted once in WGSL instead of 2x-4x unrolled copies.
+                const gathered = float(0).toVar()
                 if (lightTapVecs.length >= 3) {
                   // Deep in the cloud, where little of this step reaches the eye, the far tap is left out;
                   // in the thinnest wisp one tap stands for all three. Each time the rest is scaled to the whole.
                   const [[v0, s0], [v1, s1], [v2, s2]] = lightTapVecs
-                  const gathered = float(0).toVar()
-                  If(rho.lessThan(0.015), () => {
-                    gathered.assign(sampleDensity(point.add(v1), float(1), float(0)).x.mul(s0 + s1 + s2))
-                  }).Else(() => {
-                    gathered.assign(sampleDensity(point.add(v0), float(1), float(0)).x.mul(s0).add(sampleDensity(point.add(v1), float(1), float(0)).x.mul(s1)))
-                    If(transmission.greaterThan(0.25), () => {
-                      gathered.addAssign(sampleDensity(point.add(v2), float(1), float(0)).x.mul(s2))
-                    }).Else(() => { gathered.mulAssign((s0 + s1 + s2) / (s0 + s1)) })
+                  const thin = rho.lessThan(0.015).toVar()
+                  const deep = transmission.lessThanEqual(0.25).toVar()
+                  const tapCount = select(thin, int(1), select(deep, int(2), int(3))).toVar()
+                  Loop(tapCount, ({ i: ti }) => {
+                    const off = select(thin, v1, select(ti.equal(0), v0, select(ti.equal(1), v1, v2)))
+                    const share = select(thin, float(s0 + s1 + s2), select(ti.equal(0), float(s0), select(ti.equal(1), float(s1), float(s2))))
+                    gathered.addAssign(sampleDensityCoarse(point.add(off), float(0)).x.mul(share))
                   })
-                  depthToSun = gathered
+                  If(thin.not().and(deep), () => { gathered.mulAssign((s0 + s1 + s2) / (s0 + s1)) })
                 } else if (lightTapVecs.length === 2) {
                   // Mirror the 3-tap early-out on 2-tap mobile/high profiles: thin wisps and deep
                   // opaque cloud interiors reuse the near shadow tap scaled to the full span.
                   const [[v0, s0], [v1, s1]] = lightTapVecs
-                  const t0 = sampleDensity(point.add(v0), float(1), float(0)).x.toVar()
-                  const gathered = t0.mul(s0).toVar()
-                  If(rho.greaterThanEqual(0.015).and(transmission.greaterThan(0.25)), () => {
-                    gathered.addAssign(sampleDensity(point.add(v1), float(1), float(0)).x.mul(s1))
-                  }).Else(() => {
-                    gathered.assign(t0.mul(s0 + s1))
+                  const both = rho.greaterThanEqual(0.015).and(transmission.greaterThan(0.25)).toVar()
+                  const tapCount = select(both, int(2), int(1)).toVar()
+                  Loop(tapCount, ({ i: ti }) => {
+                    const off = select(ti.equal(0), v0, v1)
+                    const share = select(both, select(ti.equal(0), float(s0), float(s1)), float(s0 + s1))
+                    gathered.addAssign(sampleDensityCoarse(point.add(off), float(0)).x.mul(share))
                   })
-                  depthToSun = gathered
-                } else for (const [tapVec, share] of lightTapVecs) {
-                  const tap = sampleDensity(point.add(tapVec), float(1), float(0)).x.mul(share)
-                  depthToSun = depthToSun ? depthToSun.add(tap) : tap
+                } else if (lightTapVecs.length === 1) {
+                  const [[v0, s0]] = lightTapVecs
+                  gathered.assign(sampleDensityCoarse(point.add(v0), float(0)).x.mul(s0))
                 }
+                const depthToSun = gathered
                 const tau = depthToSun.mul(lightKMarch).toVar()
                 if (atlasLook) {
                   // Octaves: each reaches MS_ATTENUATION (a half) times as deep as the one before,
@@ -1129,9 +1120,35 @@ export function cloudVolumeStrata(
             })
           })
         })
+        }
 
-        // Layers beyond the deck, where any light still gets through it.
-        if (!options.skipHighLayers) If(transmission.greaterThan(0.02), () => { drawHigh(false) })
+        if (options.skipHighLayers) {
+          runDeck()
+        } else {
+          // Stage 0: shells in front of the deck (cirrus then mid when camera is above).
+          // Stage 1: volumetric low deck march.
+          // Stage 2: shells behind the deck (mid then cirrus when camera is below, if transmission > 0.02).
+          // One loop keeps midLayer and cirrusLayer emitted once in WGSL instead of twice.
+          Loop(3, ({ i: stage }) => {
+            If(stage.equal(1), () => {
+              runDeck()
+            }).Else(() => {
+              const isFront = stage.equal(0).toVar()
+              If(isFront.or(transmission.greaterThan(0.02)), () => {
+                Loop(2, ({ i: si }) => {
+                  const wantMid = isFront.and(si.equal(1)).or(isFront.not().and(si.equal(0)))
+                  If(wantMid, () => {
+                    const side = isFront.and(origin.y.greaterThan(midAltitude)).or(isFront.not().and(origin.y.lessThanEqual(midAltitude)))
+                    If(midHits.and(side), () => { behind(midLayer(direction, tMid, midSeen, relSq, b, hazeColour, farHaze)) })
+                  }).Else(() => {
+                    const side = isFront.and(origin.y.greaterThan(cirrusAltitude)).or(isFront.not().and(origin.y.lessThanEqual(cirrusAltitude)))
+                    If(cirrusHits.and(side), () => { behind(cirrusLayer(direction, tCirrus, cirrusSeen, relSq, b, hazeColour, farHaze)) })
+                  })
+                })
+              })
+            })
+          })
+        }
         // The deck and both shells now form one column. Scale their premultiplied
         // light and opacity together so thin clouds still transmit the aurora.
         if (options.skipHighLayers) {
