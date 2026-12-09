@@ -740,7 +740,7 @@ export class MiraBuggy extends Vehicle {
 
   // ---- input: Vhicl.FixedUpdate smoothing and VhiclMe mapping ----------------------------
 
-  private updateInput(dt: number, speedSq: number): void {
+  private updateInput(dt: number, speedSq: number, horizSpeedSq: number): void {
     const i = this.input
     const raw = this.inputRaw.set(i.x, i.y, i.z, i.w)
     // Me 15-20: with wings shut, the throttle and yaw axes stand in for vertical and horizontal,
@@ -760,7 +760,7 @@ export class MiraBuggy extends Vehicle {
     // wheels, while Shift alone still stops and parks. Bots and Daydream keep the full brake.
     const humanNextGen = buggyNextGen.value && !this.shouldWingsBeOpen && !this.botDriven && !this.object.userData.autopilot
     const handbrakeGate = this.creep ? Math.max(buggyHandbrakeStop.value, buggyCreepSpeed.value + 1) : buggyHandbrakeStop.value
-    this.handbrake = i.brakes && humanNextGen && buggyHandbrakeGrip.value > 0 && speedSq > handbrakeGate * handbrakeGate
+    this.handbrake = i.brakes && humanNextGen && buggyHandbrakeGrip.value > 0 && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = i.brakes && !this.handbrake && humanNextGen && buggyCreepSpeed.value > 0 && Math.abs(raw.y) > THROTTLE_DEADZONE
     this.brakes = (i.brakes && !this.handbrake && !this.creep) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
     // Vhicl 266-270.
@@ -799,12 +799,13 @@ export class MiraBuggy extends Vehicle {
     const lv = kinematic ? this.carriedVelocity(pos, dt) : ub.linvel
     if (!kinematic) this.carriedValid = false
     this.feelBlow(lv, pos, dt, kinematic)
-    const speedSq = lv.x * lv.x + lv.y * lv.y + lv.z * lv.z
+    const horizSpeedSq = lv.x * lv.x + lv.z * lv.z
+    const speedSq = horizSpeedSq + lv.y * lv.y
     const myVelocity = Math.sqrt(speedSq)
     const S = buggySpeed.value
     const smoothed = this.inputSmoothed
 
-    this.updateInput(dt, speedSq)
+    this.updateInput(dt, speedSq, horizSpeedSq)
     if (this.zorbed) {
       this.isInverted = false
       this.brakes = false

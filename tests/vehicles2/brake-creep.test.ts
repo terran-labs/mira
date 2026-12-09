@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { buggyCreepSpeed, buggyCreepSteerScale, buggyHandbrakeStop } from '../../src/vehicles/buggyParams'
 import { Hovercraft, hoverCreepSpeed } from '../../src/vehicles/Hovercraft'
+import { Cyber } from '../../src/vehicles/cyber/Cyber'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { omegaCreepSpeed, omegaCreepSteerScale, omegaHandbrakeStop } from '../../shared/omegaParams'
 import { makeBed } from '../vehicles/harness'
@@ -287,5 +288,33 @@ describe('Omega brake-drift and slow-speed precision creep (#463)', () => {
     expect(oDrift.creeping).toBe(false)
     const vDrift = oDrift.body.linvel()
     expect(Math.hypot(vDrift.x, vDrift.z)).toBeGreaterThan(omegaHandbrakeStop.value)
+  })
+
+  it('dropping onto ground while holding brake + throttle never lets vertical fall speed trip handbrake over creep (#463)', async () => {
+    const bed = await makeBed()
+    const cyber = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 2.8, 0), 0))
+    const omega = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(8, 2.8, 0), 0, 0))
+    cyber.isLocal = false
+    omega.isLocal = false
+    cyber.input.brakes = true
+    cyber.input.y = 1
+    omega.input.brakes = true
+    omega.input.y = 1
+    let cyberTrippedHandbrake = false
+    let omegaTrippedHandbrake = false
+    bed.run(2.0, () => {
+      if (cyber.handbraking) cyberTrippedHandbrake = true
+      if (omega.handbraking) omegaTrippedHandbrake = true
+    })
+    expect(cyberTrippedHandbrake).toBe(false)
+    expect(omegaTrippedHandbrake).toBe(false)
+    expect(cyber.creeping).toBe(true)
+    expect(omega.creeping).toBe(true)
+    const cv = cyber.body.linvel()
+    const ov = omega.body.linvel()
+    expect(Math.hypot(cv.x, cv.z)).toBeGreaterThan(buggyCreepSpeed.value * 0.6)
+    expect(Math.hypot(cv.x, cv.z)).toBeLessThan(buggyCreepSpeed.value * 1.35)
+    expect(Math.hypot(ov.x, ov.z)).toBeGreaterThan(omegaCreepSpeed.value * 0.6)
+    expect(Math.hypot(ov.x, ov.z)).toBeLessThan(omegaCreepSpeed.value * 1.35)
   })
 })

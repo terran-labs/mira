@@ -339,13 +339,13 @@ export class Omega extends Vehicle {
 
     const gravity = -this.game.world.gravity.y
     const grip = omegaGrip.value * build.grip
-    const speedSq = vx * vx + vy * vy + vz * vz
+    const horizSpeedSq = vx * vx + vz * vz
     const brakes = this.input.brakes
     const rawThrottle = Math.abs(this.input.y) > DEADZONE ? this.input.y : 0
     const throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
     const human = !this.botDriven && !this.object.userData.autopilot
     const handbrakeGate = this.creep ? Math.max(omegaHandbrakeStop.value, omegaCreepSpeed.value + 1) : omegaHandbrakeStop.value
-    this.handbrake = brakes && human && omegaHandbrakeGrip.value > 0 && Math.abs(rawThrottle) > DEADZONE && speedSq > handbrakeGate * handbrakeGate
+    this.handbrake = brakes && human && omegaHandbrakeGrip.value > 0 && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = brakes && !this.handbrake && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
 
     LIMITS.steerAngle = omegaSteerAngle.value; LIMITS.rearSteer = omegaRearSteer.value; LIMITS.crabAngle = omegaCrabAngle.value; LIMITS.grip = grip
