@@ -197,11 +197,18 @@ BUILDS = {
     'standard': dict(axles=[(1.924, 'front', 1.0), (-1.776, 'rear', 1.0)], radius=0.45, hub=0.45, hub_x=0.905, wide=1.0, tall=1.0, bells=True),
     # Baja: lifted 0.14 on tyres 1.17 times the size. The standard wells clear them; a little more length for lock.
     'baja': dict(axles=[(1.924, 'front', 1.06), (-1.776, 'rear', 1.06)], radius=0.527, hub=0.31, hub_x=0.905, wide=1.0, tall=1.0, bells=True),
-    # Tracks: the body is the baja's, arches and all (the owner, 8 December 2026: mount the pods further out rather
-    # than cut the body). `pod` is the shared track pod the mounting code places; this build only reports how far
-    # out its hubs must sit to clear the body (see the pod's report below).
-    'tracks': dict(axles=[(1.924, 'front', 1.06), (-1.776, 'rear', 1.06)], radius=0.48, hub=0.36, hub_x=0.905, wide=1.0, tall=1.0, bells=True,
-                   pod=dict(ahead=1.14, behind=0.97, half_w=0.29, height=1.0, travel=0.15, locks=(30.0, 20.0), margin=0.05)),
+    # Tracks: the baja's body with the owner's chamfered arches (8 December 2026: "increase the cut angle on the
+    # fenders so that the primary upper chamfer continues down through the bottom of the body", and stance A: 1.65 m
+    # pods, the truck riding 0.15 m higher on them, all four steering 15 degrees each way). Each arch keeps its flat
+    # top and sloping upper edges, and the edges run on at their own angle through the sill and the bumper corners
+    # (`chamfer`, see CHAMFER_EDGES below), so the opening is one trapezoid open at the bottom.
+    #   hub_x: the pods' hubs, solved by src/vehicles/tracks/blender/track_stance.py against this body (0.89 at the
+    #   front, 0.86 at the rear: one for all four, so the truck stands square).
+    #   hub, radius: the pod's hub height in the body's frame and its height above the ground (the pod's hub to its
+    #   belt's foot, 0.459 m as modelled, drawn 1.177 times): the ground is 0.15 m lower than under the old tracks
+    #   build (z -0.12), which is the lift.
+    'tracks': dict(axles=[(1.924, 'front', 1.06), (-1.776, 'rear', 1.06)], radius=0.540, hub=-0.270 + 0.540, hub_x=0.890, wide=1.0, tall=1.0, bells=True,
+                   chamfer=True, pod=dict(length=1.65, scale=1.177, lift=0.15, steer=15.0, travel=0.15, margin=0.05)),
     # Leviathan: a wider, taller body stretched over a third axle. Both rear axles share one long well on each side:
     # one trapezoid, flat across the top between the tyres, clear of both at 0.15 m of bump (`shared`, side view).
     # The rear tandem sits 1.20 m apart about the same midpoint as the game's (-1.547 and -2.918 before, 8 December
@@ -372,9 +379,49 @@ ARCHES = {
     'front': [(-0.627, 0.414), (-0.627, 0.587), (-0.321, 1.053), (0.376, 0.991), (0.518, 0.701), (0.518, 0.647)],
     'rear': [(-0.520, 0.705), (-0.287, 1.021), (0.320, 0.997), (0.587, 0.616), (0.587, 0.532), (0.587, 0.456)],
 }
-def well_outline(axle_y, which, ky, grow=0.0):
+# The chamfered arch (the tracks build): the outline's flat top and its two sloping upper edges, each edge carried
+# on at its own angle down to CHAMFER_Z, below the body's lowest point (the sills' 0.34 m), so no upright leg is
+# left. For each well, the indices in ARCHES of (rear knee, rear end of the top, front end of the top, front knee).
+CHAMFER_EDGES = {'front': (1, 2, 3, 4), 'rear': (0, 1, 2, 3)}
+CHAMFER_Z = 0.20
+# Each edge's run below its old knee is cut as deep as the well (to its inner wall, 0.54), so a pod's end can swing
+# in under the nose's corner, the rocker and the belly plate's corners, except the rear well's rear edge: it passes
+# the outer diffuser bells at x 0.60 (the game's plumes stand there on every build), so below the old knee it is cut
+# from CHAMFER_WALL outwards, behind them. From the side the opening is one trapezoid either way.
+# For each well: (rear edge deep, front edge deep).
+CHAMFER_DEEP = {'front': (True, True), 'rear': (False, True)}
+CHAMFER_WALL = 0.72
+def chamfered(pts, which, inner=False):
+    """The trapezoid. `inner`: the part cut to the well's own wall, where an edge that is not deep keeps its old
+    leg (the cutter takes the leg straight down)."""
+    ir, itr, itf, ifr = CHAMFER_EDGES[which]
+    kr, tr, tf, kf = pts[ir], pts[itr], pts[itf], pts[ifr]
+    def on(a, b):     # the line from a through b, carried on to CHAMFER_Z
+        t = (CHAMFER_Z * B['tall'] - a[1]) / (b[1] - a[1]); return (a[0] + (b[0] - a[0]) * t, CHAMFER_Z * B['tall'])
+    deep_r, deep_f = CHAMFER_DEEP[which] if inner else (True, True)
+    return ([on(tr, kr)] if deep_r else pts[:itr]) + [tr, tf] + ([on(tf, kf)] if deep_f else pts[itf + 1:])
+
+def well_outline(axle_y, which, ky, grow=0.0, chamfer=None):
     """The well's outline (side view) for `which` axle, stretched by `ky` about this build's axle. Points run from
-    the rear end over the top to the front end; the cutters take the ends straight down."""
+    the rear end over the top to the front end; the cutters take the ends straight down. `chamfer`: the tracks
+    build's outline, its sloping edges carried down through the bottom of the body: 'full' the whole trapezoid,
+    'inner' the part cut to the well's own wall (see CHAMFER_DEEP)."""
+    if chamfer:
+        pts = chamfered([(axle_y + dy * ky, z * B['tall']) for dy, z in ARCHES[which]], which, chamfer == 'inner')
+        if grow:
+            # Each edge moved out from the opening by `grow`, square to itself: corners where two edges meet.
+            def shift(a, b):
+                d = Vector((b[0] - a[0], b[1] - a[1])).normalized(); n = Vector((-d.y, d.x)) * grow
+                return (a[0] + n.x, a[1] + n.y), (b[0] + n.x, b[1] + n.y)
+            lines = [shift(pts[k], pts[k + 1]) for k in range(len(pts) - 1)]
+            def meet(l0, l1):
+                (p, q), (r, s) = l0, l1; d1 = Vector((q[0] - p[0], q[1] - p[1])); d2 = Vector((s[0] - r[0], s[1] - r[1]))
+                den = d1.x * d2.y - d1.y * d2.x
+                if abs(den) < 1e-9: return q      # two edges in line (a leg's two points)
+                t = ((r[0] - p[0]) * d2.y - (r[1] - p[1]) * d2.x) / den
+                return (p[0] + d1.x * t, p[1] + d1.y * t)
+            pts = [lines[0][0]] + [meet(lines[k], lines[k + 1]) for k in range(len(lines) - 1)] + [lines[-1][1]]
+        return pts
     if which == 'shared':
         pts = list(B['shared'])
         if grow:
@@ -396,12 +443,21 @@ def well_cutters(grow=0.0, name='well'):
     for i, (y, which, ky) in enumerate(B['axles']):
         for side in (-1, 1):
             if which == 'shared' and i > 0 and B['axles'][i - 1][1] == 'shared': continue
-            pts = well_outline(y, which, ky, grow)
+            pts = well_outline(y, which, ky, grow, 'inner' if B.get('chamfer') else None)
             outline = [(pts[0][0], -1.0)] + pts + [(pts[-1][0], -1.0)]
             inner = 0.54 * B['wide'] - grow
             c = prism(f'{name}{i}{side}', outline, 'x', side * inner, side * 2.0 * B['wide'], 'CyberLiner')
             out.append(c)
             if '--debug' in argv: print('CUTTER', c.name, audit(c))
+            if B.get('chamfer') and not all(CHAMFER_DEEP[which]):
+                # The rest of the chamfer: the whole trapezoid, from CHAMFER_WALL out, welded to the well's cutter so
+                # a part both reach takes one cut, not two meeting inside it. It is drawn 2 mm inside the arch's line
+                # so no face of it lies on one of the well's own (the exact boolean is unreliable on coplanar faces);
+                # the 2 mm step at the knee sits under the trim.
+                pts = well_outline(y, which, ky, grow - 0.002, 'full')
+                outline = [(pts[0][0], -1.0)] + pts + [(pts[-1][0], -1.0)]
+                combine(c, prism(f'{name}{i}{side}c', outline, 'x', side * (CHAMFER_WALL * B['wide'] - grow), side * 2.0 * B['wide'], 'CyberLiner'), 'UNION')
+                if '--debug' in argv: print('CUTTER', c.name, 'with its chamfer', audit(c))
     return out
 
 if 'shared' in B:
@@ -476,6 +532,19 @@ def clip_to_floor(pts, side):
             out[end] = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t); break
     return out
 
+def clip_to_body(pts, side, step=0.005):
+    """The chamfered outline cut back at each end to where it leaves the body: below the underside, or past the
+    nose or the tail, where nothing is under it. Walked in `step`s, so each end lands within 5 mm of the edge."""
+    def inside(p):
+        hit = BODY_BVH.ray_cast(Vector((side * 0.80 * B['wide'], p[0], -3.0)), Vector((0, 0, 1)))
+        return hit[0] is not None and p[1] >= hit[0].z
+    out = densify(pts, step)
+    while len(out) > 2 and not inside(out[0]): out.pop(0)
+    while len(out) > 2 and not inside(out[-1]): out.pop()
+    # Back to the outline's own corners between the two ends, so the band's rings stay sparse.
+    keep = [p for p in pts if out[0][0] < p[0] < out[-1][0] and inside(p)]
+    return [out[0]] + keep + [out[-1]]
+
 FOOT = 0.24
 def densify(pts, step=0.04):
     out = [pts[0]]
@@ -519,7 +588,7 @@ def arch_band(name, pts, side, hub):
 for i, (y, which, ky) in enumerate(B['axles']):
     for side in (-1, 1):
         if which == 'shared' and i > 0 and B['axles'][i - 1][1] == 'shared': continue
-        pts = clip_to_floor(well_outline(y, which, ky), side)
+        pts = clip_to_body(well_outline(y, which, ky, chamfer='full'), side) if B.get('chamfer') else clip_to_floor(well_outline(y, which, ky), side)
         hub = (y, HUB_Z) if which != 'shared' else ((B['shared'][0][0] + B['shared'][-1][0]) / 2, HUB_Z)
         parts['Body_Cladding_0'].append(arch_band(f'arch{i}{side}', pts, side, hub))
 
@@ -599,7 +668,8 @@ if B['bells']:
         combine(rear, hull_of(f'pocket{k}', pocket, 'CyberLiner'), 'DIFFERENCE')
         parts['Body_Thruster_0'].append(bell_solid(f'bell{k}', throat, d))
         g = game(d); anchor(f'diffuser_bell_{k}', mouth, f'axis blender ({d.x:+.3f}, {d.y:+.3f}, {d.z:+.3f}) game ({g[0]:+.3f}, {g[1]:+.3f}, {g[2]:+.3f})')
-bumper_taper(rear, False)
+# The chamfered build's bumper ends on the chamfer's own line (the wells' cut below), with no taper in plan.
+if not B.get('chamfer'): bumper_taper(rear, False)
 parts['Body_Cladding_0'].append(rear)
 
 # ---- sills: a black rocker under each door, between the arches ----------------------------------------------------
@@ -729,7 +799,7 @@ eye = Vector((-0.42 * W, carry_y(0.36), 1.28 * H))
 anchor('driver_eye', eye, 'left seat: 0.60 m above the cushion top, 0.11 m ahead of the seat back, 0.70 m behind the yoke, on the seat centreline')
 anchor_box('head_lamp_bar', parts['Body_FrontLight_0'][0]); anchor_box('tail_lamp_bar', parts['Body_RearLight_0'][0])
 for i, (y, _, _) in enumerate(B['axles']):
-    for side in (-1, 1): anchor(f'hub_{i}_{"left" if side < 0 else "right"}', (side * HUB_X, y, HUB_Z), f'tyre radius {TYRE_R:.3f}')
+    for side in (-1, 1): anchor(f'hub_{i}_{"left" if side < 0 else "right"}', (side * HUB_X, y, HUB_Z), f'tyre radius {TYRE_R:.3f}' if 'pod' not in B else f'track pod hub, {TYRE_R:.3f} m above the ground at rest, steering {B["pod"]["steer"]:.0f} degrees each way')
 
 # ---- audit: nothing leaves here unless every solid is closed and faces out -----------------------------------------
 failed = False; objects = {}; report = []
@@ -772,44 +842,15 @@ if 'Body_Thruster_0' in objects:
 print('CYBER parts: ' + ', '.join(f'{n} {tris(o)}' for n, o in objects.items()))
 POD_HUB_X = [HUB_X, HUB_X]
 if 'pod' in B:
-    # How far out the pod's hub must sit so no part of the pod, at any yaw out to full lock and at full upward travel,
-    # comes within `margin` of the body or its trims. The body's half-width is sampled every centimetre along it,
-    # from the ground under the pod to the pod's top at full travel.
-    P = B['pod']; dg = bpy.context.evaluated_depsgraph_get()
-    trees = [BVHTree.FromObject(o, dg) for o in objects.values()]
-    zlo, zhi = HUB_Z - TYRE_R, HUB_Z - TYRE_R + P['height'] + P['travel']
-    halfw = {}
-    for j in range(int((Y_TAIL - 0.2) * 100), int((Y_NOSE + 0.2) * 100) + 1):
-        y = j / 100; best = 0.0
-        for zi in range(0, 41):
-            z = zlo + (zhi - zlo) * zi / 40
-            for t in trees:
-                hit = t.ray_cast(Vector((6.0, y, z)), Vector((-1, 0, 0)))
-                if hit[0] is not None: best = max(best, hit[0].x)
-        halfw[j] = best
-    def body_at(y): return max(halfw.get(int(round(y * 100)) + k, 0.0) for k in (-1, 0, 1))
-    edge = [(-P['half_w'], P['behind'] - k * 0.02) for k in range(int((P['ahead'] + P['behind']) / 0.02) + 1)]
-    edge = [(dx, -dy) for dx, dy in edge] + [(dx, P['ahead']) for dx in [-P['half_w'] + k * 0.02 for k in range(int(2 * P['half_w'] / 0.02) + 1)]] \
-           + [(dx, -P['behind']) for dx in [-P['half_w'] + k * 0.02 for k in range(int(2 * P['half_w'] / 0.02) + 1)]]
-    def hub_x_needed(axle_y, lock):
-        need = 0.0
-        for k in range(int(2 * lock) + 1 if lock else 1):
-            a = math.radians(-lock + k) if lock else 0.0
-            for dx, dy in edge:
-                px = dx * math.cos(a) - dy * math.sin(a); py = axle_y + dx * math.sin(a) + dy * math.cos(a)
-                need = max(need, body_at(py) + P['margin'] - px)
-        return need
-    rear_y = min(a[0] for a in B['axles']); front_y = max(a[0] for a in B['axles'])
-    rx = hub_x_needed(rear_y, 0.0); POD_HUB_X[:] = [hub_x_needed(front_y, 0.0), rx]
-    for nm, (yy, xx) in (('pod_hub_front', (front_y, POD_HUB_X[0])), ('pod_hub_rear', (rear_y, POD_HUB_X[1]))):
-        anchor(nm, (xx, yy, HUB_Z), 'recommended track pod hub, right side (mirror for the left), no steering lock')
-    side_x = max(halfw.values())
-    print(f'CYBER pod: body and trims reach x {side_x:.3f} at most between z {zlo:.2f} and {zhi:.2f}; margin {P["margin"]:.2f} m')
-    print(f'CYBER pod: rear pods (no steering): hub x {rx:.3f}, inner face x {rx - P["half_w"]:.3f}')
-    for lock in (0.0,) + tuple(P['locks']):
-        fx = hub_x_needed(front_y, lock)
-        print(f'CYBER pod: front pods at {lock:.0f} degrees of lock: hub x {fx:.3f}, inner face x {fx - P["half_w"]:.3f} straight ahead; '
-              f'overall width across the pods {2 * (max(fx, rx) + P["half_w"]):.3f} m')
+    # Stance A (the owner, 8 December 2026). The pods' hubs (the hub lines above) were solved against this body by
+    # src/vehicles/tracks/blender/track_stance.py: the least hub x at which no part of a pod comes within `margin`
+    # of the body or its trims through the whole steering swing (fronts and rears, `steer` each way) and from rest
+    # to `travel` of bump. One hub x for all four, so the truck stands square.
+    P = B['pod']
+    anchor('pod_lift', (0.0, 0.0, P['lift']), f'the body rides {P["lift"]:.2f} m higher on its tracks than the old tracks build: the ground under the pods at blender z {HUB_Z - TYRE_R:+.3f} (was -0.120)')
+    print(f'ANCHOR {CONFIG} pod: {P["length"]:.2f} m long, drawn {P["scale"]:.3f} times its modelled length and height and 1.0 times its width; '
+          f'hub {TYRE_R:.3f} m above the ground; all four steer {P["steer"]:.0f} degrees each way (fronts one way, rears the other); '
+          f'{P["travel"]:.2f} m of upward travel; margin {P["margin"]:.2f} m')
 if failed and '--force' not in argv: raise SystemExit('CYBER: the audit failed; nothing exported')
 
 # ---- export -------------------------------------------------------------------------------------------------------
@@ -877,11 +918,14 @@ if RENDER:
     # The game's own wheels and track pods at the hubs, as the game mounts them (CyberSkin.ts).
     kind = {'standard': 'aero', 'baja': 'baja', 'tracks': 'track', 'leviathan': 'aero'}[CONFIG]
     wheel_file = os.path.join(HERE, '..', '..', '..', '..', 'public', 'models', 'vehicles', f'cyber-wheel-{kind}.glb')
-    before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=wheel_file); bpy.context.view_layer.update()
+    # --bare: the body alone, for a clear look at the wells.
+    before = set(bpy.data.objects)
+    if '--bare' not in argv: bpy.ops.import_scene.gltf(filepath=wheel_file)
+    bpy.context.view_layer.update()
     meshes = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
     for o in meshes: o.data.transform(o.matrix_world); o.parent = None; o.matrix_world = Matrix.Identity(4)
     for o in [o for o in bpy.data.objects if o not in before and o.type != 'MESH']: bpy.data.objects.remove(o, do_unlink=True)
-    wheel = join('wheelsrc', meshes)
+    wheel = join('wheelsrc', meshes) if meshes else box('wheelsrc', (0.01, 0.01, 0.01), (0, 0, -5), 'CyberCladding')
     for slot in wheel.material_slots:
         if slot.material and 'Principled BSDF' in slot.material.node_tree.nodes:
             bsdf = slot.material.node_tree.nodes['Principled BSDF']; name = slot.material.name

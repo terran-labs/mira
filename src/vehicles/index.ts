@@ -69,9 +69,9 @@ export function createVehicle(
   config = 0,
 ): Vehicle {
   const builtKind = kind === 'cyber' || kind === 'omega' ? kind : canonicalVehicleKind(kind)
-  const resolvedConfig = resolveVehicleConfig(builtKind, config)
+  const resolvedConfig = resolveVehicleConfig(builtKind, config, { includeLabOnly: true })
   const vehicle = buildVehicle(game, terrain, kind, position, heading, resolvedConfig)
-  vehicle.config = resolveVehicleConfig(vehicle.kind, resolvedConfig)
+  vehicle.config = resolveVehicleConfig(vehicle.kind, resolvedConfig, { includeLabOnly: true })
   return vehicle
 }
 

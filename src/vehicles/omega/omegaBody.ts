@@ -23,6 +23,7 @@ import { OmegaRoof, type RoofOpening } from './omegaRoof'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import { STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlbNodes, omegaGlbRoofPose, type OmegaGlbMaterial } from './omegaGlb'
+import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 
 /** Neptune Blue, the Omega's own paint until a player chooses theirs; and the trim. */
 export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff2a1a } as const
@@ -92,6 +93,7 @@ export class OmegaBody {
   /** The sculpted meshes' moving parts once mounted, and the materials only they use. */
   private glb: { roof: T.Group; roofHome: T.Vector3; drop: T.Group; steer: T.Group } | null = null
   private palette: Record<OmegaGlbMaterial, T.MeshStandardMaterial> | null = null
+  private trackBeltMat: T.MeshStandardMaterial | null = null
   private readonly roofPose = { lift: 0, scale: 1, drop: 0, shown: true }
   private readonly farRoof = new T.Group()
   private current: 0 | 1 | 2 = 0
@@ -364,6 +366,24 @@ export class OmegaBody {
     return (this.palette as Record<string, T.MeshStandardMaterial | undefined>)[name]
   }
 
+  /** Map shared cyber-wheel-track.glb material names onto Omega's procedural showroom materials. */
+  trackPodMaterial(name: string): T.MeshStandardMaterial {
+    if (!this.trackBeltMat) {
+      const m = craftMaterial('track', 0x17191d, { roughness: 0.90, metalness: 0.02 })
+      m.name = 'omega-track-belt'
+      m.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
+      this.trackBeltMat = m
+    }
+    const low = name.toLowerCase()
+    if (name === 'CyberTrack' || low.includes('belt') || low.includes('track')) return this.trackBeltMat
+    if (name === 'CyberRotor' || low.includes('rotor') || low.includes('sprocket') || low.includes('steel') || low.includes('pin') || low.includes('clevis')) return this.glbMaterial('silver') ?? this.steel
+    if (name === 'CyberAccent' || low.includes('accent') || low.includes('strut')) return this.glbMaterial('accent') ?? this.hook
+    return this.glbMaterial('wheel') ?? this.trim
+  }
+
+  /** True when `mat` is Omega's scrolling Kevlar track belt material. */
+  isTrackBeltMaterial(mat: T.Material): boolean { return mat === this.trackBeltMat }
+
   /** Whether the sculpted meshes are showing in place of the box build. */
   get sculpted(): boolean { return this.glb !== null }
   /** The sculpted roof, door glass and steering wheel, for tests. */
@@ -507,6 +527,7 @@ export class OmegaBody {
     const counts = disposeCraft(this.object)
     // The sculpted meshes' own materials sit inside merged draws, which disposeCraft does not see.
     if (this.palette) for (const m of new Set(Object.values(this.palette))) m.dispose()
+    this.trackBeltMat?.dispose()
     return counts
   }
 }

@@ -86,6 +86,11 @@ describe('Omega (#451) shared registration and preview gating', () => {
     expect(vehicleConfigs('omega').map(c => [c.id, c.name])).toEqual([
       [0, 'Stock'],
       [1, 'Behemoth'],
+      [3, 'Leviathan'],
+    ])
+    expect(vehicleConfigs('omega', { includeLabOnly: true }).map(c => [c.id, c.name])).toEqual([
+      [0, 'Stock'],
+      [1, 'Behemoth'],
       [2, 'Tracks'],
       [3, 'Leviathan'],
     ])
@@ -97,18 +102,21 @@ describe('Omega (#451) shared registration and preview gating', () => {
     expect(playVehicles().some(v => v.id === 'omega')).toBe(false)
     expect(canonicalVehicleKind('omega')).toBe('buggy')
     expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('buggy-syn3h')
-    // Preview on (beta), regular player: remote trucks render, but switcher only shows Buggy, Hovercraft, Jet.
+    // Preview on (beta), regular player (#482): Omega is selectable for ALL players while Cyber stays admin-only.
     params.set('vehicles.newTrucks', 1)
     setCreatorSession(false)
     expect(isVehicleAvailable('omega')).toBe(true)
-    expect(isVehicleSelectable('omega')).toBe(false)
-    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft'])
+    expect(isVehicleSelectable('omega')).toBe(true)
+    expect(isVehicleSelectable('cyber')).toBe(false)
+    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'omega'])
     expect(canonicalVehicleKind('omega')).toBe('omega')
-    expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('buggy-syn3h')
-    // Authenticated admin/creator + preview on: offered in switcher with config 0 as strict default.
+    expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('omega')
+    expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
+    // Authenticated admin/creator + preview on: sees all 5 vehicles (Buggy, Jet, Hovercraft, Cyber, Omega).
     setCreatorSession(true)
     expect(isVehicleSelectable('omega')).toBe(true)
-    expect(playVehicles().some(v => v.id === 'omega')).toBe(true)
+    expect(isVehicleSelectable('cyber')).toBe(true)
+    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'cyber', 'omega'])
     const chosen = sanitizeVehicleChoice({ vehicleKind: 'omega' })
     expect(chosen.vehicleKind).toBe('omega')
     expect(vehicleConfigFor(chosen, 'omega')).toBe(0)
@@ -130,12 +138,16 @@ describe('Omega (#451) shared registration and preview gating', () => {
     const slot = new PlayerSlot(first)
     const swapper = createVehicleSwapper(h.game, h.terrain, slot, () => () => {})
 
-    for (const cfg of [1, 2, 3]) {
+    for (const cfg of [1, 3]) {
       const next = swapper.swap('omega', cfg) as Omega
       expect(next).toBeInstanceOf(Omega)
       expect(next.config).toBe(cfg)
       expect(next.wheelCount).toBe(cfg === 3 ? 6 : 4)
     }
+    // Lab-only Tracks (2) coerces cleanly to Stock (0) during in-game swap (#482).
+    const coerced = swapper.swap('omega', 2) as Omega
+    expect(coerced).toBe(first)
+    expect(coerced.config).toBe(0)
     // Cross-swap between Omega 6x6 and Cyber Leviathan 6x6
     const levi = swapper.swap('cyber', 3) as Cyber
     expect(levi).toBeInstanceOf(Cyber)
@@ -154,7 +166,8 @@ describe('Omega (#451) shared registration and preview gating', () => {
     setCreatorSession(true)
     const saved = sanitizeVehicleChoice({ vehicleKind: 'omega', vehicleConfigs: { omega: 3, cyber: 2 } })
     expect(vehicleConfigFor(saved, 'omega')).toBe(3)
-    expect(vehicleConfigFor(saved, 'cyber')).toBe(2)
+    // Saved Tracks (2) coerces cleanly to Standard (0) in normal gameplay (#482).
+    expect(vehicleConfigFor(saved, 'cyber')).toBe(0)
   })
 
   it('wires OmegaVoice on Engine with zero resting IdlePlug cost when driving other vehicles', () => {

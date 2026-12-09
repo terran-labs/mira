@@ -25,6 +25,7 @@ import { CYBER_DRAWING_GROUND, CYBER_SHAPE, LEVIATHAN_DRAWING_GROUND } from '../
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA, OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import { OMEGA_BUILDS, OMEGA_KIND } from '../../src/vehicles/omega/omegaChassis'
+import { TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH } from '../../src/vehicles/trackPod'
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../src/core/physics'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
@@ -316,8 +317,10 @@ describe('Cyber lifted off-road suspension stance (#450)', () => {
 
 describe('config renames, Leviathan smoothness, fast reverse, track scroll invariant, zero clipping & wall climbing', () => {
   it('renames Omega (Stock, Behemoth, Tracks, Leviathan) and Cyber (Standard, Baja, Tracks, Leviathan)', () => {
-    expect(vehicleConfigs(OMEGA_KIND).map(c => c.name)).toEqual(['Stock', 'Behemoth', 'Tracks', 'Leviathan'])
-    expect(vehicleConfigs('cyber').map(c => c.name)).toEqual(['Standard', 'Baja', 'Tracks', 'Leviathan'])
+    expect(vehicleConfigs(OMEGA_KIND).map(c => c.name)).toEqual(['Stock', 'Behemoth', 'Leviathan'])
+    expect(vehicleConfigs('cyber').map(c => c.name)).toEqual(['Standard', 'Baja', 'Leviathan'])
+    expect(vehicleConfigs(OMEGA_KIND, { includeLabOnly: true }).map(c => c.name)).toEqual(['Stock', 'Behemoth', 'Tracks', 'Leviathan'])
+    expect(vehicleConfigs('cyber', { includeLabOnly: true }).map(c => c.name)).toEqual(['Standard', 'Baja', 'Tracks', 'Leviathan'])
   })
 
   it('Cyber Leviathan 6x6 stays planted without skipping and balances weight across all 6 wheels', async () => {
@@ -435,8 +438,8 @@ describe('config renames, Leviathan smoothness, fast reverse, track scroll invar
     for (const b of OMEGA_BUILDS) {
       const hubX = OMEGA.track + b.outset
       const steerRad = (b.maxSteerDeg ?? 32) * Math.PI / 180
-      const halfLen = b.gear === 'tracks' ? 0.65 * b.tyre : OMEGA.wheelRadius * b.tyre
-      const halfW = (b.gear === 'tracks' ? 0.20 : OMEGA.wheelWidth / 2) * b.width
+      const halfLen = b.gear === 'tracks' ? (TRACK_POD_TARGET_LENGTH / 2) * b.tyre : OMEGA.wheelRadius * b.tyre
+      const halfW = (b.gear === 'tracks' ? TRACK_POD_HALF_WIDTH : OMEGA.wheelWidth / 2) * b.width
       const innerX = hubX - (halfLen * Math.sin(steerRad) + halfW * Math.cos(steerRad))
       expect(innerX, `Omega ${b.name} inner clearance`).toBeGreaterThan(omegaTubHalfX)
     }
@@ -445,7 +448,7 @@ describe('config renames, Leviathan smoothness, fast reverse, track scroll invar
     const cyberConfigs = [
       { name: 'Standard', ch: CYBER_CHASSIS, halfLen: CYBER_SHAPE.wheelRadius, halfW: CYBER_SHAPE.tyreHalfWidth, tubX: 0.54 },
       { name: 'Baja', ch: CYBER_KNOBBY_CHASSIS, halfLen: CYBER_SHAPE.wheelRadius * 1.17, halfW: CYBER_SHAPE.tyreHalfWidth * 1.085, tubX: 0.54 },
-      { name: 'Tracks', ch: CYBER_TRACKS_CHASSIS, halfLen: 0.64 * 1.07, halfW: 0.228, tubX: 0.54 },
+      { name: 'Tracks', ch: CYBER_TRACKS_CHASSIS, halfLen: TRACK_POD_TARGET_LENGTH / 2, halfW: TRACK_POD_HALF_WIDTH, tubX: 0.54 },
       { name: 'Leviathan', ch: LEVIATHAN_CHASSIS, halfLen: 0.54, halfW: 0.185, tubX: 0.64 },
     ]
     for (const c of cyberConfigs) {

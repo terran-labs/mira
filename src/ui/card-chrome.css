@@ -127,12 +127,25 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game
   justify-content: stretch; container-type: inline-size;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button) {
-  flex: 1 1 0; min-width: 0; min-height: var(--vehicle-option-height, 44px); height: auto; padding: 6px 6px; gap: 6px;
+  min-height: var(--vehicle-option-height, 44px); height: auto; padding: 6px 6px; gap: 6px;
   display: flex; align-items: center; justify-content: center;
   font-size: 13px; line-height: 1.15; border-radius: var(--glass-control-radius, 24px);
   background: transparent; border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .24));
   outline: 1px solid transparent; outline-offset: -1px; color: var(--s3-ink);
   text-shadow: none; filter: none;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button {
+  flex: 1 1 0; min-width: 0;
+}
+/* Vehicle picker options wrap cleanly to 2 balanced rows instead of squeezing or truncating (#482). */
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-vehicle-picker > button.wi-vehicle-option {
+  flex: 1 0 auto; min-width: max-content; padding: 8px 11px; white-space: nowrap;
+}
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-vehicle-picker:has(> button.wi-vehicle-option:nth-child(4):last-child) > button.wi-vehicle-option {
+  flex: 1 0 calc(50% - 6px);
+}
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-vehicle-picker > button.wi-vehicle-option span {
+  white-space: nowrap; overflow: visible; text-overflow: clip;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button)::after {
   inset: 0;
@@ -276,6 +289,13 @@ details[open] > summary .accordion-arrow, [aria-expanded="true"] .accordion-arro
   }
 }
 
-html .mira-shell.exploration-ui dialog.play-help-dialog .wi-vehicle-picker > button.wi-vehicle-option {
-  flex-direction: column; --vehicle-option-height: 58px;
+html:root .mira-shell.exploration-ui dialog.play-help-dialog .wi-vehicle-picker {
+  display: flex; flex-wrap: wrap; gap: 8px;
+}
+html:root .mira-shell.exploration-ui dialog.play-help-dialog .wi-vehicle-picker > button.wi-vehicle-option {
+  flex: 1 0 calc(33.333% - 8px); min-width: max-content;
+  flex-direction: column; --vehicle-option-height: 58px; padding: 8px 12px; gap: 5px;
+}
+html:root .mira-shell.exploration-ui dialog.play-help-dialog .wi-vehicle-picker:has(> button.wi-vehicle-option:nth-child(4):last-child) > button.wi-vehicle-option {
+  flex: 1 0 calc(50% - 8px);
 }

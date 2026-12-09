@@ -642,6 +642,8 @@ export class TouchControls {
       button.classList.toggle('is-hinted', button.dataset.action === action)
     }
   }
+  /** Cancel any in-flight touch stick, aim drag, camera gesture, or held action button (e.g. on 3-finger pause). */
+  cancelActive(): void { this.reset() }
   private reset(): void { for (const reset of this.resetters) reset() }
   dispose(): void { this.reset(); this.abort.abort(); this.element.remove() }
 }

@@ -47,11 +47,11 @@ export function isVehicleAvailable(kind: string): boolean {
 
 /**
  * Whether the local player may pick this vehicle from the Vehicle Switcher or Game card.
- * Cyber (#450) and Omega (#451) are restricted to authenticated admins while their bodies are
- * being rebuilt, while regular players still see Buggy, Hovercraft and Jet (and still render
- * an admin's remote truck in multiplayer rooms).
+ * Omega (#451, #482) is open to all players whenever vehicles.newTrucks is enabled (on in beta,
+ * off in production); Cyber (#450) remains restricted to authenticated admins while regular
+ * players still render an admin's remote Cyber in shared rooms.
  */
 export function isVehicleSelectable(kind: string): boolean {
-  if (kind === 'cyber' || kind === 'omega') return isVehicleAvailable(kind) && hasCreatorTruckAccess()
+  if (kind === 'cyber') return isVehicleAvailable(kind) && hasCreatorTruckAccess()
   return isVehicleAvailable(kind)
 }

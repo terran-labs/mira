@@ -26,6 +26,10 @@ import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_SHAPE, type CyberShape, type Station } from './shape'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
+import {
+  SHARED_TRACK_POD_GLB, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
+  mountTrackPodCorner, updateTrackPodScroll, type TrackPodHandle,
+} from '../trackPod'
 
 /** Shipped texture-free Cyber GLB paths (allowlisted in tools/runtime-assets-check.mjs). */
 export const CYBER_BODY_GLBS: Readonly<Record<number, string>> = {
@@ -38,27 +42,16 @@ export const CYBER_BODY_GLBS: Readonly<Record<number, string>> = {
 export const CYBER_WHEEL_GLBS: Readonly<Record<'aero' | 'baja' | 'track', string>> = {
   aero: '/models/vehicles/cyber-wheel-aero.glb',
   baja: '/models/vehicles/cyber-wheel-baja.glb',
-  track: '/models/vehicles/cyber-wheel-track.glb',
+  track: SHARED_TRACK_POD_GLB,
 }
 
-/** Reference dimensions baked into the three canonical wheel/pod GLBs. */
+/** Reference dimensions baked into the canonical road/off-road wheel GLBs. */
 const WHEEL_GLB_BASE_RADIUS = 0.45
 const WHEEL_GLB_BASE_HALF_W: Record<'aero' | 'baja' | 'track', number> = {
   aero: 0.152,
   baja: 0.175,
-  track: 0.195,
+  track: TRACK_POD_HALF_WIDTH,
 }
-
-/**
- * Track pods are drawn half again as large as cyber-wheel-track.glb (the owner, #450: tracks
- * "half again as larger"). Length and height grow about the belt's lowest point, so the tread
- * still meets the ground where the physics wheel (shape.wheelRadius below the hub) touches it and
- * no physics number changes. The tread is 1.5x the tyre's width rather than the GLB's own width
- * squeezed to the tyre's (the old 0.78x narrowing): on the standard shape that is a 0.228 m half
- * width, so the pod's outer face sits at x = 1.13 m, inside the 1.21 m cladding.
- */
-const TRACK_POD_SCALE = 1.5
-const TRACK_POD_TYRE_WIDTHS = 1.5
 
 export function cyberBodyGlbUrl(config: number): string {
   return CYBER_BODY_GLBS[config] ?? CYBER_BODY_GLBS[CYBER_CONFIG.standard]
@@ -227,7 +220,7 @@ interface GlbWheelHandle {
   readonly baseRadiusScale: number
   readonly baseWidthScale: number
   readonly trackRock?: T.Group
-  readonly trackBelt?: T.Mesh
+  readonly trackPod?: TrackPodHandle
   readonly fallbackTrack?: NonNullable<BuiltWheelCorner['trackAnim']>
 }
 
@@ -266,7 +259,7 @@ export class CyberSkin implements BuggySkin {
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x3e0505, emissive: 0xff1608, emissiveIntensity: 1, roughness: 0.22, name: 'cyber-taillight' }), 'lamp')
   private readonly amber = setRole(new T.MeshStandardMaterial({ color: 0x562204, emissive: 0xff7808, emissiveIntensity: 0.85, roughness: 0.22, name: 'cyber-amber' }), 'lamp')
   private readonly tyre = setRole(new T.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.93, metalness: 0.0, name: 'cyber-tyre' }), 'tyre')
-  private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x0d0e11, roughness: 0.91, metalness: 0.02, name: 'cyber-track' }), 'track')
+  private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x17191d, roughness: 0.90, metalness: 0.02, name: 'cyber-track' }), 'track')
 
   readonly headGlow = this.head.emissive
   readonly tailGlow = this.tail.emissive
@@ -313,7 +306,7 @@ export class CyberSkin implements BuggySkin {
     this.wheelRadius = shape.wheelRadius
     // Cyber renders as clean brushed stainless steel and satin cladding with zero buggy hex scales.
     for (const m of this.sources) m.userData.noScales = true
-    this.track.userData.trackWidth = shape.tyreHalfWidth * 2.48
+    this.track.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
     this.object.name = config === CYBER_CONFIG.leviathan ? 'cyber-leviathan' : 'cyber'
     this.wheelsGroup.name = 'cyber-wheels'
     this.body.name = 'cyber-lod0'
@@ -371,7 +364,14 @@ export class CyberSkin implements BuggySkin {
       case 'CyberSeat': return this.seat
       case 'CyberInteriorLight': return this.trimLight
       case 'CyberScreen': return this.screen
-      default: return this.frame
+      default: {
+        const low = name.toLowerCase()
+        if (low.includes('belt') || low.includes('track')) return this.track
+        if (low.includes('rotor') || low.includes('sprocket') || low.includes('steel') || low.includes('pin') || low.includes('clevis')) return this.rotor
+        if (low.includes('accent') || low.includes('strut')) return this.accent
+        if (low.includes('carrier') || low.includes('alloy') || low.includes('bogie') || low.includes('wheel')) return this.darkAlloy
+        return this.frame
+      }
     }
   }
 
@@ -446,10 +446,10 @@ export class CyberSkin implements BuggySkin {
     const wKind = cyberWheelKind(this.config)
     const baseRadiusScale = this.shape.wheelRadius / WHEEL_GLB_BASE_RADIUS
     const baseWidthScale = wKind === 'track'
-      ? (this.shape.tyreHalfWidth * TRACK_POD_TYRE_WIDTHS) / WHEEL_GLB_BASE_HALF_W.track
+      ? 1
       : this.shape.tyreHalfWidth / WHEEL_GLB_BASE_HALF_W[wKind]
     // The tread's chevrons are laid out across the belt's real width.
-    if (wKind === 'track') this.track.userData.trackWidth = this.shape.tyreHalfWidth * TRACK_POD_TYRE_WIDTHS * 2
+    if (wKind === 'track') this.track.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
     const wheelRootSrc = wheelScene.getObjectByName('WheelRoot') ?? wheelScene
     wheelRootSrc.updateMatrixWorld(true)
     const invWheel = wheelRootSrc.matrixWorld.clone().invert()
@@ -457,69 +457,31 @@ export class CyberSkin implements BuggySkin {
 
     for (let i = 0; i < this.layout.length; i++) {
       const side = this.layout[i].side
-      const root = new T.Group()
-      root.name = `cyber-wheel-${i}`
-      const scaleNode = new T.Group()
-      const sideFlip = new T.Group()
-      if (side < 0) sideFlip.rotation.y = Math.PI
-
       if (wKind === 'track') {
-        const rock = new T.Group()
-        rock.name = 'cyber-track-rock'
-        const sprocket = new T.Group()
-        sprocket.name = 'cyber-track-sprocket'
-        const srcSprocket = wheelRootSrc.getObjectByName('Track_Sprocket')
-        if (srcSprocket) sprocket.position.copy(srcSprocket.position)
-        let beltMesh: T.Mesh | undefined
-
-        wheelRootSrc.traverse(o => {
-          if (!(o instanceof T.Mesh)) return
-          const srcMat = Array.isArray(o.material) ? o.material[0] : o.material
-          const mat = this.mapGlbMaterial(srcMat?.name ?? '')
-          const geo = o.geometry.clone()
-          if (o.name === 'Track_SprocketMesh' && srcSprocket) {
-            const invSp = srcSprocket.matrixWorld.clone().invert()
-            mLocal.multiplyMatrices(invSp, o.matrixWorld)
-            geo.applyMatrix4(mLocal)
-          } else {
-            mLocal.multiplyMatrices(invWheel, o.matrixWorld)
-            geo.applyMatrix4(mLocal)
-          }
-          this.owned.push(geo)
-          const mesh = new T.Mesh(geo, mat)
-          mesh.name = o.name
-          mesh.castShadow = mesh.receiveShadow = true
-          if (o.name === 'Track_SprocketMesh') {
-            sprocket.add(mesh)
-          } else {
-            if (o.name === 'Track_Belt') {
-              mesh.userData.trackScroll = 0
-              beltMesh = mesh
-            }
-            sideFlip.add(mesh)
-          }
+        const pod = mountTrackPodCorner({
+          podScene: wheelScene,
+          side,
+          targetRadius: this.shape.wheelRadius,
+          targetLength: TRACK_POD_TARGET_LENGTH,
+          targetHalfWidth: TRACK_POD_HALF_WIDTH,
+          namePrefix: `cyber-wheel-${i}`,
+          mapMaterial: name => this.mapGlbMaterial(name),
+          isBeltMaterial: mat => mat === this.track,
+          owned: this.owned,
         })
-        sideFlip.add(sprocket)
-        // Grow the pod about the belt's lowest point (see TRACK_POD_SCALE): p + s * (y - p).
-        const podScale = new T.Group()
-        podScale.name = 'cyber-track-pod-scale'
-        let beltBottom = -WHEEL_GLB_BASE_RADIUS
-        if (beltMesh) {
-          beltMesh.geometry.computeBoundingBox()
-          beltBottom = beltMesh.geometry.boundingBox!.min.y
-        }
-        podScale.scale.set(1, TRACK_POD_SCALE, TRACK_POD_SCALE)
-        podScale.position.y = beltBottom * (1 - TRACK_POD_SCALE)
-        podScale.add(sideFlip)
-        rock.add(podScale)
-        scaleNode.add(rock)
-        root.add(scaleNode)
-        this.wheelsGroup.add(root)
+        pod.rock.name = 'cyber-track-rock'
+        this.wheelsGroup.add(pod.root)
         this.wheelHandles.push({
-          root, scaleNode, spinner: sprocket, flipped: side < 0,
-          baseRadiusScale, baseWidthScale, trackRock: rock, trackBelt: beltMesh,
+          root: pod.root, scaleNode: pod.scaleNode, spinner: pod.sprocket, flipped: pod.flipped,
+          baseRadiusScale: pod.baseRadiusScale, baseWidthScale: pod.baseWidthScale,
+          trackRock: pod.rock, trackPod: pod,
         })
       } else {
+        const root = new T.Group()
+        root.name = `cyber-wheel-${i}`
+        const scaleNode = new T.Group()
+        const sideFlip = new T.Group()
+        if (side < 0) sideFlip.rotation.y = Math.PI
         const spinner = new T.Group()
         spinner.name = 'cyber-wheel-spin'
         wheelRootSrc.traverse(o => {
@@ -581,7 +543,7 @@ export class CyberSkin implements BuggySkin {
       this.wheelHandles.push({
         root: built.root, scaleNode: built.spinner, spinner: built.spinner, flipped: false,
         baseRadiusScale: 1, baseWidthScale: 1,
-        trackRock: built.trackAnim?.rock, trackBelt: built.trackAnim?.belt,
+        trackRock: built.trackAnim?.rock,
         fallbackTrack: built.trackAnim,
       })
     }
@@ -655,9 +617,8 @@ export class CyberSkin implements BuggySkin {
         anim.cleats.setMatrixAt(c, dummy.matrix)
       }
       anim.cleats.instanceMatrix.needsUpdate = true
-    } else if (h.trackBelt) {
-      if (h.spinner) h.spinner.rotation.x = h.flipped ? -spinAngle : spinAngle
-      h.trackBelt.userData.trackScroll = -spinAngle * this.wheelRadius
+    } else if (h.trackPod) {
+      updateTrackPodScroll(h.trackPod, -spinAngle * this.wheelRadius, this.wheelRadius)
     } else if (h.spinner) {
       h.spinner.rotation.x = h.flipped ? -spinAngle : spinAngle
     }
