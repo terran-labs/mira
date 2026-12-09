@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { positionWorld, vec3 } from 'three/tsl'
-import { fastNoise3, shaderF16Enabled } from '../../src/core/shaderF16'
+import { float, positionWorld, vec2, vec3 } from 'three/tsl'
+import { fastNoise2, fastNoise3, shaderF16Enabled } from '../../src/core/shaderF16'
 
 type Built = { camera: T.Camera; scene: T.Scene; build(): void; fragmentShader: string }
 
-function buildShader(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, hasF16: boolean): string {
+function buildShader(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, hasF16: boolean, node: T.Node<'vec3'> = vec3(fastNoise3(positionWorld))): string {
   const mat = new T.MeshBasicNodeMaterial()
-  mat.colorNode = vec3(fastNoise3(positionWorld))
+  mat.colorNode = node
   const mesh = new T.Mesh(new T.BoxGeometry(), mat)
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
@@ -23,12 +23,23 @@ function buildShader(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilde
 
 afterEach(() => { shaderF16Enabled.value = true })
 
-describe('WebGPU shader-f16 fragment noise (fastNoise3)', () => {
+describe('WebGPU shader-f16 fragment noise (fastNoise3 & fastNoise2)', () => {
   it('emits enable f16 and compact simplex3F16 on WebGPU with shader-f16', () => {
     const wgsl = buildShader(T.WGSLNodeBuilder, true)
     expect(wgsl).toContain('enable f16;')
     expect(wgsl).toContain('fn simplex3F16')
     expect(wgsl).toContain('vec4<f16>')
+  })
+
+  it('emits enable f16 and gradNoise2F16 for fastNoise2 on WebGPU with shader-f16', () => {
+    const node = vec3(fastNoise2(vec2(positionWorld.x, positionWorld.z), () => float(0.25)))
+    const wgsl = buildShader(T.WGSLNodeBuilder, true, node)
+    expect(wgsl).toContain('enable f16;')
+    expect(wgsl).toContain('fn gradNoise2F16')
+    expect(wgsl).toContain('vec2<f16>')
+    const glsl = buildShader(T.GLSLNodeBuilder, true, node)
+    expect(glsl).not.toContain('enable f16')
+    expect(glsl).not.toContain('gradNoise2F16')
   })
 
   it('falls back to FP32 mx_noise_float when shader-f16 is unavailable or disabled', () => {

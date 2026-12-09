@@ -198,7 +198,7 @@ export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
  * the air it crossed and whether it ends on the planet into `out` (vars the caller declared).
  * Call inside a shader function, under `If(atmoOn)`.
  */
-export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N, mieParams?: N): void {
+export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N, mieParams?: N, includeLimbShafts = true): void {
   const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
   const top = atmoU.derived.x as N, rc = atmoU.derived.y as N
   const mu = direction.y as N
@@ -253,13 +253,13 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const rc2 = atmoU.derived.w as N
       const b2 = b.mul(2.0).toVar() as N
       // Hoist loop-invariant limb-shaft projection and threshold terms outside the 8-12 step march.
-      const shaftOn = shadeU.x.greaterThan(0.001).toVar() as N
-      const shaftSoft = max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N
-      const shaftLandLimit = shadeLandTopU.add(shaftSoft).toVar() as N
-      const shaftCloudOn = shade2U.y.greaterThan(0.001).and(sunDir.y.greaterThan(0.03)).toVar() as N
-      const shaftInvSunY = float(1.0).div(max(sunDir.y, 0.03)).toVar() as N
-      const shaftDirR = select(dirFlat.greaterThan(1e-5), direction.xz.mul(R.div(max(dirFlat, 1e-5))), vec2(0.0)).toVar() as N
-      const shaftActiveTop = select(shaftCloudOn, max(shaftLandLimit, shade2U.z), shaftLandLimit).min(shade2U.x).toVar() as N
+      const shaftOn = includeLimbShafts ? shadeU.x.greaterThan(0.001).toVar() as N : null
+      const shaftSoft = includeLimbShafts ? max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N : null
+      const shaftLandLimit = includeLimbShafts ? shadeLandTopU.add(shaftSoft).toVar() as N : null
+      const shaftCloudOn = includeLimbShafts ? shade2U.y.greaterThan(0.001).and(sunDir.y.greaterThan(0.03)).toVar() as N : null
+      const shaftInvSunY = includeLimbShafts ? float(1.0).div(max(sunDir.y, 0.03)).toVar() as N : null
+      const shaftDirR = includeLimbShafts ? select(dirFlat.greaterThan(1e-5), direction.xz.mul(R.div(max(dirFlat, 1e-5))), vec2(0.0)).toVar() as N : null
+      const shaftActiveTop = includeLimbShafts ? select(shaftCloudOn, max(shaftLandLimit, shade2U.z), shaftLandLimit).min(shade2U.x).toVar() as N : null
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       const t = t0.add(ds.mul(0.5)).toVar() as N
@@ -287,8 +287,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
           // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
           const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
           // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
-          // Skip atan() and texture fetches on steps above both the world's highest terrain ceiling and clouds.
-          If(shaftOn.and(stepSun.greaterThan(1e-4)).and(h.lessThan(shaftActiveTop)), () => {
+          // Omitted at compile time when sky.limbShafts is off (Minimal/Low/Medium) so 2 texture reads and atan() leave the loop.
+          if (includeLimbShafts) If(shaftOn.and(stepSun.greaterThan(1e-4)).and(h.lessThan(shaftActiveTop)), () => {
             const py = rc.add(direction.y.mul(t)).toVar() as N
             If(py.greaterThan(1.0), () => {
               const ang = atan(dirFlat.mul(t).div(py)).toVar() as N

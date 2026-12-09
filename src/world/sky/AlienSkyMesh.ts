@@ -31,7 +31,10 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
-import { skyAuroraConfluence } from '../../../shared/previewParams'
+import { skyAuroraConfluence, skyLimbShafts } from '../../../shared/previewParams'
+import { params } from '../../../shared/params'
+import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { fastNoise2 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
@@ -56,7 +59,7 @@ const invHermite = (x: N, e1: number | N, invSpan: number | N): Node<'float'> =>
 
 // Gradient noise with a sinless hash, as in SkyMesh. Explicit layout emits one shared WGSL
 // function with local vars instead of inlining 12+ copies (~328 fract()s) into sky and RTT shaders.
-const noise = Fn(([p]: [N]) => {
+const noiseFp32 = Fn(([p]: [N]) => {
   const i = floor(p).toVar() as N
   const f = fract(p).toVar() as N
   const u = f.mul(f).mul(f).mul(f.mul(f.mul(6.0).sub(15.0)).add(10.0)).toVar() as N
@@ -82,6 +85,7 @@ const noise = Fn(([p]: [N]) => {
   const d = gradDot(px.y, py.y, pz.y, b1.add(py.y.mul(c1)), fx1, fy1)
   return mix(mix(a, b, u.x), mix(cc, d, u.x), u.y).mul(1.6)
 }, { p: 'vec2', return: 'float' }) as (p: N) => N
+const noise = (p: N): N => fastNoise2(p, noiseFp32)
 const hash3 = Fn(([q]: [N]) => {
   const p = fract(q.mul(vec3(0.1031, 0.103, 0.0973))).toVar() as N
   p.addAssign(dot(p, p.yxz.add(33.33)))
@@ -797,7 +801,7 @@ export class AlienSkyMesh extends Mesh {
       pack: uniform(m.pack).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.pack }) as N,
     }))
 
-    const colorNode = Fn(() => {
+    const buildSkyColorNode = (includeIono: boolean, includeLimbShafts: boolean) => Fn(() => {
       const sunAngularDiameterCos = float(0.9999566769464484)
 
       const direction = normalize((positionWorld as N).sub(cameraPosition)).toVar() as N
@@ -829,7 +833,7 @@ export class AlienSkyMesh extends Mesh {
         const cheapRayLight = vec3(0.0).toVar() as N
         If(atmoOn, () => {
           const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
-          atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta, this.mieParams as N)
+          atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta, this.mieParams as N, includeLimbShafts)
           air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
           open.assign(float(1.0).sub(ray.ground))
           // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
@@ -1157,20 +1161,23 @@ export class AlienSkyMesh extends Mesh {
         const auroraFreq = clamp(this.auroraFrequency as N, 0.0, 1.0)
         const auroraStyle = this.aurora.style as N
         // In the ionosphere's shell (sky.ionosphereAurora): light a ray gathers through a shell round
-        // the planet, in place of both dome treatments below. The stretch in front of the shell's
-        // hollow is added after the clouds and the haze, which lie under it.
-        const ionoOn = atmoOn.and((this.iono.shell.z as N).greaterThan(0.5))
-        const dome = ionoOn.not()
-        const auroraFront = vec3(0.0).toVar() as N
-        If(ionoOn.and((this.iono.shell.w as N).greaterThan(0.001)), () => {
-          const auroraBack = vec3(0.0).toVar() as N
-          ionoAuroraNode(direction, this.iono, this.auroraColorA as N, this.auroraColorB as N, auroraFront, auroraBack)
-          texColor.addAssign(auroraBack.mul(Fex.mul(0.7).add(0.3)))
-        })
-        If(dome.and(auroraStyle.greaterThan(0.5)).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
+        // the planet, in place of both dome treatments below. On lean Mobile Minimal..Medium shaders
+        // omit the 608-line spherical-shell integrator at compile time and draw the dome aurora instead.
+        const auroraFront = includeIono ? vec3(0.0).toVar() as N : null
+        const dome = includeIono ? atmoOn.and((this.iono.shell.z as N).greaterThan(0.5)).not() : null
+        if (includeIono) {
+          const ionoOn = atmoOn.and((this.iono.shell.z as N).greaterThan(0.5))
+          If(ionoOn.and((this.iono.shell.w as N).greaterThan(0.001)), () => {
+            const auroraBack = vec3(0.0).toVar() as N
+            ionoAuroraNode(direction, this.iono, this.auroraColorA as N, this.auroraColorB as N, auroraFront, auroraBack)
+            texColor.addAssign(auroraBack.mul(Fex.mul(0.7).add(0.3)))
+          })
+        }
+        const domeGate = (cond: N) => (dome ? dome.and(cond) : cond)
+        If(domeGate(auroraStyle.greaterThan(0.5).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01))), () => {
           texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
         })
-        If(dome.and(auroraStyle.lessThan(0.5)).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
+        If(domeGate(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82))), () => {
           const aGate = this.aurora.gate as N
           If(aGate.greaterThan(0.001), () => {
             const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
@@ -1308,7 +1315,7 @@ export class AlienSkyMesh extends Mesh {
         })
 
         // The ionosphere's near stretch: above the clouds and the haze band, so over them.
-        texColor.addAssign(auroraFront)
+        if (auroraFront) texColor.addAssign(auroraFront)
       })
 
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
@@ -1341,11 +1348,42 @@ export class AlienSkyMesh extends Mesh {
       return vec4(outColor, 1.0)
     })()
 
+    const skyColorCache = new Map<number, N>()
+    const wantSkyFlags = () => {
+      const leanMobile = resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 2
+      return {
+        includeIono: !leanMobile,
+        includeLimbShafts: !leanMobile && skyLimbShafts.value > 0,
+      }
+    }
+    const getSkyColorNode = (includeIono: boolean, includeLimbShafts: boolean) => {
+      const key = (includeIono ? 1 : 0) | (includeLimbShafts ? 2 : 0)
+      let cached = skyColorCache.get(key)
+      if (!cached) {
+        cached = buildSkyColorNode(includeIono, includeLimbShafts)
+        skyColorCache.set(key, cached)
+      }
+      return cached
+    }
+    let skyFlags = wantSkyFlags()
+    const syncSkyTier = () => {
+      const next = wantSkyFlags()
+      if (next.includeIono === skyFlags.includeIono && next.includeLimbShafts === skyFlags.includeLimbShafts) return
+      skyFlags = next
+      material.colorNode = getSkyColorNode(next.includeIono, next.includeLimbShafts)
+      material.needsUpdate = true
+    }
+    const unlistenTier = params.onChange((id) => {
+      if (id === qualityLevel.def.id || id === qualityProfile.def.id || id === skyLimbShafts.def.id) syncSkyTier()
+    })
+    const origDispose = material.dispose.bind(material)
+    material.dispose = () => { unlistenTier(); origDispose() }
+
     material.side = BackSide
     material.depthWrite = false
     material.fog = false
     material.vertexNode = vertexNode
-    material.colorNode = colorNode
+    material.colorNode = getSkyColorNode(skyFlags.includeIono, skyFlags.includeLimbShafts)
     this.frustumCulled = false
     this.renderOrder = -1000
   }

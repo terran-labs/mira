@@ -97,6 +97,56 @@ fn simplex3F16(p : vec3<f32>) -> f32 {
 }
 `)
 
+const gradNoise2F16 = wgslFn(`
+fn gradNoise2F16(p : vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = vec2<f16>(p - i);
+  let u = f * f * f * (f * (f * 6.0h - 15.0h) + 10.0h);
+
+  let ix0 = i.x;
+  let ix1 = i.x + 1.0;
+  let iy0 = i.y;
+  let iy1 = i.y + 1.0;
+
+  let px0 = fract(ix0 * 0.1031);
+  let px1 = fract(ix1 * 0.1031);
+  let py0 = fract(iy0 * 0.103);
+  let py1 = fract(iy1 * 0.103);
+  let pz0 = fract(ix0 * 0.0973);
+  let pz1 = fract(ix1 * 0.0973);
+
+  let s0 = px0 + pz0;
+  let s1 = px1 + pz1;
+  let b0 = px0 * pz0 + s0 * 33.33;
+  let b1 = px1 * pz1 + s1 * 33.33;
+  let c0 = s0 + 33.33;
+  let c1 = s1 + 33.33;
+
+  let fx0 = f.x;
+  let fy0 = f.y;
+  let fx1 = f.x - 1.0h;
+  let fy1 = f.y - 1.0h;
+
+  let d00 = b0 + py0 * c0;
+  let q00x = px0 + d00; let q00y = py0 + d00; let q00z = pz0 + d00;
+  let a = (f16(fract((q00x + q00y) * q00z)) * 2.0h - 1.0h) * fx0 + (f16(fract((q00x + q00z) * q00y)) * 2.0h - 1.0h) * fy0;
+
+  let d10 = b1 + py0 * c1;
+  let q10x = px1 + d10; let q10y = py0 + d10; let q10z = pz1 + d10;
+  let b = (f16(fract((q10x + q10y) * q10z)) * 2.0h - 1.0h) * fx1 + (f16(fract((q10x + q10z) * q10y)) * 2.0h - 1.0h) * fy0;
+
+  let d01 = b0 + py1 * c0;
+  let q01x = px0 + d01; let q01y = py1 + d01; let q01z = pz0 + d01;
+  let cc = (f16(fract((q01x + q01y) * q01z)) * 2.0h - 1.0h) * fx0 + (f16(fract((q01x + q01z) * q01y)) * 2.0h - 1.0h) * fy1;
+
+  let d11 = b1 + py1 * c1;
+  let q11x = px1 + d11; let q11y = py1 + d11; let q11z = pz1 + d11;
+  let d = (f16(fract((q11x + q11y) * q11z)) * 2.0h - 1.0h) * fx1 + (f16(fract((q11x + q11z) * q11y)) * 2.0h - 1.0h) * fy1;
+
+  return f32(mix(mix(a, b, u.x), mix(cc, d, u.x), u.y) * 1.6h);
+}
+`)
+
 /**
  * 3D Simplex noise in `[-1, 1]` using hardware `f16` vector math on WebGPU devices with
  * `shader-f16`, falling back cleanly to `fallback` (default `mx_noise_float`) on WebGL 2 or non-f16 WebGPU.
@@ -106,6 +156,20 @@ export function fastNoise3(p: N, fallback: (v: N) => N = mx_noise_float): THREE.
     if (useShaderF16(builder)) {
       builder.enableShaderF16()
       return simplex3F16({ p })
+    }
+    return fallback(p)
+  })() as unknown as THREE.Node<'float'>
+}
+
+/**
+ * 2D sinless gradient noise (matching AlienSkyMesh's `noise`) using `f32` cell hashes and
+ * native `f16` quintic smoothstep + gradient dot interpolation on WebGPU `shader-f16`.
+ */
+export function fastNoise2(p: N, fallback: (v: N) => N): THREE.Node<'float'> {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      builder.enableShaderF16()
+      return gradNoise2F16({ p })
     }
     return fallback(p)
   })() as unknown as THREE.Node<'float'>
