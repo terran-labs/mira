@@ -143,6 +143,12 @@ The low-sun shadow preview fades terrain shadows near the horizon and raises the
 shadow caster above grazing slopes. The visible disc, atmospheric scattering and
 direct lighting follow the astronomical sun (owner decision, 5 December 2026, #353).
 
+Contact shadows lie on the ground and move with it. Open ground, flat or gently rolling,
+never shadows itself, and no shadow or speckle stays fixed on the screen while the world
+moves under it (owner report, 9 December 2026, #488: "Where are all these dark pixels?
+They're stuck in screen space."). The march is `src/fx/post/ContactShadowNode.ts`; its rules
+are in `contactShadowModel.ts`. `post.contact` at 0 turns it off.
+
 In the lobby-synced sky, show the satellites that orbit the player's world. From a moon, show its parent planet. Their apparent sizes follow their distance from the surface, the lit side faces the sun, and the atmosphere softens the limb near the horizon. A moonless world has only starlight after dark (owner, 4 December 2026, #284).
 
 At blue hour, keep amber near the setting or rising sun and deepen the blue overhead. Across the sky from the sun, a rose Belt of Venus edges the rising indigo Earth shadow. In cold air or cirrus, the low sun can show a faint 22° halo with sundogs to either side. Atmospheric moons have a soft aureole around the disc and faint cool earthshine on the unlit surface. On the airless Moon, preserve the bare sky and the existing appearance of Alpine (owner direction, 8 December 2026, #441).

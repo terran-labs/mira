@@ -160,6 +160,17 @@ export { postCloudFogBridge } from '../../../shared/previewParams'
 export const postCloudOutflow = defineParam<number>({ id: 'post.cloudOutflow', label: 'High cloud gathers round storms and peaks (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
 export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient occlusion radius (m)', group: g, scope: c, default: 1.5, min: 0.2, max: 6, step: 0.1 })
 export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05, deferred: true })
+/**
+ * Contact shadows' march (ContactShadowNode.ts, issue 488). Each a uniform: dragging one rebuilds
+ * nothing. Length is how far toward the sun each pixel looks for something in the way; steps are
+ * the samples along it; the shadow fades out by the far distance; thickness is how deep behind
+ * its front an occluder is taken to be; bias lifts each ray off its surface, per metre away.
+ */
+export const postContactLength = defineParam({ id: 'post.contactLength', label: 'Contact shadow length (m)', group: g, scope: c, default: 0.5, min: 0.1, max: 2, step: 0.05 })
+export const postContactSteps = defineParam({ id: 'post.contactSteps', label: 'Contact shadow samples', group: g, scope: c, default: 12, min: 4, max: 32, step: 1 })
+export const postContactFar = defineParam({ id: 'post.contactFar', label: 'Contact shadows fade out by (m)', group: g, scope: c, default: 60, min: 10, max: 200, step: 5 })
+export const postContactThickness = defineParam({ id: 'post.contactThickness', label: 'Contact shadow occluder thickness (m)', group: g, scope: c, default: 0.3, min: 0.05, max: 2, step: 0.05 })
+export const postContactBias = defineParam({ id: 'post.contactBias', label: 'Contact shadow lift off the surface (per metre away)', group: g, scope: c, default: 0.002, min: 0, max: 0.01, step: 0.0005 })
 
 export const postDebug = defineParam({ id: 'post.debug', label: 'Debug view: 0 off, 1 occlusion, 2 contact shadows, 3 sun shaft openness (blue: sun disc seen)', group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true })
 export const postToneMap = defineParam<number>({ id: 'post.toneMap', label: 'Tone mapping: 0 ACES, 1 AgX, 2 Neutral', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 2, step: 1, deferred: true })

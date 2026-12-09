@@ -58,7 +58,7 @@ import {
 } from 'three/tsl'
 import { fastBloom } from './FastBloomNode'
 import { PreparedGTAONode } from './PreparedGTAONode'
-import { sss } from 'three/addons/tsl/display/SSSNode.js'
+import { contactShadow, type ContactShadowNode } from './ContactShadowNode'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { taau } from './TAAUNode'
@@ -410,7 +410,7 @@ export class PostChain {
     meniscusAcross: uniform(new THREE.Vector2(0, -1)),
     /** The watched vehicle in the camera's space, and its guard radius (0 with none). */
     focusSubject: uniform(new THREE.Vector4(0, 0, -1, 0)),
-    /** 1 while contact shadows (SSS) are active above low sun; 0 skips the SSS pass and 4-tap opaque lookup. */
+    /** 1 while contact shadows are active above low sun; 0 skips the march and the 4-tap opaque lookup. */
     contactActive: uniform(1),
     motionNear: uniform(14),
     motionMax: uniform(0.04),
@@ -755,13 +755,20 @@ export class PostChain {
       // directly instead of running a duplicate GTAONode pass on Ultra.
       b.giNode.aoIntensity.value = P.postAO.value * fade
     }
-    // Contact shadows march toward the sun with no surface bias, so a low sun grazing the
-    // ground makes the ground shadow itself (noise, then scanlines). Fade them in with the
-    // sun's height; at a low sun the long cascaded shadows carry the scene anyway.
+    // Contact shadows fade in with the sun's height: at a low sun the long cascaded shadows
+    // carry the scene. Below it the strength is zero and the march is skipped (issue 488).
     const sunUp = smooth01(0.25, 0.45, this.sun.sunDirection.y)
     const contactStrength = P.postContact.value * fade * sunUp
     u.contactActive.value = contactStrength > 0.001 ? 1 : 0
-    if (b.sssNode) b.sssNode.shadowIntensity.value = contactStrength
+    if (b.sssNode) {
+      const n = b.sssNode as ContactShadowNode
+      n.strength.value = contactStrength
+      n.length.value = P.postContactLength.value
+      n.steps.value = Math.round(P.postContactSteps.value)
+      n.far.value = P.postContactFar.value
+      n.thickness.value = P.postContactThickness.value
+      n.normalBias.value = P.postContactBias.value
+    }
     // Heat shimmer only rises above glowing lava: zero on non-volcanic water/ice/dry worlds
     // to skip a full-res HDR texture fetch and three sines per screen pixel every frame.
     const seaKindParam = this.seaKindParam ?? (this.seaKindParam = params.get('world.seaKind'))
@@ -1526,44 +1533,26 @@ export class PostChain {
       scenePass.contextNode = sceneGIContext(occlusion, giSample.rgb)
     }
     if (light) {
-      sssNode = sss(prePass!.getTextureNode('depth'), camera, light)
+      // Our own march (ContactShadowNode.ts, issue 488): three's stock SSSNode speckled open
+      // ground in a pattern fixed to the screen. Its noise moves each frame only when the
+      // temporal filter is there to average it, and it is skipped at night, dusk and dawn
+      // once its shader is built (ContactShadowNode.shouldDraw).
+      sssNode = contactShadow(prePass!.getTextureNode('depth'), normals, camera, light, { temporal: !!temporalNode, covered: () => this.covered })
       sssNode.resolutionScale = 0.5
-      sssNode.maxDistance.value = 0.5
-      sssNode.thickness.value = 0.12
-      sssNode.quality.value = 0.5
-      // Skip the half-res SSS raymarch pass at night, dusk, and dawn once warmed up.
-      let sssWarmed = false
-      const origSssUpdate = sssNode.updateBefore.bind(sssNode)
-      sssNode.updateBefore = (frame: N) => {
-        // Scene materials can rebuild the contact pass later in the covered sweep.
-        // Submit its final version before the sun first makes it visible.
-        if (sssWarmed && !this.covered && sssNode.shadowIntensity.value <= 0.001) return
-        sssWarmed = true
-        return origSssUpdate(frame)
-      }
       disposables.push(sssNode)
-      // The raw march speckles open ground (depth precision where each ray starts). A 4-tap
-      // bilinear box on the half-res SSS target covers the same ~6 px footprint as 9 taps with
-      // 55% fewer texture fetches inside every full-res opaque fragment shader.
+      // A 2x2 box of bilinear reads on the half-res target: an even upsample that also averages
+      // the per-frame jitter before the temporal filter sees it.
       const raw: N = sssNode.getTextureNode()
       const blurAt = Fn(() => {
         const out = float(1).toVar()
         // Uniform branch: at night/dusk/dawn every opaque pixel skips all 4 half-res fetches.
         If(u.contactActive.greaterThan(0.001), () => {
           const p = screenUV.toVar()
-          const px = u.invScreenSize.mul(2).toVar()
-          const sum = raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
+          const px = u.invScreenSize.toVar()
+          out.assign(raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
             .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
             .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
-            .add(raw.sample(p.add(px)).r).toVar()
-          // Unoccluded open ground (avg >= 0.85 => sum >= 3.4) keeps out = 1 without running Hermite.
-          If(sum.lessThan(3.4), () => {
-            If(sum.greaterThan(1.8), () => {
-              out.assign(hermite(sum.mul(0.25), 0.45, 2.5))
-            }).Else(() => {
-              out.assign(0)
-            })
-          })
+            .add(raw.sample(p.add(px)).r).mul(0.25))
         })
         return out
       })
