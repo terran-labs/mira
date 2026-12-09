@@ -911,8 +911,13 @@ export class MiraBuggy extends Vehicle {
     const nextGen = buggyNextGen.value
     const gripFade = buggyGripFade.value
     const fast = myVelocity / gripFade
+    const crabbing = this.crabWalkActive
     if (smoothed.x === 0) {
       this.steerFront = this.steerRear = 0
+    } else if (crabbing) {
+      // 4-track diagonal crab walk: every corner steers in phase up to maxSteerDeg (e.g. +/-15 deg).
+      const lim = (this.chassis.maxSteerDeg ?? 15) * INV_DEG
+      this.steerFront = this.steerRear = -smoothed.x * lim
     } else {
       let s = smoothed.x * (lerp(30, 25, vOverS) * INV_90)
       this.steerFront = -Math.atan2(s, 1 - Math.abs(s))
@@ -977,7 +982,7 @@ export class MiraBuggy extends Vehicle {
       let followVel = 0
       if (myVelocity >= ASSIST_SPEED_FULL) followVel = 1
       else if (myVelocity > ASSIST_SPEED_MIN) { const u = (myVelocity - ASSIST_SPEED_MIN) / (ASSIST_SPEED_FULL - ASSIST_SPEED_MIN); followVel = u * u * (3 - 2 * u) }
-      const follow = buggySteerFollow.value * handbrakeEase * followVel *
+      const follow = crabbing ? 0 : buggySteerFollow.value * handbrakeEase * followVel *
         (1 - override) * (this.wheelsGrounded * this.wheelShare)
       let target = 0
       if (follow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
@@ -994,7 +999,7 @@ export class MiraBuggy extends Vehicle {
         }
         followAlpha = this.lastFollowAlpha
       }
-      this.followPast += (target - this.followPast) * followAlpha
+      this.followPast = crabbing ? 0 : this.followPast + (target - this.followPast) * followAlpha
       if (this.followPast !== 0) this.steerFront = this.steerFront + this.followPast * INV_DEG
     }
     if (this.chassis.maxSteerDeg !== undefined) {
@@ -1208,7 +1213,7 @@ export class MiraBuggy extends Vehicle {
     this.landedThisStep = wasAirborne && grounded > 0
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
 
-    if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, handbrakeEase)
+    if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, crabbing ? 0 : handbrakeEase)
     if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed)
     else if (nextGen) {
       // The tyres do the braking and the parking, so only the free rolling drag remains.
@@ -1288,6 +1293,8 @@ export class MiraBuggy extends Vehicle {
     ub.flush(dt)
   }
 
+  /** True when a subclass toggles 4-corner in-phase diagonal crab walk (e.g. Cyber Tracks Space toggle). */
+  protected get crabWalkActive(): boolean { return false }
   /** True when a vehicle-specific booster (e.g. Cyber Q grounded boost) wants tyres to roll freely instead of parking-hold. */
   protected get freeRoll(): boolean { return false }
   /** Subclass hook for vehicle-specific actuators (e.g. Cyber cold-gas thrusters, Omega crab-walk). */

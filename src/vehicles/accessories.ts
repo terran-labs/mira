@@ -30,6 +30,9 @@ export interface AccessoryVehicle {
   readonly roofOpen?: number
   /** Omega smoothed crab-steer level, -1 to 1. */
   readonly crabLevel?: number
+  /** Cyber Tracks Space crab-walk toggle capability and active state. */
+  readonly hasCrabToggle?: boolean
+  readonly crabWalk?: boolean
 }
 
 /** An accessory's state this frame. Written into a reused object: reading allocates nothing. */
@@ -173,9 +176,25 @@ export const OMEGA_CRAB: Accessory = {
   toggle() { /* Hold Q or E directly; row acts as a live status & key hint. */ },
 }
 
+/** Cyber Tracks 4-track diagonal crab walk toggle (Space). */
+export const CYBER_CRAB: Accessory = {
+  id: 'crab', name: 'Crab', cap: 'Space', code: 'Space',
+  title: '4-track crab walk: Space switches all four tracks to steer together diagonally while Q and E stay on thrusters.',
+  read(vehicle, input, out) {
+    const on = Boolean(vehicle.crabWalk ?? (input.special && !input.zorb))
+    out.on = on
+    out.value = on ? 'On' : 'Off'
+    out.moving = -1
+    out.unavailable = input.zorb ? 'In Zorb' : ''
+    return out
+  },
+  toggle: flipSpecial,
+  shown: vehicle => Boolean(vehicle.hasCrabToggle),
+}
+
 const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, FLIP]
 const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, FLIP]
-const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, ZORB, FLIP]
+const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, FLIP]
 const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, FLIP]
 
 /**

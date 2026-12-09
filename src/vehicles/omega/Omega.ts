@@ -50,6 +50,7 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaSteering, wheelZ, type OmegaBuild, type OmegaSteer, type OmegaSteerLimits } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { loadOmegaGlb, omegaGlbUrl } from './omegaGlb'
+import { SHARED_TRACK_POD_GLB } from '../trackPod'
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
 export const OMEGA_MASS = 118
@@ -104,8 +105,8 @@ const ROOF_TIME = 1.4
 /** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */
 const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 const CLIMB_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
-/** A pod's two rays stand this far either side of its hub, at size 1. */
-const POD_REACH = 0.38
+/** A pod's two rays stand this far either side of its hub, at size 1 (matched to 1.65 m chamfer-a pods). */
+const POD_REACH = 0.52
 /** Forward reach (m) of the protruding front track pods when climbing vertical walls or vehicles. */
 const CLIMB_REACH = 1.15
 
@@ -267,31 +268,53 @@ export class Omega extends Vehicle {
     this.placeWheels(1)
     this.sculpting = typeof window === 'undefined'
       ? Promise.resolve(false)
-      : loadOmegaGlb(omegaGlbUrl(build.id)).then(gltf => {
-        if (this.gone) return false
-        // A file missing a node throws before anything is changed, so the box build stays whole.
-        this.mountSculpted(gltf.scene)
-        return true
-      }).catch(err => {
+      : (build.gear === 'tracks'
+        ? Promise.all([
+          loadOmegaGlb(omegaGlbUrl(build.id)),
+          loadOmegaGlb(SHARED_TRACK_POD_GLB).catch(err => {
+            console.warn('Shared track pod GLB failed to load; keeping fallback pod', err)
+            return null
+          }),
+        ]).then(([bodyGltf, podGltf]) => {
+          if (this.gone) return false
+          this.mountSculpted(bodyGltf.scene, podGltf?.scene)
+          return true
+        })
+        : loadOmegaGlb(omegaGlbUrl(build.id)).then(gltf => {
+          if (this.gone) return false
+          // A file missing a node throws before anything is changed, so the box build stays whole.
+          this.mountSculpted(gltf.scene)
+          return true
+        })
+      ).catch(err => {
         console.warn('Omega mesh failed to load or mount; keeping the box build', err)
         return false
       })
   }
 
   /**
-   * Mount a parsed omega-*.glb over the box build: the body's close and distant builds, and the
-   * road wheels (track pods keep their own). The showroom comes off first and goes back on after,
-   * so the new surfaces get its look. Public so tests can mount a file read from disk.
+   * Mount a parsed omega-*.glb over the box build: the body's close and distant builds, road
+   * wheels, and (for Tracks) the shared industrial track-pod GLB when supplied. The showroom comes
+   * off first and goes back on after, so every new surface gets its look. Public so tests can
+   * mount files read from disk.
    */
-  mountSculpted(scene: THREE.Object3D): void {
-    if (this.craft.sculpted) return
+  mountSculpted(scene: THREE.Object3D, trackPodScene?: THREE.Object3D): void {
+    const mountPodOnly = this.craft.sculpted && this.build.gear === 'tracks' && Boolean(trackPodScene) && !this.gear.hasGlbPods
+    if (this.craft.sculpted && !mountPodOnly) return
     this.detachShowroom?.()
     this.detachShowroom = undefined
     try {
-      this.craft.attachGlb(scene)
+      if (!this.craft.sculpted) this.craft.attachGlb(scene)
       if (this.build.gear !== 'tracks') {
         const wheel = scene.getObjectByName('omega-wheel')
         if (wheel) this.gear.adoptGlb(wheel, this.build.width, name => this.craft.glbMaterial(name) ?? this.craft.glbMaterial('gloss')!)
+      } else if (trackPodScene) {
+        this.gear.adoptTrackPodGlb(
+          trackPodScene,
+          name => this.craft.trackPodMaterial(name),
+          this.wheels.map(w => w.side),
+          mat => this.craft.isTrackBeltMaterial(mat),
+        )
       }
     } finally {
       if (typeof window !== 'undefined') this.detachShowroom = applyShowroom(this.object, vehicleDecoration)
@@ -431,13 +454,19 @@ export class Omega extends Vehicle {
     this.creep = brakes && !this.handbrake && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
     const handbrakeEase = this.handbrake ? 1 - omegaHandbrakeEase.value : 1
 
+    const isTracks = build.gear === 'tracks'
     const steerCap = build.maxSteerDeg !== undefined ? Math.min(omegaSteerAngle.value, build.maxSteerDeg) : omegaSteerAngle.value
-    const rearCapDeg = build.maxRearSteerDeg !== undefined ? Math.min(omegaRearSteer.value, build.maxRearSteerDeg) : omegaRearSteer.value
+    // Tracks get full symmetric +/-15 deg counter-phase rear steering & +/-15 deg 4-track crab walk.
+    const rearCapDeg = isTracks
+      ? (build.maxRearSteerDeg !== undefined ? Math.min(steerCap, build.maxRearSteerDeg) : steerCap)
+      : (build.maxRearSteerDeg !== undefined ? Math.min(omegaRearSteer.value, build.maxRearSteerDeg) : omegaRearSteer.value)
     const crabCapDeg = build.maxRearSteerDeg !== undefined ? Math.min(omegaCrabAngle.value, steerCap, build.maxRearSteerDeg) : Math.min(omegaCrabAngle.value, steerCap)
     LIMITS.steerAngle = steerCap; LIMITS.rearSteer = rearCapDeg; LIMITS.crabAngle = crabCapDeg; LIMITS.grip = grip
     omegaSteering(this.steerInput, this.crabInput, forward, 2 * OMEGA_HUB_Z, Math.max(1, gravity), LIMITS, STEER)
     if (this.creep && omegaCreepSteerScale.value > 1) {
-      const creepCap = build.maxSteerDeg !== undefined ? Math.min(CREEP_MAX_STEER, (build.maxSteerDeg + 4) * Math.PI / 180) : CREEP_MAX_STEER
+      const creepCap = build.maxSteerDeg !== undefined
+        ? (isTracks ? build.maxSteerDeg * Math.PI / 180 : Math.min(CREEP_MAX_STEER, (build.maxSteerDeg + 4) * Math.PI / 180))
+        : CREEP_MAX_STEER
       const rearCreepCap = build.maxRearSteerDeg !== undefined ? Math.min(creepCap, build.maxRearSteerDeg * Math.PI / 180) : creepCap
       const scale = omegaCreepSteerScale.value
       STEER.front = clamp(STEER.front * scale, -creepCap, creepCap)
@@ -482,10 +511,12 @@ export class Omega extends Vehicle {
       : 0
     DOWN.set(-r01, -r11, -r21)
 
+    const trackMaxYaw = pods && build.maxSteerDeg !== undefined ? build.maxSteerDeg * Math.PI / 180 : Infinity
     let grounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
-      const yaw = this.steer[i] = (wheel.front ? STEER.front : STEER.rear * wheel.steerShare) + STEER.same
+      const rawYaw = (wheel.front ? STEER.front : STEER.rear * wheel.steerShare) + STEER.same
+      const yaw = this.steer[i] = clamp(rawYaw, -trackMaxYaw, trackMaxYaw)
       const lx = wheel.side * hubX, lz = wheelZ(wheel)
       // A pod stands on two rays, fore and aft, and takes the higher ground of the two.
       let dist = Infinity, rock = 0, hit: RAPIER.RayColliderIntersection | null = null, hitZ = lz

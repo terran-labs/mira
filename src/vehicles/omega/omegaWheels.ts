@@ -22,6 +22,10 @@ import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
 import { bakeGlbNode, outerRadius } from './omegaGlb'
+import {
+  TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
+  mountTrackPodCorner, updateTrackPodAnim, type TrackPodHandle,
+} from '../trackPod'
 
 /** A pod's belt runs round these three centres (z along the body, y up from the hub), at POD_CORNER. */
 const POD_CENTRES: readonly (readonly [number, number])[] = [[0, 0.02], [-0.5, -0.34], [0.5, -0.34]]
@@ -98,12 +102,21 @@ export class OmegaWheels {
   private readonly beltPlace: BeltPlace = { y: 0, z: 0, turn: 0 }
   /** The sculpted wheel is a left-hand one (hub face toward -X): right-hand instances turn half round. */
   private mirrored = false
+  /** Shared GLB Mattracks pod handles when mounted in place of the headless fallback links. */
+  private readonly glbPods: TrackPodHandle[] = []
+  private readonly ownedPodGeos: T.BufferGeometry[] = []
   private static readonly X = new T.Vector3(1, 0, 0)
   private static readonly ONE = new T.Vector3(1, 1, 1)
 
+  /** True once the shared industrial track-pod GLB has replaced the headless fallback links. */
+  get hasGlbPods(): boolean { return this.glbPods.length > 0 }
+
   constructor(readonly gear: OmegaRunningGear, readonly count: number) {
     this.object.name = `omega-${gear}`
-    const rubber = craftMaterial('tyre', 0x0a0a0b, { roughness: 0.95 })
+    const rubber = gear === 'tracks'
+      ? craftMaterial('track', 0x17191d, { roughness: 0.90, metalness: 0.02 })
+      : craftMaterial('tyre', 0x0a0a0b, { roughness: 0.95 })
+    if (gear === 'tracks') rubber.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
     const steel = craftMaterial('chrome', OMEGA_COLOURS.steel, { roughness: 0.35, metalness: 0.9 })
     const b = new Batch()
     if (gear === 'tracks') this.pod(b, rubber, steel)
@@ -166,6 +179,15 @@ export class OmegaWheels {
    * the standard, and for a pod how far it has travelled, metres, which runs its belt.
    */
   set(i: number, x: number, y: number, z: number, steer: number, spin: number, size: number, width: number, run = 0): void {
+    if (this.glbPods.length > 0) {
+      const pod = this.glbPods[i]
+      if (!pod) return
+      pod.root.position.set(x, y, z)
+      pod.root.rotation.y = steer
+      pod.scaleNode.scale.set(pod.baseWidthScale * width, pod.baseRadiusScale * size, pod.baseRadiusScale * size)
+      updateTrackPodAnim(pod, spin, run, POD_RADIUS)
+      return
+    }
     // Turned half round about +Y, the same roll needs the opposite turn about the wheel's own axle.
     if (this.mirrored && x > 0) this.euler.set(-spin, steer + Math.PI, 0)
     else this.euler.set(spin, steer, 0)
@@ -178,6 +200,44 @@ export class OmegaWheels {
       this.link.compose(this.place.set(0, at.y, at.z), this.linkTurn.setFromAxisAngle(OmegaWheels.X, at.turn), OmegaWheels.ONE).premultiply(this.matrix)
       belt.setMatrixAt(i * BELT_LINKS + k, this.link)
     }
+  }
+
+  /**
+   * Mount the shared GLB track pod (/models/vehicles/cyber-wheel-track.glb) in place of the
+   * headless fallback links so Cyber and Omega run identical industrial Mattracks pods with
+   * spinning Track_Sprocket and scrolling Track_Belt. Call with showroom detached.
+   */
+  adoptTrackPodGlb(
+    podScene: T.Object3D,
+    map: (name: string) => T.Material,
+    sides?: readonly number[],
+    isBeltMaterial?: (mat: T.Material, meshName: string) => boolean,
+  ): void {
+    if (this.gear !== 'tracks' || this.glbPods.length > 0) return
+    for (const mesh of this.meshes) {
+      mesh.removeFromParent()
+      mesh.geometry.dispose()
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
+      mesh.dispose()
+    }
+    this.meshes.length = 0
+    for (let i = 0; i < this.count; i++) {
+      const side = sides?.[i] ?? (i % 2 === 0 ? -1 : 1)
+      const pod = mountTrackPodCorner({
+        podScene,
+        side,
+        targetRadius: POD_RADIUS,
+        targetLength: TRACK_POD_TARGET_LENGTH,
+        targetHalfWidth: TRACK_POD_HALF_WIDTH,
+        namePrefix: `omega-track-pod-${i}`,
+        mapMaterial: map,
+        isBeltMaterial,
+        owned: this.ownedPodGeos,
+      })
+      this.glbPods.push(pod)
+      this.object.add(pod.root)
+    }
+    for (let i = 0; i < this.count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1, 0)
   }
 
   /**
@@ -219,15 +279,23 @@ export class OmegaWheels {
     for (const mesh of this.meshes) mesh.instanceMatrix.needsUpdate = true
   }
 
-  /** Triangles drawn: each mesh's, times the wheels. */
+  /** Triangles drawn: each instanced mesh times its instances, plus any mounted GLB track pods. */
   get triangles(): number {
     let n = 0
     for (const mesh of this.meshes) n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3 * mesh.count
+    for (const pod of this.glbPods) {
+      pod.root.traverse(o => {
+        if (o instanceof T.Mesh) n += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3
+      })
+    }
     return n
   }
 
   dispose(): { geometries: number; materials: number } {
     for (const mesh of this.meshes) mesh.dispose()
+    for (const geo of this.ownedPodGeos) geo.dispose()
+    this.ownedPodGeos.length = 0
+    this.glbPods.length = 0
     return disposeCraft(this.object)
   }
 }
