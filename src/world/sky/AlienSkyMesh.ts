@@ -38,7 +38,7 @@ import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, atmoLive } from './planetaryAtmo'
-import { marsWispPatch, MARS_GLOW_CLEAR_INNER, MARS_GLOW_CLEAR_OUTER, MARS_WISP_MAX_GAIN, MARS_WISP_OPACITY, MARS_WISP_SUN_INNER, MARS_WISP_SUN_OUTER, SUN_DISC_COS } from './marsSky'
+import { MARS_WISP, marsWispAlpha, marsWispPatch, MARS_GLOW_CLEAR_INNER, MARS_GLOW_CLEAR_OUTER, MARS_WISP_MAX_GAIN, MARS_WISP_OPACITY, MARS_WISP_SUN_INNER, MARS_WISP_SUN_OUTER, SUN_DISC_COS } from './marsSky'
 import { MARS_WIND } from '../terrain/marsRegolith'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
 import { iceHaloSky } from './sunOpticsNodes'
@@ -602,7 +602,14 @@ export class AlienSkyMesh extends Mesh {
   readonly marsGlowClear = uniform(new Vector3(0, MARS_GLOW_CLEAR_OUTER, MARS_GLOW_CLEAR_INNER))
   /** Mars: the sun's disc through the dust's whole column (marsSky.marsSunsetDisc). 1 everywhere else. */
   readonly marsDiscDim = uniform(1)
+  /** Mars: draw the wisps' own opacity alone (sky.marsWispsDebug), for captures that measure it. 0 everywhere else. */
+  readonly marsWispsDebug = uniform(0)
   /** The wisps' patch mask toward a unit direction, on the CPU (marsSky.marsWispPatch): for captures that aim at one. */
+  /** The wisps' opacity toward a unit direction on the CPU (marsSky.marsWispAlpha), for captures that check the debug view against it. */
+  marsWispAlphaAt(dir: [number, number, number], sun: [number, number, number], drift = 0): number {
+    const c = this.marsCirrus.value, w = this.marsCirrusWind.value
+    return marsWispAlpha(dir, atmoLive, sun, { amount: c.x, streak: c.y, scale: c.z, wind: [w.x, w.y], drift })
+  }
   marsWispPatchAt(dir: [number, number, number]): number {
     const c = this.marsCirrus.value, w = this.marsCirrusWind.value
     return marsWispPatch(dir, atmoLive, c.x, c.z, [w.x, w.y])
@@ -1440,7 +1447,10 @@ export class AlienSkyMesh extends Mesh {
         // reaches them (from higher up than the land), and are never brighter than the sky behind them by
         // more than a little. Uniform guard: nothing is evaluated anywhere else, or with the amount at 0.
         const cirrus = this.marsCirrus as N
-        if (includeMarsCirrus) If(cirrus.x.greaterThan(0.001).and(skyY.greaterThan(0.0)), () => {
+        if (includeMarsCirrus) {
+          // The debug view starts from black sky, so only the wisps' opacity is left on it.
+          If(cirrus.x.greaterThan(0.001).and(this.marsWispsDebug.greaterThan(0.5)), () => { texColor.assign(vec3(0.0)) })
+          If(cirrus.x.greaterThan(0.001).and(skyY.greaterThan(0.0)), () => {
           const shell = cloudShellNode(direction)
           const toward = select(atmoOn, shell.dir, direction).toVar() as N
           const fade = select(atmoOn, shell.fade, smoothstep(0.0, 0.08, direction.y))
@@ -1450,19 +1460,23 @@ export class AlienSkyMesh extends Mesh {
             const wind = this.marsCirrusWind as N
             const drift = time.mul(this.cloudSpeed).mul(300.0)
             const q = vec2(dot(uv, wind), dot(uv, vec2(wind.y.negate(), wind.x))).mul(5.0).toVar() as N
+            // The shape's numbers are marsSky.MARS_WISP, shared with the CPU mirror (marsWispAlpha) the tests tune on.
+            const W = MARS_WISP
             // Where there are any: a broad, slowly wandering mask, rare at the default amount.
-            const patch = smoothstep(float(0.97).sub(cirrus.x.mul(0.32)), 1.15, noise(q.mul(vec2(0.12, 0.3)).add(vec2(3.1, 7.7))).mul(0.5).add(0.5)).toVar() as N
+            const patch = smoothstep(float(W.patchBase).sub(cirrus.x.mul(W.patchSlope)), W.patchTop, noise(q.mul(vec2(W.patchFreq[0], W.patchFreq[1])).add(vec2(3.1, 7.7))).mul(0.5).add(0.5)).toVar() as N
             If(patch.greaterThan(0.001), () => {
               // A slow curl bends the fibres, and the streaking varies along them so their lengths differ.
-              const curl = vec2(noise(q.mul(0.22).add(vec2(1.7, 9.2))), noise(q.mul(0.22).add(vec2(8.3, 2.8)))).mul(1.3)
-              const stretch = cirrus.y.mul(noise(q.mul(0.09).add(vec2(4.4, 0.6))).mul(0.35).add(0.75))
+              const curl = vec2(noise(q.mul(W.curlFreq).add(vec2(1.7, 9.2))), noise(q.mul(W.curlFreq).add(vec2(8.3, 2.8)))).mul(W.curl)
+              const stretch = cirrus.y.mul(noise(q.mul(W.stretchFreq).add(vec2(4.4, 0.6))).mul(W.stretchShare).add(W.stretchBase))
               const p = vec2(q.x.div(stretch).add(drift), q.y).add(curl).toVar() as N
               // Soft ridged fibres: a broad ridge, not a hard line, and a fainter finer one.
-              const r1 = float(1.0).sub(abs(noise(p.mul(vec2(1.0, 2.2))))).toVar() as N
-              const r2 = float(1.0).sub(abs(noise(p.mul(vec2(2.1, 4.6)).add(vec2(5.2, 1.3))))).toVar() as N
-              const fibres = smoothstep(0.55, 1.0, r1).mul(0.75).add(smoothstep(0.7, 1.0, r2).mul(0.3))
+              const r1 = float(1.0).sub(abs(noise(p.mul(vec2(W.fine1[0], W.fine1[1]))))).toVar() as N
+              const r2 = float(1.0).sub(abs(noise(p.mul(vec2(W.fine2[0], W.fine2[1])).add(vec2(5.2, 1.3))))).toVar() as N
+              const fibres = smoothstep(W.ridge1, 1.0, r1).mul(W.weight1).add(smoothstep(W.ridge2, 1.0, r2).mul(W.weight2))
               const alpha = clamp(fibres.mul(patch), 0.0, 1.0).mul(cirrus.x).mul(MARS_WISP_OPACITY).mul(fade).toVar() as N
-              If(alpha.greaterThan(0.0005), () => {
+              // The debug view (sky.marsWispsDebug): the opacity alone, ten times, on black.
+              If(this.marsWispsDebug.greaterThan(0.5), () => { texColor.assign(vec3(alpha.mul(10.0))) })
+              If(alpha.greaterThan(0.0005).and(this.marsWispsDebug.lessThan(0.5)), () => {
                 // The sun as the wisps see it, from their height (cirrus.w, the sun's sine there).
                 const sunHere = cirrus.w as N
                 const sunEHere = max(0.0, float(1.0).sub(exp(float(CUTOFF_ANGLE).sub(acos(clamp(sunHere, -1.0, 1.0))).mul(-1 / STEEPNESS)))).mul(SUN_E_MAX)
@@ -1482,7 +1496,8 @@ export class AlienSkyMesh extends Mesh {
               })
             })
           })
-        })
+          })
+        }
 
         // The horizon's haze band, after the clouds so a cloud low on the horizon fades too.
         // Skip skyHazeDepth/directional colour completely on orbital rays through space (air == 0).

@@ -1,8 +1,10 @@
 /**
  * The reworked sun shafts (issue 360), what must stay true: production ships the graph it
- * shipped, a beam never reaches white or goes dark or non-finite whatever a slider or a broken
- * input gives it, a cloud's edge makes no hard edge in a beam, there are none without air,
- * no streak pattern shapes the beams (issue 470), and choosing a look builds nothing.
+ * shipped, open unblocked sky gets nothing from the pass (issue 493: it laid a pale veil over the
+ * whole low-sun sky), a blocked column is shaded but never darkened past the look's shade, nothing
+ * goes non-finite whatever a slider or a broken input gives it, a cloud's edge makes no hard edge,
+ * there are none without air, no streak pattern shapes the beams (issue 470), and choosing a look
+ * builds nothing.
  */
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -11,16 +13,21 @@ import { PostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
 import {
   GOD_RAY_LOOKS, GOD_RAY_PASSES, LENGTH_DEFAULT, LENGTH_MAX, type GodRayStyle, type GodRayTuning,
-  cloudTransmittance, forwardLobe, godRayAddCpu, godRayCascade, godRayEmitterCpu, godRayFrame, godRayLight, godRayStyle, godRayTaps, shaftAir, shoulder,
+  cloudTransmittance, forwardLobe, godRayBlurCpu, godRayCascade, godRayEmitterCpu, godRayFrame, godRayShade, godRayShadeCpu, godRayShadeWindow, godRayStyle, godRayTaps, shaftAir, shoulder,
 } from '../../src/fx/post/godRays'
 import { shaftTaps } from '../../src/fx/post/gate'
 import { SILK_MEAN, silkPatternCpu, sunburstPatternCpu } from '../../src/fx/post/sunburst'
+import { PLANETS, applyPlanet } from '../../src/world/planets'
+import { cloudCoverage, currentSkyParams, fogDensity } from '../../src/world/sky/skyParams'
+import { glowTint } from '../../src/world/sky/skyMath'
+import { sunOptics } from '../../src/world/sky/sunOptics'
 
 const styles: GodRayStyle[] = [1, 2, 3]
 const tuning = (over: Partial<GodRayTuning> = {}): GodRayTuning => ({
   amount: P.postShafts.def.default, air: 1, beams: 1, corona: 1, warmth: 1, shade: 1, ceiling: 1, length: LENGTH_DEFAULT, ...over,
 })
 const sunHeights = [-0.2, 0, 0.05, 0.3, 0.7, 1]
+const D = Math.PI / 180
 
 describe('reworked sun shafts: shipping', () => {
   it('ships off in production and on in beta', () => {
@@ -66,7 +73,7 @@ describe('reworked sun shafts: shipping', () => {
       expect(chain.builds).toBe(builds + 1)
       for (const style of styles) {
         ;(P.postShaftStyle as Param<number>).value = style
-        for (const slider of [P.postShaftBeams, P.postShaftCorona, P.postShaftWarmth, P.postShaftShade, P.postShaftCeiling]) {
+        for (const slider of [P.postShaftBeams, P.postShaftCorona, P.postShaftShade]) {
           ;(slider as Param<number>).value = slider.def.max!
           chain.render(renderer, scene, camera)
           ;(slider as Param<number>).value = slider.def.default
@@ -89,38 +96,91 @@ describe('reworked sun shafts: shipping', () => {
   })
 })
 
-describe('reworked sun shafts: the light', () => {
-  it('never adds more than the ceiling, however bright the source, and never takes light away', () => {
-    for (const style of styles) for (const sunY of sunHeights) {
-      const sliders = [P.postShaftBeams, P.postShaftCorona, P.postShaftCeiling]
-      for (const pick of ['min', 'default', 'max'] as const) {
-        const [beams, corona, ceiling] = sliders.map(s => s.def[pick]!)
-        const frame = godRayFrame(style, sunY, tuning({ amount: P.postShafts.def.max!, beams, corona, ceiling }))
-        // Whatever is behind the beam: night sky, blue sky, a white cloud or the sun's own disc.
-        for (const pixel of [0, 0.2, 3, 6e4]) for (const blurred of [0, 1e-6, 0.01, 0.5, 4, 1e6, Infinity]) {
-          const add = godRayAddCpu(Math.min(blurred, 1e30), 1, frame, pixel)
-          expect(Number.isFinite(add), `style ${style} blurred ${blurred} pixel ${pixel}`).toBe(true)
-          expect(add).toBeGreaterThanOrEqual(0)
-          expect(add).toBeLessThanOrEqual(frame.cap + 1e-9)
+/** A sight line's samples toward the sun, from the pixel at `angle` (radians) to the sun, as the cascade takes them. */
+function pathAngles(angle: number, frame: ReturnType<typeof godRayFrame>, n = 64): number[] {
+  return Array.from({ length: n }, (_, k) => angle * (1 - frame.length * k / n))
+}
+/** The look's frame with the physical sun's air of the planet now applied, as Environment hands it to the pass. */
+function planetFrame(style: GodRayStyle, sunY: number) {
+  const sp = currentSkyParams(), air = Math.min(1, Math.max(0, sp.atmosphere ?? 1))
+  const so = sunOptics({ air, rayleigh: sp.rayleigh, turbidity: sp.turbidity, mieCoefficient: sp.mieCoefficient, mieG: sp.mieDirectionalG, blueSunset: sp.blueSunset ?? 0, fogDensity: fogDensity.value, cloudCoverage: cloudCoverage.value, sunY, ice: 0, tint: glowTint(sp) })
+  return godRayFrame(style, sunY, tuning({ air: shaftAir(air), physical: { shafts: so.shafts, coronaWidth: so.coronaWidth, tint: so.tint } }))
+}
+
+describe('reworked sun shafts: the shade', () => {
+  it('adds nothing to an unblocked sky pixel, at any sun height, in every look, on every planet\'s air', () => {
+    // The bug (issue 493): the pass added its blurred light to every lit pixel, an even pale veil over the
+    // whole sky at a low sun, the zenith included, widest in dusty air. An open ray's occluded and unoccluded
+    // blurs are the same taps of the same numbers, so the multiplier is exactly 1.
+    for (const planet of PLANETS) {
+      applyPlanet(planet.id, 1)
+      for (const style of styles) for (const sunY of sunHeights) {
+        const frame = planetFrame(style, sunY), decay = Math.pow(frame.falloff, 1 / 64)
+        for (const angle of [0.02, 0.2, 0.5, 1.0, 1.4, 2.5]) {
+          const e = pathAngles(angle, frame).map(t => godRayEmitterCpu(t, frame))
+          const reference = godRayBlurCpu(e, decay), occluded = godRayBlurCpu(e.map(v => v * 1), decay)
+          expect(godRayShadeCpu(reference, occluded, 1, Math.cos(angle), frame), `${planet.id} style ${style} sun ${sunY} angle ${angle}`).toBe(1)
         }
       }
+    }
+    applyPlanet('volcanic', 1)
+  })
+  it('shades a column whose way to the sun is blocked, and never past the look\'s shade', () => {
+    // The bug it guards: shafts lost altogether, or a shadow that goes black.
+    for (const style of styles) for (const sunY of [0.05, 0.3]) {
+      const frame = godRayFrame(style, sunY, tuning()), decay = Math.pow(frame.falloff, 1 / 64)
+      const angle = 0.3, e = pathAngles(angle, frame).map(t => godRayEmitterCpu(t, frame))
+      // A ridge in front of the sun: the half of the way nearest the sun is shut.
+      const open = e.map((_, k) => (k < 32 ? 1 : 0))
+      const reference = godRayBlurCpu(e, decay), occluded = godRayBlurCpu(e.map((v, k) => v * open[k]), decay)
+      const shaded = godRayShadeCpu(reference, occluded, 1, Math.cos(angle), frame)
+      expect(shaded).toBeLessThan(1)
+      expect(shaded).toBeGreaterThanOrEqual(1 - frame.shade - 1e-9)
+      // A lit beam beside it, through a gap, keeps the sky as drawn: the shafts' contrast is the shade.
+      expect(godRayShadeCpu(reference, reference, 1, Math.cos(angle), frame)).toBe(1)
+    }
+  })
+  it('never shades the disc or the core, and leaves the sky far from the sun alone, however blocked', () => {
+    // The bug (issue 493, Desert): a spire beside a low sun shaded every sky pixel whose way to the sun ended in the
+    // land at the sun's height, a whole sky darker, and the disc with it.
+    const frame = godRayFrame(1, 0.1, tuning())
+    for (const deg of [0, 0.5, 1.0, 1.4, 46, 60, 90, 150]) expect(godRayShadeCpu(1, 0, 1, Math.cos(deg * D), frame), `${deg} deg`).toBe(1)
+    for (const deg of [4, 10, 20]) expect(godRayShadeCpu(1, 0, 1, Math.cos(deg * D), frame)).toBeLessThan(1)
+    let last = godRayShadeWindow(1)
+    for (let deg = 0; deg <= 60; deg += 0.1) { const w = godRayShadeWindow(Math.cos(deg * D)); expect(Math.abs(w - last)).toBeLessThan(0.08); last = w }
+  })
+  it('casts a visible but gentle shade beyond a ridge that half covers a low sun, and none beside it', () => {
+    // The bug (issue 493, Alpine): the march stopped 0.72 of the way to the sun and never reached a ridge just in
+    // front of it, so there were no shafts at all.
+    for (const style of styles) {
+      const frame = godRayFrame(style, 0.1, tuning()), decay = Math.pow(frame.falloff, 1 / 64)
+      // A box 8 degrees from the sun radially beyond a ridge whose top stands 2.5 degrees from the sun's centre.
+      const angles = pathAngles(8 * D, frame), e = angles.map(t => godRayEmitterCpu(t, frame))
+      const behind = godRayShadeCpu(godRayBlurCpu(e, decay), godRayBlurCpu(e.map((v, k) => (angles[k] < 2.5 * D ? 0 : v)), decay), 1, Math.cos(8 * D), frame)
+      const beside = godRayShadeCpu(godRayBlurCpu(e, decay), godRayBlurCpu(e, decay), 1, Math.cos(8 * D), frame)
+      expect(1 - behind).toBeGreaterThan(0.05)
+      expect(1 - behind).toBeLessThanOrEqual(frame.shade + 1e-9)
+      expect(beside).toBe(1)
     }
   })
   it('keeps every number of a look finite and in range for any setting', () => {
     const bad = [Number.NaN, -Infinity, Infinity, -5, 0, 1, 1e9]
     for (const style of styles) for (const sunY of [...sunHeights, Number.NaN]) for (const v of bad) {
       const frame = godRayFrame(style, sunY, { amount: v, air: v, beams: v, corona: v, warmth: v, shade: v, ceiling: v, length: v, physical: { shafts: v, coronaWidth: v, tint: [v, v, v] } })
-      // Infinite strength is only ever asked for by a broken input; the shoulder still bounds what it adds.
       for (const n of [...frame.tint, ...frame.core, ...frame.wide, ...frame.mie, frame.warm, frame.lift, frame.shade, frame.cap, frame.cloudPower, frame.length, frame.falloff]) {
         expect(Number.isFinite(n), `style ${style} input ${v}`).toBe(true)
         expect(n).toBeGreaterThanOrEqual(0)
       }
       expect(Number.isNaN(frame.strength)).toBe(false)
       expect(frame.strength).toBeGreaterThanOrEqual(0)
-      expect(frame.warm).toBeLessThanOrEqual(1)
       expect(frame.shade).toBeLessThanOrEqual(1)
       expect(frame.length).toBeLessThanOrEqual(LENGTH_MAX)
-      expect(frame.cap).toBeGreaterThan(0)
+      for (const [r, o] of [[v, 0], [1, v], [v, v]]) {
+        const m = godRayShadeCpu(r, o, 1, Math.cos(10 * D), frame)
+        expect(Number.isFinite(m)).toBe(true)
+        expect(m).toBeGreaterThanOrEqual(0)
+        expect(m).toBeLessThanOrEqual(1)
+      }
     }
   })
   it('draws nothing without air: in space and on an airless world', () => {
@@ -128,19 +188,15 @@ describe('reworked sun shafts: the light', () => {
       const frame = godRayFrame(style, sunY, tuning({ air: 0 }))
       expect(frame.strength).toBe(0)
       expect(frame.shade).toBe(0)
-      expect(godRayAddCpu(100, 1, frame)).toBe(0)
+      expect(godRayShadeCpu(1, 0, 1, Math.cos(10 * D), frame)).toBe(1)
     }
   })
-  it('draws no beams where the physical sun finds no air to light', () => {
+  it('draws no shafts where the physical sun finds no air to light', () => {
     for (const style of styles) for (const sunY of sunHeights) {
       const frame = godRayFrame(style, sunY, tuning({ physical: { shafts: 0, coronaWidth: 1, tint: [1, 1, 1] } }))
       expect(frame.strength).toBe(0)
-      expect(godRayAddCpu(100, 1, frame)).toBe(0)
+      expect(godRayShadeCpu(1, 0, 1, Math.cos(10 * D), frame)).toBe(1)
     }
-  })
-  it('takes the air\'s colour with the physical sun: an ice-blue glow stays blue', () => {
-    const blue = godRayFrame(1, 0.05, tuning({ physical: { shafts: 1, coronaWidth: 1, tint: [0.7, 0.95, 1.3] } }))
-    expect(blue.tint[2]).toBeGreaterThan(blue.tint[0])
   })
   it('keeps its strength wherever there is still a sky and fades smoothly to nothing in space', () => {
     expect(shaftAir(1)).toBe(1)
@@ -157,29 +213,18 @@ describe('reworked sun shafts: the light', () => {
       last = share
     }
   })
-  it('is warmer and stronger at golden hour than at mid-day, in every look', () => {
-    for (const style of styles) {
-      const noon = godRayFrame(style, 0.9, tuning()), dusk = godRayFrame(style, 0.05, tuning())
-      expect(dusk.strength).toBeGreaterThan(noon.strength)
-      // Warmer: less blue against red.
-      expect(dusk.tint[2] / dusk.tint[0]).toBeLessThan(noon.tint[2] / noon.tint[0])
-      expect(dusk.warm).toBeGreaterThanOrEqual(noon.warm)
-    }
-  })
-  it('shapes beams by occlusion alone: no streak pattern multiplies them (issue 470)', () => {
-    // The hairline spiderweb the owner saw came from a streak pattern on the beams. Neither the
-    // look, the frame nor the composite carries one now: the composite's inputs are the colour,
-    // the blurred light, the share, the angle to the sun and the exposure.
+  it('shapes the shafts by occlusion alone: no streak pattern multiplies them (issue 470)', () => {
     for (const style of styles) expect('streak' in GOD_RAY_LOOKS[style]).toBe(false)
     expect('streak' in godRayFrame(1, 0.3, tuning())).toBe(false)
-    expect(godRayLight.length).toBe(7)
+    // The composite's inputs are the colour, the blurred light, the share, the angle to the sun and the look.
+    expect(godRayShade.length).toBe(5)
   })
-  it('shows a beam on a bright sky as on a dark one: it lifts what is behind it', () => {
-    for (const style of styles) for (const sunY of [0.05, 0.9]) {
-      const frame = godRayFrame(style, sunY, tuning())
-      expect(frame.lift).toBeGreaterThan(0)
-      expect(godRayAddCpu(0.3, 1, frame, 2.5)).toBeGreaterThan(godRayAddCpu(0.3, 1, frame, 0.2))
-    }
+  it('scales the pixel it shades, so a blue sky stays blue and a dusty one dusty', () => {
+    const frame = godRayFrame(1, 0.05, tuning())
+    const m = godRayShadeCpu(1, 0.4, 1, Math.cos(10 * D), frame)
+    const blue = [0.2, 0.4, 0.9].map(v => v * m), dust = [0.9, 0.6, 0.3].map(v => v * m)
+    expect(blue[2] / blue[0]).toBeCloseTo(4.5, 9)
+    expect(dust[0] / dust[2]).toBeCloseTo(3, 9)
   })
 })
 

@@ -9,21 +9,25 @@
  *
  *   emitter   what the sun puts into the air toward each pixel: a warm corona round the disc
  *             (two layers, as the lobby's inner bloom and wide haze) plus a Henyey-Greenstein
- *             forward lobe, times how open the pixel is. Open is continuous: open sky less
- *             cloud, by the cloud's own transmittance raised to a power, never a threshold.
+ *             forward lobe, times how open the pixel is (r), the openness itself (g), and the
+ *             same emitter as if nothing stood in the way (b), on every pixel, terrain too. Open
+ *             is continuous: open sky less cloud, by the cloud's own transmittance raised to a
+ *             power, never a threshold.
  *   cascade   two radial blurs toward the sun, each of `godRayTaps` taps. The first covers a
  *             short span finely, the second steps by that span, so together they are taps
  *             squared evenly spaced samples (64 or 144) for the cost of 16 or 24. Weights
  *             decay along the ray from the pixel toward the sun, and the first pass is
  *             jittered, so a beam is feathered along its length and across it.
- *   composite the blurred light, smooth: no streak pattern multiplies it (the owner, 8 December
- *             2026, issue 470: the streaks read as a spiderweb of hairlines; a beam's shape comes
- *             from occlusion alone, cloud and terrain breaking the light). It lifts the pixel's own colour by a share of itself (a
- *             beam shows on a bright dusty sky as it does on a dark blue one, and blue stays
- *             blue) and adds warm light, the two together under a filmic shoulder so no beam
- *             reaches white. Where the way to
- *             the sun is shut the air is a little darker. Terrain takes it by its distance, as
- *             haze; near things take none.
+ *   composite the DIFFERENCE occlusion makes, and nothing else (issue 493). The sky already holds
+ *             the sun's light in its air, drawn by the sky's own march and the sun's look, so a
+ *             ray whose way to the sun is open gains nothing here: its occluded blur (r) equals
+ *             its unoccluded one (b) by construction, the same taps of the same numbers. Where
+ *             terrain or cloud shuts the way, the air loses the share of that light the occluders
+ *             take, up to the look's `shade`: soft crepuscular shade between the lit beams, no
+ *             streak pattern (the owner, 8 December 2026, issue 470: a beam's shape comes from
+ *             occlusion alone). Terrain takes it by its distance, as haze; near things take none.
+ *             The pass used to ADD the blurred light to every lit pixel, the zenith included:
+ *             an even pale veil over the whole sky at a low sun, widest in dusty air (Mars).
  *
  * Three looks (post.shaftStyle) are sets of numbers for the same shader, so choosing one
  * builds nothing. With the physical sun (sky.sunLook 4, src/world/sky/sunOptics.ts) the beams'
@@ -31,7 +35,7 @@
  * look. Everything here that is not a node is plain maths, for the tests.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Fn, If, Loop, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, smoothstep, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { PostTier } from './gate'
 import { lowSunAmount } from './gate'
 
@@ -43,7 +47,6 @@ export const GOD_RAY_PASSES = 2
 export function godRayTaps(tier: PostTier): number {
   return tier === 'full' ? 12 : tier === 'lite' ? 8 : 0
 }
-const INV_NEAR_SPAN = 1 / (0.98 - 0.35)
 
 /**
  * Share of the air's light shown in front of cloud. Cloud is far off, with most of the lit air
@@ -81,7 +84,10 @@ export interface GodRayLook {
   length: number
   /** Weight left on the sample nearest the sun, against 1 at the pixel. */
   falloff: number
-  /** How much darker air is where the way to the sun is shut. */
+  /**
+   * How much darker air is where the way to the sun is shut: since issue 493 the whole of the shafts' contrast
+   * (the pass adds no light), so about twice what the looks had beside their added beams.
+   */
   shade: Pair
   /** The shoulder's ceiling, in exposed brightness: no beam adds more. */
   cap: number
@@ -100,19 +106,19 @@ export const GOD_RAY_LOOKS: Readonly<Record<GodRayStyle, GodRayLook>> = {
   1: {
     name: 'Lobby Golden Silk', beams: [0.75, 2.2], core: [2.0, 0.036], wide: [0.5, 0.3], mie: [0.25, 0.76], far: [0.3, 1],
     tintHigh: [1.0, 0.92, 0.76], tintLow: [1.0, 0.68, 0.36], warm: [0.4, 0.9], lift: [0.5, 0.7], length: 0.72, falloff: 0.3,
-    shade: [0.1, 0.22], cap: 1.5, cloudPower: 1.5, spread: 0.03,
+    shade: [0.2, 0.45], cap: 1.5, cloudPower: 1.5, spread: 0.03,
   },
   // Light in air by the book: a smooth forward lobe, long soft beams.
   2: {
     name: 'Cinematic Atmospheric Mie', beams: [0.6, 2.2], core: [1.4, 0.034], wide: [0.35, 0.36], mie: [0.6, 0.82], far: [0.35, 1],
     tintHigh: [1.0, 0.96, 0.88], tintLow: [1.0, 0.76, 0.5], warm: [0.25, 0.7], lift: [0.6, 0.8], length: 0.85, falloff: 0.2,
-    shade: [0.16, 0.3], cap: 1.3, cloudPower: 1.8, spread: 0.045,
+    shade: [0.25, 0.5], cap: 1.3, cloudPower: 1.8, spread: 0.045,
   },
   // Sunset drama: the longest beams, deep amber, the darkest shade between them.
   3: {
     name: 'Dramatic Golden-Hour Crepuscular', beams: [0.9, 3.6], core: [2.0, 0.04], wide: [0.6, 0.34], mie: [0.4, 0.8], far: [0.35, 1],
     tintHigh: [1.0, 0.88, 0.68], tintLow: [1.0, 0.56, 0.22], warm: [0.5, 1.0], lift: [0.6, 1.1], length: 0.95, falloff: 0.12,
-    shade: [0.24, 0.42], cap: 1.8, cloudPower: 2.2, spread: 0.03,
+    shade: [0.3, 0.6], cap: 1.8, cloudPower: 2.2, spread: 0.03,
   },
 }
 
@@ -192,6 +198,22 @@ export interface GodRayTuning {
   physical?: { shafts: number; coronaWidth: number; tint: readonly [number, number, number] } | null
 }
 export const LENGTH_DEFAULT = 0.9
+/**
+ * The least share of the way to the sun the cascade reaches (issue 493): the shade is cast by what stands next to
+ * the sun, so the march must get there. At the looks' own 0.72 a ridge 2 degrees from a low sun shaded only the
+ * sky within 7 degrees of it, too little to see.
+ */
+export const SHADE_REACH = 0.95
+/**
+ * Where round the sun the shade lives (issue 493), as cosines of the angle from it: none on the disc and the
+ * core (inside 1.5 degrees), whole from 4 to 20 degrees, gone by 45. The screen-space march cannot tell how far
+ * an occluder is, so a spire beside a low sun counted against every sky pixel whose way to the sun ended in the
+ * land at the sun's height, and darkened a whole sky.
+ */
+export const SHADE_CORE_COS = Math.cos(1.5 * Math.PI / 180)
+export const SHADE_IN_COS = Math.cos(4 * Math.PI / 180)
+export const SHADE_OUT_COS = Math.cos(20 * Math.PI / 180)
+export const SHADE_GONE_COS = Math.cos(45 * Math.PI / 180)
 /** The cascade never reaches the sun itself: the last sample would sit on the disc for every pixel. */
 export const LENGTH_MAX = 0.98
 
@@ -242,7 +264,7 @@ export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuni
   const lift = pick(look.lift)
   const shade = clamp01(pick(look.shade) * Math.max(0, finite(tuning.shade, 1))) * air
   const cap = Math.max(0.05, look.cap * Math.max(0, finite(tuning.ceiling, 1)))
-  const length = Math.min(LENGTH_MAX, Math.max(0.05, look.length * finite(tuning.length, LENGTH_DEFAULT) / LENGTH_DEFAULT))
+  const length = Math.min(LENGTH_MAX, Math.max(0.05, Math.max(look.length, SHADE_REACH) * finite(tuning.length, LENGTH_DEFAULT) / LENGTH_DEFAULT))
   if (out) {
     out.strength = strength
     out.tint[0] = t0; out.tint[1] = t1; out.tint[2] = t2
@@ -276,16 +298,33 @@ export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuni
   }
 }
 
-/** Luminance of a look's beam colour. */
-const tintLuminance = (frame: GodRayFrame) => 0.2126 * frame.tint[0] + 0.7152 * frame.tint[1] + 0.0722 * frame.tint[2]
+const smoothCpu = (e0: number, e1: number, x: number) => { const t = clamp01((x - e0) / (e1 - e0)); return t * t * (3 - 2 * t) }
+/** Where round the sun the shade lives: 0 on the disc and core, 1 from 4 to 20 degrees, 0 beyond 45 (SHADE_* cosines). */
+export function godRayShadeWindow(cosAngle: number): number {
+  const c = finite(cosAngle, -1)
+  return smoothCpu(SHADE_GONE_COS, SHADE_OUT_COS, c) * (1 - smoothCpu(SHADE_IN_COS, SHADE_CORE_COS, c))
+}
 /**
- * The exposed brightness a beam adds to a pixel whose own exposed brightness is `pixel`: the
- * blurred emitter, lifting the pixel and adding warm light, the sum under the shoulder. The same
- * arithmetic as `godRayLight`, for the tests. Nothing but the blurred light shapes it.
+ * The CPU mirror of `godRayShade`: the multiplier on a pixel's colour, from the cascade's occluded
+ * light `occluded` (r) and unoccluded light `reference` (b) at the pixel. Exactly 1 when they are equal,
+ * which is every pixel whose way to the sun is open. Never below 1 - the look's shade.
  */
-export function godRayAddCpu(blurred: number, share: number, frame: GodRayFrame, pixel = 0): number {
-  const x = Math.max(0, blurred) * share * frame.strength
-  return shoulder(x * (Math.max(0, pixel) * frame.lift + frame.warm * tintLuminance(frame)), frame.cap)
+export function godRayShadeCpu(reference: number, occluded: number, share: number, cosAngle: number, frame: GodRayFrame): number {
+  const missing = finite(reference, 0) - finite(occluded, 0)
+  if (!(missing > 1e-5) || !(share > 0.0005)) return 1
+  const near = godRayShadeWindow(cosAngle)
+  if (near === 0) return 1
+  const taken = Math.min(1, missing / Math.max(reference, 1e-4))
+  return 1 - frame.shade * Math.min(1, frame.strength) * taken * near * Math.min(1, share)
+}
+/**
+ * The cascade's blur on the CPU, for the tests: the decayed mean of `values` taken from the pixel (index 0)
+ * toward the sun, as godRayBlur takes one channel. Used for both the occluded and the unoccluded light.
+ */
+export function godRayBlurCpu(values: readonly number[], decay: number): number {
+  let sum = 0, weight = 0, w = 1
+  for (const v of values) { sum += v * w; weight += w; w *= decay }
+  return weight > 0 ? sum / weight : 0
 }
 
 // ---- Nodes ----------------------------------------------------------------------------
@@ -379,8 +418,8 @@ export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
 }
 
 /**
- * One radial blur of the cascade. Reads light in r and openness in g of `source` at `taps`
- * points from the pixel toward the sun and returns their decayed mean in r and g. The first
+ * One radial blur of the cascade. Reads the light in r, the openness in g and the unoccluded light
+ * in b of `source` at `taps` points from the pixel toward the sun and returns their decayed means. The first
  * pass (`spread` null) is jittered along the ray by a share of its own step, which the second
  * pass's taps average away. The second turns each tap a little round the sun, by up to
  * `spread` radians either way in an order that differs per pixel, so a beam is feathered
@@ -392,7 +431,7 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeigh
     const toSun = sunUv.sub(p).toVar()
     const step = toSun.mul(stepShare).toVar()
     const noise = interleavedGradientNoise(screenCoordinate)
-    const sum = vec2(0).toVar()
+    const sum = vec3(0).toVar()
     const w = float(1).toVar()
     if (spread) {
       // Square to the way to the sun, on a screen that is not square: a turn of one radian,
@@ -404,7 +443,7 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeigh
       Loop({ start: 0, end: taps, type: 'int' }, () => {
         const side = fract(sidePhase).mul(2).sub(1)
         const s = source.sample(p.add(turnSpread.mul(side.mul(left)))).level(float(0))
-        sum.addAssign(s.rg.mul(w))
+        sum.addAssign(s.rgb.mul(w))
         p.addAssign(step)
         w.mulAssign(decay)
         sidePhase.addAssign(0.6180339887)
@@ -414,53 +453,36 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeigh
       p.addAssign(step.mul(noise))
       Loop({ start: 0, end: taps, type: 'int' }, () => {
         const s = source.sample(p).level(float(0))
-        sum.addAssign(s.rg.mul(w))
+        sum.addAssign(s.rgb.mul(w))
         p.addAssign(step)
         w.mulAssign(decay)
       })
     }
-    return vec4(sum.mul(float(invWeight)), 0, 1)
+    return vec4(sum.mul(float(invWeight)), 1)
   })()
 }
 
 /**
- * A pixel with the sun's light through the air on it. `colour` is the scene's (not exposed),
- * `blurred` the cascade's light (r) and openness (g) here, `share` how much of the air's light
- * this pixel shows (1 in open sky, the haze share in front of cloud and far terrain, 0 near) and
- * `cosAngle` the cosine of the angle between the sight line and the sun. No pattern multiplies
- * the beams (issue 470): their shape is the occlusion the cascade blurred.
+ * A pixel with the shade of the sun's light through the air on it (issue 493). `colour` is the scene's,
+ * `blurred` the cascade's occluded light (r), openness (g) and unoccluded light (b) here, `share` how much of
+ * the air's light this pixel shows (1 in open sky, the haze share in front of cloud and far terrain, 0 near)
+ * and `cosAngle` the cosine between the sight line and the sun. The pixel is darkened by the share of the
+ * air's light the occluders take, (b - r) / b, up to the look's shade, from 4 to 20 degrees round the sun and
+ * fading to none on the disc and by 45 degrees (godRayShadeWindow).
+ * An unblocked ray has r equal to b and is left exactly as drawn. No pattern multiplies it (issue 470).
  */
-export function godRayLight(colour: N, blurred: N, share: N, cosAngle: N, exposure: N, invExposure: N, g: GodRayUniforms): N {
+export function godRayShade(colour: N, blurred: N, share: N, cosAngle: N, g: GodRayUniforms): N {
   return Fn(() => {
-    const lum = vec3(0.2126, 0.7152, 0.0722)
     const cosVal = cosAngle.toVar()
-    const shareVal = share.toVar()
     const out = vec3(colour).toVar()
-    // Foreground terrain/vehicles (share === 0) and night/airless frames skip darkening, luminance, and shoulder math.
-    If(g.light.x.greaterThan(0.0005).or(g.light.y.greaterThan(0.0005)).and(shareVal.greaterThan(0.0005)), () => {
-      // Skip darkening Hermite when blurred.g >= 0.999 or cosVal <= 0.35.
-      If(g.light.y.greaterThan(0.0005).and(blurred.g.lessThan(0.999)).and(cosVal.greaterThan(0.35)), () => {
-        const near = float(1).toVar()
-        If(cosVal.lessThan(0.98), () => {
-          const nearT = cosVal.sub(0.35).mul(INV_NEAR_SPAN).toVar()
-          near.assign(nearT.mul(nearT).mul(float(3).sub(nearT.mul(2))))
-        })
-        const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(shareVal))
-        out.mulAssign(dark)
-      })
-      // Skip luminance dot and shoulder division when beam light is zero.
-      If(blurred.r.greaterThan(0.0001).and(g.light.x.greaterThan(0.0005)), () => {
-        const x = blurred.r.mul(shareVal).mul(g.light.x).toVar()
-        // The beam lifts the pixel's own colour by a share of itself (blue sky stays blue, and a beam
-        // shows on a bright sky) and adds warm light.
-        const lift = x.mul(g.shape.w).toVar()
-        const warm = x.mul(g.light.z).toVar()
-        // The shoulder, on the exposed brightness the two add together: never more than the ceiling,
-        // however bright the source or the pixel.
-        const added = dot(colour, lum).mul(exposure).mul(lift).add(g.norm.z.mul(warm))
-        const rolled = float(1).div(added.mul(g.norm.w).add(1))
-        out.addAssign(colour.mul(lift).add(g.tint.mul(warm).mul(invExposure)).mul(rolled))
-      })
+    const missing = blurred.b.sub(blurred.r).toVar()
+    If(missing.greaterThan(1e-5).and(share.greaterThan(0.0005)).and(cosVal.greaterThan(SHADE_GONE_COS)).and(cosVal.lessThan(SHADE_CORE_COS)), () => {
+      // None on the disc and the core, whole from 4 to 20 degrees, gone by 45 (godRayShadeWindow).
+      const near = smoothstep(SHADE_GONE_COS, SHADE_OUT_COS, cosVal).mul(float(1).sub(smoothstep(SHADE_IN_COS, SHADE_CORE_COS, cosVal)))
+      const taken = missing.div(max(blurred.b, 1e-4)).min(1)
+      // How much darker: the look's shade (g.light.y), as far as there are beams to cast (strength, g.light.x).
+      const depth = g.light.y.mul(g.light.x.min(1))
+      out.mulAssign(float(1).sub(depth.mul(taken).mul(near).mul(share)))
     })
     return out
   })()

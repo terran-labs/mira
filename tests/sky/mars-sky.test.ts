@@ -8,11 +8,14 @@ import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSprea
 import { presetFor } from '../../src/core/quality'
 import { curveRadius } from '../../src/world/curve'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { MARS_DISC_DEPTH_MOST, SUN_DISC_COS, createDustOptics, marsDustOptics, marsGlowClear, marsSunsetDisc, marsWispPatch, skyNoise2, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
+import { MARS_DISC_DEPTH_MOST, SUN_DISC_COS, createDustOptics, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsWispAlpha, marsDustOptics, marsGlowClear, marsSunsetDisc, marsWispPatch, skyNoise2, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
 import { atmoDiscE, atmoMarch, createAtmoState, duskTint, planetarySkyRadiance, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
 import { glowTint, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
+import { sunOptics } from '../../src/world/sky/sunOptics'
+import { sunLookEnvelope } from '../../src/world/sky/sunLookReach'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import { terrainLook } from '../../src/world/terrain/settings'
+import { MARS_WIND } from '../../src/world/terrain/marsRegolith'
 
 const R = curveRadius(2048, 0.75), D = Math.PI / 180
 const dir = (el: number, az: number): Vec3 => [Math.cos(el * D) * Math.cos(az * D), Math.sin(el * D), Math.cos(el * D) * Math.sin(az * D)]
@@ -213,5 +216,90 @@ describe('round 3: the disc no longer buries the glow, and the wisps can be foun
   it('the CPU twin of the sky\'s noise stays in its range and is continuous', () => {
     let last = skyNoise2(0, 0.37)
     for (let x = 0.01; x < 20; x += 0.01) { const v = skyNoise2(x, 0.37); expect(Math.abs(v)).toBeLessThanOrEqual(1.6); expect(Math.abs(v - last)).toBeLessThan(0.1); last = v }
+  })
+})
+
+describe('issue 493: the wisps, measured on their CPU mirror', () => {
+  /** Coverage, peak, largest connected patch (share of a 60 by 96 degree frame) and nearest angle to the sun, on a 1 degree grid. */
+  function wispMetrics(sunEl: number, amount: number, drift: number) {
+    const sky = { on: 1, radius: R, altitude: 2, cloudHeight: 380 }, sun = dir(sunEl, 0)
+    const els: number[] = [], azs: number[] = []
+    for (let e = 5; e <= 85; e += 1) els.push(e)
+    for (let a = 0; a < 360; a += 1) azs.push(a)
+    const on = new Uint8Array(els.length * azs.length)
+    let total = 0, lit = 0, peak = 0, nearest = 180
+    for (let i = 0; i < els.length; i++) for (let j = 0; j < azs.length; j++) {
+      const d = dir(els[i], azs[j]), w = Math.cos(els[i] * D)
+      const a = marsWispAlpha(d, sky, sun as [number, number, number], { amount, streak: 7, scale: 1, wind: [MARS_WIND[0], MARS_WIND[1]], drift })
+      total += w
+      if (a > 0.01) { lit += w; on[i * azs.length + j] = 1; nearest = Math.min(nearest, Math.acos(Math.min(1, d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2])) / D) }
+      peak = Math.max(peak, a)
+    }
+    const seen = new Uint8Array(on.length); let biggest = 0
+    for (let k = 0; k < on.length; k++) {
+      if (!on[k] || seen[k]) continue
+      let size = 0; const stack = [k]; seen[k] = 1
+      while (stack.length) {
+        const c = stack.pop()!, i = Math.floor(c / azs.length), j = c % azs.length
+        size += D * D * Math.cos(els[i] * D)
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ni = i + di, nj = (j + dj + azs.length) % azs.length
+          if (ni < 0 || ni >= els.length) continue
+          const n = ni * azs.length + nj
+          if (on[n] && !seen[n]) { seen[n] = 1; stack.push(n) }
+        }
+      }
+      biggest = Math.max(biggest, size)
+    }
+    return { coverage: lit / total, peak, patch: biggest / 1.52, nearest }
+  }
+  it('at the default amount they are sparse, faint, small and well away from the sun', () => {
+    // The bugs: bright scratches across the sky, a band across the sun, or nothing to find at all.
+    const amount = Number(params.get('sky.marsCirrus')?.def.betaDefault ?? 0.5) || 0.5
+    for (const sunEl of [60, 20, 8]) for (const drift of [0, 13.7]) {
+      const m = wispMetrics(sunEl, amount, drift)
+      expect(m.coverage).toBeGreaterThan(0.005)
+      expect(m.coverage).toBeLessThan(0.06)
+      expect(m.peak).toBeLessThan(0.1)
+      expect(m.patch).toBeLessThan(0.03)
+      expect(m.nearest).toBeGreaterThanOrEqual(20)
+    }
+  }, 60_000)
+})
+
+describe('issue 493: the halo and the day stars', () => {
+  it('on Mars the sky\'s own march owns the aureole: the sun\'s look leaves the sky beyond 15 degrees its own colour', () => {
+    // The bug: the look's corona, lobe and fans flooded the low-sun sky pale blue grey and crossed the noon sun.
+    expect(marsDustOwnsAureole(false)).toBe(1)
+    expect(marsDustOwnsAureole(true)).toBe(0)
+    applyPlanet('ares', 1); params.set('sky.marsRealism', 1)
+    for (const el of [8, 60]) {
+      const s = skyFor(el), sp = s.sky
+      const so = sunOptics({ air: 0.32, rayleigh: sp.rayleigh, turbidity: sp.turbidity, mieCoefficient: sp.mieCoefficient, mieG: sp.mieDirectionalG, blueSunset: sp.blueSunset ?? 0, fogDensity: 0.00018, cloudCoverage: 0, sunY: s.sun[1], ice: 0, tint: glowTint(sp) })
+      const gain = (0.45 + 0.55 * 0.68) / 0.3, k = marsDustOwnsAureole(true)
+      const t = { lookW: 1 / 0.66, physX: 0.66 / so.coronaWidth, corona: so.corona * k, lobe: so.lobe * k, glow: gain, rays: gain }
+      const shipped = { ...t, corona: so.corona, lobe: so.lobe }
+      for (const ang of [15, 30, 60, 90]) {
+        const sky = lum(s.at(dir(el + ang * 0.7, ang * 0.7)))
+        expect(sunLookEnvelope(Math.cos(ang * D), t) / sky).toBeLessThan(0.1)
+      }
+      // Shipped, the look was more than the sky's own light out there at a low sun.
+      if (el === 8) expect(sunLookEnvelope(Math.cos(30 * D), shipped) / lum(s.at(dir(el + 21, 21)))).toBeGreaterThan(1)
+    }
+  })
+  it('the day sky hides them from anywhere inside the shell of air, and only from orbit do they show by day', () => {
+    // The bug: 65 m up, where the air is already half as dense, the day stars and the galaxy came back at 40 percent.
+    for (const alt of [2, 65, 200, 350]) expect(marsInsideAir(alt, 720)).toBe(1)
+    expect(marsInsideAir(720, 720)).toBe(0)
+    expect(marsInsideAir(5000, 720)).toBe(0)
+  })
+  it('stars and the Milky Way are hidden by the Martian day sky, and back at night', () => {
+    // The bug: the galaxy's band drawn across the noon sun on Mars.
+    expect(marsDayStars(false, 0.9)).toBe(1)
+    expect(marsDayStars(true, 0.9)).toBe(0)
+    expect(marsDayStars(true, 0.1)).toBe(0)
+    expect(marsDayStars(true, -0.2)).toBe(1)
+    let last = marsDayStars(true, 1)
+    for (let y = 1; y > -0.3; y -= 0.005) { const v = marsDayStars(true, y); expect(v).toBeGreaterThanOrEqual(last); expect(v - last).toBeLessThan(0.08); last = v }
   })
 })
