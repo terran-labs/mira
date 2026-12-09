@@ -14,6 +14,7 @@ import { curveParam } from '../world/curve'
 import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
 import { installRenderPipelineCache } from './renderPipelineCache'
+import { installOpaqueShadowStrip } from './shadowNodeStrip'
 import { installUniformBufferSkip } from './uniformBufferSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
 /**
@@ -340,6 +341,7 @@ export class Game {
     installUniformBufferSkip(this.renderer)
     installShaderModuleCache(this.renderer)
     installRenderPipelineCache(this.renderer)
+    installOpaqueShadowStrip(this.renderer)
     this.blankFrames = new BlankFrameRecorder(this.renderer as never, {
       level: () => this.quality.governor.level,
       rung: () => this.quality.governor.rung,
