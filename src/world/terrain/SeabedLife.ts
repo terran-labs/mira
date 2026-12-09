@@ -14,7 +14,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
 import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
-import { reactiveFauna, thermalVents, waterKelpMorph, waterShaftContact } from '../../../shared/previewParams'
+import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterShaftContact } from '../../../shared/previewParams'
 import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts, hullOf } from './seaShaft'
 import { seaWake, wakeNode, type WakeMover } from './seaWake'
 import * as THREE from 'three/webgpu'
@@ -1709,7 +1709,8 @@ export class SeabedLife implements System {
    * vehicle; `interact` calls it for the body it is given. It moves nothing.
    */
   addMover(body: RAPIER.RigidBody): void {
-    if (!body.isValid()) return
+    // The preview off (water.plantWake): the player's own point is the only mover, as it was.
+    if (!(waterPlantWake.value > 0) || !body.isValid()) return
     const p = body.translation(), v = body.linvel(), hull = hullOf(body)
     if (!Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z)) return
     // Only what is in the water, or just over it.
@@ -1738,7 +1739,7 @@ export class SeabedLife implements System {
     for (const m of this.movers.values()) list.push(m)
     const c = this.camera?.position, own = this.movers.get(SeabedLife.PLAYER) ?? list[0]
     const cx = c ? c.x : own ? own.x : 0, cz = c ? c.z : own ? own.z : 0
-    seaWake.update(dt, cx, cz, list, list.length, waterFrondBend.value)
+    seaWake.update(dt, cx, cz, list, list.length, waterFrondBend.value, waterPlantWake.value > 0)
     // A mover is told of again each step it is there: one not heard of for a tenth of a second has left.
     for (const [key, m] of this.movers) {
       const age = (this.told.get(key) ?? 0) + (dt > 0 ? dt : 0)
@@ -1753,7 +1754,7 @@ export class SeabedLife implements System {
    * The seabed and the reef share one wake: call this, not the reef's as well.
    */
   applyRadialBlast(at: { x: number; y: number; z: number }, radius: number, strength: number): void {
-    if (!Number.isFinite(at.x + at.y + at.z + radius + strength) || !(radius > 0) || at.y > this.builtSea + radius * 0.5) return
+    if (!(waterPlantWake.value > 0) || !Number.isFinite(at.x + at.y + at.z + radius + strength) || !(radius > 0) || at.y > this.builtSea + radius * 0.5) return
     const size = this.sampler.data.size, x = wrapCoordOf(at.x, size), z = wrapCoordOf(at.z, size)
     if (seaWake.blast(x, at.y, z, radius, strength) > 0) exciteBioGlow(x, at.y, z, Math.min(1, Math.abs(strength)))
   }
@@ -1764,14 +1765,14 @@ export class SeabedLife implements System {
    * toward its origin, and sway when it stops.
    */
   applyConeGust(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, range: number, cosHalfAngle: number, strength: number): void {
-    if (!Number.isFinite(origin.x + origin.y + origin.z + dir.x + dir.y + dir.z + range + cosHalfAngle + strength) || !(range > 0) || origin.y > this.builtSea + range * 0.5) return
+    if (!(waterPlantWake.value > 0) || !Number.isFinite(origin.x + origin.y + origin.z + dir.x + dir.y + dir.z + range + cosHalfAngle + strength) || !(range > 0) || origin.y > this.builtSea + range * 0.5) return
     const size = this.sampler.data.size
     seaWake.gust(wrapCoordOf(origin.x, size), origin.y, wrapCoordOf(origin.z, size), dir.x, dir.z, range, cosHalfAngle, strength)
   }
 
   /** A push at one point along `dir`: a laser's strike, a grapple's hook taking hold. With no level direction it is a small burst. */
   impulseAt(point: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, strength: number): void {
-    if (!Number.isFinite(point.x + point.y + point.z + dir.x + dir.y + dir.z + strength) || point.y > this.builtSea + 2) return
+    if (!(waterPlantWake.value > 0) || !Number.isFinite(point.x + point.y + point.z + dir.x + dir.y + dir.z + strength) || point.y > this.builtSea + 2) return
     const size = this.sampler.data.size, x = wrapCoordOf(point.x, size), z = wrapCoordOf(point.z, size)
     if (seaWake.impulse(x, point.y, z, dir.x, dir.z, strength) > 0) exciteBioGlow(x, point.y, z, Math.min(1, Math.abs(strength) * 0.6))
   }
@@ -1997,6 +1998,8 @@ export class SeabedLife implements System {
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
     /** 1 with flexible shafts on (water.shaftContact, issue 417): plants curve at the height they are touched. */
     const shaftBendU = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (waterShaftContact.value > 0 ? 1 : 0))
+    /** 1 with the wake preview on (water.plantWake, issue 465): the arc a pushed shaft comes down on. Behind a uniform: no shader is built when it changes. */
+    const plantWakeU = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (waterPlantWake.value > 0 ? 1 : 0))
     /**
      * How the wake leans a plant rooted at `foot` (world) and `height` metres tall (issue 465,
      * seaWake.ts): a level vector, out from the side of whatever hull is beside it and forward
@@ -2270,11 +2273,13 @@ export class SeabedLife implements System {
       const arm = max(u.mul(fOrig.w), 0.05).toVar()
       const most = arm.mul(0.94).toVar()
       const asideRaw = rawX.mul(rawX).add(rawZ.mul(rawZ)).sqrt().toVar()
-      const keep = min(float(1), most.div(max(asideRaw, 1e-4))).toVar()
+      const keep = mix(float(1), min(float(1), most.div(max(asideRaw, 1e-4))), plantWakeU).toVar()
       const totX = rawX.mul(keep).toVar()
       const totZ = rawZ.mul(keep).toVar()
       const aside = min(asideRaw, most).toVar()
-      const dropY = arm.sub(arm.mul(arm).sub(aside.mul(aside)).sqrt()).toVar()
+      // With the preview off, the drop as shipped.
+      const dropShipped = min(fOrig.w.mul(0.16), asideRaw.mul(asideRaw).div(fOrig.w.mul(2.4).add(0.8)))
+      const dropY = mix(dropShipped, arm.sub(arm.mul(arm).sub(aside.mul(aside)).sqrt()), plantWakeU).toVar()
 
       const floraPos = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
       mat.positionNode = floraPos

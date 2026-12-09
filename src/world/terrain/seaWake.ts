@@ -73,6 +73,7 @@ export class SeaWake {
   private readonly activeList = new Int32Array(WAKE_N * WAKE_N)
   private readonly activePos = new Int32Array(WAKE_N * WAKE_N).fill(-1)
   private activeCount = 0
+  private memory = true
   private ox = NaN
   private oz = NaN
 
@@ -154,13 +155,17 @@ export class SeaWake {
 
   /**
    * One frame: follow the camera, press each mover's hull in, then let every stirred cell
-   * swing on its spring. `bend` is water.frondBend: the size of a full lean.
+   * swing on its spring. `bend` is water.frondBend: the size of a full lean. Without `memory`
+   * (water.plantWake off) nothing is remembered: plants lean beside a hull while it is there and
+   * stand the frame it has gone, as they did before there was a wake.
    */
-  update(dt: number, camX: number, camZ: number, movers: readonly WakeMover[], count: number, bend = 1): void {
+  update(dt: number, camX: number, camZ: number, movers: readonly WakeMover[], count: number, bend = 1, memory = true): void {
     let dirty = this.follow(camX, camZ)
     if (!(dt > 0) || !Number.isFinite(dt)) { if (dirty) this.texture.needsUpdate = true; return }
     const step = Math.min(dt, 1 / 20)
     this.pressed.fill(0)
+    this.memory = memory
+    if (!memory && this.activeCount > 0) { while (this.activeCount > 0) this.rest(this.activeList[this.activeCount - 1]); dirty = true }
     for (let m = 0; m < count; m++) this.press(movers[m], step, bend)
     if (this.activeCount > 0) {
       const omega = OMEGA * Math.max(0.3, waterWakeSpring.value), damp = 2 * ZETA * Math.max(0.3, waterWakeDamping.value) * omega
@@ -168,6 +173,7 @@ export class SeaWake {
       for (let idx = this.activeCount - 1; idx >= 0; idx--) {
         const i = this.activeList[idx], a = i * 2
         // A cell under a hull is held by it; the spring takes over when the hull has gone.
+        if (!memory) { this.write(i); continue }
         if (!this.pressed[i]) {
           for (let c = 0; c < 2; c++) {
             // Semi-implicit Euler: stable for any step this short.
@@ -203,7 +209,7 @@ export class SeaWake {
     const box = along + reach
     const i0 = Math.floor((m.x - box) / WAKE_CELL), i1 = Math.floor((m.x + box) / WAKE_CELL)
     const j0 = Math.floor((m.z - box) / WAKE_CELL), j1 = Math.floor((m.z + box) / WAKE_CELL)
-    const take = Math.min(1, PRESS * dt), dance = Math.max(0, waterWakeDance.value)
+    const take = this.memory ? Math.min(1, PRESS * dt) : 1, dance = this.memory ? Math.max(0, waterWakeDance.value) : 0
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const cx = (i + 0.5) * WAKE_CELL, cz = (j + 0.5) * WAKE_CELL
       const rx = cx - m.x, rz = cz - m.z

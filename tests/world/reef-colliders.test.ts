@@ -11,6 +11,9 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SUNKEN_KIND, buildSunkenLayout, buildSunkenShape, starshipRearTunnel } from '../../src/world/terrain/sunkenStructures'
 import { sharedTerrain } from './sharedTerrain'
+import { waterPlantWake } from '../../shared/previewParams'
+// Issue 465's preview on, as the beta has it: what these hold is its behaviour.
+waterPlantWake.value = 1
 
 beforeAll(initPhysics)
 

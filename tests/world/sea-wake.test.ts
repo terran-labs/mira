@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SeaWake, WAKE_LEAN_MOST, WAKE_SPAN, type WakeMover } from '../../src/world/terrain/seaWake'
+import { waterPlantWake } from '../../shared/previewParams'
+import { benthicSolid, STONY_REEF_KINDS } from '../../src/world/terrain/benthic'
 
 // Issue 465: what a player would see go wrong. A wide hull passing through fronds it should part, a
 // second vehicle bending nothing, plants snapping upright the frame a vehicle leaves, and a lean
@@ -112,5 +114,25 @@ describe('the wake in the sea\'s plants', () => {
     // A mover far outside the window presses nothing.
     wake.update(DT, 0, 0, [hull(WAKE_SPAN, 0)], 1)
     expect(wake.hasActive).toBe(false)
+  })
+
+  it('is a preview: off in production, on in the beta, a world setting; off, nothing is remembered and small stony corals are as shipped', () => {
+    expect(waterPlantWake.def.default).toBe(0)
+    expect(waterPlantWake.def.betaDefault).toBe(1)
+    expect(waterPlantWake.def.scope).toBe('world')
+    const wake = new SeaWake()
+    for (let i = 0; i < 60; i++) wake.update(DT, 0, 0, [hull(0, 0)], 1, 1, false)
+    expect(wake.leanAt(3, 0).x).toBeGreaterThan(0.2)
+    // The hull gone: the plants stand at once.
+    wake.update(DT, 0, 0, [], 0, 1, false)
+    expect(wake.hasActive).toBe(false)
+    expect(size(wake.leanAt(3, 0))).toBe(0)
+    const was = waterPlantWake.value
+    try {
+      waterPlantWake.value = 1
+      for (const kind of STONY_REEF_KINDS) expect(benthicSolid(kind, 0.2)).toBe(true)
+      waterPlantWake.value = 0
+      expect(STONY_REEF_KINDS.some(kind => !benthicSolid(kind, 0.2))).toBe(true)
+    } finally { waterPlantWake.value = was }
   })
 })

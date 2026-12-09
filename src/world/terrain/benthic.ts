@@ -3,6 +3,7 @@
  * Zero Three.js or DOM imports so tests and terrain helpers run identically everywhere.
  */
 import { wrapDelta } from '../../../shared/wrap'
+import { waterPlantWake } from '../../../shared/previewParams'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
@@ -82,7 +83,6 @@ for (let kind = 0; kind < REEF_KIND_COUNT; kind++) {
  */
 export const STONY_REEF_KINDS: readonly number[] = [REEF_KIND.tableCoral, REEF_KIND.brainCoral, REEF_KIND.tubeCoral]
 export const benthicStony = (kind: number): boolean => kind === REEF_KIND.tableCoral || kind === REEF_KIND.brainCoral || kind === REEF_KIND.tubeCoral
-for (const kind of STONY_REEF_KINDS) MIN_SOLID_SCALE[kind] = 0
 
 /**
  * Soft reef growth that sways with the current and bends away from what passes: never solid,
@@ -92,6 +92,8 @@ export const benthicSoft = (kind: number): boolean =>
   kind === REEF_KIND.staghornCoral || kind === REEF_KIND.fanCoral || kind === REEF_KIND.anemoneCrown
 
 export function benthicSolid(kind: number, scale: number): boolean {
+  // Every stony coral is solid with the preview on (water.plantWake, world-scoped so a room agrees); off, the sizes as shipped.
+  if (waterPlantWake.value > 0 && benthicStony(kind)) return true
   return kind >= 0 && kind < MIN_SOLID_SCALE.length && scale >= MIN_SOLID_SCALE[kind]
 }
 

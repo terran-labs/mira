@@ -8,6 +8,9 @@ import { BenthicReef } from '../../src/world/terrain/BenthicReef'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
+import { waterPlantWake } from '../../shared/previewParams'
+// Issue 465's preview on, as the beta has it: what these hold is its behaviour.
+waterPlantWake.value = 1
 
 /**
  * The soft reef's flex (issue 465) lives in the coral material every polyp coral shares.

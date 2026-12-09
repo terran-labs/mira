@@ -39,7 +39,7 @@ import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldRee
 import { BED, REEF_KIND, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 import { chassisGap } from './sceneryContact'
 import { seaWake, wakeNode } from './seaWake'
-import { crystalTranslucency, scenerySpringPhysics } from '../../../shared/previewParams'
+import { crystalTranslucency, scenerySpringPhysics, waterPlantWake } from '../../../shared/previewParams'
 import { defineParam } from '../../../shared/params'
 
 const PATCHES = 8
@@ -97,7 +97,8 @@ const NO_FLEX = new THREE.Vector4(0, 0, 0, 0)
 function reefFlexOf(object: THREE.Object3D | undefined): THREE.Vector4 {
   const f = object?.userData.reefFlex as ReefFlex | undefined
   if (!f) return NO_FLEX
-  const supple = Math.max(0, Math.min(1.5, suppleOf(f.kind)))
+  // The preview off (water.plantWake): the soft reef stands still.
+  const supple = waterPlantWake.value > 0 ? Math.max(0, Math.min(1.5, suppleOf(f.kind))) : 0
   const bend = Math.max(0, Math.min(2, reefBend.value)) * supple
   const sway = Math.max(0, Math.min(3, reefSway.value)) * supple
   return f.v.set(Number.isFinite(bend) ? bend : 0, f.invTop, Number.isFinite(sway) ? sway : 0, 0)
@@ -963,7 +964,7 @@ export class BenthicReef implements System {
    */
   interact(body: RAPIER.RigidBody, dt: number): void {
     if (!this.brushEnabled || this.softCount === 0 || !(dt > 0) || !body.isDynamic()) return
-    const strength = Math.max(0, Math.min(2, reefBrushDrag.value))
+    const strength = waterPlantWake.value > 0 ? Math.max(0, Math.min(2, reefBrushDrag.value)) : 0
     if (!(strength > 0)) return
     const p = body.translation()
     if (!Number.isFinite(p.x + p.y + p.z) || p.y > this.builtSea + 1.5) return

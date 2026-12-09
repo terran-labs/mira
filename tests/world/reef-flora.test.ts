@@ -11,6 +11,9 @@ import { seaWake } from '../../src/world/terrain/seaWake'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { scenerySpringPhysics } from '../../shared/previewParams'
 import { sharedTerrain } from './sharedTerrain'
+import { waterPlantWake } from '../../shared/previewParams'
+// Issue 465's preview on, as the beta has it: what these hold is its behaviour.
+waterPlantWake.value = 1
 
 /**
  * Issue 465: stony corals are rock, soft reef growth flexes in its shader and only drags gently.
