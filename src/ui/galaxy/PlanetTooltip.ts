@@ -207,6 +207,10 @@ export interface PlanetTooltipOptions {
   enabled(): boolean
   /** The recipe a lobby world is made from, or undefined for one with no card (a world still forming). */
   recipeOf(worldId: string): string | undefined
+  /** Proper display name for a lobby world (e.g. "Moririon Prime"), shown above its biome type (issue #469). */
+  nameOf?(worldId: string): string | undefined
+  /** Called when the world whose card is currently shown changes, or undefined when no card is shown. */
+  onShown?(worldId: string | undefined): void
   /** A descent has begun. */
   descending(): boolean
   /** The pointer is a finger. */
@@ -229,8 +233,8 @@ export interface PlanetTooltipOptions {
 
 export class PlanetTooltip {
   readonly element: HTMLElement
-  private readonly eyebrow: HTMLElement
   private readonly name: HTMLElement
+  private readonly type: HTMLElement
   private readonly history: HTMLElement
   private readonly facts: HTMLElement
   private readonly enter: HTMLButtonElement
@@ -239,7 +243,9 @@ export class PlanetTooltip {
   private held = false
   private pointed: string | undefined
   private card: PlanetCard | undefined
+  private cardTitle: string | undefined
   private shown = false
+  private shownWorld: string | undefined
   private box = { width: 0, height: 0 }
   private measured = false
   private readonly at: CardPlace = { x: 0, y: 0, radius: 0, visible: true, caption: 0 }
@@ -249,9 +255,9 @@ export class PlanetTooltip {
     el.className = 'planet-card'
     el.setAttribute('role', 'tooltip')
     el.setAttribute('aria-hidden', 'true')
-    el.innerHTML = '<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><span class="pc-eyebrow"></span><strong class="pc-name"></strong></header><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter this world</button>'
-    this.eyebrow = el.querySelector('.pc-eyebrow')!
+    el.innerHTML = '<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter this world</button>'
     this.name = el.querySelector('.pc-name')!
+    this.type = el.querySelector('.pc-type')!
     this.history = el.querySelector('.pc-history')!
     this.facts = el.querySelector('.pc-facts')!
     this.enter = el.querySelector('.pc-enter')!
@@ -281,7 +287,11 @@ export class PlanetTooltip {
     if (worldId === this.pointed) return
     this.pointed = worldId
     const card = worldId === undefined ? undefined : planetCardById(this.options.recipeOf(worldId))
-    if (card && card !== this.card) this.write(card)
+    const title = card && worldId !== undefined ? this.options.nameOf?.(worldId)?.trim() || undefined : undefined
+    if (card && (card !== this.card || title !== this.cardTitle)) {
+      this.write(card, title)
+      this.cardTitle = title
+    }
     if (!card) this.show(false, false)
     this.caption = card && worldId !== undefined ? this.options.captionHalf?.(worldId) ?? 0 : 0
     this.card = card ?? this.card
@@ -331,10 +341,11 @@ export class PlanetTooltip {
     this.show(true, false)
   }
 
-  private write(card: PlanetCard): void {
+  private write(card: PlanetCard, title: string | undefined): void {
     this.holo.style.setProperty('--pc-land', hex(card.swatch[0])); this.holo.style.setProperty('--pc-sea', hex(card.swatch[1]))
-    this.eyebrow.textContent = 'Planetary record'
-    this.name.textContent = card.name
+    const hasProper = !!title && title.toLowerCase() !== card.name.toLowerCase()
+    this.name.textContent = hasProper ? title : card.name
+    this.type.textContent = hasProper ? card.name : ''
     this.history.textContent = card.history
     this.facts.replaceChildren(...card.facts.map(fact => {
       const row = document.createElement('div')
@@ -350,6 +361,12 @@ export class PlanetTooltip {
     this.element.style.setProperty('--pc-sea', hex(card.swatch[1]))
     this.element.dataset.planet = card.id
     this.measured = false
+  }
+
+  private reportShown(worldId: string | undefined): void {
+    if (worldId === this.shownWorld) return
+    this.shownWorld = worldId
+    this.options.onShown?.(worldId)
   }
 
   /** `cut` drops it with no sweep: a descent has begun. Called every frame, so it also steps the dissolve. */
@@ -375,6 +392,7 @@ export class PlanetTooltip {
       this.element.classList.toggle('is-drawn', next > 0)
       this.element.classList.toggle('is-dissolving', next > 0 && next < 1)
     }
+    this.reportShown(on ? this.pointed : undefined)
     if (on === this.shown) return
     this.shown = on
     this.element.classList.toggle('is-shown', on)
@@ -387,5 +405,5 @@ export class PlanetTooltip {
   /** How much of the card the dissolve has uncovered now, 0 to 1. */
   get uncovered(): number { return this.wipe }
 
-  dispose(): void { this.cover(false); this.element.remove(); this.holo.remove() }
+  dispose(): void { this.reportShown(undefined); this.cover(false); this.element.remove(); this.holo.remove() }
 }

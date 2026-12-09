@@ -3215,9 +3215,10 @@ export class Shell implements System {
     const planetCards = this.planetCards = new PlanetTooltip(this.overlay, {
       enabled: () => lobbyPlanetCards.value === true,
       recipeOf: id => { const world = worlds.find(w => w.id === id); return world && !world.forming ? world.recipe ?? world.id : undefined },
+      nameOf: id => { const world = worlds.find(w => w.id === id); return world && !world.forming ? planetLabelText(world).name : undefined },
+      onShown: shownId => { for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId) },
       descending: () => this.dropping || this.element.classList.contains('is-descending'),
       coarse: () => this.isMobileDevice || coarsePointer.matches,
-      captionHalf: id => (chips.get(id)?.offsetWidth ?? 0) / 2,
       // A finger's first tap holds the card open; its button enters the world as a second tap does (issue 444).
       pinned: () => this.galaxy?.pinnedWorld,
       onEnter: id => this.galaxy?.activate(id),
