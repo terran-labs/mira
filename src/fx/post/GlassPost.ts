@@ -256,7 +256,7 @@ export class GlassPost {
     }
     if (flatMode) {
       const pipeline = pipelineFor(composeFlatGlass(original, glass, blurred))
-      return { pipeline, resting: undefined, blur, restore: undefined, flatMode: true }
+      return { pipeline, resting: undefined, blur, getRestore: undefined, flatMode: true }
     }
     const regular = glass.clearMaterial ? undefined : { ...this.tuning, exposure: blur?.exposure }
     if (glass.pressOnly && glass.pairSlots && blurred) {
@@ -267,8 +267,11 @@ export class GlassPost {
       disposables.push(resting)
     }
     const pipeline = pipelineFor(composeGlass(original, sample, glass, this.material, filtered, blurred, true, regular))
-    const restore = pipelineFor(composeGlass(original, sample, glass, this.material, filtered, blurred, true, regular, false))
-    return { pipeline, resting, blur, restore, flatMode: false }
+    // Scrollable card rails only appear when a sidebar drawer opens; build the restore pass lazily
+    // on first native card instead of compiling duplicate 33-65 KB full-screen pipelines at cold entry.
+    let restorePass: THREE.RenderPipeline | undefined
+    const getRestore = () => restorePass ??= pipelineFor(composeGlass(original, sample, glass, this.material, filtered, blurred, true, regular, false))
+    return { pipeline, resting, blur, getRestore, flatMode: false }
   }
 
   renderPlain(graph: ReturnType<GlassPost['build']>) {
@@ -313,7 +316,6 @@ export class GlassPost {
     graph.blur?.update(view.x, view.y, covered || controls.hasSurface)
     if (covered) {
       graph.resting?.render()
-      graph.restore?.render()
     }
     if (!covered && !controls.hasSurface) plain.render()
     else {
@@ -329,8 +331,9 @@ export class GlassPost {
         this.record(false, controls.reducedTransparency ? 'transparency preference' : 'interface frost disabled')
       }
       controls.present()
-      if (!graph.flatMode && on && controls.nativeCards.size && graph.restore) {
+      if (!graph.flatMode && on && controls.nativeCards.size && graph.getRestore) {
         const renderer = this.renderer!
+        const restore = graph.getRestore()
         this.railActive = true
         this.rail.draw(renderer.domElement, controls.nativeCards, renderer.backend as unknown as {device?: GPUDevice; context?: GPUCanvasContext})
         // The native layer owns these card pixels. Restore only the world and fixed controls beneath it.
@@ -342,7 +345,7 @@ export class GlassPost {
         // A WebGPU attachment clear ignores the scissor and erases the whole world.
         renderer.autoClear = false
         try {
-          graph.restore.render()
+          restore.render()
         } finally {
           renderer.autoClear = previousClear
           renderer.setScissor(this.savedScissor)
