@@ -4,11 +4,11 @@ import { params } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import { Tank } from '../../src/vehicles/Tank'
-import { zorbRadius, ZorbShield, ZORB_DEFAULT_CAM_OFFSET } from '../../src/vehicles/zorb'
+import { openEase, zorbRadius, ZorbShield, ZORB_DEFAULT_CAM_OFFSET } from '../../src/vehicles/zorb'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-const settings = ['zorb.constantOpening', 'zorb.morph', 'zorb.morphTime']
+const settings = ['zorb.constantOpening', 'zorb.morph', 'zorb.morphTime', 'zorb.lively']
 const saved = new Map<string, unknown>()
 beforeEach(() => {
   for (const id of settings) saved.set(id, params.get(id)?.value)
@@ -18,6 +18,14 @@ afterEach(() => { for (const [id, value] of saved) params.set(id, value) })
 
 type Site = 'air' | 'flat' | 'wall' | 'gully' | 'inverted slope' | 'water' | 'lava'
 const up = new Vector3(0, 1, 0), zAxis = new Vector3(0, 0, 1)
+
+/**
+ * The opening's radius at time fraction `f`: steady with the preview off, the springy ease-out
+ * (`zorb.lively`, fast styles only) with it on. The clearance checks below hold for both.
+ */
+function law(style: number, f: number): number {
+  return params.get('zorb.lively')!.value && style > 0 ? openEase(f, Number(params.get('zorb.openEase')!.value)) : f
+}
 
 function open(kind: VehicleKind, site: Site, style: number) {
   params.set('zorb.morph', style)
@@ -92,10 +100,11 @@ function open(kind: VehicleKind, site: Site, style: number) {
         const contact = face.contactCollider(ball, 0)
         if (contact) worstGap = Math.min(worstGap, contact.distance)
       }
-      const expectedRadius = v.zorb.target * Math.min(1, step * FIXED_DT / duration)
+      const expectedRadius = v.zorb.target * law(style, Math.min(1, step * FIXED_DT / duration))
       shield.update(FIXED_DT, v.zorb, v.object, 0xffffff, false)
       radiusError = Math.max(radiusError, Math.abs(ball.radius() - expectedRadius))
-      shieldError = Math.max(shieldError, Math.abs(shield.mesh.scale.x - expectedRadius))
+      // The springy lock's wobble springs the drawn shell past its size on purpose, from the lock on.
+      shieldError = Math.max(shieldError, Math.abs(shield.mesh.scale.x / (1 + shield.wobble) - expectedRadius))
     }
     expect(v.zorb.collider!.radius(), `${site} final radius`).toBeCloseTo(v.zorb.target, 4)
     if (kind === 'tank') {
@@ -106,7 +115,8 @@ function open(kind: VehicleKind, site: Site, style: number) {
     expect(shieldError, `${site} rendered growth`).toBeLessThan(1e-4)
     // A tolerance of one growth step permits discrete contact resolution but catches an
     // embedded sphere. Two V faces require more vertical travel per step than a flat floor.
-    const growthStep = v.zorb.target * FIXED_DT / duration
+    // The largest single step's growth: the first, for an ease-out.
+    const growthStep = v.zorb.target * law(style, FIXED_DT / duration)
     expect(worstGap, site).toBeGreaterThan(-growthStep - .02)
     expect(peakMove, site).toBeLessThan(3 * growthStep + .1)
     if (site === 'wall') expect(start.x - v.body.translation().x).toBeGreaterThan(v.zorb.target - startWallGap - growthStep)
@@ -119,7 +129,11 @@ function open(kind: VehicleKind, site: Site, style: number) {
       h.step(v, 4)
       const vel = v.body.linvel()
       const away = site === 'wall' ? -vel.x : vel.y
-      expect(away, `${site} residual launch`).toBeLessThan(v.zorb.target / duration / 2)
+      // Springy, the ball is let go upward at no more than its pop: the speed that rises
+      // `zorb.deployBounce` plus what the ball still had to grow, at most one step's growth.
+      const pop = params.get('zorb.lively')!.value && style > 0 && site !== 'wall'
+        ? Math.sqrt(2 * 9.81 * (Number(params.get('zorb.deployBounce')!.value) + growthStep)) : 0
+      expect(away, `${site} residual launch`).toBeLessThan(Math.max(pop, v.zorb.target / duration / 2))
     }
     for (const pose of [v.body.translation(), v.body.linvel(), v.body.angvel()]) {
       expect([pose.x, pose.y, pose.z].every(Number.isFinite)).toBe(true)
@@ -127,7 +141,8 @@ function open(kind: VehicleKind, site: Site, style: number) {
   } finally { shield.dispose(); v.dispose(); h.world.free() }
 }
 
-describe('constant Zorb opening', () => {
+for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ', springy (zorb.lively)' : ''}`, () => {
+  beforeEach(() => { params.set('zorb.lively', lively) })
   it.each(['air', 'flat', 'wall', 'gully', 'inverted slope', 'water', 'lava'] as const)(
     'opens at the configured rate with physical clearance in %s', site => open('buggy', site, 1))
   for (const { kind } of VEHICLE_KINDS.filter(v => v.kind !== 'buggy' && v.kind !== 'tank')) {
