@@ -193,7 +193,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     q.set(qx, qy, qz, qw); inv.set(-qx, -qy, -qz, qw)
     pos.copy(pose ? pose.pos : body.translation())
     vel.copy(pose ? pose.linvel : body.linvel())
-    angvel.copy(body.angvel())
+    // Read into the scratch vector (Rapier's getters take a target): no new object a step.
+    body.angvel(angvel)
     up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
     if (!inertiaCached) {

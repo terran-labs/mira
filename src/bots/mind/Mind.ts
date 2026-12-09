@@ -213,8 +213,11 @@ export class Mind {
     if (!body.isValid()) return this.idle
     this.time += dt
     this.budget?.enter(this)
-    const here = knownPos ?? body.translation(), v = body.linvel(), speed = Math.sqrt(v.x * v.x + v.z * v.z)
-    const r = body.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    // Snapshot reads (vehicles/bodyState.ts): the numbers Rapier gives, without a new object
+    // per read. Nothing in a mind's step moves a body, so none of them goes stale here.
+    const state = this.vehicle.state
+    const here = knownPos ?? state.translation(), v = state.linvel(), speed = Math.sqrt(v.x * v.x + v.z * v.z)
+    const r = state.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
     this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
     const pp = this.pilotPose
     pp.pos.x = here.x; pp.pos.y = here.y; pp.pos.z = here.z
@@ -264,10 +267,10 @@ export class Mind {
     if (a.kind === 'follow' && a.leader) {
       // Sit a few lengths behind the leader, on a side that is stable for this driver.
       // On a wrapping world, tail the nearest image of the leader: it may be just over the seam.
-      const raw = a.leader.body.translation(), wrap = this.terrain.wrapSize
+      const raw = a.leader.state.translation(), wrap = this.terrain.wrapSize
       const px = wrap ? nearestImage(raw.x, here.x, wrap) : raw.x
       const pz = wrap ? nearestImage(raw.z, here.z, wrap) : raw.z
-      const lv = a.leader.body.linvel(), lvSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z), invLs = 1 / (lvSpeed || 1)
+      const lv = a.leader.state.linvel(), lvSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z), invLs = 1 / (lvSpeed || 1)
       followPx = px; followPy = raw.y; followPz = pz; followVx = lv.x; followVz = lv.z; followSpeed = lvSpeed; followCached = true; followSeq = this.activitySeq
       const side = this.personality.mischief > 0.5 ? 4 : -4
       const fd = this.followDest
@@ -293,7 +296,7 @@ export class Mind {
       if (!a.leader?.body.isValid()) a.until = 0
       else if (this.fleeTime <= 0 || !a.destination) {
         this.fleeTime = 2
-        const t = a.leader.body.translation()
+        const t = a.leader.state.translation()
         const tdx = t.x - here.x, tdz = t.z - here.z
         const distSq = tdx * tdx + tdz * tdz
         const invAway = distSq > 1e-12 ? 1 / Math.sqrt(distSq) : 0
@@ -438,11 +441,11 @@ export class Mind {
           lpX = followPx; lpY = followPy; lpZ = followPz; lvx = followVx; lvz = followVz; leaderSpeed = followSpeed
         } else {
           const wrap = this.terrain.wrapSize
-          const rawP = act.leader.body.translation()
+          const rawP = act.leader.state.translation()
           lpX = wrap ? nearestImage(rawP.x, here.x, wrap) : rawP.x
           lpY = rawP.y
           lpZ = wrap ? nearestImage(rawP.z, here.z, wrap) : rawP.z
-          const lv = act.leader.body.linvel()
+          const lv = act.leader.state.linvel()
           lvx = lv.x; lvz = lv.z
           leaderSpeed = Math.sqrt(lvx * lvx + lvz * lvz)
         }
@@ -930,7 +933,7 @@ export class Mind {
       // slips between two samples taken thirty metres apart.
       // An aircraft cannot stop in three metres: turn back well before the world's edge.
       if (!this.terrain.wrapSize && (Math.abs(bx) > this.terrain.size * 0.5 - 40 || Math.abs(bz) > this.terrain.size * 0.5 - 40)) return false
-      const ceiling = (hereY ?? this.vehicle.body.translation().y) + 22, dx = bx - ax, dz = bz - az, length = Math.sqrt(dx * dx + dz * dz) || 1
+      const ceiling = (hereY ?? this.vehicle.state.translation().y) + 22, dx = bx - ax, dz = bz - az, length = Math.sqrt(dx * dx + dz * dz) || 1
       const invLen = 1 / length, ux = dx * invLen, uz = dz * invLen
       const sx = -uz * 5, sz = ux * 5
       for (let t = 6; t <= length; t += 6) {
@@ -980,18 +983,18 @@ export class Mind {
   ): PilotStatus {
     const body = this.vehicle.body
     if (!body.isValid() || !leader.body.isValid()) return this.idle
-    const here = knownPos ?? body.translation()
+    const here = knownPos ?? this.vehicle.state.translation()
     const wrap = this.terrain.wrapSize
-    const rawL = leader.body.translation()
+    const rawL = leader.state.translation()
     const lx = wrap ? nearestImage(rawL.x, here.x, wrap) : rawL.x
     const lz = wrap ? nearestImage(rawL.z, here.z, wrap) : rawL.z
-    const lv = leader.body.linvel()
+    const lv = leader.state.linvel()
     const lSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z)
     let hx: number, hz: number
     if (lSpeed > 3) {
       hx = lv.x / lSpeed; hz = lv.z / lSpeed
     } else {
-      const lq = leader.body.rotation()
+      const lq = leader.state.rotation()
       const fx = -2 * (lq.x * lq.z + lq.w * lq.y)
       const fz = -(1 - 2 * (lq.x * lq.x + lq.y * lq.y))
       const fl = Math.sqrt(fx * fx + fz * fz) || 1
@@ -1012,7 +1015,7 @@ export class Mind {
     for (let i = 0; i < peers.length; i++) {
       const peer = peers[i]
       if (peer === this.vehicle || peer === leader || !peer.body.isValid()) continue
-      const rp = peer.body.translation()
+      const rp = peer.state.translation()
       if (Math.abs(rp.y - here.y) >= 25) continue
       const px = wrap ? nearestImage(rp.x, here.x, wrap) : rp.x
       const pz = wrap ? nearestImage(rp.z, here.z, wrap) : rp.z

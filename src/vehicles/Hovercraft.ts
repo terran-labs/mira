@@ -12,6 +12,7 @@ import { Vehicle } from './Vehicle'
 import { GameHover } from './hover/GameHover'
 import { LOWWING_SPEC } from './hover/lowwing'
 import { headsIntoWater, SubPhysics, waterSurface } from './hover/subPhysics'
+import { RayCaster } from './rayCast'
 
 /**
  * The hovercraft rides on four magnetic repulsor pads (the owner on v26.11.3007, issue 98: "It
@@ -330,6 +331,8 @@ export class Hovercraft extends Vehicle {
   private hitZ = 0
 
   private readonly surfaceRay = new RAPIER.Ray({x:0,y:0,z:0}, {x:0,y:-1,z:0})
+  /** The pad and ramp rays, without per-ray garbage (rayCast.ts). Each hit is read before the next cast. */
+  private readonly rays = new RayCaster()
 
   /** A pad's field also meets rising decks ahead of it. Brake the velocity into the
    * face over the remaining distance, at the pad, before the chassis reaches it. */
@@ -342,7 +345,7 @@ export class Hovercraft extends Vehicle {
     const ray=this.surfaceRay
     ray.origin.x=at.x; ray.origin.y=at.y-.35; ray.origin.z=at.z
     ray.dir.x=dx; ray.dir.y=dy; ray.dir.z=dz
-    const hit=world.castRayAndGetNormal(ray,speed*rampLead,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,RAY_GROUPS,undefined,this.body)
+    const hit=this.rays.cast(world,ray.origin,ray.dir,speed*rampLead,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,RAY_GROUPS,this.body)
     if(!hit || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || hit.normal.y<.55)return 0
     const distance=hit.timeOfImpact
     const terrainY=this.terrain.heightAt(ray.origin.x+dx*distance,ray.origin.z+dz*distance)
@@ -363,7 +366,7 @@ export class Hovercraft extends Vehicle {
     ray.origin.y=y-PAD_RAY_BIAS*d.y
     ray.origin.z=z-PAD_RAY_BIAS*d.z
     ray.dir.x=d.x; ray.dir.y=d.y; ray.dir.z=d.z
-    const hit=world.castRayAndGetNormal(ray,range+PAD_RAY_BIAS,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,RAY_GROUPS,undefined,this.body)
+    const hit=this.rays.cast(world,ray.origin,ray.dir,range+PAD_RAY_BIAS,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,RAY_GROUPS,this.body)
     if(!hit || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || !(d.dot(hit.normal)<-.05)) return null
     return hit
   }

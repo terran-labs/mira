@@ -4,6 +4,7 @@ import { applyBounce, lightBounce } from '../../world/lightRig'
 import { vehicleWetBounce, type VehicleWetBounceState } from '../wetBounce'
 import { drawOwner } from './lavaGlow'
 import type { SurfaceRole } from './showroom'
+import { PALETTE_SLOTS } from './palette'
 
 type N = any // TSL node
 type Frame = { object?: T.Object3D | null; scene?: T.Scene | null; frameId?: number }
@@ -110,8 +111,8 @@ export function wetDarkening(role: SurfaceRole, roughness: number): number {
 
 const coatings = new WeakSet<T.Material>()
 const roles = new Map<string, N>()
-/** Surfaces a merged material's darkening table holds: the packed palette's slots (sharedPlain.ts PALETTE_SLOTS). */
-const POROSITY_SLOTS = 12
+/** Surfaces a merged material's darkening table holds: the packed palette's slots (palette.ts). */
+const POROSITY_SLOTS = PALETTE_SLOTS
 /**
  * How much a film darkens each surface, as uniforms: one value, or a table indexed by the merged
  * surface. Values, not literals in the graph, so materials that differ only in them build the same

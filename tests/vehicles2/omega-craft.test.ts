@@ -297,10 +297,15 @@ describe('the sky roof', () => {
     const restore = omega.exposeAllForWarm()
     for (const p of omega.roof.panels) expect(p.visible).toBe(true)
     expect(omega.driver.object.visible).toBe(true)
-    // Everything the craft will ever draw is on screen for the warm-up.
+    // Everything the craft will draw close up is on screen for the warm-up. Not the distant
+    // builds: they show only in plain paint, which every vehicle's plain set builds, and drawn in
+    // the close paint they built a shader nothing ever draws.
+    const distant = omega.object.children.filter(o => /-lod[12]$/.test(o.name))
+    expect(distant.length).toBe(2)
     let hidden = 0
-    omega.object.traverse(o => { if (!o.visible) hidden++ })
+    omega.object.traverse(o => { if (!o.visible && !distant.includes(o as never)) hidden++ })
     expect(hidden).toBe(0)
+    for (const build of distant) expect(build.visible).toBe(false)
     restore()
     for (const p of omega.roof.panels) expect(p.visible).toBe(false)
     expect(omega.roof.open).toBe(1); expect(omega.driver.object.visible).toBe(false)

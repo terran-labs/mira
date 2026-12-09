@@ -11,7 +11,7 @@
  * without `shader-f16`, or when `gfx.shaderF16` is disabled.
  */
 import type * as THREE from 'three/webgpu'
-import { Fn, mx_fractal_noise_float, mx_noise_float, wgslFn } from 'three/tsl'
+import { Fn, mx_fractal_noise_float, mx_noise_float, vec3, wgslFn } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -216,7 +216,20 @@ function enableF16(builder: N): void {
   builder.enableDirective('f16', 'fragment')
 }
 
-export function fastNoise3(p: N, fallback: (v: N) => N = mx_noise_float): THREE.Node<'float'> {
+/**
+ * Calibration factors matching `simplex3F16` feature size and standard deviation to MaterialX
+ * 3D Perlin (`mx_noise_float`): measured on GPU as sd 0.323 vs 0.325 and matching quarter/half/
+ * three-quarter cell autocorrelation when sampling simplex at 0.5x position and 0.76x amplitude.
+ */
+const PERLIN_MATCH_SCALE = 0.5
+const PERLIN_MATCH_WEIGHT = 0.76
+
+/**
+ * Unscaled 3D Simplex noise in `[-1, 1]` using hardware `f16` vector math on WebGPU devices
+ * with `shader-f16`. Use when replacing an existing 3D simplex fallback (e.g. Ashima simplex in
+ * `water/surface.ts`); for MaterialX Perlin (`mx_noise_float`) drop-ins use `fastNoise3`.
+ */
+export function fastSimplex3(p: N, fallback: (v: N) => N = mx_noise_float): THREE.Node<'float'> {
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
@@ -227,21 +240,38 @@ export function fastNoise3(p: N, fallback: (v: N) => N = mx_noise_float): THREE.
 }
 
 /**
- * 3D fractal Brownian motion using hardware `f16` `simplex3F16` octaves on WebGPU devices with
- * `shader-f16`, falling back cleanly to `mx_fractal_noise_float` on WebGL 2 or non-f16 WebGPU.
+ * MaterialX-calibrated 3D Simplex noise using hardware `f16` vector math on WebGPU devices with
+ * `shader-f16`, falling back cleanly to `fallback` (default `mx_noise_float`) on WebGL 2 or
+ * non-f16 WebGPU. Scaled (0.5x pos, 0.76x amp) so feature size and contrast match Perlin grain.
+ */
+export function fastNoise3(p: N, fallback: (v: N) => N = mx_noise_float): THREE.Node<'float'> {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return (simplex3F16({ p: vec3(p).mul(PERLIN_MATCH_SCALE) }) as N).mul(PERLIN_MATCH_WEIGHT)
+    }
+    return fallback(p)
+  })() as unknown as THREE.Node<'float'>
+}
+
+/**
+ * 3D fractal Brownian motion using MaterialX-calibrated hardware `f16` `simplex3F16` octaves on
+ * WebGPU devices with `shader-f16`, falling back cleanly to `mx_fractal_noise_float` on WebGL 2
+ * or non-f16 WebGPU.
  */
 export function fastFractalNoise3(p: N, octaves = 2, lacunarity = 2, diminish = 0.5): THREE.Node<'float'> {
   const count = Math.max(1, Math.min(6, Math.round(octaves)))
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
-      let sum: N = simplex3F16({ p })
-      let freq = 1
-      let amp = 1
+      const at = vec3(p).mul(PERLIN_MATCH_SCALE).toVar()
+      let sum: N = (simplex3F16({ p: at }) as N).mul(PERLIN_MATCH_WEIGHT)
+      let scale = 1
+      let weight = PERLIN_MATCH_WEIGHT
       for (let i = 1; i < count; i++) {
-        freq *= lacunarity
-        amp *= diminish
-        sum = sum.add((simplex3F16({ p: p.mul(freq) }) as N).mul(amp))
+        scale *= lacunarity
+        weight *= diminish
+        sum = sum.add((simplex3F16({ p: at.mul(scale) }) as N).mul(weight))
       }
       return sum
     }

@@ -11,7 +11,8 @@
  * Colours are written in linear space, measured from the original images after the sRGB decode
  * the old loader applied, so the tints that callers pass keep their meaning.
  */
-import {Fn,If,cameraPosition,float,floor,fract,fwidth,inverseSqrt,max,mix,mx_fractal_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,cameraPosition,float,floor,fract,fwidth,inverseSqrt,max,mix,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3,vec4} from 'three/tsl'
+import { fastFractal3 } from './fastFractal'
 import {CustomBlending,OneFactor,OneMinusSrcAlphaFactor} from 'three/webgpu'
 import type * as T from 'three/webgpu'
 import {vehicleNightAmount} from '../skins/nightReadability'
@@ -50,7 +51,7 @@ export type MarkAlpha = (u: N, v: N, tread: N, viewDist?: N) => N
  * with a little noise shading for volume, so the tint now shows. That is a deliberate fix.
  */
 export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
-  const n = mx_fractal_noise_float(vec3(p.mul(2.1).add(seed.mul(41)), age.mul(.7)), octaves, 2, .5).toVar()
+  const n = fastFractal3(vec3(p.mul(2.1).add(seed.mul(41)), age.mul(.7)), octaves, 2, .5).toVar()
   const r = (pLen ?? p.length()).add(n.mul(.38)).toVar()
   const body = Fn(() => {
     const b = float(0).toVar()
@@ -76,7 +77,7 @@ export function plasmaSprite(red: boolean): Sprite {
     if (pLen) {
       const rgb = Fn(() => {
         const out = vec3(0, 0, 0).toVar()
-        const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
+        const n = fastFractal3(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
         const pIn = pLen.add(n.mul(.32)).toVar()
         If(pIn.lessThan(0.92), () => {
           const hBase = float(1).toVar()
@@ -94,7 +95,7 @@ export function plasmaSprite(red: boolean): Sprite {
       const r2 = p.dot(p).toVar()
       // Outside |p| >= 1.24, |p| + n*0.32 >= 0.92 (since n >= -1) -> heat == 0; skip 3D FBM and sqrt.
       If(r2.lessThan(1.54), () => {
-        const n = mx_fractal_noise_float(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
+        const n = fastFractal3(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
         const pIn = r2.sqrt().add(n.mul(.32)).toVar()
         If(pIn.lessThan(0.92), () => {
           const hBase = float(1).toVar()
@@ -118,7 +119,7 @@ export function plasmaSprite(red: boolean): Sprite {
 export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
   if (pLen) {
     const out = Fn(() => {
-      const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
+      const n = fastFractal3(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
       const r = pLen.add(n.mul(.22)).clamp(0, 1).toVar()
       const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase.sqrt())
       const core = float(0).toVar()
@@ -133,7 +134,7 @@ export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
     const r2 = p.dot(p).toVar()
     // Outside |p| >= 1.22, r = |p| + n*0.22 >= 1.0 (since n >= -1) -> alpha == 0; skip FBM and sqrt.
     If(r2.lessThan(1.49), () => {
-      const n = mx_fractal_noise_float(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
+      const n = fastFractal3(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
       const r = r2.sqrt().add(n.mul(.22)).clamp(0, 1).toVar()
       const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase.sqrt())
       const core = float(0).toVar()
