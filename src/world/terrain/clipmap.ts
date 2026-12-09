@@ -49,8 +49,12 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   }
   reserveMeshes()
   const place = (step: number, x: number, z: number, first: number, length: number) => {
-    const mesh = rings[drawnCount++]
+    const idx = drawnCount++
+    const mesh = rings[idx]
     mesh.visible = true
+    // Order clipmap rings strictly innermost-first (0, 1, 2, ..., well below AlienSkyMesh at 1000)
+    // so near terrain and vehicles Early-Z reject distant rings regardless of snap-center depth.
+    mesh.renderOrder = idx < 30 ? idx : 30
     mesh.geometry.setDrawRange(first, length)
     if (mesh.scale.x !== step) mesh.scale.set(step, 1, step)
     if (mesh.position.x !== x || mesh.position.z !== z) mesh.position.set(x, 0, z)
