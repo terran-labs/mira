@@ -483,6 +483,19 @@ const NEAR_DISC = 8
 const SECTOR_HALF_COS = Math.cos(Math.PI / SECTORS)
 /** Metres added to the view test, for float rounding between this and the shader. */
 const CULL_SLACK = 0.5
+/**
+ * Cosine and sine of each sector's two edges (s * 4: start cos, sin; then end cos, sin), from the
+ * very expressions `sectorHidden` once evaluated on every call, so its corners are the same
+ * numbers to the bit; it is asked about every sector of every batch for every camera each frame.
+ */
+const SECTOR_EDGES = (() => {
+  const t = new Float64Array(SECTORS * 4)
+  for (let s = 0; s < SECTORS; s++) {
+    const a0 = s * (2 * Math.PI / SECTORS) - Math.PI, a1 = a0 + 2 * Math.PI / SECTORS
+    t[s * 4] = Math.cos(a0); t[s * 4 + 1] = Math.sin(a0); t[s * 4 + 2] = Math.cos(a1); t[s * 4 + 3] = Math.sin(a1)
+  }
+  return t
+})()
 /** Floats per plant in the merged plant buffer: origin, param, tint and ground, a vec4 each. */
 const PLANT_FLOATS = 16
 /** Floats per shape vertex in the merged shape buffer: position, colour and aShape, a vec4 each. */
@@ -704,24 +717,28 @@ export class MergedCover {
     const lo = this.keyLow[kl], hi = this.keyHigh[kl]
     if (!(lo <= hi)) return true
     const cx = this.centre[i * 2], cz = this.centre[i * 2 + 1]
-    const a0 = s * (2 * Math.PI / SECTORS) - Math.PI, a1 = a0 + 2 * Math.PI / SECTORS
     const rIn = NEAR_DISC, rOut = Math.max(NEAR_DISC, this.farR[i]) / SECTOR_HALF_COS + 0.01
     let xMin = Infinity, xMax = -Infinity, zMin = Infinity
     // Also whether every corner is past the test's right edge, or its left: x beyond both
     // 5 and 5 - 1.85 z (the edge is the larger of the two lines, so past both is a convex
     // region, and a prism with every corner in it lies wholly in it).
     let right = true, left = true
-    for (let c = 0; c < 8; c++) {
-      const a = c & 1 ? a1 : a0, r = c & 2 ? rOut : rIn, y = c & 4 ? hi : lo
-      const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r
-      const vx = view[0] * x + view[4] * y + view[8] * z + view[12]
-      const vz = view[2] * x + view[6] * y + view[10] * z + view[14]
-      if (vx < xMin) xMin = vx
-      if (vx > xMax) xMax = vx
-      if (vz < zMin) zMin = vz
-      const edge = Math.max(5, 5 - 1.85 * vz) + CULL_SLACK
-      if (!(vx > edge)) right = false
-      if (!(-vx > edge)) left = false
+    // The prism's eight corners: four columns (either edge, either radius) at the low and high y.
+    // Minima, maxima and the two "every corner" tests do not depend on the order they are visited.
+    for (let c = 0; c < 4; c++) {
+      const e = s * 4 + (c & 1 ? 2 : 0), r = c & 2 ? rOut : rIn
+      const x = cx + SECTOR_EDGES[e] * r, z = cz + SECTOR_EDGES[e + 1] * r
+      for (let k = 0; k < 2; k++) {
+        const y = k ? hi : lo
+        const vx = view[0] * x + view[4] * y + view[8] * z + view[12]
+        const vz = view[2] * x + view[6] * y + view[10] * z + view[14]
+        if (vx < xMin) xMin = vx
+        if (vx > xMax) xMax = vx
+        if (vz < zMin) zMin = vz
+        const edge = Math.max(5, 5 - 1.85 * vz) + CULL_SLACK
+        if (!(vx > edge)) right = false
+        if (!(-vx > edge)) left = false
+      }
     }
     if (right || left || zMin > 2.5 + CULL_SLACK) return true
     const nearX = xMin <= 0 && xMax >= 0 ? 0 : Math.min(Math.abs(xMin), Math.abs(xMax))

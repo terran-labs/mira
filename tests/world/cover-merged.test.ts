@@ -125,6 +125,61 @@ describe('merged ground cover draw', () => {
     } finally { cover.dispose() }
   })
 
+  it('culls sectors exactly as the per-call trigonometry did, for any camera pose', () => {
+    // The test as it stood before its edge angles were tabled: the same corners, visited in
+    // the old order, every cosine and sine worked out on each call.
+    const SECTORS = 32, KEYS = SECTORS + 1, NEAR_DISC = 8, SECTOR_HALF_COS = Math.cos(Math.PI / SECTORS), CULL_SLACK = 0.5
+    interface Culling { keyLow: Float32Array | Float64Array; keyHigh: Float32Array | Float64Array; centre: ArrayLike<number>; farR: ArrayLike<number>; sectorHidden(i: number, s: number, view: ArrayLike<number>): boolean }
+    const reference = (m: Culling, i: number, s: number, view: ArrayLike<number>): boolean => {
+      const kl = i * KEYS + 1 + s
+      const lo = m.keyLow[kl], hi = m.keyHigh[kl]
+      if (!(lo <= hi)) return true
+      const cx = m.centre[i * 2], cz = m.centre[i * 2 + 1]
+      const a0 = s * (2 * Math.PI / SECTORS) - Math.PI, a1 = a0 + 2 * Math.PI / SECTORS
+      const rIn = NEAR_DISC, rOut = Math.max(NEAR_DISC, m.farR[i]) / SECTOR_HALF_COS + 0.01
+      let xMin = Infinity, xMax = -Infinity, zMin = Infinity, right = true, left = true
+      for (let c = 0; c < 8; c++) {
+        const a = c & 1 ? a1 : a0, r = c & 2 ? rOut : rIn, y = c & 4 ? hi : lo
+        const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r
+        const vx = view[0] * x + view[4] * y + view[8] * z + view[12]
+        const vz = view[2] * x + view[6] * y + view[10] * z + view[14]
+        if (vx < xMin) xMin = vx
+        if (vx > xMax) xMax = vx
+        if (vz < zMin) zMin = vz
+        const edge = Math.max(5, 5 - 1.85 * vz) + CULL_SLACK
+        if (!(vx > edge)) right = false
+        if (!(-vx > edge)) left = false
+      }
+      if (right || left || zMin > 2.5 + CULL_SLACK) return true
+      const nearX = xMin <= 0 && xMax >= 0 ? 0 : Math.min(Math.abs(xMin), Math.abs(xMax))
+      return nearX > 5 + 1.85 * Math.max(-zMin, 0) + CULL_SLACK
+    }
+    const { cover, batches } = coverAt(true)
+    try {
+      const m = cover.mergedDraw! as unknown as Culling
+      const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2000)
+      let seed = 29
+      const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+      let hidden = 0, shown = 0
+      for (let pose = 0; pose < 200; pose++) {
+        camera.position.set(pad.x - pad.dirZ * 45 + (rand() - 0.5) * 120, (rand() - 0.2) * 80, pad.z + pad.dirX * 45 + (rand() - 0.5) * 120)
+        camera.rotation.set((rand() - 0.6) * 2.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.4, 'YXZ')
+        camera.updateMatrixWorld()
+        const view = camera.matrixWorldInverse.elements
+        for (let i = 0; i < batches.length; i++) {
+          for (let s = 0; s < SECTORS; s++) {
+            const want = reference(m, i, s, view)
+            expect(m.sectorHidden(i, s, view)).toBe(want)
+            if (want) hidden++; else shown++
+          }
+        }
+      }
+      // Both answers were exercised, many times over.
+      expect(hidden).toBeGreaterThan(1000)
+      expect(shown).toBeGreaterThan(1000)
+    } finally { cover.dispose() }
+  })
+
   it('leaves a hidden layer out of the draw, and draws it again when shown', () => {
     const { cover, layers, batches } = coverAt(true)
     try {
