@@ -27,6 +27,7 @@ import {
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
 import { nightAmbient, starRadiance } from './sky/airlessLighting'
+import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/airlessFloorParams'
 import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver } from './sky/dayCycle'
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
@@ -1231,6 +1232,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     skyGround.r += skyFill * MOON_TINT[0] * 0.25
     skyGround.g += skyFill * MOON_TINT[1] * 0.25
     skyGround.b += skyFill * MOON_TINT[2] * 0.25
+    // Without air nothing lights a shadow: a floor of starlight, regolith bounce and the light
+    // of a body in the sky keeps it very dark but never black (#510, light.airlessFloor).
+    addAirlessFloor(hemi.color, skyGround, airVis, sun[1], sunColor, moon, celestial ? brightest : 0)
     // Warm bounce off the ground and the sky reflection strength (src/world/lightRig.ts);
     // both at their defaults leave this exactly as before.
     // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
@@ -1246,7 +1250,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       const starP = P.sunStarlight.value, moonP = P.sunMoonIntensity.value, fillP = sunNightSkyFill.value
       const ambKeyDirty = !ambientKeysReady || !spSame || termBx !== lastAmbBx || termBz !== lastAmbBz
         || amb !== lastAmbVal || starP !== lastAmbStar || moonP !== lastAmbMoon || fillP !== lastAmbFill
-        || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel
+        || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel || airlessFloorChanged()
       if (ambKeyDirty) {
         lastAmbBx = termBx; lastAmbBz = termBz; lastAmbVal = amb; lastAmbStar = starP
         lastAmbMoon = moonP; lastAmbFill = fillP; lastAmbBright = brightest; lastAmbAir = airVis; lastAmbCel = celestial
@@ -1260,7 +1264,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
           const keyStar = keyMoon * (1 - airVis) * starP + (celestial ? keyMoon * airVis * fillP : 0)
           const keyAmb = nightAmbient(keyStar, keyMoon, moonP, celestial ? brightest : 1)
           for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill + MOON_TINT[j] * keyAmb
-          cachedAmbientRaw[i] = luminance(keyRgb)
+          cachedAmbientRaw[i] = luminance(keyRgb) + airlessFloorKey(airVis, y, P.sunIntensity.value * sunE(y) / sunE(1), keyMoon, celestial ? brightest : 0)
         }
         ambientKeysReady = true
       }
