@@ -350,12 +350,14 @@ describe('the card in the lobby', () => {
       moon: 'Moon',
     }
     const shownLog: (string | undefined)[] = []
+    const rectLog: ({ x: number; y: number; width: number; height: number } | undefined)[] = []
     const state = { enabled: true, descending: false, now: 0 }
     const card = new PlanetTooltip(dom.host, {
       enabled: () => state.enabled,
       recipeOf: id => id.split('~')[0],
       nameOf: id => names[id],
       onShown: id => shownLog.push(id),
+      onCardRect: rect => rectLog.push(rect),
       descending: () => state.descending,
       coarse: () => false,
       reducedMotion: () => true,
@@ -405,12 +407,17 @@ describe('the card in the lobby', () => {
     card.dispose()
     expect(shownLog.at(-1)).toBeUndefined()
 
-    // Shell styles and wiring keep duplicate lobby labels faded out while the card is open.
+    // Shell styles and wiring keep duplicate lobby labels and overlapping footer links stepped aside while the card is open.
+    expect(rectLog.some(r => !!r && r.width === 336 && r.height === 300)).toBe(true)
+    expect(rectLog.at(-1)).toBeUndefined()
     const shellCss = readFileSync(new URL('../../src/ui/shell.css', import.meta.url), 'utf8')
+    const tooltipCss = readFileSync(new URL('../../src/ui/galaxy/planet-tooltip.css', import.meta.url), 'utf8')
     const shellTs = readFileSync(new URL('../../src/ui/Shell.ts', import.meta.url), 'utf8')
     expect(shellCss).toContain('.is-card-open')
+    expect(tooltipCss).toContain('.mira-shell.card-over-version .lobby-version-dock { visibility: hidden; }')
     expect(shellTs).not.toContain('Planetary record')
     expect(shellTs).toContain("chip.classList.toggle('is-card-open'")
+    expect(shellTs).toContain("this.element.classList.toggle('card-over-version'")
     expect(shellTs).not.toContain('captionHalf:')
   })
 })

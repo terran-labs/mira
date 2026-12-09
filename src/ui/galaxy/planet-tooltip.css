@@ -255,6 +255,7 @@
    buttons step out while it is held, so they never lie over it or take a tap meant for it. Not a
    slide and nothing moves: they are back the moment the card goes. */
 .mira-shell.card-over-dock .lobby-gear-dock { visibility: hidden; }
+.mira-shell.card-over-version .lobby-version-dock { visibility: hidden; }
 /* A phone on its side is short: the held card drops its history so the button stays on screen. */
 @media (max-height: 460px) {
   .planet-card.is-pinned .pc-history { display: none; }

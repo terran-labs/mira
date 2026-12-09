@@ -229,6 +229,8 @@ export interface PlanetTooltipOptions {
   avoid?(): Rect | undefined
   /** Told when a held card has to lie over those buttons after all (a tight view), and when it no longer does. */
   onCover?(covering: boolean): void
+  /** Told when the shown card's box changes, or undefined when hidden, so overlapping footer chrome can step aside. */
+  onCardRect?(rect: Rect | undefined): void
 }
 
 export class PlanetTooltip {
@@ -303,6 +305,13 @@ export class PlanetTooltip {
   /** A held card lies over the lobby's buttons: told once each way. */
   private covering = false
   private cover(now: boolean): void { if (now !== this.covering) { this.covering = now; this.options.onCover?.(now) } }
+  private lastRect: Rect | undefined
+  private reportCardRect(next: Rect | undefined): void {
+    const prev = this.lastRect
+    if (prev === next || (prev && next && prev.x === next.x && prev.y === next.y && prev.width === next.width && prev.height === next.height)) return
+    this.lastRect = next
+    this.options.onCardRect?.(next)
+  }
   /** The card is held open with its button showing. */
   get pinnedOpen(): boolean { return this.held && this.shown }
   /** Half the pointed world's caption width, read once when it is pointed at. */
@@ -315,7 +324,7 @@ export class PlanetTooltip {
     if (this.live && this.pointed !== undefined) for (const p of places) if (p.id === this.pointed) { place = p; break }
     const on = planetCardShown({ enabled: this.options.enabled(), hasCard: this.live, descending, place })
     // Going: it stays where it last stood while the sweep takes it away. Nothing moves.
-    if (!on || !place) { this.cover(false); this.show(false, descending); return }
+    if (!on || !place) { this.cover(false); this.reportCardRect(undefined); this.show(false, descending); return }
     // Held open by a tap: the full card beside its planet, with its tail and the button. Under a finger
     // that is still down: the strip, far from the finger. The two are different sizes: measure again.
     const held = this.options.pinned?.() === this.pointed
@@ -328,6 +337,7 @@ export class PlanetTooltip {
     const avoid = held ? this.options.avoid?.() : undefined
     const at = placePlanetCard(this.at, { width: this.host.clientWidth, height: this.host.clientHeight }, this.box, coarse, avoid)
     this.cover(held && cardCovers(at, this.box, avoid))
+    this.reportCardRect({ x: Math.round(at.x), y: Math.round(at.y), width: this.box.width, height: this.box.height })
     // Placed at its anchor and nowhere else: the dissolve never moves it (issue 446).
     this.element.style.transform = this.holo.style.transform = `translate3d(${Math.round(at.x)}px, ${Math.round(at.y)}px, 0)`
     this.holo.style.width = `${this.box.width}px`; this.holo.style.height = `${this.box.height}px`
@@ -405,5 +415,5 @@ export class PlanetTooltip {
   /** How much of the card the dissolve has uncovered now, 0 to 1. */
   get uncovered(): number { return this.wipe }
 
-  dispose(): void { this.reportShown(undefined); this.cover(false); this.element.remove(); this.holo.remove() }
+  dispose(): void { this.reportShown(undefined); this.reportCardRect(undefined); this.cover(false); this.element.remove(); this.holo.remove() }
 }
