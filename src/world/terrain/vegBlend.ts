@@ -345,6 +345,27 @@ type DirectInput = any
 const WRAP_INV_PI = 0.55 / Math.PI
 const THROUGH_TINT_INV_PI = vec3(1.12 * 0.9 / Math.PI, 1.0 * 0.9 / Math.PI, 0.5 * 0.9 / Math.PI)
 
+/** A tip's extra share of a direct light (see PlantLighting), added to the diffuse light. */
+function tipDirect(tip: N, lightDirection: N, lightColor: N): N {
+  return Fn(() => {
+    const out = vec3(0).toVar()
+    // Uniform guard skips per-light tip backlight math across the whole warp when disabled.
+    If(blendU.w.greaterThan(0.001), () => {
+      const w = tip.mul(blendU.w).toVar()
+      // Skip both dot()s and cubic backlight when tip weight is zero or the light is dark/out-of-range (e.g. daytime headlights).
+      If(w.greaterThan(0.001).and(lightColor.r.add(lightColor.g).add(lightColor.b).greaterThan(1e-5)), () => {
+        const nl = normalView.dot(lightDirection).toVar()
+        const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
+        const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()
+        const through = behind.mul(behind).mul(behind)
+        out.assign(lightColor.mul(diffuseColor.rgb).mul(w)
+          .mul(vec3(wrap.mul(WRAP_INV_PI)).add(THROUGH_TINT_INV_PI.mul(through))))
+      })
+    })
+    return out
+  })()
+}
+
 /**
  * The standard lighting, plus what a thin leaf does with a direct light (the sun, a moon, a
  * headlight): toward its tip it catches light the ground's normal turns away from, and glows
@@ -358,25 +379,28 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
     super.direct(input, builder)
     const { lightDirection, lightColor, reflectedLight } = input
-    const tip = this.tip
-    const extra = Fn(() => {
-      const out = vec3(0).toVar()
-      // Uniform guard skips per-light tip backlight math across the whole warp when disabled.
-      If(blendU.w.greaterThan(0.001), () => {
-        const w = tip.mul(blendU.w).toVar()
-        // Skip both dot()s and cubic backlight when tip weight is zero or the light is dark/out-of-range (e.g. daytime headlights).
-        If(w.greaterThan(0.001).and(lightColor.r.add(lightColor.g).add(lightColor.b).greaterThan(1e-5)), () => {
-          const nl = normalView.dot(lightDirection).toVar()
-          const wrap = nl.add(TIP_WRAP).mul(1 / (1 + TIP_WRAP)).clamp().sub(nl.clamp())
-          const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()
-          const through = behind.mul(behind).mul(behind)
-          out.assign(lightColor.mul(diffuseColor.rgb).mul(w)
-            .mul(vec3(wrap.mul(WRAP_INV_PI)).add(THROUGH_TINT_INV_PI.mul(through))))
-        })
-      })
-      return out
-    })()
-    reflectedLight.directDiffuse.addAssign(extra)
+    reflectedLight.directDiffuse.addAssign(tipDirect(this.tip, lightDirection, lightColor))
+  }
+}
+
+/**
+ * Matte plants for mobile GPUs: a blade at roughness 1 and metalness 0 reflects next to nothing
+ * it could show as a highlight, so lighting it as pure Lambert + tip backlight + environment
+ * irradiance drops GGX specular per light, the DFG LUT fetch, and the reflection lookup on every
+ * overdrawn grass pixel (-5 KB WGSL, -2 texture reads/pixel).
+ */
+export class MattePlantLighting extends THREE.LightingModel {
+  constructor(private readonly tip: N) { super() }
+
+  override direct(input: DirectInput): void {
+    const { lightDirection, lightColor, reflectedLight } = input
+    const lambert = normalView.dot(lightDirection).clamp().mul(lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI)
+    reflectedLight.directDiffuse.addAssign(lambert.add(tipDirect(this.tip, lightDirection, lightColor)))
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    const { irradiance, iblIrradiance, reflectedLight } = (builder as unknown as { context: { irradiance: N; iblIrradiance: N; reflectedLight: N } }).context
+    reflectedLight.indirectDiffuse.addAssign(irradiance.add(iblIrradiance).mul(diffuseColor.rgb).mul(1 / Math.PI))
   }
 }
 
@@ -424,10 +448,21 @@ export function usePlantLighting(material: THREE.MeshStandardNodeMaterial, tip: 
  */
 export function useRoughPlantLighting(material: THREE.MeshStandardNodeMaterial, tip: N): void {
   material.setupLightingModel = () => new PlantLighting(tip)
+  plantEnvironment(material, true)
+}
+
+/** The material's environment (its own or the scene's) as EnvironmentIrradiance. */
+function plantEnvironment(material: THREE.MeshStandardNodeMaterial, reflection: boolean): void {
   material.setupEnvironment = function (this: THREE.MeshStandardNodeMaterial, builder: THREE.NodeBuilder) {
     const env = this.envNode ?? (builder as unknown as { environmentNode?: N }).environmentNode ?? null
-    return env ? new EnvironmentIrradiance(env, true) : null
+    return env ? new EnvironmentIrradiance(env, reflection) : null
   } as THREE.MeshStandardNodeMaterial['setupEnvironment']
+}
+
+/** Give a plant material pure matte diffuse lighting (MattePlantLighting) for mobile GPUs. */
+export function useMattePlantLighting(material: THREE.MeshStandardNodeMaterial, tip: N): void {
+  material.setupLightingModel = () => new MattePlantLighting(tip) as unknown as THREE.PhysicalLightingModel
+  plantEnvironment(material, false)
 }
 
 /** What a tip adds to a light's diffuse term, as a multiple of the light times the leaf's colour over pi. For tests. */
