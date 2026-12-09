@@ -273,6 +273,17 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
+  // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
+  // instanced draw for all of them. None at Minimal and Low.
+  'weather.dustDevilCount': [0, 0, 2, 3, D, D],
+  // Mars pebbles and cobbles (issue 486 Phase 2, src/world/terrain/MarsPebbles.ts): none at
+  // Minimal and Low; two draws from Medium, more and farther each level up.
+  'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
+  'terrain.marsPebbleShare': [0, 0, 0.5, 0.7, 1, 1],
+  'terrain.marsPebbleBudget': [0, 0, 600, 1200, 2400, 3600],
+  // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
+  // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
+  'sky.marsWispsDrawn': [0, 0, D, D, D, D],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -326,6 +337,12 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
+  // Dust devils on Mars: from High on a phone, one level later than on a desktop.
+  'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
+  // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
+  'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
+  'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
+  'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)

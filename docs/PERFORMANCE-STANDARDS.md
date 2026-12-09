@@ -168,6 +168,8 @@ The land shadow glides between sweeps (issue #416, 7 December 2026; `src/world/w
 
 Blue sunsets (`sky.blueSunset`, a world setting, issue #449, 8 December 2026) add no texture, sampler, uniform or shader code: the setting changes the two tints the sky already takes as uniforms (`glowTint`, the twilight tint), worked out on the CPU when the sky's settings change.
 
+The Martian sky (`sky.marsRealism`, beta preview, issue #486 Phase 2, 10 December 2026; `src/world/sky/marsSky.ts`) adds no draw, pass, render target, texture or sampler, and its settings are uniforms, so switching it or dragging its sliders builds no shader. In the sky's march one uniform branch adds two phase lobes for the dust in place of the shipped one (two inverse square roots and a few multiplies a sky pixel, outside the step loop) and a per-channel scale on the dust's extinction. The horizon haze band gains one smoothstep a hazed sky pixel. The ice wisps are in the sky's own shader behind a uniform amount that is 0 by default (`sky.marsCirrus`, 9 December 2026), on every other world and at Minimal and Low (`sky.marsWispsDrawn`, a `PRESET_TABLE` row): when raised on Mars, a sky pixel above the horizon away from the sun pays one noise lookup for the patch mask and, inside a patch, five more for the curl, the length and the fibres, an arc cosine, an exponential and an inverse square root. That is in place of the sky's flat cloud layer, which Mars does not draw with the preview on (its four octaves would have run wherever the coverage setting was raised). The disc's size is two uniforms in the existing disc term, and its sunset dimming one more multiply there. The land's aerial haze takes the dust's colour on the CPU, once a frame. None of it has been measured for frame cost on the reference phone or on desktop.
+
 Aerial perspective from the planet's own air (`weather.aerialScattering`, beta preview, issue #427, 8 December 2026; `src/world/sky/aerialPerspective.ts`) runs at every level, inside the scene fog that every fogged surface already takes, so the land, the water, plants, rocks, vehicles and the Minimal picture all have it from the one place. It reads no texture and adds no pass, no render target and no buffer: two points along the curved sight line, two scalar exponentials for the air's density there, three per-channel exponentials and one inverse square root, with the sun's own air column read once a frame on the CPU from the sky's table. While it is on the shipped thin aerial layer (`weather.aerial`) and its sun glow stand down, so no surface is hazed twice; with it off the fog's sums are the shipped ones. The branch is by a uniform: switching the setting builds no shader. In Chrome on the M2 Max (built bundle, 8 December 2026) 50 off and on pairs across nine planets, WebGPU and WebGL 2, desktop and phone size and `?post=off`, built 0 shader modules, pipelines or programs between the two frames of a pair, with 0 page errors and 0 GL errors over 100 frames. At Ultra on Volcanic the most any one shader binds is what `main` binds, counted the same way on both builds: 17 textures and 16 samplers in one WebGPU bind group layout, 17 sampler uniforms in one WebGL 2 program (both shader stages together). It ships 2,235 bytes more JavaScript after gzip than `main` at `d300a5297` (index 1,669, the planet map worker 480, the terrain worker 83; `npm run build` of both, 8 December 2026). Its frame cost has not been measured: the shared M2 Max stood at a load of 27 to 31 all night, which is not evidence, and no phone was on the rig. `src/world/weather/fog.ts` is in the planet map worker's bundle, so a new import there is paid twice: the first build of this change imported the terminator's nodes into it and the worker grew by 38,501 bytes; passing the node in from `Environment.ts` removed that.
 
 The sea's pattern breakup (`water.altitudeBreakup`, issue #439, 8 December 2026; `src/world/water/surface.ts`) costs the water's fragment shader the same six noise samples the far sea already took and no texture: four slow ones behind the breakup's own gate (they were the shared phase warp, and are now also the two wider bands of the far sea's shape and the wind slicks) and two for the finest band where a pixel can resolve it (they were the single macro band). Each swell and long chop component adds two multiplies and two adds to its phase. Still water now runs the four slow samples too once the camera is 25 m above it or the water 70 m away; it ran none. Its frame cost has not been measured.
@@ -194,6 +196,8 @@ Lava banks (beta preview `lava.bankStyle`, issue #401, 6 December 2026; `src/wor
 - Ground cover asks one more distance question of a cell beside lava when it is planted.
 
 Its frame cost has not been measured on the reference phone or on an idle desktop.
+
+Dust devils on Mars (beta preview `weather.dustDevils`, issue #486, 9 December 2026; `src/world/weather/dustDevils.ts`) draw nothing and prepare nothing on any other world or with the preview off. On Mars they are one transparent instanced draw of at most 6 instances of one 504 triangle tube, placed through one interleaved instance buffer of 24 floats a devil (three vertex buffers bound in all), written on the main thread each frame, with eight ground heights sampled round each devil's skirt for its foot to follow. There is no texture, render target or pass of their own. A fragment reads 3D noise twice and takes the scene's fog; their overdraw is the columns' screen area. How many is `weather.dustDevilCount` (none at Minimal and Low; 2 at Medium and 3 at High on a desktop; on a phone none through Medium, 2 at High and 3 at Cinematic). The three looks and every slider are uniforms: changing them builds nothing. Their frame cost has not been measured.
 
 One fog for land, sea and sky (`weather.unifiedFog`, beta preview, issue #389, 7 December 2026) adds no pass, render target or texture: it is a term in the post chain's existing output shader. With the switch off or no fog banks out it is two uniform tests a pixel and no texture read. With banks out it reads the depth buffer once on a sky pixel and five times on any other (so a ridge's edge pixels count as sky), and on sky pixels works out the banks from uniforms (no read of the fog map). The terrain and lava shaders are untouched: no sampler is added to them. Its frame cost has not been measured.
 
@@ -319,6 +323,25 @@ height. A hit adds no vertex buffers, draw calls or material variants. With the 
 upgrade enabled, every drawn size uses the nearby spring system, including elders. The contact profile is shared by plants of the same seed, formation and shape
 variant. Its cap samples come from the lightest drawn mesh. Changing draw detail leaves
 that profile in place. See `Grottos.ts` and `mushroomContact.ts` (issue #388).
+
+**Mars pebbles (issue 486 Phase 2, 9 December 2026; beta preview `terrain.marsPebbles`, 0 in
+production; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
+triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends
+four shape targets per stone, and each draw reads 2 vertex buffers (one interleaved buffer for the
+shape's eight vec3s and one instanced interleaved buffer for the stone's sixteen floats; WebGPU
+allows 8, and one buffer an attribute made 12, which failed the pipeline). No collider. The near
+draw casts into the existing shadow pass, its stones' contact shadow (one more draw a cascade, at
+most 1,200 stones of 80 triangles, typically under 200); the far draw casts none. Both receive
+shadows. The level's rows in
+`PRESET_TABLE` set the reach, the share drawn and the most stones drawn: none at Minimal and Low,
+then 30, 40, 50 and 60 m with budgets of 600, 1200, 2400 and 3600 stones on desktop; on mobile
+none below Cinematic (40 m and 1200, Ultra 50 m and 2400). Instance buffers are allocated once
+(1,200 near and 4,000 far stones, 64 bytes each) and only their written part is uploaded when the
+camera's 8 m cell changes. Cells are planted on a budget of 0.6 ms a frame. Counted on the
+canonical Mars world on the M2 Max checkout (CPU, 9 December 2026, after the stones were gathered
+round Phase 1's rocks): 1 to 140 stones within 30 m of a point, 16 to 360 within 50 m, 40 to 400
+within 60 m, 0 to 114 within the near 16 m; planting cost 0.013 ms a cell on average. The level
+budgets are caps well above these. Frame cost has not been measured on any device.
 
 ## 5. Transparency
 

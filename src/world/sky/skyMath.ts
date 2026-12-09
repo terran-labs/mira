@@ -46,6 +46,13 @@ export interface SkyParams {
    * really gives them (sky.blueSunset, issue 449), where every other world leans them warm. Defaults to 0.
    */
   blueSunset?: number
+  /**
+   * The Martian dusk (sky.marsRealism, marsSky.ts): 0 to 1, how far the warming of a low sun's deep
+   * sight lines (planetaryAtmo.duskTint) goes to `duskTint`, dusky brown grey, instead of the glow
+   * tint. The glow round the sun keeps its own tint. Absent or 0 everywhere else.
+   */
+  duskShare?: number
+  duskTint?: RGB
 }
 
 export const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))

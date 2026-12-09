@@ -35,13 +35,15 @@ import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAu
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
+import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
+import { MARS_CIRRUS_SUN_LIFT, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
@@ -608,6 +610,13 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // The planetary atmosphere (sky.planetaryAtmo): its table and per sky numbers, kept current
   // below, and its sky as seen from the ground, for the fog's colours once the camera has climbed.
   const atmo = createAtmoState()
+  // Martian dust (marsSky.ts): the shader's march reads the same optics the CPU's does.
+  atmoLive.dust = atmo.dust
+  const marsSettings: MarsSkySettings = { warmth: 1, blueNoon: 0, blueLow: 0, tightness: 0.9, spread: 0.5 }
+  const discShape: [number, number] = [0, 1]
+  const cachedDuskTint: RGB = [0, 0, 0]
+  let marsSky = false
+  let terrainLookForSky = params.get('terrain.look')
   let atmoTable = 0
   const groundSky: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
   // Day and night on the round planet (sky/terminator.ts): scratch for the light each sun height has.
@@ -634,7 +643,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const applyUniforms = () => {
     sky.mieDirectionalG.value = P.skyMieDirectionalG.value
     sky.showSunDisc.value = P.skySunDisc.value ? 1 : 0
-    sky.cloudCoverage.value = atmosphereValue() > 0 ? P.cloudCoverage.value : 0
+    // On Mars with sky.marsRealism the sky's own heaped cloud layer never draws: only the thin ice wisps.
+    const marsNow = marsSkyActive(Number(params.get('terrain.look')?.value ?? 2), skyMarsRealism.value)
+    sky.cloudCoverage.value = atmosphereValue() > 0 && !marsNow ? P.cloudCoverage.value : 0
     sky.cloudDensity.value = P.cloudDensity.value
     sky.cloudScale.value = P.cloudScale.value
     sky.cloudSpeed.value = P.cloudSpeed.value
@@ -802,6 +813,21 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     else sky.moonDirection.value.set(0, 1, 0)
     sky.moonStrength.value = celestial ? brightest : 1
     const sp = P.currentSkyParams()
+    // Mars (sky.marsRealism, marsSky.ts): the dust's optics for this sun, the sun's size and the ice wisps.
+    // Everywhere else the optics are off and the disc, the wisps and every tint are as shipped.
+    if (!terrainLookForSky) terrainLookForSky = params.get('terrain.look')
+    marsSky = marsSkyActive(Number(terrainLookForSky?.value ?? 2), skyMarsRealism.value)
+    marsSettings.warmth = skyMarsDustWarmth.value; marsSettings.blueNoon = skyMarsBlueNoon.value
+    marsSettings.blueLow = skyMarsBlueLow.value; marsSettings.tightness = skyMarsBlueTightness.value; marsSettings.spread = skyMarsDustSpread.value
+    marsDustOptics(marsSky, sun[1], marsSettings, atmo.dust)
+    const sunScale = marsSunScale(marsSky, skyMarsSunSize.value)
+    sunDiscShape(sunScale, discShape)
+    sky.sunDisc.value.set(discShape[0], discShape[1])
+    sky.marsCirrus.value.set(marsSky && skyMarsWispsDrawn.value > 0 ? skyMarsCirrus.value : 0, skyMarsCirrusStreak.value, skyMarsCirrusScale.value, sun[1] + MARS_CIRRUS_SUN_LIFT)
+    sky.marsGlowClear.value.x = marsGlowClear(marsSky, sun[1], skyMarsGlowClear.value)
+    sky.marsDiscDim.value = marsSunsetDisc(marsSky, sun[1], skyMarsSunsetDepth.value)
+    duskTint(sp, cachedDuskTint)
+    sky.duskTint.value.set(cachedDuskTint[0], cachedDuskTint[1], cachedDuskTint[2])
 
     // The planet's shell of air. Off, `atmoLive.on` is 0 and nothing else of it is read.
     const planetary = skyPlanetaryAtmo.value > 0
@@ -960,7 +986,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       si.cloudCoverage = sky.cloudCoverage.value; si.sunY = sun[1]; si.ice = Math.max(cold, cirrusIce); si.tint = cachedGlowTint
       const so = sunOptics(si, sunOpticsLive.optics)
       const halo = so.halo * skySunHalo.value, aur = skySunAureole.value
-      sky.sunPhysA.value.set(1 / so.coronaWidth, so.corona * aur, so.lobe * aur, halo)
+      // The air's corona keeps its width in angle when the sun is drawn smaller (Mars): the
+      // look's distances shrink with the sun (tl.sunSize below), so its width scale shrinks too.
+      sky.sunPhysA.value.set(marsSunScale(marsSky, skyMarsSunSize.value) / so.coronaWidth, so.corona * aur, so.lobe * aur, halo)
       sky.sunPhysB.value.set(so.tint[0], so.tint[1], so.tint[2], so.parhelic * skySunHalo.value)
       sky.sunPhysC.value.set(so.sundogs * skySunHalo.value, so.sundogAngle, 0, 0)
       optics.z = 0
@@ -1286,7 +1314,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       tl.sunLook = terminator && P.skySunDisc.value ? skySunLook.value : 0
       tl.sunGlow = skySunGlow.value * gain
       tl.sunRays = skySunRays.value * gain
-      tl.sunSize = skySunSize.value
+      // The core and bloom round the disc are the eye's and the lens's view of it: they shrink with it (Mars).
+      tl.sunSize = skySunSize.value * marsSunScale(marsSky, skyMarsSunSize.value)
       // The planet behind the terrain: the horizon's light off dull ground, as the hemisphere light's ground has it.
       for (let i = 0; i < 3; i++) atmoLive.ground[i] = m[i] * 0.5
     }

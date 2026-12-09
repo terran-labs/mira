@@ -32,9 +32,9 @@ import { Vector3, Vector4 } from 'three/webgpu'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import {
   ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_MIN_ALTITUDE, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE,
-  atmoSunlight, localSunlight, sampleAtmoLut, type AtmoState,
+  atmoSunlight, duskTint, localSunlight, sampleAtmoLut, type AtmoState,
 } from './planetaryAtmo'
-import { SKY_FLOOR, diffuseSkyLevel, glowTint, lowSunGrade, nightTint, type RGB, type SkyParams } from './skyMath'
+import { SKY_FLOOR, diffuseSkyLevel, lowSunGrade, nightTint, type RGB, type SkyParams } from './skyMath'
 
 type N = any // TSL node
 
@@ -92,7 +92,8 @@ export function updateAerialLive(a: AtmoState, p: SkyParams, sunY: number, altit
   let sum = 0
   for (let i = 0; i < 3; i++) {
     out.tauR[i] = a.tauR[i] * kR * a.air
-    out.tauM[i] = a.tauM[i] * kM * a.air
+    // Martian dust (marsSky.ts): the haze between the eye and the land scatters the dust's warm colour.
+    out.tauM[i] = a.tauM[i] * kM * a.air * (a.dust && a.dust.on > 0 ? a.dust.broad[i] : 1)
     sum += out.tauR[i] + out.tauM[i]
   }
   out.on = enabled && a.air > 0 && sum > 0 && Number.isFinite(sum) ? 1 : 0
@@ -108,7 +109,8 @@ export function updateAerialLive(a: AtmoState, p: SkyParams, sunY: number, altit
   const sunlight = terminator ? localSunlight(sunY) : atmoSunlight(sunY, a.shape, out.altitude)
   out.sunScale = a.sunScale * sunlight * Math.sqrt(sunlight)
   const grade = lowSunGrade(sunY)
-  const tint = glowTint(p, _tint)
+  // The low sun's deep air leans to the same tint as the sky's deep sight lines (planetaryAtmo.duskTint).
+  const tint = duskTint(p, _tint)
   const night = nightTint(p, _night), diffuse = diffuseSkyLevel(sunY, p)
   for (let i = 0; i < 3; i++) {
     out.warm[i] = (tint[i] * tint[i] - 1) * grade * ATMO_DUSK_WARMTH

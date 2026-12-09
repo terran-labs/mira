@@ -935,3 +935,127 @@ export const terrainMarsRealism = defineParam<number>({
   id: 'terrain.marsRealism', label: 'Photorealistic Mars regolith, outcrops and basalt rocks (preview)',
   group: 'Terrain', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Drifting dust devils on Mars (issue 486, Phase 2; src/world/weather/dustDevils.ts). 0 leaves
+ * Mars as shipped and every other world draws none either way. World-scoped because each devil
+ * is placed from the world's seed and the room's clock, so every player in a room sees the same.
+ */
+export const weatherDustDevils = defineParam<number>({
+  id: 'weather.dustDevils', label: 'Drifting dust devils on Mars (preview)',
+  group: 'Weather', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+// Mars Phase 2, close-range pebbles and cobbles (issue 486, src/world/terrain/MarsPebbles.ts).
+/**
+ * Small basalt stones, 8 to 35 cm, round the camera on Mars only: angular cobbles, ventifact
+ * wedges, flat plates and wind-polished pebbles, thick round boulders and along rims, thin on
+ * sand and steep slopes. Purely visual (no collider). World-scoped so everyone in a room sees the
+ * same stones; 0 leaves Mars as shipped.
+ */
+export const terrainMarsPebbles = defineParam<number>({
+  id: 'terrain.marsPebbles', label: 'Mars pebbles and cobbles near the camera (preview)',
+  group: 'Terrain', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** How many stones the Mars ground carries, times the layout's own density. Replants the cells over a few frames. */
+export const terrainMarsPebbleDensity = defineParam<number>({
+  id: 'terrain.marsPebbleDensity', label: 'Mars pebble density', group: 'Terrain', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+/** Stone size, times the layout's 8 to 35 cm. Replants the cells over a few frames. */
+export const terrainMarsPebbleSize = defineParam<number>({
+  id: 'terrain.marsPebbleSize', label: 'Mars pebble size', group: 'Terrain', scope: 'world',
+  default: 1, min: 0.5, max: 2, step: 0.05,
+})
+/** How much of the ground's dust lies on the stones' upper faces (a uniform: builds nothing). */
+export const terrainMarsPebbleDust = defineParam<number>({
+  id: 'terrain.marsPebbleDust', label: 'Dust on Mars pebbles', group: 'Terrain', scope: 'world',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
+/** Metres from the camera the stones reach; they shrink away over the outer fifth. Set by the graphics level. */
+export const marsPebbleReach = defineParam<number>({
+  id: 'terrain.marsPebbleReach', label: 'Mars pebble reach (m)', group: 'Graphics', scope: 'client',
+  default: 50, min: 0, max: 80, step: 1,
+})
+/** Share of the stones drawn, the same ones for everyone at a share. Set by the graphics level. */
+export const marsPebbleShare = defineParam<number>({
+  id: 'terrain.marsPebbleShare', label: 'Mars pebbles drawn (share)', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
+/** Most stones drawn at once, nearest first. Set by the graphics level. */
+export const marsPebbleBudget = defineParam<number>({
+  id: 'terrain.marsPebbleBudget', label: 'Mars pebbles drawn at most', group: 'Graphics', scope: 'client',
+  default: 2400, min: 0, max: 4000, step: 100,
+})
+
+// Mars sky (issue 486, Phase 2): src/world/sky/marsSky.ts. One block, so three branches merge cleanly.
+/**
+ * The Martian sky, on Mars only (terrain.look 9, as Phase 1 decides): a sun two thirds the size,
+ * butterscotch day air from fine dust that drinks blue light, a cool blue glow round a low sun
+ * from the same dust's narrow forward scattering, a dusky brown dusk away from it, and thin high
+ * ice wisps instead of any heaped cloud. 0 leaves Mars and every world as shipped. A world
+ * setting: everyone in a room sees the same sky.
+ */
+export const skyMarsRealism = defineParam<number>({
+  id: 'sky.marsRealism', label: 'True Martian sky: small sun, dusty day, blue sunset, ice wisps (preview)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** The sun's apparent size on Mars as a share of the usual: 0.66 from 1.52 times the distance. */
+export const skyMarsSunSize = defineParam<number>({
+  id: 'sky.marsSunSize', label: 'Mars: sun size', group: 'Sky', scope: 'world', default: 0.66, min: 0.3, max: 1.2, step: 0.01,
+})
+/** How much blue the dust drinks: 0 grey dust, 1 the butterscotch of iron oxide. */
+export const skyMarsDustWarmth = defineParam<number>({
+  id: 'sky.marsDustWarmth', label: 'Mars: dust warmth', group: 'Sky', scope: 'world', default: 1, min: 0, max: 1.5, step: 0.01,
+})
+/** The blue forward glow round the sun, at noon. */
+export const skyMarsBlueNoon = defineParam<number>({
+  id: 'sky.marsBlueNoon', label: 'Mars: blue glow round a high sun', group: 'Sky', scope: 'world', default: 0.12, min: 0, max: 2, step: 0.01,
+})
+/** The blue forward glow round the sun, as it sets. */
+export const skyMarsBlueLow = defineParam<number>({
+  id: 'sky.marsBlueLow', label: 'Mars: blue glow round a low sun', group: 'Sky', scope: 'world', default: 0.6, min: 0, max: 4, step: 0.01,
+})
+/** How tight the blue glow is round the sun: the dust's forward asymmetry. */
+export const skyMarsBlueTightness = defineParam<number>({
+  id: 'sky.marsBlueTightness', label: 'Mars: blue glow tightness', group: 'Sky', scope: 'world', default: 0.85, min: 0.5, max: 0.99, step: 0.005,
+})
+/** How widely the dust spreads its warm light: low is broad, high crowds it round the sun and hides the blue glow. */
+export const skyMarsDustSpread = defineParam<number>({
+  id: 'sky.marsDustSpread', label: 'Mars: dust glow spread round the sun', group: 'Sky', scope: 'world', default: 0.65, min: 0, max: 0.9, step: 0.01,
+})
+/** How far the dusk sky away from the sun goes to dusky brown grey. */
+export const skyMarsDusk = defineParam<number>({
+  id: 'sky.marsDusk', label: 'Mars: dusky brown dusk', group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 0.01,
+})
+/**
+ * The high ice wisps: how much of the sky they veil. 0 by default (9 December 2026): in a browser
+ * they read first as bright scratches, then as nothing, then as a milky band across the sun, so
+ * they stay off until they are right. Raise it to see them.
+ */
+export const skyMarsCirrus = defineParam<number>({
+  id: 'sky.marsCirrus', label: 'Mars: high ice wisps', group: 'Sky', scope: 'world', default: 0, min: 0, max: 1, step: 0.01,
+})
+/** How long and fine the wisps are drawn along the wind. */
+export const skyMarsCirrusStreak = defineParam<number>({
+  id: 'sky.marsCirrusStreak', label: 'Mars: ice wisp streaking', group: 'Sky', scope: 'world', default: 7, min: 1, max: 16, step: 0.1,
+})
+/** The dust's optical depth overhead, for the sun's disc alone: a low sun shines through it many times over and dims. */
+export const skyMarsSunsetDepth = defineParam<number>({
+  id: 'sky.marsSunsetDepth', label: 'Mars: dust dimming the low sun', group: 'Sky', scope: 'world', default: 0.6, min: 0, max: 2, step: 0.01,
+})
+/** How far the horizon haze steps aside inside a low sun's glow, so the dust's blue glow shows. */
+export const skyMarsGlowClear = defineParam<number>({
+  id: 'sky.marsGlowClear', label: 'Mars: clear haze inside the low sun\'s glow', group: 'Sky', scope: 'world', default: 0.85, min: 0, max: 1, step: 0.01,
+})
+/**
+ * Whether this device draws the Martian ice wisps at all: a graphics level setting (PRESET_TABLE in
+ * src/core/quality.ts, off at Minimal and Low). A uniform, so a change of level builds nothing.
+ */
+export const skyMarsWispsDrawn = defineParam<number>({
+  id: 'sky.marsWispsDrawn', label: 'Mars: draw the ice wisps', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 1,
+})
+/** The size of the wisps' pattern. */
+export const skyMarsCirrusScale = defineParam<number>({
+  id: 'sky.marsCirrusScale', label: 'Mars: ice wisp size', group: 'Sky', scope: 'world', default: 1, min: 0.3, max: 3, step: 0.01,
+})
