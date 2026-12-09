@@ -1939,9 +1939,35 @@ export class NetClient implements System {
       const traits = this.ctx.bots?.traitsOf?.(id - BOT_ID_BASE)
       this.send({ type: 'bot', id, kind: bot.kind, ...(traits ? { traits } : {}) })
     }
-    const s = this.vehicleState(bot)
-    this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true }) as Uint8Array<ArrayBuffer>)
+    if (bot.state) this.conn.send(encodeState(this.botWireOf(id, t, bot)) as Uint8Array<ArrayBuffer>)
+    else {
+      // A stand-in with no body snapshot: the state as the vehicle reports it.
+      const s = this.vehicleState(bot)
+      this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true }) as Uint8Array<ArrayBuffer>)
+    }
     this.stats.botStatesSent++
+  }
+
+  /**
+   * A bot's state record, in one message object kept for it: encodeState reads it at once and
+   * keeps nothing, so it need not be made anew (with its four arrays, an input copy and two
+   * spreads) for every bot every send. The same numbers as vehicleState: the body snapshot
+   * (bodyState.ts) gives what Rapier gives, and the position is made canonical as before.
+   */
+  private botWire?: WireState
+  private botWireOf(id: number, t: number, bot: Vehicle): WireState {
+    const m = this.botWire ??= { id: 0, t: 0, p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }, bot: true, hoverSub: false }
+    const st = bot.state
+    const p = st.translation(), q = st.rotation(), v = st.linvel(), w = st.angvel()
+    const size = this.wrapSize
+    m.p[0] = size > 0 ? wrapCoord(p.x, size) : p.x; m.p[1] = p.y; m.p[2] = size > 0 ? wrapCoord(p.z, size) : p.z
+    m.q[0] = q.x; m.q[1] = q.y; m.q[2] = q.z; m.q[3] = q.w
+    m.v[0] = v.x; m.v[1] = v.y; m.v[2] = v.z
+    m.w[0] = w.x; m.w[1] = w.y; m.w[2] = w.z
+    m.id = id; m.t = t
+    m.input = bot.input as WireState['input']
+    m.hoverSub = bot.kind === 'hovercraft' && bot.wingsOpen && !bot.zorbed
+    return m
   }
 
   /**
