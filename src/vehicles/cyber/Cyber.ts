@@ -23,6 +23,7 @@ import {
   type CyberConfigId,
 } from './params'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape } from './shape'
+import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG } from '../trackPod'
 import type { CyberSkin } from './CyberSkin'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 
@@ -144,8 +145,21 @@ export const CYBER_KNOBBY_CHASSIS: ChassisSpec = buildChassis(
 
 export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS + 4, 0.34, 0.54, 0.0, 1.14, 0.24,
-  { x: 2.34, y: 0.85, z: 5.70 }, 1.07, 1.35, 1.1, 0.78, CYBER_REST_HEIGHT,
-  { wheelMountY: -0.09, wheelOutset: 0.24, liftOffset: 0.14, speedRideHeight: 0.36, comY: -0.22, rollRelief: 0.78, springScale: 0.92, shockScale: 1.30, reboundScale: 1.20, maxSteerDeg: 22, dualRayReach: 0.42, wallClimb: true },
+  { x: 2.30, y: 0.85, z: 5.70 }, 1.0, 1.35, 1.1, 0.78, CYBER_REST_HEIGHT,
+  {
+    wheelMountY: -0.09,
+    wheelOutset: 0.05,
+    liftOffset: TRACK_POD_LIFT,
+    speedRideHeight: 0.36,
+    comY: -0.22,
+    rollRelief: 0.78,
+    springScale: 0.92,
+    shockScale: 1.30,
+    reboundScale: 1.20,
+    maxSteerDeg: TRACK_POD_MAX_STEER_DEG,
+    dualRayReach: 0.52,
+    wallClimb: true,
+  },
 )
 
 export const LEVIATHAN_CHASSIS: ChassisSpec = buildChassis(
@@ -193,6 +207,13 @@ export class Cyber extends MiraBuggy {
   private readonly thrustWorld = new THREE.Vector3()
 
   protected override get ownsQE(): boolean { return this.hasThrusters }
+  /** True on Cyber Tracks: Space toggles 4-track diagonal crab walk while Q/E remain Cold-Gas Thrusters. */
+  get hasCrabToggle(): boolean { return this.config === CYBER_CONFIG.tracks }
+  /** Active 4-track diagonal crab walk state on Cyber Tracks. */
+  get crabWalk(): boolean { return this.crabWalkActive }
+  protected override get crabWalkActive(): boolean {
+    return this.config === CYBER_CONFIG.tracks && this.input.special && !this.zorbed
+  }
   protected override get freeRoll(): boolean {
     return this.hasThrusters && !this.zorbed && this.input.w < -0.15 && this.thrusterFuel > 0
   }
@@ -371,6 +392,6 @@ export class Cyber extends MiraBuggy {
 registerVehicleConfigs('cyber', [
   { id: CYBER_CONFIG.standard, name: 'Standard', about: 'Oversized all-terrain tyres, four-wheel drive, four-wheel steering and cold-gas thrusters.' },
   { id: CYBER_CONFIG.knobby, name: 'Baja', about: 'Deeply-lugged off-road tyres on extra-clearance race-tuned Baja suspension, with cold-gas thrusters.' },
-  { id: CYBER_CONFIG.tracks, name: 'Tracks', about: 'Articulated triangular rubber-track pods for snow, sand and steep climbs, with cold-gas thrusters.' },
+  { id: CYBER_CONFIG.tracks, name: 'Tracks', about: 'Articulated industrial rubber-track pods with 4-track steering, Space crab walk, steep climbing and cold-gas thrusters.' },
   { id: CYBER_CONFIG.leviathan, name: 'Leviathan', about: 'Stretched six-wheel mega-chassis with tandem rear steering and heavy torque. Thrusters disabled.' },
 ])

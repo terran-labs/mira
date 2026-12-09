@@ -519,58 +519,142 @@ function tyreHeight(activeMask: N | null): N {
 }
 
 /**
- * The lug pattern of the `track` role: chevron lugs moulded across a rubber belt. The role owns
- * these, not the vehicle, so every tracked vehicle reads as the same make of track.
+ * The lug pattern of the `track` role: beveled 3D directional V-chevron Kevlar rubber tread blocks
+ * moulded across a belt, with split mud-clearing channels, staggered shoulder bite cleats, and
+ * woven Kevlar sidewall reinforcement. The role owns these, not the vehicle, so every tracked
+ * vehicle reads as the same industrial make of track.
  *   pitch    metres from one lug to the next, along the belt
  *   depth    metres of relief
  *   chevron  degrees the lug arms sweep back from straight across, toward +v
- *   fill     fraction of the pitch the lug's top covers
+ *   fill     fraction of the pitch the lug's base covers
  *   width    belt width in metres, used only to turn the chevron angle into a sweep across a
  *            0 to 1 u. A vehicle may give its own with `material.userData.trackWidth`.
  */
-export const TRACK_LUGS = { pitch: .16, depth: .022, chevron: 28, fill: .42, width: .6 } as const
+export const TRACK_LUGS = { pitch: .16, depth: .042, chevron: 32, fill: .50, width: .6 } as const
 
-const trackLugFn = Fn(([across, phase, fwPhase]: [N, N, N]) => {
+/**
+ * Evaluates beveled 3D V-chevron lugs on the tread face and woven Kevlar cord reinforcement on
+ * belt sidewalls (`|nGeomX| > 0.48`). Returns vec4(heightNorm, crownMask, sidewallMask, kevlarMix)
+ * plus fade (computed outside from pitch footprint).
+ */
+const trackLugFn = Fn(([across, phase, along, nGeomX, fwPhase]: [N, N, N, N, N]) => {
   const half = TRACK_LUGS.fill * .5
   const fade = float(0).toVar()
-  If(fwPhase.lessThan(.35), () => {
-    If(fwPhase.greaterThan(.15), () => { fade.assign(invHermite(fwPhase, .15, 5)) }).Else(() => { fade.assign(1) })
+  If(fwPhase.lessThan(.38), () => {
+    If(fwPhase.greaterThan(.14), () => { fade.assign(invHermite(fwPhase, .14, 1 / .24)) }).Else(() => { fade.assign(1) })
   })
-  const raised = float(0).toVar()
+  const anx = abs(nGeomX).toVar()
+  const sidewall = float(0).toVar()
+  If(anx.greaterThan(.48), () => {
+    If(anx.lessThan(.80), () => { sidewall.assign(hermite(anx, .48, 1 / .32)) }).Else(() => { sidewall.assign(1) })
+  })
+  const relief = float(0).toVar()
+  const crown = float(0).toVar()
+  const kevlar = float(0).toVar()
   If(fade.greaterThan(0.001), () => {
-    // Since 0.06 < 0.5, smoothstep(0, 0.06, across) * smoothstep(1, 0.94, across) === smoothstep(0, 0.06, min(across, 1 - across)).
-    const phOff = abs(fract(phase).sub(.5)).toVar()
-    If(phOff.lessThan(half + .07), () => {
-      const lugW = float(1).toVar()
-      If(phOff.greaterThan(half - .03), () => { lugW.assign(invHermite(phOff, half - .03, 10)) })
+    // Tread face: split directional V-chevron blocks with beveled slopes, crown sipe, and shoulder bite cleats.
+    If(sidewall.lessThan(0.999), () => {
+      const cx = abs(across.sub(.5)).mul(2).toVar()
+      // Deep central mud-clearing spine channel + secondary mid-rib traction channel.
+      const centerCut = float(1).toVar()
+      If(cx.lessThan(.13), () => {
+        If(cx.greaterThan(.045), () => { centerCut.assign(hermite(cx, .045, 1 / .085)) }).Else(() => { centerCut.assign(0) })
+      })
+      const midDist = abs(cx.sub(.56)).toVar()
+      const midCut = float(1).toVar()
+      If(midDist.lessThan(.065), () => {
+        If(midDist.greaterThan(.022), () => { midCut.assign(hermite(midDist, .022, 1 / .043)) }).Else(() => { midCut.assign(0) })
+      })
       const edgeA = across.min(float(1).sub(across)).toVar()
       const edgeW = float(1).toVar()
-      If(edgeA.lessThan(.06), () => { edgeW.assign(hermite(edgeA, 0, 1 / .06)) })
-      raised.assign(lugW.mul(edgeW))
+      If(edgeA.lessThan(.05), () => { edgeW.assign(hermite(edgeA, 0, 20)) })
+      const blockMask = centerCut.mul(midCut).mul(edgeW).toVar()
+
+      // Two-stage beveled trapezoid cross-section along the chevron phase.
+      const phOff = abs(fract(phase).sub(.5)).toVar()
+      const mainH = float(0).toVar()
+      If(phOff.lessThan(half + .06), () => {
+        const baseW = float(1).toVar()
+        If(phOff.greaterThan(half - .05), () => { baseW.assign(invHermite(phOff, half - .05, 1 / .11)) })
+        const crownW = float(1).toVar()
+        If(phOff.greaterThan(half - .11), () => {
+          If(phOff.lessThan(half - .03), () => { crownW.assign(invHermite(phOff, half - .11, 1 / .08)) }).Else(() => { crownW.assign(0) })
+        })
+        // Fine molded traction sipe cut across the middle of each lug crown.
+        const sipe = float(1).toVar()
+        If(phOff.lessThan(.045), () => {
+          const s = float(0).toVar()
+          If(phOff.greaterThan(.015), () => { s.assign(hermite(phOff, .015, 1 / .03)) })
+          sipe.assign(float(.84).add(s.mul(.16)))
+        })
+        mainH.assign(baseW.mul(.44).add(crownW.mul(.56)).mul(sipe).mul(blockMask))
+      })
+
+      // Alternating staggered shoulder bite blocks along the outer belt edges (half-pitch offset).
+      const shH = float(0).toVar()
+      If(cx.greaterThan(.74), () => {
+        const shBand = float(1).toVar()
+        If(cx.lessThan(.84), () => { shBand.assign(hermite(cx, .74, 10)) })
+        const shOff = abs(fract(phase.add(.5)).sub(.5)).toVar()
+        If(shOff.lessThan(.22), () => {
+          const shW = float(1).toVar()
+          If(shOff.greaterThan(.11), () => { shW.assign(invHermite(shOff, .11, 1 / .11)) })
+          shH.assign(shW.mul(shBand).mul(edgeW).mul(.78))
+        })
+      })
+
+      const lugH = mainH.max(shH).toVar()
+      // Subtle molded Kevlar carcass weave visible in the deep inter-lug valleys.
+      const valleyWeave = sin(along.mul(92)).mul(sin(across.mul(44))).mul(.5).add(.5).mul(.07)
+      relief.assign(lugH.add(float(1).sub(lugH).mul(valleyWeave)))
+      crown.assign(lugH)
+    })
+
+    // Belt sidewall: woven Kevlar cord cross-weave + vulcanized stabilizer ribs aligned with pitch.
+    If(sidewall.greaterThan(0.001), () => {
+      const weaveA = sin(along.mul(84).add(across.mul(42)))
+      const weaveB = sin(along.mul(84).sub(across.mul(42)))
+      const weave = weaveA.mul(weaveB).mul(.5).add(.5).toVar()
+      const ribOff = abs(fract(along.mul(1 / TRACK_LUGS.pitch)).sub(.5)).toVar()
+      const rib = float(0).toVar()
+      If(ribOff.lessThan(.18), () => {
+        If(ribOff.greaterThan(.07), () => { rib.assign(invHermite(ribOff, .07, 1 / .11)) }).Else(() => { rib.assign(1) })
+      })
+      const sideRelief = weave.mul(.18).add(rib.mul(.34))
+      relief.assign(mix(relief, sideRelief, sidewall))
+      kevlar.assign(weave.mul(.65).add(rib.mul(.35)))
     })
   })
-  return vec2(raised, fade)
-}, { across: 'float', phase: 'float', fwPhase: 'float', return: 'vec2' })
+  return vec4(relief, crown, sidewall, kevlar)
+}, { across: 'float', phase: 'float', along: 'float', nGeomX: 'float', fwPhase: 'float', return: 'vec4' })
+
+const trackFadeFn = Fn(([fwPhase]: [N]) => {
+  const fade = float(0).toVar()
+  If(fwPhase.lessThan(.38), () => {
+    If(fwPhase.greaterThan(.14), () => { fade.assign(invHermite(fwPhase, .14, 1 / .24)) }).Else(() => { fade.assign(1) })
+  })
+  return fade
+}, { fwPhase: 'float', return: 'float' })
 
 /**
  * Track lug relief from the belt's own coordinates: `uv` u runs across the belt 0 to 1, v along
  * it in metres. `scroll` is how far the belt has moved, in metres: the lugs sit at v - scroll, so
- * a positive scroll carries them toward +v. Returns the height in metres and `fade`, which falls
- * from 1 to 0 as the lug pitch shrinks from about seven pixels to three, so a distant track is
- * plain rubber rather than a shimmer. `raised` is 1 on a lug and 0 in the gap between.
+ * a positive scroll carries them toward +v. Returns the height in metres, `raised` (1 on a lug
+ * crown, 0 in the deep valley), `sidewall` (1 on Kevlar belt sidewalls, 0 on tread face),
+ * `kevlar` (sidewall woven contrast), and `fade` (1 close up, 0 at distance).
  */
-function trackHeight(scroll: N, width: number): { height: N; raised: N; fade: N } {
+function trackHeight(scroll: N, width: number): { height: N; raised: N; sidewall: N; kevlar: N; fade: N } {
   const { pitch, depth, chevron } = TRACK_LUGS
-  const across = uv().x, along = uv().y.sub(scroll)
+  const across = clamp(uv().x, 0, 1).toVar(), along = uv().y.sub(scroll).toVar()
   // Lug phase: the arms sweep back from the centre line by the chevron angle.
   const sweep = width * Math.tan(chevron * Math.PI / 180)
   const phase = along.add(abs(across.sub(.5)).mul(sweep)).mul(1 / pitch).toVar()
-  // The relief lives in the lug walls, a tenth of the pitch, so it fades sooner than the
-  // scales do: full down to about seven pixels per lug, gone at about three.
+  // The relief lives in the beveled lug walls, so it fades smoothly before aliasing.
   const fwPhase = fwidth(phase).toVar()
-  const res = trackLugFn(across, phase, fwPhase).toVar()
-  const raised = res.x, fade = res.y
-  return { height: raised.mul(depth).mul(fade), raised, fade }
+  const fade = trackFadeFn(fwPhase).toVar()
+  const res = trackLugFn(across, phase, along, normalGeometry.x, fwPhase).toVar()
+  const relief = res.x, raised = res.y, sidewall = res.z, kevlar = res.w
+  return { height: relief.mul(depth).mul(fade), raised, sidewall, kevlar, fade }
 }
 /** A scroll value wrapped to one lug pitch, which is exact for the pattern and keeps float precision. */
 export function wrapTrackScroll(metres: number): number {
@@ -686,8 +770,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
   // 1 everywhere except in the seams between scales.
   let lit: N = float(1)
-  // Shading for track lug gaps, 1 elsewhere. Built once however many sources are tracks.
-  let groove: N = float(1), track: { height: N; raised: N; fade: N } | null = null
+  // Shading and valley occlusion for track lug gaps, 1 elsewhere. Built once however many sources are tracks.
+  let groove: N = float(1), trackAo: N = float(1), track: { height: N; raised: N; sidewall: N; kevlar: N; fade: N } | null = null
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   let roughness: N
   if (merged && canUseMergedPalette(sources, roles, accent)) {
@@ -840,10 +924,17 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         heights.set('track', track.height)
       }
       height = height.add(track.height.mul(mask))
-      // Gaps between lugs a shade darker; past the fade, the pattern's average.
-      groove = groove.sub(float(1).sub(mix(.92, mix(.78, 1, track.raised), track.fade)).mul(mask))
-      // Lugs too small to resolve still scatter light: a little rougher, as the scales do.
-      const tr = float(1).sub(track.fade).mul(.08).mul(mask)
+      // Deep shadowed tread valleys vs crisp lit lug crowns, plus subtle woven-Kevlar sidewall contrast.
+      const treadShade = mix(.42, 1.46, track.raised)
+      const sideShade = float(1.06).add(track.kevlar.mul(.34))
+      const surfaceShade = mix(treadShade, sideShade, track.sidewall)
+      groove = groove.sub(float(1).sub(mix(.94, surfaceShade, track.fade)).mul(mask))
+      // Cavity AO inside inter-lug valleys so sky specular never washes out the chevron relief.
+      const treadAo = mix(.42, 1, track.raised)
+      trackAo = trackAo.sub(float(1).sub(mix(1, treadAo, track.fade.mul(float(1).sub(track.sidewall)))).mul(mask))
+      // Scuffed lug crowns & woven Kevlar sidewalls catch a crisp satin highlight; unresolved distant lugs scatter matte.
+      const crownPolish = track.raised.mul(-.09).mul(float(1).sub(track.sidewall)).add(track.sidewall.mul(-.07)).mul(track.fade)
+      const tr = float(1).sub(track.fade).mul(.08).add(crownPolish).mul(mask)
       roughnessAdd = roughnessAdd ? roughnessAdd.add(tr) : tr
     } else if (scaleCellOf(source, role) > 0) {
       const cell = scaleCellOf(source, role)
@@ -941,7 +1032,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // pattern reads as bright wire instead of dark seams between scales.
     material.aoNode = float(1).sub(seamDark.mul(.9))
   }
-  if (track) color = color.mul(groove)
+  if (track) {
+    color = color.mul(groove)
+    material.aoNode = material.aoNode ? (material.aoNode as N).mul(trackAo) : trackAo
+  }
   material.colorNode = color
   material.emissiveNode = stator ? emission.add(stator.glow) : authoredEmission ?? emission
   material.roughnessNode = clamp(roughness, .04, 1)
