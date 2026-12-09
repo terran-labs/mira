@@ -66,6 +66,10 @@ export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
  * ramp serves both. `red` picks which channel carries the colour.
  */
 export function plasmaSprite(red: boolean): Sprite {
+  // Which channel carries the colour, as a value and not a literal, so the red and the green
+  // batches build one shader. A select, not a mix: it returns either side bit for bit.
+  const redness = uniform(red ? 1 : 0)
+  const tint = (main: N, white: N): N => redness.greaterThan(.5).select(vec3(main, white, white.mul(.92)), vec3(white.mul(.95), main, white))
   return (p, seed, age, octaves, _life, pLen) => {
     if (pLen) {
       const rgb = Fn(() => {
@@ -77,7 +81,7 @@ export function plasmaSprite(red: boolean): Sprite {
           If(pIn.greaterThan(0.05), () => { hBase.assign(invHermite(pIn, 0.05, 1 / 0.87)) })
           const heat = hBase.mul(n.mul(.35).add(1)).toVar()
           const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
-          out.assign(red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white))
+          out.assign(tint(main, white))
         })
         return out
       })()
@@ -95,7 +99,7 @@ export function plasmaSprite(red: boolean): Sprite {
           If(pIn.greaterThan(0.05), () => { hBase.assign(invHermite(pIn, 0.05, 1 / 0.87)) })
           const heat = hBase.mul(n.mul(.35).add(1)).toVar()
           const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
-          out.assign(red ? vec3(main, white, white.mul(.92)) : vec3(white.mul(.95), main, white))
+          out.assign(tint(main, white))
         })
       })
       return out
