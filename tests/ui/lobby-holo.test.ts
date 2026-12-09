@@ -25,20 +25,30 @@ describe('reading a planet holds the system still', () => {
     expect(motionGoal('alpine', 'alpine', false, 2)).toBe(1)
   })
 
-  it('eases to rest and back in under half a second, at any frame rate, and lands exactly', () => {
+  it('glides gracefully to a stop and back up over 0.5 s at any frame rate, with zero jerk at either end', () => {
+    expect(MOTION_EASE_STOP).toBeCloseTo(0.5, 6)
+    expect(MOTION_EASE_GO).toBeCloseTo(0.5, 6)
     for (const fps of [30, 60, 120]) {
       const dt = 1 / fps
       let scale = 1, t = 0, last = 1
-      for (; scale !== 0 && t < 3; t += dt) { scale = stepMotionScale(scale, 0, dt); expect(scale).toBeLessThanOrEqual(last); expect(scale).toBeGreaterThanOrEqual(0); last = scale }
+      for (; scale !== 0 && t < 2; t += dt) { scale = stepMotionScale(scale, 0, dt); expect(scale).toBeLessThanOrEqual(last); expect(scale).toBeGreaterThanOrEqual(0); last = scale }
       expect(scale).toBe(0)
-      expect(t).toBeLessThan(MOTION_EASE_STOP * 7)
-      // No step in it: the first frame takes off a share, not all of it.
-      expect(stepMotionScale(1, 0, dt)).toBeGreaterThan(0.5)
+      expect(t).toBeGreaterThanOrEqual(0.45)
+      expect(t).toBeLessThanOrEqual(0.56)
+      // Gentle start: first frame decelerates softly (no abrupt brake slam).
+      expect(stepMotionScale(1, 0, dt)).toBeGreaterThan(0.95)
       let back = 0; t = 0; last = 0
-      for (; back !== 1 && t < 3; t += dt) { back = stepMotionScale(back, 1, dt); expect(back).toBeGreaterThanOrEqual(last); expect(back).toBeLessThanOrEqual(1); last = back }
+      for (; back !== 1 && t < 2; t += dt) { back = stepMotionScale(back, 1, dt); expect(back).toBeGreaterThanOrEqual(last); expect(back).toBeLessThanOrEqual(1); last = back }
       expect(back).toBe(1)
-      expect(t).toBeLessThan(MOTION_EASE_GO * 7)
+      expect(t).toBeGreaterThanOrEqual(0.45)
+      expect(t).toBeLessThanOrEqual(0.56)
+      expect(stepMotionScale(0, 1, dt)).toBeLessThan(0.05)
     }
+    // Smoothstep symmetry: halfway through 0.5 s (0.25 s) speed is 0.5, and reversing mid-glide is continuous.
+    expect(stepMotionScale(1, 0, 0.25)).toBeCloseTo(0.5, 6)
+    expect(stepMotionScale(0, 1, 0.25)).toBeCloseTo(0.5, 6)
+    const mid = stepMotionScale(1, 0, 0.2)
+    expect(stepMotionScale(mid, 1, 0.2)).toBeCloseTo(1, 6)
     // The same place after the same time whatever the frame rate.
     const run = (dt: number) => { let s = 1; for (let t = 0; t < 0.2 - 1e-9; t += dt) s = stepMotionScale(s, 0, dt); return s }
     expect(run(1 / 120)).toBeCloseTo(run(1 / 30), 6)
@@ -152,41 +162,35 @@ describe('the card\'s holographic scan', () => {
     for (const v of WILD) for (const c of Object.values(cardScan(v))) expect(Number.isFinite(c)).toBe(true)
   })
 
-  it('materialises and dissolves where it stands: the card never moves for the scan', () => {
+  it('fades in and out gently where it stands without any snow-crash overlay', () => {
     const state = { now: 1000, reduced: false }
     const dom = fakeDom()
     vi.stubGlobal('document', { createElement: dom.createElement })
     const card = new PlanetTooltip(dom.host, { enabled: () => true, recipeOf: id => id, descending: () => false, coarse: () => false, reducedMotion: () => state.reduced, now: () => state.now })
-    const el = card.element as any, holo = dom.made.find(e => e.className === 'planet-card-holo')
-    expect(holo).toBeDefined()
+    const el = card.element as any
+    expect(dom.made.find(e => e.className === 'planet-card-holo')).toBeUndefined()
     const places = [{ id: 'alpine', x: 400, y: 300, radius: 30, visible: true }]
     card.point('alpine')
     card.layout(places)
     const at = el.style.transform
     const fronts: number[] = [], transforms = new Set<string>([at])
-    // Opening: frames across the dissolve.
+    // Opening: frames across the fade.
     for (let t = 0; t <= CARD_DISSOLVE_IN_MS + 40; t += 20) {
       state.now = 1000 + t
       card.layout(places)
-      // (Before the first step of the dissolve nothing has been written: the front is at the top.)
       fronts.push(Number(el.style.vars['--pc-front'] ?? 0))
       transforms.add(el.style.transform)
-      // The scan's light stands exactly where the card does.
-      expect(holo.style.transform).toBe(el.style.transform)
-      if (card.uncovered > 0 && card.uncovered < 1) expect(holo.classList.contains('is-scanning')).toBe(true)
-      // (In the last sliver before it settles the seam's light has already rounded to nothing.)
-      if (card.uncovered > 0.05 && card.uncovered < 0.95) expect(Number(el.style.vars['--pc-glow'])).toBeGreaterThan(0)
+      if (card.uncovered > 0 && card.uncovered < 1) expect(el.classList.contains('is-dissolving')).toBe(true)
     }
-    // The front ran from the top to the bottom, never back, and the card stayed at its anchor throughout.
     for (let i = 1; i < fronts.length; i++) expect(fronts[i]).toBeGreaterThanOrEqual(fronts[i - 1])
     expect(fronts[fronts.length - 1]).toBe(1)
     expect(transforms.size).toBe(1)
-    // Settled: no light, no lines, and no vertical front offset.
-    expect(holo.classList.contains('is-scanning')).toBe(false)
-    expect(el.style.vars['--pc-glow']).toBe('0.000')
+    // Settled: full opacity, no dissolving class or legacy scan vars.
+    expect(el.classList.contains('is-dissolving')).toBe(false)
     expect(el.style.vars['--pc-front']).toBe('1.0000')
+    expect(el.style.vars['--pc-glow']).toBeUndefined()
     expect(el.style.vars['--pc-front-px']).toBeUndefined()
-    // Closing: dissolves out in place, and the card still does not move.
+    // Closing: fades out in place, and the card still does not move.
     card.point(undefined)
     const back: number[] = []
     for (let t = 20; t <= CARD_DISSOLVE_OUT_MS + 40; t += 20) {
@@ -199,23 +203,24 @@ describe('the card\'s holographic scan', () => {
     expect(back[back.length - 1]).toBe(0)
     expect(back.some(v => v > 0.1 && v < 0.9)).toBe(true)
     expect(el.style.vars['--pc-front']).toBe('0.0000')
-    expect(holo.classList.contains('is-scanning')).toBe(false)
+    expect(el.classList.contains('is-dissolving')).toBe(false)
   })
 
-  it('has no scan under reduced motion: there or not', () => {
+  it('has no fade under reduced motion: there or not', () => {
     expect(cardDissolve(0, true, 16, true)).toBe(1)
     const dom = fakeDom()
     vi.stubGlobal('document', { createElement: dom.createElement })
     const card = new PlanetTooltip(dom.host, { enabled: () => true, recipeOf: id => id, descending: () => false, coarse: () => false, reducedMotion: () => true, now: () => 0 })
-    const holo = dom.made.find(e => e.className === 'planet-card-holo')
     const places = [{ id: 'alpine', x: 400, y: 300, radius: 30, visible: true }]
     card.point('alpine')
     card.layout(places)
     expect(card.uncovered).toBe(1)
-    expect(holo.classList.contains('is-scanning')).toBe(false)
+    expect(card.fadingOut).toBe(0)
+    expect(card.element.classList.contains('is-dissolving')).toBe(false)
     card.point(undefined)
     card.layout(places)
     expect(card.uncovered).toBe(0)
-    expect(holo.classList.contains('is-scanning')).toBe(false)
+    expect(card.fadingOut).toBe(0)
+    expect(card.element.classList.contains('is-dissolving')).toBe(false)
   })
 })

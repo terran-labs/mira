@@ -10,12 +10,12 @@
  *
  * A tail on the card's edge points at its planet (issue #420), on whichever side the card stands.
  *
- * Motion: it follows its planet with no easing of its own and nothing slides. It appears and
- * goes by a fast simultaneous whole-card holographic dissolve (issues #420, #446, and #468;
- * cardDissolve and cardScan below, drawn by planet-tooltip.css): the entire card materializes or
- * dissolves uniformly in place with a holographic pixel shimmer, scan lines and sparks across the
- * whole card. Under reduced motion there is no dissolve: it is there or it is not. It is cut at
- * once when a descent begins.
+ * Motion: it follows minor orbital motion smoothly and nothing slides. It appears and goes by a
+ * calm, gentle opacity fade (cardDissolve and cardScan below, drawn by planet-tooltip.css).
+ * Switching planets, flipping card side, or jumping more than CROSSFADE_JUMP_PX runs a
+ * simultaneous two-slot crossfade: the outgoing card stays anchored in place and fades out while
+ * the new card fades in at its new anchor. Under reduced motion there is no fade: it is there or
+ * it is not. It is cut at once when a descent begins.
  * Everything is CSS and inline SVG: no image is requested.
  *
  * Held open by a finger (issue 444): a first tap on a planet holds its card open beside the
@@ -39,8 +39,10 @@ export const STRIP_TOP = 76, STRIP_BOTTOM = 184
 
 /** The tail: how far it stands out of the card's edge, and the least it keeps from a corner, px. */
 export const TAIL_SIZE = 9, TAIL_INSET = 22
-/** How long the card's simultaneous holographic dissolve takes to show it and take it away, ms. */
-export const CARD_DISSOLVE_IN_MS = 180, CARD_DISSOLVE_OUT_MS = 140
+/** How long the card's gentle opacity fade takes to show it and take it away, ms. */
+export const CARD_DISSOLVE_IN_MS = 200, CARD_DISSOLVE_OUT_MS = 180
+/** Single-step card displacement threshold (px) above which the card crossfades instead of jumping. */
+export const CROSSFADE_JUMP_PX = 48
 
 export type CardSide = 'left' | 'right' | 'above' | 'below'
 export type TailEdge = 'left' | 'right' | 'top' | 'bottom'
@@ -107,20 +109,16 @@ export function cardDissolve(wipe: number, show: boolean, elapsedMs: number, red
   return show ? Math.min(1, from + dt / CARD_DISSOLVE_IN_MS) : Math.max(0, from - dt / CARD_DISSOLVE_OUT_MS)
 }
 /**
- * The simultaneous whole-card holographic dissolve (issues #446 and #468): what the card looks
- * like at `wipe`. Nothing slides and nothing sweeps vertically: the entire card materializes or
- * dissolves at once with uniform holographic shimmer, scan lines and sparks.
- *  - `front`: whole-card materialize progress, 0 to 1, eased at both ends (smoothstep of `wipe`);
- *  - `glow`: whole-card holographic shimmer and sparks brightness: nothing at rest at either end,
- *    most half way;
- *  - `lines`: how strongly the scan lines show across the whole card: most as it begins to form,
- *    gone as it settles.
+ * Gentle opacity fade envelope at `wipe` (0 hidden to 1 settled).
+ *  - `front`: smoothstep opacity progress, 0 to 1, eased softly at both ends;
+ *  - `glow`: symmetric mid-transition bell (4 * w * (1 - w)), kept for callers/tests;
+ *  - `lines`: decaying curve during transition, kept for callers/tests.
  */
 export function cardScan(wipe: number): { front: number; glow: number; lines: number } {
   const w = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0))
   return { front: w * w * (3 - 2 * w), glow: 4 * w * (1 - w), lines: w > 0 && w < 1 ? 1 - w * w : 0 }
 }
-/** The holographic shimmer's brightness at `wipe`: nothing at rest at either end, most half way. */
+/** Symmetric mid-transition bell at `wipe`: nothing at rest at either end, most half way. */
 export const cardScanGlow = (wipe: number): number => { const w = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0)); return 4 * w * (1 - w) }
 
 export interface CardPlace { x: number; y: number; radius: number; visible: boolean; /** Half the width of the planet's own caption, px: the card starts clear of it. */ caption?: number }
@@ -233,19 +231,38 @@ export interface PlanetTooltipOptions {
   onCardRect?(rect: Rect | undefined): void
 }
 
+interface CardSlot {
+  readonly el: HTMLElement
+  readonly name: HTMLElement
+  readonly type: HTMLElement
+  readonly history: HTMLElement
+  readonly facts: HTMLElement
+  readonly enter: HTMLButtonElement
+}
+
+const CARD_MARKUP = '<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter this world</button>'
+
 export class PlanetTooltip {
   readonly element: HTMLElement
-  private readonly name: HTMLElement
-  private readonly type: HTMLElement
-  private readonly history: HTMLElement
-  private readonly facts: HTMLElement
-  private readonly enter: HTMLButtonElement
-  private readonly holo: HTMLElement
+  readonly retiringElement: HTMLElement
+  private readonly active: CardSlot
+  private readonly retiring: CardSlot
   /** The card is held open by a finger's tap: beside its planet, with the button. */
   private held = false
   private pointed: string | undefined
-  private card: PlanetCard | undefined
-  private cardTitle: string | undefined
+  private pendingCard: PlanetCard | undefined
+  private pendingTitle: string | undefined
+  private renderedWorld: string | undefined
+  private renderedCard: PlanetCard | undefined
+  private renderedTitle: string | undefined
+  private renderedSide: CardSide | undefined
+  private renderedTail: TailEdge | 'none' = 'none'
+  private renderedTailOffset = 0
+  private renderedTailBorder = ''
+  private renderedX = NaN
+  private renderedY = NaN
+  private renderedHeld = false
+  private renderedStrip = false
   private shown = false
   private shownWorld: string | undefined
   private box = { width: 0, height: 0 }
@@ -253,35 +270,41 @@ export class PlanetTooltip {
   private readonly at: CardPlace = { x: 0, y: 0, radius: 0, visible: true, caption: 0 }
 
   constructor(private readonly host: HTMLElement, private readonly options: PlanetTooltipOptions) {
-    const el = this.element = document.createElement('aside')
-    el.className = 'planet-card'
-    el.setAttribute('role', 'tooltip')
-    el.setAttribute('aria-hidden', 'true')
-    el.innerHTML = '<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter this world</button>'
-    this.name = el.querySelector('.pc-name')!
-    this.type = el.querySelector('.pc-type')!
-    this.history = el.querySelector('.pc-history')!
-    this.facts = el.querySelector('.pc-facts')!
-    this.enter = el.querySelector('.pc-enter')!
-    this.enter.addEventListener('click', event => {
+    this.active = this.makeSlot(false)
+    this.element = this.active.el
+    this.active.enter.addEventListener('click', event => {
       event.stopPropagation()
       if (this.held && this.pointed !== undefined) this.options.onEnter?.(this.pointed)
     })
-    host.append(el)
-    // The scan's light: the seam and its sparks, drawn outside the card's own cut so the cut cannot hide them.
-    const holo = this.holo = document.createElement('div')
-    holo.className = 'planet-card-holo'
-    holo.setAttribute('aria-hidden', 'true')
-    holo.innerHTML = '<span class="pch-seam"></span><span class="pch-sparks"></span>'
-    host.append(holo)
+    host.append(this.element)
+    // Dedicated outgoing slot for simultaneous two-slot crossfade on planet switch, side flip or jump.
+    this.retiring = this.makeSlot(true)
+    this.retiringElement = this.retiring.el
+    host.append(this.retiringElement)
     const query = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined
     this.reduced = options.reducedMotion ?? (() => !!query?.matches)
     this.clock = options.now ?? (() => performance.now())
   }
+  private makeSlot(retiring: boolean): CardSlot {
+    const el = document.createElement('aside')
+    el.className = retiring ? 'planet-card is-retiring' : 'planet-card'
+    el.setAttribute('role', 'tooltip')
+    el.setAttribute('aria-hidden', 'true')
+    el.innerHTML = CARD_MARKUP
+    return {
+      el,
+      name: el.querySelector('.pc-name')!,
+      type: el.querySelector('.pc-type')!,
+      history: el.querySelector('.pc-history')!,
+      facts: el.querySelector('.pc-facts')!,
+      enter: el.querySelector('.pc-enter')!,
+    }
+  }
   private readonly reduced: () => boolean
   private readonly clock: () => number
-  /** The dissolve: how much of the card is uncovered, and when it was last stepped. */
+  /** Fade progress for active and outgoing slots, 0 hidden to 1 settled, and last clock timestamp. */
   private wipe = 0
+  private retiringWipe = 0
   private steppedAt = NaN
 
   /** The world under the pointer (Galaxy's onPoint), or undefined when there is none. */
@@ -290,13 +313,10 @@ export class PlanetTooltip {
     this.pointed = worldId
     const card = worldId === undefined ? undefined : planetCardById(this.options.recipeOf(worldId))
     const title = card && worldId !== undefined ? this.options.nameOf?.(worldId)?.trim() || undefined : undefined
-    if (card && (card !== this.card || title !== this.cardTitle)) {
-      this.write(card, title)
-      this.cardTitle = title
-    }
+    this.pendingCard = card
+    this.pendingTitle = title
     if (!card) this.show(false, false)
     this.caption = card && worldId !== undefined ? this.options.captionHalf?.(worldId) ?? 0 : 0
-    this.card = card ?? this.card
     this.live = !!card
   }
   /** A card is written for the world now pointed at. */
@@ -317,47 +337,105 @@ export class PlanetTooltip {
   /** Half the pointed world's caption width, read once when it is pointed at. */
   private caption = 0
 
-  /** Each frame (Galaxy's onLayout): follow the planet, or go. `chosen` is set once a world has been picked. */
+  /** Snapshot the currently visible active card into the retiring slot so it fades out anchored in place. */
+  private retireActive(): void {
+    if (!this.renderedCard || this.wipe <= 0) return
+    this.writeSlot(this.retiring, this.renderedCard, this.renderedTitle)
+    this.retiring.el.style.transform = this.element.style.transform
+    this.retiring.el.dataset.side = this.renderedSide ?? ''
+    this.retiring.el.dataset.tail = this.renderedTail
+    this.retiring.el.style.setProperty('--pc-tail', `${Math.round(this.renderedTailOffset)}px`)
+    if (this.renderedTailBorder) this.retiring.el.style.setProperty('--pc-tail-border', this.renderedTailBorder)
+    this.retiring.el.classList.toggle('is-pinned', this.renderedHeld)
+    this.retiring.el.classList.toggle('is-strip', this.renderedStrip)
+    this.retiring.el.classList.toggle('is-cut', false)
+    this.retiringWipe = this.wipe
+    this.applyFade(this.retiring.el, this.retiringWipe)
+    this.wipe = 0
+    this.applyFade(this.element, 0)
+  }
+
+  private applyFade(el: HTMLElement, w: number): void {
+    const scan = cardScan(w)
+    el.style.setProperty('--pc-wipe', w.toFixed(4))
+    el.style.setProperty('--pc-front', scan.front.toFixed(4))
+    el.classList.toggle('is-drawn', w > 0)
+    el.classList.toggle('is-dissolving', w > 0 && w < 1)
+  }
+
+  /** Each frame (Galaxy's onLayout): follow the planet, crossfade on switch/flip/jump, or fade out. */
   layout(places: readonly (CardPlace & { id: string })[], chosen?: unknown): void {
     const descending = this.options.descending() || (chosen !== undefined && chosen !== null && chosen !== -1)
     let place: (CardPlace & { id: string }) | undefined
     if (this.live && this.pointed !== undefined) for (const p of places) if (p.id === this.pointed) { place = p; break }
     const on = planetCardShown({ enabled: this.options.enabled(), hasCard: this.live, descending, place })
-    // Going: it stays where it last stood while the sweep takes it away. Nothing moves.
-    if (!on || !place) { this.cover(false); this.reportCardRect(undefined); this.show(false, descending); return }
-    // Held open by a tap: the full card beside its planet, with its tail and the button. Under a finger
-    // that is still down: the strip, far from the finger. The two are different sizes: measure again.
+    // Going: stay anchored where it last stood while gently fading out. Nothing moves.
+    if (!on || !place || !this.pendingCard) { this.cover(false); this.reportCardRect(undefined); this.show(false, descending); return }
+
     const held = this.options.pinned?.() === this.pointed
     const coarse = this.options.coarse() && !held
-    if (held !== this.held) { this.held = held; this.element.classList.toggle('is-pinned', held); this.enter.tabIndex = held ? 0 : -1; this.measured = false }
+    const switchingWorld = this.renderedWorld !== undefined && this.pointed !== this.renderedWorld
+    let crossfaded = false
+    if (this.wipe > 0 && !this.reduced() && switchingWorld) {
+      this.retireActive()
+      crossfaded = true
+    }
+
+    if (this.pendingCard !== this.renderedCard || this.pendingTitle !== this.renderedTitle) {
+      this.writeSlot(this.active, this.pendingCard, this.pendingTitle)
+      this.renderedCard = this.pendingCard
+      this.renderedTitle = this.pendingTitle
+      this.measured = false
+    }
+    if (held !== this.held) { this.held = held; this.element.classList.toggle('is-pinned', held); this.active.enter.tabIndex = held ? 0 : -1; this.measured = false }
     if (coarse !== this.strip) { this.strip = coarse; this.measured = false }
     this.element.classList.toggle('is-strip', coarse)
     if (!this.measured) { this.box.width = this.element.offsetWidth; this.box.height = this.element.offsetHeight; this.measured = true }
+
     this.at.x = place.x; this.at.y = place.y; this.at.radius = place.radius; this.at.caption = this.caption
     const avoid = held ? this.options.avoid?.() : undefined
     const at = placePlanetCard(this.at, { width: this.host.clientWidth, height: this.host.clientHeight }, this.box, coarse, avoid)
+    const nextX = Math.round(at.x), nextY = Math.round(at.y)
+
+    if (!crossfaded && this.wipe > 0 && !this.reduced()) {
+      const sideFlipped = this.renderedSide !== undefined && at.side !== this.renderedSide
+      const modeChanged = this.renderedStrip !== coarse || this.renderedHeld !== held
+      const jumped = Number.isFinite(this.renderedX) && Math.hypot(nextX - this.renderedX, nextY - this.renderedY) > CROSSFADE_JUMP_PX
+      if (sideFlipped || modeChanged || jumped) {
+        this.retireActive()
+        crossfaded = true
+      }
+    }
+
     this.cover(held && cardCovers(at, this.box, avoid))
-    this.reportCardRect({ x: Math.round(at.x), y: Math.round(at.y), width: this.box.width, height: this.box.height })
-    // Placed at its anchor and nowhere else: the dissolve never moves it (issue 446).
-    this.element.style.transform = this.holo.style.transform = `translate3d(${Math.round(at.x)}px, ${Math.round(at.y)}px, 0)`
-    this.holo.style.width = `${this.box.width}px`; this.holo.style.height = `${this.box.height}px`
+    this.reportCardRect({ x: nextX, y: nextY, width: this.box.width, height: this.box.height })
+    this.element.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`
     this.element.dataset.side = at.side
     const tail = planetCardTail(this.at, at, this.box)
-    this.element.dataset.tail = coarse ? 'none' : tail.edge
+    const tailEdge: TailEdge | 'none' = coarse ? 'none' : tail.edge
+    this.element.dataset.tail = tailEdge
     this.element.style.setProperty('--pc-tail', `${Math.round(tail.offset)}px`)
-    if (!coarse && this.card) {
-      this.element.style.setProperty('--pc-tail-border', tailBorderColor(tail.edge, tail.offset, this.box, this.card.swatch[0], this.card.swatch[1]))
-    }
+    const tailBorder = !coarse ? tailBorderColor(tail.edge, tail.offset, this.box, this.pendingCard.swatch[0], this.pendingCard.swatch[1]) : ''
+    if (tailBorder) this.element.style.setProperty('--pc-tail-border', tailBorder)
+
+    this.renderedWorld = this.pointed
+    this.renderedSide = at.side
+    this.renderedTail = tailEdge
+    this.renderedTailOffset = tail.offset
+    this.renderedTailBorder = tailBorder
+    this.renderedX = nextX
+    this.renderedY = nextY
+    this.renderedHeld = held
+    this.renderedStrip = coarse
     this.show(true, false)
   }
 
-  private write(card: PlanetCard, title: string | undefined): void {
-    this.holo.style.setProperty('--pc-land', hex(card.swatch[0])); this.holo.style.setProperty('--pc-sea', hex(card.swatch[1]))
+  private writeSlot(slot: CardSlot, card: PlanetCard, title: string | undefined): void {
     const hasProper = !!title && title.toLowerCase() !== card.name.toLowerCase()
-    this.name.textContent = hasProper ? title : card.name
-    this.type.textContent = hasProper ? card.name : ''
-    this.history.textContent = card.history
-    this.facts.replaceChildren(...card.facts.map(fact => {
+    slot.name.textContent = hasProper ? title : card.name
+    slot.type.textContent = hasProper ? card.name : ''
+    slot.history.textContent = card.history
+    slot.facts.replaceChildren(...card.facts.map(fact => {
       const row = document.createElement('div')
       row.className = 'pc-fact'
       row.dataset.fact = fact.key
@@ -367,10 +445,9 @@ export class PlanetTooltip {
       row.querySelector('small')!.textContent = fact.detail
       return row
     }))
-    this.element.style.setProperty('--pc-land', hex(card.swatch[0]))
-    this.element.style.setProperty('--pc-sea', hex(card.swatch[1]))
-    this.element.dataset.planet = card.id
-    this.measured = false
+    slot.el.style.setProperty('--pc-land', hex(card.swatch[0]))
+    slot.el.style.setProperty('--pc-sea', hex(card.swatch[1]))
+    slot.el.dataset.planet = card.id
   }
 
   private reportShown(worldId: string | undefined): void {
@@ -379,28 +456,25 @@ export class PlanetTooltip {
     this.options.onShown?.(worldId)
   }
 
-  /** `cut` drops it with no sweep: a descent has begun. Called every frame, so it also steps the dissolve. */
+  /** `cut` drops both slots immediately: a descent has begun. Called every frame to step both fades. */
   private show(on: boolean, cut: boolean): void {
+    const reduced = this.reduced()
     this.element.classList.toggle('is-cut', cut)
-    if (cut) this.holo.classList.toggle('is-scanning', false)
+    this.retiring.el.classList.toggle('is-cut', cut)
     const now = this.clock()
-    const next = cardDissolve(this.wipe, on, Number.isFinite(this.steppedAt) ? now - this.steppedAt : 0, this.reduced(), cut)
+    const dt = Number.isFinite(this.steppedAt) ? now - this.steppedAt : 0
     this.steppedAt = now
+    const next = cardDissolve(this.wipe, on, dt, reduced, cut)
     if (next !== this.wipe) {
       this.wipe = next
-      this.element.style.setProperty('--pc-wipe', next.toFixed(4))
-      this.element.style.setProperty('--pc-scan', cardScanGlow(next).toFixed(3))
-      // Simultaneous whole-card holographic materialize/dissolve (issue #468): uniform across the card.
-      const scan = cardScan(next)
-      for (const el of [this.element, this.holo]) {
-        el.style.setProperty('--pc-front', scan.front.toFixed(4))
-        el.style.setProperty('--pc-glow', scan.glow.toFixed(3))
-        el.style.setProperty('--pc-lines', scan.lines.toFixed(3))
+      this.applyFade(this.element, next)
+    }
+    if (this.retiringWipe > 0) {
+      const nextRetiring = cardDissolve(this.retiringWipe, false, dt, reduced, cut)
+      if (nextRetiring !== this.retiringWipe) {
+        this.retiringWipe = nextRetiring
+        this.applyFade(this.retiring.el, nextRetiring)
       }
-      this.holo.classList.toggle('is-scanning', next > 0 && next < 1)
-      // Drawn while any of it is visible; at rest (settled or gone) no dissolve filters remain.
-      this.element.classList.toggle('is-drawn', next > 0)
-      this.element.classList.toggle('is-dissolving', next > 0 && next < 1)
     }
     this.reportShown(on ? this.pointed : undefined)
     if (on === this.shown) return
@@ -410,10 +484,12 @@ export class PlanetTooltip {
     this.element.setAttribute('aria-hidden', on ? 'false' : 'true')
   }
 
-  /** The pointer is on a planet with a card and it is meant to be showing (it may still be sweeping in). */
+  /** The pointer is on a planet with a card and it is meant to be showing (it may still be fading in). */
   get visible(): boolean { return this.shown }
-  /** How much of the card the dissolve has uncovered now, 0 to 1. */
+  /** Active card fade progress, 0 hidden to 1 settled. */
   get uncovered(): number { return this.wipe }
+  /** Outgoing crossfade card fade progress, 0 hidden to 1 fading out. */
+  get fadingOut(): number { return this.retiringWipe }
 
-  dispose(): void { this.reportShown(undefined); this.reportCardRect(undefined); this.cover(false); this.element.remove(); this.holo.remove() }
+  dispose(): void { this.reportShown(undefined); this.reportCardRect(undefined); this.cover(false); this.element.remove(); this.retiringElement.remove() }
 }

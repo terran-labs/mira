@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyPlanetCards } from '../../shared/previewParams'
 import {
-  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, FACT_ICONS, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
+  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, CROSSFADE_JUMP_PX, FACT_ICONS, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
 } from '../../src/ui/galaxy/PlanetTooltip'
 import { planetCardById } from '../../src/world/planetFacts'
 import { PLANETS } from '../../src/world/planets'
@@ -288,12 +288,18 @@ describe('the card in the lobby', () => {
     expect(alphaOf(tailBorderColor('bottom', box.width, box, volcanic.swatch[0], volcanic.swatch[1]))).toBeCloseTo(1, 3)
     expect(tailBorderColor('left', NaN, { width: NaN, height: NaN }, volcanic.swatch[0], volcanic.swatch[1])).toMatch(/^rgb\(\d+ \d+ \d+ \/ [01]\.\d{3}\)$/)
 
+    // Both tooltip stylesheets use calm opacity fades with zero snow-crash noise or scan-line overlays.
     expect(CARD_DISSOLVE_IN_MS).toBeLessThanOrEqual(220)
-    expect(CARD_DISSOLVE_OUT_MS).toBeLessThanOrEqual(180)
+    expect(CARD_DISSOLVE_OUT_MS).toBeLessThanOrEqual(200)
     const lobbyCss = readFileSync(new URL('../../src/ui/galaxy/planet-tooltip.css', import.meta.url), 'utf8')
     const skyCss = readFileSync(new URL('../../src/ui/sky-planet-tooltip.css', import.meta.url), 'utf8')
-    expect(lobbyCss).not.toContain('--pc-front-px')
-    expect(skyCss).not.toContain('--sky-scan-y')
+    for (const css of [lobbyCss, skyCss]) {
+      expect(css).not.toContain('feTurbulence')
+      expect(css).not.toContain('--pc-front-px')
+      expect(css).not.toContain('--sky-scan-y')
+      expect(css).not.toContain('pch-seam')
+      expect(css).not.toContain('pch-sparks')
+    }
     for (const edge of ['left', 'right', 'top', 'bottom']) {
       expect(lobbyCss).toContain(`.planet-card[data-tail='${edge}']::before`)
     }
@@ -419,5 +425,92 @@ describe('the card in the lobby', () => {
     expect(shellTs).toContain("chip.classList.toggle('is-card-open'")
     expect(shellTs).toContain("this.element.classList.toggle('card-over-version'")
     expect(shellTs).not.toContain('captionHalf:')
+  })
+
+  it('simultaneously crossfades on planet switch, side flip, or large jump, while tracking minor motion smoothly', () => {
+    const dom = fakeDom()
+    vi.stubGlobal('document', { createElement: dom.createElement })
+    const state = { now: 1000, descending: false, reduced: false }
+    const names: Record<string, string> = { desert: 'Moririon Prime', archipelago: 'Ulveneth' }
+    const card = new PlanetTooltip(dom.host, {
+      enabled: () => true,
+      recipeOf: id => id,
+      nameOf: id => names[id],
+      descending: () => state.descending,
+      coarse: () => false,
+      reducedMotion: () => state.reduced,
+      now: () => state.now,
+    })
+    const two = [
+      { id: 'desert', x: 420, y: 420, radius: 24, visible: true },
+      { id: 'archipelago', x: 1020, y: 420, radius: 24, visible: true },
+    ]
+    // Fade Desert fully in.
+    card.point('desert'); card.layout(two)
+    state.now += CARD_DISSOLVE_IN_MS; card.layout(two)
+    expect(card.uncovered).toBe(1)
+    expect(card.fadingOut).toBe(0)
+    const desertTransform = card.element.style.transform
+    expect(card.element.dataset.side).toBe('left')
+
+    // Minor orbital tracking (<= CROSSFADE_JUMP_PX, same planet, same side) stays smooth without crossfading.
+    const drifted = [
+      { id: 'desert', x: 428, y: 424, radius: 24, visible: true },
+      two[1],
+    ]
+    state.now += 16; card.layout(drifted)
+    expect(card.uncovered).toBe(1)
+    expect(card.fadingOut).toBe(0)
+    const desertDriftedTransform = card.element.style.transform
+    expect(desertDriftedTransform).not.toBe(desertTransform)
+
+    // Switch directly to Archipelago: Desert stays anchored in retiringElement fading OUT while Ulveneth fades IN.
+    card.point('archipelago')
+    state.now += 60; card.layout(drifted)
+    expect(card.uncovered).toBeGreaterThan(0)
+    expect(card.uncovered).toBeLessThan(1)
+    expect(card.fadingOut).toBeGreaterThan(0)
+    expect(card.fadingOut).toBeLessThan(1)
+    expect(card.retiringElement.style.transform).toBe(desertDriftedTransform)
+    expect(card.retiringElement.dataset.planet).toBe('desert')
+    expect(card.retiringElement.classList.contains('is-drawn')).toBe(true)
+    expect(card.element.dataset.planet).toBe('archipelago')
+    expect(card.element.style.transform).not.toBe(desertDriftedTransform)
+
+    // Stepping forward finishes both fades cleanly.
+    state.now += CARD_DISSOLVE_IN_MS; card.layout(drifted)
+    expect(card.uncovered).toBe(1)
+    expect(card.fadingOut).toBe(0)
+    expect(card.retiringElement.classList.contains('is-drawn')).toBe(false)
+
+    // Side flip on the same planet (right -> left) also crossfades instead of teleporting.
+    const archBefore = card.element.style.transform
+    expect(card.element.dataset.side).toBe('right')
+    const flipped = [two[0], { id: 'archipelago', x: 1390, y: 420, radius: 24, visible: true }]
+    state.now += 50; card.layout(flipped)
+    expect(card.element.dataset.side).toBe('left')
+    expect(card.retiringElement.style.transform).toBe(archBefore)
+    expect(card.retiringElement.dataset.side).toBe('right')
+    expect(card.fadingOut).toBeGreaterThan(0)
+    expect(card.uncovered).toBeGreaterThan(0)
+    expect(card.uncovered).toBeLessThan(1)
+
+    // Finish fade, then test large same-side jump (> CROSSFADE_JUMP_PX).
+    state.now += CARD_DISSOLVE_IN_MS; card.layout(flipped)
+    expect(card.uncovered).toBe(1)
+    const beforeJump = card.element.style.transform
+    const jumped = [two[0], { id: 'archipelago', x: 1390, y: 420 + CROSSFADE_JUMP_PX + 24, radius: 24, visible: true }]
+    state.now += 50; card.layout(jumped)
+    expect(card.retiringElement.style.transform).toBe(beforeJump)
+    expect(card.fadingOut).toBeGreaterThan(0)
+    expect(card.uncovered).toBeGreaterThan(0)
+    expect(card.uncovered).toBeLessThan(1)
+
+    // Descent immediately cuts both active and retiring slots.
+    state.descending = true
+    state.now += 16; card.layout(jumped)
+    expect(card.uncovered).toBe(0)
+    expect(card.fadingOut).toBe(0)
+    expect(card.retiringElement.classList.contains('is-drawn')).toBe(false)
   })
 })

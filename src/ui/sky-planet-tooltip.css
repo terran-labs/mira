@@ -1,6 +1,3 @@
-@property --sky-wipe {
-  syntax: '<number>'; inherits: true; initial-value: 0;
-}
 .mira-shell .sky-planet-tooltip.wi-glass {
   position: fixed; inset: 0 auto auto 0; z-index: 12; pointer-events: none;
   width: min(224px, calc(100vw - 24px)); box-sizing: border-box;
@@ -8,31 +5,16 @@
   font: 400 12px/1.35 'Barlow', system-ui, sans-serif;
 }
 .sky-planet-tooltip {
-  /* Simultaneous whole-card holographic dissolve (issue #468): whole card fades cleanly in place
-     while ::after pulses holographic scan lines and fractal noise uniformly across the card at
-     mid-transition (4 * w * (1 - w)), settling to zero at rest. */
-  --sky-holo-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='224' height='140' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.18 0.24' numOctaves='2' seed='8'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3.0 0 0 0 -1.2'/%3E%3C/filter%3E%3C/defs%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  --sky-wipe: 0;
+  /* Calm, gentle opacity fade in place: zero noise static, zero slide. */
   opacity: 0; visibility: hidden;
-  transition: --sky-wipe 140ms ease-in, opacity 140ms ease-in, visibility 0s 140ms;
+  transition: opacity 180ms ease-in-out, visibility 0s 180ms;
 }
 .sky-planet-tooltip.is-visible {
-  --sky-wipe: 1; opacity: .91; visibility: visible;
-  transition: --sky-wipe 180ms ease-out, opacity 180ms ease-out, visibility 0s;
+  opacity: .91; visibility: visible;
+  transition: opacity 200ms ease-out, visibility 0s;
 }
 @starting-style {
-  .sky-planet-tooltip.is-visible { --sky-wipe: 0; opacity: 0; }
-}
-.sky-planet-tooltip::after {
-  content: ''; position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen;
-  background:
-    repeating-linear-gradient(to bottom, rgb(140 238 252 / .48) 0 1px, transparent 1px 3px),
-    linear-gradient(135deg, rgb(102 231 250 / .55), rgb(237 255 255 / .7) 50%, rgb(102 231 250 / .45));
-  -webkit-mask-image: var(--sky-holo-noise);
-  mask-image: var(--sky-holo-noise);
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-  opacity: calc(4 * var(--sky-wipe) * (1 - var(--sky-wipe)) * .72);
+  .sky-planet-tooltip.is-visible { opacity: 0; }
 }
 .sky-planet-tooltip[hidden] { display: none; }
 .sky-planet-role { display: flex; align-items: center; gap: 5px; margin-bottom: 2px; font-size: 9px; text-transform: uppercase; letter-spacing: .09em; }
@@ -44,6 +26,5 @@
 .sky-planet-tooltip dd { margin: 0; text-align: right; }
 @media (prefers-reduced-motion: reduce) {
   .sky-planet-tooltip.wi-glass { transition: none; }
-  .sky-planet-tooltip::after { display: none; }
-  @starting-style { .sky-planet-tooltip.is-visible { --sky-wipe: 1; opacity: .91; } }
+  @starting-style { .sky-planet-tooltip.is-visible { opacity: .91; } }
 }
