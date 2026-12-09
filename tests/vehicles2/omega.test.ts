@@ -423,8 +423,23 @@ describe('the Omega\'s looks', () => {
     expect(gears()).toEqual([`omega-${v.build.gear}`])
     let during: string[] = []
     v.drawCoveredGear(() => { during = gears() })
-    expect(during).toEqual(['omega-offroad', 'omega-road', 'omega-tracks'])
+    // Every build a player can pick; the lab-only Tracks (#482) only where it is the build.
+    expect(during).toEqual(v.build.labOnly ? ['omega-offroad', 'omega-road', 'omega-tracks'] : ['omega-offroad', 'omega-road'])
     expect(gears()).toEqual([`omega-${v.build.gear}`])
+  })
+
+  it('warms the lab-only tracks too on a Solar Laboratory visit', () => {
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'location')
+    Object.defineProperty(globalThis, 'location', { value: { search: '?forge=omega' }, configurable: true })
+    try {
+      const { v } = truck(0)
+      let during: string[] = []
+      v.drawCoveredGear(() => { const out = new Set<string>(); v.object.traverse(o => { if (['omega-road', 'omega-offroad', 'omega-tracks'].includes(o.name) && o.visible) out.add(o.name) }); during = [...out].sort() })
+      expect(during).toEqual(['omega-offroad', 'omega-road', 'omega-tracks'])
+    } finally {
+      if (had) Object.defineProperty(globalThis, 'location', had)
+      else delete (globalThis as { location?: unknown }).location
+    }
   })
 })
 

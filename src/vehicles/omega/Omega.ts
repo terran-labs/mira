@@ -120,6 +120,11 @@ const NOSE = new THREE.Vector3(), HITCH = new THREE.Vector3()
 const STEER: OmegaSteer = { front: 0, rear: 0, same: 0 }
 const LIMITS: OmegaSteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, grip: 0 }
 
+/** True on a Solar Laboratory visit (`?forge=`), where the lab-only builds are offered. */
+function solarLaboratoryVisit(): boolean {
+  try { return typeof location !== 'undefined' && new URLSearchParams(location.search).has('forge') } catch { return false }
+}
+
 export class Omega extends Vehicle {
   readonly kind = OMEGA_KIND
   readonly subLavaCamera = true
@@ -241,8 +246,14 @@ export class Omega extends Vehicle {
     this.object.add(this.craft.object)
     this.gear = new OmegaWheels(build.gear, n)
     this.object.add(this.gear.object)
+    // A spare of each other running gear, hidden, for the covered warm-up (drawCoveredGear): after
+    // it, changing build compiles nothing. Not for a gear only lab builds use (Tracks, #482) outside
+    // the Solar Laboratory: no one can drive it there, and its 70 KB track shader was compiled on
+    // every cold entry for nothing.
+    const lab = build.labOnly === true || solarLaboratoryVisit()
     for (const other of OMEGA_BUILDS) {
       if (other.gear === build.gear || this.spares.some(spare => spare.gear === other.gear)) continue
+      if (!lab && !OMEGA_BUILDS.some(b => b.gear === other.gear && !b.labOnly)) continue
       const spare = new OmegaWheels(other.gear, 1)
       spare.object.visible = false
       this.spares.push(spare)
