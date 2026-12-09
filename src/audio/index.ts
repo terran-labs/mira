@@ -13,6 +13,20 @@ import type { System } from '../core/Game'
 import { params, worldGravity, worldSeed } from '../../shared/params'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { synthCue, type Cue, type CueOptions } from './Cues'
+/** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
+const ENTRY_BAND=.3
+/**
+ * How loud a vehicle's entry splash is (issue 498): heavier and faster is louder. By the square
+ * root of its mass against the buggy's (30) and its impact speed (all of its falling speed and part
+ * of its speed along the water), bounded.
+ */
+export function entryLevel(mass:number,vel:{x:number;y:number;z:number}):number{
+  const m=Number.isFinite(mass)&&mass>0?mass:30
+  const size=Math.max(.7,Math.min(2.2,Math.sqrt(m/30)*.6+.4))
+  const vy=Math.min(0,Number.isFinite(vel.y)?vel.y:0),h2=(Number.isFinite(vel.x)?vel.x*vel.x:0)+(Number.isFinite(vel.z)?vel.z*vel.z:0)
+  const impact=Math.sqrt(vy*vy+.2025*h2)
+  return Math.max(.3,Math.min(1.8,size*(.45+impact*.06)))
+}
 /** Seconds clear of the water before a skip's touchdown splashes again. */
 const SKIP_SPLASH_GAP=.15
 /**
@@ -905,8 +919,10 @@ export class GameAudio implements System {
     // Check liquidKindAt first so dry ground skips liquidHeightAt wave evaluation and avoids a second kind query.
     const rawKind=this.terrain?.liquidKindAt?.(p.x,p.z)??null
     const liquid=rawKind?(this.terrain?.liquidHeightAt?.(p.x,p.z)??-Infinity):-Infinity
-    // A thick gloop going into lava, a splash going into a sea, lake or river.
-    const liquidKind=rawKind&&p.y<liquid+1?rawKind:null
+    // A thick gloop going into lava, a splash going into a sea, lake or river: when the vehicle's
+    // own bottom (where its origin rests above what carries it, Vehicle.restHeight) reaches the
+    // surface, whatever its height (issue 498).
+    const liquidKind=rawKind&&p.y-Math.max(0,v.restHeight?.()??0)<liquid+ENTRY_BAND?rawKind:null
     const previous=this.events.get(v)
     if(this.enabled&&!v.zorbed&&previous){
       if(previous.wings!==v.wingsOpen)this.cue(v.wingsOpen?'deploy':'retract',p,undefined,v!==this.local)
@@ -923,7 +939,7 @@ export class GameAudio implements System {
         }
       }
       const entered=liquidKind&&!previous.liquid
-      if(entered)this.cue(liquidKind==='lava'?'lava':'splash',p)
+      if(entered)this.cue(liquidKind==='lava'?'lava':'splash',p,{level:entryLevel(v.mass,knownVel??v.body.linvel())})
       // A skip touching down (src/vehicles/skip.ts): planing again after a moment clear of the
       // water, which the entry above misses when the hop never rose a metre. As loud as the hit.
       // A tyred hull splashes at each tyre instead (wheelSplashes).

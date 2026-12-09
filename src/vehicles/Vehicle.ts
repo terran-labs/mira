@@ -64,6 +64,29 @@ export interface WheelEffect {
   width?: number
 }
 
+/**
+ * One wheel (or track pod) as the liquid effects see it (issue 498): where its hub is in the body's
+ * frame, how big it is and how fast its rim runs. Water and lava effects (WaterEffects.ts, spray,
+ * ripples, wet sheen, liquid audio) read every vehicle's wheels through this alone, never by the
+ * vehicle's kind, so a new vehicle splashes and sprays by its own real wheels.
+ */
+export interface WaterWheel {
+  /** Hub, metres, in the body's frame (x right, y up, z back; forward is -z). */
+  x: number
+  y: number
+  z: number
+  /** Radius to the tread, metres (for a track pod, hub to the bottom of the belt). */
+  radius: number
+  /** Tread width, metres. */
+  width: number
+  /** The rim's speed, m/s, positive turning the way that drives the vehicle forward. */
+  rimSpeed: number
+}
+export function createWaterWheels(count: number): WaterWheel[] {
+  return Array.from({ length: count }, () => ({ x: 0, y: 0, z: 0, radius: 0.5, width: 0.5, rimSpeed: 0 }))
+}
+const NO_WATER_WHEELS: readonly WaterWheel[] = []
+
 export function createWheelEffects(count = 4): WheelEffect[] {
   return Array.from({ length: count }, () => ({
     grounded: false, point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), slip: 0,
@@ -121,7 +144,28 @@ export type VehicleHidden = typeof VehicleHidden[keyof typeof VehicleHidden]
 
 export abstract class Vehicle implements System {
   private readonly surfaceResponse: VehicleSurfaceResponse
-  protected sampleWetFootprint(_response: VehicleSurfaceResponse): void {}
+  /**
+   * Where the vehicle meets water, for its wet sheen (wetBounce.ts): the bottom of every wheel it
+   * reports (getWaterWheels) and the bottom of its body where it rests. Generic, so every vehicle
+   * reads wet after water whatever its wheels; one that touches water elsewhere adds samples.
+   */
+  protected sampleWetFootprint(response: VehicleSurfaceResponse): void {
+    const wheels = this.getWaterWheels()
+    for (let i = 0; i < wheels.length; i++) { const w = wheels[i]; response.sample(w.x, w.y, w.z, w.radius) }
+    // Where it rests on what carries it, with a hand's reach: a cushion's skirt rides in its own spray.
+    response.sample(0, -this.restHeight(), 0, 0.25)
+  }
+  /**
+   * Every wheel or track pod the vehicle stands on (issue 498, `WaterWheel`), in a persistent array
+   * updated in place: no allocation. A vehicle with no wheels (a jet, a hovercraft) returns none.
+   * Never a fixed count: a six-wheeled build reports six.
+   */
+  getWaterWheels(): readonly WaterWheel[] { return NO_WATER_WHEELS }
+  /**
+   * Air the vehicle presses on a liquid without touching it, for the liquid effects: a cushion
+   * (a hovercraft's) or a downwash (a jet's). Null for a vehicle that only touches it.
+   */
+  liquidAir(): 'cushion' | 'downwash' | null { return null }
   readonly object = new THREE.Group()
   /**
    * Why the vehicle is hidden (VehicleHidden bits); it is drawn only while none applies. Each

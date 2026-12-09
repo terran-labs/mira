@@ -213,6 +213,8 @@ export class Hovercraft extends Vehicle {
   override noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.10, -2.04) }
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.25, 2.05) }
   readonly kind = 'hovercraft' as const
+  /** Liquid effects (issue 498): its cushion works the water under it. */
+  override liquidAir(): 'cushion' | 'downwash' | null { return 'cushion' }
   readonly camOffset = 2
   readonly ridePosition = new THREE.Object3D()
   private readonly study: GameHover
@@ -281,7 +283,8 @@ export class Hovercraft extends Vehicle {
   }
 
   protected override sampleWetFootprint(response: VehicleSurfaceResponse) {
-    for (const pad of this.pads) response.sample(pad.x, pad.y, pad.z)
+    // Each pad's skirt rides in the spray its cushion throws up: wet within a metre of the water (issue 498).
+    for (const pad of this.pads) response.sample(pad.x, pad.y, pad.z, 1)
     const bounds = this.study.bounds
     response.sample(0, bounds.min.y, 0)
     response.sample(0, bounds.max.y, 0)

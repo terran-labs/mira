@@ -48,6 +48,13 @@ In practice:
   update and verify its front/rear/ride cameras, front grapple nose tip (`noseLocal`), rear
   tow-hitch receiver (`towHitchLocal`), weapon and thruster ports, lamps, wheel/track hubs and
   cockpit water cutouts in the same change.
+- **Vehicle liquid interactions are generic (9 December 2026, `#498`):** never gate splashes,
+  tyre spray, wakes, ripples, wet sheen or liquid audio on vehicle kind names or a fixed wheel
+  count. Derive them from the vehicle's wheel contract (`Vehicle.getWaterWheels`, every wheel or
+  track pod it has), its collider bounds, mass, beam and wet footprint, and its `liquidAir` for a
+  cushion or downwash. A new vehicle implements `getWaterWheels` and gets every water and lava
+  effect. Held by `tests/water/vehicle-water-fx.test.ts`, which covers every registered vehicle and
+  configuration on its own.
 
 Worked examples: the terrain and its roads, the sky and its scattering, vehicle engine
 voices (`src/audio/`), the lobby starfield and nebula (`src/ui/Starfield.ts`), the Mira
@@ -246,6 +253,25 @@ Apply these rules to every existing and future panel, sheet, dialog, or inspecto
 - Correct your own earlier statement as soon as you find it was wrong.
 - Any issue, comment or pull request body an agent writes begins with the line
   `(AI Generated)`. Release notes and release descriptions do not.
+
+**Weekly executive progress update.** Set by the owner on 9 December 2026.
+
+- It runs every Wednesday at 8:00 AM PST and covers the exact seven day window, written as
+  "Wednesday, <Month> <Day>, 8:00 AM PST to Wednesday, <Month> <Day>, 8:00 AM PST". It is written
+  for sharing with the owner's CTOx peer community, at about 450 to 500 words (the half-length
+  executive format).
+- Its structure, in this order:
+  1. An accessible opening paragraph for executives: shipping pace, marquee features and
+     performance breakthroughs.
+  2. Performance, memory and build size gains as a single paragraph, with verified device and
+     date measurements.
+  3. A compact audited scorecard table counted directly from authoritative local sources
+     (`betas.tsv`, `history.tsv`, git `main`, the unit test suite, and the local Vorteo owner
+     evidence and answered Open Question cards). No daily breakdown table.
+  4. Concise grouped feature highlights that keep public beta and production apart from
+     admin-only work in progress.
+- It never includes a "Verification Gaps" section, and uses no em dashes, en dashes or double
+  hyphens.
 
 ## Coordinator triage, delegation, and global Question Cards
 

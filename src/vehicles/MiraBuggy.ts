@@ -31,7 +31,7 @@ import { gripAt } from './surfaceGrip'
 import type { BuggySkin } from './skins/BuggySkin'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
-import { Vehicle, type WheelEffect, createWheelEffects } from './Vehicle'
+import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from './Vehicle'
 import { RayCaster } from './rayCast'
 import { zorbMorph } from './zorb'
 
@@ -547,6 +547,7 @@ export class MiraBuggy extends Vehicle {
     this.firstFront = Math.max(0, this.wheels.findIndex(w => w.front))
     this.firstRear = Math.max(0, this.wheels.findIndex(w => !w.front))
     this.hitDistance = this.wheels.map(() => -1)
+    this.waterWheels = createWaterWheels(this.wheels.length)
     this.hitCompress = this.wheels.map(() => 0)
     this.suspForce = this.wheels.map(() => 0)
     this.hitVelocity = this.wheels.map(() => new THREE.Vector3())
@@ -2001,16 +2002,29 @@ export class MiraBuggy extends Vehicle {
     return d
   }
 
+  /** Vehicle.getWaterWheels: every wheel of this build (four or six), updated in place (issue 498). */
+  private readonly waterWheels: WaterWheel[]
+  override getWaterWheels(): readonly WaterWheel[] {
+    const radius = this.wheelRadius, width = 2 * TYRE_HALF_WIDTH * (1 + (this.tyreSize - 1) * TYRE_WIDTH_RATE)
+    for (let i = 0; i < this.wheels.length; i++) {
+      const wheel = this.wheels[i], w = this.waterWheels[i], hit = this.hitDistance[i]
+      w.x = wheel.side * this.hubX
+      w.z = -wheel.axle * this.hubZ
+      // The hub hangs from its ray's origin by the ray's hit less a radius (at full droop when nothing is under it).
+      w.y = this.chassis.wheel.y - (hit === -1 ? this.suspensionRange : hit - radius)
+      w.radius = radius; w.width = width; w.rimSpeed = this.motorSpeed
+    }
+    return this.waterWheels
+  }
+
   protected override sampleWetFootprint(response: VehicleSurfaceResponse) {
     const q = this.object.quaternion
     const axleY = Math.min(1, Math.abs(2 * (q.x * q.y + q.w * q.z)))
     const radius = TYRE_VISUAL_RADIUS * this.tyreSize
     const reach = radius * Math.sqrt(1 - axleY * axleY) + TYRE_HALF_WIDTH * (1 + (this.tyreSize - 1) * TYRE_WIDTH_RATE) * axleY
-    for (let i = 0; i < 4; i++) {
-      const hit = this.hitDistance[i]
-      const y = WHEEL_POS.y - (hit === -1 ? this.suspensionRange : hit - radius)
-      response.sample(this.hubX * (i % 2 ? 1 : -1), y, this.hubZ * (i < 2 ? -1 : 1), reach)
-    }
+    // Every wheel of the build, the middle axle of a six-wheeler included.
+    const wheels = this.getWaterWheels()
+    for (let i = 0; i < wheels.length; i++) { const w = wheels[i]; response.sample(w.x, w.y, w.z, reach) }
     response.sample(0, SKID_CENTER.y - SKID_HALF.y, SKID_CENTER.z)
     if (q.x * q.x + q.z * q.z > .5) response.sample(0, roofPeak, 0)
   }

@@ -507,7 +507,7 @@ export class SpraySim {
    * the share of its bottom metre under water). `shape` says what touches the water. Returns
    * true when this call detected an entry splash.
    */
-  vehicle(id: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, submerged: number, dt: number, scale = 1, shape: WakeShape = HULL_SHAPE, touchdown = false): boolean {
+  vehicle(id: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, submerged: number, dt: number, scale = 1, shape: WakeShape = HULL_SHAPE, touchdown = false, crossing?: boolean): boolean {
     if (!Number.isFinite(x + y + z + vx + vy + vz)) return false
     dt = Math.max(0, Math.min(.1, Number.isFinite(dt) ? dt : 0))
     scale = Math.max(.25, Math.min(3, scale))
@@ -533,7 +533,13 @@ export class SpraySim {
     // In: its bottom clear of the water a moment ago and in it now.
     const wasClear = !depthKnown || (this.time - s.clearAt < ENTRY_CLEAR && shape.under! + shape.height! >= 0)
     const landed = touchdown && vy < -touchdownFall(this.gravity) && this.time - s.enterAt > .15
-    const entering = !surfacing && !wholeUnder && (landed || wasClear) && (landed || (s.submerged < .1 && sub - s.submerged > .1 && (vy < -1.5 || (speed > 9 && vy < 1 && sub - s.submerged > .15))))
+    // `crossing`, when the caller knows it (WaterEffects, issue 498): the craft's real bottom went from
+    // clear of the surface to under it, by time and not by one frame's change in the wetted share, so
+    // the same entry splashes at any frame rate and for a tall hull driven gently down a beach. A dive
+    // fast enough to be wholly under by the next frame went in all the same: it splashes.
+    const entering = crossing !== undefined
+      ? !surfacing && (crossing || (landed && !wholeUnder))
+      : !surfacing && !wholeUnder && (landed || wasClear) && (landed || (s.submerged < .1 && sub - s.submerged > .1 && (vy < -1.5 || (speed > 9 && vy < 1 && sub - s.submerged > .15))))
     s.seen = this.time; s.speed = speed
     // A trail joins points laid while the ball stayed on the water; a skimming ball that lifts
     // for a moment (under SKIM_GAP) is still on it, a skip is not.
@@ -593,7 +599,7 @@ export class SpraySim {
     else this.off(s)
     // Size and weight: a tank throws a slab, a buggy a spray (computed only on entry/exit splashes).
     if (entering && landed) this.touchdowns++
-    if (entering) { s.enterAt = this.time; this.splash(x, y, z, vx, Math.min(vy, 0), vz, scale * sizeScale(shape), ball) }
+    if (entering) { s.enterAt = this.time; this.splash(x, y, z, vx, Math.min(vy, 0), vz, scale * sizeScale(shape), ball, shape.beam, crossing !== undefined) }
     // Coming out. Depth below the wholly-wet point is integrated from the vertical speed (the
     // caller gives the surface and the wetted fraction, not the hull's height): a ball is wholly
     // wet with its bottom metre under, a hull with its whole envelope under.
@@ -719,8 +725,16 @@ export class SpraySim {
     this.drop(x, y, z, vx, vy, vz, size, y, wisp ? 2 : 0, scale)
   }
 
-  private splash(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, ball = 0) {
+  /**
+   * `reach` is the craft's half beam: the crown, the column's base, the sheets and the foam ring
+   * start from the hole the craft makes, so a wide truck's splash is wider as well as heavier
+   * (issue 498). `priority`: a vehicle's entry takes the oldest droplets when the pool is full, so
+   * a big entry is whole however much spray is in the air.
+   */
+  private splash(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, ball = 0, reach = REF_BEAM, priority = false) {
     this.entries++
+    const wide = ball ? 1 : Math.max(1, Math.min(3, (Number.isFinite(reach) && reach > 0 ? reach : REF_BEAM) / REF_BEAM))
+    this.lastSplashScale = scale * wide
     const impact = SpraySim.impact(vx, vy, vz)
     const k = splashShape(impact)
     // Whatever the impact, a splash takes at most half the pool, shared out by the throttle.
@@ -733,16 +747,16 @@ export class SpraySim {
     const crown = Math.round(k.crown * share)
     for (let i = 0; i < crown; i++) {
       const a = i / crown * Math.PI * 2 + this.random() * .3, ca = Math.cos(a), sa = Math.sin(a)
-      const r = 1 + this.random() * .5, out = (.6 + this.random() * .8) * k.crownOut
-      this.drop(x + ca * r, y + .05, z + sa * r, ca * out, (.6 + this.random() * .6) * k.crownUp, sa * out, .05 + this.random() * .07, y, 0, scale)
+      const r = (1 + this.random() * .5) * wide, out = (.6 + this.random() * .8) * k.crownOut
+      this.drop(x + ca * r, y + .05, z + sa * r, ca * out, (.6 + this.random() * .6) * k.crownUp, sa * out, .05 + this.random() * .07, y, 0, scale, priority)
     }
     // Column: big drops fired straight up from the middle; speed for its height, so it rises
     // and falls back with a believable second or so of hang.
     const column = Math.round(k.column * share), jet = Math.sqrt(2 * GRAVITY * k.columnHeight)
     for (let i = 0; i < column; i++) {
       const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
-      const r = this.random() * .35, lift = jet * (.55 + this.random() * .45)
-      this.drop(x + ca * r, y + .1, z + sa * r, ca * .5, lift, sa * .5, .1 + this.random() * .2, y, 0, scale)
+      const r = this.random() * .35 * wide, lift = jet * (.55 + this.random() * .45)
+      this.drop(x + ca * r, y + .1, z + sa * r, ca * .5, lift, sa * .5, .1 + this.random() * .2, y, 0, scale, priority)
     }
     // Sheets thrown forward in a fan along the direction of travel.
     const h = Math.sqrt(vx * vx + vz * vz)
@@ -751,7 +765,7 @@ export class SpraySim {
       for (let i = 0; i < sheet; i++) {
         const spread = (this.random() - .5) * 1.2, c = Math.cos(spread), sn = Math.sin(spread)
         const dx = fx * c - fz * sn, dz = fz * c + fx * sn, out = h * (.35 + this.random() * .35)
-        this.drop(x + dx * 1.2, y + .05, z + dz * 1.2, dx * out, (.3 + this.random() * .5) * k.crownUp, dz * out, .04 + this.random() * .06, y, 0, scale)
+        this.drop(x + dx * 1.2 * wide, y + .05, z + dz * 1.2 * wide, dx * out, (.3 + this.random() * .5) * k.crownUp, dz * out, .04 + this.random() * .06, y, 0, scale)
       }
     }
     // Fine mist at the top of a tall column, where its spray breaks up.
@@ -774,7 +788,7 @@ export class SpraySim {
     }
     const i = this.allocRing(), o = i * R, r = this.rings
     r[o + RX] = x; r[o + RY] = y + WAKE_LIFT; r[o + RZ] = z; r[o + RAGE] = 0; r[o + RLIFE] = k.ringLife
-    r[o + RSIZE] = k.ringSize * scale; r[o + RSTRENGTH] = Math.min(1, .4 + impact * .06); r[o + RSOFT] = 0
+    r[o + RSIZE] = k.ringSize * scale * wide; r[o + RSTRENGTH] = Math.min(1, .4 + impact * .06); r[o + RSOFT] = 0
     if (ball) {
       // A skip: a soft ring spreading from the patch the ball struck, as wide as that patch to
       // start with, so a skipping run leaves a dotted line of spreading rings.
@@ -934,6 +948,8 @@ export class SpraySim {
   }
   /** Impact speed of the most recent entry splash, m/s: for the ripple field and evidence. */
   lastSplash = 0
+  /** Size of the most recent entry splash against a buggy's: its weight and beam (sizeScale) times its width. */
+  lastSplashScale = 0
 
   /**
    * Lay one point of an arm at (x, z), joined to the last unless `fresh` (a skip, a teleport,
