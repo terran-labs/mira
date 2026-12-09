@@ -291,11 +291,11 @@ body { --map-top: calc(var(--edge-touch-bottom) + 160px * .885); }
 .mira-shell.exploration-ui .rail-navigation .rail-pause { margin-left: auto; border: 0; background: none; letter-spacing: .13em; text-transform: uppercase; }
 
 /* Vehicle colour inputs stay small inside their full-size swatch targets. */
-.mira-shell.exploration-ui .world-inspector .wi-swatch input[type=color] { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; min-height: 0; padding: 0; border: 1px solid var(--s3-line); border-radius: 50%; background: none; box-shadow: 0 0 6px rgb(205 205 205 / .22); cursor: pointer; overflow: hidden; }
-.mira-shell.exploration-ui .world-inspector .wi-swatch input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
-.mira-shell.exploration-ui .world-inspector .wi-swatch input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; }
-.mira-shell.exploration-ui .world-inspector .wi-swatch input[type=color]::-moz-color-swatch { border: 0; border-radius: 50%; }
-.mira-shell.exploration-ui .world-inspector .wi-swatch input[type=color]:focus-visible { outline: 1px solid var(--s3-accent-2); outline-offset: 3px; }
+.mira-shell.exploration-ui :is(.world-inspector, .play-help-dialog) .wi-swatch input[type=color] { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; min-height: 0; padding: 0; border: 1px solid var(--s3-line); border-radius: 50%; background: none; box-shadow: 0 0 6px rgb(205 205 205 / .22); cursor: pointer; overflow: hidden; }
+.mira-shell.exploration-ui :is(.world-inspector, .play-help-dialog) .wi-swatch input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+.mira-shell.exploration-ui :is(.world-inspector, .play-help-dialog) .wi-swatch input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.mira-shell.exploration-ui :is(.world-inspector, .play-help-dialog) .wi-swatch input[type=color]::-moz-color-swatch { border: 0; border-radius: 50%; }
+.mira-shell.exploration-ui :is(.world-inspector, .play-help-dialog) .wi-swatch input[type=color]:focus-visible { outline: 1px solid var(--s3-accent-2); outline-offset: 3px; }
 
 /* Keep Pause compact on short landscape screens. */
 @media (max-height: 500px) {

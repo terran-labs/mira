@@ -34,7 +34,9 @@ const LAB_ONLY_IDS: Readonly<Record<string, readonly number[]>> = {
   omega: [2],
 }
 
+const EMPTY_CONFIGS: readonly VehicleConfig[] = []
 const REGISTRY = new Map<VehicleKind, readonly VehicleConfig[]>()
+const IN_GAME_REGISTRY = new Map<VehicleKind, readonly VehicleConfig[]>()
 
 /** Declare a kind's configurations, the standard build (id 0) first. Called by the kind's own module. */
 export function registerVehicleConfigs(kind: VehicleKind, configs: readonly VehicleConfig[]): void {
@@ -42,13 +44,13 @@ export function registerVehicleConfigs(kind: VehicleKind, configs: readonly Vehi
   if (new Set(configs.map(c => c.id)).size !== configs.length) throw new Error(`${kind}: configuration ids must be distinct`)
   for (const c of configs) if (cleanVehicleConfig(c.id) !== c.id) throw new Error(`${kind}: configuration id ${c.id} cannot be sent to the room`)
   REGISTRY.set(kind, configs)
+  IN_GAME_REGISTRY.set(kind, configs.filter(c => !c.labOnly))
 }
 
 /** The configurations a kind offers (in-game by default; pass `{ includeLabOnly: true }` for Solar Laboratory). */
 export function vehicleConfigs(kind: VehicleKind, options?: VehicleConfigOptions): readonly VehicleConfig[] {
-  const list = REGISTRY.get(kind)
-  if (!list) return []
-  return options?.includeLabOnly ? list : list.filter(c => !c.labOnly)
+  const list = options?.includeLabOnly ? REGISTRY.get(kind) : IN_GAME_REGISTRY.get(kind)
+  return list ?? EMPTY_CONFIGS
 }
 
 /** The configuration to build for `kind` from an announced or saved number: one it offers, else the standard build. */

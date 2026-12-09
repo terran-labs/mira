@@ -32,13 +32,30 @@ export const VEHICLE_GLYPHS: readonly { id: VehicleKind; label: string; glyph: s
  * lands in the one they last chose. The glyph table, less any vehicle hidden in this build.
  */
 export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && vehicle.id !== 'omega' && isVehicleAvailable(vehicle.id))
+/** Two overlapping colour chips: the Saved Color Palette trigger beside Body/Accent/Randomize. */
+export const PALETTE_GLYPH = '<svg class="wi-palette-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9.5" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="15" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
+
+/** A die showing five, drawn as one path: the Randomize and roll-a-name buttons. */
+export const DICE_GLYPH = '<svg class="wi-dice" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="13" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path fill="currentColor" d="M5 4a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm6 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2ZM8 7a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm-3 3a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm6 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg>'
+
+let cachedPlayMask = -1
+let cachedPlayVehicles: readonly { id: VehicleKind; label: string; glyph: string }[] = []
+
 /**
  * The vehicles this player may choose right now: PLAY_VEHICLES plus Omega (whenever
  * vehicles.newTrucks is enabled, #482) and Cyber (when admin access is also active).
+ * Memoized by selectability bitmask so per-frame inspector sync never allocates or rebuilds DOM.
  * Bots always take PLAY_VEHICLES.
  */
 export function playVehicles(): readonly { id: VehicleKind; label: string; glyph: string }[] {
-  return VEHICLE_GLYPHS.filter(vehicle => isVehicleSelectable(vehicle.id))
+  let mask = 0
+  for (let i = 0; i < VEHICLE_GLYPHS.length; i++) {
+    if (isVehicleSelectable(VEHICLE_GLYPHS[i].id)) mask |= 1 << i
+  }
+  if (mask === cachedPlayMask) return cachedPlayVehicles
+  cachedPlayMask = mask
+  cachedPlayVehicles = VEHICLE_GLYPHS.filter((_, i) => (mask & (1 << i)) !== 0)
+  return cachedPlayVehicles
 }
 /** One radio option shared by the Game card and the in-play switcher. */
 export function vehicleOption(option: { id: string; label: string; glyph?: string }, selected: boolean): HTMLButtonElement {
@@ -68,6 +85,78 @@ export function configOption(option: { id: number; name: string; about?: string 
   label.textContent = option.name
   button.append(label)
   return button
+}
+
+export interface TintControlsOptions {
+  onColor: (key: 'body' | 'accent', value: string) => void
+  onRandomize?: () => void
+  onOpenPalette?: () => void
+  initial?: TintPair
+  signal?: AbortSignal
+}
+
+export interface TintControls {
+  element: HTMLDivElement
+  inputs: HTMLInputElement[]
+  sync(colors: TintPair): void
+}
+
+/** Shared vehicle colour controls (Body, Accent, Randomize, Palette) used by the Game card and V switcher modal. */
+export function createTintControls(options: TintControlsOptions): TintControls {
+  const listenerOpts = options.signal ? { signal: options.signal } : undefined
+  const tint = document.createElement('div')
+  tint.className = 'wi-tint'
+  tint.setAttribute('role', 'group')
+  tint.setAttribute('aria-label', 'Vehicle colours')
+  const inputs: HTMLInputElement[] = []
+  for (const [key, name] of [['body', 'Body'], ['accent', 'Accent']] as const) {
+    const swatch = document.createElement('label')
+    swatch.className = 'wi-swatch'
+    swatch.title = `${name} colour`
+    const input = document.createElement('input')
+    input.type = 'color'
+    input.dataset.tint = key
+    input.setAttribute('aria-label', `${name} colour`)
+    if (options.initial) input.value = options.initial[key]
+    input.addEventListener('input', () => options.onColor(key, input.value), listenerOpts)
+    const caption = document.createElement('span')
+    caption.textContent = name
+    swatch.append(input, caption)
+    tint.append(swatch)
+    inputs.push(input)
+  }
+  if (options.onRandomize || options.onOpenPalette) {
+    const actions = document.createElement('span')
+    actions.className = 'wi-tint-actions'
+    if (options.onRandomize) {
+      const dice = document.createElement('button')
+      dice.type = 'button'
+      dice.className = 'wi-randomize'
+      dice.innerHTML = `${DICE_GLYPH}<span>Randomize</span>`
+      dice.title = 'Pick a new pair of colours'
+      dice.addEventListener('click', () => options.onRandomize!(), listenerOpts)
+      actions.append(dice)
+    }
+    if (options.onOpenPalette) {
+      const palette = document.createElement('button')
+      palette.type = 'button'
+      palette.className = 'wi-palette'
+      palette.innerHTML = `${PALETTE_GLYPH}<span>Palette</span>`
+      palette.title = 'Saved color palettes'
+      palette.setAttribute('aria-label', 'Saved color palettes')
+      palette.addEventListener('click', () => options.onOpenPalette!(), listenerOpts)
+      actions.append(palette)
+    }
+    tint.append(actions)
+  }
+  const sync = (colors: TintPair) => {
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    for (const input of inputs) {
+      const value = colors[input.dataset.tint as 'body' | 'accent']
+      if (value && input.value !== value && active !== input) input.value = value
+    }
+  }
+  return { element: tint, inputs, sync }
 }
 
 /** The saved in-game configuration for a given vehicle kind (0 = standard; lab-only configs coerce to 0). */

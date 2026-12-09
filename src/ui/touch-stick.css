@@ -103,19 +103,14 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
   }
 }
 
-/* The Daydream status line on phones (the owner, 19 November 2026): plain text with a soft
-   shadow and no box, in the lowest band that is clear of the controls. Just below the centre
-   is where the player's own vehicle sits in the chase view, so the line would lie across it.
-   Portrait: centred, one gap above the thumb grid and whatever stands on it (--thumb-above,
-   the Panels control's height when it is there). Landscape: on the bottom edge, between the
-   minimap and the thumb grid with the gear's extra column.
+/* The Daydream status line on phones (#499): plain text with a soft shadow and no box, anchored at
+   top centre (clear of the planet name, speed, and gear drum, which hide during Daydream).
    It steps aside while a chat line or a match announcement is on screen. */
 @media (max-width: 700px), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
   html[data-touch-hand] .daydream-pill {
-    top: auto; bottom: calc(var(--thumb-top) + var(--thumb-above, 0px) + 16px);
-    /* Its own width up to the edges: centred by left 50%, it would otherwise wrap at half the
-       screen. Balanced lines when it does wrap. */
-    width: max-content; max-width: calc(100% - var(--edge-left) - var(--edge-right)); padding: 0; text-wrap: balance;
+    top: var(--edge-top, max(24px, env(safe-area-inset-top))); bottom: auto;
+    left: 50%; right: auto; transform: translateX(-50%);
+    width: max-content; max-width: min(440px, calc(100% - 2 * max(var(--edge-left), var(--edge-right)))); padding: 0; text-wrap: balance;
     border-radius: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none;
     color: var(--s3-ink, #f4f4f4); font: 500 14px/1.35 'Barlow', 'Avenir Next', sans-serif; letter-spacing: .03em;
     text-shadow: var(--float-under, 0 1px 2px rgb(0 0 0 / .85), 0 0 12px rgb(0 0 0 / .6));
@@ -135,11 +130,7 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
     --drive-left-clearance: var(--drive-side-clearance);
     --drive-right-clearance: var(--edge-right);
   }
-  html[data-touch-hand] .daydream-pill {
-    bottom: var(--thumb-base);
-    left: var(--drive-left-clearance); right: var(--drive-right-clearance);
-    transform: none; width: auto; max-width: none;
-  }
+  html[data-touch-hand] body:has(.match-hud:not([hidden])) .daydream-pill { opacity: 0; }
 }
 
 /* ---------------------------------------------------------------------------------------

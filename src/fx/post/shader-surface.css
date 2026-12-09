@@ -56,7 +56,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-card[data-glass-surface="sh
   --card-selection: #44484d;
   --card-selection-ink: white;
 }
-html[data-game-glass] .mira-shell.exploration-ui .world-inspector .wi-card :is(.wi-vehicle-picker, .wi-seg, .wi-swatch, .wi-vehicle-option, .wi-seg button, .liquid-glass) {
+html[data-game-glass] .mira-shell.exploration-ui .world-inspector .wi-card :is(.wi-vehicle-picker, .wi-seg, .wi-vehicle-option, .wi-seg button, .liquid-glass) {
   box-shadow: none;
   text-shadow: none;
   backdrop-filter: none;
@@ -115,7 +115,7 @@ html .mira-shell .rail-command > [data-glass-surface="shader"] .rail-icon path {
 
 /* Selection is conveyed by size, weight and the filled node. The mask on
    the drum normally fades the label itself, including its centre strokes. */
-html .mira-shell .gear-selector:has(.gs-item[data-glass-surface="shader"]) {
+html .mira-shell:not(.is-daydream) .gear-selector:has(.gs-item[data-glass-surface="shader"]) {
   opacity: 1 !important;
 }
 html .mira-shell .gear-selector .gs-drum:has(> [data-glass-surface="shader"]) {

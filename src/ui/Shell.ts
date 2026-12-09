@@ -46,7 +46,7 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { configOption, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type VehicleChoice } from './VehicleChoice'
+import { configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type VehicleChoice } from './VehicleChoice'
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
@@ -917,7 +917,9 @@ export class Shell implements System {
     }, { signal })
     document.addEventListener('pointerlockerror', () => this.syncPanels(), { signal })
     window.addEventListener('mira:daydream', ((event: CustomEvent<{ active: boolean }>) => {
-      if (!event.detail?.active && (this.daydreamScenicUnlocked || this.daydreamLockGraceUntil > 0)) {
+      const active = Boolean(event.detail?.active)
+      this.element.classList.toggle('is-daydream', active)
+      if (!active && (this.daydreamScenicUnlocked || this.daydreamLockGraceUntil > 0)) {
         this.daydreamScenicUnlocked = false
         this.daydreamLockGraceUntil = 0
         this.syncPanels()
@@ -1396,6 +1398,7 @@ export class Shell implements System {
             this.tintTransition.jump(own)
             this.onTint?.(own.body, own.accent, false)
             this.onTint?.(own.body, own.accent, true)
+            this.vehicleSwitcherTintSync?.()
           }
           if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
           this.audio.cue('click')
@@ -1560,7 +1563,7 @@ export class Shell implements System {
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
-    this.audio.enabled = false; this.audio.setLobbyVisible(true); this.element.classList.remove('is-playing'); this.showPanel(panel)
+    this.audio.enabled = false; this.audio.setLobbyVisible(true); this.element.classList.remove('is-playing', 'is-daydream'); this.showPanel(panel)
     this.hidePlayControls()
     if (fromPlay) this.mobileNudge.notifyWorldReturn()
     else this.mobileNudge.sync()
@@ -1745,7 +1748,7 @@ export class Shell implements System {
       this.hidePlayControls()
       this.audio.enabled = false; this.audio.setLobbyVisible(true)
       this.menuVisible = true
-      root.classList.add('is-descending'); root.classList.remove('is-playing')
+      root.classList.add('is-descending'); root.classList.remove('is-playing', 'is-daydream')
       // The galaxy wakes behind the game, transparent, in the world's air: its first frames
       // are drawn before anyone can see them.
       this.overlay.style.transition = 'none'; this.overlay.style.opacity = '0'
@@ -2069,12 +2072,14 @@ export class Shell implements System {
   /** The colours showing now, easing towards the chosen ones (src/vehicles/tints.ts). */
   private readonly tintTransition = new TintTransition(tintFor(this.choice))
   private tintTimer?: ReturnType<typeof setTimeout>
+  private vehicleSwitcherTintSync: (() => void) | null = null
   private setTint(key: 'body' | 'accent', value: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(value)) return
     setTintFor(this.choice, { ...tintFor(this.choice), [key]: value })
     // A dragged picker paints at once; only Randomize eases.
     this.tintTransition.jump(tintFor(this.choice))
     this.onTint?.(this.bodyColor, this.accentColor, false)
+    this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
     this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.bodyColor, this.accentColor, true) }, 200)
   }
@@ -2087,6 +2092,7 @@ export class Shell implements System {
     const pair = randomTintPair(crypto.getRandomValues(new Uint32Array(1))[0])
     setTintFor(this.choice, { body: pair.body, accent: pair.accent })
     this.tintTransition.set({ body: pair.body, accent: pair.accent })
+    this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
     saveVehicleChoice(this.choice)
     this.onTint?.(pair.body, pair.accent, true)
@@ -2101,7 +2107,11 @@ export class Shell implements System {
     this.tintTransition.jump(next)
     clearTimeout(this.tintTimer)
     saveVehicleChoice(this.choice)
+    // Paint the live 3D vehicle immediately before announcing the settled profile to the room (#502).
+    this.onTint?.(next.body, next.accent, false)
     this.onTint?.(next.body, next.accent, true)
+    this.vehicleSwitcherTintSync?.()
+    if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
     this.audio.cue('click')
   }
   private openColorPalette(): void {
@@ -2116,7 +2126,7 @@ export class Shell implements System {
       onRandomize: () => this.randomizeTint(),
       onVisibilityChange: open => {
         this.syncThrottleBlock()
-        if (!open && this.colorPaletteWasLocked && this.playing && !this.menuVisible && !this.userPaused) {
+        if (!open && this.colorPaletteWasLocked && !this.vehicleSwitcher && this.playing && !this.menuVisible && !this.userPaused) {
           this.colorPaletteWasLocked = false
           void this.captureCursor()
         }
@@ -2267,6 +2277,7 @@ export class Shell implements System {
     if (!changed) return
     const veil = this.element.querySelector<HTMLButtonElement>('.pause-veil')!
     veil.hidden = !user; this.element.classList.toggle('is-paused', user)
+    if (user) this.element.classList.remove('is-daydream')
     // The sidebar's Pause shows play while paused, and resumes.
     const pause = this.element.querySelector<HTMLButtonElement>('.rail-pause')
     if (pause) { const word = user ? 'Resume' : 'Pause'; pause.setAttribute('aria-label', word); pause.dataset.tip = word; pause.querySelector('path')!.setAttribute('d', user ? PLAY_ICON : PAUSE_ICON) }
@@ -4160,6 +4171,7 @@ export class Shell implements System {
       button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
       picker.append(button)
     }
+    const section = dialog.querySelector('section')
     const configs = vehicleConfigs(this.activeVehicleKind)
     if (configs.length > 1) {
       const cfgPicker = document.createElement('div')
@@ -4171,10 +4183,19 @@ export class Shell implements System {
         button.onclick = () => { dialog.close(); this.switchVehicleConfig(cfg.id) }
         cfgPicker.append(button)
       }
-      dialog.querySelector('section')?.append(cfgPicker)
+      section?.append(cfgPicker)
     }
+    const tintControls = createTintControls({
+      initial: this.tintTransition?.current ?? tintFor(this.choice),
+      onColor: (key, value) => this.setTint(key, value),
+      onRandomize: () => this.randomizeTint(),
+      onOpenPalette: () => this.openColorPalette(),
+    })
+    section?.append(tintControls.element)
+    this.vehicleSwitcherTintSync = () => tintControls.sync(this.tintTransition?.current ?? tintFor(this.choice))
     dialog.onclose = () => {
       this.vehicleSwitcher = null
+      this.vehicleSwitcherTintSync = null
       this.syncThrottleBlock()
       dialog.remove()
       if (wasLocked && this.playing && !this.menuVisible && !this.userPaused) void this.captureCursor()
@@ -4404,6 +4425,7 @@ export class Shell implements System {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
+      this.vehicleSwitcherTintSync?.()
       if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
     }
     const hover = this.drivenVehicle
