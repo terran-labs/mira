@@ -113,3 +113,107 @@ describe('wheel tracks through the grass', () => {
     expect(field.bendAt(10, 0)).toBe(1); expect(field.bendAt(0, 0)).toBe(0)
   })
 })
+
+describe('track map uploads', () => {
+  /**
+   * The GPU's copy of the map, kept the way the renderer keeps it: three uploads the whole map
+   * whenever the texture's version moves, and `upload` writes rows into it directly.
+   */
+  function gpuMirror(field: SwishField) {
+    const gpu = new Uint8Array(field.data.length)
+    let version = -1, made = false, rowBytes = 0, fullBytes = 0, rowWrites = 0
+    const texture = {} as GPUTexture
+    const renderer = {
+      backend: {
+        isWebGPUBackend: true,
+        device: {
+          queue: {
+            writeTexture(dest: { texture: GPUTexture; origin: { x: number; y: number } }, data: Uint8Array, layout: { offset: number; bytesPerRow: number }, size: { width: number; height: number }) {
+              expect(dest.texture).toBe(texture)
+              expect(dest.origin.x).toBe(0)
+              expect(size.width).toBe(SWISH_N)
+              expect(layout.bytesPerRow).toBe(SWISH_N * 4)
+              expect(layout.offset).toBe(dest.origin.y * SWISH_N * 4)
+              expect(dest.origin.y + size.height).toBeLessThanOrEqual(SWISH_N)
+              const bytes = size.height * SWISH_N * 4
+              gpu.set(data.subarray(layout.offset, layout.offset + bytes), layout.offset)
+              rowBytes += bytes; rowWrites++
+            },
+          },
+        },
+        has: () => made,
+        get: () => ({ texture }),
+      },
+    }
+    /** One frame's draw: the render update first, then three binds the texture. */
+    const frame = () => {
+      field.upload(renderer)
+      if (field.texture.version !== version) { version = field.texture.version; gpu.set(field.data); fullBytes += gpu.length; made = true }
+    }
+    return { gpu, frame, stats: () => ({ rowBytes, fullBytes, rowWrites }) }
+  }
+
+  it('leaves the GPU holding exactly the map, frame after frame, with only changed rows written', () => {
+    const field = new SwishField(), mirror = gpuMirror(field)
+    const check = () => { mirror.frame(); expect(Buffer.compare(Buffer.from(mirror.gpu), Buffer.from(field.data))).toBe(0) }
+    check()
+    let frames = 0, changedFrames = 0
+    const step = (dt: number, camX: number, camZ: number, prints: Footprint[]) => {
+      const before = field.data.slice()
+      field.update(dt, camX, camZ, prints, prints.length, RISE)
+      if (Buffer.compare(Buffer.from(before), Buffer.from(field.data)) !== 0) changedFrames++
+      frames++
+      check()
+    }
+    // Two vehicles, one crossing the other's track, the camera following the first.
+    for (let x = -20; x < 30; x += 10 * DT) {
+      const other = buggy(5, x * 0.7, 5, x * 0.7 - 7 * DT)
+      other.fx = 0; other.fz = 1
+      step(DT, x, 0, [buggy(x + 10 * DT, 0, x, 0), other])
+    }
+    // A diagonal drive that scrolls the window both ways.
+    for (let t = 0; t < 6; t += DT) {
+      const p = buggy(30 - 8 * t, 6 * t, 30 - 8 * (t - DT), 6 * (t - DT))
+      p.fx = -0.8; p.fz = 0.6
+      step(DT, p.x, p.z, [p])
+    }
+    // Everything rises back with the camera still, then a jump far away clears the map.
+    for (let i = 0; i < 60 * 5; i++) step(DT, -18, 36, [])
+    step(DT, -18, 36, [buggy(-18, 36, -18, 36)])
+    step(DT, 500, 500, [buggy(500, 500, 500, 500)])
+    for (let i = 0; i < 30; i++) step(DT, 500, 500, [])
+    const { rowBytes, fullBytes } = mirror.stats()
+    // Three uploaded the map when it made the texture, and once more for the first change (row
+    // writes start at the render after the texture exists); every later change went as rows,
+    // fewer bytes than whole maps.
+    expect(fullBytes).toBe(2 * field.data.length)
+    expect(changedFrames).toBeGreaterThan(frames / 2)
+    expect(rowBytes).toBeGreaterThan(0)
+    expect(rowBytes).toBeLessThan(changedFrames * field.data.length)
+  })
+
+  it('uploads the whole map through three until the texture is on a WebGPU device', () => {
+    const field = new SwishField()
+    const v0 = field.texture.version
+    drive(field, 0, 2)
+    expect(field.texture.version).toBeGreaterThan(v0)
+    // A WebGL renderer: nothing written, three keeps uploading the whole map.
+    const v1 = field.texture.version
+    field.upload({ backend: { isWebGPUBackend: false } })
+    drive(field, 2, 3)
+    expect(field.texture.version).toBeGreaterThan(v1)
+  })
+
+  it('joins nearby changed rows into one write and keeps distant ones apart', () => {
+    const field = new SwishField(), runs: [number, number][] = []
+    const internals = field as unknown as { rowDirty: Uint8Array; anyDirty: boolean }
+    // Two clean rows between changed ones are written with them; three are not.
+    for (const r of [2, 3, 5, 9, 12, 40, 95]) internals.rowDirty[r] = 1
+    internals.anyDirty = true
+    field.takeDirtyRows((row, rows) => runs.push([row, rows]))
+    expect(runs).toEqual([[2, 4], [9, 4], [40, 1], [95, 1]])
+    runs.length = 0
+    field.takeDirtyRows((row, rows) => runs.push([row, rows]))
+    expect(runs).toEqual([])
+  })
+})

@@ -333,7 +333,9 @@ const evalBenderFn = Fn(([foot, b, invSpan]: [GroundNode, GroundNode, GroundNode
  */
 const swish = new SwishField()
 const swishCentre = uniform(new THREE.Vector2()).setGroup(renderGroup)
-const swishTop = uniform(1).setGroup(renderGroup)
+// Its render update sends the track map's changed rows to the GPU (swish.ts `upload`) before the
+// frame's draws bind it; the value itself is set in `update`.
+const swishTop = uniform(1).setGroup(renderGroup).onRenderUpdate(({ renderer }) => { if (renderer) swish.upload(renderer) })
 const swishBend = uniform(0).setGroup(renderGroup)
 /** How far a plant in a track is laid over at full strength (cover.swishBend 1): 80 degrees. */
 const LAY = 1.4

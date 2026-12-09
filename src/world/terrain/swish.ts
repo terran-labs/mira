@@ -16,6 +16,10 @@
  * scrolls: when the camera moves, only the rows and columns that come into the window are
  * cleared. All of it is a few thousand byte writes a frame while anything is bent, and
  * nothing at all once everything has stood back up.
+ *
+ * On WebGPU only the rows that changed go to the GPU (`upload`), written straight into the
+ * texture three made for the map; WebGL 2, and WebGPU until the texture exists, upload the
+ * whole map whenever anything changed. Either way the GPU holds exactly these bytes.
  */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
@@ -24,6 +28,9 @@ import { defineParam } from '../../../shared/params'
 export const SWISH_N = 96
 export const SWISH_CELL = 0.5
 const INV_SWISH_CELL = 1 / SWISH_CELL
+const ROW_BYTES = SWISH_N * 4
+/** Most clean rows between two changed runs that are written anyway, to make one write of the two. */
+const ROW_GAP = 2
 
 /** Seconds a track stays fully bent before it starts to rise. */
 const HOLD = 0.5
@@ -48,6 +55,14 @@ export interface Footprint {
 
 const mod = (a: number, n: number): number => ((a % n) + n) % n
 
+/** What `upload` needs of a renderer's backend: three's WebGPU backend, or anything else (skipped). */
+interface RowBackend {
+  isWebGPUBackend?: boolean
+  device?: { queue: { writeTexture(dest: GPUTexelCopyTextureInfo, data: BufferSource, layout: GPUTexelCopyBufferLayout, size: GPUExtent3DDict): void } }
+  has?(object: object): boolean
+  get?(object: object): { texture?: GPUTexture }
+}
+
 export class SwishField {
   /** RGBA: the push direction (x, z) as signed bytes about 128, and the bend scaled to 0..255. */
   readonly data = new Uint8Array(SWISH_N * SWISH_N * 4)
@@ -65,6 +80,17 @@ export class SwishField {
   private readonly activeList = new Int32Array(SWISH_N * SWISH_N)
   private readonly activePos = new Int32Array(SWISH_N * SWISH_N).fill(-1)
   private activeCount = 0
+  /** 1 for each texture row written since it last went to the GPU (row r is cells r * SWISH_N onward). */
+  private readonly rowDirty = new Uint8Array(SWISH_N)
+  private anyDirty = false
+  /**
+   * Set once `upload` has found the map on a WebGPU device: from then on a change is sent as
+   * its rows, not by flagging the whole texture for three to upload again.
+   */
+  private rowWrites = false
+  private readonly dest = { texture: null as unknown as GPUTexture, origin: { x: 0, y: 0 } }
+  private readonly layout = { offset: 0, bytesPerRow: ROW_BYTES }
+  private readonly size = { width: SWISH_N, height: 1 }
 
   constructor() {
     const t = this.texture
@@ -72,6 +98,8 @@ export class SwishField {
     t.magFilter = t.minFilter = THREE.LinearFilter
     t.generateMipmaps = false
     this.clearAll()
+    // The first upload is three's, of the whole map.
+    this.rowDirty.fill(0)
     t.needsUpdate = true
   }
 
@@ -104,6 +132,7 @@ export class SwishField {
     if (this.bend[i] <= 0) return false
     this.removeActive(i)
     this.bend[i] = 0
+    this.rowDirty[(i / SWISH_N) | 0] = 1
     const d = this.data, k = i * 4
     d[k] = 128; d[k + 1] = 128; d[k + 2] = 0; d[k + 3] = 255
     return true
@@ -112,6 +141,7 @@ export class SwishField {
     this.activeCount = 0
     this.activePos.fill(-1)
     this.bend.fill(0)
+    this.rowDirty.fill(1)
     const d = this.data
     for (let i = 0; i < SWISH_N * SWISH_N; i++) {
       const k = i * 4
@@ -138,29 +168,83 @@ export class SwishField {
     let changed = false
     if (this.activeCount > 0 && dt > 0) {
       const fall = dt * invRise, b = this.bend, d = this.data, dX = this.dirX, dZ = this.dirZ, invTop255 = 255 / top
-      const list = this.activeList
+      const list = this.activeList, rows = this.rowDirty
       for (let idx = this.activeCount - 1; idx >= 0; idx--) {
         const i = list[idx]
         const prev = b[i]
         const v = prev > fall ? prev - fall : 0
         b[i] = v
         const o = i * 4
+        let wrote = false
         // During the HOLD window (prev >= 1 && v >= 1) direction bytes stay at full push (w == 1).
         if (v < 1 || prev < 1) {
           const w = v < 1 ? v : 1
           const nx = (128.5 + 127 * dX[i] * w) | 0
           const nz = (128.5 + 127 * dZ[i] * w) | 0
-          if (d[o] !== nx) { d[o] = nx; changed = true }
-          if (d[o + 1] !== nz) { d[o + 1] = nz; changed = true }
+          if (d[o] !== nx) { d[o] = nx; wrote = true }
+          if (d[o + 1] !== nz) { d[o + 1] = nz; wrote = true }
         }
         const nb = ((v < top ? v : top) * invTop255 + 0.5) | 0
-        if (d[o + 2] !== nb) { d[o + 2] = nb; changed = true }
+        if (d[o + 2] !== nb) { d[o + 2] = nb; wrote = true }
+        if (wrote) { rows[(i / SWISH_N) | 0] = 1; changed = true }
         if (v <= 0) this.removeActive(i)
       }
     }
     for (let i = 0; i < count; i++) if (prints[i].w > 0 && this.stamp(prints[i], top, dt)) changed = true
     this.top = top
-    if (changed) this.texture.needsUpdate = true
+    if (changed) this.changed()
+  }
+
+  /** Something was written: WebGL (and WebGPU before the first `upload`) send the whole map. */
+  private changed(): void {
+    this.anyDirty = true
+    if (this.rowWrites) return
+    this.texture.needsUpdate = true
+    this.rowDirty.fill(0)
+    this.anyDirty = false
+  }
+
+  /**
+   * Hand the rows written since the last call to `write` as runs (first row, row count), runs
+   * at most ROW_GAP clean rows apart joined into one, and forget them. Every written row is
+   * in exactly one run; the clean rows a run takes in hold what the GPU holds already.
+   */
+  takeDirtyRows(write: (row: number, rows: number) => void): void {
+    if (!this.anyDirty) return
+    this.anyDirty = false
+    const f = this.rowDirty
+    let start = -1, end = -1
+    for (let r = 0; r < SWISH_N; r++) {
+      if (!f[r]) continue
+      f[r] = 0
+      if (start >= 0 && r - end - 1 > ROW_GAP) { write(start, end - start + 1); start = -1 }
+      if (start < 0) start = r
+      end = r
+    }
+    if (start >= 0) write(start, end - start + 1)
+  }
+
+  /**
+   * Send what changed to the GPU, at render time (groundcover.ts calls it from a uniform's render
+   * update, before three binds the texture for the frame's draws). On WebGPU with the texture
+   * made, the changed rows are written into it directly; three is not asked to upload the map
+   * again. Otherwise nothing is done here: `changed` has already flagged the whole map.
+   */
+  upload(renderer: { backend?: unknown }): void {
+    const backend = renderer.backend as RowBackend | undefined
+    if (!backend?.isWebGPUBackend || !backend.device || !backend.has?.(this.texture)) return
+    const gpu = backend.get?.(this.texture)?.texture
+    if (!gpu) return
+    // Until now every change flagged a full upload, which three makes for this frame's draws.
+    this.rowWrites = true
+    const queue = backend.device.queue, data = this.data, dest = this.dest, layout = this.layout, size = this.size
+    dest.texture = gpu
+    this.takeDirtyRows((row, rows) => {
+      dest.origin.y = row
+      layout.offset = row * ROW_BYTES
+      size.height = rows
+      queue.writeTexture(dest, data, layout, size)
+    })
   }
 
   /** Move the window so the camera is at its centre, clearing the rows and columns it takes on. */
@@ -197,7 +281,7 @@ export class SwishField {
         }
       }
     }
-    if (dirty) this.texture.needsUpdate = true
+    if (dirty) this.changed()
   }
 
   /**
@@ -288,9 +372,11 @@ export class SwishField {
                 const nx = (128.5 + dirX[k] * weight) | 0
                 const nz = (128.5 + dirZ[k] * weight) | 0
                 const nb = ((want < top ? want : top) * invTop255 + 0.5) | 0
-                if (e[o] !== nx) { e[o] = nx; hit = true }
-                if (e[o + 1] !== nz) { e[o + 1] = nz; hit = true }
-                if (e[o + 2] !== nb) { e[o + 2] = nb; hit = true }
+                let wrote = false
+                if (e[o] !== nx) { e[o] = nx; wrote = true }
+                if (e[o + 1] !== nz) { e[o + 1] = nz; wrote = true }
+                if (e[o + 2] !== nb) { e[o + 2] = nb; wrote = true }
+                if (wrote) { this.rowDirty[row] = 1; hit = true }
               }
             }
           }
