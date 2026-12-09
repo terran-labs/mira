@@ -12,7 +12,7 @@ import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
 import { GameJet } from '../../src/vehicles/jetgen/GameJet'
 import { createLiquidState } from '../../src/vehicles/lava'
 import { mergeStatic, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
-import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
+import { applySharedPlainShowroom, getPackedSources } from '../../src/vehicles/skins/sharedPlain'
 import { setRole } from '../../src/vehicles/skins/showroom'
 
 afterEach(() => { params.set(vehicleShading.def.id, vehicleShading.def.default) })
@@ -74,8 +74,9 @@ it('draws an unmerged plain part with the merged body\'s shader, reading its own
     expect(fin.material.side).toBe(T.FrontSide)
     expect(wgsl(fin)).toBe(wgsl(merged))
     expect(Array.from(fin.geometry.getAttribute('surfaceId').array).every(v => v === 0)).toBe(true)
-    // Recolouring the vehicle recolours the part: the palette reads the part's own colour.
-    expect(fin.material.color).toBe(sources.fin.color)
+    // Recolouring the vehicle recolours the part: the shared palette reads the part's own live source.
+    expect(fin.material).toBe(merged.material)
+    expect(getPackedSources(fin)?.[0].color).toBe(sources.fin.color)
     // Parts the palette cannot draw keep a material of their own.
     for (const m of [decal.material, glass.material] as T.Material[]) expect(m.userData.paletteDrawn).toBeUndefined()
   } finally { dispose() }
@@ -92,7 +93,8 @@ it('draws a far faced copy with the same shader, reading the part it copies', ()
     expect(faced.side).toBe(T.FrontSide)
     expect(faced.userData.paletteDrawn).toBe(true)
     expect(wgsl(nozzle)).toBe(wgsl(merged))
-    expect(faced.color).toBe(sources.nozzle.color)
+    expect(faced).toBe(merged.material)
+    expect(getPackedSources(nozzle)?.[0].color).toBe(sources.nozzle.color)
     at(5, true)
     expect(nozzle.material.side).toBe(T.DoubleSide)
   } finally { dispose() }
@@ -175,7 +177,8 @@ it('gives a far vehicle\'s instanced parts the palette and its coated glass the 
     // The wheels: the body's palette, reading the wheels' own paint.
     const farWheels = wheels.material as unknown as T.MeshStandardNodeMaterial
     expect(farWheels.userData.paletteDrawn).toBe(true)
-    expect(farWheels.color).toBe(wheelSource.color)
+    expect(farWheels).toBe(merged.material)
+    expect(getPackedSources(wheels)?.[0].color).toBe(wheelSource.color)
     expect(fragment(wheels)).toBe(fragment(merged))
     // The coated glass: a standard material, no coat, the same shader as the uncoated glass.
     const farGlass = cyberGlass.material as unknown as T.MeshStandardNodeMaterial

@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraViewMatrix, float, int, materialColor, materialRoughness, mix, normalViewGeometry, positionWorld, renderGroup, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, dot, float, int, materialColor, materialRoughness, mix, normalViewGeometry, positionWorld, renderGroup, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { applyBounce, lightBounce } from '../../world/lightRig'
 import { vehicleWetBounce, type VehicleWetBounceState } from '../wetBounce'
 import { drawOwner } from './lavaGlow'
@@ -111,8 +111,42 @@ export function wetDarkening(role: SurfaceRole, roughness: number): number {
 
 const coatings = new WeakSet<T.Material>()
 const roles = new Map<string, N>()
+const objectDarkening = new WeakMap<T.Object3D, readonly number[]>()
+const matDarkening = new WeakMap<T.Material, readonly number[]>()
 /** Surfaces a merged material's darkening table holds: the packed palette's slots (palette.ts). */
 const POROSITY_SLOTS = PALETTE_SLOTS
+let sharedPorosityNode: N | undefined
+
+function sharedPorosity(): N {
+  if (sharedPorosityNode) return sharedPorosityNode
+  const mat = new T.Matrix4()
+  let lastObj: T.Object3D | null = null
+  let lastList: readonly number[] | undefined
+  const fill = (object: T.Object3D | null | undefined, material: T.Material | null | undefined) => {
+    const list = (object ? objectDarkening.get(object) : undefined) ?? (material ? matDarkening.get(material) : undefined)
+    if (object && object === lastObj && list === lastList) return mat
+    lastObj = object ?? null
+    lastList = list
+    const e = mat.elements
+    const pad = list && list.length > 0 ? list[0] : 0
+    const len = list ? Math.min(list.length, POROSITY_SLOTS) : 0
+    for (let i = 0; i < len; i++) e[i] = list![i]
+    for (let i = len; i < POROSITY_SLOTS; i++) e[i] = pad
+    return mat
+  }
+  const uMat = uniform(mat).onObjectUpdate(({ object, material }) => fill(object, material))
+  const id = attribute<'float'>('surfaceId', 'float').round().toVar()
+  const c0 = id.lessThan(4).select(1, 0)
+  const c1 = id.greaterThanEqual(4).and(id.lessThan(8)).select(1, 0)
+  const c2 = id.greaterThanEqual(8).and(id.lessThan(12)).select(1, 0)
+  const c3 = id.greaterThanEqual(12).select(1, 0)
+  const col = uMat.mul(vec4(c0, c1, c2, c3))
+  const r = id.sub(id.mul(0.25).floor().mul(4)).toVar()
+  const rowW = vec4(r.equal(0).select(1, 0), r.equal(1).select(1, 0), r.equal(2).select(1, 0), r.equal(3).select(1, 0))
+  sharedPorosityNode = dot(col, rowW)
+  return sharedPorosityNode
+}
+
 /**
  * How much a film darkens each surface, as uniforms: one value, or a table indexed by the merged
  * surface. Values, not literals in the graph, so materials that differ only in them build the same
@@ -122,7 +156,8 @@ const POROSITY_SLOTS = PALETTE_SLOTS
  * the table even when every value is the same: a palette drawn material's shader is then the
  * merged bodies' whatever its surfaces.
  */
-function porosity(values: number[], bySurface: boolean): N {
+function porosity(values: number[], bySurface: boolean, sharedPerObject = false): N {
+  if (bySurface && sharedPerObject) return sharedPorosity()
   const key = (bySurface ? 'table:' : '') + values.join(',')
   let result = roles.get(key)
   if (result) return result
@@ -157,11 +192,17 @@ function wrapped(cache: Bindings['colors'], make: N, base: N, film: N, amount: N
   if (!result) { result = make(base, film, amount); byAmount.set(amount, result) }
   return result
 }
-export function addWetSurface(material: T.Material, owner: T.Object3D | null, darkening: number[], bySurface = false): void {
-  if (!(material instanceof T.MeshStandardNodeMaterial) || material.transparent || coatings.has(material) || darkening.every(v => v === 0)) return
+export function addWetSurface(material: T.Material, owner: T.Object3D | null, darkening: number[], bySurface = false, mesh?: T.Object3D): void {
+  if (!(material instanceof T.MeshStandardNodeMaterial) || material.transparent) return
+  const sharedPerObject = bySurface && material.userData.sharedShowroom === true
+  if (sharedPerObject) {
+    if (mesh) objectDarkening.set(mesh, darkening)
+    matDarkening.set(material, darkening)
+  }
+  if (coatings.has(material) || (!sharedPerObject && darkening.every(v => v === 0))) return
   let draw = (!owner || material.userData.sharedShowroom) ? shared ??= bindings(null) : own.get(owner)
   if (!draw) { draw = bindings(owner); if (owner) own.set(owner, draw) }
-  const amount = porosity(darkening, bySurface)
+  const amount = porosity(darkening, bySurface, sharedPerObject)
   material.colorNode = wrapped(draw.colors, tint, material.colorNode ?? materialColor, draw.film, amount)
   material.roughnessNode = wrapped(draw.roughnesses, gloss, material.roughnessNode ?? materialRoughness, draw.film, amount)
   const original = material.setupMaterialLightings

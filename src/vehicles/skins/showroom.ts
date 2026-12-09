@@ -1531,7 +1531,12 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         const stator = tagged?.authored === own ? tagged : undefined
         // Three caches a caster override per source material. Sharing just colorNode
         // still creates a new shadow graph when a fresh human replica first casts.
-        const poolPlain = stator || (sharePlainPacked && mergedSurfaces.has(e.source) && standardEmission.has(own))
+        // For sharePlainPacked vehicles, decorate() assigns the persistent sharedPaletteMaterial
+        // across both merged bodies (<= PALETTE_SLOTS) and unmerged plain parts so they share one
+        // NodeBuilder build across the entire fleet.
+        const packedSource = mergedSurfaces.get(e.source)
+        const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
+        const poolPlain = stator || (sharePlainPacked && !delegatedToSharedPalette && Boolean(packedSource) && standardEmission.has(own))
         let variant = tier === 0 && !poolPlain ? e.source : shared.get(e.source)
         if (!variant) {
           const packed = mergedSurfaces.get(e.source), sources = packed ?? [e.source]
@@ -1558,7 +1563,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       if (owner) for (const { mesh, source } of entries) {
         const surfaces = mergedSurfaces.get(source) ?? [source]
         const drawn = mesh.material as T.Material
-        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true)
+        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true, mesh)
       }
       // Last, over the decorated and wet graphs: each new showroom material, once (leanInNormalsPrePass).
       if (tier > 0) for (const { mesh } of entries) leanInNormalsPrePass(mesh.material as T.Material)
@@ -1806,7 +1811,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     decorate(root)
     for (const e of fresh) {
       const drawn = e.mesh.material as T.Material
-      if (owner) addWetSurface(drawn, owner, [wetDarkening(roleOf(e.source, e.mesh.name), e.source.roughness)], drawn.userData.paletteDrawn === true)
+      if (owner) addWetSurface(drawn, owner, [wetDarkening(roleOf(e.source, e.mesh.name), e.source.roughness)], drawn.userData.paletteDrawn === true, e.mesh)
       facedTwins.set(e.mesh, e.mesh.material as T.Material); built.add(e.mesh.material as T.Material)
     }
   }
@@ -1863,17 +1868,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     // Shared materials go back to the pool, and the vehicle's own plain set goes back on its
     // meshes: the owner disposes whatever is attached, and must never dispose a material other
     // vehicles are drawing.
-    for (const e of entries) if (pooled.has(e.mesh.material as T.Material)) {
+    for (const e of entries) if (pooled.has(e.mesh.material as T.Material) || (e.mesh.material as T.Material)?.userData?.persistentPalette) {
       const plain = tiers[0]?.get(e.mesh)
-      e.mesh.material = plain && !pooled.has(plain) ? plain : e.source
+      e.mesh.material = plain && !pooled.has(plain) && !plain.userData?.persistentPalette ? plain : e.source
     }
     for (let tier = 1; tier < tiers.length; tier++) { drop(tiers[tier]); tiers[tier] = undefined }
     // Release this tier’s pooled packed materials before the owner releases its meshes.
-    for (const m of new Set(tiers[0]?.values() ?? [])) if (releaseShared(m)) built.delete(m)
+    for (const m of new Set(tiers[0]?.values() ?? [])) if (releaseShared(m) || m.userData?.persistentPalette) built.delete(m)
     const live = new Set<T.Material>()
     root.traverse(o => { if (o instanceof T.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) live.add(m) })
     // The owner releases whatever is still attached; drop the tiers that are not.
-    for (const m of built) if (!live.has(m)) m.dispose()
+    for (const m of built) if (!live.has(m) && !m.userData?.persistentPalette) m.dispose()
     for (const e of entries) if (!live.has(e.source)) e.source.dispose()
   }
 }

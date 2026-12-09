@@ -30,7 +30,7 @@ let plainEmission: Emission | undefined
 // 1-entry hot cache: Three.js runs uniform onObjectUpdate callbacks for the same mesh.
 let cachedPackedObj: T.Object3D | null = null
 let cachedPackedList: readonly Standard[] | undefined
-function getPackedSources(object: T.Object3D | null | undefined, material?: T.Material | null): readonly Standard[] | undefined {
+export function getPackedSources(object: T.Object3D | null | undefined, material?: T.Material | null): readonly Standard[] | undefined {
   if (object) {
     if (object === cachedPackedObj && cachedPackedList) return cachedPackedList
     const found = packedSources.get(object)
@@ -143,7 +143,28 @@ export function silhouetteMaterial(mesh: T.Mesh, paint: Standard): StandardNode 
   return material
 }
 
-/** A material the palette draws with `paint` as its one surface. */
+/** Persistent pooled palette materials by face side so all plain packed parts and bodies share one NodeBuilder build. */
+const sharedPalettePool = new Map<T.Side, StandardNode>()
+
+export function sharedPaletteMaterial(side: T.Side): StandardNode {
+  let material = sharedPalettePool.get(side)
+  if (!material) {
+    const graph = packedPaletteGraph()
+    material = new T.MeshStandardNodeMaterial()
+    material.side = side
+    material.name = side === T.FrontSide ? 'shared-plain-palette' : `shared-plain-palette-${side}`
+    material.colorNode = graph.colorNode
+    material.roughnessNode = graph.roughnessNode
+    material.metalnessNode = graph.metalnessNode
+    material.emissiveNode = graph.decorated ?? graph.emissiveNode
+    material.userData = { sharedShowroom: true, paletteDrawn: true, persistentPalette: true }
+    if (graph.decorated) material.userData.nightReadable = material.userData.lavaGlow = true
+    sharedPalettePool.set(side, material)
+  }
+  return material
+}
+
+/** A material the palette draws with `paint` as its one surface (used by silhouettes that expose `.color`). */
 function paletteMaterial(paint: Standard): StandardNode {
   const graph = packedPaletteGraph(), material = new T.MeshStandardNodeMaterial()
   material.colorNode = graph.colorNode
@@ -194,7 +215,7 @@ export function dressSilhouette(mesh: T.Mesh<T.BufferGeometry, StandardNode>, pa
     // Keep it for the bodies only when complete: without an owner there is no lava glow.
     if (heatOwner(mesh)) graph.decorated = material.emissiveNode ?? undefined
   }
-  addWetSurface(material, null, [wetDarkening('paint', paint.roughness)], true)
+  addWetSurface(material, null, [wetDarkening('paint', paint.roughness)], true, mesh)
 }
 
 /**
@@ -230,16 +251,11 @@ export function applySharedPlainShowroom(root: T.Object3D): () => void {
       // They still belong to the craft and are disposed by the normal showroom lifecycle.
       source.userData.sharedShowroom = true
       if (source instanceof T.MeshStandardMaterial && paletteDrawable(object, source)) {
-        // An unmerged plain part: the merged bodies' palette shader, with this part as its only
-        // surface, so it builds no program of its own. Its paint is read at each draw.
+        // An unmerged plain part: share the single pooled palette material for this side, so
+        // every plain wheel, trim, flap, gear, and merged body compiles one NodeBuilder graph.
         let material = palette.get(source)
         if (!material) {
-          material = paletteMaterial(part)
-          material.side = source.side
-          material.name = source.name
-          // Its role and marks, but not the decorations: those are the palette's (below).
-          material.userData = { ...source.userData, paletteDrawn: true }
-          delete material.userData.nightReadable; delete material.userData.lavaGlow
+          material = sharedPaletteMaterial(source.side)
           palette.set(source, material)
         }
         paletteGeometry(object)
@@ -253,6 +269,16 @@ export function applySharedPlainShowroom(root: T.Object3D): () => void {
       }
       const surfaces = mergedSurfaces.get(source)
       if (source instanceof T.MeshStandardNodeMaterial && surfaces) {
+        if (surfaces.length <= PALETTE_SLOTS && !source.transparent && !source.flatShading) {
+          const material = sharedPaletteMaterial(source.side)
+          bindPackedSources(object, material, surfaces)
+          object.material = material
+          const graph = packedPaletteGraph()
+          material.emissiveNode = graph.decorated ?? graph.emissiveNode
+          if (graph.decorated) material.userData.nightReadable = material.userData.lavaGlow = true
+          packed.set(material, graph)
+          return
+        }
         bindPackedSources(object, source, surfaces)
         const graph = packedGraph(surfaces)
         source.colorNode = graph.colorNode
