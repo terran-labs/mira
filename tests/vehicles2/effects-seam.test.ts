@@ -213,7 +213,9 @@ describe('buggy headlights',()=>{
   updateLights()
   headlightsEnabled.value=false;updateLights()
   expect(beams.every(beam=>beam.intensity===0)).toBe(true)
+  { const attached:T.SpotLight[]=[]; s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)attached.push(o)}); expect(attached).toHaveLength(0) }
   headlightsEnabled.value=true;updateLights()
+  { const attached:T.SpotLight[]=[]; s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)attached.push(o)}); expect(attached).toHaveLength(2) }
   // Both beams share the night strength, which follows the headlight setting (headlights.ts).
   const night=beams.map(b=>b.intensity)
   expect(night[0]).toBeGreaterThan(0);expect(night[1]).toBe(night[0])
@@ -359,21 +361,22 @@ describe('independent headlight cones',()=>{
   ]
   try{
    const cones=s.game.scene.getObjectByName('headlight-cones') as T.InstancedMesh
-   const beams:T.SpotLight[]=[]
-   s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)beams.push(o)})
+   const collectBeams=()=>{const out:T.SpotLight[]=[];s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)out.push(o)});return out}
    s.world().update(0)
    s.game.scene.updateMatrixWorld()
    expect(cones.visible).toBe(true)
    expect(poolsCount(s)).toBe(0)
-   expect(beams.every(b=>b.intensity===0)).toBe(true)
+   expect(collectBeams()).toHaveLength(0)
    cones.onBeforeRender({} as never,s.game.scene,s.game.camera,cones.geometry,cones.material as T.Material,s.game.scene as never)
    const m=new T.Matrix4()
    // Four vehicles * 2 front lamps = 8 cone slots; every vehicle draws non-zero cones.
    for(let i=0;i<8;i++){cones.getMatrixAt(i,m);expect(Math.hypot(m.elements[0],m.elements[1],m.elements[2])).toBeGreaterThan(0)}
 
-   // Switching Headlights on enables real spot lights and ground pools while keeping cones active.
+   // Switching Headlights on attaches real spot lights and enables ground pools while keeping cones active.
    headlightsEnabled.value=true
    s.world().update(0);s.game.scene.updateMatrixWorld()
+   const beams=collectBeams()
+   expect(beams).toHaveLength(2)
    expect(cones.visible).toBe(true)
    expect(poolsCount(s)).toBe(3)
    expect(beams.every(b=>b.intensity>0)).toBe(true)

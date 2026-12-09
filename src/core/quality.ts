@@ -196,11 +196,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.fogBanks': [0, 1, 2, 2, 2, 2],
   // Headlight cones in mist (src/vehicles/effects/cones.ts): off at Minimal.
   'light.headlightCones': [0, D, D, D, D, D],
+  // Player's real-time headlight SpotLights (src/vehicles/effects/headlights.ts): off at Minimal,
+  // Low and Medium on desktop, and off through High on mobile (MOBILE_PRESET_OVERRIDES), with both
+  // SpotLights detached from the scene when off so ~65 lit shaders skip compiling and running them.
+  'light.headlights': [false, false, false, true, true, true],
   // Other vehicles' headlights on the ground (src/vehicles/effects/pools.ts): only at Cinematic and
-  // Ultra. The owner, 2 December 2026: "default it to off for all vehicles at all but the
-  // highest rendering quality levels, but default it to on for the player's vehicle down to as
-  // low quality levels as we can". The player's own real-time beam is light.headlights
-  // (vehicles/effects/headlights.ts), on by default at every level; it is not in this table.
+  // Ultra.
   'light.groundPools': [0, 0, 0, 0, D, D],
   // Steps a sky pixel takes through the planet's air (src/world/sky/planetaryAtmo.ts), read
   // only with sky.planetaryAtmo on. The sky covers the screen, so weak levels take few.
@@ -304,6 +305,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Mobile froxel volume budget: 32 slices (64x36x32 = 73k cells) at Cinematic and 40 at Ultra,
   // 3.4x lighter than Desktop's 48-slice atlas while keeping smooth volumetric headlight beams.
   'post.froxelSlices': [0, 0, 0, 0, 32, 40],
+  // Mobile real-time player headlights: Cinematic and Ultra only (SpotLights detached from scene
+  // at Minimal, Low, Medium and High so mobile cold-entry shaders and pixels stay lean).
+  'light.headlights': [false, false, false, false, true, true],
   // Issue 445: a phone's High was carrying beta previews the desktop table places there, and its
   // Medium saved almost nothing over High, so a level drop bought no headroom for resolution.
   // Shafts in the planet's air: up to 12 texture reads a sky pixel. Cinematic and Ultra only.

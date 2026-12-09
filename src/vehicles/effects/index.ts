@@ -556,7 +556,9 @@ class VehicleEffects {
     }
     if(local){
       this.headlightRig=new HeadlightRig(this.root)
-      world.game.scene.add(this.headlightRig)
+      // Attach real-time SpotLights to the scene only while light.headlights is enabled so lower
+      // quality levels never compile or evaluate 2x SpotLight code in lit world/vehicle shaders.
+      if(headlightsEnabled.value)world.game.scene.add(this.headlightRig)
       // Syn3h prefab range50, cone60 degrees. Unity intensity is not candela.
       // Aim farther down the road and use candela suitable for inverse-square falloff.
       // Each buggy lamp casts its own beam. Split the old total intensity between them
@@ -829,6 +831,14 @@ class VehicleEffects {
     const fade=this.fade.value
     this.coneLevel=v.zorbed?0:fade??night
     if(this.headlightRig){
+      const wantAttached=headlightsEnabled.value||(fade!==undefined&&fade>0)
+      const isAttached=this.headlightRig.parent===w.game.scene
+      if(wantAttached&&!isAttached)w.game.scene.add(this.headlightRig)
+      else if(!wantAttached&&isAttached){
+        for(const spot of this.spots)spot.intensity=0
+        this.headlightRig.beamIntensity=0
+        this.headlightRig.removeFromParent()
+      }
       const level=v.zorbed?0:fade??(headlightsEnabled.value?night:0)
       // The buggy's beam follows the headlight setting (headlights.ts); other kinds are unchanged.
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.

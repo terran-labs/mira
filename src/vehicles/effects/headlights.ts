@@ -18,16 +18,12 @@ import { defineParam, params } from '../../../shared/params'
 
 /**
  * Your own vehicle's real-time headlights: the two spot lights that light the ground ahead of
- * you, and with them other vehicles' lit ground where your quality level draws it
- * (light.groundPools, core/quality.ts). On by default at every quality level since 2 December
- * 2026 (#176): the spot lights are always in the scene, so the switch only changes their
- * strength. Measured 3 December 2026 (M2 Max, headless Chrome, night, four parked bots, native
- * GPU span): the player's beam alone against off moved by -6 to +7 ms with no consistent sign
- * at every level on WebGPU and WebGL 2, within the noise of a busy machine. Each device keeps
- * its own choice.
+ * you. Quality-level owned in core/quality.ts (High+ on desktop, Cinematic+ on mobile); when off,
+ * both SpotLights are detached from the scene so lit shaders skip compiling and running them.
+ * Players can still toggle this override on or off in Settings -> Light.
  */
 export const headlightsEnabled = defineParam<boolean>({
-  id: 'light.headlights', label: 'Headlights', group: 'Light', scope: 'client', default: true,
+  id: 'light.headlights', label: 'Real-time headlights', group: 'Light', scope: 'client', default: true,
 })
 
 export const headlightBrightness = defineParam<number>({
@@ -84,22 +80,18 @@ export function sampleBodyHeadlight(object: { userData: Record<string, unknown> 
   return (object.userData.headlightFade as HeadlightFade | undefined)?.sample(dt)
 }
 
-/** Restore the two personal controls before the first vehicle is drawn. */
+/** Restore headlight brightness before the first vehicle is drawn (light.headlights is owned by QualityController). */
 export function restoreHeadlightPreferences(): void {
-  const enabledId = headlightsEnabled.def.id
   const brightnessId = headlightBrightness.def.id
-  const restore = (id: string, expectedType: string) => {
-    try {
-      const raw = localStorage.getItem('mira.' + id)
-      if (raw === null) return
+  try {
+    const raw = localStorage.getItem('mira.' + brightnessId)
+    if (raw !== null) {
       const saved: unknown = JSON.parse(raw)
-      if (typeof saved === expectedType) params.set(id, saved)
-    } catch { /* Storage is optional. */ }
-  }
-  restore(enabledId, typeof headlightsEnabled.def.default)
-  restore(brightnessId, typeof headlightBrightness.def.default)
+      if (typeof saved === typeof headlightBrightness.def.default) params.set(brightnessId, saved)
+    }
+  } catch { /* Storage is optional. */ }
   params.onChange((id, value) => {
-    if (id !== enabledId && id !== brightnessId) return
+    if (id !== brightnessId) return
     try { localStorage.setItem('mira.' + id, JSON.stringify(value)) } catch { /* Storage is optional. */ }
   })
 }
