@@ -133,4 +133,39 @@ describe('installShaderModuleCache', () => {
     backend.createProgram({ code: b, stage: 'fragment', name: 'kelp' })
     expect(device.createShaderModule).toHaveBeenCalledTimes(1)
   })
+
+  it('canonicalizes reordered top-level helper fnN declarations while preserving distinct semantics', () => {
+    const { renderer, backend, device } = makeFakeRenderer()
+    installShaderModuleCache(renderer)
+
+    const a = `
+struct objectStruct { nodeUniform0 : f32 };
+fn fn36 ( x : u32, k : i32 ) -> u32 { return ( x << u32( k ) ); }
+fn fn23 ( x : f32 ) -> i32 { return i32( floor( x ) ); }
+fn fn40 ( x : f32 ) -> f32 { let a = fn23( x ); let b = fn36( u32( a ), 3 ); return f32( b ); }
+@fragment fn main() -> @location(0) vec4<f32> {
+  return vec4<f32>(fn40(object.nodeUniform0), 0.0, 0.0, 1.0);
+}`
+    const b = `
+struct objectStruct { nodeUniform5 : f32 };
+fn fn12 ( x : f32 ) -> i32 { return i32( floor( x ) ); }
+fn fn88 ( x : f32 ) -> f32 { let a = fn12( x ); let b = fn77( u32( a ), 3 ); return f32( b ); }
+fn fn77 ( x : u32, k : i32 ) -> u32 { return ( x << u32( k ) ); }
+@fragment fn main() -> @location(0) vec4<f32> {
+  return vec4<f32>(fn88(object.nodeUniform5), 0.0, 0.0, 1.0);
+}`
+    const diff = b.replace('u32( a ), 3', 'u32( a ), 4')
+
+    const pA = { code: a, stage: 'fragment', name: 'gear scorch' }
+    const pB = { code: b, stage: 'fragment', name: 'gear scorch beyond water' }
+    const pC = { code: diff, stage: 'fragment', name: 'different shift' }
+
+    backend.createProgram(pA)
+    backend.createProgram(pB)
+    backend.createProgram(pC)
+
+    expect(device.createShaderModule).toHaveBeenCalledTimes(2)
+    expect(backend.get(pB).module?.module).toBe(backend.get(pA).module?.module)
+    expect(backend.get(pC).module?.module).not.toBe(backend.get(pA).module?.module)
+  })
 })

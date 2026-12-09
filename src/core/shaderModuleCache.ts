@@ -38,28 +38,32 @@ const deviceCaches = new WeakMap<object, Map<string, unknown>>()
 const installedBackends = new WeakSet<object>()
 
 const CANON_RE = /\b(nodeUniform|nodeVar|nodeConst|nodeVarying|fn)(\d+)(?=_sampler\b|Struct\b|\b)/g
+const ENTRY_RE = /(?:^|\n)[ \t]*@(?:vertex|fragment|compute)\b/
+const TOP_FN_SPLIT_RE = /(?=(?:^|\n)[ \t]*fn\s+\w+\s*\()/
+const HELPER_FN_HEAD_RE = /^\s*fn\s+(fn\d+)\s*\(/
 
 /**
  * Bijectively alpha-rename Three.js TSL's auto-numbered WGSL identifiers (`nodeUniformN`,
- * `nodeVarN`, `nodeConstN`, `nodeVaryingN`, `fnN`) in order of first appearance.
+ * `nodeVarN`, `nodeConstN`, `nodeVaryingN`, `fnN`) in deterministic order, canonicalizing
+ * top-level `fnN` helper declaration order by call-graph discovery from the entry point.
  *
  * Every `@group`, `@binding`, `@location`, struct field count/type/order (byte offsets),
  * literal constant, entry point name, and expression is preserved verbatim. Two modules with
  * identical canonical WGSL are strictly alpha-equivalent and 100% ABI-identical in WebGPU,
- * allowing reuse even when a vertex-stage uniform shifts fragment uniform indices.
+ * allowing reuse even when a vertex-stage uniform shifts fragment uniform indices or when
+ * TSL emits MaterialX noise helper functions in a different declaration order.
  */
 export function canonicalizeWgsl(code: string): string {
   const globalSeen = new Map<string, string>()
   let u = 0, v = 0, y = 0, f = 0, gc = 0
-  // `let nodeConstN` declarations are function-local in WGSL, while `var<private> nodeVarN`,
-  // uniforms, varyings, and helper `fnN` names can be module-scoped. Resetting `nodeConst`
-  // per `fn` body prevents false cache misses when a vertex-stage expression shifts `main`'s
-  // `nodeConst` counter into or out of collision with an earlier helper function's local index.
-  const parts = code.split(/(?=\bfn\s+)/)
-  return parts.map((part, pi) => {
-    const localSeen = pi > 0 ? new Map<string, string>() : null
+  const helperQueue: string[] = []
+  const helperQueued = new Set<string>()
+  const helperBodies = new Map<string, string>()
+
+  const renameChunk = (chunk: string, scopeLocalConst: boolean): string => {
+    const localSeen = scopeLocalConst ? new Map<string, string>() : null
     let lc = 0
-    return part.replace(CANON_RE, (_m, prefix: string, num: string) => {
+    return chunk.replace(CANON_RE, (_m, prefix: string, num: string) => {
       const key = `${prefix}${num}`
       if (prefix === 'nodeConst' && localSeen) {
         let mapped = localSeen.get(key)
@@ -78,10 +82,56 @@ export function canonicalizeWgsl(code: string): string {
                 : f++
         mapped = `${prefix}${idx}`
         globalSeen.set(key, mapped)
+        if (prefix === 'fn' && helperBodies.has(key) && !helperQueued.has(key)) {
+          helperQueued.add(key)
+          helperQueue.push(key)
+        }
       }
       return mapped
     })
-  }).join('')
+  }
+
+  const entryMatch = ENTRY_RE.exec(code)
+  if (entryMatch) {
+    const entryStart = entryMatch.index
+    const pre = code.slice(0, entryStart)
+    const entry = code.slice(entryStart)
+    const preChunks = pre.split(TOP_FN_SPLIT_RE)
+    const fixedChunks: string[] = []
+    for (let i = 0; i < preChunks.length; i++) {
+      const ch = preChunks[i]
+      if (i > 0) {
+        const hm = HELPER_FN_HEAD_RE.exec(ch)
+        if (hm && !helperBodies.has(hm[1])) {
+          helperBodies.set(hm[1], ch.trim())
+          continue
+        }
+      }
+      fixedChunks.push(ch)
+    }
+    if (helperBodies.size > 0) {
+      const canonFixed = fixedChunks.map((ch, idx) => renameChunk(ch, idx > 0))
+      const canonEntry = renameChunk(entry, true)
+      const canonHelpers: string[] = []
+      for (let qi = 0; qi < helperQueue.length; qi++) {
+        const body = helperBodies.get(helperQueue[qi])!
+        canonHelpers.push(renameChunk(body, true))
+      }
+      if (helperQueued.size < helperBodies.size) {
+        const dead: string[] = []
+        for (const [name, body] of helperBodies) {
+          if (!helperQueued.has(name)) dead.push(renameChunk(body, true))
+        }
+        dead.sort()
+        canonHelpers.push(...dead)
+      }
+      return `${canonFixed.join('')}\n${canonHelpers.join('\n')}\n${canonEntry}`
+    }
+  }
+
+  // Fallback for snippets without an entry point or helper `fnN` declarations.
+  const parts = code.split(/(?=\bfn\s+)/)
+  return parts.map((part, pi) => renameChunk(part, pi > 0)).join('')
 }
 
 function cacheFor(device: object): Map<string, unknown> {
