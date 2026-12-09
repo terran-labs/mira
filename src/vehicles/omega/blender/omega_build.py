@@ -220,7 +220,7 @@ def arch_outline(y, r, grow=0.0):
     """A wheel well in the side view: a trapezoid, wider at the foot, its top clear of the tyre at full bump."""
     top = min(BELT - 0.14, HUB_Z + 0.20 + r + 0.07) + grow
     # The off-road arch is a touch shorter at the sill: at 0.20 its front edge fell on a seam of the raised nose and the cut destroyed the body.
-    foot, head = r + (0.172 if CONFIG == 'offroad' else 0.20) + grow, r + 0.03 + grow
+    foot, head = r + (0.172 if CONFIG == 'offroad' else (0.21 if CONFIG == '6x6' else 0.20)) + grow, r + 0.03 + grow
     if CONFIG == 'tracks': foot, head = r * 1.95 + grow, r * 1.5 + grow
     return [(y - foot, SILL - 0.3), (y - head, top), (y + head, top), (y + foot, SILL - 0.3)]
 
@@ -266,8 +266,6 @@ for side in (-1, 1):
     for y in (0.97, -0.02, PILLAR[0] + 0.02):
         cut(body, box(f'shutline{side}{y}', (0.16, 0.007, BELT - SILL - 0.07), (side * (HALF_W + 0.035), y, (BELT + SILL) / 2 + 0.03), 'matte'))
     cut(body, box(f'bonnetshut{side}', (0.007, FRONT - 1.16, 0.07), (side * (HALF_W - 0.125), (FRONT + 1.0) / 2 - 0.02, 0.49 + RAISE), 'matte'))
-    # A body line along each flank between the arches.
-    cut(body, box(f'bodyline{side}', (0.10, AXLES[0] - AXLES[1] - 2 * (TYRE_R + 0.30), 0.006), (side * (HALF_W + 0.035), (AXLES[0] + AXLES[1]) / 2, 0.20), 'matte'))
 cut(body, box('bonnetfront', (2 * HALF_W - 0.25, 0.007, 0.07), (0, FRONT - 0.13, 0.47 + RAISE), 'matte'))
 bevel(body, 0.014, 1, 0.6)
 finish(body)
@@ -378,7 +376,7 @@ bumper = loft('bumper', [(FRONT + 0.075, -0.115), (FRONT + 0.075, 0.095 + RAISE)
 for side in (-1, 1):
     cut(bumper, box(f'fogpocket{side}', (0.30, 0.12, 0.095), (side * 0.80, FRONT + 0.055, -0.005 + RAISE * 0.7), 'matte'))
 cut(bumper, box('intake', (1.14, 0.12, 0.17 + RAISE * 0.7), (0, FRONT + 0.06, RAISE * 0.4), 'matte'))
-cut(bumper, box('skidseat', (1.30, 0.2, 0.24), (0, FRONT + 0.07, -0.27), 'matte'))
+cut(bumper, box('skidseat', (1.62, 0.2, 0.24), (0, FRONT + 0.07, -0.27), 'matte'))
 add(bevel(bumper, 0.022, 3))
 for c in CUTTERS: bpy.data.objects.remove(c, do_unlink=True)
 CUTTERS.clear()
@@ -388,9 +386,9 @@ for side in (-1, 1):
     add(bevel(box(f'fog{side}', (0.25, 0.02, 0.06), (side * 0.80, FRONT - 0.0, -0.005 + RAISE * 0.7), 'fog'), 0.008, 2))
 # The skid plate: brushed steel, curving up from under the nose, with two pockets for the hooks.
 skid = loft('skid', [(FRONT + 0.092, -0.145), (FRONT + 0.105, -0.25), (FRONT + 0.02, -0.40), (FRONT - 0.34, SILL - 0.13), (FRONT - 0.38, SILL - 0.085), (FRONT - 0.02, -0.33), (FRONT + 0.03, -0.15)],
-    [k * 0.64 for k in (-1, -0.9, -0.6, 0, 0.6, 0.9, 1)], 'silver', lambda x, y, z: (x, y - 0.03 * smooth(abs(x), 0.4, 0.64), z + 0.02 * smooth(abs(x), 0.5, 0.64)))
+    [k * 0.80 for k in (-1, -0.9, -0.6, 0, 0.6, 0.9, 1)], 'silver', lambda x, y, z: (x, y - 0.03 * smooth(abs(x), 0.5, 0.80), z + 0.02 * smooth(abs(x), 0.62, 0.80)))
 for side in (-1, 1):
-    cut(skid, box(f'pocket{side}', (0.19, 0.09, 0.14), (side * 0.36, FRONT + 0.10, -0.225), 'matte'))
+    cut(skid, box(f'pocket{side}', (0.25, 0.10, 0.16), (side * 0.43, FRONT + 0.10, -0.225), 'matte'))
 add(bevel(skid, 0.02, 3))
 for c in CUTTERS: bpy.data.objects.remove(c, do_unlink=True)
 CUTTERS.clear()
@@ -400,8 +398,12 @@ for side in (-1, 1):
     bmesh.ops.translate(bm, verts=bm.verts, vec=(0.058, 0, 0))
     bmesh.ops.spin(bm, geom=bm.verts[:] + bm.edges[:], cent=(0, 0, 0), axis=(0, 1, 0), angle=math.pi, steps=10)
     hook = new_object(f'hook{side}', bm, 'gloss')
-    hook.matrix_world = Matrix.LocRotScale(Vector((side * 0.36, FRONT + 0.085, -0.225)), Euler((math.pi / 2, 0, math.pi / 2)), None)
+    hook.matrix_world = Matrix.LocRotScale(Vector((side * 0.43, FRONT + 0.085, -0.225)), Euler((math.pi / 2, 0, math.pi / 2)), None)
     add(hook, False)
+add(bevel(box('cowl', (1.74, 0.15, 0.014), (0, 1.085, 0.508 + RAISE), 'matte', (0.10, 0, 0)), 0.005, 1))
+for x in (-0.56, 0.0, 0.56):
+    add(box(f'wiper{x}', (0.46, 0.022, 0.016), (x, 0.985, BELT + 0.075), 'matte', (0, 0, 0.05)), False)
+    add(box(f'wiperarm{x}', (0.022, 0.10, 0.014), (x + 0.20, 1.03, BELT + 0.045), 'matte', (0.5, 0, 0)), False)
 # Three amber markers on the roof above the screen.
 for k in (-1, 0, 1):
     add(bevel(box(f'roofmarker{k}', (0.085, 0.05, 0.028), (k * 0.20, 0.385, ROOF + 0.012), 'amber'), 0.01, 2))
@@ -438,11 +440,11 @@ for side in (-1, 1):
     add(bevel(box(f'tail{side}', (0.065, 0.05, 0.60), (side * (HALF_W * 0.862), REAR - 0.016, 0.50), 'tail', (0, side * -0.085, 0)), 0.014, 1))
     add(bevel(box(f'tailframe{side}', (0.125, 0.04, 0.70), (side * (HALF_W * 0.862), REAR - 0.002, 0.50), 'gloss', (0, side * -0.085, 0)), 0.018, 1))
     # The body's colour rises under the quarter glass behind the rear door: a panel leaning in with the cabin's side.
-    kick = prism(f'kick{side}', [(PILLAR[0] + 0.03, BELT + 0.02), (PILLAR[1] - 0.06, BELT + 0.20), (REAR + 0.03, BELT + 0.20), (REAR + 0.03, BELT + 0.02)], 0.0, 1.0, 'paint')
+    kick = prism(f'kick{side}', [(PILLAR[0] + 0.10, BELT + 0.02), (PILLAR[1] + 0.08, BELT + 0.165), (REAR + 0.03, BELT + 0.165), (REAR + 0.03, BELT + 0.02)], 0.0, 1.0, 'paint')
     for v in kick.data.vertices:
         skin = HALF_W * (0.935 - 0.10 * (v.co.z - BELT - 0.02))
-        v.co.x = side * (skin + (0.012 if v.co.x > 0.5 else -0.03))
-    add(bevel(kick, 0.006, 1))
+        v.co.x = side * (skin + (0.004 if v.co.x > 0.5 else -0.03))
+    add(bevel(kick, 0.003, 1))
 rear_bumper = prism('rearbumper', [(REAR - 0.05, -0.11), (REAR - 0.05, 0.02), (REAR + 0.2, 0.04), (REAR + 0.2, SILL + 0.02), (REAR + 0.02, SILL + 0.02)], -HALF_W - 0.01, HALF_W + 0.01, 'accent')
 add(bevel(rear_bumper, 0.03, 3))
 add(bevel(box('rearskid', (1.15, 0.05, 0.16), (0, REAR - 0.04, SILL + 0.07), 'silver', (0.25, 0, 0)), 0.02, 2))
