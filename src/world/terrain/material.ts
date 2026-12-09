@@ -1336,16 +1336,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
-  const resolved = (frequency: number) => Fn(() => {
-    const w = float(0).toVar()
-    const hiSq = (0.75 / frequency) * (0.75 / frequency)
-    const loSq = (0.25 / frequency) * (0.25 / frequency)
-    If(worldFootprintSq.lessThan(hiSq), () => {
-      If(worldFootprintSq.greaterThan(loSq), () => { w.assign(invHermite(worldFootprintSq.sqrt().mul(frequency), 0.25, 2)) })
-        .Else(() => { w.assign(1) })
-    })
-    return w
-  })()
+  const worldFoot = worldFootprintSq.sqrt().toVar()
+  const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
 
   /**
    * The three close octaves of grain (3.1, 8.7 and 23 to the metre), each weighted as the normal weights
@@ -1383,7 +1375,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    */
   const hardOf = (id: GroundNode): GroundNode => sin(id.mul(BED_HARD.k).add(BED_HARD.p)).mul(0.5).add(0.5)
   const castOf = (id: GroundNode): GroundNode => sin(id.mul(BED_CAST.k).add(BED_CAST.p))
-  const bedPixelOf = (): GroundNode => worldFootprintSq.sqrt().div(geologyRock.x).mul(1.3)
+  const bedPixelOf = (): GroundNode => worldFoot.div(geologyRock.x).mul(1.3)
   const geologyBed: GroundNode = Fn(() => {
     const out = vec4(0, 0, 0, 0.5).toVar()
     If(uGeology.greaterThan(0.5).and(camDist.lessThan(GEOLOGY_REACH)), () => {
@@ -1547,14 +1539,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const dry = col.mul(fine.mul(0.08).add(0.96)).mul(weathered)
     // Cliff geology (issue 448): the close grain in the colour of all ground, and the beds on its rock.
     return Fn(() => {
+      // Anchor closeGrain and geologyMark at top-level flow (each already self-guards on
+      // camDist/uDetail/geologyShare) so buildColour, buildRoughness, and buildNormal reuse
+      // one WGSL emission instead of re-emitting 3D Simplex closeGrain 4x and geologyMark 2x.
+      const grain = closeGrain.toVar()
+      const gMark = geologyMark.toVar()
+      const grainVal = grain.x.mul(0.5 / 0.05).add(grain.y.mul(0.3 / 0.02)).add(grain.z.mul(0.2 / 0.008)).mul(invHermite(camDist, 6, 1 / 54))
       const out: GroundNode = vec3(dry).toVar()
       If(uGeology.greaterThan(1.5), () => {
         // Grit, sand and soil vary by a tenth or so close up; a road keeps its made surface.
-        out.mulAssign(float(1).add(grainMix.mul(GRAIN_ALBEDO).mul(float(1).sub(paved))))
+        out.mulAssign(float(1).add(grainVal.mul(GRAIN_ALBEDO).mul(float(1).sub(paved))))
       })
       const share = float(geologyShare).toVar()
       If(share.greaterThan(0.002), () => {
-        const seen = geologyBed.y, mark = vec4(geologyMark).toVar()
+        const seen = geologyBed.y, mark = gMark
         const through = geologyBed.x.fract(), edge = min(through, float(1).sub(through))
         // Where a rib breaks through soil it is rock; then every bed takes its tone, its cast and its dust.
         const ribRock = mix(pal.rockDark, pal.rockLight, mid.mul(0.3).add(0.45))
@@ -1738,13 +1736,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(wetted(select(uGeology.greaterThan(0.5), withGeology, shipped)), shadedNormal, spark)
+    return steadyHighlight(wetted(withGeology), shadedNormal, spark)
   }
 
   const buildNormal = (richSurface: boolean) => Fn(() => {
     const dist = camDist.toVar()
-    const foot = worldFootprintSq.sqrt().toVar()
-    const resolved = (frequency: number) => float(1).sub(smoothstep(float(0.25), float(0.75), foot.mul(frequency)))
     const height = float(0).toVar()
     If(dist.lessThan(220), () => {
       const fade = invHermite(dist, 40, 1 / 180)
