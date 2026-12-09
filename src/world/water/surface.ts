@@ -1226,14 +1226,20 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     absorbRates([d.r, d.g, d.b], bodyRatesScratch)
     return bodyRatesValue.set(bodyRatesScratch[0], bodyRatesScratch[1], bodyRatesScratch[2])
   })
-  const shippedBody = mix(shallowColour, deepColour, grade)
   // The body's colour with depth, channel by channel: the strongest channel as shipped, the others
-  // reaching the deep colour sooner. Off, the shipped mix and nothing else is evaluated.
+  // reaching the deep colour sooner. Deep open-ocean pixels (grade >= 1 -> 1 - grade === 0, ~85% of
+  // sea pixels) skip 3 pow() calls and resolve straight to deepColour.
   const body = Fn(() => {
-    const out = vec3(shippedBody).toVar()
-    If(opticalOn.greaterThan(0.5), () => {
-      const keep = pow(vec3(float(1).sub(grade).clamp()), bodyRates)
-      out.assign((deepColour as Sum).add((shallowColour as Sum).sub(deepColour as Sum).mul(keep)))
+    const out = vec3(deepColour as Sum).toVar()
+    const g = grade.toVar()
+    If(g.lessThan(0.9999), () => {
+      If(opticalOn.greaterThan(0.5), () => {
+        const rem = float(1).sub(g).clamp().toVar()
+        const keep = pow(vec3(rem), bodyRates)
+        out.assign((deepColour as Sum).add((shallowColour as Sum).sub(deepColour as Sum).mul(keep)))
+      }).Else(() => {
+        out.assign(mix(shallowColour, deepColour, g))
+      })
     })
     return out
   })()
