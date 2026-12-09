@@ -534,9 +534,15 @@ export class NetClient implements System {
       bodyOf: (id) => this.vehicleOf(id)?.body,
       owns: (id) => this.ownsVehicle(id) && !materializing(this.vehicleOf(id)),
       wrapSize: () => this.wrapSize,
+      onFloraBlast: (at, radius, strength) => { this.ctx.terrain.blastFlora?.(at, radius, strength) },
     })
     this.lasers = new Lasers(game, {
       onImpact: (at, red, share) => this.blast.at(red ? 'thunder' : 'tag', at, share),
+      isFloraBody: (h) => this.ctx.terrain.hasFloraBody?.(h) ?? false,
+      onWorldHit: (h, at, dir, red) => {
+        const s = red ? 34 : 18
+        this.ctx.terrain.impulseFloraByBody?.(h, dir.x * s, dir.y * s, dir.z * s, at.y)
+      },
       bodyOf: (id) => this.vehicleOf(id)?.body,
       centreOf: (id, alpha, out) => {
         const v = this.vehicleOf(id)
@@ -592,6 +598,7 @@ export class NetClient implements System {
     this.gear = new GearRack(game)
     this.bungee = new Bungee(game, {
       surface: this.grappleSurface,
+      terrain: () => this.ctx.terrain,
       self: () => this.id,
       vehicleOf: (id) => this.vehicleOf(id),
       idOfBody: (h) => this.vehicleIdOfBody(h),
@@ -616,6 +623,7 @@ export class NetClient implements System {
       },
     })
     this.yoink = new Yoink(game, {
+      terrain: () => this.ctx.terrain,
       self: () => this.id,
       vehicleOf: (id) => this.vehicleOf(id),
       vehicleIds: () => this.vehicleIds(),

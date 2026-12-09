@@ -15,7 +15,7 @@ import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
-import type { SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
+import type { FloraPick, SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { createTerrainCollider } from './collider'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -376,6 +376,8 @@ export class ProceduralTerrain implements Terrain {
    *  3. The collider is a window of ground centred near the player (the tile plus a margin),
    *     rebuilt when the player has moved about 100 m, so those others have ground too.
    */
+  private readonly otherBodiesScratch: RAPIER.RigidBody[] = []
+
   private keepSeam(dt: number): void {
     const f = this.seam
     const size = this.data.size
@@ -398,6 +400,8 @@ export class ProceduralTerrain implements Terrain {
     const wpz = pz >= -half && pz < half ? pz : wrapCoord(pz, size)
     this.seabed.setVehicle(wpx, p.y, wpz, Math.sqrt(pv.x * pv.x + pv.y * pv.y + pv.z * pv.z), pv.x, pv.z)
     const others = f.others()
+    const otherBodies = this.otherBodiesScratch
+    otherBodies.length = 0
     for (let i = 0; i < others.length; i++) {
       const v = others[i]
       if (v === f.player || !v.body.isValid()) continue
@@ -407,6 +411,7 @@ export class ProceduralTerrain implements Terrain {
       const ox = dxo >= -half && dxo < half ? 0 : nearestImage(t.x, px, size) - t.x
       const oz = dzo >= -half && dzo < half ? 0 : nearestImage(t.z, pz, size) - t.z
       if (ox || oz) v.shiftBy(ox, oz)
+      otherBodies.push(v.body)
     }
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
     this.seabed.syncColliders(px, pz)
@@ -419,11 +424,12 @@ export class ProceduralTerrain implements Terrain {
     this.caverns.syncColliders(px, pz)
     this.grottos.syncColliders(px, pz)
     if (scenerySpringPhysics.value > 0) {
-      this.trees.interact(f.player.body, dt)
-      this.grottos.interact(f.player.body, dt)
+      this.trees.interact(f.player.body, dt, otherBodies)
+      this.grottos.interact(f.player.body, dt, otherBodies)
       this.seabed.interact(f.player.body, dt)
       this.benthic.interact(f.player.body, dt)
     }
+    otherBodies.length = 0
   }
 
   /** The frozen sea's slab, when the sea is frozen; see seaIce.ts. */
@@ -1200,6 +1206,58 @@ export class ProceduralTerrain implements Terrain {
   triangleStats(): TriangleStats {
     this.meshes.updateLod(this.game.camera.position)
     return this.meshes.stats(this.game.camera)
+  }
+
+  hasFloraBody(bodyHandle: number): boolean {
+    return this.grottos.hasFloraBody(bodyHandle) || this.trees.hasFloraBody(bodyHandle)
+  }
+
+  impulseFloraByBody(bodyHandle: number, ix: number, iy: number, iz: number, hitY?: number): boolean {
+    if (this.grottos.impulseFloraByBody(bodyHandle, ix, iy, iz, hitY)) return true
+    if (this.trees.impulseFloraByBody(bodyHandle, ix, iy, iz, hitY)) return true
+    // #465 seabed/benthic spring flora plugs into this exact facade on merge.
+    return false
+  }
+
+  floraLocalOffset(bodyHandle: number, worldPoint: { x: number; y: number; z: number }, out: { x: number; y: number; z: number }): boolean {
+    if (this.grottos.floraLocalOffset(bodyHandle, worldPoint, out)) return true
+    if (this.trees.floraLocalOffset(bodyHandle, worldPoint, out)) return true
+    return false
+  }
+
+  floraAnchorWorld(bodyHandle: number, localOffset: { x: number; y: number; z: number }, out: THREE.Vector3): boolean {
+    if (this.grottos.floraAnchorWorld(bodyHandle, localOffset, out)) return true
+    if (this.trees.floraAnchorWorld(bodyHandle, localOffset, out)) return true
+    return false
+  }
+
+  blastFlora(at: { x: number; y: number; z: number }, radius: number, strength: number): number {
+    const count = this.grottos.blastFlora(at, radius, strength) + this.trees.blastFlora(at, radius, strength)
+    this.cover.pulse(at.x, at.z, Math.min(24, radius * 1.15), Math.min(1.5, 0.55 + strength * 0.04))
+    return count
+  }
+
+  gustFlora(
+    origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number },
+    range: number, coneCos: number, strength: number,
+  ): number {
+    const count = this.grottos.gustFlora(origin, dir, range, coneCos, strength)
+      + this.trees.gustFlora(origin, dir, range, coneCos, strength)
+    const reach = Math.min(18, range * 0.45)
+    this.cover.pulse(origin.x + dir.x * reach, origin.z + dir.z * reach, Math.min(18, range * 0.5), Math.min(1.4, 0.5 + strength * 0.035))
+    return count
+  }
+
+  pickFloraInCone(
+    origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number },
+    range: number, coneCos: number,
+  ): FloraPick | null {
+    const g = this.grottos.pickFloraInCone(origin, dir, range, coneCos)
+    const t = this.trees.pickFloraInCone(origin, dir, range, coneCos)
+    if (!g) return t ? { handle: t.handle, x: t.x, y: t.y, z: t.z, local: t.local } : null
+    if (!t) return { handle: g.handle, x: g.x, y: g.y, z: g.z, local: g.local }
+    const best = g.score <= t.score ? g : t
+    return { handle: best.handle, x: best.x, y: best.y, z: best.z, local: best.local }
   }
 
   onRegenerate(listener: () => void): () => void {

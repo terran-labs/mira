@@ -450,7 +450,37 @@ export class Trees implements System {
     this.cullDirty = true
   }
 
-  interact(body: RAPIER.RigidBody, dt: number): void { this.springs?.step(body, dt) }
+  interact(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
+    this.springs?.step(body, dt, extraBodies)
+  }
+
+  hasFloraBody(bodyHandle: number): boolean {
+    return this.springs?.hasBody(bodyHandle) ?? false
+  }
+
+  impulseFloraByBody(bodyHandle: number, ix: number, iy: number, iz: number, hitY?: number): boolean {
+    return this.springs?.impulseByBody(bodyHandle, ix, iy, iz, hitY) ?? false
+  }
+
+  floraLocalOffset(bodyHandle: number, worldPoint: { x: number; y: number; z: number }, out: { x: number; y: number; z: number }): boolean {
+    return this.springs?.attachOffset(bodyHandle, worldPoint, out) ?? false
+  }
+
+  floraAnchorWorld(bodyHandle: number, localOffset: { x: number; y: number; z: number }, out: THREE.Vector3): boolean {
+    return this.springs?.anchorWorld(bodyHandle, localOffset, out) ?? false
+  }
+
+  blastFlora(at: { x: number; y: number; z: number }, radius: number, strength: number): number {
+    return this.springs?.blast(at, radius, strength) ?? 0
+  }
+
+  gustFlora(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, range: number, coneCos: number, strength: number): number {
+    return this.springs?.gust(origin, dir, range, coneCos, strength) ?? 0
+  }
+
+  pickFloraInCone(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, range: number, coneCos: number) {
+    return this.springs?.pickInCone(origin, dir, range, coneCos) ?? null
+  }
 
   syncColliders(px: number, pz: number): void {
     if (!!this.springs !== !!scenerySpringPhysics.value) this.rebuild()
