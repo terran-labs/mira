@@ -2726,59 +2726,18 @@ export class Galaxy {
   private restMarkCache?: { key: string; rise: number }
   /** Solve once in the arrival view so a camera drag cannot pin the name to the screen. */
   private restMarkRise(system: number, outer: OrbitPlace): number {
-    const { nearest, normal, eccentricity } = outer.path!
-    const safe = this.options.safeTop?.() ?? 0
-    const key = [system, outer.orbit, ...nearest, ...normal, eccentricity, this.hostWidth, this.hostHeight,
-      ...this.framing, safe, lobbyZoom.value, lobbyZoomPortrait.value, wordmarkSize.value, wordmarkCurvature.value].join(',')
+    const key = [system, outer.orbit, this.hostWidth, this.hostHeight,
+      ...this.framing, lobbyZoom.value, lobbyZoomPortrait.value, wordmarkSize.value, wordmarkCurvature.value].join(',')
     if (this.restMarkCache?.key === key) return this.restMarkCache.rise
     const pose = this.freshPose()
     const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
-    const short = Math.min(this.hostWidth, this.hostHeight) * this.framing[2]
-    // The ellipse is centre + major*cos(t) + minor*sin(t). At its projected
-    // top the plane through the eye with slope q = up/depth is tangent to it.
-    const major = nearest.map(x => x * outer.orbit) as Vec
-    const minor = cross(normal, nearest).map(x => x * outer.orbit * Math.sqrt(1 - eccentricity ** 2)) as Vec
-    const centreRay = major.map((x, i) => -eccentricity * x - view.eye[i]) as Vec
-    const u = dot(centreRay, view.up), a = dot(major, view.up), b = dot(minor, view.up)
-    const z = dot(centreRay, view.forward), c = dot(major, view.forward), d = dot(minor, view.forward)
-    const denom = z * z - c * c - d * d
-    if (denom <= 0) return 0
-    const linear = u * z - a * c - b * d
-    const slope = (linear + Math.sqrt(Math.max(0, linear ** 2 - denom * (u * u - a * a - b * b)))) / denom
-    const ringTop = this.hostHeight * (1 - this.framing[1]) - short * slope / (2 * view.tan)
     const base = placeWordmark(7, view, { x: 0, y: 0, unit: 1 }, system, false, wordmarkRise.def.default)
-    const bottomAt = (r: number) => Math.max(...this.projectLine(raisePlacement(base, r), view, -0.5, 8).map(pt => pt[1]))
-    const topAt = (r: number) => Math.min(...this.projectLine(raisePlacement(base, r), view, 0.5 + MARK_STAR, 8).map(pt => pt[1]))
-    // Keep the mark's bottom anchored just above the galactic plane (y = 0) so holographic
-    // dissolve runs right along the horizontal planet/sun line on every aspect ratio (#466),
-    // raising only as much as needed to clear `ringTop` and never hoisting halfway up a tall portrait sky.
+    // Keep the mark's foot anchored flush on the y = 0 galactic plane (minRise) so the
+    // holographic dissolve always runs directly along the horizontal planet/sun line at pitch = 0
+    // on both desktop (1440x900) and portrait phone (390x844) across all 8 worlds (#466, #472),
+    // without sliding vertically (#446).
     const markSize = base.shape.kind !== 0 ? base.shape.size : Math.hypot(base.up[0], base.up[1], base.up[2])
-    const minRise = (0.5 + MARK_PLANE_FEATHER - wordmarkRise.def.default) * markSize
-    const gap = Math.max(8, Math.min(20, (ringTop - safe) * 0.08))
-    const goalBottom = ringTop - gap
-    let rise = minRise
-    if (bottomAt(rise) > goalBottom) {
-      for (let i = 0; i < 10; i++) {
-        const y = bottomAt(rise)
-        if (Math.abs(y - goalBottom) < 0.01) break
-        const step = system * 0.001
-        const gradient = (bottomAt(rise + step) - y) / step
-        if (!(gradient < -1e-6)) break
-        rise += (goalBottom - y) / gradient
-      }
-      if (rise < minRise) rise = minRise
-    }
-    if (topAt(rise) < safe && rise > minRise) {
-      for (let i = 0; i < 10; i++) {
-        const y = topAt(rise)
-        if (Math.abs(y - safe) < 0.01) break
-        const step = system * 0.001
-        const gradient = (topAt(rise + step) - y) / step
-        if (!(gradient < -1e-6)) break
-        rise += (safe - y) / gradient
-      }
-      if (rise < minRise) rise = minRise
-    }
+    const rise = (0.5 + MARK_PLANE_FEATHER - wordmarkRise.def.default) * markSize
     this.restMarkCache = { key, rise }
     return rise
   }
