@@ -2023,7 +2023,8 @@ export class NetClient implements System {
         const entries = this.botRamEntries
         entries.length = live.length
         for (let i = 0; i < live.length; i++) {
-          const [id, v] = live[i]
+          // Read by index, not destructured: no iterator a bot a step.
+          const entry = live[i], id = entry[0], v = entry[1]
           const l = v.state.linvel()
           const speed = Math.sqrt(l.x * l.x + l.z * l.z)
           const row = entries[i]
@@ -2033,7 +2034,7 @@ export class NetClient implements System {
         for (const r of this.botRams.step(now, entries, this.touchingBound)) this.send({ type: 'ram', other: r.other, bot: r.bot })
       }
       for (let i = 0; i < live.length; i++) {
-        const [id, bot] = live[i]
+        const entry = live[i], id = entry[0], bot = entry[1]
         const touching = this.touching(this.ctx.player, bot)
         if (touching) this.ctx.audio?.vehicleRub?.(bot)
         const key = bot as Vehicle & { __netTouching?: boolean; __netRamAt?: number }
