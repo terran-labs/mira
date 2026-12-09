@@ -17,7 +17,7 @@
  * when the headlights go on or off.
  */
 import * as THREE from 'three/webgpu'
-import { If, renderGroup, uniform, vec3 } from 'three/tsl'
+import { BRDF_GGX, If, normalView, renderGroup, roughness, specularColorBlended, specularF90, uniform } from 'three/tsl'
 import { waterHeadlightGlint } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -31,14 +31,21 @@ export class WaterLightingModel extends THREE.PhysicalLightingModel {
     if (input.lightNode?.light?.isSpotLight !== true) { super.direct(input, builder); return }
     // Guard spot-light GGX specular BRDF behind non-zero scaled lightColor so daytime ocean/lakes
     // and nighttime water outside the headlight cones skip full PBR specular evaluation twice per pixel.
+    // Evaluate specular BRDF directly instead of calling super.direct with a discarded diffuse var,
+    // eliminating 2x dead diffuse Fresnel (normalize + exp2 + Lambert) from the water fragment shader.
     const scaled = input.lightColor.mul(sharedGlint).toVar()
     If(scaled.r.add(scaled.g).add(scaled.b).greaterThan(1e-5), () => {
-      const unused = vec3(0).toVar()
-      super.direct({
-        ...input,
-        lightColor: scaled,
-        reflectedLight: { ...input.reflectedLight, directDiffuse: unused },
-      }, builder)
+      const dotNL = normalView.dot(input.lightDirection).clamp()
+      const irradiance = dotNL.mul(scaled).toVar()
+      const specularBRDF = BRDF_GGX({
+        lightDirection: input.lightDirection,
+        f0: specularColorBlended,
+        f90: specularF90,
+        roughness,
+      }) as DirectInput
+      input.reflectedLight.directSpecular.addAssign(
+        irradiance.mul(specularBRDF).mul((this as unknown as { multiScatteringCompensation: DirectInput }).multiScatteringCompensation),
+      )
     })
   }
 }

@@ -371,12 +371,16 @@ export const gustBandsAt = (xz: THREE.Node<'vec2'>) => {
 }
 
 /** Calm (0) to rough (1) elongated cat's-paw patches drifting downwind in wind coordinates. */
-export function patchAtWind(along: THREE.Node<'float'>, across: THREE.Node<'float'>) {
+export function patchAtWind(
+  along: THREE.Node<'float'>,
+  across: THREE.Node<'float'>,
+  noise3D: (p: THREE.Node<'vec3'>) => THREE.Node<'float'> = mx_noise_float,
+) {
   return Fn(() => {
     const out = float(1).toVar()
-    // Uniform guard skips 3D Perlin noise + 2 sines when gusts are off or calm.
+    // Uniform guard skips 3D noise + 2 sines when gusts are off or calm.
     If(patchiness.greaterThan(0.001), () => {
-      const n = mx_noise_float(vec3(
+      const n = noise3D(vec3(
         along.mul(PATCH_ALONG_FREQ).add(seaSeedOffset.x),
         across.mul(PATCH_ACROSS_FREQ).add(seaSeedOffset.y),
         seaNoiseTime.mul(PATCH_RATE),
