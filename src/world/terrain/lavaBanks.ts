@@ -19,7 +19,8 @@
  * It is a look. Nothing here moves the ground, a collider or where lava burns.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, float, floor, fract, max, min, mix, mx_noise_float, renderGroup, sin, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import { glowIntensity } from '../../fx/params'
 import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
 

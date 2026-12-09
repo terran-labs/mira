@@ -6,7 +6,8 @@
  * sea and the waterline on the lens meets the water where it is drawn.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, cameraPosition, float, mix, mx_noise_float, renderGroup, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { Fn, If, cameraPosition, float, mix, renderGroup, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { fastNoise3 } from '../../core/shaderF16'
 import { worldSeed } from '../../../shared/params'
 import { prevailingWindBaseHeading, prevailingWindGustiness, prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
 import { gustiness, storminess, windSpeed } from '../weather/params'
@@ -374,7 +375,7 @@ export const gustBandsAt = (xz: THREE.Node<'vec2'>) => {
 export function patchAtWind(
   along: THREE.Node<'float'>,
   across: THREE.Node<'float'>,
-  noise3D: (p: THREE.Node<'vec3'>) => THREE.Node<'float'> = mx_noise_float,
+  noise3D: (p: THREE.Node<'vec3'>) => THREE.Node<'float'> = fastNoise3,
 ) {
   return Fn(() => {
     const out = float(1).toVar()
@@ -402,8 +403,8 @@ export const patchAt = (xz: THREE.Node<'vec2'>) => {
 
 function detailSum(w: THREE.Node<'vec2'>, cell: THREE.Node<'float'>, patchHere: THREE.Node<'float'>, strength: THREE.Node<'float'>, along: THREE.Node<'float'>, across: THREE.Node<'float'>, c3In?: THREE.Node<'float'>, invCell2In?: THREE.Node<'float'>) {
   const q = vec3(w.x.mul(0.3).add(seaSeedOffset.x), w.y.mul(0.3).add(seaSeedOffset.y), seaNoiseTime.mul(0.6)).toVar()
-  const wx = mx_noise_float(q).toVar()
-  const wz = mx_noise_float(q.add(vec3(17.3, 5.1, 0))).toVar()
+  const wx = fastNoise3(q).toVar()
+  const wz = fastNoise3(q.add(vec3(17.3, 5.1, 0))).toVar()
   const d = float(0).toVar()
   const c3 = c3In ?? cell.mul(3).toVar()
   const c5 = c3.add(cell.mul(2)).toVar()

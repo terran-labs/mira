@@ -11,10 +11,11 @@ import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap, mx_noise_float,
+  Fn, If, Loop, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, vec2, vec3, vec4,
 } from 'three/tsl'
+import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'

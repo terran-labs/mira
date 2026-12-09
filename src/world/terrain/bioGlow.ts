@@ -27,8 +27,9 @@
  */
 import { Vector4 } from 'three/webgpu'
 import {
-  Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, mx_noise_float, refract, renderGroup, sin, smoothstep, time, uniform, vec3,
+  Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, refract, renderGroup, sin, smoothstep, time, uniform, vec3,
 } from 'three/tsl'
+import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import { crystalClarity, crystalDrift, crystalLight } from '../../../shared/previewParams'
 import { liquidDaylight } from '../water/daylight'
 import { waterBioPulse, waterBioWake, waterNightGlow } from '../water/params'
