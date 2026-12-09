@@ -429,6 +429,7 @@ export class ArrivalLook {
   private readonly ghostMat: T.MeshBasicNodeMaterial
   private readonly silhouetteWarmMeshes: T.Mesh[] = []
   private farWarmGeometry?: T.BufferGeometry
+  private plainWarmGeometry?: T.BufferGeometry
   private mergedWarmGeometry?: T.BufferGeometry
   private readonly ghosts: T.Mesh[] = []
   private gatheringBeforeScan = false
@@ -509,14 +510,17 @@ export class ArrivalLook {
    * their material before the covered draw as it does to a live vehicle silhouette. */
   prepareSilhouetteWarmup(): void {
     if (this.silhouetteWarmMeshes.length) return
-    const plain = this.ground.geometry
+    const withUv = this.ground.geometry
+    const plain = this.plainWarmGeometry = withUv.clone()
+    plain.deleteAttribute('uv')
     const merged = plain.clone()
     merged.setAttribute('surfaceId', new T.Float32BufferAttribute(new Float32Array(plain.attributes.position.count), 1))
     // The distant hovercraft hull has positions and normals, with no UVs or index.
     // Its arrival ghost uses that vertex layout on the first frame beyond 120 metres.
     const far = this.farWarmGeometry = plain.toNonIndexed()
-    far.deleteAttribute('uv')
     this.addSilhouetteWarmMesh(new T.Mesh(far, this.ghostMat))
+    // Keep one UV-bearing plain layout warmed for any non-showroom or textured vehicle parts.
+    this.addSilhouetteWarmMesh(new T.Mesh(withUv, this.ghostMat))
     this.mergedWarmGeometry = merged
     for (const geometry of [plain, merged]) {
       this.addSilhouetteWarmMesh(new T.Mesh(geometry, this.ghostMat))
@@ -734,6 +738,7 @@ export class ArrivalLook {
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
     this.farWarmGeometry?.dispose()
+    this.plainWarmGeometry?.dispose()
     this.mergedWarmGeometry?.dispose()
     if (this.ownsMaterials) this.materials.dispose()
   }

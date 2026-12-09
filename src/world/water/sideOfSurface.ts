@@ -386,6 +386,13 @@ const weighedMaterials = new WeakSet<THREE.Material>()
 export const isWaterHalfMaterial = (material: THREE.Material | THREE.Material[] | null | undefined): boolean =>
   !!material && !Array.isArray(material) && weighedMaterials.has(material)
 
+type WaterHalfBlend = 'additive' | 'premultiplied' | 'alpha'
+/**
+ * Shared weighed output nodes keyed by `(baseOutputNode, blendMode)` so per-vehicle materials
+ * sharing a default or cached `fadeGlowWithWater` output node keep one Three.js program cache key.
+ */
+const weighedOutputs = new WeakMap<object, Partial<Record<WaterHalfBlend, N>>>()
+
 /**
  * Give a see-through node material the per-pixel water half weight (issue 507), wrapping its final
  * output, so the mesh wearing it and a clone of it attached with `attachFollowingWaterHalf` each draw
@@ -398,17 +405,30 @@ export const isWaterHalfMaterial = (material: THREE.Material | THREE.Material[] 
 export function weighWaterHalf<M extends THREE.Material>(material: M): M {
   const m = material as unknown as { isNodeMaterial?: boolean; outputNode: N | null }
   if (!m.isNodeMaterial || !material.transparent || weighedMaterials.has(material)) return material
-  const additive = material.blending === THREE.AdditiveBlending
-  const premultiplied = material.blending === THREE.CustomBlending && material.blendSrc === THREE.OneFactor
+  const mode: WaterHalfBlend = material.blending === THREE.AdditiveBlending
+    ? 'additive'
+    : (material.blending === THREE.CustomBlending && material.blendSrc === THREE.OneFactor)
+      ? 'premultiplied'
+      : 'alpha'
   const base: N = m.outputNode ?? output
-  const weight = waterHalfWeight(positionWorld, 'auto')
-  m.outputNode = Fn(() => {
-    const colour = vec4(base).toVar()
-    const w = float(weight).toVar()
-    if (additive) return vec4(colour.rgb.mul(w), colour.a)
-    if (premultiplied) return colour.mul(w)
-    return vec4(colour.rgb, colour.a.mul(w))
-  })()
+  let byMode = weighedOutputs.get(base)
+  if (!byMode) {
+    byMode = {}
+    weighedOutputs.set(base, byMode)
+  }
+  let wrapped = byMode[mode]
+  if (!wrapped) {
+    const weight = waterHalfWeight(positionWorld, 'auto')
+    wrapped = Fn(() => {
+      const colour = vec4(base).toVar()
+      const w = float(weight).toVar()
+      if (mode === 'additive') return vec4(colour.rgb.mul(w), colour.a)
+      if (mode === 'premultiplied') return colour.mul(w)
+      return vec4(colour.rgb, colour.a.mul(w))
+    })()
+    byMode[mode] = wrapped
+  }
+  m.outputNode = wrapped
   weighedMaterials.add(material)
   return material
 }
