@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Mat } from '../jetgen/shapes'
 import { mergeStatic, mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { applyShowroom, setRole } from '../skins/showroom'
+import { headlightDrl } from '../effects/headlights'
 
 
 import type { HoverBuild } from './kit'
@@ -83,6 +84,7 @@ export class HoverBody {
   private lastLightNight = NaN
   private lastLightFade?: number
   private lastLightFold = NaN
+  private lastLightDrl = NaN
   private readonly aqua = new T.Color(TORPEDO_AQUA)
   private readonly blueGlass = new T.Color(0x35c8ff)
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xd8e4ff, emissive: 0xe8f4ff }), 'lamp')
@@ -342,14 +344,20 @@ export class HoverBody {
     for (let i = 0; i < glows.length; i++) glows[i].userData.glow = value
   }
   setLights(on: boolean, braking: boolean, night = 1, fade?: number): void {
-    if (on === this.lastLightOn && braking === this.lastLightBraking && night === this.lastLightNight && fade === this.lastLightFade && this.fold === this.lastLightFold) return
-    this.lastLightOn = on; this.lastLightBraking = braking; this.lastLightNight = night; this.lastLightFade = fade; this.lastLightFold = this.fold
+    const drlParam = Math.max(0, headlightDrl.value)
+    if (on === this.lastLightOn && braking === this.lastLightBraking && night === this.lastLightNight && fade === this.lastLightFade && this.fold === this.lastLightFold && drlParam === this.lastLightDrl) return
+    this.lastLightOn = on; this.lastLightBraking = braking; this.lastLightNight = night; this.lastLightFade = fade; this.lastLightFold = this.fold; this.lastLightDrl = drlParam
     // mergeStatic keeps references to emissive colours, so update colours, not copied scalars.
+    // Always-on HDR DRL floor (~12.0 -> 3.6 exposed at 0.3 daylight exposure) clears the bloom
+    // threshold in daylight and rises at night, while turning fully dark inside a Zorb (`on = false`).
+    const level = fade === undefined ? night : fade
+    const drl = 12 * drlParam
+    const headStrength = on ? (drlParam > 0 ? drl + (15.5 - drl) * level : 3 * level) : 0
     if (this.fold <= 0) {
-      this.head.emissive.set(0xe8f4ff).multiplyScalar(on ? 3 * (fade === undefined ? night : fade) : 0)
+      this.head.emissive.set(0xe8f4ff).multiplyScalar(headStrength)
     } else {
       const sub = stage(this.fold, .55, 1)
-      this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(fade === undefined ? Math.max(on ? 3 * night : 0, 2.4 * sub) : on ? 3 * fade : 0)
+      this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(fade === undefined ? Math.max(headStrength, 12 * sub) : headStrength)
     }
     this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : (on ? .6 : .08) * night)
   }

@@ -84,10 +84,10 @@ describe('Omega (#451) shared registration and preview gating', () => {
     expect(cleanKind('omega')).toBe('omega')
     expect(VEHICLE_GLYPHS.some(g => g.id === 'omega' && g.glyph.length > 20)).toBe(true)
     expect(vehicleConfigs('omega').map(c => [c.id, c.name])).toEqual([
-      [0, 'Omega Stock'],
-      [1, 'Massive Off-Road'],
+      [0, 'Stock'],
+      [1, 'Behemoth'],
       [2, 'Tracks'],
-      [3, '6x6'],
+      [3, 'Leviathan'],
     ])
     expect(ACCESSORIES.omega.map(a => a.id)).toEqual(['roof', 'crab', 'zorb', 'flip'])
 

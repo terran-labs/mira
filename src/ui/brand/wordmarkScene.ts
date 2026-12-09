@@ -115,7 +115,7 @@ export const logoSpring = defineParam({ id: 'lobby.logo.spring', lobbyGroup: 'Mi
 export const logoDamping = defineParam({ id: 'lobby.logo.damping', lobbyGroup: 'Mira name', label: 'Name follow: damping ratio (1 settles without bouncing past)', group: 'Lobby logo', scope: 'client', default: 1, min: 0.5, max: 1.5, step: 0.01 })
 export const logoLag = defineParam({ id: 'lobby.logo.lag', lobbyGroup: 'Mira name', label: 'Name follow: most it trails a turn (radians, soft)', group: 'Lobby logo', scope: 'client', default: 0.66, min: 0.05, max: 1, step: 0.01 })
 /** Camera height span (±sin of tilt around y = 0) over which the holographic dissolve wipes the name right as the letters cross the galactic plane. */
-export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: span around galactic plane', group: 'Lobby logo', scope: 'client', default: 0.08, min: 0.02, max: 0.25, step: 0.005 })
+export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: span around galactic plane', group: 'Lobby logo', scope: 'client', default: 0.025, min: 0.01, max: 0.25, step: 0.005 })
 
 /**
  * Holographic vertical dissolve progress (1 fully solid -> 0 dissolved invisible) as a direct
@@ -136,7 +136,7 @@ export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGrou
  * rule holds rising and falling alike, whatever the sweep or the trailing camera says. The
  * shader (Galaxy.ts) multiplies the letters and their halo by the same expression.
  */
-export const MARK_PLANE_FEATHER = 0.06
+export const MARK_PLANE_FEATHER = 0.015
 export function planeCutAtHeight(worldY: number, size: number): number {
   if (!Number.isFinite(worldY) || !Number.isFinite(size)) return 0
   const t = Math.max(0, Math.min(1, worldY / Math.max(1e-6, MARK_PLANE_FEATHER * Math.abs(size))))

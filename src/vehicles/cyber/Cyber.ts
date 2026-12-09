@@ -2,8 +2,8 @@
  * The Cyber truck (kind 'cyber', issue 450): a folded-steel pickup on oversized tyres, four-wheel
  * drive and four-wheel steering, with four live configurations:
  *   0  Standard     Oversized all-terrain tyres, 4x4, 4WS, cold-gas thrusters
- *   1  Baja Knobby  Massive deeply-lugged knobby tyres + lifted long-travel Baja suspension, 4x4, thrusters
- *   2  Tracks       Articulated triangular rubber-track pods (podRock + animated treads), boosted grip, thrusters
+ *   1  Baja         Deeply-lugged off-road tyres + lifted race-tuned long-travel Baja suspension, 4x4, thrusters
+ *   2  Tracks       Articulated triangular rubber-track pods (podRock, wall climbing, animated treads), 4x4, thrusters
  *   3  Leviathan    Stretched 6x6 mega-chassis with triple axle, tandem rear steer, heavy torque, NO thrusters
  *
  * Built on MiraBuggy's shared multi-axle chassis engine so every suspension, tyre and liquid
@@ -47,6 +47,22 @@ export const LEVIATHAN_WHEELS: readonly WheelSpec[] = [
   ...axlePair(-1.226, false, 1),
 ]
 
+interface CyberChassisTuning {
+  readonly wheelMountY: number
+  readonly wheelOutset?: number
+  readonly liftOffset: number
+  readonly speedRideHeight: number
+  readonly comY: number
+  readonly rollRelief: number
+  readonly springScale?: number
+  readonly shockScale?: number
+  readonly reboundScale?: number
+  readonly bumpScale?: number
+  readonly maxSteerDeg?: number
+  readonly dualRayReach?: number
+  readonly wallClimb?: boolean
+}
+
 function buildChassis(
   shape: CyberShape,
   mass: number,
@@ -57,11 +73,11 @@ function buildChassis(
   floatHigh: number,
   standIn: { readonly x: number; readonly y: number; readonly z: number },
   tyreScaleMul: number,
-  liftOffset: number,
   gripScale: number,
   powerScale: number,
   speedShare: number,
   restHeight: number,
+  tuning: CyberChassisTuning,
 ): ChassisSpec {
   const { ground, sill, stations, hub, wheelRadius } = shape
   const nose = stations[0].z, tail = stations[stations.length - 1].z
@@ -69,7 +85,7 @@ function buildChassis(
   return {
     mass,
     wheelRadius,
-    wheel: { x: hub.x, y: 0.1, z: hub.z },
+    wheel: { x: hub.x + (tuning.wheelOutset ?? 0), y: tuning.wheelMountY, z: hub.z },
     hull: cyberHullPoints(shape),
     hullCut,
     skid: {
@@ -79,10 +95,21 @@ function buildChassis(
     float: { halfWidth: floatHalfWidth, halfLength: (tail - nose) / 2, low: sill[1] - ground, high: floatHigh },
     rideHeight,
     comZ,
+    comY: tuning.comY,
     standIn,
     tyreSize: () => cyberTireScale.value * tyreScaleMul,
     wings: false,
-    lift: () => cyberSuspensionLift.value + liftOffset,
+    lift: () => cyberSuspensionLift.value + tuning.liftOffset,
+    speedRideHeight: tuning.speedRideHeight,
+    rollRelief: tuning.rollRelief,
+    springScale: tuning.springScale,
+    shockScale: tuning.shockScale,
+    reboundScale: tuning.reboundScale,
+    bumpScale: tuning.bumpScale,
+    maxSteerDeg: tuning.maxSteerDeg,
+    dualRayReach: tuning.dualRayReach,
+    reverseBrakeG: 2.4,
+    wallClimb: tuning.wallClimb,
     gripScale,
     powerScale,
     topSpeed: () => cyberTopSpeed.value * speedShare,
@@ -98,24 +125,33 @@ function buildChassis(
 const CYBER_MASS = 62
 const LEVIATHAN_MASS = 105
 
+// Lowering the wheel mount ray origin from +0.10 to -0.06/-0.10 gives true lifted off-road
+// wheel-well clearance while keeping spring rates taut; Baja gets race-tuned trophy-truck
+// damping and extra clearance, Tracks gets dual-ray pod bridging + zero-clip outset + wall
+// climbing, and Leviathan centers CoM over its 6-wheel axle centroid (+0.72) so all 6 wheels
+// share weight evenly instead of skipping.
 export const CYBER_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS, 0.34, 0.54, -0.08, 1.12, 0.24,
-  { x: 2.26, y: 0.8, z: 5.64 }, 1, 0, 1, 1.0, 1.0, CYBER_REST_HEIGHT,
+  { x: 2.26, y: 0.8, z: 5.64 }, 1, 1, 1.0, 1.0, CYBER_REST_HEIGHT,
+  { wheelMountY: -0.06, liftOffset: 0, speedRideHeight: 0.32, comY: -0.18, rollRelief: 0.72, shockScale: 1.1, reboundScale: 1.1 },
 )
 
 export const CYBER_KNOBBY_CHASSIS: ChassisSpec = buildChassis(
-  CYBER_SHAPE, CYBER_MASS, 0.34, 0.54, -0.08, 1.14, 0.24,
-  { x: 2.38, y: 0.85, z: 5.95 }, 1.17, 0.14, 1.18, 1.06, 0.92, CYBER_REST_HEIGHT,
+  CYBER_SHAPE, CYBER_MASS, 0.34, 0.54, -0.06, 1.14, 0.24,
+  { x: 2.38, y: 0.85, z: 5.95 }, 1.17, 1.18, 1.06, 0.92, CYBER_REST_HEIGHT,
+  { wheelMountY: -0.10, wheelOutset: 0.14, liftOffset: 0.22, speedRideHeight: 0.44, comY: -0.20, rollRelief: 0.74, springScale: 0.88, shockScale: 1.45, reboundScale: 1.35, bumpScale: 1.6 },
 )
 
 export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
-  CYBER_SHAPE, CYBER_MASS + 4, 0.34, 0.54, -0.08, 1.14, 0.24,
-  { x: 2.34, y: 0.85, z: 5.70 }, 1.07, 0.09, 1.45, 1.1, 0.78, CYBER_REST_HEIGHT,
+  CYBER_SHAPE, CYBER_MASS + 4, 0.34, 0.54, 0.0, 1.14, 0.24,
+  { x: 2.34, y: 0.85, z: 5.70 }, 1.07, 1.35, 1.1, 0.78, CYBER_REST_HEIGHT,
+  { wheelMountY: -0.09, wheelOutset: 0.24, liftOffset: 0.14, speedRideHeight: 0.36, comY: -0.22, rollRelief: 0.78, springScale: 0.92, shockScale: 1.30, reboundScale: 1.20, maxSteerDeg: 22, dualRayReach: 0.42, wallClimb: true },
 )
 
 export const LEVIATHAN_CHASSIS: ChassisSpec = buildChassis(
-  LEVIATHAN_SHAPE, LEVIATHAN_MASS, 0.42, 0.68, 0.18, 1.28, 0.30,
-  { x: 2.68, y: 0.95, z: 7.20 }, 1, 0, 1.25, 1.12, 0.86, LEVIATHAN_REST_HEIGHT,
+  LEVIATHAN_SHAPE, LEVIATHAN_MASS, 0.42, 0.68, 0.72, 1.28, 0.30,
+  { x: 2.68, y: 0.95, z: 7.20 }, 1, 1.25, 1.12, 0.86, LEVIATHAN_REST_HEIGHT,
+  { wheelMountY: -0.07, wheelOutset: 0.04, liftOffset: 0.04, speedRideHeight: 0.28, comY: -0.24, rollRelief: 0.76, springScale: 0.95, shockScale: 1.25, reboundScale: 1.20 },
 )
 
 export interface CyberConfigBuild {
@@ -324,7 +360,7 @@ export class Cyber extends MiraBuggy {
 
 registerVehicleConfigs('cyber', [
   { id: CYBER_CONFIG.standard, name: 'Standard', about: 'Oversized all-terrain tyres, four-wheel drive, four-wheel steering and cold-gas thrusters.' },
-  { id: CYBER_CONFIG.knobby, name: 'Baja Knobby', about: 'Deeply-lugged off-road tyres on lifted long-travel suspension, with cold-gas thrusters.' },
+  { id: CYBER_CONFIG.knobby, name: 'Baja', about: 'Deeply-lugged off-road tyres on extra-clearance race-tuned Baja suspension, with cold-gas thrusters.' },
   { id: CYBER_CONFIG.tracks, name: 'Tracks', about: 'Articulated triangular rubber-track pods for snow, sand and steep climbs, with cold-gas thrusters.' },
   { id: CYBER_CONFIG.leviathan, name: 'Leviathan', about: 'Stretched six-wheel mega-chassis with tandem rear steering and heavy torque. Thrusters disabled.' },
 ])

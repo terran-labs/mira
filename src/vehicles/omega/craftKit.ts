@@ -14,6 +14,8 @@ export function craftMaterial(role: SurfaceRole, colour: number, options: { roug
   if (options.glow !== undefined) { material.emissive.setHex(options.glow); material.emissiveIntensity = options.glowStrength ?? 1.5 }
   if (options.opacity !== undefined && options.opacity < 1) { material.transparent = true; material.opacity = options.opacity; material.depthWrite = false }
   if (options.doubleSided) material.side = T.DoubleSide
+  // Omega uses clean automotive paint, stainless steel and satin/gloss cladding without the buggy hex scale shader.
+  material.userData.noScales = true
   return setRole(material, role)
 }
 

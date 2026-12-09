@@ -253,8 +253,14 @@ export class Tank extends Vehicle {
       let lvz=r02*pvX+r12*pvY+r22*pvZ
       const lvSq=lvx*lvx+lvy*lvy+lvz*lvz
       if(lvSq>1e6){const s=1000/Math.sqrt(lvSq);lvx*=s;lvz*=s}
-      // The belt runs with the ground under it, as the original scrolled its tread texture.
-      this.podRun[i]-=lvz*dt
+      // The belt runs with the driven traction: never scrolls backward while forward throttle is
+      // held, never scrolls forward while reverse is held, and locks when braking.
+      const groundSpeed=-lvz
+      let beltSpeed=groundSpeed
+      if(parked||this.input.brakes)beltSpeed=0
+      else if(this.input.y>0.05)beltSpeed=Math.max(groundSpeed,this.input.y*3)
+      else if(this.input.y<-0.05)beltSpeed=Math.min(groundSpeed,this.input.y*3)
+      this.podRun[i]+=beltSpeed*dt
       if(!driven)continue
       // Replaces joint/contact support with a damped spring. Force formula below stays original.
       const support=Math.max(0,(SPRING_LENGTH-hit!.time_of_impact)*SPRING-(pvX*nx+pvY*ny+pvZ*nz)*DAMPER)

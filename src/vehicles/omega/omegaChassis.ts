@@ -44,6 +44,8 @@ export interface OmegaBuild extends VehicleConfig {
   readonly speed: number
   /** Weight as a multiple of the standard build's. */
   readonly weight: number
+  /** Optional front steering angle cap (degrees) so wide/long track pods clear the body at full lock. */
+  readonly maxSteerDeg?: number
 }
 
 const axle = (z: number) => -z / OMEGA_HUB_Z
@@ -52,14 +54,14 @@ const FOUR: readonly WheelSpec[] = [...axlePair(axle(FRONT_Z), true), ...axlePai
 const SIX: readonly WheelSpec[] = [...axlePair(axle(FRONT_Z), true), ...axlePair(axle(REAR_Z), false, 0.55), ...axlePair(axle(THIRD_Z), false)]
 
 export const OMEGA_BUILDS: readonly OmegaBuild[] = [
-  { id: 0, name: 'Omega Stock', about: 'The standard truck: four driven, four steered wheels on road tyres.',
-    gear: 'road', wheels: FOUR, is6x6: false, tyre: 1, width: 1, lift: 0, outset: 0, travel: 0.36, grip: 1, speed: 1, weight: 1 },
-  { id: 1, name: 'Massive Off-Road', about: 'Lifted, on oversized knobbly tyres: slower, and over anything.',
-    gear: 'offroad', wheels: FOUR, is6x6: false, tyre: 1.45, width: 1.3, lift: 0.18, outset: 0.14, travel: 0.5, grip: 1.15, speed: 0.82, weight: 1.08 },
-  { id: 2, name: 'Tracks', about: 'Four triangular rubber track pods: the most grip, the least speed.',
-    gear: 'tracks', wheels: FOUR, is6x6: false, tyre: 1.3, width: 1.25, lift: 0.1, outset: 0.1, travel: 0.4, grip: 1.4, speed: 0.6, weight: 1.12 },
-  { id: 3, name: '6x6', about: 'A third axle under a longer bay: six driven wheels, the rear pair steering in tandem.',
-    gear: 'road', wheels: SIX, is6x6: true, tyre: 1.08, width: 1.05, lift: 0.04, outset: 0.02, travel: 0.4, grip: 1.05, speed: 0.92, weight: 1.18 },
+  { id: 0, name: 'Stock', about: 'The standard truck: four driven, four steered wheels on road tyres.',
+    gear: 'road', wheels: FOUR, is6x6: false, tyre: 1, width: 1, lift: 0, outset: 0.02, travel: 0.36, grip: 1, speed: 1, weight: 1 },
+  { id: 1, name: 'Behemoth', about: 'Lifted, on oversized knobbly tyres: slower, and over anything.',
+    gear: 'offroad', wheels: FOUR, is6x6: false, tyre: 1.45, width: 1.3, lift: 0.22, outset: 0.26, travel: 0.5, grip: 1.15, speed: 0.82, weight: 1.08 },
+  { id: 2, name: 'Tracks', about: 'Four triangular rubber track pods: the most grip, wall-climbing traction, the least speed.',
+    gear: 'tracks', wheels: FOUR, is6x6: false, tyre: 1.3, width: 1.25, lift: 0.18, outset: 0.28, travel: 0.4, grip: 1.4, speed: 0.6, weight: 1.12, maxSteerDeg: 22 },
+  { id: 3, name: 'Leviathan', about: 'A third axle under a longer bay: six driven wheels, the rear pair steering in tandem.',
+    gear: 'road', wheels: SIX, is6x6: true, tyre: 1.08, width: 1.05, lift: 0.06, outset: 0.06, travel: 0.4, grip: 1.05, speed: 0.92, weight: 1.18 },
 ]
 
 /** The four builds as the Game card's configuration picker lists them. */

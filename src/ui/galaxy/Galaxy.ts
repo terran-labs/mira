@@ -523,14 +523,27 @@ export function motionGoal(pointed: string | undefined, pinned: string | undefin
   if (dragging || chosen >= 0) return 1
   return (pointed !== undefined && pointed !== 'sun') || pinned !== undefined ? 0 : 1
 }
-/** How quickly the motion eases to rest and back, seconds (an exponential's time constant), and how near counts as there. */
-export const MOTION_EASE_STOP = 0.12, MOTION_EASE_GO = 0.15, MOTION_SNAP = 0.002
-/** The share of motion one frame on: toward `goal` exponentially, exact at any frame rate, and exactly `goal` once within MOTION_SNAP. */
+/** Graceful lobby orbit pause and resume duration, seconds (smoothstep envelope from 1 to 0 and back). */
+export const MOTION_EASE_STOP = 0.5, MOTION_EASE_GO = 0.5, MOTION_SNAP = 0.002
+/**
+ * The share of motion one frame on: a 0.5 s smoothstep velocity envelope (zero jerk at both
+ * start and finish, framerate-independent via exact smoothstep inverse) so hovering a planet
+ * glides the orbits smoothly to rest and releasing glides them back up.
+ */
 export function stepMotionScale(scale: number, goal: number, elapsed: number): number {
-  const from = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : goal
+  const to = goal >= 0.5 ? 1 : 0
+  const from = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : to
   const dt = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0
-  const next = goal + (from - goal) * Math.exp(-dt / (goal < from ? MOTION_EASE_STOP : MOTION_EASE_GO))
-  return Math.abs(next - goal) < MOTION_SNAP ? goal : next
+  if (dt === 0 || from === to) return from
+  // Exact inverse of smoothstep S(p) = 3p^2 - 2p^3 on [0, 1].
+  const clamped = Math.min(1, Math.max(-1, 1 - 2 * from))
+  const phase = 0.5 - Math.sin(Math.asin(clamped) / 3)
+  const dur = to < from ? MOTION_EASE_STOP : MOTION_EASE_GO
+  const nextPhase = to < from ? Math.max(0, phase - dt / dur) : Math.min(1, phase + dt / dur)
+  if (nextPhase <= 0) return 0
+  if (nextPhase >= 1) return 1
+  const next = nextPhase * nextPhase * (3 - 2 * nextPhase)
+  return Math.abs(next - to) < MOTION_SNAP && Math.abs(nextPhase - to) < 0.01 ? to : next
 }
 /**
  * The wordmark's dissolve follows the camera's height through the galactic plane, a little
@@ -2227,7 +2240,7 @@ export class Galaxy {
     if (policy) setQualityFloor(policy.ladderFloor)
     // The return home (returnHome, frameName) swings the whole view in 1.6 s: at thirty frames a
     // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
-    const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || (this.chosen >= 0 && !this.arrived)
+    const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.motionEasing || (this.chosen >= 0 && !this.arrived)
     if (!force && !frameDue(now - this.last, busy, policy?.idleMs ?? 33, frameCapMs())) return
     // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
     const elapsed = this.present.advance(performance.now()) / 1000
@@ -2714,59 +2727,18 @@ export class Galaxy {
   private restMarkCache?: { key: string; rise: number }
   /** Solve once in the arrival view so a camera drag cannot pin the name to the screen. */
   private restMarkRise(system: number, outer: OrbitPlace): number {
-    const { nearest, normal, eccentricity } = outer.path!
-    const safe = this.options.safeTop?.() ?? 0
-    const key = [system, outer.orbit, ...nearest, ...normal, eccentricity, this.hostWidth, this.hostHeight,
-      ...this.framing, safe, lobbyZoom.value, lobbyZoomPortrait.value, wordmarkSize.value, wordmarkCurvature.value].join(',')
+    const key = [system, outer.orbit, this.hostWidth, this.hostHeight,
+      ...this.framing, lobbyZoom.value, lobbyZoomPortrait.value, wordmarkSize.value, wordmarkCurvature.value].join(',')
     if (this.restMarkCache?.key === key) return this.restMarkCache.rise
     const pose = this.freshPose()
     const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, VIEW_TAN)
-    const short = Math.min(this.hostWidth, this.hostHeight) * this.framing[2]
-    // The ellipse is centre + major*cos(t) + minor*sin(t). At its projected
-    // top the plane through the eye with slope q = up/depth is tangent to it.
-    const major = nearest.map(x => x * outer.orbit) as Vec
-    const minor = cross(normal, nearest).map(x => x * outer.orbit * Math.sqrt(1 - eccentricity ** 2)) as Vec
-    const centreRay = major.map((x, i) => -eccentricity * x - view.eye[i]) as Vec
-    const u = dot(centreRay, view.up), a = dot(major, view.up), b = dot(minor, view.up)
-    const z = dot(centreRay, view.forward), c = dot(major, view.forward), d = dot(minor, view.forward)
-    const denom = z * z - c * c - d * d
-    if (denom <= 0) return 0
-    const linear = u * z - a * c - b * d
-    const slope = (linear + Math.sqrt(Math.max(0, linear ** 2 - denom * (u * u - a * a - b * b)))) / denom
-    const ringTop = this.hostHeight * (1 - this.framing[1]) - short * slope / (2 * view.tan)
     const base = placeWordmark(7, view, { x: 0, y: 0, unit: 1 }, system, false, wordmarkRise.def.default)
-    const bottomAt = (r: number) => Math.max(...this.projectLine(raisePlacement(base, r), view, -0.5, 8).map(pt => pt[1]))
-    const topAt = (r: number) => Math.min(...this.projectLine(raisePlacement(base, r), view, 0.5 + MARK_STAR, 8).map(pt => pt[1]))
-    // Keep the mark's bottom anchored just above the galactic plane (y = 0) so holographic
-    // dissolve runs right along the horizontal planet/sun line on every aspect ratio (#466),
-    // raising only as much as needed to clear `ringTop` and never hoisting halfway up a tall portrait sky.
+    // Keep the mark's foot anchored flush on the y = 0 galactic plane (minRise) so the
+    // holographic dissolve always runs directly along the horizontal planet/sun line at pitch = 0
+    // on both desktop (1440x900) and portrait phone (390x844) across all 8 worlds (#466, #472),
+    // without sliding vertically (#446).
     const markSize = base.shape.kind !== 0 ? base.shape.size : Math.hypot(base.up[0], base.up[1], base.up[2])
-    const minRise = (0.5 + 0.08 - wordmarkRise.def.default) * markSize
-    const gap = Math.max(8, Math.min(20, (ringTop - safe) * 0.08))
-    const goalBottom = ringTop - gap
-    let rise = minRise
-    if (bottomAt(rise) > goalBottom) {
-      for (let i = 0; i < 10; i++) {
-        const y = bottomAt(rise)
-        if (Math.abs(y - goalBottom) < 0.01) break
-        const step = system * 0.001
-        const gradient = (bottomAt(rise + step) - y) / step
-        if (!(gradient < -1e-6)) break
-        rise += (goalBottom - y) / gradient
-      }
-      if (rise < minRise) rise = minRise
-    }
-    if (topAt(rise) < safe && rise > minRise) {
-      for (let i = 0; i < 10; i++) {
-        const y = topAt(rise)
-        if (Math.abs(y - safe) < 0.01) break
-        const step = system * 0.001
-        const gradient = (topAt(rise + step) - y) / step
-        if (!(gradient < -1e-6)) break
-        rise += (safe - y) / gradient
-      }
-      if (rise < minRise) rise = minRise
-    }
+    const rise = (0.5 + MARK_PLANE_FEATHER - wordmarkRise.def.default) * markSize
     this.restMarkCache = { key, rise }
     return rise
   }

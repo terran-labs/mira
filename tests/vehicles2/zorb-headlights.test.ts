@@ -58,7 +58,9 @@ describe('vehicle body headlamps turn off in Zorb mode', () => {
           const full = head!.emissive.r
           h.game.scene.userData.headlightLevel = .625
           v.update(1 / 60, 1)
-          expect(head!.emissive.r / full).toBeCloseTo(.625)
+          // Always-on HDR DRL keeps lenses lit at twilight while still brightening toward full night.
+          expect(head!.emissive.r).toBeGreaterThan(1)
+          expect(head!.emissive.r).toBeLessThan(full)
           h.game.scene.userData.headlightLevel = 1
 
           v.input.zorb = true

@@ -1,7 +1,7 @@
 import { headlightLevel } from '../../world/headlightDaylight'
 import { underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
-import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness} from './headlights'
+import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
@@ -759,7 +759,8 @@ class VehicleEffects {
     // The lamps' height: the vehicle's origin moved to the beam origin's height and reach.
     const depth=lampDepth(m[13]+m[5]*pose.y*this.size+m[9]*pose.z*this.size)
     const level=this.fade.value??(switched?Math.max(night,underwaterAmount(depth)):0)
-    const lit=this.vehicle.zorbed?0:level*underwaterBeam(depth).gain
+    const drl=switched && !this.vehicle.zorbed && !(this.fade.value !== undefined && night > 0) ? 0.55 * Math.max(0, headlightDrl.value) : 0
+    const lit=this.vehicle.zorbed?0:Math.max(drl, level*underwaterBeam(depth).gain)
     batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size)
   }
   writeLamps(batch:T.InstancedMesh,index:number,night=headlightLevel(this.world.game.scene),bright=headlightBrightness.value):number {

@@ -101,6 +101,16 @@ export const buggyHeadlights = defineParam({
   default: 0.4, min: 0, max: 2, step: 0.05,
 })
 
+/**
+ * Always-on HDR daytime running light / headlight lens intensity (owner, 8 December 2026).
+ * Keeps vehicle headlights and DRLs visibly blooming above the HDR glow threshold in daylight
+ * while brightening further at dusk and night (still off inside a Zorb). Set 0 for night-only lenses.
+ */
+export const headlightDrl = defineParam<number>({
+  id: 'light.headlightDrl', label: 'Daytime running lights', group: 'Vehicle looks', scope: 'world',
+  default: 1, min: 0, max: 1.5, step: 0.05,
+})
+
 const scaleScratch = { beam: 0, lamp: 0 }
 
 /** The factor the beam's and the lamps' old strengths are multiplied by, for a setting `s`. */

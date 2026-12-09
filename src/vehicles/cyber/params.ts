@@ -15,16 +15,16 @@ export type CyberConfigId = typeof CYBER_CONFIG[keyof typeof CYBER_CONFIG]
 
 /**
  * Height the 4x4 truck's origin rests at above the ground on its standard 35" (0.45 m) tyres with
- * no lift, measured on level ground (tests/vehicles2/cyber.test.ts holds the two together). The
- * body is drawn this far below the origin, so its design drawing can stand on y = 0.
+ * its lifted off-road suspension stance (issue 450). Held in sync with physics by
+ * tests/vehicles2/cyber.test.ts.
  */
-export const CYBER_REST_HEIGHT = 0.645
+export const CYBER_REST_HEIGHT = 0.77
 
 /**
  * Height the 6x6 Leviathan's origin rests at above level ground on its standard 0.54 m tyres
- * with no lift. Held in sync with physics by tests/vehicles2/cyber.test.ts.
+ * with its lifted suspension stance. Held in sync with physics by tests/vehicles2/cyber.test.ts.
  */
-export const LEVIATHAN_REST_HEIGHT = 0.76
+export const LEVIATHAN_REST_HEIGHT = 0.90
 
 /**
  * Tyre size, as a multiple of the truck's standard tyre (0.45 m radius 35" Cyberbeast tyre on the

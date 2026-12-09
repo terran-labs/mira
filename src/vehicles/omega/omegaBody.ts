@@ -17,6 +17,7 @@
  */
 import * as T from 'three/webgpu'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
+import { headlightDrl } from '../effects/headlights'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
 import { OmegaRoof, type RoofOpening } from './omegaRoof'
 import { mergeStatic } from '../skins/mergeStatic'
@@ -52,8 +53,12 @@ export const OMEGA_WORD = 'OMEGA'
 /** The wheels as the distant detail levels draw them, standing at rest: plain cylinders, or blocks for track pods. */
 export interface OmegaLodWheels { radius: number; width: number; hubX: number; hubY: number; pods?: boolean }
 export interface OmegaOptions { is6x6?: boolean; paint?: number; wheels?: OmegaLodWheels }
-/** Headlamp and tail lamp light, as the body draws it at full strength. */
-const HEAD_GLOW = 2.6, TAIL_IDLE = 0.7, TAIL_BRAKE = 2.6
+/**
+ * Headlamp and tail lamp light, as the body draws it. HEAD_DRL (~13.5) clears the HDR bloom
+ * threshold (3.0 at 0.3 daylight exposure) so headlights and the OMEGA lightbar bloom cleanly
+ * in daylight too, rising to HEAD_GLOW at dusk/night while hotExposureNode keeps night balanced.
+ */
+const HEAD_DRL = 13.5, HEAD_GLOW = 16.5, TAIL_IDLE = 0.7, TAIL_BRAKE = 2.6
 
 /** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6. */
 export function omegaAxles(is6x6 = false): number[] {
@@ -106,7 +111,7 @@ export class OmegaBody {
     // force-field honeycomb). The 'glass' role is the canopy's honeycomb shader, so this is plain trim marked as glass.
     const glass = this.glass = craftMaterial('trim', 0x030508, { roughness: 0.04, metalness: 0.16, opacity: 0.86, doubleSided: true }); glass.name = 'glass'
     glass.depthWrite = false; glass.userData.glass = true
-    const lamp = craftMaterial('lamp', OMEGA_COLOURS.lamp, { glow: OMEGA_COLOURS.lamp, glowStrength: 2.6 }); lamp.name = 'lamp'
+    const lamp = craftMaterial('lamp', OMEGA_COLOURS.lamp, { glow: OMEGA_COLOURS.lamp, glowStrength: HEAD_DRL }); lamp.name = 'lamp'
     // Headlamps and the lit letters share one light, the tail lamps another: `setLights` sets each (their emissive
     // colour carries the strength, which a merged draw follows live; skins/mergeStatic.ts).
     const head = this.head = craftMaterial('lamp', OMEGA_COLOURS.lamp, { glow: OMEGA_COLOURS.lamp, glowStrength: 1 }); head.name = 'head'
@@ -449,10 +454,12 @@ export class OmegaBody {
 
   /**
    * The lamps. Tail lamps glow at night and brighten under braking; headlamps and the lit
-   * letters follow `headLevel` (0 off to 1 full), and are dark with `headlights` false.
+   * letters stay lit as always-on HDR DRLs in daylight (above the bloom threshold), brighten
+   * further with `headLevel` at dusk/night, and turn dark when `headlights` is false (Zorb).
    */
   setLights(braking: boolean, headlights = true, night = 1, headLevel = night): void {
-    const k = headlights ? HEAD_GLOW * headLevel : 0
+    const drl = HEAD_DRL * Math.max(0, headlightDrl.value)
+    const k = headlights ? drl + (HEAD_GLOW - drl) * headLevel : 0
     this.head.emissive.setHex(OMEGA_COLOURS.lamp).multiplyScalar(k)
     this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(braking ? TAIL_BRAKE : TAIL_IDLE * night)
   }

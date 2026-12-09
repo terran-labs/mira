@@ -184,9 +184,12 @@ describe('shared vehicle headlight fade', () => {
   expect(sample()).toEqual(half)
   expect(sample()).toEqual([0,0,0,0])
   expect(lamp.visible).toBe(true)
-  // Daylight keeps both vehicles dark until their own lamp goes under water or a roof.
+  // Daylight keeps road beams, ground pools, and fog cones dark until under water or a roof,
+  // while the physical headlamp optics keep an always-on HDR DRL glow.
   headlightsEnabled.value=true;s.game.scene.userData.headlightLevel=0
-  expect(sample()).toEqual([0,0,0,0])
+  const daySample=sample()
+  expect(daySample[0]).toBe(0);expect(daySample[1]).toBe(0);expect(daySample[3]).toBe(0)
+  expect(daySample[2]).toBeGreaterThan(0)
   submerged=true;expect(sample()[0]).toBeCloseTo(half[0]);expect(sample()[0]).toBeCloseTo(full[0])
   submerged=false;expect(sample()[0]).toBeCloseTo(half[0]);expect(sample()[0]).toBe(0)
   sheltered=true;params.set(headlightCones.def.id,0)
