@@ -91,7 +91,6 @@ export const postShaftRework = defineParam({ id: 'post.shaftRework', label: 'Sun
 export const postShaftStyle = defineParam({ id: 'post.shaftStyle', label: 'Sun shaft look: 1 lobby golden silk, 2 cinematic haze, 3 golden-hour drama', group: g, scope: c, default: 1, min: 1, max: 3, step: 1 })
 export const postShaftBeams = defineParam({ id: 'post.shaftBeams', label: 'Sun shaft beam strength (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postShaftCorona = defineParam({ id: 'post.shaftCorona', label: 'Sun shaft corona round the sun (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
-export const postShaftSilk = defineParam({ id: 'post.shaftSilk', label: 'Sun shaft silk streaks (of the look)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postShaftWarmth = defineParam({ id: 'post.shaftWarmth', label: 'Sun shaft warmth: 0 white, 1 the look, 2 deeper', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postShaftShade = defineParam({ id: 'post.shaftShade', label: 'Sun shaft shade behind cloud and ridges (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postShaftCeiling = defineParam({ id: 'post.shaftCeiling', label: 'Sun shaft brightness ceiling (of the look)', group: g, scope: c, default: 1, min: 0.25, max: 3, step: 0.05 })
