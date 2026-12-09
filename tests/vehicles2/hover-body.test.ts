@@ -145,9 +145,9 @@ describe('the generated hovercraft body', () => {
 
   it('keeps two moving duct fans inside the nozzle and stops them in the zorb', () => {
     const s = new GameHover(HOVER_DESIGN), fan = s.levels[0].fan!
-    expect(fan.object.count).toBe(2)
+    expect(fan.fans).toHaveLength(2)
     expect(s.levels[1].fan).toBeUndefined()
-    const pose = () => Array.from(fan.object.instanceMatrix.array)
+    const pose = () => fan.fans.flatMap(m => m.quaternion.toArray())
     const first = pose()
     s.update(0, 1, false, true, .02)
     expect(pose()).not.toEqual(first)
@@ -157,11 +157,12 @@ describe('the generated hovercraft body', () => {
     s.update(0, 0, false, true, .02)
     expect(pose()).not.toEqual(turning)
     // Check the swept geometry, not just the starting pose, against the duct lip.
-    const matrix = new T.Matrix4(), point = new T.Vector3(), p = fan.object.geometry.getAttribute('position')
+    const point = new T.Vector3(), p = fan.fans[0].geometry.getAttribute('position')
     for (let frame = 0; frame < 100; frame++) {
       s.update(0, 1, false, true, .02)
-      for (let instance = 0; instance < 2; instance++) {
-        fan.object.getMatrixAt(instance, matrix)
+      for (const one of fan.fans) {
+        one.updateMatrix()
+        const matrix = one.matrix
         for (let j = 0; j < p.count; j++) {
           point.fromBufferAttribute(p, j).applyMatrix4(matrix).add(fan.object.position)
           expect(Math.abs(point.x)).toBeLessThan(.38)

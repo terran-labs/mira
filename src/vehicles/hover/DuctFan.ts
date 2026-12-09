@@ -31,30 +31,37 @@ function geometry(): T.BufferGeometry {
   return sharedGeometry
 }
 
+const Z = new T.Vector3(0, 0, 1)
+/** RotY(PI): the left fan faces the other way. */
+const TURN = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI)
+
+/**
+ * The two fans, as plain meshes sharing one geometry and the duct's chrome. As plain meshes
+ * that take shadows they build the same showroom shader as the torpedo's rotors, which an
+ * instanced pair (no shadows) did not: one shader where there were two.
+ */
 export class DuctFan {
-  readonly object: T.InstancedMesh
-  private readonly matArr: Float32Array
+  readonly object = new T.Group()
+  /** Left (x = -0.205, turned to face the other way) and right (x = 0.205). */
+  readonly fans: readonly [T.Mesh, T.Mesh]
   private phase = 0
 
   constructor(material: T.Material, shared: boolean) {
-    this.object = new T.InstancedMesh(shared ? geometry() : geometry().clone(), material, 2)
+    const g = shared ? geometry() : geometry().clone()
     this.object.name = 'Duct fans'
-    this.object.instanceMatrix.setUsage(T.StreamDrawUsage)
-    // Initialise static identity/mirror elements once; writePose only updates the 4 cos/sin entries per fan.
-    const a = this.matArr = this.object.instanceMatrix.array as Float32Array
-    a.fill(0)
-    a[10] = -1; a[12] = -.205; a[15] = 1
-    a[26] = 1; a[28] = .205; a[31] = 1
+    const left = new T.Mesh(g, material), right = new T.Mesh(g, material)
+    left.name = 'Duct fan left'; right.name = 'Duct fan right'
+    left.position.x = -.205; right.position.x = .205
+    for (const fan of [left, right]) { fan.receiveShadow = true; this.object.add(fan) }
+    this.fans = [left, right]
     this.writePose()
   }
 
   private writePose(): void {
-    // Left rotor = RotZ(-phase) * RotY(PI) at x=-0.205; right rotor = RotZ(phase) at x=+0.205.
-    const c = Math.cos(this.phase), s = Math.sin(this.phase)
-    const a = this.matArr
-    a[0] = -c; a[1] = s; a[4] = s; a[5] = c
-    a[16] = c; a[17] = s; a[20] = -s; a[21] = c
-    this.object.instanceMatrix.needsUpdate = true
+    // Left rotor = RotZ(-phase) * RotY(PI); right rotor = RotZ(phase).
+    const [left, right] = this.fans
+    left.quaternion.setFromAxisAngle(Z, -this.phase).multiply(TURN)
+    right.quaternion.setFromAxisAngle(Z, this.phase)
   }
 
   reset(): void {

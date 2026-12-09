@@ -47,8 +47,8 @@ describe('thruster rear-view glow', () => {
       const fans = hover.levels[0].fan!, nozzle = (hover as unknown as { rear: { r: number; ry: number } }).rear
       const m = new T.Matrix4(), centre = new T.Vector3()
       let checked = 0
-      for (let i = 0; i < fans.object.count; i++) {
-        fans.object.getMatrixAt(i, m); centre.setFromMatrixPosition(m)
+      for (const one of fans.fans) {
+        one.updateMatrix(); m.copy(one.matrix); centre.setFromMatrixPosition(m)
         // Every point of the disc the blades sweep, in nozzle radii from the cone's axis.
         for (let k = 0; k < 64; k++) for (const r of [0, .5, 1]) {
           const a = k / 64 * Math.PI * 2, x = centre.x + Math.cos(a) * DUCT_FAN.radius * r, y = centre.y + Math.sin(a) * DUCT_FAN.radius * r
