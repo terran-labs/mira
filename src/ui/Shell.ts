@@ -64,6 +64,7 @@ import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
 import { ColorPaletteModal } from './ColorPaletteModal'
+import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
 import { installTooltips } from './tooltip'
 import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud } from './inspector/FocusHud'
@@ -878,7 +879,18 @@ export class Shell implements System {
     signal.addEventListener('abort', chatLink.subscribe(showUnread), { once: true })
     toggle.addEventListener('click', () => { this.touchPanels = !this.touchPanels; this.syncPanels() }, { signal })
     command.querySelector('.rail-pause')!.addEventListener('click', () => { if (this.userPaused) this.requestResume(); else this.requestPause() }, { signal })
-    this.element.querySelector('.pause-veil')!.addEventListener('click', () => this.requestResume(), { signal })
+    this.element.querySelector('.pause-veil')!.addEventListener('click', (event) => {
+      const now = event.timeStamp > 0 ? event.timeStamp : performance.now()
+      if (this.pauseGestures.shouldIgnoreVeilClick(now)) return
+      this.requestResume()
+    }, { signal })
+    this.pauseGestures = new PauseGestureTracker({
+      canPause: () => this.canPauseByGesture(),
+      isPaused: () => this.userPaused,
+      onPause: () => this.requestPause(),
+      onTouchCancel: () => this.touch.cancelActive(),
+    })
+    attachPauseGestures(this.pauseGestures, () => this.canPauseByGesture(), signal)
     // Follow the lock itself, not what was asked for: the browser can drop it on its own
     // (Escape, a switch of window, a system dialog) and can refuse a request.
     // Losing the lock (Escape) also returns the interface to Full, so nobody is left without panels.
@@ -2180,6 +2192,7 @@ export class Shell implements System {
   // stopped while paused, so nothing here relies on frames.
   private pauseControl?: PauseControl
   private pauseUnsubscribe?: () => void
+  private readonly pauseGestures!: PauseGestureTracker
   private userPaused = false
   /** True while Welcome, opened in play, is what paused the player (openAbout). */
   private aboutPaused = false
@@ -2188,9 +2201,27 @@ export class Shell implements System {
     this.pauseUnsubscribe = control.subscribe((paused, reason) => this.applyPause(paused, reason))
     if (control.paused) this.applyPause(true, control.reason)
   }
+  /** True when active gameplay can be frozen via 3+ finger tap or quick middle-click (#481). */
+  private canPauseByGesture(): boolean {
+    return this.started
+      && !this.menuVisible
+      && !this.userPaused
+      && !this.transitioning
+      && !this.dropping
+      && !this.inviteOpen
+      && !this.aboutOpen
+      && !this.exitAsking
+      && !this.qualityVeil
+      && !this.reportSheet?.isOpen
+      && !this.vehicleSwitcher?.open
+      && !this.colorPalette?.isOpen
+      && !this.playerPanel?.dialog.open
+      && !document.querySelector('dialog[open], .exit-confirm:not([hidden])')
+  }
   private requestPause(): void {
     if (!this.started || this.menuVisible || this.inviteOpen || this.aboutOpen) return
     this.daydreamScenicUnlocked = false; this.daydreamLockGraceUntil = 0
+    this.touch.cancelActive()
     this.releaseCursor()
     if (this.pauseControl) this.pauseControl.pause('user'); else this.applyPause(true, 'user')
   }
