@@ -16,8 +16,8 @@
 import * as T from 'three/webgpu'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { BuggySkin } from '../skins/BuggySkin'
-import { applyShowroom, markReducedShowroomDetail, setRole } from '../skins/showroom'
-import { vehicleDecoration } from '../skins/decoration'
+import { markReducedShowroomDetail, setRole } from '../skins/showroom'
+import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { detailLevel, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
 import type { WheelSpec } from '../MiraBuggy'
 import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type PlumeShape, type PlumeWater, type ThrusterLook } from '../jetgen/JetPlume'
@@ -559,7 +559,8 @@ export class CyberSkin implements BuggySkin {
     const plumeMesh = this.plume?.mesh
     if (plumeMesh) plumeMesh.removeFromParent()
     try {
-      this.detach = applyShowroom(this.object, vehicleDecoration)
+      // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
+      this.detach = applySharedPlainShowroom(this.object)
     } finally {
       if (plumeMesh) this.object.add(plumeMesh)
     }

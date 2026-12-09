@@ -41,11 +41,11 @@ import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
 import { Vehicle, type WheelEffect, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
-import { applyShowroom } from '../skins/showroom'
+// The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
+import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
 import { headlightLevel } from '../../world/headlightDaylight'
-import { vehicleDecoration } from '../skins/decoration'
 import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaSteering, wheelZ, type OmegaBuild, type OmegaSteer, type OmegaSteerLimits } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
@@ -256,7 +256,7 @@ export class Omega extends Vehicle {
     this.object.userData.ownLamps = true
     // Neptune Blue until whoever spawns it gives it its player's paint.
     this.setColors(OMEGA_COLOURS.paint, this.colors.accent)
-    if (typeof window !== 'undefined') this.detachShowroom = applyShowroom(this.object, vehicleDecoration)
+    if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
     // Other players' trucks step down with distance; a player's own is always the close build.
     this.detachDetail = registerVehicleDetail(this.craft.object, (distance, remote) => {
       const next = detailLevel(distance, remote, this.level)
@@ -317,7 +317,7 @@ export class Omega extends Vehicle {
         )
       }
     } finally {
-      if (typeof window !== 'undefined') this.detachShowroom = applyShowroom(this.object, vehicleDecoration)
+      if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
       this.applyColors()
       this.craft.setLevel(this.level)
       this.gear.object.visible = this.level === 0

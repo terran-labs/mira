@@ -265,7 +265,8 @@ export function applySharedPlainShowroom(root: T.Object3D): () => void {
     for (const [mesh, source] of basic) {
       let material = converted.get(source)
       if (!material) {
-        material = Object.assign(new T.MeshStandardNodeMaterial(), source)
+        // A physical source (Cyber's clear-coated glass) stays physical: a standard copy would drop its coat.
+        material = Object.assign(source instanceof T.MeshPhysicalMaterial ? new T.MeshPhysicalNodeMaterial() : new T.MeshStandardNodeMaterial(), source)
         material.emissiveNode = emission
         if (plainEmission) material.userData.lavaGlow = true
         converted.set(source, material)
