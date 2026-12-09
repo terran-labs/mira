@@ -1488,13 +1488,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Medium wind-aligned Transverse Aeolian Ridges (megaripples, ~1.6 m spacing), bifurcating cross-wind.
         const megaRes = resolved(MARS_MEGA_FREQ).mul(invHermite(camDist, 35, 1 / (MARS_MEGA_REACH - 35))).toVar()
         If(megaRes.greaterThan(0.002), () => {
-          const bifurcate = sin(across.mul(0.17).add(warp.mul(2.4))).mul(1.15)
-          // Patchiness so megaripple trains form natural wind-swept corridors rather than uniform wallpaper.
-          const trainMask = hermite(big.add(mid.mul(0.5)).add(bakedCavity.max(0).mul(0.45)), -0.35, 1 / 0.85).mul(0.65).add(0.35)
-          const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(5.2)).add(bifurcate))
+          const bifurcate = sin(across.mul(0.17).add(warp.mul(3.1))).mul(1.65).add(sin(across.mul(0.07).sub(big.mul(2.4))).mul(2.1))
+          // Natural wind-swept TAR corridors interleaved with smoother gravelly flats (no uniform corduroy wallpaper).
+          const trainMask = hermite(big.mul(0.85).add(mid.mul(0.55)).add(bakedCavity.max(0).mul(0.55)), -0.08, 1 / 0.68).mul(0.92).add(0.08)
+          const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.4)).add(bifurcate))
           const signed = megaC.sub(0.5).mul(megaRes).mul(trainMask)
           rippleH.addAssign(signed.mul(MARS_MEGA_AMP))
-          crestTone.addAssign(signed.mul(0.85))
+          crestTone.addAssign(signed.mul(0.78))
         })
         // Fine close-up aeolian dust ripples (~0.29 m spacing), slightly angled across micro-basins.
         If(camDist.lessThan(MARS_FINE_REACH), () => {
@@ -1688,8 +1688,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
           const ochre = color(MARS_COLORS.ochreCrest)
           const hemTrough = color(MARS_COLORS.hematiteTrough)
-          const crestAmt = ms.y.max(0).mul(1.15).clamp(0, 0.55)
-          const troughAmt = ms.y.negate().max(0).mul(1.25).clamp(0, 0.52)
+          const crestAmt = ms.y.max(0).mul(0.95).clamp(0, 0.40)
+          const troughAmt = ms.y.negate().max(0).mul(1.05).clamp(0, 0.38)
           out.assign(mix(out, ochre, crestAmt))
           out.assign(mix(out, hemTrough, troughAmt))
           // 2. Wind-sorted dark basaltic sand pockets in crater basins and sheltered hollows.

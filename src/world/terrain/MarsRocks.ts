@@ -220,16 +220,16 @@ export class MarsRocks implements System {
       return m
     })().toVar()
 
-    // Fractured dark charcoal-grey basalt on wind-scoured steep & lower facets.
+    // Fractured dark charcoal-brown basalt on wind-scoured steep & lower facets (warm iron patina, never pure black).
     const darkBasalt = mix(
-      color(MARS_COLORS.charcoalBasalt),
-      color(0x463d3a),
-      broad.mul(0.68).add(micro.mul(0.32)),
+      color(0x2e2523),
+      color(0x57463e),
+      broad.mul(0.65).add(micro.mul(0.35)),
     )
-    // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.42`).
-    const dustMask = smoothstep(float(0.36), float(0.76), nW.y.add(broad.sub(0.5).mul(0.28)).add(micro.sub(0.5).mul(0.14))).toVar()
-    const ochreDust = mix(color(MARS_COLORS.dustMantle), color(MARS_COLORS.ochreCrest), broad.mul(0.6).add(0.2))
-    const col = mix(darkBasalt, ochreDust, dustMask.mul(0.76))
+    // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.26`).
+    const dustMask = smoothstep(float(0.24), float(0.72), nW.y.add(broad.sub(0.5).mul(0.30)).add(micro.sub(0.5).mul(0.16))).toVar()
+    const ochreDust = mix(color(0x9a5430), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.25))
+    const col = mix(darkBasalt, ochreDust, dustMask.mul(0.84))
 
     // Dust-mantled tops stay matte (~0.92); fractured wind-scoured basalt sides glint crisply (~0.58).
     const rough = mix(

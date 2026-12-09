@@ -49,7 +49,7 @@ export const MARS_ROCK_PAD_CLEAR = PAD_SURFACE_RADIUS + 8
 /** Underside skirt reach of rock geometry in local -Y units (`MarsRocks.ts`). */
 export const MARS_ROCK_SKIRT_DEPTH = 0.55
 
-const GRID_STEP = 14
+const GRID_STEP = 18
 const MAX_SLOPE = 0.50
 const CAVERN_CLEAR = 18
 
@@ -212,31 +212,31 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
       const h2 = hash2(cx, cz, seed + 17)
 
       if (isRockyZone) {
-        // Crater ejecta rims & talus slopes: dense angular basalt boulders + fractured scree apron.
-        const chance = isRim ? 0.44 : isTalus ? 0.34 : 0.26
-        if (roll > chance + Math.max(0, patch) * 0.18) continue
+        // Crater ejecta rims & talus slopes: angular basalt boulders + fractured scree apron.
+        const chance = isRim ? 0.34 : isTalus ? 0.24 : 0.18
+        if (roll > chance + Math.max(0, patch) * 0.14) continue
 
         const sizeU = unit(h2, 0)
-        const big = sizeU > 0.58
-        const base = big ? (0.95 + (sizeU - 0.58) * 2.8) : (0.36 + sizeU * 0.78)
-        const sx = base * (0.82 + 0.48 * unit(h2, 10))
-        const sy = base * (0.52 + 0.36 * unit(h2, 20))
-        const sz = base * (0.80 + 0.52 * unit(h, 5))
+        const big = sizeU > 0.52
+        const base = big ? (0.95 + (sizeU - 0.52) * 2.6) : (0.38 + sizeU * 0.78)
+        const sx = base * (0.85 + 0.50 * unit(h2, 10))
+        const sy = base * (0.56 + 0.38 * unit(h2, 20))
+        const sz = base * (0.82 + 0.52 * unit(h, 5))
         if (!tryPlace(x, z, sx, sy, sz, h2, true)) continue
 
-        // Companion fractured float rocks & cobbles clustered around the parent boulder.
-        const satellites = 1 + Math.floor(unit(h2, 14) * 3)
+        // Companion fractured float rocks & cobbles scattered loosely around the parent boulder.
+        const satellites = 1 + Math.floor(unit(h2, 14) * 2.6)
         for (let k = 0; k < satellites && out.length < MARS_ROCK_MAX_COUNT; k++) {
           const hs = hash2(cx * 7 + k, cz * 7 - k, seed + 91)
           const ang = unit(hs, 0) * Math.PI * 2
-          const dist = sx + 1.1 + unit(hs, 10) * 4.8
+          const dist = sx + 1.8 + unit(hs, 10) * 6.5
           const rx = x + Math.cos(ang) * dist
           const rz = z + Math.sin(ang) * dist
-          const cBase = 0.18 + 0.46 * unit(hs, 20) * unit(hs, 6)
+          const cBase = 0.22 + 0.52 * unit(hs, 20) * unit(hs, 6)
           tryPlace(
             rx, rz,
             cBase * (0.85 + 0.45 * unit(hs, 12)),
-            cBase * (0.48 + 0.34 * unit(hs, 2)),
+            cBase * (0.52 + 0.34 * unit(hs, 2)),
             cBase * (0.85 + 0.48 * unit(hs, 16)),
             hs,
             false,
@@ -244,28 +244,28 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
         }
       } else {
         // Open regolith plains: clustered ventifact float rocks separated by clean megaripple basins.
-        if (patch < 0.08) continue
-        if (roll > 0.16 + (patch - 0.08) * 0.24) continue
+        if (patch < 0.04) continue
+        if (roll > 0.14 + (patch - 0.04) * 0.22) continue
 
         const sizeU = unit(h2, 0)
-        const erratic = sizeU > 0.88
-        const base = erratic ? (0.9 + (sizeU - 0.88) * 3.2) : (0.20 + sizeU * 0.56)
+        const erratic = sizeU > 0.80
+        const base = erratic ? (0.92 + (sizeU - 0.80) * 2.8) : (0.24 + sizeU * 0.62)
         const sx = base * (0.85 + 0.45 * unit(h2, 10))
-        const sy = base * (0.45 + 0.34 * unit(h2, 20))
+        const sy = base * (0.48 + 0.36 * unit(h2, 20))
         const sz = base * (0.82 + 0.48 * unit(h, 7))
         if (!tryPlace(x, z, sx, sy, sz, h2, erratic)) continue
 
         // Occasional companion cobble beside a plains float rock.
-        if (unit(h2, 16) > 0.45 && out.length < MARS_ROCK_MAX_COUNT) {
+        if (unit(h2, 16) > 0.42 && out.length < MARS_ROCK_MAX_COUNT) {
           const hs = hash2(cx * 5 + 3, cz * 5 + 9, seed + 131)
           const ang = unit(hs, 0) * Math.PI * 2
-          const dist = sx + 0.7 + unit(hs, 10) * 2.4
-          const cBase = 0.15 + 0.28 * unit(hs, 20)
+          const dist = sx + 1.2 + unit(hs, 10) * 3.8
+          const cBase = 0.18 + 0.34 * unit(hs, 20)
           tryPlace(
             x + Math.cos(ang) * dist,
             z + Math.sin(ang) * dist,
             cBase * (0.9 + 0.35 * unit(hs, 8)),
-            cBase * (0.46 + 0.28 * unit(hs, 14)),
+            cBase * (0.50 + 0.30 * unit(hs, 14)),
             cBase * (0.88 + 0.38 * unit(hs, 4)),
             hs,
             false,

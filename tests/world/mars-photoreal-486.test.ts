@@ -185,6 +185,11 @@ describe('Martian basalt float rocks and crater boulder fields (#486)', () => {
     expect(floating).toBe(0)
     expect(padHits).toBe(0)
     expect(roadHits).toBe(0)
+
+    // Balanced full-island coverage: all 4 quadrants carry Martian rocks (never cap-starved in one half).
+    const quadrants = [0, 0, 0, 0]
+    for (const r of rocks) quadrants[(r.x >= 0 ? 1 : 0) + (r.z >= 0 ? 2 : 0)]++
+    for (let q = 0; q < 4; q++) expect(quadrants[q], `quadrant ${q}`).toBeGreaterThan(25)
   })
 
   it('builds welded smooth-normal procedural rock meshes (zero flat-shaded toNonIndexed facets)', () => {
