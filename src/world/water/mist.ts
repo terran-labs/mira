@@ -298,7 +298,7 @@ export class WaterfallMist {
     const activeQuad = select(active, float(1), float(0))
     const halfSize = config.x.mul(age.mul(1.25).add(0.55)).mul(0.55).mul(activeQuad).toVar()
     const material = new THREE.MeshBasicNodeMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     })
     material.positionNode = centre.add(right.mul(q.x.mul(halfSize))).add(up.mul(q.y.mul(halfSize)))
 

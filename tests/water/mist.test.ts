@@ -55,7 +55,7 @@ describe('WaterfallMist', () => {
     expect(() => mist.drawCovered(mesh => {
       expect(mesh).toBe(group.children[0])
       expect(mesh.visible).toBe(true)
-      expect(plume.material).toMatchObject({ transparent: true, side: DoubleSide, forceSinglePass: false })
+      expect(plume.material).toMatchObject({ transparent: true, side: DoubleSide, forceSinglePass: true })
       plume.material.side = BackSide
       throw Error('failed back face')
     })).toThrow('failed back face')

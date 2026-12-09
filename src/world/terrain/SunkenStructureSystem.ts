@@ -323,6 +323,7 @@ export class SunkenStructures implements System {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
     })
     const vBeamScale = attribute('beamAlpha', 'float').mul(this.glowScale).mul(float(1).add(nightVisNode.mul(0.85))).toVarying('vBeamScale')
     beamMat.colorNode = attribute('color', 'vec3')
@@ -361,6 +362,7 @@ export class SunkenStructures implements System {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
     })
     const disc = uv(), sheetId = attribute('auraSheet', 'float')
     const vAuraFade = Fn(() => {
