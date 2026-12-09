@@ -5,18 +5,18 @@
  */
 .mira-shell .world-inspector .wi-vehicle { display: block; padding: 8px 2px 4px; }
 .mira-shell .world-inspector .wi-vehicle-picker {
-  display: flex; width: 100%; padding: 3px; gap: 3px; box-sizing: border-box;
+  display: flex; flex-wrap: wrap; width: 100%; padding: 3px; gap: 3px; box-sizing: border-box;
   border: 1px solid var(--s3-line, rgb(211 211 211 / .28)); border-radius: var(--glass-control-radius, 24px); background: rgb(4 14 24 / .45);
 }
 .mira-shell .world-inspector .wi-vehicle-option {
-  /* Sized by content, so the longest name (Hovercraft) gets the room it needs. */
-  flex: 1 1 auto; min-width: 0; min-height: 44px; margin: 0; padding: 4px 8px; box-sizing: border-box;
-  display: flex; align-items: center; justify-content: center; gap: 5px;
+  /* Sized by content with clean wrap so the longest name (Hovercraft) never truncates. */
+  flex: 1 0 auto; min-width: max-content; min-height: 44px; margin: 0; padding: 6px 12px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
   font: inherit; font-size: 13px; letter-spacing: .02em; color: var(--s3-dim, #bababa);
   background: transparent; border: 1px solid transparent; border-radius: var(--glass-control-radius, 24px); cursor: pointer;
   transition: background-color .22s ease, color .22s ease, border-color .22s ease, box-shadow .22s ease;
 }
-.mira-shell .world-inspector .wi-vehicle-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mira-shell .world-inspector .wi-vehicle-option span { white-space: nowrap; }
 .mira-shell .world-inspector .wi-vehicle-option svg { flex: 0 0 auto; width: 22px; height: 13px; fill: currentColor; opacity: .75; }
 .mira-shell .world-inspector .wi-vehicle-option:hover { color: var(--s3-ink, #efefef); border-color: var(--s3-line-quiet, rgb(211 211 211 / .15)); }
 .mira-shell .world-inspector .wi-vehicle-option[aria-checked=true] {
@@ -103,16 +103,19 @@
    stays content-width. Where a segment is too narrow for its glyph beside its name (four
    vehicles on a phone), the glyph sits over the name. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-picker {
-  display: flex; flex-wrap: nowrap; gap: 6px; width: 100%; container-type: inline-size;
+  display: flex; flex-wrap: wrap; gap: 6px; width: 100%; container-type: inline-size;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-picker > .wi-vehicle-option {
-  flex: 1 1 0; min-width: 44px; height: 44px; min-height: 44px; padding: 0 8px; gap: 8px;
-  display: flex; align-items: center; justify-content: center; font-size: 14px; line-height: 1;
+  flex: 1 0 auto; min-width: max-content; height: 44px; min-height: 44px; padding: 0 11px; gap: 6px;
+  display: flex; align-items: center; justify-content: center; font-size: 13.5px; line-height: 1;
 }
-html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-option svg { width: 26px; height: 15px; }
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-picker:has(> .wi-vehicle-option:nth-child(4):last-child) > .wi-vehicle-option {
+  flex: 1 0 calc(50% - 4px);
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-option svg { width: 24px; height: 14px; flex: 0 0 auto; }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-option::after { inset: 0; }
-@container (max-width: 340px) {
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-picker > .wi-vehicle-option { flex-direction: column; gap: 3px; padding: 0 4px; font-size: 12.5px; }
+@container (max-width: 280px) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-picker > .wi-vehicle-option { flex-direction: column; height: auto; min-height: 50px; gap: 4px; padding: 6px 8px; font-size: 12.5px; }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-option svg { width: 22px; height: 12px; }
 }
 .creator-portal .creator-key-form { display: flex; gap: .65rem; }

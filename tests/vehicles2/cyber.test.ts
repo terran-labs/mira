@@ -264,8 +264,13 @@ describe('the Cyber truck\'s generated body', () => {
 })
 
 describe('Cyber live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x6)', () => {
-  it('registers all four configurations in order, with thrusters disabled only on Leviathan', () => {
-    const cfgs = vehicleConfigs('cyber')
+  it('registers all four configurations in order (Tracks lab-only), with thrusters disabled only on Leviathan', () => {
+    expect(vehicleConfigs('cyber').map(c => [c.id, c.name])).toEqual([
+      [0, 'Standard'],
+      [1, 'Baja'],
+      [3, 'Leviathan'],
+    ])
+    const cfgs = vehicleConfigs('cyber', { includeLabOnly: true })
     expect(cfgs.map(c => [c.id, c.name])).toEqual([
       [0, 'Standard'],
       [1, 'Baja'],

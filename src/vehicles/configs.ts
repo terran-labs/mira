@@ -19,6 +19,19 @@ export interface VehicleConfig {
   readonly name: string
   /** One line for the picker's tip. */
   readonly about?: string
+  /** When true (#482), hidden from in-game selectors and available only in the Solar Laboratory (?forge=). */
+  readonly labOnly?: boolean
+}
+
+export interface VehicleConfigOptions {
+  /** Include Solar Laboratory-only configurations (e.g. Tracks on Cyber and Omega). Defaults to false. */
+  readonly includeLabOnly?: boolean
+}
+
+/** Fallback list of lab-only config ids so storage sanitization stays safe even before vehicle modules register. */
+const LAB_ONLY_IDS: Readonly<Record<string, readonly number[]>> = {
+  cyber: [2],
+  omega: [2],
 }
 
 const REGISTRY = new Map<VehicleKind, readonly VehicleConfig[]>()
@@ -31,13 +44,23 @@ export function registerVehicleConfigs(kind: VehicleKind, configs: readonly Vehi
   REGISTRY.set(kind, configs)
 }
 
-/** The configurations a kind offers; empty for a kind with one build. */
-export function vehicleConfigs(kind: VehicleKind): readonly VehicleConfig[] {
-  return REGISTRY.get(kind) ?? []
+/** The configurations a kind offers (in-game by default; pass `{ includeLabOnly: true }` for Solar Laboratory). */
+export function vehicleConfigs(kind: VehicleKind, options?: VehicleConfigOptions): readonly VehicleConfig[] {
+  const list = REGISTRY.get(kind)
+  if (!list) return []
+  return options?.includeLabOnly ? list : list.filter(c => !c.labOnly)
 }
 
 /** The configuration to build for `kind` from an announced or saved number: one it offers, else the standard build. */
-export function resolveVehicleConfig(kind: VehicleKind, raw: unknown): number {
+export function resolveVehicleConfig(kind: VehicleKind, raw: unknown, options?: VehicleConfigOptions): number {
   const id = cleanVehicleConfig(raw)
-  return id !== 0 && vehicleConfigs(kind).some(c => c.id === id) ? id : 0
+  return id !== 0 && vehicleConfigs(kind, options).some(c => c.id === id) ? id : 0
+}
+
+/** Sanitize a persisted/in-game config id for `kind`, coercing lab-only configs (such as Tracks = 2) back to 0. */
+export function sanitizeInGameConfig(kind: string, raw: unknown): number {
+  const id = cleanVehicleConfig(raw)
+  if (id === 0) return 0
+  if (REGISTRY.has(kind as VehicleKind)) return resolveVehicleConfig(kind as VehicleKind, id)
+  return LAB_ONLY_IDS[kind]?.includes(id) ? 0 : id
 }

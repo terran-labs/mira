@@ -1,7 +1,7 @@
 import type { VehicleKind } from '../vehicles'
 import { isVehicleAvailable, isVehicleSelectable } from '../vehicles/available'
+import { sanitizeInGameConfig } from '../vehicles/configs'
 import { SIGNATURE_TINTS, type TintPair } from '../vehicles/tints'
-import { cleanVehicleConfig } from '../../shared/protocol'
 
 export interface VehicleChoice {
   vehicleKind: VehicleKind
@@ -33,13 +33,13 @@ export const VEHICLE_GLYPHS: readonly { id: VehicleKind; label: string; glyph: s
  */
 export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && vehicle.id !== 'omega' && isVehicleAvailable(vehicle.id))
 /**
- * The vehicles this player may choose right now: PLAY_VEHICLES, plus any early-access trucks
- * when both vehicles.newTrucks is enabled and this player has admin access. Bots take PLAY_VEHICLES.
+ * The vehicles this player may choose right now: PLAY_VEHICLES plus Omega (whenever
+ * vehicles.newTrucks is enabled, #482) and Cyber (when admin access is also active).
+ * Bots always take PLAY_VEHICLES.
  */
 export function playVehicles(): readonly { id: VehicleKind; label: string; glyph: string }[] {
-  return isVehicleSelectable('cyber') || isVehicleSelectable('omega') ? PLAY_VEHICLES_WITH_PREVIEWS : PLAY_VEHICLES
+  return VEHICLE_GLYPHS.filter(vehicle => isVehicleSelectable(vehicle.id))
 }
-const PLAY_VEHICLES_WITH_PREVIEWS = VEHICLE_GLYPHS.filter(vehicle => vehicle.id === 'cyber' || vehicle.id === 'omega' || isVehicleAvailable(vehicle.id))
 /** One radio option shared by the Game card and the in-play switcher. */
 export function vehicleOption(option: { id: string; label: string; glyph?: string }, selected: boolean): HTMLButtonElement {
   const button = document.createElement('button')
@@ -70,9 +70,9 @@ export function configOption(option: { id: number; name: string; about?: string 
   return button
 }
 
-/** The saved configuration for a given vehicle kind (0 = standard). */
+/** The saved in-game configuration for a given vehicle kind (0 = standard; lab-only configs coerce to 0). */
 export function vehicleConfigFor(choice: Partial<VehicleChoice> | null | undefined, kind: string): number {
-  return cleanVehicleConfig(choice?.vehicleConfigs?.[kind])
+  return sanitizeInGameConfig(kind, choice?.vehicleConfigs?.[kind])
 }
 
 const defaults: VehicleChoice = { vehicleKind: 'buggy-syn3h', bodyColor: '#1768b4', accentColor: '#49e6ff' }
@@ -139,7 +139,7 @@ function cleanConfigs(raw: unknown): Record<string, number> | undefined {
   const out: Record<string, number> = {}
   let any = false
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const clean = cleanVehicleConfig(v)
+    const clean = sanitizeInGameConfig(k, v)
     if (clean > 0) { out[k] = clean; any = true }
   }
   return any ? out : undefined

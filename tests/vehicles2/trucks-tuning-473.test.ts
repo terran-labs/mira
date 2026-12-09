@@ -316,8 +316,10 @@ describe('Cyber lifted off-road suspension stance (#450)', () => {
 
 describe('config renames, Leviathan smoothness, fast reverse, track scroll invariant, zero clipping & wall climbing', () => {
   it('renames Omega (Stock, Behemoth, Tracks, Leviathan) and Cyber (Standard, Baja, Tracks, Leviathan)', () => {
-    expect(vehicleConfigs(OMEGA_KIND).map(c => c.name)).toEqual(['Stock', 'Behemoth', 'Tracks', 'Leviathan'])
-    expect(vehicleConfigs('cyber').map(c => c.name)).toEqual(['Standard', 'Baja', 'Tracks', 'Leviathan'])
+    expect(vehicleConfigs(OMEGA_KIND).map(c => c.name)).toEqual(['Stock', 'Behemoth', 'Leviathan'])
+    expect(vehicleConfigs('cyber').map(c => c.name)).toEqual(['Standard', 'Baja', 'Leviathan'])
+    expect(vehicleConfigs(OMEGA_KIND, { includeLabOnly: true }).map(c => c.name)).toEqual(['Stock', 'Behemoth', 'Tracks', 'Leviathan'])
+    expect(vehicleConfigs('cyber', { includeLabOnly: true }).map(c => c.name)).toEqual(['Standard', 'Baja', 'Tracks', 'Leviathan'])
   })
 
   it('Cyber Leviathan 6x6 stays planted without skipping and balances weight across all 6 wheels', async () => {
