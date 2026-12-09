@@ -364,18 +364,8 @@ export class OmegaBody {
     const shade = (root: T.Object3D, on: boolean) => root.traverse(o => { if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = on && !unlit.has(o.material as T.Material) })
 
     const body = bakeGlbNode(nodes.body, map, 'omega-body')
-    // The spare on the tailgate: the file's one wheel, laid flat, hub face out, just behind the gate's face.
-    const spare = bakeGlbNode(nodes.wheel, map, 'omega-spare')
-    let gateZ = -Infinity, halfWidth = 0
-    body.traverse(o => {
-      if (!(o instanceof T.Mesh)) return
-      const p = o.geometry.attributes.position
-      for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < 0.5 && p.getY(i) > -0.1 && p.getY(i) < 0.9) gateZ = Math.max(gateZ, p.getZ(i))
-    })
-    spare.traverse(o => { if (o instanceof T.Mesh) { o.geometry.computeBoundingBox(); halfWidth = Math.max(halfWidth, -o.geometry.boundingBox!.min.x, o.geometry.boundingBox!.max.x) } })
-    spare.rotation.y = Math.PI / 2
-    spare.position.set(0, 0.1, (Number.isFinite(gateZ) ? gateZ : this.rear) + halfWidth + 0.01)
-    body.add(spare)
+    // The spare is part of the body's own mesh: the tyre's edge under a hard cover in the body's colour, as the
+    // owner's truck carries it (his photographs, 8 December 2026). No wheel is hung on the gate.
     shade(body, true)
     mergeStatic(body, true)
 

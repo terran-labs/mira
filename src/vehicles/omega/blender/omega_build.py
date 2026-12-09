@@ -276,7 +276,6 @@ paint_i, gloss_i = 0, body.data.materials.find('gloss')
 for p in body.data.polygons:
     if p.material_index != paint_i or p.center.z <= GREEN_Z or p.center.y >= SCREEN_Y: continue
     # The wide pillar behind the rear door is body colour up to the roof's edge, and so is the tailgate.
-    if PILLAR[1] - 0.05 < p.center.y < PILLAR[0] + 0.04 and p.center.z < ROOF_Z and abs(p.center.x) > 0.8: continue
     if p.center.y < REAR + 0.05 and p.center.z < ROOF_Z: continue
     p.material_index = gloss_i
 
@@ -342,14 +341,17 @@ cut(housing, recess)
 add(bevel(housing, 0.012, 2))
 for c in CUTTERS: bpy.data.objects.remove(c, do_unlink=True)
 CUTTERS.clear()
-cell_w = bar_w / CELLS
-for i in range(CELLS):
-    cx = bar_w / 2 - cell_w * (i + 0.5)      # the first cell is at the viewer's left, which is the truck's right... seen from the front, +X is the left
+END_W, LETTER_W = 0.25, 0.22
+segments = [(END_W, None)] + [(LETTER_W, ch) for ch in 'OMEGA'] + [(END_W, None)]
+edge = bar_w / 2
+for i, (wide, letter) in enumerate(segments):
+    cx = edge - wide / 2; edge -= wide      # from the viewer's left, which is the truck's right: +X
+    cell_w = wide
     add(bevel(box(f'cell{i}', (cell_w - 0.03, 0.02, 0.135), (cx, FRONT + 0.012, 0.258), 'head'), 0.008, 2))
-    # Crystal ribs across each cell, and its letter, small and dark, in the middle.
-    for r in range(1, 6):
-        add(box(f'rib{i}{r}', (0.004, 0.006, 0.125), (cx - (cell_w - 0.03) / 2 + (cell_w - 0.03) * r / 6, FRONT + 0.024, 0.258), 'glass'), False)
-    rows = LETTERS['OMEGA'[i]] if CELLS == 5 else None
+    # Crystal ribs across each cell, and a letter's cell has its letter, small and dark, in the middle.
+    for r in range(1, 4 if letter else 6):
+        add(box(f'rib{i}{r}', (0.004, 0.006, 0.125), (cx - (cell_w - 0.03) / 2 + (cell_w - 0.03) * r / (4 if letter else 6), FRONT + 0.024, 0.258), 'glass'), False)
+    rows = LETTERS[letter] if letter else None
     if rows:
         bm = bmesh.new(); dot = 0.011
         for r, row in enumerate(rows):
@@ -414,18 +416,25 @@ CUTTERS.clear()
 for side in (-1, 1):
     y0, y1 = AXLES[0] - TYRE_R - 0.28, AXLES[1] + TYRE_R + 0.28
     add(bevel(box(f'slider{side}', (0.16, y0 - y1, 0.075), (side * (HALF_W + 0.03), (y0 + y1) / 2, SILL - 0.045), 'accent'), 0.022, 3))
+    add(bevel(box(f'rocker{side}', (0.03, y0 - y1 + 0.10, 0.17), (side * (HALF_W * 0.968), (y0 + y1) / 2, SILL + 0.095), 'accent'), 0.01, 1))
     add(bevel(box(f'step{side}', (0.13, y0 - y1 - 0.3, 0.02), (side * (HALF_W + 0.07), (y0 + y1) / 2, SILL - 0.005), 'matte'), 0.006, 1))
-    add(bevel(box(f'mirrorarm{side}', (0.16, 0.05, 0.045), (side * (HALF_W - 0.02), 0.93, BELT + 0.09), 'accent'), 0.015, 2))
-    add(bevel(box(f'mirror{side}', (0.11, 0.24, 0.19), (side * (HALF_W + 0.10), 0.94, BELT + 0.13), 'accent'), 0.035, 3))
-    add(bevel(box(f'mirrorcap{side}', (0.03, 0.22, 0.17), (side * (HALF_W + 0.155), 0.955, BELT + 0.13), 'paint'), 0.012, 2))
+    add(bevel(box(f'mirrorarm{side}', (0.18, 0.06, 0.05), (side * (HALF_W - 0.01), 0.93, BELT + 0.07), 'gloss'), 0.015, 2))
+    add(bevel(box(f'mirror{side}', (0.13, 0.27, 0.22), (side * (HALF_W + 0.12), 0.94, BELT + 0.14), 'paint'), 0.035, 2))
+    add(bevel(box(f'mirrorstrip{side}', (0.135, 0.275, 0.03), (side * (HALF_W + 0.12), 0.94, BELT + 0.085), 'gloss'), 0.008, 1))
     add(bevel(box(f'beltline{side}', (0.02, 0.96 - (cab_rear + 0.02), 0.03), (side * (HALF_W * 0.948), (0.96 + cab_rear + 0.02) / 2, BELT + 0.015), 'gloss'), 0.008, 2))
     for y in (0.20, -0.86):
-        add(bevel(box(f'handle{side}{y}', (0.014, 0.19, 0.035), (side * (HALF_W - 0.006), y, BELT - 0.105), 'gloss'), 0.004, 1))
+        add(bevel(box(f'handle{side}{y}', (0.014, 0.19, 0.035), (side * (HALF_W - 0.006), y, BELT - 0.105), 'paint'), 0.004, 1))
 
 # ---- the tail: lamps, bumper, skid, the spare -------------------------------------------
 for side in (-1, 1):
-    add(bevel(box(f'tail{side}', (0.085, 0.05, 0.44), (side * (HALF_W - 0.16), REAR - 0.012, 0.16), 'tail'), 0.018, 2))
-    add(bevel(box(f'tailframe{side}', (0.125, 0.03, 0.48), (side * (HALF_W - 0.16), REAR - 0.0, 0.16), 'gloss'), 0.02, 2))
+    add(bevel(box(f'tail{side}', (0.065, 0.05, 0.60), (side * (HALF_W * 0.862), REAR - 0.016, 0.50), 'tail', (0, side * -0.085, 0)), 0.014, 1))
+    add(bevel(box(f'tailframe{side}', (0.125, 0.04, 0.70), (side * (HALF_W * 0.862), REAR - 0.002, 0.50), 'gloss', (0, side * -0.085, 0)), 0.018, 1))
+    # The body's colour rises under the quarter glass behind the rear door: a panel leaning in with the cabin's side.
+    kick = prism(f'kick{side}', [(PILLAR[0] + 0.03, BELT + 0.02), (PILLAR[1] - 0.06, BELT + 0.20), (REAR + 0.03, BELT + 0.20), (REAR + 0.03, BELT + 0.02)], 0.0, 1.0, 'paint')
+    for v in kick.data.vertices:
+        skin = HALF_W * (0.935 - 0.10 * (v.co.z - BELT - 0.02))
+        v.co.x = side * (skin + (0.012 if v.co.x > 0.5 else -0.03))
+    add(bevel(kick, 0.006, 1))
 rear_bumper = prism('rearbumper', [(REAR - 0.05, -0.11), (REAR - 0.05, 0.02), (REAR + 0.2, 0.04), (REAR + 0.2, SILL + 0.02), (REAR + 0.02, SILL + 0.02)], -HALF_W - 0.01, HALF_W + 0.01, 'accent')
 add(bevel(rear_bumper, 0.03, 3))
 add(bevel(box('rearskid', (1.15, 0.05, 0.16), (0, REAR - 0.04, SILL + 0.07), 'silver', (0.25, 0, 0)), 0.02, 2))
@@ -436,6 +445,17 @@ for z in (0.02, 0.40):
 add(bevel(box('plate', (0.34, 0.012, 0.17), (-0.50, REAR - 0.004, -0.02), 'matte'), 0.01, 1))
 add(bevel(box('stoplamp', (0.50, 0.03, 0.022), (0, REAR + 0.085, ROOF - 0.085), 'tail'), 0.008, 2))
 # No roof rails: the owner's truck has a clean black roof (his photographs, 8 December 2026).
+fin = prism('fin', [(-1.86, ROOF - 0.02), (-1.99, ROOF + 0.075), (-2.14, ROOF - 0.03)], -0.022, 0.022, 'gloss')
+add(bevel(fin, 0.008, 1))
+for k in (-1, 0, 1): add(bevel(box(f'rearmarker{k}', (0.085, 0.04, 0.022), (k * 0.20, REAR + 0.20, ROOF - 0.045), 'tail'), 0.008, 1))
+# The spare under its hard cover: the tyre's edge in black, the cover and its raised middle in the body's colour.
+def disc(name, radius, depth, y, mat, segments=28):
+    bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=segments, radius1=radius, radius2=radius, depth=depth,
+        matrix=Matrix.Translation((0, y, 0.16)) @ Matrix.Rotation(math.pi / 2, 4, 'X'))
+    return new_object(name, bm, mat)
+add(bevel(disc('sparetyre', 0.47, 0.30, REAR - 0.02 - 0.15, 'matte'), 0.03, 2))
+add(bevel(disc('sparecover', 0.405, 0.05, REAR - 0.02 - 0.315, 'paint'), 0.018, 2))
+add(bevel(disc('spareboss', 0.235, 0.03, REAR - 0.02 - 0.345, 'paint', 20), 0.012, 1))
 
 # ---- cabin: floor, dashboard, console, four seats ---------------------------------------
 add(bevel(box('dash', (1.76, 0.36, 0.26), (0, cab_front - 0.24, BELT - 0.19), 'cabin'), 0.05, 3))
@@ -620,8 +640,6 @@ for y in AXLES:
         w.matrix_world = Matrix.Translation((side * TRACK, y, HUB_Z + (0.10 if pod else 0))) @ Matrix.Rotation(0 if side < 0 else math.pi, 4, 'Z')
         shown.append(w)
 if pod: pod.hide_render = True
-spare = wheel.copy(); spare.data = wheel.data; COLLECTION.objects.link(spare); spare.name = 'omega-spare'
-spare.matrix_world = Matrix.Translation((0, REAR - 0.02 - (TYRE_W if not pod else 0.36) / 2, 0.16)) @ Matrix.Rotation(math.pi / 2, 4, 'Z')
 wheel.hide_render = True
 
 def audit(o):
@@ -652,8 +670,8 @@ lod1, lod2 = distant('omega-lod1', 2150, 12), distant('omega-lod2', 380, 6)
 print('OMEGA audit body skin alone: open edges %d, edges shared by more than two faces %d, signed volume %.4f' % audit(body_far))
 for o in (shell, glass, roof, steering, wheel, lod1, lod2) + ((pod,) if pod else ()):
     print(f'OMEGA audit {o.name}: {tris(o)} triangles, open edges %d, edges shared by more than two faces %d, signed volume %.4f' % audit(o))
-close = tris(shell) + len(AXLES) * 2 * tris(pod or wheel) + tris(wheel)
-print(f'OMEGA {CONFIG}: close level {close} triangles (body {tris(shell)}, each wheel or pod {tris(pod or wheel)}, spare {tris(wheel)}), lod1 {tris(lod1)}, lod2 {tris(lod2)}')
+close = tris(shell) + len(AXLES) * 2 * tris(pod or wheel)
+print(f'OMEGA {CONFIG}: close level {close} triangles (body {tris(shell)}, each wheel or pod {tris(pod or wheel)}), lod1 {tris(lod1)}, lod2 {tris(lod2)}')
 print(f'OMEGA {CONFIG}: body {tris(shell)} triangles, wheel {tris(wheel)} triangles, pod {tris(pod) if pod else 0} triangles, images {len(bpy.data.images)}')
 
 # ---- export: meshes only, no images -----------------------------------------------------
