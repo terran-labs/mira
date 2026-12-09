@@ -21,6 +21,9 @@ function collectTsFiles(dir: string): string[] {
   return out
 }
 
+/** The buffer that uploads an attribute: its own, or the interleaved buffer it shares. */
+const upload = (a: T.BufferAttribute | T.InterleavedBufferAttribute) => a instanceof T.InterleavedBufferAttribute ? a.data : a
+
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
 }
@@ -46,16 +49,16 @@ describe('GPU buffer usage and ranged dynamic updates', () => {
       for (const batch of [marks, trails]) {
         for (const [name, attr] of Object.entries(batch.mesh.geometry.attributes) as [string, T.BufferAttribute][]) {
           if (name === 'uv') continue
-          expect(attr.usage).toBe(T.StreamDrawUsage)
+          expect(upload(attr).usage).toBe(T.StreamDrawUsage)
         }
       }
       for (const attr of Object.values(pools.mesh.geometry.attributes) as T.BufferAttribute[]) {
-        expect(attr.usage).toBe(T.StreamDrawUsage)
+        expect(upload(attr).usage).toBe(T.StreamDrawUsage)
       }
       expect(pools.mesh.geometry.index?.usage).toBe(T.StreamDrawUsage)
 
       for (const name of ['fxOrigin', 'fxVelocity', 'fxSettings', 'fxTint']) {
-        expect((particles.mesh.geometry.getAttribute(name) as T.BufferAttribute).usage).toBe(T.StreamDrawUsage)
+        expect(upload(particles.mesh.geometry.getAttribute(name) as T.BufferAttribute).usage).toBe(T.StreamDrawUsage)
       }
       for (const name of ['sparkOrigin', 'sparkVelocity', 'sparkSettings', 'sparkPlane', 'sparkMotion', 'sparkTint']) {
         expect((sparks.mesh.geometry.getAttribute(name) as T.BufferAttribute).usage).toBe(T.StreamDrawUsage)
@@ -74,7 +77,7 @@ describe('GPU buffer usage and ranged dynamic updates', () => {
     const camera = new T.Vector3(0, 5, 10)
     const heightAt = () => 0
     const tintAt = (_x: number, _z: number, out: { r: number; g: number; b: number }) => { out.r = out.g = out.b = 0.5 }
-    const pos = pools.mesh.geometry.getAttribute('position') as T.BufferAttribute
+    const pos = upload(pools.mesh.geometry.getAttribute('position') as T.InterleavedBufferAttribute)
     const idx = pools.mesh.geometry.index as T.BufferAttribute
 
     try {
@@ -108,8 +111,8 @@ describe('GPU buffer usage and ranged dynamic updates', () => {
 
   it('clears pending ranges without uploading dead vertices when RibbonBatch expires empty', () => {
     const ribbon = new RibbonBatch(4, undefined, true, 1, { facing: true, keepLive: true })
-    const pos = ribbon.mesh.geometry.getAttribute('position') as T.BufferAttribute
-    const side = ribbon.mesh.geometry.getAttribute('fxSide') as T.BufferAttribute
+    const pos = upload(ribbon.mesh.geometry.getAttribute('position') as T.InterleavedBufferAttribute)
+    const side = upload(ribbon.mesh.geometry.getAttribute('fxSide') as T.InterleavedBufferAttribute)
     const color = new T.Color(1, 1, 1)
 
     try {

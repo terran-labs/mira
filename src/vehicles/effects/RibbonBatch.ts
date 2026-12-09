@@ -10,6 +10,8 @@ import {markRange} from '../../fx/updateRanges'
 
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
+/** A vertex's streamed floats, side by side: position, fxAge (born, life, alpha), fxColor (rgb, tread), fxRun, then fxSide for a facing trail. */
+const POS=0,AGE=3,COLOR=6,RUN=10,SIDE=12
 
 const hermite=(x:any,lo:number,invSpan:number|T.Node<'float'>):T.Node<'float'>=>{
   const s=(lo===0?x:x.sub(lo)).mul(invSpan).clamp(0,1).toVar()
@@ -64,12 +66,11 @@ export class RibbonBatch {
   private serial=0
   private readonly expiry:Float64Array
   private readonly serials:Float64Array
-  private readonly position:T.BufferAttribute
-  private readonly data:T.BufferAttribute
-  private readonly tint:T.BufferAttribute
-  private readonly run:T.BufferAttribute
-  /** Facing trails: each vertex's direction along the trail and signed half width. */
-  private readonly side?:T.BufferAttribute
+  /** Every vertex's streamed values in one buffer (POS to SIDE): a quad laid, stretched or ended is one upload, not four. */
+  private readonly vertices:T.InterleavedBuffer
+  /** Floats per vertex: 12, or 16 for a facing trail, whose vertices also carry their direction along the trail and signed half width. */
+  private readonly stride:number
+  private readonly facing:boolean
   private readonly keepLive:boolean
   private readonly detachHalf: () => void
   /** Quads still visible. */
@@ -80,21 +81,22 @@ export class RibbonBatch {
   constructor(readonly capacity:number,mark?:MarkAlpha,additive=false,endFade=1,o:{facing?:boolean;keepLive?:boolean}={}){
     this.invCapacity=1/capacity
     this.keepLive=o.keepLive??false
-    const g=new T.BufferGeometry(),positions=new Float32Array(capacity*12),uvs=new Float32Array(capacity*8),indices=new Uint32Array(capacity*6)
+    const g=new T.BufferGeometry(),uvs=new Float32Array(capacity*8),indices=new Uint32Array(capacity*6)
     for(let i=0;i<capacity;i++){
       const u=i*8,k=i*6,v=i*4
       uvs[u]=0;uvs[u+1]=0;uvs[u+2]=1;uvs[u+3]=0;uvs[u+4]=0;uvs[u+5]=1;uvs[u+6]=1;uvs[u+7]=1
       indices[k]=v;indices[k+1]=v+2;indices[k+2]=v+1;indices[k+3]=v+1;indices[k+4]=v+2;indices[k+5]=v+3
     }
     this.expiry=new Float64Array(capacity);this.serials=new Float64Array(capacity)
-    // Stream these buffers to avoid a full upload on every render pass.
-    this.position=new T.BufferAttribute(positions,3).setUsage(T.StreamDrawUsage)
-    this.data=new T.BufferAttribute(new Float32Array(capacity*12),3).setUsage(T.StreamDrawUsage)
-    this.tint=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.StreamDrawUsage)
-    this.run=new T.BufferAttribute(new Float32Array(capacity*8).fill(OPEN_END),2).setUsage(T.StreamDrawUsage)
-    g.setAttribute('position',this.position);g.setAttribute('uv',new T.BufferAttribute(uvs,2));g.setAttribute('fxAge',this.data);g.setAttribute('fxColor',this.tint);g.setIndex(new T.BufferAttribute(indices,1));g.setDrawRange(0,0)
-    if(mark)g.setAttribute('fxRun',this.run)
-    if(o.facing){this.side=new T.BufferAttribute(new Float32Array(capacity*16),4).setUsage(T.StreamDrawUsage);g.setAttribute('fxSide',this.side)}
+    // Streamed, to avoid a full upload on every render pass. A run starts open at both ends.
+    this.facing=!!o.facing
+    const S=this.stride=this.facing?16:12,v=new Float32Array(capacity*4*S)
+    for(let k=RUN;k<v.length;k+=S){v[k]=OPEN_END;v[k+1]=OPEN_END}
+    this.vertices=new T.InterleavedBuffer(v,S).setUsage(T.StreamDrawUsage)
+    const at=(size:number,offset:number)=>new T.InterleavedBufferAttribute(this.vertices,size,offset)
+    g.setAttribute('position',at(3,POS));g.setAttribute('uv',new T.BufferAttribute(uvs,2));g.setAttribute('fxAge',at(3,AGE));g.setAttribute('fxColor',at(4,COLOR));g.setIndex(new T.BufferAttribute(indices,1));g.setDrawRange(0,0)
+    if(mark)g.setAttribute('fxRun',at(2,RUN))
+    if(this.facing)g.setAttribute('fxSide',at(4,SIDE))
     // Marks attenuate destination RGB and preserve its alpha on both canvas and HDR targets.
     const d=attribute('fxAge','vec3'),age=this.clock.sub(d.x).div(d.y)
     // rgb, and in w how deep a print the ground takes (tyre marks only; see treads.ts).
@@ -166,7 +168,7 @@ export class RibbonBatch {
       }else{
         const trailAge=age.toVar()
         const trailAlive=trailAge.lessThan(1).and(d.z.greaterThan(0.001)).toVar()
-        if(this.side){
+        if(this.facing){
           const s=attribute('fxSide','vec4')
           // Collapse expired/invisible facing-trail quads to their centerline and skip cross + inverseSqrt.
           m.positionNode=Fn(()=>{
@@ -190,7 +192,7 @@ export class RibbonBatch {
               If(trailAge.greaterThan(0.65),()=>{ lifeFade.assign(invHermite(trailAge,1,1/0.35)) })
             }
             const a=d.z.mul(lifeFade).toVar()
-            if(this.side){
+            if(this.facing){
               const elapsed=this.clock.sub(d.x).toVar()
               If(elapsed.lessThan(this.fadeIn),()=>{ a.mulAssign(hermite(elapsed,0,this.invFadeIn)) })
             }
@@ -241,32 +243,19 @@ export class RibbonBatch {
     if(i===-1)return -1
     const serial=this.takenSerial
     const half=width*.5,now=this.clock.value
-    const posArr=this.position.array as Float32Array
-    const dataArr=this.data.array as Float32Array
-    const tintArr=this.tint.array as Float32Array
-    const runArr=this.run.array as Float32Array
+    const v=this.vertices.array as Float32Array,S=this.stride,q=i*4*S
     const sxH=side.x*half,syH=side.y*half,szH=side.z*half
-    const b12=i*12,b16=i*16,b8=i*8
-    posArr[b12]=a.x+sxH;posArr[b12+1]=a.y+syH;posArr[b12+2]=a.z+szH
-    posArr[b12+3]=a.x-sxH;posArr[b12+4]=a.y-syH;posArr[b12+5]=a.z-szH
-    posArr[b12+6]=b.x+sxH;posArr[b12+7]=b.y+syH;posArr[b12+8]=b.z+szH
-    posArr[b12+9]=b.x-sxH;posArr[b12+10]=b.y-syH;posArr[b12+11]=b.z-szH
-    dataArr[b12]=bornA;dataArr[b12+1]=life;dataArr[b12+2]=alphaA
-    dataArr[b12+3]=bornA;dataArr[b12+4]=life;dataArr[b12+5]=alphaA
-    dataArr[b12+6]=now;dataArr[b12+7]=life;dataArr[b12+8]=alphaB
-    dataArr[b12+9]=now;dataArr[b12+10]=life;dataArr[b12+11]=alphaB
-    const ar=colorA.r,ag=colorA.g,ab=colorA.b,br=colorB.r,bg=colorB.g,bb=colorB.b
-    tintArr[b16]=ar;tintArr[b16+1]=ag;tintArr[b16+2]=ab;tintArr[b16+3]=tread
-    tintArr[b16+4]=ar;tintArr[b16+5]=ag;tintArr[b16+6]=ab;tintArr[b16+7]=tread
-    tintArr[b16+8]=br;tintArr[b16+9]=bg;tintArr[b16+10]=bb;tintArr[b16+11]=tread
-    tintArr[b16+12]=br;tintArr[b16+13]=bg;tintArr[b16+14]=bb;tintArr[b16+15]=tread
-    runArr[b8]=startA;runArr[b8+1]=OPEN_END;runArr[b8+2]=startA;runArr[b8+3]=OPEN_END
-    runArr[b8+4]=startB;runArr[b8+5]=OPEN_END;runArr[b8+6]=startB;runArr[b8+7]=OPEN_END
+    // Corners a+side, a-side, b+side, b-side; end a laid at bornA, end b now.
+    this.corner(v,q,a.x+sxH,a.y+syH,a.z+szH,bornA,life,alphaA,colorA,tread)
+    this.corner(v,q+S,a.x-sxH,a.y-syH,a.z-szH,bornA,life,alphaA,colorA,tread)
+    this.corner(v,q+2*S,b.x+sxH,b.y+syH,b.z+szH,now,life,alphaB,colorB,tread)
+    this.corner(v,q+3*S,b.x-sxH,b.y-syH,b.z-szH,now,life,alphaB,colorB,tread)
+    v[q+RUN]=startA;v[q+RUN+1]=OPEN_END;v[q+S+RUN]=startA;v[q+S+RUN+1]=OPEN_END
+    v[q+2*S+RUN]=startB;v[q+2*S+RUN+1]=OPEN_END;v[q+3*S+RUN]=startB;v[q+3*S+RUN+1]=OPEN_END
     this.expiry[i]=now+life
     this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
-    // Neighbouring quads share one range, so one upload per attribute (fx/updateRanges.ts).
-    markRange(this.position,b12,12);this.position.needsUpdate=true;markRange(this.data,b12,12);this.data.needsUpdate=true;markRange(this.tint,b16,16);this.tint.needsUpdate=true
-    markRange(this.run,b8,8);this.run.needsUpdate=true
+    // Neighbouring quads share one range, so a frame's quads are one upload (fx/updateRanges.ts).
+    markRange(this.vertices,q,4*S);this.vertices.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
     return i+this.capacity*serial
   }
@@ -298,43 +287,33 @@ export class RibbonBatch {
    * Returns an id for `into`, or -1 if the quad was refused.
    */
   trail(a:T.Vector3,bornA:number,alphaA:number,b:T.Vector3,alphaB:number,width:number,life:number,color:T.Color,into=-1):number{
-    const side=this.side
-    if(!side||!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+width+life+alphaA+alphaB+bornA)||a.distanceToSquared(b)>900||!(life>0))return -1
+    if(!this.facing||!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+width+life+alphaA+alphaB+bornA)||a.distanceToSquared(b)>900||!(life>0))return -1
     const i=this.take(into)
     if(i===-1)return -1
     const serial=this.takenSerial,now=this.clock.value,half=width*.5
     let ax=b.x-a.x,ay=b.y-a.y,az=b.z-a.z
     const l=Math.sqrt(ax*ax+ay*ay+az*az)
     if(l>1e-6){const invL=1/l;ax*=invL;ay*=invL;az*=invL}else{ax=0;ay=0;az=1}
-    const posArr=this.position.array as Float32Array
-    const sideArr=side.array as Float32Array
-    const dataArr=this.data.array as Float32Array
-    const tintArr=this.tint.array as Float32Array
-    const b12=i*12,b16=i*16
-    posArr[b12]=a.x;posArr[b12+1]=a.y;posArr[b12+2]=a.z
-    posArr[b12+3]=a.x;posArr[b12+4]=a.y;posArr[b12+5]=a.z
-    posArr[b12+6]=b.x;posArr[b12+7]=b.y;posArr[b12+8]=b.z
-    posArr[b12+9]=b.x;posArr[b12+10]=b.y;posArr[b12+11]=b.z
-    sideArr[b16]=ax;sideArr[b16+1]=ay;sideArr[b16+2]=az;sideArr[b16+3]=half
-    sideArr[b16+4]=ax;sideArr[b16+5]=ay;sideArr[b16+6]=az;sideArr[b16+7]=-half
-    sideArr[b16+8]=ax;sideArr[b16+9]=ay;sideArr[b16+10]=az;sideArr[b16+11]=half
-    sideArr[b16+12]=ax;sideArr[b16+13]=ay;sideArr[b16+14]=az;sideArr[b16+15]=-half
-    dataArr[b12]=bornA;dataArr[b12+1]=life;dataArr[b12+2]=alphaA
-    dataArr[b12+3]=bornA;dataArr[b12+4]=life;dataArr[b12+5]=alphaA
-    dataArr[b12+6]=now;dataArr[b12+7]=life;dataArr[b12+8]=alphaB
-    dataArr[b12+9]=now;dataArr[b12+10]=life;dataArr[b12+11]=alphaB
-    const cr=color.r,cg=color.g,cb=color.b
-    tintArr[b16]=cr;tintArr[b16+1]=cg;tintArr[b16+2]=cb;tintArr[b16+3]=1
-    tintArr[b16+4]=cr;tintArr[b16+5]=cg;tintArr[b16+6]=cb;tintArr[b16+7]=1
-    tintArr[b16+8]=cr;tintArr[b16+9]=cg;tintArr[b16+10]=cb;tintArr[b16+11]=1
-    tintArr[b16+12]=cr;tintArr[b16+13]=cg;tintArr[b16+14]=cb;tintArr[b16+15]=1
+    const v=this.vertices.array as Float32Array,S=this.stride,q=i*4*S
+    // Corners on the centre line (the shader pushes them out by fxSide): a twice, then b twice.
+    this.corner(v,q,a.x,a.y,a.z,bornA,life,alphaA,color,1);this.sideAt(v,q,ax,ay,az,half)
+    this.corner(v,q+S,a.x,a.y,a.z,bornA,life,alphaA,color,1);this.sideAt(v,q+S,ax,ay,az,-half)
+    this.corner(v,q+2*S,b.x,b.y,b.z,now,life,alphaB,color,1);this.sideAt(v,q+2*S,ax,ay,az,half)
+    this.corner(v,q+3*S,b.x,b.y,b.z,now,life,alphaB,color,1);this.sideAt(v,q+3*S,ax,ay,az,-half)
     this.expiry[i]=now+life
     this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
-    markRange(this.position,b12,12);this.position.needsUpdate=true;markRange(this.data,b12,12);this.data.needsUpdate=true
-    markRange(this.tint,b16,16);this.tint.needsUpdate=true;markRange(side,b16,16);side.needsUpdate=true
+    markRange(this.vertices,q,4*S);this.vertices.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
     return i+this.capacity*serial
   }
+  /** One vertex's position, fxAge and fxColor, at float `o` of `v`. */
+  private corner(v:Float32Array,o:number,x:number,y:number,z:number,born:number,life:number,alpha:number,c:T.Color,tread:number){
+    v[o+POS]=x;v[o+POS+1]=y;v[o+POS+2]=z
+    v[o+AGE]=born;v[o+AGE+1]=life;v[o+AGE+2]=alpha
+    v[o+COLOR]=c.r;v[o+COLOR+1]=c.g;v[o+COLOR+2]=c.b;v[o+COLOR+3]=tread
+  }
+  /** A facing trail vertex's direction along the trail and signed half width. */
+  private sideAt(v:Float32Array,o:number,x:number,y:number,z:number,half:number){v[o+SIDE]=x;v[o+SIDE+1]=y;v[o+SIDE+2]=z;v[o+SIDE+3]=half}
   /** The ring slot of quad `id`, or -1 if it is none or has since been reused. */
   private slotOf(id:number){
     if(id<0)return -1
@@ -348,10 +327,9 @@ export class RibbonBatch {
   endAt(id:number,endA:number,endB:number){
     const i=this.slotOf(id)
     if(i<0)return
-    const runArr=this.run.array as Float32Array
-    const b8=i*8
-    runArr[b8+1]=endA;runArr[b8+3]=endA;runArr[b8+5]=endB;runArr[b8+7]=endB
-    markRange(this.run,b8,8);this.run.needsUpdate=true
+    const v=this.vertices.array as Float32Array,S=this.stride,q=i*4*S
+    v[q+RUN+1]=endA;v[q+S+RUN+1]=endA;v[q+2*S+RUN+1]=endB;v[q+3*S+RUN+1]=endB
+    markRange(this.vertices,q,4*S);this.vertices.needsUpdate=true
   }
   /**
    * Collapse quads whose life is over, oldest first, so they draw nothing. A quad that outlives
@@ -360,19 +338,18 @@ export class RibbonBatch {
    */
   expire(){
     if(this.live===0){if(this.count>0)this.clear();this.settle();return}
-    const now=this.clock.value,a=this.position.array as Float32Array,cap=this.capacity
+    const now=this.clock.value,a=this.vertices.array as Float32Array,cap=this.capacity,S=this.stride
     let changed=false
     while(this.live>0&&this.expiry[this.oldest]<=now){
-      const i=this.oldest,base=i*12
-      const x0=a[base],y0=a[base+1],z0=a[base+2]
-      a[base+3]=x0;a[base+4]=y0;a[base+5]=z0
-      a[base+6]=x0;a[base+7]=y0;a[base+8]=z0
-      a[base+9]=x0;a[base+10]=y0;a[base+11]=z0
-      markRange(this.position,base,12);changed=true
+      // Collapse the quad onto its first corner: it draws nothing.
+      const i=this.oldest,base=i*4*S
+      const x0=a[base+POS],y0=a[base+POS+1],z0=a[base+POS+2]
+      for(let k=1;k<4;k++){const o=base+k*S+POS;a[o]=x0;a[o+1]=y0;a[o+2]=z0}
+      markRange(this.vertices,base,4*S);changed=true
       let next=i+1;if(next===cap)next=0
       this.oldest=next;this.live--
     }
-    if(changed&&this.live>0)this.position.needsUpdate=true
+    if(changed&&this.live>0)this.vertices.needsUpdate=true
     if(this.live===0&&this.count>0)this.clear()
     this.settle()
   }
@@ -396,16 +373,16 @@ export class RibbonBatch {
    * uploads the buffer once.
    */
   shift(dx:number,dz:number){
-    const a=this.position.array as Float32Array
-    for(let i=0;i<a.length;i+=3){a[i]+=dx;a[i+2]+=dz}
+    const a=this.vertices.array as Float32Array
+    for(let i=POS;i<a.length;i+=this.stride){a[i]+=dx;a[i+2]+=dz}
     // One range over the whole buffer. Emits later this frame add their own small ranges, which
     // overlap it harmlessly; replacing it would upload only those and lose the shift.
-    this.position.clearUpdateRanges();this.position.addUpdateRange(0,a.length);this.position.needsUpdate=true
+    this.vertices.clearUpdateRanges();this.vertices.addUpdateRange(0,a.length);this.vertices.needsUpdate=true
   }
   clear(){
     this.heights.clear()
     this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)
-    this.position.clearUpdateRanges();this.data.clearUpdateRanges();this.tint.clearUpdateRanges();this.run.clearUpdateRanges();this.side?.clearUpdateRanges()
+    this.vertices.clearUpdateRanges()
   }
   dispose(){this.detachHalf();this.beyond.dispose();(this.beyond.material as T.Material).dispose();this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose()}
 }

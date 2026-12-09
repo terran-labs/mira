@@ -17,34 +17,37 @@ import {resetWaterSplitSurface,setWaterSplitSurface,syncWaterHalves} from '../..
 
 /** Effects that follow the player across a world seam. */
 const TILE=400
-const read=(a:T.BufferAttribute|T.InstancedBufferAttribute)=>Array.from(a.array as Float32Array)
+/** An attribute's own values in order, whether it has a buffer of its own or shares one (interleaved). */
+const read=(a:T.BufferAttribute|T.InterleavedBufferAttribute)=>{const out:number[]=[];for(let i=0;i<a.count;i++)for(let k=0;k<a.itemSize;k++)out.push(a.getComponent(i,k));return out}
+/** The buffer that uploads an attribute: its own, or the interleaved buffer it shares. */
+const upload=(a:T.BufferAttribute|T.InterleavedBufferAttribute)=>a instanceof T.InterleavedBufferAttribute?a.data:a
 
 describe('shared effect batches shift with a world seam',()=>{
  it('moves every ribbon vertex by exactly the vector and uploads the whole buffer',()=>{
   const r=new RibbonBatch(8),side=new T.Vector3(1,0,0),c=new T.Color()
   for(let i=0;i<5;i++)r.add(new T.Vector3(190+i,.1,i),new T.Vector3(190.5+i,.1,i+.5),side,.5,60,.25,c)
-  const pos=r.mesh.geometry.attributes.position as T.BufferAttribute,before=read(pos),version=pos.version
+  const pos=r.mesh.geometry.attributes.position as T.InterleavedBufferAttribute,before=read(pos),version=upload(pos).version,whole=upload(pos).array.length
   r.shift(-TILE,TILE)
   const after=read(pos)
   for(let i=0;i<before.length;i+=3){expect(after[i]).toBe(Math.fround(before[i]-TILE));expect(after[i+1]).toBe(before[i+1]);expect(after[i+2]).toBe(Math.fround(before[i+2]+TILE))}
-  expect(pos.version).toBeGreaterThan(version)
-  expect(pos.updateRanges).toEqual([{start:0,count:before.length}])
+  expect(upload(pos).version).toBeGreaterThan(version)
+  expect(upload(pos).updateRanges).toEqual([{start:0,count:whole}])
   // A mark added after the shift lands where asked, and the full range survives beside it.
   r.add(new T.Vector3(-205,.1,400),new T.Vector3(-204.5,.1,400.5),side,.5,60,.25,c)
   expect(pos.getY(5*4)).toBeCloseTo(.1);expect(pos.getX(5*4)).toBeCloseTo(-204.75);expect(pos.getZ(5*4)).toBeCloseTo(400)
-  expect(pos.updateRanges[0]).toEqual({start:0,count:before.length})
+  expect(upload(pos).updateRanges[0]).toEqual({start:0,count:whole})
   expect(r.used).toBe(6);r.dispose()
  })
  it('moves every particle origin by exactly the vector; velocities and later emits are untouched',()=>{
   const p=new ParticleBatch(6,dustSprite),c=new T.Color(),geo=p.mesh.geometry
   for(let i=0;i<6;i++)p.emit(new T.Vector3(195+i,1+i,-3*i),new T.Vector3(i,2,-i),1,.3,2,c)
-  const origin=geo.attributes.fxOrigin as T.InstancedBufferAttribute,velocity=geo.attributes.fxVelocity as T.InstancedBufferAttribute
+  const origin=geo.attributes.fxOrigin as T.InterleavedBufferAttribute,velocity=geo.attributes.fxVelocity as T.InterleavedBufferAttribute
   const before=read(origin),vBefore=read(velocity)
   p.shift(-TILE,0)
   const after=read(origin)
   for(let i=0;i<before.length;i+=3){expect(after[i]).toBe(Math.fround(before[i]-TILE));expect(after[i+1]===before[i+1]&&after[i+2]===before[i+2]).toBe(true)}
   expect(read(velocity)).toEqual(vBefore)
-  expect(origin.updateRanges).toEqual([{start:0,count:18}])
+  expect(upload(origin).updateRanges).toEqual([{start:0,count:upload(origin).array.length}])
   p.emit(new T.Vector3(-210,3,7),new T.Vector3(),1,.3,2,c)
   expect([origin.getX(0),origin.getY(0),origin.getZ(0)]).toEqual([-210,3,7])
   // The shift did not run twice: the other slots still hold the shifted values.
@@ -253,14 +256,14 @@ function run(local:boolean,shift:boolean){
  for(let i=0;i<80;i++){
   v.drive(.05)
   if(shift&&!shifted&&v.object.position.x>204){
-   marksBefore=s.world().marks.used;positionsBefore=read(s.world().marks.mesh.geometry.attributes.position as T.BufferAttribute)
+   marksBefore=s.world().marks.used;positionsBefore=read(s.world().marks.mesh.geometry.attributes.position as T.InterleavedBufferAttribute)
    v.shiftBy(-TILE,0);shifted=true
   }
   s.game.camera.position.copy(v.object.position)
   s.world().update(.05)
  }
  const w=s.world()
- const out={marks:w.marks.used,positions:read(w.marks.mesh.geometry.attributes.position as T.BufferAttribute),dust:read(w.dust.mesh.geometry.attributes.fxOrigin as T.InstancedBufferAttribute),marksBefore,positionsBefore}
+ const out={marks:w.marks.used,positions:read(w.marks.mesh.geometry.attributes.position as T.InterleavedBufferAttribute),dust:read(w.dust.mesh.geometry.attributes.fxOrigin as T.InterleavedBufferAttribute),marksBefore,positionsBefore}
  dispose();return out
 }
 /** Longest quad in the ring, from the midpoints of its two ends. */

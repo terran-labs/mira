@@ -149,7 +149,7 @@ describe('bounded vehicle effects',()=>{
  })
  it('gives a new particle its share of the wind at its birth position, once',()=>{
   const p=new ParticleBatch(4,dustSprite),at=new T.Vector3(10,2,-30),v=new T.Vector3(1,3,0),c=new T.Color(),asked:number[][]=[]
-  const velocity=()=>Array.from((p.mesh.geometry.getAttribute('fxVelocity') as T.BufferAttribute).array as Float32Array)
+  const v3=p.mesh.geometry.getAttribute('fxVelocity'),velocity=()=>Array.from({length:v3.count*3},(_,k)=>v3.getComponent(Math.floor(k/3),k%3))
   // No share: untouched, and the wind is not even asked.
   p.drift=(x,y,z,out)=>{asked.push([x,y,z]);out.x=4;out.z=-2};p.emit(at,v,1,1,0,c)
   expect(velocity().slice(0,3)).toEqual([1,3,0]);expect(asked.length).toBe(0)

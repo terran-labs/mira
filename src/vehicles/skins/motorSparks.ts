@@ -62,20 +62,17 @@ function makeMaterial(): T.SpriteNodeMaterial {
  * arc, fade), so there is no texture and no per-frame allocation. One draw call, and none at
  * all while the motors are idle because the mesh hides itself.
  */
+/** A spark's floats, side by side: origin, velocity, info (birth, life, size, kind) and tint. */
+const O=0,V=3,I=6,C=10,RECORD=13
+
 export class MotorSparks {
   readonly mesh:T.Mesh<T.InstancedBufferGeometry,T.SpriteNodeMaterial>
   private readonly clock={value:0}
   private disposed=false
   private next=0
-  private readonly origin:T.InstancedBufferAttribute
-  private readonly velocity:T.InstancedBufferAttribute
-  /** birth time, life, size, kind (0 spark, 1 halo). */
-  private readonly info:T.InstancedBufferAttribute
-  private readonly tint:T.InstancedBufferAttribute
-  private readonly originArr:Float32Array
-  private readonly velocityArr:Float32Array
-  private readonly infoArr:Float32Array
-  private readonly tintArr:Float32Array
+  /** Every spark's record (O to C; info is birth time, life, size, kind 0 spark or 1 halo) in one buffer: a frame's changes are one upload, not four. */
+  private readonly records:T.InstancedInterleavedBuffer
+  private readonly rec:Float32Array
   /** Clock time after which no emitted spark is still alive. */
   private sparksUntil=-1
   private halosLit=false
@@ -85,14 +82,12 @@ export class MotorSparks {
   constructor(readonly halos:number,readonly sparks:number){
     const capacity=halos+sparks
     const plane=new T.PlaneGeometry(1,1),g=new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry);plane.dispose();g.instanceCount=capacity
-    const make=(n:number)=>new T.InstancedBufferAttribute(new Float32Array(capacity*n),n).setUsage(T.StreamDrawUsage)
-    this.origin=make(3);this.velocity=make(3);this.info=make(4);this.tint=make(3)
-    this.originArr=this.origin.array as Float32Array
-    this.velocityArr=this.velocity.array as Float32Array
-    this.infoArr=this.info.array as Float32Array
-    this.tintArr=this.tint.array as Float32Array
-    for(let i=0;i<capacity;i++)this.info.setXYZW(i,-1e4,1,0,i<halos?1:0)
-    g.setAttribute('sparkOrigin',this.origin);g.setAttribute('sparkVelocity',this.velocity);g.setAttribute('sparkInfo',this.info);g.setAttribute('sparkTint',this.tint)
+    this.rec=new Float32Array(capacity*RECORD)
+    this.records=new T.InstancedInterleavedBuffer(this.rec,RECORD).setUsage(T.StreamDrawUsage)
+    const at=(size:number,offset:number)=>new T.InterleavedBufferAttribute(this.records,size,offset)
+    const info=at(4,I)
+    for(let i=0;i<capacity;i++)info.setXYZW(i,-1e4,1,0,i<halos?1:0)
+    g.setAttribute('sparkOrigin',at(3,O));g.setAttribute('sparkVelocity',at(3,V));g.setAttribute('sparkInfo',info);g.setAttribute('sparkTint',at(3,C))
     const m=sharedMaterial??=makeMaterial()
     this.mesh=new T.Mesh(g,m);this.mesh.name='Motor sparks';this.mesh.frustumCulled=false;this.mesh.renderOrder=4;this.mesh.visible=false
     materialUsers++
@@ -101,11 +96,10 @@ export class MotorSparks {
 
   /** Place halo `i`; a zero size or black tint turns it off. */
   setHalo(i:number,x:number,y:number,z:number,size:number,r:number,g:number,b:number):void {
-    const oa=this.originArr, ia=this.infoArr, ta=this.tintArr
-    const o3=i*3, i2=i*4+2
+    const a=this.rec, k=i*RECORD
     const fx=fround(x), fy=fround(y), fz=fround(z), fs=fround(size), fr=fround(r), fg=fround(g), fb=fround(b)
-    if(oa[o3]!==fx||oa[o3+1]!==fy||oa[o3+2]!==fz||ia[i2]!==fs||ta[o3]!==fr||ta[o3+1]!==fg||ta[o3+2]!==fb){
-      oa[o3]=fx;oa[o3+1]=fy;oa[o3+2]=fz;ia[i2]=fs;ta[o3]=fr;ta[o3+1]=fg;ta[o3+2]=fb
+    if(a[k+O]!==fx||a[k+O+1]!==fy||a[k+O+2]!==fz||a[k+I+2]!==fs||a[k+C]!==fr||a[k+C+1]!==fg||a[k+C+2]!==fb){
+      a[k+O]=fx;a[k+O+1]=fy;a[k+O+2]=fz;a[k+I+2]=fs;a[k+C]=fr;a[k+C+1]=fg;a[k+C+2]=fb
       this.halosDirty=true
     }
     if(size>0&&r+g+b>0)this.halosLit=true
@@ -115,12 +109,11 @@ export class MotorSparks {
     const i=this.halos+this.next
     let next=this.next+1;if(next===this.sparks)next=0
     this.next=next
-    const oa=this.originArr, va=this.velocityArr, ia=this.infoArr, ta=this.tintArr
-    const i3=i*3, i4=i*4
-    oa[i3]=x;oa[i3+1]=y;oa[i3+2]=z
-    va[i3]=vx;va[i3+1]=vy;va[i3+2]=vz
-    ia[i4]=this.clock.value;ia[i4+1]=life;ia[i4+2]=size;ia[i4+3]=0
-    ta[i3]=r;ta[i3+1]=g;ta[i3+2]=b
+    const a=this.rec, k=i*RECORD
+    a[k+O]=x;a[k+O+1]=y;a[k+O+2]=z
+    a[k+V]=vx;a[k+V+1]=vy;a[k+V+2]=vz
+    a[k+I]=this.clock.value;a[k+I+1]=life;a[k+I+2]=size;a[k+I+3]=0
+    a[k+C]=r;a[k+C+1]=g;a[k+C+2]=b
     const end=this.clock.value+life
     if(end>this.sparksUntil)this.sparksUntil=end
     this.sparksDirty=true
@@ -136,13 +129,9 @@ export class MotorSparks {
       const count=hasSparks?this.halos+this.sparks:this.halos
       if(this.mesh.geometry.instanceCount!==count)this.mesh.geometry.instanceCount=count
       if(this.halosDirty||this.sparksDirty){
+        // The halos, and the sparks behind them when any were born: one prefix, one upload.
         const uploadCount=this.sparksDirty?count:this.halos
-        this.origin.clearUpdateRanges();this.origin.addUpdateRange(0,uploadCount*3);this.origin.needsUpdate=true
-        this.info.clearUpdateRanges();this.info.addUpdateRange(0,uploadCount*4);this.info.needsUpdate=true
-        this.tint.clearUpdateRanges();this.tint.addUpdateRange(0,uploadCount*3);this.tint.needsUpdate=true
-        if(this.sparksDirty){
-          this.velocity.clearUpdateRanges();this.velocity.addUpdateRange(this.halos*3,this.sparks*3);this.velocity.needsUpdate=true
-        }
+        this.records.clearUpdateRanges();this.records.addUpdateRange(0,uploadCount*RECORD);this.records.needsUpdate=true
         this.halosDirty=false
         this.sparksDirty=false
       }

@@ -102,21 +102,23 @@ const INV_LN2 = 1 / Math.LN2
 const lamp = new T.Vector3(), lower = new T.Vector3()
 let cachedSpread = NaN, cachedCosSpread = 1, cachedSinSpread = 0, cachedTanSpread = 0
 
+/**
+ * A pool vertex's floats, side by side in one buffer: position, slope (x, z and the reach scale),
+ * strength, beneath, tint, lamp (place and cosine of its spread) and axis (and reach). A frame's
+ * pools are then one upload, not seven.
+ */
+const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, STRIDE = 19
+
 export class GroundPools {
   readonly mesh: T.Mesh
   /** The pools beyond the water from the camera, drawn before it (see the constructor). */
   readonly beyond: T.Mesh
   readonly capacity: number
-  private readonly positions: Float32Array
-  private readonly slopes: Float32Array
+  /** Every vertex's values (POS to AXIS). */
+  private readonly data: Float32Array
+  private readonly vertices: T.InterleavedBuffer
   private readonly indices: Uint32Array
-  private readonly strengths: Float32Array
-  private readonly beneath: Float32Array
-  private readonly tints: Float32Array
-  private readonly lamps: Float32Array
-  private readonly axes: Float32Array
   private readonly tint = { r: 0, g: 0, b: 0 }
-  private readonly buffers: T.BufferAttribute[]
   private empty = true
   /** Pools drawn last frame, for checks. */
   drawn = 0
@@ -124,25 +126,20 @@ export class GroundPools {
   constructor(capacity = 24) {
     this.capacity = capacity
     const geometry = new T.BufferGeometry()
-    this.positions = new Float32Array(capacity * VERTS * 3)
-    this.slopes = new Float32Array(capacity * VERTS * 3)
+    this.data = new Float32Array(capacity * VERTS * STRIDE)
     this.indices = new Uint32Array(capacity * INDICES)
-    this.strengths = new Float32Array(capacity * VERTS)
-    this.beneath = new Float32Array(capacity * VERTS)
-    this.tints = new Float32Array(capacity * VERTS * 3)
-    // Per vertex, its pool's lamp: place and the cosine of its spread; axis and reach.
-    this.lamps = new Float32Array(capacity * VERTS * 4)
-    this.axes = new Float32Array(capacity * VERTS * 4)
     // Stream these buffers to avoid a full upload on every render pass.
-    geometry.setAttribute('position', new T.BufferAttribute(this.positions, 3).setUsage(T.StreamDrawUsage))
-    geometry.setAttribute('poolSlope', new T.BufferAttribute(this.slopes, 3).setUsage(T.StreamDrawUsage))
-    geometry.setAttribute('poolStrength', new T.BufferAttribute(this.strengths, 1).setUsage(T.StreamDrawUsage))
-    geometry.setAttribute('poolBeneath', new T.BufferAttribute(this.beneath, 1).setUsage(T.StreamDrawUsage))
-    geometry.setAttribute('poolTint', new T.BufferAttribute(this.tints, 3).setUsage(T.StreamDrawUsage))
-    geometry.setAttribute('poolLamp', new T.BufferAttribute(this.lamps, 4).setUsage(T.StreamDrawUsage))
-    geometry.setAttribute('poolAxis', new T.BufferAttribute(this.axes, 4).setUsage(T.StreamDrawUsage))
+    this.vertices = new T.InterleavedBuffer(this.data, STRIDE).setUsage(T.StreamDrawUsage)
+    const at = (name: string, size: number, offset: number) => geometry.setAttribute(name, new T.InterleavedBufferAttribute(this.vertices, size, offset))
+    at('position', 3, POS)
+    at('poolSlope', 3, SLOPE)
+    at('poolStrength', 1, STRENGTH)
+    at('poolBeneath', 1, BENEATH)
+    at('poolTint', 3, TINT)
+    // Per vertex, its pool's lamp: place and the cosine of its spread; axis and reach.
+    at('poolLamp', 4, LAMP)
+    at('poolAxis', 4, AXIS)
     geometry.setIndex(new T.BufferAttribute(this.indices, 1).setUsage(T.StreamDrawUsage))
-    this.buffers = Object.values(geometry.attributes) as T.BufferAttribute[]
     // Never culled by bounds: the positions move every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
     this.mesh = new T.Mesh(geometry, poolMaterial('near'))
@@ -168,8 +165,7 @@ export class GroundPools {
    */
   update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0, groundAt?: (x: number, z: number) => number): void {
     let n = 0, vertexCount = 0, indexCount = 0
-    const positions = this.positions, strengths = this.strengths, beneath = this.beneath
-    const tints = this.tints, lamps = this.lamps, axes = this.axes, slopes = this.slopes, indices = this.indices
+    const d = this.data, indices = this.indices
     const hasGroundAt = groundAt !== undefined
     for (let si = 0; si < sources.length; si++) {
       const s = sources[si]
@@ -247,21 +243,19 @@ export class GroundPools {
       tintAt(tx, tz, this.tint, hasGroundAt && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
       const first = vertexCount
       const tr = this.tint.r, tg = this.tint.g, tb = this.tint.b
-      let v3 = vertexCount * 3, v4 = vertexCount * 4
       for (let j = 0; j < rows; j++) {
         const z = back + j * pitch
         for (let i = 0; i < cols; i++) {
           const x = left + i * pitch
-          const v = vertexCount++
+          const o = vertexCount++ * STRIDE
           const y = surfaceAt(x, z)
-          positions[v3] = x; positions[v3 + 1] = y + LIFT; positions[v3 + 2] = z
-          strengths[v] = strength
+          d[o + POS] = x; d[o + POS + 1] = y + LIFT; d[o + POS + 2] = z
+          d[o + STRENGTH] = strength
           // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
-          beneath[v] = hasGroundAt && y < heightAt(x, z) - 0.01 ? 1 : 0
-          tints[v3] = tr; tints[v3 + 1] = tg; tints[v3 + 2] = tb
-          lamps[v4] = lx; lamps[v4 + 1] = ly; lamps[v4 + 2] = lz; lamps[v4 + 3] = cosSpread
-          axes[v4] = ax; axes[v4 + 1] = ay; axes[v4 + 2] = az; axes[v4 + 3] = reach
-          v3 += 3; v4 += 4
+          d[o + BENEATH] = hasGroundAt && y < heightAt(x, z) - 0.01 ? 1 : 0
+          d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
+          d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
+          d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
         }
       }
       // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
@@ -271,13 +265,13 @@ export class GroundPools {
         const hasN = j > 0, hasS = j + 1 < rows
         const scaleZ = hasN && hasS ? inv2Pitch : invPitch
         const rowBase = first + j * cols
-        const northOff3 = hasN ? -cols * 3 : 0, southOff3 = hasS ? cols * 3 : 0
-        for (let i = 0, v = rowBase, v3 = rowBase * 3; i < cols; i++, v++, v3 += 3) {
+        const north = hasN ? -cols * STRIDE : 0, south = hasS ? cols * STRIDE : 0
+        for (let i = 0, v = rowBase, o = rowBase * STRIDE; i < cols; i++, v++, o += STRIDE) {
           const hasW = i > 0, hasE = i + 1 < cols
-          const west3 = hasW ? v3 - 3 : v3, east3 = hasE ? v3 + 3 : v3
-          slopes[v3] = (positions[east3 + 1] - positions[west3 + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
-          slopes[v3 + 1] = (positions[v3 + southOff3 + 1] - positions[v3 + northOff3 + 1]) * scaleZ
-          slopes[v3 + 2] = scale
+          const west = hasW ? o - STRIDE : o, east = hasE ? o + STRIDE : o
+          d[o + SLOPE] = (d[east + POS + 1] - d[west + POS + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
+          d[o + SLOPE + 1] = (d[o + south + POS + 1] - d[o + north + POS + 1]) * scaleZ
+          d[o + SLOPE + 2] = scale
           if (!hasE || !hasS) continue
           indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
           indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
@@ -292,8 +286,8 @@ export class GroundPools {
       }
       this.empty = true
       this.indices.fill(0, 0, 3)
-      this.strengths[0] = 0
-      this.beneath[0] = 0
+      this.data[STRENGTH] = 0
+      this.data[BENEATH] = 0
       vertexCount = 1; indexCount = 3
     } else {
       this.empty = false
@@ -301,12 +295,10 @@ export class GroundPools {
     this.drawn = n
     const geometry = this.mesh.geometry
     geometry.setDrawRange(0, indexCount)
-    for (let bi = 0; bi < this.buffers.length; bi++) {
-      const buffer = this.buffers[bi]
-      buffer.clearUpdateRanges()
-      buffer.addUpdateRange(0, vertexCount * buffer.itemSize)
-      buffer.needsUpdate = true
-    }
+    const vertices = this.vertices
+    vertices.clearUpdateRanges()
+    vertices.addUpdateRange(0, vertexCount * STRIDE)
+    vertices.needsUpdate = true
     const index = geometry.index!
     index.clearUpdateRanges()
     index.addUpdateRange(0, indexCount)

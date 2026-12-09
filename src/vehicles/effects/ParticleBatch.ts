@@ -22,19 +22,23 @@ function particleBuffers(capacity: number) {
   const geometry = new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry)
   plane.dispose()
   geometry.instanceCount = capacity
-  const make = (name: string, size: number) => {
-    // Stream these buffers to avoid a full upload on every render pass.
-    const buffer = new T.InstancedBufferAttribute(new Float32Array(capacity * size), size).setUsage(T.StreamDrawUsage)
-    geometry.setAttribute(name, buffer)
-    return buffer
+  // One birth record per particle in one buffer, its four attributes side by side, so a birth
+  // (or a run of them) is one upload, not four. Streamed, to avoid a full upload every pass.
+  const records = new T.InstancedInterleavedBuffer(new Float32Array(capacity * RECORD), RECORD).setUsage(T.StreamDrawUsage)
+  const make = (name: string, size: number, offset: number) => {
+    const attribute = new T.InterleavedBufferAttribute(records, size, offset)
+    geometry.setAttribute(name, attribute)
+    return attribute
   }
-  const origin = make('fxOrigin', 3)
-  const velocity = make('fxVelocity', 3)
-  const settings = make('fxSettings', 4)
-  const tint = make('fxTint', 3)
+  make('fxOrigin', 3, ORIGIN)
+  make('fxVelocity', 3, VELOCITY)
+  const settings = make('fxSettings', 4, SETTINGS)
+  make('fxTint', 3, TINT)
   for (let i = 0; i < capacity; i++) settings.setXYZW(i, -10000, 1, 0, 0)
-  return { geometry, origin, velocity, settings, tint }
+  return { geometry, records, capacity }
 }
+/** A birth record's floats: origin, velocity, settings (birth, life, size, growth) and tint. */
+const ORIGIN = 0, VELOCITY = 3, SETTINGS = 6, TINT = 10, RECORD = 13
 
 /**
  * How a batch's particles move and are drawn beyond the plain straight line. Every field is
@@ -82,7 +86,7 @@ export class ParticleBatch {
   private inCoveredWarmup = false
   private buffers: ReturnType<typeof particleBuffers>
   private disposed = false
-  get capacity(): number { return this.buffers.settings.count }
+  get capacity(): number { return this.buffers.capacity }
   emitted=0
   /**
    * Share of the wind a particle is born with: dust takes most of it, exhaust less, sparks
@@ -328,20 +332,14 @@ export class ParticleBatch {
     if (!this.mesh.visible) this.mesh.visible = true
     let vx=velocity.x,vz=velocity.z
     if(this.windShare>0&&this.drift){const g=this.gust;g.x=g.y=g.z=0;this.drift(position.x,position.y,position.z,g);if(Number.isFinite(g.x)&&Number.isFinite(g.z)){vx+=g.x*this.windShare;vz+=g.z*this.windShare}}
-    const { origin, velocity: motion, settings, tint } = this.buffers
-    const o3 = i * 3, o4 = i * 4
-    const oa = origin.array as Float32Array
-    oa[o3] = position.x; oa[o3 + 1] = position.y; oa[o3 + 2] = position.z
-    const ma = motion.array as Float32Array
-    ma[o3] = vx; ma[o3 + 1] = velocity.y; ma[o3 + 2] = vz
-    const sa = settings.array as Float32Array
-    sa[o4] = this.clock.value + delay; sa[o4 + 1] = life; sa[o4 + 2] = size; sa[o4 + 3] = grow
-    const ta = tint.array as Float32Array
-    ta[o3] = color.r; ta[o3 + 1] = color.g; ta[o3 + 2] = color.b
-    // Spelled out: a tuple list here allocated five arrays for every particle born.
-    // Neighbouring births share one range, so one upload per attribute (fx/updateRanges.ts).
-    markRange(origin,o3,3);origin.needsUpdate=true;markRange(motion,o3,3);motion.needsUpdate=true
-    markRange(settings,o4,4);settings.needsUpdate=true;markRange(tint,o3,3);tint.needsUpdate=true
+    const { records } = this.buffers
+    const r = i * RECORD, a = records.array as Float32Array
+    a[r + ORIGIN] = position.x; a[r + ORIGIN + 1] = position.y; a[r + ORIGIN + 2] = position.z
+    a[r + VELOCITY] = vx; a[r + VELOCITY + 1] = velocity.y; a[r + VELOCITY + 2] = vz
+    a[r + SETTINGS] = this.clock.value + delay; a[r + SETTINGS + 1] = life; a[r + SETTINGS + 2] = size; a[r + SETTINGS + 3] = grow
+    a[r + TINT] = color.r; a[r + TINT + 1] = color.g; a[r + TINT + 2] = color.b
+    // Neighbouring births share one range, so a frame's births are one upload (fx/updateRanges.ts).
+    markRange(records, r, RECORD); records.needsUpdate = true
   }
   /**
    * Move every stored birth position by (dx, dz), for a world seam: the world is redrawn one
@@ -353,12 +351,12 @@ export class ParticleBatch {
    */
   shift(dx:number,dz:number){
     if (this.emitted === 0 || this.clock.value > this.maxExpiry) return
-    const { origin } = this.buffers
-    const a=origin.array as Float32Array
-    for(let i=0;i<a.length;i+=3){a[i]+=dx;a[i+2]+=dz}
+    const { records } = this.buffers
+    const a=records.array as Float32Array
+    for(let i=ORIGIN;i<a.length;i+=RECORD){a[i]+=dx;a[i+2]+=dz}
     // One range over the whole buffer. Emits later this frame add their own small ranges, which
     // overlap it harmlessly; replacing it would upload only those and lose the shift.
-    origin.clearUpdateRanges();origin.addUpdateRange(0,a.length);origin.needsUpdate=true
+    records.clearUpdateRanges();records.addUpdateRange(0,a.length);records.needsUpdate=true
   }
   dispose(): void {
     if (this.disposed) return

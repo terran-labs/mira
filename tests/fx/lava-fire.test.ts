@@ -78,10 +78,9 @@ describe('vehicle fire in lava', () => {
   it('carries fire already burning across a world seam with the player', () => {
     const r = rig('lava'); r.run(10)
     const origin = r.world.fire.mesh.geometry.getAttribute('fxOrigin')
-    const before = Array.from(origin.array as Float32Array)
+    const before = Array.from({ length: origin.count }, (_, i) => [origin.getX(i), origin.getZ(i)])
     r.world.shift(-400, 400)
-    const after = origin.array as Float32Array
-    for (let i = 0; i < before.length; i += 3) { expect(after[i]).toBe(Math.fround(before[i] - 400)); expect(after[i + 2]).toBe(Math.fround(before[i + 2] + 400)) }
+    for (let i = 0; i < origin.count; i++) { expect(origin.getX(i)).toBe(Math.fround(before[i][0] - 400)); expect(origin.getZ(i)).toBe(Math.fround(before[i][1] + 400)) }
     r.dispose()
   })
 })
