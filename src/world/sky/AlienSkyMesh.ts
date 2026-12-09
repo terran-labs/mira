@@ -31,7 +31,8 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
-import { skyAuroraConfluence, skyLimbShafts } from '../../../shared/previewParams'
+import { skyAuroraConfluence, skyIonosphereAurora, skyLimbShafts, skySunLook } from '../../../shared/previewParams'
+import { skyIonoLayers } from './skyParams'
 import { params } from '../../../shared/params'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -938,6 +939,7 @@ export class AlienSkyMesh extends Mesh {
     }))
 
     const buildSkyColorNode = (
+      sunLookMode: number,
       includeIono: boolean,
       includeLimbShafts: boolean,
       includeMarsCirrus: boolean,
@@ -1017,13 +1019,12 @@ export class AlienSkyMesh extends Mesh {
           sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open).mul(this.marsDiscDim))
         })
         // The sun as a light in the sky (sky.sunLook), after the lobby's (src/ui/galaxy/Galaxy.ts): a
-        // core, a bloom, a wide haze and rays, by the angle from it. The planet's sphere cuts across
-        // all of it (`open`), and it sinks away as the sun goes behind the planet's edge.
+        // core, a bloom, a wide haze and rays, by the angle from it. Compile-time prune inactive sun looks.
         const look = terminatorU.sunLook as N
         // It fades out by the angle from the sun (sunLookReach.ts, issue 492): it used to stop dead at 90
         // degrees and at a chord of 5.5, where dusty air's wide corona, lobe and fans were still strong,
         // which drew a straight edge down the sky.
-        If(terminatorOn.and(look.x.greaterThan(0.5)).and(cosTheta.greaterThan(SUN_LOOK_GONE_COS)).and(open.greaterThan(0.5)), () => {
+        if (sunLookMode > 0) If(terminatorOn.and(look.x.greaterThan(0.5)).and(cosTheta.greaterThan(SUN_LOOK_GONE_COS)).and(open.greaterThan(0.5)), () => {
           // The lobby measures across the screen's short side; here the same numbers are angles.
           const d = sqrt(max(float(2.0).sub(cosTheta.mul(2.0)), 0.0)).mul(look.w).mul(1 / 0.34).toVar() as N
           const behind = max((terminatorU.shape.z as N).negate(), 0.0).toVar() as N
@@ -1044,14 +1045,14 @@ export class AlienSkyMesh extends Mesh {
             })
             // Fine diffraction spikes, four and four fainter between: a lens's mark on a point of light with no air round it.
             // Not on the physical sun (look 4): the owner wants no spikes round the Moon's sun (issue 470).
-            If(spaceSunU.greaterThan(0.01).and(rayGain.greaterThan(0.0005)).and(look.x.lessThan(3.5)), () => {
+            if (sunLookMode < 4) If(spaceSunU.greaterThan(0.01).and(rayGain.greaterThan(0.0005)), () => {
               const c2 = round.x.mul(round.x).sub(round.y.mul(round.y)).toVar() as N, s2 = round.x.mul(round.y).mul(2.0).toVar() as N
               const fine = (v: N): N => { const v2 = v.mul(v).toVar(), v4 = v2.mul(v2).toVar(), v8 = v4.mul(v4).toVar(), v16 = v8.mul(v8).toVar(), v32 = v16.mul(v16).toVar(); return v32.mul(v32) }
               const cross = fine(c2).add(fine(s2).mul(0.3))
               const sT = clamp(d.sub(0.008).mul(1 / 0.05), 0.0, 1.0).toVar() as N
               rays.addAssign(vec3(0.97, 0.98, 1.0).mul(cross.mul(exp(d.mul(-4.6))).mul(sT.mul(sT).mul(float(3.0).sub(sT.mul(2.0)))).mul(spaceSunU).mul(0.9)))
             })
-            If(look.x.lessThan(1.5), () => {
+            if (sunLookMode === 1) {
               // 1, the lobby's sun: a wide warm haze and three scales of moving shafts.
               If(coreGain.greaterThan(0.0005), () => {
                 glow.addAssign(vec3(0.846, 0.6685, 0.675).mul(exp(d.mul(-2.8)).mul(float(0.14).sub(spaceSunU.mul(0.1)))))
@@ -1062,7 +1063,7 @@ export class AlienSkyMesh extends Mesh {
                 const rT = clamp(d.sub(0.015).mul(1 / 0.125), 0.0, 1.0).toVar() as N
                 rays.assign(vec3(1.0, 0.833, 0.612).mul(shafts.mul(exp(d.mul(-1.7))).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(0.7)))
               })
-            }).ElseIf(look.x.lessThan(2.5), () => {
+            } else if (sunLookMode === 2) {
               // 2, an eclipse corona: slow pearly streamers and fine filaments close in.
               If(coreGain.greaterThan(0.0005), () => {
                 const petal = wave(1.6, 5.0, 0.03).toVar()
@@ -1073,7 +1074,7 @@ export class AlienSkyMesh extends Mesh {
                 const rT = clamp(d.sub(0.01).mul(1 / 0.04), 0.0, 1.0).toVar() as N
                 rays.assign(vec3(0.95, 0.96, 1.0).mul(fine.mul(fine).mul(fine).mul(exp(d.mul(-9.0))).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(1.6)))
               })
-            }).ElseIf(look.x.lessThan(3.5), () => {
+            } else if (sunLookMode === 3) {
               // 3, a starburst: six fine spikes, six fainter between them and a trace of the shafts.
               If(coreGain.greaterThan(0.0005), () => {
                 glow.addAssign(vec3(1.0, 0.885, 0.75).mul(exp(d.mul(-4.0)).mul(0.14)))
@@ -1086,7 +1087,7 @@ export class AlienSkyMesh extends Mesh {
                 const rT = clamp(d.sub(0.01).mul(1 / 0.07), 0.0, 1.0).toVar() as N
                 rays.assign(vec3(1.0, 0.95, 0.86).mul(spikes.mul(exp(d.mul(-3.2))).mul(1.5).add(soft.mul(soft).mul(exp(d.mul(-2.4))).mul(0.25)).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0))))))
               })
-            }).Else(() => {
+            } else {
               // 4, the physical sun (the owner, 8 December 2026, issue 470: "much smoother sun shafts with
               // far fewer individual filament tendrils"). The look is the air's: sunOptics.ts turns the
               // world's live atmosphere into the numbers here. Nothing finer than two slow noise octaves,
@@ -1116,7 +1117,7 @@ export class AlienSkyMesh extends Mesh {
                 const rT = clamp(d.sub(0.02).mul(1 / 0.3), 0.0, 1.0).toVar() as N
                 rays.assign(physTint.xyz.mul(fans.mul(exp(d.mul(phys.x).negate())).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(min(phys.y, 1.5)).mul(0.35)))
               })
-            })
+            }
             const reach = smoothstep(SUN_LOOK_GONE_COS, SUN_LOOK_FULL_COS, cosTheta)
             sundiscColor.addAssign(glow.mul(coreGain).add(rays.mul(rayGain)).mul(Fex).mul(reach))
           })
@@ -1307,10 +1308,9 @@ export class AlienSkyMesh extends Mesh {
         const auroraFreq = clamp(this.auroraFrequency as N, 0.0, 1.0)
         const auroraStyle = this.aurora.style as N
         // In the ionosphere's shell (sky.ionosphereAurora): light a ray gathers through a shell round
-        // the planet, in place of both dome treatments below. On lean Mobile Minimal..Medium shaders
-        // omit the 608-line spherical-shell integrator at compile time and draw the dome aurora instead.
+        // the planet, in place of both dome treatments below. Compile-time prune whichever aurora
+        // renderer is inactive (dome auroras when ionosphere shell is active, or ionosphere shell when off).
         const auroraFront = includeIono ? vec3(0.0).toVar() as N : null
-        const dome = includeIono ? atmoOn.and((this.iono.shell.z as N).greaterThan(0.5)).not() : null
         if (includeIono) {
           const ionoOn = atmoOn.and((this.iono.shell.z as N).greaterThan(0.5))
           If(ionoOn.and((this.iono.shell.w as N).greaterThan(0.001)), () => {
@@ -1318,18 +1318,18 @@ export class AlienSkyMesh extends Mesh {
             ionoAuroraNode(direction, this.iono, this.auroraColorA as N, this.auroraColorB as N, auroraFront, auroraBack)
             texColor.addAssign(auroraBack.mul(Fex.mul(0.7).add(0.3)))
           })
-        }
-        const domeGate = (cond: N) => (dome ? dome.and(cond) : cond)
-        If(domeGate(auroraStyle.greaterThan(0.5).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01))), () => {
-          texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
-        })
-        If(domeGate(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82))), () => {
-          const aGate = this.aurora.gate as N
-          If(aGate.greaterThan(0.001), () => {
-            const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
-            texColor.addAssign(legacyAurora(direction, this.auroraColorA as N, this.auroraColorB as N, curtainTime).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
+        } else {
+          If(auroraStyle.greaterThan(0.5).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
+            texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
           })
-        })
+          If(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
+            const aGate = this.aurora.gate as N
+            If(aGate.greaterThan(0.001), () => {
+              const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
+              texColor.addAssign(legacyAurora(direction, this.auroraColorA as N, this.auroraColorB as N, curtainTime).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
+            })
+          })
+        }
 
         // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail); kinematics uniform per frame.
         const cometStr = this.cometStrength as N
@@ -1560,8 +1560,11 @@ export class AlienSkyMesh extends Mesh {
     const skyColorCache = new Map<number, N>()
     const wantSkyFlags = () => {
       const leanMobile = resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 2
+      const sunLookMode = Math.max(0, Math.min(4, Math.round(skySunLook.value)))
+      const includeIono = !leanMobile && skyIonosphereAurora.value > 0 && skyIonoLayers.value >= 1
       return {
-        includeIono: !leanMobile,
+        sunLookMode,
+        includeIono,
         includeLimbShafts: !leanMobile && skyLimbShafts.value > 0,
         includeMarsCirrus: this.marsCirrus.value.x > 0.001,
       }
@@ -1570,11 +1573,12 @@ export class AlienSkyMesh extends Mesh {
       (f.includeIono ? 1 : 0)
       | (f.includeLimbShafts ? 2 : 0)
       | (f.includeMarsCirrus ? 4 : 0)
+      | (f.sunLookMode << 3)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
       if (!cached) {
-        cached = buildSkyColorNode(f.includeIono, f.includeLimbShafts, f.includeMarsCirrus)
+        cached = buildSkyColorNode(f.sunLookMode, f.includeIono, f.includeLimbShafts, f.includeMarsCirrus)
         skyColorCache.set(key, cached)
       }
       return cached
@@ -1592,7 +1596,14 @@ export class AlienSkyMesh extends Mesh {
     }
     this.syncShaderFeatures = syncSkyTier
     const unlistenTier = params.onChange((id) => {
-      if (id === qualityLevel.def.id || id === qualityProfile.def.id || id === skyLimbShafts.def.id) syncSkyTier()
+      if (
+        id === qualityLevel.def.id
+        || id === qualityProfile.def.id
+        || id === skyLimbShafts.def.id
+        || id === skySunLook.def.id
+        || id === skyIonosphereAurora.def.id
+        || id === skyIonoLayers.def.id
+      ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
     material.dispose = () => { unlistenTier(); origDispose() }
