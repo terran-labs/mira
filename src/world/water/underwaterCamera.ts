@@ -139,8 +139,9 @@ export function stepLens(state: LensState, desired: number, surface: number, dt:
 }
 
 /**
- * How strongly the lens is in the waterline, 0..1: peaks mid crossing. Drives the brief
- * murky wash in the fog mix.
+ * How strongly the lens is in the waterline, 0..1: peaks mid crossing. Drives the waterline
+ * film (waterline.ts). It does not thicken the fog (issue 501: that hid the player's own
+ * vehicle for half a second after every dive).
  */
 export function lensWash(state: LensState): number {
   return state.t < 0 ? 0 : Math.sin(Math.PI * state.t)

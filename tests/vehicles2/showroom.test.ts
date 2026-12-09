@@ -412,8 +412,9 @@ describe('showroom vehicle shading',()=>{
   params.set(paintCanopy.def.id,true)
   expect(canopy.material).toBeInstanceOf(T.MeshBasicNodeMaterial)
   params.set(vehicleShading.def.id,0)
-  const plain=canopy.material as unknown as T.MeshBasicMaterial
-  expect(plain).toBeInstanceOf(T.MeshBasicMaterial)
+  // The plain tier's own faint canopy, not the force field: an unlit node material, so it can fade with the water (issue 501).
+  const plain=canopy.material as unknown as T.MeshBasicNodeMaterial
+  expect(plain).toBeInstanceOf(T.MeshBasicNodeMaterial);expect(plain).not.toBe(field)
   expect(plain.transparent).toBe(true);expect(plain.opacity).toBeLessThan(.1);expect(plain.depthWrite).toBe(false)
   params.set(paintCanopy.def.id,false)
   expect(canopy.material).toBeInstanceOf(T.MeshStandardMaterial)

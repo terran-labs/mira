@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam, jetRepulsors, jetPortReach, jetPortGlow, jetPortTravel, jetPortIntensity } from '../../../shared/params'
 import { hotExposureNode } from '../skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
+import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { loft } from './shapes'
 import { MK2_FITTINGS } from './shipped'
 import { criticalEase, type Eased } from '../damp'
@@ -556,7 +557,8 @@ function plumeMaterial(): THREE.Material {
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   material.colorNode = shaded.xyz
   material.opacityNode = shaded.w
-  return (shared.both = material)
+  // Unfogged (premultiplied): dims with the water as the hull does (issue 501).
+  return (shared.both = fadeGlowWithWater(material, 'premultiplied'))
 }
 
 /** Core radius along a rear cone, as a share of the nozzle's: wider at the root, then to a point. */

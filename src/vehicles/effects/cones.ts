@@ -26,6 +26,7 @@ import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
+import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
@@ -263,6 +264,8 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
     return out
   })()
   applyCurve(material, 'vehicle')
+  // Unfogged (additive): the beam seen from afar dims with the water between, as the hull does (issue 501).
+  fadeGlowWithWater(material, 'additive')
   const mesh = new T.InstancedMesh(share?.geometry ?? coneGeometry(), material, MAX_CONES)
   mesh.name = half === 'far' ? 'headlight-cones-beyond-water' : 'headlight-cones'
   mesh.frustumCulled = false

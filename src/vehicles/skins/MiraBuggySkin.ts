@@ -14,6 +14,7 @@ import { headlightCones } from '../effects/cones'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
+import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { positionWorld } from 'three/tsl'
 import { attribute, clamp, dot, float, length, min, normalView, positionViewDirection, sin, time, uniform, vec2 } from 'three/tsl'
 import {mergeStatic,registerVehicleDetail,detailLevel} from './mergeStatic'
@@ -528,7 +529,8 @@ export class MiraBuggySkin implements BuggySkin {
       const res = wingEnergyEval(waterHalfWeight(positionWorld, 'auto'), field.lattice, field.contact).toVar()
       m.colorNode = wingEnergyCol.mul(res.x).add(wingExp.mul(res.y))
       m.opacityNode = res.z
-      return m
+      // Unfogged: dims with the water as the body does (issue 501).
+      return fadeGlowWithWater(m, 'additive')
     }
     const wingTint = () => {
       const m = new THREE.MeshBasicNodeMaterial({transparent: true, side: THREE.DoubleSide, depthWrite: false})
@@ -536,7 +538,7 @@ export class MiraBuggySkin implements BuggySkin {
       m.forceSinglePass = true
       m.colorNode = wingTintCol
       m.opacityNode = wingTintAlpha(waterHalfWeight(positionWorld, 'auto'), field.contact)
-      return m
+      return fadeGlowWithWater(m, 'alpha')
     }
     const energy = wingEnergy(), energyBeyond = energy
     const tint = wingTint(), tintBeyond = tint
