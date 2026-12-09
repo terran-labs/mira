@@ -310,6 +310,22 @@ const benderInvSpan = Array.from({ length: BENDERS }, () => uniform(1 / 0.65).se
 /** 1 when at least one hover/jet wash bender has w > 0.001; skips all 6 bender checks on wheeled scenes. */
 const anyBender = uniform(0).setGroup(renderGroup)
 const TRAIL_TAPS = [[0.22, 0.6], [0.5, 0.3]] as const
+const evalBenderFn = Fn(([foot, b, invSpan]: [GroundNode, GroundNode, GroundNode]) => {
+  const out = vec3(0, 0, 0).toVar()
+  If(b.w.greaterThan(0.001), () => {
+    const d = foot.sub(vec2(b.x, b.y)).toVar()
+    const d2 = d.dot(d).toVar()
+    If(d2.lessThan(b.z.mul(b.z)), () => {
+      const invLen = inverseSqrt(d2.max(0.0025)).toVar()
+      const len = d2.mul(invLen)
+      const wT = b.z.sub(len).mul(invSpan).clamp(0, 1).toVar()
+      const w = wT.mul(wT).mul(float(3).sub(wT.mul(2))).mul(b.w).toVar()
+      out.assign(vec3(d.x.mul(w.mul(invLen)), d.y.mul(w.mul(invLen)), w))
+    })
+  })
+  return out
+}, { foot: 'vec2', b: 'vec4', invSpan: 'float', return: 'vec3' })
+
 /**
  * Tracks left by what touches the ground (wheels, treads, a Zorb): see swish.ts. One map for
  * the module, like the benders, since only one cover is drawn at a time.
@@ -1924,20 +1940,9 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
           const foot = vec2(origin.x, origin.z).toVar()
           If(hasWash, () => {
             for (let bi = 0; bi < benders.length; bi++) {
-              const b = benders[bi]
-              const invSpan = benderInvSpan[bi]
-              If(b.w.greaterThan(0.001), () => {
-                const d = foot.sub(vec2(b.x, b.y)).toVar()
-                const d2 = d.dot(d).toVar()
-                If(d2.lessThan(b.z.mul(b.z)), () => {
-                  const invLen = inverseSqrt(d2.max(0.0025)).toVar()
-                  const len = d2.mul(invLen)
-                  const wT = b.z.sub(len).mul(invSpan).clamp(0, 1).toVar()
-                  const w = wT.mul(wT).mul(float(3).sub(wT.mul(2))).mul(b.w).toVar()
-                  If(w.greaterThan(press), () => { press.assign(w) })
-                  push.addAssign(d.mul(w.mul(invLen)))
-                })
-              })
+              const r = evalBenderFn(foot, benders[bi], benderInvSpan[bi]).toVar()
+              If(r.z.greaterThan(press), () => { press.assign(r.z) })
+              push.addAssign(r.xy)
             }
           })
           // Skip swish range check, texture fetch, and lay-over trig when swish is inactive or outside map.
@@ -2117,10 +2122,13 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     return out
   })().toVar()
   material.colorNode = Fn(() => {
+    // Anchor showMine once at top-level so colorNode and roughnessNode share one evaluation
+    // instead of duplicating rootMixNode pow() in both material properties.
+    const sm = showMine.toVar()
     const out = vSoil.xyz.toVar()
     If(blendU.x.greaterThan(0.5), () => {
       const soilShaded = vSoil.xyz.mul(mix(vec3(1), shadeTint, vPack.w.mul(shadeStrength).mul(0.75)))
-      out.assign(mix(soilShaded, vMine.xyz, showMine).mul(clumpShadeNode(vPack.y, vPack.w)))
+      out.assign(mix(soilShaded, vMine.xyz, sm).mul(clumpShadeNode(vPack.y, vPack.w)))
     })
     return out
   })()

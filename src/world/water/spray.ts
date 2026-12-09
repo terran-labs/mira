@@ -388,7 +388,10 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
     })
     return out
   })().toVar()
-  m.colorNode = select(lavaOn, shaped.xyz, shaped.xyz.mul(light))
+  // Algebraic mix on binary isLava (0 or 1) instead of select(lavaOn, shaped.xyz, ...)
+  // evaluates `shaped` once at top-level before opacityNode reads shaped.w instead of
+  // emitting 3 duplicate copies of the 380-line droplet/mist/wisp fragment shader (-29 KB).
+  m.colorNode = shaped.xyz.mul(mix(light, vec3(1, 1, 1), isLava))
   m.opacityNode = shaped.w
   return m
 }

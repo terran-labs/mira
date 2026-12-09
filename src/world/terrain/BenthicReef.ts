@@ -361,16 +361,17 @@ export function createOpaqueStoneMaterial(opts: {
   const fineMottleW = vReefVert.x
   const colony = vReefVert.y
   const flare = vReefVert.z
-  const makeMottle = () => Fn(() => {
+  const mottleFn = Fn(([pos, w]: [N, N]) => {
     const fine = float(0).toVar()
-    const w = fineMottleW.toVar()
-    If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
-    return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
-  })()
+    If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(pos.mul(6.5)).mul(0.07).mul(w)) })
+    return mx_noise_float(pos.mul(1.7)).mul(0.16).add(fine).add(1)
+  }, { pos: 'vec3', w: 'float', return: 'float' })
+  const makeMottle = () => mottleFn(positionLocal, fineMottleW)
   const tint = attribute('color', 'vec3')
   const surf = attribute('surf', 'vec2')
   const bio = attribute('bio', 'vec4')
-  const bare = select(isPolyp, float(0), surf.y)
+  const polypF = modeU.x
+  const bare = surf.y.mul(float(1).sub(polypF)).toVar()
   const stone = stoneLook(positionLocal, {
     bedAt: positionGeometry, scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w,
   })
@@ -394,8 +395,8 @@ export function createOpaqueStoneMaterial(opts: {
     })
     return out
   })()
-  mat.roughnessNode = select(isPolyp, float(0.62), mix(float(0.38), stone.roughness, bare)).add(roughBias)
-  mat.metalnessNode = select(isPolyp, float(0.04), mix(float(0.1), float(0.03), bare))
+  mat.roughnessNode = mix(mix(float(0.38), stone.roughness, bare), float(0.62), polypF).add(roughBias)
+  mat.metalnessNode = mix(mix(float(0.1), float(0.03), bare), float(0.04), polypF)
   mat.normalNode = stone.normal(bare)
   const glow = surf.x
   const sight = positionWorld.sub(cameraPosition).normalize().toVar()

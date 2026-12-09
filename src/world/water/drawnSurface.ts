@@ -703,8 +703,9 @@ export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
  */
 export function mediumHere(wholeLens: N, floor?: number): N {
   const least = floor === undefined ? belowLine : float(floor)
-  const on = floor === undefined ? lensNearSea.greaterThan(0.5) : lensNearSea.greaterThan(0.5).and(lensWater.greaterThan(0.5))
-  return select(on, seaUnderAtLensVar.mul(max(float(wholeLens), least)), float(wholeLens))
+  const w = float(wholeLens)
+  const nearF = floor === undefined ? lensNearSea : lensNearSea.mul(lensWater)
+  return mix(w, seaUnderAtLensVar.mul(max(w, least)), nearF)
 }
 
 /**

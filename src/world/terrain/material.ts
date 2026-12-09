@@ -1539,16 +1539,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const dry = col.mul(fine.mul(0.08).add(0.96)).mul(weathered)
     // Cliff geology (issue 448): the close grain in the colour of all ground, and the beds on its rock.
     return Fn(() => {
-      // Anchor shared road/pad/look/wet/grain/geology vars at top-level flow BEFORE `dry`
-      // (which invokes `col`'s inner Fn) so buildColour, buildRoughness, buildNormal,
-      // emissiveNode, and subsurfaceLighting reuse ONE evaluation instead of re-emitting
-      // RoadField texture fetches (10x -> 2x), road/pad profiles (3x -> 1x), and closeGrain (4x -> 1x).
-      const sharedAnchor = roadSample.x
+      // Anchor shared terrain/road/pad/look/wet vars in dependency order via .toVar()
+      // BEFORE closeGrain, geologyMark, and dry so inner If blocks (geologyBed, geologyMark,
+      // roadSignals, padSignals) reuse ONE evaluation instead of re-emitting RoadField
+      // texture fetches, 60-line camFades, padDist, roadSignals, padSignals, and fine noise.
+      const sharedAnchor = camDist
+        .add(camFades.x)
+        .add(mid)
+        .add(fine)
+        .add(worldFootprintSq)
+        .add(worldFoot)
+        .add(roadSample.x)
         .add(roadDist)
         .add(padDist)
         .add(padSignals.x)
         .add(roadSignals.x)
         .add(paved)
+        .add(snowAmount)
         .add(weight)
         .add(uLook)
         .add(patternStrength)
@@ -1559,6 +1566,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         .add(lookAux.x)
         .add(shoreWet)
         .mul(0)
+        .toVar()
       const grain = closeGrain.toVar()
       const gMark = geologyMark.toVar()
       const grainVal = grain.x.mul(0.5 / 0.05).add(grain.y.mul(0.3 / 0.02)).add(grain.z.mul(0.2 / 0.008)).mul(invHermite(camDist, 6, 1 / 54))

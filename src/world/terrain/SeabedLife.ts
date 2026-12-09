@@ -2095,18 +2095,18 @@ export class SeabedLife implements System {
       const phaseGrass = time.mul(floraParamsU.x).add(fSpin.y).add(syL.mul(floraParamsU.z)).add(fSurf.y)
       const phasePlant = time.mul(floraParamsU.x).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(floraParamsU.z)).add(fSurf.y)
       const phase = mix(phasePlant, phaseGrass, grassF).toVar()
-      // Skip sin/cos sway on holdfast/root vertices where u == 0.
+      // Skip sin/cos sway on holdfast/root vertices where u == 0; use algebraic mix on binary
+      // grassF (0 or 1) so floraSway emits one sin/cos pair instead of duplicating both branches.
       const floraSway = Fn(() => {
         const out = vec2(0).toVar()
         const uv = float(u).toVar()
         If(uv.greaterThan(0.001), () => {
-          If(isGrass, () => {
-            const amp = uv.mul(uv).mul(fOrig.w)
-            out.assign(vec2(sin(phase).mul(floraParamsU.y), cos(phase.mul(0.73).add(1.1)).mul(0.14)).mul(amp))
-          }).Else(() => {
-            const amp = fOrig.w.mul(floraParamsU.y).add(fSpin.z.mul(0.16)).mul(uv.mul(uv))
-            out.assign(vec2(sin(phase), cos(phase.mul(0.76).add(1.3)).mul(0.68)).mul(amp))
-          })
+          const basePlant = fOrig.w.mul(floraParamsU.y).add(fSpin.z.mul(0.16)).toVar()
+          const sinAmp = mix(basePlant, floraParamsU.y.mul(fOrig.w), grassF)
+          const cosAmp = mix(basePlant.mul(0.68), fOrig.w.mul(0.14), grassF)
+          const cosMul = mix(float(0.76), float(0.73), grassF)
+          const cosOff = mix(float(1.3), float(1.1), grassF)
+          out.assign(vec2(sin(phase).mul(sinAmp), cos(phase.mul(cosMul).add(cosOff)).mul(cosAmp)).mul(uv.mul(uv)))
         })
         return out
       })().toVar()
@@ -2114,15 +2114,20 @@ export class SeabedLife implements System {
       const swayZ = floraSway.y
 
       // A vehicle close by parts the plant or lays seagrass over away from itself.
+      // Evaluate leanAway and floraSway once at top-level before branching on isGrass so
+      // Three.js r187 does not duplicate the 55-line vehicle-lean and sway blocks in both arms.
+      const floraLean = leanAway(vec3(fOrig.x, fOrig.y, fOrig.z), fOrig.w.mul(mix(float(1), float(1.1), grassF)), u).toVar()
       const disp = Fn(() => {
         const out = vec3(0).toVar()
+        const sway = floraSway.toVar()
+        const leanRaw = floraLean.toVar()
         If(isGrass, () => {
-          const gHeight = fOrig.w.mul(1.1).toVar()
-          const gLean = leanAway(vec3(fOrig.x, fOrig.y, fOrig.z), gHeight, u).mul(u).mul(gHeight).mul(0.62).toVar()
+          const gHeight = fOrig.w.mul(1.1)
+          const gLean = leanRaw.mul(u.mul(gHeight).mul(0.62)).toVar()
           const gDrop = float(0).toVar()
           const sq = gLean.dot(gLean).toVar()
           If(sq.greaterThan(1e-6), () => { gDrop.assign(sq.sqrt().mul(0.42)) })
-          out.assign(vec3(swayX.add(gLean.x), gDrop, swayZ.add(gLean.y)))
+          out.assign(vec3(sway.x.add(gLean.x), gDrop, sway.y.add(gLean.y)))
         }).Else(() => {
           const shape = u.mul(fOrig.w.mul(0.16).add(1.4)).toVar()
           If(shaftBendU.greaterThan(0.5), () => {
@@ -2132,9 +2137,9 @@ export class SeabedLife implements System {
             const curve = below.mul(below).mul(float(3).sub(below.mul(2))).mul(float(1).sub(above.mul(above).mul(float(3).sub(above.mul(2))).mul(1 - SHAFT_TIP_KEEPS)))
             shape.assign(curve.mul(fOrig.w.mul(0.16).add(1.4)).mul(touch.mul(0.45).add(0.55)))
           })
-          const lean = leanAway(fOrig, fOrig.w, u).mul(shape).toVar()
-          const totX = swayX.add(lean.x).toVar()
-          const totZ = swayZ.add(lean.y).toVar()
+          const lean = leanRaw.mul(shape).toVar()
+          const totX = sway.x.add(lean.x).toVar()
+          const totZ = sway.y.add(lean.y).toVar()
           const d = float(0).toVar()
           const totSq = totX.mul(totX).add(totZ.mul(totZ)).toVar()
           If(totSq.greaterThan(1e-6), () => {
@@ -2146,7 +2151,7 @@ export class SeabedLife implements System {
       })().toVar()
 
       // Anchor shared vertex vars at top-level of positionNode so varyings reuse them once.
-      const floraAnchor = toPlain.add(phase).mul(0)
+      const floraAnchor = toPlain.add(phase).add(swayX).add(swayZ).mul(0)
       const floraPos = vec3(fOrig.x.add(rxF).add(disp.x), floraAnchor.add(fOrig.y).add(syL).sub(disp.y), fOrig.z.add(rzF).add(disp.z))
       mat.positionNode = floraPos
       const fnAttr: N = Fn(() => {
