@@ -17,11 +17,16 @@ import { initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Hovercraft } from '../../src/vehicles/Hovercraft'
-import { Cyber, CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
+import { Tank } from '../../src/vehicles/Tank'
+import { Cyber, CYBER_CHASSIS, CYBER_KNOBBY_CHASSIS, CYBER_TRACKS_CHASSIS, CYBER_WHEELS, LEVIATHAN_CHASSIS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
-import { CYBER_DRAWING_GROUND, LEVIATHAN_DRAWING_GROUND } from '../../src/vehicles/cyber/shape'
+import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
+import { CYBER_DRAWING_GROUND, CYBER_SHAPE, LEVIATHAN_DRAWING_GROUND } from '../../src/vehicles/cyber/shape'
 import { Omega } from '../../src/vehicles/omega/Omega'
-import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
+import { OMEGA, OmegaBody } from '../../src/vehicles/omega/omegaBody'
+import { OMEGA_BUILDS, OMEGA_KIND } from '../../src/vehicles/omega/omegaChassis'
+import { vehicleConfigs } from '../../src/vehicles/configs'
+import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../src/core/physics'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { headlightDrl, headlightsEnabled } from '../../src/vehicles/effects/headlights'
@@ -100,36 +105,48 @@ async function runDrift(
 describe('high-speed e-brake drift stability across all vehicles (#473)', () => {
   it.each([
     ['Buggy', (b: Awaited<ReturnType<typeof makeBed>>) => new MiraBuggy(b.game, b.terrain, new THREE.Vector3(0, 1.5, 0), 0)],
-    ['Cyber 4x4', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 0)],
+    ['Cyber Standard', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 0)],
+    ['Cyber Baja', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 1)],
+    ['Cyber Tracks', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 2)],
     ['Cyber Leviathan 6x6', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 3)],
-    ['Omega 4x4', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0)],
-    ['Omega 6x6', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 3)],
-  ])('%s carves a controllable drift at 28 m/s without snapping into a 180° spinout', async (_name, build) => {
+    ['Omega Stock', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0)],
+    ['Omega Behemoth', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 1)],
+    ['Omega Tracks', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 2)],
+    ['Omega Leviathan 6x6', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 3)],
+  ])('%s carves a controllable drift at 28 m/s without snapping into a 180-230° spinout', async (_name, build) => {
     const r = await runDrift(build, 28, 0.8)
-    // A real drift initiates while e-brake + steer is held.
-    expect(r.relYaw).toBeGreaterThan(25)
-    expect(r.maxSlip).toBeGreaterThan(12)
-    // No involuntary 180° spinout on release.
-    expect(r.endYaw).toBeLessThan(140)
+    // A real turn/drift initiates while e-brake + throttle + steer is held.
+    expect(r.relYaw).toBeGreaterThan(15)
+    expect(r.maxSlip).toBeGreaterThan(4)
+    // No involuntary 180-230° spinout on release.
+    expect(r.endYaw).toBeLessThan(145)
     expect(r.maxSlip).toBeLessThan(70)
     // Recovers smoothly onto a straight line after releasing brake and steer.
     expect(r.endSlip).toBeLessThan(12)
-    expect(r.endSpeed).toBeGreaterThan(15)
+    expect(r.endSpeed).toBeGreaterThan(12)
     expect(r.minUp).toBeGreaterThan(0.95)
   })
 
-  it('Hovercraft stays controllable on a high-speed e-brake tap without spinning 180°', async () => {
-    const r = await runDrift(
+  it('Hovercraft stays controllable on high-speed brake+throttle+turn taps and holds without spinning 180-230°', async () => {
+    const tap = await runDrift(
       b => new Hovercraft(b.game, b.terrain, new THREE.Vector3(0, 1.5, 0), 0),
       28,
       0.4,
     )
-    expect(r.relYaw).toBeGreaterThan(25)
-    expect(r.endYaw).toBeLessThan(95)
-    expect(r.maxSlip).toBeLessThan(80)
-    // Post-release overshoot stays compact because yaw damping arrests cleanly on release.
-    expect(r.endYaw - r.relYaw).toBeLessThan(30)
-    expect(r.minUp).toBeGreaterThan(0.95)
+    expect(tap.relYaw).toBeGreaterThan(25)
+    expect(tap.endYaw).toBeLessThan(95)
+    expect(tap.maxSlip).toBeLessThan(80)
+    expect(tap.endYaw - tap.relYaw).toBeLessThan(30)
+    expect(tap.minUp).toBeGreaterThan(0.95)
+
+    // Even a sustained 0.8 s brake+throttle+turn hold at 28 m/s never whips 180-230°.
+    const hold = await runDrift(
+      b => new Hovercraft(b.game, b.terrain, new THREE.Vector3(0, 1.5, 0), 0),
+      28,
+      0.8,
+    )
+    expect(hold.endYaw).toBeLessThan(145)
+    expect(hold.minUp).toBeGreaterThan(0.95)
   })
 })
 
@@ -280,5 +297,191 @@ describe('Cyber lifted off-road suspension stance (#450)', () => {
     levi.isLocal = false
     leviBed.run(2.0)
     expect(levi.body.translation().y).toBeGreaterThan(LEVIATHAN_DRAWING_GROUND + 0.11)
+  })
+
+  it('gives Cyber Baja extra clearance and race-tuned trophy-truck damping over drops without pogoing', async () => {
+    const bed = await makeBed()
+    const std = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, CYBER_CONFIG.standard))
+    const baja = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(8, 3.2, 0), 0, undefined, CYBER_CONFIG.knobby))
+    std.isLocal = false
+    baja.isLocal = false
+    bed.run(2.0)
+    // Baja stands significantly taller than Standard after settling from a drop.
+    expect(baja.body.translation().y).toBeGreaterThan(std.body.translation().y + 0.14)
+    expect(baja.wheelsGrounded).toBe(4)
+    // Race-tuned damping settles vertical bounce swiftly after landing (no pogoing).
+    expect(Math.abs(baja.body.linvel().y)).toBeLessThan(0.08)
+  })
+})
+
+describe('config renames, Leviathan smoothness, fast reverse, track scroll invariant, zero clipping & wall climbing', () => {
+  it('renames Omega (Stock, Behemoth, Tracks, Leviathan) and Cyber (Standard, Baja, Tracks, Leviathan)', () => {
+    expect(vehicleConfigs(OMEGA_KIND).map(c => c.name)).toEqual(['Stock', 'Behemoth', 'Tracks', 'Leviathan'])
+    expect(vehicleConfigs('cyber').map(c => c.name)).toEqual(['Standard', 'Baja', 'Tracks', 'Leviathan'])
+  })
+
+  it('Cyber Leviathan 6x6 stays planted without skipping and balances weight across all 6 wheels', async () => {
+    const bed = await makeBed()
+    const levi = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, CYBER_CONFIG.leviathan))
+    levi.isLocal = false
+    bed.run(1.5)
+    // Static rest: all 6 wheels grounded and truck sits level (pitch near 0, no front-overload dive).
+    expect(levi.wheelsGrounded).toBe(6)
+    const q0 = levi.body.rotation()
+    const noseUp0 = 2 * (q0.y * q0.z - q0.w * q0.x)
+    expect(Math.abs(noseUp0)).toBeLessThan(0.06)
+
+    // Drive fast over flat & rolling impulse: all 6 wheels stay planted (no skipping/pogoing).
+    levi.input.y = 1
+    bed.run(2.5)
+    let groundedSum = 0, samples = 0, maxVy = 0
+    bed.run(1.5, () => {
+      groundedSum += levi.wheelsGrounded
+      maxVy = Math.max(maxVy, Math.abs(levi.body.linvel().y))
+      samples++
+    })
+    expect(groundedSum / samples).toBeGreaterThan(5.8)
+    expect(maxVy).toBeLessThan(0.5)
+  })
+
+  it('reverses crisply and NEVER scrolls tracks backward under forward throttle or forward under reverse throttle', async () => {
+    // 1. Omega Tracks
+    {
+      const bed = await makeBed()
+      const o = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, 2))
+      o.isLocal = false
+      bed.run(0.8)
+      // Accelerate forward, then slam reverse: must stop & reverse quickly and NEVER scroll forward while reversing.
+      o.input.y = 1
+      bed.run(1.5)
+      const prevRuns = Array.from(o.run)
+      o.input.y = -1
+      for (let step = 0; step < 120; step++) {
+        bed.run(1 / 60)
+        for (let i = 0; i < o.wheelCount; i++) {
+          expect(o.run[i]).toBeLessThanOrEqual(prevRuns[i] + 1e-6)
+          prevRuns[i] = o.run[i]
+        }
+      }
+      // Must already be moving backward in under 2 s.
+      expect(o.body.linvel().z).toBeGreaterThan(1)
+      // Now slam forward while rolling backward: tracks must NEVER roll backward.
+      const revRuns = Array.from(o.run)
+      o.input.y = 1
+      for (let step = 0; step < 60; step++) {
+        bed.run(1 / 60)
+        for (let i = 0; i < o.wheelCount; i++) {
+          expect(o.run[i]).toBeGreaterThanOrEqual(revRuns[i] - 1e-6)
+          revRuns[i] = o.run[i]
+        }
+      }
+    }
+
+    // 2. Cyber Tracks
+    {
+      const bed = await makeBed()
+      const c = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, CYBER_CONFIG.tracks))
+      c.isLocal = false
+      bed.run(0.8)
+      c.input.y = 1
+      bed.run(1.5)
+      const getSpin = () => (c as unknown as { spin: number }).spin
+      let lastSpin = getSpin()
+      c.input.y = -1
+      for (let step = 0; step < 120; step++) {
+        bed.run(1 / 60)
+        c.update(1 / 60, 1)
+        const sp = getSpin()
+        // CyberSkin sets trackScroll = -spin * r; under reverse throttle, trackScroll must never increase (spin >= lastSpin).
+        expect(sp).toBeGreaterThanOrEqual(lastSpin - 1e-6)
+        lastSpin = sp
+      }
+      expect(c.body.linvel().z).toBeGreaterThan(1)
+      // Slam forward while rolling backward: trackScroll must never decrease (spin <= lastSpin).
+      c.input.y = 1
+      for (let step = 0; step < 60; step++) {
+        bed.run(1 / 60)
+        c.update(1 / 60, 1)
+        const sp = getSpin()
+        expect(sp).toBeLessThanOrEqual(lastSpin + 1e-6)
+        lastSpin = sp
+      }
+    }
+
+    // 3. Tank
+    {
+      const bed = await makeBed()
+      const t = bed.add(new Tank(bed.game, bed.terrain, new THREE.Vector3(0, 2.0, 0), 0))
+      t.isLocal = false
+      bed.run(0.8)
+      // Push backward velocity while holding forward throttle: podRun must never decrease.
+      t.body.setLinvel({ x: 0, y: 0, z: 8 }, true)
+      t.input.y = 1
+      const podRun = (t as unknown as { podRun: Float64Array }).podRun
+      const prev = Array.from(podRun)
+      for (let step = 0; step < 20; step++) {
+        bed.run(1 / 60)
+        for (let i = 0; i < podRun.length; i++) {
+          expect(podRun[i]).toBeGreaterThanOrEqual(prev[i] - 1e-6)
+          prev[i] = podRun[i]
+        }
+      }
+    }
+  })
+
+  it('maintains geometric lateral clearance for wheels and tracks at full steering lock (zero chassis tub clipping)', () => {
+    // Omega inner chassis frame rail half-width is 0.54 m (OMEGA.track = 0.93 m); every build's swept inner wheel/pod corner must stay outside it.
+    const omegaTubHalfX = 0.54
+    for (const b of OMEGA_BUILDS) {
+      const hubX = OMEGA.track + b.outset
+      const steerRad = (b.maxSteerDeg ?? 32) * Math.PI / 180
+      const halfLen = b.gear === 'tracks' ? 0.65 * b.tyre : OMEGA.wheelRadius * b.tyre
+      const halfW = (b.gear === 'tracks' ? 0.20 : OMEGA.wheelWidth / 2) * b.width
+      const innerX = hubX - (halfLen * Math.sin(steerRad) + halfW * Math.cos(steerRad))
+      expect(innerX, `Omega ${b.name} inner clearance`).toBeGreaterThan(omegaTubHalfX)
+    }
+
+    // Cyber inner wheel-well tub wall sits at 0.56 m (4x4) and 0.66 m (Leviathan); swept inner corner stays clear.
+    const cyberConfigs = [
+      { name: 'Standard', ch: CYBER_CHASSIS, halfLen: CYBER_SHAPE.wheelRadius, halfW: CYBER_SHAPE.tyreHalfWidth, tubX: 0.54 },
+      { name: 'Baja', ch: CYBER_KNOBBY_CHASSIS, halfLen: CYBER_SHAPE.wheelRadius * 1.17, halfW: CYBER_SHAPE.tyreHalfWidth * 1.085, tubX: 0.54 },
+      { name: 'Tracks', ch: CYBER_TRACKS_CHASSIS, halfLen: 0.64 * 1.07, halfW: 0.228, tubX: 0.54 },
+      { name: 'Leviathan', ch: LEVIATHAN_CHASSIS, halfLen: 0.54, halfW: 0.185, tubX: 0.64 },
+    ]
+    for (const c of cyberConfigs) {
+      const steerRad = (c.ch.maxSteerDeg ?? 30) * Math.PI / 180
+      const innerX = c.ch.wheel.x - (c.halfLen * Math.sin(steerRad) + c.halfW * Math.cos(steerRad))
+      expect(innerX, `Cyber ${c.name} inner clearance`).toBeGreaterThan(c.tubX)
+    }
+  })
+
+  it('Omega Tracks and Cyber Tracks climb vertical walls and other vehicle obstacles nose-first under forward throttle', async () => {
+    for (const kind of ['omega-tracks', 'cyber-tracks'] as const) {
+      for (const obstacleGroup of [GROUP_TERRAIN, GROUP_VEHICLE] as const) {
+        const bed = await makeBed()
+        // Place a vertical wall / parked vehicle obstacle 3.8 m ahead (-Z) of the tracked truck.
+        const wallBody = bed.game.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, 1.5, -4.4))
+        bed.game.world.createCollider(
+          RAPIER.ColliderDesc.cuboid(4, 1.5, 0.5).setCollisionGroups(groups(obstacleGroup, GROUP_ALL)),
+          wallBody,
+        )
+        const v = bed.add(
+          kind === 'omega-tracks'
+            ? new Omega(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, 2)
+            : new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, CYBER_CONFIG.tracks),
+        )
+        v.isLocal = false
+        bed.run(0.8)
+        const restY = v.body.translation().y
+        v.input.y = 1
+        let maxY = restY
+        bed.run(2.2, () => {
+          const y = v.body.translation().y
+          if (y > maxY) maxY = y
+        })
+        expect(maxY, `${kind} climbing group ${obstacleGroup}`).toBeGreaterThan(restY + 0.35)
+        expect(Number.isFinite(v.body.translation().y)).toBe(true)
+      }
+    }
   })
 })

@@ -30,7 +30,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
@@ -70,13 +70,13 @@ const GROUND_MIN = 0.2
 /** The brush: stiffness (1/s^2) and the share of the slip cancelled each step. */
 const BRUSH_K = 225
 const BRUSH_DAMP = 0.5
-/** Most pull one wheel gives, and most braking, as multiples of its share of the weight. */
-const PULL = 1.35
-const BRAKE = 1.2
+/** Most pull one wheel gives, and most reverse/counter-torque braking, as multiples of its share of the weight. */
+const PULL = 1.45
+const BRAKE = 2.4
 /** Over the last share of its top speed the drive fades out. */
 const TOP_FADE = 0.12
 /** Reverse reaches this share of the top speed. */
-const REVERSE_SHARE = 0.35
+const REVERSE_SHARE = 0.50
 /** Rolling resistance with no throttle, 1/s. */
 const COAST = 0.35
 /** Below this speed (m/s) with no throttle, the tyres hold the truck where it is. */
@@ -102,10 +102,13 @@ const INPUT_SMOOTHING = 8
 const STANCE_RATE = 0.6
 /** Seconds the roof takes to come off or go back. */
 const ROOF_TIME = 1.4
-/** Wheel rays hit terrain only: never another vehicle. */
+/** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */
 const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+const CLIMB_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
 /** A pod's two rays stand this far either side of its hub, at size 1. */
 const POD_REACH = 0.38
+/** Forward reach (m) of the protruding front track pods when climbing vertical walls or vehicles. */
+const CLIMB_REACH = 1.15
 
 const moveToward = (v: number, target: number, step: number): number => v > target ? Math.max(target, v - step) : Math.min(target, v + step)
 const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > hi ? hi : v
@@ -365,7 +368,11 @@ export class Omega extends Vehicle {
     const ease = Math.min(1, dt * INPUT_SMOOTHING)
     this.steerInput += (clamp(this.input.x, -1, 1) - this.steerInput) * ease
     this.crabInput += (clamp(this.input.w, -1, 1) - this.crabInput) * ease
-    this.throttle += (clamp(this.input.y, -1, 1) - this.throttle) * ease
+    const rawY = clamp(this.input.y, -1, 1)
+    // Reversing direction snaps throttle across zero immediately so counter-torque braking and track
+    // direction respond on frame 1 without lingering in the opposite sign.
+    if (rawY !== 0 && this.throttle * rawY < 0) this.throttle = rawY * ease
+    else this.throttle += (rawY - this.throttle) * ease
 
     const wasAirborne = this.wheelsGrounded === 0
     this.landedThisStep = false
@@ -410,13 +417,15 @@ export class Omega extends Vehicle {
     this.creep = brakes && !this.handbrake && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
     const handbrakeEase = this.handbrake ? 1 - omegaHandbrakeEase.value : 1
 
-    LIMITS.steerAngle = omegaSteerAngle.value; LIMITS.rearSteer = omegaRearSteer.value; LIMITS.crabAngle = omegaCrabAngle.value; LIMITS.grip = grip
+    const steerCap = build.maxSteerDeg !== undefined ? Math.min(omegaSteerAngle.value, build.maxSteerDeg) : omegaSteerAngle.value
+    LIMITS.steerAngle = steerCap; LIMITS.rearSteer = omegaRearSteer.value; LIMITS.crabAngle = Math.min(omegaCrabAngle.value, steerCap); LIMITS.grip = grip
     omegaSteering(this.steerInput, this.crabInput, forward, 2 * OMEGA_HUB_Z, Math.max(1, gravity), LIMITS, STEER)
     if (this.creep && omegaCreepSteerScale.value > 1) {
+      const creepCap = build.maxSteerDeg !== undefined ? Math.min(CREEP_MAX_STEER, (build.maxSteerDeg + 4) * Math.PI / 180) : CREEP_MAX_STEER
       const scale = omegaCreepSteerScale.value
-      STEER.front = clamp(STEER.front * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+      STEER.front = clamp(STEER.front * scale, -creepCap, creepCap)
       const rearBoost = scale * (1 + (scale - 1) * 1.4)
-      STEER.rear = clamp(STEER.rear * rearBoost, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+      STEER.rear = clamp(STEER.rear * rearBoost, -creepCap, creepCap)
     }
     // Counter-steer assist (issue 473): once the tail steps out, swing the front wheels toward the
     // front axle's velocity vector so high-speed e-brake drifts stay catchable instead of snapping
@@ -478,10 +487,11 @@ export class Omega extends Vehicle {
       }
       const touching = hit !== null && hit.normal.x * r01 + hit.normal.y * r11 + hit.normal.z * r21 >= GROUND_MIN
       if (!touching) {
-        // Off the ground the wheel hangs, and keeps turning with the motor.
+        // Off the ground the wheel hangs, and keeps turning with the motor in the commanded direction.
         this.drop[i] += (travel - this.drop[i]) * Math.min(1, dt * 8)
-        if (pods) { this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6); this.run[i] += throttle * top * dt }
-        else this.spin[i] -= throttle * top / radius * dt
+        const airCmd = Math.abs(rawThrottle) > DEADZONE ? rawThrottle : throttle
+        if (pods) { this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6); this.run[i] += airCmd * top * dt }
+        else this.spin[i] -= airCmd * top / radius * dt
         this.load[i] = 0; this.windS[i] = this.windF[i] = 0
         eff.grounded = false; eff.slip = 0
         continue
@@ -510,9 +520,17 @@ export class Omega extends Vehicle {
       const vS = cvx * SIDE.x + cvy * SIDE.y + cvz * SIDE.z
       const vN = cvx * NORMAL.x + cvy * NORMAL.y + cvz * NORMAL.z
       eff.slip = Math.abs(vS)
-      // A pod rocks to lie along the ground and its belt runs with the ground under it; a wheel turns.
-      if (pods) { this.spin[i] += (rock - this.spin[i]) * Math.min(1, dt * 12); this.run[i] += vF * dt }
-      else this.spin[i] -= vF / radius * dt
+      const rearLoose = this.handbrake && !wheel.front
+      const fullBrake = brakes && !this.handbrake && !this.creep
+      // Visual belt/wheel motion: under forward throttle tracks NEVER roll backwards; under reverse
+      // throttle they NEVER roll forwards; under full brake/handbrake lock they visibly lock and skid.
+      let beltSpeed = vF
+      if (fullBrake || rearLoose) beltSpeed = 0
+      else if (rawThrottle > DEADZONE) beltSpeed = Math.max(vF, rawThrottle * 4)
+      else if (rawThrottle < -DEADZONE) beltSpeed = Math.min(vF, rawThrottle * 4)
+      // A pod rocks to lie along the ground and its belt runs with the driven traction; a wheel turns.
+      if (pods) { this.spin[i] += (rock - this.spin[i]) * Math.min(1, dt * 12); this.run[i] += beltSpeed * dt }
+      else this.spin[i] -= beltSpeed / radius * dt
       if (!driven) continue
 
       // Suspension: the spring over its travel, stiffer past the bump stop, and the damper.
@@ -525,8 +543,6 @@ export class Omega extends Vehicle {
       this.windS[i] += vS * dt
       let side = -(BRUSH_K * this.windS[i] + BRUSH_DAMP / dt * vS) * share
       let along: number
-      const rearLoose = this.handbrake && !wheel.front
-      const fullBrake = brakes && !this.handbrake && !this.creep
       const hold = fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)
       // As the tail steps out under rear handbrake, progressively recover rear grip and let the
       // rear tyres roll again so the drift catches smoothly instead of whipping into a 180 spinout.
@@ -591,6 +607,37 @@ export class Omega extends Vehicle {
     this.accel = pushed / m
     this.bump = bump
     if (!driven) return
+    // Front track wall & vehicle climbing (issue 451): oversized front track pods protrude past the
+    // bumper, so driving nose-first into a vertical wall, steep rock, or another vehicle bites and climbs.
+    if (pods && throttle > DEADZONE && !brakes) {
+      const climbDirX = -r02 * 0.98 + r01 * 0.2, climbDirY = -r12 * 0.98 + r11 * 0.2, climbDirZ = -r22 * 0.98 + r21 * 0.2
+      const frontZ = wheelZ(this.wheels[0]) - reach
+      const probeY = bumpY - travel * 0.45
+      for (let i = 0; i < 2; i++) {
+        const side = this.wheels[i].side
+        const lx = side * hubX
+        ORIGIN.set(p.x + r00 * lx + r01 * probeY + r02 * frontZ, p.y + r10 * lx + r11 * probeY + r12 * frontZ, p.z + r20 * lx + r21 * probeY + r22 * frontZ)
+        this.ray.origin = ORIGIN
+        this.ray.dir = FWD.set(climbDirX, climbDirY, climbDirZ)
+        const wall = this.game.world.castRayAndGetNormal(this.ray, CLIMB_REACH, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CLIMB_GROUPS, undefined, b)
+        if (!wall || wall.normal.y > 0.85) continue
+        // Bite into the obstacle face: lift upward along the wall while pressing gently forward to maintain contact.
+        const bite = throttle * (1 - wall.timeOfImpact / CLIMB_REACH * 0.35)
+        const liftF = m * G0 * 0.95 * bite
+        const pressF = m * G0 * 0.35 * bite
+        const wx = -r02 * pressF + wall.normal.x * (-pressF * 0.2)
+        const wy = liftF + Math.max(0, -r12) * pressF
+        const wz = -r22 * pressF + wall.normal.z * (-pressF * 0.2)
+        const hrx = (ORIGIN.x + climbDirX * wall.timeOfImpact) - comX
+        const hry = (ORIGIN.y + climbDirY * wall.timeOfImpact) - comY
+        const hrz = (ORIGIN.z + climbDirZ * wall.timeOfImpact) - comZ
+        fx += wx; fy += wy; fz += wz
+        // Keep climbing torque moderate so the nose climbs cleanly up onto the wall or vehicle hood.
+        tx += (hry * wz - hrz * wy) * 0.45
+        ty += (hrz * wx - hrx * wz) * 0.45
+        tz += (hrx * wy - hry * wx) * 0.45
+      }
+    }
     // High-speed drift stability (issue 473): tail-fin restoring force + yaw-rate damper
     // matching MiraBuggy's aero/stability assists, eased while the handbrake is held so slides
     // initiate crisply and settle straight back down when released.

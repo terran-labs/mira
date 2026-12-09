@@ -87,7 +87,7 @@ function watchWrites(v: Vehicle): string[] {
 
 describe('the Omega\'s builds', () => {
   it('offers four, the standard truck first', () => {
-    expect(vehicleConfigs(OMEGA_KIND).map(c => [c.id, c.name])).toEqual([[0, 'Omega Stock'], [1, 'Massive Off-Road'], [2, 'Tracks'], [3, '6x6']])
+    expect(vehicleConfigs(OMEGA_KIND).map(c => [c.id, c.name])).toEqual([[0, 'Stock'], [1, 'Behemoth'], [2, 'Tracks'], [3, 'Leviathan']])
     expect(OMEGA_BUILDS.map(b => b.wheels.length)).toEqual([4, 4, 4, 6])
   })
 

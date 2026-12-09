@@ -235,7 +235,7 @@ describe('the Cyber truck\'s generated body', () => {
   })
 
   it.each([
-    ['Baja Knobby', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby],
+    ['Baja', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby],
     ['Tracks', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks],
     ['Leviathan 6x6', LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan],
   ])('builds %s whole, tagged with showroom roles and inside the triangle budget', (_label, layout, shape, cfg) => {
@@ -268,7 +268,7 @@ describe('Cyber live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x
     const cfgs = vehicleConfigs('cyber')
     expect(cfgs.map(c => [c.id, c.name])).toEqual([
       [0, 'Standard'],
-      [1, 'Baja Knobby'],
+      [1, 'Baja'],
       [2, 'Tracks'],
       [3, 'Leviathan'],
     ])

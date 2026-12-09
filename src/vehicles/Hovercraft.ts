@@ -766,8 +766,16 @@ export class Hovercraft extends Vehicle {
     }
     if(sumFx!==0||sumFy!==0||sumFz!==0)b.addForce(this.f.set(sumFx,sumFy,sumFz),true)
     // Rudders in the duct's stream turn the hull about its own up axis toward the asked yaw rate.
+    // At high speed (> 18 m/s), ease brake-turn boost smoothly as sideways slip grows so holding
+    // brake + throttle + full turn carves a fast sweeping drift without whipping 180-230 degrees.
     const I=this.inertia
-    const boost=this.input.brakes && this.input.x!==0?hoverBrakeTurnBoost.value:1
+    let boost=this.input.brakes && this.input.x!==0?hoverBrakeTurnBoost.value:1
+    if (boost > 1 && speed > 18) {
+      const slipRatio = Math.min(1, Math.abs(slip) / Math.max(speed, 1))
+      const ease = THREE.MathUtils.clamp((slipRatio - 0.35) / 0.45, 0, 1)
+      const speedMix = THREE.MathUtils.clamp((speed - 18) / 10, 0, 1)
+      boost = THREE.MathUtils.lerp(boost, 1.0, ease * speedMix * 0.85)
+    }
     const yawRateNow=w.dot(up)
     const normalRate=hoverTurnRate.value*Math.PI/180
     const releaseArrest=!this.input.brakes && Math.abs(this.input.x)<.05 && Math.abs(yawRateNow)>normalRate*1.05
