@@ -359,6 +359,10 @@ export function assessCapability(hints: CapabilityHints): Capability {
   if ((hints.memoryGB !== undefined && hints.memoryGB <= 2) || (hints.maxTextureDimension2D !== undefined && hints.maxTextureDimension2D < 8192)) return { start: 2, ceiling: 5 }
   return { start: 3, ceiling: 5 }
 }
+/** First-visit starting level: desktops start at capability.start (High), phones and tablets start at Medium (2) or lower while keeping their ceiling. */
+export function defaultStartLevel(capability: Capability, deviceClass: DeviceClass = deviceClassSync()): QualityLevel {
+  return deviceClass === 'desktop' ? capability.start : Math.min(capability.start, 2) as QualityLevel
+}
 /** Three-step capability for the vehicle lab page. The game uses assessCapability. */
 export function classifyDevice(hints: CapabilityHints & { userAgent?: string; touchPoints?: number }): 0 | 1 | 2 { return legacyTier(assessCapability(hints).start) }
 export const LOAD_KEY = 'mira.loading.level'
@@ -451,12 +455,11 @@ export const autoQuality = defineParam({ id: 'gfx.auto', label: 'Automatic quali
 /** Optional 60 FPS power-saver cap. Off by default so native refresh rates (such as 120 Hz ProMotion) run unrestricted. */
 export const fpsCap60 = defineParam({ id: 'gfx.cap60', label: '60 FPS power saver', group: 'Graphics', scope: 'client', default: false, hidden: true })
 /**
- * The frame-rate cap by device class (the owner, 4 December 2026): phones and tablets draw at
- * most 60 frames a second by default, for heat and battery (a Galaxy Z Fold8 reaches its thermal
- * clamp within a minute of play; 120 frames cost about twice the GPU energy of 60), with 90 and
- * the display's maximum as choices. Desktops run at the display's rate.
+ * The frame-rate cap by device class (updated 8 December 2026): all devices default to 60 frames
+ * a second for thermal headroom and consistent pacing, with 30, 90 and Max (0, display maximum)
+ * available when the player explicitly chooses them.
  */
-export function defaultFrameCap(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 0 : 60 }
+export function defaultFrameCap(deviceClass: DeviceClass = deviceClassSync()): number { return deviceClass === 'desktop' ? 60 : 60 }
 /** The choices the Settings and Performance controls offer, in Hz; 0 is the display's maximum. */
 export const FRAME_CAP_CHOICES = [30, 60, 90, 0] as const
 /**
@@ -1638,7 +1641,7 @@ export class QualityController implements QualitySource {
     this.firstVisit = saved === null
     const pending = storageRead(this.session, LOAD_KEY)
     if (pending !== null) this.crashCap = Math.max(0, levelNumber(Number(pending)) - 1) as QualityLevel
-    const initial = beginLoad(this.session, saved?.level ?? this.capability.start)
+    const initial = beginLoad(this.session, saved?.level ?? defaultStartLevel(this.capability))
     // A level in the address (?gfx=) is a choice made by hand for this page load. It pins the
     // level like setLevel, and nothing is saved until the player changes a setting.
     const override = graphicsOverride(location.search)
@@ -1760,7 +1763,7 @@ export class QualityController implements QualitySource {
     const ceiling = Math.min(this.capability.ceiling, this.crashCap) as QualityLevel
     this.governor.setCeiling(ceiling)
     // A first visit starts where the probe says; a returning one keeps its level unless the stack can no longer carry it.
-    const level = Math.min(this.governor.level, this.firstVisit && !this.governor.levelPinned ? this.capability.start : ceiling) as QualityLevel
+    const level = Math.min(this.governor.level, this.firstVisit && !this.governor.levelPinned ? defaultStartLevel(this.capability) : ceiling) as QualityLevel
     if (level !== this.governor.level) { this.governor.reset(level, 'level-drop'); this.lastReason = 'level-drop' }
     this.apply('start')
   }

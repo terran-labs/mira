@@ -1,6 +1,6 @@
 import { PARTICLE_SHARES, particleBudget } from '../../src/fx/params'
 import { describe, expect, it, afterEach } from 'vitest'
-import { assessCapability, beginLoad, finishLoad, FrameBudgetMonitor, graphicsLevel, LOAD_KEY, qualityBudget, qualityLevel } from '../../src/core/quality'
+import { assessCapability, beginLoad, defaultStartLevel, finishLoad, FrameBudgetMonitor, graphicsLevel, LOAD_KEY, qualityBudget, qualityLevel } from '../../src/core/quality'
 import { Scene } from 'three/webgpu'
 import { Emitters } from '../../src/fx/Emitters'
 import { MAX_WORLD_BOTS, params } from '../../shared/params'
@@ -18,6 +18,13 @@ describe('device quality', () => {
     expect(assessCapability({ ...capable, adapter: 'fallback' })).toEqual({ start: 0, ceiling: 2 })
     // The inputs carry no user agent or touch count, so a phone and a desktop with the same stack get the same answer.
     expect(Object.keys(capable).sort()).toEqual(['adapter', 'maxTextureDimension2D', 'memoryGB'])
+  })
+  it('starts phones and tablets at Medium (2) on first visit while keeping desktops at High (3) and ceiling at Ultra (5)', () => {
+    const cap = assessCapability(capable)
+    expect(defaultStartLevel(cap, 'desktop')).toBe(3)
+    expect(defaultStartLevel(cap, 'phone')).toBe(2)
+    expect(defaultStartLevel(cap, 'tablet')).toBe(2)
+    expect(defaultStartLevel({ start: 0, ceiling: 2 }, 'phone')).toBe(0)
   })
   it('steps down repeated interrupted loads, then clears the pending marker', () => {
     const entries = new Map<string, string>()

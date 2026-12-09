@@ -51,7 +51,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'gfx.profile': 'Which preset budgets back the six quality levels: Auto chooses Mobile on phones and tablets and Desktop on computers, or you can force Mobile or Desktop.',
   'gfx.shadowQuality': 'How sharp and far-reaching shadows are.',
   'gfx.cap60': 'Limits drawing to 60 frames per second to save battery on 120 Hz+ ProMotion and high-refresh displays. Off runs at the display\'s native refresh rate.',
-  'gfx.frameCap': 'The most frames the game draws each second. Phones and tablets start at 60 for heat and battery; Max runs at the display\'s own rate. Automatic quality aims at the cap, so a capped frame is never read as a slow one.',
+  'gfx.frameCap': 'The most frames the game draws each second. Defaults to 60 everywhere for steady pacing and thermals; choose Max to run at the display\'s own rate. Automatic quality aims at the cap, so a capped frame is never read as a slow one.',
   'gfx.maxPixelRatio': 'The sharpest the picture may get when automatic quality has headroom, as a render scale; the display itself is the other limit. Automatic quality moves the render scale by itself, whatever the level: a level only says where it starts.',
   'zorb.spinDrag': 'How quickly Zorb roll spin damps down so spheres settle cleanly instead of spinning out on steep slopes or water.',
   'zorb.maxSpin': 'Maximum roll spin speed inside a Zorb sphere.',

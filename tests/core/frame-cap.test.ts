@@ -14,8 +14,8 @@ function run(g: QualityGovernor, ms: number, frame: (g: QualityGovernor) => numb
 }
 
 describe('frame-rate cap', () => {
-  it('defaults to 60 on phones and tablets and to the display on desktops', () => {
-    expect(defaultFrameCap('phone')).toBe(60); expect(defaultFrameCap('tablet')).toBe(60); expect(defaultFrameCap('desktop')).toBe(0)
+  it('defaults to 60 everywhere and keeps Max (0) available as a player choice', () => {
+    expect(defaultFrameCap('phone')).toBe(60); expect(defaultFrameCap('tablet')).toBe(60); expect(defaultFrameCap('desktop')).toBe(60)
     expect(FRAME_CAP_CHOICES).toContain(60); expect(FRAME_CAP_CHOICES).toContain(0)
     // The loop's threshold sits a tenth under the cap so an animation frame a hair early still draws.
     expect(frameCapMs(60)).toBeCloseTo(15); expect(frameCapMs(30)).toBeCloseTo(30); expect(frameCapMs(0)).toBe(0)
