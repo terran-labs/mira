@@ -37,16 +37,17 @@ const turn = (p: Placement, lx: number, ly: number, lz: number): { x: number; y:
 function covered(world: RAPIER.World, shape: SolidMesh, p: Placement, own: (c: RAPIER.Collider) => boolean): number {
   let seen = 0, hit = 0
   // Triangle centres, not corners: a ray at a wrap's exact edge can graze past it.
-  const tris = shape.position.length / 9
+  const idx = shape.index
+  const tris = idx.length / 3
   const step = Math.max(1, Math.floor(tris / 120))
   for (let t = 0; t < tris; t += step) {
-    const i = t * 9
-    const lx = (shape.position[i] + shape.position[i + 3] + shape.position[i + 6]) / 3
-    const ly = (shape.position[i + 1] + shape.position[i + 4] + shape.position[i + 7]) / 3
-    const lz = (shape.position[i + 2] + shape.position[i + 5] + shape.position[i + 8]) / 3
+    const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3
+    const lx = (shape.position[a] + shape.position[b] + shape.position[c]) / 3
+    const ly = (shape.position[a + 1] + shape.position[b + 1] + shape.position[c + 1]) / 3
+    const lz = (shape.position[a + 2] + shape.position[b + 2] + shape.position[c + 2]) / 3
     if (ly < 0.6) continue
     const at = toWorld(p, lx, ly, lz)
-    const n = turn(p, shape.normal[i], shape.normal[i + 1], shape.normal[i + 2])
+    const n = turn(p, shape.normal[a], shape.normal[a + 1], shape.normal[a + 2])
     const ray = new RAPIER.Ray({ x: at.x + n.x * 0.7, y: at.y + n.y * 0.7, z: at.z + n.z * 0.7 }, { x: -n.x, y: -n.y, z: -n.z })
     seen++
     if (world.castRay(ray, 1.5, true, undefined, undefined, undefined, undefined, own)) hit++

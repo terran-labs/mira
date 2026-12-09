@@ -407,6 +407,7 @@ export function solidGeometry(shape: SolidMesh, living = false): THREE.BufferGeo
   g.setAttribute('color', new THREE.BufferAttribute(shape.color, 3))
   g.setAttribute('surf', new THREE.BufferAttribute(shape.surf, 2))
   if (living) g.setAttribute('bio', new THREE.BufferAttribute(shape.bio, 4))
+  if (shape.index.length > 0) g.setIndex(new THREE.BufferAttribute(shape.index, 1))
   return g
 }
 
@@ -416,9 +417,14 @@ export function solidGeometry(shape: SolidMesh, living = false): THREE.BufferGeo
  * physics stay with the whole shape.
  */
 export function solidParts(shape: SolidMesh, pick: (firstVertex: number) => boolean): SolidMesh {
-  const ranges: [number, number][] = []
-  for (let i = 0; i < shape.parts.length; i += 2) if (pick(shape.parts[i])) ranges.push([shape.parts[i], shape.parts[i + 1]])
+  const ranges: [number, number, number, number][] = []
+  for (let i = 0; i < shape.parts.length; i += 2) {
+    if (pick(shape.parts[i])) {
+      ranges.push([shape.parts[i], shape.parts[i + 1], shape.indexParts[i], shape.indexParts[i + 1]])
+    }
+  }
   const count = ranges.reduce((sum, [a, b]) => sum + b - a, 0)
+  const iCount = ranges.reduce((sum, [, , ia, ib]) => sum + ib - ia, 0)
   const take = (from: Float32Array, width: number): Float32Array => {
     const out = new Float32Array(count * width)
     let at = 0
@@ -426,11 +432,20 @@ export function solidParts(shape: SolidMesh, pick: (firstVertex: number) => bool
     return out
   }
   const parts = new Uint32Array(ranges.length * 2)
-  let at = 0
-  ranges.forEach(([a, b], i) => { parts[i * 2] = at; at += b - a; parts[i * 2 + 1] = at })
+  const indexParts = new Uint32Array(ranges.length * 2)
+  const index = new Uint32Array(iCount)
+  let vAt = 0, iAt = 0
+  for (let r = 0; r < ranges.length; r++) {
+    const [va, vb, ia, ib] = ranges[r]
+    const shift = vAt - va
+    parts[r * 2] = vAt; vAt += vb - va; parts[r * 2 + 1] = vAt
+    indexParts[r * 2] = iAt
+    for (let k = ia; k < ib; k++) index[iAt++] = shape.index[k] + shift
+    indexParts[r * 2 + 1] = iAt
+  }
   return {
     position: take(shape.position, 3), normal: take(shape.normal, 3), color: take(shape.color, 3),
-    surf: take(shape.surf, 2), bio: take(shape.bio, 4), parts, hulls: [], top: shape.top,
+    surf: take(shape.surf, 2), bio: take(shape.bio, 4), index, parts, indexParts, hulls: [], top: shape.top,
   }
 }
 

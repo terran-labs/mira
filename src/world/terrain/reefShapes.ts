@@ -103,8 +103,12 @@ export interface SolidMesh {
   surf: Float32Array
   /** Four floats a vertex: along the organ, round it (0..1), the organ's delay, its style; a mushroom cap differs. See `BioCoords`. */
   bio: Float32Array
+  /** Triangle vertex indices (three per triangle). */
+  index: Uint32Array
   /** Vertex ranges [start, end) of each closed solid, in pairs. */
   parts: Uint32Array
+  /** Index ranges [start, end) of each closed solid, in pairs matching `parts`. */
+  indexParts: Uint32Array
   /** Convex point sets (x, y, z triples) that wrap the solid for the physics. */
   hulls: Float32Array[]
   brushStems?: { base: V3; top: V3; radius: number }[]
@@ -112,33 +116,43 @@ export interface SolidMesh {
   top: number
 }
 
-/** A builder's vertex buffers, `cap` vertices each. */
-interface Scratch { cap: number; pos: Float32Array; nor: Float32Array; col: Float32Array; surf: Float32Array; bio: Float32Array }
+/** A builder's vertex and index buffers, `cap` vertices and `iCap` indices each. */
+interface Scratch {
+  cap: number; iCap: number
+  pos: Float32Array; nor: Float32Array; col: Float32Array; surf: Float32Array; bio: Float32Array
+  idx: Uint32Array
+}
 /**
- * Vertex buffers a finished builder gave back, for the next one. A world builds dozens of shapes
- * in a row, each of thousands of vertices: every builder started at 1024 and doubled its five
- * buffers several times, and `build` copies out what was written anyway. Only what `vert` has
- * written (every value of every vertex it writes) is ever read, so a reused buffer's old
- * contents are never seen. A stack, so a builder made while another is open takes its own.
+ * Vertex and index buffers a finished builder gave back, for the next one. A world builds dozens
+ * of shapes in a row, each of thousands of vertices: every builder started at 1024 and doubled
+ * its buffers several times, and `build` copies out what was written anyway. Only what `vert`
+ * and `tri` have written is ever read, so a reused buffer's old contents are never seen. A stack,
+ * so a builder made while another is open takes its own.
  */
 const scratch: Scratch[] = []
-const freshScratch = (cap: number): Scratch => ({
-  cap, pos: new Float32Array(cap * 3), nor: new Float32Array(cap * 3), col: new Float32Array(cap * 3),
+const freshScratch = (cap: number, iCap = cap * 6): Scratch => ({
+  cap, iCap,
+  pos: new Float32Array(cap * 3), nor: new Float32Array(cap * 3), col: new Float32Array(cap * 3),
   surf: new Float32Array(cap * 2), bio: new Float32Array(cap * 4),
+  idx: new Uint32Array(iCap),
 })
 
 export class SolidBuilder {
   private readonly buffers = scratch.pop() ?? freshScratch(1024)
   private cap = this.buffers.cap
+  private iCap = this.buffers.iCap
   private vCount = 0
+  private iCount = 0
   private pos = this.buffers.pos
   private nor = this.buffers.nor
   private col = this.buffers.col
   private surf = this.buffers.surf
   private bio = this.buffers.bio
+  private idx = this.buffers.idx
   /** The cap plane of the loft being written, if it has one (`BioCoords.plane`). */
   private plane: BioCoords['plane']
   private readonly parts: number[] = []
+  private readonly indexParts: number[] = []
   readonly hulls: Float32Array[] = []
   readonly brushStems: { base: V3; top: V3; radius: number }[] = []
   private top = -Infinity
@@ -157,11 +171,20 @@ export class SolidBuilder {
     this.cap = next
   }
 
+  private growIdx(minIdx: number): void {
+    let next = Math.max(this.iCap, 2048)
+    while (next < minIdx) next *= 2
+    const out = new Uint32Array(next); out.set(this.idx); this.idx = out
+    this.iCap = next
+  }
+
   /** Give the buffers back for the next builder (see `scratch`); this one grows fresh ones if written again. */
   private release(): void {
-    scratch.push({ cap: this.cap, pos: this.pos, nor: this.nor, col: this.col, surf: this.surf, bio: this.bio })
+    scratch.push({ cap: this.cap, iCap: this.iCap, pos: this.pos, nor: this.nor, col: this.col, surf: this.surf, bio: this.bio, idx: this.idx })
     this.cap = 0
+    this.iCap = 0
     this.pos = this.nor = this.col = this.surf = this.bio = new Float32Array(0)
+    this.idx = new Uint32Array(0)
   }
 
   /**
@@ -177,7 +200,7 @@ export class SolidBuilder {
     return out
   }
 
-  private vert(p: V3, n: V3, c: RGB, glow: number, gloss: number, along: number, around: number, organ: number, style: number): void {
+  private vert(p: V3, n: V3, c: RGB, glow: number, gloss: number, along: number, around: number, organ: number, style: number): number {
     const v = this.vCount
     if (v >= this.cap) this.grow(v + 1)
     this.vCount = v + 1
@@ -195,13 +218,29 @@ export class SolidBuilder {
       this.bio[i4] = along; this.bio[i4 + 1] = around; this.bio[i4 + 2] = organ; this.bio[i4 + 3] = style
     }
     if (p[1] > this.top) this.top = p[1]
+    return v
+  }
+
+  private tri(a: number, b: number, c: number): void {
+    const at = this.iCount
+    if (at + 3 > this.iCap) this.growIdx(at + 3)
+    this.idx[at] = a; this.idx[at + 1] = b; this.idx[at + 2] = c
+    this.iCount = at + 3
   }
 
   /** Join `rings` into one skin with `seg` points round each. See the file comment for facing. */
   loft(rings: readonly Ring[], seg: number, opt: LoftOptions = {}): this {
     const n = rings.length
     const start = this.vCount
-    const estVerts = (opt.loop ? n : n - 1) * seg * 6 + (!opt.loop ? ((opt.capStart !== false ? 3 : 0) + (opt.capEnd !== false ? 3 : 0)) * seg : 0)
+    const iStart = this.iCount
+    const spans = opt.loop ? n : n - 1
+    const capCount = !opt.loop ? ((opt.capStart !== false ? 1 : 0) + (opt.capEnd !== false ? 1 : 0)) : 0
+    const flat = !!opt.flat
+    const estIdx = (spans * 6 + capCount * 3) * seg
+    if (iStart + estIdx > this.iCap) this.growIdx(iStart + estIdx)
+    const estVerts = flat
+      ? estIdx
+      : (n + (opt.creases?.length ?? 0)) * (seg + 1) + capCount * (seg * 2 + 1)
     if (start + estVerts > this.cap) this.grow(start + estVerts)
     const P: V3[] = new Array(n * seg)
     const turn = opt.turn ?? 0
@@ -250,11 +289,9 @@ export class SolidBuilder {
     for (let i = 0; i < n; i++) alongVals[i] = alongFn ? alongFn(i) : i * invN1
     const organ = opt.bio?.organ ?? 0, style = opt.bio?.style ?? 0
     this.plane = opt.bio?.plane
-    const spans = opt.loop ? n : n - 1
     // Smooth normals: each vertex takes the area-weighted sum of the faces round it. A ring
     // keeps two sums, one for the span it ends and one for the span it starts; they are the
     // same sum unless the ring is a crease.
-    const flat = !!opt.flat
     const ends: [number, number, number][] = flat ? [] : new Array(n * seg)
     const starts: [number, number, number][] = flat ? [] : new Array(n * seg)
     if (!flat) {
@@ -304,26 +341,52 @@ export class SolidBuilder {
       }
     }
     const faceNormal = (a: V3, b: V3, c: V3): V3 => cross(sub(b, a), sub(c, a))
-    const emitVert = (w: number, wi: number, wk: number, spanI: number, quadK: number, f: V3 | null, facet: { c: RGB; glow: number; gloss: number } | null) => {
-      const paint = facet ?? paintAt(wi, wk)
-      const round = wk === 0 && quadK === seg - 1 ? 1 : wk * invSeg
-      this.vert(P[w], f ?? (wi === spanI ? starts[w] : ends[w]), paint.c, paint.glow, paint.gloss, alongVals[wi], round, organ, style)
-    }
-    for (let i = 0; i < spans; i++) {
-      const i2 = i + 1 === n ? 0 : i + 1
-      const r1 = i * seg, r2 = i2 * seg
-      for (let k = 0; k < seg; k++) {
-        const k2 = k + 1 === seg ? 0 : k + 1
-        const a = r1 + k, b = r1 + k2, c = r2 + k2, d = r2 + k
-        if (flat) {
+    if (flat) {
+      const emitFlat = (w: number, wi: number, wk: number, quadK: number, f: V3, facet: { c: RGB; glow: number; gloss: number }): number => {
+        const round = wk === 0 && quadK === seg - 1 ? 1 : wk * invSeg
+        return this.vert(P[w], f, facet.c, facet.glow, facet.gloss, alongVals[wi], round, organ, style)
+      }
+      for (let i = 0; i < spans; i++) {
+        const i2 = i + 1 === n ? 0 : i + 1
+        const r1 = i * seg, r2 = i2 * seg
+        for (let k = 0; k < seg; k++) {
+          const k2 = k + 1 === seg ? 0 : k + 1
+          const a = r1 + k, b = r1 + k2, c = r2 + k2, d = r2 + k
           const facet = paintAt(i, k)
           const f1 = unit(faceNormal(P[a], P[b], P[c]))
-          emitVert(a, i, k, i, k, f1, facet); emitVert(b, i, k2, i, k, f1, facet); emitVert(c, i2, k2, i, k, f1, facet)
+          this.tri(emitFlat(a, i, k, k, f1, facet), emitFlat(b, i, k2, k, f1, facet), emitFlat(c, i2, k2, k, f1, facet))
           const f2 = unit(faceNormal(P[a], P[c], P[d]))
-          emitVert(a, i, k, i, k, f2, facet); emitVert(c, i2, k2, i, k, f2, facet); emitVert(d, i2, k, i, k, f2, facet)
-        } else {
-          emitVert(a, i, k, i, k, null, null); emitVert(b, i, k2, i, k, null, null); emitVert(c, i2, k2, i, k, null, null)
-          emitVert(a, i, k, i, k, null, null); emitVert(c, i2, k2, i, k, null, null); emitVert(d, i2, k, i, k, null, null)
+          this.tri(emitFlat(a, i, k, k, f2, facet), emitFlat(c, i2, k2, k, f2, facet), emitFlat(d, i2, k, k, f2, facet))
+        }
+      }
+    } else {
+      // Smooth indexed loft: emit each ring once (plus a second row on crease rings where
+      // start and end normals differ), sharing vertices across adjacent quads (~4.5x-5.4x fewer vertices).
+      const startRow = new Int32Array(n)
+      const endRow = new Int32Array(n)
+      const emitRing = (i: number, useStarts: boolean): number => {
+        const base = this.vCount, row = i * seg, at = alongVals[i]
+        const normals = useStarts ? starts : ends
+        for (let col = 0; col <= seg; col++) {
+          const wk = col === seg ? 0 : col
+          const w = row + wk
+          const paint = paintAt(i, wk)
+          const round = col === seg ? 1 : col * invSeg
+          this.vert(P[w], normals[w], paint.c, paint.glow, paint.gloss, at, round, organ, style)
+        }
+        return base
+      }
+      for (let i = 0; i < n; i++) {
+        startRow[i] = emitRing(i, true)
+        endRow[i] = starts[i * seg] === ends[i * seg] ? startRow[i] : emitRing(i, false)
+      }
+      for (let i = 0; i < spans; i++) {
+        const i2 = i + 1 === n ? 0 : i + 1
+        const rA = startRow[i], rB = endRow[i2]
+        for (let k = 0; k < seg; k++) {
+          const a = rA + k, b = rA + k + 1, c = rB + k + 1, d = rB + k
+          this.tri(a, b, c)
+          this.tri(a, c, d)
         }
       }
     }
@@ -346,18 +409,22 @@ export class SolidBuilder {
         }
         const paint = paintAt(i, 0)
         const at = alongVals[i]
+        const rimBase = this.vCount
+        for (let col = 0; col <= seg; col++) {
+          const p = P[i * seg + (col === seg ? 0 : col)]
+          this.vert(p, nn, paint.c, paint.glow, paint.gloss, at, col * invSeg, organ, style)
+        }
+        const sharedCenter = this.plane ? this.vert(centre, nn, paint.c, paint.glow, paint.gloss, at, 0, organ, style) : -1
         for (let k = 0; k < seg; k++) {
-          const p = P[i * seg + k], q = P[i * seg + ((k + 1) % seg)]
-          const kp = k * invSeg, kq = (k + 1) * invSeg
-          this.vert(centre, nn, paint.c, paint.glow, paint.gloss, at, (k + 0.5) * invSeg, organ, style)
-          this.vert(end ? p : q, nn, paint.c, paint.glow, paint.gloss, at, end ? kp : kq, organ, style)
-          this.vert(end ? q : p, nn, paint.c, paint.glow, paint.gloss, at, end ? kq : kp, organ, style)
+          const cv = sharedCenter >= 0 ? sharedCenter : this.vert(centre, nn, paint.c, paint.glow, paint.gloss, at, (k + 0.5) * invSeg, organ, style)
+          this.tri(cv, end ? rimBase + k : rimBase + k + 1, end ? rimBase + k + 1 : rimBase + k)
         }
       }
       if (opt.capStart !== false) cap(0, false)
       if (opt.capEnd !== false) cap(n - 1, true)
     }
     this.parts.push(start, this.vCount)
+    this.indexParts.push(iStart, this.iCount)
     return this
   }
 
@@ -371,13 +438,16 @@ export class SolidBuilder {
 
   build(): SolidMesh {
     const n = this.vCount
+    const ni = this.iCount
     const mesh: SolidMesh = {
       position: this.pos.slice(0, n * 3),
       normal: this.nor.slice(0, n * 3),
       color: this.col.slice(0, n * 3),
       surf: this.surf.slice(0, n * 2),
       bio: this.bio.slice(0, n * 4),
+      index: this.idx.slice(0, ni),
       parts: new Uint32Array(this.parts),
+      indexParts: new Uint32Array(this.indexParts),
       hulls: this.hulls,
       brushStems: this.brushStems,
       top: this.top,
