@@ -27,16 +27,16 @@ describe('a finger\'s taps', () => {
     expect(play(['alpine'])).toEqual({ entered: [], held: ['alpine'] })
   })
 
-  it('enters on a second tap of the same planet', () => {
-    expect(touchTap('alpine', 'alpine', true)).toEqual({ pinned: undefined, enter: true })
-    expect(play(['alpine', 'alpine'])).toEqual({ entered: ['alpine'], held: ['alpine', undefined] })
+  it('keeps the card open on a second tap of the same planet instead of entering (#479)', () => {
+    expect(touchTap('alpine', 'alpine', true)).toEqual({ pinned: 'alpine', enter: false })
+    expect(play(['alpine', 'alpine'])).toEqual({ entered: [], held: ['alpine', 'alpine'] })
   })
 
   it('switches to another planet without entering either', () => {
     expect(touchTap('alpine', 'desert', true)).toEqual({ pinned: 'desert', enter: false })
     expect(play(['alpine', 'desert', 'ice'])).toEqual({ entered: [], held: ['alpine', 'desert', 'ice'] })
-    // And the new one enters on its own second tap, not the first one's.
-    expect(play(['alpine', 'desert', 'desert']).entered).toEqual(['desert'])
+    // Tapping the newly focused planet again still keeps its card open; entry is via the CTA button only.
+    expect(play(['alpine', 'desert', 'desert'])).toEqual({ entered: [], held: ['alpine', 'desert', 'desert'] })
   })
 
   it('puts the card away on empty space and enters nothing', () => {

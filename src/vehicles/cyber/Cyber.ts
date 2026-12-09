@@ -37,14 +37,14 @@ export const LEVIATHAN_COCKPIT: CockpitVolume = { centre: [0, 0.40, 0.45], half:
 export const CYBER_WHEELS: readonly WheelSpec[] = [...axlePair(1.04, true), ...axlePair(-0.96, false)]
 
 /**
- * 6x6 Leviathan layout matching cyber-leviathan.glb arches: front steering axle (+0.866 -> z = -2.061),
- * mid rear tandem (-0.650 -> z = +1.547, 45% rear steer share), and trailing rear tandem
- * (-1.226 -> z = +2.918, full rear steer share) centered inside the twin carved tandem arches.
+ * 6x6 Leviathan layout matching cyber-leviathan.glb v4.3 shared rear well: front steering axle
+ * (+0.866 -> z = -2.061), mid rear tandem (-0.6859 -> z = +1.6325, 45% rear steer share), and
+ * trailing rear tandem (-1.1901 -> z = +2.8325, full rear steer share) centered in the rear well.
  */
 export const LEVIATHAN_WHEELS: readonly WheelSpec[] = [
   ...axlePair(0.866, true),
-  ...axlePair(-0.65, false, 0.45),
-  ...axlePair(-1.226, false, 1),
+  ...axlePair(-0.6859, false, 0.45),
+  ...axlePair(-1.1901, false, 1),
 ]
 
 interface CyberChassisTuning {
@@ -202,14 +202,14 @@ export class Cyber extends MiraBuggy {
     return this.config === CYBER_CONFIG.leviathan ? LEVIATHAN_COCKPIT : CYBER_COCKPIT
   }
 
-  /** Physical front bumper nose tip (issue 474), matching cyber-standard.glb (-2.885 m) and cyber-leviathan.glb (-3.071 m). */
+  /** Physical front bumper nose tip (issue 474), synced to cyber-standard.glb (-2.802 m) and cyber-leviathan.glb (-3.022 m). */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 {
-    return this.config === CYBER_CONFIG.leviathan ? out.set(0, 0.14, -3.08) : out.set(0, 0.14, -2.89)
+    return this.config === CYBER_CONFIG.leviathan ? out.set(0, 0.14, -3.02) : out.set(0, 0.14, -2.80)
   }
 
-  /** Rear tow-hitch receiver under the tailgate bumper (issue 475), matching cyber-standard.glb (+2.861 m) and cyber-leviathan.glb (+4.026 m). */
+  /** Rear tow-hitch receiver under the tailgate bumper (issue 475), synced to cyber-standard.glb (+2.745 m) and cyber-leviathan.glb (+3.881 m). */
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 {
-    return this.config === CYBER_CONFIG.leviathan ? out.set(0, -0.10, 4.03) : out.set(0, -0.08, 2.87)
+    return this.config === CYBER_CONFIG.leviathan ? out.set(0, -0.05, 3.88) : out.set(0, -0.025, 2.75)
   }
 
   constructor(
@@ -231,7 +231,7 @@ export class Cyber extends MiraBuggy {
     // Not a whole cockpit: from the seat the glass is left out (CyberSkin tags its panes) and everything else stays.
     this.object.userData.cockpit = false
     const six = build.config === CYBER_CONFIG.leviathan
-    this.ridePosition.position.set(six ? -0.517 : -0.42, (six ? 1.52 : 1.33) - build.shape.ground, six ? -0.49 : -0.42)
+    this.ridePosition.position.set(six ? -0.517 : -0.42, (six ? 1.466 : 1.28) - build.shape.ground, six ? 0.017 : -0.36)
     this.hasThrusters = build.hasThrusters
   }
 

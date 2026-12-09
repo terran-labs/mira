@@ -93,18 +93,20 @@ function loadCyberGlb(url: string): Promise<GLTF> {
 
 /**
  * Cold-gas thruster outlets on Cyber configs 0..2 (omitted on 6x6 Leviathan),
- * synced to the recessed rear diffuser nozzles and flush under-sill ports in cyber-*.glb.
+ * synced to the 4 rear diffuser bells and 4 flush belly VTOL nozzles in cyber-*.glb v4.3.
  */
 const CYBER_THRUSTER_FITTINGS: PlumeFittings = {
   nozzles: [
-    { x: -0.52, y: 0.50 - CYBER_SHAPE.ground, z: 2.78, r: 0.095 },
-    { x: 0.52, y: 0.50 - CYBER_SHAPE.ground, z: 2.78, r: 0.095 },
+    { x: -0.60, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
+    { x: -0.20, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
+    { x: 0.20, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
+    { x: 0.60, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
   ],
   ports: [
-    { x: -0.72, y: 0.34 - CYBER_SHAPE.ground, z: -0.82, r: 0.115 },
-    { x: 0.72, y: 0.34 - CYBER_SHAPE.ground, z: -0.82, r: 0.115 },
-    { x: -0.72, y: 0.34 - CYBER_SHAPE.ground, z: 0.76, r: 0.115 },
-    { x: 0.72, y: 0.34 - CYBER_SHAPE.ground, z: 0.76, r: 0.115 },
+    { x: -0.60, y: 0.40 - CYBER_SHAPE.ground, z: -0.997, r: 0.115 },
+    { x: 0.60, y: 0.40 - CYBER_SHAPE.ground, z: -0.997, r: 0.115 },
+    { x: -0.60, y: 0.40 - CYBER_SHAPE.ground, z: 0.889, r: 0.115 },
+    { x: 0.60, y: 0.40 - CYBER_SHAPE.ground, z: 0.889, r: 0.115 },
   ],
 }
 const CYBER_THRUSTER_SHAPE: PlumeShape = { main: 9.2, port: 8.2, ports: 'cone' }

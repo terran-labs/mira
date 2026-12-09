@@ -60,9 +60,9 @@ export interface OmegaOptions { is6x6?: boolean; paint?: number; wheels?: OmegaL
  */
 const HEAD_DRL = 13.5, HEAD_GLOW = 16.5, TAIL_IDLE = 0.7, TAIL_BRAKE = 2.6
 
-/** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6. */
+/** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6 (synced to omega-*.glb v4). */
 export function omegaAxles(is6x6 = false): number[] {
-  return is6x6 ? [-1.6, 1.55, 1.55 + OMEGA.stretch] : [-1.6, 1.55]
+  return is6x6 ? [-1.6, 1.694, 2.784] : [-1.6, 1.694]
 }
 
 export class OmegaBody {

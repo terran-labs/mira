@@ -502,14 +502,16 @@ export function pickWorld(screen: readonly { id: string; x: number; y: number; r
 }
 /** Captions beat globe padding. A nearer disc owns its pixels if it crosses the button’s padding. */
 /**
- * A finger's tap in the lobby (issue 444). A mouse hovers to read a planet's card and clicks to
- * enter; a finger has no hover, so its first tap on a planet opens the card and holds it open,
- * and a tap on that same planet again enters. `pinned` is the planet whose card is held open,
- * `found` what the tap landed on, `opensCard` whether that is a planet with a card to open (not
- * the Sun, not a world still forming, not with the cards off: those enter at once, as before).
+/**
+ * A finger's tap in the lobby (issues 444 & 479). A mouse hovers to read a planet's card and
+ * clicks to enter; on touchscreens, tapping a planet always opens or keeps its card open and
+ * never launches straight into the world on a second planet tap. Entering on touch happens
+ * strictly by tapping the card's Enter CTA button. `pinned` is the planet whose card is held
+ * open, `found` what the tap landed on, `opensCard` whether that target has a card to open
+ * (not the Sun, not a world still forming, not with the cards off: those enter at once).
  * Returns the planet to hold open after the tap, and whether to enter `found`.
  *  - empty space: the card goes, nothing is entered;
- *  - the held planet again: enter it;
+ *  - the held planet again: keep the card open, nothing is entered;
  *  - another planet: its card takes the first one's place, nothing is entered.
  */
 /**
@@ -559,9 +561,9 @@ export function chaseWipe(shown: number, target: number, elapsed: number, snap =
   const next = to + (Math.min(1, Math.max(0, shown)) - to) * Math.exp(-dt / MARK_WIPE_EASE)
   return Math.abs(next - to) < 0.002 ? to : next
 }
-export function touchTap(pinned: string | undefined, found: string | undefined, opensCard: boolean): { pinned: string | undefined; enter: boolean } {
+export function touchTap(_pinned: string | undefined, found: string | undefined, opensCard: boolean): { pinned: string | undefined; enter: boolean } {
   if (found === undefined) return { pinned: undefined, enter: false }
-  if (!opensCard || found === pinned) return { pinned: undefined, enter: true }
+  if (!opensCard) return { pinned: undefined, enter: true }
   return { pinned: found, enter: false }
 }
 export function pickLobbyTarget(screen: readonly LabelPlace[], sun: ScreenDisc, x: number, y: number, margin: number, caption?: string, portal = false): string | undefined {
@@ -3051,7 +3053,7 @@ export class Galaxy {
       if (hit !== this.canvas && !hit?.closest('.galaxy-label')) return
     }
     if (event.pointerType !== 'mouse' && !(found && twin && twin.action !== 'public')) {
-      // A finger: the first tap on a planet opens its card and holds it; the same planet again enters (touchTap).
+      // A finger (#479): tapping a planet opens or keeps its card open; entering happens strictly via the card CTA.
       const next = touchTap(this.pinned, found, !!found && this.options.tapOpensCard?.(found) === true)
       if (next.enter && found) { this.activate(found); return }
       if (next.pinned !== this.pinned) { this.pinned = next.pinned; this.wake = 2 }

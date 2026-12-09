@@ -1,8 +1,15 @@
 import { Vector3, type PerspectiveCamera } from 'three/webgpu'
 import { curveDrop } from '../world/curve'
 import { planetCardById, type PlanetCard } from '../world/planetFacts'
-import { CARD_GAP, CARD_MARGIN, placePlanetCard, type CardPlace } from './galaxy/PlanetTooltip'
+import {
+  CARD_GAP, CARD_MARGIN, FACT_ICONS, placePlanetCard, planetCardTail, tailBorderColor, type CardPlace,
+} from './galaxy/PlanetTooltip'
 import './sky-planet-tooltip.css'
+
+/** Fast aim dwell before revealing an in-game sky planet tooltip (issue #480), ms. */
+export const SKY_TOOLTIP_DWELL_MS = 80
+const hex = (c: number) => `#${(c & 0xffffff).toString(16).padStart(6, '0')}`
+const SKY_CARD_MARKUP = '<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><p class="pc-history"></p><dl class="pc-facts"></dl>'
 
 interface SkyBody {
   readonly id?: string
@@ -49,7 +56,7 @@ function behindRidge(frame: SkyPlanetTooltipFrame, eye: Vector3, body: SkyBody) 
 }
 
 /** Only reconsider the normal Galaxy placement when the Game panel actually covers it. */
-function clearRail(at: { x: number; y: number }, disc: CardPlace, canvas: DOMRect,
+function clearRail(at: { x: number; y: number; side: 'left' | 'right' | 'above' | 'below' }, disc: CardPlace, canvas: DOMRect,
   size: { width: number; height: number }, rail: DOMRect): boolean {
   const { width, height } = size
   const left = rail.left - canvas.left, right = rail.right - canvas.left
@@ -61,7 +68,13 @@ function clearRail(at: { x: number; y: number }, disc: CardPlace, canvas: DOMRec
   const distance = (x: number, y: number, px: number, py: number) =>
     Math.hypot(Math.max(x - px, px - x - width, 0), Math.max(y - py, py - y - height, 0))
   // Prefer the other side of the disc. On compact screens also try above or below the rail.
-  for (const px of [disc.x - disc.radius - CARD_GAP - width, disc.x + disc.radius + CARD_GAP, at.x, disc.x - width / 2]) {
+  const xs: readonly [number, 'left' | 'right' | 'above' | 'below'][] = [
+    [disc.x - disc.radius - CARD_GAP - width, 'left'],
+    [disc.x + disc.radius + CARD_GAP, 'right'],
+    [at.x, at.side],
+    [disc.x - width / 2, disc.y > canvas.height / 2 ? 'above' : 'below'],
+  ]
+  for (const [px, side] of xs) {
     const x = Math.max(CARD_MARGIN, Math.min(maxX, px))
     for (const py of [at.y, canvas.height / 2 - 36 - height, canvas.height / 2 + 36,
       disc.y - disc.radius - CARD_GAP - height, disc.y + disc.radius + CARD_GAP,
@@ -69,7 +82,7 @@ function clearRail(at: { x: number; y: number }, disc: CardPlace, canvas: DOMRec
       const y = Math.max(CARD_MARGIN, Math.min(maxY, py))
       if (x <= maxX && y <= maxY && clear(x, y) && distance(x, y, disc.x, disc.y) >= disc.radius &&
           distance(x, y, canvas.width / 2, canvas.height / 2) >= 36) {
-        at.x = x; at.y = y
+        at.x = x; at.y = y; at.side = side
         return true
       }
     }
@@ -89,8 +102,13 @@ export class SkyPlanetTooltip {
   private pending?: string
   private since = 0
   private shown?: string
+  private shownCard?: PlanetCard
   private lastHit = 0
   private element?: HTMLElement
+  private nameEl?: HTMLElement
+  private typeEl?: HTMLElement
+  private historyEl?: HTMLElement
+  private factsEl?: HTMLElement
   private left = NaN
   private top = NaN
   private readonly abort = new AbortController()
@@ -110,7 +128,7 @@ export class SkyPlanetTooltip {
 
   /** Shell calls hide directly while disabled or behind a blocking surface. */
   hide(): void {
-    this.pending = this.shown = undefined
+    this.pending = this.shown = this.shownCard = undefined
     if (this.element && !this.element.hidden) {
       this.element.hidden = true
       this.element.classList.remove('is-visible')
@@ -147,7 +165,7 @@ export class SkyPlanetTooltip {
     if (this.pending !== body.id) { this.pending = body.id; this.since = now }
     if (this.shown !== body.id) {
       if (this.shown && now - this.lastHit >= 180) this.dismiss()
-      if (now - this.since < 260) return
+      if (now - this.since < SKY_TOOLTIP_DWELL_MS) return
       const recipe = planetCardById(body.id.split('~', 1)[0])
       if (!recipe) { this.hide(); return }
       this.write(body.id, body.kind, recipe)
@@ -175,37 +193,63 @@ export class SkyPlanetTooltip {
       box.style.transform = `translate3d(${x}px,${y}px,0)`
       this.left = x; this.top = y
     }
+    const tail = planetCardTail(place, at, size)
+    box.dataset.tail = tail.edge
+    box.style.setProperty('--pc-tail', `${tail.offset.toFixed(1)}px`)
+    if (this.shownCard) {
+      box.style.setProperty('--pc-tail-border', tailBorderColor(tail.edge, tail.offset, size, this.shownCard.swatch[0], this.shownCard.swatch[1]))
+    }
   }
 
   private dismiss(): void {
-    this.shown = undefined
+    this.shown = this.shownCard = undefined
     this.element?.classList.remove('is-visible')
   }
 
-  private write(id: string, kind: string | undefined, card: PlanetCard): void {
-    const box = this.element ??= document.createElement('aside')
-    box.className = 'sky-planet-tooltip wi-glass'
+  private ensureCard(): HTMLElement {
+    if (this.element) return this.element
+    const box = document.createElement('aside')
+    box.className = 'planet-card sky-planet-tooltip'
     box.setAttribute('role', 'tooltip')
-    const title = document.createElement('strong'), biome = document.createElement('small'), facts = document.createElement('dl')
-    const eyebrow = document.createElement('div'), dot = document.createElement('span')
-    eyebrow.className = 'sky-planet-role'
-    eyebrow.textContent = kind === 'parent' ? 'Parent world' : kind === 'moon' ? 'Moon' : 'Neighbour'
-    dot.className = 'sky-planet-dot'
-    dot.setAttribute('aria-hidden', 'true')
-    dot.style.backgroundColor = '#' + card.swatch[0].toString(16).padStart(6, '0')
-    eyebrow.prepend(dot)
-    title.textContent = this.nameOf?.(id) || card.name
-    biome.textContent = card.name + ' biome'
-    for (const f of card.facts) if (f.key === 'gravity' || f.key === 'temperature' || f.key === 'surface') {
-      const term = document.createElement('dt'), value = document.createElement('dd')
-      term.textContent = f.label; value.textContent = f.value
-      facts.append(term, value)
+    box.innerHTML = SKY_CARD_MARKUP
+    this.nameEl = box.querySelector('.pc-name') as HTMLElement
+    this.typeEl = box.querySelector('.pc-type') as HTMLElement
+    this.historyEl = box.querySelector('.pc-history') as HTMLElement
+    this.factsEl = box.querySelector('.pc-facts') as HTMLElement
+    this.element = box
+    return box
+  }
+
+  private write(id: string, kind: string | undefined, card: PlanetCard): void {
+    const box = this.ensureCard()
+    box.style.setProperty('--pc-land', hex(card.swatch[0]))
+    box.style.setProperty('--pc-sea', hex(card.swatch[1]))
+    const properName = this.nameOf?.(id)?.trim()
+    const heading = properName || card.name
+    const role = kind === 'parent' ? 'Parent world' : kind === 'moon' ? 'Moon' : 'Neighbour'
+    const typeLabel = heading.toLowerCase() === card.name.toLowerCase()
+      ? (role.toLowerCase() === card.name.toLowerCase() ? `${card.name} world` : role)
+      : (card.name.toLowerCase() === role.toLowerCase() ? card.name : `${card.name} · ${role}`)
+    this.nameEl!.textContent = heading
+    this.typeEl!.textContent = typeLabel
+    this.historyEl!.textContent = card.history
+    const nodes: HTMLElement[] = []
+    for (const f of card.facts) {
+      const row = document.createElement('div')
+      row.className = 'pc-fact'
+      row.dataset.fact = f.key
+      row.innerHTML = `<svg class="pc-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="${FACT_ICONS[f.key]}"/></svg><dt></dt><dd></dd><small></small>`
+      row.querySelector('dt')!.textContent = f.label
+      row.querySelector('dd')!.textContent = f.value
+      row.querySelector('small')!.textContent = f.detail
+      nodes.push(row)
     }
-    box.replaceChildren(eyebrow, title, biome, facts)
+    this.factsEl!.replaceChildren(...nodes)
     if (!box.parentNode) this.host.append(box)
     box.hidden = false
     box.classList.add('is-visible')
     this.shown = id
+    this.shownCard = card
   }
 
   dispose(): void { this.abort.abort(); this.element?.remove() }
