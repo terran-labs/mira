@@ -163,6 +163,8 @@ function addRampDeck(
     if (collar.length >= 2) {
       const collarPaint: Paint = { c: mixc(C.rim, C.body, 0.45), gloss: 0.04 }
       b.sweep(collar, COLLAR_PROFILE, () => collarPaint, { smoothAlong: true, capStart: true, capEnd: true })
+      // It stands up to half a metre proud beside the deck: solid where it is drawn (#484).
+      b.hulls(collar, COLLAR_PROFILE)
     }
     if (skirtFrames.length >= 2) {
       const skirtSidePaint: Paint = { c: C.body, gloss: 0.14, course: 1 }
@@ -244,10 +246,13 @@ function addBeaconPylon(
   // Grounded stepped plinth collar
   const collarObsPaint: Paint = { c: C.obsidian, gloss: 0.65 }
   const collarPavingPaint: Paint = { c: C.paving, gloss: 0.1, course: 1 }
-  b.sweep([
+  const collarFrames = [
     level(x, foot, z, rx * 1.4, rz * 1.4, 0),
     level(x, collarTop, z, rx * 1.25, rz * 1.25, 0),
-  ], BAR_PYLON_COLLAR, e => (BAR_CHAMFERS.has(e) ? collarObsPaint : collarPavingPaint), { capEnd: true })
+  ]
+  b.sweep(collarFrames, BAR_PYLON_COLLAR, e => (BAR_CHAMFERS.has(e) ? collarObsPaint : collarPavingPaint), { capEnd: true })
+  // The plinth is wider than the pylon's own collider: solid where it is drawn (#484).
+  b.hulls(collarFrames, BAR_PYLON_COLLAR)
 
   const colBot = Math.min(-2, foot + 1.5)
   b.box([x + leanX * 0.35, (colBot + topY - 0.6) * 0.5, z], [rx * 0.72, Math.max(1, (topY - 0.6 - colBot) * 0.5), rz * 0.75])
@@ -451,10 +456,13 @@ function buildChevronArcade(b: ShapeBuilder, C: Colours, ground: GroundFn, seed:
     b.beams(frames, 0.98, 1.12, Math.min(-2, Math.min(fFoot, rFoot) + 1.5))
 
     for (const [px, foot, gy] of [[-halfSpan, fFoot, fGround], [halfSpan, rFoot, rGround]] as const) {
-      b.sweep([
+      const collar = [
         level(px, foot, z, 1.55, 1.75, 0),
         level(px, gy + 0.85, z, 1.38, 1.55, 0),
-      ], BAR_ARCADE_COLLAR, e => (BAR_CHAMFERS.has(e) ? footObsPaint : footPavingPaint), { capEnd: true })
+      ]
+      b.sweep(collar, BAR_ARCADE_COLLAR, e => (BAR_CHAMFERS.has(e) ? footObsPaint : footPavingPaint), { capEnd: true })
+      // The collar is wider than the rib's colliders: solid where it is drawn (#484).
+      b.hulls(collar, BAR_ARCADE_COLLAR)
     }
   }
 }
@@ -526,14 +534,12 @@ export function buildArchitectureShape(p: ArchitecturePlacement, ground: GroundF
   const C = architectureColours(p.look)
   const b = new ShapeBuilder()
   ARCH_BUILDERS[p.kind](b, C, ground, p.seed)
-  const position = new Float32Array(b.pos.length)
-  for (let i = 0; i < position.length; i++) position[i] = b.pos[i] * p.scale
+  const { stone, paving } = b.meshes(p.scale)
   return {
-    position,
-    normal: new Float32Array(b.nor),
-    color: new Float32Array(b.col),
-    surf: new Float32Array(b.surf),
+    ...stone,
+    ...(paving ? { paving } : {}),
     colliders: b.colliders,
+    fitted: b.fitted,
     height: b.top * p.scale,
   }
 }
