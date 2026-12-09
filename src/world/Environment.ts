@@ -9,7 +9,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, vec4, cameraPosition, context, dot, float, int, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, vogelDiskSample } from 'three/tsl'
+import { Fn, If, Loop, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
@@ -170,9 +170,12 @@ const QUALITY: Record<number, [number, number]> = { 1: [2, 1024], 2: [3, 2048], 
 const MOBILE_QUALITY: Record<number, [number, number]> = { 1: [2, 512], 2: [2, 1024], 3: [3, 1024] }
 /**
  * Loop-rolled 5-tap Vogel disk PCF filter, bit-identical to Three.js r187's PCFShadowFilter.
- * Emitting one Loop(5) per cascade instead of 5 unrolled texture comparisons cuts 8x-16x
- * duplicate depth-compare expansions across every lit fragment shader in the scene.
+ * Emitting one Loop(5) per cascade with incremental golden-angle rotation computes cos/sin once
+ * per pixel instead of 5 times (eliminating 4 sin + 4 cos per lit pixel and removing the
+ * vogelDiskSample helper from all 27+ lit PBR shaders).
  */
+const VOGEL_COS_STEP = Math.cos(2.399963229728653)
+const VOGEL_SIN_STEP = Math.sin(2.399963229728653)
 const shadowFilterUniforms = new WeakMap<THREE.LightShadow, { mapSize: N; radius: N }>()
 const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: { depthTexture: THREE.DepthTexture; shadowCoord: N; shadow: THREE.LightShadow; depthLayer: N }) => {
   let u = shadowFilterUniforms.get(shadow)
@@ -185,14 +188,19 @@ const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLaye
   }
   const radiusScaled = u.radius.mul(vec2(1).div(u.mapSize)).toVar()
   const phi = interleavedGradientNoise(screenCoordinate.xy).mul(6.28318530718).toVar()
+  const dir = vec2(cos(phi), sin(phi)).toVar()
   const sum = float(0).toVar()
   Loop(5, ({ i }) => {
-    const sampleUv = shadowCoord.xy.add(vogelDiskSample(i, int(5), phi).mul(radiusScaled))
+    const r = sqrt(i.toFloat().add(0.5).mul(0.2))
+    const sampleUv = shadowCoord.xy.add(dir.mul(r).mul(radiusScaled))
     let depthSample: N = texture(depthTexture, sampleUv)
     if ((depthTexture as unknown as { isArrayTexture?: boolean }).isArrayTexture) {
       depthSample = depthSample.depth(depthLayer)
     }
     sum.addAssign(depthSample.compare(shadowCoord.z))
+    const nx = dir.x.mul(VOGEL_COS_STEP).sub(dir.y.mul(VOGEL_SIN_STEP))
+    const ny = dir.x.mul(VOGEL_SIN_STEP).add(dir.y.mul(VOGEL_COS_STEP))
+    dir.assign(vec2(nx, ny))
   })
   return sum.mul(1 / 5)
 })

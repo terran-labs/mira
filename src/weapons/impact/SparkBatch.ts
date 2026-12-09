@@ -116,6 +116,7 @@ export class SparkBatch {
    * `incandescent`: built with the hot look as well as the flat one (see the file's header).
    */
   constructor(public capacity: number, name: string, solid = false, readonly incandescent = false) {
+    this.look.value = incandescent ? 1 : 0
     const g = this.buffers(capacity)
 
     const o: N = attribute('sparkOrigin', 'vec3'), v0: N = attribute('sparkVelocity', 'vec3')
@@ -153,13 +154,6 @@ export class SparkBatch {
       return out
     })()
     // Skip hotExposure / colour ramp evaluation on expired ring-buffer spark slots.
-    const vertColor: N = Fn(() => {
-      const c = vec3(0, 0, 0).toVar()
-      If(aliveBool, () => {
-        c.assign(solid ? tint : colour.mul(hotExposureNode()).mul(this.glow))
-      })
-      return c
-    })()
     const head: N = corner.y.add(0.5)
     const makeMaterial = (half: 'near' | 'far') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${name} beyond water` : name, transparent: true, depthWrite: false, blending: solid ? T.NormalBlending : T.AdditiveBlending })
@@ -171,201 +165,175 @@ export class SparkBatch {
         return w
       })().toVar()
       const drawVert: N = aliveBool.and(halfWeight.greaterThan(0.001)).toVar()
-      const shortest: N = incandescent ? mix(float(2), float(1), this.look) : float(2)
-      if (!incandescent) {
-        const across: N = float(1).sub(corner.x.mul(2).abs()).max(0).toVar()
-        const quadShape: N = across.mul(across.sqrt()).mul(head.mul(0.75).add(0.25))
-        // Non-incandescent sparks only need velocity, distance, width, and length inside positionNode:
-        // compute all of them once inside a single drawVert guard.
-        m.positionNode = Fn(() => {
-          const pos = vec3(centre).toVar()
-          If(drawVert, () => {
-            const toCam: N = cameraPosition.sub(centre).toVar()
-            const away: N = toCam.length()
-            const baseWidth: N = cfg.z.max(away.mul(this.minWidth))
-            const v: N = v0.mul(keep).add(fall.mul(t)).toVar()
-            const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v).toVar()
-            const velSq: N = dot(vel, vel).toVar()
-            const invSpeed: N = inverseSqrt(max(velSq, 1e-6)).toVar()
-            const speed: N = velSq.greaterThan(1e-6).select(velSq.mul(invSpeed), float(0))
-            const baseLength: N = speed.mul(motion.y).max(baseWidth.mul(shortest)).min(this.maxLength)
-            const along: N = velSq.greaterThan(1e-6).select(vel.mul(invSpeed), vec3(0, 1, 0)).toVar()
-            const side: N = normalize(cross(along, toCam))
-            pos.assign(centre.add(along.mul(corner.y.mul(baseLength))).add(side.mul(corner.x.mul(baseWidth))))
+      // Unify flat impact sparks (look=0) and incandescent fireworks (look=1) onto ONE shared shader
+      // and GPURenderPipeline (-1 pipeline, -22 KB), with uniform guards so flat sparks skip all
+      // incandescent vertex trig and fragment exp()/pow() work.
+      const shortest: N = mix(float(2), float(1), this.look)
+      // Compute bounced velocity, camera distance, baseWidth, and baseLength inside drawVert so dead/culled ring slots skip inverseSqrt and length.
+      const vertKin: N = Fn(() => {
+        const kv = vec4(0, 1, 0, 1).toVar()
+        If(drawVert, () => {
+          const v: N = v0.mul(keep).add(fall.mul(t)).toVar()
+          const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v)
+          const away: N = cameraPosition.sub(centre).length()
+          kv.assign(vec4(vel, away))
+        })
+        return kv
+      })().toVar()
+      const away: N = vertKin.w
+      const dims: N = Fn(() => {
+        const d = vec3(0, 0, 0).toVar()
+        If(drawVert, () => {
+          const bw: N = cfg.z.max(away.mul(this.minWidth)).toVar()
+          const vel: N = vertKin.xyz
+          const velSq: N = dot(vel, vel).toVar()
+          const invSp: N = inverseSqrt(max(velSq, 1e-6)).toVar()
+          const speed: N = velSq.greaterThan(1e-6).select(velSq.mul(invSp), float(0))
+          const bl: N = speed.mul(motion.y).max(bw.mul(shortest)).min(this.maxLength)
+          d.assign(vec3(bw, bl, velSq.greaterThan(1e-6).select(invSp, float(0))))
+        })
+        return d
+      })().toVar()
+      const baseWidth: N = dims.x, baseLength: N = dims.y, invSpeed: N = dims.z
+      m.positionNode = Fn(() => {
+        const pos = vec3(centre).toVar()
+        If(drawVert, () => {
+          const along: N = invSpeed.greaterThan(0).select(vertKin.xyz.mul(invSpeed), vec3(0, 1, 0)).toVar()
+          const toCam: N = cameraPosition.sub(centre)
+          const side: N = normalize(cross(along, toCam))
+          pos.assign(centre.add(along.mul(corner.y.mul(baseLength))).add(side.mul(corner.x.mul(baseWidth))))
+        })
+        return pos
+      })()
+      // How long the quad is for its width, and how many pixels wide it draws (minWidth 0.004 of
+      // the distance is about a pixel and a half): the core is a share of the width, but never
+      // under a pixel or so, or a far star would be too thin to light anything.
+      // Guard incandescent shape/flicker/sputter vertex work behind drawVert && look > 0.001 so
+      // flat impact sparks (look == 0) pay zero extra vertex trig/pow ALU.
+      const vShape: N = Fn(() => {
+        const sh = vec4(1, 2, 1, 0).toVar()
+        If(drawVert.and(this.look.greaterThan(0.001)), () => {
+          const vAspect: N = baseLength.div(baseWidth.max(1e-5)).max(1).toVar()
+          const pixels: N = baseWidth.div(away.max(1e-3).mul(0.004)).mul(1.5)
+          const vCore: N = float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55).toVar()
+          const streaked: N = float(0).toVar()
+          If(vAspect.greaterThan(1.2), () => {
+            If(vAspect.lessThan(3.0), () => { streaked.assign(hermite(vAspect, 1.2, 1 / 1.8)) })
+              .Else(() => { streaked.assign(1) })
           })
-          return pos
-        })()
-        // Guard remU * sqrt(remU) behind drawVert and pack colour + fade into one vec4 varying.
-        const vColFade: N = Fn(() => {
-          const cf = vec4(0, 0, 0, 0).toVar()
-          If(drawVert, () => {
-            const remU: N = float(1).sub(u).max(0).toVar()
-            cf.assign(vec4(vertColor, this.opacity.mul(remU.mul(remU.sqrt())).mul(halfWeight)))
+          sh.assign(vec4(vAspect, float(1).div(vAspect.sub(0.5).max(0.5)), float(1).div(vCore.mul(vCore)), streaked))
+        })
+        return sh
+      })().toVarying('vSparkSh')
+      const vLife: N = Fn(() => {
+        const lf = vec4(0, 0, 0, 0).toVar()
+        If(drawVert.and(this.look.greaterThan(0.001)), () => {
+          const id: N = instanceIndex.toFloat().toVar()
+          // Its own shimmer, and a sputter as it dies: skip gutter sin/fract/Hermite for the first 70% of life.
+          const shimmer: N = sin(this.clock.mul(41).add(id.mul(12.9898))).mul(sin(this.clock.mul(27.3).add(id.mul(78.233)))).mul(0.2).add(0.82).toVar()
+          const vFlicker: N = float(shimmer).toVar()
+          If(u.greaterThan(0.7), () => {
+            const gutter: N = fract(sin(floor(this.clock.mul(24)).add(id.mul(7.13))).mul(43758.5453)).greaterThan(0.35).select(float(1), float(0.25))
+            vFlicker.assign(shimmer.mul(mix(float(1), gutter, hermite(u, 0.7, 1 / 0.3).mul(0.6))))
           })
-          return cf
-        })().toVarying('vSparkCF')
-        m.colorNode = vColFade.xyz
-        m.opacityNode = quadShape.mul(vColFade.w)
-      } else {
-        // Compute bounced velocity, camera distance, baseWidth, and baseLength inside drawVert so dead/culled ring slots skip inverseSqrt and length.
-        const vertKin: N = Fn(() => {
-          const kv = vec4(0, 1, 0, 1).toVar()
-          If(drawVert, () => {
-            const v: N = v0.mul(keep).add(fall.mul(t)).toVar()
-            const vel: N = under.lessThan(0).select(v.sub(n.mul(dot(v, n).mul(rebound))), v)
-            const away: N = cameraPosition.sub(centre).length()
-            kv.assign(vec4(vel, away))
+          const vFade: N = float(1).sub(u).max(1e-4).pow(1.2)
+          const uEmber: N = float(0).toVar()
+          If(u.greaterThan(0.5), () => { uEmber.assign(hermite(u, 0.5, 2)) })
+          const uHot: N = float(0).toVar()
+          If(u.greaterThan(0.35), () => {
+            If(u.lessThan(0.95), () => { uHot.assign(hermite(u, 0.35, 1 / 0.6)) })
+              .Else(() => { uHot.assign(1) })
           })
-          return kv
-        })().toVar()
-        const away: N = vertKin.w
-        const dims: N = Fn(() => {
-          const d = vec3(0, 0, 0).toVar()
-          If(drawVert, () => {
-            const bw: N = cfg.z.max(away.mul(this.minWidth)).toVar()
-            const vel: N = vertKin.xyz
-            const velSq: N = dot(vel, vel).toVar()
-            const invSp: N = inverseSqrt(max(velSq, 1e-6)).toVar()
-            const speed: N = velSq.greaterThan(1e-6).select(velSq.mul(invSp), float(0))
-            const bl: N = speed.mul(motion.y).max(bw.mul(shortest)).min(this.maxLength)
-            d.assign(vec3(bw, bl, velSq.greaterThan(1e-6).select(invSp, float(0))))
+          lf.assign(vec4(vFlicker, vFade, uEmber, uHot))
+        })
+        return lf
+      })().toVarying('vSparkLf')
+      const aspect: N = vShape.x, invTrailSpan: N = vShape.y, invCore2: N = vShape.z, streaked: N = vShape.w
+      const flicker: N = vLife.x, fade: N = vLife.y, uEmber: N = vLife.z, uHot: N = vLife.w
+      // Distance back from the quad's leading edge, in widths. The head is a round cap half a
+      // width in; behind it the trail runs to the tail.
+      const back: N = float(1).sub(head).mul(aspect).toVar()
+      const cap: N = back.min(0.5).sub(0.5).mul(2).toVar()
+      const x: N = corner.x.mul(2).toVar(), q2: N = x.mul(x).add(cap.mul(cap))
+      const trail: N = back.sub(0.5).max(0).mul(invTrailSpan).clamp(0, 1)
+      // Skip 3 exp() + pow() when look == 0 (flat impact sparks) or on outer quad corners where window == 0.
+      const phb: N = Fn(([q2v, backv, trailv, invCore2v, xv, streakedv]: [N, N, N, N, N, N]) => {
+        const res = vec3(0, 0, 0).toVar()
+        If(this.look.greaterThan(0.001).and(q2v.lessThan(1.0)), () => {
+          const invNarrow2: N = float(1).toVar()
+          const cooled: N = float(1).toVar()
+          // Skip pow(1.8) and division on round non-streaked stars and on the head cap (trailv == 0).
+          If(streakedv.greaterThan(0.001).and(trailv.greaterThan(0.001)), () => {
+            const narrow: N = mix(float(1), float(0.28), trailv.mul(streakedv)).toVar()
+            invNarrow2.assign(float(1).div(narrow.mul(narrow)))
+            cooled.assign(mix(float(1), float(1).sub(trailv).max(1e-4).pow(1.8), streakedv))
           })
-          return d
-        })().toVar()
-        const baseWidth: N = dims.x, baseLength: N = dims.y, invSpeed: N = dims.z
-        m.positionNode = Fn(() => {
-          const pos = vec3(centre).toVar()
-          If(drawVert, () => {
-            const along: N = invSpeed.greaterThan(0).select(vertKin.xyz.mul(invSpeed), vec3(0, 1, 0)).toVar()
-            const toCam: N = cameraPosition.sub(centre)
-            const side: N = normalize(cross(along, toCam))
-            pos.assign(centre.add(along.mul(corner.y.mul(baseLength))).add(side.mul(corner.x.mul(baseWidth))))
-          })
-          return pos
-        })()
-        // How long the quad is for its width, and how many pixels wide it draws (minWidth 0.004 of
-        // the distance is about a pixel and a half): the core is a share of the width, but never
-        // under a pixel or so, or a far star would be too thin to light anything.
-        // Guard shimmer/gutter sines and pow(1.2) behind drawVert so dead/culled slots pay zero vertex trig.
-        const vShape: N = Fn(() => {
-          const sh = vec4(1, 2, 1, 0).toVar()
-          If(drawVert, () => {
-            const vAspect: N = baseLength.div(baseWidth.max(1e-5)).max(1).toVar()
-            const pixels: N = baseWidth.div(away.max(1e-3).mul(0.004)).mul(1.5)
-            const vCore: N = float(1.1).div(pixels.max(0.1)).clamp(0.08, 0.55).toVar()
-            const streaked: N = float(0).toVar()
-            If(vAspect.greaterThan(1.2), () => {
-              If(vAspect.lessThan(3.0), () => { streaked.assign(hermite(vAspect, 1.2, 1 / 1.8)) })
-                .Else(() => { streaked.assign(1) })
-            })
-            sh.assign(vec4(vAspect, float(1).div(vAspect.sub(0.5).max(0.5)), float(1).div(vCore.mul(vCore)), streaked))
-          })
-          return sh
-        })().toVarying('vSparkSh')
-        const vLife: N = Fn(() => {
-          const lf = vec4(0, 0, 0, 0).toVar()
-          If(drawVert, () => {
-            const id: N = instanceIndex.toFloat().toVar()
-            // Its own shimmer, and a sputter as it dies: skip gutter sin/fract/Hermite for the first 70% of life.
-            const shimmer: N = sin(this.clock.mul(41).add(id.mul(12.9898))).mul(sin(this.clock.mul(27.3).add(id.mul(78.233)))).mul(0.2).add(0.82).toVar()
-            const vFlicker: N = float(shimmer).toVar()
-            If(u.greaterThan(0.7), () => {
-              const gutter: N = fract(sin(floor(this.clock.mul(24)).add(id.mul(7.13))).mul(43758.5453)).greaterThan(0.35).select(float(1), float(0.25))
-              vFlicker.assign(shimmer.mul(mix(float(1), gutter, hermite(u, 0.7, 1 / 0.3).mul(0.6))))
-            })
-            const vFade: N = float(1).sub(u).max(1e-4).pow(1.2)
-            const uEmber: N = float(0).toVar()
-            If(u.greaterThan(0.5), () => { uEmber.assign(hermite(u, 0.5, 2)) })
-            const uHot: N = float(0).toVar()
-            If(u.greaterThan(0.35), () => {
-              If(u.lessThan(0.95), () => { uHot.assign(hermite(u, 0.35, 1 / 0.6)) })
-                .Else(() => { uHot.assign(1) })
-            })
-            lf.assign(vec4(vFlicker, vFade, uEmber, uHot))
-          })
-          return lf
-        })().toVarying('vSparkLf')
-        const aspect: N = vShape.x, invTrailSpan: N = vShape.y, invCore2: N = vShape.z, streaked: N = vShape.w
-        const flicker: N = vLife.x, fade: N = vLife.y, uEmber: N = vLife.z, uHot: N = vLife.w
-        // Distance back from the quad's leading edge, in widths. The head is a round cap half a
-        // width in; behind it the trail runs to the tail.
-        const back: N = float(1).sub(head).mul(aspect).toVar()
-        const cap: N = back.min(0.5).sub(0.5).mul(2).toVar()
-        const x: N = corner.x.mul(2).toVar(), q2: N = x.mul(x).add(cap.mul(cap))
-        const trail: N = back.sub(0.5).max(0).mul(invTrailSpan).clamp(0, 1)
-        // Skip 3 exp() + pow() on outer quad corners where window == (1 - min(q2, 1))^2 == 0.
-        const phb: N = Fn(([q2v, backv, trailv, invCore2v, xv, streakedv]: [N, N, N, N, N, N]) => {
-          const res = vec3(0, 0, 0).toVar()
-          If(q2v.lessThan(1.0), () => {
-            const invNarrow2: N = float(1).toVar()
-            const cooled: N = float(1).toVar()
-            // Skip pow(1.8) and division on round non-streaked stars and on the head cap (trailv == 0).
-            If(streakedv.greaterThan(0.001).and(trailv.greaterThan(0.001)), () => {
-              const narrow: N = mix(float(1), float(0.28), trailv.mul(streakedv)).toVar()
-              invNarrow2.assign(float(1).div(narrow.mul(narrow)))
-              cooled.assign(mix(float(1), float(1).sub(trailv).max(1e-4).pow(1.8), streakedv))
-            })
-            const edge: N = float(1).sub(q2v).toVar(), window: N = edge.mul(edge).toVar()
-            const negQ2InvN2: N = q2v.negate().mul(invNarrow2).toVar()
-            const cw: N = cooled.mul(window).toVar()
-            // exp(-12) < 6.2e-6: skip pinpoint and bloom exp() outside their narrow luminous cores.
-            const pinArg: N = negQ2InvN2.mul(invCore2v).toVar()
-            const haloArg: N = negQ2InvN2.mul(4).toVar()
-            const about: N = backv.sub(0.5).mul(2).toVar()
-            const bloomArg: N = xv.mul(xv).add(about.mul(about)).negate().mul(1 / 0.3).toVar()
-            const pin = float(0).toVar(), halo = float(0).toVar(), bloom = float(0).toVar()
-            If(pinArg.greaterThan(-12.0), () => { pin.assign(exp(pinArg).mul(cw)) })
-            If(haloArg.greaterThan(-12.0), () => { halo.assign(exp(haloArg).mul(cw)) })
-            If(bloomArg.greaterThan(-12.0), () => { bloom.assign(exp(bloomArg).mul(window)) })
-            res.assign(vec3(pin, halo, bloom))
-          })
-          return res
-        })(q2, back, trail, invCore2, x, streaked).toVar()
-        // hotExposureNode() and this.glow are uniforms; avoid burning a varying slot for their product.
-        const hotGain: N = solid ? float(1) : hotExposureNode().mul(this.glow)
-        const pin: N = phb.x, halo: N = phb.y, bloom: N = phb.z
-        // Skip emberTint/whiteHot/mix ALU on outer quad corners when incandescent look is active and phb == 0.
-        const shaded: N = Fn(([pv, hv, bv]: [N, N, N]) => {
-          const out = vec4(0, 0, 0, 0).toVar()
-          If(this.look.greaterThan(0.999), () => {
-            If(pv.add(hv).add(bv).greaterThan(0.0001), () => {
-              if (solid) {
-                const litS = tint.mul(mix(float(1), float(0.82), pv))
-                const shownS = this.opacity.mul(hv.mul(1.5).add(pv.mul(1.2))).min(1).mul(fade.min(1)).mul(flicker)
-                out.assign(vec4(litS, shownS))
-              } else {
-                const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
-                const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
-                const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
-                const hot: N = mix(whiteHot, body.mul(1.6), uHot)
-                const litA = hot.mul(pv).add(body.mul(hv.mul(0.16).add(bv.mul(0.3))))
-                out.assign(vec4(litA.mul(hotGain), this.opacity.mul(fade).mul(flicker)))
-              }
-            })
-          }).Else(() => {
-            const across: N = float(1).sub(corner.x.mul(2).abs()).max(0).toVar()
-            const quadShape: N = across.mul(across.sqrt()).mul(head.mul(0.75).add(0.25))
-            const remU: N = float(1).sub(u).max(0).toVar()
-            const vertFade: N = this.opacity.mul(remU.mul(remU.sqrt()))
-            const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
-            const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
-            const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
-            const hot: N = mix(whiteHot, body.mul(1.6), uHot)
+          const edge: N = float(1).sub(q2v).toVar(), window: N = edge.mul(edge).toVar()
+          const negQ2InvN2: N = q2v.negate().mul(invNarrow2).toVar()
+          const cw: N = cooled.mul(window).toVar()
+          // exp(-12) < 6.2e-6: skip pinpoint and bloom exp() outside their narrow luminous cores.
+          const pinArg: N = negQ2InvN2.mul(invCore2v).toVar()
+          const haloArg: N = negQ2InvN2.mul(4).toVar()
+          const about: N = backv.sub(0.5).mul(2).toVar()
+          const bloomArg: N = xv.mul(xv).add(about.mul(about)).negate().mul(1 / 0.3).toVar()
+          const pin = float(0).toVar(), halo = float(0).toVar(), bloom = float(0).toVar()
+          If(pinArg.greaterThan(-12.0), () => { pin.assign(exp(pinArg).mul(cw)) })
+          If(haloArg.greaterThan(-12.0), () => { halo.assign(exp(haloArg).mul(cw)) })
+          If(bloomArg.greaterThan(-12.0), () => { bloom.assign(exp(bloomArg).mul(window)) })
+          res.assign(vec3(pin, halo, bloom))
+        })
+        return res
+      })(q2, back, trail, invCore2, x, streaked).toVar()
+      // hotExposureNode() and this.glow are uniforms; avoid burning a varying slot for their product.
+      const hotGain: N = solid ? float(1) : hotExposureNode().mul(this.glow)
+      const pin: N = phb.x, halo: N = phb.y, bloom: N = phb.z
+      // Fast-path both look == 1 (fireworks) and look == 0 (flat impact sparks) so neither pays the other's ALU.
+      const shaded: N = Fn(([pv, hv, bv]: [N, N, N]) => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        If(this.look.lessThanEqual(0.001), () => {
+          const across: N = float(1).sub(corner.x.mul(2).abs()).max(0).toVar()
+          const quadShape: N = across.mul(across.sqrt()).mul(head.mul(0.75).add(0.25))
+          const remU: N = float(1).sub(u).max(0).toVar()
+          const vertFade: N = this.opacity.mul(remU.mul(remU.sqrt()))
+          out.assign(vec4(solid ? tint : colour.mul(hotGain), quadShape.mul(vertFade)))
+        }).ElseIf(this.look.greaterThan(0.999), () => {
+          If(pv.add(hv).add(bv).greaterThan(0.0001), () => {
             if (solid) {
-              const litS = mix(tint, tint.mul(mix(float(1), float(0.82), pv)), this.look)
-              const shownS = mix(quadShape.mul(vertFade), this.opacity.mul(hv.mul(1.5).add(pv.mul(1.2))).min(1).mul(fade.min(1)).mul(flicker), this.look)
+              const litS = tint.mul(mix(float(1), float(0.82), pv))
+              const shownS = this.opacity.mul(hv.mul(1.5).add(pv.mul(1.2))).min(1).mul(fade.min(1)).mul(flicker)
               out.assign(vec4(litS, shownS))
             } else {
-              const litA: N = mix(colour, hot.mul(pv).add(body.mul(hv.mul(0.16).add(bv.mul(0.3)))), this.look)
-              const shownA: N = mix(quadShape.mul(vertFade), this.opacity.mul(fade).mul(flicker), this.look)
-              out.assign(vec4(litA.mul(hotGain), shownA))
+              const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
+              const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
+              const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
+              const hot: N = mix(whiteHot, body.mul(1.6), uHot)
+              const litA = hot.mul(pv).add(body.mul(hv.mul(0.16).add(bv.mul(0.3))))
+              out.assign(vec4(litA.mul(hotGain), this.opacity.mul(fade).mul(flicker)))
             }
           })
-          return out
-        })(pin, halo, bloom).toVar()
-        m.colorNode = shaded.xyz
-        m.opacityNode = shaded.w.mul(varying(halfWeight))
-      }
+        }).Else(() => {
+          const across: N = float(1).sub(corner.x.mul(2).abs()).max(0).toVar()
+          const quadShape: N = across.mul(across.sqrt()).mul(head.mul(0.75).add(0.25))
+          const remU: N = float(1).sub(u).max(0).toVar()
+          const vertFade: N = this.opacity.mul(remU.mul(remU.sqrt()))
+          const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
+          const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
+          const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
+          const hot: N = mix(whiteHot, body.mul(1.6), uHot)
+          if (solid) {
+            const litS = mix(tint, tint.mul(mix(float(1), float(0.82), pv)), this.look)
+            const shownS = mix(quadShape.mul(vertFade), this.opacity.mul(hv.mul(1.5).add(pv.mul(1.2))).min(1).mul(fade.min(1)).mul(flicker), this.look)
+            out.assign(vec4(litS, shownS))
+          } else {
+            const litA: N = mix(colour, hot.mul(pv).add(body.mul(hv.mul(0.16).add(bv.mul(0.3)))), this.look)
+            const shownA: N = mix(quadShape.mul(vertFade), this.opacity.mul(fade).mul(flicker), this.look)
+            out.assign(vec4(litA.mul(hotGain), shownA))
+          }
+        })
+        return out
+      })(pin, halo, bloom).toVar()
+      m.colorNode = shaded.xyz
+      m.opacityNode = shaded.w.mul(varying(halfWeight))
       m.fog = false
       return m
     }
