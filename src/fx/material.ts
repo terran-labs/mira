@@ -19,7 +19,7 @@ import { BANK_CRUST_RGB, type BankLook, bankLightNow, bankLookNow } from '../wor
 const hash = (v: Node<'vec2'>) => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758.5453))
 // The lava's own shader function over the graph it shares with fire (sprites.ts valueNoiseGraph,
 // which says why each corner is hashed from its own coordinates: issue 362).
-const noise = Fn(([v]: [Node<'vec2'>]) => valueNoiseGraph(v)) as (v: Node<'vec2'>) => Node<'float'>
+const noise = Fn(([v]: [Node<'vec2'>]) => valueNoiseGraph(v), { v: 'vec2', return: 'float' }) as (v: Node<'vec2'>) => Node<'float'>
 const hermite = (x: Node<'float'>, lo: number | Node<'float'>, invSpan: number | Node<'float'>): Node<'float'> => {
   if (typeof lo === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(lo, lo + 1 / invSpan, x)
   const shifted = lo === 0 ? x : x.sub(lo)

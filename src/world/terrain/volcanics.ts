@@ -664,7 +664,8 @@ export class Volcanics implements System {
         strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5 })
         const ribbon = buildRiverSurface(ground, confluenceLine(lines[ri], stillAt), r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), alongSurface: true })
         clearCascadeBed(ribbon)
-        ribbon.computeVertexNormals()
+        // Unlit lava material does not use vertex normals; omitting them matches buildStillSurface
+        // so lava rivers and lava pools share one GPUShaderModule and render pipeline.
         add(ribbon, this.lavaRiver.material, false, riverStep)
         this.hasRiverMesh = true
         continue
@@ -672,7 +673,6 @@ export class Volcanics implements System {
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
       strips.push({ points: r.points, half: (r.width + 1.5) * 0.5 })
       const ribbon = buildRiverSurface(ground, r.points, r.width + 1.5, () => 0, riverStep)
-      ribbon.computeVertexNormals()
       add(ribbon, this.lavaRiver.material, false, riverStep)
       this.hasRiverMesh = true
     }
