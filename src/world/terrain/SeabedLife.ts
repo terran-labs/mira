@@ -955,24 +955,33 @@ function kelpMorph(full: KelpBuild, plain: KelpBuild): KelpMorph {
   return { pos, nor, col }
 }
 
-/** Floats a kelp vertex: position 3, normal 3, colour 3, surf 4, then its way to the plain form 3, 3, 3. */
-const KELP_STRIDE = 22
-const kelpPacked = new WeakMap<KelpForm, Float32Array>()
-/** A kelp form's vertices as one array, packed once a form. */
-function kelpVertices(form: KelpForm): Float32Array {
-  let data = kelpPacked.get(form)
+/** Floats per interleaved seabed flora vertex: position 3, normal 3, colour 3, surf 4, morph deltas 3, 3, 3. */
+const FLORA_STRIDE = 22
+const floraPacked = new WeakMap<IndexedBase, Float32Array>()
+/** Pack any seabed flora base shape (grass, kelp, seaweed, plume) into one shared interleaved array. */
+function floraVertices(shape: IndexedBase): Float32Array {
+  let data = floraPacked.get(shape)
   if (data) return data
-  const n = form.pos.length / 3
-  data = new Float32Array(n * KELP_STRIDE)
+  const n = shape.pos.length / 3
+  const surfStride = Math.round(shape.surf.length / Math.max(1, n))
+  const morph = (shape as Partial<KelpForm>).morph
+  data = new Float32Array(n * FLORA_STRIDE)
   for (let i = 0; i < n; i++) {
-    const o = i * KELP_STRIDE
+    const o = i * FLORA_STRIDE
     for (let j = 0; j < 3; j++) {
-      data[o + j] = form.pos[i * 3 + j]; data[o + 3 + j] = form.nor[i * 3 + j]; data[o + 6 + j] = form.col[i * 3 + j]
-      data[o + 13 + j] = form.morph.pos[i * 3 + j]; data[o + 16 + j] = form.morph.nor[i * 3 + j]; data[o + 19 + j] = form.morph.col[i * 3 + j]
+      data[o + j] = shape.pos[i * 3 + j]
+      data[o + 3 + j] = shape.nor[i * 3 + j]
+      data[o + 6 + j] = shape.col[i * 3 + j]
+      if (morph) {
+        data[o + 13 + j] = morph.pos[i * 3 + j]
+        data[o + 16 + j] = morph.nor[i * 3 + j]
+        data[o + 19 + j] = morph.col[i * 3 + j]
+      }
     }
-    for (let j = 0; j < FLORA_SURF; j++) data[o + 9 + j] = form.surf[i * FLORA_SURF + j]
+    const copySurf = Math.min(FLORA_SURF, surfStride)
+    for (let j = 0; j < copySurf; j++) data[o + 9 + j] = shape.surf[i * surfStride + j]
   }
-  kelpPacked.set(form, data)
+  floraPacked.set(shape, data)
   return data
 }
 
@@ -1796,10 +1805,10 @@ export class SeabedLife implements System {
    * together (`clear`), before a new world's are made: no patch is drawn from a buffer another
    * patch's disposal took away, and nothing is uploaded twice.
    */
-  private readonly kelpBuffers = new Map<KelpForm, THREE.InterleavedBuffer>()
-  private kelpBuffer(form: KelpForm): THREE.InterleavedBuffer {
-    let buffer = this.kelpBuffers.get(form)
-    if (!buffer) { buffer = new THREE.InterleavedBuffer(kelpVertices(form), KELP_STRIDE); this.kelpBuffers.set(form, buffer) }
+  private readonly floraBuffers = new Map<IndexedBase, THREE.InterleavedBuffer>()
+  private floraBuffer(shape: IndexedBase): THREE.InterleavedBuffer {
+    let buffer = this.floraBuffers.get(shape)
+    if (!buffer) { buffer = new THREE.InterleavedBuffer(floraVertices(shape), FLORA_STRIDE); this.floraBuffers.set(shape, buffer) }
     return buffer
   }
   private readonly kelpBase = this.kelpForms.plain
@@ -2041,101 +2050,36 @@ export class SeabedLife implements System {
       return out
     })()
 
-    const grassMat = new THREE.MeshStandardNodeMaterial({
-      vertexColors: false, roughness: 0.72, metalness: 0.02, side: THREE.DoubleSide,
-    })
-    const grassParamsU = uniform(new THREE.Vector4(1.45, 0.28, 1.8, 0.72))
-    const grassSpeciesGlowU = uniform(new THREE.Vector3(0, 0, 1))
-    const gOrig = attribute('grassOrigin', 'vec4')
-    const gSpin = attribute('grassSpin', 'vec2')
-    const gSurf = attribute('surf', 'vec2')
-    const cy = cos(gSpin.x).toVar(), sy = sin(gSpin.x).toVar()
-    const lx = positionLocal.x.mul(gOrig.w).toVar(), ly = positionLocal.y.mul(gOrig.w).toVar(), lz = positionLocal.z.mul(gOrig.w).toVar()
-    const rx = lx.mul(cy).sub(lz.mul(sy))
-    const rz = lx.mul(sy).add(lz.mul(cy))
-    const swayAngle = time.mul(grassParamsU.x).add(gSpin.y).add(ly.mul(grassParamsU.z)).add(gSurf.y).toVar()
-    // Skip sin/cos sway on blade root vertices where gSurf.x == 0.
-    const grassSway = Fn(() => {
-      const out = vec2(0).toVar()
-      const sx = gSurf.x.toVar()
-      If(sx.greaterThan(0.001), () => {
-        const amp = sx.mul(sx).mul(gOrig.w)
-        out.assign(vec2(sin(swayAngle).mul(grassParamsU.y), cos(swayAngle.mul(0.73).add(1.1)).mul(0.14)).mul(amp))
-      })
-      return out
-    })().toVar()
-    const sway = grassSway.x
-    const swayZ = grassSway.y
-    // A vehicle close by lays the meadow over, away from itself, more toward the tips, and the
-    // blades come down a little as they go so they keep their length. One lean a tuft.
-    const gHeight = gOrig.w.mul(1.1).toVar()
-    const gLean = leanAway(vec3(gOrig.x, gOrig.y, gOrig.z), gHeight, gSurf.x).mul(gSurf.x).mul(gHeight).mul(0.62).toVar()
-    const gDrop = Fn(() => {
-      const out = float(0).toVar()
-      const sq = gLean.dot(gLean).toVar()
-      If(sq.greaterThan(1e-6), () => { out.assign(sq.sqrt().mul(0.42)) })
-      return out
-    })()
-    const grassPos = vec3(gOrig.x.add(rx).add(sway).add(gLean.x), gOrig.y.add(ly).sub(gDrop), gOrig.z.add(rz).add(swayZ).add(gLean.y))
-    grassMat.positionNode = grassPos
-    const gnAttr = attribute('normal', 'vec3')
-    const gNrx = gnAttr.x.mul(cy).sub(gnAttr.z.mul(sy))
-    const gNrz = gnAttr.x.mul(sy).add(gnAttr.z.mul(cy))
-    // Keep yaw trig and view-matrix rotation in the vertex stage; fragment only normalizes.
-    // The lowest hand-width of a tuft belongs to the bed (scaled to FLORA_BAND so fragment shares bedShareNode).
     const GRASS_BAND = 0.14
-    grassMat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(gNrx, gnAttr.y, gNrz), bedUp, bedShareNode(ly, GRASS_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vFloraNormal'))
-    const grassOwn = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vFloraCol')
-    const grassBed = bedAt(grassOwn, ly, GRASS_BAND, vec3(gOrig.x, gOrig.y, gOrig.z), 'vFloraBed', ly.mul(FLORA_BAND / GRASS_BAND))
-    const grassShare = bedShareNode(grassBed.w, FLORA_BAND).toVar()
-    grassMat.colorNode = mix(grassOwn, grassBed.xyz, grassShare)
-    grassMat.roughnessNode = mix(grassParamsU.w, float(BED_ROUGHNESS), grassShare)
-    // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
-    // tufts, glinting as the blade swings. Driving through a meadow lights every tip near the wake.
-    // Pass gSpin.y in carried.y and evaluate bioSwell inside buildFloraEmissive so the vertex
-    // stage never touches bioPulseNode, keeping renderStruct uniform order identical to kelp/seaweed/plume.
-    const grassCarried = vec3(
-      swayAngle.mul(2).add(gSurf.y.mul(2.3)),
-      gSpin.y,
-      wakeStir(vec3(gOrig.x, gOrig.y, gOrig.z)),
-    ).toVarying('vFloraBio')
-    const grassGlowCol = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86)).toVarying('vFloraGlowCol')
-    const grassSurfV = vec4(gSurf.x, float(0), float(0), float(0)).toVarying('vFloraSurf')
-    grassMat.emissiveNode = buildFloraEmissive(grassGlowCol, grassSurfV, grassCarried, grassSpeciesGlowU)
-    grassMat.name = 'seabed-grass'
-    applyCurve(grassMat)
-    this.grassMat = grassMat
-
     const createFloraMaterial = (
       swaySpeed: number,
       swayAmp: number,
       waveTravel: number,
       roughness: number,
+      metalness: number,
       speciesGlowU: N,
       /** Kelp only: let a plant be drawn through a share of a screen pattern while it changes form. */
       fades = false,
-      /** Kelp only: the full form grows out of the plain one by distance (water.kelpMorph, kelpMorph above). */
-      morphs = false,
     ) => {
       const mat = new THREE.MeshStandardNodeMaterial({
-        vertexColors: false, roughness, metalness: 0.04, side: THREE.DoubleSide,
+        vertexColors: false, roughness, metalness, side: THREE.DoubleSide,
       })
-      // Keep species-varying constants in uniforms so non-morphing flora (seaweed & plumes)
-      // generate identical WGSL and share a single WebGPU shader module and pipeline.
+      // Unify all 4 seabed flora materials (grass, kelp, seaweed, plume) onto identical vertex and
+      // fragment WGSL and interleaved vertex buffer layout so renderPipelineCache compiles ONE
+      // GPURenderPipeline instead of three separate ~116 KB PowerVR pipelines.
       const floraParamsU = uniform(new THREE.Vector4(swaySpeed, swayAmp, waveTravel, roughness))
-      const fOrig = attribute('floraOrigin', 'vec4') // x, y, z, height
+      const fOrig = attribute('floraOrigin', 'vec4') // x, y, z, height (scale for grass)
       const fSpin = attribute('floraSpin', 'vec4')   // yaw, phase, xzScale, share drawn while changing form (kelp)
-      const fSurf = attribute('floraSurf', 'vec4')   // see FLORA_SURF
+      const fSurf = attribute('floraSurf', 'vec4')   // see FLORA_SURF (grass uses .x, .y)
+      const isGrass = speciesGlowU.z.greaterThan(0.5)
+      const hasMorph = speciesGlowU.w.greaterThan(0.5)
       const cyF = cos(fSpin.x).toVar(), syF = sin(fSpin.x).toVar()
       // How much of the way to the plain form this plant is: 1 at the detail distance and
-      // beyond, 0 once the camera is the morph band nearer. Decided once a plant, from its
-      // middle, exactly as `sortDetail` measures it, so a plant changes form when it is wholly
-      // plain in shape. Torus-wrapping fOrig against cameraPosition matches each patch's
-      // integer worldSize wrap without pulling modelWorldMatrix ahead of floraParamsU in the
-      // object uniform buffer, so kelp shares its 82 KB fragment shader with seaweed and plumes.
-      const toPlain: N = morphs ? Fn(() => {
+      // beyond, 0 once the camera is the morph band nearer. Uniform-guarded by hasMorph so
+      // non-morphing species skip distance and morph delta work in 1 clock cycle.
+      const toPlain: N = Fn(() => {
         const w = float(0).toVar()
-        If(kelpMorphU.z.greaterThan(0.5), () => {
+        If(hasMorph.and(kelpMorphU.z.greaterThan(0.5)), () => {
           const rawDx = fOrig.x.sub(cameraPosition.x).toVar()
           const rawDz = fOrig.z.sub(cameraPosition.z).toVar()
           const dx = rawDx.sub(floor(rawDx.mul(invWorldSizeU).add(0.5)).mul(worldSizeU))
@@ -2147,14 +2091,14 @@ export class SeabedLife implements System {
           })
         })
         return w
-      })().toVar() : float(0)
-      const local: N = morphs ? Fn(() => {
+      })().toVar()
+      const local: N = Fn(() => {
         const out = vec3(positionLocal).toVar()
         If(toPlain.greaterThan(0.001), () => {
           out.addAssign(attribute('floraMorphPos', 'vec3').mul(toPlain))
         })
         return out
-      })().toVar() : positionLocal
+      })().toVar()
       const sx = local.x.mul(fSpin.z).toVar()
       const syL = local.y.mul(fOrig.w).toVar()
       const sz = local.z.mul(fSpin.z).toVar()
@@ -2162,92 +2106,98 @@ export class SeabedLife implements System {
       const rzF = sx.mul(syF).add(sz.mul(cyF))
 
       const u = fSurf.x.clamp(0.0, 1.0).toVar()
-      const phase = time.mul(floraParamsU.x).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(floraParamsU.z)).add(fSurf.y).toVar()
+      const phase = select(
+        isGrass,
+        time.mul(floraParamsU.x).add(fSpin.y).add(syL.mul(floraParamsU.z)).add(fSurf.y),
+        time.mul(floraParamsU.x).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(floraParamsU.z)).add(fSurf.y),
+      ).toVar()
       // Skip sin/cos sway on holdfast/root vertices where u == 0.
       const floraSway = Fn(() => {
         const out = vec2(0).toVar()
         const uv = float(u).toVar()
         If(uv.greaterThan(0.001), () => {
-          const amp = fOrig.w.mul(floraParamsU.y).add(fSpin.z.mul(0.16)).mul(uv.mul(uv))
-          out.assign(vec2(sin(phase), cos(phase.mul(0.76).add(1.3)).mul(0.68)).mul(amp))
+          If(isGrass, () => {
+            const amp = uv.mul(uv).mul(fOrig.w)
+            out.assign(vec2(sin(phase).mul(floraParamsU.y), cos(phase.mul(0.73).add(1.1)).mul(0.14)).mul(amp))
+          }).Else(() => {
+            const amp = fOrig.w.mul(floraParamsU.y).add(fSpin.z.mul(0.16)).mul(uv.mul(uv))
+            out.assign(vec2(sin(phase), cos(phase.mul(0.76).add(1.3)).mul(0.68)).mul(amp))
+          })
         })
         return out
       })().toVar()
       const swayX = floraSway.x
       const swayZ = floraSway.y
 
-      // A vehicle close by parts the plant away from itself. Linear up the plant, and further
-      // for a taller one, so a towering frond visibly bows too (2.1 m at the tip of a 4.4 m plant).
-      // With flexible shafts (issue 417, seaShaft.ts shaftBend and shaftPush) the plant curves
-      // aside at the height the vehicle is at: upright where it leaves the bed, out to the full
-      // push at the touch, and trailing a little back above it. Behind a uniform: no shader is
-      // built when the setting changes.
-      const leanShape: N = Fn(() => {
-        const shape = u.mul(fOrig.w.mul(0.16).add(1.4)).toVar()
-        If(shaftBendU.greaterThan(0.5), () => {
-          const touch = clamp(vehiclePosU.y.sub(fOrig.y).div(max(fOrig.w, 0.01)), SHAFT_TOUCH_LEAST, 1).toVar()
-          const below = clamp(u.div(touch), 0, 1).toVar()
-          const above = clamp(u.sub(touch).div(max(float(1).sub(touch), 1e-4)), 0, 1).toVar()
-          const curve = below.mul(below).mul(float(3).sub(below.mul(2))).mul(float(1).sub(above.mul(above).mul(float(3).sub(above.mul(2))).mul(1 - SHAFT_TIP_KEEPS)))
-          shape.assign(curve.mul(fOrig.w.mul(0.16).add(1.4)).mul(touch.mul(0.45).add(0.55)))
+      // A vehicle close by parts the plant or lays seagrass over away from itself.
+      const disp = Fn(() => {
+        const out = vec3(0).toVar()
+        If(isGrass, () => {
+          const gHeight = fOrig.w.mul(1.1).toVar()
+          const gLean = leanAway(vec3(fOrig.x, fOrig.y, fOrig.z), gHeight, u).mul(u).mul(gHeight).mul(0.62).toVar()
+          const gDrop = float(0).toVar()
+          const sq = gLean.dot(gLean).toVar()
+          If(sq.greaterThan(1e-6), () => { gDrop.assign(sq.sqrt().mul(0.42)) })
+          out.assign(vec3(swayX.add(gLean.x), gDrop, swayZ.add(gLean.y)))
+        }).Else(() => {
+          const shape = u.mul(fOrig.w.mul(0.16).add(1.4)).toVar()
+          If(shaftBendU.greaterThan(0.5), () => {
+            const touch = clamp(vehiclePosU.y.sub(fOrig.y).div(max(fOrig.w, 0.01)), SHAFT_TOUCH_LEAST, 1).toVar()
+            const below = clamp(u.div(touch), 0, 1).toVar()
+            const above = clamp(u.sub(touch).div(max(float(1).sub(touch), 1e-4)), 0, 1).toVar()
+            const curve = below.mul(below).mul(float(3).sub(below.mul(2))).mul(float(1).sub(above.mul(above).mul(float(3).sub(above.mul(2))).mul(1 - SHAFT_TIP_KEEPS)))
+            shape.assign(curve.mul(fOrig.w.mul(0.16).add(1.4)).mul(touch.mul(0.45).add(0.55)))
+          })
+          const lean = leanAway(fOrig, fOrig.w, u).mul(shape).toVar()
+          const totX = swayX.add(lean.x).toVar()
+          const totZ = swayZ.add(lean.y).toVar()
+          const d = float(0).toVar()
+          const totSq = totX.mul(totX).add(totZ.mul(totZ)).toVar()
+          If(totSq.greaterThan(1e-6), () => {
+            d.assign(min(fOrig.w.mul(0.16), totSq.div(fOrig.w.mul(2.4).add(0.8))))
+          })
+          out.assign(vec3(totX, d, totZ))
         })
-        return shape
-      })()
-      const lean = leanAway(fOrig, fOrig.w, u).mul(leanShape).toVar()
+        return out
+      })().toVar()
 
-      const totX = swayX.add(lean.x).toVar()
-      const totZ = swayZ.add(lean.y).toVar()
-      const dropY = Fn(() => {
-        const d = float(0).toVar()
-        const totSq = totX.mul(totX).add(totZ.mul(totZ)).toVar()
-        If(totSq.greaterThan(1e-6), () => {
-          d.assign(min(fOrig.w.mul(0.16), totSq.div(fOrig.w.mul(2.4).add(0.8))))
-        })
-        return d
-      })()
-
-      const floraPos = vec3(fOrig.x.add(rxF).add(totX), fOrig.y.add(syL).sub(dropY), fOrig.z.add(rzF).add(totZ))
+      const floraPos = vec3(fOrig.x.add(rxF).add(disp.x), fOrig.y.add(syL).sub(disp.y), fOrig.z.add(rzF).add(disp.z))
       mat.positionNode = floraPos
-      const fnAttr: N = morphs ? Fn(() => {
+      const fnAttr: N = Fn(() => {
         const out = vec3(attribute('normal', 'vec3')).toVar()
         If(toPlain.greaterThan(0.001), () => {
           out.addAssign(attribute('floraMorphNor', 'vec3').mul(toPlain))
         })
         return out
-      })().toVar() : attribute('normal', 'vec3')
+      })().toVar()
       const fnrx = fnAttr.x.mul(cyF).sub(fnAttr.z.mul(syF))
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
-      // A holdfast, and the first 30 cm of what grows from it, belongs to the bed.
-      mat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(syL, FLORA_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vFloraNormal'))
-      const painted: N = morphs ? Fn(() => {
+      // Scale seagrass height by FLORA_BAND / GRASS_BAND so fragment shares one bedShareNode(w, FLORA_BAND).
+      const bedHeight = select(isGrass, syL.mul(FLORA_BAND / GRASS_BAND), syL)
+      mat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(bedHeight, FLORA_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vFloraNormal'))
+      const painted: N = Fn(() => {
         const out = vec3(attribute('color', 'vec3')).toVar()
         If(toPlain.greaterThan(0.001), () => {
           out.addAssign(attribute('floraMorphCol', 'vec3').mul(toPlain))
         })
         return out
-      })() : attribute('color', 'vec3')
+      })()
       const floraOwn = painted.mul(attribute('floraTint', 'vec3')).toVarying('vFloraCol')
-      const floraBed = bedAt(floraOwn, syL, FLORA_BAND, vec3(fOrig.x, fOrig.y, fOrig.z), 'vFloraBed')
+      const floraBed = bedAt(floraOwn, bedHeight, FLORA_BAND, vec3(fOrig.x, fOrig.y, fOrig.z), 'vFloraBed')
       const floraShare = bedShareNode(floraBed.w, FLORA_BAND).toVar()
       mat.colorNode = mix(floraOwn, floraBed.xyz, floraShare)
       mat.roughnessNode = mix(floraParamsU.w, float(BED_ROUGHNESS), floraShare)
-      // What the glow needs of the instance goes to the pixel as one varying of three floats,
-      // not a varying for each instance attribute the pixel would otherwise read.
-      const carried = vec3(phase, fSpin.y, wakeStir(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
+      // What the glow needs of the instance goes to the pixel as one varying of three floats.
+      const wakeAt = select(isGrass, vec3(fOrig.x, fOrig.y, fOrig.z), vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))
+      const swayCarry = select(isGrass, phase.mul(2).add(fSurf.y.mul(2.3)), phase)
+      const carried = vec3(swayCarry, fSpin.y, wakeStir(wakeAt)).toVarying('vFloraBio')
       const floraGlowCol = attribute('floraGlow', 'vec3').toVarying('vFloraGlowCol')
       const floraSurfV = fSurf.toVarying('vFloraSurf')
       mat.emissiveNode = buildFloraEmissive(floraGlowCol, floraSurfV, carried, speciesGlowU)
       if (fades) {
-        // A plant changing form (`sortDetail`) is in both of its meshes at once. `floraSpin.w`
-        // says how much of each is drawn: 0 all of it; a positive share hides that much of
-        // the plain form; a negative one shows only that much of the full form. Both read
-        // one fixed pattern on the screen (interleaved gradient noise) and take opposite
-        // sides of it, so every pixel is drawn by exactly one form. The pattern does not
-        // move with time, so it does not crawl under the night's temporal upscaling. The
-        // material stays opaque: pixels are dropped by the alpha test, never blended.
         // Keep alphaTest = 0 and opacityNode = null whenever water.kelpFade is off so GPUs
-        // keep full hardware Early-Z across overlapping kelp fronds.
+        // keep full hardware Early-Z and kelp shares the unified flora GPURenderPipeline.
         const share = fSpin.w.toVarying('vFloraFade')
         this.kelpFadeOpacity = Fn(() => {
           const out = float(1).toVar()
@@ -2268,17 +2218,20 @@ export class SeabedLife implements System {
       return mat
     }
 
-    // Kelp: a midrib with nodes, and float pods that glint as the fronds swing.
-    const kelpNodeU = uniform(new THREE.Vector3(5, 0, 0))
-    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, kelpNodeU, true, true)
+    // Seagrass: tip-droplet bioluminescence and meadow wave sway.
+    const grassGlowU = uniform(new THREE.Vector4(0, 0, 1, 0))
+    this.grassMat = createFloraMaterial(1.45, 0.28, 1.8, 0.72, 0.02, grassGlowU)
+    // Kelp: a midrib with nodes, float pods that glint as the fronds swing, and distance morph.
+    const kelpNodeU = uniform(new THREE.Vector4(5, 0, 0, 1))
+    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, 0.04, kelpNodeU, true)
     // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
-    const seaweedGlowU = uniform(new THREE.Vector3(4, 0, 0))
-    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, seaweedGlowU)
+    const seaweedGlowU = uniform(new THREE.Vector4(4, 0, 0, 0))
+    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, 0.04, seaweedGlowU)
     // Plumes: the pearls answer the pulse that climbs the stalk, one after another.
-    const lanternGlowU = uniform(new THREE.Vector3(6, 1, 0))
-    this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, lanternGlowU)
+    const lanternGlowU = uniform(new THREE.Vector4(6, 1, 0, 0))
+    this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, 0.04, lanternGlowU)
 
-    this.kelpMat.name = 'seabed-kelp'; this.seaweedMat.name = 'seabed-seaweed'; this.lanternMat.name = 'seabed-plume'
+    this.grassMat.name = 'seabed-grass'; this.kelpMat.name = 'seabed-kelp'; this.seaweedMat.name = 'seabed-seaweed'; this.lanternMat.name = 'seabed-plume'
 
     // Fish. A school swims a loop that is its own shape: every fish follows it at the school's
     // pace, surging and easing a little in its own time, and faces exactly where it is going
@@ -2469,27 +2422,18 @@ export class SeabedLife implements System {
       /** One mesh of these plants in the shape `shape`, reading its per-plant values from `plants`. */
       const meshOf = (shape: IndexedBase, plants: PlantArrays, meshName: string, count: number): THREE.Mesh => {
         const geom = new THREE.InstancedBufferGeometry()
-        const morph = (shape as Partial<KelpForm>).morph
-        if (morph) {
-          // Kelp carries its way to the plain form: three more values a vertex. With the four
-          // per-plant buffers that would be eleven vertex buffers and WebGPU allows eight, so
-          // a kelp vertex's seven values share one buffer; and every patch of a form shares
-          // that one buffer (`kelpBuffer`).
-          const buffer = this.kelpBuffer(shape as KelpForm)
-          const part = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(buffer, size, offset)
-          geom.setAttribute('position', part(3, 0))
-          geom.setAttribute('normal', part(3, 3))
-          geom.setAttribute('color', part(3, 6))
-          geom.setAttribute('floraSurf', part(FLORA_SURF, 9))
-          geom.setAttribute('floraMorphPos', part(3, 13))
-          geom.setAttribute('floraMorphNor', part(3, 16))
-          geom.setAttribute('floraMorphCol', part(3, 19))
-        } else {
-          geom.setAttribute('position', new THREE.BufferAttribute(shape.pos, 3))
-          geom.setAttribute('normal', new THREE.BufferAttribute(shape.nor, 3))
-          geom.setAttribute('color', new THREE.BufferAttribute(shape.col, 3))
-          geom.setAttribute('floraSurf', new THREE.BufferAttribute(shape.surf, FLORA_SURF))
-        }
+        // Share one interleaved 22-float static vertex buffer per base shape across all 4 seabed
+        // flora species (grass, kelp, seaweed, plume) so every patch uses the exact same vertex
+        // buffer layout and shares one compiled GPURenderPipeline.
+        const buffer = this.floraBuffer(shape)
+        const part = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(buffer, size, offset)
+        geom.setAttribute('position', part(3, 0))
+        geom.setAttribute('normal', part(3, 3))
+        geom.setAttribute('color', part(3, 6))
+        geom.setAttribute('floraSurf', part(FLORA_SURF, 9))
+        geom.setAttribute('floraMorphPos', part(3, 13))
+        geom.setAttribute('floraMorphNor', part(3, 16))
+        geom.setAttribute('floraMorphCol', part(3, 19))
         geom.instanceCount = count
         const oAttr = new THREE.InstancedBufferAttribute(plants.origins, 4)
         const sAttr = new THREE.InstancedBufferAttribute(plants.spins, 4)
@@ -2624,21 +2568,27 @@ export class SeabedLife implements System {
       this.group.add(mesh)
     }
 
-    // 2. Seagrass meadows (InstancedBufferGeometry)
+    // 2. Seagrass meadows (InstancedBufferGeometry sharing the unified flora interleaved layout)
     const grassBuckets: SeabedGrassItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (const g of layout.grass) grassBuckets[patchIdx(g.x, g.z)].push(g)
+    const grassBuf = this.floraBuffer(this.grassBase)
     for (const list of grassBuckets) {
       if (!list.length) continue
       const geom = new THREE.InstancedBufferGeometry()
-      geom.setAttribute('position', new THREE.BufferAttribute(this.grassBase.pos, 3))
-      geom.setAttribute('normal', new THREE.BufferAttribute(this.grassBase.nor, 3))
-      geom.setAttribute('color', new THREE.BufferAttribute(this.grassBase.col, 3))
-      geom.setAttribute('surf', new THREE.BufferAttribute(this.grassBase.surf, 2))
+      const part = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(grassBuf, size, offset)
+      geom.setAttribute('position', part(3, 0))
+      geom.setAttribute('normal', part(3, 3))
+      geom.setAttribute('color', part(3, 6))
+      geom.setAttribute('floraSurf', part(FLORA_SURF, 9))
+      geom.setAttribute('floraMorphPos', part(3, 13))
+      geom.setAttribute('floraMorphNor', part(3, 16))
+      geom.setAttribute('floraMorphCol', part(3, 19))
       geom.instanceCount = list.length
 
       const origins = new Float32Array(list.length * 4)
-      const spins = new Float32Array(list.length * 2)
+      const spins = new Float32Array(list.length * 4)
       const tints = new Float32Array(list.length * 3)
+      const glows = new Float32Array(list.length * 3)
       const box = new THREE.Box3()
       let maxY = -Infinity
       list.forEach((g, idx) => {
@@ -2646,18 +2596,24 @@ export class SeabedLife implements System {
         origins[idx * 4 + 1] = g.y
         origins[idx * 4 + 2] = g.z
         origins[idx * 4 + 3] = g.scale
-        spins[idx * 2] = g.yaw
-        spins[idx * 2 + 1] = g.phase
+        spins[idx * 4] = g.yaw
+        spins[idx * 4 + 1] = g.phase
+        spins[idx * 4 + 2] = g.scale
+        spins[idx * 4 + 3] = 0
         tints[idx * 3] = g.r
         tints[idx * 3 + 1] = g.g
         tints[idx * 3 + 2] = g.b
+        glows[idx * 3] = g.r * 0.28
+        glows[idx * 3 + 1] = g.g * 0.92
+        glows[idx * 3 + 2] = g.b * 0.86
         box.expandByPoint(p.set(g.x, g.y, g.z))
         if (g.y + g.scale > maxY) maxY = g.y + g.scale
       })
       box.expandByScalar(12)
-      geom.setAttribute('grassOrigin', new THREE.InstancedBufferAttribute(origins, 4))
-      geom.setAttribute('grassSpin', new THREE.InstancedBufferAttribute(spins, 2))
-      geom.setAttribute('grassTint', new THREE.InstancedBufferAttribute(tints, 3))
+      geom.setAttribute('floraOrigin', new THREE.InstancedBufferAttribute(origins, 4))
+      geom.setAttribute('floraSpin', new THREE.InstancedBufferAttribute(spins, 4))
+      geom.setAttribute('floraTint', new THREE.InstancedBufferAttribute(tints, 3))
+      geom.setAttribute('floraGlow', new THREE.InstancedBufferAttribute(glows, 3))
       geom.boundingBox = box
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       geom.boundingSphere = sphere
