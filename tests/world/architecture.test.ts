@@ -8,6 +8,7 @@ import {
   worldArchitecture,
 } from '../../src/world/terrain/architectureLayout'
 import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
+import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
@@ -125,9 +126,10 @@ describe('procedural secondary monolith architecture and ramps', () => {
           }
           for (let i = 1; i < p.length; i += 3) if (p[i] < minSolidY) minSolidY = p[i]
           expect(against, where).toBe(0)
-          expect(s.colliders.length, where).toBeGreaterThan(2)
-          for (const c of s.colliders) {
-            expect([...c.p, ...c.h, ...(c.q ?? [0, 0, 0, 1])].every(Number.isFinite), where).toBe(true)
+          const allCols = [...s.colliders, ...s.fitted]
+          expect(allCols.length, where).toBeGreaterThan(2)
+          for (const c of allCols) {
+            expect([...c.p, ...c.h, ...(c.q ?? [0, 0, 0, 1]), ...(c.points ?? [])].every(Number.isFinite), where).toBe(true)
             expect(c.h[0], where).toBeGreaterThan(0)
             expect(c.h[1], where).toBeGreaterThan(0)
             if (c.kind === 'box') expect(c.h[2], where).toBeGreaterThan(0)
@@ -143,17 +145,13 @@ describe('procedural secondary monolith architecture and ramps', () => {
 
   it('gives launch-ramps a flush monotonic climbable collider profile and chevron-arcades an open lane in Rapier', () => {
     // 1. Real Rapier raycasts along launch-ramp deck: smooth buried toe, zero step discontinuities, apex >= 7.5 m.
-    const launch = buildArchitectureShape({
+    const launchSite: ArchitecturePlacement = {
       x: 0, y: 0, z: 0, dirX: 0, dirZ: 1, kind: 'launch-ramp', look: 6, radius: 20, scale: 1, seed: 777,
-    }, () => 0)
+    }
+    const launch = buildArchitectureShape(launchSite, () => 0)
     const world1 = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    for (const c of launch.colliders) {
-      const desc = (c.kind === 'cyl'
-        ? RAPIER.ColliderDesc.cylinder(c.h[1], c.h[0])
-        : RAPIER.ColliderDesc.cuboid(c.h[0], c.h[1], c.h[2])
-      ).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setTranslation(c.p[0], c.p[1], c.p[2])
-      if (c.q) desc.setRotation({ x: c.q[0], y: c.q[1], z: c.q[2], w: c.q[3] })
-      world1.createCollider(desc)
+    for (const c of [...launch.colliders, ...launch.fitted]) {
+      world1.createCollider(monumentColliderDesc(c, launchSite, 0).desc)
     }
     world1.step()
 
@@ -175,17 +173,14 @@ describe('procedural secondary monolith architecture and ramps', () => {
     world1.free()
 
     // 2. Real Rapier horizontal rays through chevron-arcade: clear drive-through center lane, solid pier ribs.
-    const arcade = buildArchitectureShape({
+    const arcadeSite: ArchitecturePlacement = {
       x: 0, y: 0, z: 0, dirX: 0, dirZ: 1, kind: 'chevron-arcade', look: 5, radius: 24, scale: 1, seed: 303,
-    }, () => 0)
+    }
+    const arcade = buildArchitectureShape(arcadeSite, () => 0)
     const world2 = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    for (const c of arcade.colliders) {
-      const desc = (c.kind === 'cyl'
-        ? RAPIER.ColliderDesc.cylinder(c.h[1], c.h[0])
-        : RAPIER.ColliderDesc.cuboid(c.h[0], c.h[1], c.h[2])
-      ).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setTranslation(c.p[0], c.p[1], c.p[2])
-      if (c.q) desc.setRotation({ x: c.q[0], y: c.q[1], z: c.q[2], w: c.q[3] })
-      world2.createCollider(desc)
+    const arcadeStoneCols = [...arcade.colliders, ...arcade.fitted.filter(c => c.kind !== 'mesh')]
+    for (const c of [...arcade.colliders, ...arcade.fitted]) {
+      world2.createCollider(monumentColliderDesc(c, arcadeSite, 0).desc)
     }
     world2.step()
 
@@ -195,8 +190,21 @@ describe('procedural secondary monolith architecture and ramps', () => {
         expect(throughHit, `clear lane at x=${laneX}, y=${laneY}`).toBeNull()
       }
     }
-    // Check that side piers actually block colliders at the pier belt.
-    const pierColliderX = Math.max(...arcade.colliders.map(c => Math.abs(c.p[0])))
+    // Check that side piers actually block colliders at the pier belt (y = 2.0).
+    let pierSumX = 0, pierVerts = 0
+    for (const c of arcadeStoneCols) {
+      if (!c.points) continue
+      let maxY = -Infinity
+      for (let i = 1; i < c.points.length; i += 3) if (c.points[i] > maxY) maxY = c.points[i]
+      if (maxY < 5) continue
+      for (let i = 0; i < c.points.length; i += 3) {
+        if (c.points[i] > 0 && Math.abs(c.points[i + 1] - 2.0) < 3.0) {
+          pierSumX += c.points[i]
+          pierVerts++
+        }
+      }
+    }
+    const pierColliderX = pierVerts > 0 ? pierSumX / pierVerts : 8.0
     const pierHit = world2.castRay(new RAPIER.Ray({ x: pierColliderX, y: 2.0, z: -30 }, { x: 0, y: 0, z: 1 }), 60, true)
     expect(pierHit, `solid pier collider at x=${pierColliderX.toFixed(1)}`).not.toBeNull()
     world2.free()

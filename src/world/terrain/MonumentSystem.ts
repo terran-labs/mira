@@ -370,7 +370,7 @@ export function monumentColliderDesc(
   const [hx, hy, hz] = spec.h
   const s = origin.scale
   let desc: RAPIER.ColliderDesc
-  if (spec.kind === 'mesh' && spec.points && spec.indices) {
+  if ((spec.kind === 'mesh' || spec.kind === 'trimesh') && spec.points && spec.indices) {
     const pts = new Float32Array(spec.points.length)
     for (let i = 0; i < pts.length; i++) pts[i] = spec.points[i] * s
     // Smooths contacts across the triangles' shared edges so wheels do not catch on them.
