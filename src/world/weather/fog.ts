@@ -284,6 +284,14 @@ export const weatherFogNode = Fn(([color, factor]: [N, N]) => vec4(mix((output a
  *   const haze = L.hazeFactor.mul(easedShare)         // the surface's own curve
  *   mix(mix(output.rgb, L.hazeColor, haze), L.bankColor, L.bankFactor)
  */
+export interface FogLayerValues {
+  hazeColor: N
+  hazeFactor: N
+  bankColor: N
+  bankFactor: N
+  hasBanks: boolean
+}
+
 export interface FogLayers {
   color: N; factor: N; hazeColor: N; hazeFactor: N; bankColor: N; bankFactor: N
   /**
@@ -291,6 +299,12 @@ export interface FogLayers {
    * and banks once per fragment instead of re-emitting them across separate color/factor graphs.
    */
   apply?: (rgb: N) => N
+  /**
+   * Single-scope evaluator for height haze, aerial scattering, and fog banks.
+   * Call inside an existing `Fn()` scope so `hazeCurve` and `Underwater` share one evaluation
+   * instead of re-emitting air fog and fog bank texture fetches multiple times.
+   */
+  evalInScope?: () => FogLayerValues
   /**
    * The fog banks' optical depth along a sight line that ends on nothing (the sky's), by the
    * same sums as a surface's, and the sea level they stand on. Absent with no banks.
@@ -423,6 +437,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const planetary = live(0, () => atmoLive.on)
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)
+  let evalBankDepth: ((len: N) => N) | null = null
   let openBankDepth: ((ray: BankRay) => N) | undefined
 
   // Fog banks (fogMap.ts): sampled where the sight line ends and, at full detail, half way
@@ -517,7 +532,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
       return out
     })
-    tauBank = bankDepthFor()(L).toVar()
+    const surfaceBankDepth = bankDepthFor()
+    evalBankDepth = (len: N) => surfaceBankDepth(len)
+    tauBank = surfaceBankDepth(L).toVar()
     openBankDepth = (ray: BankRay) => bankDepthFor(ray)(ray.L)
   }
 
@@ -641,9 +658,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     })() as N
     : fogged
 
-  // Single-scope fog application used by weatherFog(): computes fogDir, aerialPointsFn, and
-  // aerialThroughFn once per fragment instead of duplicating them across color and factor trees.
-  const apply = (rgb: N): N => Fn(() => {
+  // Single-scope fog layer evaluator used by both `weatherFog` (`apply`) and `surface.ts` (`hazeCurve`):
+  // computes fogDir, aerialPointsFn, aerialThroughFn, and fog banks once per fragment instead of
+  // duplicating them across separate color/factor or above/underwater fog trees.
+  const evalInScope = (): FogLayerValues => {
     const lenSq = max(dot(positionView, positionView), 1e-8).toVar() as N
     const invL = inverseSqrt(lenSq).toVar() as N
     const distL = lenSq.mul(invL).toVar() as N
@@ -686,25 +704,27 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
     }
     if (!banks) {
-      return mix(rgb, fCol, hFac)
+      return { hazeColor: fCol, hazeFactor: hFac, bankColor: fCol, bankFactor: float(0), hasBanks: false }
     }
     const tB = float(1).toVar() as N
-    const tb = float(tauBank as N).toVar() as N
+    const tb = evalBankDepth!(distL).toVar() as N
     If(tb.greaterThan(0.0001), () => { tB.assign(exp(tb.negate())) })
     const bFac = float(1).sub(tB).toVar() as N
-    const totFac = vec3(1, 1, 1).sub(tA.mul(tB)).toVar() as N
-    const outCol = vec3(fCol).toVar() as N
-    If(bFac.greaterThan(0.0001), () => {
-      const bCol = bankColorIsUniform
-        ? bankColor
-        : mix(vec3(dot(fCol, vec3(0.2126, 0.7152, 0.0722))), fCol, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow)
-      outCol.assign(fCol.mul(hFac).mul(tB).add(bCol.mul(bFac)).div(max(totFac, vec3(1e-4))))
-    })
-    return mix(rgb, outCol, totFac)
+    const bCol = bankColorIsUniform
+      ? bankColor
+      : mix(vec3(dot(fCol, vec3(0.2126, 0.7152, 0.0722))), fCol, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow)
+    return { hazeColor: fCol, hazeFactor: hFac, bankColor: bCol, bankFactor: bFac, hasBanks: true }
+  }
+
+  const apply = (rgb: N): N => Fn(() => {
+    const L = evalInScope()
+    const hazed = mix(rgb, L.hazeColor, L.hazeFactor)
+    if (!L.hasBanks) return hazed
+    return mix(hazed, L.bankColor, L.bankFactor)
   })()
 
   return {
-    color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor, apply,
+    color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor, apply, evalInScope,
     openBank: banks && openBankDepth ? { depth: openBankDepth, sea, input: banks } : undefined,
     fxFog: { color: sun?.fxColor ?? color, density, uniformDensity },
   }

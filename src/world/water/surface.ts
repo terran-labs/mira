@@ -41,8 +41,8 @@ import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius, horizonMeltWidth } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
-import { airFogOf, waterSurfaceMaterials } from './underwater'
-import { mediumHere, undersideHaze, waterlineProbe } from './drawnSurface'
+import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
+import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn } from './refraction'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook } from '../../../shared/previewParams'
@@ -362,31 +362,22 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
   const m = material as unknown as { setupFog: FogSetup }
   const base = Object.getPrototypeOf(material).setupFog as FogSetup
   m.setupFog = function waterFog(builder, output) {
-    const fogged = base.call(this, builder, output)
-    if (!builder.fogNode) return fogged
+    if (!builder.fogNode) return base.call(this, builder, output)
     const viewDist = precomputedViewDist ?? positionView.length()
     const share = mix(float(WATER_HAZE.near), float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from)))
     // The medium this pixel is seen from (drawnSurface.ts): per pixel at the sea's surface.
     const inWater = mediumHere(cameraInWaterNode, 1)
     const keep = float(1).sub(share).mul(float(1).sub(inWater))
     const layers = fogLayersOf(airFogOf(builder.fogNode))
-    if (!layers) return mix(fogged as THREE.Node<'vec4'>, output as THREE.Node<'vec4'>, keep)
-    // The weather fog in its two layers: the height haze on the water's curve as above, and fog
-    // banks in full, so a bank lying on the sea shows on the sea. The scene fog runs first: an
-    // underwater fog node writes the colour seen through the water column into `output`, which
-    // the air fog then fogs. With no banks (bankFactor 0) this is the line above exactly; in
-    // the water it is the scene fog as before.
-    const whole = vec4(0).toVar()
-    whole.assign(fogged as THREE.Node<'vec4'>)
+    if (!layers) {
+      const fogged = base.call(this, builder, output)
+      return mix(fogged as THREE.Node<'vec4'>, output as THREE.Node<'vec4'>, keep)
+    }
     const plain = output as THREE.Node<'vec4'>
-    const hazed = mix(fogInput.rgb, layers.hazeColor as THREE.Node<'vec3'>, layers.hazeFactor as THREE.Node<'vec3'>)
-    const eased = mix(hazed, plain.rgb, keep)
     // A small world's tangent can be much closer than the haze's distance scale, so the sea melts into
     // the horizon's haze by its own geometry: over the last quarter of the way to its horizon, whatever
-    // the camera's height. (A fixed band of grazing angle, 0.18, took in most of the sea in view from a
-    // low camera on a small planet and painted it the horizon's colour: after sunrise, when that colour
-    // is bright and the water dark, the sea read as a window onto the horizon. Issue 414.)
-    const tangent = typeof sea === 'boolean'
+    // the camera's height.
+    const evalTangent = () => (typeof sea === 'boolean'
       ? (sea ? float(1).sub(smoothstep(0, horizonMeltWidth(positionWorld, cameraPosition), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
         .mul(hermite(viewDist, 12, 1 / 68)) : float(0))
       : Fn(() => {
@@ -396,8 +387,39 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
             .mul(hermite(viewDist, 12, 1 / 68)))
         })
         return out
+      })())
+    // Fast single-scope path: evaluates air fog + fog banks ONCE and shares them between the
+    // water's eased haze curve and the underwater overlay (saves ~35 KB WGSL and 2x fog work/px).
+    if (layers.evalInScope) {
+      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; bankColor: N; bankFactor: N; hasBanks: boolean }) => {
+        const hazed = mix(seenRgb, L.hazeColor, L.hazeFactor)
+        const eased = mix(hazed, plain.rgb, keep)
+        const horizon = mix(eased, L.hazeColor, evalTangent())
+        return L.hasBanks ? mix(horizon, L.bankColor, L.bankFactor) : horizon
+      }
+      const composer = waterFogComposerOf(builder.fogNode)
+      if (composer) {
+        return composer(plain, composeAbove, layers.evalInScope)
+      }
+      return Fn(() => {
+        const L = layers.evalInScope!()
+        const aboveV = vec4(composeAbove(plain.rgb, L), plain.a).toVar()
+        const res = vec4(aboveV).toVar()
+        const iw = inWater.toVar()
+        If(iw.greaterThan(0.001), () => {
+          const hz = mix(plain.rgb, L.hazeColor, L.hazeFactor)
+          const wholeRgb = L.hasBanks ? mix(hz, L.bankColor, L.bankFactor) : hz
+          res.assign(mix(aboveV, vec4(wholeRgb, plain.a), iw.mul(undersideHaze())))
+        })
+        return res
       })()
-    const horizon = mix(eased, layers.hazeColor as THREE.Node<'vec3'>, tangent)
+    }
+    const fogged = base.call(this, builder, output)
+    const whole = vec4(0).toVar()
+    whole.assign(fogged as THREE.Node<'vec4'>)
+    const hazed = mix(fogInput.rgb, layers.hazeColor as THREE.Node<'vec3'>, layers.hazeFactor as THREE.Node<'vec3'>)
+    const eased = mix(hazed, plain.rgb, keep)
+    const horizon = mix(eased, layers.hazeColor as THREE.Node<'vec3'>, evalTangent())
     const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
     // Seen from under the water near its surface, the underside's haze grows with the water the
     // sight line crosses (drawnSurface.ts undersideHaze), so it grades instead of reading as a stripe.
@@ -1037,25 +1059,6 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66)
   const capCrest = hermite(crestN, capParams.x, capParams.y)
   const mayCap = windCap.mul(capCrest).greaterThan(0.001)
-  // Guard foam breakup 3D Simplex noise so deep calm sea pixels, rivers, and underwater underside pixels skip it.
-  const breakup = Fn(() => {
-    const b = float(0.5).toVar()
-    If(uIsRiver.not().and(faceDirection.greaterThan(0)), () => {
-      const shallowCheck = depth.lessThan(shoreFade.add(0.1).max(select(uIsSea, float(3.5), float(0.1))))
-      const need = select(uIsSea, shallowCheck.or(nearShoreBand).or(mayCap), shallowCheck.or(nearShoreBand))
-      If(need, () => {
-        b.assign(mx_noise_float(vec3(p.x.mul(0.12).add(seaSeedOffset.x), p.z.mul(0.12).add(seaSeedOffset.y), seaDrift.mul(0.5))).mul(0.5).add(0.5))
-      })
-    })
-    return b
-  })().toVar()
-  const lap = Fn(() => {
-    const l = float(0).toVar()
-    If(uIsRiver.not().and(faceDirection.greaterThan(0)).and(depth.lessThan(shoreFade.add(0.05)).or(nearShoreBand)), () => {
-      l.assign(sin(seaFoamPhase.x.add(breakup.mul(9))))
-    })
-    return l
-  })().toVar()
   const stillShore = (lapping: THREE.Node<'float'>) => hermite(depth.add(lapping.mul(0.03).mul(hermite(depth, 0, 1 / 0.12))), 0, invShoreFade)
   // Unified shoreline, foam, whitecap, and river-breaking evaluator: uniform branches skip river
   // code on Ocean/Still and skip ocean foam/whitecap code on Rivers.
@@ -1105,6 +1108,21 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       })
       outRiverFade.assign(mix(hermite(depth, 0.02, 1 / 0.33), float(1), settle).mul(mix(hermite(edge, 0, 1 / RIVER_SKIRT), float(1), settle.mul(whole))).mul(thin))
     }).Else(() => {
+      // Compute breakup and lap ONCE inside this branch instead of re-emitting 3 copies of breakup noise.
+      const breakup = float(0.5).toVar()
+      const lap = float(0).toVar()
+      const isSea = uIsSea
+      const mayCapHere = mayCap.toVar()
+      If(faceDirection.greaterThan(0), () => {
+        const shallowLimit = shoreFade.add(0.1).max(select(isSea, float(3.5), float(0.1)))
+        const needBreakup = depth.lessThan(shallowLimit).or(nearShoreBand).or(isSea.and(mayCapHere))
+        If(needBreakup, () => {
+          breakup.assign(mx_noise_float(vec3(p.x.mul(0.12).add(seaSeedOffset.x), p.z.mul(0.12).add(seaSeedOffset.y), seaDrift.mul(0.5))).mul(0.5).add(0.5))
+        })
+        If(depth.lessThan(shoreFade.add(0.05)).or(nearShoreBand), () => {
+          lap.assign(sin(seaFoamPhase.x.add(breakup.mul(9))))
+        })
+      })
       outClear.assign(stillShore(lap))
       const half = shoreWidth.mul(0.5).toVar()
       const fromBand = abs(toShore.add(rx.mul(half.mul(0.3))).add(lap.mul(half.mul(0.5))).sub(shoreOffset)).toVar()
@@ -1112,9 +1130,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const lace = mx_noise_float(vec3(p.x.mul(1.3), p.z.mul(1.3), time.mul(0.3))).mul(0.5).add(0.5)
         const broken = hermite(lace.mul(0.7).add(breakup.mul(0.4)), 0.42, 1 / 0.38)
         const profile = invHermite(fromBand, 0, invShoreHalf).toVar()
-        outFoam.assign(profile.mul(profile).mul(broken).mul(shoreFoam).mul(select(uIsSea, float(1), float(0.8))))
+        outFoam.assign(profile.mul(profile).mul(broken).mul(shoreFoam).mul(select(isSea, float(1), float(0.8))))
       })
-      If(uIsSea, () => {
+      If(isSea, () => {
         const d = depth.toVar()
         If(faceDirection.greaterThan(0).and(d.lessThan(3.5)).and(d.greaterThan(0)).and(breakup.greaterThan(0.3)), () => {
           const spill = hermite(crestN, 0.35, 2.5)
@@ -1132,7 +1150,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             })
           })
         })
-        If(faceDirection.greaterThan(0).and(mayCap), () => {
+        If(faceDirection.greaterThan(0).and(mayCapHere), () => {
           const rough = hermite(ampTotal.mul(2), 0.45, 1 / 1.55).mul(windCap)
           const steepness = slopeSq.sqrt()
           const capBreakup = hermite(breakup, capParams.z, capParams.w)
@@ -1216,10 +1234,23 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     return out
   })().toVar()
   material.colorNode = Fn(() => {
-    // Anchor shared wave/foam/lighting vars at top-level flow before any faceDirection branch so
-    // colorNode, opacityNode, normalNode, roughnessNode, emissiveNode, and refractThrough reuse one
-    // evaluation instead of re-emitting swellSum/windDetail/farNoise inside each channel's If() block.
-    const anchor = upNormal.x.add(lost).add(crestN).add(foam).add(shoreClear).add(rx).add(farNoise.x).mul(0)
+    // Anchor shared wave/foam/grazing/lighting/lens-medium vars at top-level flow before any
+    // faceDirection branch so colorNode, opacityNode, normalNode, roughnessNode, emissiveNode,
+    // hazeCurve, and refractThrough reuse ONE evaluation instead of re-emitting them in every If().
+    const anchor = upNormal.x
+      .add(lost)
+      .add(crestN)
+      .add(foam)
+      .add(shoreClear)
+      .add(rx)
+      .add(farNoise.x)
+      .add(grazingHere)
+      .add(path)
+      .add(landLit)
+      .add(waterCloudLit)
+      .add(underside.w)
+      .add(seaUnderAtLensVar)
+      .mul(0)
     const out = vec3(anchor, anchor, anchor).toVar()
     // The water takes no cast shadows, so the sun's light on its body cannot be shaded on its
     // own. A cloud's shadow takes WATER_BODY_SUN of its shade off the body's colour instead: the

@@ -605,10 +605,17 @@ const underAt = Fn(([p, invFeather2]: [N, N]) => {
 })
 
 /**
- * Per-pixel mask (0 air, 1 liquid, feathered across FEATHER_PX) at the near plane.
- * Callers guard with `lensNearSea` so we do not emit nested `lensNearSea` checks.
+ * Single-evaluation cached near-plane medium mask (0 air, 1 liquid, feathered across FEATHER_PX),
+ * guarded by `lensNearSea > 0.5`. Anchoring this var once at top-level lets water opacity, fog,
+ * hazeCurve, and refraction share one 9x9 clipmap lookup instead of re-emitting it in each branch.
  */
-const seaUnderAtLens = Fn(() => underAt(nearPlanePoint().toVar(), lensInvFeather2))()
+export const seaUnderAtLensVar = Fn(() => {
+  const out = float(0).toVar()
+  If(lensNearSea.greaterThan(0.5), () => {
+    out.assign(underAt(nearPlanePoint().toVar(), lensInvFeather2))
+  })
+  return out
+})().toVar()
 
 /**
  * Signed distance of this pixel from the waterline on the lens, in pixels at REFERENCE_HEIGHT:
@@ -697,7 +704,7 @@ export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
 export function mediumHere(wholeLens: N, floor?: number): N {
   const least = floor === undefined ? belowLine : float(floor)
   const on = floor === undefined ? lensNearSea.greaterThan(0.5) : lensNearSea.greaterThan(0.5).and(lensWater.greaterThan(0.5))
-  return select(on, seaUnderAtLens.mul(max(float(wholeLens), least)), float(wholeLens))
+  return select(on, seaUnderAtLensVar.mul(max(float(wholeLens), least)), float(wholeLens))
 }
 
 /**

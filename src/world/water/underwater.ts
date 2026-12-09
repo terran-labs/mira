@@ -37,11 +37,11 @@ import { seaLevel } from '../seaLevel'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
-import { cameraInWater, liquidDaylight } from './daylight'
-import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, waterSplitView } from './drawnSurface'
+import { cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
+import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { underwaterShafts } from './shafts'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
-import { fogLayersOf } from '../weather/fog'
+import { fogLayersOf, type FogLayerValues } from '../weather/fog'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { resetWaterSight, waterSight } from './sight'
 import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
@@ -103,6 +103,21 @@ const airUnder = new WeakMap<object, unknown>()
  */
 export function airFogOf(fogNode: unknown): unknown {
   return fogNode && typeof fogNode === 'object' ? airUnder.get(fogNode) ?? fogNode : fogNode
+}
+
+/**
+ * Single-scope water-surface fog composer registered per Underwater fogNode.
+ * Evaluates air fog + fog banks once (via `evalAirLayers`) and shares them between the water's
+ * above-water haze curve and its underwater Snell/shafts/Mire/lava overlay.
+ */
+export type WaterFogComposer = (
+  plain: T.Node<'vec4'>,
+  composeAbove: (seenRgb: N, layers: FogLayerValues) => N,
+  evalAirLayers: () => FogLayerValues,
+) => T.Node<'vec4'>
+const waterFogComposerByNode = new WeakMap<object, WaterFogComposer>()
+export function waterFogComposerOf(fogNode: unknown): WaterFogComposer | null {
+  return fogNode && typeof fogNode === 'object' ? waterFogComposerByNode.get(fogNode) ?? null : null
 }
 
 const MIRE_JADE_V = vec3(...MIRE_JADE)
@@ -524,6 +539,102 @@ export class Underwater {
     game.scene.fogNode = this.fogNode
     setLensCamera(game.camera)
     airUnder.set(this.fogNode, this.savedFog)
+    waterFogComposerByNode.set(this.fogNode, (plain, composeAbove, evalAirLayers) => Fn(() => {
+      const p = positionWorld
+      const here = mediumHere(blend).toVar()
+      const inWater = mediumHere(cameraInWaterNode, 1).toVar()
+      const distSq = positionView.dot(positionView).toVar()
+      const below = causticLevel.sub(p.y).toVar()
+      const lit = vec3(plain.rgb).toVar()
+      If(here.greaterThan(0.001).and(pixelTransmission.lessThan(0.999)), () => {
+        lit.mulAssign(mix(float(1), pixelTransmission, here))
+      })
+      const seen = vec3(lit).toVar()
+      If(below.greaterThan(0.001).and(here.lessThan(0.999)), () => {
+        const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
+        const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
+        const absorb = exp(column.mul(columnAbsorbRate))
+        seen.assign(mix(lit.mul(absorb), lit, here))
+      })
+      const view = vec3(0, 1, 0).toVar()
+      const waterDist = float(0).toVar()
+      const emergesFlag = float(0).toVar()
+      const airPath = float(0).toVar()
+      const needAir = inWater.lessThanEqual(0.001).or(here.lessThan(0.999)).toVar()
+      If(here.greaterThan(0.001), () => {
+        const invDist = inverseSqrt(max(distSq, 1e-10)).toVar()
+        const distance = distSq.mul(invDist).toVar()
+        view.assign(cameraWorldMatrix.mul(vec4(positionView, 0)).xyz.mul(invDist))
+        const exits = view.y.greaterThan(0).and(lava.lessThan(0.5))
+        waterDist.assign(distance)
+        emergesFlag.assign(float(0))
+        airPath.assign(float(0))
+        If(exits, () => {
+          const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5)).toVar()
+          waterDist.assign(distance.min(toSurface))
+          const emerges = distance.greaterThan(toSurface).toVar()
+          emergesFlag.assign(select(emerges, float(1), float(0)))
+          airPath.assign(distance.sub(toSurface).max(0))
+          If(emerges, () => { needAir.assign(true) })
+        })
+      })
+      const aboveRgb = vec3(seen).toVar()
+      const airRgb = vec3(seen).toVar()
+      If(needAir, () => {
+        const L = evalAirLayers()
+        aboveRgb.assign(composeAbove(seen, L))
+        const hazed = mix(seen, L.hazeColor, L.hazeFactor)
+        airRgb.assign(L.hasBanks ? mix(hazed, L.bankColor, L.bankFactor) : hazed)
+      })
+      const res = vec4(aboveRgb, plain.a).toVar()
+      If(inWater.greaterThan(0.001), () => {
+        const whole = vec4(airRgb, plain.a).toVar()
+        If(here.greaterThan(0.001), () => {
+          const window = float(1).toVar()
+          If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
+            window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
+          })
+          const kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
+          const water = vec3(0).toVar()
+          If(lava.lessThan(0.999), () => {
+            const emerges = emergesFlag.greaterThan(0.5).toVar()
+            const incident = select(emerges, airRgb, lit)
+            const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
+            const shafts = float(0).toVar()
+            If(causticGain.greaterThan(0.001), () => {
+              shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
+            })
+            const residual = kept.mul(smoothstep(0, 0.1, kept))
+            water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
+            If(mire.greaterThan(0.001), () => {
+              const glow = mireWaterGlowFn(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, float(1), time).toVar()
+              let anyVent: N = mireGlowUniforms.vents[0].w
+              for (let vi = 1; vi < mireGlowUniforms.vents.length; vi++) anyVent = anyVent.add(mireGlowUniforms.vents[vi].w)
+              If(anyVent.greaterThan(0.5), () => {
+                const flat = view.xz.toVar(), flatSq = flat.dot(flat).max(1e-4).toVar()
+                const invFlat = inverseSqrt(flatSq).toVar()
+                const invFlatSq = invFlat.mul(invFlat).toVar()
+                const thick = invFlat.min(2.5).toVar()
+                const ventSum: N = float(0).toVar()
+                for (const vent of mireGlowUniforms.vents) {
+                  ventSum.addAssign(mireVentWispFn(vent, cameraPosition, view, waterDist, flat, invFlatSq, thick, extinction, time))
+                }
+                glow.addAssign(mireVentCol.mul(ventSum))
+              })
+              water.addAssign(glow.mul(mire))
+            })
+          })
+          const mediumColor = vec3(water).toVar()
+          If(lava.greaterThan(0.001), () => {
+            const molten = lavaMediumFn(cameraPosition, view, tint, lit, kept, time).toVar()
+            mediumColor.assign(lava.greaterThanEqual(0.999).select(molten, mix(water, molten, lava)))
+          })
+          whole.assign(here.greaterThanEqual(0.999).select(vec4(mediumColor, plain.a), mix(vec4(airRgb, plain.a), vec4(mediumColor, plain.a), here)))
+        })
+        res.assign(mix(res, whole, inWater.mul(undersideHaze())))
+      })
+      return res
+    })())
   }
 
   private syncTintHue() {
