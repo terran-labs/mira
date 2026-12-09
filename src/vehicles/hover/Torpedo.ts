@@ -72,8 +72,44 @@ function combine(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return geometry
 }
 
+/**
+ * The same shape mirrored across x = 0, as a mesh of its own: positions and normals negated in x
+ * and every triangle's winding reversed, so its faces still face out. Drawn through a mirrored
+ * transform instead, a part has a negative determinant and three builds it a second render
+ * pipeline (clockwise front faces) for every pass it is drawn in.
+ */
+function mirrorX(source: THREE.BufferGeometry): THREE.BufferGeometry {
+  const geometry = source.clone()
+  for (const name of ['position', 'normal', 'tangent']) {
+    const a = geometry.getAttribute(name) as THREE.BufferAttribute | undefined
+    if (a) for (let i = 0; i < a.count; i++) a.setX(i, -a.getX(i))
+  }
+  // Reverse each triangle (swap its second and third corners): in the index, or in every attribute.
+  const swaps = geometry.index ? [geometry.index] : Object.values(geometry.attributes) as THREE.BufferAttribute[]
+  for (const a of swaps) {
+    const n = a.itemSize, v = a.array
+    for (let t = 0; t + 2 < a.count; t += 3) for (let k = 0; k < n; k++) {
+      const b = (t + 1) * n + k, c = (t + 2) * n + k, keep = v[b]; v[b] = v[c]; v[c] = keep
+    }
+  }
+  geometry.boundingBox = geometry.boundingSphere = null
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+/** A side's pieces, the left as built and the right mirrored (see mirrorX). */
+function mirrorPieces(pieces: Piece[]): Piece[] {
+  return pieces.map(([shape, surface]) => [mirrorX(shape), surface])
+}
+
+function buildSides(reduced: boolean) {
+  const left = buildFittings(reduced)
+  const right = { rings: mirrorPieces(left.rings), planes: mirrorPieces(left.planes), fore: mirrorX(left.fore), aft: mirrorX(left.aft) }
+  return { ...left, right }
+}
+
 // Option 3 from the hover sub study. Both sides and every craft reuse these procedural meshes.
-const geometryCache = new Map<boolean, ReturnType<typeof buildFittings>>()
+const geometryCache = new Map<boolean, ReturnType<typeof buildSides>>()
 
 function buildFittings(reduced: boolean) {
   const fin = (rows: number[][], sections = 18) => foil(rows, reduced ? Math.max(3, Math.floor(sections / 3)) : sections, reduced ? 8 : 18)
@@ -116,13 +152,10 @@ export class Torpedo {
   constructor(root: THREE.Group, private readonly materials: Record<Surface, THREE.MeshStandardMaterial>, reduced: boolean) {
     let geometry = geometryCache.get(reduced)
     if (!geometry) {
-      geometry = buildFittings(reduced)
+      geometry = buildSides(reduced)
       geometryCache.set(reduced, geometry)
     }
-    const mirror = new THREE.Group()
-    mirror.scale.x = -1
-    root.add(mirror)
-    const add = (name: string, pieces: Piece[], at: Pivot, parent = root) => {
+    const add = (name: string, pieces: Piece[], at: Pivot) => {
       const group = new THREE.Group()
       group.name = name
       group.position.set(...at)
@@ -132,23 +165,28 @@ export class Torpedo {
         mesh.castShadow = mesh.receiveShadow = true
         group.add(mesh)
       }
-      parent.add(group)
+      root.add(group)
       return group
     }
+    // The right side mirrors the left: mirrored geometry at -x (mirrorX), no mirrored transform.
+    const right = geometry.right
     this.lower = add('torpedo-fin-lower', geometry.lower, [0, .5, .5])
     this.upper = add('torpedo-fin-upper', geometry.upper, [0, .86, .5])
-    this.rings = [root, mirror].map(parent => add('torpedo-thruster', geometry.rings, [.84, .29, 2], parent))
-    this.planes = [root, mirror].map(parent => add('torpedo-bowplane', geometry.planes, [.74, .215, -1.72], parent))
-    for (const group of this.rings) {
-      const fore = new THREE.Mesh(geometry.fore, materials.chrome)
-      const aft = new THREE.Mesh(geometry.aft, materials.chrome)
+    this.rings = [add('torpedo-thruster', geometry.rings, [.84, .29, 2]), add('torpedo-thruster', right.rings, [-.84, .29, 2])]
+    this.planes = [add('torpedo-bowplane', geometry.planes, [.74, .215, -1.72]), add('torpedo-bowplane', right.planes, [-.74, .215, -1.72])]
+    for (let side = 0; side < 2; side++) {
+      const group = this.rings[side], shapes = side ? right : geometry
+      // Mirrored, a turn about z runs the other way: the right rotors spin at the opposite rate.
+      const turn = side ? -1 : 1
+      const fore = new THREE.Mesh(shapes.fore, materials.chrome)
+      const aft = new THREE.Mesh(shapes.aft, materials.chrome)
       fore.userData.torpedoRotor = 'fore'
       aft.userData.torpedoRotor = 'aft'
       fore.position.z = -.1
       aft.position.z = .08
       fore.castShadow = fore.receiveShadow = aft.castShadow = aft.receiveShadow = true
       group.add(fore, aft)
-      this.spinners.push({ mesh: fore, rate: 3.4 }, { mesh: aft, rate: -3.4 })
+      this.spinners.push({ mesh: fore, rate: 3.4 * turn }, { mesh: aft, rate: -3.4 * turn })
     }
   }
 
@@ -173,7 +211,8 @@ export class Torpedo {
     for (let i = 0; i < this.planes.length; i++) {
       const plane = this.planes[i]
       plane.visible = unfold > 0
-      plane.rotation.y = planeY
+      // Mirrored in x, a yaw turns the other way and a pitch the same (Rx(a) Ry(b) to Rx(a) Ry(-b)).
+      plane.rotation.y = i ? -planeY : planeY
       plane.rotation.x = planeX
     }
     const edgeGain = 1.6 * stage(fold, .75, 1)

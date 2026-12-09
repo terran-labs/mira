@@ -96,8 +96,11 @@ describe('Lowwing submarine model', () => {
     model.update(0, 1, false, true, 1 / 60)
     expect(fore).toHaveLength(2)
     expect(aft).toHaveLength(2)
-    expect(fore.every(rotor => rotor.rotation.z > 0)).toBe(true)
-    expect(aft.every(rotor => rotor.rotation.z < 0)).toBe(true)
+    // Each side's spin in its own frame: the right side is the left mirrored, so its turn about z
+    // reads the other way (Torpedo.ts mirrorX).
+    const turn = (rotor: Object3D) => rotor.rotation.z * Math.sign(rotor.parent!.position.x)
+    expect(fore.every(rotor => turn(rotor) > 0)).toBe(true)
+    expect(aft.every(rotor => turn(rotor) < 0)).toBe(true)
     model.setSubMode(false, 0, hoverSubMorphTime.value)
     const angle = fore[0].rotation.z
     model.update(0, 1, false, true, 1 / 60)
