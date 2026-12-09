@@ -196,6 +196,9 @@ export function setAtmoShadeMaps(shade: DataTexture | null, weather: DataTexture
   if (weatherNode.value !== w) weatherNode.value = w
 }
 
+let atmoLutVersion = 0
+export function getAtmoLutVersion(): number { return atmoLutVersion }
+
 /** Copy a rebuilt table to the GPU's. A texture upload, never a shader build. */
 export function writeAtmoLut(lut: AtmoLut): void {
   const src = lut.data, toHalfFloat = DataUtils.toHalfFloat
@@ -204,6 +207,7 @@ export function writeAtmoLut(lut: AtmoLut): void {
     lutData[i] = v === 0 ? 0 : (v === 1 ? 0x3c00 : toHalfFloat(v))
   }
   lutTexture.needsUpdate = true
+  atmoLutVersion++
 }
 
 /**
@@ -401,6 +405,63 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       out.column.assign(colR)
     })
   })
+}
+
+/**
+ * O(1) analytical planetary atmosphere transmittance (`Fex = ray.through`) from the existing
+ * 64x64 optical-depth table, used when the Sky-View LUT replaces per-pixel raymarching.
+ * Covers all three regimes via spherical-shell optical-depth reversibility:
+ *  - open sky inside atmosphere (h0 < H): 1 fetch at (h0/H, mu);
+ *  - open sky from space (h0 >= H): 1 fetch at (max(0, rs - R)/H, 0) * 2;
+ *  - ground hit: max(0, lut(0, muGround) - (h0 < H ? lut(h0/H, -mu) : 0)).
+ */
+export function atmoTransmittanceNode(direction: N, isGround: N, rs: N): N {
+  return Fn(() => {
+    const through = vec3(1.0).toVar() as N
+    const top = atmoU.derived.x as N
+    If(atmoU.extra.w.greaterThan(1e-6).and(rs.lessThan(top)), () => {
+      const R = atmoU.shape.x as N, H = atmoU.shape.y as N, h0 = atmoU.shape.z as N
+      const hLutScale = atmoU.derived2.y as N
+      const mu = direction.y as N
+      const colR = float(0.0).toVar() as N
+      const colM = float(0.0).toVar() as N
+      const inAir = h0.lessThan(H)
+      If(isGround, () => {
+        const sRatio = rs.mul(atmoU.floor.z as N)
+        const muG = sqrt(max(0.0, float(1.0).sub(sRatio.mul(sRatio))))
+        const vG = clamp(muG.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+        const toSpaceG = lutNode.sample(vec2(float(LUT_HALF_TEXEL), vG)).level(float(0)).toVar() as N
+        colR.assign(toSpaceG.x)
+        colM.assign(toSpaceG.y)
+        If(inAir, () => {
+          const uCam = clamp(h0.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+          const vCam = clamp(mu.negate().mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+          const toSpaceCam = lutNode.sample(vec2(uCam, vCam)).level(float(0)).toVar() as N
+          colR.assign(max(0.0, colR.sub(toSpaceCam.x)))
+          colM.assign(max(0.0, colM.sub(toSpaceCam.y)))
+        })
+      }).Else(() => {
+        If(inAir, () => {
+          const uCam = clamp(h0.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+          const vCam = clamp(mu.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+          const toSpace = lutNode.sample(vec2(uCam, vCam)).level(float(0)).toVar() as N
+          colR.assign(toSpace.x)
+          colM.assign(toSpace.y)
+        }).Else(() => {
+          const hMin = max(0.0, rs.sub(R))
+          const uLimb: N = clamp(hMin.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+          const halfChord = lutNode.sample(vec2(uLimb, float(0.5))).level(float(0)).toVar() as N
+          colR.assign(halfChord.x.mul(2.0))
+          colM.assign(halfChord.y.mul(2.0))
+        })
+      })
+      const dustOn = atmoU.dustA.w.greaterThan(0.5)
+      const negTauR = (atmoU.tauR as N).negate()
+      const negTauM = select(dustOn, (atmoU.tauM as N).mul(atmoU.dustC.xyz), atmoU.tauM as N).negate()
+      through.assign(exp(negTauR.mul(colR).add(negTauM.mul(colM))))
+    })
+    return through
+  })()
 }
 
 /**

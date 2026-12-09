@@ -19,7 +19,7 @@
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { scatteredWater } from '../water/underwater'
-import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node } from 'three/webgpu'
+import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node, type WebGPURenderer } from 'three/webgpu'
 import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
 import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
@@ -32,7 +32,7 @@ import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburs
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraConfluence, skyIonosphereAurora, skyLimbShafts, skySunLook } from '../../../shared/previewParams'
-import { skyIonoLayers } from './skyParams'
+import { skyIonoLayers, skyViewLut } from './skyParams'
 import { params } from '../../../shared/params'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -44,7 +44,8 @@ import { MARS_WIND } from '../terrain/marsRegolith'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
 import { iceHaloSky } from './sunOpticsNodes'
 import { SUN_LOOK_FULL_COS, SUN_LOOK_GONE_COS } from './sunLookReach'
-import { spaceSunU, atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
+import { spaceSunU, atmoMarchNode, atmoOn, atmoTransmittanceNode, atmoU, cloudShellNode, type AtmoRayVars } from './atmoNodes'
+import { SkyViewLut } from './SkyViewLut'
 import { galacticSkyNode } from './galacticSky'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
@@ -596,6 +597,12 @@ export class AlienSkyMesh extends Mesh {
    */
   /** Re-sync compile-time sky feature branches when world or settings change (zero-cost no-op when unchanged). */
   syncShaderFeatures: () => void = () => {}
+  /** Pre-march the 192x108 Sky-View LUT when enabled (no-op when sky.viewLut is off or sky state is unchanged). */
+  updateViewLut: (renderer: WebGPURenderer) => void = () => {}
+  /** Release the optional Sky-View LUT target and material. */
+  disposeViewLut: () => void = () => {}
+  /** Access the active Sky-View LUT instance for diagnostics and tests (null when unused). */
+  getViewLut: () => SkyViewLut | null = () => null
 
   readonly marsCirrus = uniform(new Vector4(0, 7, 1, 0))
   readonly marsCirrusWind = uniform(new Vector2(MARS_WIND[0], MARS_WIND[1]))
@@ -938,11 +945,54 @@ export class AlienSkyMesh extends Mesh {
       pack: uniform(m.pack).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.pack }) as N,
     }))
 
+    const gradePlanetarySky = (ray: AtmoRayVars, gradeIn: N, glowTintIn: N, duskTintIn: N): N => {
+      const airLocal = min(ray.column, 1.0).mul(atmoU.extra.w)
+      // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
+      const rayLightSafe = max(ray.light, vec3(0.0)).toVar()
+      const rayPow = ATMO_POWER === 1.5 ? rayLightSafe.mul(sqrt(rayLightSafe)) : pow(rayLightSafe, vec3(ATMO_POWER))
+      const scattered = rayPow.mul(atmoU.light.x).toVar() as N
+      // A low sun's light leans to the planet's glow tint along deep sight lines (skip on daytime skies where grade == 0).
+      If(gradeIn.greaterThan(0.001), () => {
+        const warm = mix(vec3(1.0), duskTintIn.mul(duskTintIn), gradeIn.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
+        scattered.mulAssign(warm)
+      })
+      // Deep air glows pale: the light scattered more than once that single scattering leaves out.
+      // When ray.column <= 1.0 (upper/overhead sky), deep == 0 so lit === scattered: skip Hermite, luminance dot, and mix.
+      const lit = vec3(scattered).toVar() as N
+      If(ray.column.greaterThan(1.0), () => {
+        const deep = float(1.0).toVar()
+        If(ray.column.lessThan(ATMO_DEEP_COLUMN), () => {
+          deep.assign(hermite(ray.column, 1.0, 1 / (ATMO_DEEP_COLUMN - 1.0)))
+        })
+        const scLum = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
+        lit.assign(mix(scattered, vec3(scLum), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(gradeIn))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0)))
+      })
+      const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(airLocal))
+      return lowSunGraded(base, gradeIn, glowTintIn)
+    }
+
+    let viewLut: SkyViewLut | null = null
+    const ensureViewLut = (): SkyViewLut => {
+      if (!viewLut) {
+        viewLut = new SkyViewLut({
+          sunDirection: this.sunDirection,
+          mieDirectionalG: this.mieDirectionalG,
+          mieParams: this.mieParams,
+          glowTint: this.glowTint,
+          duskTint: this.duskTint,
+          sunTerms,
+          gradePlanetarySky,
+        })
+      }
+      return viewLut
+    }
+
     const buildSkyColorNode = (
       sunLookMode: number,
       includeIono: boolean,
       includeLimbShafts: boolean,
       includeMarsCirrus: boolean,
+      useViewLut: boolean,
     ) => Fn(() => {
       // The disc's edge: as shipped, or two thirds the size on Mars (marsSky.sunDiscShape).
       const sunAngularDiameterCos = (this.sunDisc as N).x
@@ -975,34 +1025,27 @@ export class AlienSkyMesh extends Mesh {
         grade.assign(sunTerms.x)
         const cheapRayLight = vec3(0.0).toVar() as N
         If(atmoOn, () => {
-          const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
-          atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta, this.mieParams as N, includeLimbShafts)
-          air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
-          open.assign(float(1.0).sub(ray.ground))
-          // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
-          const rayLightSafe = max(ray.light, vec3(0.0)).toVar()
-          const rayPow = ATMO_POWER === 1.5 ? rayLightSafe.mul(sqrt(rayLightSafe)) : pow(rayLightSafe, vec3(ATMO_POWER))
-          const scattered = rayPow.mul(atmoU.light.x).toVar() as N
-          // A low sun's light leans to the planet's glow tint along deep sight lines (skip on daytime skies where grade == 0).
-          If(grade.greaterThan(0.001), () => {
-            const tint = this.duskTint as N
-            const warm = mix(vec3(1.0), tint.mul(tint), grade.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
-            scattered.mulAssign(warm)
-          })
-          // Deep air glows pale: the light scattered more than once that single scattering leaves out.
-          // When ray.column <= 1.0 (upper/overhead sky), deep == 0 so lit === scattered: skip Hermite, luminance dot, and mix.
-          const lit = vec3(scattered).toVar() as N
-          If(ray.column.greaterThan(1.0), () => {
-            const deep = float(1.0).toVar()
-            If(ray.column.lessThan(ATMO_DEEP_COLUMN), () => {
-              deep.assign(hermite(ray.column, 1.0, 1 / (ATMO_DEEP_COLUMN - 1.0)))
-            })
-            const scLum = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
-            lit.assign(mix(scattered, vec3(scLum), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(grade))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0)))
-          })
-          const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(air))
-          graded.assign(lowSunGraded(base, grade, this.glowTint as N))
-          Fex.assign(ray.through)
+          if (useViewLut) {
+            const lut = ensureViewLut()
+            const rc = atmoU.derived.y as N
+            const Rg = atmoU.floor.x as N
+            const dirFlat = length(direction.xz).toVar() as N
+            const rs = rc.mul(dirFlat).toVar() as N
+            const discGround = Rg.sub(rs).mul(Rg.add(rs)).toVar() as N
+            const isGround = direction.y.lessThan(0.0).and(discGround.greaterThan(0.0)).toVar()
+            open.assign(select(isGround, 0.0, 1.0))
+            const lutSample = lut.sampleNode(direction, isGround).toVar() as N
+            graded.assign(lutSample.rgb)
+            air.assign(min(lutSample.a, 1.0).mul(atmoU.extra.w))
+            Fex.assign(atmoTransmittanceNode(direction, isGround, rs))
+          } else {
+            const ray = { light: vec3(0.0).toVar() as N, through: vec3(1.0).toVar() as N, column: float(0.0).toVar() as N, ground: float(0.0).toVar() as N }
+            atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta, this.mieParams as N, includeLimbShafts)
+            air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
+            open.assign(float(1.0).sub(ray.ground))
+            graded.assign(gradePlanetarySky(ray, grade, this.glowTint as N, this.duskTint as N))
+            Fex.assign(ray.through)
+          }
         }).Else(() => {
           const scatter = skyScatter(direction, this, false, cosTheta, grade)
           graded.assign(scatter.graded)
@@ -1562,23 +1605,26 @@ export class AlienSkyMesh extends Mesh {
       const leanMobile = resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 2
       const sunLookMode = Math.max(0, Math.min(4, Math.round(skySunLook.value)))
       const includeIono = !leanMobile && skyIonosphereAurora.value > 0 && skyIonoLayers.value >= 1
+      const useViewLut = skyViewLut.value > 0
       return {
         sunLookMode,
         includeIono,
-        includeLimbShafts: !leanMobile && skyLimbShafts.value > 0,
+        includeLimbShafts: !leanMobile && !useViewLut && skyLimbShafts.value > 0,
         includeMarsCirrus: this.marsCirrus.value.x > 0.001,
+        useViewLut,
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
       (f.includeIono ? 1 : 0)
       | (f.includeLimbShafts ? 2 : 0)
       | (f.includeMarsCirrus ? 4 : 0)
-      | (f.sunLookMode << 3)
+      | (f.useViewLut ? 8 : 0)
+      | (f.sunLookMode << 4)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
       if (!cached) {
-        cached = buildSkyColorNode(f.sunLookMode, f.includeIono, f.includeLimbShafts, f.includeMarsCirrus)
+        cached = buildSkyColorNode(f.sunLookMode, f.includeIono, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut)
         skyColorCache.set(key, cached)
       }
       return cached
@@ -1595,6 +1641,15 @@ export class AlienSkyMesh extends Mesh {
       material.needsUpdate = true
     }
     this.syncShaderFeatures = syncSkyTier
+    this.updateViewLut = (renderer: WebGPURenderer) => {
+      if (!skyFlags.useViewLut) return
+      ensureViewLut().update(renderer)
+    }
+    this.disposeViewLut = () => {
+      viewLut?.dispose()
+      viewLut = null
+    }
+    this.getViewLut = () => viewLut
     const unlistenTier = params.onChange((id) => {
       if (
         id === qualityLevel.def.id
@@ -1603,10 +1658,11 @@ export class AlienSkyMesh extends Mesh {
         || id === skySunLook.def.id
         || id === skyIonosphereAurora.def.id
         || id === skyIonoLayers.def.id
+        || id === skyViewLut.def.id
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
-    material.dispose = () => { unlistenTier(); origDispose() }
+    material.dispose = () => { unlistenTier(); this.disposeViewLut(); origDispose() }
 
     material.side = BackSide
     material.depthTest = true

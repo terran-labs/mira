@@ -636,6 +636,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let cachedHzNormR = 1, cachedHzNormG = 1, cachedHzNormB = 1
   let reflectionElapsed = 0
   const prepareReflections = () => {
+    sky.updateViewLut(game.renderer)
     const elapsed = reflectionElapsed
     reflectionElapsed = 0
     reflections.update(elapsed, P.shadowQuality.value)
@@ -1556,6 +1557,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       csm?.dispose()
       light.dispose()
       sky.geometry.dispose()
+      sky.disposeViewLut()
       ;(sky.material as THREE.Material).dispose()
       ;(scene as unknown as { fogNode: unknown }).fogNode = null
       scene.fog = previousFog
