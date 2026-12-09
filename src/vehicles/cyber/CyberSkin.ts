@@ -419,9 +419,11 @@ export class CyberSkin implements BuggySkin {
         this.owned.push(geo)
         const mesh = new T.Mesh(geo, mat)
         mesh.name = o.name
-        const noShadow = far || mat === this.canopy || mat === this.head || mat === this.tail || mat === this.amber
-        mesh.castShadow = !noShadow
-        mesh.receiveShadow = !noShadow
+        const unlit = mat === this.canopy || mat === this.head || mat === this.tail || mat === this.amber
+        // The far model casts no shadow, but takes the world's as the closer ones do (as every
+        // distant vehicle does): and with their materials, their shaders.
+        mesh.castShadow = !(far || unlit)
+        mesh.receiveShadow = !unlit
         target.add(mesh)
       })
       mergeStatic(target, true)
