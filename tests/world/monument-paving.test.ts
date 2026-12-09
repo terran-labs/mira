@@ -41,25 +41,27 @@ type Site = { x: number; y: number; z: number; dirX: number; dirZ: number; scale
 function drawnSurface(mesh: ShapeMesh): (lx: number, lz: number) => number {
   const B = 1, buckets = new Map<number, number[]>()
   const key = (a: number, b: number) => (a + 512) * 1024 + (b + 512)
-  const p = mesh.position
-  for (let i = 0; i < p.length; i += 9) {
-    const x0 = Math.floor(Math.min(p[i], p[i + 3], p[i + 6]) / B), x1 = Math.floor(Math.max(p[i], p[i + 3], p[i + 6]) / B)
-    const z0 = Math.floor(Math.min(p[i + 2], p[i + 5], p[i + 8]) / B), z1 = Math.floor(Math.max(p[i + 2], p[i + 5], p[i + 8]) / B)
-    for (let a = x0; a <= x1; a++) for (let b = z0; b <= z1; b++) {
-      let l = buckets.get(key(a, b))
-      if (!l) buckets.set(key(a, b), l = [])
-      l.push(i)
+  const p = mesh.position, idx = mesh.index
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3
+    const x0 = Math.floor(Math.min(p[a], p[b], p[c]) / B), x1 = Math.floor(Math.max(p[a], p[b], p[c]) / B)
+    const z0 = Math.floor(Math.min(p[a + 2], p[b + 2], p[c + 2]) / B), z1 = Math.floor(Math.max(p[a + 2], p[b + 2], p[c + 2]) / B)
+    for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
+      let l = buckets.get(key(cx, cz))
+      if (!l) buckets.set(key(cx, cz), l = [])
+      l.push(t)
     }
   }
   return (x, z) => {
     let top = -Infinity
-    for (const i of buckets.get(key(Math.floor(x / B), Math.floor(z / B))) ?? []) {
-      const d = (p[i + 3] - p[i]) * (p[i + 8] - p[i + 2]) - (p[i + 6] - p[i]) * (p[i + 5] - p[i + 2])
+    for (const t of buckets.get(key(Math.floor(x / B), Math.floor(z / B))) ?? []) {
+      const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3
+      const d = (p[b] - p[a]) * (p[c + 2] - p[a + 2]) - (p[c] - p[a]) * (p[b + 2] - p[a + 2])
       if (Math.abs(d) < 1e-9) continue
-      const bq = ((x - p[i]) * (p[i + 8] - p[i + 2]) - (p[i + 6] - p[i]) * (z - p[i + 2])) / d
-      const bw = ((p[i + 3] - p[i]) * (z - p[i + 2]) - (x - p[i]) * (p[i + 5] - p[i + 2])) / d
+      const bq = ((x - p[a]) * (p[c + 2] - p[a + 2]) - (p[c] - p[a]) * (z - p[a + 2])) / d
+      const bw = ((p[b] - p[a]) * (z - p[a + 2]) - (x - p[a]) * (p[b + 2] - p[a + 2])) / d
       if (bq < -1e-6 || bw < -1e-6 || bq + bw > 1 + 1e-6) continue
-      top = Math.max(top, p[i + 1] + (p[i + 4] - p[i + 1]) * bq + (p[i + 7] - p[i + 1]) * bw)
+      top = Math.max(top, p[a + 1] + (p[b + 1] - p[a + 1]) * bq + (p[c + 1] - p[a + 1]) * bw)
     }
     return top
   }
@@ -80,20 +82,18 @@ function placeColliders(world: RAPIER.World, shape: MonumentShape, site: Site, w
 function buildDrawnWorld(shape: MonumentShape, site: Site): RAPIER.World {
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
   const yaw = Math.atan2(site.dirX, site.dirZ), c = Math.cos(yaw), s = Math.sin(yaw)
-  const addMesh = (pos: Float32Array) => {
+  const addMesh = (pos: Float32Array, index: Uint32Array) => {
     const verts = new Float32Array(pos.length)
-    const idx = new Uint32Array(pos.length / 3)
     for (let i = 0; i < pos.length; i += 3) {
       const lx = pos[i], ly = pos[i + 1], lz = pos[i + 2]
       verts[i] = site.x + lx * c + lz * s
       verts[i + 1] = site.y + ly
       verts[i + 2] = site.z - lx * s + lz * c
-      idx[i / 3] = i / 3
     }
-    if (idx.length >= 3) world.createCollider(RAPIER.ColliderDesc.trimesh(verts, idx))
+    if (index.length >= 3) world.createCollider(RAPIER.ColliderDesc.trimesh(verts, index))
   }
-  addMesh(shape.position)
-  if (shape.paving) addMesh(shape.paving.position)
+  addMesh(shape.position, shape.index)
+  if (shape.paving) addMesh(shape.paving.position, shape.paving.index)
   world.step()
   return world
 }
@@ -164,15 +164,16 @@ function checkSurfaces(label: string, shape: MonumentShape, site: Site): { check
     }
   }
   // Stone: four points on every upward-facing triangle at every height (#491).
-  const p = shape.position
-  for (let i = 0; i < p.length; i += 9) {
-    const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
-    const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2]
+  const p = shape.position, idx = shape.index
+  for (let t = 0; t < idx.length; t += 3) {
+    const ia = idx[t] * 3, ib = idx[t + 1] * 3, ic = idx[t + 2] * 3
+    const ux = p[ib] - p[ia], uy = p[ib + 1] - p[ia + 1], uz = p[ib + 2] - p[ia + 2]
+    const vx = p[ic] - p[ia], vy = p[ic + 1] - p[ia + 1], vz = p[ic + 2] - p[ia + 2]
     const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx
     const L = Math.hypot(gx, gy, gz)
     if (L < 1e-6 || gy / L < 0.7) continue
     for (const [a, b, w] of [[1 / 3, 1 / 3, 1 / 3], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]]) {
-      check(p[i] * a + p[i + 3] * b + p[i + 6] * w, p[i + 1] * a + p[i + 4] * b + p[i + 7] * w, p[i + 2] * a + p[i + 5] * b + p[i + 8] * w, 'stone')
+      check(p[ia] * a + p[ib] * b + p[ic] * w, p[ia + 1] * a + p[ib + 1] * b + p[ic + 1] * w, p[ia + 2] * a + p[ib + 2] * b + p[ic + 2] * w, 'stone')
     }
   }
   // Paving: a polar grid over its level part, and densely across the bevel and rim.

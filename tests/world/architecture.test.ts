@@ -107,21 +107,23 @@ describe('procedural secondary monolith architecture and ramps', () => {
         const sGentle = buildArchitectureShape(base(kind, seed), gentleSlope)
         const sDep = buildArchitectureShape(base(kind, seed), depressedSlope)
         for (const [label, s] of [['gentle', sGentle], ['depressed', sDep]] as const) {
-          const p = s.position, n = s.normal
+          const p = s.position, n = s.normal, idx = s.index
           const where = `${label} ${kind} seed ${seed}`
-          expect(p.length, where).toBeGreaterThan(450)
-          expect(p.length % 9, where).toBe(0)
+          expect(idx.length, where).toBeGreaterThan(150)
+          expect(idx.length % 3, where).toBe(0)
+          expect(p.length % 3, where).toBe(0)
           expect(p.every(Number.isFinite) && n.every(Number.isFinite), where).toBe(true)
           expect(s.color.every(Number.isFinite) && s.surf.every(Number.isFinite), where).toBe(true)
 
           let against = 0
           let minSolidY = Infinity
-          for (let i = 0; i < p.length; i += 9) {
-            const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
-            const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2]
+          for (let t = 0; t < idx.length; t += 3) {
+            const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3
+            const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2]
+            const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2]
             const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx
-            for (let k = 0; k < 9; k += 3) {
-              if (gx * n[i + k] + gy * n[i + k + 1] + gz * n[i + k + 2] <= 0) against++
+            for (const v of [a, b, c]) {
+              if (gx * n[v] + gy * n[v + 1] + gz * n[v + 2] <= 0) against++
             }
           }
           for (let i = 1; i < p.length; i += 3) if (p[i] < minSolidY) minSolidY = p[i]

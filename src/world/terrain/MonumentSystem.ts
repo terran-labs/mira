@@ -684,7 +684,7 @@ export class Monument implements System {
     this.drawDistance = metres
   }
 
-  private buildShapeGeometry(shape: { position: Float32Array; normal: Float32Array; color: Float32Array; surf: Float32Array }, site: MonumentPlacement | ArchitecturePlacement): THREE.BufferGeometry {
+  private buildShapeGeometry(shape: { position: Float32Array; normal: Float32Array; color: Float32Array; surf: Float32Array; index?: Uint32Array }, site: MonumentPlacement | ArchitecturePlacement): THREE.BufferGeometry {
     const palette = paletteFor(this.sampler.data.settings.look)
     const soil = new THREE.Color(palette.groundDark).lerp(new THREE.Color(palette.groundLight), 0.5)
     const n = new THREE.Vector3()
@@ -717,6 +717,7 @@ export class Monument implements System {
       for (let i = 2; i < shape.surf.length; i += 3) shape.surf[i] = -1 - shape.surf[i]
     }
     geometry.setAttribute('surf', new THREE.BufferAttribute(shape.surf, 3))
+    if (shape.index && shape.index.length > 0) geometry.setIndex(new THREE.BufferAttribute(shape.index, 1))
     geometry.computeBoundingBox()
     geometry.computeBoundingSphere()
     return geometry
