@@ -174,11 +174,3 @@ export function addWetSurface(material: T.Material, owner: T.Object3D | null, da
   }
   coatings.add(material)
 }
-
-/** The distant silhouette already owns one paint material. All silhouettes use the same
- * graph and read the vehicle at draw time, including when prepared before attachment. */
-export function silhouettePaint(color: T.ColorRepresentation, roughness: number): T.MeshStandardNodeMaterial {
-  const material = new T.MeshStandardNodeMaterial({ color, roughness, metalness: 0.8 })
-  addWetSurface(material, null, [wetDarkening('paint', roughness)])
-  return material
-}

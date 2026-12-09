@@ -61,7 +61,7 @@ describe('approved Mk2 game model', () => {
     const ray = new THREE.Raycaster(new THREE.Vector3(0, .65, 4), new THREE.Vector3(0, 0, -1), 0, 2)
     expect(ray.intersectObject(jet.far)).toHaveLength(0)
     jet.setColors('#123456', '#abcdef')
-    expect((jet.far.material as THREE.MeshStandardMaterial).color.getHexString()).toBe('123456')
+    expect(jet.far.material.color.getHexString()).toBe('123456')
     jet.dispose()
   })
 
@@ -142,7 +142,7 @@ it('builds a detail level only when it is first shown', () => {
   // A jet that spawns far away costs one small outline, in the player's colour.
   jet.setColors('#123456', '#abcdef'); jet.setLevel(2); jet.update(0, .5)
   expect(jet.built()).toEqual([false, false, false, true])
-  expect((jet.far.material as THREE.MeshStandardMaterial).color.getHexString()).toBe('123456')
+  expect(jet.far.material.color.getHexString()).toBe('123456')
   // Closing in builds the medium pose in use, then the close model with the gear state so far.
   jet.setLevel(1); expect(jet.built()).toEqual([false, true, false, true])
   jet.update(1, .5); expect(jet.built()).toEqual([false, true, true, true])

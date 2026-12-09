@@ -159,7 +159,7 @@ export class GameHover {
   attach(): void {
     if (this.attached) return
     this.attached = true
-    this.levels[0].showroom(); this.levels[1].showroom()
+    this.levels.forEach(body => body.showroom())
     this.subLevels?.forEach(body => body.showroom())
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => {
       const next = detailLevel(distance, remote, this.level)

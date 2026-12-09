@@ -1,9 +1,9 @@
-import { silhouettePaint } from '../skins/wetSurface'
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { bodyRings, loft, type Mat } from '../jetgen/shapes'
 import { mergeStatic } from '../skins/mergeStatic'
 import { applyShowroom, setRole } from '../skins/showroom'
+import { dressSilhouette, silhouetteMaterial } from '../skins/sharedPlain'
 
 
 import { buildHeritage, heritageHull, addHeritageBox, type HeritageDesign } from './heritage'
@@ -15,7 +15,7 @@ export class HeritageHover {
   readonly thruster = new T.Group()
   readonly ports: [number, number, number][]
   readonly cockpitClearance: number
-  private readonly paint: T.MeshStandardMaterial | T.MeshStandardNodeMaterial
+  private readonly paint: T.MeshStandardMaterial
   private readonly accent: T.MeshStandardMaterial
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xd8e4ff, emissive: 0xe8f4ff }), 'lamp')
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x400808, emissive: 0xff1605 }), 'lamp')
@@ -30,8 +30,8 @@ export class HeritageHover {
    * The lab leaves it false and gets the shading at once, with no game passes.
    */
   constructor(readonly design: HeritageDesign, readonly level: 0 | 1 | 2, private readonly game = false) {
-    const detailPaint = level === 2 && game ? null : new T.MeshStandardMaterial({ color: design.paint, metalness: .8, roughness: .24 })
-    this.paint = setRole(detailPaint ?? silhouettePaint(design.paint, .24), 'paint')
+    const detailPaint = new T.MeshStandardMaterial({ color: design.paint, metalness: .8, roughness: .24 })
+    this.paint = setRole(detailPaint, 'paint')
     this.accent = setRole(new T.MeshStandardMaterial({ color: design.accent, roughness: .4 }), 'accent')
     this.glow = setRole(new T.MeshStandardMaterial({ color: design.accent, emissive: design.accent, emissiveIntensity: 2, transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending }), 'glow')
     this.glow.forceSinglePass = true
@@ -45,7 +45,10 @@ export class HeritageHover {
       for (const x of [-.78, .78]) pieces.push(new T.BoxGeometry(.18, .72, .42).rotateX(.35).translate(x, .87, 1.47))
       if (design.bridge) pieces.push(new T.BoxGeometry(1.56, .05, .30).translate(0, 1.22 * design.blade, 1.67))
       const merged = mergeGeometries(pieces); pieces.forEach(g => g.dispose())
-      this.object.add(new T.Mesh(merged, this.paint))
+      const silhouette = new T.Mesh(merged)
+      // In game the outline draws with the merged bodies' palette shader (sharedPlain.ts).
+      silhouette.material = game ? silhouetteMaterial(silhouette, this.paint) : this.paint
+      this.object.add(silhouette)
       return
     }
     const b = buildHeritage(design, level === 0 ? .55 : .16)
@@ -56,7 +59,7 @@ export class HeritageHover {
     const frame = setRole(new T.MeshStandardMaterial({ color: 0x171c24, metalness: .3, roughness: .6 }), 'frame')
     const trim = setRole(new T.MeshStandardMaterial({ color: 0x161c22, roughness: .8 }), 'trim')
     this.sources.push(canopy, chrome, frame, trim)
-    const materials: Record<Mat, T.MeshStandardMaterial> = { paint: detailPaint!, panel: detailPaint!, accent: this.accent, chrome, dark: frame, glass: canopy, trim, glow: this.glow }
+    const materials: Record<Mat, T.MeshStandardMaterial> = { paint: detailPaint, panel: detailPaint, accent: this.accent, chrome, dark: frame, glass: canopy, trim, glow: this.glow }
     if (level === 0) {
       // Seat and low dashboard remain below the forward sightline. The kit owns the tub.
       addHeritageBox(b, 'trim', [.48, .06, .43], [0, .17, -.51])
@@ -97,10 +100,12 @@ export class HeritageHover {
     this.setLights(false, false)
   }
 
-  /** Game use: call once the craft is attached to its vehicle. The far silhouette has no tiers. */
+  /** Game use: call once the craft is attached to its vehicle. */
   showroom(): void {
-    if (!this.game || this.level === 2 || this.shaded) return
+    if (!this.game || this.shaded) return
     this.shaded = true
+    // The silhouette has no tiers; it takes the closer levels' night fill, lava glow and wet film.
+    if (this.level === 2) { dressSilhouette(this.object.children[0] as T.Mesh<T.BufferGeometry, T.MeshStandardNodeMaterial>, this.paint); return }
     this.detach = applyShowroom(this.object, vehicleDecoration)
   }
   private shaded = false

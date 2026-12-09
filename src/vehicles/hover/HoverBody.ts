@@ -1,4 +1,3 @@
-import { silhouettePaint } from '../skins/wetSurface'
 import * as T from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
 import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
@@ -11,7 +10,7 @@ import { applyShowroom, setRole } from '../skins/showroom'
 import type { HoverBuild } from './kit'
 import { DuctFan } from './DuctFan'
 import { noDecoration } from '../skins/decoration'
-import { applySharedPlainShowroom } from '../skins/sharedPlain'
+import { applySharedPlainShowroom, dressSilhouette, silhouetteMaterial } from '../skins/sharedPlain'
 import { stage, Torpedo, TORPEDO_AQUA } from './Torpedo'
 
 /** Triangle budgets per detail level (PATTERN.md rule 4). */
@@ -69,7 +68,7 @@ export class HoverBody {
   cockpitClearance = Infinity
   /** The generator's detail setting this level settled on to meet its budget. */
   detail = 0
-  private readonly paint: T.MeshStandardMaterial | T.MeshStandardNodeMaterial
+  private readonly paint: T.MeshStandardMaterial
   private readonly accent: T.MeshStandardMaterial
   private readonly moving = new Map<string, T.Group>()
   private readonly wingGroups: { group: T.Group; sign: number }[] = []
@@ -101,8 +100,8 @@ export class HoverBody {
    */
   constructor(readonly design: HoverSpec, readonly level: 0 | 1 | 2, private readonly game = false, private readonly morph = false) {
     const spec = design
-    const detailPaint = level === 2 && game ? null : new T.MeshStandardMaterial({ color: design.paint, metalness: .8, roughness: .24 })
-    this.paint = setRole(detailPaint ?? silhouettePaint(design.paint, .24), 'paint')
+    const detailPaint = new T.MeshStandardMaterial({ color: design.paint, metalness: .8, roughness: .24 })
+    this.paint = setRole(detailPaint, 'paint')
     this.accent = setRole(new T.MeshStandardMaterial({ color: design.accent, roughness: .4 }), 'accent')
     this.glow = setRole(new T.MeshStandardMaterial({ color: design.accent, emissive: design.accent, emissiveIntensity: 2, transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending }), 'glow')
     this.glow.forceSinglePass = true
@@ -117,8 +116,10 @@ export class HoverBody {
         hoverBuilds.count++
         if (game) farCache.set(key, far)
       }
-      const silhouette = new T.Mesh(far, this.paint)
+      const silhouette = new T.Mesh(far)
       if (morph) silhouette.name = 'torpedo-silhouette'
+      // In game the outline draws with the merged bodies' palette shader (sharedPlain.ts).
+      silhouette.material = game ? silhouetteMaterial(silhouette, this.paint) : this.paint
       this.object.add(silhouette)
       return
     }
@@ -139,7 +140,7 @@ export class HoverBody {
       // The body finish still reads its own paint and accent materials.
       this.object.userData.vehicleColors.accent = canopy.color
     }
-    const table: Record<Key, T.MeshStandardMaterial> = { paint: detailPaint!, accent: this.accent, chrome, frame, trim, canopy, glow: this.glow, head: this.head, tail: this.tail, chine, wingTip }
+    const table: Record<Key, T.MeshStandardMaterial> = { paint: detailPaint, accent: this.accent, chrome, frame, trim, canopy, glow: this.glow, head: this.head, tail: this.tail, chine, wingTip }
     this.thruster.name = 'air-thruster'
     const cacheKey = `${spec.id}:${level}:${morph}`, hit = game ? levelCache.get(cacheKey) : undefined
     if (hit) {
@@ -185,7 +186,7 @@ export class HoverBody {
       const luminous = () => setRole(new T.MeshStandardMaterial({ color: TORPEDO_AQUA, roughness: .4 }), 'accent')
       const edge = luminous(), drive = luminous()
       this.sources.push(edge, drive)
-      this.torpedo = new Torpedo(this.object, { paint: detailPaint!, chrome, edge, drive }, level === 1)
+      this.torpedo = new Torpedo(this.object, { paint: detailPaint, chrome, edge, drive }, level === 1)
       this.torpedo.pose(0, 0)
     }
     this.object.traverse(o => { if (o instanceof T.Mesh && o.material === this.glow) this.glowMeshes.push(o) })
@@ -259,10 +260,12 @@ export class HoverBody {
     mergeStatic(this.object)
   }
 
-  /** Game use: call once the craft is attached to its vehicle. The far silhouette has no tiers. */
+  /** Game use: call once the craft is attached to its vehicle. */
   showroom(): void {
-    if (!this.game || this.level === 2 || this.shaded) return
+    if (!this.game || this.shaded) return
     this.shaded = true
+    // The silhouette has no tiers; it takes the closer levels' night fill, lava glow and wet film.
+    if (this.level === 2) { dressSilhouette(this.object.children[0] as T.Mesh<T.BufferGeometry, T.MeshStandardNodeMaterial>, this.paint); return }
     this.detach = applySharedPlainShowroom(this.object)
   }
 

@@ -1,11 +1,15 @@
-// Unmerged plain parts drawn by the merged bodies' palette shader (skins/sharedPlain.ts). Bugs
-// it catches: an unmerged part or a far faced copy building a program of its own (70 to 80 KB of
-// WGSL each on a cold entry); a part drawn with a colour copied when it was made, so a later
-// recolour misses it; a textured or see-through part forced into the palette, which cannot draw it.
+// Unmerged plain parts and distant silhouettes drawn by the merged bodies' palette shader
+// (skins/sharedPlain.ts). Bugs it catches: an unmerged part, a far faced copy or a silhouette
+// building a program of its own (70 to 80 KB of WGSL each on a cold entry); a part drawn with a
+// colour copied when it was made, so a later recolour misses it; a textured or see-through part
+// forced into the palette, which cannot draw it.
 import { afterEach, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
+import { HoverBody } from '../../src/vehicles/hover/HoverBody'
+import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
+import { GameJet } from '../../src/vehicles/jetgen/GameJet'
 import { createLiquidState } from '../../src/vehicles/lava'
 import { mergeStatic, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
 import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
@@ -92,4 +96,27 @@ it('draws a far faced copy with the same shader, reading the part it copies', ()
     at(5, true)
     expect(nozzle.material.side).toBe(T.DoubleSide)
   } finally { dispose() }
+})
+
+it('draws the distant silhouettes, dressed once attached, with the plain parts\' shader and the player\'s colour', () => {
+  params.set(vehicleShading.def.id, 0)
+  const part = craft()
+  const hover = new HoverBody(LOWWING_SPEC, 2, true), jet = new GameJet()
+  const a = owner(), b = owner()
+  a.owner.add(hover.object); b.owner.add(jet.object)
+  try {
+    part.at(5, false)
+    hover.showroom()
+    jet.far; jet.attach()
+    hover.setColors(0x123456, 0x654321); jet.setColors('#abcdef', '#fedcba')
+    const outlines = [hover.object.children[0] as Drawn, jet.far]
+    for (const outline of outlines) {
+      expect(outline.receiveShadow).toBe(true)
+      expect(outline.material.userData.nightReadable).toBe(true)
+      expect(outline.material.userData.lavaGlow).toBe(true)
+      expect(wgsl(outline)).toBe(wgsl(part.fin))
+    }
+    expect(outlines[0].material.color.getHex()).toBe(0x123456)
+    expect(outlines[1].material.color.getHexString()).toBe('abcdef')
+  } finally { part.dispose(); hover.dispose(); jet.dispose() }
 })

@@ -94,7 +94,7 @@ it('reuses the wheel material and its shader for the two owners across wetting a
   } finally { a.dispose(); b.dispose() }
 })
 
-it('keeps one painted draw and shares the coating graph across the real distant silhouettes', () => {
+it('keeps one painted draw and shares one graph across the real distant silhouettes', () => {
   const jet = new GameJet()
   const craft = [new HoverBody(LOWWING_SPEC, 2, true), new HoverBody(LOWWING_SPEC, 2, true, true),
     new HeritageHover(HERITAGE_DESIGNS[0], 2, true)]

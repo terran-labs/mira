@@ -6,6 +6,7 @@ import { addLavaGlow, heatOwner } from './lavaGlow'
 import { mergedSurfaces } from './mergeStatic'
 import { addNightReadability } from './nightReadability'
 import { applyShowroom, twinSources, type Decorate } from './showroom'
+import { addWetSurface, wetDarkening } from './wetSurface'
 
 type Standard = T.MeshStandardMaterial
 type StandardNode = T.MeshStandardNodeMaterial
@@ -128,6 +129,22 @@ function packedGraph(sources: readonly Standard[]): PackedGraph {
   return graph
 }
 
+/**
+ * A distant silhouette's paint: the only surface of the merged plain bodies' palette shader, so
+ * the outline that replaces the medium model at 120 metres compiles no program of its own and
+ * shades as that body does (it takes the same shadows too). `paint` stays the craft's: the
+ * palette reads its colour at each draw. The geometry gains a `surfaceId` of zeros once.
+ */
+export function silhouetteMaterial(mesh: T.Mesh, paint: Standard): StandardNode {
+  const material = paletteMaterial(paint)
+  material.userData.sharedShowroom = true
+  paletteGeometry(mesh)
+  mesh.material = material
+  mesh.receiveShadow = true
+  bindPackedSources(mesh, material, [paint])
+  return material
+}
+
 /** A material the palette draws with `paint` as its one surface. */
 function paletteMaterial(paint: Standard): StandardNode {
   const graph = packedPaletteGraph(), material = new T.MeshStandardNodeMaterial()
@@ -159,6 +176,23 @@ function paletteDrawable(mesh: T.Mesh, m: Standard): boolean {
   return !(m instanceof T.MeshPhysicalMaterial) && !m.transparent && m.opacity === 1 && !m.alphaTest && !m.vertexColors && !m.flatShading && !m.wireframe
     && !m.map && !m.normalMap && !m.bumpMap && !m.roughnessMap && !m.metalnessMap && !m.emissiveMap && !m.aoMap && !m.lightMap && !m.alphaMap && !m.envMap && !m.displacementMap
     && !(mesh as Partial<T.InstancedMesh>).isInstancedMesh && !(mesh as Partial<T.SkinnedMesh>).isSkinnedMesh && !mesh.morphTargetInfluences
+}
+
+/**
+ * Once the silhouette is attached (the glow reads the owning vehicle): the merged bodies' night
+ * fill, lava glow and wet film, the ones the body it replaces at 120 metres wears.
+ */
+export function dressSilhouette(mesh: T.Mesh<T.BufferGeometry, StandardNode>, paint: Standard): void {
+  const material = mesh.material, graph = packedPaletteGraph()
+  if (graph.decorated) {
+    material.emissiveNode = graph.decorated
+    material.userData.nightReadable = material.userData.lavaGlow = true
+  } else {
+    vehicleDecoration(mesh)
+    // Keep it for the bodies only when complete: without an owner there is no lava glow.
+    if (heatOwner(mesh)) graph.decorated = material.emissiveNode ?? undefined
+  }
+  addWetSurface(material, null, [wetDarkening('paint', paint.roughness)], true)
 }
 
 /**
