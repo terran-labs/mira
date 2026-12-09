@@ -1827,7 +1827,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
     const n = (clipmap?.viewNormal ?? normalView).toVar()
-    const out = vec3(n).toVar()
+    const out = vec3(0, 1, 0).toVar()
+    out.assign(n)
     // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant ground.
     If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
       const r1 = sy.cross(n).toVar()
@@ -1836,14 +1837,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
-    if (!richSurface) return out
+    if (!richSurface) return vec3(out)
     const glint = spark.toVar()
     If(glint.greaterThan(0), () => {
       const cellAt = p.mul(45).floor().mul(0.731).toVar()
       const tilt = vec3(mx_noise_float(cellAt.add(5.1)), mx_noise_float(cellAt.add(11.7)), 0)
       out.assign(out.add(tilt.mul(glint).mul(0.7)).normalize())
     })
-    return out
+    return vec3(out)
   })().toVar()
 
   let shadedNormal: GroundNode = buildNormal(rich)
