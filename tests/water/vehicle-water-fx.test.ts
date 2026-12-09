@@ -24,7 +24,7 @@ import { vehicleConfigs } from '../../src/vehicles/configs'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { vehicleWetBounce } from '../../src/vehicles/wetBounce'
 import { VehicleLiquidFx, tyreFootprint, type LiquidFxSink } from '../../src/world/water/vehicleWaterFx'
-import { SpraySim, sprayCapacity } from '../../src/world/water/spraySim'
+import { SpraySim, entryShape, sprayCapacity } from '../../src/world/water/spraySim'
 import { waterTyreSpray } from '../../src/world/water/spray'
 import { entryLevel } from '../../src/audio'
 import { harness } from '../vehicles2/harness'
@@ -169,6 +169,9 @@ describe('every vehicle meets water as itself (issue 498)', () => {
     for (const kind of ['omega', 'cyber'] as const) {
       const builds = BUILDS.filter(b => b.kind === kind).map(b => ({ b, ...perWheel(b) }))
       for (const x of builds) expect(x.mean, `${x.b.name} against the buggy`).toBeGreaterThanOrEqual(buggy.mean * .95)
+      // At the same speed in the same depth, a heavier vehicle's stock tyres throw more than the buggy's.
+      const stock = builds.find(x => x.b.config === 0)!
+      expect(stock.mean, `${stock.b.name} against the buggy`).toBeGreaterThan(buggy.mean)
       // Within a kind and a wheel count (a six-wheeler spreads its weight over more tyres), a build
       // with bigger tyres throws at least as much per tyre.
       for (const a of builds) for (const c of builds) {
@@ -188,6 +191,22 @@ describe('every vehicle meets water as itself (issue 498)', () => {
     }
     expect(compared).toBeGreaterThan(0)
   }, 60_000)
+
+  it('(h) an entry\'s white mass grows with mass and speed, and a heavy truck wading in outdoes a buggy at speed', () => {
+    // Round 2 on 9 December: the Omega at 2.5 m/s threw a low cloud at wheel height.
+    for (const b of [1, 1.3, 2]) for (let m = 20; m <= 400; m += 20) for (let s = 0; s <= 30; s += 1) {
+      const e = entryShape(m, b, s), heavier = entryShape(m + 20, b, s), faster = entryShape(m, b, s + 1)
+      for (const x of [e.crownHeight, e.crownWidth, e.sheetReach, e.crown, e.sheet, e.mist]) expect(Number.isFinite(x)).toBe(true)
+      expect(heavier.crownHeight).toBeGreaterThanOrEqual(e.crownHeight)
+      expect(heavier.crown).toBeGreaterThanOrEqual(e.crown)
+      expect(faster.crownHeight).toBeGreaterThanOrEqual(e.crownHeight)
+      expect(faster.sheetReach).toBeGreaterThanOrEqual(e.sheetReach)
+      expect(entryShape(m, b, s, .4).crownHeight).toBe(e.crownHeight)
+    }
+    const truck = (mass: number) => entryShape(mass, 1.2, 2.5), buggy = entryShape(30, 1.2, 12)
+    expect(truck(118).crownHeight, 'an Omega wading in against a buggy at 12 m/s').toBeGreaterThan(buggy.crownHeight)
+    expect(entryShape(118, 1.2, 12).crownWidth, 'wider than its beam').toBeGreaterThan(2.4)
+  })
 
   it.each(BUILDS.map(b => [b.name, b] as const))('(d) %s reads wet after the water', (_name, build) => {
     vehicleWetBounce.value = 1

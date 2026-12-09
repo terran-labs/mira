@@ -103,7 +103,11 @@ a four ton truck throws far more water, and wider, than a buggy. Every wheel or 
 (six on a six-wheeler) throws water off its rim where it comes up out of the water, and ploughs it
 out sideways and up at its front, by its pace through the water whether driven or coasting, more and
 larger and further the bigger the tyre. Each tyre that strikes the water splashes. Effects only:
-none of it moves the vehicle.
+none of it moves the vehicle. The owner repeated it on 9 December 2026: "I want much larger splashes when big vehicles like
+the omega enter water." Mass sets the entry's scale and speed adds to it: a heavy truck wading in
+throws a taller crown than a buggy at speed, and from 12 m/s its crown stands about as tall as the
+truck, wider than its beam, with a soft sheet thrown metres ahead and to both sides and mist that
+hangs for a second or more.
 
 When any vehicle leaves open water, keep the wet line on the vehicle as it drives away (#498: every wheel and its body). Tyres and matte trim below that line darken and catch narrow highlights. Feather the line and let the sheen dry gradually. The underside also picks up a faint colour from the surface close beneath it, including red clay, snow and sand (owner direction, 8 December 2026, #443).
 
