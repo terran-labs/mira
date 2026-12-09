@@ -10,6 +10,11 @@ import { DEVIL, devilsNear, slopeAt, type Devil, type DevilQuery, type DevilTerr
 import { DEVIL_INSTANCES, DustDevils, dustDevilCount, dustDevilsActive, finiteDevil } from '../../src/world/weather/dustDevils'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { applyPlanet } from '../../src/world/planets'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { seaLevel } from '../../src/world/seaLevel'
+import { sharedTerrain } from './sharedTerrain'
 
 const WRAP = 8000
 /** Plains with gentle swell, a crater whose wall is steep, and a basin below the sea. */
@@ -45,6 +50,31 @@ describe('where dust devils are', () => {
     }
   })
 
+  it('stands over the real Mars: a devil is usually in reach, never on its volcano flanks', () => {
+    // The first capture found none: the field was cut too coarse for Mars's 2048 m world, whose
+    // shield volcano leaves only about a third of its ground level enough.
+    for (const seed of [4, 1]) {
+      applyPlanet('ares', seed)
+      const data = sharedTerrain(seed, currentTerrainSettings())
+      const sampler = new HeightSampler(data)
+      const mars: DevilTerrain = { wrapSize: data.size, heightAt: (x, z) => sampler.heightAt(x, z) }
+      const half = data.size / 2, probe = { gx: 0, gz: 0, slope: 0, y: 0 }
+      let some = 0, total = 0
+      const tries = 120
+      for (let k = 0; k < tries; k++) {
+        const out: Devil[] = []
+        devilsNear(mars, query({ seed, sea: seaLevel(), time: 1_765_000_000 + k * 61, camX: -half + ((k * 733) % data.size), camZ: -half + ((k * 1291) % data.size) }), out)
+        const standing = out.filter(d => d.alpha > 0.3)
+        if (standing.length) some++
+        total += standing.length
+        for (const d of out) { slopeAt(mars, d.x, d.z, probe); expect(probe.slope).toBeLessThan(DEVIL.slopeFadeHi); expect(probe.y).toBeGreaterThan(seaLevel()) }
+      }
+      expect(some / tries, `seed ${seed}`).toBeGreaterThan(0.85)
+      expect(total / tries, `seed ${seed}`).toBeGreaterThan(1.5)
+    }
+    applyPlanet('volcanic', 1)
+  })
+
   it('a devil drifts and lives on: it does not jump between frames', () => {
     const t0 = 1_765_000_050
     const a = near(query({ time: t0 })), b = near(query({ time: t0 + 1 / 60 }))
@@ -53,6 +83,16 @@ describe('where dust devils are', () => {
       if (!prev) continue
       expect(Math.hypot(d.x - prev.x, d.z - prev.z)).toBeLessThan(0.5)
       expect(Math.abs(d.alpha - prev.alpha)).toBeLessThan(0.05)
+    }
+  })
+
+  it('at the edge of the count none pops in or out as the camera moves', () => {
+    // Two devils swapping places as nearest-but-one must cross over faded, not blink.
+    for (let k = 0; k < 400; k++) {
+      const camX = -2000 + k * 1.5, camZ = 300 + k * 0.7
+      const a = near(query({ camX, camZ, max: 2 })), b = near(query({ camX: camX + 1.5, camZ: camZ + 0.7, max: 2 }))
+      for (const d of a) if (!b.find(e => e.id === d.id)) expect(d.alpha, `devil ${d.id} vanished at step ${k}`).toBeLessThan(0.12)
+      for (const d of b) if (!a.find(e => e.id === d.id)) expect(d.alpha, `devil ${d.id} appeared at step ${k}`).toBeLessThan(0.12)
     }
   })
 
@@ -148,6 +188,28 @@ describe('the dust devils system', () => {
       expect(devils.mesh).toBe(mesh); expect(mesh.material).toBe(material); expect(mesh.geometry).toBe(geometry)
       // Transparent, so it takes part in the water's draw order (AGENTS.md).
       expect(trackedAcrossWater().has(mesh)).toBe(true)
+    } finally { devils.dispose() }
+  })
+
+  it('a held moment and a forecast give exactly what is drawn, for capture tools', () => {
+    const { devils, camera } = make()
+    try {
+      setLook(LOOK_MARS); weatherDustDevils.value = 1
+      camera.position.set(-1500, 20, 900)
+      devils.hold(1_765_000_200)
+      devils.update()
+      const forecast = devils.devilsAt(-1500, 900)
+      expect(devils.mesh.count).toBe(forecast.length)
+      devils.update()
+      expect(devils.devilsAt(-1500, 900)).toEqual(forecast) // held: nothing moves
+      for (const d of forecast) {
+        const pts = devils.boundsOf(d)
+        expect(pts.length).toBeGreaterThan(0)
+        expect(pts.every(p => p.every(Number.isFinite))).toBe(true)
+        expect(Math.max(...pts.map(p => p[1]))).toBeGreaterThan(d.y + d.height * 0.4)
+      }
+      devils.hold(null)
+      expect(devils.now()).toBeGreaterThan(1_700_000_000)
     } finally { devils.dispose() }
   })
 

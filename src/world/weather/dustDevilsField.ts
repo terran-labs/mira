@@ -18,8 +18,9 @@
 
 /** Fixed rules of the field. The look and the count are on the registry (dustDevils.ts). */
 export const DEVIL = {
-  /** Side of a cell, metres. One devil lives in each at a time. */
-  cell: 1000,
+  /** Side of a cell, metres. One devil lives in each at a time. Mars wraps every 2048 m, so it
+   * has 16 cells; the nearest `max` of them are drawn. */
+  cell: 520,
   /** A devil is born within this share of its cell's middle, so neighbours keep apart. */
   inner: 0.7,
   /** Seconds a devil lives, from first wisp to last. */
@@ -42,10 +43,12 @@ export const DEVIL = {
   /** Lean: horizontal offset of the top per metre of height, downwind. */
   leanMin: 0.08,
   leanMax: 0.32,
-  /** Ground slope (rise over run) a devil may be born on, and over which it dies away. */
-  bornSlope: 0.14,
-  slopeFadeLo: 0.16,
-  slopeFadeHi: 0.26,
+  /** Ground slope (rise over run) a devil may be born on, and over which it dies away. Mars's
+   * shield volcano leaves about a third of its ground under the first; its flanks and crater
+   * walls are well over the last. */
+  bornSlope: 0.16,
+  slopeFadeLo: 0.22,
+  slopeFadeHi: 0.34,
   /** Metres over which the slope is measured at the foot. */
   slopeSpan: 8,
   /** It must stand this far above the sea to be born, and dies away below it. */
@@ -57,6 +60,9 @@ export const DEVIL = {
   clearOut: 70,
   /** Reach of the field from the camera: devils fade out from `fadeShare` of it to all of it. */
   fadeShare: 0.75,
+  /** The last devil drawn fades out as the next nearest comes within this many metres of its
+   * distance, so when two swap places at the edge of the count neither appears or vanishes. */
+  rankFade: 150,
 } as const
 
 /** One devil as drawn this moment. */
@@ -204,7 +210,14 @@ export function devilsNear(terrain: DevilTerrain, q: DevilQuery, out: Devil[]): 
       alpha, seed: s3, age,
     })
   }
-  out.sort((p, r) => ((p.x - q.camX) ** 2 + (p.z - q.camZ) ** 2) - ((r.x - q.camX) ** 2 + (r.z - q.camZ) ** 2))
-  if (out.length > q.max) out.length = q.max
+  const dist = (d: Devil) => Math.hypot(d.x - q.camX, d.z - q.camZ)
+  out.sort((p, r) => dist(p) - dist(r))
+  if (out.length > q.max) {
+    // The cap, without a pop: the last drawn thins out as the first left out closes on it, by as
+    // much as that one is itself standing (a newcomer just born or just in reach dims nothing).
+    const last = out[q.max - 1], next = out[q.max], gap = dist(next) - dist(last)
+    last.alpha *= 1 - (1 - smooth(0, DEVIL.rankFade, gap)) * smooth(0, 0.1, next.alpha)
+    out.length = q.max
+  }
   return out.length
 }

@@ -77,7 +77,7 @@ export const DEVIL_LOOKS: readonly [DevilLook, DevilLook, DevilLook] = [
   // 2: a denser sunlit column with a clear collar at the ground and a visible lean.
   { opacity: 0.42, height: 1, radius: 1, skirt: 2.6, collar: 7, collarDensity: 1.5, lean: 1.25, flare: 2.2, topFade: 0.5, lowFade: 0, streaks: 0.6, colour: [0.78, 0.5, 0.31] },
   // 3: broad, low and diffuse, with a wide skirt of drifting dust.
-  { opacity: 0.28, height: 0.45, radius: 2.6, skirt: 4, collar: 14, collarDensity: 1, lean: 0.6, flare: 1.2, topFade: 0.3, lowFade: 0, streaks: 0.35, colour: [0.74, 0.53, 0.39] },
+  { opacity: 0.28, height: 0.45, radius: 1.8, skirt: 2.5, collar: 14, collarDensity: 1, lean: 0.6, flare: 1.2, topFade: 0.3, lowFade: 0, streaks: 0.35, colour: [0.74, 0.53, 0.39] },
 ]
 
 /** True where devils may be drawn: Mars with the preview on. Every other world draws nothing. */
@@ -116,6 +116,26 @@ export function finiteDevil(d: Devil): boolean {
     && Number.isFinite(d.alpha) && Number.isFinite(d.seed) && Number.isFinite(d.age)
 }
 
+/**
+ * World points bounding a devil as the vertex shader draws it with `look`: rings up the column at
+ * the shader's own radius (foot, flare and collar), wobble and lean, over the ground's slope.
+ */
+export function devilBounds(d: Devil, look: DevilLook): [number, number, number][] {
+  const pts: [number, number, number][] = []
+  const H = d.height * look.height, r0 = d.radius * look.radius
+  for (let k = 0; k <= TUBE_RINGS; k++) {
+    const y = Math.pow(k / TUBE_RINGS, 1.5), h = y * H
+    const r = r0 * (1 + look.flare * y) + r0 * look.skirt * Math.exp(-h / look.collar) + r0 * 0.9 * y
+    const lean = d.lean * look.lean * h * y
+    for (let a = 0; a < 8; a++) {
+      const t = a / 8 * Math.PI * 2
+      const x = d.x + Math.cos(t) * r + d.dirX * lean, z = d.z + Math.sin(t) * r + d.dirZ * lean
+      pts.push([x, d.y + d.slopeX * (x - d.x) + d.slopeZ * (z - d.z) + h - 0.6, z])
+    }
+  }
+  return pts
+}
+
 export interface DevilSun { readonly sunDirection: THREE.Vector3; readonly sunColor: THREE.Color }
 
 export class DustDevils implements System {
@@ -141,6 +161,7 @@ export class DustDevils implements System {
   private readonly devils: Devil[] = []
   private readonly wind: WindFrame = {} as WindFrame
   private readonly heading = (t: number) => windHeading(this.wind, t)
+  private held: number | null = null
 
   constructor(
     private readonly game: Pick<Game, 'scene' | 'camera'>,
@@ -198,7 +219,7 @@ export class DustDevils implements System {
       const toEye = normalize(cameraPosition.sub(positionWorld))
       // Dust along the sight line through a round column: none at the silhouette.
       const through = pow(abs(dot(n, toEye)), float(1.2))
-      const rise = smoothstep(0.6, 3.2, hh) // out of the ground with no line
+      const rise = smoothstep(0.6, 2, hh) // out of the ground with no line, the collar skimming it
       const collar = float(1).add(u.form.x.mul(exp(hh.negate().div(u.shape.w))))
       const top = float(1).sub(smoothstep(u.form.w, 1, yy)) // no cap
       const low = smoothstep(0, max(u.mood.x, 0.001), yy) // the faint take rises into view over its lower part
@@ -245,6 +266,30 @@ export class DustDevils implements System {
     return dustDevilsActive(terrainLook.value, weatherDustDevils.value) && dustDevilCount.value > 0
   }
 
+  /**
+   * For capture tools: holds this client's devils at one moment of the shared clock (null: live).
+   * Only the devils are held; nothing else in the game, and no other player, is affected.
+   */
+  hold(t: number | null): void { this.held = t !== null && Number.isFinite(t) ? t : null }
+  /** The moment the devils are drawn at: the shared room clock, or the held moment. */
+  now(): number { return this.held ?? weatherTime() }
+
+  /** For capture tools: the devils a camera at (x, z) would draw at moment t, by the live settings. */
+  devilsAt(x: number, z: number, t = this.now(), max = Math.min(DEVIL_INSTANCES, Math.round(dustDevilCount.value))): Devil[] {
+    currentWindFrame(this.terrain as never, this.wind)
+    const me = this.player(), out: Devil[] = []
+    devilsNear(this.terrain, {
+      seed: worldSeed.value, time: t, camX: x, camZ: z, range: dustDevilRange.value, max,
+      sea: seaLevel(), heading: this.heading, playerX: me?.x, playerZ: me?.z,
+    }, out)
+    return out
+  }
+
+  /** For capture tools: world points that bound a devil as drawn with the current look. */
+  boundsOf(d: Devil): [number, number, number][] {
+    return devilBounds(d, DEVIL_LOOKS[Math.min(3, Math.max(1, Math.round(dustDevilLook.value))) - 1])
+  }
+
   update(): void {
     if (!this.active()) {
       if (this.mesh.visible || this.mesh.count) { this.mesh.visible = false; this.mesh.count = 0 }
@@ -254,7 +299,7 @@ export class DustDevils implements System {
     currentWindFrame(this.terrain as never, this.wind)
     const me = this.player()
     const n = devilsNear(this.terrain, {
-      seed: worldSeed.value, time: weatherTime(), camX: cam.x, camZ: cam.z,
+      seed: worldSeed.value, time: this.now(), camX: cam.x, camZ: cam.z,
       range: dustDevilRange.value, max: Math.min(DEVIL_INSTANCES, Math.round(dustDevilCount.value)),
       sea: seaLevel(), heading: this.heading, playerX: me?.x, playerZ: me?.z,
     }, this.devils)
