@@ -2,6 +2,7 @@ import { sampleBodyHeadlight } from '../../vehicles/effects/headlights'
 import { warmGear } from '../../weapons/warm'
 import { shoalTraffic } from './fishLamp'
 import { reactiveFauna, thermalVents } from '../../../shared/previewParams'
+import { params } from '../../../shared/params'
 import * as THREE from 'three/webgpu'
 import { Vector3 } from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
@@ -112,10 +113,18 @@ export class WaterEffects implements System {
   private readonly shape:{ball:number;air:'cushion'|'downwash'|null;near:number;beam:number;mass:number;under:number;height:number}={ball:0,air:null,near:0,beam:1,mass:30,under:-1,height:1}
   constructor(private game:Game,private terrain:Terrain,private slot:PlayerSlot,private bots:{readonly vehicles:readonly Vehicle[]}){
     this.ripples=rippleField;this.ripples.attach(game.renderer);this.spray=new Spray(game.scene,this.ripples,terrain);this.lavaSpray=new Spray(game.scene,this.ripples,terrain,'lava');
-    // Idle spray is hidden (Spray.settleDrawn): the gear warm-up exposes it whenever graphics change, so its pipelines still exist before a vehicle reaches the water.
-    this.unwarmSpray=warmGear(game,[],undefined,()=>[...this.spray.meshes,...this.lavaSpray.meshes]);this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
+    // Idle spray is hidden (Spray.settleDrawn): the gear warm-up exposes only the active world's
+    // liquid sprays so waterless worlds skip water-spray/foam and lava-free worlds skip lava-spray/foam.
+    this.unwarmSpray=warmGear(game,[],undefined,()=>{
+      const out:THREE.Mesh[]=[]
+      if(this.hasWaterNow())out.push(...this.spray.meshes)
+      if(this.hasLavaNow())out.push(...this.lavaSpray.meshes)
+      return out
+    })
+    this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
     this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
+    this.hideUnusedLiquidMeshes()
     // A world seam moves the player a whole tile and the world is redrawn round it: spray left
     // behind moves the same way. (The ripple field wraps at the tile, so it needs nothing.)
     this.listen(slot.current,true)
@@ -143,12 +152,20 @@ export class WaterEffects implements System {
     }
     return list
   }
+  private lastHasW:boolean|null=null
+  private lastHasL:boolean|null=null
   renderUpdate(dt:number){
     this.time+=Math.max(0,dt)
     if(!this.queryApplied&&this.game.time>2){this.queryApplied=true;applyWaterQuery()}
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size
     if(size!==this.size){this.size=size;this.ripples.configure(size)}
-    this.spray.update(dt);this.lavaSpray.update(dt)
+    const hasW=this.hasWaterNow(),hasL=this.hasLavaNow()
+    if(hasW!==this.lastHasW||hasL!==this.lastHasL){
+      this.lastHasW=hasW;this.lastHasL=hasL
+      this.hideUnusedLiquidMeshes()
+    }
+    if(hasW)this.spray.update(dt)
+    if(hasL)this.lavaSpray.update(dt)
     const activeVehicles=net?net.audibleVehicles():this.bots.vehicles
     const sprayOrRipples=waterSpray.value||waterRipples.value
     const lavaHits=this.lavaHits
@@ -676,10 +693,46 @@ export class WaterEffects implements System {
     const object=vehicle.object as THREE.Object3D<VehicleObjectEvents>
     if(on)object.addEventListener('tileshift',this.onTileShift);else object.removeEventListener('tileshift',this.onTileShift)
   }
+  private hasWaterNow():boolean{
+    if(Number(params.get('terrain.dry')?.value??0)>0)return false
+    const seaKind=Number(params.get('world.seaKind')?.value??1)
+    const kind=Number(params.get('terrain.kind')?.value??1)
+    const frozen=params.get('world.seaFrozen')?.value===true
+    return (seaKind===1&&!frozen)||kind!==0
+  }
+  private hasLavaNow():boolean{
+    if(Number(params.get('terrain.dry')?.value??0)>0)return false
+    const seaKind=Number(params.get('world.seaKind')?.value??1)
+    const kind=Number(params.get('terrain.kind')?.value??1)
+    return seaKind===0||kind===0
+  }
+  private hideUnusedLiquidMeshes(){
+    const hasW=this.hasWaterNow(),hasL=this.hasLavaNow()
+    if(!hasW){
+      for(const m of this.spray.meshes)m.visible=false
+      this.motes.mesh.visible=false
+      this.bubbles.mesh.visible=false
+      for(const m of this.fauna.meshes)m.visible=false
+    }
+    if(!hasL){
+      for(const m of this.lavaSpray.meshes)m.visible=false
+    }
+    if(!hasW&&!hasL)this.waterline.mesh.visible=false
+  }
   /** The meniscus, split view and droplets share this normally hidden lens mesh. */
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
-  prepareClimb(){this.spray.prepareClimb();this.lavaSpray.prepareClimb()}
-  *precompileMeshes(){yield this.waterline.mesh;yield this.motes.mesh;yield this.bubbles.mesh;yield* this.fauna.meshes;yield* this.spray.meshes;yield* this.lavaSpray.meshes}
+  prepareClimb(){if(this.hasWaterNow())this.spray.prepareClimb();if(this.hasLavaNow())this.lavaSpray.prepareClimb()}
+  *precompileMeshes(){
+    const hasW=this.hasWaterNow(),hasL=this.hasLavaNow()
+    if(hasW||hasL)yield this.waterline.mesh
+    if(hasW){
+      yield this.motes.mesh
+      yield this.bubbles.mesh
+      yield* this.fauna.meshes
+      yield* this.spray.meshes
+    }
+    if(hasL)yield* this.lavaSpray.meshes
+  }
   precompileQualityMeshes(){return this.precompileMeshes()}
   private readonly unwarmSpray: () => void
   dispose(){shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
