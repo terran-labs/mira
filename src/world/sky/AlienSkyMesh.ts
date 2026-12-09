@@ -1009,14 +1009,15 @@ export class AlienSkyMesh extends Mesh {
 
         // The planet itself, behind the terrain: what the sky's reflection and any gap see.
         If(atmoOn.and(open.lessThan(0.5)), () => {
-          const radius = atmoU.shape.x as N
+          const radius = atmoU.floor.x as N
           const centerDistance = atmoU.derived.y as N
           const impact = centerDistance.mul(length(direction.xz)).toVar()
           const chord = sqrt(max(0, radius.sub(impact).mul(radius.add(impact))))
           const hit = direction.y.negate().mul(centerDistance).sub(chord)
-          const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).mul(atmoU.derived3.z).toVar() as N
-          // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile.
-          const arc = acos(clamp(normal.y, -1, 1)).mul(radius)
+          const normal = direction.mul(hit).add(vec3(0, centerDistance, 0)).mul(atmoU.floor.z).toVar() as N
+          // Invert curve.ts's radial bend: arc length on the sphere is distance on the tile. The
+          // angle round the planet is the same on the lowered ground's sphere, the length is the planet's.
+          const arc = acos(clamp(normal.y, -1, 1)).mul(atmoU.shape.x as N)
           const tile = this.orbitTile as N
           const offset = normal.xz.mul(arc.mul(inverseSqrt(max(dot(normal.xz, normal.xz), 1e-12))))
           const uv = tile.xy.add(offset).mul(tile.z).add(0.5)
@@ -1078,8 +1079,9 @@ export class AlienSkyMesh extends Mesh {
         // Keep derivatives in uniform control flow (starsPossible is uniform); defer sqrt() to occupied star cells.
         const spDx = dFdx(sp).toVar() as N, spDy = dFdy(sp).toVar() as N
         const pixelSq = max(dot(spDx, spDx), dot(spDy, spDy)).toVar() as N
-        // Wherever the planet is not in the way, below the level of the eye too; else above the old horizon band.
-        const starsClear = select(terminatorOn, open, select(skyY.greaterThan(-0.05), 1.0, 0.0))
+        // Wherever the planet is not in the way, below the level of the eye too; else above the old horizon band,
+        // and with the camera below height 0 (issue 489) also wherever the planet's lowered ground is not in the way.
+        const starsClear = select(terminatorOn, open, select(skyY.greaterThan(-0.05).or(atmoU.floor.y.greaterThan(0.5).and(openSky)), 1.0, 0.0))
         const moon = float(0).toVar()
         If(legacyMoon.and(skyNeed).and(starsHere.greaterThan(0)).and(starsClear.greaterThan(0.5)), () => {
           moon.assign(hermite(dot(direction, sunDir.negate()), 0.99985, 1 / 0.00007))

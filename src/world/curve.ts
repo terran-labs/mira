@@ -92,6 +92,59 @@ let cachedSeaTopAngle = 0
 let lastUpdSize = Number.NaN
 let lastUpdCurve = Number.NaN
 let lastUpdEye = Number.NaN
+let lastUpdFloor = Number.NaN
+
+/**
+ * The view floor (issue 489). Everything here, and the sky's solid planet (atmoNodes.ts), took
+ * the planet's surface to be the sphere at height 0. That holds while the camera is at or above
+ * 0, and it is what every world has always been drawn with. A camera below 0, down in a crater
+ * or a dry basin, is inside that sphere: the ground it can see beyond the crater's rim may be
+ * lower than 0, and so is the sky between the rim and that ground. There the floor drops to
+ * the lowest ground in the world's own height data, the one sphere no ground goes below.
+ *
+ * The lowest ground of the whole world is not used from higher cameras: from height 0 or a peak
+ * it would lower the sky's horizon by tens of degrees through every gap in the land and draw
+ * far more of the map over the horizon, for ground that is only ever reached from below.
+ */
+let worldLowest = 0
+const lowestCache = new WeakMap<object, number>()
+/** Metres below 0 over which the view floor goes from 0 to the world's lowest ground. Keeps a camera bobbing round 0 from flicking the horizon. */
+export const VIEW_FLOOR_BLEND = 4
+
+/** The lowest value in a world's height grid, never above 0. Computed once per grid. */
+export function lowestHeight(heights: ArrayLike<number> & object): number {
+  const cached = lowestCache.get(heights)
+  if (cached !== undefined) return cached
+  let lo = 0
+  for (let i = 0; i < heights.length; i++) {
+    const h = heights[i]
+    if (h < lo) lo = h
+  }
+  lowestCache.set(heights, lo)
+  return lo
+}
+
+/** Hand the curve the lowest ground of the world in play (lowestHeight). 0 for none. */
+export function setWorldLowest(lowest: number): void {
+  const next = Number.isFinite(lowest) && lowest < 0 ? lowest : 0
+  if (next !== worldLowest) { worldLowest = next; lastUpdFloor = Number.NaN }
+}
+
+/** The lowest ground of the world in play, as last set. */
+export function getWorldLowest(): number {
+  return worldLowest
+}
+
+/**
+ * The height of the sphere the planet is taken to fill up to, seen from a camera at height
+ * `cameraY`: exactly 0 at or above height 0, falling smoothly to `lowest` over the first
+ * VIEW_FLOOR_BLEND metres below it. Never above 0.
+ */
+export function viewFloor(cameraY: number, lowest = worldLowest): number {
+  if (!(cameraY < 0) || !(lowest < 0)) return 0
+  const t = Math.min(1, -cameraY / VIEW_FLOOR_BLEND)
+  return lowest * (t * t * (3 - 2 * t))
+}
 let cachedR = Infinity
 let cachedInvR = 0
 let cachedFinite = false
@@ -99,7 +152,10 @@ let cachedFinite = false
 /** Call once per frame before rendering, with the camera's world position. */
 export function updateCurve(cameraPosition: Vector3, size: number): void {
   const cv = curveParam.value
-  const eye = cameraPosition.y > 1 ? cameraPosition.y : 1
+  // The camera is taken at least a metre above the floor, as it always was above height 0.
+  const floor = viewFloor(cameraPosition.y)
+  const eyeLow = floor + 1
+  const eye = cameraPosition.y > eyeLow ? cameraPosition.y : eyeLow
   if (size !== lastUpdSize || cv !== lastUpdCurve) {
     lastUpdSize = size
     lastUpdCurve = cv
@@ -112,10 +168,11 @@ export function updateCurve(cameraPosition: Vector3, size: number): void {
   const finite = cachedFinite
   state.set(cameraPosition.x, cameraPosition.z, cachedInvR)
   curveR = finite ? R : 0
-  if (eye !== lastUpdEye) {
+  if (eye !== lastUpdEye || floor !== lastUpdFloor) {
     lastUpdEye = eye
+    lastUpdFloor = floor
     // How far round the planet the camera can see ground at sea level: the horizon.
-    eyeAngle = finite ? Math.acos(R / (R + eye)) : 0
+    eyeAngle = finite ? floorEyeAngle(R, eye, floor) : 0
     eyeAngleMargin = eyeAngle + 0.02
     eyeHorizonDist = finite ? eyeAngleMargin * R : 0
     if (finite) {
@@ -125,6 +182,20 @@ export function updateCurve(cameraPosition: Vector3, size: number): void {
       seaHorizonAngle = 0
     }
   }
+}
+
+/**
+ * The eye's share of the horizon test, d / R > eye + acos(R / (R + top)), for an occluding
+ * sphere at height `floor` instead of 0. Every caller adds the top's share measured from 0
+ * (overHorizon, the terrain's chunks, trees, reefs, caverns), so below 0 this also carries the
+ * most the top's share can grow by when measured from the floor instead, which is at a top of
+ * 0: acos((R + f) / (R + 2)) less acos(R / (R + 2)). The test stays exact at floor 0 and only
+ * ever shows more below it. `eye` is at least a metre above the floor.
+ */
+export function floorEyeAngle(R: number, eye: number, floor: number): number {
+  if (!(floor < 0)) return Math.acos(R / (R + eye))
+  const g = R + Math.max(floor, -0.9 * R)
+  return Math.acos(Math.min(1, g / (R + eye))) + Math.acos(g / (R + 2)) - Math.acos(R / (R + 2))
 }
 
 let curveR = 0

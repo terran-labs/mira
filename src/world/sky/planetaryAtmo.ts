@@ -78,8 +78,27 @@ export const atmoLive = {
   tauR: [0, 0, 0] as RGB, tauM: [0, 0, 0] as RGB,
   /** What a sky ray that ends on the planet sees there, behind the terrain. */
   ground: [0, 0, 0] as RGB,
+  /** The solid planet's radius as a sky ray from `altitude` meets it (skyGroundRadius): `radius` unless the camera is below 0. */
+  groundRadius: 770,
   /** 1 while each stretch of air takes the sun's strength over its own ground (sky.orbitalTerminator), 0 for one strength for the whole sky. */
   local: 0,
+}
+
+/**
+ * The radius of the solid planet's sphere for the sky's ground test (issue 489). The sky's ray
+ * starts `radius + max(cameraY, ATMO_MIN_ALTITUDE)` from the centre, so the air is measured
+ * from height 0 as it always was. The ground it can end on is the sphere at `floor`
+ * (curve.viewFloor: 0 from the ground up, lower only while the camera is below 0), and never
+ * less than ATMO_MIN_ALTITUDE below the camera. A ray from radius a meets a sphere of radius g
+ * exactly when it meets one of radius g k from radius a k, so that sphere is scaled to the
+ * ray's start: the test is the true one from the camera's real height, while the air's march
+ * is untouched. Exactly `radius` whenever `floor` is 0, which is every camera at or above 0.
+ */
+export function skyGroundRadius(radius: number, cameraY: number, floor: number): number {
+  if (!(floor < 0) || !Number.isFinite(cameraY) || !(radius > 0)) return radius
+  const f = Math.max(Math.min(floor, cameraY - ATMO_MIN_ALTITUDE), -0.9 * radius)
+  const from = Math.max(cameraY, ATMO_MIN_ALTITUDE)
+  return (radius + from) * (radius + f) / (radius + cameraY)
 }
 
 /** Ground projection stays fixed. Add the climb beyond the shell to the depth range. */
@@ -299,8 +318,8 @@ export const createAtmoRay = (): AtmoRay => ({ light: [0, 0, 0], through: [1, 1,
  * One sky ray from `altitude` metres above the sphere toward the unit direction `dir`:
  * Rayleigh and Mie single scattering, the same steps the shader takes.
  */
-export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, out: AtmoRay = createAtmoRay()): AtmoRay {
-  const R = a.shape.radius, H = a.shape.height, top = R + H
+export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, out: AtmoRay = createAtmoRay(), groundRadius = a.shape.radius): AtmoRay {
+  const R = a.shape.radius, H = a.shape.height, top = R + H, Rg = groundRadius
   const hr = H * RAYLEIGH_SCALE_SHARE, hm = H * MIE_SCALE_SHARE
   const h0 = Math.max(altitude, ATMO_MIN_ALTITUDE), rc = R + h0
   const mu = dir[1], s = Math.sqrt(dir[0] * dir[0] + dir[2] * dir[2])
@@ -308,7 +327,7 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   out.through[0] = out.through[1] = out.through[2] = 1
   out.column = 0
   // Products, not differences of squares: exact where a ray grazes a large sphere.
-  const discGround = (R - rc * s) * (R + rc * s)
+  const discGround = (Rg - rc * s) * (Rg + rc * s)
   out.ground = mu < 0 && discGround > 0
   const discTop = (top - rc * s) * (top + rc * s)
   if (!(discTop > 0)) return out
