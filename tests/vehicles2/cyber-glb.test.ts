@@ -52,7 +52,7 @@ function countTriangles(root: THREE.Object3D): number {
 
 const KNOWN_MATS = new Set([
   'CyberSteel', 'CyberGlass', 'CyberCladding', 'CyberLiner', 'CyberTonneau',
-  'CyberAlloy', 'CyberRotor', 'CyberTyre', 'CyberTrack',
+  'CyberAlloy', 'CyberRotor', 'CyberMirror', 'CyberTyre', 'CyberTrack',
   'CyberHeadLamp', 'CyberTailLamp', 'CyberAmberLamp', 'CyberAccent', 'CyberInterior',
   'CyberSeat', 'CyberScreen', 'CyberInteriorLight',
 ])
