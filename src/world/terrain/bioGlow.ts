@@ -255,26 +255,54 @@ export function wakeStir(pos: N, reach = 7): N {
   return wakeSum(pos, reach, true)
 }
 
-function wakeSum(pos: N, reach: number, rings: boolean): N {
+/**
+ * One wake point's share at `p`, as a shader function of its own: each of the WAKE_POINTS points
+ * calls it, where the same dozen lines used to be written out once per point in every shader
+ * that reads the wake (the ground cover's, the seabed flora's and fish's, the reef's). One per
+ * reach and kind, so the reach's constants stay the literals they were. A point out of reach
+ * gives 0, so the sum adds what it added before, in the same order.
+ */
+const wakeTerms = new Map<string, N>()
+function wakeTerm(reach: number, rings: boolean): N {
+  const name = `wakeTerm${rings ? 'Ring' : 'Flat'}${String(reach).replace(/\W/g, '_')}`
+  let fn = wakeTerms.get(name)
+  if (fn) return fn
   const r2 = reach * reach
-  return Fn(() => {
-    const sum = float(0).toVar()
-    for (const u of wakeNodes) {
-      If(u.w.greaterThan(0.001), () => {
-        const dy = pos.y.sub(u.y).mul(0.7).toVar()
-        const dy2 = dy.mul(dy).toVar()
-        // Reject vertically out-of-reach wake points before the vectorized vec2 torus-wrap floor().
-        If(dy2.lessThan(r2), () => {
-          const rxz = pos.xz.sub(u.xz).toVar()
-          const dxz = rxz.sub(floor(rxz.mul(invWorldSizeNode).add(0.5)).mul(worldSizeNode)).toVar()
-          const d2 = dxz.dot(dxz).add(dy2).toVar()
-          If(d2.lessThan(r2), () => {
-            const near = u.w.mul(fall(r2 * 0.05, r2, d2))
-            sum.addAssign(rings ? near.mul(still(unit(sin(d2.add(0.01).sqrt().mul(1.4).sub(time.mul(3.4)))), 0.7).mul(0.5).add(0.5)) : near)
-          })
+  // The uniforms are handed in, not read inside: a shader function's code is written once and
+  // shared, and a uniform's name differs from shader to shader.
+  fn = Fn(([p, u, size, invSize, t, pulse]: [N, N, N, N, N, N]) => {
+    const out = float(0).toVar()
+    If(u.w.greaterThan(0.001), () => {
+      const dy = p.y.sub(u.y).mul(0.7).toVar()
+      const dy2 = dy.mul(dy).toVar()
+      // Reject vertically out-of-reach wake points before the vectorized vec2 torus-wrap floor().
+      If(dy2.lessThan(r2), () => {
+        const rxz = p.xz.sub(u.xz).toVar()
+        const dxz = rxz.sub(floor(rxz.mul(invSize).add(0.5)).mul(size)).toVar()
+        const d2 = dxz.dot(dxz).add(dy2).toVar()
+        If(d2.lessThan(r2), () => {
+          const near = u.w.mul(fall(r2 * 0.05, r2, d2))
+          // still(), with the pulse handed in.
+          const stirred = mix(float(0.7), unit(sin(d2.add(0.01).sqrt().mul(1.4).sub(t.mul(3.4)))), min(pulse, float(1.5)))
+          out.assign(rings ? near.mul(stirred.mul(0.5).add(0.5)) : near)
         })
       })
-    }
+    })
+    return out
+  }).setLayout({ name, type: 'float', inputs: [
+    { name: 'p', type: 'vec3' }, { name: 'u', type: 'vec4' }, { name: 'size', type: 'float' },
+    { name: 'invSize', type: 'float' }, { name: 't', type: 'float' }, { name: 'pulse', type: 'float' },
+  ] })
+  wakeTerms.set(name, fn)
+  return fn
+}
+
+function wakeSum(pos: N, reach: number, rings: boolean): N {
+  const term = wakeTerm(reach, rings)
+  return Fn(() => {
+    const at = vec3(pos).toVar()
+    const sum = float(0).toVar()
+    for (const u of wakeNodes) sum.addAssign(term(at, u, worldSizeNode, invWorldSizeNode, time, bioPulseNode))
     return min(sum, float(1.25))
   })()
 }
