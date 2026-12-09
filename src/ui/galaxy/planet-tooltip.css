@@ -6,12 +6,10 @@
  * sea colour (--pc-land, --pc-sea, set per planet), fine scan lines across the pane, and one
  * diagonal glint. A tail on the edge that faces the planet points at it (issue #420).
  *
- * It appears and goes by a fast simultaneous whole-card holographic dissolve (issues #420, #446,
- * and #468): PlanetTooltip.ts steps --pc-front (0 to 1), --pc-glow (peaking mid-dissolve), and
- * --pc-lines each frame so the entire card materializes or dissolves at once with uniform
- * holographic pixel shimmer, scan lines and sparks. Nothing slides and nothing else on screen
- * moves. Under reduced motion the script never sets a value between 0 and 1, so there is no
- * dissolve. `is-cut` drops it at once when a descent begins.
+ * It appears, goes, and crossfades by a calm, gentle opacity fade (PlanetTooltip.ts steps
+ * --pc-front from 0 to 1 on the active slot and 1 to 0 on the retiring slot). Nothing slides and
+ * nothing else on screen moves. Under reduced motion the script never sets a value between 0 and
+ * 1, so there is no fade. `is-cut` drops both slots at once when a descent begins.
  */
 .planet-card {
   --pc-land: #8fb4c8;
@@ -32,90 +30,27 @@
   box-shadow: 0 18px 44px rgb(0 0 0 / .42);
   pointer-events: none;
   --pc-wipe: 0;
-  --pc-scan: 0;
   --pc-tail: 50%;
   visibility: hidden;
-  will-change: transform;
+  will-change: transform, opacity;
   /* No paint containment: the tail stands outside the card's box. */
   contain: layout style;
 }
 .planet-card.is-drawn { visibility: visible; }
-/* Simultaneous whole-card holographic dissolve (issue #468): the entire card and tail materialize
-   or dissolve uniformly at once without any top-to-bottom wipe or slide. At rest there is no
-   filter or overlay. */
+/* Gentle opacity fade without noise, static, or slide. At rest opacity is 1. */
 .planet-card.is-dissolving {
   opacity: var(--pc-front, 0);
-  filter: brightness(calc(1 + var(--pc-glow, 0) * .45)) saturate(calc(1 + var(--pc-glow, 0) * .35));
 }
-/* Whole-card holographic scan lines while materializing or dissolving: uniform across the full
-   card height, strongest as it begins and gone as it settles. */
-.planet-card.is-dissolving::after {
-  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background:
-    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--pc-sea) 58%, white) 0 1px, transparent 1px 3px),
-    linear-gradient(125deg, transparent 12%, color-mix(in srgb, var(--pc-sea) 42%, white) 50%, transparent 88%);
-  opacity: calc(var(--pc-lines, 0) * .38 + var(--pc-glow, 0) * .22);
-  mix-blend-mode: screen;
-  animation: pc-lines-run .4s linear infinite;
+/* Outgoing crossfade card stays strictly non-interactive behind the incoming card. */
+.planet-card.is-retiring,
+.planet-card.is-retiring .pc-enter {
+  pointer-events: none !important;
 }
-@keyframes pc-lines-run { from { background-position: 0 0, 0 0; } to { background-position: 0 12px, 0 0; } }
+.planet-card.is-retiring {
+  z-index: 6;
+}
 .planet-card.is-cut,
-.mira-shell.is-descending .planet-card,
-.mira-shell.is-descending .planet-card-holo { visibility: hidden; }
-
-/* The old level scan bar is gone: the simultaneous whole-card holo layer takes its place. */
-.planet-card .pc-scan { display: none; }
-
-/* Whole-card holographic shimmer field and sparks, aligned to the card box and shown only mid-dissolve. */
-.planet-card-holo {
-  position: absolute; left: 0; top: 0; z-index: 8; pointer-events: none; visibility: hidden;
-  --pc-land: #8fb4c8; --pc-sea: #58ecd8; --pc-glow: 0;
-  contain: layout style;
-}
-.planet-card-holo.is-scanning { visibility: visible; }
-.planet-card-holo .pch-seam {
-  position: absolute; inset: -3px; border-radius: 16px;
-  background:
-    linear-gradient(135deg,
-      color-mix(in srgb, var(--pc-land) 58%, white),
-      color-mix(in srgb, var(--pc-sea) 72%, white) 48%,
-      color-mix(in srgb, var(--pc-sea) 48%, white));
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.18 0.24' numOctaves='2' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3.2 0 0 0 -1.25'/%3E%3C/filter%3E%3C/defs%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.18 0.24' numOctaves='2' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3.2 0 0 0 -1.25'/%3E%3C/filter%3E%3C/defs%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-  box-shadow:
-    inset 0 0 22px color-mix(in srgb, var(--pc-sea) 40%, transparent),
-    0 0 18px color-mix(in srgb, var(--pc-sea) 28%, transparent);
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--pc-sea) 68%, transparent));
-  opacity: calc(var(--pc-glow) * .76);
-  mix-blend-mode: screen;
-}
-.planet-card-holo .pch-sparks {
-  position: absolute; inset: -6px;
-  background:
-    radial-gradient(circle 1.6px at 8% 12%, #fff, transparent 70%),
-    radial-gradient(circle 1.3px at 26% 18%, #fff, transparent 70%),
-    radial-gradient(circle 1.8px at 54% 9%, #fff, transparent 70%),
-    radial-gradient(circle 1.4px at 82% 16%, #fff, transparent 70%),
-    radial-gradient(circle 1.5px at 94% 32%, #fff, transparent 70%),
-    radial-gradient(circle 1.8px at 14% 41%, #fff, transparent 70%),
-    radial-gradient(circle 1.2px at 39% 35%, #fff, transparent 70%),
-    radial-gradient(circle 1.7px at 68% 44%, #fff, transparent 70%),
-    radial-gradient(circle 1.3px at 88% 58%, #fff, transparent 70%),
-    radial-gradient(circle 1.6px at 22% 64%, #fff, transparent 70%),
-    radial-gradient(circle 1.9px at 49% 68%, #fff, transparent 70%),
-    radial-gradient(circle 1.3px at 76% 74%, #fff, transparent 70%),
-    radial-gradient(circle 1.7px at 11% 86%, #fff, transparent 70%),
-    radial-gradient(circle 1.4px at 36% 91%, #fff, transparent 70%),
-    radial-gradient(circle 1.8px at 63% 88%, #fff, transparent 70%),
-    radial-gradient(circle 1.5px at 91% 85%, #fff, transparent 70%);
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--pc-sea) 90%, white));
-  opacity: var(--pc-glow);
-  mix-blend-mode: screen;
-  animation: pch-twinkle .18s steps(3, jump-none) infinite;
-}
-@keyframes pch-twinkle { 0% { background-position: 0 0; opacity: calc(var(--pc-glow) * 1); } 50% { background-position: 8px 4px; opacity: calc(var(--pc-glow) * .5); } 100% { background-position: -6px -3px; opacity: calc(var(--pc-glow) * .9); } }
+.mira-shell.is-descending .planet-card { visibility: hidden; }
 
 /* The tail (issues #420 and #468): smoked glass matching the card pane plus a 1 px inline SVG
    chevron stroked in --pc-tail-border (the exact 135 deg border colour at the anchor point) at
@@ -272,11 +207,10 @@
 .planet-card.is-strip .pc-fact small { display: none; }
 .planet-card.is-strip .pc-fact dd { font-size: 11.5px; }
 
-/* Reduced motion: the script steps straight from none to all, and no dissolve is drawn even so. */
+/* Reduced motion: the script steps straight from none to all, and no fade is drawn even so. */
 @media (prefers-reduced-motion: reduce) {
-  .planet-card.is-dissolving { opacity: 1; filter: none; }
-  .planet-card.is-dissolving::after { display: none; animation: none; }
-  .planet-card-holo { display: none !important; }
+  .planet-card.is-dissolving { opacity: 1; }
+  .planet-card.is-retiring { display: none !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .planet-card, .planet-card .pc-tail-fill { background: rgb(12 15 20 / .96); -webkit-backdrop-filter: none; backdrop-filter: none; }

@@ -522,14 +522,27 @@ export function motionGoal(pointed: string | undefined, pinned: string | undefin
   if (dragging || chosen >= 0) return 1
   return (pointed !== undefined && pointed !== 'sun') || pinned !== undefined ? 0 : 1
 }
-/** How quickly the motion eases to rest and back, seconds (an exponential's time constant), and how near counts as there. */
-export const MOTION_EASE_STOP = 0.12, MOTION_EASE_GO = 0.15, MOTION_SNAP = 0.002
-/** The share of motion one frame on: toward `goal` exponentially, exact at any frame rate, and exactly `goal` once within MOTION_SNAP. */
+/** Graceful lobby orbit pause and resume duration, seconds (smoothstep envelope from 1 to 0 and back). */
+export const MOTION_EASE_STOP = 0.5, MOTION_EASE_GO = 0.5, MOTION_SNAP = 0.002
+/**
+ * The share of motion one frame on: a 0.5 s smoothstep velocity envelope (zero jerk at both
+ * start and finish, framerate-independent via exact smoothstep inverse) so hovering a planet
+ * glides the orbits smoothly to rest and releasing glides them back up.
+ */
 export function stepMotionScale(scale: number, goal: number, elapsed: number): number {
-  const from = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : goal
+  const to = goal >= 0.5 ? 1 : 0
+  const from = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : to
   const dt = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0
-  const next = goal + (from - goal) * Math.exp(-dt / (goal < from ? MOTION_EASE_STOP : MOTION_EASE_GO))
-  return Math.abs(next - goal) < MOTION_SNAP ? goal : next
+  if (dt === 0 || from === to) return from
+  // Exact inverse of smoothstep S(p) = 3p^2 - 2p^3 on [0, 1].
+  const clamped = Math.min(1, Math.max(-1, 1 - 2 * from))
+  const phase = 0.5 - Math.sin(Math.asin(clamped) / 3)
+  const dur = to < from ? MOTION_EASE_STOP : MOTION_EASE_GO
+  const nextPhase = to < from ? Math.max(0, phase - dt / dur) : Math.min(1, phase + dt / dur)
+  if (nextPhase <= 0) return 0
+  if (nextPhase >= 1) return 1
+  const next = nextPhase * nextPhase * (3 - 2 * nextPhase)
+  return Math.abs(next - to) < MOTION_SNAP && Math.abs(nextPhase - to) < 0.01 ? to : next
 }
 /**
  * The wordmark's dissolve follows the camera's height through the galactic plane, a little
@@ -2226,7 +2239,7 @@ export class Galaxy {
     if (policy) setQualityFloor(policy.ladderFloor)
     // The return home (returnHome, frameName) swings the whole view in 1.6 s: at thirty frames a
     // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
-    const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || (this.chosen >= 0 && !this.arrived)
+    const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.motionEasing || (this.chosen >= 0 && !this.arrived)
     if (!force && !frameDue(now - this.last, busy, policy?.idleMs ?? 33)) return
     // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
     const elapsed = this.present.advance(performance.now()) / 1000
