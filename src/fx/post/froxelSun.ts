@@ -1,4 +1,4 @@
-import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight } from 'three/webgpu'
+import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, Vector4, type DirectionalLight } from 'three/webgpu'
 import { If, dot, float, inverseSqrt, smoothstep, texture, uniform, vec2, vec4 } from 'three/tsl'
 import { lightHandover } from '../../world/sky/skyMath'
 import { fogDensity } from '../../world/sky/skyParams'
@@ -34,6 +34,7 @@ export function froxelTurnCut(world: Matrix4, previousView: Matrix4): boolean {
 export class FroxelSun {
   readonly mist = uniform(0)
   readonly height = uniform(1)
+  readonly invHeight = uniform(1)
   readonly weatherSlope = uniform(0)
   readonly weatherInvHeight = uniform(0)
   readonly reach = uniform(FROXEL_FAR)
@@ -42,6 +43,8 @@ export class FroxelSun {
   private readonly sky = uniform(new Vector3())
   private readonly carrierSky = uniform(new Vector3())
   private readonly anisotropy = uniform(0)
+  /** Precomputed Henyey-Greenstein scalars: (1 + g^2, 2g, (1 - g^2)/(4*pi), 0). */
+  private readonly hgParams = uniform(new Vector4(1, 0, 1 / (4 * Math.PI), 0))
   private readonly phaseCap = uniform(1)
   private readonly shafts = uniform(1)
   private readonly shadeDepth = uniform(1)
@@ -70,13 +73,17 @@ export class FroxelSun {
     // in opaque carrier fog to 0.08 linear radiance per channel, even at high exposure inputs.
     const sky = this.sky.value
     this.carrierSky.value.set(sky.x / (1 + sky.x), sky.y / (1 + sky.y), sky.z / (1 + sky.z)).multiplyScalar(0.08)
-    this.anisotropy.value = Math.min(0.95, Math.max(-0.95, postVolumetricFogAnisotropy.value + look.forward))
+    const g = Math.min(0.95, Math.max(-0.95, postVolumetricFogAnisotropy.value + look.forward))
+    this.anisotropy.value = g
+    this.hgParams.value.set(1 + g * g, 2 * g, (1 - g * g) / (4 * Math.PI), 0)
     this.phaseCap.value = look.phaseCap
     this.shafts.value = postVolumetricFogShafts.value * look.glow
     this.shadeDepth.value = postVolumetricFogShade.value
     this.reach.value = Math.min(FROXEL_FAR, Math.max(20, postVolumetricFogDistance.value))
     this.mist.value = postVolumetricFogDensity.value * air * look.mist
-    this.height.value = Math.max(1, postVolumetricFogHeight.value)
+    const h = Math.max(1, postVolumetricFogHeight.value)
+    this.height.value = h
+    this.invHeight.value = 1 / h
     this.weatherSlope.value = weatherExtinctionSlope(fogDensity.value * fogLighting.densityScale * air)
     this.weatherInvHeight.value = atmoLive.on > 0 ? 1 / aerialHeightNow() : 0
     const casts = air > 0 && strength > 0 && this.sunlight.value.lengthSq() > 0
@@ -122,10 +129,9 @@ export class FroxelSun {
         })
         if (this.inputs.cloudVisibility) visibility.mulAssign(this.inputs.cloudVisibility(world))
       })
-      const g = this.anisotropy, gg = g.mul(g)
-      const base = gg.add(1).sub(g.mul(2).mul(dot(ray, this.direction).clamp(-1, 1))).max(1e-4).toVar()
+      const base = this.hgParams.x.sub(this.hgParams.y.mul(dot(ray, this.direction).clamp(-1, 1))).max(1e-4)
       const inv = inverseSqrt(base).toVar()
-      const phase = gg.oneMinus().mul(1 / (4 * Math.PI)).mul(inv).div(base).min(this.phaseCap)
+      const phase = this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap)
       const direct = visibility.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
       radiance.addAssign(this.sunlight.mul(phase).mul(direct).mul(extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW))))
     })
