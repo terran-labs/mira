@@ -11,7 +11,7 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(lobbyFrameY(844, 390)).toBe(0.5)
   })
 
-  it.each([[1440, 900], [390, 844]])('centers the mark above the projected orbit at %i by %i', (width, height) => {
+  it.each([[1440, 900], [390, 844], [844, 390]])('anchors the mark directly above the galactic plane and clear of the orbit at %i by %i', (width, height) => {
     const worlds = [{ id: 'alpine' }, { id: 'desert' }]
     const safe = 12
     const galaxy: Galaxy = Object.assign(Object.create(Galaxy.prototype), {
@@ -22,6 +22,7 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const system = Math.max(...paths.map(p => p.reach + p.radius))
     const rest = galaxy.freshPose()
     const view = poseView({ ...rest, reach: rest.distance, target: [0, 0, 0] }, 0.62)
+    const edgeView = poseView({ ...rest, pitch: 0, reach: rest.distance, target: [0, 0, 0] }, 0.62)
     const delta = galaxy['restMarkRise'](system, { ...outer, position: outer.positionAt(0) })
     const mark = raisePlacement(placeWordmark(7, view, { x: 0, y: 0, unit: 1 }, system), delta)
     const top = Math.min(...galaxy['projectLine'](mark, view, 0.55, 8).map(p => p[1]))
@@ -34,7 +35,14 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       const along = (axis: number[]) => ray.reduce((total, x, j) => total + x * axis[j], 0)
       ringTop = Math.min(ringTop, height / 2 - Math.min(width, height) * along(view.up) / (2 * view.tan * along(view.forward)))
     }
-    expect(Math.abs((top + bottom - safe - ringTop) / 2)).toBeLessThan(0.1)
+    // Rest framing: safely below safeTop and cleanly above the outermost projected orbit ring.
+    expect(top).toBeGreaterThanOrEqual(safe)
+    expect(bottom).toBeLessThan(ringTop - 6)
+    // Edge-on mid-dissolve at pitch = 0: bottom sits directly above the y = 0 galactic plane (within 2.5% of viewport height).
+    const edgeBottom = Math.max(...galaxy['projectLine'](mark, edgeView, -0.5, 8).map(p => p[1]))
+    const planeY = height / 2
+    expect(edgeBottom).toBeLessThan(planeY)
+    expect((planeY - edgeBottom) / height).toBeLessThan(0.025)
   })
 
   it('restores the subtle original orbital trace opacity', () => {

@@ -2770,21 +2770,37 @@ export class Galaxy {
     const slope = (linear + Math.sqrt(Math.max(0, linear ** 2 - denom * (u * u - a * a - b * b)))) / denom
     const ringTop = this.hostHeight * (1 - this.framing[1]) - short * slope / (2 * view.tan)
     const base = placeWordmark(7, view, { x: 0, y: 0, unit: 1 }, system, false, wordmarkRise.def.default)
-    const centre = (rise: number) => {
-      const p = raisePlacement(base, rise)
-      const top = Math.min(...this.projectLine(p, view, 0.5 + MARK_STAR, 8).map(pt => pt[1]))
-      const bottom = Math.max(...this.projectLine(p, view, -0.5, 8).map(pt => pt[1]))
-      return (top + bottom) / 2
+    const bottomAt = (r: number) => Math.max(...this.projectLine(raisePlacement(base, r), view, -0.5, 8).map(pt => pt[1]))
+    const topAt = (r: number) => Math.min(...this.projectLine(raisePlacement(base, r), view, 0.5 + MARK_STAR, 8).map(pt => pt[1]))
+    // Keep the mark's bottom anchored just above the galactic plane (y = 0) so holographic
+    // dissolve runs right along the horizontal planet/sun line on every aspect ratio (#466),
+    // raising only as much as needed to clear `ringTop` and never hoisting halfway up a tall portrait sky.
+    const markSize = base.shape.kind !== 0 ? base.shape.size : Math.hypot(base.up[0], base.up[1], base.up[2])
+    const minRise = (0.5 + 0.08 - wordmarkRise.def.default) * markSize
+    const gap = Math.max(8, Math.min(20, (ringTop - safe) * 0.08))
+    const goalBottom = ringTop - gap
+    let rise = minRise
+    if (bottomAt(rise) > goalBottom) {
+      for (let i = 0; i < 10; i++) {
+        const y = bottomAt(rise)
+        if (Math.abs(y - goalBottom) < 0.01) break
+        const step = system * 0.001
+        const gradient = (bottomAt(rise + step) - y) / step
+        if (!(gradient < -1e-6)) break
+        rise += (goalBottom - y) / gradient
+      }
+      if (rise < minRise) rise = minRise
     }
-    const goal = (safe + ringTop) / 2
-    let rise = 0
-    for (let i = 0; i < 10; i++) {
-      const y = centre(rise)
-      if (Math.abs(y - goal) < 0.01) break
-      const step = system * 0.001
-      const gradient = (centre(rise + step) - y) / step
-      if (!(gradient < -1e-6)) break
-      rise += (goal - y) / gradient
+    if (topAt(rise) < safe && rise > minRise) {
+      for (let i = 0; i < 10; i++) {
+        const y = topAt(rise)
+        if (Math.abs(y - safe) < 0.01) break
+        const step = system * 0.001
+        const gradient = (topAt(rise + step) - y) / step
+        if (!(gradient < -1e-6)) break
+        rise += (safe - y) / gradient
+      }
+      if (rise < minRise) rise = minRise
     }
     this.restMarkCache = { key, rise }
     return rise
