@@ -120,3 +120,31 @@ it('draws the distant silhouettes, dressed once attached, with the plain parts\'
     expect(outlines[1].material.color.getHexString()).toBe('abcdef')
   } finally { part.dispose(); hover.dispose(); jet.dispose() }
 })
+
+/** A merged body of `n` surfaces (distinct colours), dressed with the shared plain paint. */
+function bodyOf(n: number) {
+  const { owner: vehicle, at } = owner(), root = new T.Group(), body = new T.Group()
+  for (let i = 0; i < n; i++) {
+    const mesh = new T.Mesh(new T.BoxGeometry(), setRole(new T.MeshStandardMaterial({ color: new T.Color(i / n, 1 - i / n, .5), roughness: .2 + i * .03 }), i % 3 ? 'paint' : 'trim'))
+    mesh.position.x = i * 2
+    body.add(mesh)
+  }
+  mergeStatic(body)
+  root.add(body); vehicle.add(root)
+  const dispose = applySharedPlainShowroom(root)
+  return { merged: body.getObjectByName('Merged static surfaces') as Drawn, at, dispose }
+}
+
+it('draws a body of up to sixteen surfaces (Omega\'s has fourteen) with the one palette shader', () => {
+  params.set(vehicleShading.def.id, 0)
+  const small = bodyOf(2), omegaLike = bodyOf(14), over = bodyOf(17)
+  try {
+    for (const b of [small, omegaLike, over]) b.at(5, false)
+    const shared = wgsl(small.merged)
+    expect(shared).toContain('vPackColor')
+    expect(wgsl(omegaLike.merged)).toBe(shared)
+    // Past the palette a body still draws, with a graph of its own.
+    expect(wgsl(over.merged)).not.toBe(shared)
+    expect(Math.max(...Array.from(omegaLike.merged.geometry.getAttribute('surfaceId').array as ArrayLike<number>))).toBe(13)
+  } finally { small.dispose(); omegaLike.dispose(); over.dispose() }
+})

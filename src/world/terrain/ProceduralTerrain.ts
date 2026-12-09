@@ -873,18 +873,98 @@ export class ProceduralTerrain implements Terrain {
 
   private restSurface = 0
   private restGround = 0
-  private liquidCacheX = Number.NaN
-  private liquidCacheZ = Number.NaN
+  private inlandBoundsVer = -1
+  private hasInland = false
+  private inlandMinX = Infinity
+  private inlandMaxX = -Infinity
+  private inlandMinZ = Infinity
+  private inlandMaxZ = -Infinity
+  private liquidCacheX = new Float64Array(8)
+  private liquidCacheZ = new Float64Array(8)
+  private liquidCacheSurf = new Float64Array(8)
+  private liquidCacheGround = new Float64Array(8)
+  /** 0 = dry (null), 1 = sea, 2 = inland. */
+  private liquidCacheCode = new Int8Array(8)
+  private liquidCacheCount = 0
+  private liquidCacheHead = 0
   private liquidCacheSea = Number.NaN
   private liquidCacheVer = -1
   private liquidCacheKind = -1
   private liquidCacheFrozen = false
   private liquidCacheSeated = false
-  private liquidCacheBody: LiquidBody | null = null
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
   }
+
+  private ensureInlandBounds(): void {
+    if (this.inlandBoundsVer === this.version) return
+    this.inlandBoundsVer = this.version
+    const lava = this.data.lava
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+    let any = false
+    const lake = lava.lake
+    if (lake) {
+      any = true
+      if (lake.x - lake.radius < minX) minX = lake.x - lake.radius
+      if (lake.x + lake.radius > maxX) maxX = lake.x + lake.radius
+      if (lake.z - lake.radius < minZ) minZ = lake.z - lake.radius
+      if (lake.z + lake.radius > maxZ) maxZ = lake.z + lake.radius
+    }
+    const pools = lava.pools
+    for (let i = 0; i < pools.length; i++) {
+      const p = pools[i]
+      any = true
+      if (p.x - p.radius < minX) minX = p.x - p.radius
+      if (p.x + p.radius > maxX) maxX = p.x + p.radius
+      if (p.z - p.radius < minZ) minZ = p.z - p.radius
+      if (p.z + p.radius > maxZ) maxZ = p.z + p.radius
+    }
+    const rivers = lava.rivers
+    for (let i = 0; i < rivers.length; i++) {
+      const r = rivers[i]
+      const b = r.bounds
+      const pad = r.width * 0.5 + 0.05
+      any = true
+      if (b.minX - pad < minX) minX = b.minX - pad
+      if (b.maxX + pad > maxX) maxX = b.maxX + pad
+      if (b.minZ - pad < minZ) minZ = b.minZ - pad
+      if (b.maxZ + pad > maxZ) maxZ = b.maxZ + pad
+    }
+    this.hasInland = any
+    this.inlandMinX = minX; this.inlandMaxX = maxX
+    this.inlandMinZ = minZ; this.inlandMaxZ = maxZ
+  }
+
+  private syncLiquidCacheState(sea: number, seaKind: number, seaFrozen: boolean, seated: boolean): void {
+    if (!this.liquidCacheX) {
+      this.liquidCacheX = new Float64Array(8)
+      this.liquidCacheZ = new Float64Array(8)
+      this.liquidCacheSurf = new Float64Array(8)
+      this.liquidCacheGround = new Float64Array(8)
+      this.liquidCacheCode = new Int8Array(8)
+      this.inlandBoundsVer = -1
+      this.liquidCacheSea = Number.NaN
+    }
+    if (
+      sea === this.liquidCacheSea && this.version === this.liquidCacheVer
+      && seaKind === this.liquidCacheKind && seaFrozen === this.liquidCacheFrozen
+      && seated === this.liquidCacheSeated
+    ) return
+    this.liquidCacheSea = sea
+    this.liquidCacheVer = this.version
+    this.liquidCacheKind = seaKind
+    this.liquidCacheFrozen = seaFrozen
+    this.liquidCacheSeated = seated
+    this.liquidCacheCount = 0
+    this.liquidCacheHead = 0
+    this.bodies.sea.liquid = seaKind === 0 ? 'lava' : 'water'
+    this.bodies.sea.frozen = seaFrozen
+    this.bodies.inland.liquid = this.data.settings.kind === KIND_VOLCANIC ? 'lava' : 'water'
+    this.bodies.inland.frozen = false
+    this.ensureInlandBounds()
+  }
+
   /**
    * The liquid body at (x, z), or null where the ground is dry. Leaves the rest surface and the
    * ground height there in `restSurface` and `restGround` for the caller. The returned object
@@ -895,45 +975,57 @@ export class ProceduralTerrain implements Terrain {
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value
     const seated = Boolean(this.data.settings.riverSeating)
-    if (
-      x === this.liquidCacheX && z === this.liquidCacheZ
-      && sea === this.liquidCacheSea && this.version === this.liquidCacheVer
-      && seaKind === this.liquidCacheKind && seaFrozen === this.liquidCacheFrozen
-      && seated === this.liquidCacheSeated
-    ) return this.liquidCacheBody
+    this.syncLiquidCacheState(sea, seaKind, seaFrozen, seated)
+    const count = this.liquidCacheCount
+    const cx = this.liquidCacheX, cz = this.liquidCacheZ
+    for (let i = 0; i < count; i++) {
+      if (cx[i] === x && cz[i] === z) {
+        this.restSurface = this.liquidCacheSurf[i]
+        this.restGround = this.liquidCacheGround[i]
+        const code = this.liquidCacheCode[i]
+        return code === 0 ? null : code === 1 ? this.bodies.sea : this.bodies.inland
+      }
+    }
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const ground = this.sampleHeightWrapped(wx, wz)
     // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
-    const surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
+    const surface = this.hasInland && wx >= this.inlandMinX && wx <= this.inlandMaxX && wz >= this.inlandMinZ && wz <= this.inlandMaxZ
+      ? lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
+      : sea
     this.restSurface = surface
     this.restGround = ground
-    this.liquidCacheX = x; this.liquidCacheZ = z; this.liquidCacheSea = sea
-    this.liquidCacheVer = this.version; this.liquidCacheKind = seaKind
-    this.liquidCacheFrozen = seaFrozen; this.liquidCacheSeated = seated
-    if (surface <= ground) return (this.liquidCacheBody = null)
-    const inland = surface > sea
-    const b = inland ? this.bodies.inland : this.bodies.sea
-    b.liquid = (inland ? this.data.settings.kind === KIND_VOLCANIC : seaKind === 0) ? 'lava' : 'water'
-    b.frozen = !inland && seaFrozen
-    return (this.liquidCacheBody = b)
+    const code = surface <= ground ? 0 : surface > sea ? 2 : 1
+    const slot = this.liquidCacheHead
+    cx[slot] = x; cz[slot] = z
+    this.liquidCacheSurf[slot] = surface
+    this.liquidCacheGround[slot] = ground
+    this.liquidCacheCode[slot] = code
+    this.liquidCacheHead = (slot + 1) & 7
+    if (count < 8) this.liquidCacheCount = count + 1
+    return code === 0 ? null : code === 1 ? this.bodies.sea : this.bodies.inland
   }
 
   /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
   liquidLevelAt(x: number, z: number): number {
     const sea = seaLevel()
-    if (
-      x === this.liquidCacheX && z === this.liquidCacheZ
-      && sea === this.liquidCacheSea && this.version === this.liquidCacheVer
-      && (worldSeaKind.value as number) === this.liquidCacheKind
-      && waterSeaFrozen.value === this.liquidCacheFrozen
-      && Boolean(this.data.settings.riverSeating) === this.liquidCacheSeated
-    ) return this.restSurface
+    const seaKind = worldSeaKind.value as number
+    const seaFrozen = waterSeaFrozen.value
+    const seated = Boolean(this.data.settings.riverSeating)
+    this.syncLiquidCacheState(sea, seaKind, seaFrozen, seated)
+    const count = this.liquidCacheCount
+    const cx = this.liquidCacheX, cz = this.liquidCacheZ
+    for (let i = 0; i < count; i++) {
+      if (cx[i] === x && cz[i] === z) return this.liquidCacheSurf[i]
+    }
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
-    return lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), this.data.settings.riverSeating ? this.sampleHeightWrapped(wx, wz) : undefined)
+    if (!this.hasInland || wx < this.inlandMinX || wx > this.inlandMaxX || wz < this.inlandMinZ || wz > this.inlandMaxZ) {
+      return sea
+    }
+    return lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? this.sampleHeightWrapped(wx, wz) : undefined)
   }
 
   private riversCacheSea = Number.NaN

@@ -61,7 +61,9 @@ Same device, same night, same source. Costs are GPU time unless they say otherwi
 - **Full-screen passes come next.** The post chain is 6.8 ms of High's 19 ms; the volumetric
   clouds alone are 5.9 ms. Switching ambient occlusion on cost 9.1 ms and contact shadows
   5.5 ms, measured across the material recompile the switch causes; their steady cost was not
-  separated from it.
+  separated from it. That was three's stock contact shadow node. Its replacement (issue #488,
+  9 December 2026) reads four depth texels per step, keeping the farthest,, up to `post.contactSteps` steps, at half
+  resolution, and skips pixels past `post.contactFar`; it has not been measured.
 - **Ultra is a desktop level.** Its post chain alone is 34 ms of its frame on this GPU.
 - **Most single effects are small.** Bloom is 0.6 to 1.2 ms. Ground cover is 0.5 to 1.2 ms in
   10 draw calls. Heat shimmer 0.7 ms. Shadows level 2 about 0.9 ms. Flare, motion blur,

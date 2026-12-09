@@ -1,12 +1,15 @@
 /**
- * #484: wheels rest on what is drawn at the landmarks and the structures.
+ * #484 & #491: wheels rest on what is drawn at every height on the landmarks and structures,
+ * and no stone collider stands outside drawn stone as an invisible bumper or air ledge.
  *
  * Bugs caught: paving drawn 16 cm above the ground with no collider under it (the owner's
  * buggy sunk to the hubs in the Alpine dial, v26.12.817); a plinth, collar or footing drawn
  * wider than the collider inside it; the paving's collider standing proud of the drawn paving
- * (an invisible step); a rim a vehicle stops dead at; the paving drawn bent with the stone
- * instead of with the ground, which lifts it off the wheels towards its rim; a collider
- * appearing under a vehicle already parked on the paving and throwing it.
+ * (an invisible step); box/cylinder/beam colliders standing up to 60 cm outside stone feet at
+ * ground level (#491); high stone crowns, rings, bowls and decks missing solid tops (#491);
+ * a rim a vehicle stops dead at; the paving drawn bent with the stone instead of with the
+ * ground, which lifts it off the wheels towards its rim; a collider appearing under a vehicle
+ * already parked on the paving and throwing it.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -63,10 +66,36 @@ function drawnSurface(mesh: ShapeMesh): (lx: number, lz: number) => number {
 }
 
 /** The site's colliders in a Rapier world, built the way MonumentSystem builds them. */
-function placeColliders(world: RAPIER.World, shape: MonumentShape, site: Site, which: 'all' | 'paving' = 'all') {
+function placeColliders(world: RAPIER.World, shape: MonumentShape, site: Site, which: 'all' | 'paving' | 'stone' = 'all') {
   const yaw = Math.atan2(site.dirX, site.dirZ)
-  const specs = which === 'all' ? [...shape.colliders, ...shape.fitted] : shape.fitted.filter(c => c.kind === 'mesh')
+  const specs = which === 'all'
+    ? [...shape.colliders, ...shape.fitted]
+    : which === 'paving'
+      ? shape.fitted.filter(c => c.kind === 'mesh')
+      : [...shape.colliders, ...shape.fitted.filter(c => c.kind !== 'mesh')]
   return specs.map(spec => world.createCollider(monumentColliderDesc(spec, site, yaw).desc))
+}
+
+/** A Rapier triangle-mesh world of the exact drawn stone and paving, for bumper checks (#491). */
+function buildDrawnWorld(shape: MonumentShape, site: Site): RAPIER.World {
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const yaw = Math.atan2(site.dirX, site.dirZ), c = Math.cos(yaw), s = Math.sin(yaw)
+  const addMesh = (pos: Float32Array) => {
+    const verts = new Float32Array(pos.length)
+    const idx = new Uint32Array(pos.length / 3)
+    for (let i = 0; i < pos.length; i += 3) {
+      const lx = pos[i], ly = pos[i + 1], lz = pos[i + 2]
+      verts[i] = site.x + lx * c + lz * s
+      verts[i + 1] = site.y + ly
+      verts[i + 2] = site.z - lx * s + lz * c
+      idx[i / 3] = i / 3
+    }
+    if (idx.length >= 3) world.createCollider(RAPIER.ColliderDesc.trimesh(verts, idx))
+  }
+  addMesh(shape.position)
+  if (shape.paving) addMesh(shape.paving.position)
+  world.step()
+  return world
 }
 
 /**
@@ -100,44 +129,48 @@ function localGround(site: Site): GroundFn {
 interface Misfit { where: string; gap: number; up: number }
 
 /**
- * Every low upward-facing surface a shape draws, against the solid under it. Returns the worst
- * sink per class and how many points were checked, and any misfits.
+ * Every upward-facing surface a shape draws at any height against the solid under it, plus
+ * reverse probes confirming no stone collider stands outside drawn stone at ground level or
+ * in open air (#484, #491).
  */
-function checkSurfaces(label: string, shape: MonumentShape, site: Site): { checked: number; misfits: Misfit[] } {
+function checkSurfaces(label: string, shape: MonumentShape, site: Site): { checked: number; misfits: Misfit[]; count: number } {
   const yaw = Math.atan2(site.dirX, site.dirZ), c = Math.cos(yaw), s = Math.sin(yaw)
   const toWorld = (lx: number, lz: number): [number, number] => [site.x + lx * c + lz * s, site.z - lx * s + lz * c]
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
   const pavingOnly = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const stoneOnly = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const drawn = buildDrawnWorld(shape, site)
   placeColliders(world, shape, site)
   placeColliders(pavingOnly, shape, site, 'paving')
-  world.step(); pavingOnly.step()
+  placeColliders(stoneOnly, shape, site, 'stone')
+  world.step(); pavingOnly.step(); stoneOnly.step()
   const misfits: Misfit[] = []
   let checked = 0
   const check = (lx: number, ly: number, lz: number, part: 'stone' | 'paving' | 'bevel') => {
     const [x, z] = toWorld(lx, lz)
     const y = site.y + ly, g = G(x, z)
-    if (y < g + 0.005 || y > g + 3) return
+    if (y < g + 0.005 || (part !== 'stone' && y > g + 3)) return
     const top = solidTop(world, x, y, z)
     if (Number.isNaN(top)) return
     checked++
-    // Level paving, its bevel, and stone: each must have a solid within this of its drawn top.
+    // Level paving, its bevel, and stone at any height: each must have a solid flush under its drawn top.
     const tol = part === 'stone' ? 0.03 : part === 'paving' ? 0.02 : 0.05
     const gap = y - Math.max(top, g)
-    if (gap > tol) misfits.push({ where: `${label} ${part} sinks at (${lx.toFixed(2)}, ${lz.toFixed(2)})`, gap, up: y - g })
+    if (gap > tol) misfits.push({ where: `${label} ${part} sinks at (${lx.toFixed(2)}, ${ly.toFixed(2)}, ${lz.toFixed(2)})`, gap, up: y - g })
     if (part !== 'stone') {
       // ... and the paving's own collider never stands proud of the paving.
       const own = solidTop(pavingOnly, x, y, z)
       if (own - y > 0.02) misfits.push({ where: `${label} paving collider proud at (${lx.toFixed(2)}, ${lz.toFixed(2)})`, gap: own - y, up: y - g })
     }
   }
-  // Stone: four points on every upward-facing triangle.
+  // Stone: four points on every upward-facing triangle at every height (#491).
   const p = shape.position
   for (let i = 0; i < p.length; i += 9) {
     const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
     const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2]
     const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx
     const L = Math.hypot(gx, gy, gz)
-    if (L < 1e-6 || gy / L < 0.85) continue
+    if (L < 1e-6 || gy / L < 0.7) continue
     for (const [a, b, w] of [[1 / 3, 1 / 3, 1 / 3], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]]) {
       check(p[i] * a + p[i + 3] * b + p[i + 6] * w, p[i + 1] * a + p[i + 4] * b + p[i + 7] * w, p[i + 2] * a + p[i + 5] * b + p[i + 8] * w, 'stone')
     }
@@ -156,37 +189,76 @@ function checkSurfaces(label: string, shape: MonumentShape, site: Site): { check
     for (let r = 0.31; r < R - 0.3; r += 0.37) for (let k = 0, n = Math.max(8, Math.ceil((2 * Math.PI * r) / 0.53)); k < n; k++) sample(r, (k + 0.37) / n * 2 * Math.PI)
     for (let r = R - 0.3; r < rim; r += 0.047) for (let k = 0; k < 96; k++) sample(r, (k + 0.29) / 96 * 2 * Math.PI)
   }
-  world.free(); pavingOnly.free()
-  return { checked, misfits }
+  // Reverse check (#491): no stone collider stands more than 6 cm outside drawn stone at ground
+  // level (0..3 m) or in open air above. Projecting the ray hit onto stoneOnly removes grazing
+  // GJK raycast noise on tall vertical faces so only true collider surfaces are measured.
+  const bumperTol = 0.06
+  const probeOutside = (x: number, y: number, z: number, kind: string) => {
+    const surf = stoneOnly.projectPoint({ x, y, z }, true)
+    const hx = surf ? surf.point.x : x, hy = surf ? surf.point.y : y, hz = surf ? surf.point.z : z
+    const g = G(hx, hz)
+    if (hy < g + 0.15) return
+    const proj = drawn.projectPoint({ x: hx, y: hy, z: hz }, true)
+    if (!proj || proj.isInside) return
+    const d = Math.hypot(proj.point.x - hx, proj.point.y - hy, proj.point.z - hz)
+    if (d > bumperTol) misfits.push({ where: `${label} ${kind} proud at (${(hx - site.x).toFixed(1)}, ${(hz - site.z).toFixed(1)})`, gap: d, up: hy - g })
+  }
+  const ringR = 28
+  for (const hOff of [0.4, 1.0, 1.8, 2.6]) {
+    for (let k = 0; k < 72; k++) {
+      const a = (k / 72) * Math.PI * 2
+      const ox = site.x + Math.cos(a) * ringR, oz = site.z + Math.sin(a) * ringR
+      const dx = -Math.cos(a), dz = -Math.sin(a), y = site.y + hOff
+      const hit = stoneOnly.castRay(new RAPIER.Ray({ x: ox, y, z: oz }, { x: dx, y: 0, z: dz }), ringR * 2, true)
+      if (!hit || hit.timeOfImpact < 1e-4) continue
+      const rx = ox + dx * hit.timeOfImpact, rz = oz + dz * hit.timeOfImpact
+      if (y > G(rx, rz) + 3.0) continue
+      probeOutside(rx, y, rz, 'ground bumper')
+    }
+  }
+  for (let gx = -24; gx <= 24; gx += 0.75) {
+    for (let gz = -24; gz <= 24; gz += 0.75) {
+      const [x, z] = toWorld(gx, gz)
+      const hit = stoneOnly.castRay(new RAPIER.Ray({ x, y: site.y + 60, z }, { x: 0, y: -1, z: 0 }), 80, true)
+      if (!hit || hit.timeOfImpact < 1e-4) continue
+      probeOutside(x, site.y + 60 - hit.timeOfImpact, z, 'open-air collider')
+    }
+  }
+  world.free(); pavingOnly.free(); stoneOnly.free(); drawn.free()
+  return { checked, misfits, count: shape.colliders.length + shape.fitted.length }
 }
 
 const KINDS: readonly ArchitectureKind[] = ['launch-ramp', 'spine-ramp', 'sky-overlook', 'chevron-arcade', 'split-kickers']
 const worst = (m: Misfit[]) => m.sort((a, b) => b.gap - a.gap).slice(0, 5).map(f => `${f.where}: ${(f.gap * 100).toFixed(1)} cm, ${f.up.toFixed(2)} m up`)
 
-describe('every low surface a landmark or structure draws has a solid at its drawn top', () => {
+describe('every surface a landmark or structure draws matches its solid colliders at all heights (#484, #491)', () => {
   it.each(Array.from({ length: MONUMENT_VARIANT_COUNT }, (_, k) => k))('landmark design %i on creased, sloping ground', kind => {
-    let checked = 0
+    let checked = 0, maxCount = 0
     const misfits: Misfit[] = []
     for (const seed of [3, 977, 40213]) {
       const site: MonumentPlacement = { x: 30, y: G(30, -20), z: -20, dirX: 0.6, dirZ: 0.8, kind, radius: 15, scale: 1.07, seed }
       const r = checkSurfaces(`design ${kind} seed ${seed}`, buildMonumentShape(site, -1, localGround(site)), site)
       checked += r.checked
+      maxCount = Math.max(maxCount, r.count)
       misfits.push(...r.misfits)
     }
     expect(checked).toBeGreaterThan(5000)
+    expect(maxCount).toBeLessThanOrEqual(110)
     expect(worst(misfits)).toEqual([])
   }, 60_000)
 
   it.each(KINDS)('structure %s on creased, sloping ground', kind => {
-    let checked = 0
+    let checked = 0, maxCount = 0
     const misfits: Misfit[] = []
     for (const seed of [5, 1312, 77001]) {
       const site: ArchitecturePlacement = { x: -40, y: G(-40, 25), z: 25, dirX: -0.8, dirZ: 0.6, kind, look: seed % 9, radius: 22, scale: 0.97, seed }
       const r = checkSurfaces(`${kind} seed ${seed}`, buildArchitectureShape(site, localGround(site)), site)
       checked += r.checked
+      maxCount = Math.max(maxCount, r.count)
       misfits.push(...r.misfits)
     }
     expect(checked).toBeGreaterThan(300)
+    expect(maxCount).toBeLessThanOrEqual(50)
     expect(worst(misfits)).toEqual([])
   }, 60_000)
 })
@@ -432,5 +504,45 @@ describe('the paving is drawn bent with the ground, the stone with itself', () =
     system.dispose()
     expect(L.h.world.colliders.len()).toBe(before)
     L.h.world.free()
+  }, 60_000)
+})
+
+describe('a buggy set down on high drawn stone tops rests on them (#491)', () => {
+  it('rests upright on Dolmen Sanctum crown slats (~16 m up) and Sky Overlook hex deck', () => {
+    const cases: { name: string; shape: MonumentShape; site: Site; lx: number; lz: number; minTop: number }[] = []
+    const dolmenSite: MonumentPlacement = { x: 0, y: 0, z: 0, dirX: 0, dirZ: 1, kind: 8, radius: 15, scale: 1, seed: 3 }
+    const dolmenShape = buildMonumentShape(dolmenSite, -1, () => 0)
+    const dolmenTop = drawnSurface(dolmenShape)
+    // Pick a slat ring point around r = 6.2 m (right over the Dolmen ring beam + radial slats).
+    let bestDolmen: { lx: number; lz: number; y: number } = { lx: 6.2, lz: 0, y: -Infinity }
+    for (let k = 0; k < 36; k++) {
+      const a = (k / 36) * Math.PI * 2, lx = 6.2 * Math.cos(a), lz = 6.2 * Math.sin(a)
+      const y = dolmenTop(lx, lz)
+      if (y > bestDolmen.y) bestDolmen = { lx, lz, y }
+    }
+    cases.push({ name: 'dolmen-crown', shape: dolmenShape, site: dolmenSite, lx: bestDolmen.lx, lz: bestDolmen.lz, minTop: 12 })
+
+    const overlookSite: ArchitecturePlacement = { x: 0, y: 0, z: 0, dirX: 0, dirZ: 1, kind: 'sky-overlook', look: 2, radius: 22, scale: 1, seed: 5 }
+    const overlookShape = buildArchitectureShape(overlookSite, () => 0)
+    // Hex deck outer corner (z = 11.5, x = 5.5) that the old rectangular box collider missed.
+    cases.push({ name: 'sky-overlook-hex-deck', shape: overlookShape, site: overlookSite, lx: 4.0, lz: 11.5, minTop: 6 })
+
+    for (const c of cases) {
+      const top = drawnSurface(c.shape)(c.lx, c.lz)
+      expect(top, `${c.name} drawn top height`).toBeGreaterThan(c.minTop)
+      const h = harness()
+      placeColliders(h.world, c.shape, c.site)
+      h.world.step()
+      const v = createVehicle(h.game, h.terrain, 'buggy', new THREE.Vector3(c.lx, top + 0.8, c.lz), 0) as MiraBuggy
+      v.isLocal = true
+      v.input.brakes = true
+      h.step(v, 180)
+      const pos = v.body.translation()
+      expect(pos.y, `${c.name} vehicle stays above drawn top`).toBeGreaterThan(top)
+      expect(pos.y - top, `${c.name} vehicle rests on top, not floating`).toBeLessThan(1.4)
+      expect(upOf(v), `${c.name} vehicle upright`).toBeGreaterThan(0.9)
+      v.dispose()
+      h.world.free()
+    }
   }, 60_000)
 })

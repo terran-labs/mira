@@ -512,13 +512,17 @@ export class OmegaBody {
   /** 0 a closed SUV, 1 the four roof panels off and stowed. */
   setRoofOpen(open: number): void { this.roof.setRoofOpen(open); this.farRoof.visible = open < 0.5; this.poseGlbRoof(this.roof.open) }
 
-  /** Show everything at once (every roof panel in place, the driver, every detail level) for a covered warm-up. Returns the undo. */
+  /** Show the close build whole (every roof panel in place, the driver) for a covered warm-up. Returns the undo. */
   exposeAllForWarm(): () => void {
     const restoreRoof = this.roof.exposeAllForWarm(), driverShown = this.driver.object.visible
     this.driver.object.visible = true
-    // The distant builds too, over the close one: their looks are compiled in the same covered draw.
     for (const part of this.near) part.visible = true
-    for (const build of this.far) build.visible = true
+    // Not the distant builds. They only ever wear plain paint (mergeStatic.ts: plain from
+    // DETAIL_PAINT_RATIO of the near distance, distant builds from DETAIL_FAR_RATIO of it), and the
+    // looks that show them (bots/BotRenderWarm.ts medium and silhouette) warm that. Shown in a
+    // close draw they built a painted shader of their own (the far body carries the tyres, so the
+    // tread relief; about 70 KB of WGSL) that nothing ever draws.
+    // The far roof stays out over whichever distant build is shown, so the roof off compiles nothing.
     this.farRoof.visible = true
     this.poseGlbRoof(0)
     return () => { restoreRoof(); this.poseGlbRoof(this.roof.open); this.setLevel(this.current); this.driver.object.visible = driverShown }

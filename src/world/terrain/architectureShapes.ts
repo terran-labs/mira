@@ -101,33 +101,8 @@ function addRampDeck(
     return bodyPaint
   }
   b.sweep(frames, profile, paint, { capStart: true, capEnd: true })
-
-  // Exact flush top-aligned cuboid colliders per longitudinal segment.
-  const colHalfThick = 0.65
-  const slopes: number[] = []
-  for (let i = 0; i < samples.length - 1; i++) {
-    const dz = samples[i + 1].z - samples[i].z
-    const dy = samples[i + 1].y - samples[i].y
-    slopes.push(dz > 1e-6 ? dy / dz : 0)
-  }
-  for (let i = 0; i < samples.length - 1; i++) {
-    const a = samples[i], c = samples[i + 1]
-    const dz = c.z - a.z
-    const dy = c.y - a.y
-    const len = Math.sqrt(dz * dz + dy * dy)
-    if (len < 1e-4) continue
-    const invLen = 1 / len
-    const tz: V3 = [0, dy * invLen, dz * invLen]
-    const ny: V3 = [0, dz * invLen, -dy * invLen]
-    const ext0 = i > 0 ? (slopes[i] >= slopes[i - 1] - 1e-4 ? 0.14 : 0.025) : 0.04
-    const ext1 = i < samples.length - 2 ? (slopes[i] <= slopes[i + 1] + 1e-4 ? 0.14 : 0.025) : 0.02
-    const shift = (ext1 - ext0) * 0.5
-    const hz = (len + ext0 + ext1) * 0.5
-    const mx = centerX
-    const my = (a.y + c.y) * 0.5 + tz[1] * shift - ny[1] * colHalfThick
-    const mz = (a.z + c.z) * 0.5 + tz[2] * shift - ny[2] * colHalfThick
-    b.box([mx, my, mz], [halfW + 0.05, colHalfThick, hz], [UNIT_X, ny, tz])
-  }
+  // Fitted hulls of the exact chamfered ramp hull profile share cross-section faces cleanly (#491).
+  b.hulls(frames, profile, -Infinity, 1)
 
   // Solid tapered structural foundation skirt rooted deeply underneath elevated segments.
   if (!opts.openUnder && samples.length >= 3) {
@@ -164,23 +139,13 @@ function addRampDeck(
       const collarPaint: Paint = { c: mixc(C.rim, C.body, 0.45), gloss: 0.04 }
       b.sweep(collar, COLLAR_PROFILE, () => collarPaint, { smoothAlong: true, capStart: true, capEnd: true })
       // It stands up to half a metre proud beside the deck: solid where it is drawn (#484).
-      b.hulls(collar, COLLAR_PROFILE)
+      b.hulls(collar, COLLAR_PROFILE, -Infinity)
     }
     if (skirtFrames.length >= 2) {
       const skirtSidePaint: Paint = { c: C.body, gloss: 0.14, course: 1 }
       const skirtObsPaint: Paint = { c: C.obsidian, gloss: 0.55 }
       b.sweep(skirtFrames, SKIRT_PROFILE, e => (e === 1 || e === 3 ? skirtSidePaint : skirtObsPaint), { capStart: true, capEnd: true })
-    }
-    // Single coarse under-ramp core collider preventing vehicles clipping beneath high overhangs.
-    const boxA = samples[crestAtStart ? 0 : Math.min(2, samples.length - 1)]
-    const boxB = samples[crestAtStart ? Math.max(0, samples.length - 3) : samples.length - 1]
-    const wallTop = Math.max(0.5, Math.min(boxA.y, boxB.y) - deckThick - 0.25)
-    const spanZ = Math.abs(boxB.z - boxA.z)
-    if (wallTop > footMin + 0.8 && spanZ > 1.0) {
-      b.box(
-        [centerX, (wallTop + footMin) * 0.5, (boxA.z + boxB.z) * 0.5],
-        [Math.max(1.0, halfW - 1.3), (wallTop - footMin) * 0.5, Math.max(0.8, spanZ * 0.44)],
-      )
+      b.hulls(skirtFrames, SKIRT_PROFILE, -Infinity)
     }
   }
 
@@ -201,15 +166,7 @@ function addRampDeck(
           if (e === 2) return { c: C.inlay, glow: 0.45 + 0.35 * t, gloss: 0.4 }
           return curbObsPaint
         }, { capStart: true, capEnd: true })
-        for (let i = i0; i < i1; i++) {
-          const a = samples[i], c = samples[i + 1]
-          const dz = c.z - a.z, dy = c.y - a.y, len = Math.sqrt(dz * dz + dy * dy)
-          if (len < 1e-4) continue
-          const invLen = 1 / len
-          const tz: V3 = [0, dy * invLen, dz * invLen]
-          const ny: V3 = [0, dz * invLen, -dy * invLen]
-          b.box([cx, (a.y + c.y) * 0.5 + ch * 0.35, (a.z + c.z) * 0.5], [0.32, ch * 0.55, len * 0.5 + 0.04], [UNIT_X, ny, tz])
-        }
+        b.hulls(cFrames, CURB_PROFILE, -Infinity)
       }
     }
   }
@@ -231,17 +188,19 @@ function addBeaconPylon(
   const collarTop = collarY(ground, x, z, Math.max(rx, rz) + 1) + 0.75
   const leanX = Math.sign(x || 1) * 0.55
   const pylonObsPaint: Paint = { c: C.obsidian, gloss: 0.85 }
-  b.sweep([
+  const pylonFrames = [
     level(x, foot, z, rx, rz, 0),
     level(x + leanX * 0.4, (foot + topY) * 0.5, z, rx * 0.78, rz * 0.82, 0),
     level(x + leanX, topY, z, rx * 0.42, rz * 0.48, 0),
-  ], BAR_PYLON, (e, t) => {
+  ]
+  b.sweep(pylonFrames, BAR_PYLON, (e, t) => {
     const glowLeft = (inlayFace === 'left' || inlayFace === 'both') && e === 9
     const glowRight = (inlayFace === 'right' || inlayFace === 'both') && e === 3
     if (glowLeft || glowRight) return { c: C.inlay, glow: 0.4 + 0.55 * t, gloss: 0.4 }
     if (BAR_CHAMFERS.has(e)) return pylonObsPaint
     return { c: mixc(C.body, C.pale, 0.1 * t), gloss: 0.2, course: 1 }
   }, { capEnd: true })
+  b.hulls(pylonFrames, BAR_PYLON, -Infinity)
 
   // Grounded stepped plinth collar
   const collarObsPaint: Paint = { c: C.obsidian, gloss: 0.65 }
@@ -252,10 +211,7 @@ function addBeaconPylon(
   ]
   b.sweep(collarFrames, BAR_PYLON_COLLAR, e => (BAR_CHAMFERS.has(e) ? collarObsPaint : collarPavingPaint), { capEnd: true })
   // The plinth is wider than the pylon's own collider: solid where it is drawn (#484).
-  b.hulls(collarFrames, BAR_PYLON_COLLAR)
-
-  const colBot = Math.min(-2, foot + 1.5)
-  b.box([x + leanX * 0.35, (colBot + topY - 0.6) * 0.5, z], [rx * 0.72, Math.max(1, (topY - 0.6 - colBot) * 0.5), rz * 0.75])
+  b.hulls(collarFrames, BAR_PYLON_COLLAR, -Infinity)
 }
 
 /** 1. Angular multi-stage monolithic launch ramp soaring to a cantilevered lip with beacon towers. */
@@ -281,9 +237,11 @@ function buildLaunchRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: nu
       [side * (halfW + 1.5), finBot, endZ - 11.5],
       [side * (halfW + 1.5), samples[samples.length - 1].y - 1.2, endZ - 2.5],
     ]
-    b.sweep(mitred(finPts, UNIT_X), BAR_LAUNCH_FIN, (e, t) => (
+    const finFrames = mitred(finPts, UNIT_X)
+    b.sweep(finFrames, BAR_LAUNCH_FIN, (e, t) => (
       e === 3 || e === 9 ? { c: C.inlay, glow: 0.35 + 0.45 * t, gloss: 0.4 } : finBodyPaint
     ), { capStart: true, capEnd: true })
+    b.hulls(finFrames, BAR_LAUNCH_FIN, -Infinity)
   }
 }
 
@@ -334,14 +292,14 @@ function buildSpineRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: num
     const targetSample = sz < 0 ? samples[2].y : samples[5].y
     const pierTop = Math.max(gCenter + 1.5, targetSample - 0.85)
     if (pierTop > foot + 1) {
-      b.sweep([
+      const pierFrames = [
         level(0, foot, sz, halfW - 0.6, 2.2, 0),
         level(0, pierTop, sz, halfW - 0.8, 1.9, 0),
-      ], BAR_SPINE_PIER, e => (
+      ]
+      b.sweep(pierFrames, BAR_SPINE_PIER, e => (
         e === 3 || e === 9 ? pierInlayPaint : pierBodyPaint
       ), { capEnd: true })
-      const colBot = Math.min(-2, foot + 1.5)
-      b.box([0, (colBot + pierTop) * 0.5, sz], [halfW - 0.75, (pierTop - colBot) * 0.5, 2.0])
+      b.hulls(pierFrames, BAR_SPINE_PIER, -Infinity)
     }
   }
 
@@ -384,27 +342,27 @@ function buildSkyOverlook(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: n
   const platThick = 1.6
   const platTopPaint: Paint = { c: mixc(C.body, C.paving, 0.4), gloss: 0.25, course: 1 }
   const platObsPaint: Paint = { c: C.obsidian, gloss: 0.7 }
-  b.sweep([
+  const deckFrames = [
     level(0, deckY - platThick, deckMidZ, deckHalfW * 0.78, deckHalfL * 0.78, 0),
     level(0, deckY - platThick * 0.35, deckMidZ, deckHalfW + 0.25, deckHalfL + 0.25, 0),
     level(0, deckY, deckMidZ, deckHalfW, deckHalfL, 0),
-  ], HEX_PROFILE, (_e, t) => (
+  ]
+  b.sweep(deckFrames, HEX_PROFILE, (_e, t) => (
     t > 0.75 ? platTopPaint : platObsPaint
   ), { capStart: true, capEnd: true })
-  // Solid octagonal platform collider (rectangular top surface flush at deckY)
-  b.box([0, deckY - 0.75, deckMidZ], [deckHalfW * 0.9, 0.75, deckHalfL * 0.9])
+  b.hulls(deckFrames, HEX_PROFILE, -Infinity)
 
   // Deep central pedestal pier anchored beneath the overlook prow, plus open horizon frame ribs.
   const pedZ = deckStartZ + 4.5
   const pedFoot = anchorY(ground, 0, pedZ, 5, 6)
   const pedBodyPaint: Paint = { c: C.body, gloss: 0.18, course: 1 }
   const pedObsPaint: Paint = { c: C.obsidian, gloss: 0.6 }
-  b.sweep([
+  const pedFrames = [
     level(0, pedFoot, pedZ, 3.6, 4.2, 0),
     level(0, deckY - platThick + 0.1, pedZ + 1.5, 2.8, 3.4, 0),
-  ], OCT_PED_PROFILE, e => (e % 2 === 0 ? pedBodyPaint : pedObsPaint), { capEnd: true })
-  const pedBot = Math.min(-2, pedFoot + 1.5)
-  b.box([0, (pedBot + deckY - 0.5) * 0.5, pedZ + 0.5], [2.7, Math.max(1, (deckY - 0.5 - pedBot) * 0.5), 3.1])
+  ]
+  b.sweep(pedFrames, OCT_PED_PROFILE, e => (e % 2 === 0 ? pedBodyPaint : pedObsPaint), { capEnd: true })
+  b.hulls(pedFrames, OCT_PED_PROFILE, -Infinity)
 
   // Flanking open vista pylons framing the forward flight edge without blocking the launch prow.
   const crownH = deckY + d.f(10.5, 13.0)
@@ -453,7 +411,7 @@ function buildChevronArcade(b: ShapeBuilder, C: Colours, ground: GroundFn, seed:
       if (BAR_CHAMFERS.has(e)) return ribObsPaint
       return ribBodyPaint
     }, { capStart: true, capEnd: true })
-    b.beams(frames, 0.98, 1.12, Math.min(-2, Math.min(fFoot, rFoot) + 1.5))
+    b.hulls(frames, BAR_ARCADE_RIB, -Infinity)
 
     for (const [px, foot, gy] of [[-halfSpan, fFoot, fGround], [halfSpan, rFoot, rGround]] as const) {
       const collar = [
@@ -462,7 +420,7 @@ function buildChevronArcade(b: ShapeBuilder, C: Colours, ground: GroundFn, seed:
       ]
       b.sweep(collar, BAR_ARCADE_COLLAR, e => (BAR_CHAMFERS.has(e) ? footObsPaint : footPavingPaint), { capEnd: true })
       // The collar is wider than the rib's colliders: solid where it is drawn (#484).
-      b.hulls(collar, BAR_ARCADE_COLLAR)
+      b.hulls(collar, BAR_ARCADE_COLLAR, -Infinity)
     }
   }
 }
@@ -508,17 +466,17 @@ function buildSplitKickers(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: 
   const finTop = d.f(9.0, 12.5)
   const finObsPaint: Paint = { c: C.obsidian, gloss: 0.88 }
   const finBodyPaint: Paint = { c: C.body, gloss: 0.2, course: 1 }
-  b.sweep([
+  const finFrames = [
     level(0, finFoot, 0, 0.85, 5.5, 0),
     level(0, finTop * 0.55, 0, 0.72, 4.2, 0),
     level(0, finTop, 0, 0.38, 2.2, 0),
-  ], BAR_SPLIT_FIN, (e, t) => (
+  ]
+  b.sweep(finFrames, BAR_SPLIT_FIN, (e, t) => (
     e === 3 || e === 9 ? { c: C.inlay, glow: 0.5 + 0.45 * t, gloss: 0.4 }
       : BAR_CHAMFERS.has(e) ? finObsPaint
       : finBodyPaint
   ), { capEnd: true })
-  const finColBot = Math.min(-2, finFoot + 1.5)
-  b.box([0, (finColBot + finTop - 0.5) * 0.5, 0], [0.75, Math.max(1, (finTop - 0.5 - finColBot) * 0.5), 3.6])
+  b.hulls(finFrames, BAR_SPLIT_FIN, -Infinity)
 }
 
 const ARCH_BUILDERS: Record<ArchitectureKind, (b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number) => void> = {

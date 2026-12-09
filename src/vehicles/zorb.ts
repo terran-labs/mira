@@ -50,10 +50,12 @@ import {
 import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
-  Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, min, mix, mx_fractal_noise_float, mx_noise_vec3, normalView,
+  Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, min, mix, mx_noise_vec3, normalView,
   positionLocal, positionViewDirection, positionWorld, round, sin, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
+import { fastFractal3 } from './effects/fastFractal'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
+import { RayCaster } from './rayCast'
 import type { Game, System } from '../core/Game'
 import { coverPose } from '../core/coveredFleet'
 import { graphicsLevel, levelNumber } from '../core/quality'
@@ -397,6 +399,7 @@ export class ZorbBall {
   /** A carried morph ended on the last step: 1 an open, -1 a close, 0 none (see `settle`). */
   private settling: -1 | 0 | 1 = 0
   private readonly carryRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+  private readonly carryRays = new RayCaster()
   private readonly openingProbe = new RAPIER.Ball(MIN_RADIUS)
   private readonly openingCentre = new THREE.Vector3()
   /** Velocity lent for just one growing step. Keep the vehicle's own motion when returning it. */
@@ -491,8 +494,8 @@ export class ZorbBall {
     const c = this.centre(tmpC)
     const reach = Math.max(this.radius, next) + CARRY_REST
     let gap = Infinity, up = 1, nx = 0, nz = 0
-    this.carryRay.origin = c
-    const hit = this.world.castRayAndGetNormal(this.carryRay, reach / CARRY_MIN_UP, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+    // Without per-ray garbage (rayCast.ts); the hit is read before the next cast.
+    const hit = this.carryRays.cast(this.world, c, this.carryRay.dir, reach / CARRY_MIN_UP, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, this.body)
     if (hit) {
       up = Math.max(CARRY_MIN_UP, hit.normal.y); gap = hit.timeOfImpact * up
       nx = hit.normal.x; nz = hit.normal.z
@@ -1314,7 +1317,7 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.Me
           const vP = positionLocal.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0))
           const vWarp = mx_noise_vec3(vP.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05)))).toVarying('vZorbWarp')
           const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
-          const n = mx_fractal_noise_float(p.add(vWarp.mul(1.3)), 3, 2, 0.5).toVar()
+          const n = fastFractal3(p.add(vWarp.mul(1.3)), 3, 2, 0.5).toVar()
           const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
           const b2 = base.mul(base).toVar()
           const ridge = b2.mul(b2).mul(base).toVar()

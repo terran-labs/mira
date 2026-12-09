@@ -185,7 +185,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
       input.special = subLatch
     }
     const closingSpeed = vx * ux + vz * uz
-    const closing = closingSpeed > .5 || (absFacingErr > .6 && -Math.sign(facingErr) * body.angvel().y > .3)
+    const closing = closingSpeed > .5 || (absFacingErr > .6 && -Math.sign(facingErr) * vehicle.state.angvel().y > .3)
     if (holding || closing || dist < best - 1 || dist < 4) { best = Math.min(best, dist); status.stuckFor = 0 }
     else status.stuckFor += dt
     if (holding || closing || dist < tryBest - 1 || dist < 4) { tryBest = Math.min(tryBest, dist); tryTime = 0 }

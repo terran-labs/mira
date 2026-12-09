@@ -49,7 +49,8 @@
 import * as T from 'three/webgpu'
 import {wrapDistance} from '../../../shared/wrap'
 import {PAD_DECK_RADIUS} from '../../world/terrain/roadConstants'
-import {Fn,If,float,mix,mx_fractal_noise_float,vec3,vec4} from 'three/tsl'
+import {Fn,If,float,mix,vec3,vec4} from 'three/tsl'
+import { fastFractal3 } from './fastFractal'
 import type {CoveredWarm,Game,System} from '../../core/Game'
 import {RAPIER} from '../../core/physics'
 import type {Terrain} from '../../world/Terrain'
@@ -196,7 +197,7 @@ const cloudSprite:Sprite=(p:N,seed:N,age:N,octaves:number,_unit?:N,pLen?:N)=>{
   // ParticleBatch already guards pLenSq < 1.0 and passes pLen = sqrt(pLenSq): reuse pLen to skip
   // a redundant dot, branch, and sqrt on every cloud particle fragment.
   const dist:N = pLen ?? p.length()
-  const n=mx_fractal_noise_float(vec3(p.mul(1.6).add(seed.mul(17)),age.mul(1.4)),octaves,2,.5).toVar()
+  const n=fastFractal3(vec3(p.mul(1.6).add(seed.mul(17)),age.mul(1.4)),octaves,2,.5).toVar()
   const r=dist.add(n.mul(.25)).clamp(0,1).toVar()
   const bodyBase=float(1).sub(r).toVar(),body=bodyBase.mul(bodyBase)
   const rgb=Fn(()=>{

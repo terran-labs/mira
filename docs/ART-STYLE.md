@@ -146,6 +146,12 @@ The low-sun shadow preview fades terrain shadows near the horizon and raises the
 shadow caster above grazing slopes. The visible disc, atmospheric scattering and
 direct lighting follow the astronomical sun (owner decision, 5 December 2026, #353).
 
+Contact shadows lie on the ground and move with it. Open ground, flat or gently rolling,
+never shadows itself, and no shadow or speckle stays fixed on the screen while the world
+moves under it (owner report, 9 December 2026, #488: "Where are all these dark pixels?
+They're stuck in screen space."). The march is `src/fx/post/ContactShadowNode.ts`; its rules
+are in `contactShadowModel.ts`. `post.contact` at 0 turns it off.
+
 In the lobby-synced sky, show the satellites that orbit the player's world. From a moon, show its parent planet. Their apparent sizes follow their distance from the surface, the lit side faces the sun, and the atmosphere softens the limb near the horizon. A moonless world has only starlight after dark (owner, 4 December 2026, #284).
 
 At blue hour, keep amber near the setting or rising sun and deepen the blue overhead. Across the sky from the sun, a rose Belt of Venus edges the rising indigo Earth shadow. In cold air or cirrus, the low sun can show a faint 22° halo with sundogs to either side. Atmospheric moons have a soft aureole around the disc and faint cool earthshine on the unlit surface. On the airless Moon, preserve the bare sky and the existing appearance of Alpine (owner direction, 8 December 2026, #441).
@@ -310,7 +316,7 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - A moon or parent planet is paled only by lit air in front of it. Above the air it is at full strength.
 - The stars turn with the hour and the place, in the frame the sun and moons are placed in.
 - As the air thins, the brightest stars sharpen and stop twinkling. On a dark ground night the Milky Way is subtle. In orbit and on the airless Moon, cool outer arms surround a warmer core, with a dark dust lane breaking up the glow and the crowded field of faint stars. Keep the sunlit sky and the planet's face clear (owner playtest, 8 December 2026, #437).
-- The sun is a light in the sky: a white core, a bloom and what the air makes of it (`sky.sunLook`: 1 the lobby's haze and moving shafts, 2 eclipse streamers, 3 a starburst, 4 the physical sun). The planet's edge cuts cleanly across all of it, and it sinks away as the sun goes behind the planet. It is fuller above the air and restrained from the ground, where the sky already carries the sun's glow. The owner chose the physical sun on 8 December 2026 (`#470`, below); it is the beta default, and 1 to 3 remain for comparison.
+- The sun is a light in the sky: a white core, a bloom and what the air makes of it (`sky.sunLook`: 1 the lobby's haze and moving shafts, 2 eclipse streamers, 3 a starburst, 4 the physical sun). The planet's edge cuts cleanly across all of it, and it sinks away as the sun goes behind the planet. Round the sky it fades out by the angle from the sun, whole within 50 degrees and gone by 105, so it never stops along a line (`#492`, 10 December 2026: it used to stop dead 90 degrees from the sun and drew a straight edge down the sky in dusty air). It is fuller above the air and restrained from the ground, where the sky already carries the sun's glow. The owner chose the physical sun on 8 December 2026 (`#470`, below); it is the beta default, and 1 to 3 remain for comparison.
 
 **The sun's look comes from the world's own air (owner, 8 December 2026, `#470`; `sky.sunLook` 4, beta default).** On beta, on the Moon, the owner saw a "spiky spiderweb of hairline rays" round the sun and asked for "much smoother sun shafts with far fewer individual filament tendrils". Shown three looks, he chose one that combines them: the look follows each world's real air, live (`src/world/sky/sunOptics.ts` turns the atmosphere into the few numbers the sky and the shafts read):
 

@@ -13,6 +13,7 @@ import { params } from '../../shared/params'
 import { Hovercraft, hoverBrakeTurnBoost, hoverPadRange, hoverReverseSpeed, hoverTopSpeedParam, hoverTurnRate } from '../../src/vehicles/Hovercraft'
 import { harness } from './harness'
 import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
+import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -25,11 +26,10 @@ const finite = (v: Hovercraft) => { const p = v.body.translation(), w = v.body.a
 describe('hovercraft repulsor pads', () => {
   it.each([['launch-ramp',70],['spine-ramp',40],['split-kickers',100]] as const)('clears a generated %s at %i m/s', (kind,speed) => {
     const h=harness()
-    const shape=buildArchitectureShape({kind,seed:1,scale:1,look:0,radius:20,x:0,y:0,z:0,dirX:0,dirZ:1})
-    for(const spec of shape.colliders){
-      const desc=spec.kind==='cyl'?RAPIER.ColliderDesc.cylinder(spec.h[1],spec.h[0]):RAPIER.ColliderDesc.cuboid(...spec.h)
-      if(spec.q)desc.setRotation(new T.Quaternion(...spec.q))
-      h.world.createCollider(desc.setTranslation(...spec.p).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)))
+    const site={kind,seed:1,scale:1,look:0,radius:20,x:0,y:0,z:0,dirX:0,dirZ:1}
+    const shape=buildArchitectureShape(site)
+    for(const spec of [...shape.colliders,...shape.fitted]){
+      h.world.createCollider(monumentColliderDesc(spec,site,0).desc)
     }
     const x=kind==='split-kickers'?-5.8:0
     const exit=kind==='split-kickers'?3:22

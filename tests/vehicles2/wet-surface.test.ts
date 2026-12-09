@@ -194,5 +194,6 @@ it('builds one shader for materials that differ only in how much a film darkens 
     return out
   }
   expect(values(b)).toContainEqual(0.3025)
-  expect(values(e).some((v) => Array.isArray(v) && v.length === 12 && v[0] === 0.2 && v[3] === 0.34 && v[11] === 0.2)).toBe(true)
+  // Padded with the first amount to the palette's sixteen slots (skins/palette.ts).
+  expect(values(e).some((v) => Array.isArray(v) && v.length === 16 && v[0] === 0.2 && v[3] === 0.34 && v[15] === 0.2)).toBe(true)
 })

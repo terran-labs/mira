@@ -53,7 +53,7 @@ export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
-import { fastNoise3 } from '../../core/shaderF16'
+import { fastSimplex3 } from '../../core/shaderF16'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
@@ -523,7 +523,7 @@ const waterNoise3DFp32 = Fn(([v]: [N]) => {
   )
   return dot(m2.mul(m2), d).mul(42)
 }, { v: 'vec3', return: 'float' })
-const waterNoise3DFn = (v: N): THREE.Node<'float'> => fastNoise3(v, waterNoise3DFp32 as N)
+const waterNoise3DFn = (v: N): THREE.Node<'float'> => fastSimplex3(v, waterNoise3DFp32 as N)
 
 /** Pure typed WGSL helper for one chop/ripple wave slot inside the 4-wave fragment loops. */
 const chopSlotFn = Fn(([along, across, k, cOff, sOff, phase, slope, keep, warp]: [N, N, N, N, N, N, N, N, N]) => {
