@@ -120,7 +120,7 @@ export class MaterializationPad implements System {
     // so the pad deck compiles zero extra ~89 KB shaders on mobile PowerVR. The deck sits 2.6-5.2 cm
     // above flattened ground, so no polygonOffset depthBias is needed.
     const mat = createArchitecturalSolidMaterial({
-      isPad: true,
+      mode: 1,
       fxColor: this.fxColor,
       padEmit: this.padEmit,
     })

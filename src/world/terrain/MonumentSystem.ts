@@ -5,7 +5,7 @@
  * or bitmaps: one shared procedural stone/obsidian/inlay material across everything.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, atan, attribute, float, fract, length, max, mix, modelViewMatrix, mx_noise_float, positionLocal, positionView, sin, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, atan, attribute, float, fract, length, max, mix, modelPosition, modelViewMatrix, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -25,10 +25,12 @@ import { monumentPhenomena } from '../../../shared/previewParams'
 import { channel } from '../../core/channel'
 import { landmarkAnswer } from '../../audio/params'
 import { freezeMatrix } from '../staticMatrix'
+import { conduitGlow, wakeFlare } from './bioGlow'
 import { PAD_DECK_RADIUS } from './roadConstants'
 
 export interface ArchitecturalSolidUniforms {
-  isPad?: boolean
+  /** 0 = monument/architecture, 1 = materialization pad deck, 2 = sunken structure. */
+  mode?: 0 | 1 | 2
   finish?: THREE.UniformNode<'vec4', THREE.Vector4>
   archLampScaled?: THREE.UniformNode<'color', THREE.Color>
   archTuning?: THREE.UniformNode<'vec3', THREE.Vector3>
@@ -36,17 +38,22 @@ export interface ArchitecturalSolidUniforms {
   emissiveGain?: THREE.UniformNode<'float', number>
   fxColor?: THREE.UniformNode<'color', THREE.Color>
   padEmit?: THREE.UniformNode<'color', THREE.Color>
+  seaUniform?: THREE.UniformNode<'float', number>
+  growthTint?: THREE.UniformNode<'vec3', THREE.Vector3>
+  glowScale?: THREE.UniformNode<'float', number>
 }
 
 /**
- * Shared opaque procedural PBR material for landmarks, secondary architecture, and the
- * materialization pad deck. Parameterizing the pad deck vs monolith stone via `padMode` uniform
- * lets both share one WGSL module and one GPURenderPipeline (~89 KB saved on mobile PowerVR).
+ * Shared opaque procedural PBR material for landmarks, secondary architecture, the
+ * materialization pad deck, and sunken underwater structures. Parameterizing all three modes via
+ * a single `archMode` uniform lets them share one WGSL module and one GPURenderPipeline (~186 KB
+ * saved on mobile PowerVR).
  */
 export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms = {}): THREE.MeshStandardNodeMaterial {
   const solid = new THREE.MeshStandardNodeMaterial()
-  const padMode = uniform(opts.isPad ? 1 : 0)
-  const isPadOn = padMode.greaterThan(0.5)
+  const archMode = uniform(opts.mode ?? 0)
+  const isPadOn = archMode.greaterThan(0.5).and(archMode.lessThan(1.5))
+  const isSunkenOn = archMode.greaterThan(1.5)
   const finish = opts.finish ?? uniform(new THREE.Vector4())
   const archLampScaled = opts.archLampScaled ?? uniform(new THREE.Color())
   const archTuning = opts.archTuning ?? uniform(new THREE.Vector3(1, 1, 1))
@@ -54,20 +61,45 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
   const emissiveGain = opts.emissiveGain ?? uniform(2.1)
   const fxColor = opts.fxColor ?? uniform(new THREE.Color(0x48e8d8))
   const padEmit = opts.padEmit ?? uniform(new THREE.Color(0x5ae8ff).multiplyScalar(0.82 * 1.6))
+  const seaUniform = opts.seaUniform ?? uniform(0)
+  const growthTint = opts.growthTint ?? uniform(new THREE.Vector3(0.27, 0.72, 0.60))
+  const glowScale = opts.glowScale ?? uniform(1)
 
   const surf = attribute('surf', 'vec3')
-  // Negative course values identify secondary structures in the same vertex layout.
-  // Hoist per-vertex surf decoding (arch, course, polish, glow) into one vec4 varying.
-  const archV = surf.z.lessThan(0).toFloat().toVar()
-  const courseV = mix(surf.z, surf.z.negate().sub(1), archV)
-  const polishV = mix(surf.y, surf.y.add(finish.x.mul(float(1).sub(surf.y))).mul(archTuning.y).clamp(0, 1), archV)
-  const vSurf = vec4(archV, courseV, polishV, surf.x).toVarying('vMonSurf')
+  // Pack per-vertex surface properties into one vec4 varying:
+  //   monument/pad: (archV, courseV, polishV, glow)
+  //   sunken:       (growthMask, sunkenRough, sunkenMetal, glow)
+  const vSurf = Fn(() => {
+    const out = vec4(0, 0, 0, surf.x).toVar()
+    If(isSunkenOn, () => {
+      out.x.assign(float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))))
+      out.y.assign(mix(float(0.82), float(0.3), surf.y))
+      out.z.assign(mix(float(0.1), float(0.45), surf.y))
+    }).Else(() => {
+      const archV = surf.z.lessThan(0).toFloat().toVar()
+      const courseV = mix(surf.z, surf.z.negate().sub(1), archV)
+      const polishV = mix(surf.y, surf.y.add(finish.x.mul(float(1).sub(surf.y))).mul(archTuning.y).clamp(0, 1), archV)
+      out.x.assign(archV)
+      out.y.assign(courseV)
+      out.z.assign(polishV)
+    })
+    return out
+  })().toVarying('vMonSurf')
   const arch = vSurf.x, course = vSurf.y, polish = vSurf.z, glowAttr = vSurf.w
   const matt = float(1).sub(polish).toVar()
-  // Pack fineFade, groundAO, and 1/spacing into one vec3 varying to save varyings and a per-fragment divide.
+  // Pack per-vertex distance fade + aux values into one vec3 varying:
+  //   monument/pad: (fFade, gAO, invSpacing)
+  //   sunken:       (fFade, wakeNear, siteHash)
   const vMonVert = Fn(() => {
     const vLen2 = positionView.dot(positionView).toVar()
     const fFade = float(0).toVar()
+    If(isSunkenOn, () => {
+      If(vLen2.lessThan(16900), () => {
+        If(vLen2.lessThanEqual(4225), () => { fFade.assign(1) })
+          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 65, 1 / 65)) })
+      })
+      return vec3(fFade, wakeFlare(positionWorld, 16), modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract())
+    })
     If(vLen2.lessThan(19600), () => {
       If(vLen2.lessThanEqual(4900), () => { fFade.assign(1) })
         .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 70, 1 / 70)) })
@@ -77,13 +109,15 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
       If(positionLocal.y.lessThanEqual(-0.8), () => { gAO.assign(0.72) })
         .Else(() => { gAO.assign(hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72)) })
     })
+    const archV = surf.z.lessThan(0).toFloat()
     return vec3(fFade, gAO, mix(float(1 / 2.3), finish.y, archV))
   })().toVarying('vMonVert')
   const fineFade = vMonVert.x, groundAO = vMonVert.y, invSpacing = vMonVert.z
 
-  // Evaluate either monument/architecture shading OR materialization-pad deck shading once per
-  // fragment, returning (col.r, col.g, col.b, rough) and (metal, emit.r, emit.g, emit.b).
-  const padData = Fn(() => {
+  // Per-mode auxiliary state evaluated once per fragment:
+  //   pad:    (inlay, trimMask, grain, 0)
+  //   sunken: (growth, mottle, 0, 0)
+  const auxData = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(isPadOn, () => {
       const pos = positionLocal
@@ -110,6 +144,32 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
       const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron)
       const trimMask = hermite(r, 4.5, 1 / 1.15).mul(invHermite(r, 5.65, 1 / (PAD_DECK_RADIUS - 5.65)))
       out.assign(vec4(inlay, trimMask, grain, 0))
+    }).ElseIf(isSunkenOn, () => {
+      const mottleFine = float(0).toVar()
+      const w = fineFade.toVar()
+      If(w.greaterThan(0.001), () => { mottleFine.assign(mx_noise_float(positionLocal.mul(4.3)).mul(0.06).mul(w)) })
+      const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine)
+      const growth = float(0).toVar()
+      const seaLo = seaUniform.sub(0.8).toVar()
+      If(vSurf.x.greaterThan(0.001).and(normalWorld.y.greaterThan(0.15)).and(positionWorld.y.lessThan(seaLo.add(1.2))), () => {
+        const submerged = float(1).toVar()
+        If(positionWorld.y.greaterThan(seaLo), () => {
+          submerged.assign(invHermite(positionWorld.y, seaLo, 1 / 1.2))
+        })
+        const gm = vSurf.x.mul(submerged).toVar()
+        If(gm.greaterThan(0.001), () => {
+          const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
+          const nyH = float(1).toVar()
+          If(normalWorld.y.lessThan(0.85), () => { nyH.assign(hermite(normalWorld.y, 0.15, 1 / 0.7)) })
+          const settled = nyH.mul(0.75).add(patch.mul(0.35)).toVar()
+          If(settled.greaterThan(0.35), () => {
+            const sh = float(1).toVar()
+            If(settled.lessThan(0.95), () => { sh.assign(hermite(settled, 0.35, 1 / 0.6)) })
+            growth.assign(sh.mul(gm))
+          })
+        })
+      })
+      out.assign(vec4(growth, mottle, 0, 0))
     })
     return out
   })().toVar()
@@ -117,10 +177,15 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
   const monColRough = Fn(() => {
     const out = vec4(0, 0, 0, 0.76).toVar()
     If(isPadOn, () => {
-      const inlay = padData.x, trimMask = padData.y, grain = padData.z
+      const inlay = auxData.x, trimMask = auxData.y, grain = auxData.z
       const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
       const col = mix(deckColor, fxColor, inlay.mul(0.45))
       const rough = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
+      out.assign(vec4(col, rough))
+    }).ElseIf(isSunkenOn, () => {
+      const growth = auxData.x, mottle = auxData.y
+      const col = attribute('color', 'vec3').mul(mix(vec3(1, 1, 1), growthTint.mul(0.62), growth)).mul(mottle.add(1))
+      const rough = mix(vSurf.y, float(0.95), growth)
       out.assign(vec4(col, rough))
     }).Else(() => {
       const mottleFine = float(0).toVar()
@@ -163,11 +228,25 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
 
   solid.colorNode = monColRough.xyz
   solid.roughnessNode = monColRough.w
-  solid.metalnessNode = isPadOn.select(mix(float(0.12), float(0.55), padData.y), polish.mul(0.62))
+  solid.metalnessNode = isPadOn.select(
+    mix(float(0.12), float(0.55), auxData.y),
+    isSunkenOn.select(vSurf.z.mul(float(1).sub(auxData.x)), polish.mul(0.62)),
+  )
   solid.emissiveNode = Fn(() => {
     const out = vec3(0).toVar()
     If(isPadOn, () => {
-      out.assign(padEmit.mul(padData.x))
+      out.assign(padEmit.mul(auxData.x))
+    }).ElseIf(isSunkenOn, () => {
+      If(glowScale.greaterThan(0.001).and(glowAttr.greaterThan(0.001)), () => {
+        const conduit = conduitGlow({
+          color: attribute('color', 'vec3').mul(auxData.y.add(1)),
+          mask: glowAttr,
+          pos: positionGeometry,
+          site: invSpacing,
+          near: groundAO,
+        })
+        out.assign(conduit.mul(6.8).mul(glowScale))
+      })
     }).Else(() => {
       const glowW = glowAttr.toVar()
       If(glowW.greaterThan(0.001), () => {
@@ -191,12 +270,12 @@ interface PlacedCollider {
 const MOTE_COUNT = 28
 const BOLT_STEP = 100 / MOTE_COUNT
 
-const hermite = (x: THREE.Node<'float'>, lo: number, invSpan: number): THREE.Node<'float'> => {
+const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> => {
   const shifted = lo === 0 ? x : x.sub(lo)
   const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
   return u.mul(u).mul(float(3).sub(u.mul(2)))
 }
-const invHermite = (x: THREE.Node<'float'>, lo: number, invSpan: number): THREE.Node<'float'> =>
+const invHermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> =>
   float(1).sub(hermite(x, lo, invSpan))
 
 interface ArchEntry {
@@ -290,7 +369,7 @@ export class Monument implements System {
     readVariantQuery()
 
     this.solidMaterial = createArchitecturalSolidMaterial({
-      isPad: false,
+      mode: 0,
       finish: this.finish,
       archLampScaled: this.archLampScaled,
       archTuning: this.archTuning,

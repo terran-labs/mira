@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cos, float, mix, modelPosition, mx_noise_float, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, uniform, uv, vec2, vec3, vec4,
+  Fn, If, attribute, cos, float, mix, mx_noise_float, positionGeometry, positionView, sin, uniform, uv, vec2, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -19,7 +19,8 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { waterClarity } from '../water/params'
 import { solidGeometry } from './BenthicReef'
-import { conduitGlow, nightVisNode, wakeFlare } from './bioGlow'
+import { createArchitecturalSolidMaterial } from './MonumentSystem'
+import { nightVisNode } from './bioGlow'
 import { MONUMENT_ACCENT_HEX } from './monumentShapes'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
@@ -221,7 +222,7 @@ function beamGeometry(site: SunkenSite, sea: number): THREE.BufferGeometry | nul
 
 export class SunkenStructures implements System {
   private readonly group = new THREE.Group()
-  private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true })
+  private readonly material: THREE.MeshStandardNodeMaterial
   private readonly beamMaterial: THREE.MeshBasicNodeMaterial
   private readonly auraMaterial: THREE.MeshBasicNodeMaterial
   private readonly clock = uniform(0)
@@ -243,78 +244,14 @@ export class SunkenStructures implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'sunken-structures'
-    // Alloy & monolith stone under the sea: silt and underwater growth fade above `seaLevel()`.
-    const surf = attribute('surf', 'vec2')
-    const vSurf = Fn(() => {
-      const vLen2 = positionView.dot(positionView).toVar()
-      const fFade = float(0).toVar()
-      If(vLen2.lessThan(16900), () => {
-        If(vLen2.lessThanEqual(4225), () => { fFade.assign(1) })
-          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 65, 1 / 65)) })
-      })
-      return vec4(
-        float(1).sub(surf.x).mul(float(1).sub(surf.y.mul(0.5))),
-        mix(float(0.82), float(0.3), surf.y),
-        mix(float(0.1), float(0.45), surf.y),
-        fFade,
-      )
-    })().toVarying('vSunkenSurf')
-    const mottleFine = Fn(() => {
-      const out = float(0).toVar()
-      const w = vSurf.w.toVar()
-      If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(4.3)).mul(0.06).mul(w)) })
-      return out
-    })().toVar()
-    const mottle = mx_noise_float(positionLocal.mul(0.55)).mul(0.14).add(mottleFine).toVar()
-    const growth = Fn(() => {
-      const out = float(0).toVar()
-      // Since patch <= 1, normalWorld.y <= 0.15 yields settled <= 0.35 -> hermite(settled, 0.35, 1/0.6) === 0;
-      // defer submerged Hermite and 3D Perlin noise behind surface mask, upward normal, and sea ceiling checks.
-      const seaLo = this.seaUniform.sub(0.8).toVar()
-      If(vSurf.x.greaterThan(0.001).and(normalWorld.y.greaterThan(0.15)).and(positionWorld.y.lessThan(seaLo.add(1.2))), () => {
-        const submerged = float(1).toVar()
-        If(positionWorld.y.greaterThan(seaLo), () => {
-          submerged.assign(invHermite(positionWorld.y, seaLo, 1 / 1.2))
-        })
-        const gm = vSurf.x.mul(submerged).toVar()
-        If(gm.greaterThan(0.001), () => {
-          const patch = mx_noise_float(positionLocal.mul(0.23)).mul(0.5).add(0.5)
-          const nyH = float(1).toVar()
-          If(normalWorld.y.lessThan(0.85), () => { nyH.assign(hermite(normalWorld.y, 0.15, 1 / 0.7)) })
-          const settled = nyH.mul(0.75).add(patch.mul(0.35)).toVar()
-          If(settled.greaterThan(0.35), () => {
-            const sh = float(1).toVar()
-            If(settled.lessThan(0.95), () => { sh.assign(hermite(settled, 0.35, 1 / 0.6)) })
-            out.assign(sh.mul(gm))
-          })
-        })
-      })
-      return out
-    })().toVar()
-    const mat = this.material
-    mat.colorNode = mix(vec3(1, 1, 1), this.growthTint.mul(0.62), growth).mul(mottle.add(1))
-    mat.roughnessNode = mix(vSurf.y, float(0.95), growth)
-    mat.metalnessNode = vSurf.z.mul(float(1).sub(growth))
-    // Made light, not living light: segmented inlays that change in steps (`conduitGlow`), in the
-    // structure's own metres so the segments stay put on it. A vehicle within 16 m wakes them.
-    const vSunkenNear = wakeFlare(positionWorld, 16).toVarying('vSunkenNear')
-    const vSunkenSite = modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract().toVarying('vSunkenSite')
-    mat.emissiveNode = Fn(() => {
-      const out = vec3(0, 0, 0).toVar()
-      // Skip conduitGlow entirely on non-inlay stone (~90% of sunken structure pixels have surf.x == 0).
-      If(this.glowScale.greaterThan(0.001).and(surf.x.greaterThan(0.001)), () => {
-        const conduit = conduitGlow({
-          color: attribute('color', 'vec3').mul(mottle.add(1)),
-          mask: surf.x,
-          pos: positionGeometry,
-          site: vSunkenSite,
-          near: vSunkenNear,
-        })
-        out.assign(conduit.mul(6.8).mul(this.glowScale))
-      })
-      return out
-    })()
-    applyCurve(mat)
+    // Share MonumentSystem's unified architectural PBR pipeline (`createArchitecturalSolidMaterial`)
+    // so sunken underwater structures compile zero extra ~97 KB pipelines on mobile PowerVR.
+    this.material = createArchitecturalSolidMaterial({
+      mode: 2,
+      seaUniform: this.seaUniform,
+      growthTint: this.growthTint,
+      glowScale: this.glowScale,
+    })
 
     // One shared additive column material for the upright structures.
     const beamMat = new THREE.MeshBasicNodeMaterial({
@@ -465,6 +402,17 @@ export class SunkenStructures implements System {
     for (const site of buildSunkenLayout(data, sea)) {
       const shape = buildSunkenShape(site)
       const geometry = solidGeometry(shape)
+      // Pad `surf` from vec2 (glow, metal) to vec3 so sunken structures share MonumentSystem's
+      // 4-slot architectural vertex layout (`position, normal, color, surf:vec3`).
+      const surf2 = geometry.getAttribute('surf') as THREE.BufferAttribute
+      const sCount = surf2.count
+      const surf3 = new Float32Array(sCount * 3)
+      const sArr = surf2.array as Float32Array
+      for (let i = 0; i < sCount; i++) {
+        surf3[i * 3] = sArr[i * 2]
+        surf3[i * 3 + 1] = sArr[i * 2 + 1]
+      }
+      geometry.setAttribute('surf', new THREE.BufferAttribute(surf3, 3))
       geometry.computeBoundingBox()
       geometry.computeBoundingSphere()
       const mesh = new THREE.Mesh(geometry, this.material)
