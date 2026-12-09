@@ -136,9 +136,9 @@ describe('the rolling field', () => {
 })
 
 describe('the setting and its looks', () => {
-  it('ships off in production and on in beta, as a client setting', () => {
-    expect(lavaBankStyle.def).toMatchObject({ default: 0, betaDefault: 1, scope: 'client', min: 0, max: 3 })
-    // The tunables under it have no beta value of their own: the shipped registry is unchanged with the switch off.
+  it('ships on in production and beta, as a client setting', () => {
+    expect(lavaBankStyle.def).toMatchObject({ default: 1, scope: 'client', min: 0, max: 3 })
+    expect(lavaBankStyle.def.betaDefault).toBeUndefined()
     for (const p of [lavaBankMargin, lavaBankRocks, lavaBankEmbers]) expect(p.def.betaDefault).toBeUndefined()
   })
 

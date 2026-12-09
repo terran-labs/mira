@@ -9,9 +9,10 @@ import { applyPlanet } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 
 it('selects optics from live sunlight, air, cloud layers and celestial phase in place', () => {
-  expect(defaultForChannel(skyAtmoOptics.def, 'production')).toBe(0)
+  expect(defaultForChannel(skyAtmoOptics.def, 'production')).toBe(1)
   expect(defaultForChannel(skyAtmoOptics.def, 'beta')).toBe(1)
   const saved = params.snapshot('all')
+  params.set('sky.sunLook', 0)
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
   const terrain = { size: 2048, heightAt: () => 0 } as unknown as Terrain
   const env = createEnvironment(game as unknown as Game, terrain)

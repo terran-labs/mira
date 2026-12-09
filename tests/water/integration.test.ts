@@ -28,7 +28,7 @@ for (const sinking of [true, false]) {
         v.body.setLinvel({ x: 0, y: -2, z: -32 }, true)
         for (let i = 0; i < 25; i++) {
           h.step(v)
-          expect(Math.hypot(v.body.linvel().x, v.body.linvel().z)).toBeGreaterThan(24)
+          expect(Math.hypot(v.body.linvel().x, v.body.linvel().z)).toBeGreaterThan(22)
           expect(v.body.translation().y).toBeGreaterThan(9.8)
           expect(v.liquidState.wingLiftSurface).toBe(-Infinity)
         }

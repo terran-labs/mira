@@ -72,7 +72,7 @@ export function resweepStep(lightY: number): { degrees: number; ms: number } {
 
 const light = { group: 'Light', scope: 'client' } as const
 /** The preview switch. Part of the sun's shadow graph, so it is applied behind the settings veil. */
-export const landShadow = defineParam({ ...light, id: 'light.landShadow', label: 'Land shadows: mountains and volcanoes shade the world (preview)', default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+export const landShadow = defineParam({ ...light, id: 'light.landShadow', label: 'Land shadows: mountains and volcanoes shade the world (preview)', default: 1, min: 0, max: 1, step: 1, deferred: true })
 export const landShadowStrength = defineParam({ ...light, id: 'light.landShadowStrength', label: 'Land shadow strength', default: 0.86, min: 0, max: 1, step: 0.01 })
 /** Metres along the ground over which a land shadow's edge goes from sunlight to shade. */
 export const landShadowSoftness = defineParam({ ...light, id: 'light.landShadowSoftness', label: 'Land shadow edge softness (m)', default: 36, min: 4, max: 80, step: 1 })

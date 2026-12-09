@@ -199,5 +199,5 @@ export const waterBioWake = defineParam({
  * before. On in the beta for the owner to judge (client uniform, nothing rebuilt).
  */
 export const waterVehicleCutout = defineParam<number>({
-  id: 'water.vehicleCutout', label: 'Keep water out of the cockpit (preview)', group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  id: 'water.vehicleCutout', label: 'Keep water out of the cockpit (preview)', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })

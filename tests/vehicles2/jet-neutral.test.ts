@@ -4,6 +4,7 @@ import { submergedThrusters } from '../../src/vehicles/thrusterOutlets'
 import { Input } from '../../src/core/Input'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Jet, jetHoverHold, jetNeutralThrottle } from '../../src/vehicles/Jet'
+import { params } from '../../shared/params'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -84,6 +85,8 @@ describe('human neutral flight throttle',()=>{
 
 describe('submerged hover belly pads', () => {
   it('sheds bubbles only from pads steering, righting or changing depth', () => {
+    const prevSub = params.get('jet.subMode')!.value
+    params.set('jet.subMode', 0)
     const h = harness()
     Object.assign(h.terrain, { liquidKindAt: () => 'water', liquidHeightAt: () => 50 })
     const jet = new Jet(h.game, h.terrain, new Vector3(0, 20, 0))
@@ -111,7 +114,7 @@ describe('submerged hover belly pads', () => {
       jet.body.setRotation(new Quaternion().setFromAxisAngle(rollAxis, .25), true)
       jet.postPhysics(1 / 60)
       expect(emitters()).toEqual(['left'])
-    } finally { jet.dispose(); h.world.free() }
+    } finally { jet.dispose(); h.world.free(); params.set('jet.subMode', prevSub) }
   })
 })
 

@@ -14,7 +14,7 @@ import { FLAG_ZORB, decodeState, encodeState } from '../../shared/protocol'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-afterEach(() => { for (const id of ['zorb.morph', 'zorb.size', 'zorb.speed', 'zorb.agility', 'zorb.bounce']) params.set(id, params.get(id)!.def.default) })
+afterEach(() => { for (const id of ['zorb.morph', 'zorb.size', 'zorb.speed', 'zorb.agility', 'zorb.bounce', 'zorb.constantOpening']) params.set(id, params.get(id)!.def.default) })
 
 const KINDS: VehicleKind[] = ['buggy', 'jet', 'hovercraft', 'tank']
 const UP = new THREE.Vector3(0, 1, 0)
@@ -81,6 +81,7 @@ describe('zorb ball physics', () => {
 
   it('grows in from zero at the original rate and lifts the vehicle onto the ball in classic mode', () => {
     params.set('zorb.morph', 0)
+    params.set('zorb.constantOpening', false)
     const { h, v, done } = spawn('buggy')
     h.step(v, 100)
     const rest = v.body.translation().y

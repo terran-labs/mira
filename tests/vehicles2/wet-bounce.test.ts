@@ -52,7 +52,7 @@ it.each(['buggy', 'jet', 'hovercraft'] as const)('%s tracks shore contact on loc
   terrain.liquidKindAt = x => x > .3 ? liquid : null
   terrain.liquidHeightAt = () => 5
   try {
-    expect(defaultForChannel(vehicleWetBounce.def, 'production')).toBe(0)
+    expect(defaultForChannel(vehicleWetBounce.def, 'production')).toBe(1)
     expect(defaultForChannel(vehicleWetBounce.def, 'beta')).toBe(1)
     params.set('vehicle.wetBounce', 1)
     for (const local of [true, false]) {

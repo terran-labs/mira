@@ -30,16 +30,16 @@ const sunHeights = [-0.2, 0, 0.05, 0.3, 0.7, 1]
 const D = Math.PI / 180
 
 describe('reworked sun shafts: shipping', () => {
-  it('ships off in production and on in beta', () => {
-    expect(P.postShaftRework.def.default).toBe(0)
-    expect(P.postShaftRework.value).toBe(0)
+  it('defaults on in both production and beta', () => {
+    expect(P.postShaftRework.def.default).toBe(1)
+    expect(P.postShaftRework.value).toBe(1)
     try {
       applyChannelDefaults('beta')
       expect(P.postShaftRework.value).toBe(1)
     } finally {
       applyChannelDefaults('production')
     }
-    expect(P.postShaftRework.value).toBe(0)
+    expect(P.postShaftRework.value).toBe(1)
   })
   it('builds its own post graph only with the switch on, and none for a change of look', () => {
     const draw = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})

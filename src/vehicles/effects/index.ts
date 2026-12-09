@@ -357,6 +357,7 @@ class EffectWorld implements System {
     this.maxConeLevel=0
     for(let i=0;i<list.length;i++){
       list[i].fade.sample(lightDt)
+      list[i].coneFade.sample(lightDt)
       list[i].update(dt, drawDistSq, rateScale, lavaRateScale, nightRamp)
       this.maxConeLevel=Math.max(this.maxConeLevel,list[i].coneLevel)
     }
@@ -476,6 +477,7 @@ class VehicleEffects {
   private readonly spots:T.SpotLight[]=[]
   private readonly headlightRig?:HeadlightRig
   readonly fade:HeadlightFade
+  readonly coneFade:HeadlightFade
   coneLevel=0
   private readonly ownsSpots:boolean
   // Last tyre mark and wing tip positions, kept in place; the flags say which are live.
@@ -537,8 +539,9 @@ class VehicleEffects {
     // effects, for as many wheels as it has (issue 450), not only a kind named buggy.
     this.wheelSlots=Math.min(MARK_WHEELS,(vehicle as EffectsVehicle).getWheelEffects?.().length??0)
     this.wheeled=this.wheelSlots>0
-    this.fade=new HeadlightFade(()=>world.game.frames??-1,()=>this.headlightTarget())
-    vehicle.object.userData.headlightFade=this.fade
+    this.fade=new HeadlightFade(()=>world.game.frames??-1,()=>headlightsEnabled.value?this.headlightDarkness():0)
+    this.coneFade=new HeadlightFade(()=>world.game.frames??-1,()=>(headlightsEnabled.value||headlightCones.value>0)?this.headlightDarkness():0)
+    vehicle.object.userData.headlightFade=this.coneFade
     this.root.name='Vehicle effects';vehicle.object.add(this.root);this.lastPosition.copy(vehicle.object.position)
     // Hovercraft points are for the generated Lowwing body (hovergen h4-low), from its lead: lamps
     // on the nose bar at (+/-.6,.215,-2.03) and the stern bars at (+/-.6,.35,1.7).
@@ -590,8 +593,8 @@ class VehicleEffects {
     this.events.addEventListener('tileshift',this.onTileShift)
   }
   /** Darkness at the lamps, not at the spectator's camera. */
-  private headlightTarget():number {
-    if(!headlightsEnabled.value||this.vehicle.zorbed)return 0
+  private headlightDarkness():number {
+    if(this.vehicle.zorbed)return 0
     const night=headlightLevel(this.world.game.scene)
     if(night>=1)return 1
     const pose=lampPoseFor(this.vehicle.kind),o=this.vehicle.object
@@ -656,7 +659,7 @@ class VehicleEffects {
     const hull=slot.hull
     const wetHull=this.terrain.liquidKindAt?.(hull.x,hull.z)==='water' && hull.y<(this.terrain.liquidHeightAt?.(hull.x,hull.z)??-Infinity)
     slot.velocity.set(v.x*inv,v.y*inv,v.z*inv,wetHull?T.MathUtils.smoothstep(speed,.1,5):0)
-    light=this.fade.value===undefined?light:this.fade.value*headlightBrightness.value
+    light=this.coneFade.value===undefined?light:this.coneFade.value*headlightBrightness.value
     if(!light||this.vehicle.zorbed||!hasCone(this.vehicle.kind))return
     const pose=lampPoseFor(this.vehicle.kind)
     this.root.getWorldQuaternion(coneQuat)
@@ -765,17 +768,17 @@ class VehicleEffects {
     const pose=lampPoseFor(this.vehicle.kind),m=this.root.matrixWorld.elements
     // The lamps' height: the vehicle's origin moved to the beam origin's height and reach.
     const depth=lampDepth(m[13]+m[5]*pose.y*this.size+m[9]*pose.z*this.size)
-    const level=this.fade.value??(switched?Math.max(night,underwaterAmount(depth)):0)
-    const drl=switched && !this.vehicle.zorbed && !(this.fade.value !== undefined && night > 0) ? 0.55 * Math.max(0, headlightDrl.value) : 0
+    const level=this.coneFade.value??(switched?Math.max(night,underwaterAmount(depth)):0)
+    const drl=switched && !this.vehicle.zorbed && !(this.coneFade.value !== undefined && night > 0) ? 0.55 * Math.max(0, headlightDrl.value) : 0
     const lit=this.vehicle.zorbed?0:Math.max(drl, level*underwaterBeam(depth).gain)
     batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size)
   }
   writeLamps(batch:T.InstancedMesh,index:number,night=headlightLevel(this.world.game.scene),bright=headlightBrightness.value):number {
     if(this.vehicle.object.userData.ownLamps===true)return index
     this.tailMaterial.color.setRGB(this.lastTailBraking ? 5 : 2 * night, 0, 0)
-    this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar((this.fade.value??night) * bright)
+    this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar((this.coneFade.value??night) * bright)
     this.root.updateWorldMatrix(true,true)
-    return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix,!this.vehicle.zorbed&&(this.fade.value===undefined?(headlightsEnabled.value||headlightCones.value>0):this.fade.value>0))
+    return writeVehicleLamps(batch,index,this.vehicle.object,this.lampPoints,this.headMaterial.color,this.tailMaterial.color,this.lampMatrix,!this.vehicle.zorbed&&(this.coneFade.value===undefined?(headlightsEnabled.value||headlightCones.value>0):this.coneFade.value>0))
   }
   captureLanding(){if(this.vehicle.landedThisStep)this.pendingLanding=Math.max(this.pendingLanding,this.vehicle.landingImpact)}
   private reset(){this.pendingLanding=0;for(let i=0;i<MARK_WHEELS;i++)this.endMark(i);this.stopTrails();this.trailing=false;this.wasGrounded=false}
@@ -840,7 +843,8 @@ class VehicleEffects {
     this.lastTailBraking=braking
     // Keep the light list stable so switching headlights does not rebuild terrain shaders.
     const fade=this.fade.value
-    this.coneLevel=v.zorbed?0:fade??night
+    const coneFade=this.coneFade.value
+    this.coneLevel=v.zorbed?0:coneFade??night
     if(this.headlightRig){
       const wantAttached=headlightsEnabled.value||(fade!==undefined&&fade>0)
       const isAttached=this.headlightRig.parent===w.game.scene

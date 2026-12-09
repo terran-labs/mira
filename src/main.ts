@@ -34,6 +34,7 @@ import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
+import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { ChaseCamera } from './core/ChaseCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
@@ -256,7 +257,7 @@ async function main(): Promise<void> {
     // The vehicle comes from ?vehicle=..., else the choice saved by the lobby, else the Mira buggy.
     const choice = saved ? { vehicleKind: saved.kind, bodyColor: saved.colors.body, accentColor: saved.colors.accent } : readVehicleChoice()
     if (saved) saveVehicleChoice(choice)
-    const kind = (query.get('vehicle') ?? choice.vehicleKind ?? 'buggy') as VehicleKind
+    const kind = resolveInitialVehicleKind(query.get('vehicle'), choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true

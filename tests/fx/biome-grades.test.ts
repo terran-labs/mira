@@ -41,12 +41,16 @@ describe('planet display grades', () => {
     }
     try {
       applyChannelDefaults('production')
-      expect([postBiomeLooks.value, postToneMap.value]).toEqual([0, 0])
+      expect([postBiomeLooks.value, postToneMap.value]).toEqual([1, 1])
+      postBiomeLooks.value = 0
+      postToneMap.value = 0
       params.set('terrain.kind', 1)
       params.set('terrain.look', 8)
       draw()
       expect(grade()).toEqual(shipped[1])
       expect(chain['liveSpec'].toneMap).toBe(THREE.ACESFilmicToneMapping)
+      postBiomeLooks.value = 1
+      postToneMap.value = 1
       applyChannelDefaults('beta')
       expect([postBiomeLooks.value, postToneMap.value]).toEqual([1, 1])
       draw()

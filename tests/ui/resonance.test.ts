@@ -33,12 +33,12 @@ function mostInArc(turns: number[], arc: number): number {
 }
 
 describe('the preview', () => {
-  it('ships off in production and on in the beta, for the whole room', () => {
-    expect(lobbyResonantOrbits.def.default).toBe(0)
-    expect(lobbyResonantOrbits.def.betaDefault).toBe(1)
+  it('defaults on in production and beta, for the whole room', () => {
+    expect(lobbyResonantOrbits.def.default).toBe(1)
     expect(lobbyResonantOrbits.def.scope).toBe('world')
   })
-  it('leaves the shipped system exactly as it was while off', () => {
+  it('leaves the legacy non-resonant system intact while off', () => {
+    set(lobbyResonantOrbits, 0)
     const off = orbitalPaths(bodies)
     for (const { p } of primaries(off)) {
       expect(p.turns).toBeUndefined()

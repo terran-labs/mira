@@ -15,9 +15,8 @@ import { PLANETS } from '../../src/world/planets'
 const place = { x: 400, y: 300, radius: 40, visible: true }
 
 describe('when the card shows', () => {
-  it('ships off in production and on in the beta, as the player\'s own setting', () => {
-    expect(lobbyPlanetCards.def.default).toBe(false)
-    expect(lobbyPlanetCards.def.betaDefault).toBe(true)
+  it('defaults on in production and beta, as the player\'s own setting', () => {
+    expect(lobbyPlanetCards.def.default).toBe(true)
     expect(lobbyPlanetCards.def.scope).toBe('client')
   })
 

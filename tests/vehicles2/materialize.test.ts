@@ -544,11 +544,11 @@ describe('the X-ray share of a materialization',()=>{
     for(const p of[-1,2,Number.NaN])for(const share of[0,.5]){const s=scanProgress(p,share);expect(s).toBeGreaterThanOrEqual(0);expect(s).toBeLessThanOrEqual(1)}
   })
 
-  it('ships off in production and on in the beta',()=>{
-    expect(materializeArrivalLead.def.default).toBe(0)
-    expect(materializeArrivalLead.def.betaDefault).toBeGreaterThan(0)
-    expect(materializeXray.def.default).toBe(0)
-    expect(materializeXray.def.betaDefault).toBeGreaterThan(0)
-    expect(materializeXray.def.betaDefault).toBeLessThan(1)
+  it('ships on by default in production and beta',()=>{
+    expect(materializeArrivalLead.def.default).toBeGreaterThan(0)
+    expect(materializeArrivalLead.def.betaDefault).toBeUndefined()
+    expect(materializeXray.def.default).toBeGreaterThan(0)
+    expect(materializeXray.def.default).toBeLessThan(1)
+    expect(materializeXray.def.betaDefault).toBeUndefined()
   })
 })

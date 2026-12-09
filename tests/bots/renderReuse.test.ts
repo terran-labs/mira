@@ -6,6 +6,8 @@ import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { emptyInput } from '../../src/core/Input'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import * as vehicles from '../../src/vehicles'
+import { Cyber, cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
+import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import type { Terrain } from '../../src/world/Terrain'
@@ -18,11 +20,16 @@ it('submits the close-up of every playable bot before secondary looks and skips 
     input: { state: emptyInput(), external: {}, suspended: false } } as unknown as Game
   const terrain: Terrain = { size: 200, heightAt: () => 0, normalAt: (_x, _z, out) => out.set(0, 1, 0),
     spawnPoint: () => ({ position: new Vector3(0, 2, 0), heading: 0 }), dispose() {} }
-  // Node's ordinary factory omits the buggy skin. Install the same generated skin as the browser.
+  // Node's ordinary factory omits buggy/cyber skins. Install the same generated skins as the browser.
   const create = vehicles.createVehicle
-  const factory = vi.spyOn(vehicles, 'createVehicle').mockImplementation((game, terrain, kind, position, heading) =>
-    kind === 'buggy' ? new MiraBuggy(game, terrain, position, heading, kind, () => new MiraBuggySkin()) :
-      create(game, terrain, kind, position, heading))
+  const factory = vi.spyOn(vehicles, 'createVehicle').mockImplementation((game, terrain, kind, position, heading, config = 0) => {
+    if (kind === 'buggy') return new MiraBuggy(game, terrain, position, heading, kind, () => new MiraBuggySkin())
+    if (kind === 'cyber') {
+      const build = cyberBuildFor(config)
+      return new Cyber(game, terrain, position, heading, () => new CyberSkin(build.wheels, build.shape, build.config), build.config)
+    }
+    return create(game, terrain, kind, position, heading, config)
+  })
   const pool = new BotRenderWarm(game, terrain)
   const submitted: string[] = [], confirmed = new Set<string>()
   const warm = { yieldFrame: async () => {}, prepared: (key: string) => confirmed.has(key),
@@ -33,7 +40,6 @@ it('submits the close-up of every playable bot before secondary looks and skips 
     } }
   try {
     await pool.warmEntryFleet(warm)
-    // A kind in preview that is not offered (the Cyber truck by default) is not warmed.
     const near = vehicles.VEHICLE_KINDS.filter(({ kind }) => vehicles.isVehicleAvailable(kind)).map(({ kind }) => `bot:${kind}:near`)
     expect(submitted.slice(0, near.length)).toEqual(near)
     expect(submitted).toContain('bot:jet:near gear down')

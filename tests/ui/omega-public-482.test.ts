@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import '../../src/vehicles'
-import { isVehicleAvailable, isVehicleSelectable, setCreatorSession } from '../../src/vehicles/available'
+import { isVehicleAvailable, isVehicleSelectable, resolveInitialVehicleKind, setCreatorSession } from '../../src/vehicles/available'
 import { resolveVehicleConfig, vehicleConfigs } from '../../src/vehicles/configs'
 import { PLAY_VEHICLES, playVehicles, sanitizeVehicleChoice, vehicleConfigFor } from '../../src/ui/VehicleChoice'
 import { gameVehicles } from '../../src/dev/vehicleLab/exhibits/gameVehicles'
@@ -47,6 +47,19 @@ describe('#482: Omega public selectability, in-game Tracks removal, and Solar La
 
     // Bots stay strictly on PLAY_VEHICLES.
     expect(PLAY_VEHICLES.map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft'])
+  })
+
+  it('blocks non-admin ?vehicle=cyber URL override while allowing ?vehicle=omega', () => {
+    params.set('vehicles.newTrucks', 1)
+    setCreatorSession(false)
+    expect(resolveInitialVehicleKind('cyber', 'omega')).toBe('omega')
+    expect(resolveInitialVehicleKind('cyber', 'cyber')).toBe('buggy')
+    expect(resolveInitialVehicleKind('cyber', null)).toBe('buggy')
+    expect(resolveInitialVehicleKind('omega', 'buggy-syn3h')).toBe('omega')
+    expect(resolveInitialVehicleKind(null, 'omega')).toBe('omega')
+
+    setCreatorSession(true)
+    expect(resolveInitialVehicleKind('cyber', 'buggy-syn3h')).toBe('cyber')
   })
 
   it('excludes Tracks (2) from in-game selectors and sanitizes saved 2 -> 0 while keeping Stock/Behemoth/Leviathan and Standard/Baja/Leviathan', () => {

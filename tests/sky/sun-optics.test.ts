@@ -119,15 +119,15 @@ describe('physical sun: ice', () => {
 })
 
 describe('physical sun: shipping', () => {
-  it('is the beta sun and leaves production\'s sun as it shipped', () => {
-    expect(skySunLook.def.default).toBe(0)
+  it('defaults to the physical sun in both production and beta', () => {
+    expect(skySunLook.def.default).toBe(SUN_LOOK_PHYSICAL)
     try {
       applyChannelDefaults('beta')
       expect(skySunLook.value).toBe(SUN_LOOK_PHYSICAL)
     } finally {
       applyChannelDefaults('production')
     }
-    expect(skySunLook.value).toBe(0)
+    expect(skySunLook.value).toBe(SUN_LOOK_PHYSICAL)
   })
 })
 

@@ -26,9 +26,9 @@ const middle = (n: number) => (n / 2) * n + n / 2
 const LEAST = Math.fround(AO_LEAST) - 1e-6
 
 describe('baked cavity light', () => {
-  it('is a preview: off as shipped, on for the beta, each player\'s own', () => {
-    expect(terrainCavityAO.def.default).toBe(0)
-    expect((terrainCavityAO.def as { betaDefault?: number }).betaDefault).toBe(1)
+  it('ships on by default, each player\'s own', () => {
+    expect(terrainCavityAO.def.default).toBe(1)
+    expect((terrainCavityAO.def as { betaDefault?: number }).betaDefault).toBeUndefined()
     expect(terrainCavityAO.def.scope).toBe('client')
   })
 

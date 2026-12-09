@@ -1,5 +1,6 @@
 import { newTrucks } from '../../shared/previewParams'
 import { creatorKey } from '../core/creatorKey'
+import type { VehicleKind } from './index'
 
 /**
  * The one switch for vehicles that are built but not offered. The owner hid the tank on
@@ -54,4 +55,15 @@ export function isVehicleAvailable(kind: string): boolean {
 export function isVehicleSelectable(kind: string): boolean {
   if (kind === 'cyber') return isVehicleAvailable(kind) && hasCreatorTruckAccess()
   return isVehicleAvailable(kind)
+}
+
+/**
+ * Resolve the initial local vehicle from `?vehicle=...` and saved choice while enforcing
+ * `isVehicleSelectable` so non-admin players cannot spawn admin-only vehicles (e.g. `?vehicle=cyber`)
+ * when `vehicles.newTrucks` is enabled in production.
+ */
+export function resolveInitialVehicleKind(requested: string | null | undefined, savedKind: string | null | undefined): VehicleKind {
+  if (requested && isVehicleSelectable(requested)) return requested as VehicleKind
+  if (savedKind && isVehicleSelectable(savedKind)) return savedKind as VehicleKind
+  return 'buggy'
 }

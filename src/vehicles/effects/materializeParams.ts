@@ -62,7 +62,7 @@ export const materializeArcs=defineParam({
  */
 export const materializeArrivalLead=defineParam({
   id:'materialize.arrivalLead',label:'Arrival starts this long before the camera lands (seconds)',group:'Vehicle looks',scope:'world',
-  default:0,betaDefault:1.6,min:0,max:3,step:.05,
+  default:1.6,min:0,max:3,step:.05,
 })
 
 /**
@@ -71,7 +71,7 @@ export const materializeArrivalLead=defineParam({
  */
 export const materializeXray=defineParam({
   id:'materialize.xrayShare',label:'Materialize: share of the hold spent as light (X-ray)',group:'Vehicle looks',scope:'world',
-  default:0,betaDefault:.5,min:0,max:.85,step:.05,
+  default:.5,min:0,max:.85,step:.05,
 })
 
 /**

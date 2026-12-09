@@ -130,11 +130,11 @@ export const voiceRange = defineParam<number>({
 })
 export const sunPortal = defineParam({
   id: 'lobby.sunPortal', label: 'The Forge', group: 'Graphics', lobbyGroup: 'Sun',
-  scope: 'client', default: false, betaDefault: true,
+  scope: 'client', default: true,
 })
 
 export const adaptiveTerrainDetail = defineParam({
-  id: 'terrain.adaptiveDetail', label: 'Adaptive terrain detail distance', group: 'Terrain', scope: 'client', default: false, betaDefault: true,
+  id: 'terrain.adaptiveDetail', label: 'Adaptive terrain detail distance', group: 'Terrain', scope: 'client', default: true,
 })
 export const autoTerrainDetail = defineParam({
   id: 'terrain.autoDetail', label: 'Auto-optimize terrain detail', group: 'Terrain', scope: 'client', default: true,

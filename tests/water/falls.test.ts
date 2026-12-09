@@ -148,10 +148,17 @@ describe('covered liquid preparation', () => {
     try {
       volcanics.prepareCoveredDraw()
       const layers = [...volcanics.precompileMeshes()]
-      expect(layers.map(mesh => mesh.name)).toEqual(planet === 'alpine' ? ['waterfall-mist'] : ['geyser-flame', 'geyser-smoke'])
+      expect(layers.map(mesh => mesh.name)).toEqual(
+        planet === 'alpine'
+          ? ['waterfall-mist']
+          : ['geyser-flame', 'geyser-smoke', '', '', 'lava-bank-embers', 'lava-bank-fumes'],
+      )
       expect([...volcanics.precompileQualityMeshes()]).toEqual(layers)
       expect([...volcanics.precompileFirstMeshes()]).toEqual(layers)
-      for (const mesh of layers) expect(scene.getObjectByName(mesh.name)).toBe(mesh)
+      for (const mesh of layers) {
+        expect(scene.getObjectById(mesh.id)).toBe(mesh)
+        if (mesh.name) expect(scene.getObjectByName(mesh.name)).toBe(mesh)
+      }
       if (planet !== 'alpine') {
         const ventKinds = new Set(ground.data.vents.map(vent => vent.kind))
         expect(ventKinds.size).toBeGreaterThan(0)

@@ -7,7 +7,7 @@
  * it ends floating; and the vehicle stays finite, upright and able to move through all of it.
  * Every time below comes from `zorb.morphTime`, so retuning the morph moves the expectations.
  */
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
@@ -18,7 +18,8 @@ import { params } from '../../shared/params'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-const PARAMS = ['zorb.morph', 'zorb.morphTime', 'zorb.size', 'zorb.constantOpening']
+const PARAMS = ['zorb.morph', 'zorb.morphTime', 'zorb.size', 'zorb.constantOpening', 'zorb.lively']
+beforeEach(() => { params.set('zorb.lively', false) })
 afterEach(() => { for (const id of PARAMS) params.set(id, params.get(id)?.def.default) })
 
 const KINDS: VehicleKind[] = ['buggy', 'jet', 'hovercraft', 'tank']
@@ -323,6 +324,7 @@ describe('fast zorb morph', () => {
       expect(v.zorb.active).toBe(false)
     } finally { done() }
     params.set('zorb.morph', 0)
+    params.set('zorb.constantOpening', false)
     const classic = spawn('buggy')
     try {
       classic.h.step(classic.v, 50)

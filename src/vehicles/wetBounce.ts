@@ -3,8 +3,8 @@ import { defineParam } from '../../shared/params'
 import type { Terrain } from '../world/Terrain'
 import { groundColour } from './effects/groundTone'
 
-export const vehicleWetBounce = defineParam({ id: 'vehicle.wetBounce', label: 'Wet surfaces and local ground tint',
-  group: 'Vehicle', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1 })
+export const vehicleWetBounce = defineParam<number>({ id: 'vehicle.wetBounce', label: 'Wet surfaces and local ground tint',
+  group: 'Vehicle', scope: 'client', default: 1, min: 0, max: 1, step: 1 })
 
 export interface VehicleWetBounceState {
   wetness: number

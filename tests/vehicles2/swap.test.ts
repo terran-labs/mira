@@ -47,8 +47,13 @@ const KINDS:VehicleKind[]=(['jet','hovercraft','tank','buggy'] as VehicleKind[])
 describe('swapping the player vehicle in place',()=>{
  it('drops the lift lent by an expanding Zorb before passing velocity to the next vehicle', ({onTestFinished}) => {
   const initial = params.get('zorb.constantOpening')!.value
-  onTestFinished(() => { params.set('zorb.constantOpening', initial) })
+  const initialLively = params.get('zorb.lively')!.value
+  onTestFinished(() => {
+   params.set('zorb.constantOpening', initial)
+   params.set('zorb.lively', initialLively)
+  })
   params.set('zorb.constantOpening', true)
+  params.set('zorb.lively', false)
   const w = world(), {slot, swapper} = player(w)
   try {
    const old = slot.current

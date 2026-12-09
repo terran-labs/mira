@@ -49,12 +49,10 @@ function turn(surface: 'ground' | 'water', steer: number, brakes: boolean, steps
   v.dispose(); h.world.free()
   return { lean: sum / n, least, ok }
 }
-const leanOn = (turnBank = hoverTurnBank.def.betaDefault!, brakeBank = hoverBrakeTurnBank.def.betaDefault!) => { params.set('hover.turnBank', turnBank); params.set('hover.brakeTurnBank', brakeBank) }
+const leanOn = (turnBank = hoverTurnBank.def.default, brakeBank = hoverBrakeTurnBank.def.default) => { params.set('hover.turnBank', turnBank); params.set('hover.brakeTurnBank', brakeBank) }
 
 describe('the bank a turn asks for', () => {
-  it('is nothing in production, where both settings are 0', () => {
-    expect(hoverTurnBank.def.default).toBe(0)
-    expect(hoverBrakeTurnBank.def.default).toBe(0)
+  it('is zero when both settings are turned down to 0', () => {
     expect(hoverTurnBank.def.scope).toBe('world')
     expect(hoverBrakeTurnBank.def.scope).toBe('world')
     for (const steer of [-1, -0.3, 0, 0.6, 1]) for (const spin of [-3, -1, 0, 1, 2.75]) for (const brakes of [false, true]) {
@@ -62,9 +60,9 @@ describe('the bank a turn asks for', () => {
     }
   })
 
-  it('previews in the beta, leaning harder in a brake turn', () => {
-    expect(hoverTurnBank.def.betaDefault).toBeGreaterThan(0)
-    expect(hoverBrakeTurnBank.def.betaDefault).toBeGreaterThan(0)
+  it('defaults on in production and beta, leaning harder in a brake turn', () => {
+    expect(hoverTurnBank.def.default).toBeGreaterThan(0)
+    expect(hoverBrakeTurnBank.def.default).toBeGreaterThan(0)
     const plain = hoverBankTarget(1, 1, false, 13, 15, 2.75), hard = hoverBankTarget(1, 2.75, true, 13, 15, 2.75)
     expect(plain).toBeGreaterThan(0)
     expect(hard).toBeGreaterThan(plain * 1.5)
@@ -85,6 +83,7 @@ describe('the bank a turn asks for', () => {
 
 describe.each(['ground', 'water'] as const)('the hovercraft turning over %s', surface => {
   it('leans into the turn with the lean on, and turns flat with it off', () => {
+    leanOn(0, 0)
     const flat = turn(surface, 1, false)
     leanOn()
     const right = turn(surface, 1, false), left = turn(surface, -1, false)

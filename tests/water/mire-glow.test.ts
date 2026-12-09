@@ -181,9 +181,9 @@ describe('the plankton veils in the water\'s draw order', () => {
 })
 
 describe('the setting', () => {
-  it('ships off in production and on in the beta, for the player\'s own device', () => {
-    expect(waterMireNightGlow.def.default).toBe(0)
-    expect(waterMireNightGlow.def.betaDefault).toBe(1)
+  it('ships on in production and beta, for the player\'s own device', () => {
+    expect(waterMireNightGlow.def.default).toBe(1)
+    expect(waterMireNightGlow.def.betaDefault).toBeUndefined()
     expect(waterMireNightGlow.def.scope).toBe('client')
   })
 
@@ -193,7 +193,7 @@ describe('the setting', () => {
       applyChannelDefaults('beta')
       expect(LEVELS.map((_, i) => presetFor(i as QualityLevel)['water.mireNightGlow'])).toEqual([0, 0, 1, 1, 1, 1])
       applyChannelDefaults('production')
-      expect(LEVELS.map((_, i) => presetFor(i as QualityLevel)['water.mireNightGlow'])).toEqual([0, 0, 0, 0, 0, 0])
+      expect(LEVELS.map((_, i) => presetFor(i as QualityLevel)['water.mireNightGlow'])).toEqual([0, 0, 1, 1, 1, 1])
     } finally {
       applyChannelDefaults('production')
       params.set('water.mireNightGlow', waterMireNightGlow.def.default)

@@ -34,7 +34,8 @@ it.each([
   // still resolve to the room's value on a guest from either channel.
   const promoted = ['zorb.morphTime', 'buggy.steerLimit', 'buggy.cornerDownforce', 'buggy.slide',
     'buggy.followMax', 'buggy.followSmoothing', 'jet.hoverBrakeTurn', 'sky.lobbyCelestial',
-    'sky.planetaryAtmo', 'world.scenerySpringPhysics', 'terrain.macroShapes']
+    'sky.planetaryAtmo', 'world.scenerySpringPhysics', 'terrain.macroShapes',
+    'jet.subMode', 'world.mushroomSpringUpgrade']
   const world = room.snapshot().params
   for (const id of promoted) {
     const def = params.get(id)!.def
@@ -45,15 +46,10 @@ it.each([
   expect(room.channel).toBe(hostChannel)
   expect(host.welcome.params[preview.def.id]).toBe(enabled)
   expect(guest.welcome.params[preview.def.id]).toBe(enabled)
-  expect(world['jet.subMode']).toBe(enabled)
-  expect(guest.welcome.params['jet.subMode']).toBe(enabled)
   for (const knob of ['topSpeed', 'thrust', 'grip', 'ballast', 'pitch', 'yaw', 'bank']) {
     const id = 'jet.sub.' + knob
     expect(world[id], id).toBe(params.get(id)!.def.default)
   }
-  const mushroomSpring = 'world.mushroomSpringUpgrade'
-  expect(world[mushroomSpring]).toBe(enabled)
-  expect(guest.welcome.params[mushroomSpring]).toBe(enabled)
   expect(join(room, guestChannel, { sparse: false }).welcome.params[preview.def.id]).toBe(enabled)
 
   const independent = new Room('other-room', { channel: guestChannel })

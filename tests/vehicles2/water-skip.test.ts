@@ -194,8 +194,9 @@ describe('vehicles skipping on water', () => {
       } finally { run.dispose() }
     }
     try {
-      const strength = defaultForChannel(buggySkipCoastDrag.def, 'beta')
-      expect(defaultForChannel(buggySkipCoastDrag.def, 'production')).toBe(0)
+      const strength = defaultForChannel(buggySkipCoastDrag.def, 'production')
+      expect(strength).toBeGreaterThan(0)
+      expect(defaultForChannel(buggySkipCoastDrag.def, 'beta')).toBe(strength)
       expect(buggySkipCoastDrag.def.scope).toBe('world')
       expect(drive(strength, 0).speed).toBeLessThan(drive(0, 0).speed)
       expect(drive(strength, 1)).toEqual(drive(0, 1))

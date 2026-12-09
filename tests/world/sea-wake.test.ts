@@ -116,9 +116,9 @@ describe('the wake in the sea\'s plants', () => {
     expect(wake.hasActive).toBe(false)
   })
 
-  it('is a preview: off in production, on in the beta, a world setting; off, nothing is remembered and small stony corals are as shipped', () => {
-    expect(waterPlantWake.def.default).toBe(0)
-    expect(waterPlantWake.def.betaDefault).toBe(1)
+  it('ships on in production and beta, a world setting; off, nothing is remembered and small stony corals are legacy', () => {
+    expect(waterPlantWake.def.default).toBe(1)
+    expect(waterPlantWake.def.betaDefault).toBeUndefined()
     expect(waterPlantWake.def.scope).toBe('world')
     const wake = new SeaWake()
     for (let i = 0; i < 60; i++) wake.update(DT, 0, 0, [hull(0, 0)], 1, 1, false)

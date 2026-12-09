@@ -165,18 +165,18 @@ describe('lamps across the water surface', () => {
     const detach = attachVehicleEffects(game, terrain, vehicle, { local: true })
     onTestFinished(detach)
     const world = systems[0] as unknown as { update(dt: number): void }
-    world.update(0)
+    world.update(1)
     const near = scene.getObjectByName('headlight-cones') as T.InstancedMesh
     const far = scene.getObjectByName('headlight-cones-beyond-water') as T.InstancedMesh
     far.onBeforeRender({} as never, scene, camera, far.geometry, far.material as T.Material, scene as never)
     const m = new T.Matrix4()
     far.getMatrixAt(0, m)
     const lampWater = far.geometry.getAttribute('lampWater')
-    return { game, vehicle, near, far, length: Math.hypot(m.elements[8], m.elements[9], m.elements[10]), wet: lampWater.getX(0), sea: lampWater.getY(0), inlandLevel: lampWater.getZ(0), pose }
+    return { game, world, vehicle, near, far, length: Math.hypot(m.elements[8], m.elements[9], m.elements[10]), wet: lampWater.getX(0), sea: lampWater.getY(0), inlandLevel: lampWater.getZ(0), pose }
   }
 
   it('limits plankton flares and parting to active submerged lamps and moving hulls', ({ onTestFinished }) => {
-    const { game, vehicle } = coneRig(-3, onTestFinished)
+    const { game, world, vehicle } = coneRig(-3, onTestFinished)
     const sample: PlanktonSource = {
       hull: new T.Vector3(), velocity: new T.Vector4(), axis: new T.Vector4(),
       lamps: [new T.Vector4(), new T.Vector4()],
@@ -188,15 +188,21 @@ describe('lamps across the water surface', () => {
     expect(sample.axis.w).toBeLessThan(1)
 
     vehicle.body.linvel = () => ({ x: 50, y: 0, z: -50 })
+    params.set(headlightCones.def.id, 0)
     game.scene.userData.headlightLevel = 0
+    ;(game as { frames: number }).frames++
+    world.update(1)
     samplePlanktonSources(game, [sample])
     expect(sample.velocity.w).toBeGreaterThan(0)
     expect(sample.velocity.w).toBeLessThanOrEqual(1)
     expect(sample.velocity.toArray().every(Number.isFinite)).toBe(true)
     expect(sample.lamps.every(p => p.w === 0)).toBe(true)
 
+    params.set(headlightCones.def.id, 1)
     vehicle.object.position.y = 8
     game.scene.userData.headlightLevel = 1
+    ;(game as { frames: number }).frames++
+    world.update(1)
     samplePlanktonSources(game, [sample])
     expect(sample.velocity.w).toBe(0)
     expect(sample.lamps.every(p => p.w === 0)).toBe(true)
@@ -216,7 +222,7 @@ describe('lamps across the water surface', () => {
   it('clips a submerged high beam to its lake surface above sea level', ({ onTestFinished }) => {
     const old = underwaterReachScale.value
     onTestFinished(() => { underwaterReachScale.value = old })
-    underwaterReachScale.value = underwaterReachScale.def.betaDefault!
+    underwaterReachScale.value = underwaterReachScale.def.default
     const rig = coneRig(-2, onTestFinished, 35)
     expect(rig.wet).toBe(1)
     expect(rig.sea).toBe(0)
