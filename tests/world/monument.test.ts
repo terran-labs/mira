@@ -142,27 +142,30 @@ describe('seed-driven procedural biome monuments', () => {
     for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
       for (const seed of SEEDS) {
         const shape = buildMonumentShape(placed(kind, seed), -1, slope)
-        const p = shape.position, n = shape.normal
+        const p = shape.position, n = shape.normal, idx = shape.index
         const where = `design ${kind} seed ${seed}`
-        expect(p.length, where).toBeGreaterThan(900)
-        expect(p.length % 9, where).toBe(0)
+        expect(idx.length, where).toBeGreaterThan(300)
+        expect(idx.length % 3, where).toBe(0)
+        expect(p.length % 3, where).toBe(0)
         expect(p.every(Number.isFinite) && n.every(Number.isFinite), where).toBe(true)
         expect(shape.color.every(Number.isFinite) && shape.surf.every(Number.isFinite), where).toBe(true)
         expect(shape.height, where).toBeGreaterThan(10)
         let against = 0
-        for (let i = 0; i < p.length; i += 9) {
-          const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
-          const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2]
+        for (let t = 0; t < idx.length; t += 3) {
+          const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3
+          const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2]
+          const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2]
           const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx
           // Every corner's shading normal lies on the side its triangle is wound to face.
-          for (let k = 0; k < 9; k += 3) if (gx * n[i + k] + gy * n[i + k + 1] + gz * n[i + k + 2] <= 0) against++
+          for (const v of [a, b, c]) if (gx * n[v] + gy * n[v + 1] + gz * n[v + 2] <= 0) against++
         }
         expect(against, where).toBe(0)
         // The paving faces up, both as drawn and as its one-sided collider mesh reads it (#484).
-        const pv = shape.paving!.position
+        const pv = shape.paving!.position, pi = shape.paving!.index
         let down = 0
-        for (let i = 0; i < pv.length; i += 9) {
-          const ux = pv[i + 3] - pv[i], uz = pv[i + 5] - pv[i + 2], vx = pv[i + 6] - pv[i], vz = pv[i + 8] - pv[i + 2]
+        for (let t = 0; t < pi.length; t += 3) {
+          const a = pi[t] * 3, b = pi[t + 1] * 3, c = pi[t + 2] * 3
+          const ux = pv[b] - pv[a], uz = pv[b + 2] - pv[a + 2], vx = pv[c] - pv[a], vz = pv[c + 2] - pv[a + 2]
           if (uz * vx - ux * vz <= 0) down++
         }
         expect(down, where).toBe(0)
@@ -271,14 +274,15 @@ describe('seed-driven procedural biome monuments', () => {
         const sSteep = buildMonumentShape(placed(kind, seed), -1, steepSlope)
         const sDep = buildMonumentShape(placed(kind, seed), -1, depressedSlope)
         for (const [label, s] of [['steep', sSteep], ['depressed', sDep]] as const) {
-          const p = s.position, n = s.normal
+          const p = s.position, n = s.normal, idx = s.index
           let against = 0
           let minSolidY = Infinity
-          for (let i = 0; i < p.length; i += 9) {
-            const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2]
-            const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2]
+          for (let t = 0; t < idx.length; t += 3) {
+            const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3
+            const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2]
+            const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2]
             const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx
-            for (let k = 0; k < 9; k += 3) if (gx * n[i + k] + gy * n[i + k + 1] + gz * n[i + k + 2] <= 0) against++
+            for (const v of [a, b, c]) if (gx * n[v] + gy * n[v + 1] + gz * n[v + 2] <= 0) against++
           }
           for (let i = 1; i < p.length; i += 3) if (p[i] < minSolidY) minSolidY = p[i]
           expect(against, `${label} design ${kind} seed ${seed}`).toBe(0)

@@ -66,13 +66,15 @@ export interface MonumentCollider {
   indices?: Uint32Array
 }
 
-/** Drawn geometry as flat arrays: three floats a vertex, positions in placement metres. */
+/** Drawn geometry as indexed flat arrays: three floats a vertex, positions in placement metres. */
 export interface ShapeMesh {
   position: Float32Array
   normal: Float32Array
   color: Float32Array
   /** Three floats a vertex: glow, gloss, course. */
   surf: Float32Array
+  /** Triangle vertex indices (three per triangle). */
+  index: Uint32Array
 }
 
 export interface MonumentShape {
@@ -81,6 +83,8 @@ export interface MonumentShape {
   color: Float32Array
   /** Three floats a vertex: glow, gloss, course. */
   surf: Float32Array
+  /** Triangle vertex indices (three per triangle). */
+  index: Uint32Array
   colliders: MonumentCollider[]
   /**
    * Colliders fitted to drawn surfaces rather than primitives: a triangle mesh for each draped
@@ -175,30 +179,41 @@ export class ShapeBuilder {
   readonly nor: number[] = []
   readonly col: number[] = []
   readonly surf: number[] = []
+  readonly idx: number[] = []
   readonly colliders: MonumentCollider[] = []
   readonly fitted: MonumentCollider[] = []
   /** The draped paving, drawn apart from the stone (MonumentShape.paving). */
-  readonly paving = { pos: [] as number[], nor: [] as number[], col: [] as number[], surf: [] as number[] }
+  readonly paving = { pos: [] as number[], nor: [] as number[], col: [] as number[], surf: [] as number[], idx: [] as number[] }
   top = 0
   /** Set by a design that is a ring to drive through. */
   aperture: MonumentAperture | null = null
   private paved = false
 
-  private vert(p: V3, n: V3, paint: Paint): void {
+  private vert(p: V3, n: V3, paint: Paint): number {
     const out = this.paved ? this.paving : this
+    const v = out.pos.length / 3
     out.pos.push(p[0], p[1], p[2])
     out.nor.push(n[0], n[1], n[2])
     out.col.push(paint.c[0], paint.c[1], paint.c[2])
     out.surf.push(paint.glow ?? 0, paint.gloss ?? 0, paint.course ?? 0)
     if (p[1] > this.top) this.top = p[1]
+    return v
+  }
+
+  private tri(a: number, b: number, c: number): void {
+    const out = this.paved ? this.paving : this
+    out.idx.push(a, b, c)
   }
 
   /** The drawn shape and its paving at a placement's scale. */
   meshes(scale: number): { stone: ShapeMesh; paving?: ShapeMesh } {
-    const pack = (a: { pos: number[]; nor: number[]; col: number[]; surf: number[] }): ShapeMesh => {
+    const pack = (a: { pos: number[]; nor: number[]; col: number[]; surf: number[]; idx: number[] }): ShapeMesh => {
       const position = new Float32Array(a.pos.length)
       for (let i = 0; i < position.length; i++) position[i] = a.pos[i] * scale
-      return { position, normal: new Float32Array(a.nor), color: new Float32Array(a.col), surf: new Float32Array(a.surf) }
+      return {
+        position, normal: new Float32Array(a.nor), color: new Float32Array(a.col),
+        surf: new Float32Array(a.surf), index: new Uint32Array(a.idx),
+      }
     }
     return { stone: pack(this), ...(this.paving.pos.length ? { paving: pack(this.paving) } : {}) }
   }
@@ -217,16 +232,21 @@ export class ShapeBuilder {
       const s = b; b = c; c = s
     }
     const n: V3 = [nx, ny, nz]
-    this.vert(a, n, paint); this.vert(b, n, paint); this.vert(c, n, paint)
+    this.tri(this.vert(a, n, paint), this.vert(b, n, paint), this.vert(c, n, paint))
+  }
+
+  /** True when the triangle (pa, pb, pc) has non-degenerate area. */
+  private nonDegenerate(pa: V3, pb: V3, pc: V3): boolean {
+    const abx = pb[0] - pa[0], aby = pb[1] - pa[1], abz = pb[2] - pa[2]
+    const acx = pc[0] - pa[0], acy = pc[1] - pa[1], acz = pc[2] - pa[2]
+    const ax = aby * acz - abz * acy, ay = abz * acx - abx * acz, az = abx * acy - aby * acx
+    return ax * ax + ay * ay + az * az >= 1e-20
   }
 
   /** Emit one triangle if its area is non-degenerate, without intermediate vector allocations. */
   private emitTri(pa: V3, na: V3, paintA: Paint, pb: V3, nb: V3, paintB: Paint, pc: V3, nc: V3, paintC: Paint): void {
-    const abx = pb[0] - pa[0], aby = pb[1] - pa[1], abz = pb[2] - pa[2]
-    const acx = pc[0] - pa[0], acy = pc[1] - pa[1], acz = pc[2] - pa[2]
-    const ax = aby * acz - abz * acy, ay = abz * acx - abx * acz, az = abx * acy - aby * acx
-    if (ax * ax + ay * ay + az * az < 1e-20) return
-    this.vert(pa, na, paintA); this.vert(pb, nb, paintB); this.vert(pc, nc, paintC)
+    if (!this.nonDegenerate(pa, pb, pc)) return
+    this.tri(this.vert(pa, na, paintA), this.vert(pb, nb, paintB), this.vert(pc, nc, paintC))
   }
 
   /**
@@ -308,10 +328,25 @@ export class ShapeBuilder {
       const inv = 1 / Math.sqrt(lenSq)
       return [nx * inv, ny * inv, nz * inv]
     }
+    const samePaint = (a: Paint | null, b: Paint): boolean =>
+      a !== null
+      && a.c[0] === b.c[0] && a.c[1] === b.c[1] && a.c[2] === b.c[2]
+      && (a.glow ?? 0) === (b.glow ?? 0)
+      && (a.gloss ?? 0) === (b.gloss ?? 0)
+      && (a.course ?? 0) === (b.course ?? 0)
     const invSegs = 1 / segs
+    // Share quad vertices across both triangles (and across adjacent segments when smoothAlong
+    // preserves identical normals and paint), cutting sweep vertex count 1.5x-4x with exact parity.
+    const prevTopL = smoothAlong ? new Int32Array(P).fill(-1) : null
+    const prevTopR = smoothAlong ? new Int32Array(P).fill(-1) : null
+    const prevTopPaint: (Paint | null)[] | null = smoothAlong ? new Array(P).fill(null) : null
+    const curTopL = smoothAlong ? new Int32Array(P) : null
+    const curTopR = smoothAlong ? new Int32Array(P) : null
+    const curTopPaint: (Paint | null)[] | null = smoothAlong ? new Array(P) : null
     for (let s = 0; s < segs; s++) {
       const t0 = s * invSegs, t1 = (s + 1) * invSegs
       const ptsS = pts[s], ptsS1 = pts[s + 1], nRow = N[s]
+      if (curTopL) { curTopL.fill(-1); curTopR!.fill(-1); curTopPaint!.fill(null) }
       for (let e = 0; e < P; e++) {
         const face = nRow[e]
         if (face[0] === 0 && face[1] === 0 && face[2] === 0) continue
@@ -320,13 +355,32 @@ export class ShapeBuilder {
         const pA = ptsS[e], pB = ptsS[e1], pC = ptsS1[e1], pD = ptsS1[e]
         const nA = normalAt(s, e, s, e), nB = normalAt(s, e1, s, e)
         const nC = normalAt(s + 1, e1, s, e), nD = normalAt(s + 1, e, s, e)
-        if (flip) {
-          this.emitTri(pA, nA, p0, pC, nC, p1, pB, nB, p0)
-          this.emitTri(pA, nA, p0, pD, nD, p1, pC, nC, p1)
-        } else {
-          this.emitTri(pA, nA, p0, pB, nB, p0, pC, nC, p1)
-          this.emitTri(pA, nA, p0, pC, nC, p1, pD, nD, p1)
+        const ok1 = flip ? this.nonDegenerate(pA, pC, pB) : this.nonDegenerate(pA, pB, pC)
+        const ok2 = flip ? this.nonDegenerate(pA, pD, pC) : this.nonDegenerate(pA, pC, pD)
+        if (!ok1 && !ok2) continue
+        const reuseBot = prevTopL !== null && prevTopL[e] >= 0 && prevTopR![e] >= 0 && samePaint(prevTopPaint![e], p0)
+        const vA = reuseBot ? prevTopL![e] : this.vert(pA, nA, p0)
+        const vB = ok1 ? (reuseBot ? prevTopR![e] : this.vert(pB, nB, p0)) : -1
+        const vC = this.vert(pC, nC, p1)
+        const vD = ok2 ? this.vert(pD, nD, p1) : -1
+        if (ok1) {
+          if (flip) this.tri(vA, vC, vB)
+          else this.tri(vA, vB, vC)
         }
+        if (ok2) {
+          if (flip) this.tri(vA, vD, vC)
+          else this.tri(vA, vC, vD)
+        }
+        if (curTopL && vD >= 0) {
+          curTopL[e] = vD
+          curTopR![e] = vC
+          curTopPaint![e] = p1
+        }
+      }
+      if (prevTopL) {
+        prevTopL.set(curTopL!)
+        prevTopR!.set(curTopR!)
+        for (let e = 0; e < P; e++) prevTopPaint![e] = curTopPaint![e]
       }
     }
     const cap = (f: number, away: number, t: number): void => {
@@ -393,6 +447,8 @@ export class ShapeBuilder {
     let from = 0
     const rings: [V3, V3][][] = []
     this.paved = true
+    let prevOuterBase = -1
+    let prevRingPaint: Paint | null = null
     for (let i = 0; i < radii.length; i++) {
       const r = radii[i], mid = (from + r) * 0.5
       const outer: [V3, V3][] = new Array(segs)
@@ -402,17 +458,41 @@ export class ShapeBuilder {
       const isMarksBand = !isCircle && mid > marks0 && mid < marks1
       const isRim = !isCircle && !isMarksBand && mid > R - 0.55
       const ringDefaultPaint = isCircle ? inlayCirclePaint : isRim ? rimPaint : (i % 2 === 0 ? stoneEvenPaint : stoneOddPaint)
-      for (let k = 0; k < segs; k++) {
-        const k1 = k + 1 === segs ? 0 : k + 1
-        const paint = isMarksBand && marked[k] ? inlayMarkPaint : ringDefaultPaint
-        const ok = outer[k], ok1 = outer[k1]
-        if (i === 0) {
-          this.vert(centreP, centreN, paint); this.vert(ok1[0], ok1[1], paint); this.vert(ok[0], ok[1], paint)
-        } else {
-          const ik = inner[k], ik1 = inner[k1]
-          this.vert(ik[0], ik[1], paint); this.vert(ok1[0], ok1[1], paint); this.vert(ok[0], ok[1], paint)
-          this.vert(ik[0], ik[1], paint); this.vert(ik1[0], ik1[1], paint); this.vert(ok1[0], ok1[1], paint)
+      if (i === 0) {
+        const cIdx = this.vert(centreP, centreN, ringDefaultPaint)
+        const oBase = this.paving.pos.length / 3
+        for (let k = 0; k < segs; k++) this.vert(outer[k][0], outer[k][1], ringDefaultPaint)
+        for (let k = 0; k < segs; k++) {
+          const k1 = k + 1 === segs ? 0 : k + 1
+          this.tri(cIdx, oBase + k1, oBase + k)
         }
+        prevOuterBase = oBase
+        prevRingPaint = ringDefaultPaint
+      } else {
+        const reuseInner = !isMarksBand && prevOuterBase >= 0 && prevRingPaint === ringDefaultPaint
+        const iBase = reuseInner ? prevOuterBase : this.paving.pos.length / 3
+        if (!reuseInner) {
+          for (let k = 0; k < segs; k++) this.vert(inner[k][0], inner[k][1], ringDefaultPaint)
+        }
+        const oBase = this.paving.pos.length / 3
+        for (let k = 0; k < segs; k++) this.vert(outer[k][0], outer[k][1], ringDefaultPaint)
+        for (let k = 0; k < segs; k++) {
+          const k1 = k + 1 === segs ? 0 : k + 1
+          if (isMarksBand && marked[k]) {
+            const ik = inner[k], ik1 = inner[k1], ok = outer[k], ok1 = outer[k1]
+            const v0 = this.vert(ik[0], ik[1], inlayMarkPaint)
+            const v1 = this.vert(ik1[0], ik1[1], inlayMarkPaint)
+            const v2 = this.vert(ok1[0], ok1[1], inlayMarkPaint)
+            const v3 = this.vert(ok[0], ok[1], inlayMarkPaint)
+            this.tri(v0, v2, v3)
+            this.tri(v0, v1, v2)
+          } else {
+            this.tri(iBase + k, oBase + k1, oBase + k)
+            this.tri(iBase + k, iBase + k1, oBase + k1)
+          }
+        }
+        prevOuterBase = isMarksBand ? -1 : oBase
+        prevRingPaint = isMarksBand ? null : ringDefaultPaint
       }
       inner = outer
       from = r
@@ -489,17 +569,18 @@ export class ShapeBuilder {
   }
 
   /**
-   * One welded triangle-mesh collider covering every stone triangle emitted into `pos` since
-   * `fromPos`, for non-convex fluted sweeps or dense repeating crowns where individual hulls
+   * One welded triangle-mesh collider covering every stone triangle emitted into `idx` since
+   * `fromIdx`, for non-convex fluted sweeps or dense repeating crowns where individual hulls
    * would bridge concave valleys or multiply collider counts (#491).
    */
-  solidMesh(fromPos: number): this {
-    const end = this.pos.length
-    if (end - fromPos < 9) return this
+  solidMesh(fromIdx: number): this {
+    const end = this.idx.length
+    if (end - fromIdx < 3) return this
     const map = new Map<string, number>()
     const verts: number[] = []
     const triIdx: number[] = []
-    for (let i = fromPos; i < end; i += 3) {
+    for (let k = fromIdx; k < end; k++) {
+      const i = this.idx[k] * 3
       const x = this.pos[i], y = this.pos[i + 1], z = this.pos[i + 2]
       const key = `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`
       let idx = map.get(key)
@@ -1033,7 +1114,7 @@ const spire: Design = (b, C, ground, seed, R) => {
     return { frames, profile }
   }
   const base = plinthLift + 0.8 * tiers - 0.4
-  const tuskPos0 = b.pos.length
+  const tuskPos0 = b.idx.length
   const mainTusk = tusk([0, 0, 0], [0, 0], base, top, r0, flutes, 0.76, 0, twist, 48)
   // Exact fluted surface mesh plus solid inner core hulls so vehicles cannot tunnel inside (#491).
   b.solidMesh(tuskPos0)
@@ -1048,7 +1129,7 @@ const spire: Design = (b, C, ground, seed, R) => {
     level(0, haloY, 0, haloR, haloR, twist * 0.54),
     level(0, haloY + 0.5, 0, haloR * 0.75, haloR * 0.75, twist * 0.54),
   ]
-  const haloPos0 = b.pos.length
+  const haloPos0 = b.idx.length
   b.sweep(haloBand, polygon(flutes, 0.72), () => ({ c: mixc(C.pale, C.obsidian, 0.25), gloss: 0.35 }), { capStart: true, capEnd: true })
   b.solidMesh(haloPos0)
 
@@ -1149,7 +1230,7 @@ const shardCrown: Design = (b, C, ground, seed, R) => {
         v: add(mul(v, sc), mul(axis, cut * shearV * sc)),
       })
     }
-    const shardPos0 = b.pos.length
+    const shardPos0 = b.idx.length
     b.sweep(frames, profile, (e, t) => {
       if (e === -1) return { c: C.obsidian, gloss: 0.92 }
       if (e % 2 === 0) return { c: C.inlay, glow: seamGlow[e / 2] * (0.35 + 0.65 * t), gloss: 0.55 }
@@ -1302,7 +1383,7 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
     }
     const { t: stops, tick } = tickedSteps(96, centres, 0.07 / (Math.PI * 2 * r))
     const ringProf = bar(ha, hb, Math.min(ha, hb) * 0.3, 0.05)
-    const ringPos0 = b.pos.length
+    const ringPos0 = b.idx.length
     b.sweep(stops.map(frameAt), ringProf, (e, _t, seg) => {
       const mark = seg >= 0 ? tick[seg] : -1
       // Every sixth graduation runs right round the bar; the rest mark its two flat faces.
@@ -1430,7 +1511,7 @@ const dolmen: Design = (b, C, ground, seed, R) => {
   // The crown: slats laid out like spokes, each widening outwards so the slots stay even.
   const slatY = beamY + 0.5 + 0.3
   const rise = (r: number): number => camber * ((r - rTop) / (rOut - rTop)) ** 2
-  const slatsPos0 = b.pos.length
+  const slatsPos0 = b.idx.length
   for (let j = 0; j < slats; j++) {
     const a = start + ((j + 0.5) / slats) * Math.PI * 2
     const er: V3 = [Math.cos(a), 0, Math.sin(a)], et: V3 = [-Math.sin(a), 0, Math.cos(a)]
