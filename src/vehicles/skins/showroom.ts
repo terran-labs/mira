@@ -29,6 +29,7 @@ import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } fro
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
 import { addWetSurface, wetDarkening } from './wetSurface'
+import { oneProgramBothSides } from './bothSides'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
@@ -1055,6 +1056,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       })(normalView, bumped, coat)
     }
   }
+  // A see-through double-sided tier (a cabin's glass) builds one shader for both of its passes.
+  oneProgramBothSides(material)
   return material
 }
 
@@ -1382,6 +1385,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   const owner = heatOwner(root)
   const heated = Boolean(owner)
   for (const e of entries) { const paint = { sources: mergedSurfaces.get(e.source) ?? [e.source], accent }; setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint) }
+  // The plain set draws the sources themselves: see-through double-sided ones get one shader for both passes too.
+  for (const e of entries) oneProgramBothSides(e.source)
   // Read before anything is decorated: tier 0 decoration wraps these nodes in place.
   const authored = new Map<T.Material, N | null>()
   for (const e of entries) authored.set(e.source, (e.source as unknown as T.MeshStandardNodeMaterial).emissiveNode ?? null)
