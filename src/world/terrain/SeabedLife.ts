@@ -2072,7 +2072,7 @@ export class SeabedLife implements System {
     // Reuse BenthicReef's unified opaque stone shader (`createOpaqueStoneMaterial`) so seabed
     // cobbles and hydrothermal chimneys share the reef's single GPURenderPipeline (~98 KB saved).
     const cobbleMat = createOpaqueStoneMaterial({
-      isPolyp: 0, scale: 3.2, relief: 0.7, bedding: 0.3, silt: 0.3, roughBias: -0.06, cobbleVariety: 1,
+      isPolyp: 0, scale: 3.2, relief: 0.7, bedding: 0.3, silt: 0.3, roughBias: -0.06, cobbleVariety: 1, name: 'seabed-cobbles',
     })
     this.cobbleMat = cobbleMat
     this.chimneys = new Chimneys(scene, cobbleMat)
@@ -2331,6 +2331,7 @@ export class SeabedLife implements System {
     const fishMat = new THREE.MeshStandardNodeMaterial({
       vertexColors: false, roughness: 0.28, metalness: 0.16, side: THREE.DoubleSide,
     })
+    fishMat.name = 'seabed-fish'
     const fCenter = attribute('shoalCenter', 'vec3')
     const fOrbit = attribute('fishOrbit', 'vec4') // radius, speed, phase, bobAmp
     const fTint = attribute('fishTint', 'vec4') // r, g, b, scale

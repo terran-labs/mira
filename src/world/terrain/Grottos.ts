@@ -323,6 +323,7 @@ export class Grottos implements System {
     private readonly wet: (x: number, z: number) => boolean,
   ) {
     this.group.name = 'grottos'
+    this.material.name = 'grotto-mushrooms'
     // Never moved; each stand's meshes are placed once with updateMatrix(). Kept out of the
     // per-render matrix walk with the scene's static root (Game.ts).
     this.group.matrixAutoUpdate = false

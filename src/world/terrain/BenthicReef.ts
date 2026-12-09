@@ -171,6 +171,12 @@ export interface StoneOptions {
    * parting lies in the recess the mesh has for it.
    */
   bedAt?: N
+  /**
+   * 1 to draw the stone, 0 when nothing reads it (a material that shares this shader for a look
+   * of its own, like the reef's polyps): the noise octaves and the beds are then skipped. Exactly
+   * 0 or 1, and best a uniform, so every pixel of a draw takes the same branch.
+   */
+  on?: N
 }
 
 export interface StoneLook {
@@ -225,7 +231,8 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     edge = min(through, float(1).sub(through)).toVar()
     // Beds thinner than a couple of pixels are one calm tone, not a moire.
     bedPixel = max(abs(b.dFdx()), abs(b.dFdy())).toVar()
-    bedSeen = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding).toVar()
+    const seen = float(1).sub(smoothstep(0.25, 0.6, bedPixel)).mul(bedding)
+    bedSeen = (opt.on === undefined ? seen : seen.mul(opt.on)).toVar()
   }
   const hardOf = (id: N): N => sin(id.mul(BED.hardK).add(BED.hardP)).mul(0.5).add(0.5)
   const castOf = (id: N): N => sin(id.mul(1.3).add(2.1))
@@ -235,7 +242,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   // all three finer octaves in one check.
   const fineNoise: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
-    const wLump = resolved(1.7).toVar()
+    const wLump = (opt.on === undefined ? resolved(1.7) : resolved(1.7).mul(opt.on)).toVar()
     If(wLump.greaterThan(0.001), () => {
       out.x.assign(mx_noise_float(q.mul(1.7)).mul(wLump))
       const wPit = resolved(3.1).toVar()
@@ -440,8 +447,11 @@ export function createOpaqueStoneMaterial(opts: {
   silt?: number
   roughBias?: number
   cobbleVariety?: number
+  /** The material's name (one shader for all of them, labelled by whichever compiles it first). */
+  name?: string
 } = {}): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
+  mat.name = opts.name ?? 'benthic-stone'
   const stoneU = uniform(new THREE.Vector4(opts.scale ?? 1, opts.relief ?? 1, opts.bedding ?? 1, opts.silt ?? 1))
   const modeU = uniform(new THREE.Vector4(opts.isPolyp ?? 0, opts.roughBias ?? 0, opts.cobbleVariety ?? 0, 0))
   const isPolyp = modeU.x.greaterThan(0.5)
@@ -472,8 +482,11 @@ export function createOpaqueStoneMaterial(opts: {
   const bio = attribute('bio', 'vec4')
   const polypF = modeU.x
   const bare = surf.y.mul(float(1).sub(polypF)).toVar()
+  // A polyp is painted with its mottle alone, its roughness and metalness are its own and its
+  // normal takes none of the stone's relief (`bare` is 0), so nothing it draws reads the stone:
+  // its noise octaves and beds are skipped. Times 1 for stone, so stone draws exactly as before.
   const stone = stoneLook(positionLocal, {
-    bedAt: positionGeometry, scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w,
+    bedAt: positionGeometry, scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w, on: float(1).sub(polypF),
   })
   mat.colorNode = skipInNormalsPrePass(Fn(() => {
     // Anchor stoneLook's shared noise/bedding/relief vars once at top-level so color, roughness,
@@ -535,7 +548,7 @@ export class BenthicReef implements System {
   // unified opaque shader (`createOpaqueStoneMaterial`), saving ~280 KB of fragment shaders and pipelines.
   private readonly rockMaterial = createOpaqueStoneMaterial({ isPolyp: 0 })
   // Every formation is a closed solid wound outward, so one side is all that is ever seen.
-  private readonly polypMaterial = createOpaqueStoneMaterial({ isPolyp: 1 })
+  private readonly polypMaterial = createOpaqueStoneMaterial({ isPolyp: 1, name: 'benthic-polyp' })
   /**
    * Translucent crystal spires (#314), used only with `water.crystalTranslucency` on. One side
    * and depth written: the nearest face of the nearest spire is what is seen, with the rock,
@@ -635,6 +648,7 @@ export class BenthicReef implements System {
     const sight = positionWorld.sub(cameraPosition).normalize().toVar()
     const facing = normalView.dot(positionViewDirection).toVar()
     const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist)).toVarying('vCrystalNear')
+    this.crystalMaterial.name = 'benthic-crystal'
     this.crystalMaterial.colorNode = vec3(makeMottle())
     this.crystalMaterial.emissiveNode = crystalGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight, normal: normalWorld,

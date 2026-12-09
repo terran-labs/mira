@@ -327,6 +327,8 @@ export class Trees implements System {
     const leaf = vertexColor()
     useSubsurfaceLighting(this.material, leaf.g.sub(leaf.r).mul(CANOPY_GREEN).clamp().mul(CANOPY_SHARE), LEAF_TINT, false)
     this.group.name = 'trees'
+    this.material.name = 'trees'
+    this.glow.name = 'tree-crystals'
     this.group.matrixAutoUpdate = false
     this.group.matrixWorldAutoUpdate = false
     applyCurve(this.material, 'instance')
