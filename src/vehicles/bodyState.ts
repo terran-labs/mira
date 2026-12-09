@@ -18,6 +18,10 @@
  *
  * The objects returned are reused: read them now, never keep or change them. A caller that
  * keeps a position across steps must copy it, or call the body itself.
+ *
+ * Rapier reads into them in place (its getters take a target and copy from one shared buffer),
+ * so a read from Rapier allocates nothing either. A stand-in body that ignores the target and
+ * returns its own object is copied from as before.
  */
 import type RAPIER from '@dimforge/rapier3d-compat'
 
@@ -99,29 +103,33 @@ export class BodyState {
   /** body.translation(), reused: read it now, do not keep it. */
   translation(): Vec3Read {
     if (this.posAt === epoch) { bodyStateCounts.cached++; return this.pos }
-    const t = this.body.translation(); bodyStateCounts.read++
-    this.pos.x = t.x; this.pos.y = t.y; this.pos.z = t.z; this.posAt = epoch
+    const t = this.body.translation(this.pos); bodyStateCounts.read++
+    if (t !== this.pos) { this.pos.x = t.x; this.pos.y = t.y; this.pos.z = t.z }
+    this.posAt = epoch
     return this.pos
   }
   /** body.rotation(), reused: read it now, do not keep it. */
   rotation(): QuatRead {
     if (this.rotAt === epoch) { bodyStateCounts.cached++; return this.rot }
-    const q = this.body.rotation(); bodyStateCounts.read++
-    this.rot.x = q.x; this.rot.y = q.y; this.rot.z = q.z; this.rot.w = q.w; this.rotAt = epoch
+    const q = this.body.rotation(this.rot); bodyStateCounts.read++
+    if (q !== this.rot) { this.rot.x = q.x; this.rot.y = q.y; this.rot.z = q.z; this.rot.w = q.w }
+    this.rotAt = epoch
     return this.rot
   }
   /** body.linvel(), reused: read it now, do not keep it. */
   linvel(): Vec3Read {
     if (this.velAt === epoch) { bodyStateCounts.cached++; return this.vel }
-    const v = this.body.linvel(); bodyStateCounts.read++
-    this.vel.x = v.x; this.vel.y = v.y; this.vel.z = v.z; this.velAt = epoch
+    const v = this.body.linvel(this.vel); bodyStateCounts.read++
+    if (v !== this.vel) { this.vel.x = v.x; this.vel.y = v.y; this.vel.z = v.z }
+    this.velAt = epoch
     return this.vel
   }
   /** body.angvel(), reused: read it now, do not keep it. */
   angvel(): Vec3Read {
     if (this.angAt === epoch) { bodyStateCounts.cached++; return this.ang }
-    const w = this.body.angvel(); bodyStateCounts.read++
-    this.ang.x = w.x; this.ang.y = w.y; this.ang.z = w.z; this.angAt = epoch
+    const w = this.body.angvel(this.ang); bodyStateCounts.read++
+    if (w !== this.ang) { this.ang.x = w.x; this.ang.y = w.y; this.ang.z = w.z }
+    this.angAt = epoch
     return this.ang
   }
 }

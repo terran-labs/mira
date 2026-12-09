@@ -251,7 +251,7 @@ export class BotBrain implements System {
       for (let i = 0; i < list.length; i++) {
         const candidate = list[i]
         if (candidate === this.vehicle || !candidate.body.isValid()) continue
-        const q = candidate.body.translation()
+        const q = candidate.state.translation()
         const m = flatDistSq(here.x, here.z, q.x, q.z, wrap)
         if (m < bestMetric) { bestMetric = m; best = candidate }
       }
@@ -349,7 +349,7 @@ export class BotBrain implements System {
     for (let i = 0; i < this.peers.length; i++) {
       const peer = this.peers[i]
       if (peer === this.vehicle || !peer.body.isValid()) continue
-      const q = this.imageOf(peer.body.translation(), here, this.peerImage)
+      const q = this.imageOf(peer.state.translation(), here, this.peerImage)
       const dx = q.x - here.x, dz = q.z - here.z
       if (dx * dx + dz * dz < 64) return
     }
@@ -359,14 +359,14 @@ export class BotBrain implements System {
   private selectTarget() {
     // VhiclBot.cs:61 targets the player. VehicleBot.js:14-25 selects nearest, excluding self.
     if (Math.round(p.targetMode.value) === 0) { this.target = this.localPlayer.body.isValid() ? this.localPlayer : null; return }
-    const here = this.vehicle.body.translation()
+    const here = this.vehicle.state.translation()
     let distance = Infinity
     this.target = null
     const wrap = this.terrain.wrapSize
     for (let i = 0; i < this.targets.length; i++) {
       const candidate = this.targets[i]
       if (candidate === this.vehicle || !candidate.body.isValid()) continue
-      const q = candidate.body.translation()
+      const q = candidate.state.translation()
       const flatSq = flatDistSq(here.x, here.z, q.x, q.z, wrap)
       const dy = q.y - here.y
       const d = flatSq + dy * dy
@@ -401,7 +401,7 @@ export class BotBrain implements System {
   private readonly shoreNormal = new Vector3()
   /** Moving slower over the ground than a buggy paddles or crawls along a bed. */
   private slow(): boolean {
-    const v = this.vehicle.body.linvel()
+    const v = this.vehicle.state.linvel()
     return v.x * v.x + v.z * v.z < 2.25
   }
   /** Somewhere no tow can reach: below the world, or not a number at all. Recovered at once. */
@@ -485,7 +485,8 @@ export class BotBrain implements System {
       if (this.vehicle.zorbView) this.clearZorb()
       if (this.clock < this.zorbCooldownUntil || this.clock < this.zorbCheckAt) return false
     }
-    const here = this.vehicle.body.translation()
+    // Snapshot reads (vehicles/bodyState.ts), as in drive: nothing below moves the body.
+    const here = this.vehicle.state.translation()
     let haveNormal = false
     if (this.clock >= this.zorbUntil) {
       this.zorbCheckAt = this.clock + 2
@@ -493,7 +494,7 @@ export class BotBrain implements System {
       haveNormal = true
       let triggered = this.zorbNormal.y < 0.94
       if (!triggered) {
-        const r = this.vehicle.body.rotation()
+        const r = this.vehicle.state.rotation()
         const fwdX = -2 * (r.x * r.z + r.w * r.y), fwdZ = -(1 - 2 * (r.x * r.x + r.y * r.y))
         const invFl = 1 / (Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1)
         const fx = fwdX * invFl, fz = fwdZ * invFl
@@ -508,10 +509,10 @@ export class BotBrain implements System {
     if (!haveNormal) this.terrain.normalAt(here.x, here.z, this.zorbNormal)
     let dirX = this.zorbNormal.x, dirZ = this.zorbNormal.z
     if (this.zorbNormal.y >= 0.96 || dirX * dirX + dirZ * dirZ < 0.0025) {
-      const v = this.vehicle.body.linvel()
+      const v = this.vehicle.state.linvel()
       if (v.x * v.x + v.z * v.z > 2.25) { dirX = v.x; dirZ = v.z }
       else {
-        const r = this.vehicle.body.rotation()
+        const r = this.vehicle.state.rotation()
         dirX = -2 * (r.x * r.z + r.w * r.y)
         dirZ = -(1 - 2 * (r.x * r.x + r.y * r.y))
       }
@@ -553,7 +554,7 @@ export class BotBrain implements System {
       for (let i = 0; i < list.length; i++) {
         const candidate = list[i]
         if (candidate === this.vehicle || !candidate.body.isValid()) continue
-        const q = candidate.body.translation()
+        const q = candidate.state.translation()
         const m = flatDistSq(here.x, here.z, q.x, q.z, wrap)
         if (m <= bestMetric) { bestMetric = m; best = candidate }
       }
