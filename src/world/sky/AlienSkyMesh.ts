@@ -40,6 +40,7 @@ import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
 import { iceHaloSky } from './sunOpticsNodes'
+import { SUN_LOOK_FULL_COS, SUN_LOOK_GONE_COS } from './sunLookReach'
 import { spaceSunU, atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
 import { galacticSkyNode } from './galacticSky'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
@@ -879,7 +880,10 @@ export class AlienSkyMesh extends Mesh {
         // core, a bloom, a wide haze and rays, by the angle from it. The planet's sphere cuts across
         // all of it (`open`), and it sinks away as the sun goes behind the planet's edge.
         const look = terminatorU.sunLook as N
-        If(terminatorOn.and(look.x.greaterThan(0.5)).and(cosTheta.greaterThan(0.0)).and(open.greaterThan(0.5)), () => {
+        // It fades out by the angle from the sun (sunLookReach.ts, issue 492): it used to stop dead at 90
+        // degrees and at a chord of 5.5, where dusty air's wide corona, lobe and fans were still strong,
+        // which drew a straight edge down the sky.
+        If(terminatorOn.and(look.x.greaterThan(0.5)).and(cosTheta.greaterThan(SUN_LOOK_GONE_COS)).and(open.greaterThan(0.5)), () => {
           // The lobby measures across the screen's short side; here the same numbers are angles.
           const d = sqrt(max(float(2.0).sub(cosTheta.mul(2.0)), 0.0)).mul(look.w).mul(1 / 0.34).toVar() as N
           const behind = max((terminatorU.shape.z as N).negate(), 0.0).toVar() as N
@@ -887,8 +891,7 @@ export class AlienSkyMesh extends Mesh {
           const hrT = clamp(behind.sub(0.02).mul(1 / 0.3), 0.0, 1.0).toVar() as N
           const coreGain = look.y.mul(float(1.0).sub(hcT.mul(hcT).mul(float(3.0).sub(hcT.mul(2.0))))).toVar() as N
           const rayGain = look.z.mul(float(1.0).sub(hrT.mul(hrT).mul(float(3.0).sub(hrT.mul(2.0))))).toVar() as N
-          // Past d = 5.5 every glow/ray exponential is < 1e-4; skip inverseSqrt, 3 noises, and 4 exp() across >65% of the solar hemisphere.
-          If(d.lessThan(5.5).and(coreGain.add(rayGain).greaterThan(0.0005)), () => {
+          If(coreGain.add(rayGain).greaterThan(0.0005), () => {
             const across = vec2(dot(direction, terminatorU.sunRight), dot(direction, terminatorU.sunUp)).toVar() as N
             const round = across.mul(inverseSqrt(max(dot(across, across), 1e-10))).toVar() as N
             const wave = (scale: number, shift: number, rate: number): N => clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
@@ -974,7 +977,8 @@ export class AlienSkyMesh extends Mesh {
                 rays.assign(physTint.xyz.mul(fans.mul(exp(d.mul(phys.x).negate())).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(min(phys.y, 1.5)).mul(0.35)))
               })
             })
-            sundiscColor.addAssign(glow.mul(coreGain).add(rays.mul(rayGain)).mul(Fex))
+            const reach = smoothstep(SUN_LOOK_GONE_COS, SUN_LOOK_FULL_COS, cosTheta)
+            sundiscColor.addAssign(glow.mul(coreGain).add(rays.mul(rayGain)).mul(Fex).mul(reach))
           })
         })
 
