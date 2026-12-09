@@ -29,7 +29,7 @@ import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } fro
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
 import { addWetSurface, wetDarkening } from './wetSurface'
-import { oneProgramBothSides } from './bothSides'
+import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 
 /**
@@ -989,7 +989,11 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   }
   if (heights.size) height = height.toVar()
   if (scales.size) lit = lit.toVar()
-  const bumped: N = heights.size ? bumpNormal(height, normalView).toVar() : normalView
+  // The relief's base normal. For an opaque part it is the geometry's normal times faceDirection,
+  // written out: three's own for a double-sided part, and the normal as it is on every pixel a
+  // front-sided part draws, so the two sides build one shader (bothSides.ts oneProgramEitherSide).
+  const baseNormal: N = eitherSideOpaque(material) ? eitherSideNormal : normalView
+  const bumped: N = heights.size ? bumpNormal(height, baseNormal).toVar() : normalView
   let normal: N = bumped
   if (tier === 3) {
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
@@ -1054,11 +1058,13 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         const out = vec3(base).toVar()
         If(c.greaterThan(0.001), () => { out.assign(normalize(mix(base, bump, .2) as N)) })
         return out
-      })(normalView, bumped, coat)
+      })(baseNormal, bumped, coat)
     }
   }
-  // A see-through double-sided tier (a cabin's glass) builds one shader for both of its passes.
+  // A see-through double-sided tier (a cabin's glass) builds one shader for both of its passes,
+  // and an opaque one the same shader as a front-sided part with the same look (bothSides.ts).
   oneProgramBothSides(material)
+  oneProgramEitherSide(material)
   return material
 }
 
