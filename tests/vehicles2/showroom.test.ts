@@ -655,6 +655,27 @@ describe('showroom vehicle shading',()=>{
   expect(hexes(b.merged)).not.toContain(a.paint.color.getHex())
   a.dispose();b.dispose()
  })
+ it('draws a fourteen-surface body (Omega\'s) with the merged palette, sharing it with a smaller body',()=>{
+  // Sixteen slots: with twelve, Omega's body built a showroom shader of its own (about 59 KB).
+  params.set(vehicleShading.def.id,2)
+  const body=(count:number,base:number)=>{
+   const owner=new T.Group(),root=new T.Group();owner.add(root);owner.userData.vehicleHeat=createLiquidState()
+   const sources:T.MeshStandardMaterial[]=[]
+   for(let i=0;i<count;i++){const m=setRole(std(`Part ${i}`,base+i),i%2?'trim':'paint');m.userData.noScales=true;sources.push(m);const mesh=new T.Mesh(box(),m);mesh.position.x=i*2;root.add(mesh)}
+   mergeStatic(root,true)
+   const merged=root.children.find(o=>(o as T.Mesh).isMesh&&mergedSurfaces.has((o as T.Mesh).material as T.Material)) as T.Mesh
+   return {merged,sources,dispose:applyShowroom(root,lavaOnly)}
+  }
+  const big=body(14,0x100000),small=body(4,0x200000)
+  expect(mergedSurfaces.get(big.merged.material as T.Material)).toBeUndefined()
+  expect(big.merged.material).toBe(small.merged.material)
+  // The big body's draw fills all four colour matrices from its own surfaces: 13 and 14 in the fourth.
+  const mats=drawnFor((big.merged.material as T.MeshStandardNodeMaterial).colorNode,big.merged).filter((v):v is T.Matrix4=>v instanceof T.Matrix4)
+  const colour=(slot:number)=>{const m=mats[slot>>2].elements,o=(slot&3)<<2;return new T.Color(m[o],m[o+1],m[o+2]).getHex()}
+  expect(mats.length).toBeGreaterThanOrEqual(4)
+  expect(colour(12)).toBe(big.sources[12].color.getHex());expect(colour(13)).toBe(big.sources[13].color.getHex())
+  big.dispose();small.dispose()
+ })
  it('gives back what a tier set took when building it fails part way',()=>{
   params.set(vehicleShading.def.id,2)
   const a=vehicle(0xff0000,0x00ff00)
