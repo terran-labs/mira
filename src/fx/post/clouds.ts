@@ -32,7 +32,7 @@ const invHermite = (x: N, e1: number, invSpan: number): Node<'float'> =>
   float(1).sub(smoothstep(e1 - 1 / invSpan, e1, x))
 
 /** Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba). */
-export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility: N = float(1)): N {
+export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility: N = float(1), centerDepth?: N): N {
   return Fn(() => {
     const p = uv()
     // Hardware bilinear sample of the premultiplied non-negative cloud target: because bilinear
@@ -45,7 +45,7 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
       const size = vec2(volume.size()).toVar()
       const invSize = vec2(1).div(size).toVar()
       const pixel = p.mul(size).sub(0.5).toVar(), cell = floor(pixel).toVar(), fraction = pixel.sub(cell).toVar()
-      const d0 = depth.sample(p).level(float(0)).r.toVar()
+      const d0 = (centerDepth ?? depth.sample(p).level(float(0)).r).toVar()
       const u0 = cell.x.add(0.5).mul(invSize.x).toVar(), u1 = u0.add(invSize.x).toVar()
       const v0 = cell.y.add(0.5).mul(invSize.y).toVar(), v1 = v0.add(invSize.y).toVar()
       const tap00 = vec2(u0, v0), tap10 = vec2(u1, v0), tap01 = vec2(u0, v1), tap11 = vec2(u1, v1)

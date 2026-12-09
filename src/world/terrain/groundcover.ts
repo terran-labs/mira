@@ -1892,7 +1892,10 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   // of the 360-degree treadmill) collapse to origin with zero scale. Guarding yaw trig, wind,
   // vehicle benders, swish track texture fetch, and vertex soil noise skips all of that ALU per vertex.
   const worldPos = Fn(() => {
-    const out = vec3(origin).toVar()
+    // Anchor shared vertex vars at top-level of positionNode so vNormal, vSoil, vMine, and vPack
+    // reuse one evaluation instead of re-emitting sizeDist and turned across every varying.
+    const coverAnchor = sizeDist.x.add(turned.x).mul(0)
+    const out = vec3(origin.x.add(coverAnchor), origin.y, origin.z).toVar()
     const sz = size.toVar()
     If(sz.greaterThan(0.001), () => {
       // Clump lean: the whole plant shears sideways with height.

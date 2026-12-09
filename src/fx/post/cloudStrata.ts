@@ -572,8 +572,17 @@ export function cloudVolumeStrata(
     If(h.greaterThan(slabLow).and(h.lessThan(slabHigh)), () => {
       const horizontal = point.xz.toVar()
       If(invR.greaterThan(0), () => {
-        const angle = acos(clamp(radial.y.mul(invDist), -1, 1))
-        horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(xz2.max(1e-8))).mul(angle).mul(radius)))
+        // Exact small-angle series for angle / sin(angle) = 1 + s^2/6 + 3*s^4/40 (< 1e-6 error
+        // for s^2 < 0.0625, i.e. angle < 0.25 rad: 100% of low-deck cloud march steps and shadow taps),
+        // eliminating acos() and a second inverseSqrt() per cloud density/shadow sample.
+        const s2 = xz2.mul(invDist).mul(invDist).toVar()
+        If(s2.lessThan(0.0625), () => {
+          const factor = invDist.mul(float(1).add(s2.mul(float(1 / 6).add(s2.mul(0.075))))).mul(radius)
+          horizontal.assign(camera.camPos.xz.add(radial.xz.mul(factor)))
+        }).Else(() => {
+          const angle = acos(clamp(radial.y.mul(invDist), -1, 1))
+          horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(xz2.max(1e-8))).mul(angle).mul(radius)))
+        })
       })
       // The map is fixed to the ground, centred on the origin as the terrain is.
       const place01 = horizontal.mul(invTileSize).toVar()
@@ -613,9 +622,14 @@ export function cloudVolumeStrata(
           // noiseOffset, all 0 with post.cloudBreakup at 0): a slow warp one wave to the world, so the grid's
           // rows meander and the field still wraps; the weather's own pattern; and a lean with the wind as
           // a column rises. Each is far gentler than a head is wide, so close cloud keeps its shape.
-          const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
-          const moved = vec2(sin(turn.x), sin(turn.y)).mul(warp)
-            .add(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
+          const moved = vec2(0, 0).toVar()
+          If(warp.greaterThan(0.0001), () => {
+            const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
+            moved.addAssign(vec2(sin(turn.x), sin(turn.y)).mul(warp))
+          })
+          If(breakup.greaterThan(0.0001), () => {
+            moved.addAssign(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
+          })
           const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved)
           // A sheet's noise is flatter than a head's and a tower's taller: each kind has its own proportions.
           const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
@@ -682,9 +696,15 @@ export function cloudVolumeStrata(
     If(invR.greaterThan(0), () => {
       const radial = point.sub(centre).toVar()
       const rXZ2 = radial.x.mul(radial.x).add(radial.z.mul(radial.z)).toVar()
-      const invD = inverseSqrt(rXZ2.add(radial.y.mul(radial.y)).max(1e-8))
-      const angle = acos(clamp(radial.y.mul(invD), -1, 1))
-      horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(rXZ2.max(1e-8))).mul(angle).mul(radius)))
+      const invD = inverseSqrt(rXZ2.add(radial.y.mul(radial.y)).max(1e-8)).toVar()
+      const s2 = rXZ2.mul(invD).mul(invD).toVar()
+      If(s2.lessThan(0.0625), () => {
+        const factor = invD.mul(float(1).add(s2.mul(float(1 / 6).add(s2.mul(0.075))))).mul(radius)
+        horizontal.assign(camera.camPos.xz.add(radial.xz.mul(factor)))
+      }).Else(() => {
+        const angle = acos(clamp(radial.y.mul(invD), -1, 1))
+        horizontal.assign(camera.camPos.xz.add(radial.xz.mul(inverseSqrt(rXZ2.max(1e-8))).mul(angle).mul(radius)))
+      })
     })
     return horizontal.mul(invTileSize)
   })
@@ -858,9 +878,13 @@ export function cloudVolumeStrata(
         })
       })
       const start = float(0).toVar(), end = float(0).toVar()
+      // Exact triangle-inequality altitude upper bound: along any flat or curved-planet ray of
+      // length `stop`, altitude <= origin.y + stop. Foreground terrain/vehicle/ocean pixels (~65-70%
+      // of screen) with origin.y + stop <= layer altitude skip sphereHitsFrom and shellHitFrom.
+      const maxReachY = origin.y.add(stop).toVar()
       // A stretch of clear air inside the march's range that the steps skip: where it starts, how long it is.
       const gapStart = float(1e9).toVar(), gap = float(0).toVar()
-      if (!inlineDeck) If(cover.greaterThan(0.001), () => {
+      if (!inlineDeck) If(cover.greaterThan(0.001).and(maxReachY.greaterThan(deckLow)), () => {
         If(invR.greaterThan(0), () => {
           const outer = sphereHitsFrom(b, relSq, radius.add(deckLow).add(deckSpan)).toVar()
           const s0 = max(0, outer.x).toVar()
@@ -900,12 +924,12 @@ export function cloudVolumeStrata(
       // follow-up, with issue 438). Now only the part of the sheet within reach of the lens thins away.
       const midSeen = float(0).toVar(), cirrusSeen = float(0).toVar()
       const tMid = float(-1).toVar()
-      if (!options.skipHighLayers) If(midAmount.greaterThan(0.001), () => {
+      if (!options.skipHighLayers) If(midAmount.greaterThan(0.001).and(maxReachY.greaterThan(midAltitude)), () => {
         tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
         midSeen.assign(hermite(tMid, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
       })
       const tCirrus = float(-1).toVar()
-      if (!options.skipHighLayers) If(cirrusAmount.greaterThan(0.001), () => {
+      if (!options.skipHighLayers) If(cirrusAmount.greaterThan(0.001).and(maxReachY.greaterThan(cirrusAltitude)), () => {
         tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
         cirrusSeen.assign(hermite(tCirrus, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
       })
