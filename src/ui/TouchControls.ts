@@ -229,7 +229,10 @@ export class TouchControls {
         continue
       }
       const pointers = new Set<number>()
-      const release = () => { pointers.clear(); if (action === 'letOut') this.key('keyup'); else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false; button.classList.remove('held') }
+      const release = () => {
+        // The Cyber's THRUST is held: letting go stops the thrusters (Space's own release does the same, Cyber.fixedUpdate).
+        if (action === 'special' && this.kind === 'cyber' && pointers.size) input.state.special = false
+        pointers.clear(); if (action === 'letOut') this.key('keyup'); else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false; button.classList.remove('held') }
       this.resetters.push(release)
       button.addEventListener('pointerdown', (event) => {
         if (!this.active || input.suspended) return
@@ -554,12 +557,13 @@ export class TouchControls {
       // The Liquid Glass press gathers a button's text into one label (src/fx/post/GlassPress.ts): write into it when it is there.
       const subMode = this.hoverSubActive || this.hoverCanDive
       const label = special.querySelector('.glass-press-label') ?? special
-      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : 'WINGS'
+      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
+      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas thrusters')
       else special.removeAttribute('aria-label')
-      // Neither has anything on Space: the tank, and the Cyber truck (no wings).
-      special.hidden = kind === 'tank' || kind === 'cyber'
+      // The tank has nothing on Space. The Cyber truck's Space is its thrusters, held (THRUST).
+      special.hidden = kind === 'tank'
     }
   }
   set enabled(value: boolean) {

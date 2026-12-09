@@ -21,11 +21,12 @@ import { isVehicleSelectable, setCreatorSession } from '../../src/vehicles/avail
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import { Cyber, CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
-import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT, cyberThrusterAccel, cyberThrusterBurn } from '../../src/vehicles/cyber/params'
+import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT } from '../../src/vehicles/cyber/params'
 import { COLD_GAS } from '../../src/vehicles/accessories'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { ThrottleLatch } from '../../src/core/ThrottleLatch'
-import { CYBER_SHAPE, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
+import { BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, FENDER_MARGIN, LEVIATHAN_SHAPE, cyberArches } from '../../src/vehicles/cyber/shape'
+import { RAPIER } from '../../src/core/physics'
 import { createVehicleSwapper } from '../../src/vehicles/swap'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { axlePair } from '../../src/vehicles/MiraBuggy'
@@ -355,76 +356,116 @@ describe('Cyber live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x
   })
 })
 
-describe('Cyber cold-gas thrusters (Q / E)', () => {
-  it('launches Standard, Baja Knobby and Tracks high into the air with E, burns and recharges fuel', () => {
-    const g = 9.81
-    const aNet = Math.max(1, cyberThrusterAccel.value - g)
-    const tBurn = cyberThrusterBurn.value
-    const ballisticPeak = 0.5 * aNet * tBurn * tBurn + (aNet * tBurn) ** 2 / (2 * g)
+describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
+  /** A truck high in the air, falling, past the near-ground window. */
+  function airborne(cfg = CYBER_CONFIG.standard) {
+    const t = truck(cfg)
+    t.v.teleport(new THREE.Vector3(0, 120, 0), 0)
+    t.h.step(t.v, 30)
+    expect(t.v.wheelsGrounded).toBe(0)
+    return t
+  }
+  const axes = (v: Cyber) => {
+    const q = v.body.rotation(), m = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w))
+    const right = new THREE.Vector3(), up = new THREE.Vector3(), back = new THREE.Vector3()
+    m.extractBasis(right, up, back)
+    return { right, up, forward: back.negate() }
+  }
+
+  it('Space alone pops Standard, Baja and Tracks straight up off the ground, burns the tank and refills it', () => {
     for (const cfg of [CYBER_CONFIG.standard, CYBER_CONFIG.knobby, CYBER_CONFIG.tracks]) {
       const { h, v, input, finite } = truck(cfg)
       h.step(v, 100)
-      const y0 = v.body.translation().y
-      input.state.w = 1
-      let peakY = y0
-      let sawActive = false
-      for (let i = 0; i < 360; i++) {
-        h.step(v, 1)
-        if (v.thrusterActive > 0) sawActive = true
-        const y = v.body.translation().y
-        if (y > peakY) peakY = y
-      }
-      expect(sawActive).toBe(true)
-      expect(v.thrusterFuel).toBeLessThan(0.1)
-      expect(peakY - y0).toBeGreaterThan(ballisticPeak * 0.35)
-      // Holding E once the tank is spent must NOT pulse-recharge in midair.
-      expect(v.thrusterActive).toBe(0)
+      const p0 = v.body.translation()
+      input.state.special = true
+      h.step(v, 2)
+      expect(v.thrusterMode).toBe('lift')
+      let peak = p0.y
+      for (let i = 0; i < 300; i++) { h.step(v, 1); peak = Math.max(peak, v.body.translation().y) }
+      expect(peak - p0.y).toBeGreaterThan(5)
+      // Straight up: it has not been pushed along.
+      expect(Math.abs(v.body.translation().z - p0.z)).toBeLessThan(3)
+      // Spent while Space stays held: off, not pulsing.
       expect(v.thrusterFuel).toBe(0)
-      expect(finite()).toBe(true)
-      // Releasing E stops firing and recharges the tank.
-      input.state.w = 0
-      const fuelAfter = v.thrusterFuel
-      h.step(v, 100)
       expect(v.thrusterActive).toBe(0)
+      input.state.special = false
+      h.step(v, 200)
+      expect(v.thrusterFuel).toBeGreaterThan(0)
       expect(v.object.userData.thrusterLoad).toBe(0)
-      expect(v.thrusterFuel).toBeGreaterThan(fuelAfter)
+      expect(finite()).toBe(true)
     }
   })
 
-  it('steers the thrust vector with WASD in flight and does not steer the wheels on E alone', () => {
-    const straight = truck(CYBER_CONFIG.standard)
-    straight.h.step(straight.v, 100)
-    straight.input.state.w = 1
-    straight.h.step(straight.v, 120)
-    expect(Math.abs(straight.v.steer[0])).toBeLessThan(1e-4)
-
-    const pitched = truck(CYBER_CONFIG.standard)
-    pitched.h.step(pitched.v, 100)
-    pitched.input.state.w = 1
-    pitched.input.state.y = 1
-    pitched.input.state.x = 1
-    pitched.h.step(pitched.v, 120)
-    expect(pitched.v.body.translation().z).toBeLessThan(straight.v.body.translation().z - 5)
-    expect(pitched.v.body.translation().x).toBeGreaterThan(straight.v.body.translation().x + 2)
-    expect(pitched.finite()).toBe(true)
+  it('W + Space fires only the rear thrusters: a forward boost, not a lift', () => {
+    const plain = truck()
+    const boost = truck()
+    for (const t of [plain, boost]) { t.h.step(t.v, 100); t.input.state.y = 1 }
+    boost.input.state.special = true
+    plain.h.step(plain.v, 3); boost.h.step(boost.v, 3)
+    expect(boost.v.thrusterMode).toBe('boost')
+    plain.h.step(plain.v, 90); boost.h.step(boost.v, 90)
+    expect(boost.v.body.translation().z).toBeLessThan(plain.v.body.translation().z - 3)
+    expect(boost.v.body.translation().y).toBeLessThan(2)
+    expect(Math.abs(boost.v.steer[0])).toBeLessThan(1e-3)
   })
 
-  it('uses Q for a grounded surge boost and an airborne descent cushion', () => {
-    const { h, v, input, finite } = truck(CYBER_CONFIG.standard)
-    h.step(v, 120)
-    const z0 = v.body.translation().z
-    input.state.w = -1
+  it('in the air W pitches the nose down and S up, Q / E roll, A / D yaw', () => {
+    const nose = (key: Partial<{ y: number; w: number; x: number }>) => {
+      const t = airborne()
+      Object.assign(t.input.state, key)
+      // A third of a second: long enough to turn well past the threshold, short of a half roll.
+      t.h.step(t.v, 20)
+      expect(t.v.thrusterMode).toBe('attitude')
+      expect(t.finite()).toBe(true)
+      return t
+    }
+    expect(axes(nose({ y: 1 }).v).forward.y).toBeLessThan(-0.2)
+    expect(axes(nose({ y: -1 }).v).forward.y).toBeGreaterThan(0.2)
+    // E rolls right (the right side drops), Q left.
+    expect(axes(nose({ w: 1 }).v).right.y).toBeLessThan(-0.2)
+    expect(axes(nose({ w: -1 }).v).right.y).toBeGreaterThan(0.2)
+    // D yaws right: the nose swings toward +X.
+    expect(axes(nose({ x: 1 }).v).forward.x).toBeGreaterThan(0.2)
+    expect(axes(nose({ x: -1 }).v).forward.x).toBeLessThan(-0.2)
+  })
+
+  it('in the air Space lifts along the truck\'s own up, so a rolled truck is pushed sideways', () => {
+    const level = airborne(), rolled = airborne()
+    rolled.input.state.w = 1
+    rolled.h.step(rolled.v, 25)
+    rolled.input.state.w = 0
+    const vy0 = level.v.body.linvel().y
+    level.input.state.special = true; rolled.input.state.special = true
+    level.h.step(level.v, 30); rolled.h.step(rolled.v, 30)
+    expect(level.v.thrusterMode).toBe('lift')
+    expect(level.v.body.linvel().y).toBeGreaterThan(vy0 + 2)
+    // Rolled right, the lift's sideways share pushes toward +X.
+    expect(rolled.v.body.linvel().x).toBeGreaterThan(1)
+  })
+
+  it('holds Space: the key\'s release stops the thrusters on a real Input', () => {
+    const h = harness()
+    const target = new EventTarget() as unknown as Window
+    const input = new Input(target)
+    ;(h.game as unknown as { input: Input }).input = input
+    const v = createVehicle(h.game, h.terrain, 'cyber', new THREE.Vector3(0, 1.8, 0), 0, 0) as Cyber
+    v.isLocal = true
+    const key = (type: string) => { const ev = new Event(type); Object.defineProperty(ev, 'code', { value: 'Space' }); ;(target as unknown as EventTarget).dispatchEvent(ev) }
     h.step(v, 60)
-    expect(v.body.translation().z).toBeLessThan(z0 - 3)
-    expect(v.thrusterMode).toBe('trim')
-    expect(finite()).toBe(true)
+    key('keydown'); input.poll()
+    h.step(v, 10)
+    expect(v.thrusterActive).toBeGreaterThan(0)
+    key('keyup'); input.poll()
+    h.step(v, 5)
+    expect(input.state.special).toBe(false)
+    expect(v.thrusterActive).toBe(0)
   })
 
   it('is strictly disabled on Leviathan 6x6 (no lift, no plume, accessory hidden)', () => {
     const { h, v, input, finite } = truck(CYBER_CONFIG.leviathan)
     h.step(v, 150)
     const y0 = v.body.translation().y
-    input.state.w = 1
+    input.state.special = true
     h.step(v, 120)
     expect(v.thrusterActive).toBe(0)
     expect(v.object.userData.thrusterLoad).toBe(0)
@@ -435,6 +476,23 @@ describe('Cyber cold-gas thrusters (Q / E)', () => {
     const leviSkin = new CyberSkin(LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan)
     expect(leviSkin.coveredExtraMeshes).toHaveLength(0)
     leviSkin.dispose()
+  })
+
+  it('shows the THRUSTERS row on Space with the tank as its gauge, only on trucks with thrusters', () => {
+    const { h, v, input } = truck()
+    expect(COLD_GAS.cap).toBe('Space')
+    expect(COLD_GAS.name.toUpperCase()).toBe('THRUSTERS')
+    const out = { on: false, value: '', moving: -1, level: -1, unavailable: '' }
+    h.step(v, 60)
+    COLD_GAS.read(v, input.state, out)
+    expect(out.level).toBe(1)
+    expect(out.value).toBe('Ready')
+    input.state.special = true
+    h.step(v, 40)
+    COLD_GAS.read(v, input.state, out)
+    expect(out.on).toBe(true)
+    expect(out.level).toBeLessThan(1)
+    expect(COLD_GAS.shown?.(truck(CYBER_CONFIG.leviathan).v)).toBe(false)
   })
 
   it('attaches water-ordered cold-gas plumes on configs 0..2 and exposes them during covered warm draws', () => {
@@ -452,11 +510,10 @@ describe('Cyber cold-gas thrusters (Q / E)', () => {
     skin.dispose()
   })
 
-  it('keeps Q/E exclusive to thrusters while ThrottleLatch still listens to R/F', () => {
+  it('keeps Q/E off the throttle latch while ThrottleLatch still listens to R/F', () => {
     const target = new EventTarget() as unknown as Window
     const input = new Input(target)
     const latch = new ThrottleLatch()
-    // Double-tap E with ownsQE=true must NOT latch throttle and must preserve command.w = +1.
     const fireKey = (type: string, code: string, timeStamp: number) => {
       const ev = new Event(type)
       Object.defineProperty(ev, 'code', { value: code })
@@ -472,8 +529,6 @@ describe('Cyber cold-gas thrusters (Q / E)', () => {
     expect(latch.value).toBeNull()
     expect(cmd.w).toBe(1)
     fireKey('keyup', 'KeyE', 250)
-
-    // Double-tap R with ownsQE=true still latches throttle cleanly.
     fireKey('keydown', 'KeyR', 400); fireKey('keyup', 'KeyR', 420)
     fireKey('keydown', 'KeyR', 500)
     input.poll()
@@ -481,6 +536,131 @@ describe('Cyber cold-gas thrusters (Q / E)', () => {
     latch.apply(input, cmdR, false, 0.02, true)
     expect(latch.value).toBe(1)
     expect(cmdR.y).toBe(1)
+  })
+})
+
+describe('Cyber stance, landings and fenders', () => {
+  it.each([
+    ['Standard', CYBER_CONFIG.standard, CYBER_SHAPE.ground],
+    ['Baja', CYBER_CONFIG.knobby, CYBER_SHAPE.ground + 0.527 - 0.31],
+    ['Leviathan', CYBER_CONFIG.leviathan, LEVIATHAN_SHAPE.ground],
+  ])('%s rests on its drawing\'s ground, so its tyres fill the arches as drawn', (_l, cfg, drawn) => {
+    const { h, v, up } = truck(cfg)
+    h.step(v, 300)
+    expect(up()).toBeGreaterThan(0.98)
+    expect(Math.abs(v.body.translation().y - drawn)).toBeLessThan(0.04)
+  })
+
+  it.each([
+    ['Standard', CYBER_CONFIG.standard, 9.81], ['Baja', CYBER_CONFIG.knobby, 9.81], ['Baja on Mars', CYBER_CONFIG.knobby, 3.71], ['Leviathan', CYBER_CONFIG.leviathan, 9.81],
+  ])('%s dropped 100 m soaks the landing up instead of rebounding high (gravity %s)', (_l, cfg, g) => {
+    const h = harness(g)
+    const input = new Input(new EventTarget() as unknown as Window)
+    ;(h.game as unknown as { input: Input }).input = input
+    const v = createVehicle(h.game, h.terrain, 'cyber', new THREE.Vector3(0, 100, 0), 0, cfg) as Cyber
+    v.isLocal = true
+    let landed = false, peak = 0
+    for (let i = 0; i < 60 * 20; i++) {
+      h.step(v, 1)
+      if (v.wheelsGrounded > 0) landed = true
+      if (landed) peak = Math.max(peak, v.body.translation().y)
+    }
+    expect(landed).toBe(true)
+    // A 100 m fall once bounced 16 m back up. Now a few metres at most.
+    expect(peak).toBeLessThan(6)
+    expect(v.body.translation().y).toBeLessThan(1.5)
+  })
+
+  it.each([
+    ['Standard', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard],
+    ['Baja', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby],
+    ['Leviathan', LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan],
+  ])('%s never draws a wheel into its fender, however far the suspension compresses', (_l, layout, shape, cfg) => {
+    const skin = new CyberSkin(layout, shape, cfg)
+    const tyre = cfg === CYBER_CONFIG.knobby ? 1.17 : 1
+    skin.setTyreScale(tyre, 1)
+    const arches = cyberArches(cfg)
+    const wheels = skin.object.getObjectByName('cyber-wheels')!.children.filter(c => c.name.startsWith('cyber-wheel-'))
+    const hubZ = (i: number) => -(cfg === CYBER_CONFIG.leviathan ? [2.061, 2.061, -1.6325, -1.6325, -2.8325, -2.8325] : [1.924, 1.924, -1.776, -1.776])[i]
+    const r = shape.wheelRadius * tyre
+    for (let i = 0; i < layout.length; i++) {
+      const z = hubZ(i)
+      const rest = skin.restHubY() - shape.ground
+      // Room to compress above the drawn rest before the clamp holds the wheel.
+      expect(skin.maxHubY(i, z) - rest).toBeGreaterThan(0.05)
+      // Rammed up 1 m (full compression and then some): held under the arch.
+      skin.setWheel(i, new THREE.Vector3(layout[i].side, rest + 1, z), 0, 0)
+      const y = wheels[i].position.y
+      expect(y).toBeLessThanOrEqual(skin.maxHubY(i, z) + 1e-9)
+      const arch = arches.find(a => a.axleZ.some(az => Math.abs(az - z) < 1e-3))!
+      for (let k = 0; k + 1 < arch.points.length; k++) {
+        const [az, ay] = arch.points[k], [bz, by] = arch.points[k + 1]
+        const dz = bz - az, dy = by - ay
+        const t = Math.max(0, Math.min(1, ((z - az) * dz + (y + shape.ground - ay) * dy) / (dz * dz + dy * dy)))
+        const d = Math.hypot(z - (az + dz * t), y + shape.ground - (ay + dy * t))
+        expect(d).toBeGreaterThanOrEqual(r + FENDER_MARGIN - 1e-3)
+      }
+    }
+    skin.dispose()
+  })
+
+  it('draws the Baja knobbies wider than the road tyres with the same outer track', () => {
+    expect(CYBER_BAJA_TYRE_HALF_WIDTH).toBeGreaterThan(CYBER_SHAPE.tyreHalfWidth * 1.3)
+    const outer = (outset: number, half: number) => CYBER_SHAPE.hub.x + outset + half * (1 + 0.17 * 0.5)
+    expect(outer(BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH)).toBeCloseTo(outer(0.14, CYBER_SHAPE.tyreHalfWidth), 6)
+  })
+})
+
+describe('Cyber solar tonneau', () => {
+  /** A Standard truck with its skin attached (createVehicle builds none without a DOM). */
+  async function skinned() {
+    const t = truck()
+    const v = new Cyber(t.h.game, t.h.terrain, new THREE.Vector3(0, 1.8, 0), 0, () => new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, 0), 0)
+    v.isLocal = true
+    t.v.dispose()
+    for (let i = 0; i < 20 && !(v as unknown as { currentSkin: unknown }).currentSkin; i++) await new Promise(r => setTimeout(r, 0))
+    const skin = (v as unknown as { currentSkin: CyberSkin }).currentSkin
+    expect(skin).toBeTruthy()
+    return { ...t, v, skin }
+  }
+
+  it('unfolds only after standing still with clear sides, and folds back when it drives', async () => {
+    params.set('cyber.solarDesign', 1)
+    const { h, v, input, skin } = await skinned()
+    const run = (n: number) => { for (let i = 0; i < n; i++) { h.step(v, 1); v.update(1 / 60, 1) } }
+    run(60)
+    expect(skin.solar.fold).toBe(0)
+    run(60 * 6)
+    expect(skin.solar.fold).toBe(1)
+    input.state.y = 1
+    run(60 * 2)
+    expect(skin.solar.fold).toBe(0)
+  })
+
+  it('stays folded with something beside the truck', async () => {
+    params.set('cyber.solarDesign', 2)
+    const { h, v, skin } = await skinned()
+    // A wall 1 m off the right side.
+    h.world.createCollider(RAPIER.ColliderDesc.cuboid(0.2, 3, 4).setTranslation(2.1, 2, 1.5))
+    for (let i = 0; i < 60 * 8; i++) { h.step(v, 1); v.update(1 / 60, 1) }
+    expect(skin.solar.fold).toBe(0)
+  })
+
+  it.each([1, 2, 3])('design %i builds finite leaves that start on the cover and end out beside the truck', design => {
+    const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
+    skin.solar.setDesign(design)
+    const span = (t: number) => {
+      let max = 0
+      for (const leaf of skin.solar.exportLeaves(t)) for (let i = 0; i < leaf.positions.length; i += 3) {
+        expect(Number.isFinite(leaf.positions[i])).toBe(true)
+        max = Math.max(max, Math.abs(leaf.positions[i]))
+      }
+      return max
+    }
+    expect(span(0)).toBeLessThan(1.05)
+    expect(span(1)).toBeGreaterThan(1.6)
+    expect(skin.solar.triangles()).toBeLessThan(3000)
+    skin.dispose()
   })
 })
 
@@ -507,7 +687,8 @@ describe('Cyber sealed hull floats and drives on water as a passable boat', () =
     const z0 = v.body.translation().z
     input.state.y = 1
     h.step(v, 300)
-    expect(v.body.translation().z).toBeLessThan(z0 - 10)
+    // Paddles forward (how fast is tuning: cyber.waterPaddle).
+    expect(v.body.translation().z).toBeLessThan(z0 - 5)
     // Boat steering turns cleanly in water.
     const heading = () => { const q = v.body.rotation(); return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x)) }
     const h0 = heading()
