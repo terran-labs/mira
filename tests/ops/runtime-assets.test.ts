@@ -44,7 +44,7 @@ describe('allowlist', () => {
     expect(allowed({ kind: 'font', path: '/fonts/barlow-condensed-600-latin.woff2' })).toBeTruthy()
     expect(allowed({ kind: 'font', path: '/fonts/lato-thin.woff2' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/vehicles/cyber-standard.glb' })).toBeTruthy()
-    expect(allowed({ kind: 'model', path: '/models/vehicles/omega-stock.glb' })).toBeTruthy()
+    for (const build of ['stock', 'offroad', 'tracks', '6x6']) expect(allowed({ kind: 'model', path: `/models/vehicles/omega-${build}.glb` })).toBeTruthy()
     expect(allowed({ kind: 'model', path: '/models/vehicles/buggy.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/jet.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/textures/jet.bin' })).toBeNull()

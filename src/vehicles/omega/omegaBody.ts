@@ -20,6 +20,8 @@ import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
 import { OmegaRoof, type RoofOpening } from './omegaRoof'
 import { mergeStatic } from '../skins/mergeStatic'
+import { markReducedShowroomDetail } from '../skins/showroom'
+import { STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlbNodes, omegaGlbRoofPose, type OmegaGlbMaterial } from './omegaGlb'
 
 /** Neptune Blue, the Omega's own paint until a player chooses theirs; and the trim. */
 export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff2a1a } as const
@@ -70,9 +72,18 @@ export class OmegaBody {
   private readonly hook: T.MeshStandardMaterial
   private readonly head: T.MeshStandardMaterial
   private readonly tail: T.MeshStandardMaterial
-  /** The close build's parts, and the two distant builds (PATTERN.md rule 4). */
-  private readonly near: T.Object3D[]
-  private readonly far: readonly [T.Group, T.Group]
+  /** The close build's parts, and the two distant builds (PATTERN.md rule 4). The sculpted meshes replace both (attachGlb). */
+  private near: T.Object3D[]
+  private far: readonly [T.Group, T.Group]
+  private readonly trim: T.MeshStandardMaterial
+  private readonly steel: T.MeshStandardMaterial
+  private readonly seat: T.MeshStandardMaterial
+  private readonly glass: T.MeshStandardMaterial
+  private readonly tyre: T.MeshStandardMaterial
+  /** The sculpted meshes' moving parts once mounted, and the materials only they use. */
+  private glb: { roof: T.Group; roofHome: T.Vector3; drop: T.Group; steer: T.Group } | null = null
+  private palette: Record<OmegaGlbMaterial, T.MeshStandardMaterial> | null = null
+  private readonly roofPose = { lift: 0, scale: 1, drop: 0, shown: true }
   private readonly farRoof = new T.Group()
   private current: 0 | 1 | 2 = 0
 
@@ -84,16 +95,16 @@ export class OmegaBody {
     this.object.name = this.is6x6 ? 'omega-6x6' : 'omega'
 
     const paint = this.paint = craftMaterial('paint', options.paint ?? OMEGA_COLOURS.paint, { roughness: 0.72, metalness: 0.25 }); paint.name = 'paint'
-    const trim = craftMaterial('trim', OMEGA_COLOURS.trim, { roughness: 0.6, metalness: 0.2 }); trim.name = 'trim'
-    const steel = craftMaterial('chrome', OMEGA_COLOURS.steel, { roughness: 0.35, metalness: 0.9 }); steel.name = 'steel'
-    const seat = craftMaterial('trim', OMEGA_COLOURS.seat, { roughness: 0.85 }); seat.name = 'seat'
-    const glass = craftMaterial('glass', 0x16222e, { roughness: 0.08, metalness: 0.2, opacity: 0.4 }); glass.name = 'glass'
+    const trim = this.trim = craftMaterial('trim', OMEGA_COLOURS.trim, { roughness: 0.6, metalness: 0.2 }); trim.name = 'trim'
+    const steel = this.steel = craftMaterial('chrome', OMEGA_COLOURS.steel, { roughness: 0.35, metalness: 0.9 }); steel.name = 'steel'
+    const seat = this.seat = craftMaterial('trim', OMEGA_COLOURS.seat, { roughness: 0.85 }); seat.name = 'seat'
+    const glass = this.glass = craftMaterial('glass', 0x16222e, { roughness: 0.08, metalness: 0.2, opacity: 0.4 }); glass.name = 'glass'
     const lamp = craftMaterial('lamp', OMEGA_COLOURS.lamp, { glow: OMEGA_COLOURS.lamp, glowStrength: 2.6 }); lamp.name = 'lamp'
     // Headlamps and the lit letters share one light, the tail lamps another: `setLights` sets each (their emissive
     // colour carries the strength, which a merged draw follows live; skins/mergeStatic.ts).
     const head = this.head = craftMaterial('lamp', OMEGA_COLOURS.lamp, { glow: OMEGA_COLOURS.lamp, glowStrength: 1 }); head.name = 'head'
     const tail = this.tail = craftMaterial('lamp', OMEGA_COLOURS.tail, { glow: OMEGA_COLOURS.tail, glowStrength: 1 }); tail.name = 'tail'
-    const tyre = craftMaterial('tyre', 0x121212, { roughness: 0.95 }); tyre.name = 'tyre'
+    const tyre = this.tyre = craftMaterial('tyre', 0x121212, { roughness: 0.95 }); tyre.name = 'tyre'
     const hook = this.hook = craftMaterial('accent', 0xd8581c, { roughness: 0.45, metalness: 0.5 }); hook.name = 'hook'
 
     const b = new Batch()
@@ -311,7 +322,123 @@ export class OmegaBody {
   }
   get level(): 0 | 1 | 2 { return this.current }
 
-  /** The player's paint on the body, and their accent on the recovery hooks. */
+  /**
+   * The showroom material a sculpted mesh's material name is drawn in. The player's paint and
+   * accent (the cladding: arch lips, bumpers, steps, mirror housings), the lamps, the steel, the
+   * seats, the glass and the tyres are the box build's own materials, so setColors and setLights
+   * reach them unchanged; the trim, plastics, interior, amber lamps and wheel faces are the file's
+   * own colours. Undefined for a name the files do not use.
+   */
+  glbMaterial(name: string): T.MeshStandardMaterial | undefined {
+    if (!this.palette) {
+      const gloss = craftMaterial('trim', 0x111214, { roughness: 0.16, metalness: 0.1 }); gloss.name = 'gloss'
+      const matte = craftMaterial('frame', 0x18191b, { roughness: 0.85 }); matte.name = 'matte'
+      const cabin = craftMaterial('trim', 0x232528, { roughness: 0.75 }); cabin.name = 'cabin'
+      const wheel = craftMaterial('frame', 0x2a2b2e, { roughness: 0.42, metalness: 0.7 }); wheel.name = 'wheel'
+      const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: 0.85 }); amber.name = 'amber'
+      this.palette = {
+        paint: this.paint, accent: this.hook, gloss, matte, silver: this.steel, glass: this.glass,
+        head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, wheel,
+      }
+    }
+    return (this.palette as Record<string, T.MeshStandardMaterial | undefined>)[name]
+  }
+
+  /** Whether the sculpted meshes are showing in place of the box build. */
+  get sculpted(): boolean { return this.glb !== null }
+  /** The sculpted roof, door glass and steering wheel, for tests. */
+  get sculptedParts(): { roof: T.Group; drop: T.Group; steer: T.Group } | null { return this.glb }
+
+  /**
+   * Draw the sculpted meshes of a parsed omega-*.glb (omegaGlb.ts) in place of the box build:
+   * the close build (body with the spare on the gate, drop glass, roof, steering wheel) and
+   * the two distant ones. The driver stays. The box build's shapes are disposed; its
+   * materials the sculpted ones share are kept. Call with the showroom detached.
+   */
+  attachGlb(scene: T.Object3D): void {
+    if (this.glb) return
+    const nodes = omegaGlbNodes(scene)
+    const gloss = this.glbMaterial('gloss')!
+    const map = (name: string) => this.glbMaterial(name) ?? gloss
+    const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber])
+    const shade = (root: T.Object3D, on: boolean) => root.traverse(o => { if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = on && !unlit.has(o.material as T.Material) })
+
+    const body = bakeGlbNode(nodes.body, map, 'omega-body')
+    // The spare on the tailgate: the file's one wheel, laid flat, hub face out, just behind the gate's face.
+    const spare = bakeGlbNode(nodes.wheel, map, 'omega-spare')
+    let gateZ = -Infinity, halfWidth = 0
+    body.traverse(o => {
+      if (!(o instanceof T.Mesh)) return
+      const p = o.geometry.attributes.position
+      for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < 0.5 && p.getY(i) > -0.1 && p.getY(i) < 0.9) gateZ = Math.max(gateZ, p.getZ(i))
+    })
+    spare.traverse(o => { if (o instanceof T.Mesh) { o.geometry.computeBoundingBox(); halfWidth = Math.max(halfWidth, -o.geometry.boundingBox!.min.x, o.geometry.boundingBox!.max.x) } })
+    spare.rotation.y = Math.PI / 2
+    spare.position.set(0, 0.1, (Number.isFinite(gateZ) ? gateZ : this.rear) + halfWidth + 0.01)
+    body.add(spare)
+    shade(body, true)
+    mergeStatic(body, true)
+
+    const drop = bakeGlbNode(nodes.dropGlass, map, 'omega-drop-glass')
+    // The roof turns about its own middle as it tucks away, so it hangs from a pivot there.
+    const roofParts = bakeGlbNode(nodes.roof, map, 'omega-roof-parts')
+    shade(roofParts, true)
+    mergeStatic(roofParts, true)
+    const roofHome = new T.Box3().setFromObject(roofParts).getCenter(new T.Vector3())
+    roofParts.position.copy(roofHome).negate()
+    const roof = new T.Group(); roof.name = 'omega-roof'; roof.position.copy(roofHome); roof.add(roofParts)
+    // The steering wheel turns about its column: a pivot at the wheel's centre, the parts offset back.
+    const steerParts = bakeGlbNode(nodes.steering, map, 'omega-steering-parts')
+    shade(steerParts, true)
+    mergeStatic(steerParts, true)
+    steerParts.position.set(-STEERING_PIVOT[0], -STEERING_PIVOT[1], -STEERING_PIVOT[2])
+    const steer = new T.Group(); steer.name = 'omega-steering'; steer.position.set(...STEERING_PIVOT); steer.add(steerParts)
+
+    const close = new T.Group(); close.name = `${this.object.name}-sculpted`
+    close.add(body, drop, roof, steer)
+    // From the seat the ride camera hides the glass as well as the driver, so the view out is clear (ChaseCamera hideInRide).
+    close.traverse(o => { if (o instanceof T.Mesh && o.material === this.glass) o.userData.hideInRide = true })
+
+    const lod1 = bakeGlbNode(nodes.lod1, map, `${this.object.name}-lod1`), lod2 = bakeGlbNode(nodes.lod2, map, `${this.object.name}-lod2`)
+    shade(lod1, true); shade(lod2, false)
+    mergeStatic(lod1, true); mergeStatic(lod2, true)
+    markReducedShowroomDetail(lod1); markReducedShowroomDetail(lod2)
+
+    // Retire the box build, keeping the driver and every material the sculpted meshes still draw with.
+    const keep = new Set<T.Material>(Object.values(this.palette!))
+    const retired = [...this.near.filter(part => part !== this.driver.object), ...this.far]
+    const geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>()
+    for (const part of retired) {
+      part.removeFromParent()
+      part.traverse(o => {
+        if (!(o instanceof T.Mesh)) return
+        geometries.add(o.geometry)
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (!keep.has(m)) materials.add(m)
+      })
+    }
+    for (const g of geometries) g.dispose()
+    for (const m of materials) m.dispose()
+
+    this.object.add(close, lod1, lod2)
+    this.near = [close, this.driver.object]
+    this.far = [lod1, lod2]
+    this.glb = { roof, roofHome, drop, steer }
+    this.setLevel(this.current)
+    this.setRoofOpen(this.roof.open)
+  }
+
+  /** The sculpted roof and door glass for an opening amount (omegaGlb.ts omegaGlbRoofPose). */
+  private poseGlbRoof(open: number): void {
+    const glb = this.glb
+    if (!glb) return
+    const pose = omegaGlbRoofPose(open, this.roofPose)
+    glb.roof.position.set(glb.roofHome.x, glb.roofHome.y + pose.lift, glb.roofHome.z)
+    glb.roof.scale.setScalar(Math.max(pose.scale, 1e-3))
+    glb.roof.visible = pose.shown
+    glb.drop.position.y = 0 - pose.drop
+  }
+
+  /** The player's paint on the body, and their accent on the recovery hooks (on the sculpted meshes, the cladding). */
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
     this.paint.color.set(body)
     this.hook.color.set(accent)
@@ -343,10 +470,12 @@ export class OmegaBody {
   update(steer: number, accel: number, dt: number, bump = 0): void {
     this.driver.update(steer, accel, dt, bump)
     this.steering.rotation.z = this.driver.pose.wheel
+    // The sculpted wheel turns the same way by the same angle, about its own column.
+    this.glb?.steer.quaternion.setFromAxisAngle(STEERING_AXIS, this.driver.pose.wheel)
   }
 
   /** 0 a closed SUV, 1 the four roof panels off and stowed. */
-  setRoofOpen(open: number): void { this.roof.setRoofOpen(open); this.farRoof.visible = open < 0.5 }
+  setRoofOpen(open: number): void { this.roof.setRoofOpen(open); this.farRoof.visible = open < 0.5; this.poseGlbRoof(this.roof.open) }
 
   /** Show everything at once (every roof panel in place, the driver, every detail level) for a covered warm-up. Returns the undo. */
   exposeAllForWarm(): () => void {
@@ -358,10 +487,16 @@ export class OmegaBody {
     for (const part of this.near) part.visible = true
     for (const build of this.far) build.visible = true
     this.farRoof.visible = true
-    return () => { restoreRoof(); this.setLevel(this.current); this.driver.object.visible = driverShown; this.driver.breather.visible = breatherShown }
+    this.poseGlbRoof(0)
+    return () => { restoreRoof(); this.poseGlbRoof(this.roof.open); this.setLevel(this.current); this.driver.object.visible = driverShown; this.driver.breather.visible = breatherShown }
   }
 
   /** Triangles of the close build. */
   get triangles(): number { let n = 0; for (const part of this.near) n += triangleCount(part); return n }
-  dispose(): { geometries: number; materials: number } { return disposeCraft(this.object) }
+  dispose(): { geometries: number; materials: number } {
+    const counts = disposeCraft(this.object)
+    // The sculpted meshes' own materials sit inside merged draws, which disposeCraft does not see.
+    if (this.palette) for (const m of new Set(Object.values(this.palette))) m.dispose()
+    return counts
+  }
 }

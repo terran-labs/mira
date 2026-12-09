@@ -13,11 +13,15 @@
  *
  * Everything is built at the standard size, axle along X, and scaled per instance, so the live
  * tyre size setting moves no vertices.
+ *
+ * In the browser road and offroad wheels are swapped for the sculpted omega-wheel (adoptGlb),
+ * one instanced draw a material. Track pods keep the shapes here, whose belt runs link by link.
  */
 import * as T from 'three/webgpu'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
+import { bakeGlbNode, outerRadius } from './omegaGlb'
 
 /** A pod's belt runs round these three centres (z along the body, y up from the hub), at POD_CORNER. */
 const POD_CENTRES: readonly (readonly [number, number])[] = [[0, 0.02], [-0.5, -0.34], [0.5, -0.34]]
@@ -92,6 +96,8 @@ export class OmegaWheels {
   private readonly link = new T.Matrix4()
   private readonly linkTurn = new T.Quaternion()
   private readonly beltPlace: BeltPlace = { y: 0, z: 0, turn: 0 }
+  /** The sculpted wheel is a left-hand one (hub face toward -X): right-hand instances turn half round. */
+  private mirrored = false
   private static readonly X = new T.Vector3(1, 0, 0)
   private static readonly ONE = new T.Vector3(1, 1, 1)
 
@@ -160,7 +166,9 @@ export class OmegaWheels {
    * the standard, and for a pod how far it has travelled, metres, which runs its belt.
    */
   set(i: number, x: number, y: number, z: number, steer: number, spin: number, size: number, width: number, run = 0): void {
-    this.euler.set(spin, steer, 0)
+    // Turned half round about +Y, the same roll needs the opposite turn about the wheel's own axle.
+    if (this.mirrored && x > 0) this.euler.set(-spin, steer + Math.PI, 0)
+    else this.euler.set(spin, steer, 0)
     this.matrix.compose(this.place.set(x, y, z), this.turn.setFromEuler(this.euler), this.size.set(width, size, size))
     if (this.gear !== 'tracks') { for (const mesh of this.meshes) mesh.setMatrixAt(i, this.matrix); return }
     const [belt, frame] = this.meshes
@@ -170,6 +178,40 @@ export class OmegaWheels {
       this.link.compose(this.place.set(0, at.y, at.z), this.linkTurn.setFromAxisAngle(OmegaWheels.X, at.turn), OmegaWheels.ONE).premultiply(this.matrix)
       belt.setMatrixAt(i * BELT_LINKS + k, this.link)
     }
+  }
+
+  /**
+   * Draw the sculpted omega-wheel in place of the shapes above: road and offroad gear only. The
+   * file's wheel is baked at the build's size (`tyre` and `width` times the standard); it is
+   * brought back to the standard size, its outer radius OMEGA.wheelRadius so the tread meets the
+   * ground where the suspension's ray does, and `set` scales it as before. Call with the
+   * showroom detached, then place every wheel again.
+   */
+  adoptGlb(node: T.Object3D, width: number, map: (name: string) => T.Material): void {
+    if (this.gear === 'tracks' || this.mirrored) return
+    const baked = bakeGlbNode(node, map, this.object.name)
+    const k = OMEGA.wheelRadius / outerRadius(baked)
+    const normal = new T.Matrix4().makeScale(1 / width, k, k)
+    for (const mesh of this.meshes) {
+      mesh.removeFromParent()
+      mesh.geometry.dispose()
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
+      mesh.dispose()
+    }
+    this.meshes.length = 0
+    for (const part of [...baked.children]) {
+      if (!(part instanceof T.Mesh)) continue
+      part.geometry.applyMatrix4(normal)
+      const mesh = new T.InstancedMesh(part.geometry, part.material, this.count)
+      mesh.name = part.name
+      mesh.castShadow = mesh.receiveShadow = true
+      mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
+      this.meshes.push(mesh)
+      this.object.add(mesh)
+    }
+    this.mirrored = true
+    for (let i = 0; i < this.count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1)
+    this.commit()
   }
 
   /** Send this frame's placements to the renderer. */
