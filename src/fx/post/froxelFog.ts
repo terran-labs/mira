@@ -524,15 +524,25 @@ export class FroxelFogNode extends Node {
    * Beyond the atlas the existing planetary fog continues; the light already crossed remains. */
   lookupVolume(at: N, distance: N): N {
     const slices = this.grid.slices
+    const lastSlice = slices - 1
     return Fn(() => {
       const out = vec4(0).toVar()
       If(this.active.greaterThan(0.5), () => {
-        const c = log(clamp(distance, FROXEL_NEAR, FROXEL_FAR).mul(1 / FROXEL_NEAR)).mul(slices / LOG_SPAN).clamp(0, slices)
-        const k = floor(c).min(slices - 1).toVar()
-        const far = this.outNode.sample(this.atlasAt(at, k)).level(float(0))
-        const near = vec4(0).toVar()
-        If(k.greaterThan(0), () => { near.assign(this.outNode.sample(this.atlasAt(at, k.sub(1))).level(float(0))) })
-        out.assign(mix(near, far, c.sub(k)).mul(this as N))
+        // Sky and far-horizon pixels (distance >= FROXEL_FAR, ~45% of screen) always read the
+        // final slab directly with f == 1: skip log(), floor(), the redundant near-slab fetch, and mix().
+        If(distance.greaterThanEqual(FROXEL_FAR), () => {
+          out.assign(this.outNode.sample(this.atlasAt(at, float(lastSlice))).level(float(0)).mul(this as N))
+        }).Else(() => {
+          const c = log(clamp(distance, FROXEL_NEAR, FROXEL_FAR).mul(1 / FROXEL_NEAR)).mul(slices / LOG_SPAN).clamp(0, slices).toVar()
+          const k = floor(c).min(lastSlice).toVar()
+          const f = c.sub(k).toVar()
+          const far = this.outNode.sample(this.atlasAt(at, k)).level(float(0)).toVar()
+          const near = vec4(0).toVar()
+          If(k.greaterThan(0).and(f.lessThan(0.999)), () => {
+            near.assign(this.outNode.sample(this.atlasAt(at, k.sub(1))).level(float(0)))
+          })
+          out.assign(mix(near, far, f).mul(this as N))
+        })
       })
       return out
     })()
