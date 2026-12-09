@@ -3,6 +3,7 @@
  * Zero Three.js or DOM imports so tests and terrain helpers run identically everywhere.
  */
 import { wrapDelta } from '../../../shared/wrap'
+import { waterPlantWake } from '../../../shared/previewParams'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
@@ -56,8 +57,8 @@ export function worldReefLayout(data: TerrainData, sea: number): BenthicLayout {
 }
 
 /**
- * Whether a formation is solid to vehicles. Spires, arches and the larger boulders, tables,
- * tube stands, domes, crystals, and chimneys are; antlers, fans, anemones
+ * Whether a formation is solid to vehicles. Spires, arches, every table, tube stand and brain
+ * dome, and the larger boulders, crystals, and chimneys are; antlers, fans, anemones
  * and small growth are brushed through like plants.
  * It depends only on the layout, never on the graphics level, so every player in a room
  * meets the same obstacles.
@@ -74,7 +75,25 @@ for (let kind = 0; kind < REEF_KIND_COUNT; kind++) {
   MIN_SOLID_SCALE[kind] = minScale
 }
 
+/**
+ * Stony corals (tables, brain domes, tube stands) are limestone: they never bend, at any size.
+ * Below the catalog's `minimumScale` they used to be brushed through on a tilting spring, so a
+ * 3 m stone table rocked like a reed. Now every one is a firm obstacle wrapped where it is
+ * drawn (issue 465). The soft reef (antlers, fans, anemones) flexes in its shader instead.
+ */
+export const STONY_REEF_KINDS: readonly number[] = [REEF_KIND.tableCoral, REEF_KIND.brainCoral, REEF_KIND.tubeCoral]
+export const benthicStony = (kind: number): boolean => kind === REEF_KIND.tableCoral || kind === REEF_KIND.brainCoral || kind === REEF_KIND.tubeCoral
+
+/**
+ * Soft reef growth that sways with the current and bends away from what passes: never solid,
+ * never on a tilting spring, drawn flexing by the reef's shader (BenthicReef.ts).
+ */
+export const benthicSoft = (kind: number): boolean =>
+  kind === REEF_KIND.staghornCoral || kind === REEF_KIND.fanCoral || kind === REEF_KIND.anemoneCrown
+
 export function benthicSolid(kind: number, scale: number): boolean {
+  // Every stony coral is solid with the preview on (water.plantWake, world-scoped so a room agrees); off, the sizes as shipped.
+  if (waterPlantWake.value > 0 && benthicStony(kind)) return true
   return kind >= 0 && kind < MIN_SOLID_SCALE.length && scale >= MIN_SOLID_SCALE[kind]
 }
 

@@ -382,6 +382,17 @@ export const waterShaftContact = defineParam<number>({
   id: 'water.shaftContact', label: 'Sea plants: flexible shafts (preview)', group: 'Water', scope: 'world',
   default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05,
 })
+/**
+ * Sea plants that remember (issue 465, owner 8 December 2026: "I just want to be able to make the vegetation
+ * dance more"): kelp, seaweed, plumes and seagrass part round whole hulls and sway back from a wake with
+ * memory (src/world/terrain/seaWake.ts), tall kelp bows on an arc, soft corals flex, and every stony coral is
+ * a firm obstacle. A preview: on in the beta, off in production until the owner signs it off. World-scoped
+ * because it decides which corals are solid, which every player in a room must agree on.
+ */
+export const waterPlantWake = defineParam<number>({
+  id: 'water.plantWake', label: 'Sea plants: wake, dance and soft corals (preview)', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
 export const sceneryBrushStrength = defineParam<number>({
   id: 'world.sceneryBrushStrength', label: 'Coral and kelp resistance', group: 'World', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
