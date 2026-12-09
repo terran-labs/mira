@@ -156,6 +156,10 @@ export interface InspectorOptions {
   startOpen?: readonly string[]
   /** Controls a group ends with, built by the caller (Input's Show tips again). Null for none. */
   groupActions?(group: string): HTMLElement | null
+  /** Start closed and parked, deferring the initial DOM build until first open or rebuild(). */
+  startClosed?: boolean
+  /** Defer building cards until rebuild(), open = true, or an explicit query while shown. */
+  deferBuild?: boolean
 }
 /** One row's reset, as the inspector keeps it. */
 interface RowReset {
@@ -274,6 +278,7 @@ export class Inspector {
   /** Stops a running header glide (openOnly). */
   private glideStop?: () => void
   private shown = true
+  private dirty = false
   /**
    * Holds the inspector's place in the page while it is closed. A closed inspector leaves the
    * document (park): its seven thousand elements, hidden, still cost every restyle in play,
@@ -355,8 +360,22 @@ export class Inspector {
     // saved before the edit began; otherwise the next visit opens with the abandoned text.
     window.addEventListener('keydown', event => { if (event.code === 'Escape' && event.target === this.nameInput) { this.nameInput.value = this.options.playerName?.() ?? ''; if (this.nameBefore) restorePlayerName(this.nameBefore) } }, { capture: true, signal: this.abort.signal })
     this.restoring = this.recall()
-    this.build()
+    if (this.options.startClosed) {
+      this.shown = false
+      this.visibilityInitialized = true
+      this.dirty = true
+      this.element.hidden = true
+      this.element.inert = true
+      this.element.style.pointerEvents = 'none'
+      this.flag()
+      this.park(true)
+    } else if (this.options.deferBuild) {
+      this.dirty = true
+    } else {
+      this.build()
+    }
     this.unsubscribe = params.onChange((id, value) => {
+      if (this.dirty) return
       this.rows.get(id)?.sync(value)
       if (id === 'gfx.quality') this.rows.get('hud.glass')?.sync(params.get('hud.glass')!.value)
       // The orbit default is the planet's: a new planet changes what the day length shows.
@@ -407,7 +426,10 @@ export class Inspector {
     this.shown = value
     this.visibilityMotion?.cancel()
     this.visibilityMotion = undefined
-    if (value) this.park(false)
+    if (value) {
+      this.ensureBuilt()
+      this.park(false)
+    }
     // Closing stops hit testing immediately, even while the panel fades away.
     this.element.inert = !value
     this.element.style.pointerEvents = value ? '' : 'none'
@@ -484,9 +506,17 @@ export class Inspector {
   private readonly cardRows: { id: string; extra: ExtraCard | undefined; sum: HTMLElement; fallback: string; lastText?: string }[] = []
   private clockRow: { sync(value: ParamValue): void } | undefined
 
+  private ensureBuilt(): void {
+    if (this.dirty || params.count !== this.known) {
+      this.dirty = false
+      this.build()
+    }
+  }
+
   /** Rebuild if properties have been defined since the last look; refresh summaries and locks. */
   update(): void {
-    if (params.count !== this.known) this.build()
+    if ((!this.shown || !this.element.isConnected) && this.dirty) return
+    this.ensureBuilt()
     const editable = canEditWorld()
     if (editable !== this.editable) { this.editable = editable; for (const { row, def } of this.rows.values()) if (def.scope === 'world') for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable; for (const select of this.element.querySelectorAll<HTMLSelectElement>('.wi-preset select')) select.disabled = !editable; this.markLocks(); this.element.classList.toggle('is-locked', !editable); this.refreshResets() }
     // Cached flat array built in build(): zero live-HTMLCollection, dataset, or Map lookups per frame.
@@ -721,13 +751,21 @@ export class Inspector {
     card.append(head, this.panelClose(), body)
     this.extras.set(id, { ...options, id, card, summary })
     // Rebuild so the ids it owns leave their old cards, then place and fill it.
-    this.build()
+    // While closed or deferred before first open, place the card shell only and build once on open.
+    if (!this.shown || this.dirty) {
+      this.place(this.extras.get(id)!)
+      this.dirty = true
+    } else {
+      this.build()
+    }
     return card
   }
   removeCard(id: string): void {
     const extra = this.extras.get(id); if (!extra) return
     this.moving.get(extra.card)?.cancel(); this.moving.delete(extra.card)
-    this.extras.delete(id); extra.card.remove(); this.build()
+    this.extras.delete(id); extra.card.remove()
+    if (!this.shown || this.dirty) this.dirty = true
+    else this.build()
   }
   /**
    * The fold that shows a definition group in a card's registry sections: the section itself,
@@ -736,6 +774,7 @@ export class Inspector {
    * no heading shows twice in one card.
    */
   sectionFold(cardId: string, group: string): HTMLDetailsElement | null {
+    if (this.dirty) this.ensureBuilt()
     const part = this.tree.find(section => section.id === cardId)?.parts.find(p => p.groups.some(g => g.name === group))
     const card = this.element.querySelector<HTMLElement>(`.wi-card[data-section="${CSS.escape(cardId)}"]`)
     if (!part || !card) return null
@@ -745,9 +784,10 @@ export class Inspector {
     return [...fold.querySelectorAll<HTMLDetailsElement>(':scope > details.wi-subgroup')].find(d => d.dataset.group === title) ?? fold
   }
   /** Rebuild now, for an extra card whose owned properties changed. */
-  rebuild(): void { this.build() }
+  rebuild(): void { this.dirty = false; this.build() }
   /** Open one card (leaving the others as they are), easing as a header click does. */
   revealCard(id: string): void {
+    this.ensureBuilt()
     id = RETIRED_CARDS[id] ?? id
     const card = this.element.querySelector<HTMLElement>(`.wi-card[data-section="${id}"]`)
     if (!card || card.classList.contains('is-open')) return
