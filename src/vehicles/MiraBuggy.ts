@@ -32,6 +32,7 @@ import type { BuggySkin } from './skins/BuggySkin'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
 import { Vehicle, type WheelEffect, createWheelEffects } from './Vehicle'
+import { RayCaster } from './rayCast'
 import { zorbMorph } from './zorb'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
@@ -760,12 +761,11 @@ export class MiraBuggy extends Vehicle {
   private readonly worldOrigins: THREE.Vector3[]
 
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
-  private raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): RAPIER.RayColliderIntersection | null {
-    this.ray.origin = origin
-    this.ray.dir = dir
-    return this.game.world.castRayAndGetNormal(
-      this.ray, maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, undefined, this.body,
-    )
+  /** The wheel rays, without per-ray garbage. Three slots: a track pod compares three hits. */
+  private readonly rays = new RayCaster(3)
+  /** A hit stays valid until the next cast into the same `slot`. */
+  private raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, slot = 0): RAPIER.RayColliderIntersection | null {
+    return this.rays.cast(this.game.world, origin, dir, maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, this.body, slot)
   }
 
   /** Surface height of the lava or water at a point (Unity layer 4 raycasts). */
@@ -1144,9 +1144,9 @@ export class MiraBuggy extends Vehicle {
         // higher ground so tracks bridge ruts/bumps smoothly like Omega Tracks.
         const fx = -ub.r02 * podReach, fy = -ub.r12 * podReach, fz = -ub.r22 * podReach
         const foreOrigin = this.v1.set(worldOrigin.x + fx, worldOrigin.y + fy, worldOrigin.z + fz)
-        const foreHit = this.raycast(foreOrigin, this.down, rayLength)
+        const foreHit = this.raycast(foreOrigin, this.down, rayLength, 1)
         const aftOrigin = this.v2.set(worldOrigin.x - fx, worldOrigin.y - fy, worldOrigin.z - fz)
-        const aftHit = this.raycast(aftOrigin, this.down, rayLength)
+        const aftHit = this.raycast(aftOrigin, this.down, rayLength, 2)
         if (foreHit && (!hit || foreHit.timeOfImpact < hit.timeOfImpact)) hit = foreHit
         if (aftHit && (!hit || aftHit.timeOfImpact < hit.timeOfImpact)) hit = aftHit
       }
