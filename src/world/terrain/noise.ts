@@ -34,8 +34,8 @@ export function rng(seed: number): () => number {
 
 const D = 0.7071067811865476
 // Eight unit gradients. A literal constant instead of Math.SQRT1_2 math keeps it obvious.
-const GX = [1, -1, 0, 0, D, -D, D, -D]
-const GZ = [0, 0, 1, -1, D, D, -D, -D]
+const GX = new Float64Array([1, -1, 0, 0, D, -D, D, -D])
+const GZ = new Float64Array([0, 0, 1, -1, D, D, -D, -D])
 
 /** 2D gradient (Perlin) noise, roughly in [-1, 1]. */
 export function perlin(x: number, z: number, seed: number): number {
@@ -43,10 +43,15 @@ export function perlin(x: number, z: number, seed: number): number {
   const z0 = Math.floor(z)
   const fx = x - x0
   const fz = z - z0
-  const h00 = hash2(x0, z0, seed) & 7
-  const h10 = hash2(x0 + 1, z0, seed) & 7
-  const h01 = hash2(x0, z0 + 1, seed) & 7
-  const h11 = hash2(x0 + 1, z0 + 1, seed) & 7
+  const xm0 = Math.imul(x0 | 0, 0x27d4eb2d)
+  const xm1 = Math.imul((x0 + 1) | 0, 0x27d4eb2d)
+  const sm = Math.imul(seed | 0, 0x9e3779b1)
+  const zm0 = Math.imul(z0 | 0, 0x165667b1) ^ sm
+  const zm1 = Math.imul((z0 + 1) | 0, 0x165667b1) ^ sm
+  let h0 = xm0 ^ zm0; h0 = Math.imul(h0 ^ (h0 >>> 15), 0x2c1b3c6d); h0 = Math.imul(h0 ^ (h0 >>> 12), 0x297a2d39); const h00 = (h0 ^ (h0 >>> 15)) & 7
+  let h1 = xm1 ^ zm0; h1 = Math.imul(h1 ^ (h1 >>> 15), 0x2c1b3c6d); h1 = Math.imul(h1 ^ (h1 >>> 12), 0x297a2d39); const h10 = (h1 ^ (h1 >>> 15)) & 7
+  let h2 = xm0 ^ zm1; h2 = Math.imul(h2 ^ (h2 >>> 15), 0x2c1b3c6d); h2 = Math.imul(h2 ^ (h2 >>> 12), 0x297a2d39); const h01 = (h2 ^ (h2 >>> 15)) & 7
+  let h3 = xm1 ^ zm1; h3 = Math.imul(h3 ^ (h3 >>> 15), 0x2c1b3c6d); h3 = Math.imul(h3 ^ (h3 >>> 12), 0x297a2d39); const h11 = (h3 ^ (h3 >>> 15)) & 7
   const v00 = GX[h00] * fx + GZ[h00] * fz
   const v10 = GX[h10] * (fx - 1) + GZ[h10] * fz
   const v01 = GX[h01] * fx + GZ[h01] * (fz - 1)
@@ -129,14 +134,19 @@ export function pperlin(x: number, z: number, seed: number, px: number, pz: numb
   const z0 = Math.floor(z)
   const fx = x - x0
   const fz = z - z0
-  const ax = mod(x0, px)
-  const az = mod(z0, pz)
+  let ax = x0 % px; if (ax < 0) ax += px
+  let az = z0 % pz; if (az < 0) az += pz
   const bx = ax + 1 === px ? 0 : ax + 1
   const bz = az + 1 === pz ? 0 : az + 1
-  const h00 = hash2(ax, az, seed) & 7
-  const h10 = hash2(bx, az, seed) & 7
-  const h01 = hash2(ax, bz, seed) & 7
-  const h11 = hash2(bx, bz, seed) & 7
+  const xm0 = Math.imul(ax | 0, 0x27d4eb2d)
+  const xm1 = Math.imul(bx | 0, 0x27d4eb2d)
+  const sm = Math.imul(seed | 0, 0x9e3779b1)
+  const zm0 = Math.imul(az | 0, 0x165667b1) ^ sm
+  const zm1 = Math.imul(bz | 0, 0x165667b1) ^ sm
+  let h0 = xm0 ^ zm0; h0 = Math.imul(h0 ^ (h0 >>> 15), 0x2c1b3c6d); h0 = Math.imul(h0 ^ (h0 >>> 12), 0x297a2d39); const h00 = (h0 ^ (h0 >>> 15)) & 7
+  let h1 = xm1 ^ zm0; h1 = Math.imul(h1 ^ (h1 >>> 15), 0x2c1b3c6d); h1 = Math.imul(h1 ^ (h1 >>> 12), 0x297a2d39); const h10 = (h1 ^ (h1 >>> 15)) & 7
+  let h2 = xm0 ^ zm1; h2 = Math.imul(h2 ^ (h2 >>> 15), 0x2c1b3c6d); h2 = Math.imul(h2 ^ (h2 >>> 12), 0x297a2d39); const h01 = (h2 ^ (h2 >>> 15)) & 7
+  let h3 = xm1 ^ zm1; h3 = Math.imul(h3 ^ (h3 >>> 15), 0x2c1b3c6d); h3 = Math.imul(h3 ^ (h3 >>> 12), 0x297a2d39); const h11 = (h3 ^ (h3 >>> 15)) & 7
   const v00 = GX[h00] * fx + GZ[h00] * fz
   const v10 = GX[h10] * (fx - 1) + GZ[h10] * fz
   const v01 = GX[h01] * fx + GZ[h01] * (fz - 1)

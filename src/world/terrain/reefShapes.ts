@@ -113,11 +113,13 @@ export interface SolidMesh {
 }
 
 export class SolidBuilder {
-  private readonly pos: number[] = []
-  private readonly nor: number[] = []
-  private readonly col: number[] = []
-  private readonly surf: number[] = []
-  private readonly bio: number[] = []
+  private cap = 1024
+  private vCount = 0
+  private pos = new Float32Array(1024 * 3)
+  private nor = new Float32Array(1024 * 3)
+  private col = new Float32Array(1024 * 3)
+  private surf = new Float32Array(1024 * 2)
+  private bio = new Float32Array(1024 * 4)
   /** The cap plane of the loft being written, if it has one (`BioCoords.plane`). */
   private plane: BioCoords['plane']
   private readonly parts: number[] = []
@@ -127,6 +129,17 @@ export class SolidBuilder {
   /** The points of the last loft as it was drawn, ring by ring, `seg` to a ring. */
   private skin: V3[] = []
   private skinSeg = 1
+
+  private grow(minVerts: number): void {
+    let next = this.cap
+    while (next < minVerts) next *= 2
+    const p = new Float32Array(next * 3); p.set(this.pos); this.pos = p
+    const n = new Float32Array(next * 3); n.set(this.nor); this.nor = n
+    const c = new Float32Array(next * 3); c.set(this.col); this.col = c
+    const s = new Float32Array(next * 2); s.set(this.surf); this.surf = s
+    const b = new Float32Array(next * 4); b.set(this.bio); this.bio = b
+    this.cap = next
+  }
 
   /**
    * `count` points round ring `ring` of the last loft, where the skin really is (after its
@@ -142,22 +155,31 @@ export class SolidBuilder {
   }
 
   private vert(p: V3, n: V3, c: RGB, glow: number, gloss: number, along: number, around: number, organ: number, style: number): void {
-    this.pos.push(p[0], p[1], p[2])
-    this.nor.push(n[0], n[1], n[2])
-    this.col.push(c[0], c[1], c[2])
-    this.surf.push(glow, gloss)
+    const v = this.vCount
+    if (v >= this.cap) this.grow(v + 1)
+    this.vCount = v + 1
+    const i3 = v * 3, i2 = v * 2, i4 = v * 4
+    this.pos[i3] = p[0]; this.pos[i3 + 1] = p[1]; this.pos[i3 + 2] = p[2]
+    this.nor[i3] = n[0]; this.nor[i3 + 1] = n[1]; this.nor[i3 + 2] = n[2]
+    this.col[i3] = c[0]; this.col[i3 + 1] = c[1]; this.col[i3 + 2] = c[2]
+    this.surf[i2] = glow; this.surf[i2 + 1] = gloss
     const pl = this.plane
     if (pl) {
       const dx = p[0] - pl.o[0], dy = p[1] - pl.o[1], dz = p[2] - pl.o[2]
-      this.bio.push(along, dx * pl.u[0] + dy * pl.u[1] + dz * pl.u[2], organ, dx * pl.v[0] + dy * pl.v[1] + dz * pl.v[2])
-    } else this.bio.push(along, around, organ, style)
+      this.bio[i4] = along; this.bio[i4 + 1] = dx * pl.u[0] + dy * pl.u[1] + dz * pl.u[2]
+      this.bio[i4 + 2] = organ; this.bio[i4 + 3] = dx * pl.v[0] + dy * pl.v[1] + dz * pl.v[2]
+    } else {
+      this.bio[i4] = along; this.bio[i4 + 1] = around; this.bio[i4 + 2] = organ; this.bio[i4 + 3] = style
+    }
     if (p[1] > this.top) this.top = p[1]
   }
 
   /** Join `rings` into one skin with `seg` points round each. See the file comment for facing. */
   loft(rings: readonly Ring[], seg: number, opt: LoftOptions = {}): this {
     const n = rings.length
-    const start = this.pos.length / 3
+    const start = this.vCount
+    const estVerts = (opt.loop ? n : n - 1) * seg * 6 + (!opt.loop ? ((opt.capStart !== false ? 3 : 0) + (opt.capEnd !== false ? 3 : 0)) * seg : 0)
+    if (start + estVerts > this.cap) this.grow(start + estVerts)
     const P: V3[] = new Array(n * seg)
     const turn = opt.turn ?? 0
     const invSeg = 1 / seg
@@ -312,7 +334,7 @@ export class SolidBuilder {
       if (opt.capStart !== false) cap(0, false)
       if (opt.capEnd !== false) cap(n - 1, true)
     }
-    this.parts.push(start, this.pos.length / 3)
+    this.parts.push(start, this.vCount)
     return this
   }
 
@@ -325,12 +347,13 @@ export class SolidBuilder {
   }
 
   build(): SolidMesh {
+    const n = this.vCount
     return {
-      position: new Float32Array(this.pos),
-      normal: new Float32Array(this.nor),
-      color: new Float32Array(this.col),
-      surf: new Float32Array(this.surf),
-      bio: new Float32Array(this.bio),
+      position: this.pos.slice(0, n * 3),
+      normal: this.nor.slice(0, n * 3),
+      color: this.col.slice(0, n * 3),
+      surf: this.surf.slice(0, n * 2),
+      bio: this.bio.slice(0, n * 4),
       parts: new Uint32Array(this.parts),
       hulls: this.hulls,
       brushStems: this.brushStems,
@@ -421,14 +444,30 @@ const clamp01 = (t: number): number => Math.max(0, Math.min(1, t))
 const smooth = (lo: number, hi: number, x: number): number => { const t = clamp01((x - lo) / (hi - lo)); return t * t * (3 - 2 * t) }
 
 /** Smooth noise in space, -1..1: a lattice of seeded values joined by quintic curves. */
+const INV_U32 = 1 / 4294967296
 function noise3(x: number, y: number, z: number, seed: number): number {
   const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z)
   const fx = x - ix, fy = y - iy, fz = z - iz
-  const sx = fx * fx * fx * (fx * (fx * 6 - 15) + 10), sy = fy * fy * fy * (fy * (fy * 6 - 15) + 10), sz = fz * fz * fz * (fz * (fz * 6 - 15) + 10)
-  const at = (dx: number, dy: number, dz: number): number => hashUnit(ix + dx, iy + dy, hash2(iz + dz, 31, seed))
-  const row = (dy: number, dz: number): number => at(0, dy, dz) + (at(1, dy, dz) - at(0, dy, dz)) * sx
-  const slab = (dz: number): number => row(0, dz) + (row(1, dz) - row(0, dz)) * sy
-  return (slab(0) + (slab(1) - slab(0)) * sz) * 2 - 1
+  const sx = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
+  const sy = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
+  const sz = fz * fz * fz * (fz * (fz * 6 - 15) + 10)
+  const s0 = Math.imul(hash2(iz, 31, seed) | 0, 0x9e3779b1)
+  const s1 = Math.imul(hash2(iz + 1, 31, seed) | 0, 0x9e3779b1)
+  const xm0 = Math.imul(ix | 0, 0x27d4eb2d), xm1 = Math.imul((ix + 1) | 0, 0x27d4eb2d)
+  const ym0 = Math.imul(iy | 0, 0x165667b1), ym1 = Math.imul((iy + 1) | 0, 0x165667b1)
+  const y0s0 = ym0 ^ s0, y1s0 = ym1 ^ s0, y0s1 = ym0 ^ s1, y1s1 = ym1 ^ s1
+  let h = xm0 ^ y0s0; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); const c000 = ((h ^ (h >>> 15)) >>> 0) * INV_U32
+  h = xm1 ^ y0s0; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); const c100 = ((h ^ (h >>> 15)) >>> 0) * INV_U32
+  h = xm0 ^ y1s0; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); const c010 = ((h ^ (h >>> 15)) >>> 0) * INV_U32
+  h = xm1 ^ y1s0; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); const c110 = ((h ^ (h >>> 15)) >>> 0) * INV_U32
+  h = xm0 ^ y0s1; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); const c001 = ((h ^ (h >>> 15)) >>> 0) * INV_U32
+  h = xm1 ^ y0s1; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); const c101 = ((h ^ (h >>> 15)) >>> 0) * INV_U32
+  h = xm0 ^ y1s1; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); const c011 = ((h ^ (h >>> 15)) >>> 0) * INV_U32
+  h = xm1 ^ y1s1; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); const c111 = ((h ^ (h >>> 15)) >>> 0) * INV_U32
+  const r00 = c000 + (c100 - c000) * sx, r10 = c010 + (c110 - c010) * sx
+  const r01 = c001 + (c101 - c001) * sx, r11 = c011 + (c111 - c011) * sx
+  const sl0 = r00 + (r10 - r00) * sy, sl1 = r01 + (r11 - r01) * sy
+  return (sl0 + (sl1 - sl0) * sz) * 2 - 1
 }
 
 /** `octaves` of `noise3`, each twice as fine and half as strong; about -1..1. */

@@ -211,8 +211,11 @@ export class BotRenderWarm {
           for (const look of poses) {
             const lookKey = key(look)
             if (warm.prepared?.(lookKey)) continue
-            await warm.yieldFrame(`Bot ${kind} ${look.name}`)
-            if (!current()) break
+            // Staging only records a pose callback into a map; sweep() yields per draw group.
+            if (!warm.stage) {
+              await warm.yieldFrame(`Bot ${kind} ${look.name}`)
+              if (!current()) break
+            }
             try {
               const model = vehicle
               coverPose(warm, lookKey, model, draw => {

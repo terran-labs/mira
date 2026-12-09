@@ -84,6 +84,17 @@ const DIRS_16: readonly [number, number][] = Array.from({ length: 16 }, (_, k) =
 const LAUNCH_RUNWAY_BACK = [10, 18, 28, 40, 54, 70] as const
 const LAUNCH_CORRIDOR_FWD = [22, 32, 44, 58, 74, 92, 112, 134, 158, 184, 210] as const
 const TWO_WAY_RUNWAY = [12, 24, 38, 56, 78] as const
+const LAT_RUNWAY = [-6, 6] as const
+const LAT_MID_STRICT = [-11, 11] as const
+const LAT_MID_LOOSE = [-9, 9] as const
+const LAT_FAR_STRICT = [-14, 14] as const
+const LAT_FAR_LOOSE = [-11, 11] as const
+const LAUNCH_LANE_OFFSETS = [-9, -4.5, 0, 4.5, 9] as const
+const OVERLOOK_D = [28, 48, 74, 106, 144, 184] as const
+const OVERLOOK_LAT = [-10, 0, 10] as const
+const TWO_WAY_SIGNS = [-1, 1] as const
+const TWO_WAY_LAT = [-7, 7] as const
+const TWO_WAY_FAR = [96, 132] as const
 const RELIEF8_COS = Float64Array.from({ length: 8 }, (_, k) => Math.cos((k / 8) * Math.PI * 2))
 const RELIEF8_SIN = Float64Array.from({ length: 8 }, (_, k) => Math.sin((k / 8) * Math.PI * 2))
 const runwayHeightsScratch = new Float64Array(LAUNCH_RUNWAY_BACK.length)
@@ -242,7 +253,8 @@ function scoreApproachRunway(
     if (!liquidClear(data, bx, bz, 10)) return -Infinity
     if (d >= 18 && obstacleInCorridor(data, placed, bx, bz, 10)) return -Infinity
     if (d === 18 || d === 40 || d === 70) {
-      for (const lat of [-6, 6]) {
+      for (let li = 0; li < 2; li++) {
+        const lat = LAT_RUNWAY[li]
         const lh = s.heightAt(bx + rx * lat, bz + rz * lat)
         if (wet && lh < 1.1) return -Infinity
         if (Math.abs(lh - bh) > 2.4) return -Infinity
@@ -318,13 +330,14 @@ function evaluateLaunchForward(
   // 2. Lateral corridor clearance (+/-11 m mid, +/-14 m far).
   const gapDrop = Math.max(0, y - minGapH)
   const hasGap = gapDrop >= 3.0
-  const latMid = strict ? [-11, 11] : [-9, 9]
-  const latFar = strict ? [-14, 14] : [-11, 11]
+  const latMid = strict ? LAT_MID_STRICT : LAT_MID_LOOSE
+  const latFar = strict ? LAT_FAR_STRICT : LAT_FAR_LOOSE
 
   for (let i = 0; i < LAUNCH_CORRIDOR_FWD.length; i++) {
     const d = LAUNCH_CORRIDOR_FWD[i]
     const lats = d >= 158 ? latFar : latMid
-    for (const lat of lats) {
+    for (let li = 0; li < 2; li++) {
+      const lat = lats[li]
       const px = x + dx * d + rx * lat
       const pz = z + dz * d + rz * lat
       const fh = s.heightAt(px, pz)
@@ -360,7 +373,8 @@ function evaluateLaunchForward(
 
 function clearLaunchLane(s: HeightSampler, x: number, y: number, z: number, dx: number, dz: number): boolean {
   for (let d = 22; d <= 210; d += 2) {
-    for (const offset of [-9, -4.5, 0, 4.5, 9]) {
+    for (let oi = 0; oi < 5; oi++) {
+      const offset = LAUNCH_LANE_OFFSETS[oi]
       const px = x + dx * d - dz * offset
       const pz = z + dz * d + dx * offset
       const rise = s.heightAt(px, pz) - y
@@ -399,8 +413,10 @@ function orientationClear(
     const rz = dx
     let dropSum = 0
     let dropN = 0
-    for (const d of [28, 48, 74, 106, 144, 184]) {
-      for (const lat of [-10, 0, 10]) {
+    for (let di = 0; di < OVERLOOK_D.length; di++) {
+      const d = OVERLOOK_D[di]
+      for (let li = 0; li < 3; li++) {
+        const lat = OVERLOOK_LAT[li]
         const fx = x + dx * d + rx * lat
         const fz = z + dz * d + rz * lat
         const fh = s.heightAt(fx, fz)
@@ -420,10 +436,12 @@ function orientationClear(
   const rz = dx
   let devSum = 0
   let devN = 0
-  for (const sign of [-1, 1]) {
+  for (let si = 0; si < 2; si++) {
+    const sign = TWO_WAY_SIGNS[si]
     let prevD = 0
     let prevH = y
-    for (const d of TWO_WAY_RUNWAY) {
+    for (let di = 0; di < TWO_WAY_RUNWAY.length; di++) {
+      const d = TWO_WAY_RUNWAY[di]
       if (!strict && d > 56) break
       const px = x + sign * dx * d
       const pz = z + sign * dz * d
@@ -436,7 +454,8 @@ function orientationClear(
       if (s.normalAt(px, pz, nScratch).y < 0.84) return -Infinity
       if (!liquidClear(data, px, pz, 10)) return -Infinity
       if (d >= 24 && obstacleInCorridor(data, placed, px, pz, 10)) return -Infinity
-      for (const lat of [-7, 7]) {
+      for (let li = 0; li < 2; li++) {
+        const lat = TWO_WAY_LAT[li]
         const lh = s.heightAt(px + rx * lat, pz + rz * lat)
         if (Math.abs(lh - ph) > 2.8) return -Infinity
       }
@@ -445,7 +464,8 @@ function orientationClear(
       prevD = d
       prevH = ph
     }
-    for (const d of [96, 132]) {
+    for (let fi = 0; fi < 2; fi++) {
+      const d = TWO_WAY_FAR[fi]
       const fx = x + sign * dx * d
       const fz = z + sign * dz * d
       const fh = s.heightAt(fx, fz)
@@ -797,6 +817,24 @@ export const architecturePass: TerrainPass = {
       return true
     }
 
+    // Cache orientationClear scores per (orientation family, strict, candidate) and clearLaunchLane
+    // per (candidate, direction). orientationClear only reads `placed` within <= 165 m, so pushing
+    // a new site only invalidates cached entries within 200 m (100% bit-exact across slots/fallbacks).
+    const orientCaches: Map<number, Float64Array>[] = Array.from({ length: 6 }, () => new Map())
+    const launchLaneCache = new Uint8Array(candidates.length * 16) // 0=unknown, 1=false, 2=true
+    const orientFamilyIdx = (kind: ArchitectureKind, strict: boolean): number =>
+      (kind === 'launch-ramp' ? 0 : kind === 'sky-overlook' ? 2 : 4) + (strict ? 1 : 0)
+    const invalidateNear = (px: number, pz: number): void => {
+      const lim2 = 200 * 200
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const c = candidates[ci]
+        const dx = wrapDelta(c.cx, px, size), dz = wrapDelta(c.cz, pz, size)
+        if (dx * dx + dz * dz <= lim2) {
+          for (let f = 0; f < 6; f++) orientCaches[f].delete(ci)
+        }
+      }
+    }
+
     const findBest = (
       kind: ArchitectureKind,
       slotIdx: number,
@@ -809,6 +847,7 @@ export const architecturePass: TerrainPass = {
       const maxRelief = kind === 'sky-overlook' ? (strict ? 3.8 : 4.8) : (strict ? 2.5 : 3.4)
       const roadMargin = strict ? 10 : 6
       const spacing = strict ? (size < 1400 ? 150 : 240) : (size < 1400 ? 115 : 150)
+      const cache = orientCaches[orientFamilyIdx(kind, strict)]
 
       let bestScore = -Infinity
       let best: ArchitecturePlacement | null = null
@@ -818,13 +857,33 @@ export const architecturePass: TerrainPass = {
         if (c.ny < minNy || c.relief > maxRelief) continue
         if (!clearsDynamic(c, radius, roadMargin, spacing)) continue
 
+        let scores = cache.get(i)
+        if (!scores) {
+          scores = new Float64Array(16)
+          for (let di = 0; di < 16; di++) {
+            const d = DIRS_16[di]
+            scores[di] = orientationClear(s, data, placed, c.cx, c.y, c.cz, d[0], d[1], kind, !dry, strict)
+          }
+          cache.set(i, scores)
+        }
+
         let bestDir: [number, number] | null = null
         let bestOrient = -Infinity
         const rotOffset = hash2(i, slotIdx, seed) & 15
-        for (let k = 0; k < DIRS_16.length; k++) {
-          const d = DIRS_16[(k + rotOffset) & 15]
-          const sc = orientationClear(s, data, placed, c.cx, c.y, c.cz, d[0], d[1], kind, !dry, strict)
-          if (sc > bestOrient && (kind !== 'launch-ramp' || clearLaunchLane(s, c.cx, c.y, c.cz, d[0], d[1]))) {
+        for (let k = 0; k < 16; k++) {
+          const di = (k + rotOffset) & 15
+          const sc = scores[di]
+          if (sc > bestOrient) {
+            const d = DIRS_16[di]
+            if (kind === 'launch-ramp') {
+              const lk = (i << 4) | di
+              let ok = launchLaneCache[lk]
+              if (ok === 0) {
+                ok = clearLaunchLane(s, c.cx, c.y, c.cz, d[0], d[1]) ? 2 : 1
+                launchLaneCache[lk] = ok
+              }
+              if (ok !== 2) continue
+            }
             bestOrient = sc
             bestDir = d
           }
@@ -897,7 +956,10 @@ export const architecturePass: TerrainPass = {
           if (pick) break
         }
       }
-      if (pick) placed.push(pick)
+      if (pick) {
+        placed.push(pick)
+        invalidateNear(pick.x, pick.z)
+      }
     }
 
     if (mon) shapeApron(data, mon)

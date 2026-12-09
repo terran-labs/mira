@@ -758,16 +758,21 @@ export class BenthicReef implements System {
 
     // Solid formations: each of the shape's convex wraps, scaled and turned as the instance is
     // drawn. An arch gets one wrap per stretch of its curve, so the way through stays open.
-    const scaled: number[] = []
+    let scaledBuf = new Float32Array(256)
     for (const c of layout.colliders) {
       if (this.springs && flexibleReef(c.kind, c.scale)) continue
       const half = c.yaw / 2
       const rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
       const hulls = this.shapeFor(c.kind).hulls
       for (const hull of hulls) {
-        scaled.length = 0
-        for (let k = 0; k < hull.length; k += 3) scaled.push(hull[k] * c.girth, hull[k + 1] * c.scale, hull[k + 2] * c.girth)
-        const desc = RAPIER.ColliderDesc.convexHull(new Float32Array(scaled))
+        const len = hull.length
+        if (len > scaledBuf.length) scaledBuf = new Float32Array(len)
+        for (let k = 0; k < len; k += 3) {
+          scaledBuf[k] = hull[k] * c.girth
+          scaledBuf[k + 1] = hull[k + 1] * c.scale
+          scaledBuf[k + 2] = hull[k + 2] * c.girth
+        }
+        const desc = RAPIER.ColliderDesc.convexHull(len === scaledBuf.length ? scaledBuf : scaledBuf.subarray(0, len))
         if (!desc) continue
         desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
           .setFriction(0.6)
