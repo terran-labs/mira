@@ -34,7 +34,7 @@ try {
         const face = new FontFace('Mira', `url(data:font/woff2;base64,${font})`)
         await face.load(); document.fonts.add(face)
         ctx.textAlign = 'center'; ctx.fillStyle = '#edf3ff'; ctx.font = '38px Mira'
-        ctx.fillText('Your galaxy awaits.', width / 2, 492)
+        ctx.fillText('Your galaxy awaits', width / 2, 492)
         ctx.fillStyle = '#a9bed9'; ctx.font = '23px Mira'
         ctx.fillText('From the creator of Mars Explorer', width / 2, 550)
       }

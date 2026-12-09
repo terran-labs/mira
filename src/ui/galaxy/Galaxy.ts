@@ -372,23 +372,12 @@ export const TROJAN_ANGLE = Math.PI / 3
 /** A companion's radius as a share of its planet's, ahead and behind: small enough to stay where it is (the planet far outweighs it), and never a thing to tap. */
 export const TROJAN_SIZE = [0.26, 0.2] as const
 /**
- * The Trojan companions of a set of bodies, or none with the preview off. The outermost planets
- * with no moon of their own carry them (a moon's swing would cross a companion's place), one
- * ahead and one behind. A world that states captured moonlets (issue 449) has moons of its own too. A companion follows its planet's own path, a sixth of a turn apart in
- * time, so it is on the same orbit at every instant whatever its shape.
+ * Removed on 8 December 2026 (#467): the owner removed the unclickable L4/L5 Trojan companion
+ * spheres while keeping the Laplace resonant planet orbits intact. Kept as an empty stub so
+ * callers and sky ephemeris emit zero Trojan bodies.
  */
-export function trojanPaths(bodies: readonly OrbitBody[], canonical = false): TrojanPath[] {
-  if (!(lobbyResonantOrbits.value > 0)) return []
-  const paths = orbitalPaths(bodies, canonical)
-  const hasMoon = new Set<number>()
-  for (const p of paths) if (p?.parent !== undefined) hasMoon.add(p.parent)
-  const shells = paths.map((p, i) => ({ p, i })).filter(({ p, i }) => p && p.parent === undefined && p.turns !== undefined && p.rate && !hasMoon.has(i) && !((bodies[i] as { moonlets?: number }).moonlets! > 0)).sort((a, b) => b.p.orbit - a.p.orbit).slice(0, TROJAN_SHELLS)
-  const out: TrojanPath[] = []
-  for (const { p, i } of shells) for (const [k, lead] of ([1, -1] as const).entries()) {
-    const apart = TROJAN_ANGLE / p.rate!
-    out.push({ parent: i, lead, radius: Math.max(0.05, p.radius * TROJAN_SIZE[k]), positionAt: time => p.positionAt(time + lead * apart) })
-  }
-  return out.slice(0, TROJANS_MOST)
+export function trojanPaths(_bodies: readonly OrbitBody[], _canonical = false): TrojanPath[] {
+  return []
 }
 
 export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonical = false): OrbitPlace[] {
@@ -727,7 +716,6 @@ uniform vec3 uEye, uRight, uUp, uForward; uniform float uTan;
 uniform int uCount; uniform int uOnly;
 uniform float uPopulation[${MAX}];
 uniform vec4 uWorld[${MAX}];        // xyz position, w radius
-uniform vec4 uTrojan[${TROJANS_MOST}]; uniform int uTrojans;  // Trojan companions (issue 421): xyz position, w radius; how many
 uniform vec3 uLand[${MAX}], uSea[${MAX}];
 uniform vec4 uMapRotation[${MAX}];
 uniform vec4 uSite[${MAX}];         // xyz arrival pad in body coordinates, w brightness
@@ -1081,24 +1069,6 @@ void main() {
     c += sky * hermite(sunDistance, 0.08, 1.0 / 0.42) * uReveal.z + haloTint * uWorlds;
     if (trace > 0.0 && uOnly < 0) { orbitLines = vec3(0.45, 0.62, 0.9) * min(trace, 1.0) * uOrbitLine * (1.0 - uDive) * uWorlds; c += orbitLines; }
   }
-  // Trojan companions (issue 421): small rocks on a planet's own orbit, 60 degrees ahead and behind,
-  // lit by the sun at the origin. Hidden by any world nearer than them, and they hide the name behind.
-  for (int i = 0; i < ${TROJANS_MOST}; i++) {
-    if (i >= uTrojans || uOnly >= 0) break;
-    vec3 oc = uEye - uTrojan[i].xyz; float r = uTrojan[i].w;
-    float b = dot(oc, ray), disc = b * b - (dot(oc, oc) - r * r);
-    if (disc > 0.0) {
-      float t = -b - sqrt(disc);
-      if (t > 0.0 && t < nearest) {
-        vec3 n = normalize(oc + ray * t);
-        float lit = clamp(dot(n, normalize(-uTrojan[i].xyz)), 0.0, 1.0);
-        float grain = 0.8 + 0.2 * noise(vec3(n * 7.0 + float(i) * 3.1));
-        float edge = clamp(sqrt(disc) / max(r * 0.3, 1e-5), 0.0, 1.0);
-        c = mix(c, vec3(0.6, 0.56, 0.52) * grain * (0.05 + 0.95 * lit), edge * uWorlds * (1.0 - uDive));
-        nearest = mix(nearest, t, step(0.5, edge * uWorlds));
-      }
-    }
-  }
 #endif
   vec3 markColour = vec3(0.0); float markCover = 0.0;
   // The wordmark in space: hidden by any world nearer than it, and over everything farther.
@@ -1339,8 +1309,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const trojanBuf = new Float32Array(TROJANS_MOST * 4)
-const UNIFORMS = ['uTrojan', 'uTrojans', 'uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -2482,11 +2451,6 @@ export class Galaxy {
       if (nWorlds > 0) gl.uniform1fv(u.uPopulation, popView)
       gl.uniform1i(u.uCount, nWorlds)
       if (nPlaces > 0) gl.uniform4fv(u.uWorld, worldView)
-      // Trojan companions (issue 421): none with lobby.resonantOrbits off, and the loop is skipped.
-      const trojans = trojanPaths(worlds.map(bodyOf))
-      for (let k = 0; k < trojans.length; k++) { const at = trojans[k].positionAt(time); trojanBuf[k * 4] = at[0]; trojanBuf[k * 4 + 1] = at[1]; trojanBuf[k * 4 + 2] = at[2]; trojanBuf[k * 4 + 3] = trojans[k].radius }
-      gl.uniform1i(u.uTrojans, trojans.length)
-      if (trojans.length) gl.uniform4fv(u.uTrojan, trojanBuf.subarray(0, trojans.length * 4))
       const settled = reveal === SETTLED
       gl.uniform4f(u.uReveal, reveal.sun, settled ? 99 : reveal.front, reveal.stars, reveal.sun > 0 ? 0 : reveal.swell); gl.uniform1f(u.uRevealMark, settled ? 99 : reveal.markFront)
       gl.uniform1fv(u.uOrbit, orbitView)

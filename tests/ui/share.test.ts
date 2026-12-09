@@ -5,9 +5,17 @@
  */
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { pointAtCard, SOURCE_NAME } from '../../tools/brand/share-card.mjs'
+import { pointAtCard, SOURCE_NAME, TAGLINE } from '../../tools/brand/share-card.mjs'
 
 const tag = (html: string, name: string) => new RegExp(`<meta (?:property|name)="${name}" content="([^"]*)"`).exec(html)?.[1] ?? ''
+
+it('keeps the synced title and tagline without a trailing period', () => {
+  const html = readFileSync('index.html', 'utf8')
+  expect(TAGLINE).toBe('Your galaxy awaits')
+  expect(/<title>([^<]+)<\/title>/.exec(html)?.[1]).toBe('Mira | Your galaxy awaits')
+  expect(tag(html, 'og:title')).toBe('Mira | Your galaxy awaits')
+  expect(tag(html, 'twitter:title')).toBe('Mira | Your galaxy awaits')
+})
 
 it('share card tags carry full https addresses on one origin', () => {
   const html = readFileSync('index.html', 'utf8')
