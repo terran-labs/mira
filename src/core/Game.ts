@@ -15,6 +15,7 @@ import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
 import { installRenderPipelineCache } from './renderPipelineCache'
 import { installOpaqueShadowStrip } from './shadowNodeStrip'
+import { installLightingSkip } from './lightingSkip'
 import { installUniformBufferSkip } from './uniformBufferSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
 /**
@@ -337,6 +338,7 @@ export class Game {
       view: () => this.view(), frames: () => this.frames,
     }, undefined, new URLSearchParams(location.search).has('gpuTrace'))
     installLongFrameRenderer(this.renderer)
+    installLightingSkip()
     installWebGPUWriteCoalescer(this.renderer)
     installUniformBufferSkip(this.renderer)
     installShaderModuleCache(this.renderer)
@@ -672,9 +674,10 @@ export class Game {
     const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
     if (!this.holdDraws && !deferLobby && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
     const elapsed = performance.now() - this.last
-    // Before first world entry nobody sees or shares this world: pace physics to 5 Hz (200 ms)
-    // so Rapier WASM stops burning ~60 ms/s behind the initial lobby.
-    if (this.isPreEntry?.()) return elapsed < 200
+    // Before first world entry nobody sees or shares this world: while the galaxy lobby covers
+    // the screen, skip simulation ticks completely so Rapier WASM never stalls lobby drag frames.
+    // During held flights (`holdDraws` with `view === 'lobby'`), keep 5 Hz pacing.
+    if (this.isPreEntry?.()) return deferLobby ? true : elapsed < 200
     return !coveredTickDue(elapsed, flashSwitches.frameCap30 ? 30 : frameCapMs())
   }
 

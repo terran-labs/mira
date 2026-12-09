@@ -71,6 +71,10 @@ export class WordmarkCrisp {
   private field: WordmarkField | null = null
   private readonly locations: Record<string, WebGLUniformLocation | null> = {}
   private shown = false
+  private bufWidth = 0
+  private bufHeight = 0
+  private lastFullWidth = 0
+  private lastFullHeight = 0
   private lastLeft = NaN
   private lastTop = NaN
   private lastWidth = NaN
@@ -122,26 +126,53 @@ export class WordmarkCrisp {
     if (!box) { this.hide(); return }
     const rect = crispSubRect(box, hostWidth, hostHeight, ratio)
     if (!rect) { this.hide(); return }
-    if (this.canvas.width !== rect.width || this.canvas.height !== rect.height) {
-      this.canvas.width = rect.width
-      this.canvas.height = rect.height
+    // Grow the backing WebGL2 canvas monotonically in 64 px steps (clamped to host size) so
+    // dragging the 3D-anchored wordmark never triggers per-frame swapchain reallocations on Android ANGLE.
+    if (rect.fullWidth !== this.lastFullWidth || rect.fullHeight !== this.lastFullHeight) {
+      this.lastFullWidth = rect.fullWidth
+      this.lastFullHeight = rect.fullHeight
+      if (this.bufWidth > rect.fullWidth) this.bufWidth = rect.fullWidth
+      if (this.bufHeight > rect.fullHeight) this.bufHeight = rect.fullHeight
     }
-    const leftQ = Math.round(rect.cssLeft * 100), topQ = Math.round(rect.cssTop * 100)
-    const widthQ = Math.round(rect.cssWidth * 100), heightQ = Math.round(rect.cssHeight * 100)
+    if (this.bufWidth < rect.width || this.bufHeight < rect.height) {
+      this.bufWidth = Math.min(rect.fullWidth, Math.max(this.bufWidth, Math.ceil((rect.width + 64) / 64) * 64))
+      this.bufHeight = Math.min(rect.fullHeight, Math.max(this.bufHeight, Math.ceil((rect.height + 64) / 64) * 64))
+    }
+    if (this.canvas.width !== this.bufWidth || this.canvas.height !== this.bufHeight) {
+      this.canvas.width = this.bufWidth
+      this.canvas.height = this.bufHeight
+    }
+    const yTop = rect.fullHeight - rect.originY - rect.height
+    const bx0 = Math.max(0, Math.min(rect.originX, rect.fullWidth - this.bufWidth))
+    const byTop = Math.max(0, Math.min(yTop, rect.fullHeight - this.bufHeight))
+    const cssLeft = bx0 / ratio
+    const cssTop = byTop / ratio
+    const cssWidth = this.bufWidth / ratio
+    const cssHeight = this.bufHeight / ratio
+    const leftQ = Math.round(cssLeft * 100), topQ = Math.round(cssTop * 100)
+    const widthQ = Math.round(cssWidth * 100), heightQ = Math.round(cssHeight * 100)
     if (leftQ !== this.lastLeft || topQ !== this.lastTop || widthQ !== this.lastWidth || heightQ !== this.lastHeight) {
       this.lastLeft = leftQ; this.lastTop = topQ; this.lastWidth = widthQ; this.lastHeight = heightQ
-      this.canvas.style.transform = `translate(${rect.cssLeft}px, ${rect.cssTop}px)`
-      this.canvas.style.width = `${rect.cssWidth}px`
-      this.canvas.style.height = `${rect.cssHeight}px`
+      this.canvas.style.transform = `translate(${cssLeft}px, ${cssTop}px)`
+      this.canvas.style.width = `${cssWidth}px`
+      this.canvas.style.height = `${cssHeight}px`
     }
     this.field!.ensure(pixelsPerUnit * ratio, null)
+    const vx = rect.originX - bx0
+    const vy = (byTop + this.bufHeight) - (yTop + rect.height)
+    const markOriginX = bx0
+    const markOriginY = rect.fullHeight - (byTop + this.bufHeight)
     gl.disable(gl.SCISSOR_TEST)
-    gl.viewport(0, 0, rect.width, rect.height)
+    gl.viewport(0, 0, this.bufWidth, this.bufHeight)
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(vx, vy, rect.width, rect.height)
+    gl.viewport(vx, vy, rect.width, rect.height)
     gl.useProgram(this.program)
     set(gl, this.locations, rect.fullWidth, rect.fullHeight, this.bindField)
-    gl.uniform2f(this.locations.uMarkOrigin, rect.originX, rect.originY)
+    gl.uniform2f(this.locations.uMarkOrigin, markOriginX, markOriginY)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.disable(gl.SCISSOR_TEST)
     if (!this.shown) { this.canvas.style.visibility = 'visible'; this.shown = true }
   }
 

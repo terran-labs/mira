@@ -25,6 +25,7 @@ import { liftPlacement, placementOf, placeWordmark, planeSide, wordmarkRise, wor
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
 import { recordStartupLobbyFrame, startupTiming } from '../../core/diagnostics'
+import { frameCapMs } from '../../core/quality'
 /** Why the lobby showed the flat wordmark instead of the name in the scene, once, for the diagnostics. */
 function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmarkFallback) { startupTiming.wordmarkFallback = reason; console.info(`Mira: flat lobby wordmark: ${reason}`) } }
 import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hoverGlowSpeed } from './hoverGlow'
@@ -1349,7 +1350,7 @@ const perFrame = (share: number, dt: number) => 1 - Math.pow(1 - share, dt * 30)
  * being handled or is settling (a finger down, a drag, a coast or spring still moving, a flight,
  * an arrival or the return home), every frame there is, so a 60 or 120 Hz screen shows the motion at its own rate.
  */
-export function frameDue(sinceLast: number, busy: boolean, idleMs = 33): boolean { return busy || sinceLast >= idleMs }
+export function frameDue(sinceLast: number, busy: boolean, idleMs = 33, busyMs = 0): boolean { return busy ? sinceLast >= busyMs : sinceLast >= idleMs }
 /**
  * The finger's speed at release, per second: the distance covered over about the last 60 ms,
  * measured from the newest sample at least that old. Robust to any pointer rate, from a 60 Hz
@@ -2227,7 +2228,7 @@ export class Galaxy {
     // The return home (returnHome, frameName) swings the whole view in 1.6 s: at thirty frames a
     // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
     const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || (this.chosen >= 0 && !this.arrived)
-    if (!force && !frameDue(now - this.last, busy, policy?.idleMs ?? 33)) return
+    if (!force && !frameDue(now - this.last, busy, policy?.idleMs ?? 33, frameCapMs())) return
     // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
     const elapsed = this.present.advance(performance.now()) / 1000
     this.last = now; this.step = elapsed
