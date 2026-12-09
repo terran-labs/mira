@@ -11,10 +11,12 @@
  * Colours are written in linear space, measured from the original images after the sRGB decode
  * the old loader applied, so the tints that callers pass keep their meaning.
  */
-import {Fn,If,cameraPosition,float,floor,fract,fwidth,inverseSqrt,max,mix,mx_fractal_noise_float,mx_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,cameraPosition,float,floor,fract,fwidth,inverseSqrt,max,mix,mx_fractal_noise_float,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3,vec4} from 'three/tsl'
 import {CustomBlending,OneFactor,OneMinusSrcAlphaFactor} from 'three/webgpu'
 import type * as T from 'three/webgpu'
 import {vehicleNightAmount} from '../skins/nightReadability'
+// Half-precision simplex where the GPU has shader-f16, MaterialX noise elsewhere (core/shaderF16.ts).
+import {fastNoise3} from '../../core/shaderF16'
 
 // TSL nodes are dynamically typed; showroom.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -216,7 +218,7 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
     const p = float(1).toVar()
     If(viewDist.lessThan(70), () => {
       const amount = mix(float(.4), float(.12), tread).toVar()
-      p.assign(mx_noise_float(vec3(positionWorld.xz.mul(1.4), 0)).mul(amount).add(float(1).sub(amount.mul(.5))).clamp(0, 1.1))
+      p.assign(fastNoise3(vec3(positionWorld.xz.mul(1.4), 0)).mul(amount).add(float(1).sub(amount.mul(.5))).clamp(0, 1.1))
     })
     return p
   })()
