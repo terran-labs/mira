@@ -29,7 +29,7 @@ type RGB = [number, number, number]
 
 /**
  * The dust's optical terms for the sky's march, written each frame. `on` 0 leaves the march as
- * shipped. The Mie scattering becomes `broad * phase(g) + forward * phase(forwardG)` per channel;
+ * shipped. The Mie scattering becomes `broad * phase(broadG) + forward * phase(forwardG)` per channel;
  * extinction is unchanged.
  */
 export interface DustOptics {
@@ -37,10 +37,16 @@ export interface DustOptics {
   broad: RGB
   forward: RGB
   forwardG: number
+  /**
+   * The broad lobe's own asymmetry. The shipped Mie's (sky.mieDirectionalG, 0.78 on Mars) is nearly as
+   * peaked as the forward lobe, so the warm light round the sun was as bright and as tight as the blue
+   * and hid it. Dust's diffuse light is much broader.
+   */
+  broadG: number
   /** The dust's extinction per channel, as a multiple of the shipped Mie's: grey on Mars. */
   ext: RGB
 }
-export const createDustOptics = (): DustOptics => ({ on: 0, broad: [1, 1, 1], forward: [0, 0, 0], forwardG: 0.9, ext: [1, 1, 1] })
+export const createDustOptics = (): DustOptics => ({ on: 0, broad: [1, 1, 1], forward: [0, 0, 0], forwardG: 0.9, broadG: 0.5, ext: [1, 1, 1] })
 
 /**
  * The share of the light it meets that Martian dust scatters rather than absorbs, per channel:
@@ -76,7 +82,7 @@ export function marsForwardShare(sunY: number, noon: number, low: number): numbe
   return n + (l - n) * (1 - smooth(MARS_FORWARD_FROM, MARS_FORWARD_TO, y))
 }
 
-export interface MarsSkySettings { warmth: number; blueNoon: number; blueLow: number; tightness: number }
+export interface MarsSkySettings { warmth: number; blueNoon: number; blueLow: number; tightness: number; spread: number }
 
 /** The dust's optics for this frame into `out`. `active` false leaves it off, as shipped. */
 export function marsDustOptics(active: boolean, sunY: number, s: MarsSkySettings, out: DustOptics = createDustOptics()): DustOptics {
@@ -96,6 +102,7 @@ export function marsDustOptics(active: boolean, sunY: number, s: MarsSkySettings
   const share = marsForwardShare(sunY, s.blueNoon, s.blueLow)
   for (let i = 0; i < 3; i++) out.forward[i] = MIE_GREY[i] * MARS_FORWARD_TINT[i] * share
   out.forwardG = Math.min(0.995, Math.max(0, Number(s.tightness) || 0))
+  out.broadG = Math.min(0.95, Math.max(0, Number(s.spread) || 0))
   out.on = 1
   return out
 }
@@ -131,3 +138,30 @@ export function sunDiscShape(scale: number, out: [number, number] = [SUN_DISC_CO
  * far above the land, so they keep the low sun a little after sunset and catch it first at dawn.
  */
 export const MARS_CIRRUS_SUN_LIFT = 0.12
+
+/**
+ * The ice wisps' look (AlienSkyMesh). Their most opacity at the full amount: a veil you are not sure
+ * is there at a glance. Round two of the owner's lead's review (10 December 2026) found the first
+ * wisps five to ten times too strong.
+ */
+export const MARS_WISP_OPACITY = 0.07
+/** A wisp is never brighter than the sky behind it by more than this factor. */
+export const MARS_WISP_MAX_GAIN = 1.2
+/** The wisps fade out toward the sun, gone inside about 6 degrees of it (cosines). */
+export const MARS_WISP_SUN_OUTER = 0.97029573 // cos 14 degrees
+export const MARS_WISP_SUN_INNER = 0.99452190 // cos 6 degrees
+/** The horizon haze steps aside within these angles of a low sun (cosines of 35 and 5 degrees). */
+export const MARS_GLOW_CLEAR_OUTER = 0.81915204
+export const MARS_GLOW_CLEAR_INNER = 0.99619470
+
+/**
+ * How far the sky's horizon haze band steps aside inside the sun's forward glow, 0 to 1. The band is
+ * the same dust the march draws; at a low sun its broad warm wash replaced half the sky's colour 2 to
+ * 14 degrees up and hid the dust's blue glow. Rises with the forward peak's own low-sun weight, so it
+ * is 0 with the sun high and changes continuously. 0 off Mars.
+ */
+export function marsGlowClear(active: boolean, sunY: number, strength: number): number {
+  if (!active) return 0
+  const k = Math.min(1, Math.max(0, Number(strength) || 0))
+  return k * marsForwardShare(sunY, 0, 1)
+}

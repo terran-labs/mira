@@ -391,9 +391,12 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     const fg = dust.forwardG, fg2 = fg * fg
     const fDen = Math.max(1e-6, 1 - 2 * fg * cosTheta + fg2)
     const fPhase = ONE_OVER_FOURPI * (1 - fg2) / (fDen * Math.sqrt(fDen))
-    tauMP0 = a.tauM[0] * (dust.broad[0] * mPhase + dust.forward[0] * fPhase)
-    tauMP1 = a.tauM[1] * (dust.broad[1] * mPhase + dust.forward[1] * fPhase)
-    tauMP2 = a.tauM[2] * (dust.broad[2] * mPhase + dust.forward[2] * fPhase)
+    const bg = dust.broadG, bg2 = bg * bg
+    const bDen = Math.max(1e-6, 1 - 2 * bg * cosTheta + bg2)
+    const bPhase = ONE_OVER_FOURPI * (1 - bg2) / (bDen * Math.sqrt(bDen))
+    tauMP0 = a.tauM[0] * (dust.broad[0] * bPhase + dust.forward[0] * fPhase)
+    tauMP1 = a.tauM[1] * (dust.broad[1] * bPhase + dust.forward[1] * fPhase)
+    tauMP2 = a.tauM[2] * (dust.broad[2] * bPhase + dust.forward[2] * fPhase)
   }
   const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
   const local = a.local > 0

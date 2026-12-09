@@ -4,10 +4,11 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustWarmth, skyMarsRealism } from '../../shared/previewParams'
+import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsDustWarmth, skyMarsGlowClear, skyMarsRealism } from '../../shared/previewParams'
+import { presetFor } from '../../src/core/quality'
 import { curveRadius } from '../../src/world/curve'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { SUN_DISC_COS, createDustOptics, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
+import { SUN_DISC_COS, createDustOptics, marsDustOptics, marsGlowClear, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
 import { atmoMarch, createAtmoState, duskTint, planetarySkyRadiance, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
 import { glowTint, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
@@ -22,7 +23,7 @@ function skyFor(sunEl: number) {
   const a = updateAtmoState(createAtmoState(), sky, R, skyAtmoHeight.value, skyAtmoDensity.value, 12)
   const sun = dir(sunEl, 0)
   const active = marsSkyActive(terrainLook.value as number, skyMarsRealism.value)
-  marsDustOptics(active, sun[1], { warmth: skyMarsDustWarmth.value, blueNoon: skyMarsBlueNoon.value, blueLow: skyMarsBlueLow.value, tightness: skyMarsBlueTightness.value }, a.dust)
+  marsDustOptics(active, sun[1], { warmth: skyMarsDustWarmth.value, blueNoon: skyMarsBlueNoon.value, blueLow: skyMarsBlueLow.value, tightness: skyMarsBlueTightness.value, spread: skyMarsDustSpread.value }, a.dust)
   return { sky, a, sun, active, at: (d: Vec3) => planetarySkyRadiance(d, sun, 2, a, sky, [0, 0, 0]) }
 }
 /** Chromaticity: the colour with its brightness taken out. */
@@ -138,6 +139,37 @@ describe('the Martian sky', () => {
 })
 
 it('marsDustOptics is off and neutral when inactive', () => {
-  const d = marsDustOptics(false, 0.1, { warmth: 1, blueNoon: 1, blueLow: 1, tightness: 0.9 })
+  const d = marsDustOptics(false, 0.1, { warmth: 1, blueNoon: 1, blueLow: 1, tightness: 0.9, spread: 0.5 })
   expect(d.on).toBe(0); expect(d.broad).toEqual([1, 1, 1]); expect(d.forward).toEqual([0, 0, 0]); expect(d.ext).toEqual([1, 1, 1])
+})
+
+describe('the low sun\'s glow on screen', () => {
+  it('the horizon haze steps aside inside a low sun\'s glow on Mars only, never with the sun high, and smoothly', () => {
+    // The bug: the haze band's warm wash replaced half the sky's colour round a low sun and hid the blue glow.
+    expect(marsGlowClear(false, 0.05, 0.85)).toBe(0)
+    expect(marsGlowClear(true, 0.87, 0.85)).toBeLessThan(0.01)
+    expect(marsGlowClear(true, 0.035, 0.85)).toBeGreaterThan(0.75)
+    let last = marsGlowClear(true, 1, 0.85)
+    for (let y = 1; y > -0.2; y -= 0.005) { const c = marsGlowClear(true, y, 0.85); expect(Math.abs(c - last)).toBeLessThan(0.02); last = c }
+  })
+  it('round a low sun the sky stays blue under the haze band where the band steps aside', () => {
+    applyPlanet('ares', 1); params.set('sky.marsRealism', 1)
+    for (const el of [8, 2]) {
+      const s = skyFor(el), ring = s.at(dir(el + 4, 4))
+      // The band's share 2 to 14 degrees up on Mars (skyHazeDepthCpu, about half), as a warm wash of the
+      // haze tint at the sky's own brightness: the worst case for the blue.
+      const share = 0.5 * (1 - marsGlowClear(true, s.sun[1], skyMarsGlowClear.value))
+      const L = lum(ring), tint: RGB = [1, 0.68, 0.42], tl = lum(tint)
+      const shown = ring.map((v, i) => v + (tint[i] * L / tl - v) * share)
+      expect(shown[2]).toBeGreaterThan(shown[0])
+    }
+  })
+})
+
+it('the ice wisps are a graphics level setting, off at Minimal and Low', () => {
+  // The bug: the wisps' cost on the slowest devices, or a level that cannot turn them off.
+  for (const profile of ['desktop', 'mobile'] as const) {
+    for (const level of [0, 1] as const) expect(presetFor(level, profile)['sky.marsWispsDrawn']).toBe(0)
+    for (const level of [2, 3, 4, 5] as const) expect(presetFor(level, profile)['sky.marsWispsDrawn']).toBe(1)
+  }
 })

@@ -273,6 +273,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
+  // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
+  // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
+  'sky.marsWispsDrawn': [0, 0, D, D, D, D],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
