@@ -984,6 +984,10 @@ export const skyMarsCirrus = defineParam<number>({
 export const skyMarsCirrusStreak = defineParam<number>({
   id: 'sky.marsCirrusStreak', label: 'Mars: ice wisp streaking', group: 'Sky', scope: 'world', default: 7, min: 1, max: 16, step: 0.1,
 })
+/** The dust's optical depth overhead, for the sun's disc alone: a low sun shines through it many times over and dims. */
+export const skyMarsSunsetDepth = defineParam<number>({
+  id: 'sky.marsSunsetDepth', label: 'Mars: dust dimming the low sun', group: 'Sky', scope: 'world', default: 0.6, min: 0, max: 2, step: 0.01,
+})
 /** How far the horizon haze steps aside inside a low sun's glow, so the dust's blue glow shows. */
 export const skyMarsGlowClear = defineParam<number>({
   id: 'sky.marsGlowClear', label: 'Mars: clear haze inside the low sun\'s glow', group: 'Sky', scope: 'world', default: 0.85, min: 0, max: 1, step: 0.01,

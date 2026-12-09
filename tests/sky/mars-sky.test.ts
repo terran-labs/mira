@@ -4,12 +4,12 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsDustWarmth, skyMarsGlowClear, skyMarsRealism } from '../../shared/previewParams'
+import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsDustWarmth, skyMarsGlowClear, skyMarsRealism, skyMarsSunsetDepth } from '../../shared/previewParams'
 import { presetFor } from '../../src/core/quality'
 import { curveRadius } from '../../src/world/curve'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { SUN_DISC_COS, createDustOptics, marsDustOptics, marsGlowClear, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
-import { atmoMarch, createAtmoState, duskTint, planetarySkyRadiance, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
+import { MARS_DISC_DEPTH_MOST, SUN_DISC_COS, createDustOptics, marsDustOptics, marsGlowClear, marsSunsetDisc, marsWispPatch, skyNoise2, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
+import { atmoDiscE, atmoMarch, createAtmoState, duskTint, planetarySkyRadiance, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
 import { glowTint, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import { terrainLook } from '../../src/world/terrain/settings'
@@ -172,4 +172,46 @@ it('the ice wisps are a graphics level setting, off at Minimal and Low', () => {
     for (const level of [0, 1] as const) expect(presetFor(level, profile)['sky.marsWispsDrawn']).toBe(0)
     for (const level of [2, 3, 4, 5] as const) expect(presetFor(level, profile)['sky.marsWispsDrawn']).toBe(1)
   }
+})
+
+describe('round 3: the disc no longer buries the glow, and the wisps can be found', () => {
+  it('dims the sun\'s disc through the dust as it sets, never at noon, never to nothing, never off Mars', () => {
+    // The bug: the white disc's bloom covered the blue glow round a low sun.
+    expect(marsSunsetDisc(false, 0.1, 0.6)).toBe(1)
+    expect(marsSunsetDisc(true, Math.sin(60 * D), 0.6)).toBeGreaterThan(0.85)
+    expect(marsSunsetDisc(true, Math.sin(8 * D), 0.6)).toBeLessThan(0.1)
+    for (const y of [0.02, 0, -0.05]) expect(marsSunsetDisc(true, y, 0.6)).toBeGreaterThanOrEqual(Math.exp(-MARS_DISC_DEPTH_MOST) - 1e-12)
+    let last = marsSunsetDisc(true, 1, 0.6)
+    for (let y = 1; y > -0.1; y -= 0.002) { const v = marsSunsetDisc(true, y, 0.6); expect(v).toBeLessThanOrEqual(last + 1e-12); expect(last - v).toBeLessThan(0.02); last = v }
+  })
+  it('at a low sun the sky\'s own light round the sun outweighs the disc\'s, so its bloom cannot turn the glow white', () => {
+    applyPlanet('ares', 1); params.set('sky.marsRealism', 1)
+    for (const el of [8, 2]) {
+      const s = skyFor(el)
+      const E = atmoDiscE(s.sun[1], s.a.shape, 2), th = atmoMarch(s.sun, s.sun, 2, s.a).through
+      const disc = Math.min(E * lum(th), 80) * 760 * marsSunsetDisc(true, s.sun[1], skyMarsSunsetDepth.value)
+      const r = Math.acos(SUN_DISC_COS) * marsSunScale(true, 0.66)
+      const discPower = disc * Math.PI * r * r
+      let skyPower = 0
+      for (let t = 0.5; t < 10; t += 0.5) {
+        let sum = 0
+        for (let k = 0; k < 12; k++) { const ph = k / 12 * 2 * Math.PI; sum += lum(s.at(dir(Math.max(el + t * Math.sin(ph), 0.2), t * Math.cos(ph) / Math.cos(el * D)))) }
+        skyPower += sum / 12 * 2 * Math.PI * Math.sin(t * D) * 0.5 * D
+      }
+      // Shipped, the disc carried 15 to 30 times the sky's light here.
+      expect(discPower).toBeLessThan(skyPower)
+    }
+  })
+  it('the wisps\' patches exist but are rare, and there are none with the amount at 0', () => {
+    const sky = { on: 1, radius: R, altitude: 2, cloudHeight: 380 }
+    let seen = 0, n = 0
+    for (let el = 8; el <= 80; el += 4) for (let az = 0; az < 360; az += 4) { n++; if (marsWispPatch(dir(el, az), sky, 0.5, 1, [0.8412, 0.5407]) > 0.05) seen++ }
+    expect(seen).toBeGreaterThan(0)
+    expect(seen / n).toBeLessThan(0.35)
+    expect(marsWispPatch(dir(40, 10), sky, 0, 1, [0.8412, 0.5407])).toBe(0)
+  })
+  it('the CPU twin of the sky\'s noise stays in its range and is continuous', () => {
+    let last = skyNoise2(0, 0.37)
+    for (let x = 0.01; x < 20; x += 0.01) { const v = skyNoise2(x, 0.37); expect(Math.abs(v)).toBeLessThanOrEqual(1.6); expect(Math.abs(v - last)).toBeLessThan(0.1); last = v }
+  })
 })

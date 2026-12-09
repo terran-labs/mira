@@ -37,8 +37,8 @@ import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core
 import { fastNoise2 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
-import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
-import { MARS_GLOW_CLEAR_INNER, MARS_GLOW_CLEAR_OUTER, MARS_WISP_MAX_GAIN, MARS_WISP_OPACITY, MARS_WISP_SUN_INNER, MARS_WISP_SUN_OUTER, SUN_DISC_COS } from './marsSky'
+import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, atmoLive } from './planetaryAtmo'
+import { marsWispPatch, MARS_GLOW_CLEAR_INNER, MARS_GLOW_CLEAR_OUTER, MARS_WISP_MAX_GAIN, MARS_WISP_OPACITY, MARS_WISP_SUN_INNER, MARS_WISP_SUN_OUTER, SUN_DISC_COS } from './marsSky'
 import { MARS_WIND } from '../terrain/marsRegolith'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
 import { iceHaloSky } from './sunOpticsNodes'
@@ -492,6 +492,13 @@ export class AlienSkyMesh extends Mesh {
   readonly marsCirrusWind = uniform(new Vector2(MARS_WIND[0], MARS_WIND[1]))
   /** Mars: how far the horizon haze band steps aside inside a low sun's glow (strength, outer and inner cosine). Strength 0 elsewhere. */
   readonly marsGlowClear = uniform(new Vector3(0, MARS_GLOW_CLEAR_OUTER, MARS_GLOW_CLEAR_INNER))
+  /** Mars: the sun's disc through the dust's whole column (marsSky.marsSunsetDisc). 1 everywhere else. */
+  readonly marsDiscDim = uniform(1)
+  /** The wisps' patch mask toward a unit direction, on the CPU (marsSky.marsWispPatch): for captures that aim at one. */
+  marsWispPatchAt(dir: [number, number, number]): number {
+    const c = this.marsCirrus.value, w = this.marsCirrusWind.value
+    return marsWispPatch(dir, atmoLive, c.x, c.z, [w.x, w.y])
+  }
   /** Precomputed per-frame scattering uniforms shared with skyScatter (avoid per-pixel div/pow5). */
   private readonly invBetaVec = new Vector3(1, 1, 1)
   readonly invBeta = uniform(this.invBetaVec).setGroup(renderGroup).onRenderUpdate(() => {
@@ -888,7 +895,7 @@ export class AlienSkyMesh extends Mesh {
         // Above the air the disc has a hard edge (sky.spaceSun, issue 387): with no air to blur it the sun is a cut circle.
         const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(spaceSunU.mul(190000.0).add(50000.0).mul((this.sunDisc as N).y)), 0.0, 1.0).mul(this.showSunDisc).toVar() as N
         If(sundisc.greaterThan(0.0), () => {
-          sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open))
+          sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open).mul(this.marsDiscDim))
         })
         // The sun as a light in the sky (sky.sunLook), after the lobby's (src/ui/galaxy/Galaxy.ts): a
         // core, a bloom, a wide haze and rays, by the angle from it. The planet's sphere cuts across
