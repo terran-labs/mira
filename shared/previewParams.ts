@@ -984,4 +984,51 @@ export const marsPebbleShare = defineParam<number>({
 export const marsPebbleBudget = defineParam<number>({
   id: 'terrain.marsPebbleBudget', label: 'Mars pebbles drawn at most', group: 'Graphics', scope: 'client',
   default: 2400, min: 0, max: 4000, step: 100,
+// Mars sky (issue 486, Phase 2): src/world/sky/marsSky.ts. One block, so three branches merge cleanly.
+/**
+ * The Martian sky, on Mars only (terrain.look 9, as Phase 1 decides): a sun two thirds the size,
+ * butterscotch day air from fine dust that drinks blue light, a cool blue glow round a low sun
+ * from the same dust's narrow forward scattering, a dusky brown dusk away from it, and thin high
+ * ice wisps instead of any heaped cloud. 0 leaves Mars and every world as shipped. A world
+ * setting: everyone in a room sees the same sky.
+ */
+export const skyMarsRealism = defineParam<number>({
+  id: 'sky.marsRealism', label: 'True Martian sky: small sun, dusty day, blue sunset, ice wisps (preview)',
+  group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** The sun's apparent size on Mars as a share of the usual: 0.66 from 1.52 times the distance. */
+export const skyMarsSunSize = defineParam<number>({
+  id: 'sky.marsSunSize', label: 'Mars: sun size', group: 'Sky', scope: 'world', default: 0.66, min: 0.3, max: 1.2, step: 0.01,
+})
+/** How much blue the dust drinks: 0 grey dust, 1 the butterscotch of iron oxide. */
+export const skyMarsDustWarmth = defineParam<number>({
+  id: 'sky.marsDustWarmth', label: 'Mars: dust warmth', group: 'Sky', scope: 'world', default: 1, min: 0, max: 1.5, step: 0.01,
+})
+/** The blue forward glow round the sun, at noon. */
+export const skyMarsBlueNoon = defineParam<number>({
+  id: 'sky.marsBlueNoon', label: 'Mars: blue glow round a high sun', group: 'Sky', scope: 'world', default: 0.12, min: 0, max: 2, step: 0.01,
+})
+/** The blue forward glow round the sun, as it sets. */
+export const skyMarsBlueLow = defineParam<number>({
+  id: 'sky.marsBlueLow', label: 'Mars: blue glow round a low sun', group: 'Sky', scope: 'world', default: 1, min: 0, max: 4, step: 0.01,
+})
+/** How tight the blue glow is round the sun: the dust's forward asymmetry. */
+export const skyMarsBlueTightness = defineParam<number>({
+  id: 'sky.marsBlueTightness', label: 'Mars: blue glow tightness', group: 'Sky', scope: 'world', default: 0.85, min: 0.5, max: 0.99, step: 0.005,
+})
+/** How far the dusk sky away from the sun goes to dusky brown grey. */
+export const skyMarsDusk = defineParam<number>({
+  id: 'sky.marsDusk', label: 'Mars: dusky brown dusk', group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 0.01,
+})
+/** The high ice wisps: how much of the sky they veil. */
+export const skyMarsCirrus = defineParam<number>({
+  id: 'sky.marsCirrus', label: 'Mars: high ice wisps', group: 'Sky', scope: 'world', default: 0.5, min: 0, max: 1, step: 0.01,
+})
+/** How long and fine the wisps are drawn along the wind. */
+export const skyMarsCirrusStreak = defineParam<number>({
+  id: 'sky.marsCirrusStreak', label: 'Mars: ice wisp streaking', group: 'Sky', scope: 'world', default: 7, min: 1, max: 16, step: 0.1,
+})
+/** The size of the wisps' pattern. */
+export const skyMarsCirrusScale = defineParam<number>({
+  id: 'sky.marsCirrusScale', label: 'Mars: ice wisp size', group: 'Sky', scope: 'world', default: 1, min: 0.3, max: 3, step: 0.01,
 })

@@ -38,6 +38,8 @@ import { fastNoise2 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
+import { SUN_DISC_COS } from './marsSky'
+import { MARS_WIND } from '../terrain/marsRegolith'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
 import { iceHaloSky } from './sunOpticsNodes'
 import { spaceSunU, atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
@@ -478,6 +480,16 @@ export class AlienSkyMesh extends Mesh {
   readonly mieDirectionalG = uniform(0.8)
   /** What the low sun's glow leans toward, luminance 1 (skyMath.glowTint). */
   readonly glowTint = uniform(new Vector3(1.229, 0.958, 0.737))
+  /** What a low sun's deep sight lines lean toward (planetaryAtmo.duskTint): the glow tint everywhere but Mars. */
+  readonly duskTint = uniform(new Vector3(1.229, 0.958, 0.737))
+  /** The sun disc's edge cosine and the scale of its edge sharpness (marsSky.sunDiscShape): (SUN_DISC_COS, 1) as shipped. */
+  readonly sunDisc = uniform(new Vector2(SUN_DISC_COS, 1))
+  /**
+   * Thin high ice wisps on Mars (sky.marsRealism, marsSky.ts): (amount, streaking, size, the sun's
+   * height for the wisps), and the wind's direction across the sky. Amount 0 draws none.
+   */
+  readonly marsCirrus = uniform(new Vector4(0, 7, 1, 0))
+  readonly marsCirrusWind = uniform(new Vector2(MARS_WIND[0], MARS_WIND[1]))
   /** Precomputed per-frame scattering uniforms shared with skyScatter (avoid per-pixel div/pow5). */
   private readonly invBetaVec = new Vector3(1, 1, 1)
   readonly invBeta = uniform(this.invBetaVec).setGroup(renderGroup).onRenderUpdate(() => {
@@ -802,7 +814,8 @@ export class AlienSkyMesh extends Mesh {
     }))
 
     const buildSkyColorNode = (includeIono: boolean, includeLimbShafts: boolean) => Fn(() => {
-      const sunAngularDiameterCos = float(0.9999566769464484)
+      // The disc's edge: as shipped, or two thirds the size on Mars (marsSky.sunDiscShape).
+      const sunAngularDiameterCos = (this.sunDisc as N).x
 
       const direction = normalize((positionWorld as N).sub(cameraPosition)).toVar() as N
       // Underwater outside Snell's window (medium >= 0.999 and direction.y <= 0.45), transmission is
@@ -842,7 +855,7 @@ export class AlienSkyMesh extends Mesh {
           const scattered = rayPow.mul(atmoU.light.x).toVar() as N
           // A low sun's light leans to the planet's glow tint along deep sight lines (skip on daytime skies where grade == 0).
           If(grade.greaterThan(0.001), () => {
-            const tint = this.glowTint as N
+            const tint = this.duskTint as N
             const warm = mix(vec3(1.0), tint.mul(tint), grade.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
             scattered.mulAssign(warm)
           })
@@ -871,7 +884,7 @@ export class AlienSkyMesh extends Mesh {
 
         // Guard sun-disc radiance math to the tiny solar cone (<0.01% of sky pixels).
         // Above the air the disc has a hard edge (sky.spaceSun, issue 387): with no air to blur it the sun is a cut circle.
-        const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(spaceSunU.mul(190000.0).add(50000.0)), 0.0, 1.0).mul(this.showSunDisc).toVar() as N
+        const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(spaceSunU.mul(190000.0).add(50000.0).mul((this.sunDisc as N).y)), 0.0, 1.0).mul(this.showSunDisc).toVar() as N
         If(sundisc.greaterThan(0.0), () => {
           sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open))
         })
@@ -1292,6 +1305,48 @@ export class AlienSkyMesh extends Mesh {
               texColor.subAssign(Fex.mul(0.004).add(sundiscColor).mul(alpha))
               // Algebraically mix(texColor, mix(texColor, cloudColor, Fex), alpha) == texColor + (cloudColor - texColor) * Fex * alpha.
               texColor.addAssign(cloudColor.sub(texColor).mul(Fex.mul(alpha)))
+            })
+          })
+        })
+
+        // Thin high ice wisps (Mars, sky.marsRealism, marsSky.ts): long fine fibres combed out along the
+        // wind, in sparse patches, never a heap or a deck. Lit by the sun from higher up than the land,
+        // so they hold the low sun after the ground has lost it, and brightest toward it (ice scatters
+        // forward). Uniform guard: nothing is evaluated anywhere else, or with the amount at 0.
+        const cirrus = this.marsCirrus as N
+        If(cirrus.x.greaterThan(0.001).and(skyY.greaterThan(0.0)), () => {
+          const shell = cloudShellNode(direction)
+          const toward = select(atmoOn, shell.dir, direction).toVar() as N
+          const fade = select(atmoOn, shell.fade, smoothstep(0.0, 0.08, direction.y)).toVar() as N
+          If(fade.greaterThan(0.001), () => {
+            const uv = toward.xz.div(max(toward.y, 0.04)).mul(cirrus.z).toVar() as N
+            const wind = this.marsCirrusWind as N
+            const along = dot(uv, wind), across = dot(uv, vec2(wind.y.negate(), wind.x))
+            const drift = time.mul(this.cloudSpeed).mul(300.0)
+            const p = vec2(along.div(cirrus.y).add(drift), across).mul(5.0).toVar() as N
+            // Where there are any: a broad, slowly wandering mask, sparse at the default amount.
+            const patch = smoothstep(float(0.85).sub(cirrus.x.mul(0.55)), 1.05, noise(p.mul(0.35).add(vec2(3.1, 7.7))).mul(0.5).add(0.5)).toVar() as N
+            If(patch.greaterThan(0.001), () => {
+              // Ridged fibres: two scales of thin bright lines, the finer one fainter.
+              const f1 = float(1.0).sub(abs(noise(p.mul(vec2(1.0, 3.0))))).toVar() as N
+              const f2 = float(1.0).sub(abs(noise(p.mul(vec2(2.3, 7.0)).add(vec2(5.2, 1.3))))).toVar() as N
+              const f1s = f1.mul(f1).toVar(), f1q = f1s.mul(f1s).toVar(), f2s = f2.mul(f2).toVar(), f2q = f2s.mul(f2s).toVar()
+              const fibres = f1q.mul(f1s).mul(0.75).add(f2q.mul(f2q).mul(0.45))
+              const alpha = clamp(fibres.mul(patch), 0.0, 1.0).mul(cirrus.x.mul(0.38).add(0.12)).mul(fade).toVar() as N
+              If(alpha.greaterThan(0.002), () => {
+                // The sun as the wisps see it, from their height (cirrus.w, the sun's sine there).
+                const sunHere = cirrus.w as N
+                const sunEHere = max(0.0, float(1.0).sub(exp(float(CUTOFF_ANGLE).sub(acos(clamp(sunHere, -1.0, 1.0))).mul(-1 / STEEPNESS)))).mul(SUN_E_MAX)
+                const rawSun = sunEHere.mul(Fex).mul(0.22 * 0.04).toVar() as N
+                const lean = clamp(float(1.0).sub(sunHere.sub(0.02).mul(1 / 0.43)), 0.0, 1.0).mul(SUN_DESAT).toVar() as N
+                const sunColor = mix(rawSun, (this.glowTint as N).mul(dot(rawSun, vec3(0.2126, 0.7152, 0.0722))), lean)
+                // Ice's forward lobe, bounded: a thin veil is brightest toward the sun.
+                const fd = max(float(1.36).sub(cosTheta.mul(1.2)), 0.05)
+                const invF = inverseSqrt(fd).toVar() as N
+                const forward = invF.mul(invF).mul(invF).mul(0.44).clamp(0.0, 4.0)
+                const wisp = graded.add(night).mul(0.45).add(sunColor.mul(forward.add(0.35)))
+                texColor.addAssign(wisp.sub(texColor).mul(Fex.mul(alpha)))
+              })
             })
           })
         })

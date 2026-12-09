@@ -1,0 +1,143 @@
+/**
+ * Mars Phase 2 (issue 486), the sky behind sky.marsRealism (src/world/sky/marsSky.ts). Each test
+ * names the fault a player would see. Colours are read from the CPU march the shader mirrors.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustWarmth, skyMarsRealism } from '../../shared/previewParams'
+import { curveRadius } from '../../src/world/curve'
+import { PLANETS, applyPlanet } from '../../src/world/planets'
+import { SUN_DISC_COS, createDustOptics, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
+import { atmoMarch, createAtmoState, duskTint, planetarySkyRadiance, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
+import { glowTint, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
+import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
+import { terrainLook } from '../../src/world/terrain/settings'
+
+const R = curveRadius(2048, 0.75), D = Math.PI / 180
+const dir = (el: number, az: number): Vec3 => [Math.cos(el * D) * Math.cos(az * D), Math.sin(el * D), Math.cos(el * D) * Math.sin(az * D)]
+
+/** The sky as Environment sets it up each frame for the planet now applied, sun at `sunEl` degrees, azimuth 0. */
+function skyFor(sunEl: number) {
+  const sky = { ...currentSkyParams(), rayleighColor: [...currentSkyParams().rayleighColor] as RGB }
+  const a = updateAtmoState(createAtmoState(), sky, R, skyAtmoHeight.value, skyAtmoDensity.value, 12)
+  const sun = dir(sunEl, 0)
+  const active = marsSkyActive(terrainLook.value as number, skyMarsRealism.value)
+  marsDustOptics(active, sun[1], { warmth: skyMarsDustWarmth.value, blueNoon: skyMarsBlueNoon.value, blueLow: skyMarsBlueLow.value, tightness: skyMarsBlueTightness.value }, a.dust)
+  return { sky, a, sun, active, at: (d: Vec3) => planetarySkyRadiance(d, sun, 2, a, sky, [0, 0, 0]) }
+}
+/** Chromaticity: the colour with its brightness taken out. */
+const chroma = (c: RGB): RGB => { const s = c[0] + c[1] + c[2] || 1; return [c[0] / s, c[1] / s, c[2] / s] }
+const lum = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+afterEach(() => { params.set('sky.marsRealism', 0); applyPlanet('volcanic', 1) })
+
+describe('only Mars changes', () => {
+  it('every other world, with the setting on, keeps its shipped sky, tints and sun exactly', () => {
+    // The bug: Mars's dust, dusk or small sun leaking onto another planet.
+    params.set('sky.marsRealism', 1)
+    for (const planet of PLANETS) {
+      if (planet.id === 'ares') continue
+      applyPlanet(planet.id, 1)
+      params.set('sky.marsRealism', 1)
+      const s = skyFor(5)
+      expect(s.active).toBe(false)
+      expect(s.a.dust.on).toBe(0)
+      expect(marsSunScale(s.active, 0.66)).toBe(1)
+      const shipped = createAtmoState()
+      updateAtmoState(shipped, s.sky, R, skyAtmoHeight.value, skyAtmoDensity.value, 12)
+      for (const d of [dir(4, 4), dir(10, 90), dir(5, 180), dir(60, 30), dir(-3, 0)]) {
+        expect(planetarySkyRadiance(d, s.sun, 2, s.a, s.sky)).toEqual(planetarySkyRadiance(d, s.sun, 2, shipped, s.sky))
+      }
+      expect(duskTint(s.sky)).toEqual(glowTint(s.sky))
+    }
+  })
+  it('Mars with the setting off keeps its shipped sky', () => {
+    applyPlanet('ares', 1)
+    params.set('sky.marsRealism', 0)
+    const s = skyFor(5)
+    expect(s.active).toBe(false)
+    expect(s.a.dust.on).toBe(0)
+    expect(duskTint(s.sky)).toEqual(glowTint(s.sky))
+  })
+})
+
+describe('the Martian sky', () => {
+  const mars = () => { applyPlanet('ares', 1); params.set('sky.marsRealism', 1) }
+  it('is butterscotch by day, warmest and brightest low down, darker overhead, and not blue round a high sun', () => {
+    // The bugs: a blue or grey day sky, a bright zenith, a blue sun at noon.
+    mars()
+    const s = skyFor(60)
+    expect(s.active).toBe(true)
+    for (const d of [dir(5, 90), dir(5, 180), dir(1, 120)]) {
+      const c = s.at(d)
+      expect(c[0]).toBeGreaterThan(c[1]); expect(c[1]).toBeGreaterThan(c[2])
+    }
+    expect(lum(s.at(dir(3, 90)))).toBeGreaterThan(lum(s.at(dir(89, 0))))
+    const nearSun = s.at(dir(64, 4))
+    expect(nearSun[0]).toBeGreaterThan(nearSun[2])
+  })
+  it('turns blue round a low sun while the sky away from it stays warm: the reverse of an Earth sunset', () => {
+    mars()
+    for (const el of [8, 2]) {
+      const s = skyFor(el)
+      const toward = s.at(dir(el + 4, 4)), away = s.at(dir(5, 90)), behind = s.at(dir(5, 180))
+      expect(toward[2]).toBeGreaterThan(toward[0])
+      expect(away[0]).toBeGreaterThan(away[2]); expect(behind[0]).toBeGreaterThan(behind[2])
+      // Brightest toward the sun.
+      expect(lum(toward)).toBeGreaterThan(lum(away))
+    }
+  })
+  it('changes colour continuously as the sun goes down: no hue pop at any sun height', () => {
+    // The bug: a jump in the glow's colour between one moment of the sunset and the next.
+    mars()
+    const views: [number, number][] = [[4, 4], [3, 15], [5, 90], [5, 180], [60, 0]]
+    let worst = 0
+    let last: RGB[] | null = null
+    for (let el = 70; el >= -6; el -= 0.25) {
+      const s = skyFor(el)
+      const now = views.map(([e, az]) => chroma(s.at(dir(Math.max(el, 0) + e, az))))
+      if (last) for (let i = 0; i < now.length; i++) worst = Math.max(worst, ...now[i].map((v, k) => Math.abs(v - last![i][k])))
+      last = now
+    }
+    // A quarter of a degree of sun moves no view's colour by more than a few hundredths of its chromaticity
+    // (about 0.03 measured on 10 December 2026; a pop moves it by a tenth or more).
+    expect(worst).toBeLessThan(0.06)
+  })
+  it('draws the sun two thirds the size, its soft edge shrunk with it, and exactly as shipped at full size', () => {
+    // The bug: a sun of the wrong size on Mars, or a changed sun anywhere else.
+    expect(sunDiscShape(1)).toEqual([SUN_DISC_COS, 1])
+    const [cos, edge] = sunDiscShape(0.66)
+    expect(Math.acos(cos) / Math.acos(SUN_DISC_COS)).toBeCloseTo(0.66, 6)
+    // The edge's width in angle stays the same share of the radius: in cosine it scales by the square.
+    expect(edge).toBeCloseTo(1 / (0.66 * 0.66), 9)
+    expect(marsSunScale(true, 0.66)).toBe(0.66)
+    expect(marsSunScale(false, 0.66)).toBe(1)
+  })
+  it('leaves the planet the same size from orbit: the dust does not move its limb', () => {
+    // The bug: the planet's disc growing or shrinking against the stars when the setting changes.
+    mars()
+    for (const y of [3000, 20_000]) {
+      const on = skyFor(20), off = createAtmoState()
+      updateAtmoState(off, on.sky, R, skyAtmoHeight.value, skyAtmoDensity.value, 12)
+      for (let e = -90; e <= 0; e += 0.25) {
+        expect(atmoMarch(dir(e, 30), on.sun, y, on.a).ground).toBe(atmoMarch(dir(e, 30), on.sun, y, off).ground)
+      }
+    }
+  })
+  it('never produces a non-finite or negative sky at any sun height or tuning extreme', () => {
+    mars()
+    for (const [w, n, l, t] of [[0, 0, 0, 0.5], [1.5, 2, 4, 0.99], [1, 0.12, 1, 0.93]]) {
+      params.set('sky.marsDustWarmth', w); params.set('sky.marsBlueNoon', n); params.set('sky.marsBlueLow', l); params.set('sky.marsBlueTightness', t)
+      for (const el of [80, 20, 2, -2, -10]) {
+        const s = skyFor(el)
+        for (const d of [dir(el + 1, 0.5), dir(10, 90), dir(-5, 180), dir(89, 0)]) for (const v of s.at(d)) { expect(Number.isFinite(v)).toBe(true); expect(v).toBeGreaterThanOrEqual(0) }
+      }
+    }
+    for (const id of ['sky.marsDustWarmth', 'sky.marsBlueNoon', 'sky.marsBlueLow', 'sky.marsBlueTightness']) params.set(id, params.get(id)!.def.default as never)
+  })
+})
+
+it('marsDustOptics is off and neutral when inactive', () => {
+  const d = marsDustOptics(false, 0.1, { warmth: 1, blueNoon: 1, blueLow: 1, tightness: 0.9 })
+  expect(d.on).toBe(0); expect(d.broad).toEqual([1, 1, 1]); expect(d.forward).toEqual([0, 0, 0]); expect(d.ext).toEqual([1, 1, 1])
+})

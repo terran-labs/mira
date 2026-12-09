@@ -13,6 +13,9 @@
 import { defineParam } from '../../../shared/params'
 import { atmosphereValue } from '../weather/params'
 import type { SkyParams } from './skyMath'
+import { MARS_DUSK_TINT, marsSkyActive } from './marsSky'
+import { terrainLook } from '../terrain/settings'
+import { skyMarsDusk, skyMarsRealism } from '../../../shared/previewParams'
 
 const w = 'world' as const
 
@@ -123,5 +126,13 @@ export function currentSkyParams(): SkyParams {
   _sky.nightBrightness = skyNightBrightness.value
   _sky.atmosphere = Math.max(0, atmosphereValue())
   _sky.blueSunset = skyBlueSunset.value
+  // The Martian dusk (sky.marsRealism, marsSky.ts): on Mars only, else absent and every tint is as shipped.
+  if (marsSkyActive(terrainLook.value as number, skyMarsRealism.value)) {
+    _sky.duskShare = skyMarsDusk.value
+    _sky.duskTint = MARS_DUSK_TINT
+  } else {
+    _sky.duskShare = 0
+    _sky.duskTint = undefined
+  }
   return _sky
 }
