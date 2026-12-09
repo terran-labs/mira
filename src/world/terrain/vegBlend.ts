@@ -195,6 +195,9 @@ const INV_PUDDLE_CELL = 1 / PUDDLE_CELL
 const PUDDLE_SPAN = PUDDLE_N * PUDDLE_CELL
 const INV_PUDDLE_SPAN = 1 / PUDDLE_SPAN
 const PUDDLE_MASK = PUDDLE_N - 1
+/** Texels a side of the squares the map is sent to the GPU in, once it is on a WebGPU device (`upload`). */
+const PUDDLE_TILE = 32
+const PUDDLE_TILES = PUDDLE_N / PUDDLE_TILE
 /** Plants within this many metres of the map's centre are drawn into it. */
 export const PUDDLE_REACH = 14
 const PUDDLE_REACH_SQ = PUDDLE_REACH * PUDDLE_REACH
@@ -214,6 +217,14 @@ for (let i = 0; i <= PUDDLE_LUT_STEPS; i++) {
 // and is read by every groundcover and terrain mesh, each of which re-uploaded its own copy per pass.
 const puddleU = uniform(new THREE.Vector3(0, 1e9, 1e9)).setGroup(renderGroup)
 
+/** What `PuddleField.upload` needs of a renderer's backend: three's WebGPU backend (others are skipped). */
+interface PuddleBackend {
+  isWebGPUBackend?: boolean
+  device?: { queue: { writeTexture(dest: GPUTexelCopyTextureInfo, data: BufferSource, layout: GPUTexelCopyBufferLayout, size: GPUExtent3DDict): void } }
+  has?(object: object): boolean
+  get?(object: object): { texture?: GPUTexture }
+}
+
 /**
  * A map of the shade plants leave on the ground round the camera, one byte a texel. It is
  * indexed by world position and repeats, so nothing is shifted when the camera moves: the
@@ -228,6 +239,23 @@ export class PuddleField {
   private cz = 1e9
   /** Whether the last pass drew anything, so an empty map is cleared and uploaded once, not every pass. */
   private drew = true
+  /**
+   * What the GPU holds, once `upload` writes the map itself (WebGPU, with the texture made). A pass
+   * redraws the whole map, but driving changes about 2% of it (plants coming into reach and going
+   * out of it): only the squares that differ from this copy are written, not the 64 KB map.
+   */
+  private readonly sent = new Uint8Array(PUDDLE_N * PUDDLE_N)
+  private rowWrites = false
+  /** A pass ended since the last `upload` (the squares to write are found then). */
+  private unsent = false
+  private readonly dirty = new Uint8Array(PUDDLE_TILES)
+  private readonly scratch: Uint8Array<ArrayBuffer> = new Uint8Array(PUDDLE_N * PUDDLE_TILE)
+  private readonly data32 = new Uint32Array(this.data.buffer)
+  private readonly sent32 = new Uint32Array(this.sent.buffer)
+  private readonly scratch32 = new Uint32Array(this.scratch.buffer)
+  private readonly dest = { texture: null as unknown as GPUTexture, origin: { x: 0, y: 0 } }
+  private readonly layout = { offset: 0, bytesPerRow: PUDDLE_TILE }
+  private readonly size = { width: PUDDLE_TILE, height: PUDDLE_TILE }
 
   constructor() {
     const t = this.texture
@@ -282,9 +310,74 @@ export class PuddleField {
 
   /** Finish the pass: upload if the map changed, and point the shaders at its centre. */
   end(): void {
-    if (this.pending || this.drew) this.texture.needsUpdate = true
+    if (this.pending || this.drew) {
+      // On WebGPU `upload` sends what changed at the next render; otherwise three sends the map.
+      if (this.rowWrites) this.unsent = true
+      else this.texture.needsUpdate = true
+    }
     this.drew = this.pending
     puddleU.value.y = this.cx; puddleU.value.z = this.cz
+  }
+
+  /**
+   * Hand each run of changed squares in a row of squares to `write` (first square across, square
+   * row, squares across) with the texels packed tightly in `packed` (row after row, `across *
+   * PUDDLE_TILE` bytes each), and count them as sent. Squares that equal what was sent are skipped.
+   */
+  takeChangedSquares(write: (tileX: number, tileY: number, across: number, packed: Uint8Array<ArrayBuffer>) => void): void {
+    // Compared and copied four texels at a time: a square's row is eight words.
+    const data = this.data32, sent = this.sent32, packed32 = this.scratch32, dirty = this.dirty
+    const T = PUDDLE_TILE, W = PUDDLE_TILE >> 2, ROW = PUDDLE_N >> 2
+    for (let ty = 0; ty < PUDDLE_TILES; ty++) {
+      const top = ty * T * ROW
+      dirty.fill(0)
+      let any = false
+      for (let tx = 0; tx < PUDDLE_TILES; tx++) {
+        scan: for (let y = 0, row = top + tx * W; y < T; y++, row += ROW) {
+          for (let k = row, end = row + W; k < end; k++) if (data[k] !== sent[k]) { dirty[tx] = 1; any = true; break scan }
+        }
+      }
+      if (!any) continue
+      for (let tx = 0; tx < PUDDLE_TILES;) {
+        if (!dirty[tx]) { tx++; continue }
+        let across = 1
+        while (tx + across < PUDDLE_TILES && dirty[tx + across]) across++
+        const words = across * W
+        for (let y = 0, from = top + tx * W, to = 0; y < T; y++, from += ROW) {
+          for (let k = 0; k < words; k++, to++) { const v = data[from + k]; packed32[to] = v; sent[from + k] = v }
+        }
+        write(tx, ty, across, this.scratch.subarray(0, words * 4 * T))
+        tx += across
+      }
+    }
+  }
+
+  /**
+   * Send the last pass to the GPU, at render time (`puddleU`'s render update, before the frame's
+   * draws bind the map). On WebGPU with the texture made, the changed squares are written into
+   * it directly; elsewhere `end` has flagged the whole map for three, as before.
+   */
+  upload(renderer: { backend?: unknown }): void {
+    const backend = renderer.backend as PuddleBackend | undefined
+    if (!backend?.isWebGPUBackend || !backend.device || !backend.has?.(this.texture)) return
+    const gpu = backend.get?.(this.texture)?.texture
+    if (!gpu) return
+    if (!this.rowWrites) {
+      // Until now three has sent the whole map (this frame's flag included): that is what it holds.
+      this.rowWrites = true
+      this.sent.set(this.data)
+      return
+    }
+    if (!this.unsent) return
+    this.unsent = false
+    const queue = backend.device.queue, dest = this.dest, layout = this.layout, size = this.size
+    dest.texture = gpu
+    this.takeChangedSquares((tx, ty, across, packed) => {
+      dest.origin.x = tx * PUDDLE_TILE; dest.origin.y = ty * PUDDLE_TILE
+      layout.bytesPerRow = across * PUDDLE_TILE
+      size.width = across * PUDDLE_TILE
+      queue.writeTexture(dest, packed, layout, size)
+    })
   }
 
   /** How deep the shade is from now on: 0 switches every reader off. */
@@ -305,6 +398,9 @@ export function puddleDepth(): number { return puddleU.value.x }
 
 /** One map for the module, like the cover's track map: only one ground cover is drawn at a time. */
 export const puddles = new PuddleField()
+// Every terrain and ground cover draw reads this uniform: its render update sends the map's
+// changed squares before the draws bind it (PuddleField.upload). The value is set by `end`.
+puddleU.onRenderUpdate(({ renderer }) => { if (renderer) puddles.upload(renderer) })
 
 const puddleShadeFn = Fn(([px, pz]: [N, N]) => {
   const out = float(0).toVar()
