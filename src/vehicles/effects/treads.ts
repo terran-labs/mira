@@ -30,6 +30,15 @@ export interface TreadStyle extends Tone {
   width:number
   /** Seconds before the mark has faded, before the lifetime setting scales it. */
   life:number
+  /**
+   * 0 (unset) the mark darkens the ground evenly by its contrast, as every mark did before
+   * issue 511. 1 it darkens each channel by its own ratio (a cool cast darkens red and green
+   * more than blue), shadows the rut's inner wall at a low sun, sharpens fresh and softens with
+   * age, and keeps the tread pattern unbroken. Never brighter than the ground either way.
+   */
+  tint?:number
+  /** How much wider a heavier tyre's rut is: 0 (unset) none; the share added at twice a buggy tyre's load or more. */
+  sink?:number
 }
 
 export const TREADS:Readonly<Record<SurfaceKind,TreadStyle>>={
@@ -58,13 +67,44 @@ export const TREADS:Readonly<Record<SurfaceKind,TreadStyle>>={
   track:{shade:.42,sat:.8,frost:0,roll:.18,slip:.45,tread:.4,width:1,life:50},
 }
 
+/**
+ * Pressed snow (issue 511, the beta preview `gfx.tyreMarks.pressedSnow`): a tyre packs snow into
+ * a rut a little darker and bluer than fresh snow in the sun, with the tread printed unbroken
+ * along it and an undarkened rim of pushed-up snow either side. A heavier tyre sinks wider.
+ * TREADS.snow is the look as shipped, kept while the preview is off.
+ */
+export const PRESSED_SNOW:TreadStyle={shade:.86,sat:.6,frost:0,cool:.75,roll:.72,slip:.85,tread:.55,width:1.1,life:120,tint:1,sink:.35}
+
 /** Used where a terrain cannot say what it is made of (stand-in terrains in tests and demos). */
 export const DEFAULT_TREAD:TreadStyle=TREADS.dust
 
-/** Resolve tread style, applying calibrated compacted iron-oxide regolith tracks on Mars (#486). */
-export function treadStyleFor(look:number,kind:SurfaceKind,marsRealism=false):TreadStyle {
+/** Resolve tread style, applying calibrated compacted iron-oxide regolith tracks on Mars (#486), and pressed snow ruts in preview (#511). */
+export function treadStyleFor(look:number,kind:SurfaceKind,marsRealism=false,pressedSnow=false):TreadStyle {
   if(marsRealism&&look===LOOK_MARS&&(kind==='dust'||kind==='track'))return MARS_WHEEL.tread
+  if(pressedSnow&&kind==='snow')return PRESSED_SNOW
   return TREADS[kind]
+}
+
+/** markRatio's cache variant for a style: 1 Mars regolith, 2 pressed snow, 0 every other. */
+export function markVariant(style:TreadStyle):number {
+  return style===MARS_WHEEL.tread?1:style===PRESSED_SNOW?2:0
+}
+
+/** A buggy tyre's load, kg: its mass over its four wheels. */
+export const REF_TYRE_LOAD=7.5
+
+/**
+ * Width of the mark one tyre lays, metres, from its real width and the mass it carries: the
+ * style's spread, widened on ground that gives (`sink`) by up to that share as the load per tyre
+ * climbs to twice a buggy's. Any wheel count: the load is the vehicle's mass over its tyres.
+ */
+export function rutWidth(style:TreadStyle,tyreWidth:number,load:number):number {
+  const w=Number.isFinite(tyreWidth)&&tyreWidth>0?tyreWidth:1
+  const sink=style.sink??0
+  if(!sink)return style.width*w
+  const l=Number.isFinite(load)&&load>0?load:REF_TYRE_LOAD
+  const extra=Math.min(1,Math.max(0,Math.sqrt(l/REF_TYRE_LOAD)-1))
+  return style.width*w*(1+sink*extra)
 }
 
 /** Resolve dust plume style, applying billowing low-gravity Martian iron-oxide dust on Mars (#486). */
@@ -144,6 +184,8 @@ export interface WheelMark {
   tread:number
   /** 0 on land and at the waterline, 1 on a bed under SEABED.depth of water or more. */
   seabed:number
+  /** The style's `tint`, 0 unset: how the shader applies the ratio (RibbonBatch). */
+  tint:number
   /** Wet ground at a shore, as before: within SHORE.reach of the waterline, never rock. */
   wet:boolean
 }
@@ -172,8 +214,9 @@ export function wheelMark(style:TreadStyle,kind:SurfaceKind,water:number,slide:n
   const wet=kind!=='rock'&&water>-SHORE.reach
   const bed=seabedShare(water)
   const baseAlpha=style.roll+(style.slip-style.roll)*slide
-  const dryDim=(wet?SHORE.dim:1)*(style.frost?1:1-.3*slide)
-  out.wet=wet;out.seabed=bed
+  // A sliding wheel churns soil darker; frost stays pale and churned snow stays snow.
+  const dryDim=(wet?SHORE.dim:1)*(style.frost||style.tint?1:1-.3*slide)
+  out.wet=wet;out.seabed=bed;out.tint=style.tint??0
   if(bed===0){
     out.alpha=baseAlpha*(wet?SHORE.alpha:1)
     out.dim=dryDim
@@ -184,7 +227,7 @@ export function wheelMark(style:TreadStyle,kind:SurfaceKind,water:number,slide:n
     return out
   }
   const wetAlpha=wet?SHORE.alpha:1
-  const bedDim=style.frost?1:1-SEABED.slide*slide
+  const bedDim=style.frost||style.tint?1:1-SEABED.slide*slide
   out.alpha=baseAlpha*(wetAlpha+(SEABED.alpha-wetAlpha)*bed)
   // A sliding or braking wheel churns the ground darker still; frost stays pale.
   out.dim=dryDim+(bedDim-dryDim)*bed

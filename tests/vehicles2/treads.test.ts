@@ -166,7 +166,7 @@ describe('tyre marks and dust by surface',()=>{
   r.dispose()
  })
  it('lays a lighter, wider, shorter lived mark on a bed under water than on the same ground dry or at the shore',()=>{
-  const m=():WheelMark=>({alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,wet:false})
+  const m=():WheelMark=>({alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,tint:0,wet:false})
   // Darkening of the ground at the middle of the mark, as a share of its luminance.
   const dark=(look:number,kind:typeof SURFACE_KINDS[number],w:WheelMark)=>{const g=groundColour(look,kind),r=markRatio(look,kind,TREADS[kind]);return w.alpha*(1-luminance(r.map((c,i)=>markChannel(c,w)*g[i]))/luminance(g))}
   for(let look=0;look<LOOK_COUNT;look++)for(const kind of ['sand','mud','dust'] as const)for(const slide of [0,1]){

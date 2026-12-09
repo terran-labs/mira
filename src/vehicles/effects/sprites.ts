@@ -41,7 +41,25 @@ export type Sprite = (p: N, seed: N, age: N, octaves: number, life?: N, pLen?: N
  * Pattern over a ribbon quad, multiplied into its alpha: `u` 0 to 1 across the mark, `v` 0 to 1
  * along the quad, `tread` the per-quad surface response (0 a scuff, 1 a deep print).
  */
-export type MarkAlpha = (u: N, v: N, tread: N, viewDist?: N) => N
+/** `tint` (treads.ts TreadStyle.tint, 0 or unset as shipped) keeps the print unbroken: see `markBreakup`. */
+export type MarkAlpha = (u: N, v: N, tread: N, viewDist?: N, tint?: N) => N
+
+/** Depth of the tread ribs and of the lug blocks at a tread of 1, and the world-anchored patchiness of a scuff (tread 0) and a print (tread 1). */
+export const RIB_DEPTH = .16, LUG_DEPTH = .25, PATCH_SCUFF = .4, PATCH_PRINT = .12
+/** Share of the patchiness a mark that tints keeps (issue 511): a pressed rut reads as one continuous print, not specks. */
+export const TINT_PATCH_KEEP = .2
+
+/**
+ * How much a mark's pattern can vary, close up, for a tread depth and a tint (0 to 1): the rib
+ * and lug modulation depths, and the amplitude of the world-anchored patchiness. The pattern at a
+ * point is (1 - rib + rib x ribWave) x (1 - lug + lug x chevron) x patch, where patch is
+ * noise (about -1 to 1) times `patch` plus 1 - patch / 2, so about [1 - 1.5 patch, 1 + 0.5 patch]
+ * (capped at 1.1). The shader below uses the same numbers.
+ */
+export function markBreakup(tread: number, tint = 0): { rib: number; lug: number; patch: number } {
+  const t = Math.min(1, Math.max(0, tread)), k = Math.min(1, Math.max(0, tint))
+  return { rib: t * RIB_DEPTH, lug: t * LUG_DEPTH, patch: (PATCH_SCUFF + (PATCH_PRINT - PATCH_SCUFF) * t) * (1 - (1 - TINT_PATCH_KEEP) * k) }
+}
 
 /**
  * Soft, irregular dust puff. The old dust.png peaked at alpha .29 with a lumpy edge.
@@ -158,7 +176,7 @@ export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
  * finer than a few pixels, so far marks are a soft smear with no shimmer or moire. The soft
  * edges and ends are `markEnvelope`, applied by the ribbon.
  */
-export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
+export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode, tintNode) => {
   // The pattern gives way to a plain smear from 8 to 30 m away; reuse caller's view-distance varying when provided.
   const viewDist = distNode ?? positionView.length().toVarying('vMarkDist')
   const near = Fn(() => {
@@ -180,7 +198,7 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
       If(fwU.lessThan(0.35), () => {
         const ribFade = float(1).toVar()
         If(fwU.greaterThan(0.12), () => { ribFade.assign(invHermite(fwU, 0.12, 1 / 0.23)) })
-        const ribDepth = d.mul(.16).mul(ribFade).toVar()
+        const ribDepth = d.mul(RIB_DEPTH).mul(ribFade).toVar()
         If(ribDepth.greaterThan(0.001), () => {
           const wave = fract(u.mul(ribs)).sub(.5).abs().mul(2).toVar()
           const wh = float(0).toVar()
@@ -196,7 +214,7 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
       If(fwV.lessThan(0.35), () => {
         const lugFade = float(1).toVar()
         If(fwV.greaterThan(0.12), () => { lugFade.assign(invHermite(fwV, 0.12, 1 / 0.23)) })
-        const lugDepth = d.mul(.25).mul(lugFade).toVar()
+        const lugDepth = d.mul(LUG_DEPTH).mul(lugFade).toVar()
         If(lugDepth.greaterThan(0.001), () => {
           const chevron = fract(v.mul(lugs).add(u.sub(.5).abs().mul(1.4))).toVar()
           // Rise [0, 0.14] and fall [0.62, 0.78] never overlap; skip both Hermites on flat lug top [0.14, 0.62] and gap >= 0.78.
@@ -218,7 +236,8 @@ export const tyreMarkAlpha: MarkAlpha = (u, v, tread, distNode) => {
   const patch = Fn(() => {
     const p = float(1).toVar()
     If(viewDist.lessThan(70), () => {
-      const amount = mix(float(.4), float(.12), tread).toVar()
+      const amount = mix(float(PATCH_SCUFF), float(PATCH_PRINT), tread).toVar()
+      if (tintNode) amount.mulAssign(float(1).sub(tintNode.mul(1 - TINT_PATCH_KEEP)))
       p.assign(fastNoise3(vec3(positionWorld.xz.mul(1.4), 0)).mul(amount).add(float(1).sub(amount.mul(.5))).clamp(0, 1.1))
     })
     return p

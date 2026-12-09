@@ -1,7 +1,7 @@
 import {applyCurve} from '../../world/curve'
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,attribute,cameraPosition,cross,float,inverseSqrt,max,positionLocal,positionView,positionWorld,renderGroup,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,attribute,cameraPosition,cross,dFdx,dFdy,float,inverseSqrt,max,mrt,positionLocal,positionView,positionWorld,renderGroup,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
 import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
@@ -10,8 +10,29 @@ import {markRange} from '../../fx/updateRanges'
 
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
-/** A vertex's streamed floats, side by side: position, fxAge (born, life, alpha), fxColor (rgb, tread), fxRun, then fxSide for a facing trail. */
-const POS=0,AGE=3,COLOR=6,RUN=10,SIDE=12
+/** A vertex's streamed floats, side by side: position, fxAge (born, life, alpha), fxColor (rgb, tread), fxRun (start, end, and for a tyre mark its tint), then fxSide for a facing trail. */
+const POS=0,AGE=3,COLOR=6,RUN=10,TINT=12,SIDE=12
+
+type SkyLike = T.Object3D & { sunDirection?: { value: T.Vector3 } }
+const skies = new WeakMap<T.Scene, SkyLike | null>()
+/** The scene's sky (the child that carries the sun's direction), cached per scene. */
+function sceneSky(scene: T.Scene): SkyLike | null {
+  let sky = skies.get(scene)
+  if (sky && sky.parent === scene) return sky
+  sky = null
+  for (const child of scene.children) if ('sunDirection' in child) { sky = child as SkyLike; break }
+  skies.set(scene, sky)
+  return sky
+}
+/** A mark's velocity output where the pass has one: zero through the material blend leaves the ground's velocity as it was. */
+const KEEP_VELOCITY=mrt({velocity:vec4(0,0,0,1)}).setBlendMode('velocity',new T.BlendMode(T.MaterialBlending))
+
+/** 0 with the sun high or below the horizon, 1 low (under about 15 degrees), eased between: when a rut wall casts shade across its floor. */
+export function lowSunShare(sunY: number): number {
+  if (!(sunY > 0)) return 0
+  const rise = Math.min(1, sunY / .05), high = Math.min(1, Math.max(0, (sunY - .26) / (.64 - .26)))
+  return rise * rise * (3 - 2 * rise) * (1 - high * high * (3 - 2 * high))
+}
 
 const hermite=(x:any,lo:number,invSpan:number|T.Node<'float'>):T.Node<'float'>=>{
   const s=(lo===0?x:x.sub(lo)).mul(invSpan).clamp(0,1).toVar()
@@ -57,6 +78,11 @@ export class RibbonBatch {
   private readonly invFadeIn=uniform(1/.35).setGroup(renderGroup).onRenderUpdate(()=>1/Math.max(this.fadeIn.value,1e-3))
   /** Tyre marks: strength of the lighter shoulder relative to the trough (markParams.ts). */
   readonly shoulder=uniform(1)
+  /** Tyre marks that tint: darkening of the shade a rut's sunward wall casts at a low sun (markParams.ts). */
+  readonly wallShade=uniform(.14)
+  /** The sun's direction and how low it is (lowSunShare), from the scene's sky each frame. */
+  private readonly sun=uniform(new T.Vector3(0,1,0)).setGroup(renderGroup).onRenderUpdate((frame,self)=>{const sky=frame.scene?sceneSky(frame.scene as T.Scene):null;const v=(self as unknown as {value:T.Vector3}).value;if(sky?.sunDirection)v.copy(sky.sunDirection.value);return v})
+  private readonly lowSun=uniform(0).setGroup(renderGroup).onRenderUpdate(frame=>{const sky=frame.scene?sceneSky(frame.scene as T.Scene):null;return sky?.sunDirection?lowSunShare(sky.sunDirection.value.y):0})
   private cursor=0
   private count=0
   private live=0
@@ -71,6 +97,8 @@ export class RibbonBatch {
   /** Floats per vertex: 12, or 16 for a facing trail, whose vertices also carry their direction along the trail and signed half width. */
   private readonly stride:number
   private readonly facing:boolean
+  /** Tyre marks carry a tint per vertex (fxRun.z). */
+  private readonly marked:boolean
   private readonly keepLive:boolean
   private readonly detachHalf: () => void
   /** Quads still visible. */
@@ -89,15 +117,18 @@ export class RibbonBatch {
     }
     this.expiry=new Float64Array(capacity);this.serials=new Float64Array(capacity)
     // Streamed, to avoid a full upload on every render pass. A run starts open at both ends.
-    this.facing=!!o.facing
-    const S=this.stride=this.facing?16:12,v=new Float32Array(capacity*4*S)
+    this.facing=!!o.facing;this.marked=!!mark
+    if(this.facing&&this.marked)throw new Error('RibbonBatch: a tyre mark batch cannot face the camera')
+    const S=this.stride=this.facing?16:this.marked?13:12,v=new Float32Array(capacity*4*S)
     for(let k=RUN;k<v.length;k+=S){v[k]=OPEN_END;v[k+1]=OPEN_END}
     this.vertices=new T.InterleavedBuffer(v,S).setUsage(T.StreamDrawUsage)
     const at=(size:number,offset:number)=>new T.InterleavedBufferAttribute(this.vertices,size,offset)
     g.setAttribute('position',at(3,POS));g.setAttribute('uv',new T.BufferAttribute(uvs,2));g.setAttribute('fxAge',at(3,AGE));g.setAttribute('fxColor',at(4,COLOR));g.setIndex(new T.BufferAttribute(indices,1));g.setDrawRange(0,0)
-    if(mark)g.setAttribute('fxRun',at(2,RUN))
+    if(mark)g.setAttribute('fxRun',at(3,RUN))
     if(this.facing)g.setAttribute('fxSide',at(4,SIDE))
-    // Marks attenuate destination RGB and preserve its alpha on both canvas and HDR targets.
+    // Marks attenuate destination RGB, each channel by its own share, and preserve its alpha on
+    // both canvas and HDR targets: out = dst x (1 - src.rgb), so no part of a print is ever
+    // brighter than the ground (owner, #426).
     const d=attribute('fxAge','vec3'),age=this.clock.sub(d.x).div(d.y)
     // rgb, and in w how deep a print the ground takes (tyre marks only; see treads.ts).
     const tint=attribute('fxColor','vec4')
@@ -106,11 +137,20 @@ export class RibbonBatch {
     const makeMaterial = () => {
       const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if(mark){
-        // On shared-blend MRTs, velocity has alpha one and must pass through in full.
-        m.blendEquation=T.AddEquation;m.blendSrc=T.SrcAlphaFactor;m.blendDst=T.OneMinusSrcAlphaFactor
+        m.blendEquation=T.AddEquation;m.blendSrc=T.ZeroFactor;m.blendDst=T.OneMinusSrcColorFactor
         m.blendEquationAlpha=T.AddEquation;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor
+        // Velocity keeps the ground's own: where the pass writes velocity, the mark writes zero
+        // through the material blend, which leaves dst x (1 - 0) on per-target blending and on
+        // shared-blend MRTs alike. Chosen when the material is built for a pass, from the pass's
+        // own MRT, as three's NodeMaterial.setup reads it; a pass with no velocity gets none.
+        const build=m.setup.bind(m)
+        m.setup=(builder:T.NodeBuilder)=>{
+          const pass=(builder.renderer as unknown as {getMRT():{has(name:string):boolean}|null}).getMRT()
+          m.mrtNode=pass?.has('velocity')?KEEP_VELOCITY:null
+          return build(builder)
+        }
         m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-4
-        const r=attribute('fxRun','vec2')
+        const r=attribute('fxRun','vec3'),tintMode=r.z
         // Evaluate quad view distance and far fade in the vertex stage to skip per-fragment sqrt and smoothstep.
         const vRibbonDistFar=Fn(()=>{
           const d2=positionView.dot(positionView).toVar()
@@ -134,7 +174,8 @@ export class RibbonBatch {
         // Pass `seen` as an explicit Fn parameter so node graph traversals inspect waterSightNodes
         // while wrong water-half and >160 m faded quads still skip tread pattern, markAlong/Across/Shoulder.
         m.colorNode=Fn(([s]:[any])=>{
-          const coverage=float(0).toVar()
+          // Per channel share of the ground's light taken away, 0 to 1.
+          const take=vec3(0).toVar()
           If(s.greaterThan(0.001),()=>{
             const arrive=this.clock.sub(d.x).mul(this.invFadeIn).clamp(0,1)
             const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
@@ -142,8 +183,11 @@ export class RibbonBatch {
             // Skip tread pattern, shoulder rim, and across math on faded-out mark ends.
             If(body.greaterThan(0.001),()=>{
               const u=uv().toVar()
+              // A mark that tints is crisp when fresh and softens as it ages (issue 511).
+              const soft=tintMode.greaterThan(0).select(tintMode.mix(this.softness,age.clamp(0,1).mix(this.softness.mul(.55),this.softness.mul(1.25).min(.5))),this.softness).toVar()
               const filtered=float(.7).toVar()
               const rim=float(0).toVar()
+              const wall=float(0).toVar()
               // Beyond 70 m the tread pattern blends fully to 0.7 and the displaced rim is gone.
               // Within 20 m (~60% of visible tracks), fade70 == 0: skip Hermite and blend mix.
               If(viewDist.lessThan(70),()=>{
@@ -151,19 +195,34 @@ export class RibbonBatch {
                 If(viewDist.greaterThan(20),()=>{
                   fade70.assign(hermite(viewDist,20,0.02))
                 })
-                const pattern=mark(u.x,u.y,tint.w,viewDist)
+                const pattern=mark(u.x,u.y,tint.w,viewDist,tintMode)
                 filtered.assign(fade70.greaterThan(0).select(fade70.mix(pattern,float(.7)),pattern))
-                rim.assign(body.mul(markShoulder(nodeOps,u.x,this.softness)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
+                rim.assign(body.mul(markShoulder(nodeOps,u.x,soft)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
+                // At a low sun the rut's sunward wall shades a thin band of its floor (marks that
+                // tint only). Which side is sunward: the world direction of increasing u, from
+                // screen derivatives (dP/du up to a positive scale, signed by the uv Jacobian).
+                If(tintMode.mul(this.lowSun).mul(this.wallShade).greaterThan(0.001),()=>{
+                  const px=dFdx(positionWorld),py=dFdy(positionWorld),ux=dFdx(u.x),uy=dFdy(u.x),vx=dFdx(u.y),vy=dFdy(u.y)
+                  const toward=px.mul(vy).sub(py.mul(vx)).xz.dot(this.sun.xz).mul(ux.mul(vy).sub(uy.mul(vx)))
+                  const x=toward.greaterThan(0).select(float(1).sub(u.x),u.x)
+                  const band=smoothstep(soft.mul(.45),soft.mul(.8),x).mul(float(1).sub(smoothstep(soft.mul(.95),soft.mul(1.5),x)))
+                  wall.assign(body.mul(band).mul(this.wallShade).mul(this.lowSun).mul(tintMode).mul(float(1).sub(fade70)).mul(s))
+                })
               })
-              const amount=body.mul(markAcross(nodeOps,u.x,this.softness)).mul(filtered).clamp(0,1).mul(s)
-              // Keep surface contrast, including pale frost, as a shade of the receiving pixel.
+              const amount=body.mul(markAcross(nodeOps,u.x,soft)).mul(filtered).clamp(0,1).mul(s)
+              // As shipped (tint 0): an even shade of the receiving pixel by the tone's contrast,
+              // pale frost included; the rim reduces that darkening.
               const contrast=tint.xyz.sub(1).abs().dot(vec3(.2126,.7152,.0722)).clamp(0,1)
-              coverage.assign(amount.sub(rim).max(0).mul(contrast).clamp(0,1))
+              const even=amount.sub(rim).max(0).mul(contrast).clamp(0,1)
+              // Tinting: each channel darkened by its own ratio, so a cool cast reads blue grey;
+              // a ratio above 1 takes nothing. The rim stays undarkened snow; the wall adds shade.
+              const own=vec3(1).sub(tint.xyz).max(0).mul(amount.sub(rim).max(0)).add(wall).clamp(0,1)
+              take.assign(tintMode.greaterThan(0).select(own.mul(tintMode).add(vec3(even).mul(float(1).sub(tintMode))),vec3(even)))
             })
           })
           // A neutral RGB fragment could still write velocity in the main MRT.
-          coverage.lessThanEqual(.001).discard()
-          return vec4(0,0,0,coverage)
+          take.x.max(take.y).max(take.z).lessThanEqual(.001).discard()
+          return vec4(take,1)
         })(seen)
         m.opacityNode=float(1)
         applyCurve(m)
@@ -239,7 +298,7 @@ export class RibbonBatch {
    * frame. A quad since reused by the ring is not touched; a new one is taken instead.
    * Returns an id for `endAt` and `into`, or -1 if the quad was refused.
    */
-  mark(a:T.Vector3,b:T.Vector3,side:T.Vector3,width:number,life:number,alphaA:number,alphaB:number,colorA:T.Color,colorB:T.Color,tread=1,startA=OPEN_END,startB=OPEN_END,bornA=this.clock.value,into=-1):number{
+  mark(a:T.Vector3,b:T.Vector3,side:T.Vector3,width:number,life:number,alphaA:number,alphaB:number,colorA:T.Color,colorB:T.Color,tread=1,startA=OPEN_END,startB=OPEN_END,bornA=this.clock.value,into=-1,tint=0):number{
     if(!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+width+life+alphaA+alphaB+bornA)||a.distanceToSquared(b)>900||!(life>0))return -1
     const i=this.take(into)
     if(i===-1)return -1
@@ -254,6 +313,7 @@ export class RibbonBatch {
     this.corner(v,q+3*S,b.x-sxH,b.y-syH,b.z-szH,now,life,alphaB,colorB,tread)
     v[q+RUN]=startA;v[q+RUN+1]=OPEN_END;v[q+S+RUN]=startA;v[q+S+RUN+1]=OPEN_END
     v[q+2*S+RUN]=startB;v[q+2*S+RUN+1]=OPEN_END;v[q+3*S+RUN]=startB;v[q+3*S+RUN+1]=OPEN_END
+    if(this.marked){const k=tint>0?Math.min(1,tint):0;v[q+TINT]=k;v[q+S+TINT]=k;v[q+2*S+TINT]=k;v[q+3*S+TINT]=k}
     this.expiry[i]=now+life
     this.heights.add(Math.min(a.y,b.y)-half,Math.max(a.y,b.y)+half,now+life,now)
     // Neighbouring quads share one range, so a frame's quads are one upload (fx/updateRanges.ts).

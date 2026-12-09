@@ -28,11 +28,11 @@ import {RibbonBatch} from './RibbonBatch'
 import {dustSprite,fireBodyValue,glowSprite,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
-import {DEFAULT_TREAD,DUSTS,SILT,TREADS,dustStyleFor,markChannel,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
+import {DEFAULT_TREAD,DUSTS,SILT,TREADS,dustStyleFor,markChannel,markVariant,rutWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
 import {groundColour,markRatio,marsDustTone,surfaceTone} from './groundTone'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
-import {MARK_END_FADE,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength} from './markParams'
+import {MARK_END_FADE,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
 import type {SurfaceKind} from '../../world/terrain/surface'
 import {windDrift} from '../../world/weather'
 import {warmGear} from '../../weapons/warm'
@@ -93,7 +93,7 @@ const worlds=new WeakMap<Game,EffectWorld>()
 const clamp=T.MathUtils.clamp
 /** Integer hashing keeps cosmetic emission reproducible without touching simulation randomness. */
 export function effectNoise(i:number){let n=Math.imul(i+1,0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296}
-const wheelLaid:WheelMark={alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,wet:false}
+const wheelLaid:WheelMark={alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,tint:0,wet:false}
 const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),groundDust=new T.Color(),splashColor=new T.Color()
 /** Spray, not dust, off wet ground by the water: pale, and very little of it. */
 const SPRAY=new T.Color(.72,.78,.84),WET_DUST=.08
@@ -354,7 +354,7 @@ class EffectWorld implements System {
     if(this.level!==graphicsLevel.value)this.rebudget()
     const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
-    this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value
+    this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value;this.marks.wallShade.value=tyreMarkWallShade.value
     this.marks.expire();this.trails.expire()
     const drawDist = qualityBudget().drawDistance
     const drawDistSq = drawDist * drawDist
@@ -945,7 +945,9 @@ class VehicleEffects {
         const contacts=this.wheeled?v.getWheelEffects?.():undefined
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
         const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>2
-        const marsReal=marsRealismActive(look,terrainMarsRealism.value)
+        const marsReal=marsRealismActive(look,terrainMarsRealism.value),pressedSnow=tyreMarkPressedSnow.value>0
+        // The mass each tyre carries, for how wide a rut it sinks (treads.ts rutWidth): any wheel count.
+        const tyreLoad=((v as unknown as {mass?:number}).mass??0)/Math.max(1,wheels)
         const hb=!tank&&Boolean((v as EffectsVehicle).handbraking)
         const slideBlend=Math.min(1,dt*5)
         const absLocalZ=Math.abs(this.localVelocity.z)*.3
@@ -989,12 +991,12 @@ class VehicleEffects {
           const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
           // Wet ground by the water takes a darker, firmer print; a bed under water a soft, light,
           // short lived trough (treads.ts wheelMark, issue 331).
-          const style=this.terrain.surfaceAt?treadStyleFor(look,kind,marsReal):DEFAULT_TREAD
+          const style=this.terrain.surfaceAt?treadStyleFor(look,kind,marsReal,pressedSnow):DEFAULT_TREAD
           const laid=wheelMark(style,kind,wheelLiq-y,this.slide[i],wheelLaid),wet=laid.wet
           if(needsMark){
             const alpha=laid.alpha
             // Carry the surface's authored contrast into the tyre shader.
-            const c=markRatio(look,kind,style,marsReal&&(kind==='dust'||kind==='track')?1:0)
+            const c=markRatio(look,kind,style,markVariant(style))
             markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
             if(!hasMark){
               prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
@@ -1003,7 +1005,7 @@ class VehicleEffects {
               const step=Math.sqrt(stepSq)
               side.copy(wp).sub(prev).cross(normal).normalize()
               const start=this.runLength[i],end=start+step
-              const id=w.marks.mark(prev,wp,side,.5*laid.width*(tank?TANK_MARK_WIDTH*2:contact?.width??1),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i])
+              const id=w.marks.mark(prev,wp,side,.5*rutWidth(style,tank?TANK_MARK_WIDTH*2:contact?.width??1,tyreLoad)*(laid.width/style.width),laid.life*lifeScale,this.lastAlpha[i],alpha,this.lastTint[i],markColor,laid.tread,start,end,this.lastBorn[i],this.head[i],laid.tint)
               this.head[i]=id;this.headEnd[i]=end
               if(id>=0&&step>=clamp(speed*.1,.75,2.5)){
                 this.remember(i,id,start,end);this.head[i]=-1

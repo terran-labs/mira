@@ -86,15 +86,22 @@ export interface Tone {
   frost: number
   /** 0..1 pull toward a fixed earth brown (torn turf showing soil). */
   earth?: number
+  /**
+   * 0..1 cool cast: red and green held back against blue by up to COOL, the blue grey of packed
+   * or slushy snow lit by the sky (issue 511). Applied after `shade`, so it only ever darkens.
+   */
+  cool?: number
 }
 
 const FROST: RGB = [0.92, 0.97, 1]
 const EARTH: RGB = [0.16, 0.1, 0.05]
+/** Channel multipliers of a fully cool cast (`Tone.cool`): blue kept, red held back most. */
+export const COOL: RGB = [0.86, 0.92, 1]
 
 /** The ground colour toned: desaturated, darkened or lightened, frosted. Writes into `out`. */
 export function tone(ground: Readonly<RGB>, t: Tone, out: RGB): RGB {
   const l = luminance(ground)
-  const sat = t.sat, shade = t.shade, earth = t.earth, frost = t.frost
+  const sat = t.sat, shade = t.shade, earth = t.earth, frost = t.frost, cool = t.cool
   let c0 = (l + (ground[0] - l) * sat) * shade
   let c1 = (l + (ground[1] - l) * sat) * shade
   let c2 = (l + (ground[2] - l) * sat) * shade
@@ -107,6 +114,11 @@ export function tone(ground: Readonly<RGB>, t: Tone, out: RGB): RGB {
     c0 += (FROST[0] - c0) * frost
     c1 += (FROST[1] - c1) * frost
     c2 += (FROST[2] - c2) * frost
+  }
+  if (cool) {
+    c0 *= 1 - (1 - COOL[0]) * cool
+    c1 *= 1 - (1 - COOL[1]) * cool
+    c2 *= 1 - (1 - COOL[2]) * cool
   }
   out[0] = c0 < 0 ? 0 : c0 > 1 ? 1 : c0
   out[1] = c1 < 0 ? 0 : c1 > 1 ? 1 : c1
