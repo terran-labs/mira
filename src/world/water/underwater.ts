@@ -30,7 +30,7 @@ import {
 import { defineParam, params } from '../../../shared/params'
 import { waterDepthZones, waterMireNightGlow } from '../../../shared/previewParams'
 import {
-  ALGAL_BANDS, ALGAL_FROM, ALGAL_TO, BAND_LEVEL, BIOFILM_LEVEL, BOUNCE_LEVEL, MIRE_AMBER, MIRE_JADE, MIRE_OLIVE, MIST_FALLOFF, MIST_HEIGHT,
+  ALGAL_BANDS, ALGAL_FROM, ALGAL_TO, BAND_LEVEL, BIOFILM_LEVEL, BOUNCE_LEVEL, MIRE_AMBER, MIRE_JADE, MIRE_LOOK, MIRE_OLIVE, MIST_FALLOFF, MIST_HEIGHT,
   MIST_LEVEL, MURK_LEVEL, UNDERSIDE_LEVEL, VENT_HEIGHT, VENT_LEVEL, VENT_RADIUS, VENT_SPREAD, mireGlowStrength, mireGlowUniforms, mireSkyGlow, setMireVents,
 } from './mireGlow'
 import { seaLevel } from '../seaLevel'
@@ -322,8 +322,10 @@ export class Underwater {
   private columnAbsorbRate = uniform(new T.Vector3(-0.276, -0.0575, -0.0736))
   /** The water's light transmission, applied per pixel while the medium is decided per pixel; else 1. */
   private pixelTransmission = uniform(1)
-  private readonly fogNode: T.Node
+  private fogNode!: T.Node
   private readonly savedFog: T.Scene['fogNode']
+  private mireInGraph = false
+  private readonly installFogNode: (includeMire: boolean) => void
   private savedEnvironment = 1
   private appliedEnvironment = 1
   private lights: LightState[] = []
@@ -359,7 +361,8 @@ export class Underwater {
       }
       return depths
     })
-    this.fogNode = Fn((builder) => {
+    this.installFogNode = (includeMire: boolean) => {
+      const node = Fn((builder) => {
       const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
       // Lightweight distance haze + underwater extinction for unlit sprites, beams, glows,
       // motes, spray, foam, and bubbles: avoids compiling 50+ KB of seabed caustics, Mire vents,
@@ -438,7 +441,8 @@ export class Underwater {
       // The Mire by night: mats of biofilm glow on whatever faces up under the water, and their
       // light reaches the undersides of what hangs over them. Added as light of the surface's own,
       // so the water between it and the lens dims and tints it like anything else.
-      if (receivesBedLight) {
+      // Omitted at compile time on non-Mire worlds (latched in once the Mire is entered).
+      if (includeMire && receivesBedLight) {
         If(mire.greaterThan(0.001), () => {
           // Derivatives stay in uniform control flow (WebGPU and WebGL 2 both require it).
           const dpx = p.dFdx()
@@ -525,7 +529,7 @@ export class Underwater {
           const residual = kept.mul(smoothstep(0, 0.1, kept))
           water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
           // The Mire by night: the water's own light along the sight line.
-          If(mire.greaterThan(0.001), () => {
+          if (includeMire) If(mire.greaterThan(0.001), () => {
             const isSurf = float(waterSurfaceMaterials.has(builder.material) ? 1 : 0)
             const glow = mireWaterGlowFn(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, isSurf, time).toVar()
             // Vents: wisps of glowing gas over the bed's fissures, the nearest few.
@@ -557,12 +561,12 @@ export class Underwater {
       })
       return finalRes
     })()
-    // Retain Environment's live air graph. Swapping its identity at the surface rebuilds
-    // every affected material and GPU pipeline, even on the tenth crossing.
-    game.scene.fogNode = this.fogNode
-    setLensCamera(game.camera)
-    airUnder.set(this.fogNode, this.savedFog)
-    waterFogComposerByNode.set(this.fogNode, (plain, composeAbove, evalAirLayers) => Fn(() => {
+      this.fogNode = node
+      // Retain Environment's live air graph. Swapping its identity at the surface rebuilds
+      // every affected material and GPU pipeline, even on the tenth crossing.
+      game.scene.fogNode = node
+      airUnder.set(node, this.savedFog)
+      waterFogComposerByNode.set(node, (plain, composeAbove, evalAirLayers) => Fn(() => {
       const p = positionWorld
       const here = mediumHere(blend).toVar()
       const inWater = mediumHere(cameraInWaterNode, 1).toVar()
@@ -629,7 +633,7 @@ export class Underwater {
             })
             const residual = kept.mul(smoothstep(0, 0.1, kept))
             water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
-            If(mire.greaterThan(0.001), () => {
+            if (includeMire) If(mire.greaterThan(0.001), () => {
               const glow = mireWaterGlowFn(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, float(1), time).toVar()
               let anyVent: N = mireGlowUniforms.vents[0].w
               for (let vi = 1; vi < mireGlowUniforms.vents.length; vi++) anyVent = anyVent.add(mireGlowUniforms.vents[vi].w)
@@ -658,6 +662,26 @@ export class Underwater {
       })
       return res
     })())
+    }
+    this.mireInGraph = Number(params.get('terrain.look')?.value ?? -1) === MIRE_LOOK && waterMireNightGlow.value > 0
+    this.installFogNode(this.mireInGraph)
+    setLensCamera(game.camera)
+  }
+
+  private ensureMireInGraph() {
+    if (this.mireInGraph || this.look !== MIRE_LOOK || !(waterMireNightGlow.value > 0)) return
+    this.mireInGraph = true
+    this.installFogNode(true)
+    const seen = new Set<T.Material>()
+    this.game.scene.traverse((obj) => {
+      const m = (obj as { material?: T.Material | T.Material[] }).material
+      if (!m) return
+      if (Array.isArray(m)) {
+        for (const item of m) if (item && !seen.has(item)) { seen.add(item); item.needsUpdate = true }
+      } else if (!seen.has(m)) {
+        seen.add(m); m.needsUpdate = true
+      }
+    })
   }
 
   private syncTintHue() {
@@ -714,6 +738,7 @@ export class Underwater {
     const look = Number(this.terrainLookParam?.value ?? 0)
     if (look === this.look) return
     this.look = look
+    this.ensureMireInGraph()
     const palette = paletteFor(look)
     this.settings.shallow = srgbToLinear(palette.seaShallow)
     this.settings.deep = srgbToLinear(palette.seaDeep)
@@ -792,6 +817,7 @@ export class Underwater {
       this.extinction.value = look.extinction + wash * 0.3
     }
     // The Mire's night glow: out only in the Mire's water after dark (mireGlow.ts).
+    this.ensureMireInGraph()
     const inWater = this.lava.value === 0 && (wet || split || nearSea) && kind === 'water'
     const glow = mireGlowStrength({ setting: waterMireNightGlow.value, look: this.look, sunY, kind: inWater ? 'water' : null })
     mireGlowUniforms.strength.value = glow
