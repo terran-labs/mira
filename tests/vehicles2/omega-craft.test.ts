@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { GECKO, GECKO_BREATH, GeckoDriver } from '../../src/vehicles/drivers/GeckoDriver'
+import { GECKO, GeckoDriver } from '../../src/vehicles/drivers/GeckoDriver'
 import { OMEGA, OMEGA_EYE, OMEGA_LETTERS, OMEGA_SEAT, OMEGA_WORD, OmegaBody, omegaAxles } from '../../src/vehicles/omega/omegaBody'
 import { ROOF_PANELS, roofPanelPose, type RoofOpening } from '../../src/vehicles/omega/omegaRoof'
 import { roleOf } from '../../src/vehicles/skins/showroom'
@@ -69,32 +69,9 @@ describe('the gecko driver', () => {
     gecko.dispose()
   })
 
-  // The bugs this catches: a rebreather worn on dry land, one that never comes out under water, and
-  // bubbles let out before it is in the mouth or after it is put away.
-  it('wears its rebreather only under water, and breathes out through it', () => {
+  it('has no underwater rebreather (Omega auto-seals its cabin underwater instead, #451)', () => {
     const gecko = new GeckoDriver()
-    expect(gecko.breather.visible).toBe(false)
-    let bubbles = 0
-    for (let i = 0; i < 600; i++) bubbles += gecko.breathe(1 / 60)
-    expect(gecko.breather.visible).toBe(false); expect(bubbles).toBe(0)
-    gecko.setBreather(true)
-    for (let i = 0; i < 12; i++) bubbles += gecko.breathe(1 / 60)
-    // On its way to the mouth: shown, and not yet breathed through.
-    expect(gecko.breather.visible).toBe(true); expect(gecko.breatherOut).toBeLessThan(1); expect(bubbles).toBe(0)
-    for (let i = 0; i < 60; i++) gecko.breathe(1 / 60)
-    expect(gecko.breatherOut).toBe(1); expect(draws(gecko.breather)).toBe(1)
-    // Three whole breaths: the same few bubbles each, never a stream.
-    bubbles = 0
-    const frames = Math.round(3 * GECKO_BREATH.period * 60)
-    let most = 0
-    for (let i = 0; i < frames; i++) { const n = gecko.breathe(1 / 60); bubbles += n; most = Math.max(most, n) }
-    expect(bubbles).toBeGreaterThanOrEqual(3 * GECKO_BREATH.bubbles - 2); expect(bubbles).toBeLessThanOrEqual(3 * GECKO_BREATH.bubbles + GECKO_BREATH.bubbles)
-    expect(most).toBeLessThanOrEqual(2)
-    gecko.setBreather(false)
-    bubbles = 0
-    for (let i = 0; i < 120; i++) bubbles += gecko.breathe(1 / 60)
-    expect(gecko.breather.visible).toBe(false); expect(bubbles).toBe(0)
-    finite(gecko.object)
+    expect(gecko.object.getObjectByName('gecko-breather')).toBeUndefined()
     gecko.dispose()
   })
 

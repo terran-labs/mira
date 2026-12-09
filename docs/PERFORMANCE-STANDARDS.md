@@ -468,6 +468,12 @@ Enforced today, so a change need not re-prove it:
   (`ops/RELEASE-PERFORMANCE.md`: frame cost is reported for reference, and releases proceed
   regardless).
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
+- `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
+  rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
+  deployed `dist/` (excluding `.map` and `v/`) `<= 21.0 MiB` raw and `<= 8.2 MiB` gzip,
+  `<= 1.0 MiB` per `.glb`, `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
+  other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
+  deliberate entry, and external reference meshes stay outside git in `/tmp/`.
 
 Done, for a change that adds, moves or removes cost (each from a rule above or in `AGENTS.md`):
 

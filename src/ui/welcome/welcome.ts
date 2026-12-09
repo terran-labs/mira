@@ -5,6 +5,7 @@ import { ACCORDION_ARROW } from '../accordionArrow'
 import { frozenResourceURL } from '../../core/frozenResources'
 import { GEAR_DESCRIPTIONS, GEAR_LABELS } from '../../weapons/Gear'
 import { VEHICLE_GLYPHS } from '../VehicleChoice'
+import { WELCOME_SHOTS } from './shots.generated'
 import { ringHtml, wireRing, type RingShot } from './ring'
 import './welcome.css'
 import { keycapHtml } from '../keycap'
@@ -16,7 +17,7 @@ export interface Welcome { opened(): void }
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 export const WELCOME_WIDTH = 780
-const clips = import.meta.glob<string>('/art/welcome/*-anim.mp4', { eager: true, query: '?url', import: 'default' })
+const shotById = new Map(WELCOME_SHOTS.map((shot) => [shot.id, shot]))
 const RING_SHOTS: (RingShot & { id: string })[] = [
   { id: 'jet-formation-anim', title: 'Wingtip formation', caption: 'Four jets carving toward the horizon with streaming plasma.' },
   { id: 'grapple-zorb-anim', title: 'Grapple tow', caption: 'Latching an energy tether onto a hovercraft from inside a rolling Zorb.' },
@@ -63,7 +64,13 @@ const touchDiagram = `<svg class="welcome-touch" viewBox="0 0 844 390" role="img
 function html(): string {
   return `
 <p class="welcome-lede">Welcome to Mira, a sci-fi wonderland of tiny worlds to explore with your friends.</p>
-${ringHtml(RING_SHOTS.map(pic => `<figure class="welcome-shot"><video muted playsinline loop preload="none" aria-label="${pic.title}" data-src="${clips['/art/welcome/' + pic.id + '.mp4']}"></video></figure>`), RING_SHOTS)}
+${ringHtml(RING_SHOTS.map(pic => {
+  const shot = shotById.get(pic.id)
+  const url = frozenResourceURL(shot?.files[0]?.url ?? `/welcome/${pic.id}-1280.webp`)
+  const colour = shot?.colour ?? 'rgb(255 255 255 / .06)'
+  const alt = escape(shot?.alt ?? pic.title)
+  return `<figure class="welcome-shot" style="--shot-colour:${colour}"><img width="1280" height="720" decoding="async" alt="${alt}" data-src="${url}"></figure>`
+}), RING_SHOTS)}
 <h3>Three machines</h3>
 <ul class="welcome-cards">
   <li>${machineGlyph('buggy-syn3h')}<strong>Buggy</strong><span>Grips rough ground and climbs anything sensible. At a crest, ${k('Space')} unfolds force-field wings and the drop becomes a glide.</span></li>
@@ -136,15 +143,13 @@ ${licencesHtml.replace('No ads, and your', 'Your')}
 
 /** Set every picture's source: the browser fetches them from here on, never before. */
 function loadShots(root: HTMLElement): void {
-  for (const video of root.querySelectorAll<HTMLVideoElement>('video[data-src]')) {
-    const visibility = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting && !matchMedia('(prefers-reduced-motion: reduce)').matches) void video.play().catch(() => {})
-      else video.pause()
-    })
-    visibility.observe(video)
-    video.preload = 'metadata'
-    video.src = video.dataset.src!
-    delete video.dataset.src
+  for (const img of root.querySelectorAll<HTMLImageElement>('img[data-src]')) {
+    const figure = img.closest('.welcome-shot')
+    img.addEventListener('load', () => figure?.classList.add('is-loaded'), { once: true })
+    img.addEventListener('error', () => figure?.classList.add('is-failed'), { once: true })
+    img.src = img.dataset.src!
+    delete img.dataset.src
+    if (img.complete && img.naturalWidth > 0) figure?.classList.add('is-loaded')
   }
 }
 

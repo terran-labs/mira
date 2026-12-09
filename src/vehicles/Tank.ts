@@ -66,6 +66,7 @@ const COS_35=Math.cos(35*Math.PI/180),COS_130=Math.cos(130*Math.PI/180)
 export class Tank extends Vehicle {
   /** The front-most tip of the hull: the bumper winch (issue 452). */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.355, -3.79) }
+  override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.355, 3.79) }
   readonly kind = 'tank' as const
   readonly ridePosition=new THREE.Object3D()
   modelReady:Promise<void>=Promise.resolve()

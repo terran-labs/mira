@@ -47,7 +47,6 @@ import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { vehicleDecoration } from '../skins/decoration'
 import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
-import { exhaleBubbles } from '../../world/water/bubbles'
 import { OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaSteering, wheelZ, type OmegaBuild, type OmegaSteer, type OmegaSteerLimits } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { loadOmegaGlb, omegaGlbUrl } from './omegaGlb'
@@ -115,7 +114,7 @@ const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > h
 
 const ORIGIN = new THREE.Vector3(), DOWN = new THREE.Vector3(), POINT = new THREE.Vector3(), NORMAL = new THREE.Vector3()
 const FWD = new THREE.Vector3(), SIDE = new THREE.Vector3(), FORCE = new THREE.Vector3(), TORQUE = new THREE.Vector3()
-const NOSE = new THREE.Vector3(), MOUTH = new THREE.Vector3()
+const NOSE = new THREE.Vector3(), HITCH = new THREE.Vector3()
 const STEER: OmegaSteer = { front: 0, rear: 0, same: 0 }
 const LIMITS: OmegaSteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, grip: 0 }
 
@@ -128,8 +127,10 @@ export class Omega extends Vehicle {
   /** The body and its driver, and the wheels. */
   readonly craft: OmegaBody
   readonly gear: OmegaWheels
-  /** 0 the roof on, 1 all four panels off and stowed. Eased; Space sets where it is going. */
+  /** 0 the roof on, 1 all four panels off and stowed. Eased; Space sets where it is going (auto-seals underwater, #451). */
   roofOpen = 0
+  /** True while Omega is in water and automatically rolling up its windows and sealing the roof (#451). */
+  underwaterSeal = false
   /** Smoothed crab-steer command (-1..1), exposed for HUD and OmegaVoice audio. */
   get crabLevel(): number { return this.crabInput }
   /** Q and E belong exclusively to crab steer on the Omega; ThrottleLatch uses R/F. */
@@ -318,17 +319,23 @@ export class Omega extends Vehicle {
   /** The origin's height over level ground at rest, which moves with the tyres and the lift. */
   override restHeight(): number { return -(HUB_Y - this.lift) + this.wheelRadius }
 
-  /** Dynamic water cutout (issue 424): keeps cabin dry with roof panels on, floods when convertible top is open. */
-  cockpitCutout(): CockpitVolume | null {
-    if (this.roofOpen > 0.1) return null
+  /** Dynamic water cutout (issue 424 / 451): ALWAYS keeps Omega's cabin dry in water while windows and roof auto-seal. */
+  cockpitCutout(): CockpitVolume {
     return this.build.is6x6 ? OMEGA_COCKPIT_6X6 : OMEGA_COCKPIT_4X4
   }
 
-  /** The foremost point of the body, its front bumper: where a winch is tied (issue 452's pattern). */
-  noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.28, -(OMEGA.length / 2 + 0.05)) }
+  /** The foremost point of the sculpted front bumper: where static/flora winches tie (issue 452 / 474). */
+  noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.26, -2.67) }
   /** The nose as `update` draws it at blend `alpha`. */
   drawnNose(alpha: number, out: THREE.Vector3): THREE.Vector3 {
     return this.drawnCentre(alpha, out).add(this.noseLocal(NOSE).applyQuaternion(this.object.quaternion))
+  }
+
+  /** Rear tow-hitch receiver under the rear bumper: auto-attached when towing another vehicle (issue 475). */
+  towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.34, this.craft.rear + 0.08) }
+  /** The rear tow-hitch receiver as `update` draws it at blend `alpha`. */
+  drawnTowHitch(alpha: number, out: THREE.Vector3): THREE.Vector3 {
+    return this.drawnCentre(alpha, out).add(this.towHitchLocal(HITCH).applyQuaternion(this.object.quaternion))
   }
 
   /**
@@ -355,8 +362,13 @@ export class Omega extends Vehicle {
     const driven = !(this.stepPreReady ? this.stepKinematic : b.isKinematic())
     for (let i = 0; i < n; i++) { this.lastDrop[i] = this.drop[i]; this.lastSteer[i] = this.steer[i]; this.lastSpin[i] = this.spin[i]; this.lastRun[i] = this.run[i] }
 
-    // Space takes the roof off and puts it back. Read before the Zorb's hold, which rests the mechanisms.
-    this.roofOpen = moveToward(this.roofOpen, this.input.special && !this.zorbed ? 1 : 0, dt / ROOF_TIME)
+    // Space takes the roof off and puts it back. Underwater auto-seal (#451) automatically rolls
+    // the windows up and seals the roof shut whenever Omega enters water so the interior stays dry.
+    const posNow = b.translation()
+    this.underwaterSeal = this.terrain.liquidKindAt?.(posNow.x, posNow.z) === 'water'
+      && (this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity) > posNow.y + OMEGA.groundY + 0.35
+    const wantRoof = this.input.special && !this.zorbed && !this.underwaterSeal ? 1 : 0
+    this.roofOpen = moveToward(this.roofOpen, wantRoof, dt / ROOF_TIME)
     // The live tyre size and lift ease in, so a slider does not throw the truck.
     this.tyre = moveToward(this.tyre, build.tyre * omegaTireScale.value, STANCE_RATE * dt)
     this.lift = moveToward(this.lift, build.lift + omegaSuspensionLift.value, STANCE_RATE * dt)
@@ -681,31 +693,12 @@ export class Omega extends Vehicle {
     this.gear.commit()
   }
 
-  private wetCheck = 0
-  /**
-   * With the roof panels off the cabin floods, so under water the driver takes out a rebreather and
-   * lets out a few bubbles with each breath (the owner, 8 December 2026). Roof on, the cabin is dry.
-   * Whether the driver's mouth is under water is asked five times a second.
-   */
-  private breathe(dt: number): void {
-    const driver = this.craft.driver
-    if ((this.wetCheck -= dt) <= 0) {
-      this.wetCheck = 0.2
-      driver.head.getWorldPosition(MOUTH); MOUTH.y += 0.7
-      const open = this.roofOpen > 0.02 && !this.zorbed
-      driver.setBreather(open && this.terrain.liquidKindAt?.(MOUTH.x, MOUTH.z) === 'water' && (this.terrain.liquidHeightAt?.(MOUTH.x, MOUTH.z) ?? -Infinity) > MOUTH.y + 0.05)
-    }
-    const bubbles = driver.breathe(dt)
-    if (bubbles > 0) { driver.mouthWorld(MOUTH); exhaleBubbles(MOUTH.x, MOUTH.y, MOUTH.z, bubbles) }
-  }
-
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
     if (!this.object.visible && !this.isLocal) return
     this.placeWheels(alpha)
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
-    this.breathe(dt)
     // The lamps on the body: the shared headlight level (dusk to dawn, with its fade), off in a Zorb; tail lamps brighten under the brake.
     const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene), drl = headlightDrl.value
     const headLevel = sampleBodyHeadlight(this.object, dt) ?? night

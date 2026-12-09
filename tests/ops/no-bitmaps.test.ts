@@ -22,51 +22,30 @@ const ALLOWED = new Map<string, string>([
   // dashboard/assets/mira-logo.svg since the rename, from tools/brand/generate.ts.)
   ['dashboard/assets/terran-labs-logo.png', 'Orchestrator'],
   ['dashboard/assets/terran-labs-wordmark.png', 'Orchestrator'],
-  // UX: explicit vector exports retained as platform fallbacks. Ordinary builds
-  // must not require Chrome; remove these once a browser-free export path exists.
-  ['public/brand/apple-touch-icon.png', 'UX'],
-  ['public/brand/icon-192.png', 'UX'],
-  ['public/brand/icon-512.png', 'UX'],
-  ['public/brand/share.png', 'UX'],
-  // The Mira icons and share card. The four above keep the Syn3h bytes at their old names,
-  // which every frozen version loads from the same address (tools/frozen-versions.mjs prepare);
-  // they leave when frozen pages get their brand files elsewhere.
-  ['public/brand/mira-apple-touch-icon.png', 'UX'],
-  ['public/brand/mira-icon-192.png', 'UX'],
-  ['public/brand/mira-icon-512.png', 'UX'],
-  ['public/brand/mira-share.png', 'UX'],
-  // The mira2 set (the wordmark and icon approved on 23 November 2026). The sets above stay for
-  // the frozen versions that load them; tools/brand/README.md proposes how they could leave.
-  ['public/brand/mira2-apple-touch-icon.png', 'UX'],
-  ['public/brand/mira2-icon-192.png', 'UX'],
-  ['public/brand/mira2-icon-512.png', 'UX'],
-  ['public/brand/mira2-icon-maskable-512.png', 'UX'],
-  ['public/brand/mira2-share.png', 'UX'],
-  // The mira3 set: the icon redrawn on 23 November 2026 with every ring and world inside the
-  // square (the mira2 icon was cut at the right edge). Its share card is the same picture as mira2's.
+  // The active mira3 install icon set (legacy sets and static mira3-share.png purged in #476).
   ['public/brand/mira3-apple-touch-icon.png', 'UX'],
   ['public/brand/mira3-icon-192.png', 'UX'],
   ['public/brand/mira3-icon-512.png', 'UX'],
   ['public/brand/mira3-icon-maskable-512.png', 'UX'],
-  ['public/brand/mira3-share.png', 'UX'],
 ])
 /** The list may never be longer than it was on the day it was written. */
-const CEILING = 20
+const CEILING = 6
 
 /**
  * Not part of the shrinking list: the owner's one content exception (AGENTS.md, "Curated About
- * images may load only after deliberate About entry"). The Welcome guide's alternating animated
- * clips and stills are kept as originals in art/welcome/ and encoded by tools/welcome-images.mjs
- * to WebP in four poster/still widths plus looping animated WebP. Exactly these names pass, matching
- * tools/check-shipped-assets.mjs ABOUT_PICTURES; the about-in-play and discoverability checks and
- * tools/runtime-assets-check.mjs prove none loads before the player opens the guide.
+ * images may load only after deliberate About entry"). The Welcome guide and invite link previews
+ * keep only lightweight 1280w WebP stills in public/welcome/ (no embedded videos or animated WebP);
+ * source originals remain in art/welcome/ (outside dist/).
  */
 const ABOUT_STILLS = ['canyon-convoy-v2', 'lobby-galaxy', 'lagoon-splash', 'jet-formation-clean']
 const ABOUT_CLIPS = ['jet-formation-anim', 'grapple-zorb-anim', 'water-splash-anim', 'lava-splash-anim']
-const ABOUT_PICTURES = [...ABOUT_STILLS, ...ABOUT_CLIPS]
+const ACTIVE_WELCOME_WEBP = [
+  'canyon-convoy-v2', 'lagoon-splash', 'jet-formation-clean',
+  'jet-formation-anim', 'grapple-zorb-anim', 'water-splash-anim', 'lava-splash-anim',
+]
 const aboutPicture = (f: string) =>
   ABOUT_STILLS.some((id) => f === `art/welcome/${id}.jpg`) ||
-  ABOUT_PICTURES.some((id) => new RegExp(`^public/welcome/${id}-(640|960|1280|1920|anim)\\.webp$`).test(f))
+  ACTIVE_WELCOME_WEBP.some((id) => f === `public/welcome/${id}-1280.webp`)
 
 const tracked = (): string[] =>
   execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter((f) => IMAGE.test(f))

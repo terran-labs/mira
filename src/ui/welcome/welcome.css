@@ -40,14 +40,14 @@
 
 /* Pictures: 16:9, rounded, the average colour until the picture arrives. */
 .welcome-shot { margin: 8px 0 22px; }
-.welcome-shot video {
+.welcome-shot img {
   display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 12px; object-fit: cover;
-  background: var(--shot-colour, rgb(255 255 255 / .06)); opacity: 1; transition: opacity .5s ease;
+  background: var(--shot-colour, rgb(255 255 255 / .06)); opacity: 0; transition: opacity .35s ease;
 }
 .welcome-shot.is-loaded img { opacity: 1; }
 .welcome-shot.is-failed img { opacity: 1; }
 .welcome-shot figcaption { margin-top: 8px; font-size: 13px; line-height: 1.4; color: var(--w-soft); }
-@media (prefers-reduced-motion: reduce) { .welcome-shot video { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .welcome-shot img { transition: none; } }
 
 /* The ring (ring.ts), after the "in Action" carousel on the owner's site. The front picture is
    the column's full width (--w), or less on a short screen so all of it fits the panel's height.

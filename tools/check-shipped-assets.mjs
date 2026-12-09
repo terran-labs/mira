@@ -18,12 +18,13 @@ import { fileURLToPath } from 'node:url'
 export const AUDIO = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|aiff?|wma|mid|midi|weba)$/i
 export const IMAGE = /\.(png|jpe?g|webp|gif|bmp|ico|avif|tga|tiff?|ktx2?|hdr|exr|dds|basis)$/i
 /** Bitmaps a platform requires. Paths are relative to the checked folder. */
-// Every set stays for the frozen versions that load it: the Syn3h icons (no prefix), mira-, and
-// mira2-, and the current mira3- set (BRAND_SET in src/ui/brand/LogoMark.ts).
-export const REQUIRED_BITMAPS = ['brand/apple-touch-icon.png', 'brand/icon-192.png', 'brand/icon-512.png', 'brand/share.png',
-  'brand/mira-apple-touch-icon.png', 'brand/mira-icon-192.png', 'brand/mira-icon-512.png', 'brand/mira-share.png',
-  'brand/mira2-apple-touch-icon.png', 'brand/mira2-icon-192.png', 'brand/mira2-icon-512.png', 'brand/mira2-icon-maskable-512.png', 'brand/mira2-share.png',
-  'brand/mira3-apple-touch-icon.png', 'brand/mira3-icon-192.png', 'brand/mira3-icon-512.png', 'brand/mira3-icon-maskable-512.png', 'brand/mira3-share.png']
+// Only the active mira3 install icon set (BRAND_SET in src/ui/brand/LogoMark.ts).
+// Legacy unprefixed/mira-/mira2- sets and static mira3-share.png were purged in #476
+// (archived releases serve their own copies from R2; the share card is generated at build time).
+export const REQUIRED_BITMAPS = [
+  'brand/mira3-apple-touch-icon.png', 'brand/mira3-icon-192.png',
+  'brand/mira3-icon-512.png', 'brand/mira3-icon-maskable-512.png',
+]
 /**
  * The owner's one content exception (AGENTS.md): curated About pictures, the Welcome guide's
  * screenshots, fetched only after the player deliberately opens it. Only web-sized WebP made by
@@ -36,7 +37,7 @@ export const REQUIRED_BITMAPS = ['brand/apple-touch-icon.png', 'brand/icon-192.p
  * og:image). Never tracked: tests/ops/no-bitmaps.test.ts keeps it out of the repository.
  */
 export const SHARE_CARDS = /^brand\/share-[0-9a-f]{8}\.png$/
-export const ABOUT_PICTURES = /^welcome\/[a-z0-9-]+-(640|960|1280|1920|anim)\.webp$/
+export const ABOUT_PICTURES = /^welcome\/[a-z0-9-]+-1280\.webp$/
 
 /**
  * A built site's share card (tools/brand/share-card.mjs, emitted by the build): index.html's

@@ -348,6 +348,7 @@ if { [ -z "$DRY" ] && [ -z "$STUB" ]; } || [ -n "${MIRA_SECRETS_STUB:-}" ]; then
   else need_secrets wrangler.toml syn3h; fi # rename-keep: the production Worker's name
 fi
 echo "Assets: $(find "$DEST/dist" -type f ! -name '*.map' ! -name .assetsignore | wc -l | tr -d ' ') files, $(du -sh "$DEST/dist" | cut -f1) with maps"
+node tools/build-size-check.mjs "$DEST/dist" || fail "build size check failed (production untouched)"
 
 # Kill a process and all its descendants, by PID only.
 killtree() {

@@ -14,18 +14,25 @@ import { Jet } from '../../src/vehicles/Jet'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Tank } from '../../src/vehicles/Tank'
 import { Vehicle } from '../../src/vehicles/Vehicle'
+import { Cyber } from '../../src/vehicles/cyber/Cyber'
+import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
+import { Omega } from '../../src/vehicles/omega/Omega'
 import { cordPull, type CordTuning } from '../../src/weapons/bungee/rope'
-import { NOSE_FALLBACK, NOSE_LEVER, noseWorld, pointVelocity, pullPoint } from '../../src/weapons/nose'
+import { HITCH_FALLBACK, NOSE_FALLBACK, NOSE_LEVER, noseWorld, pointVelocity, pullPoint, towHitchWorld } from '../../src/weapons/nose'
 
 const root = resolve(import.meta.dirname, '../..')
-/** A vehicle's nose in its own frame, read off the class without building the vehicle. */
+/** A vehicle's nose or rear tow hitch in its own frame, read off the class without building the vehicle. */
 const noseOf = (kind: { prototype: { noseLocal(out: THREE.Vector3): THREE.Vector3 } }, self: object = {}) => kind.prototype.noseLocal.call(self, new THREE.Vector3())
+const hitchOf = (kind: { prototype: { towHitchLocal(out: THREE.Vector3): THREE.Vector3 } }, self: object = {}) => kind.prototype.towHitchLocal.call(self, new THREE.Vector3())
 
 describe('the nose tip', () => {
   it('is the front of each vehicle, on its centre line', () => {
     expect(noseOf(MiraBuggy).toArray()).toEqual([0, 0.28, -1.96])
     expect(noseOf(Hovercraft).toArray()).toEqual([0, 0.10, -2.04])
     expect(noseOf(Tank).toArray()).toEqual([0, 0.355, -3.79])
+    expect(noseOf(Cyber, { config: CYBER_CONFIG.standard }).toArray()).toEqual([0, 0.14, -2.89])
+    expect(noseOf(Cyber, { config: CYBER_CONFIG.leviathan }).toArray()).toEqual([0, 0.14, -3.08])
+    expect(noseOf(Omega).toArray()).toEqual([0, -0.26, -2.67])
     // The Jet's nose scales with its airframe: about (0, -0.017, -3.02) at a 6 m jet.
     const jet = noseOf(Jet, { size: 0.863 })
     expect(jet.x).toBe(0)
@@ -36,7 +43,38 @@ describe('the nose tip', () => {
     for (const v of noseOf(Jet, {}).toArray()) expect(Number.isFinite(v)).toBe(true)
     expect(noseOf(Vehicle as never).toArray()).toEqual([...NOSE_FALLBACK])
     // Forward of the driver in every one (the body frame's forward is -Z), and never off to a side.
-    for (const nose of [noseOf(MiraBuggy), noseOf(Hovercraft), noseOf(Tank), jet, noseOf(Vehicle as never)]) { expect(nose.z).toBeLessThan(-1.8); expect(nose.x).toBe(0) }
+    for (const nose of [
+      noseOf(MiraBuggy), noseOf(Hovercraft), noseOf(Tank), jet,
+      noseOf(Cyber, { config: CYBER_CONFIG.standard }), noseOf(Cyber, { config: CYBER_CONFIG.leviathan }),
+      noseOf(Omega), noseOf(Vehicle as never),
+    ]) { expect(nose.z).toBeLessThan(-1.8); expect(nose.x).toBe(0) }
+  })
+
+  it('defines a rear tow-hitch receiver behind the centre on every vehicle (#475)', () => {
+    expect(hitchOf(MiraBuggy).toArray()).toEqual([0, 0.30, 1.96])
+    expect(hitchOf(Hovercraft).toArray()).toEqual([0, 0.25, 2.05])
+    expect(hitchOf(Tank).toArray()).toEqual([0, 0.355, 3.79])
+    expect(hitchOf(Cyber, { config: CYBER_CONFIG.standard }).toArray()).toEqual([0, -0.08, 2.87])
+    expect(hitchOf(Cyber, { config: CYBER_CONFIG.leviathan }).toArray()).toEqual([0, -0.10, 4.03])
+    expect(hitchOf(Omega, { craft: { rear: 2.5 } }).toArray()).toEqual([0, -0.34, 2.58])
+    expect(hitchOf(Omega, { craft: { rear: 3.8 } }).toArray()).toEqual([0, -0.34, 3.88])
+    const jetHitch = hitchOf(Jet, { size: 0.863 })
+    expect(jetHitch.x).toBe(0)
+    expect(jetHitch.z).toBeCloseTo(3.1 * 0.863, 3)
+    expect(hitchOf(Vehicle as never).toArray()).toEqual([...HITCH_FALLBACK])
+    for (const h of [
+      hitchOf(MiraBuggy), hitchOf(Hovercraft), hitchOf(Tank), jetHitch,
+      hitchOf(Cyber, { config: CYBER_CONFIG.standard }), hitchOf(Cyber, { config: CYBER_CONFIG.leviathan }),
+      hitchOf(Omega, { craft: { rear: 2.5 } }), hitchOf(Omega, { craft: { rear: 3.8 } }),
+      hitchOf(Vehicle as never),
+    ]) { expect(h.z).toBeGreaterThan(1.8); expect(h.x).toBe(0) }
+
+    const body = (t: [number, number, number], q: THREE.Quaternion) => ({ translation: () => ({ x: t[0], y: t[1], z: t[2] }), rotation: () => ({ x: q.x, y: q.y, z: q.z, w: q.w }) })
+    const turned = towHitchWorld({ body: body([10, 2, -5], new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2)), towHitchLocal: out => out.set(0, -0.08, 2.87) }, new THREE.Vector3())
+    expect(turned.x).toBeCloseTo(10 + 2.87, 9)
+    expect(turned.y).toBeCloseTo(1.92, 9)
+    expect(turned.z).toBeCloseTo(-5, 9)
+    expect(towHitchWorld({ body: body([0, 0, 0], new THREE.Quaternion()) }, new THREE.Vector3()).toArray()).toEqual([...HITCH_FALLBACK])
   })
 
   it('is carried into the world by the body\'s own pose', () => {
@@ -61,14 +99,15 @@ describe('the nose tip', () => {
 
 describe('where the grapple leaves from and is tied', () => {
   const bungee = readFileSync(resolve(root, 'src/weapons/bungee/Bungee.ts'), 'utf8')
-  it('fires, aims its reticle, measures and draws from the nose', () => {
+  it('fires, aims its reticle, measures and draws from the nose for static/flora and auto-attaches to the rear tow hitch for vehicles (#475)', () => {
     // Launch and the reticle hand the aim the nose as its origin.
     expect(bungee.match(/aimFrom\([^\n]*noseWorld\(me, this\.noseAim\)\)/g)?.length).toBe(2)
-    // The owner's end of the cord in the simulation is its nose (ownerEnd), never bodyCom of the owner directly.
+    // The owner's end of the cord in the simulation goes through ownerEnd (never bodyCom directly).
     expect(bungee).not.toMatch(/this\.span\(c, bodyCom\(/)
     expect(bungee.match(/this\.ownerEnd\(/g)?.length).toBeGreaterThanOrEqual(5)
-    // And drawn there, for the live cord and for a let-go one.
-    expect(bungee.match(/this\.hitchNose\(owner, this\.drawA\)/g)?.length).toBe(2)
+    // Vehicle tows auto-attach to the rear tow-hitch receiver (towHitchWorld / drawnTowHitch); static/flora stay on the front nose.
+    expect(bungee).toMatch(/return toVehicle \? towHitchWorld\(vehicle, out\) : noseWorld\(vehicle, out\)/)
+    expect(bungee.match(/this\.hitchOwner\(owner, this\.drawA, (c|l)\.to !== null\)/g)?.length).toBe(2)
     // The far end stays on the other vehicle's centre of mass: a tow rescue pulls a body, not its bumper.
     expect(bungee).toMatch(/this\.hitch\(other, b\)/)
     expect(bungee).toMatch(/const b = bodyCom\(other\.body, this\.pullB\)/)
@@ -172,7 +211,7 @@ describe('the winch\'s pull', () => {
   it('acts at the centre of mass in the Zorb', () => {
     const bungee = readFileSync(resolve(root, 'src/weapons/bungee/Bungee.ts'), 'utf8')
     // In the ball the owner's end is its centre, its damping the centre's, and the impulse has no arm.
-    expect(bungee).toMatch(/return vehicle\.zorbed \? bodyCom\(vehicle\.body, out\) : noseWorld\(vehicle, out\)/)
+    expect(bungee).toMatch(/if \(vehicle\.zorbed\) return bodyCom\(vehicle\.body, out\)/)
     expect(bungee).toMatch(/if \(!owner\.zorbed\) pointVelocity\(/)
     expect(bungee).toMatch(/if \(owner\.zorbed\) owner\.body\.applyImpulse\(this\.impulseScratch, true\)\n\s+else owner\.body\.applyImpulseAtPoint\(/)
     // With no arm the winch turns nothing.
