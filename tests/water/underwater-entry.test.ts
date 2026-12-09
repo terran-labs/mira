@@ -108,3 +108,27 @@ describe('every unfogged see-through vehicle material fades with the water', () 
     expect(glowsFadedWithWater.get(field)).toBe('additive')
   })
 })
+
+import { focusGuard, GUARD_MIN_CORE } from '../../src/fx/post/focusGuard'
+describe('the murk focus never softens the watched vehicle', () => {
+  // Bug: the far end of a long vehicle (Omega, the tank) softened under water, because the guard
+  // was a fixed 2.16 m core round the vehicle's origin, smaller than the vehicle.
+  it('keeps every corner of the vehicle inside the guard\'s fully sharp core', () => {
+    for (const [length, width, height, offset] of [[1.5, 1, 0.8, 0], [5, 2.2, 2, 0.4], [6.8, 2.5, 1.5, 1.2]]) {
+      const vehicle = new T.Group(), hull = new T.Mesh(new T.BoxGeometry(width, height, length), new T.MeshStandardMaterial())
+      hull.position.set(0, height / 2, offset); vehicle.add(hull)
+      vehicle.position.set(12, -4, -30); vehicle.rotation.y = 0.7
+      const camera = new T.PerspectiveCamera(80, 16 / 9, 0.1, 1000)
+      camera.position.set(12, -2, -21); camera.lookAt(vehicle.position); camera.updateMatrixWorld()
+      const guard = new T.Vector4(), core = focusGuard(vehicle, camera, guard, 0)
+      expect(core).toBeGreaterThanOrEqual(GUARD_MIN_CORE)
+      expect(guard.w).toBeGreaterThan(core)
+      const centre = new T.Vector3(guard.x, guard.y, guard.z)
+      for (let i = 0; i < 8; i++) {
+        const corner = new T.Vector3(i & 1 ? width / 2 : -width / 2, i & 2 ? height : 0, (i & 4 ? length / 2 : -length / 2) + offset)
+        corner.applyMatrix4(vehicle.matrixWorld).applyMatrix4(camera.matrixWorldInverse)
+        expect(corner.distanceTo(centre)).toBeLessThanOrEqual(core + 1e-6)
+      }
+    }
+  })
+})

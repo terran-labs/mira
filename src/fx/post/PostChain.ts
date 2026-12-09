@@ -5,6 +5,7 @@ import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
 import { select } from 'three/tsl'
 import { FOCUS_WIDE_PREFILTER_PX, focusSpacingLimit, focusWidthNode } from './underwaterFocusWidth'
+import { focusGuard } from './focusGuard'
 import { channel } from '../../core/channel'
 import { flatShaderSelected, glassShaderSelected } from '../../ui/glassMaterial'
 import type { GlassPost } from './GlassPost'
@@ -846,11 +847,10 @@ export class PostChain {
     }
     const subject = focusAmount > 0.001 ? this.focusSubject?.() ?? null : null
     const guard = u.focusSubject.value as THREE.Vector4
-    if (subject) {
-      this.tmp.setFromMatrixPosition(subject.matrixWorld).applyMatrix4(camera.matrixWorldInverse)
-      guard.set(this.tmp.x, this.tmp.y, this.tmp.z, FOCUS_SUBJECT_RADIUS)
-    } else guard.w = 0
-    const subjectCore = guard.w * FOCUS_SUBJECT_CORE
+    // Sized from the vehicle's own bounds (focusGuard.ts, issue 501), never smaller than FOCUS_SUBJECT_RADIUS.
+    let subjectCore = 0
+    if (subject) subjectCore = focusGuard(subject, camera, guard, this.lastAt * 0.001)
+    else guard.w = 0
     const subjectEdge = Math.max(guard.w, 1e-3)
     ;(u.focusParams.value as THREE.Vector4).set(focusNear, 1 / (focusFar - focusNear), subjectCore, 1 / (subjectEdge - subjectCore))
     u.time.value = (this.lastAt * 0.001) % 1000
