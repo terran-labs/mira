@@ -179,7 +179,7 @@ export function cloudShade(world: N = positionWorld): N {
       })
     })
     return light
-  }, { placeInWorld: 'vec3', return: 'float' })
+  })
   return shadeFn(world)
 }
 
