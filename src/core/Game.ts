@@ -134,6 +134,7 @@ export interface CoveredWarm {
 
 export interface System {
   /** Prepare the nearest real body of each available kind before the remaining distance poses. */
+  prefetchEntryFleet?(): void
   warmEntryFleet?(warm: CoveredWarm): Promise<void>
   warmCovered?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
@@ -1745,6 +1746,7 @@ export class Game {
     // alternate target discovery overlap in the same batch.
     if (batch && this.backend === 'webgpu') {
       discover = true
+      for (const system of this.systems) system.prefetchEntryFleet?.()
       await warmCurrentWorld()
       const nearStaged = await stageFleet(true, batch)
       phaseAt = markPhase('fleetNear', phaseAt)

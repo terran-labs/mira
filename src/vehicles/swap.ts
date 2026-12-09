@@ -8,7 +8,7 @@ import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
 import { canonicalVehicleKind, createVehicle, isVehicleAvailable, type VehicleKind } from './index'
-import { resolveVehicleConfig, vehicleConfigs } from './configs'
+import { resolveVehicleConfig } from './configs'
 import { CYBER_CONFIG, LEVIATHAN_REST_HEIGHT } from './cyber/params'
 import { OMEGA } from './omega/omegaBody'
 import { omegaBuild } from './omega/omegaChassis'
@@ -142,21 +142,53 @@ export function createVehicleSwapper(
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null
 
+  const entryWarmEntries = (): { kind: VehicleKind; config: number }[] => {
+    // Warm the active morph first, and only config 0 per kind (plus the player's own active config
+    // if non-zero). Alternate in-game configs (Baja/Behemoth/Leviathan) reuse config 0's exact
+    // GPU shaders and materials, so skipping their 3 MB of extra GLBs during covered entry avoids
+    // multi-second mobile boot stalls with zero shader hitch on swap.
+    const activeKind = canonicalVehicleKind(slot.current.kind)
+    const order = activeKind === 'hovercraft' && kinds.includes('hovercraft')
+      ? ['hovercraft' as const, ...kinds.filter(kind => kind !== 'hovercraft')]
+      : kinds
+    const entries: { kind: VehicleKind; config: number }[] = []
+    if (slot.current.config !== 0 && isVehicleAvailable(activeKind)) {
+      entries.push({ kind: activeKind, config: slot.current.config })
+    }
+    for (const kind of order) entries.push({ kind, config: 0 })
+    return entries
+  }
+
+  const ensureParkedVehicle = (kind: VehicleKind, config: number): Vehicle | undefined => {
+    const key = cacheKey(kind, config)
+    const existing = cache.get(key)
+    if (existing) return existing
+    const player = slot.current
+    try {
+      const vehicle = createVehicle(game, terrain, kind, player.object.position, 0, config)
+      vehicle.setParked(true)
+      vehicle.isLocal = true
+      vehicle.setColors(player.colors.body, player.colors.accent)
+      cache.set(key, vehicle)
+      return vehicle
+    } catch (error) {
+      recordEntryWarmIssue('Player vehicle warm-up failed')
+      console.warn('Covered vehicle creation failed', kind, config, error)
+      return undefined
+    }
+  }
+
   async function warmVehicles(warm: CoveredWarm): Promise<void> {
     warmStats.pending = true
     try {
-      // Warm the active morph before the parked fleet can spend the entry budget.
-      const order = canonicalVehicleKind(slot.current.kind) === 'hovercraft' && kinds.includes('hovercraft')
-        ? ['hovercraft' as const, ...kinds.filter(kind => kind !== 'hovercraft')]
-        : kinds
-      const entries: { kind: VehicleKind; config: number }[] = []
-      for (const kind of order) {
-        const cfgs = vehicleConfigs(kind)
-        if (cfgs.length > 1) {
-          for (const c of cfgs) entries.push({ kind, config: c.id })
-        } else {
-          entries.push({ kind, config: 0 })
-        }
+      const entries = entryWarmEntries()
+      // Kick off all missing entry vehicles up front so GLB-backed skins (cyber, omega) fetch and
+      // parse concurrently rather than serializing one network request per loop iteration.
+      for (const { kind, config } of entries) {
+        if (disposed) return
+        const key = cacheKey(kind, config)
+        if (cache.has(key)) continue
+        ensureParkedVehicle(kind, config)
       }
       for (const { kind, config } of entries) {
         if (disposed) return
@@ -164,27 +196,8 @@ export function createVehicleSwapper(
         const look = 'player:' + key
         if (cache.has(key) && warm.prepared?.(look)) continue
         warmStats.current = key
-        let vehicle = cache.get(key)
-        if (!vehicle) {
-          await warm.yieldFrame(`Preparing ${kind}`)
-          if (disposed) return
-          vehicle = cache.get(key)
-          if (!vehicle) {
-            const player = slot.current
-            try {
-              vehicle = createVehicle(game, terrain, kind, player.object.position, 0, config)
-              vehicle.setParked(true)
-              vehicle.isLocal = true
-              vehicle.setColors(player.colors.body, player.colors.accent)
-              cache.set(key, vehicle)
-            } catch (error) {
-              vehicle?.dispose()
-              recordEntryWarmIssue('Player vehicle warm-up failed')
-              console.warn('Covered vehicle creation failed', kind, config, error)
-              continue
-            }
-          }
-        }
+        const vehicle = ensureParkedVehicle(kind, config)
+        if (!vehicle) continue
         if (vehicle instanceof MiraBuggy) {
           const body = vehicle.waitForCoveredBody()
           if (!(await (warm.wait ? warm.wait(body) : body))) continue
@@ -311,6 +324,13 @@ export function createVehicleSwapper(
         submit = () => drawPlayerVehicleWarm(game, slot.current, vehicle, { draw: next })
       }
       submit()
+    },
+    prefetchEntryFleet() {
+      if (disposed) return
+      // Start GLB downloads for cyber and omega config 0 in parallel with world shader discovery.
+      for (const kind of ['cyber', 'omega'] as const) {
+        if (kinds.includes(kind) && !cache.has(cacheKey(kind, 0))) ensureParkedVehicle(kind, 0)
+      }
     },
     warmEntryFleet: prepareFleet,
     warmCovered: prepareFleet,
