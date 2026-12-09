@@ -729,9 +729,7 @@ export class PostChain {
       gt.beams = P.postShaftBeams.value
       gt.corona = P.postShaftCorona.value
       gt.physical = physicalAir
-      gt.warmth = P.postShaftWarmth.value
       gt.shade = P.postShaftShade.value
-      gt.ceiling = P.postShaftCeiling.value
       gt.length = P.postShaftLength.value
       writeGodRayFrame(this.godRays, godRayFrame(godRayStyle(P.postShaftStyle.value), this.sun.sunDirection.y, gt, this.godRayFrameBuf), godRayTaps(spec.tier))
     }
