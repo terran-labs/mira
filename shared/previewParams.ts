@@ -363,7 +363,7 @@ export const floraWakeStrength = defineParam<number>({
   default: 1, min: 0, max: 3, step: 0.05,
 })
 export const floraWeaponForce = defineParam<number>({
-  id: 'world.floraWeaponForce', label: 'Weapon push on plants', group: 'World', scope: 'world',
+  id: 'world.floraWeaponForce', label: 'Gear push on plants', group: 'World', scope: 'world',
   default: 1, min: 0, max: 3, step: 0.05,
 })
 export const sceneryStemStrength = defineParam<number>({
