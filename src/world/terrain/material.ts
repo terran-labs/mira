@@ -1447,7 +1447,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeLava = false
   let biomeSeam = false
   let biomeAlpine = false
-  const buildColour = (withGeo = geologyOn, withSnow = biomeSnow, withAlpine = biomeAlpine) => {
+  let biomeRouteLook = false
+  let biomeSparkle = false
+  const buildColour = (withGeo = geologyOn, withSnow = biomeSnow, withAlpine = biomeAlpine, withRouteLook = biomeRouteLook) => {
     let col = base.col
     const meadow = float(1).sub(zone).mul(float(1).sub(cliff)).toVar()
     if (withAlpine) {
@@ -1484,21 +1486,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     col = Fn(() => {
       const baseG = vec3(groundCol).toVar()
       const c = vec3(baseG).toVar()
-      const pAmt = legacyPaved.toVar()
+      const pAmt = (withRouteLook ? legacyPaved : paved).toVar()
       const shAmt = padShoulder.toVar()
-      const pat = lookPat.toVar()
-      const aux = lookAux.toVar()
-      const lookAmt = max(pat.z, max(aux.y, aux.w)).toVar()
-      const lk = uLook.toVar()
-      const lD = roadDist.toVar()
-      const lM = mid.toVar()
-      const lF = fine.toVar()
-      const lMeadow = meadow.toVar()
-      const lZone = zone.toVar()
-      const lRib = ribWave.toVar()
-      const lFootSq = worldFootprintSq.toVar()
-      const lNear = texBlend.toVar()
-      If(pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001)).or(lookAmt.greaterThan(0.001)), () => {
+      const pat = withRouteLook ? lookPat.toVar() : null
+      const aux = withRouteLook ? lookAux.toVar() : null
+      const lookAmt = withRouteLook ? max(pat!.z, max(aux!.y, aux!.w)).toVar() : null
+      const lk = withRouteLook ? uLook.toVar() : null
+      const lD = withRouteLook ? roadDist.toVar() : null
+      const lM = withRouteLook ? mid.toVar() : null
+      const lF = withRouteLook ? fine.toVar() : null
+      const lMeadow = withRouteLook ? meadow.toVar() : null
+      const lZone = withRouteLook ? zone.toVar() : null
+      const lRib = withRouteLook ? ribWave.toVar() : null
+      const lFootSq = withRouteLook ? worldFootprintSq.toVar() : null
+      const lNear = withRouteLook ? texBlend.toVar() : null
+      const roadOrLook = withRouteLook
+        ? pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001)).or(lookAmt!.greaterThan(0.001))
+        : pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001))
+      If(roadOrLook, () => {
         // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
         // biome-matched compacted mineral earth/sand/ash/regolith on track worlds.
         const rawPacked = mix(pal.roadDark, pal.roadLight, hermite(mid.add(fine.mul(0.35)), -0.6, 1 / 1.2)).toVar()
@@ -1533,13 +1538,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })
           c.assign(mix(baseCol, roadShade, pAmt.mul(mix(float(0.94), float(1), track))))
         })
-        If(lookAmt.greaterThan(0.001), () => {
-          const lFoot = lFootSq.sqrt().toVar()
-          const coloured = lookColour(c, pat, aux, lk, lD, lM, lF, lMeadow, lZone, lRib, lFoot, lNear)
-          const aggregate = mix(color(0x564f42), color(0x7c7462), hermite(lF, -0.5, 1))
-          const join = mix(c, aggregate, invHermite(lD, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)))
-          c.assign(mix(join, coloured, patternStrength))
-        })
+        if (withRouteLook) {
+          If(lookAmt!.greaterThan(0.001), () => {
+            const lFoot = lFootSq!.sqrt().toVar()
+            const coloured = lookColour(c, pat!, aux!, lk!, lD!, lM!, lF!, lMeadow!, lZone!, lRib!, lFoot, lNear!)
+            const aggregate = mix(color(0x564f42), color(0x7c7462), hermite(lF!, -0.5, 1))
+            const join = mix(c, aggregate, invHermite(lD!, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)))
+            c.assign(mix(join, coloured, patternStrength))
+          })
+        }
       })
       return c
     })()
@@ -1554,7 +1561,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // BEFORE closeGrain, geologyMark, and dry so inner If blocks (geologyBed, geologyMark,
       // roadSignals, padSignals) reuse ONE evaluation instead of re-emitting RoadField
       // texture fetches, 60-line camFades, padDist, roadSignals, padSignals, and fine noise.
-      const sharedAnchor = camDist
+      let anchorNode: GroundNode = camDist
         .add(camFades.x)
         .add(mid)
         .add(fine)
@@ -1566,18 +1573,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         .add(padSignals.x)
         .add(roadSignals.x)
         .add(paved)
-        .add(snowAmount)
-        .add(weight)
-        .add(uLook)
-        .add(patternStrength)
-        .add(uLookSmooth)
-        .add(legacyPaved)
         .add(roadAlongWave.x)
-        .add(lookPat.x)
-        .add(lookAux.x)
         .add(shoreWet)
-        .mul(0)
-        .toVar()
+      if (withSnow) anchorNode = anchorNode.add(snowAmount)
+      if (withRouteLook) {
+        anchorNode = anchorNode
+          .add(weight)
+          .add(uLook)
+          .add(patternStrength)
+          .add(uLookSmooth)
+          .add(legacyPaved)
+          .add(lookPat.x)
+          .add(lookAux.x)
+      }
+      const sharedAnchor = anchorNode.mul(0).toVar()
       const out: GroundNode = vec3(sharedAnchor, sharedAnchor, sharedAnchor).toVar()
       out.addAssign(dry)
       if (withGeo) {
@@ -1697,8 +1706,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })()
-  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow): GroundNode => {
-    let em: GroundNode = kerbMarkerEmissive
+  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook): GroundNode => {
+    let em: GroundNode = withRouteLook ? kerbMarkerEmissive : vec3(0)
     if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow))
     if (withSeam) em = em.add(seam.mul(vein).mul(0.55))
     if (withSnow) em = em.add(snowSkyShadow)
@@ -1746,7 +1755,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const alpha = r.mul(r)
     return select(uFarRelief.greaterThan(0.5), alpha.mul(alpha).add(kernel).sqrt().sqrt().min(1), r)
   })()
-  const buildRoughness = (shadedNormal: GroundNode, withGeo = geologyOn) => {
+  const buildRoughness = (shadedNormal: GroundNode, withGeo = geologyOn, withRouteLook = biomeRouteLook, withGlint = biomeSnow || biomeSparkle) => {
     const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
     const wetted = (r: GroundNode): GroundNode => mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
@@ -1754,36 +1763,43 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const shoreGloss = invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12)
     let zoned: GroundNode = mix(float(0.9), float(0.52), rockAmount).sub(shoreGloss)
     zoned = mix(zoned, float(0.8), cliff.mul(float(1).sub(rockAmount)))
-    zoned = mix(zoned, float(0.42), snowAmount.mul(float(1).sub(paved)))
+    if (biomeSnow) zoned = mix(zoned, float(0.42), snowAmount.mul(float(1).sub(paved)))
     // Guard road roughness shaping behind paved > 0.001 so ~92% of off-road terrain skips it.
     const baseZoned = zoned
     zoned = Fn(() => {
       const z = baseZoned.toVar()
-      const pAmt = legacyPaved.toVar()
+      const pAmt = (withRouteLook ? legacyPaved : paved).toVar()
       If(pAmt.greaterThan(0.001), () => {
         const roadBaseRough = float(0.74).add(roadProfile.z)
         const rutPolish = max(guideChannel.mul(float(1).sub(track)), rut.mul(track)).mul(0.14)
         const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add(shoulderBevelNode().mul(0.14)))
         z.assign(mix(z, roadRough, pAmt))
       })
-      If(uLookOn.greaterThan(0.5), () => {
-        const patZ = lookPat.z.toVar()
-        const auxY = lookAux.y.toVar()
-        If(patZ.add(auxY).greaterThan(0.001), () => {
-          const ps = patternStrength.toVar()
-          z.assign(mix(z, mix(float(0.88), lookAux.x, ps), patZ))
-          z.assign(mix(z, float(0.42), auxY.mul(ps)))
+      if (withRouteLook) {
+        If(uLookOn.greaterThan(0.5), () => {
+          const patZ = lookPat.z.toVar()
+          const auxY = lookAux.y.toVar()
+          If(patZ.add(auxY).greaterThan(0.001), () => {
+            const ps = patternStrength.toVar()
+            z.assign(mix(z, mix(float(0.88), lookAux.x, ps), patZ))
+            z.assign(mix(z, float(0.42), auxY.mul(ps)))
+          })
         })
-      })
+      }
       return z
     })()
-    const shipped = mix(mix(plain, zoned, uResponse), float(0.1), spark).sub(gloss).max(0.08)
-    if (!withGeo) return steadyHighlight(wetted(shipped), shadedNormal, spark)
+    const shipped = (withGlint ? mix(mix(plain, zoned, uResponse), float(0.1), spark) : mix(plain, zoned, uResponse)).sub(gloss).max(0.08)
+    const glintNode = withGlint ? spark : undefined
+    if (!withGeo) return steadyHighlight(wetted(shipped), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
     const withGeology = Fn(() => {
       const out = float(shipped).toVar()
       If(uGeology.greaterThan(0.5), () => {
-        If(uGeology.greaterThan(1.5), () => { out.addAssign(grainMix.mul(GRAIN_ROUGHNESS * 0.5).mul(float(1).sub(paved)).mul(float(1).sub(spark.clamp(0, 1)))) })
+        If(uGeology.greaterThan(1.5), () => {
+          let grainStep = grainMix.mul(GRAIN_ROUGHNESS * 0.5).mul(float(1).sub(paved))
+          if (withGlint) grainStep = grainStep.mul(float(1).sub(spark.clamp(0, 1)))
+          out.addAssign(grainStep)
+        })
         const share = float(geologyShare).toVar()
         If(share.greaterThan(0.002), () => {
           // Hard beds a little polished, partings and dust rough, patina glossier, the grain breaking it up.
@@ -1796,17 +1812,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(wetted(withGeology), shadedNormal, spark)
+    return steadyHighlight(wetted(withGeology), shadedNormal, glintNode)
   }
 
-  const buildNormal = (richSurface: boolean, withGeo = geologyOn) => Fn(() => {
+  const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle) => Fn(() => {
     const dist = camDist.toVar()
     const height = float(0).toVar()
     If(dist.lessThan(220), () => {
       const fade = invHermite(dist, 40, 1 / 180)
       // Damp natural macro lumpiness on made composite roads and staging pads so they read smooth and graded.
       const smoothRoadMask = max(made.mul(float(1).sub(track)), padMask.mul(float(1).sub(track).mul(0.6).add(0.35))).mul(roadFade)
-      const lumpScale = float(1).sub(smoothRoadMask.mul(0.72).mul(uLookSmooth))
+      const lumpScale = withRouteLook ? float(1).sub(smoothRoadMask.mul(0.72).mul(uLookSmooth)) : float(1).sub(smoothRoadMask.mul(0.72))
       height.assign(mid.mul(0.5).mul(lumpScale).add(fine.mul(0.1).mul(resolved(0.7))).mul(fade))
     })
     if (richSurface) {
@@ -1818,14 +1834,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // The three octaves are worked out once for the pixel (closeGrain above) and shared with colour and roughness.
         const close = closeGrain.x.add(closeGrain.y).add(closeGrain.z).toVar()
         const ripple = float(0).toVar()
-        const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(pavedLocal)).toVar()
-        If(sandy.greaterThan(0.001), () => {
-          // Skip sand ripple sin() + 3D Simplex noise once ripples fall below pixel resolution (~22-60 m).
-          const r2 = resolved(2).toVar()
-          If(r2.greaterThan(0.001), () => {
-            ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy).mul(r2))
+        if (withSparkle) {
+          const sandy = accentMode.z.mul(float(1).sub(cliff)).mul(float(1).sub(rockAmount)).mul(float(1).sub(pavedLocal)).toVar()
+          If(sandy.greaterThan(0.001), () => {
+            // Skip sand ripple sin() + 3D Simplex noise once ripples fall below pixel resolution (~22-60 m).
+            const r2 = resolved(2).toVar()
+            If(r2.greaterThan(0.001), () => {
+              ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy).mul(r2))
+            })
           })
-        })
+        }
         // Subtle road track grooves, expansion seams, and cleat impressions in surface normal;
         // skipped on >90% of off-road terrain pixels and on Alpine causeway/decking looks.
         const roadMicro = float(0).toVar()
@@ -1840,14 +1858,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               .mul(pavedLocal).mul(uLegacyDetail),
           )
         })
-        // Guard Alpine road-look normal recess behind uLookOn > 0.5 and lookPat.y > 0.001 so non-look
-        // biomes and all off-road Alpine pixels skip lookRecess and resolved(1.2) completely.
-        If(uLookOn.greaterThan(0.5).and(lookPat.y.greaterThan(0.001)), () => {
-          const lookRecess = lookPat.y.mul(mix(lookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(lookAux.y))
-          roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
-        })
+        if (withRouteLook) {
+          // Guard Alpine road-look normal recess behind uLookOn > 0.5 and lookPat.y > 0.001 so non-look
+          // biomes and all off-road Alpine pixels skip lookRecess and resolved(1.2) completely.
+          If(uLookOn.greaterThan(0.5).and(lookPat.y.greaterThan(0.001)), () => {
+            const lookRecess = lookPat.y.mul(mix(lookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(lookAux.y))
+            roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
+          })
+        }
         const closeFade = invHermite(dist, 6, 1 / 54)
-        height.addAssign(close.add(ripple).add(roadMicro).mul(closeFade).mul(uDetail))
+        height.addAssign((withSparkle ? close.add(ripple).add(roadMicro) : close.add(roadMicro)).mul(closeFade).mul(uDetail))
       })
     }
     const cliffAmount = cliff.mul(uCliffRelief).toVar()
@@ -1899,7 +1919,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
-    if (!richSurface) return vec3(out)
+    if (!richSurface || !withGlint) return vec3(out)
     const glint = spark.toVar()
     If(glint.greaterThan(0), () => {
       const cellAt = p.mul(45).floor().mul(0.731).toVar()
@@ -1933,6 +1953,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const surfaceKey = () =>
     (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks ? 4 : 0)
     | (biomeSnow ? 8 : 0) | (biomeLava ? 16 : 0) | (biomeSeam ? 32 : 0) | (biomeAlpine ? 64 : 0)
+    | (biomeRouteLook ? 128 : 0) | (biomeSparkle ? 256 : 0)
   const snapshot = () => ({ base, colorNode: material.colorNode, normalNode: material.normalNode, roughnessNode: material.roughnessNode, emissiveNode: material.emissiveNode })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
   const rebuild = () => {
@@ -2054,11 +2075,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextSeam = Boolean(c.seam)
       const nextSnow = snowHeight < 10000
       const nextAlpine = look === LOOK_ALPINE
-      if (nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow || nextAlpine !== biomeAlpine) {
+      const nextRouteLook = hasRoutePalette
+      const nextSparkle = c.sparkle > 0
+      if (nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow || nextAlpine !== biomeAlpine || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle) {
         biomeLava = nextLava
         biomeSeam = nextSeam
         biomeSnow = nextSnow
         biomeAlpine = nextAlpine
+        biomeRouteLook = nextRouteLook
+        biomeSparkle = nextSparkle
         applyLightingModel()
         rebuild()
       }
