@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MARK_WIPE_EASE, MOTION_EASE_GO, MOTION_EASE_STOP, MOTION_SNAP, chaseWipe, motionGoal, stepMotionScale } from '../../src/ui/galaxy/Galaxy'
-import { CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, PlanetTooltip, SCAN_BAND, cardDissolve, cardScan } from '../../src/ui/galaxy/PlanetTooltip'
+import { CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, PlanetTooltip, cardDissolve, cardScan } from '../../src/ui/galaxy/PlanetTooltip'
 
 const WILD = [NaN, Infinity, -Infinity, 1e9, -1e9]
 
@@ -181,11 +181,12 @@ describe('the card\'s holographic scan', () => {
     for (let i = 1; i < fronts.length; i++) expect(fronts[i]).toBeGreaterThanOrEqual(fronts[i - 1])
     expect(fronts[fronts.length - 1]).toBe(1)
     expect(transforms.size).toBe(1)
-    // Settled: no light, no lines, and the front's band is past the card's foot.
+    // Settled: no light, no lines, and no vertical front offset.
     expect(holo.classList.contains('is-scanning')).toBe(false)
     expect(el.style.vars['--pc-glow']).toBe('0.000')
-    expect(parseFloat(el.style.vars['--pc-front-px'])).toBeCloseTo(300, 0)
-    // Closing: the front runs back up, and the card still does not move.
+    expect(el.style.vars['--pc-front']).toBe('1.0000')
+    expect(el.style.vars['--pc-front-px']).toBeUndefined()
+    // Closing: dissolves out in place, and the card still does not move.
     card.point(undefined)
     const back: number[] = []
     for (let t = 20; t <= CARD_DISSOLVE_OUT_MS + 40; t += 20) {
@@ -197,7 +198,7 @@ describe('the card\'s holographic scan', () => {
     for (let i = 1; i < back.length; i++) expect(back[i]).toBeLessThanOrEqual(back[i - 1])
     expect(back[back.length - 1]).toBe(0)
     expect(back.some(v => v > 0.1 && v < 0.9)).toBe(true)
-    expect(parseFloat(el.style.vars['--pc-front-px'])).toBeCloseTo(-SCAN_BAND, 0)
+    expect(el.style.vars['--pc-front']).toBe('0.0000')
     expect(holo.classList.contains('is-scanning')).toBe(false)
   })
 
