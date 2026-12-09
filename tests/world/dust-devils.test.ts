@@ -7,9 +7,14 @@ import { GLSLNodeBuilder, QuadMesh, WGSLNodeBuilder, WebGPURenderer } from 'thre
 import { params } from '../../shared/params'
 import { weatherDustDevils } from '../../shared/previewParams'
 import { DEVIL, devilsNear, slopeAt, type Devil, type DevilQuery, type DevilTerrain } from '../../src/world/weather/dustDevilsField'
-import { DEVIL_INSTANCES, DustDevils, dustDevilCount, dustDevilsActive, finiteDevil } from '../../src/world/weather/dustDevils'
+import { DEVIL_INSTANCES, DEVIL_LOOKS, DustDevils, INSTANCE_FLOATS, TUBE_RINGS, TUBE_SEGMENTS, devilOpacityCpu, devilRingRadius, devilVertexCpu, dustDevilCount, dustDevilsActive, finiteDevil } from '../../src/world/weather/dustDevils'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { applyPlanet } from '../../src/world/planets'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { seaLevel } from '../../src/world/seaLevel'
+import { sharedTerrain } from './sharedTerrain'
 
 const WRAP = 8000
 /** Plains with gentle swell, a crater whose wall is steep, and a basin below the sea. */
@@ -45,6 +50,31 @@ describe('where dust devils are', () => {
     }
   })
 
+  it('stands over the real Mars: a devil is usually in reach, never on its volcano flanks', () => {
+    // The first capture found none: the field was cut too coarse for Mars's 2048 m world, whose
+    // shield volcano leaves only about a third of its ground level enough.
+    for (const seed of [4, 1]) {
+      applyPlanet('ares', seed)
+      const data = sharedTerrain(seed, currentTerrainSettings())
+      const sampler = new HeightSampler(data)
+      const mars: DevilTerrain = { wrapSize: data.size, heightAt: (x, z) => sampler.heightAt(x, z) }
+      const half = data.size / 2, probe = { gx: 0, gz: 0, slope: 0, y: 0 }
+      let some = 0, total = 0
+      const tries = 120
+      for (let k = 0; k < tries; k++) {
+        const out: Devil[] = []
+        devilsNear(mars, query({ seed, sea: seaLevel(), time: 1_765_000_000 + k * 61, camX: -half + ((k * 733) % data.size), camZ: -half + ((k * 1291) % data.size) }), out)
+        const standing = out.filter(d => d.alpha > 0.3)
+        if (standing.length) some++
+        total += standing.length
+        for (const d of out) { slopeAt(mars, d.x, d.z, probe); expect(probe.slope).toBeLessThan(DEVIL.slopeFadeHi); expect(probe.y).toBeGreaterThan(seaLevel()) }
+      }
+      expect(some / tries, `seed ${seed}`).toBeGreaterThan(0.85)
+      expect(total / tries, `seed ${seed}`).toBeGreaterThan(1.5)
+    }
+    applyPlanet('volcanic', 1)
+  })
+
   it('a devil drifts and lives on: it does not jump between frames', () => {
     const t0 = 1_765_000_050
     const a = near(query({ time: t0 })), b = near(query({ time: t0 + 1 / 60 }))
@@ -53,6 +83,16 @@ describe('where dust devils are', () => {
       if (!prev) continue
       expect(Math.hypot(d.x - prev.x, d.z - prev.z)).toBeLessThan(0.5)
       expect(Math.abs(d.alpha - prev.alpha)).toBeLessThan(0.05)
+    }
+  })
+
+  it('at the edge of the count none pops in or out as the camera moves', () => {
+    // Two devils swapping places as nearest-but-one must cross over faded, not blink.
+    for (let k = 0; k < 400; k++) {
+      const camX = -2000 + k * 1.5, camZ = 300 + k * 0.7
+      const a = near(query({ camX, camZ, max: 2 })), b = near(query({ camX: camX + 1.5, camZ: camZ + 0.7, max: 2 }))
+      for (const d of a) if (!b.find(e => e.id === d.id)) expect(d.alpha, `devil ${d.id} vanished at step ${k}`).toBeLessThan(0.12)
+      for (const d of b) if (!a.find(e => e.id === d.id)) expect(d.alpha, `devil ${d.id} appeared at step ${k}`).toBeLessThan(0.12)
     }
   })
 
@@ -148,6 +188,105 @@ describe('the dust devils system', () => {
       expect(devils.mesh).toBe(mesh); expect(mesh.material).toBe(material); expect(mesh.geometry).toBe(geometry)
       // Transparent, so it takes part in the water's draw order (AGENTS.md).
       expect(trackedAcrossWater().has(mesh)).toBe(true)
+    } finally { devils.dispose() }
+  })
+
+  it('a held moment and a forecast give exactly what is drawn, for capture tools', () => {
+    const { devils, camera } = make()
+    try {
+      setLook(LOOK_MARS); weatherDustDevils.value = 1
+      camera.position.set(-1500, 20, 900)
+      devils.hold(1_765_000_200)
+      devils.update()
+      const forecast = devils.devilsAt(-1500, 900)
+      expect(devils.mesh.count).toBe(forecast.length)
+      devils.update()
+      expect(devils.devilsAt(-1500, 900)).toEqual(forecast) // held: nothing moves
+      for (const d of forecast) {
+        const pts = devils.boundsOf(d)
+        expect(pts.length).toBeGreaterThan(0)
+        expect(pts.every(p => p.every(Number.isFinite))).toBe(true)
+        expect(Math.max(...pts.map(p => p[1]))).toBeGreaterThan(d.y + d.height * 0.4)
+      }
+      devils.hold(null)
+      expect(devils.now()).toBeGreaterThan(1_700_000_000)
+    } finally { devils.dispose() }
+  })
+
+  it('draws a visible column in every look: dust over most of its lower third, above the ground', () => {
+    // Round 4 shipped a look that drew nothing; this holds the shader's own numbers (DEVIL_SHADE,
+    // through its CPU mirror) to a visible column on flat ground, on a slope and on the real Mars.
+    const cases: { name: string; ground: (x: number, z: number) => number; devils: Devil[] }[] = []
+    const flat = (_x: number, _z: number) => 10, slope = (x: number, z: number) => 10 + 0.15 * x + 0.05 * z
+    const mk = (y: number, height: number): Devil => ({ id: 1, x: 0, y, z: 0, height, radius: 5, lean: 0.2, dirX: 1, dirZ: 0, slopeX: 0, slopeZ: 0, alpha: 1, seed: 0.37, age: 90 })
+    cases.push({ name: 'flat', ground: flat, devils: [mk(10, 60), mk(10, 320)] })
+    cases.push({ name: 'slope', ground: slope, devils: [mk(10, 120)] })
+    applyPlanet('ares', 4)
+    const data = sharedTerrain(4, currentTerrainSettings()), sampler = new HeightSampler(data)
+    const mars = (x: number, z: number) => sampler.heightAt(x, z), live: Devil[] = []
+    devilsNear({ wrapSize: data.size, heightAt: mars }, query({ seed: 4, sea: seaLevel(), max: 6 }), live)
+    cases.push({ name: 'Mars', ground: mars, devils: live.filter(d => d.alpha > 0.5).map(d => ({ ...d, alpha: 1 })) })
+    applyPlanet('volcanic', 1)
+    expect(cases[2].devils.length).toBeGreaterThan(0)
+    for (const c of cases) for (const d of c.devils) for (let li = 0; li < 3; li++) {
+      const look = DEVIL_LOOKS[li], R = devilRingRadius(d, look)
+      const ring = Array.from({ length: 8 }, (_, j) => c.ground(d.x + Math.cos(j * Math.PI / 4) * R, d.z + Math.sin(j * Math.PI / 4) * R))
+      let n = 0, seen = 0, above = 0
+      for (let k = 1; k <= TUBE_RINGS; k++) {
+        const y = Math.pow(k / TUBE_RINGS, 1.5)
+        if (y > 0.34) continue
+        for (let sg = 0; sg < TUBE_SEGMENTS; sg++) {
+          const a = sg / TUBE_SEGMENTS * Math.PI * 2, v = devilVertexCpu(d, look, ring, R, Math.cos(a), y, Math.sin(a))
+          n++
+          if (v.y > c.ground(v.x, v.z)) above++
+          for (const n1 of [-0.5, 0, 0.5]) if (devilOpacityCpu(look, v, { nDotV: 0.9, n1, n2: 0, alpha: 1, sunY: 0.2 }) > 0.08) seen++
+        }
+      }
+      const where = `${c.name}, look ${li + 1}, ${d.height.toFixed(0)} m`
+      expect(seen / (n * 3), where).toBeGreaterThan(0.6)
+      expect(above / n, where).toBeGreaterThan(0.75)
+    }
+  })
+
+  it('writes each devil into the instance buffer as the shader reads it, ground ring included', () => {
+    const { devils, camera } = make()
+    try {
+      setLook(LOOK_MARS); weatherDustDevils.value = 1
+      camera.position.set(-1500, 20, 900)
+      devils.hold(1_765_000_200)
+      devils.update()
+      const list = devils.devilsAt(-1500, 900)
+      expect(devils.mesh.count).toBe(list.length)
+      for (let i = 0; i < list.length; i++) {
+        const d = list[i], f = devils.instanceData(i)
+        expect(f).toHaveLength(INSTANCE_FLOATS)
+        expect(f.every(Number.isFinite)).toBe(true)
+        expect([f[0], f[2], f[3]]).toEqual([Math.fround(d.x), Math.fround(d.z), Math.fround(d.height)])
+        const R = f[14]
+        for (let j = 0; j < 8; j++) expect(f[16 + j]).toBeCloseTo(terrain.heightAt(d.x + Math.cos(j * Math.PI / 4) * R, d.z + Math.sin(j * Math.PI / 4) * R), 3)
+      }
+    } finally { devils.dispose() }
+  })
+
+  it('binds few vertex buffers: far under WebGPU\'s default limit of eight', () => {
+    // At the limit a device may refuse the pipeline, and the devils draw nothing with no error.
+    const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    Object.assign(renderer, { _bindings: undefined })
+    Object.assign(renderer.backend, { renderer })
+    renderer.hasFeature = () => false
+    renderer.hasCompatibility = () => false
+    const { devils, camera, scene } = make()
+    try {
+      const builder = new WGSLNodeBuilder(devils.mesh as unknown as QuadMesh, renderer)
+      Object.assign(builder, { camera, scene })
+      ;(builder as unknown as { build(): void }).build()
+      const b = builder as unknown as { attributes: unknown[]; bufferAttributes: { node: { attribute: { data?: object } & object } }[] }
+      const buffers = new Set(b.bufferAttributes.map(x => x.node.attribute.data ?? x.node.attribute))
+      expect(b.attributes.length + buffers.size).toBeLessThanOrEqual(4)
+      // Every devil slot steps once per instance, not per vertex.
+      const slots = b.bufferAttributes.map(x => x.node.attribute as { data?: { stride?: number }; isInstancedBufferAttribute?: boolean }).filter(a => a.data?.stride === INSTANCE_FLOATS)
+      expect(slots).toHaveLength(6)
+      expect(slots.every(a => a.isInstancedBufferAttribute === true)).toBe(true)
     } finally { devils.dispose() }
   })
 
