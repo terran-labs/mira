@@ -18,7 +18,7 @@ import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/termin
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds } from './params'
-import { cloudVolumeStrata } from './cloudStrata'
+import { cloudVolumeStrata, type CloudSharedView } from './cloudStrata'
 import { fastPeriodicNoise3 } from '../../core/shaderF16'
 
 type N = any
@@ -33,8 +33,15 @@ const invHermite = (x: N, e1: number, invSpan: number): Node<'float'> =>
   float(1).sub(smoothstep(e1 - 1 / invSpan, e1, x))
 
 /** Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba). */
-export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility: N = float(1), centerDepth?: N): N {
-  return Fn(() => {
+export function sampleCompositeCloud(
+  volume: N,
+  depth: N,
+  projInv: N,
+  visibility: N = float(1),
+  centerDepth?: N,
+  sharedView?: CloudSharedView,
+): N {
+  const build = () => {
     const p = uv()
     // Hardware bilinear sample of the premultiplied non-negative cloud target: because bilinear
     // weights are strictly positive on the exact same 2x2 texels, a near-zero sample guarantees
@@ -61,10 +68,18 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
       If(allSky, () => {
         out.assign(quick.mul(visibility))
       }).Else(() => {
-        const v0Pos = getViewPosition(p, d0, projInv).toVar()
-        const v0Sq = max(dot(v0Pos, v0Pos), 1).toVar()
-        const invDistance = inverseSqrt(v0Sq).toVar()
-        const distance = v0Sq.mul(invDistance).toVar()
+        let invDistance: N
+        let distance: N
+        if (sharedView) {
+          sharedView.ensureView()
+          distance = max(sharedView.dist, 1).toVar()
+          invDistance = min(sharedView.invDist, 1).toVar()
+        } else {
+          const v0Pos = getViewPosition(p, d0, projInv).toVar()
+          const v0Sq = max(dot(v0Pos, v0Pos), 1).toVar()
+          invDistance = inverseSqrt(v0Sq).toVar()
+          distance = v0Sq.mul(invDistance).toVar()
+        }
         const fx1 = float(1).sub(fraction.x).toVar(), fy1 = float(1).sub(fraction.y).toVar()
         const sum = vec4(0).toVar(), weights = float(0).toVar()
         const taps: [N, N, N, N][] = [
@@ -98,7 +113,8 @@ export function sampleCompositeCloud(volume: N, depth: N, projInv: N, visibility
       })
     })
     return out
-  })()
+  }
+  return sharedView ? build() : Fn(build)()
 }
 
 /** Reconstruct the sub-resolution layer into a render target (for passes that sample multi-tap neighbours). */
@@ -437,6 +453,12 @@ export function cloudVolume(
 
 /** Compile only the thin-shell portion of the strata shader into the full-resolution pass.
  * Insert the reconstructed deck at its original position in the shell integration. */
-export function compositeHighLayers(deck: N, depth: N, camera: { projInv: N; camWorld: N; camPos: N }, source: SunSource & { clouds: CloudInputs }): N {
-  return cloudVolumeStrata(depth, camera, source, { steps: 0, lightTaps: 0, scale: 1 }, deck)
+export function compositeHighLayers(
+  deck: N,
+  depth: N,
+  camera: { projInv: N; camWorld: N; camPos: N },
+  source: SunSource & { clouds: CloudInputs },
+  sharedView?: CloudSharedView,
+): N {
+  return cloudVolumeStrata(depth, camera, source, { steps: 0, lightTaps: 0, scale: 1 }, deck, sharedView)
 }
