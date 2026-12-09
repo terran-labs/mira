@@ -17,7 +17,7 @@ import type { HeightSampler } from './sampler'
 import { PAD_DECK_RADIUS } from './roadConstants'
 import { materializationPointOf } from './spawn'
 import { freezeMatrix } from '../staticMatrix'
-import { createArchitecturalSolidMaterial } from './MonumentSystem'
+import { sharedArchitecturalSolidMaterial, type ArchitecturalSolidState } from './MonumentSystem'
 
 const PAD_OUTER_RADIUS = PAD_DECK_RADIUS
 const MOTE_COUNT = 18
@@ -98,6 +98,8 @@ function buildPadGeometry(): THREE.BufferGeometry {
 export class MaterializationPad implements System {
   private readonly group = new THREE.Group()
   private readonly padMaterial: THREE.MeshStandardNodeMaterial
+  private readonly releasePadMaterial: () => void
+  private readonly archSolidState: ArchitecturalSolidState
   private readonly fxMaterial: THREE.SpriteNodeMaterial
   private readonly padMesh: THREE.Mesh
   private readonly fxMesh: THREE.Mesh
@@ -119,17 +121,20 @@ export class MaterializationPad implements System {
     this.group.userData.rigidCurveRoot = true
 
     const padGeom = buildPadGeometry()
-    // Share MonumentSystem's unified architectural PBR pipeline (`createArchitecturalSolidMaterial`)
-    // so the pad deck compiles zero extra ~89 KB shaders on mobile PowerVR. The deck sits 2.6-5.2 cm
-    // above flattened ground, so no polygonOffset depthBias is needed.
-    const mat = createArchitecturalSolidMaterial({
+    // Share MonumentSystem's single scene-wide architectural PBR material instance so Monument,
+    // MaterializationPad, and SunkenStructures compile ONE ~90 KB GPURenderPipeline total.
+    this.archSolidState = {
       mode: 1,
       fxColor: this.fxColor,
       padEmit: this.padEmit,
-    })
+    }
+    const sharedSolid = sharedArchitecturalSolidMaterial(this.scene)
+    const mat = sharedSolid.material
     this.padMaterial = mat
+    this.releasePadMaterial = sharedSolid.release
 
     const padMesh = new THREE.Mesh(padGeom, mat)
+    padMesh.userData.archSolid = this.archSolidState
     padMesh.name = 'materialization-pad-deck'
     padMesh.receiveShadow = true
     padMesh.castShadow = false
@@ -318,7 +323,7 @@ export class MaterializationPad implements System {
     unregisterAcrossWater(this.fxMesh)
     this.padMesh.geometry.dispose()
     this.fxMesh.geometry.dispose()
-    this.padMaterial.dispose()
+    this.releasePadMaterial()
     this.fxMaterial.dispose()
     this.scene.remove(this.group)
   }

@@ -19,7 +19,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { waterClarity } from '../water/params'
 import { solidGeometry } from './BenthicReef'
-import { createArchitecturalSolidMaterial } from './MonumentSystem'
+import { sharedArchitecturalSolidMaterial, type ArchitecturalSolidState } from './MonumentSystem'
 import { nightVisNode } from './bioGlow'
 import { MONUMENT_ACCENT_HEX } from './monumentShapes'
 import type { HeightSampler } from './sampler'
@@ -223,6 +223,8 @@ function beamGeometry(site: SunkenSite, sea: number): THREE.BufferGeometry | nul
 export class SunkenStructures implements System {
   private readonly group = new THREE.Group()
   private readonly material: THREE.MeshStandardNodeMaterial
+  private readonly releaseMaterial: () => void
+  private readonly archSolidState: ArchitecturalSolidState
   private readonly beamMaterial: THREE.MeshBasicNodeMaterial
   private readonly auraMaterial: THREE.MeshBasicNodeMaterial
   private readonly clock = uniform(0)
@@ -244,14 +246,17 @@ export class SunkenStructures implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'sunken-structures'
-    // Share MonumentSystem's unified architectural PBR pipeline (`createArchitecturalSolidMaterial`)
-    // so sunken underwater structures compile zero extra ~97 KB pipelines on mobile PowerVR.
-    this.material = createArchitecturalSolidMaterial({
+    // Share MonumentSystem's single scene-wide architectural PBR material instance so Monument,
+    // MaterializationPad, and SunkenStructures compile ONE ~90 KB GPURenderPipeline total.
+    this.archSolidState = {
       mode: 2,
       seaUniform: this.seaUniform,
       growthTint: this.growthTint,
       glowScale: this.glowScale,
-    })
+    }
+    const sharedSolid = sharedArchitecturalSolidMaterial(this.scene)
+    this.material = sharedSolid.material
+    this.releaseMaterial = sharedSolid.release
 
     // One shared additive column material for the upright structures.
     const beamMat = new THREE.MeshBasicNodeMaterial({
@@ -416,6 +421,7 @@ export class SunkenStructures implements System {
       geometry.computeBoundingBox()
       geometry.computeBoundingSphere()
       const mesh = new THREE.Mesh(geometry, this.material)
+      mesh.userData.archSolid = this.archSolidState
       const yaw = Math.atan2(site.dirX, site.dirZ)
       mesh.rotation.y = yaw
       mesh.scale.setScalar(site.scale)
@@ -639,7 +645,7 @@ export class SunkenStructures implements System {
 
   dispose(): void {
     this.clear()
-    this.material.dispose()
+    this.releaseMaterial()
     this.beamMaterial.dispose()
     this.auraMaterial.dispose()
     this.scene.remove(this.group)

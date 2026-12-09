@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, modelWorldMatrix, positionGeometry, renderGroup, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -161,13 +161,17 @@ export class ClipmapField {
     const read = (x: number, z: number) => texture(this.atlas, x === 0 && z === 0 ? uvBase : uvBase.add(vec2(this.invPeriod.mul(x), this.invPeriod.mul(z)))).level(float(0))
     // Each cell triangle uses (a, b, c) when f.x+f.y <= 1 or (d, c, b) otherwise: fetch only the 3 active
     // corners per vertex (-25% atlas texture fetches on all outer rings and non-bicubic vertices).
-    const low = f.x.add(f.y).lessThanEqual(1).toVar()
+    // Use branchless algebraic weights instead of `low.select(...)` because Three.js r187 compiles
+    // `.select()` into an `if/else` that re-emits upstream texture loads in both branches across every caller.
+    const lowF = f.x.add(f.y).lessThanEqual(1).toFloat().toVar()
+    const wB = mix(oneMinusFy, f.x, lowF).toVar()
+    const wC = mix(oneMinusFx, f.y, lowF).toVar()
+    const wCorner = float(1).sub(wB).sub(wC).toVar()
     const b = read(1, 0).toVar(), c = read(0, 1).toVar()
-    const cornerUv = low.select(uvBase, uvBase.add(this.invPeriod))
+    const cornerUv = uvBase.add(this.invPeriod.mul(float(1).sub(lowF))).toVar()
     const corner = texture(this.atlas, cornerUv).level(float(0)).toVar()
     const interpolateTri = (pCorner: GroundNode, pB: GroundNode, pC: GroundNode): GroundNode =>
-      low.select(pCorner.add(pB.sub(pCorner).mul(f.x)).add(pC.sub(pCorner).mul(f.y)),
-        pCorner.add(pC.sub(pCorner).mul(oneMinusFx)).add(pB.sub(pCorner).mul(oneMinusFy)))
+      pCorner.mul(wCorner).add(pB.mul(wB)).add(pC.mul(wC))
     const sample = interpolateTri(corner, b, c).toVar()
     // Unpack flags lazily inside their active LOD branches so outer clipmap rings skip smooth/micro
     // unpacking completely, and normal decoding only strips flags on the 3 active triangle corners.
@@ -188,10 +192,10 @@ export class ClipmapField {
         const smoothMask = interpolateTri(unpackSmooth(corner), unpackSmooth(b), unpackSmooth(c))
         If(smoothMask.greaterThan(0.999), () => {
           // Load only the one opposite corner missing from the active triangle (12 bicubic fetches total).
-          const oppUv = low.select(uvBase.add(this.invPeriod), uvBase)
+          const oppUv = uvBase.add(this.invPeriod.mul(lowF)).toVar()
           const oppR = texture(this.atlas, oppUv).level(float(0)).r.toVar()
-          const aR = low.select(corner.r, oppR).toVar()
-          const dR = low.select(oppR, corner.r).toVar()
+          const aR = mix(oppR, corner.r, lowF).toVar()
+          const dR = mix(corner.r, oppR, lowF).toVar()
           const rM1 = cubic(read(-1, -1).r, read(0, -1).r, read(1, -1).r, read(2, -1).r, f.x)
           const r0 = cubic(read(-1, 0).r, aR, b.r, read(2, 0).r, f.x)
           const r1 = cubic(read(-1, 1).r, c.r, dR, read(2, 1).r, f.x)
@@ -202,7 +206,7 @@ export class ClipmapField {
         })
       })
       return y
-    })()
+    })().toVar()
     const unpackNormal = (bits: GroundNode) => {
       const hi = bits.mul(1 / NORMAL_RANGE).floor().toVar()
       const lo = bits.sub(hi.mul(NORMAL_RANGE))
@@ -253,7 +257,7 @@ export class ClipmapField {
     const nB = unpackNormal(unpackBits(b)).toVar()
     const nC = unpackNormal(unpackBits(c)).toVar()
     const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
-    const normal = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVarying()
+    const normal = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVarying('vClipNormal')
     // The baked cavity light rides the volcanic channel's whole-number part (cavity.ts). Each corner
     // is taken apart before the three are mixed: a mix of packed values means nothing. Off, the
     // channel is the plain mask, read exactly as it always was.
@@ -262,22 +266,27 @@ export class ClipmapField {
       const hi = code.mul(1 / CAVITY_UNPACK.levels).floor().toVar()
       return vec3(p.y.sub(code).mul(2), code.sub(hi.mul(CAVITY_UNPACK.levels)).mul(CAVITY_UNPACK.aoStep).add(AO_LEAST), hi.mul(CAVITY_UNPACK.cavityStep).sub(1))
     }
-    // (volcanic mask, occlusion, signed cavity)
-    const lit = Fn(() => {
-      const out = vec3(sample.y, 1, 0).toVar()
+    // Pack (volcanic, ao, cavity, road) into one vec4 varying so Three.js builds ONE VaryingNode
+    // stack instead of four separate stacks that each re-emit the triangle fetches.
+    const clipAttrs = Fn(() => {
+      const out = vec4(sample.y, 1, 0, sample.z).toVar()
       If(this.cavity.greaterThan(0.5), () => {
-        out.assign(interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c)))
+        const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
+        out.xyz.assign(cav)
       })
       return out
-    })().toVar()
+    })().toVarying('vClipAttrs')
+    // Anchor the 3 shared triangle fetches at top-level of positionNode so elevation, micro,
+    // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
+    const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
     return {
-      position: vec3(local.x, elevation.add(micro.x), local.y),
-      volcanic: lit.x.toVarying(),
+      position: vec3(local.x, fetchAnchor.add(elevation).add(micro.x), local.y),
+      volcanic: clipAttrs.x,
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
-      ao: lit.y.toVarying(),
+      ao: clipAttrs.y,
       /** Baked signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
-      cavity: lit.z.toVarying(),
-      road: sample.z.toVarying(),
+      cavity: clipAttrs.z,
+      road: clipAttrs.w,
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,

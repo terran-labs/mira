@@ -205,29 +205,37 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
   return { sunlight: light, toward: dir, ambient, night }
 }
 
+const daylightAtFn = Fn(([worldXZ, cameraValue, frameVec, sunVec, shapeVec]: [N, N, N, N, N]) => {
+  const out = float(cameraValue).toVar()
+  If(frameVec.w.greaterThan(0.5), () => {
+    const f = flatFrameFn(worldXZ, frameVec).toVar()
+    const h = heightIn(f, sunVec).toVar()
+    out.assign(mix(clamp(softenedFn(h, shapeVec.x).mul(5), 0, 1), cameraValue, nearFn(h, shapeVec.y)))
+  })
+  return out
+}, { worldXZ: 'vec2', cameraValue: 'float', frameVec: 'vec4', sunVec: 'vec3', shapeVec: 'vec4', return: 'float' })
+
 /**
  * How much of the day a flat world position has, 0 to 1, for a material's own day and night
  * (the terrain's night glow, the sea's sun path): `cameraValue` round the camera and with the
  * gate off, the place's own beyond.
  */
 export function daylightAt(world: N, cameraValue: N): N {
-  return Fn(() => {
-    const out = float(cameraValue).toVar()
-    If(terminatorOn, () => {
-      const h = heightIn(flatFrame(world), terminatorU.sun).toVar()
-      out.assign(mix(clamp(softened(h).mul(5), 0, 1), cameraValue, near(h)))
-    })
-    return out
-  })()
+  return daylightAtFn(world.xz, cameraValue, terminatorU.frame, terminatorU.sun, terminatorU.shape)
 }
+
+const fogScaleAtFn = Fn(([worldXZ, frameVec, sunVec, ambientVec, shapeVec]: [N, N, N, N, N]) => {
+  const out = float(1).toVar()
+  If(frameVec.w.greaterThan(0.5), () => {
+    const f = flatFrameFn(worldXZ, frameVec).toVar()
+    out.assign(ambientScaleFn(heightIn(f, sunVec), ambientVec, shapeVec.x, shapeVec.y))
+  })
+  return out
+}, { worldXZ: 'vec2', frameVec: 'vec4', sunVec: 'vec3', ambientVec: 'vec4', shapeVec: 'vec4', return: 'float' })
 
 /** What the fog's colour at a flat world position is multiplied by: the place's share of the camera's sky light. */
 export function fogScaleAt(world: N): N {
-  return Fn(() => {
-    const out = float(1).toVar()
-    If(terminatorOn, () => { out.assign(ambientScaleAt(heightIn(flatFrame(world), terminatorU.sun))) })
-    return out
-  })()
+  return fogScaleAtFn(world.xz, terminatorU.frame, terminatorU.sun, terminatorU.ambient, terminatorU.shape)
 }
 
 /**
@@ -272,11 +280,17 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     // A caller with its own shadow lookup (context.getShadow returning another node) keeps three's light as it stands.
     if (!builder || (shadowed && (self.colorNode !== self.shadowColorNode || self.shadowNode === null))) return base
     const world = litWorld(builder)
+    // Compute flatFrame once per fragment for both sun direction and sun colour inside setupDirect
+    // (halves flatFrameFn calls in TerminatorSunLightNode across every lit PBR and water shader).
+    const termFrame = Fn(() => {
+      const f = vec4(0, 0, 0, 1).toVar()
+      If(terminatorOn, () => { f.assign(flatFrame(world)) })
+      return f
+    })().toVar()
     const direction = Fn(() => {
       const out = vec3(base.lightDirection).toVar()
       If(terminatorOn, () => {
-        const frame = flatFrame(world).toVar()
-        const h = heightIn(frame, terminatorU.sun).toVar()
+        const h = heightIn(termFrame, terminatorU.sun).toVar()
         // Round the camera the colour is the camera's own light (lightAt mixes it in by `near`), so the
         // direction is the camera's too. Choosing sun or night by this place's softened height there set
         // the camera's moonlight along the sun's direction for a band of the dusk, then turned it in one
@@ -284,14 +298,14 @@ class TerminatorSunLightNode extends DirectionalLightNode {
         If(near(h).lessThan(0.5), () => {
           const toward = select(sunLitNode(h), terminatorU.sun, terminatorU.night)
           // directionIn rotates a unit vector and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
-          out.assign((cameraViewMatrix as N).mul(vec4(directionIn(frame, toward), 0)).xyz)
+          out.assign((cameraViewMatrix as N).mul(vec4(directionIn(termFrame, toward), 0)).xyz)
         })
       })
       return out
     })()
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
-      If(terminatorOn, () => { out.assign(lightAt(heightIn(flatFrame(world), terminatorU.sun))) })
+      If(terminatorOn, () => { out.assign(lightAt(heightIn(termFrame, terminatorU.sun))) })
       return out
     })()
     return { lightDirection: direction, lightColor: shadowed ? colour.mul(self.shadowNode) : colour }

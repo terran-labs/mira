@@ -43,15 +43,97 @@ export interface ArchitecturalSolidUniforms {
   glowScale?: THREE.UniformNode<'float', number>
 }
 
+export interface ArchitecturalSolidState {
+  mode: 0 | 1 | 2
+  finish?: { value: THREE.Vector4 }
+  archLampScaled?: { value: THREE.Color }
+  archTuning?: { value: THREE.Vector3 }
+  clock?: { value: number }
+  emissiveGain?: { value: number }
+  fxColor?: { value: THREE.Color }
+  padEmit?: { value: THREE.Color }
+  seaUniform?: { value: number }
+  growthTint?: { value: THREE.Vector3 }
+  glowScale?: { value: number }
+}
+
+const sharedArchMaterials = new WeakMap<THREE.Scene, { material: THREE.MeshStandardNodeMaterial; users: number }>()
+
+/**
+ * Share ONE single `MeshStandardNodeMaterial` instance across MonumentSystem, MaterializationPad,
+ * and SunkenStructures per scene via `object.userData.archSolid`. Eliminates duplicate JS
+ * `NodeBuilder.build()` runs and guarantees identical `renderStruct` ordering so all three
+ * systems compile ONE ~90 KB GPURenderPipeline instead of two or three.
+ */
+export function sharedArchitecturalSolidMaterial(scene: THREE.Scene): {
+  material: THREE.MeshStandardNodeMaterial
+  release: () => void
+} {
+  let entry = sharedArchMaterials.get(scene)
+  if (!entry) {
+    const defFinish = new THREE.Vector4()
+    const defLamp = new THREE.Color()
+    const defTuning = new THREE.Vector3(1, 1, 1)
+    const defFx = new THREE.Color(0x48e8d8)
+    const defPadEmit = new THREE.Color(0x5ae8ff).multiplyScalar(0.82 * 1.6)
+    const defGrowth = new THREE.Vector3(0.27, 0.72, 0.60)
+    let lastObj: THREE.Object3D | undefined
+    let lastState: ArchitecturalSolidState | undefined
+    const stateOf = (object?: THREE.Object3D): ArchitecturalSolidState | undefined => {
+      if (object !== lastObj) {
+        lastObj = object
+        lastState = object?.userData?.archSolid as ArchitecturalSolidState | undefined
+      }
+      return lastState
+    }
+    const perObj = <T>(fallback: T, read: (s: ArchitecturalSolidState) => T | undefined) =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (uniform(fallback as any) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => {
+        const s = stateOf(object)
+        const v = s ? read(s) : undefined
+        return v !== undefined ? v : fallback
+      })
+    const material = createArchitecturalSolidMaterial({
+      archMode: perObj(0, s => s.mode),
+      finish: perObj(defFinish, s => s.finish?.value),
+      archLampScaled: perObj(defLamp, s => s.archLampScaled?.value),
+      archTuning: perObj(defTuning, s => s.archTuning?.value),
+      clock: perObj(0, s => s.clock?.value),
+      emissiveGain: perObj(2.1, s => s.emissiveGain?.value),
+      fxColor: perObj(defFx, s => s.fxColor?.value),
+      padEmit: perObj(defPadEmit, s => s.padEmit?.value),
+      seaUniform: perObj(0, s => s.seaUniform?.value),
+      growthTint: perObj(defGrowth, s => s.growthTint?.value),
+      glowScale: perObj(1, s => s.glowScale?.value),
+    })
+    entry = { material, users: 0 }
+    sharedArchMaterials.set(scene, entry)
+  }
+  entry.users++
+  const held = entry
+  let released = false
+  return {
+    material: held.material,
+    release: () => {
+      if (released) return
+      released = true
+      if (--held.users <= 0) {
+        if (sharedArchMaterials.get(scene) === held) sharedArchMaterials.delete(scene)
+        held.material.dispose()
+      }
+    },
+  }
+}
+
 /**
  * Shared opaque procedural PBR material for landmarks, secondary architecture, the
  * materialization pad deck, and sunken underwater structures. Parameterizing all three modes via
  * a single `archMode` uniform lets them share one WGSL module and one GPURenderPipeline (~186 KB
  * saved on mobile PowerVR).
  */
-export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms = {}): THREE.MeshStandardNodeMaterial {
+export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> } = {}): THREE.MeshStandardNodeMaterial {
   const solid = new THREE.MeshStandardNodeMaterial()
-  const archMode = uniform(opts.mode ?? 0)
+  const archMode = opts.archMode ?? uniform(opts.mode ?? 0)
   const isPadOn = archMode.greaterThan(0.5).and(archMode.lessThan(1.5))
   const isSunkenOn = archMode.greaterThan(1.5)
   const finish = opts.finish ?? uniform(new THREE.Vector4())
@@ -318,6 +400,8 @@ export class Monument implements System {
   private readonly mainGroup = new THREE.Group()
   private readonly archGroup = new THREE.Group()
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
+  private readonly releaseSolidMaterial: () => void
+  private readonly archSolidState: ArchitecturalSolidState
   private readonly finish = uniform(new THREE.Vector4())
   private readonly archLamp = uniform(new THREE.Color())
   private readonly archLampScaled = uniform(new THREE.Color())
@@ -371,7 +455,7 @@ export class Monument implements System {
     this.group.add(this.archGroup)
     readVariantQuery()
 
-    this.solidMaterial = createArchitecturalSolidMaterial({
+    this.archSolidState = {
       mode: 0,
       finish: this.finish,
       archLampScaled: this.archLampScaled,
@@ -379,7 +463,10 @@ export class Monument implements System {
       clock: this.clock,
       emissiveGain: this.emissiveGain,
       fxColor: this.fxColor,
-    })
+    }
+    const sharedSolid = sharedArchitecturalSolidMaterial(this.scene)
+    this.solidMaterial = sharedSolid.material
+    this.releaseSolidMaterial = sharedSolid.release
 
     const mSeed = attribute('moteSeed', 'vec3')
     const sanctuaryOptics = this.sanctuaryOptics
@@ -688,6 +775,7 @@ export class Monument implements System {
         this.ringRadius.value = Math.max(1, ap.r - 1.6)
       }
       const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, m), this.solidMaterial)
+      mesh.userData.archSolid = this.archSolidState
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.name = 'monument-structure'
@@ -758,6 +846,7 @@ export class Monument implements System {
         return (this.sampler.heightAt(a.x + x * cosY + z * sinY, a.z - x * sinY + z * cosY) - a.y) / a.scale
       })
       const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, a), this.solidMaterial)
+      mesh.userData.archSolid = this.archSolidState
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.name = `monument-architecture-${a.kind}`
@@ -1009,7 +1098,7 @@ export class Monument implements System {
 
   dispose(): void {
     this.clear()
-    this.solidMaterial.dispose()
+    this.releaseSolidMaterial()
     this.fxMaterial.dispose()
     this.scene.remove(this.group)
   }

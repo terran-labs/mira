@@ -2089,11 +2089,12 @@ export class SeabedLife implements System {
       const rzF = sx.mul(syF).add(sz.mul(cyF))
 
       const u = fSurf.x.clamp(0.0, 1.0).toVar()
-      const phase = select(
-        isGrass,
-        time.mul(floraParamsU.x).add(fSpin.y).add(syL.mul(floraParamsU.z)).add(fSurf.y),
-        time.mul(floraParamsU.x).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(floraParamsU.z)).add(fSurf.y),
-      ).toVar()
+      // Use algebraic mix on binary speciesGlowU.z (0 or 1) instead of `select(isGrass, ...)` so
+      // Three.js r187 does not emit 6 duplicate if/else copies of `phase` across floraSway and vFloraBio.
+      const grassF = speciesGlowU.z
+      const phaseGrass = time.mul(floraParamsU.x).add(fSpin.y).add(syL.mul(floraParamsU.z)).add(fSurf.y)
+      const phasePlant = time.mul(floraParamsU.x).add(fSpin.y).add(fOrig.x.mul(0.05)).add(fOrig.z.mul(0.04)).sub(u.mul(floraParamsU.z)).add(fSurf.y)
+      const phase = mix(phasePlant, phaseGrass, grassF).toVar()
       // Skip sin/cos sway on holdfast/root vertices where u == 0.
       const floraSway = Fn(() => {
         const out = vec2(0).toVar()
@@ -2144,7 +2145,9 @@ export class SeabedLife implements System {
         return out
       })().toVar()
 
-      const floraPos = vec3(fOrig.x.add(rxF).add(disp.x), fOrig.y.add(syL).sub(disp.y), fOrig.z.add(rzF).add(disp.z))
+      // Anchor shared vertex vars at top-level of positionNode so varyings reuse them once.
+      const floraAnchor = toPlain.add(phase).mul(0)
+      const floraPos = vec3(fOrig.x.add(rxF).add(disp.x), floraAnchor.add(fOrig.y).add(syL).sub(disp.y), fOrig.z.add(rzF).add(disp.z))
       mat.positionNode = floraPos
       const fnAttr: N = Fn(() => {
         const out = vec3(attribute('normal', 'vec3')).toVar()
@@ -2157,7 +2160,7 @@ export class SeabedLife implements System {
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
       // Scale seagrass height by FLORA_BAND / GRASS_BAND so fragment shares one bedShareNode(w, FLORA_BAND).
-      const bedHeight = select(isGrass, syL.mul(FLORA_BAND / GRASS_BAND), syL)
+      const bedHeight = syL.mul(mix(float(1), float(FLORA_BAND / GRASS_BAND), grassF))
       mat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(bedHeight, FLORA_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vFloraNormal'))
       const painted: N = Fn(() => {
         const out = vec3(attribute('color', 'vec3')).toVar()
@@ -2172,8 +2175,8 @@ export class SeabedLife implements System {
       mat.colorNode = mix(floraOwn, floraBed.xyz, floraShare)
       mat.roughnessNode = mix(floraParamsU.w, float(BED_ROUGHNESS), floraShare)
       // What the glow needs of the instance goes to the pixel as one varying of three floats.
-      const wakeAt = select(isGrass, vec3(fOrig.x, fOrig.y, fOrig.z), vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))
-      const swayCarry = select(isGrass, phase.mul(2).add(fSurf.y.mul(2.3)), phase)
+      const wakeAt = vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(float(0.5).mul(float(1).sub(grassF)))), fOrig.z)
+      const swayCarry = mix(phase, phase.mul(2).add(fSurf.y.mul(2.3)), grassF)
       const carried = vec3(swayCarry, fSpin.y, wakeStir(wakeAt)).toVarying('vFloraBio')
       const floraGlowCol = attribute('floraGlow', 'vec3').toVarying('vFloraGlowCol')
       const floraSurfV = fSurf.toVarying('vFloraSurf')
