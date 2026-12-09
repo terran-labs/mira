@@ -95,6 +95,88 @@ interface Uniforms {
   front: N
   /** 0 close up to 1 from about 60 m: how much the beam uses its long-range daytime look. */
   far: N
+  flashStrength: N
+}
+
+interface ArrivalState {
+  progress: number
+  release: number
+  strength: number
+  motion: number
+  front: number
+  far: number
+  flashStrength: number
+  accent: T.Color
+  body: T.Color
+}
+
+const DEFAULT_ACCENT = new T.Color(.5, .85, 1)
+const DEFAULT_BODY = new T.Color(.2, .4, .8)
+
+function flashMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
+  const m = new T.MeshBasicNodeMaterial({transparent: true, blending: T.AdditiveBlending, depthWrite: false})
+  m.fog = false
+  m.colorNode = u.accent.mul(hotExposureNode())
+  const flashP = uv().mul(2).sub(1)
+  const flashOp: N = Fn(() => {
+    const out = float(0).toVar()
+    const r2 = flashP.lengthSq().toVar()
+    // Skip sqrt and smoothstep on the 21.5% transparent outer corners (r >= 1).
+    If(r2.lessThan(1.0), () => {
+      const f = invHermite(r2.sqrt(), 0, 1).toVar()
+      out.assign(f.mul(f).mul(u.flashStrength))
+    })
+    return out
+  })()
+  m.opacityNode = flashOp
+  return m
+}
+
+/**
+ * Shared shader materials for a pool of ArrivalLooks. Every mesh tags `userData.arrival` with its
+ * own ArrivalState so all pooled looks compile one set of shaders instead of four identical copies.
+ */
+export class ArrivalMaterials {
+  private readonly u: Uniforms
+  private readonly volumes = new Map<number, T.MeshBasicNodeMaterial>()
+  readonly ground: T.MeshBasicNodeMaterial
+  readonly flash: T.MeshBasicNodeMaterial
+  readonly beam: T.MeshBasicNodeMaterial
+  readonly ghost: T.MeshBasicNodeMaterial
+  constructor() {
+    const read = (object: T.Object3D | null | undefined) => object?.userData?.arrival as ArrivalState | undefined
+    this.u = {
+      progress: uniform(0).onObjectUpdate(({ object }) => read(object)?.progress ?? 0),
+      release: uniform(0).onObjectUpdate(({ object }) => read(object)?.release ?? 0),
+      strength: uniform(1).onObjectUpdate(({ object }) => read(object)?.strength ?? 1),
+      motion: uniform(1).onObjectUpdate(({ object }) => read(object)?.motion ?? 1),
+      front: uniform(0).onObjectUpdate(({ object }) => read(object)?.front ?? 0),
+      far: uniform(0).onObjectUpdate(({ object }) => read(object)?.far ?? 0),
+      flashStrength: uniform(0).onObjectUpdate(({ object }) => read(object)?.flashStrength ?? 0),
+      accent: uniform(DEFAULT_ACCENT).onObjectUpdate(({ object }) => read(object)?.accent ?? DEFAULT_ACCENT),
+      body: uniform(DEFAULT_BODY).onObjectUpdate(({ object }) => read(object)?.body ?? DEFAULT_BODY),
+    }
+    this.ground = groundMaterial(this.u)
+    this.flash = flashMaterial(this.u)
+    this.beam = beamMaterial(this.u)
+    this.ghost = ghostMaterial(this.u)
+  }
+  volumeFor(octaves: number): T.MeshBasicNodeMaterial {
+    let material = this.volumes.get(octaves)
+    if (!material) {
+      material = volumeMaterial(this.u, octaves)
+      this.volumes.set(octaves, material)
+    }
+    return material
+  }
+  dispose(): void {
+    for (const material of this.volumes.values()) material.dispose()
+    this.volumes.clear()
+    this.ground.dispose()
+    this.flash.dispose()
+    this.beam.dispose()
+    this.ghost.dispose()
+  }
 }
 
 function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
@@ -338,11 +420,12 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 
 export class ArrivalLook {
   readonly object = new T.Group()
-  private readonly volumes = new Map<number, T.MeshBasicNodeMaterial>()
+  private readonly materials: ArrivalMaterials
+  private readonly ownsMaterials: boolean
   readonly volume: T.Mesh
   readonly ground: T.Mesh
   readonly beam: T.Mesh
-  private readonly u: Uniforms
+  private readonly state: ArrivalState
   private readonly ghostMat: T.MeshBasicNodeMaterial
   private readonly silhouetteWarmMeshes: T.Mesh[] = []
   private farWarmGeometry?: T.BufferGeometry
@@ -355,7 +438,6 @@ export class ArrivalLook {
   private low = -1
   private high = 1
   private readonly flash: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
-  private readonly flashStrength = uniform(0)
   private sampledReach = 0
   private sampleAge = 0
   private releaseAge = -1
@@ -370,59 +452,40 @@ export class ArrivalLook {
    */
   departing = false
 
-  constructor(private level: number, private readonly terrain: Terrain) {
-    this.u = {
-      progress: uniform(0), release: uniform(0), strength: uniform(1), motion: uniform(1), front: uniform(0), far: uniform(0),
-      accent: uniform(new T.Color(.5, .85, 1)), body: uniform(new T.Color(.2, .4, .8)),
+  constructor(private level: number, private readonly terrain: Terrain, shared?: ArrivalMaterials) {
+    this.materials = shared ?? new ArrivalMaterials()
+    this.ownsMaterials = !shared
+    this.state = {
+      progress: 0, release: 0, strength: 1, motion: 1, front: 0, far: 0, flashStrength: 0,
+      accent: new T.Color(.5, .85, 1), body: new T.Color(.2, .4, .8),
     }
     // One octave and one noise layer below the full level (Medium and below, and every touch device).
     const octaves = level < 2 ? 1 : 2
-    this.volume = new T.Mesh(new T.IcosahedronGeometry(1, level === 0 ? 2 : 4), this.volumeFor(octaves))
+    this.volume = new T.Mesh(new T.IcosahedronGeometry(1, level === 0 ? 2 : 4), this.materials.volumeFor(octaves))
     this.volume.renderOrder = 5
     const quad = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
-    this.ground = new T.Mesh(quad, groundMaterial(this.u))
+    this.ground = new T.Mesh(quad, this.materials.ground)
     this.ground.renderOrder = 2
     // The additive layer follows terrain and liquid. Lower tiers draw only the original decal.
-    const flashMaterial = new T.MeshBasicNodeMaterial({transparent: true, blending: T.AdditiveBlending, depthWrite: false})
-    flashMaterial.fog = false
-    flashMaterial.colorNode = this.u.accent.mul(hotExposureNode())
-    const flashP = uv().mul(2).sub(1)
-    const flashOp: N = Fn(() => {
-      const out = float(0).toVar()
-      const r2 = flashP.lengthSq().toVar()
-      // Skip sqrt and smoothstep on the 21.5% transparent outer corners (r >= 1).
-      If(r2.lessThan(1.0), () => {
-        const f = invHermite(r2.sqrt(), 0, 1).toVar()
-        out.assign(f.mul(f).mul(this.flashStrength))
-      })
-      return out
-    })()
-    flashMaterial.opacityNode = flashOp
-    this.flash = new T.Mesh(new T.PlaneGeometry(2, 2, FLASH_SEGMENTS, FLASH_SEGMENTS).rotateX(-Math.PI / 2), flashMaterial)
+    this.flash = new T.Mesh(new T.PlaneGeometry(2, 2, FLASH_SEGMENTS, FLASH_SEGMENTS).rotateX(-Math.PI / 2), this.materials.flash)
     this.flash.renderOrder = 3
     this.flash.visible = level === 2
     const column = new T.CylinderGeometry(1, 1, 1, 16, 1, true).translate(0, .5, 0)
-    this.beam = new T.Mesh(column, beamMaterial(this.u))
+    this.beam = new T.Mesh(column, this.materials.beam)
     this.beam.renderOrder = 5
-    this.ghostMat = ghostMaterial(this.u)
-    for (const m of [this.volume, this.ground, this.flash, this.beam]) { m.frustumCulled = false; m.castShadow = m.receiveShadow = false }
+    this.ghostMat = this.materials.ghost
+    for (const m of [this.volume, this.ground, this.flash, this.beam]) {
+      m.frustumCulled = false; m.castShadow = m.receiveShadow = false
+      m.userData.arrival = this.state
+    }
     this.object.add(this.volume, this.ground, this.flash, this.beam)
     this.object.visible = false
-  }
-
-  private volumeFor(octaves: number): T.MeshBasicNodeMaterial {
-    let material = this.volumes.get(octaves)
-    if (!material) {
-      material = volumeMaterial(this.u, octaves)
-      this.volumes.set(octaves, material)
-    }
-    return material
   }
 
   drawCoveredVolume(level: number, draw: () => void): void {
     const previous = this.volume.material
     try {
-      this.volume.material = this.volumeFor(level < 2 ? 1 : 2)
+      this.volume.material = this.materials.volumeFor(level < 2 ? 1 : 2)
       draw()
     } finally { this.volume.material = previous }
   }
@@ -434,7 +497,7 @@ export class ArrivalLook {
       this.volume.geometry = new T.IcosahedronGeometry(1, level === 0 ? 2 : 4)
     }
     if ((this.level === 2) !== (level === 2)) {
-      this.volume.material = this.volumeFor(level === 2 ? 2 : 1)
+      this.volume.material = this.materials.volumeFor(level === 2 ? 2 : 1)
     }
     this.level = level
     this.flash.visible = level === 2
@@ -471,6 +534,7 @@ export class ArrivalLook {
   private addSilhouetteWarmMesh(mesh: T.Mesh): void {
     mesh.visible = false
     mesh.userData.arrivalGhost = true
+    mesh.userData.arrival = this.state
     this.silhouetteWarmMeshes.push(mesh)
     this.object.add(mesh)
   }
@@ -489,11 +553,11 @@ export class ArrivalLook {
     this.active = true
     this.departing = departing
     this.releaseAge = this.cancelAge = -1
-    this.u.release.value = 0
-    this.u.progress.value = 0
-    this.u.motion.value = reducedMotion ? .25 : 1
-    ;(this.u.accent.value as T.Color).set(vehicle.colors.accent)
-    ;(this.u.body.value as T.Color).set(vehicle.colors.body)
+    this.state.release = 0
+    this.state.progress = 0
+    this.state.motion = reducedMotion ? .25 : 1
+    this.state.accent.set(vehicle.colors.accent)
+    this.state.body.set(vehicle.colors.body)
     this.object.visible = true
     this.gatheringBeforeScan = concealed
     this.attachGhosts(vehicle.object, concealed)
@@ -509,18 +573,18 @@ export class ArrivalLook {
       if (this.cancelAge >= CANCEL_SECONDS) { this.end(); return }
     } else if (this.releaseAge >= 0) {
       this.releaseAge += dt
-      this.u.release.value = Math.min(1, this.releaseAge / RELEASE_SECONDS)
+      this.state.release = Math.min(1, this.releaseAge / RELEASE_SECONDS)
       if (this.releaseAge >= RELEASE_SECONDS) { this.end(); return }
     } else if (this.departing) {
       // The first part undoes the release, the rest undoes the gather.
       const split = DEPART_RELEASE
-      this.u.release.value = progress < split ? 1 - progress / split : 0
-      this.u.progress.value = progress < split ? 1 : 1 - (progress - split) / (1 - split)
+      this.state.release = progress < split ? 1 - progress / split : 0
+      this.state.progress = progress < split ? 1 : 1 - (progress - split) / (1 - split)
     } else {
-      this.u.progress.value = progress
+      this.state.progress = progress
     }
-    this.u.strength.value = strength
-    const p = this.u.progress.value as number, r = this.u.release.value as number
+    this.state.strength = strength
+    const p = this.state.progress, r = this.state.release
     if (this.gatheringBeforeScan && (p >= .2 || this.releaseAge >= 0)) {
       for (const ghost of this.ghosts) ghost.visible = true
       this.gatheringBeforeScan = false
@@ -530,7 +594,7 @@ export class ArrivalLook {
     // size, so an arrival 100 m away still reads as one.
     const far = Math.max(1, distance * FAR_SCALE / size)
     const sqrtFar = Math.sqrt(far)
-    this.u.far.value = Math.min(1, Math.max(0, (distance / size - 35) / 25))
+    this.state.far = Math.min(1, Math.max(0, (distance / size - 35) / 25))
     const radius = size * (r > 0 ? 1.4 + 3.2 * ease(r) : 2.8 - 1.4 * ease(p)) * sqrtFar
     this.volume.position.copy(this.centre)
     this.volume.scale.set(radius, radius * .8, radius)
@@ -539,17 +603,17 @@ export class ArrivalLook {
     this.ground.scale.set(reach, 1, reach)
     if (this.flash.visible) {
       const rem = 1 - r
-      this.flashStrength.value = strength * (r > 0 ? 1.8 * rem * rem : .35 + .65 * p)
+      this.state.flashStrength = strength * (r > 0 ? 1.8 * rem * rem : .35 + .65 * p)
       this.placeFlash(size * 10, surface, dt)
     }
     this.beam.position.set(this.centre.x, surface, this.centre.z)
-    const distant = this.u.far.value as number
+    const distant = this.state.far
     const beamW = (.45 + .15 * distant) * size * far
     this.beam.scale.set(beamW, (40 + 20 * distant) * size * sqrtFar, beamW)
     // The scan line climbs from just under the vehicle to just over it during the hold.
     const bottom = this.centre.y + this.low - .2
     // The vehicle stays wholly light for the X-ray share of the hold first (materialize.xrayShare, issue 423).
-    this.u.front.value = bottom + (this.high - this.low + .4) * ease(scanProgress(p, materializeXray.value))
+    this.state.front = bottom + (this.high - this.low + .4) * ease(scanProgress(p, materializeXray.value))
   }
 
   /** Align the patch edges and diagonals with the visible terrain triangles, including coarser LODs. */
@@ -597,7 +661,7 @@ export class ArrivalLook {
 
   release(): void {
     if (!this.active || this.releaseAge >= 0 || this.cancelAge >= 0) return
-    this.u.progress.value = 1
+    this.state.progress = 1
     this.releaseAge = 0
   }
 
@@ -633,6 +697,7 @@ export class ArrivalLook {
         ghost = copy
       } else ghost = new T.Mesh(mesh.geometry, this.ghostMat)
       ghost.userData.arrivalGhost = true
+      ghost.userData.arrival = this.state
       ghost.renderOrder = 6
       ghost.frustumCulled = false
       ghost.castShadow = ghost.receiveShadow = false
@@ -664,13 +729,12 @@ export class ArrivalLook {
     this.end()
     this.object.removeFromParent()
     this.volume.geometry.dispose()
-    for (const material of this.volumes.values()) material.dispose()
-    for (const m of [this.ground, this.flash, this.beam]) { m.geometry.dispose(); (m.material as T.Material).dispose() }
+    for (const m of [this.ground, this.flash, this.beam]) m.geometry.dispose()
     for (const mesh of this.silhouetteWarmMeshes) {
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
     this.farWarmGeometry?.dispose()
     this.mergedWarmGeometry?.dispose()
-    this.ghostMat.dispose()
+    if (this.ownsMaterials) this.materials.dispose()
   }
 }

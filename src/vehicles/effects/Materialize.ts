@@ -60,7 +60,7 @@ import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
 import type {Sprite} from './sprites'
 import {materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed} from './materializeParams'
-import {ArrivalLook} from './arrivalLook'
+import {ArrivalLook, ArrivalMaterials} from './arrivalLook'
 import {registerAcrossWater,unregisterAcrossWater} from '../../world/water/acrossSurface'
 
 export type MaterializeCue='materializeStart'|'materializeRelease'|'materializeCancel'
@@ -238,8 +238,9 @@ export class Materialize implements System {
   private lastPadGlow=-1
   private lastTrackDt=-1
   private lastTrackAlpha=0
-  /** Pooled arrival looks for the current graphics level. */
+  /** Pooled arrival looks for the current graphics level, sharing one compiled material set. */
   private looks:ArrivalLook[]=[]
+  private lookMaterials?:ArrivalMaterials
   private buggyStatorGeometry?:T.BufferGeometry
   constructor(readonly game:Game,readonly terrain:Terrain,options:{onCue?:MaterializeCueHandler}={}){
     this.onCue=options.onCue
@@ -261,9 +262,11 @@ export class Materialize implements System {
     if(this.looks.length){
       for(const look of this.looks)look.setLevel(level)
     }else{
-      this.looks=Array.from({length:LOOKS},()=>new ArrivalLook(level,this.terrain))
+      this.lookMaterials=new ArrivalMaterials()
+      this.looks=Array.from({length:LOOKS},()=>new ArrivalLook(level,this.terrain,this.lookMaterials))
+      // All pooled looks share one ArrivalMaterials set, so warming silhouettes on looks[0] warms all four.
+      this.looks[0]?.prepareSilhouetteWarmup()
       for(const look of this.looks){
-        look.prepareSilhouetteWarmup()
         registerAcrossWater(look.object,'auto')
         this.game.scene.add(look.object)
       }
@@ -295,11 +298,9 @@ export class Materialize implements System {
       // Only a change of quality can select another shader, including the touch cap.
       const level = destination === undefined ? this.level : arrivalLevel(touchDevice, legacyTier(destination))
       if (level === this.level) return draw()
-      const next = (index: number): void => {
-        if (index === this.looks.length) draw()
-        else this.looks[index].drawCoveredVolume(level, () => next(index + 1))
-      }
-      next(0)
+      const primary = this.looks[0]
+      if (primary) primary.drawCoveredVolume(level, draw)
+      else draw()
     } finally {
       for (const [node, [visible, culled]] of changed) {
         node.visible = visible
@@ -316,13 +317,14 @@ export class Materialize implements System {
     if(!(stators instanceof T.InstancedMesh)||!stators.geometry.hasAttribute('statorGlow'))return
     // The ghost keeps statorGlow in its geometry key even though its material does not read it.
     const geometry=this.buggyStatorGeometry=stators.geometry.clone()
-    for(const look of this.looks)look.addInstancedSilhouetteWarmup(geometry,stators)
+    this.looks[0]?.addInstancedSilhouetteWarmup(geometry,stators)
   }
 
   // A bot can start arriving while the live scene uses the reduced post target.
   *precompileQualityMeshes(): Iterable<T.Mesh> {
     this.build()
-    for (const look of this.looks) yield look.volume
+    const primary = this.looks[0]
+    if (primary) yield primary.volume
   }
   precompileFirstMeshes(): Iterable<T.Mesh> { return this.precompileQualityMeshes() }
 
@@ -331,12 +333,11 @@ export class Materialize implements System {
   *precompileMeshes(): Iterable<T.Mesh> {
     this.build()
     yield this.cloud.mesh
-    // Arrivals and departures use the same look pool and shader graph. A departure
-    // reverses the live uniforms; overlapping holds can spend any slot in the pool.
-    for(const look of this.looks){
-      for(const mesh of look.getPrecompileMeshes()){
-        yield mesh
-      }
+    // All four pooled looks share one ArrivalMaterials set, so warming looks[0] compiles every
+    // arrival and departure pipeline once instead of 4x.
+    const primary = this.looks[0]
+    if (primary) {
+      for (const mesh of primary.getPrecompileMeshes()) yield mesh
     }
   }
 
@@ -590,6 +591,8 @@ export class Materialize implements System {
     this.cloud.dispose()
     for(const look of this.looks){unregisterAcrossWater(look.object);look.dispose()}
     this.looks=[]
+    this.lookMaterials?.dispose()
+    this.lookMaterials=undefined
     this.buggyStatorGeometry?.dispose()
     this.buggyStatorGeometry=undefined
   }
