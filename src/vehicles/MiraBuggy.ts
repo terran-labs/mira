@@ -375,8 +375,12 @@ export class MiraBuggy extends Vehicle {
   private readonly fallback = new THREE.Group()
   private readonly fbWheels: THREE.Group[] = []
   private readonly fbSpinners: THREE.Object3D[] = []
-  private readonly fbBody: THREE.MeshStandardMaterial
-  private readonly fbMaterials: THREE.MeshStandardMaterial[] = []
+  private readonly fbBody: THREE.MeshBasicMaterial
+  private readonly fbMaterials: THREE.MeshBasicMaterial[] = []
+  /** Each ghost material's own colour, which its drawn colour mixes with the accent glow. */
+  private readonly fbBase: THREE.Color[] = []
+  private readonly fbAccent = new THREE.Color()
+  private fbPulse = 0.5
   private spin = 0
   private skinReady = false
   private skinAttempts = 0
@@ -440,7 +444,7 @@ export class MiraBuggy extends Vehicle {
     // A vehicle with a cockpit: the ride camera sits in it and hides nothing (PATTERN.md rule 3).
     this.object.userData.cockpit = true
 
-    this.fbBody = new THREE.MeshStandardMaterial({ color: this.colors.body, roughness: 0.4, metalness: 0.3 })
+    this.fbBody = new THREE.MeshBasicMaterial()
     this.buildFallback()
     this.object.add(this.fallback)
     if (skinFactory) this.attachSkin(skinFactory)
@@ -558,8 +562,9 @@ export class MiraBuggy extends Vehicle {
   }
 
   protected override applyColors(): void {
-    this.fbBody.color.set(this.colors.body)
-    for (const m of this.fbMaterials) m.emissive.set(this.colors.accent)
+    this.fbBase[0]?.set(this.colors.body)
+    this.fbAccent.set(this.colors.accent)
+    this.shadeGhost(this.fbPulse)
     this.skin?.setColors(this.colors.body, this.colors.accent)
   }
 
@@ -1561,7 +1566,9 @@ export class MiraBuggy extends Vehicle {
   // ---- visuals -------------------------------------------------------------------------
 
   private buildFallback(): void {
-    const dark = new THREE.MeshStandardMaterial({ color: 0x171b20, roughness: 0.9 })
+    // Unlit: a stand in shown for a moment needs no lit shader of its own (about 75 KB of WGSL
+    // compiled on a cold entry). Its own colour, half strength, plus the accent's glow.
+    const dark = new THREE.MeshBasicMaterial()
     const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.7, 4), this.fbBody)
     body.position.set(0, 0.45, 0)
     body.castShadow = true
@@ -1569,16 +1576,17 @@ export class MiraBuggy extends Vehicle {
     const tyre = new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.48, 18)
     tyre.rotateZ(Math.PI / 2)
     const spoke = new THREE.BoxGeometry(0.5, WHEEL_RADIUS * 1.4, 0.08)
-    const rim = new THREE.MeshStandardMaterial({ color: 0x89949f, roughness: 0.5, metalness: 0.5 })
+    const rim = new THREE.MeshBasicMaterial()
     // The stand in is shown only while the real body loads: a translucent ghost glowing in the
     // accent colour (pulsed in update), so it reads as arriving, never as the vehicle itself.
+    this.fbBase.push(new THREE.Color(this.colors.body), new THREE.Color(0x171b20), new THREE.Color(0x89949f))
+    this.fbAccent.set(this.colors.accent)
     for (const m of [this.fbBody, dark, rim]) {
       m.transparent = true
       m.depthWrite = false
-      m.opacity = 0.55
-      m.emissive.set(this.colors.accent)
       this.fbMaterials.push(m)
     }
+    this.shadeGhost(this.fbPulse)
     for (let i = 0; i < 4; i++) {
       const g = new THREE.Group()
       const spinner = new THREE.Group()
@@ -1589,6 +1597,18 @@ export class MiraBuggy extends Vehicle {
       this.fallback.add(g)
       this.fbWheels.push(g)
       this.fbSpinners.push(spinner)
+    }
+  }
+
+  /** The ghost at a point of its pulse (0 to 1): fainter and dimmer at 0, as the lit one was. */
+  private shadeGhost(pulse: number): void {
+    this.fbPulse = pulse
+    const glow = 0.4 + 0.8 * pulse
+    for (let i = 0; i < this.fbMaterials.length; i++) {
+      const m = this.fbMaterials[i]
+      m.opacity = 0.35 + 0.3 * pulse
+      m.color.copy(this.fbBase[i]).multiplyScalar(0.5)
+      m.color.r += this.fbAccent.r * glow; m.color.g += this.fbAccent.g * glow; m.color.b += this.fbAccent.b * glow
     }
   }
 
@@ -1664,7 +1684,7 @@ export class MiraBuggy extends Vehicle {
     if (!this.skinReady) {
       this.ghostClock += dt
       const pulse = 0.5 + 0.5 * Math.sin(this.ghostClock * 6)
-      for (const m of this.fbMaterials) { m.opacity = 0.35 + 0.3 * pulse; m.emissiveIntensity = 0.4 + 0.8 * pulse }
+      this.shadeGhost(pulse)
     }
     // VB 135-149: wheels hang at full travel in the air; graphics spin at half the motor rate.
     // A grounded wheel is drawn with its tread on the contact (TYRE_VISUAL_RADIUS), 2 cm above
