@@ -3002,6 +3002,23 @@ export class NetClient implements System {
    * the seed, the namer or the roster's names change.
    */
   private botNamesNow(): ReadonlyMap<number, string> {
+    // What the key below is made of, checked without making it: the roster's ids and names (in
+    // the map's order, against the list seen last time), the bots simulated here, the seed and
+    // the namer. The key is a few arrays, a sort and a join; the names are asked for every frame
+    // (the name tags, the rescue's clumsy bot), and nearly always nothing has changed.
+    const bots = this.bots?.vehicles, botCount = bots?.length ?? 0
+    const seen = this.rosterSeen ??= []
+    this.rosterSame = true; this.rosterAt = 0
+    this.players.forEach(this.checkRoster ??= (p: PlayerInfo): void => {
+      const list = this.rosterSeen!, at = this.rosterAt
+      if (list[at] !== p.id || list[at + 1] !== p.name) this.rosterSame = false
+      this.rosterAt = at + 2
+    })
+    if (this.rosterSame && this.rosterAt === seen.length && this.botNamesBots === bots && this.botNamesBotCount === botCount
+      && this.botNamesSeed === worldSeed.value && this.botNamer === this.ctx.names) return this.botNames
+    this.botNamesBots = bots; this.botNamesBotCount = botCount; this.botNamesSeed = worldSeed.value
+    seen.length = 0
+    for (const p of this.players.values()) seen.push(p.id, p.name)
     const ids: number[] = [], people: string[] = []
     for (const p of this.players.values()) if (isBotId(p.id)) ids.push(p.id); else people.push(p.name.toLowerCase())
     // Bots this client simulates may not be in the roster yet.
@@ -3021,6 +3038,14 @@ export class NetClient implements System {
   private botNamesTaken: ReadonlySet<string> = new Set()
   private readonly botNames = new Map<number, string>()
   private botNamesKey = ''
+  /** The roster as botNamesNow last built from it: id, name, id, name... Made on first use. */
+  private rosterSeen?: unknown[]
+  private rosterSame = true
+  private rosterAt = 0
+  private checkRoster?: (p: PlayerInfo) => void
+  private botNamesBots: unknown = undefined
+  private botNamesBotCount = -1
+  private botNamesSeed: unknown = undefined
   private botNamer: unknown = undefined
 
   private lastMatchKey = ''
