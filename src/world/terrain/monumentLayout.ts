@@ -7,7 +7,7 @@ import { defineParam } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { TerrainData, TerrainPass } from './generate'
 import { hash2, rng, smoothstep, subSeed } from './noise'
-import { distanceToPolyline, normalize2 } from './raster'
+import { normalize2, withinPolyline } from './raster'
 import { applyRouteSurfaces, planMonumentApproach } from './architectureLayout'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
 import { HeightSampler } from './sampler'
@@ -170,7 +170,7 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
     const r = rivers[i]
     const b = r.bounds
     if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) continue
-    if (distanceToPolyline(r.points, false, x, z) - r.width * 0.5 < pad) return false
+    if (withinPolyline(r.points, false, x, z, pad + r.width * 0.5)) return false
   }
   return true
 }
@@ -301,7 +301,7 @@ export const monumentPass: TerrainPass = {
 
         let hitRoad = false
         for (const road of data.roads) {
-          if (distanceToPolyline(road.points, road.closed, cx, cz) < tier.roadMin) { hitRoad = true; break }
+          if (withinPolyline(road.points, road.closed, cx, cz, tier.roadMin)) { hitRoad = true; break }
         }
         if (hitRoad) continue
         if (tier.relief < Infinity && footprintRelief(s, cx, cz, y, radius, !dry) > tier.relief * radius) continue
