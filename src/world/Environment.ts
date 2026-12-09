@@ -1535,6 +1535,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     horizonColor,
     get hour() { return hour },
     update,
+    prepareClimb: () => { reflections.invalidate() },
     prepareWorldDraw: prepareReflections,
     prepareWorldCapture: prepareReflections,
     dispose() {

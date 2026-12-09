@@ -48,6 +48,16 @@ export class HeadlightFade {
 
   constructor(private readonly frame: () => number, private readonly target: () => number) {}
 
+  /** Snap immediately to a target level (used behind covered quality-level veils so SpotLights detach before preparation). */
+  snap(target: number): void {
+    const up = headlightFadeIn.value, down = headlightFadeOut.value
+    if (up === 0 && down === 0) { this.phase = 0; this.value = undefined; this.lastFrame = -1; return }
+    const clamped = Number.isFinite(target) ? Math.min(1, Math.max(0, target)) : 0
+    this.phase = clamped === 0 || clamped === 1 ? clamped : .5 - Math.sin(Math.asin(1 - 2 * clamped) / 3)
+    this.value = clamped
+    this.lastFrame = -1
+  }
+
   sample(dt: number): number | undefined {
     const up = headlightFadeIn.value, down = headlightFadeOut.value
     if (up === 0 && down === 0) { this.phase = 0; this.value = undefined; this.lastFrame = -1; return undefined }

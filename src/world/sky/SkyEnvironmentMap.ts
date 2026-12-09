@@ -141,7 +141,7 @@ export class SkyEnvironmentMap {
   update(dt: number, quality: number) {
     if (this.disposed) return
     this.elapsed += dt
-    if (this.ready && dt <= 0) return // Another draw of the same simulation frame.
+    if (this.ready && !this.dirty && dt <= 0) return // Another draw of the same simulation frame.
     if (this.nextLod < 0 && this.ready && !this.dirty) {
       const sun = this.sky.sunDirection.value
       if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)) return
@@ -162,7 +162,7 @@ export class SkyEnvironmentMap {
     try {
       if (mrt) renderer.setMRT(null)
       renderer.autoClear = renderer.autoClearColor = true
-      if (this.nextLod < 0) {
+      if (this.nextLod < 0 || this.dirty) {
         this.sky.cloudLayerVisible = true
         // The capture leaves the sun's disc out. It is half a degree across at tens of thousands of times
         // the sky's radiance, and a texel of this map is 1.4 degrees: whether the disc lands on a texel's

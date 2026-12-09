@@ -173,11 +173,11 @@ function paletteGeometry(mesh: T.Mesh): void {
  * past the plain-paint distance: showroom.ts faceForward), where it takes the body's night fill
  * like the rest of the distant vehicle; near it keeps the converted material.
  */
-function paletteDrawable(mesh: T.Mesh, m: Standard): boolean {
+function paletteDrawable(mesh: T.Mesh, m: Standard, includeFutureTwins = false): boolean {
   const instanced = mesh as Partial<T.InstancedMesh>
   return !(m instanceof T.MeshPhysicalMaterial) && !m.transparent && m.opacity === 1 && !m.alphaTest && !m.vertexColors && !m.flatShading && !m.wireframe
     && !m.map && !m.normalMap && !m.bumpMap && !m.roughnessMap && !m.metalnessMap && !m.emissiveMap && !m.aoMap && !m.lightMap && !m.alphaMap && !m.envMap && !m.displacementMap
-    && (!instanced.isInstancedMesh || (twinSources.has(m) && !instanced.instanceColor)) && !(mesh as Partial<T.SkinnedMesh>).isSkinnedMesh && !mesh.morphTargetInfluences
+    && (!instanced.isInstancedMesh || ((includeFutureTwins || twinSources.has(m)) && !instanced.instanceColor)) && !(mesh as Partial<T.SkinnedMesh>).isSkinnedMesh && !mesh.morphTargetInfluences
 }
 
 /**
@@ -206,7 +206,14 @@ export function applySharedPlainShowroom(root: T.Object3D): () => void {
   if (!heatOwner(root)) return applyShowroom(root, vehicleDecoration)
   const plain = new Set<T.Material>()
   root.traverse(object => {
-    if (object instanceof T.Mesh && !Array.isArray(object.material)) plain.add(object.material)
+    if (object instanceof T.Mesh && !Array.isArray(object.material)) {
+      plain.add(object.material)
+      // Give palette-eligible geometries their zeroed surfaceId before higher tiers warm so
+      // entering tier 0 later never mutates RenderObject.getGeometryCacheKey() or showroomCoverage.
+      if (object.material instanceof T.MeshStandardMaterial && paletteDrawable(object, object.material, true)) {
+        paletteGeometry(object)
+      }
+    }
   })
 
   const decorate: Decorate = Object.assign((group: T.Object3D) => {

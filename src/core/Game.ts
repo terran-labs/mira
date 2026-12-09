@@ -40,7 +40,7 @@ import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, wit
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
 import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
@@ -540,7 +540,7 @@ export class Game {
         this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 3840 / Math.max(innerWidth, innerHeight)))
         // WebGL links on the first visible draw. Batch WebGPU pipelines before settling.
         const batch = this.backend === 'webgpu' ? CoveredPipelines.forRenderer(this.renderer, this.scene) : null
-        for (const system of this.systems) system.prepareClimb?.()
+        if (this.systems) for (const system of this.systems) system.prepareClimb?.()
         if (batch) {
           batch.run(true, () => this.drawWorldCapture(1))
           const ready = await withDeadline(batch.ready(), MANUAL_PREPARE_HARD_MS)
@@ -1174,6 +1174,8 @@ export class Game {
     } else this.finishHeldClimb()
   }
   private applyingQuality = false
+  /** True while Game is applying a quality change behind a covered veil. */
+  get isApplyingQuality(): boolean { return this.applyingQuality }
   /** Manual quality changes given up at MANUAL_PREPARE_HARD_MS (evidence and tests). */
   manualQualityFallbacks = 0
 
@@ -1195,10 +1197,15 @@ export class Game {
     const current = this.quality.getQualityState()
     if (Object.keys(current.overrides).length) return false
     if (level === current.level && current.easing === null) return true
-    // These neighbouring presets retain the shadow rig and the corresponding
-    // vehicle materials. Larger transitions can release one of those resources.
+    // Only skip the veil when shader-defining preset switches stay identical between levels
+    // (real-time headlight SpotLights, vehicle shading tier, land/cloud shadows, cliff geology).
     if (Math.min(level, current.level) < 1 || Math.max(level, current.level) > 3 ||
         Math.abs(level - current.level) > 1) return false
+    const fromPreset = presetFor(current.level)
+    const toPreset = presetFor(level)
+    for (const id of ['light.headlights', 'vehicle.shading', 'light.landShadow', 'weather.cloudShadows', 'terrain.cliffGeologyDetail', 'sky.ionoLayers', 'sky.limbShafts'] as const) {
+      if (fromPreset[id] !== toPreset[id]) return false
+    }
     const actor = this.scene.userData.playerVehicleCache?.active
     if (actor && !((this.manualVehicleLevels.get(actor) ?? 0) & (1 << level))) return false
     return !!this.postChain?.hasRenderPreset?.(this.quality.renderPreset(level, false))
@@ -1231,6 +1238,7 @@ export class Game {
         apply()
         this.quality.takePixelRatio() // under the veil: the new scale at once
         this.quality.settleCoveredPostBudget()
+        if (this.systems) for (const system of this.systems) system.prepareClimb?.()
         await frame()
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()

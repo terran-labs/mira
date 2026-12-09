@@ -154,8 +154,8 @@ export function updateFocusPass(pass: { autoUpdate: boolean; textureNeedsUpdate:
 /** Distance (m) over which the haze in front of terrain reaches the full post.shaftHaze. */
 export const SHAFT_HAZE_DEPTH = 700
 
-// Two neighboring full graphs plus the governor’s shared colour-only graph.
-const MAX_STANDBY_GRAPHS = 6
+// Two neighboring full+shed graph pairs plus lower relief levels kept across covered entry.
+const MAX_STANDBY_GRAPHS = 8
 const ZERO_FOG_SPEC = { steps: 0, scale: 0.3 } as const
 
 export interface PostChainHost {
@@ -315,7 +315,7 @@ interface Built {
 export class PostChain {
   private built: Built | null = null
   private readonly standby = new Map<string, Built>()
-  private shedKey: string | undefined
+  private readonly shedKeys = new Map<QualityLevel, string>()
   private readonly presetKeys = new Map<QualityLevel, string>()
   private lastPruneLevel: QualityLevel | undefined
   private lastPruneKeysSize = -1
@@ -1215,35 +1215,39 @@ export class PostChain {
   }
 
   private rememberPreset(level: QualityLevel | undefined, key: string, shed = false): void {
-    if (shed) this.shedKey = key
-    else if (level !== undefined) this.presetKeys.set(level, key)
+    if (level === undefined) return
+    if (shed) this.shedKeys.set(level, key)
+    else this.presetKeys.set(level, key)
   }
 
   private pruneStandby(level = this.host.quality.getQualityState?.().level): void {
     if (level === undefined) return
-    if (this.standby.size === 0 && level === this.lastPruneLevel && this.presetKeys.size === this.lastPruneKeysSize) return
-    for (const [candidate, key] of this.presetKeys) {
-      if (level > 3 && candidate < level - 1) {
-        this.presetKeys.delete(candidate)
-        continue
+    const keyCount = this.presetKeys.size + this.shedKeys.size
+    if (this.standby.size === 0 && level === this.lastPruneLevel && keyCount === this.lastPruneKeysSize) return
+    for (const map of [this.presetKeys, this.shedKeys]) {
+      for (const [candidate, key] of map) {
+        if (level > 3 && candidate < level - 1) {
+          map.delete(candidate)
+          continue
+        }
+        // Minimal bypasses post. Keep Low’s next graph parked across that bypass
+        // so the return through Low to Medium reuses its shafts and composite.
+        if (candidate <= Math.max(level, 1) + 1) continue
+        // A covered glass graph can restore its surfaces when quality climbs.
+        // Park it under the same target budget and context lifetime.
+        const graph = this.built?.key === key ? this.built : this.standby.get(key)
+        if (!graph?.glass) map.delete(candidate)
       }
-      // Minimal bypasses post. Keep Low’s next graph parked across that bypass
-      // so the return through Low to Medium reuses its shafts and composite.
-      if (candidate <= Math.max(level, 1) + 1) continue
-      // A covered glass graph can restore its surfaces when quality climbs.
-      // Park it under the same target budget and context lifetime.
-      const graph = this.built?.key === key ? this.built : this.standby.get(key)
-      if (!graph?.glass) this.presetKeys.delete(candidate)
     }
     for (const graph of this.standby.values()) {
       if (!this.isNeighborKey(graph.key)) this.evict(graph)
     }
     this.lastPruneLevel = level
-    this.lastPruneKeysSize = this.presetKeys.size
+    this.lastPruneKeysSize = this.presetKeys.size + this.shedKeys.size
   }
 
   private isNeighborKey(key: string): boolean {
-    if (key === this.shedKey) return true
+    for (const known of this.shedKeys.values()) if (known === key) return true
     for (const known of this.presetKeys.values()) if (known === key) return true
     return false
   }
@@ -1337,7 +1341,7 @@ export class PostChain {
     this.built = null
     this.standby.clear()
     this.presetKeys.clear()
-    this.shedKey = undefined
+    this.shedKeys.clear()
     this.lastPruneLevel = undefined
     this.lastPruneKeysSize = -1
   }

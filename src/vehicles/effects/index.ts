@@ -301,8 +301,17 @@ class EffectWorld implements System {
   retain(){this.references++}
   release(){if(--this.references===0){worlds.delete(this.game);this.game.remove(this)}}
   drawCoveredMinimal(draw: () => void) { ParticleBatch.drawCoveredMinimal(this.game.scene, draw) }
-  /** A climbed level: take its particle budget and look now, so the preparation draw builds them (every batch draws its full capacity). */
-  prepareClimb(){if(this.level!==graphicsLevel.value)this.rebudget()}
+  /** A climbed or changed level behind cover: adopt particle budget and SpotLight attachment now, before preparation draws. */
+  prepareClimb(){
+    if(this.level!==graphicsLevel.value)this.rebudget()
+    this.syncHeadlightsImmediate()
+  }
+  prepareWorldDraw(){
+    if(this.game.isApplyingQuality)this.syncHeadlightsImmediate()
+  }
+  private syncHeadlightsImmediate(){
+    for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].syncHeadlightAttachmentImmediate()
+  }
   private rebudget(){
     this.level = graphicsLevel.value
     const octaves = this.level === 0 ? 1 : 2
@@ -591,6 +600,22 @@ class VehicleEffects {
       }else{this.reset();this.lastPosition.copy(vehicle.object.position)}
     }
     this.events.addEventListener('tileshift',this.onTileShift)
+  }
+  /** Snap SpotLight attachment and fade behind a covered quality veil so lights detach/attach before pipeline discovery. */
+  syncHeadlightAttachmentImmediate(){
+    const on = headlightsEnabled.value
+    const level = on ? this.headlightDarkness() : 0
+    this.fade.snap(level)
+    if(!this.headlightRig)return
+    const scene = this.world.game.scene
+    const isAttached = this.headlightRig.parent === scene
+    if(on && !isAttached){
+      scene.add(this.headlightRig)
+    }else if(!on && isAttached){
+      for(const spot of this.spots)spot.intensity = 0
+      this.headlightRig.beamIntensity = 0
+      this.headlightRig.removeFromParent()
+    }
   }
   /** Darkness at the lamps, not at the spectator's camera. */
   private headlightDarkness():number {
