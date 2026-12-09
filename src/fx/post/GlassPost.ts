@@ -239,6 +239,11 @@ export class GlassPost {
         const correction = finished ? vec3(0) : original.rgb.sub(renderOutput(vec4(color.sample(uv()).rgb, 1), toneMap, renderer.outputColorSpace).rgb).toVar()
         if (!useMips && (flatMode || !glass.clearMaterial)) {
           blur = createGlassGaussian(blurSample, glass.viewport, this.frost, glass.bounds)
+          // Pre-size blur targets to the live viewport before covered warm-up so they do not
+          // compile once at 1x1 during renderPlain and rebuild at quarter-res on the first frame.
+          const initW = glass.viewport.value.x || (typeof window !== 'undefined' ? window.innerWidth : 0)
+          const initH = glass.viewport.value.y || (typeof window !== 'undefined' ? window.innerHeight : 0)
+          if (initW > 0 && initH > 0) blur.update(initW, initH, true)
           for (const pass of blur.passes) registerCoveredComposite(pass)
           const gaussian = blur
           blurred = at => gaussian.sample(at).add(correction)
