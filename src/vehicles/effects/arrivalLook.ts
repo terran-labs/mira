@@ -25,7 +25,8 @@
  */
 import * as T from 'three/webgpu'
 import type {Terrain} from '../../world/Terrain'
-import {Fn,If,abs,clamp,dot,exp,float,mix,mx_fractal_noise_float,normalView,positionLocal,positionViewDirection,positionWorld,renderGroup,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,abs,clamp,dot,exp,float,mix,normalView,positionLocal,positionViewDirection,positionWorld,renderGroup,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import { fastFractal3 } from './fastFractal'
 import {hotExposureNode} from '../skins/hotExposure'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
@@ -103,7 +104,7 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   const t: N = time.mul(u.motion).toVar()
   // A feature at q appears at q - dir * t: the pattern streams in toward the centre.
   // A lumpy outline: the sphere's surface heaves with slow noise, so its edge is never a circle.
-  m.positionNode = positionLocal.mul(mx_fractal_noise_float(dir.mul(1.6).add(vec3(0, t.mul(.35), 0)), 1, 2, .5).mul(.28).add(1))
+  m.positionNode = positionLocal.mul(fastFractal3(dir.mul(1.6).add(vec3(0, t.mul(.35), 0)), 1, 2, .5).mul(.28).add(1))
   // Facing the viewer straight on, the sight line crosses the whole sphere: thick. At the rim, thin.
   const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
   const live = float(1).sub(u.release).toVar()
@@ -130,13 +131,13 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
         const inflow = float(0).toVar()
         if (octaves > 1) {
           If(needCloud, () => {
-            inflow.assign(mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
+            inflow.assign(fastFractal3(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
           })
         } else {
-          inflow.assign(mx_fractal_noise_float(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
+          inflow.assign(fastFractal3(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
         }
         // The second layer only at the full level: per-pixel noise is most of the cloud's cost on a phone.
-        churn.assign(octaves > 1 ? mx_fractal_noise_float(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5) : inflow.mul(.6))
+        churn.assign(octaves > 1 ? fastFractal3(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5) : inflow.mul(.6))
         If(needCloud, () => {
           // Soft all the way to the rim, so it reads as a cloud and not a ball.
           // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.

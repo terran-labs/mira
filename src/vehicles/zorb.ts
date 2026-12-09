@@ -50,8 +50,9 @@ import {
 import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
-  Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, min, mix, mx_fractal_noise_float, mx_noise_vec3, normalView,
+  Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, min, mix, mx_noise_vec3, normalView,
   positionLocal, positionViewDirection, positionWorld, round, sin, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
+import { fastFractal3 } from './effects/fastFractal'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Game, System } from '../core/Game'
@@ -1314,7 +1315,7 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.Me
           const vP = positionLocal.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0))
           const vWarp = mx_noise_vec3(vP.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05)))).toVarying('vZorbWarp')
           const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
-          const n = mx_fractal_noise_float(p.add(vWarp.mul(1.3)), 3, 2, 0.5).toVar()
+          const n = fastFractal3(p.add(vWarp.mul(1.3)), 3, 2, 0.5).toVar()
           const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
           const b2 = base.mul(base).toVar()
           const ridge = b2.mul(b2).mul(base).toVar()
