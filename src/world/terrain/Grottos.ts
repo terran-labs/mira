@@ -44,9 +44,10 @@ import { SceneryCatalog } from './sceneryCatalog'
 import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, mx_noise_float, normalWorld, positionGeometry, positionLocal, renderGroup, sin,
+  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
   time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
+import { fastNoise3 } from '../../core/shaderF16'
 import { defineParam } from '../../../shared/params'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -79,11 +80,7 @@ const QUALITY_SHARE = [0, 0.35, 0.6, 0.8, 1, 1] as const
 const GILLS = 72
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
-const hermite = (x: N, lo: number, invSpan: number): N => {
-  const shifted = lo === 0 ? x : x.sub(lo)
-  const u = (invSpan === 1 ? shifted : shifted.mul(invSpan)).clamp(0, 1).toVar()
-  return u.mul(u).mul(float(3).sub(u.mul(2)))
-}
+const hermite = (x: N, lo: number, invSpan: number): N => smoothstep(lo, lo + 1 / invSpan, x)
 const fall = (lo: number, hi: number, x: N): N => float(1).sub(hermite(x, lo, 1 / (hi - lo)))
 
 /** Metres a grotto's middle keeps from each thing that has its own ground. */
@@ -379,7 +376,7 @@ export class Grottos implements System {
       const out = vec2(0, 0).toVar()
       const d = onDome.toVar()
       If(d.greaterThan(0.001), () => {
-        const grain = mx_noise_float(positionGeometry.add(vec3(pattern.x, pattern.x.mul(0.37), pattern.x.mul(-0.71))).mul(4.2)).toVar()
+        const grain = fastNoise3(positionGeometry.add(vec3(pattern.x, pattern.x.mul(0.37), pattern.x.mul(-0.71))).mul(4.2)).toVar()
         const m0 = float(0).toVar()
         If(marking.x.greaterThan(0.001).and(grain.greaterThan(0.16)), () => {
           If(grain.lessThan(0.3), () => { m0.assign(hermite(grain, 0.16, 1 / 0.14).mul(marking.x)) })
@@ -418,7 +415,7 @@ export class Grottos implements System {
           })
         })
         If(marking.w.greaterThan(0.001), () => {
-          const fn3 = mx_noise_float(positionGeometry.mul(11)).toVar()
+          const fn3 = fastNoise3(positionGeometry.mul(11)).toVar()
           If(fn3.greaterThan(0.42), () => {
             const h3 = float(1).toVar()
             If(fn3.lessThan(0.7), () => { h3.assign(hermite(fn3, 0.42, 1 / 0.28)) })
@@ -448,12 +445,12 @@ export class Grottos implements System {
     // The surface, as a multiplier over the paint and the vertex and instance shades: a soft
     // mottle all over; fibres up the stalk; fine radial streaks on the dome; and the rim a
     // shade lighter, where a thin cap lets the sky through.
-    const mottle = mx_noise_float(positionLocal.mul(1.3)).mul(0.12).add(1).toVar()
+    const mottle = fastNoise3(positionLocal.mul(1.3)).mul(0.12).add(1).toVar()
     const fibre = Fn(() => {
       const out = float(0).toVar()
       const s = onStalk.toVar()
       If(s.greaterThan(0.001), () => {
-        out.assign(mx_noise_float(vec3(positionGeometry.x.mul(9), positionGeometry.y.mul(0.6), positionGeometry.z.mul(9))).mul(0.16).mul(s))
+        out.assign(fastNoise3(vec3(positionGeometry.x.mul(9), positionGeometry.y.mul(0.6), positionGeometry.z.mul(9))).mul(0.16).mul(s))
       })
       return out
     })().toVar()
@@ -501,7 +498,7 @@ export class Grottos implements System {
             If(out.lessThan(0.999), () => {
               // The waviness is a field over the cap's own plane, a pixel at a time.
               const turns = atan(bio.w, bio.y.add(1e-5)).mul(1 / (Math.PI * 2))
-              const wavy = turns.add(mx_noise_float(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
+              const wavy = turns.add(fastNoise3(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
               const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
               const pattern = float(fine).toVar()
               // Skip forkW Hermite and forked-gill sin() across the inner 45% of every mushroom cap.

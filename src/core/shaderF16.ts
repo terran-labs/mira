@@ -147,6 +147,65 @@ fn gradNoise2F16(p : vec2<f32>) -> f32 {
 }
 `)
 
+const periodicNoise3F16 = wgslFn(`
+fn periodicNoise3F16(point : vec3<f32>, period : f32, invPeriod : f32) -> f32 {
+  let cell = floor(point);
+  let f = vec3<f16>(point - cell);
+  let t = f * f * (vec3<f16>(3.0h) - f * 2.0h);
+
+  let xz0 = cell.xz - floor(cell.xz * invPeriod) * period;
+  let xz1Next = xz0 + vec2<f32>(1.0);
+  let xz1 = select(xz1Next, vec2<f32>(0.0), xz1Next >= vec2<f32>(period));
+  let pxz0 = fract(xz0 * vec2<f32>(0.1031, 0.13787));
+  let pxz1 = fract(xz1 * vec2<f32>(0.1031, 0.13787));
+  let py0 = fract(cell.y * 0.11369);
+  let py1 = fract((cell.y + 1.0) * 0.11369);
+
+  let px = vec4<f32>(pxz0.x, pxz1.x, pxz0.x, pxz1.x);
+  let py = vec4<f32>(py0, py0, py1, py1);
+  let px19 = px + vec4<f32>(19.19);
+  let py19 = py + vec4<f32>(19.19);
+  let cXY = px * py19;
+  let sXY = px + py;
+
+  let pz0 = pxz0.y;
+  let pz0_19 = pz0 + 19.19;
+  let d0 = cXY + py * pz0_19 + pz0 * px19;
+  let low4 = vec4<f16>(fract((sXY + d0 * 2.0) * (pz0 + d0)));
+
+  let pz1 = pxz1.y;
+  let pz1_19 = pz1 + 19.19;
+  let d1 = cXY + py * pz1_19 + pz1 * px19;
+  let high4 = vec4<f16>(fract((sXY + d1 * 2.0) * (pz1 + d1)));
+
+  let z4 = mix(low4, high4, t.z);
+  let y2 = mix(z4.xy, z4.zw, t.y);
+  return f32(mix(y2.x, y2.y, t.x));
+}
+`)
+
+const galacticNoise3F16 = wgslFn(`
+fn galacticNoise3F16(p : vec3<f32>) -> f32 {
+  let i = floor(p);
+  let f = vec3<f16>(p - i);
+  let u = f * f * (vec3<f16>(3.0h) - f * 2.0h);
+
+  let base = dot(i, vec3<f32>(1.0, 57.0, 113.0));
+  let key = vec4<f32>(0.0, 1.0, 57.0, 58.0) + vec4<f32>(base);
+  let p0 = fract(key * 0.1031);
+  let q0 = p0 * (p0 + vec4<f32>(33.33));
+  let l0 = vec4<f16>(fract(q0 * (q0 + q0)));
+
+  let p1 = fract((key + vec4<f32>(113.0)) * 0.1031);
+  let q1 = p1 * (p1 + vec4<f32>(33.33));
+  let l1 = vec4<f16>(fract(q1 * (q1 + q1)));
+
+  let z4 = mix(l0, l1, u.z);
+  let y2 = mix(z4.xy, z4.zw, u.y);
+  return f32(mix(y2.x, y2.y, u.x));
+}
+`)
+
 /**
  * 3D Simplex noise in `[-1, 1]` using hardware `f16` vector math on WebGPU devices with
  * `shader-f16`, falling back cleanly to `fallback` (default `mx_noise_float`) on WebGL 2 or non-f16 WebGPU.
@@ -170,6 +229,34 @@ export function fastNoise2(p: N, fallback: (v: N) => N): THREE.Node<'float'> {
     if (useShaderF16(builder)) {
       builder.enableShaderF16()
       return gradNoise2F16({ p })
+    }
+    return fallback(p)
+  })() as unknown as THREE.Node<'float'>
+}
+
+/**
+ * Periodic 3D cloud lattice noise using `f32` tile-wrapped corner hashes and native `vec4<f16>`
+ * trilinear interpolation on WebGPU devices with `shader-f16`.
+ */
+export function fastPeriodicNoise3(point: N, period: N, invPeriod: N, fallback: (p: N, per: N, inv: N) => N): THREE.Node<'float'> {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      builder.enableShaderF16()
+      return periodicNoise3F16({ point, period, invPeriod })
+    }
+    return fallback(point, period, invPeriod)
+  })() as unknown as THREE.Node<'float'>
+}
+
+/**
+ * 3D lattice value noise for celestial dust bands using `f32` lattice keys and native `vec4<f16>`
+ * trilinear interpolation on WebGPU devices with `shader-f16`.
+ */
+export function fastGalacticNoise3(p: N, fallback: (v: N) => N): THREE.Node<'float'> {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      builder.enableShaderF16()
+      return galacticNoise3F16({ p })
     }
     return fallback(p)
   })() as unknown as THREE.Node<'float'>

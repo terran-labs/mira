@@ -19,6 +19,7 @@ import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds } from './params'
 import { cloudVolumeStrata } from './cloudStrata'
+import { fastPeriodicNoise3 } from '../../core/shaderF16'
 
 type N = any
 export const CLOUD_STEPS = 24
@@ -183,7 +184,7 @@ export function cloudVolume(
     const d = cXY.add(py.mul(pz19)).add(pz.mul(px19)).toVar()
     return fract(sXY.add(d.mul(2)).mul(pz.add(d)))
   }
-  const noise = Fn(([point, period, invPeriod]: [N, N, N]) => {
+  const noiseFp32 = Fn(([point, period, invPeriod]: [N, N, N]) => {
     const cell = floor(vec3(point)).toVar(), f = fract(vec3(point)).toVar()
     const t = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
     const xz0: N = cell.xz.sub(floor(cell.xz.mul(invPeriod)).mul(period)).toVar()
@@ -213,6 +214,7 @@ export function cloudVolume(
     )
     return mix(low, high, t.z)
   }, { point: 'vec3', period: 'float', invPeriod: 'float', return: 'float' })
+  const noise = (point: N, period: N, invPeriod: N) => fastPeriodicNoise3(point, period, invPeriod, noiseFp32 as N)
 
   const evolve = time.mul(speed).mul(300)
   const cells2 = cells.mul(2), invCells2 = invCells.mul(0.5)

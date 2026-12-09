@@ -1,5 +1,6 @@
 import type { Node } from 'three/webgpu'
 import { Fn, If, abs, clamp, dot, exp, float, floor, fract, max, min, mix, sin, smoothstep, time, vec3, vec4 } from 'three/tsl'
+import { fastGalacticNoise3 } from '../../core/shaderF16'
 
 /** Direction and pixel footprint in the rotating celestial frame. Gain includes sky visibility. */
 export interface GalacticSkyInputs {
@@ -54,7 +55,7 @@ const galacticNoise3Fn: any = Fn(([p]: [V]) => {
 })
 
 function noise3(p: V): N {
-  return galacticNoise3Fn(p)
+  return fastGalacticNoise3(p, galacticNoise3Fn)
 }
 
 function noiseCpu(x: number, y: number, z: number): number {

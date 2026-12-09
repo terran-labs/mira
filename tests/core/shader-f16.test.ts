@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { float, positionWorld, vec2, vec3 } from 'three/tsl'
-import { fastNoise2, fastNoise3, shaderF16Enabled } from '../../src/core/shaderF16'
+import { fastGalacticNoise3, fastNoise2, fastNoise3, fastPeriodicNoise3, shaderF16Enabled } from '../../src/core/shaderF16'
 
 type Built = { camera: T.Camera; scene: T.Scene; build(): void; fragmentShader: string }
 
@@ -40,6 +40,22 @@ describe('WebGPU shader-f16 fragment noise (fastNoise3 & fastNoise2)', () => {
     const glsl = buildShader(T.GLSLNodeBuilder, true, node)
     expect(glsl).not.toContain('enable f16')
     expect(glsl).not.toContain('gradNoise2F16')
+  })
+
+  it('emits enable f16 for fastPeriodicNoise3 and fastGalacticNoise3 on WebGPU with clean GLSL fallback', () => {
+    const cloudNode = vec3(fastPeriodicNoise3(positionWorld, float(16), float(1 / 16), () => float(0.5)))
+    const cloudWgsl = buildShader(T.WGSLNodeBuilder, true, cloudNode)
+    expect(cloudWgsl).toContain('enable f16;')
+    expect(cloudWgsl).toContain('fn periodicNoise3F16')
+    expect(cloudWgsl).toContain('vec4<f16>')
+    expect(buildShader(T.GLSLNodeBuilder, true, cloudNode)).not.toContain('periodicNoise3F16')
+
+    const galNode = vec3(fastGalacticNoise3(positionWorld, () => float(0.5)))
+    const galWgsl = buildShader(T.WGSLNodeBuilder, true, galNode)
+    expect(galWgsl).toContain('enable f16;')
+    expect(galWgsl).toContain('fn galacticNoise3F16')
+    expect(galWgsl).toContain('vec4<f16>')
+    expect(buildShader(T.GLSLNodeBuilder, true, galNode)).not.toContain('galacticNoise3F16')
   })
 
   it('falls back to FP32 mx_noise_float when shader-f16 is unavailable or disabled', () => {
