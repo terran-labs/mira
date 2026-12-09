@@ -17,7 +17,7 @@ type N = any // TSL node
 const shapeValue = new Vector4(), lightValue = new Vector4(), extraValue = new Vector4()
 const derivedValue = new Vector4(), derived2Value = new Vector4(), derived3Value = new Vector4()
 const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3(), floorValue = new Vector4()
-const dustAValue = new Vector4(), dustBValue = new Vector4(), dustCValue = new Vector4()
+const dustAValue = new Vector4(), dustBValue = new Vector4(), dustCValue = new Vector4(), dustDValue = new Vector4()
 const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 
 const LUT_SCALE = (ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE
@@ -81,6 +81,11 @@ export const atmoU = {
   dustC: liveU(dustCValue, () => {
     const g = atmoLive.dust.forwardG
     return dustCValue.set(atmoLive.dust.ext[0], atmoLive.dust.ext[1], atmoLive.dust.ext[2], 0.07957747154594767 * (1 - g * g))
+  }),
+  /** (the broad lobe's asymmetry, its square, its phase scale, unused). */
+  dustD: liveU(dustDValue, () => {
+    const g = atmoLive.dust.broadG
+    return dustDValue.set(g, g * g, 0.07957747154594767 * (1 - g * g), 0)
   }),
   floor: liveU(floorValue, () => {
     const g = atmoLive.on > 0 && atmoLive.groundRadius > 0 ? atmoLive.groundRadius : atmoLive.radius
@@ -266,7 +271,11 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
           const fDen = max(1e-6, float(1.0).sub(fg.mul(2.0).mul(cosTheta)).add(fg.mul(fg)))
           const invSqrtF = inverseSqrt(fDen).toVar() as N
           const fPhase = (atmoU.dustC.w as N).mul(invSqrtF).mul(invSqrtF).mul(invSqrtF)
-          tauMPhase.assign(tauM.mul(atmoU.dustA.xyz.mul(mPhase).add(atmoU.dustB.xyz.mul(fPhase))))
+          const bg = atmoU.dustD.x as N
+          const bDen = max(1e-6, float(1.0).sub(bg.mul(2.0).mul(cosTheta)).add(atmoU.dustD.y))
+          const invSqrtB = inverseSqrt(bDen).toVar() as N
+          const bPhase = (atmoU.dustD.z as N).mul(invSqrtB).mul(invSqrtB).mul(invSqrtB)
+          tauMPhase.assign(tauM.mul(atmoU.dustA.xyz.mul(bPhase).add(atmoU.dustB.xyz.mul(fPhase))))
         })
         rcSunY.assign(rc.mul(sunDir.y))
         sunDotStep.assign(ds.mul(cosTheta))

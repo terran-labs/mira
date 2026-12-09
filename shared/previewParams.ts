@@ -1014,11 +1014,15 @@ export const skyMarsBlueNoon = defineParam<number>({
 })
 /** The blue forward glow round the sun, as it sets. */
 export const skyMarsBlueLow = defineParam<number>({
-  id: 'sky.marsBlueLow', label: 'Mars: blue glow round a low sun', group: 'Sky', scope: 'world', default: 1, min: 0, max: 4, step: 0.01,
+  id: 'sky.marsBlueLow', label: 'Mars: blue glow round a low sun', group: 'Sky', scope: 'world', default: 0.6, min: 0, max: 4, step: 0.01,
 })
 /** How tight the blue glow is round the sun: the dust's forward asymmetry. */
 export const skyMarsBlueTightness = defineParam<number>({
   id: 'sky.marsBlueTightness', label: 'Mars: blue glow tightness', group: 'Sky', scope: 'world', default: 0.85, min: 0.5, max: 0.99, step: 0.005,
+})
+/** How widely the dust spreads its warm light: low is broad, high crowds it round the sun and hides the blue glow. */
+export const skyMarsDustSpread = defineParam<number>({
+  id: 'sky.marsDustSpread', label: 'Mars: dust glow spread round the sun', group: 'Sky', scope: 'world', default: 0.65, min: 0, max: 0.9, step: 0.01,
 })
 /** How far the dusk sky away from the sun goes to dusky brown grey. */
 export const skyMarsDusk = defineParam<number>({
@@ -1031,6 +1035,21 @@ export const skyMarsCirrus = defineParam<number>({
 /** How long and fine the wisps are drawn along the wind. */
 export const skyMarsCirrusStreak = defineParam<number>({
   id: 'sky.marsCirrusStreak', label: 'Mars: ice wisp streaking', group: 'Sky', scope: 'world', default: 7, min: 1, max: 16, step: 0.1,
+})
+/** The dust's optical depth overhead, for the sun's disc alone: a low sun shines through it many times over and dims. */
+export const skyMarsSunsetDepth = defineParam<number>({
+  id: 'sky.marsSunsetDepth', label: 'Mars: dust dimming the low sun', group: 'Sky', scope: 'world', default: 0.6, min: 0, max: 2, step: 0.01,
+})
+/** How far the horizon haze steps aside inside a low sun's glow, so the dust's blue glow shows. */
+export const skyMarsGlowClear = defineParam<number>({
+  id: 'sky.marsGlowClear', label: 'Mars: clear haze inside the low sun\'s glow', group: 'Sky', scope: 'world', default: 0.85, min: 0, max: 1, step: 0.01,
+})
+/**
+ * Whether this device draws the Martian ice wisps at all: a graphics level setting (PRESET_TABLE in
+ * src/core/quality.ts, off at Minimal and Low). A uniform, so a change of level builds nothing.
+ */
+export const skyMarsWispsDrawn = defineParam<number>({
+  id: 'sky.marsWispsDrawn', label: 'Mars: draw the ice wisps', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
 /** The size of the wisps' pattern. */
 export const skyMarsCirrusScale = defineParam<number>({

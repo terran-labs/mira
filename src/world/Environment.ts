@@ -42,8 +42,8 @@ import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirIn
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
-import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
-import { MARS_CIRRUS_SUN_LIFT, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
+import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
+import { MARS_CIRRUS_SUN_LIFT, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
@@ -612,7 +612,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const atmo = createAtmoState()
   // Martian dust (marsSky.ts): the shader's march reads the same optics the CPU's does.
   atmoLive.dust = atmo.dust
-  const marsSettings: MarsSkySettings = { warmth: 1, blueNoon: 0, blueLow: 0, tightness: 0.9 }
+  const marsSettings: MarsSkySettings = { warmth: 1, blueNoon: 0, blueLow: 0, tightness: 0.9, spread: 0.5 }
   const discShape: [number, number] = [0, 1]
   const cachedDuskTint: RGB = [0, 0, 0]
   let marsSky = false
@@ -818,12 +818,14 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (!terrainLookForSky) terrainLookForSky = params.get('terrain.look')
     marsSky = marsSkyActive(Number(terrainLookForSky?.value ?? 2), skyMarsRealism.value)
     marsSettings.warmth = skyMarsDustWarmth.value; marsSettings.blueNoon = skyMarsBlueNoon.value
-    marsSettings.blueLow = skyMarsBlueLow.value; marsSettings.tightness = skyMarsBlueTightness.value
+    marsSettings.blueLow = skyMarsBlueLow.value; marsSettings.tightness = skyMarsBlueTightness.value; marsSettings.spread = skyMarsDustSpread.value
     marsDustOptics(marsSky, sun[1], marsSettings, atmo.dust)
     const sunScale = marsSunScale(marsSky, skyMarsSunSize.value)
     sunDiscShape(sunScale, discShape)
     sky.sunDisc.value.set(discShape[0], discShape[1])
-    sky.marsCirrus.value.set(marsSky ? skyMarsCirrus.value : 0, skyMarsCirrusStreak.value, skyMarsCirrusScale.value, sun[1] + MARS_CIRRUS_SUN_LIFT)
+    sky.marsCirrus.value.set(marsSky && skyMarsWispsDrawn.value > 0 ? skyMarsCirrus.value : 0, skyMarsCirrusStreak.value, skyMarsCirrusScale.value, sun[1] + MARS_CIRRUS_SUN_LIFT)
+    sky.marsGlowClear.value.x = marsGlowClear(marsSky, sun[1], skyMarsGlowClear.value)
+    sky.marsDiscDim.value = marsSunsetDisc(marsSky, sun[1], skyMarsSunsetDepth.value)
     duskTint(sp, cachedDuskTint)
     sky.duskTint.value.set(cachedDuskTint[0], cachedDuskTint[1], cachedDuskTint[2])
 

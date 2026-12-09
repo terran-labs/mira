@@ -37,8 +37,8 @@ import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core
 import { fastNoise2 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
-import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
-import { SUN_DISC_COS } from './marsSky'
+import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, atmoLive } from './planetaryAtmo'
+import { marsWispPatch, MARS_GLOW_CLEAR_INNER, MARS_GLOW_CLEAR_OUTER, MARS_WISP_MAX_GAIN, MARS_WISP_OPACITY, MARS_WISP_SUN_INNER, MARS_WISP_SUN_OUTER, SUN_DISC_COS } from './marsSky'
 import { MARS_WIND } from '../terrain/marsRegolith'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
 import { iceHaloSky } from './sunOpticsNodes'
@@ -491,6 +491,15 @@ export class AlienSkyMesh extends Mesh {
    */
   readonly marsCirrus = uniform(new Vector4(0, 7, 1, 0))
   readonly marsCirrusWind = uniform(new Vector2(MARS_WIND[0], MARS_WIND[1]))
+  /** Mars: how far the horizon haze band steps aside inside a low sun's glow (strength, outer and inner cosine). Strength 0 elsewhere. */
+  readonly marsGlowClear = uniform(new Vector3(0, MARS_GLOW_CLEAR_OUTER, MARS_GLOW_CLEAR_INNER))
+  /** Mars: the sun's disc through the dust's whole column (marsSky.marsSunsetDisc). 1 everywhere else. */
+  readonly marsDiscDim = uniform(1)
+  /** The wisps' patch mask toward a unit direction, on the CPU (marsSky.marsWispPatch): for captures that aim at one. */
+  marsWispPatchAt(dir: [number, number, number]): number {
+    const c = this.marsCirrus.value, w = this.marsCirrusWind.value
+    return marsWispPatch(dir, atmoLive, c.x, c.z, [w.x, w.y])
+  }
   /** Precomputed per-frame scattering uniforms shared with skyScatter (avoid per-pixel div/pow5). */
   private readonly invBetaVec = new Vector3(1, 1, 1)
   readonly invBeta = uniform(this.invBetaVec).setGroup(renderGroup).onRenderUpdate(() => {
@@ -887,7 +896,7 @@ export class AlienSkyMesh extends Mesh {
         // Above the air the disc has a hard edge (sky.spaceSun, issue 387): with no air to blur it the sun is a cut circle.
         const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(spaceSunU.mul(190000.0).add(50000.0).mul((this.sunDisc as N).y)), 0.0, 1.0).mul(this.showSunDisc).toVar() as N
         If(sundisc.greaterThan(0.0), () => {
-          sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open))
+          sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open).mul(this.marsDiscDim))
         })
         // The sun as a light in the sky (sky.sunLook), after the lobby's (src/ui/galaxy/Galaxy.ts): a
         // core, a bloom, a wide haze and rays, by the angle from it. The planet's sphere cuts across
@@ -1313,43 +1322,52 @@ export class AlienSkyMesh extends Mesh {
           })
         })
 
-        // Thin high ice wisps (Mars, sky.marsRealism, marsSky.ts): long fine fibres combed out along the
-        // wind, in sparse patches, never a heap or a deck. Lit by the sun from higher up than the land,
-        // so they hold the low sun after the ground has lost it, and brightest toward it (ice scatters
-        // forward). Uniform guard: nothing is evaluated anywhere else, or with the amount at 0.
+        // Thin high ice wisps (Mars, sky.marsRealism, marsSky.ts): ultra-delicate. At a glance the sky is
+        // clear; on a second look a few faint, soft, slightly curved fibres lie in one part of it. Fibres
+        // of varying length are combed loosely along the wind and bent by a slow curl; patches are rare.
+        // They stay out of the sun's few degrees, go dim with the dusk sky except where the low sun still
+        // reaches them (from higher up than the land), and are never brighter than the sky behind them by
+        // more than a little. Uniform guard: nothing is evaluated anywhere else, or with the amount at 0.
         const cirrus = this.marsCirrus as N
         If(cirrus.x.greaterThan(0.001).and(skyY.greaterThan(0.0)), () => {
           const shell = cloudShellNode(direction)
           const toward = select(atmoOn, shell.dir, direction).toVar() as N
-          const fade = select(atmoOn, shell.fade, smoothstep(0.0, 0.08, direction.y)).toVar() as N
+          const fade = select(atmoOn, shell.fade, smoothstep(0.0, 0.08, direction.y))
+            .mul(float(1.0).sub(smoothstep(MARS_WISP_SUN_OUTER, MARS_WISP_SUN_INNER, cosTheta))).toVar() as N
           If(fade.greaterThan(0.001), () => {
             const uv = toward.xz.div(max(toward.y, 0.04)).mul(cirrus.z).toVar() as N
             const wind = this.marsCirrusWind as N
-            const along = dot(uv, wind), across = dot(uv, vec2(wind.y.negate(), wind.x))
             const drift = time.mul(this.cloudSpeed).mul(300.0)
-            const p = vec2(along.div(cirrus.y).add(drift), across).mul(5.0).toVar() as N
-            // Where there are any: a broad, slowly wandering mask, sparse at the default amount.
-            const patch = smoothstep(float(0.85).sub(cirrus.x.mul(0.55)), 1.05, noise(p.mul(0.35).add(vec2(3.1, 7.7))).mul(0.5).add(0.5)).toVar() as N
+            const q = vec2(dot(uv, wind), dot(uv, vec2(wind.y.negate(), wind.x))).mul(5.0).toVar() as N
+            // Where there are any: a broad, slowly wandering mask, rare at the default amount.
+            const patch = smoothstep(float(0.97).sub(cirrus.x.mul(0.32)), 1.15, noise(q.mul(vec2(0.12, 0.3)).add(vec2(3.1, 7.7))).mul(0.5).add(0.5)).toVar() as N
             If(patch.greaterThan(0.001), () => {
-              // Ridged fibres: two scales of thin bright lines, the finer one fainter.
-              const f1 = float(1.0).sub(abs(noise(p.mul(vec2(1.0, 3.0))))).toVar() as N
-              const f2 = float(1.0).sub(abs(noise(p.mul(vec2(2.3, 7.0)).add(vec2(5.2, 1.3))))).toVar() as N
-              const f1s = f1.mul(f1).toVar(), f1q = f1s.mul(f1s).toVar(), f2s = f2.mul(f2).toVar(), f2q = f2s.mul(f2s).toVar()
-              const fibres = f1q.mul(f1s).mul(0.75).add(f2q.mul(f2q).mul(0.45))
-              const alpha = clamp(fibres.mul(patch), 0.0, 1.0).mul(cirrus.x.mul(0.38).add(0.12)).mul(fade).toVar() as N
-              If(alpha.greaterThan(0.002), () => {
+              // A slow curl bends the fibres, and the streaking varies along them so their lengths differ.
+              const curl = vec2(noise(q.mul(0.22).add(vec2(1.7, 9.2))), noise(q.mul(0.22).add(vec2(8.3, 2.8)))).mul(1.3)
+              const stretch = cirrus.y.mul(noise(q.mul(0.09).add(vec2(4.4, 0.6))).mul(0.35).add(0.75))
+              const p = vec2(q.x.div(stretch).add(drift), q.y).add(curl).toVar() as N
+              // Soft ridged fibres: a broad ridge, not a hard line, and a fainter finer one.
+              const r1 = float(1.0).sub(abs(noise(p.mul(vec2(1.0, 2.2))))).toVar() as N
+              const r2 = float(1.0).sub(abs(noise(p.mul(vec2(2.1, 4.6)).add(vec2(5.2, 1.3))))).toVar() as N
+              const fibres = smoothstep(0.55, 1.0, r1).mul(0.75).add(smoothstep(0.7, 1.0, r2).mul(0.3))
+              const alpha = clamp(fibres.mul(patch), 0.0, 1.0).mul(cirrus.x).mul(MARS_WISP_OPACITY).mul(fade).toVar() as N
+              If(alpha.greaterThan(0.0005), () => {
                 // The sun as the wisps see it, from their height (cirrus.w, the sun's sine there).
                 const sunHere = cirrus.w as N
                 const sunEHere = max(0.0, float(1.0).sub(exp(float(CUTOFF_ANGLE).sub(acos(clamp(sunHere, -1.0, 1.0))).mul(-1 / STEEPNESS)))).mul(SUN_E_MAX)
                 const rawSun = sunEHere.mul(Fex).mul(0.22 * 0.04).toVar() as N
                 const lean = clamp(float(1.0).sub(sunHere.sub(0.02).mul(1 / 0.43)), 0.0, 1.0).mul(SUN_DESAT).toVar() as N
                 const sunColor = mix(rawSun, (this.glowTint as N).mul(dot(rawSun, vec3(0.2126, 0.7152, 0.0722))), lean)
-                // Ice's forward lobe, bounded: a thin veil is brightest toward the sun.
-                const fd = max(float(1.36).sub(cosTheta.mul(1.2)), 0.05)
+                // Ice's forward lobe, gentle: a thin veil is a little brighter toward the sun.
+                const fd = max(float(1.25).sub(cosTheta.mul(1.0)), 0.25)
                 const invF = inverseSqrt(fd).toVar() as N
-                const forward = invF.mul(invF).mul(invF).mul(0.44).clamp(0.0, 4.0)
-                const wisp = graded.add(night).mul(0.45).add(sunColor.mul(forward.add(0.35)))
-                texColor.addAssign(wisp.sub(texColor).mul(Fex.mul(alpha)))
+                const forward = invF.mul(invF).mul(invF).mul(0.25)
+                const behind = graded.add(night).toVar() as N
+                const wisp = behind.mul(0.6).add(sunColor.mul(forward.add(0.3))).toVar() as N
+                // Never the brightest thing in the sky: at most a little brighter than the sky behind it.
+                const lumBehind = dot(texColor, vec3(0.2126, 0.7152, 0.0722)), lumWisp = dot(wisp, vec3(0.2126, 0.7152, 0.0722))
+                const capped = wisp.mul(min(1.0, lumBehind.mul(MARS_WISP_MAX_GAIN).add(1e-4).div(max(lumWisp, 1e-6))))
+                texColor.addAssign(capped.sub(texColor).mul(Fex.mul(alpha)))
               })
             })
           })
@@ -1371,7 +1389,11 @@ export class AlienSkyMesh extends Mesh {
             // from high up it stood across black space at the level of the eye and swallowed the sun
             // there (the owner, 5 December 2026). With sky.orbitalTerminator it thins with the air crossed.
             const hazeAir = select(terminatorOn, min(air.mul(atmoU.derived3.y), 1.0), 1.0)
-            texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir)))
+            // On Mars (sky.marsRealism, marsSky.ts) the band is the same dust the march already draws: inside a low
+            // sun's forward glow it steps aside, so the dust's blue glow shows instead of a warm wash over it.
+            const glowClear = this.marsGlowClear as N
+            const clearHere = float(1.0).sub(glowClear.x.mul(smoothstep(glowClear.y, glowClear.z, cosTheta)))
+            texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir).mul(clearHere)))
           })
         })
 

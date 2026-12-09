@@ -29,7 +29,7 @@ type RGB = [number, number, number]
 
 /**
  * The dust's optical terms for the sky's march, written each frame. `on` 0 leaves the march as
- * shipped. The Mie scattering becomes `broad * phase(g) + forward * phase(forwardG)` per channel;
+ * shipped. The Mie scattering becomes `broad * phase(broadG) + forward * phase(forwardG)` per channel;
  * extinction is unchanged.
  */
 export interface DustOptics {
@@ -37,10 +37,16 @@ export interface DustOptics {
   broad: RGB
   forward: RGB
   forwardG: number
+  /**
+   * The broad lobe's own asymmetry. The shipped Mie's (sky.mieDirectionalG, 0.78 on Mars) is nearly as
+   * peaked as the forward lobe, so the warm light round the sun was as bright and as tight as the blue
+   * and hid it. Dust's diffuse light is much broader.
+   */
+  broadG: number
   /** The dust's extinction per channel, as a multiple of the shipped Mie's: grey on Mars. */
   ext: RGB
 }
-export const createDustOptics = (): DustOptics => ({ on: 0, broad: [1, 1, 1], forward: [0, 0, 0], forwardG: 0.9, ext: [1, 1, 1] })
+export const createDustOptics = (): DustOptics => ({ on: 0, broad: [1, 1, 1], forward: [0, 0, 0], forwardG: 0.9, broadG: 0.5, ext: [1, 1, 1] })
 
 /**
  * The share of the light it meets that Martian dust scatters rather than absorbs, per channel:
@@ -76,7 +82,7 @@ export function marsForwardShare(sunY: number, noon: number, low: number): numbe
   return n + (l - n) * (1 - smooth(MARS_FORWARD_FROM, MARS_FORWARD_TO, y))
 }
 
-export interface MarsSkySettings { warmth: number; blueNoon: number; blueLow: number; tightness: number }
+export interface MarsSkySettings { warmth: number; blueNoon: number; blueLow: number; tightness: number; spread: number }
 
 /** The dust's optics for this frame into `out`. `active` false leaves it off, as shipped. */
 export function marsDustOptics(active: boolean, sunY: number, s: MarsSkySettings, out: DustOptics = createDustOptics()): DustOptics {
@@ -96,6 +102,7 @@ export function marsDustOptics(active: boolean, sunY: number, s: MarsSkySettings
   const share = marsForwardShare(sunY, s.blueNoon, s.blueLow)
   for (let i = 0; i < 3; i++) out.forward[i] = MIE_GREY[i] * MARS_FORWARD_TINT[i] * share
   out.forwardG = Math.min(0.995, Math.max(0, Number(s.tightness) || 0))
+  out.broadG = Math.min(0.95, Math.max(0, Number(s.spread) || 0))
   out.on = 1
   return out
 }
@@ -131,3 +138,109 @@ export function sunDiscShape(scale: number, out: [number, number] = [SUN_DISC_CO
  * far above the land, so they keep the low sun a little after sunset and catch it first at dawn.
  */
 export const MARS_CIRRUS_SUN_LIFT = 0.12
+
+/**
+ * The ice wisps' look (AlienSkyMesh). Their most opacity at the full amount: a veil found on a second
+ * look. Round two of review (10 December 2026) found the first wisps five to ten times too strong;
+ * round three found the next ones invisible, so this sits between them.
+ */
+export const MARS_WISP_OPACITY = 0.18
+/** A wisp is never brighter than the sky behind it by more than this factor. */
+export const MARS_WISP_MAX_GAIN = 1.2
+/** The wisps fade out toward the sun, gone inside about 6 degrees of it (cosines). */
+export const MARS_WISP_SUN_OUTER = 0.97029573 // cos 14 degrees
+export const MARS_WISP_SUN_INNER = 0.99452190 // cos 6 degrees
+/** The horizon haze steps aside within these angles of a low sun (cosines of 35 and 5 degrees). */
+export const MARS_GLOW_CLEAR_OUTER = 0.81915204
+export const MARS_GLOW_CLEAR_INNER = 0.99619470
+
+/**
+ * How far the sky's horizon haze band steps aside inside the sun's forward glow, 0 to 1. The band is
+ * the same dust the march draws; at a low sun its broad warm wash replaced half the sky's colour 2 to
+ * 14 degrees up and hid the dust's blue glow. Rises with the forward peak's own low-sun weight, so it
+ * is 0 with the sun high and changes continuously. 0 off Mars.
+ */
+export function marsGlowClear(active: boolean, sunY: number, strength: number): number {
+  if (!active) return 0
+  const k = Math.min(1, Math.max(0, Number(strength) || 0))
+  return k * marsForwardShare(sunY, 0, 1)
+}
+
+/**
+ * The sun's disc through the dust's whole column (round 3, 10 December 2026). Over Mars the dust's
+ * optical depth overhead is about 0.3 to 0.9; a low sun shines through it many times over, so the
+ * setting sun is a dim small disc. The sky's own march carries far less dust than that (the sky's
+ * colour is tuned on it), so the disc alone takes the rest: exp(-depth (m - 1)), m the sun's air mass,
+ * so with the sun overhead nothing changes. Never below exp(-MARS_DISC_DEPTH_MOST): the sun is always
+ * there. 1 off Mars.
+ *
+ * Why it matters on screen: the disc is pure white (its radiance clamps every channel at the same
+ * value) and carries 15 to 30 times the power of all the sky's own light within 10 degrees of a low
+ * sun. The post chain's bloom, which only the disc passes, spread a few percent of that white over the
+ * glow round the sun and turned the dust's blue to grey at every setting.
+ */
+export const MARS_DISC_DEPTH_MOST = 5
+export function marsSunsetDisc(active: boolean, sunY: number, depth: number): number {
+  if (!active) return 1
+  const k = Math.max(0, Number(depth) || 0)
+  if (k === 0) return 1
+  const h = Math.max(0, Math.asin(Math.min(1, Math.max(-1, Number.isFinite(sunY) ? sunY : 1))) * 180 / Math.PI)
+  // Kasten and Young's air mass.
+  const m = 1 / (Math.sin(h * Math.PI / 180) + 0.50572 * Math.pow(h + 6.07995, -1.6364))
+  return Math.exp(-Math.min(MARS_DISC_DEPTH_MOST, k * Math.max(0, m - 1)))
+}
+
+const fract = (x: number) => x - Math.floor(x)
+/** The sky shader's gradient noise (AlienSkyMesh noiseFp32), on the CPU: for finding the wisps in a capture and for tests. */
+export function skyNoise2(x: number, y: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy
+  const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10), uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
+  const px0 = fract(ix * 0.1031), px1 = fract((ix + 1) * 0.1031)
+  const py0 = fract(iy * 0.103), py1 = fract((iy + 1) * 0.103)
+  const pz0 = fract(ix * 0.0973), pz1 = fract((ix + 1) * 0.0973)
+  const s0 = px0 + pz0, s1 = px1 + pz1
+  const b0 = px0 * pz0 + s0 * 33.33, b1 = px1 * pz1 + s1 * 33.33
+  const c0 = s0 + 33.33, c1 = s1 + 33.33
+  const g = (pxv: number, pyv: number, pzv: number, d: number, vx: number, vy: number) => {
+    const qx = pxv + d, qy = pyv + d, qz = pzv + d
+    return (fract((qx + qy) * qz) * 2 - 1) * vx + (fract((qx + qz) * qy) * 2 - 1) * vy
+  }
+  const a = g(px0, py0, pz0, b0 + py0 * c0, fx, fy)
+  const b = g(px1, py0, pz1, b1 + py0 * c1, fx - 1, fy)
+  const cc = g(px0, py1, pz0, b0 + py1 * c0, fx, fy - 1)
+  const d = g(px1, py1, pz1, b1 + py1 * c1, fx - 1, fy - 1)
+  const top = a + (b - a) * ux, bottom = cc + (d - cc) * ux
+  return (top + (bottom - top) * uy) * 1.6
+}
+
+export interface WispSky { on: number; radius: number; altitude: number; cloudHeight: number }
+/**
+ * Where the wisps' rare patches are, toward unit direction `dir`: the CPU twin of the patch mask in
+ * the sky's shader (0 none, up to 1), on the planet's cloud shell as atmoNodes.cloudShellNode maps it.
+ * The fibres themselves are not mirrored.
+ */
+export function marsWispPatch(dir: [number, number, number], sky: WispSky, amount: number, scale: number, wind: [number, number]): number {
+  if (!(amount > 0.001) || !(dir[1] > 0)) return 0
+  let ux: number, uz: number
+  if (sky.on > 0) {
+    const R = sky.radius, h0 = Math.max(sky.altitude, 0.5), cloud = sky.cloudHeight
+    const rc = R + h0, shell = R + cloud, mu = dir[1], flat = Math.hypot(dir[0], dir[2])
+    const rs = rc * flat, disc = (shell - rs) * (shell + rs)
+    if (!(disc > 0)) return 0
+    const root = Math.sqrt(disc), b = rc * mu
+    const t = h0 < cloud ? root - b : -b - root
+    if (!(t > 0)) return 0
+    const up = Math.min(1, Math.max(-1, (rc + mu * t) / shell)), s2 = 1 - up * up
+    const arc = 1 + s2 * (1 / 6 + s2 * (3 / 40 + s2 * (15 / 336)))
+    const k = t * arc * 5 / Math.max(cloud, 0.04)
+    ux = dir[0] * k; uz = dir[2] * k
+  } else {
+    const k = 1 / Math.max(dir[1], 0.04)
+    ux = dir[0] * k; uz = dir[2] * k
+  }
+  ux *= scale; uz *= scale
+  const qx = (ux * wind[0] + uz * wind[1]) * 5, qy = (ux * -wind[1] + uz * wind[0]) * 5
+  const n = skyNoise2(qx * 0.12 + 3.1, qy * 0.3 + 7.7) * 0.5 + 0.5
+  const lo = 0.97 - amount * 0.32, t = Math.min(1, Math.max(0, (n - lo) / (1.15 - lo)))
+  return t * t * (3 - 2 * t)
+}
