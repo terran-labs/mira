@@ -320,6 +320,19 @@ upgrade enabled, every drawn size uses the nearby spring system, including elder
 variant. Its cap samples come from the lightest drawn mesh. Changing draw detail leaves
 that profile in place. See `Grottos.ts` and `mushroomContact.ts` (issue #388).
 
+**Mars pebbles (issue 486 Phase 2, 9 December 2026; beta preview `terrain.marsPebbles`, 0 in
+production; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
+triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends
+four shape targets per stone. No collider, no shadow cast, receives shadows. The level's rows in
+`PRESET_TABLE` set the reach, the share drawn and the most stones drawn: none at Minimal and Low,
+then 30, 40, 50 and 60 m with budgets of 600, 1200, 2400 and 3600 stones on desktop; on mobile
+none below Cinematic (40 m and 1200, Ultra 50 m and 2400). Instance buffers are allocated once
+(1,200 near and 4,000 far stones, 64 bytes each) and only their written part is uploaded when the
+camera's 8 m cell changes. Cells are planted on a budget of 0.6 ms a frame. Counted on the
+canonical Mars world on the M2 Max checkout (CPU, 9 December 2026): 60 to 700 stones within 30 m
+of a point, 370 to 1,940 within 50 m, 620 to 2,770 within 60 m, 5 to 185 within the near 16 m;
+planting cost 0.03 ms a cell on average. Frame cost has not been measured on any device.
+
 ## 5. Transparency
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
