@@ -875,12 +875,12 @@ export class ProceduralTerrain implements Terrain {
   private inlandMaxX = -Infinity
   private inlandMinZ = Infinity
   private inlandMaxZ = -Infinity
-  private readonly liquidCacheX = new Float64Array(8)
-  private readonly liquidCacheZ = new Float64Array(8)
-  private readonly liquidCacheSurf = new Float64Array(8)
-  private readonly liquidCacheGround = new Float64Array(8)
+  private liquidCacheX = new Float64Array(8)
+  private liquidCacheZ = new Float64Array(8)
+  private liquidCacheSurf = new Float64Array(8)
+  private liquidCacheGround = new Float64Array(8)
   /** 0 = dry (null), 1 = sea, 2 = inland. */
-  private readonly liquidCacheCode = new Int8Array(8)
+  private liquidCacheCode = new Int8Array(8)
   private liquidCacheCount = 0
   private liquidCacheHead = 0
   private liquidCacheSea = Number.NaN
@@ -933,6 +933,15 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private syncLiquidCacheState(sea: number, seaKind: number, seaFrozen: boolean, seated: boolean): void {
+    if (!this.liquidCacheX) {
+      this.liquidCacheX = new Float64Array(8)
+      this.liquidCacheZ = new Float64Array(8)
+      this.liquidCacheSurf = new Float64Array(8)
+      this.liquidCacheGround = new Float64Array(8)
+      this.liquidCacheCode = new Int8Array(8)
+      this.inlandBoundsVer = -1
+      this.liquidCacheSea = Number.NaN
+    }
     if (
       sea === this.liquidCacheSea && this.version === this.liquidCacheVer
       && seaKind === this.liquidCacheKind && seaFrozen === this.liquidCacheFrozen
