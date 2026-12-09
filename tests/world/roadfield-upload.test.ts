@@ -36,7 +36,7 @@ describe('RoadField WebGPU sub-rect texture uploads', () => {
           queue: {
             writeTexture(
               dest: { texture: GPUTexture; origin?: { x?: number; y?: number } },
-              data: Uint8Array,
+              data: ArrayBufferView,
               layout: { offset?: number; bytesPerRow?: number },
               size: { width: number; height: number },
             ) {
@@ -45,17 +45,18 @@ describe('RoadField WebGPU sub-rect texture uploads', () => {
               const oy = dest.origin?.y ?? 0
               const off = layout.offset ?? 0
               const bpr = layout.bytesPerRow ?? ROW_BYTES
-              expect(bpr).toBe(ROW_BYTES)
+              expect(bpr).toBe(size.width * 4)
               expect(ox).toBeGreaterThanOrEqual(0)
               expect(oy).toBeGreaterThanOrEqual(0)
               expect(ox + size.width).toBeLessThanOrEqual(N)
               expect(oy + size.height).toBeLessThanOrEqual(N)
+              const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
               for (let r = 0; r < size.height; r++) {
                 const srcOff = off + r * bpr
                 const dstOff = ((oy + r) * N + ox) * 4
-                gpuCopy.set(data.subarray(srcOff, srcOff + size.width * 4), dstOff)
+                gpuCopy.set(bytes.subarray(srcOff, srcOff + size.width * 4), dstOff)
               }
-              writeBytes += size.width * size.height * 4
+              writeBytes += size.height > 1 ? bpr * (size.height - 1) + size.width * 4 : size.width * 4
               writeCalls++
             },
           },

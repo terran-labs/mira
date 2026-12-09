@@ -139,6 +139,9 @@ export class RoadField {
   private fullDirty = false
   private subWrites = false
   private lastGpuTex: GPUTexture | null = null
+  // Reusable packed buffer for vertical strips (w < ROAD_TEX_N) so Dawn's writeTexture IPC
+  // copies only w * h * 4 bytes instead of striding ROAD_TEX_ROW_BYTES * height (~1 MiB/column).
+  private stripScratch = new Uint32Array(ROAD_TEX_N * 32)
   private readonly dest = { texture: null as unknown as GPUTexture, origin: { x: 0, y: 0 } }
   private readonly layout = { offset: 0, bytesPerRow: ROAD_TEX_ROW_BYTES }
   private readonly size = { width: ROAD_TEX_N, height: ROAD_TEX_N }
@@ -224,6 +227,7 @@ export class RoadField {
       dest.origin.x = 0
       dest.origin.y = 0
       layout.offset = 0
+      layout.bytesPerRow = ROAD_TEX_ROW_BYTES
       size.width = ROAD_TEX_N
       size.height = ROAD_TEX_N
       queue.writeTexture(dest, data, layout, size)
@@ -232,15 +236,30 @@ export class RoadField {
       return
     }
     const rects = this.dirtyRects
+    const src32 = this.data32
     for (let i = 0; i < this.dirtyCount; i++) {
       const o = i * 4
       const x = rects[o], y = rects[o + 1], w = rects[o + 2], h = rects[o + 3]
       dest.origin.x = x
       dest.origin.y = y
-      layout.offset = (y * ROAD_TEX_N + x) * 4
       size.width = w
       size.height = h
-      queue.writeTexture(dest, data, layout, size)
+      if (w === ROAD_TEX_N) {
+        layout.offset = y * ROAD_TEX_ROW_BYTES
+        layout.bytesPerRow = ROAD_TEX_ROW_BYTES
+        queue.writeTexture(dest, data, layout, size)
+      } else {
+        const need = w * h
+        if (need > this.stripScratch.length) this.stripScratch = new Uint32Array(need)
+        const scratch = this.stripScratch
+        for (let r = 0; r < h; r++) {
+          const srcOff = (y + r) * ROAD_TEX_N + x
+          scratch.set(src32.subarray(srcOff, srcOff + w), r * w)
+        }
+        layout.offset = 0
+        layout.bytesPerRow = w * 4
+        queue.writeTexture(dest, scratch.subarray(0, need), layout, size)
+      }
     }
     this.dirtyCount = 0
   }
