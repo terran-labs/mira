@@ -147,9 +147,9 @@ export const MARS_CIRRUS_SUN_LIFT = 0.12
 export const MARS_WISP_OPACITY = 0.18
 /** A wisp is never brighter than the sky behind it by more than this factor. */
 export const MARS_WISP_MAX_GAIN = 1.2
-/** The wisps fade out toward the sun, gone inside about 6 degrees of it (cosines). */
-export const MARS_WISP_SUN_OUTER = 0.97029573 // cos 14 degrees
-export const MARS_WISP_SUN_INNER = 0.99452190 // cos 6 degrees
+/** The wisps fade out toward the sun from 30 degrees and are gone inside 20 degrees of it (cosines; issue 493). */
+export const MARS_WISP_SUN_OUTER = 0.86602540 // cos 30 degrees
+export const MARS_WISP_SUN_INNER = 0.93969262 // cos 20 degrees
 /** The horizon haze steps aside within these angles of a low sun (cosines of 35 and 5 degrees). */
 export const MARS_GLOW_CLEAR_OUTER = 0.81915204
 export const MARS_GLOW_CLEAR_INNER = 0.99619470
@@ -240,7 +240,103 @@ export function marsWispPatch(dir: [number, number, number], sky: WispSky, amoun
   }
   ux *= scale; uz *= scale
   const qx = (ux * wind[0] + uz * wind[1]) * 5, qy = (ux * -wind[1] + uz * wind[0]) * 5
-  const n = skyNoise2(qx * 0.12 + 3.1, qy * 0.3 + 7.7) * 0.5 + 0.5
-  const lo = 0.97 - amount * 0.32, t = Math.min(1, Math.max(0, (n - lo) / (1.15 - lo)))
-  return t * t * (3 - 2 * t)
+  const W = MARS_WISP
+  const n = skyNoise2(qx * W.patchFreq[0] + 3.1, qy * W.patchFreq[1] + 7.7) * 0.5 + 0.5
+  return smooth(W.patchBase - amount * W.patchSlope, W.patchTop, n)
+}
+
+/**
+ * The ice wisps' shape (issue 493), one set of numbers for the sky's shader and the CPU mirror
+ * below, so the wisps can be measured without a screen. Tuned to the targets in tests/sky:
+ * coverage a few percent of the sky, peak opacity under 0.1, no patch over 3% of a frame, none
+ * within 20 degrees of the sun.
+ */
+export const MARS_WISP = {
+  /** The patch mask: noise frequency across and along the wind, and its threshold (base less amount times slope, up to top). */
+  patchFreq: [0.12, 0.3] as const, patchBase: 0.82, patchSlope: 0.3, patchTop: 1.0,
+  /** The slow curl that bends the fibres: frequency and strength. */
+  curlFreq: 0.22, curl: 1.6,
+  /** How much the streaking varies along the fibres: frequency, share and base. */
+  stretchFreq: 0.09, stretchShare: 0.45, stretchBase: 0.7,
+  /** Two scales of soft ridged fibres: frequencies, ridge thresholds and weights. */
+  fine1: [1.0, 2.6] as const, fine2: [2.1, 5.4] as const, ridge1: 0.72, ridge2: 0.82, weight1: 0.7, weight2: 0.3,
+} as const
+
+export interface WispTuning { amount: number; streak: number; scale: number; wind: [number, number]; drift: number }
+
+/**
+ * The wisps' opacity toward unit direction `dir`, the CPU twin of the sky shader's (fp32 noise),
+ * before the brightness cap: the patch mask, the curl, the varying streaking, the two fibre
+ * scales, the horizon fade and the sun's exclusion.
+ */
+export function marsWispAlpha(dir: [number, number, number], sky: WispSky, sun: [number, number, number], t: WispTuning): number {
+  if (!(t.amount > 0.001) || !(dir[1] > 0)) return 0
+  const cosSun = dir[0] * sun[0] + dir[1] * sun[1] + dir[2] * sun[2]
+  const sunFade = 1 - smooth(MARS_WISP_SUN_OUTER, MARS_WISP_SUN_INNER, cosSun)
+  const fade = (sky.on > 0 ? shellGrazingFade(dir, sky) : smooth(0, 0.08, dir[1])) * sunFade
+  if (!(fade > 0.001)) return 0
+  const uv = wispUv(dir, sky)
+  if (!uv) return 0
+  const ux = uv[0] * t.scale, uz = uv[1] * t.scale
+  const qx = (ux * t.wind[0] + uz * t.wind[1]) * 5, qy = (ux * -t.wind[1] + uz * t.wind[0]) * 5
+  const W = MARS_WISP
+  const patch = smooth(W.patchBase - t.amount * W.patchSlope, W.patchTop, skyNoise2(qx * W.patchFreq[0] + 3.1, qy * W.patchFreq[1] + 7.7) * 0.5 + 0.5)
+  if (!(patch > 0.001)) return 0
+  const cx = skyNoise2(qx * W.curlFreq + 1.7, qy * W.curlFreq + 9.2) * W.curl, cy = skyNoise2(qx * W.curlFreq + 8.3, qy * W.curlFreq + 2.8) * W.curl
+  const stretch = t.streak * (skyNoise2(qx * W.stretchFreq + 4.4, qy * W.stretchFreq + 0.6) * W.stretchShare + W.stretchBase)
+  const px = qx / stretch + t.drift + cx, py = qy + cy
+  const r1 = 1 - Math.abs(skyNoise2(px * W.fine1[0], py * W.fine1[1]))
+  const r2 = 1 - Math.abs(skyNoise2(px * W.fine2[0] + 5.2, py * W.fine2[1] + 1.3))
+  const fibres = smooth(W.ridge1, 1, r1) * W.weight1 + smooth(W.ridge2, 1, r2) * W.weight2
+  return Math.min(1, Math.max(0, fibres * patch)) * t.amount * MARS_WISP_OPACITY * fade
+}
+
+/** The cloud shell's place toward `dir` (atmoNodes.cloudShellNode), as the wisps' uv before their scale; null where the shell is not in view. */
+function wispUv(dir: [number, number, number], sky: WispSky): [number, number] | null {
+  if (!(sky.on > 0)) { const k = 1 / Math.max(dir[1], 0.04); return [dir[0] * k, dir[2] * k] }
+  const R = sky.radius, h0 = Math.max(sky.altitude, 0.5), cloud = sky.cloudHeight
+  const rc = R + h0, shell = R + cloud, mu = dir[1], rs = rc * Math.hypot(dir[0], dir[2])
+  const disc = (shell - rs) * (shell + rs)
+  if (!(disc > 0)) return null
+  const root = Math.sqrt(disc), b = rc * mu, t = h0 < cloud ? root - b : -b - root
+  if (!(t > 0)) return null
+  const up = Math.min(1, Math.max(-1, (rc + mu * t) / shell)), s2 = 1 - up * up
+  const arc = 1 + s2 * (1 / 6 + s2 * (3 / 40 + s2 * (15 / 336)))
+  const k = t * arc * 5 / Math.max(cloud, 0.04)
+  return [dir[0] * k, dir[2] * k]
+}
+function shellGrazingFade(dir: [number, number, number], sky: WispSky): number {
+  const R = sky.radius, h0 = Math.max(sky.altitude, 0.5), cloud = sky.cloudHeight
+  const rc = R + h0, shell = R + cloud, mu = dir[1], rs = rc * Math.hypot(dir[0], dir[2])
+  const disc = (shell - rs) * (shell + rs)
+  if (!(disc > 0)) return 0
+  const root = Math.sqrt(disc), b = rc * mu, t = h0 < cloud ? root - b : -b - root
+  if (!(t > 0)) return 0
+  const grazing = Math.abs(t + b) / shell
+  return grazing < 0.16 ? smooth(0, 1, grazing / 0.16) : 1
+}
+
+/**
+ * The dust's own blue in the sun's look on Mars (issue 493): the corona, lobe and fans of the
+ * physical sun are the same forward scattering as the sky's forward lobe, so round a low sun they
+ * take its colour instead of the near-white the air gives elsewhere. Their light, scaled to hold
+ * on screen whatever the exposure, was about as bright as the sky's own blue round the sun and
+ * whitened it. Writes the tint into `out`; `strength` 0, a high sun or any other world leave it.
+ */
+export const MARS_HALO_TINT: RGB = [0.42, 0.72, 1.3]
+export function marsHaloTint(active: boolean, sunY: number, strength: number, base: readonly number[], out: RGB = [0, 0, 0]): RGB {
+  const k = active ? Math.min(1, Math.max(0, Number(strength) || 0)) * marsForwardShare(sunY, 0, 1) : 0
+  for (let i = 0; i < 3; i++) out[i] = base[i] + (MARS_HALO_TINT[i] - base[i]) * k
+  return out
+}
+
+/**
+ * Daylight stars and the Milky Way on Mars (issue 493): the shipped sky lets them through by day
+ * on thin-air worlds (the day star gain rises as the air thins, 0.3 of full on Mars), and the
+ * galaxy's band crossed the noon sun. Under the Martian day sky's butterscotch glow they are not
+ * seen: on Mars with sky.marsRealism they fade out as the sun rises past the horizon, by its height.
+ * 1 everywhere else and at night.
+ */
+export function marsDayStars(active: boolean, sunY: number): number {
+  return active ? 1 - smooth(-0.1, 0.02, Number.isFinite(sunY) ? sunY : 1) : 1
 }

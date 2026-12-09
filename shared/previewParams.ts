@@ -1044,6 +1044,14 @@ export const skyMarsCirrusStreak = defineParam<number>({
 export const skyMarsSunsetDepth = defineParam<number>({
   id: 'sky.marsSunsetDepth', label: 'Mars: dust dimming the low sun', group: 'Sky', scope: 'world', default: 0.6, min: 0, max: 2, step: 0.01,
 })
+/** How far the sun's corona, lobe and fans take the dust's blue round a low sun on Mars (issue 493). */
+export const skyMarsHaloBlue = defineParam<number>({
+  id: 'sky.marsHaloBlue', label: 'Mars: blue in the low sun\'s corona', group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 0.01,
+})
+/** Debug: draw the Martian ice wisps' own opacity alone, on black, for captures that measure it. */
+export const skyMarsWispsDebug = defineParam<number>({
+  id: 'sky.marsWispsDebug', label: 'Mars: show only the ice wisps (debug)', group: 'Debug', scope: 'client', default: 0, min: 0, max: 1, step: 1,
+})
 /** How far the horizon haze steps aside inside a low sun's glow, so the dust's blue glow shows. */
 export const skyMarsGlowClear = defineParam<number>({
   id: 'sky.marsGlowClear', label: 'Mars: clear haze inside the low sun\'s glow', group: 'Sky', scope: 'world', default: 0.85, min: 0, max: 1, step: 0.01,
