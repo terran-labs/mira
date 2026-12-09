@@ -2268,10 +2268,12 @@ export class SeabedLife implements System {
       // A point of a shaft swings about the plant's root: it keeps its distance from the root, so
       // what it moves aside it comes down, on a circle (issue 465). The drop used to be held to
       // 0.16 of the plant's height, which stretched a tall kelp sideways when it was pushed far.
-      // Now a point is never moved aside further than it is from the root, and it bows over.
+      // Now a point is never moved aside further than 0.72 of its distance from the root, and it bows over.
       const rawX = swayX.add(lean.x).toVar(), rawZ = swayZ.add(lean.y).toVar()
       const arm = max(u.mul(fOrig.w), 0.05).toVar()
-      const most = arm.mul(0.94).toVar()
+      // Held to a bow of about 45 degrees: pushed further (a burst low on the shaft, seen in Chrome on
+      // 8 December 2026), the foot of a kelp lay along the bed and the plant stood up from its end in an L.
+      const most = arm.mul(0.72).toVar()
       const asideRaw = rawX.mul(rawX).add(rawZ.mul(rawZ)).sqrt().toVar()
       const keep = mix(float(1), min(float(1), most.div(max(asideRaw, 1e-4))), plantWakeU).toVar()
       const totX = rawX.mul(keep).toVar()
