@@ -2201,6 +2201,9 @@ export class GroundCover implements System {
   private clock = 0
   private readonly pressing: { x: number; z: number; r: number; w: number; d2: number; o: THREE.Object3D | null }[] =
     Array.from({ length: 4 }, () => ({ x: 0, z: 0, r: 1, w: 0, d2: Infinity, o: null }))
+  private readonly pulses: { x: number; z: number; r: number; w: number; age: number; life: number }[] =
+    Array.from({ length: 4 }, () => ({ x: 0, z: 0, r: 1, w: 0, age: 1, life: 0.48 }))
+  private pulseCursor = 0
   private trailOf: THREE.Object3D | null = null
   private readonly trail: { x: number; z: number; t: number; r: number; w: number }[] = []
   private readonly trailPool: { x: number; z: number; t: number; r: number; w: number }[] = []
@@ -2358,6 +2361,26 @@ export class GroundCover implements System {
    * return the live objects without allocating.
    */
   setVehicles(vehicles: (() => Iterable<THREE.Object3D>) | null): void { this.vehicles = vehicles }
+
+  /** Trigger a short radial ripple in nearby grass and flowers (blast, gust, shockwave). */
+  pulse(x: number, z: number, radius: number, strength = 1): void {
+    if (!(radius > 0) || !(strength > 0)) return
+    let slot = this.pulses[0]
+    let found = false
+    for (let i = 0; i < this.pulses.length; i++) {
+      if (this.pulses[i].age >= this.pulses[i].life) { slot = this.pulses[i]; found = true; break }
+    }
+    if (!found) {
+      slot = this.pulses[this.pulseCursor]
+      this.pulseCursor = (this.pulseCursor + 1) & 3
+    }
+    slot.x = x
+    slot.z = z
+    slot.r = Math.max(2, Math.min(24, radius))
+    slot.w = Math.max(0.25, Math.min(1.6, strength))
+    slot.age = 0
+    slot.life = 0.48
+  }
 
   /** What is pressing the grass now: (x, z, radius, how hard) for each bender in use. For tests and the lab. */
   pressed(): { x: number; z: number; r: number; w: number }[] {
@@ -2621,6 +2644,30 @@ export class GroundCover implements System {
         spare.r = 1.7 + 0.7 * clearance + load + hoverJumpGrassRadius.value * jump
         const strength = w * (1 + 0.35 * (load + jump))
         spare.w = jump > 0 ? Math.min(1.35, strength) : strength
+      }
+    }
+    // Fold transient blast/gust pulses into available bender slots without disturbing slots[0]'s vehicle trail.
+    const minPulseSlot = slots[0].o ? 1 : 0
+    for (let pi = 0; pi < this.pulses.length; pi++) {
+      const p = this.pulses[pi]
+      if (p.age >= p.life) continue
+      p.age += dt
+      if (p.age >= p.life) continue
+      const t = p.age / p.life
+      const curR = p.r * (0.35 + 0.65 * Math.sqrt(t))
+      const curW = p.w * (1 - t) * (1 - t)
+      if (curW <= 0.01) continue
+      const pdx = p.x - cam.x, pdz = p.z - cam.z
+      const pd2 = pdx * pdx + pdz * pdz
+      if (pd2 > 14400) continue
+      let targetIdx = -1
+      for (let i = minPulseSlot; i < slots.length; i++) {
+        if (slots[i].w <= 0) { targetIdx = i; break }
+        if (targetIdx < 0 || slots[i].d2 > slots[targetIdx].d2) targetIdx = i
+      }
+      if (targetIdx >= 0 && (slots[targetIdx].w <= 0 || pd2 < slots[targetIdx].d2)) {
+        const s = slots[targetIdx]
+        s.x = p.x; s.z = p.z; s.r = curR; s.w = curW; s.d2 = pd2; s.o = null
       }
     }
     let activeBenders = false

@@ -58,7 +58,7 @@ export const CONE_LENGTH = 18
 
 /** Kinds that draw a beam in mist. Every kind shares the one batch and material. */
 export function hasCone(kind: string): boolean {
-  return kind.startsWith('buggy') || kind === 'hovercraft' || kind === 'jet' || kind === 'tank'
+  return kind.startsWith('buggy') || kind === 'hovercraft' || kind === 'jet' || kind === 'tank' || kind === 'cyber' || kind === 'omega'
 }
 /**
  * Brightness of a cone in thick mist, per unit of lamp brightness, and the haze density (per

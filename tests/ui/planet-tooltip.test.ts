@@ -3,11 +3,13 @@
  * card showing in production, where the setting is off; lingering over a descent; covering the
  * planet it describes or hanging off the screen; and a card for a world that has none.
  */
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { lobbyPlanetCards } from '../../shared/previewParams'
 import {
-  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, FACT_ICONS, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, placePlanetCard, planetCardShown, planetCardTail,
+  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, FACT_ICONS, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
 } from '../../src/ui/galaxy/PlanetTooltip'
+import { planetCardById } from '../../src/world/planetFacts'
 import { PLANETS } from '../../src/world/planets'
 
 const place = { x: 400, y: 300, radius: 40, visible: true }
@@ -256,15 +258,45 @@ describe('the card in the lobby', () => {
     expect(card.element.classList.contains('is-drawn')).toBe(false)
   })
 
-  it('points its tail at the planet from the edge that faces it, and has none under a finger', () => {
+  it('points its tail at the planet from the edge that faces it, matches the rim colour, and has none under a finger', () => {
     const state = { enabled: true, descending: false, now: 0, coarse: false }
     const card = build(state)
     card.point('alpine'); card.layout(places)
     const side = card.element.dataset.side as string
     expect(card.element.dataset.tail).toBe({ right: 'left', left: 'right', below: 'top', above: 'bottom' }[side])
-    expect((card.element.style as unknown as { vars: Record<string, string> }).vars['--pc-tail']).toMatch(/^\d+px$/)
+    const vars = (card.element.style as unknown as { vars: Record<string, string> }).vars
+    expect(vars['--pc-tail']).toMatch(/^\d+px$/)
+    expect(vars['--pc-tail-border']).toMatch(/^rgb\(\d+ \d+ \d+ \/ [01]\.\d{3}\)$/)
     state.coarse = true; state.now += 16; card.layout(places)
     expect(card.element.dataset.tail).toBe('none')
+  })
+
+  it('samples the exact 135 deg card border gradient at the tail anchor and avoids vertical wipe masks (issue #468)', () => {
+    const box = { width: 336, height: 300 }
+    const volcanic = planetCardById('volcanic')!
+    const desert = planetCardById('desert')!
+    const alphaOf = (css: string) => Number(css.match(/\/\s*([0-9.]+)\)$/)?.[1] ?? NaN)
+    const leftVolcanic = tailBorderColor('left', 150, box, volcanic.swatch[0], volcanic.swatch[1])
+    const rightVolcanic = tailBorderColor('right', 150, box, volcanic.swatch[0], volcanic.swatch[1])
+    const leftDesert = tailBorderColor('left', 150, box, desert.swatch[0], desert.swatch[1])
+    expect(alphaOf(leftVolcanic)).toBeGreaterThan(0.20)
+    expect(alphaOf(leftVolcanic)).toBeLessThan(0.42)
+    expect(alphaOf(rightVolcanic)).toBeGreaterThan(0.14)
+    expect(alphaOf(rightVolcanic)).toBeLessThan(0.28)
+    expect(leftVolcanic).not.toBe(leftDesert)
+    expect(alphaOf(tailBorderColor('top', 0, box, volcanic.swatch[0], volcanic.swatch[1]))).toBeCloseTo(1, 3)
+    expect(alphaOf(tailBorderColor('bottom', box.width, box, volcanic.swatch[0], volcanic.swatch[1]))).toBeCloseTo(1, 3)
+    expect(tailBorderColor('left', NaN, { width: NaN, height: NaN }, volcanic.swatch[0], volcanic.swatch[1])).toMatch(/^rgb\(\d+ \d+ \d+ \/ [01]\.\d{3}\)$/)
+
+    expect(CARD_DISSOLVE_IN_MS).toBeLessThanOrEqual(220)
+    expect(CARD_DISSOLVE_OUT_MS).toBeLessThanOrEqual(180)
+    const lobbyCss = readFileSync(new URL('../../src/ui/galaxy/planet-tooltip.css', import.meta.url), 'utf8')
+    const skyCss = readFileSync(new URL('../../src/ui/sky-planet-tooltip.css', import.meta.url), 'utf8')
+    expect(lobbyCss).not.toContain('--pc-front-px')
+    expect(skyCss).not.toContain('--sky-scan-y')
+    for (const edge of ['left', 'right', 'top', 'bottom']) {
+      expect(lobbyCss).toContain(`.planet-card[data-tail='${edge}']::before`)
+    }
   })
 
   it('shows for the planet pointed at and goes when the pointer leaves', () => {
@@ -306,5 +338,86 @@ describe('the card in the lobby', () => {
     expect(card.visible).toBe(false)
     card.point('alpine'); card.layout(places.map(p => ({ ...p, visible: false })))
     expect(card.visible).toBe(false)
+  })
+
+  it('shows planet name over biome type without Planetary record and reports active shown world (issue #469)', () => {
+    const dom = fakeDom()
+    vi.stubGlobal('document', { createElement: dom.createElement })
+    const names: Record<string, string | undefined> = {
+      desert: 'Moririon Prime',
+      'desert~2': 'Aster',
+      archipelago: 'Ulveneth',
+      moon: 'Moon',
+    }
+    const shownLog: (string | undefined)[] = []
+    const rectLog: ({ x: number; y: number; width: number; height: number } | undefined)[] = []
+    const state = { enabled: true, descending: false, now: 0 }
+    const card = new PlanetTooltip(dom.host, {
+      enabled: () => state.enabled,
+      recipeOf: id => id.split('~')[0],
+      nameOf: id => names[id],
+      onShown: id => shownLog.push(id),
+      onCardRect: rect => rectLog.push(rect),
+      descending: () => state.descending,
+      coarse: () => false,
+      reducedMotion: () => true,
+      now: () => state.now,
+    })
+    const nameEl = card.element.querySelector('.pc-name')!
+    const typeEl = card.element.querySelector('.pc-type')!
+    const dualPlaces = [
+      { id: 'desert', x: 260, y: 400, radius: 30, visible: true },
+      { id: 'desert~2', x: 560, y: 400, radius: 30, visible: true },
+      { id: 'archipelago', x: 960, y: 400, radius: 30, visible: true },
+      { id: 'moon', x: 1120, y: 400, radius: 30, visible: true },
+    ]
+    // Proper name on top, biome type beneath; never "Planetary record".
+    card.point('desert'); card.layout(dualPlaces)
+    expect(nameEl.textContent).toBe('Moririon Prime')
+    expect(typeEl.textContent).toBe('Desert')
+    expect(card.element.innerHTML).not.toContain('Planetary record')
+    expect(shownLog.at(-1)).toBe('desert')
+
+    // Switching directly to another world with the same recipe updates the proper name and shown world.
+    card.point('desert~2'); card.layout(dualPlaces)
+    expect(nameEl.textContent).toBe('Aster')
+    expect(typeEl.textContent).toBe('Desert')
+    expect(shownLog.at(-1)).toBe('desert~2')
+
+    // Switching to Archipelago updates both header lines.
+    card.point('archipelago'); card.layout(dualPlaces)
+    expect(nameEl.textContent).toBe('Ulveneth')
+    expect(typeEl.textContent).toBe('Archipelago')
+    expect(shownLog.at(-1)).toBe('archipelago')
+
+    // Proper name matching biome type does not duplicate the word.
+    card.point('moon'); card.layout(dualPlaces)
+    expect(nameEl.textContent).toBe('Moon')
+    expect(typeEl.textContent).toBe('')
+
+    // Leaving or disabling clears onShown cleanly so the floating lobby label returns.
+    card.point(undefined); card.layout(dualPlaces)
+    expect(shownLog.at(-1)).toBeUndefined()
+    card.point('desert'); card.layout(dualPlaces)
+    expect(shownLog.at(-1)).toBe('desert')
+    state.enabled = false; card.layout(dualPlaces)
+    expect(shownLog.at(-1)).toBeUndefined()
+    state.enabled = true; card.layout(dualPlaces)
+    expect(shownLog.at(-1)).toBe('desert')
+    card.dispose()
+    expect(shownLog.at(-1)).toBeUndefined()
+
+    // Shell styles and wiring keep duplicate lobby labels and overlapping footer links stepped aside while the card is open.
+    expect(rectLog.some(r => !!r && r.width === 336 && r.height === 300)).toBe(true)
+    expect(rectLog.at(-1)).toBeUndefined()
+    const shellCss = readFileSync(new URL('../../src/ui/shell.css', import.meta.url), 'utf8')
+    const tooltipCss = readFileSync(new URL('../../src/ui/galaxy/planet-tooltip.css', import.meta.url), 'utf8')
+    const shellTs = readFileSync(new URL('../../src/ui/Shell.ts', import.meta.url), 'utf8')
+    expect(shellCss).toContain('.is-card-open')
+    expect(tooltipCss).toContain('.mira-shell.card-over-version .lobby-version-dock { visibility: hidden; }')
+    expect(shellTs).not.toContain('Planetary record')
+    expect(shellTs).toContain("chip.classList.toggle('is-card-open'")
+    expect(shellTs).toContain("this.element.classList.toggle('card-over-version'")
+    expect(shellTs).not.toContain('captionHalf:')
   })
 })

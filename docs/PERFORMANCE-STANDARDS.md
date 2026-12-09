@@ -140,7 +140,7 @@ Round-planet day and night (beta preview `sky.orbitalTerminator`, issue #358, 5 
 
 Orbital Sky Phase 2 (issue #387, 7 December 2026). Shafts in the planet's air (`sky.limbShafts`, beta preview; `src/world/sky/atmoNodes.ts`) run at High, Cinematic and Ultra and only with the planet's air on and the sun up. Each step of a sky ray under the cloud deck's height reads the terrain shade once and, under cloud, the weather map once: at most two more texture reads a step on sky pixels, 8 to 12 steps at those levels. Both are in the sky's own shader, which had two samplers and now has four; the ground's shader is untouched (the Volcanic ground at Ultra stays at 16 of 16). They are in the shader from the start behind a uniform, so the setting and the level build nothing. While on, the terrain shade is kept swept for the sun as the fog and the land shadow keep it. Neighbour planets and small moons (`sky.neighbourWorlds`) use the sky's existing eight body slots: no new draw, texture or pass, and at most eight discs where there were one. The space sun (`sky.spaceSun`) changes numbers in the sun's existing terms and adds one spike term within a right angle of the sun above the air. None of the three has been measured for frame cost.
 
-Resonant orbits and Trojan companions (`lobby.resonantOrbits`, beta preview, issue #421, 8 December 2026) add no draw, pass or texture. The lobby's own shader tests each pixel's ray against at most four more small spheres, behind a count that is 0 with the preview off; the uniforms are in the shader either way, so the setting builds nothing. In a planet's sky a companion takes one of the eight existing body slots. The chain's phases for the shipped worlds are a table; a lobby with a copied or saved world has another chain, whose phases are searched once when it is first met (48 trials) and kept. Neither that search's time nor the lobby's frame cost has been measured.
+Resonant orbits (`lobby.resonantOrbits`, beta preview, issue #421, 8 December 2026; Trojan spheres removed in #467) add no draw, pass, shader loop or texture. The chain's phases for the shipped worlds are a table; a lobby with a copied or saved world has another chain, whose phases are searched once when it is first met (48 trials) and kept. Neither that search's time nor the lobby's frame cost has been measured.
 
 Orbital stars (issue #437, 8 December 2026) use the sky dome's existing draw. The shader generates the star colours, the Milky Way and its dust rift without reading a texture. Bright daytime ground skips the starfield. On dark sky pixels, only directions near the galactic plane need the detailed band noise, and only clear views in the band need the finest stars. Bright stars have a narrow halo drawn on the dome; the post bloom pass excludes open sky by depth. Set `sky.orbitalStars` to zero to select the shipped starfield.
 
@@ -269,7 +269,10 @@ How the governor applies them:
   level number. Placement is by the kind of work a feature adds, and moving one is a one-line
   edit. A level never writes a world parameter.
 - **Other vehicles draw in full detail only within `vehicle.detailNear` metres** (table above;
-  `src/vehicles/skins/mergeStatic.ts`).
+  `src/vehicles/skins/mergeStatic.ts`). For the sculpted Cyber (#450) and Omega (#451) truck
+  meshes, the owner approved on 8 December 2026 a close LOD0 budget of 25,000 to 35,000
+  triangles stepping down aggressively to ~2,500 triangles at LOD1 and ~500 triangles at LOD2,
+  paired with real dark reflective automotive glass (no force-field hex shader).
 
 ## 4. Mesh density and levels of detail
 
@@ -366,8 +369,15 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   screen through its flight to the selected planet. Keep the game canvas hidden and its
   loop throttled during that flight. Apply the destination world, join its room and warm its
   graphics once the cloud covers the view. Keep that cover through preparation.
-- **No binary assets in ordinary play.** Owner's decision, 14 November 2026 (`AGENTS.md`,
-  generate it, do not ship it): geometry, shaders and audio are generated.
+- **No binary assets in ordinary play, with one dated truck-mesh exception.** Owner's decision,
+  14 November 2026 (`AGENTS.md`, generate it, do not ship it): geometry, shaders and audio are
+  generated. On 8 December 2026 the owner authorized pre-generated geometry-only `.glb` meshes
+  for Cyber (#450) and Omega (#451) under `public/models/vehicles/{cyber,omega}*.glb` with
+  strictly 0 embedded images or textures and 0 Draco WebAssembly decoders (materials and textures
+  stay procedural showroom PBR), enforced by `tools/runtime-assets-check.mjs` and blocking tests
+  (`tests/ops/runtime-assets.test.ts`, `tests/vehicles2/retired-kinds.test.ts`). Switcher
+  selection is gated to authenticated admins (`isVehicleSelectable`) while keeping remote
+  visibility (`isVehicleAvailable`) in shared rooms.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 

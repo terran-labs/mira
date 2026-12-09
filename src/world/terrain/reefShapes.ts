@@ -967,8 +967,12 @@ function tableCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const low = plate(b, d, [0, 1.75, 0], 1, pal.table, [d.f(-0.07, 0.07), 1, d.f(-0.07, 0.07)], 4.95)
   const high = plate(b, d, [Math.cos(a) * 1.05, 2.85, Math.sin(a) * 1.05], 0.68, pal.table, [Math.cos(a) * 0.12, 1, Math.sin(a) * 0.12], 8.9, 0.1)
   const small = plate(b, d, [Math.cos(a + 2.3) * 1.1, 1.05, Math.sin(a + 2.3) * 1.1], 0.54, pal.table, [Math.cos(a + 2.3) * 0.15, 1, Math.sin(a + 2.3) * 0.15], 7.9, 0.2)
+  // Two wraps a plate: its stem, and the dished plate itself. One wrap from the stem's foot to
+  // the rim was a cone that filled the open water under the plate, so a vehicle met it a metre
+  // out from the stem it could see.
   for (const p of [low, high, small]) {
-    b.hull([...ringPoints(p[1], 6, 1.1), ...ringPoints(p[3], 8), ...ringPoints(p[6], 10), ...ringPoints(p[7], 10)])
+    b.hull([...ringPoints(p[1], 6, 1.1), ...ringPoints(p[2], 6, 1.1), ...ringPoints(p[3], 6, 1.1)])
+    b.hull([...ringPoints(p[3], 8), ...ringPoints(p[4], 10), ...ringPoints(p[5], 12), ...ringPoints(p[6], 12, 1.04), ...ringPoints(p[7], 12, 1.04)])
   }
 }
 
@@ -1050,7 +1054,6 @@ function tubeCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
   const mound = blob(b, d, [0, -0.6, 0], 1.75, 1.25, 1.75, pal.tubeBase)
   b.hull([...ringPoints(mound[1], 8), ...ringPoints(mound[3], 8), mound[6].o])
   const turn = d.f(0, TAU)
-  const stand: V3[] = [...ringPoints(mound[2], 8)]
   for (let k = 0; k < 6; k++) {
     const a = turn + (k / 6) * TAU + d.f(-0.3, 0.3)
     const off = k === 0 ? 0 : d.f(0.6, 1.15)
@@ -1061,13 +1064,10 @@ function tubeCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
     const radius = k === 0 ? 0.46 : d.f(0.3, 0.42)
     b.brushStems.push({ base, top, radius })
     const rings = trumpet(b, d, base, top, radius, cols)
-    if (k === 0) {
-      b.hull([...ringPoints(rings[0], 6), ...ringPoints(rings[3], 6), ...ringPoints(rings[6], 6)])
-    } else {
-      stand.push(...ringPoints(rings[3], 5), ...ringPoints(rings[6], 5))
-    }
+    // A wrap for each trumpet. One wrap round the five outer ones filled the water between
+    // them and capped the stand with a lid a vehicle could rest on above the open throats.
+    b.hull([...ringPoints(rings[0], 6), ...ringPoints(rings[3], 6), ...ringPoints(rings[6], 6)])
   }
-  b.hull(stand)
 }
 
 /**

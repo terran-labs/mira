@@ -14,6 +14,10 @@ const BODY: Record<VehicleKind, readonly number[]> = {
   hovercraft: [-1.4, 0, -2.04, 1.4, 1.03, 2.04],
   tank: [-1.51, -1.39, -3.81, 1.51, 2.67, 3.84],
   jet: [-3.56, -.91, -3.5, 3.56, 1.06, 3.46],
+  // From its drawing (vehicles/cyber/shape.ts): tyres to tyres, ground to roof peak, nose to tail.
+  cyber: [-1.46, -.81, -2.86, 1.46, .97, 2.86],
+  // From vehicles/omega/omegaBody.ts (OMEGA): 2.2 m wide, 2 m tall above groundY -0.95, 5 m long.
+  omega: [-1.3, -.95, -2.55, 1.3, 1.05, 2.55],
 }
 /** Slack around the measured body, for suspension travel and interpolation. */
 const MARGIN = .3
@@ -37,6 +41,8 @@ const BODY_BOX: Record<VehicleKind, readonly [number, number, number, number, nu
   hovercraft: makeBox(BODY.hovercraft),
   tank: makeBox(BODY.tank),
   jet: makeBox(BODY.jet),
+  cyber: makeBox(BODY.cyber),
+  omega: makeBox(BODY.omega),
 }
 
 function isTopLevelObject(object: Pick<Object3D, 'getWorldPosition'>): boolean {

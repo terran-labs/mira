@@ -7,6 +7,16 @@ export const underwaterReachScale = defineParam<number>({
   default: 1, betaDefault: 2.5, min: 1, max: 4, step: .1,
 })
 
+/**
+ * New trucks in preview (issues 450 and 451): offered in the vehicle picker while this is on.
+ * Client scoped: it decides what this player may pick, and a truck already in a room is drawn
+ * for everyone the preview is on for. The one declaration both trucks share.
+ */
+export const newTrucks = defineParam<number>({
+  id: 'vehicles.newTrucks', label: 'New trucks (preview)', group: 'Vehicle looks', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 export const jetHoverBrakeTurn = defineParam<number>({
   id: 'jet.hoverBrakeTurn', label: 'Hover brake turn multiplier (0 classic)', group: 'Jet', scope: 'world',
   default: 1.45, min: 0, max: 2, step: 0.05,
@@ -104,15 +114,15 @@ export const lobbyCelestial = defineParam<number>({
  * shipped. A world setting: everyone in a room sees the same sky.
  */
 /**
- * Issue 421 (the owner's choice, 7 December 2026: a resonant chain with Trojan companions). The
+ * Issue 421 (resonant chain; Trojan companion spheres removed 8 December 2026 in #467). The
  * lobby's planets go round in whole-number turns of one repeating pattern, on the orbits Kepler's
  * law gives those periods, with phases that keep them spread (src/ui/galaxy/resonance.ts): the
- * shipped worlds never have more than six of their eight planets in one quarter of the sky. Small companions ride 60 degrees ahead of and behind two
- * outer planets on their own orbits, and hang in those planets' skies. 0 is the system as
- * shipped. A world setting: it moves the planets, so everyone in a room must agree on it.
+ * shipped worlds never have more than six of their eight planets in one quarter of the sky. 0 is
+ * the system as shipped. A world setting: it moves the planets, so everyone in a room must agree
+ * on it.
  */
 export const lobbyResonantOrbits = defineParam<number>({
-  id: 'lobby.resonantOrbits', label: 'Resonant orbits and Trojan companions (preview)',
+  id: 'lobby.resonantOrbits', label: 'Resonant orbits (preview)',
   group: 'Sky', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 export const skyNeighbourWorlds = defineParam<number>({
@@ -348,6 +358,14 @@ export const floraFlip = defineParam<number>({
   id: 'world.floraFlip', label: 'Plant rebound leverage', group: 'World', scope: 'world',
   default: 0.8, min: 0, max: 1, step: 0.05,
 })
+export const floraWakeStrength = defineParam<number>({
+  id: 'world.floraWakeStrength', label: 'Plant flyby wake sway', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+export const floraWeaponForce = defineParam<number>({
+  id: 'world.floraWeaponForce', label: 'Gear push on plants', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
 export const sceneryStemStrength = defineParam<number>({
   id: 'world.sceneryStemStrength', label: 'Mushroom stem pushback', group: 'World', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
@@ -363,6 +381,17 @@ export const sceneryStemStrength = defineParam<number>({
 export const waterShaftContact = defineParam<number>({
   id: 'water.shaftContact', label: 'Sea plants: flexible shafts (preview)', group: 'Water', scope: 'world',
   default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05,
+})
+/**
+ * Sea plants that remember (issue 465, owner 8 December 2026: "I just want to be able to make the vegetation
+ * dance more"): kelp, seaweed, plumes and seagrass part round whole hulls and sway back from a wake with
+ * memory (src/world/terrain/seaWake.ts), tall kelp bows on an arc, soft corals flex, and every stony coral is
+ * a firm obstacle. A preview: on in the beta, off in production until the owner signs it off. World-scoped
+ * because it decides which corals are solid, which every player in a room must agree on.
+ */
+export const waterPlantWake = defineParam<number>({
+  id: 'water.plantWake', label: 'Sea plants: wake, dance and soft corals (preview)', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 export const sceneryBrushStrength = defineParam<number>({
   id: 'world.sceneryBrushStrength', label: 'Coral and kelp resistance', group: 'World', scope: 'world',

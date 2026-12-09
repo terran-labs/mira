@@ -51,6 +51,11 @@ export interface CockpitVolume {
  *  - Hovercraft: canopy x 0.64 at its rim (y 0.45 to 0.57), up to y 1.16, z -1.37 to 0.43.
  *    Eye at (0, 0.82, -0.63).
  *
+ *  - Omega (issue 451, fitted to the body as built, not yet seen in a browser): the cabin
+ *    between its side glass (x 0.95), from the floor pan (y -0.42) to the underside of the
+ *    roof frame (y 0.95), from the screen (z -0.95) to the cabin's rear wall (z 1.92). Eye at
+ *    (-0.45, 0.76, -0.62). The six-wheeler's cabin runs 1.3 m further back than this.
+ *
  * The tank has no open cockpit to keep dry and is not listed.
  */
 const BUGGY: CockpitVolume = { centre: [0, 0.71, 0.11], half: [0.39, 0.30, 0.68], radius: 0.30 }
@@ -60,6 +65,7 @@ export const COCKPIT_VOLUMES: Readonly<Record<string, CockpitVolume>> = {
   'buggy-syn3h': BUGGY,
   jet: { centre: [0, 0.28, -1.40], half: [0.19, 0.24, 0.60], radius: 0.19 },
   hovercraft: { centre: [0, 0.74, -0.50], half: [0.42, 0.34, 0.58], radius: 0.32 },
+  omega: { centre: [0, 0.265, 0.485], half: [0.9, 0.685, 1.435], radius: 0.2 },
 }
 
 /** The volume for a kind of vehicle, or null where it has none. */
@@ -99,6 +105,13 @@ export function insideCockpit(
 export interface CutoutSubject {
   readonly kind: string
   readonly object: { readonly matrixWorld: Matrix4 }
+  /**
+   * Optional per-vehicle dynamic cockpit volume hook (issue 424). Checked before falling back to
+   * `cockpitVolumeOf(vehicle.kind)`: returning a `CockpitVolume` cuts that live volume (e.g.
+   * Cyber Standard/Leviathan sealed cabin), while returning `null` explicitly disables the cutout
+   * (e.g. Omega with its convertible roof panels removed so water fills the open interior).
+   */
+  readonly cockpitCutout?: () => CockpitVolume | null
 }
 
 let subject: (() => CutoutSubject | null | undefined) | null = null
@@ -123,7 +136,9 @@ export function refreshCutout(frameId: number): { inverse: Matrix4; box: Vector4
   if (frameId === refreshed) return state
   refreshed = frameId
   const vehicle = waterVehicleCutout.value > 0 ? subject?.() : null
-  const volume = vehicle ? cockpitVolumeOf(vehicle.kind) : null
+  const volume = vehicle
+    ? (typeof vehicle.cockpitCutout === 'function' ? vehicle.cockpitCutout() : cockpitVolumeOf(vehicle.kind))
+    : null
   if (!vehicle || !volume) {
     box.w = 0
     return state

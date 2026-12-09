@@ -20,6 +20,16 @@ export interface AccessoryVehicle {
   readonly wingState?: number
   /** True while Flip upright can act and is offered (Vehicle.canFlip). */
   readonly canFlip?: boolean
+  /** True on Cyber configs equipped with cold-gas thrusters (disabled on Leviathan 6x6). */
+  readonly hasThrusters?: boolean
+  /** Cold-gas tank level 0..1. */
+  readonly thrusterFuel?: number
+  /** Current cold-gas output 0..1. */
+  readonly thrusterActive?: number
+  /** Omega 4-panel sky roof state, 0 closed to 1 open. */
+  readonly roofOpen?: number
+  /** Omega smoothed crab-steer level, -1 to 1. */
+  readonly crabLevel?: number
 }
 
 /** An accessory's state this frame. Written into a reused object: reading allocates nothing. */
@@ -111,8 +121,62 @@ export const FLIP: Accessory = {
   shown: vehicle => Boolean(vehicle.canFlip),
 }
 
+/**
+ * Cold-gas thrusters on Cyber (Standard, Baja Knobby, Tracks; disabled on 6x6 Leviathan).
+ * Shown only while equipped; E fires launch lift, Q trims in flight or boosts on ground,
+ * and WASD steers the thrust vector.
+ */
+export const COLD_GAS: Accessory = {
+  id: 'thrusters', name: 'Thrusters', cap: 'E', code: 'KeyE',
+  title: 'Cold-gas thrusters: hold E to launch, Q to trim or boost, WASD steers in flight.',
+  read(vehicle, input, out) {
+    const active = (vehicle.thrusterActive ?? 0) > 0 && !input.zorb
+    const fuel = Math.round(Math.max(0, Math.min(1, vehicle.thrusterFuel ?? 1)) * 100)
+    out.on = active
+    out.value = active ? 'Firing' : `${fuel}%`
+    out.moving = active ? (vehicle.thrusterFuel ?? 1) : -1
+    out.unavailable = input.zorb ? 'In Zorb' : ''
+    return out
+  },
+  toggle() { /* Hold E or Q directly; row acts as a live status & key hint. */ },
+  shown: vehicle => Boolean(vehicle.hasThrusters),
+}
+
+/** Omega 4-panel removable sky roof (Space): opens and stows the four roof panels. */
+export const OMEGA_ROOF: Accessory = {
+  id: 'roof', name: 'Roof', cap: 'Space', code: 'Space',
+  title: 'Sky roof: take off or refit the four roof panels. Space switches it.',
+  read(vehicle, input, out) {
+    const special = input.special
+    const state = vehicle.roofOpen ?? (special ? 1 : 0)
+    out.on = special && !input.zorb
+    out.moving = state > 0 && state < 1 ? state : -1
+    out.value = out.moving >= 0 ? (special ? 'Opening' : 'Closing') : out.on ? 'Off' : 'On'
+    out.unavailable = input.zorb ? 'In Zorb' : ''
+    return out
+  },
+  toggle: flipSpecial,
+}
+
+/** Omega 4-wheel crab steer hint (Q / E). */
+export const OMEGA_CRAB: Accessory = {
+  id: 'crab', name: 'Crab', cap: 'E', code: 'KeyE',
+  title: 'Crab steer: hold Q or E to turn every wheel together and drive diagonally.',
+  read(vehicle, input, out) {
+    const level = Math.abs(vehicle.crabLevel ?? input.w ?? 0)
+    out.on = level > 0.05 && !input.zorb
+    out.value = out.on ? ((vehicle.crabLevel ?? input.w) > 0 ? 'Right' : 'Left') : 'Ready'
+    out.moving = -1
+    out.unavailable = input.zorb ? 'In Zorb' : ''
+    return out
+  },
+  toggle() { /* Hold Q or E directly; row acts as a live status & key hint. */ },
+}
+
 const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, FLIP]
 const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, FLIP]
+const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, ZORB, FLIP]
+const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, FLIP]
 
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not
@@ -125,6 +189,8 @@ export const ACCESSORIES: Readonly<Record<VehicleKind, readonly Accessory[]>> = 
   jet: [FLIGHT, ZORB, FLIP],
   hovercraft: DEFAULT_ACCESSORIES,
   tank: DEFAULT_ACCESSORIES,
+  cyber: CYBER_ACCESSORIES,
+  omega: OMEGA_ACCESSORIES,
 }
 
 /** The accessories of a vehicle, by its kind. */

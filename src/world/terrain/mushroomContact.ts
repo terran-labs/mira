@@ -94,3 +94,52 @@ export function bendMushroomColliders(body: RAPIER.RigidBody, m: MushroomContact
   cap.setTranslationWrtParent(centre.set(dx * offset, sample.height + half * Math.cos(angle), dz * offset))
   cap.setRotationWrtParent(turn.setFromAxisAngle(axis, angle))
 }
+
+/**
+ * Transform a rest-frame point relative to the mushroom root into its current bent local position,
+ * matching the quadratic Bezier stem and cap tangent of `bendMushroomColliders`.
+ */
+export function mushroomBentPoint(
+  m: MushroomContact, leanX: number, leanZ: number, angle: number,
+  local: { x: number; y: number; z: number }, out: THREE.Vector3,
+): THREE.Vector3 {
+  if (!(angle > 1e-6)) return out.set(local.x, local.y, local.z)
+  const dx = leanX / angle, dz = leanZ / angle
+  axis.set(dz, 0, -dx)
+  if (local.y <= m.neckHeight) {
+    const t = m.neckHeight > 1e-4 ? Math.max(0, local.y / m.neckHeight) : 0
+    sampleMushroomBend(m.neckHeight, angle, t, sample)
+    out.set(local.x, 0, local.z).applyQuaternion(tangent.setFromAxisAngle(axis, sample.angle))
+    return out.set(out.x + dx * sample.offset, out.y + sample.height, out.z + dz * sample.offset)
+  }
+  sampleMushroomBend(m.neckHeight, angle, 1, sample)
+  const above = local.y - m.neckHeight
+  out.set(local.x, above, local.z).applyQuaternion(tangent.setFromAxisAngle(axis, angle))
+  return out.set(out.x + dx * sample.offset, out.y + sample.height, out.z + dz * sample.offset)
+}
+
+/**
+ * Inverse of `mushroomBentPoint` (approximate for large bends, exact at rest): maps a current
+ * bent root-relative point back to the rest frame so an anchor latched mid-sway tracks cleanly.
+ */
+export function mushroomRestPoint(
+  m: MushroomContact, leanX: number, leanZ: number, angle: number,
+  bent: { x: number; y: number; z: number }, out: { x: number; y: number; z: number },
+): { x: number; y: number; z: number } {
+  if (!(angle > 1e-6)) { out.x = bent.x; out.y = bent.y; out.z = bent.z; return out }
+  const dx = leanX / angle, dz = leanZ / angle
+  axis.set(dz, 0, -dx)
+  sampleMushroomBend(m.neckHeight, angle, 1, sample)
+  if (bent.y > sample.height) {
+    a.set(bent.x - dx * sample.offset, bent.y - sample.height, bent.z - dz * sample.offset)
+      .applyQuaternion(tangent.setFromAxisAngle(axis, -angle))
+    out.x = a.x; out.y = m.neckHeight + a.y; out.z = a.z
+    return out
+  }
+  const t = sample.height > 1e-4 ? Math.max(0, Math.min(1, bent.y / sample.height)) : 0
+  sampleMushroomBend(m.neckHeight, angle, t, sample)
+  a.set(bent.x - dx * sample.offset, bent.y - sample.height, bent.z - dz * sample.offset)
+    .applyQuaternion(tangent.setFromAxisAngle(axis, -sample.angle))
+  out.x = a.x; out.y = m.neckHeight * t + a.y; out.z = a.z
+  return out
+}

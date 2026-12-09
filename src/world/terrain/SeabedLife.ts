@@ -14,8 +14,9 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
 import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
-import { reactiveFauna, thermalVents, waterKelpMorph, waterShaftContact } from '../../../shared/previewParams'
-import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts } from './seaShaft'
+import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterShaftContact } from '../../../shared/previewParams'
+import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts, hullOf } from './seaShaft'
+import { seaWake, wakeNode, type WakeMover } from './seaWake'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, clamp, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
@@ -32,7 +33,7 @@ import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterClarity, waterKelpGlow, waterSeabedLife } from '../water/params'
 import { createOpaqueStoneMaterial } from './BenthicReef'
-import { bioSwell, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeStir } from './bioGlow'
+import { bioSwell, exciteBioGlow, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeStir } from './bioGlow'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
@@ -1663,6 +1664,10 @@ export function setFrondParting(matrix: THREE.Matrix3, vx: number, vz: number): 
     cross, 1 - strength * z * z, strength * z, 0, 0, 1)
 }
 
+/** A coordinate brought into the world's own tile, and the short way between two of them. */
+const wrapCoordOf = (v: number, size: number): number => (v >= -size * 0.5 && v < size * 0.5 ? v : v - Math.round(v / size) * size)
+const nearDelta = (d: number, size: number): number => d - Math.round(d / size) * size
+
 export class SeabedLife implements System {
   sites: ThermalVent[] = []
   private readonly chimneys: Chimneys
@@ -1696,11 +1701,98 @@ export class SeabedLife implements System {
   private readonly holdfasts = new Map<SeabedKelpItem, RAPIER.Collider>()
   private readonly visibleFrom = new Map<SeabedKelpItem, number>()
   private lastDensity = -1
+  private lastFlexible = false
   private anchorX = Infinity
   private anchorZ = Infinity
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
+  /** What is moving through the sea since the last frame, by body: each hull is pressed into the wake (seaWake.ts). */
+  private readonly movers = new Map<number, WakeMover>()
+  private readonly moverList: WakeMover[] = []
+  /** Seconds since each mover was last told of: physics steps and drawn frames do not come one for one. */
+  private readonly told = new Map<number, number>()
+  private readonly spare: WakeMover[] = []
+  private static readonly PLAYER = -1
+  private readonly aim = new THREE.Vector3()
+  private readonly turn = new THREE.Quaternion()
+
+  /**
+   * Tell the sea's plants a vehicle is among them (issue 465): the player's, a bot's or another
+   * player's. Its hull's own length, width and height are pressed into the wake, so plants part
+   * round its sides and sway when it has gone. Call it once a frame or once a step for each
+   * vehicle; `interact` calls it for the body it is given. It moves nothing.
+   */
+  addMover(body: RAPIER.RigidBody): void {
+    // The preview off (water.plantWake): the player's own point is the only mover, as it was.
+    if (!(waterPlantWake.value > 0) || !body.isValid()) return
+    const p = body.translation(), v = body.linvel(), hull = hullOf(body)
+    if (!Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z)) return
+    // Only what is in the water, or just over it.
+    if (p.y - hull.halfHeight > this.builtSea + 0.5) { this.movers.delete(body.handle); this.told.delete(body.handle); return }
+    const size = this.sampler.data.size
+    const r = body.rotation()
+    const nose = this.aim.set(0, 0, -1).applyQuaternion(this.turn.set(r.x, r.y, r.z, r.w))
+    this.setMover(body.handle, wrapCoordOf(p.x, size), p.y, wrapCoordOf(p.z, size), v.x, v.y, v.z, nose.x, nose.z, hull.halfLength, hull.halfWidth, hull.halfHeight)
+    // The player's own body stands in for the point `setVehicle` gave.
+    const own = this.movers.get(SeabedLife.PLAYER)
+    if (own && Math.abs(own.y - p.y) < 2 && Math.hypot(nearDelta(own.x - p.x, size), nearDelta(own.z - p.z, size)) < 2) this.movers.delete(SeabedLife.PLAYER)
+  }
+
+  private setMover(key: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, fx: number, fz: number, halfLength: number, halfWidth: number, halfHeight: number): void {
+    let m = this.movers.get(key)
+    if (!m) { m = this.spare.pop() ?? { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fx: 0, fz: -1, halfLength: 2, halfWidth: 1, halfHeight: 1, w: 1 }; this.movers.set(key, m) }
+    m.x = x; m.y = y; m.z = z; m.vx = vx; m.vy = vy; m.vz = vz; m.fx = fx; m.fz = fz
+    m.halfLength = halfLength; m.halfWidth = halfWidth; m.halfHeight = halfHeight; m.w = 1
+    this.told.set(key, 0)
+  }
+
+  /** Press this frame's movers into the wake and let it swing. */
+  private stirWake(dt: number): void {
+    const list = this.moverList
+    list.length = 0
+    for (const m of this.movers.values()) list.push(m)
+    const c = this.camera?.position, own = this.movers.get(SeabedLife.PLAYER) ?? list[0]
+    const cx = c ? c.x : own ? own.x : 0, cz = c ? c.z : own ? own.z : 0
+    seaWake.update(dt, cx, cz, list, list.length, waterFrondBend.value, waterPlantWake.value > 0)
+    // A mover is told of again each step it is there: one not heard of for a tenth of a second has left.
+    for (const [key, m] of this.movers) {
+      const age = (this.told.get(key) ?? 0) + (dt > 0 ? dt : 0)
+      if (age > 0.1) { this.movers.delete(key); this.told.delete(key); this.spare.push(m) } else this.told.set(key, age)
+    }
+  }
+
+  /**
+   * A burst in the water (issue 465): a plasma bolt landing, a charge going off. Plants within
+   * `radius` metres are thrown out from it and sway back, and the life there is stirred into
+   * light. `strength` about 0..2. Nothing above the sea, and nothing for a number that is not one.
+   * The seabed and the reef share one wake: call this, not the reef's as well.
+   */
+  applyRadialBlast(at: { x: number; y: number; z: number }, radius: number, strength: number): void {
+    if (!(waterPlantWake.value > 0) || !Number.isFinite(at.x + at.y + at.z + radius + strength) || !(radius > 0) || at.y > this.builtSea + radius * 0.5) return
+    const size = this.sampler.data.size, x = wrapCoordOf(at.x, size), z = wrapCoordOf(at.z, size)
+    if (seaWake.blast(x, at.y, z, radius, strength) > 0) exciteBioGlow(x, at.y, z, Math.min(1, Math.abs(strength)))
+  }
+
+  /**
+   * A gust through the water from `origin` along `dir`, inside a cone (a thruster's wash, the
+   * Yoink's pull with a negative `strength`): plants in it are swept along it, or drawn back
+   * toward its origin, and sway when it stops.
+   */
+  applyConeGust(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, range: number, cosHalfAngle: number, strength: number): void {
+    if (!(waterPlantWake.value > 0) || !Number.isFinite(origin.x + origin.y + origin.z + dir.x + dir.y + dir.z + range + cosHalfAngle + strength) || !(range > 0) || origin.y > this.builtSea + range * 0.5) return
+    const size = this.sampler.data.size
+    seaWake.gust(wrapCoordOf(origin.x, size), origin.y, wrapCoordOf(origin.z, size), dir.x, dir.z, range, cosHalfAngle, strength)
+  }
+
+  /** A push at one point along `dir`: a laser's strike, a grapple's hook taking hold. With no level direction it is a small burst. */
+  impulseAt(point: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, strength: number): void {
+    if (!(waterPlantWake.value > 0) || !Number.isFinite(point.x + point.y + point.z + dir.x + dir.y + dir.z + strength) || point.y > this.builtSea + 2) return
+    const size = this.sampler.data.size, x = wrapCoordOf(point.x, size), z = wrapCoordOf(point.z, size)
+    if (seaWake.impulse(x, point.y, z, dir.x, dir.z, strength) > 0) exciteBioGlow(x, point.y, z, Math.min(1, Math.abs(strength) * 0.6))
+  }
+
   interact(body: RAPIER.RigidBody, dt: number): void {
+    this.addMover(body)
     // Flexible shafts (issue 417, seaShaft.ts): kelp, seaweed and plumes at any height. With the
     // setting at 0 the sea is as shipped: kelp's own resistance below.
     const flexible = waterShaftContact.value
@@ -1733,6 +1825,15 @@ export class SeabedLife implements System {
   syncColliders(px: number, pz: number): void {
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
     const dpx = px - this.anchorX, dpz = pz - this.anchorZ
+    // With flexible shafts (water.shaftContact, issue 417) a kelp is soft from root to tip: no rigid
+    // post stands inside it for a low hull to strike (issue 465). The posts are for the setting at 0.
+    const flexible = waterShaftContact.value > 0
+    if (flexible !== this.lastFlexible) { this.lastFlexible = flexible; this.lastDensity = -1 }
+    if (flexible) {
+      if (this.world) for (const collider of this.holdfasts.values()) this.world.removeCollider(collider, true)
+      this.holdfasts.clear()
+      return
+    }
     if (!this.world || (density === this.lastDensity && dpx * dpx + dpz * dpz < 144)) return
     this.lastDensity = density
     this.anchorX = px
@@ -1910,49 +2011,36 @@ export class SeabedLife implements System {
     }
     const invHermite = (x: N, e1: number | N, invSpan: number | N): THREE.Node<'float'> =>
       float(1).sub(hermite(x, e1, invSpan))
-    const travel = uniform(this.vehicleTravel).setGroup(renderGroup).onRenderUpdate(() => this.vehicleTravel)
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
     /** 1 with flexible shafts on (water.shaftContact, issue 417): plants curve at the height they are touched. */
-    // Keep vertex-only shaftBendU out of renderGroup so seabed-grass shares the 83 KB fragment shader with kelp/seaweed/plume.
+    // Keep vertex-only shaftBendU and plantWakeU out of renderGroup so seabed-grass shares the fragment shader with kelp/seaweed/plume.
     const shaftBendGroup = sharedUniformGroup('shaftBend', 2)
     const shaftBendU = uniform(0).setGroup(shaftBendGroup).onRenderUpdate(() => (waterShaftContact.value > 0 ? 1 : 0))
+    /** 1 with the wake preview on (water.plantWake, issue 465): the arc a pushed shaft comes down on. Behind a uniform: no shader is built when it changes. */
+    const plantWakeU = uniform(0).setGroup(shaftBendGroup).onRenderUpdate(() => (waterPlantWake.value > 0 ? 1 : 0))
     /**
-     * How a vehicle leans a plant rooted at `foot` (world) and `height` metres tall: a level
-     * vector pointing forward and outward during travel, or radially outward at rest,
-     * about 1 long beside a slow vehicle and up to 1.5 beside a fast one (times
-     * water.frondBend), fading to nothing 8 m off and above or below the plant. It follows the
-     * vehicle, so a plant stands back up as the vehicle leaves. One for kelp, seaweed, plumes
+     * How the wake leans a plant rooted at `foot` (world) and `height` metres tall (issue 465,
+     * seaWake.ts): a level vector, out from the side of whatever hull is beside it and forward
+     * with a moving one, about 1 long beside a slow vehicle and up to 1.5 beside a fast one
+     * (times water.frondBend), nothing where the push was well above or below the plant. It is
+     * read from the wake's springs, so it answers every vehicle and every blast, and when they
+     * have gone the plant swings back past upright and settles. One for kelp, seaweed, plumes
      * and seagrass; the caller scales it by how far up the plant the vertex is.
      */
     const leanAway = (foot: N, height: N, mask?: N): N => Fn(() => {
-      const out = vec2(0).toVar()
-      const active: N = mask ? vehiclePosU.w.greaterThan(0.001).and(mask.greaterThan(0.001)) : vehiclePosU.w.greaterThan(0.001)
-      If(active, () => {
-        // Reject vertically out-of-reach plants before both torus-wrap floor() chains.
-        const dy = vehiclePosU.y.sub(foot.y.add(height.mul(0.5))).abs().toVar()
-        const maxVert = height.mul(0.65).add(4.0).toVar()
-        If(dy.lessThan(maxVert), () => {
-          const rawDx = foot.x.sub(vehiclePosU.x).toVar(), rawDz = foot.z.sub(vehiclePosU.z).toVar()
-          const dx = rawDx.sub(floor(rawDx.mul(invWorldSizeU).add(0.5)).mul(worldSizeU)).toVar()
-          const dz = rawDz.sub(floor(rawDz.mul(invWorldSizeU).add(0.5)).mul(worldSizeU)).toVar()
-          const hDistSq = dx.mul(dx).add(dz.mul(dz)).toVar()
-          If(hDistSq.lessThan(64.0), () => {
-            const invHDist = inverseSqrt(max(hDistSq, 0.0625)).toVar()
-            const hDist = hDistSq.mul(invHDist)
-            // maxVert - height*0.32 = height*0.33 + 4.0 >= 4.0; skip division and Hermite when dy <= height*0.32.
-            const inVert = float(1).toVar()
-            If(dy.greaterThan(height.mul(0.32)), () => {
-              const vT = clamp(maxVert.sub(dy).div(height.mul(0.33).add(4.0)), 0, 1).toVar()
-              inVert.assign(vT.mul(vT).mul(float(3).sub(vT.mul(2))))
-            })
-            const inHoriz = float(1).toVar()
-            If(hDist.greaterThan(1.3), () => { inHoriz.assign(invHermite(hDist, 1.3, 1 / 6.7)) })
-            const radial = vec2(dx, dz).mul(invHDist)
-            const sweep = travel.mul(vec3(radial, 1)).xy.toVar()
-            out.assign(sweep.mul(inverseSqrt(max(sweep.dot(sweep), 1))).mul(inHoriz).mul(inVert).mul(vehiclePosU.w))
-          })
+      // x, y: the lean. z: the world height the plant was pushed at, for the shaft's curve.
+      const out = vec3(0, 0, foot.y).toVar()
+      const read = () => {
+        const wake: N = wakeNode(vec2(foot.x, foot.z)).toVar()
+        If(wake.xy.dot(wake.xy).greaterThan(1e-6), () => {
+          // A push well above or below the plant does not reach it: a hull's own height counts.
+          const dy = wake.z.sub(foot.y.add(height.mul(0.5))).abs().toVar()
+          const maxVert = height.mul(0.65).add(4.0).add(wake.w).toVar()
+          const vT = clamp(maxVert.sub(dy).div(height.mul(0.33).add(4.0)), 0, 1).toVar()
+          out.assign(vec3(wake.xy.mul(vT.mul(vT).mul(float(3).sub(vT.mul(2)))), wake.z))
         })
-      })
+      }
+      if (mask) If(mask.greaterThan(0.001), read); else read()
       return out
     })()
 
@@ -2115,15 +2203,15 @@ export class SeabedLife implements System {
 
       // A vehicle close by parts the plant or lays seagrass over away from itself.
       // Evaluate leanAway and floraSway once at top-level before branching on isGrass so
-      // Three.js r187 does not duplicate the 55-line vehicle-lean and sway blocks in both arms.
+      // Three.js r187 does not duplicate the vehicle-lean and sway blocks in both arms.
       const floraLean = leanAway(vec3(fOrig.x, fOrig.y, fOrig.z), fOrig.w.mul(mix(float(1), float(1.1), grassF)), u).toVar()
       const disp = Fn(() => {
         const out = vec3(0).toVar()
         const sway = floraSway.toVar()
-        const leanRaw = floraLean.toVar()
+        const pushed = floraLean.toVar()
         If(isGrass, () => {
           const gHeight = fOrig.w.mul(1.1)
-          const gLean = leanRaw.mul(u.mul(gHeight).mul(0.62)).toVar()
+          const gLean = pushed.xy.mul(u.mul(gHeight).mul(0.62)).toVar()
           const gDrop = float(0).toVar()
           const sq = gLean.dot(gLean).toVar()
           If(sq.greaterThan(1e-6), () => { gDrop.assign(sq.sqrt().mul(0.42)) })
@@ -2131,21 +2219,29 @@ export class SeabedLife implements System {
         }).Else(() => {
           const shape = u.mul(fOrig.w.mul(0.16).add(1.4)).toVar()
           If(shaftBendU.greaterThan(0.5), () => {
-            const touch = clamp(vehiclePosU.y.sub(fOrig.y).div(max(fOrig.w, 0.01)), SHAFT_TOUCH_LEAST, 1).toVar()
+            const touch = clamp(pushed.z.sub(fOrig.y).div(max(fOrig.w, 0.01)), SHAFT_TOUCH_LEAST, 1).toVar()
             const below = clamp(u.div(touch), 0, 1).toVar()
             const above = clamp(u.sub(touch).div(max(float(1).sub(touch), 1e-4)), 0, 1).toVar()
             const curve = below.mul(below).mul(float(3).sub(below.mul(2))).mul(float(1).sub(above.mul(above).mul(float(3).sub(above.mul(2))).mul(1 - SHAFT_TIP_KEEPS)))
             shape.assign(curve.mul(fOrig.w.mul(0.16).add(1.4)).mul(touch.mul(0.45).add(0.55)))
           })
-          const lean = leanRaw.mul(shape).toVar()
-          const totX = sway.x.add(lean.x).toVar()
-          const totZ = sway.y.add(lean.y).toVar()
-          const d = float(0).toVar()
-          const totSq = totX.mul(totX).add(totZ.mul(totZ)).toVar()
-          If(totSq.greaterThan(1e-6), () => {
-            d.assign(min(fOrig.w.mul(0.16), totSq.div(fOrig.w.mul(2.4).add(0.8))))
-          })
-          out.assign(vec3(totX, d, totZ))
+          const lean = pushed.xy.mul(shape).toVar()
+          // A point of a shaft swings about the plant's root: it keeps its distance from the root, so
+          // what it moves aside it comes down, on a circle (issue 465). Held to a bow of about 45 degrees.
+          const rawX = sway.x.add(lean.x).toVar()
+          const rawZ = sway.y.add(lean.y).toVar()
+          const arm = max(u.mul(fOrig.w), 0.05).toVar()
+          const most = arm.mul(0.72).toVar()
+          const asideSq = rawX.mul(rawX).add(rawZ.mul(rawZ)).toVar()
+          const asideRaw = float(0).toVar()
+          If(asideSq.greaterThan(1e-6), () => { asideRaw.assign(asideSq.sqrt()) })
+          const keep = mix(float(1), min(float(1), most.div(max(asideRaw, 1e-4))), plantWakeU).toVar()
+          const totX = rawX.mul(keep)
+          const totZ = rawZ.mul(keep)
+          const aside = min(asideRaw, most).toVar()
+          const dropShipped = min(fOrig.w.mul(0.16), asideSq.div(fOrig.w.mul(2.4).add(0.8)))
+          const dropY = mix(dropShipped, arm.sub(max(arm.mul(arm).sub(aside.mul(aside)), 0).sqrt()), plantWakeU)
+          out.assign(vec3(totX, dropY, totZ))
         })
         return out
       })().toVar()
@@ -2327,6 +2423,9 @@ export class SeabedLife implements System {
     setFrondParting(this.vehicleTravel, vx, vz)
     const push = 0.85 + Math.min(0.65, speed * 0.03)
     this.vehicleVec.set(x, y, z, push * Math.max(0, Math.min(2, waterFrondBend.value)))
+    // The player is a mover in the wake whether or not anything gives its body to `interact`:
+    // a hull of ordinary size here, replaced by the body's own when `addMover` is given it.
+    if (Number.isFinite(x + y + z + vx + vz) && y - 1 <= this.builtSea + 0.5 && !this.movers.has(SeabedLife.PLAYER)) this.setMover(SeabedLife.PLAYER, x, y, z, vx, 0, vz, vx, vz, 2.2, 1.1, 0.9)
     // The same vehicle stirs the light of everything on the bed: plants here, the reef and the wrecks.
     stirBioWake(x, y, z, speed, this.worldSizeVal)
   }
@@ -2485,6 +2584,8 @@ export class SeabedLife implements System {
   }
 
   private plant(): void {
+    // Another sea: the plants the wake remembered are not these.
+    seaWake.clear(); this.movers.clear(); this.told.clear()
     this.clear()
     const data = this.sampler.data
     this.worldSizeVal = data.size
@@ -2630,6 +2731,8 @@ export class SeabedLife implements System {
     // The same order again for the shafts a vehicle brushes (seaShaft.ts): a plant that is not drawn does not touch.
     const shafts = this.shafts = new SeaShafts(data.size)
     for (const bucket of kelpBuckets) for (const plant of bucket) shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.girth, kind: 'kelp', from: this.visibleFrom.get(plant)! })
+    // Seagrass is felt as a meadow: a soft drag on a hull down in it (issue 465).
+    for (const tuft of layout.grass) shafts.addMeadow(tuft.x, tuft.y, tuft.z, 0.9 * tuft.scale)
     for (const [list, kind] of [[layout.seaweed, 'seaweed'], [layout.lanterns, 'lantern']] as const) {
       const buckets: (typeof list)[] = Array.from({ length: PATCHES * PATCHES }, () => [])
       for (const plant of list) buckets[patchIdx(plant.x, plant.z)].push(plant)
@@ -2810,6 +2913,8 @@ export class SeabedLife implements System {
       return
     }
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
+    // The wake swings whether or not the seabed's own plants are drawn: the reef's soft ones read it too.
+    this.stirWake(dt)
     if (this.camera) this.chimneys.update(this.sites, this.camera.position, this.sampler, thermalVents.value > 0)
     if (!(density > 0) || !this.patches.length) {
       this.group.visible = false
