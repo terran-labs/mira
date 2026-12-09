@@ -20,10 +20,10 @@ const linear = (hex: number): [number, number] => {
 const WILD = [NaN, Infinity, -Infinity, 1e9, -1e9]
 
 describe('wet shores', () => {
-  it('is a preview: off as shipped, on for the beta, each player\'s own', () => {
+  it('ships on by default, each player\'s own', () => {
     for (const p of [terrainWetShores, terrainSubsurfaceLook]) {
-      expect(p.def.default).toBe(0)
-      expect((p.def as { betaDefault?: number }).betaDefault).toBe(1)
+      expect(p.def.default).toBe(1)
+      expect((p.def as { betaDefault?: number }).betaDefault).toBeUndefined()
       expect(p.def.scope).toBe('client')
     }
   })

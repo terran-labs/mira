@@ -183,13 +183,21 @@ describe('shared vehicle headlight fade', () => {
   headlightsEnabled.value=true
   const half=sample(),full=sample()
   full.forEach((value,i)=>{expect(value).toBeGreaterThan(0);expect(half[i]/value).toBeCloseTo(.5)})
+  // Turning real-time spotlights off fades spots and ground pools smoothly while cones stay active at headlightCones=1.
   headlightsEnabled.value=false
-  expect(sample()).toEqual(half)
-  expect(sample()).toEqual([0,0,0,0])
+  const spotHalf=sample()
+  expect(spotHalf[0]).toBeCloseTo(half[0]);expect(spotHalf[1]).toBeCloseTo(half[1])
+  expect(spotHalf[3]).toBeCloseTo(full[3])
+  const spotOff=sample()
+  expect(spotOff[0]).toBe(0);expect(spotOff[1]).toBe(0)
+  expect(spotOff[3]).toBeCloseTo(full[3])
   expect(lamp.visible).toBe(true)
-  // Daylight keeps road beams, ground pools, and fog cones dark until under water or a roof,
-  // while the physical headlamp optics keep an always-on HDR DRL glow.
-  headlightsEnabled.value=true;s.game.scene.userData.headlightLevel=0
+  // Daylight ramps all four outputs (spots, pools, optics, cones) down smoothly; headlamp optics keep DRL glow.
+  headlightsEnabled.value=true
+  sample();sample()
+  s.game.scene.userData.headlightLevel=0
+  const dawnHalf=sample()
+  expect(dawnHalf[0]).toBeCloseTo(half[0]);expect(dawnHalf[1]).toBeCloseTo(half[1]);expect(dawnHalf[3]).toBeCloseTo(half[3])
   const daySample=sample()
   expect(daySample[0]).toBe(0);expect(daySample[1]).toBe(0);expect(daySample[3]).toBe(0)
   expect(daySample[2]).toBeGreaterThan(0)
@@ -215,7 +223,7 @@ describe('buggy headlights',()=>{
   expect(beams[0].position.x).toBeLessThan(0)
   expect(beams[1].position.x).toBe(-beams[0].position.x)
   for(const beam of beams){expect(beam.position.z).toBeLessThan(0);expect(beam.target.position.z).toBeLessThan(beam.position.z);expect(beam.castShadow).toBe(false)}
-  const updateLights=()=>{s.world().update(0);s.game.scene.updateMatrixWorld()}
+  const updateLights=()=>{s.world().update(1);s.game.scene.updateMatrixWorld()}
   updateLights()
   headlightsEnabled.value=false;updateLights()
   expect(beams.every(beam=>beam.intensity===0)).toBe(true)
@@ -311,7 +319,7 @@ describe("other vehicles' headlights on the ground",()=>{
  it('a bot or other player lights the ground ahead of it at night, on the ground, not by day',()=>{
   const s=scene(),v=stand();night(s)
   const dispose=attachVehicleEffects(s.game,s.terrain,v as unknown as Vehicle,{local:false})
-  s.world().update(0)
+  s.world().update(1)
   expect(pools(s)).toBe(1)
   // The patch lies on the ground (height 0 here) ahead of the vehicle (-z), not floating or sunk.
   const mesh=s.game.scene.getObjectByName("Other vehicles' headlight pools") as T.Mesh,pos=mesh.geometry.attributes.position
@@ -320,26 +328,26 @@ describe("other vehicles' headlights on the ground",()=>{
   expect(n).toBeGreaterThan(0)
   for(const y of ys)expect(Math.abs(y)).toBeLessThan(.2)
   expect(Math.min(...zs)).toBeLessThan(-10)
-  s.game.scene.userData.headlightLevel=0;s.world().update(0)
+  s.game.scene.userData.headlightLevel=0;s.world().update(1)
   expect(pools(s)).toBe(0)
   dispose()
  })
  it('never for your own vehicle (it has real lights), nor with the setting off',()=>{
   const s=scene();night(s)
   const own=stand(),disposeOwn=attachVehicleEffects(s.game,s.terrain,own as unknown as Vehicle,{local:true})
-  s.world().update(0)
+  s.world().update(1)
   expect(pools(s)).toBe(0)
   const other=stand(),disposeOther=attachVehicleEffects(s.game,s.terrain,other as unknown as Vehicle,{local:false})
-  params.set('light.groundPools',0);s.world().update(0)
+  params.set('light.groundPools',0);s.world().update(1)
   expect(pools(s)).toBe(0)
-  params.set('light.groundPools',1);s.world().update(0)
+  params.set('light.groundPools',1);s.world().update(1)
   expect(pools(s)).toBe(1)
   disposeOther();disposeOwn()
  })
  it('none from a vehicle high above the ground, such as a jet in flight',()=>{
   const s=scene();night(s)
   const v=stand(),dispose=attachVehicleEffects(s.game,s.terrain,v as unknown as Vehicle,{local:false})
-  v.object.position.y=40;s.world().update(0)
+  v.object.position.y=40;s.world().update(1)
   expect(pools(s)).toBe(0)
   dispose()
  })
@@ -368,7 +376,7 @@ describe('independent headlight cones',()=>{
   try{
    const cones=s.game.scene.getObjectByName('headlight-cones') as T.InstancedMesh
    const collectBeams=()=>{const out:T.SpotLight[]=[];s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)out.push(o)});return out}
-   s.world().update(0)
+   s.world().update(1)
    s.game.scene.updateMatrixWorld()
    expect(cones.visible).toBe(true)
    expect(poolsCount(s)).toBe(0)
@@ -380,7 +388,7 @@ describe('independent headlight cones',()=>{
 
    // Switching Headlights on attaches real spot lights and enables ground pools while keeping cones active.
    headlightsEnabled.value=true
-   s.world().update(0);s.game.scene.updateMatrixWorld()
+   s.world().update(1);s.game.scene.updateMatrixWorld()
    const beams=collectBeams()
    expect(beams).toHaveLength(2)
    expect(cones.visible).toBe(true)
@@ -395,7 +403,7 @@ describe('independent headlight cones',()=>{
    const pool = s.game.scene.getObjectByName("Other vehicles' headlight pools") as T.Mesh
    const sample = (level: number) => {
     s.game.scene.userData.headlightLevel = level
-    s.world().update(0)
+    s.world().update(1)
     s.game.scene.updateMatrixWorld()
     lens.onBeforeRender({} as never,s.game.scene,s.game.camera,lens.geometry,lens.material as T.Material,s.game.scene as never)
     return [beams[0].intensity, pool.geometry.attributes.poolStrength.getX(0), lens.geometry.attributes.lampLight.getW(0)]
@@ -407,9 +415,9 @@ describe('independent headlight cones',()=>{
    })
 
    // Turning cones off or advancing to day hides the cones batch without touching Headlights.
-   params.set(headlightCones.def.id,0);s.world().update(0)
+   params.set(headlightCones.def.id,0);s.world().update(1)
    expect(cones.visible).toBe(false)
-   params.set(headlightCones.def.id,1);s.game.scene.userData.headlightLevel=0;s.world().update(0)
+   params.set(headlightCones.def.id,1);s.game.scene.userData.headlightLevel=0;s.world().update(1)
    expect(cones.visible).toBe(false)
   }finally{for(const d of disposers)d()}
  })

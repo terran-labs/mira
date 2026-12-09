@@ -96,13 +96,14 @@ describe('Omega (#451) shared registration and preview gating', () => {
     ])
     expect(ACCESSORIES.omega.map(a => a.id)).toEqual(['roof', 'crab', 'zorb', 'flip'])
 
-    // Preview off by default (production)
+    // Explicitly disabled: hidden remotely and in switcher.
+    params.set('vehicles.newTrucks', 0)
     expect(isVehicleAvailable('omega')).toBe(false)
     expect(isVehicleSelectable('omega')).toBe(false)
     expect(playVehicles().some(v => v.id === 'omega')).toBe(false)
     expect(canonicalVehicleKind('omega')).toBe('buggy')
     expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('buggy-syn3h')
-    // Preview on (beta), regular player (#482): Omega is selectable for ALL players while Cyber stays admin-only.
+    // Default (on), regular player (#482): Omega is selectable for ALL players while Cyber stays admin-only.
     params.set('vehicles.newTrucks', 1)
     setCreatorSession(false)
     expect(isVehicleAvailable('omega')).toBe(true)

@@ -31,9 +31,9 @@ function play(c: QualityController, ms: number, frameMs = VSYNC, judge = true) {
 afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.cap60', false); params.set('gfx.frameCap', 0); params.set('gfx.maxPixelRatio', 2); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
 
 describe('level presets', () => {
-  it('keeps the shipped terrain mesh at 32 cells and uncapped, and starts beta at its terrain preset', () => {
-    try {
-      applyChannelDefaults('beta')
+  it('starts both production and beta at the adaptive terrain preset', () => {
+    for (const channel of ['production', 'beta'] as const) {
+      applyChannelDefaults(channel)
       for (let i = 0; i < LEVELS.length; i++) {
         const preset = presetFor(i as QualityLevel)
         expect([32, 48, 64, 80, 96]).toContain(preset['terrain.lodRadius'])
@@ -41,10 +41,8 @@ describe('level presets', () => {
       }
       expect(presetFor(4)['terrain.lodRadius']).toBeGreaterThan(32)
       expect(presetFor(4)['terrain.lodMaxStep']).toBeGreaterThan(0)
-    } finally { applyChannelDefaults('production') }
-    for (let i = 0; i < LEVELS.length; i++) {
-      expect(presetFor(i as QualityLevel)).toMatchObject({ 'terrain.lodRadius': 32, 'terrain.lodMaxStep': 0 })
     }
+    applyChannelDefaults('production')
   })
   it('keeps a manual terrain distance through a reload and releases it when terrain Auto returns', async () => {
     // A changed radius owns only the terrain axis. Resolution remains free to ease.
@@ -79,8 +77,8 @@ describe('level presets', () => {
       } finally { again.c.dispose() }
     } finally { applyChannelDefaults('production') }
   })
-  it('ignores new mesh controls while the terrain preview is off', async () => {
-    applyChannelDefaults('production')
+  it('ignores new mesh controls while adaptive terrain detail is off', async () => {
+    params.set('terrain.adaptiveDetail', false)
     const { c } = await boot()
     try {
       params.set('terrain.lodRadius', 96)
@@ -88,7 +86,10 @@ describe('level presets', () => {
       expect(params.get('terrain.lodRadius')!.value).toBe(32)
       expect(params.get('terrain.lodMaxStep')!.value).toBe(0)
       expect(c.getQualityState().overrides).toEqual({})
-    } finally { c.dispose() }
+    } finally {
+      c.dispose()
+      params.set('terrain.adaptiveDetail', true)
+    }
   })
   it('enables underwater focus from High upward', () => {
     const focus = params.get('post.underwaterFocus')!.def.default
@@ -120,7 +121,9 @@ describe('level presets', () => {
     for (const id of PRESET_IDS.filter(id => params.get(id))) {
       const detail = (level: QualityLevel) => {
         const value = Number(at(level, id))
-        return id === 'terrain.clipmapSpacing' ? 1 / value : value
+        if (id === 'terrain.clipmapSpacing') return 1 / value
+        if (id === 'terrain.lodMaxStep') return value === 0 ? 0 : 1 / value
+        return value
       }
       for (let level = 1; level <= 5; level++)
         expect(detail(level as QualityLevel), `${id} at ${level}`).toBeGreaterThanOrEqual(detail((level - 1) as QualityLevel))
@@ -338,9 +341,9 @@ describe('levels, fine-tuning and the governor', () => {
     c.dispose()
   })
   it('takes a level climb at a covered moment and records what it built', async () => {
-    // The automatic ceiling held to High's own ratio: no resolution to earn first, the level climb is the first move.
+    // The automatic ceiling held to High's own ratio: earn any TAAU/terrain rung at High first, then pending level climb to 4.
     const { c } = await boot({ adapter: 'available', local: store({ [MAX_RATIO_KEY]: String(LEVELS[3].pixelRatio) }) })
-    play(c, GOVERNOR.warmupMs + RUNG_TIMING.level.climbMs * GOVERNOR.calibrationFactor + 2500)
+    for (let i = 0; i < 40 && c.governor.pendingLevel === null; i++) play(c, 2500)
     expect(c.getQualityState().level).toBe(3); expect(c.governor.pendingLevel).toBe(4)
     c.frame(metrics(VSYNC), false)
     expect(c.getQualityState().level).toBe(4)

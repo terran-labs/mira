@@ -182,14 +182,13 @@ describe('the lamps kept for the volume', () => {
 })
 
 describe('which levels build it', () => {
-  it('none below Cinematic, and production ships it off', () => {
+  it('none below Cinematic, and defaults on in production and beta', () => {
     const levels = LEVELS.map((_, i) => i as QualityLevel)
     for (const level of levels) {
       const slices = Number(presetFor(level)['post.froxelSlices'])
       if (LEVELS[level].name === 'Cinematic' || LEVELS[level].name === 'Ultra') expect(froxelGrid(slices)).not.toBeNull()
       else expect(froxelGrid(slices), LEVELS[level].name).toBeNull()
     }
-    expect(P.postFroxelFog.def.default).toBe(0)
-    expect(P.postFroxelFog.def.betaDefault).toBe(1)
+    expect(P.postFroxelFog.def.default).toBe(1)
   })
 })

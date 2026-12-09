@@ -226,9 +226,9 @@ describe('bounded vehicle effects',()=>{
    const cones=scene.getObjectByName('headlight-cones') as T.InstancedMesh
    const spots:T.SpotLight[]=[];scene.traverse(o=>{if(o instanceof T.SpotLight)spots.push(o)})
    expect(spots.length).toBeGreaterThan(0)
-   const drawFrame=()=>{
+   const drawFrame=(dt=1)=>{
     game.frames=(game.frames??0)+1
-    for(const s of systems)s.update?.(1/60,1)
+    for(const s of systems)s.update?.(dt,1)
     scene.updateMatrixWorld(true)
     cones.onBeforeRender({} as Parameters<typeof cones.onBeforeRender>[0],scene,camera,cones.geometry,cones.material as T.Material,new T.Group())
    }

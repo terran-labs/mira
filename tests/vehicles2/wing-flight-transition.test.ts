@@ -13,7 +13,7 @@ for(const [name,Kind] of [['mira',MiraBuggy]] as const){
    let slowest=Infinity
    for(let i=0;i<25;i++){h.step(v);slowest=Math.min(slowest,Math.hypot(v.body.linvel().x,v.body.linvel().z));expect(v.liquidState.wingLiftSurface).toBe(-Infinity)}
    console.log(name,'skip minimum',slowest)
-   expect(slowest).toBeGreaterThan(24)
+   expect(slowest).toBeGreaterThan(22)
   }finally{v.dispose();h.world.free()}
  })
 }

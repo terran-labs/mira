@@ -30,7 +30,7 @@ describe('sun fog through the post chain', () => {
   it('selects one sun volume and falls back to the march without a supported atlas', () => {
     const { chain, draw } = fixture()
     vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
-    expect(defaultForChannel(P.postFroxelSun.def, 'production')).toBe(0)
+    expect(defaultForChannel(P.postFroxelSun.def, 'production')).toBe(1)
     expect(defaultForChannel(P.postFroxelSun.def, 'beta')).toBe(1)
     params.set('post.volumetricFog', 1)
     params.set('post.volumetricFogSteps', 12)

@@ -8,7 +8,14 @@ import { hourAt } from '../../src/world/sky/dayCycle'
 const bodies = PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] }))
 const system = celestialSystem(bodies)
 it.each(['archipelago', 'desert'])('%s has no lunar disk', id => {
-  expect(projectCelestials(system, id, 12, 0, 0, 0)).toEqual([])
+  expect(projectCelestials(system, id, 12, 0, 0, 0).filter(b => b.kind === 'moon' || b.kind === 'parent')).toEqual([])
+  const prev = params.get('sky.neighbourWorlds')!.value
+  params.set('sky.neighbourWorlds', 0)
+  try {
+    expect(projectCelestials(system, id, 12, 0, 0, 0)).toEqual([])
+  } finally {
+    params.set('sky.neighbourWorlds', prev)
+  }
 })
 it.each([['alpine', 'moon'], ['moon', 'alpine']])('%s sees %s at its surface angular radius and phase', (id, target) => {
   const [body] = projectCelestials(system, id, 12, 0, 0, 0)

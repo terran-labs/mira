@@ -2,7 +2,7 @@ import { defineParam } from './params'
 
 export const jetSubMode = defineParam<number>({
   id: 'jet.subMode', label: 'Underwater hover navigation', group: 'Jet', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 const subParam = (id: string, label: string, initial: number, min: number, max: number, step: number) =>

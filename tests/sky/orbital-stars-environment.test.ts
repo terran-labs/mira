@@ -8,10 +8,11 @@ import type { Terrain } from '../../src/world/Terrain'
 import { applyPlanet } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 
-it('keeps the original sky as the production default', () => {
+it('defaults orbital stars and Milky Way on in both production and beta', () => {
   for (const setting of [skyOrbitalStars, skyMilkyWay, skyOrbitalStarBoost]) {
-    expect(defaultForChannel(setting.def, 'production')).toBe(setting === skyOrbitalStarBoost ? 1 : 0)
-    expect(defaultForChannel(setting.def, 'beta')).toBe(setting === skyOrbitalStarBoost ? 2.2 : 1)
+    const expected = setting === skyOrbitalStarBoost ? 2.2 : 1
+    expect(defaultForChannel(setting.def, 'production')).toBe(expected)
+    expect(defaultForChannel(setting.def, 'beta')).toBe(expected)
   }
 })
 

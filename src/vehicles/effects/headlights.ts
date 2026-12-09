@@ -33,11 +33,11 @@ export const headlightBrightness = defineParam<number>({
 
 export const headlightFadeIn = defineParam<number>({
   id: 'light.headlightFadeIn', label: 'Headlight fade in (s)', group: 'Light', scope: 'client',
-  default: 0, betaDefault: 0.45, min: 0, max: 3, step: 0.05,
+  default: 0.45, min: 0, max: 3, step: 0.05,
 })
 export const headlightFadeOut = defineParam<number>({
   id: 'light.headlightFadeOut', label: 'Headlight fade out (s)', group: 'Light', scope: 'client',
-  default: 0, betaDefault: 0.65, min: 0, max: 3, step: 0.05,
+  default: 0.65, min: 0, max: 3, step: 0.05,
 })
 
 /** One envelope per vehicle, shared by its skin, both cameras and every light batch. */

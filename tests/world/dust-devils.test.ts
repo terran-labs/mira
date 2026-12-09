@@ -152,8 +152,9 @@ describe('the dust devils system', () => {
     return { scene, camera, devils: new DustDevils({ scene, camera }, terrain, sun, () => ({ x: 400, z: 400 })) }
   }
 
-  it('is off in production and on every world but Mars: nothing drawn, nothing prepared', () => {
-    expect(weatherDustDevils.def.default).toBe(0)
+  it('ships on by default and stays off on every world but Mars: nothing drawn, nothing prepared', () => {
+    expect(weatherDustDevils.def.default).toBe(1)
+    expect(weatherDustDevils.def.betaDefault).toBeUndefined()
     for (const look of [0, 1, 2, 3, 4, 5, 6, 7, 8]) expect(dustDevilsActive(look, 1)).toBe(false)
     expect(dustDevilsActive(LOOK_MARS, 0)).toBe(false)
     const { devils } = make()

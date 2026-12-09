@@ -91,10 +91,10 @@ it('exposes the rendered discs to the HUD and clears old targets when the sky ch
 })
 
 describe('with the preview off', () => {
-  it('ships off in production and on in the beta', () => {
-    expect(skyOrbitalTerminator.def.default).toBe(0)
-    expect(skyOrbitalTerminator.def.betaDefault).toBe(1)
-    expect(skySunLook.def.default).toBe(0)
+  it('ships on in production and beta', () => {
+    expect(skyOrbitalTerminator.def.default).toBe(1)
+    expect(skyOrbitalTerminator.def.betaDefault).toBeUndefined()
+    expect(skySunLook.def.default).toBe(4)
   })
 
   it('leaves the sky one sun strength and the scene its own two lights', () => {

@@ -40,10 +40,10 @@ afterEach(() => {
   applyPlanet('volcanic', 1)
 })
 
-describe('terrain.marsRealism preview gating (#486)', () => {
-  it('defaults off in production, on in beta, world-scoped, and activates strictly on Mars (look 9)', () => {
-    expect(terrainMarsRealism.def.default).toBe(0)
-    expect(terrainMarsRealism.def.betaDefault).toBe(1)
+describe('terrain.marsRealism gating (#486)', () => {
+  it('defaults on in production and beta, world-scoped, and activates strictly on Mars (look 9)', () => {
+    expect(terrainMarsRealism.def.default).toBe(1)
+    expect(terrainMarsRealism.def.betaDefault).toBeUndefined()
     expect(terrainMarsRealism.def.scope).toBe('world')
 
     expect(marsRealismActive(LOOK_MARS, 1)).toBe(true)

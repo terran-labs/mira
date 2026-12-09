@@ -87,7 +87,7 @@ export const postGapContrast = defineParam({ id: 'post.gapContrast', label: 'Sun
  * place of the shipped burst. Ships off in production (default 0), on in beta (betaDefault 1).
  * The switch is part of the graph; the look and every slider under it are uniforms, free to drag.
  */
-export const postShaftRework = defineParam({ id: 'post.shaftRework', label: 'Sun shafts: reworked light shafts (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+export const postShaftRework = defineParam({ id: 'post.shaftRework', label: 'Sun shafts: reworked light shafts (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 1, deferred: true })
 export const postShaftStyle = defineParam({ id: 'post.shaftStyle', label: 'Sun shaft look: 1 lobby golden silk, 2 cinematic haze, 3 golden-hour drama', group: g, scope: c, default: 1, min: 1, max: 3, step: 1 })
 export const postShaftBeams = defineParam({ id: 'post.shaftBeams', label: 'Sun shaft beam strength (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postShaftCorona = defineParam({ id: 'post.shaftCorona', label: 'Sun shaft corona round the sun (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
@@ -112,8 +112,8 @@ export const postAO = defineParam({ id: 'post.ao', label: 'Ambient occlusion', g
 export const postGI = defineParam({ id: 'post.gi', label: 'Indirect light from visible surfaces', group: g, scope: c, default: 1, min: 0, max: 4, step: 0.1, deferred: true })
 export const postGIRadius = defineParam({ id: 'post.giRadius', label: 'Indirect light reach (m)', group: g, scope: c, default: 6, min: 1, max: 20, step: 0.5 })
 export const postClouds = defineParam({ id: 'post.clouds', label: 'Volumetric clouds', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.1, deferred: true })
-export const postCloudHighRes = defineParam({ id: 'post.cloudHighRes', label: 'Full resolution high clouds', group: g, scope: c, default: false, betaDefault: true, deferred: true })
-export const postCloudTemporal = defineParam({ id: 'post.cloudTemporal', label: 'Accumulate cloud history', group: g, scope: c, default: false, betaDefault: true, deferred: true })
+export const postCloudHighRes = defineParam({ id: 'post.cloudHighRes', label: 'Full resolution high clouds', group: g, scope: c, default: true, deferred: true })
+export const postCloudTemporal = defineParam({ id: 'post.cloudTemporal', label: 'Accumulate cloud history', group: g, scope: c, default: true, deferred: true })
 export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend', label: 'Cloud history weight', group: g, scope: c, default: 0.88, min: 0, max: 0.95, step: 0.02 })
 export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.35, min: 0.25, max: 0.5, step: 0.05, deferred: true })
 export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 16, min: 8, max: 32, step: 4, deferred: true })
@@ -151,11 +151,11 @@ export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'C
  * cloudOutflow: the mid layer gathers in the lee of high ground and storms, the cirrus streams
  * off storm tops. 0 spreads both evenly round the planet.
  */
-export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0, betaDefault: 0.65, min: 0, max: 1, step: 0.05 })
-export const postCloudBreakup = defineParam<number>({ id: 'post.cloudBreakup', label: 'Cloud pattern breakup from orbit (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0.65, min: 0, max: 1, step: 0.05 })
+export const postCloudBreakup = defineParam<number>({ id: 'post.cloudBreakup', label: 'Cloud pattern breakup from orbit (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /** Issue 438, stage 3 (world-scoped: it lays out the weather everyone in a room shares). */
 export { postCloudFogBridge } from '../../../shared/previewParams'
-export const postCloudOutflow = defineParam<number>({ id: 'post.cloudOutflow', label: 'High cloud gathers round storms and peaks (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudOutflow = defineParam<number>({ id: 'post.cloudOutflow', label: 'High cloud gathers round storms and peaks (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient occlusion radius (m)', group: g, scope: c, default: 1.5, min: 0.2, max: 6, step: 0.1 })
 export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05, deferred: true })
 /**
@@ -171,7 +171,7 @@ export const postContactThickness = defineParam({ id: 'post.contactThickness', l
 export const postContactBias = defineParam({ id: 'post.contactBias', label: 'Contact shadow lift off the surface (per metre away)', group: g, scope: c, default: 0.002, min: 0, max: 0.01, step: 0.0005 })
 
 export const postDebug = defineParam({ id: 'post.debug', label: 'Debug view: 0 off, 1 occlusion, 2 contact shadows, 3 sun shaft openness (blue: sun disc seen), 4 to 9 contact march inputs (constant, sun facing, normal y, weight, any occluder, distance)', group: g, scope: c, default: 0, min: 0, max: 9, step: 1, deferred: true })
-export const postToneMap = defineParam<number>({ id: 'post.toneMap', label: 'Tone mapping: 0 ACES, 1 AgX, 2 Neutral', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 2, step: 1, deferred: true })
+export const postToneMap = defineParam<number>({ id: 'post.toneMap', label: 'Tone mapping: 0 ACES, 1 AgX, 2 Neutral', group: g, scope: c, default: 1, min: 0, max: 2, step: 1, deferred: true })
 
 
 export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over lava', group: g, scope: c, default: 0.6, min: 0, max: 2, step: 0.05, deferred: true })
@@ -214,8 +214,8 @@ export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps
  * dimensions. The preview switch: 0 in production, 1 in the beta. A level owns whether it runs
  * through post.froxelSlices.
  */
-export const postFroxelFog = defineParam({ id: 'post.froxelFog', label: 'Headlight beams as light in the mist (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
-export const postFroxelSun = defineParam<number>({ id: 'post.froxelSun', label: 'Sun and moon scattering in the froxel volume (preview)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1, deferred: true })
+export const postFroxelFog = defineParam({ id: 'post.froxelFog', label: 'Headlight beams as light in the mist (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 1, deferred: true })
+export const postFroxelSun = defineParam<number>({ id: 'post.froxelSun', label: 'Sun and moon scattering in the froxel volume (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 1, deferred: true })
 /** Slabs of depth in the froxel volume. Levels own it (PRESET_TABLE): 0 below Cinematic, which is off. */
 export const postFroxelSlices = defineParam({ id: 'post.froxelSlices', label: 'Froxel volume depth slices (0 off)', group: g, scope: c, default: 48, min: 0, max: 64, step: 8, deferred: true })
 /** How bright a lamp's beam is in the mist, on top of the lamp's own brightness. */
@@ -250,7 +250,7 @@ export const postVolumetricFogAmbient = defineParam({ id: 'post.volumetricFogAmb
  */
 export const postVolumetricFogNear = defineParam({ id: 'post.volumetricFogNear', label: 'Volumetric fog steps gathered near (1 even)', group: g, scope: c, default: 1.7, min: 1, max: 3, step: 0.05 })
 
-export const postBiomeLooks = defineParam<number>({ id: 'post.biomeLooks', label: 'Biome colour grades', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1 })
+export const postBiomeLooks = defineParam<number>({ id: 'post.biomeLooks', label: 'Biome colour grades', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
 export const postLook = defineParam({ id: 'post.look', label: 'Planet colour look', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postContrast = defineParam({ id: 'post.contrast', label: 'Contrast', group: g, scope: c, default: 0, min: -0.5, max: 0.5, step: 0.01 })
 export const postSaturation = defineParam({ id: 'post.saturation', label: 'Saturation', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.01 })

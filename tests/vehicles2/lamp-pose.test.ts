@@ -41,7 +41,7 @@ describe('one lamp pose for every view of a headlight', () => {
       const poolLanding = pose.restHeight * attr.getZ(0) / attr.getY(0)
       return { cone: point.z - tip.z, poolLanding, reach: attr.getW(0), face: spot.color.r }
     }
-    const old = measure(1), extended = measure(underwaterReachScale.def.betaDefault!)
+    const old = measure(1), extended = measure(underwaterReachScale.def.default)
     expect(extended.cone).toBeGreaterThanOrEqual(2 * old.cone)
     expect(extended.poolLanding).toBeGreaterThanOrEqual(2 * old.poolLanding)
     expect(extended.reach).toBeGreaterThanOrEqual(2 * old.reach)

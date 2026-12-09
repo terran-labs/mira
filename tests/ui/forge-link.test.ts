@@ -16,9 +16,7 @@ it('obeys the effective portal setting before starting the lazy visit', async ()
   const previous = sunPortal.value
   try {
     applyChannelDefaults('production')
-    expect(visit()).toBe(false)
-    expect(shell.enterSun).not.toHaveBeenCalled()
-    applyChannelDefaults('beta')
+    expect(sunPortal.value).toBe(true)
     expect(visit()).toBe(true)
     expect(shell.enterSun).toHaveBeenCalledOnce()
     await Promise.resolve()
@@ -29,5 +27,6 @@ it('obeys the effective portal setting before starting the lazy visit', async ()
     expect(addressFor(location.href).address.playURL().searchParams.has('forge')).toBe(false)
     params.set('lobby.sunPortal', false)
     expect(Shell.prototype.openForgeLink.call(shell as unknown as Shell, addressFor('https://beta.mira.cc/?forge=1').address)).toBe(false)
+    expect(Shell.prototype.openForgeLink.call(shell as unknown as Shell, addressFor('https://mira.cc/?forge=1').address)).toBe(false)
   } finally { applyChannelDefaults('production'); params.set(sunPortal.def.id, previous) }
 })

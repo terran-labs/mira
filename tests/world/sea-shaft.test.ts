@@ -34,9 +34,9 @@ function vehicle(x: number, y: number, z: number, vx: number, vy: number, vz: nu
 const kelp = (over: Partial<SeaShaft> = {}): SeaShaft => ({ x: 0, y: -20, z: 0, height: 12, scale: 1.2, kind: 'kelp', from: 0.1, ...over })
 
 describe('flexible sea plant shafts', () => {
-  it('is off in production and on in the beta, as a world setting', () => {
-    expect(waterShaftContact.def.default).toBe(0)
-    expect(waterShaftContact.def.betaDefault).toBe(1)
+  it('is on in production and beta, as a world setting', () => {
+    expect(waterShaftContact.def.default).toBe(1)
+    expect(waterShaftContact.def.betaDefault).toBeUndefined()
     expect(waterShaftContact.def.scope).toBe('world')
   })
 

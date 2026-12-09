@@ -55,7 +55,7 @@ describe('volumetric fog quality placement', () => {
   it('builds the same post graph as fog off where the level has no steps, and its own where it has', () => {
     const draw = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const patched = [
-      [P.postVolumetricFog, 0], [P.postOn, true], [P.postBloom, 0], [P.postShafts, 0], [P.postFlare, 0], [P.postAO, 0], [P.postGI, 0],
+      [P.postVolumetricFog, 0], [P.postFroxelFog, 0], [P.postFroxelSun, 0], [P.postOn, true], [P.postBloom, 0], [P.postShafts, 0], [P.postFlare, 0], [P.postAO, 0], [P.postGI, 0],
       [P.postContact, 0], [P.postClouds, 0], [P.postDebug, 0], [P.postMotionBlur, 0], [P.postHeat, 0], [P.postTemporal, false],
     ] as const
     const original = patched.map(([param]) => param.value)
@@ -274,10 +274,11 @@ describe('land shadow on surfaces', () => {
   for (let j = 0; j < cells; j++) wall[j * cells + cells / 2] = 100
   const strength = landShadowStrength.def.default
 
-  it('is read at Medium and above only, and ships off in production', () => {
+  it('is read at Medium and above only, on both production and beta', () => {
     const row = () => levels.map(level => presetFor(level)['light.landShadow'])
-    expect(landShadow.def.default).toBe(0)
-    expect(row()).toEqual([0, 0, 0, 0, 0, 0])
+    expect(landShadow.def.default).toBe(1)
+    expect(landShadow.def.betaDefault).toBeUndefined()
+    expect(row()).toEqual([0, 0, 1, 1, 1, 1])
     try {
       applyChannelDefaults('beta')
       expect(row()).toEqual([0, 0, 1, 1, 1, 1])

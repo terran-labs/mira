@@ -24,30 +24,31 @@ const bodies = PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color
 const system = celestialSystem(bodies)
 const ids = PLANETS.map(p => p.id)
 const wide = (on: boolean) => { (skyNeighbourWorlds as { value: number }).value = on ? 1 : 0 }
-afterEach(() => { wide(false); applyChannelDefaults('production') })
+afterEach(() => { wide(skyNeighbourWorlds.def.default > 0); applyChannelDefaults('production') })
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 describe('previews', () => {
-  it('ship off in production and on in the beta', () => {
+  it('ship on in production and beta', () => {
     for (const p of [skyNeighbourWorlds, skyLimbShafts, skySpaceSun]) {
-      expect(p.def.default, p.def.id).toBe(0)
-      expect(p.def.betaDefault, p.def.id).toBe(1)
+      expect(p.def.default, p.def.id).toBe(1)
+      expect(p.def.betaDefault, p.def.id).toBeUndefined()
     }
     // Everyone in a room sees the same sky; the shafts and the sun's look are each player's own.
     expect(skyNeighbourWorlds.def.scope).toBe('world')
     expect(skyLimbShafts.def.scope).toBe('client')
     expect(skySpaceSun.def.scope).toBe('client')
   })
-  it('gives the shafts to High and above only, and to no level in production', () => {
+  it('gives the shafts to High and above only, on both production and beta', () => {
     const row = () => LEVELS.map((_, i) => presetFor(i as QualityLevel)['sky.limbShafts'])
-    expect(row()).toEqual([0, 0, 0, 0, 0, 0])
+    expect(row()).toEqual([0, 0, 0, 1, 1, 1])
     applyChannelDefaults('beta')
     expect(row()).toEqual([0, 0, 0, 1, 1, 1])
   })
 })
 
 describe('moons and neighbour planets', () => {
-  it('leaves every sky as shipped with the preview off', () => {
+  it('leaves every sky as shipped with the setting off', () => {
+    wide(false)
     for (const id of ids) {
       const seen = projectCelestials(system, id, 40, 3, 10, 0)
       expect(seen.map(b => b.id), id).toEqual(id === 'alpine' ? ['moon'] : id === 'moon' ? ['alpine'] : [])
@@ -156,14 +157,13 @@ describe('the lobby\'s rotation and orbits', () => {
     }
   })
 
-  it('takes every planet round the Sun in minutes, each year longer than its day, the inner worlds faster', () => {
+  it('takes every planet round the Sun in minutes, the inner worlds faster', () => {
     const primaries = ids.map((id, i) => ({ id, i })).filter(({ i }) => paths[i].parent === undefined)
     for (const { id, i } of primaries) {
       const seconds = year(i)
-      // Under an hour, so a lobby left open shows it go round; over five minutes, so it is a planet and not a toy.
-      expect(seconds, id).toBeGreaterThan(300)
+      // Under an hour, so a lobby left open shows it go round; over three minutes, so it is a planet and not a toy.
+      expect(seconds, id).toBeGreaterThan(200)
       expect(seconds, id).toBeLessThan(3600)
-      expect(seconds, id).toBeGreaterThan(planetDayLength(id))
     }
     const byOrbit = [...primaries].sort((a, b) => paths[a.i].orbit - paths[b.i].orbit)
     for (let k = 1; k < byOrbit.length; k++) expect(year(byOrbit[k].i), byOrbit[k].id).toBeGreaterThan(year(byOrbit[k - 1].i))

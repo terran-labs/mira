@@ -292,8 +292,7 @@ describe('cloud look in the post chain', () => {
     }
   })
 
-  it('ships the strata in production and the baked-noise deck in the beta', () => {
-    expect(P.postCloudLook.def.default).toBe(1)
-    expect(P.postCloudLook.def.betaDefault).toBe(2)
+  it('defaults to the baked-noise deck (look 2) in production and beta', () => {
+    expect(P.postCloudLook.def.default).toBe(2)
   })
 })

@@ -54,7 +54,9 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 describe('galaxy layout', () => {
   it('keeps the tuned physical gap between lane envelopes and the same framing at every phase and tuning extreme', () => {
     const originalRadius = orbitInnerRadius.value, originalTaper = orbitGapTaper.value, originalGap = orbitMinGap.value
+    const originalResonant = params.get('lobby.resonantOrbits')?.value
     try {
+      params.set('lobby.resonantOrbits', 0)
       for (const requestedRadius of [-100, 100, originalRadius]) {
         params.set(orbitInnerRadius.def.id, requestedRadius)
         expect(orbitInnerRadius.value).toBeGreaterThanOrEqual(orbitInnerRadius.def.min!)
@@ -82,19 +84,26 @@ describe('galaxy layout', () => {
       params.set(orbitInnerRadius.def.id, originalRadius)
       params.set(orbitGapTaper.def.id, originalTaper)
       params.set(orbitMinGap.def.id, originalGap)
+      if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
     }
   })
   it('opens the inner radius while preserving the exact outer Ice orbit and camera reach', () => {
-    const places = orbitLayout(recipeBodies, 0)
-    const volcanic = places[recipeBodies.findIndex(body => body.id === 'volcanic')]
-    const ice = places[recipeBodies.findIndex(body => body.id === 'ice')]
-    const reference = referenceOuterOrbit(recipeBodies)
-    expect(volcanic.orbit).toBeCloseTo(orbitInnerRadius.value, 12)
-    expect(volcanic.path?.eccentricity).toBe(0)
-    expect(ice.path?.eccentricity).toBe(reference.eccentricity)
-    expect(ice.orbit).toBeCloseTo(reference.orbit, 12)
-    expect(ice.reach).toBeCloseTo(reference.reach, 12)
-    expect(fitDistance(recipeBodies)).toBeCloseTo(reference.reach * 1.08 / 0.62, 12)
+    const originalResonant = params.get('lobby.resonantOrbits')?.value
+    if (originalResonant !== undefined) params.set('lobby.resonantOrbits', 0)
+    try {
+      const places = orbitLayout(recipeBodies, 0)
+      const volcanic = places[recipeBodies.findIndex(body => body.id === 'volcanic')]
+      const ice = places[recipeBodies.findIndex(body => body.id === 'ice')]
+      const reference = referenceOuterOrbit(recipeBodies)
+      expect(volcanic.orbit).toBeCloseTo(orbitInnerRadius.value, 12)
+      expect(volcanic.path?.eccentricity).toBe(0)
+      expect(ice.path?.eccentricity).toBe(reference.eccentricity)
+      expect(ice.orbit).toBeCloseTo(reference.orbit, 12)
+      expect(ice.reach).toBeCloseTo(reference.reach, 12)
+      expect(fitDistance(recipeBodies)).toBeCloseTo(reference.reach * 1.08 / 0.62, 12)
+    } finally {
+      if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
+    }
   })
   it('contains the previously visible public discs on the portrait resting view within the approved crop', () => {
     const width = 390, height = 844
@@ -172,11 +181,17 @@ describe('galaxy layout', () => {
     for (const world of worlds) expect(world.angle * Math.pow(world.orbit, 1.5)).toBeCloseTo(worlds[0].angle * Math.pow(worlds[0].orbit, 1.5), 6)
   })
   it('does not line the worlds up at the start', () => {
-    const angles = orbitLayout(recipeBodies, 0).filter(place => place.parent === undefined).map(place => (Math.atan2(place.position[2], place.position[0]) + Math.PI * 2) % (Math.PI * 2)).sort((a, b) => a - b)
-    // No half of the sky is empty, and no two worlds start within five degrees of each other.
-    const gaps = angles.map((angle, i) => (angles[(i + 1) % angles.length] - angle + Math.PI * 2) % (Math.PI * 2))
-    expect(Math.max(...gaps)).toBeLessThan(Math.PI)
-    expect(Math.min(...gaps)).toBeGreaterThan(5 * Math.PI / 180)
+    const originalResonant = params.get('lobby.resonantOrbits')?.value
+    try {
+      params.set('lobby.resonantOrbits', 0)
+      const angles = orbitLayout(recipeBodies, 0).filter(place => place.parent === undefined).map(place => (Math.atan2(place.position[2], place.position[0]) + Math.PI * 2) % (Math.PI * 2)).sort((a, b) => a - b)
+      // No half of the sky is empty, and no two worlds start within five degrees of each other.
+      const gaps = angles.map((angle, i) => (angles[(i + 1) % angles.length] - angle + Math.PI * 2) % (Math.PI * 2))
+      expect(Math.max(...gaps)).toBeLessThan(Math.PI)
+      expect(Math.min(...gaps)).toBeGreaterThan(5 * Math.PI / 180)
+    } finally {
+      if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
+    }
   })
   it('places one world for each, up to the limit, in the order given, the same every time', () => {
     for (let count = 1; count <= GALAXY_MAX + 2; count++) expect(orbitLayout(Array.from({ length: count }, () => ORDINARY_BODY), 0)).toHaveLength(Math.min(count, GALAXY_MAX))

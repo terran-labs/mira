@@ -194,18 +194,26 @@ describe('hovercraft height, mass, bounce, and Space hop (#108, #109)', () => {
       }
       expect(peakY).toBeGreaterThan(restY + 1.2)
 
-      // Settle back down, enter Zorb, exit via Space (special flips while zorb clears): no extra hop.
+      // Settle back down, enter Zorb (letting the lively deploy bounce settle), exit via Space: no extra hop.
       h.step(v, 200)
       v.input.zorb = true
-      h.step(v, 40)
+      h.step(v, 220)
+      const seqBefore = Number(v.object.userData.hoverJumpSeq ?? 0)
+      const exitStartY = v.body.translation().y
       v.input.zorb = false
       v.input.special = !v.input.special
       let peakAfterZorb = -Infinity
+      let maxVyOnExit = -Infinity
       for (let i = 0; i < 90; i++) {
         h.step(v, 1)
-        if (!v.zorbed) peakAfterZorb = Math.max(peakAfterZorb, v.body.translation().y)
+        if (!v.zorbed) {
+          peakAfterZorb = Math.max(peakAfterZorb, v.body.translation().y)
+          maxVyOnExit = Math.max(maxVyOnExit, v.body.linvel().y)
+        }
       }
-      expect(peakAfterZorb).toBeLessThan(restY + 1.0)
+      expect(Number(v.object.userData.hoverJumpSeq ?? 0)).toBe(seqBefore)
+      expect(maxVyOnExit).toBeLessThan(3)
+      expect(peakAfterZorb).toBeLessThan(exitStartY + 0.5)
     } finally {
       v.dispose(); h.world.free()
     }
