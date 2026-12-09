@@ -354,6 +354,13 @@ with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with
 `attachWaterHalf` (`src/world/water/sideOfSurface.ts`).
 `tests/water/underwater-fx-refraction.test.ts` blocks a release on this.
 
+See-through vehicle parts the showroom dresses on their own (canopies, glass, glows; issue #507,
+9 December 2026) are split this way with `attachFollowingWaterHalf`: the beyond-water half wears
+the part's own material, read live, so no second material or pipeline exists, and it is culled
+while the part and the camera are both clearly on one side of the sea. One more draw per part
+only near the water. Each fragment pays the half weight (the sea's swell, skipped outside its
+band). `tests/water/canopy-waterline.test.ts` holds this. Not measured on any device.
+
 Vehicle headlight fades and underwater range changes reuse the local spotlights and the
 shared cone, glare and ground-pool batches. Switching the lamps or crossing the surface
 must keep the same lights and materials in the scene, with no extra shadow map or render
