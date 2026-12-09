@@ -210,10 +210,16 @@ fn galacticNoise3F16(p : vec3<f32>) -> f32 {
  * 3D Simplex noise in `[-1, 1]` using hardware `f16` vector math on WebGPU devices with
  * `shader-f16`, falling back cleanly to `fallback` (default `mx_noise_float`) on WebGL 2 or non-f16 WebGPU.
  */
+function enableF16(builder: N): void {
+  builder.enableShaderF16()
+  builder.enableDirective('f16', 'vertex')
+  builder.enableDirective('f16', 'fragment')
+}
+
 export function fastNoise3(p: N, fallback: (v: N) => N = mx_noise_float): THREE.Node<'float'> {
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
-      builder.enableShaderF16()
+      enableF16(builder)
       return simplex3F16({ p })
     }
     return fallback(p)
@@ -227,7 +233,7 @@ export function fastNoise3(p: N, fallback: (v: N) => N = mx_noise_float): THREE.
 export function fastNoise2(p: N, fallback: (v: N) => N): THREE.Node<'float'> {
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
-      builder.enableShaderF16()
+      enableF16(builder)
       return gradNoise2F16({ p })
     }
     return fallback(p)
@@ -241,7 +247,7 @@ export function fastNoise2(p: N, fallback: (v: N) => N): THREE.Node<'float'> {
 export function fastPeriodicNoise3(point: N, period: N, invPeriod: N, fallback: (p: N, per: N, inv: N) => N): THREE.Node<'float'> {
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
-      builder.enableShaderF16()
+      enableF16(builder)
       return periodicNoise3F16({ point, period, invPeriod })
     }
     return fallback(point, period, invPeriod)
@@ -255,7 +261,7 @@ export function fastPeriodicNoise3(point: N, period: N, invPeriod: N, fallback: 
 export function fastGalacticNoise3(p: N, fallback: (v: N) => N): THREE.Node<'float'> {
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
-      builder.enableShaderF16()
+      enableF16(builder)
       return galacticNoise3F16({ p })
     }
     return fallback(p)

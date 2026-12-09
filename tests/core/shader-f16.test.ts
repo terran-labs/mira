@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { float, positionWorld, vec2, vec3 } from 'three/tsl'
+import { float, positionLocal, positionWorld, vec2, vec3 } from 'three/tsl'
 import { fastGalacticNoise3, fastNoise2, fastNoise3, fastPeriodicNoise3, shaderF16Enabled } from '../../src/core/shaderF16'
 
-type Built = { camera: T.Camera; scene: T.Scene; build(): void; fragmentShader: string }
+type Built = { camera: T.Camera; scene: T.Scene; build(): void; vertexShader: string; fragmentShader: string }
 
-function buildShader(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, hasF16: boolean, node: T.Node<'vec3'> = vec3(fastNoise3(positionWorld))): string {
+function buildStages(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, hasF16: boolean, node: T.Node<'vec3'> = vec3(fastNoise3(positionWorld))): { vertex: string; fragment: string } {
   const mat = new T.MeshBasicNodeMaterial()
   mat.colorNode = node
   const mesh = new T.Mesh(new T.BoxGeometry(), mat)
@@ -18,7 +18,11 @@ function buildShader(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilde
   b.build()
   mat.dispose()
   mesh.geometry.dispose()
-  return b.fragmentShader
+  return { vertex: b.vertexShader, fragment: b.fragmentShader }
+}
+
+function buildShader(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, hasF16: boolean, node: T.Node<'vec3'> = vec3(fastNoise3(positionWorld))): string {
+  return buildStages(Builder, hasF16, node).fragment
 }
 
 afterEach(() => { shaderF16Enabled.value = true })
@@ -67,6 +71,14 @@ describe('WebGPU shader-f16 fragment noise (fastNoise3 & fastNoise2)', () => {
     const disabled = buildShader(T.WGSLNodeBuilder, true)
     expect(disabled).not.toContain('enable f16;')
     expect(disabled).not.toContain('simplex3F16')
+  })
+
+  it('emits enable f16 in the vertex shader when fastNoise3 is evaluated inside toVarying', () => {
+    const varied = vec3(fastNoise3(positionLocal).toVarying('vTestF16'))
+    const { vertex, fragment } = buildStages(T.WGSLNodeBuilder, true, varied)
+    expect(vertex).toContain('enable f16;')
+    expect(vertex).toContain('fn simplex3F16')
+    expect(fragment).toContain('vTestF16')
   })
 
   it('falls back cleanly to GLSL on WebGL 2 without touching f16 directives', () => {
