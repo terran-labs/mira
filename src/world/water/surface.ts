@@ -226,6 +226,31 @@ function waterPath(depth: THREE.Node<'float'>, grazing: THREE.Node<'float'> = be
  * mirrors the sky more the shallower the view, so the far sea is a mirror and the water at
  * your wheels is a window. The same graph on both backends and every quality tier.
  */
+const waterOpacityFn = Fn(([vy, floorOp, pathVal, negInvClarity, grz]: [N, N, N, N, N]) => {
+  const out = float(1).toVar()
+  If(vy.greaterThanEqual(0), () => {
+    If(floorOp.greaterThanEqual(0.999), () => {
+      out.assign(floorOp)
+    }).Else(() => {
+      const attenArg = pathVal.mul(negInvClarity).toVar()
+      // Deep open-ocean pixels (attenArg <= -12 -> exp(-12) < 6.2e-6) are fully opaque: skip exp() and Fresnel pow5.
+      If(attenArg.greaterThan(-12), () => {
+        const kept = attenArg.exp()
+        const f1 = float(1).sub(abs(grz).min(1)).toVar()
+        const f2 = f1.mul(f1).toVar()
+        const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
+        // Whole where the straight sight line leaves the water without meeting the bed (sightLineMeetsBed).
+        out.assign(max(float(1).sub(float(1).sub(mirror).mul(kept)), floorOp))
+      })
+    })
+  }).Else(() => {
+    // From underwater, a clear Snell window and nearly opaque reflection outside its cone.
+    const window = hermite(vy.negate(), SNELL_COS - 0.14, 5)
+    out.assign(mix(float(.98), float(.12), window))
+  })
+  return out
+}, { vy: 'float', floorOp: 'float', pathVal: 'float', negInvClarity: 'float', grz: 'float', return: 'float' })
+
 export function waterOpacityNode(
   depth: THREE.Node<'float'>,
   foam: THREE.Node<'float'>,
@@ -243,35 +268,9 @@ export function waterOpacityNode(
   // Fresnel from the true grazing angle: on a small planet the near surface is tilted toward the
   // camera, so it mirrors less than the flat angle says.
   const grazing = precomputed?.grazing ?? bentGrazing(positionWorld, cameraPosition)
-  // Branch above-water Beer-Lambert/Fresnel vs underwater Snell window so underwater pixels skip
-  // waterPath inverseSqrt + exp() + f^5, and above-water pixels skip Snell smoothstep.
-  return Fn(() => {
-    const out = float(1).toVar()
-    const vy = viewY.toVar()
-    If(vy.greaterThanEqual(0), () => {
-      const floorOp = max(foam.mul(0.9), behindIsAbove).toVar()
-      If(floorOp.greaterThanEqual(0.999), () => {
-        out.assign(floorOp)
-      }).Else(() => {
-        const path = precomputed?.path ?? waterPath(depth, grazing)
-        const attenArg = path.mul(negInvClarity).toVar()
-        // Deep open-ocean pixels (attenArg <= -12 -> exp(-12) < 6.2e-6) are fully opaque: skip exp() and Fresnel pow5.
-        If(attenArg.greaterThan(-12), () => {
-          const kept = attenArg.exp()
-          const f1 = float(1).sub(abs(grazing).min(1)).toVar()
-          const f2 = f1.mul(f1).toVar()
-          const mirror = f2.mul(f2).mul(f1).mul(0.98).add(0.02)
-          // Whole where the straight sight line leaves the water without meeting the bed (sightLineMeetsBed).
-          out.assign(max(float(1).sub(float(1).sub(mirror).mul(kept)), floorOp))
-        })
-      })
-    }).Else(() => {
-      // From underwater, a clear Snell window and nearly opaque reflection outside its cone.
-      const window = hermite(vy.negate(), SNELL_COS - 0.14, 5)
-      out.assign(mix(float(.98), float(.12), window))
-    })
-    return out
-  })()
+  const floorOp = max(foam.mul(0.9), behindIsAbove)
+  const pathVal = precomputed?.path ?? waterPath(depth, grazing)
+  return waterOpacityFn(viewY, floorOp, pathVal, negInvClarity, grazing)
 }
 
 /** Metres below the bed over which a sight line counts as reaching it (sightLineMeetsBed). */
@@ -1190,17 +1189,27 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Free river pixels (settle == 0) and settled pool pixels (settle == 1) evaluate only one opacity path,
   // avoiding double Beer-Lambert exp() + Fresnel pow5 along 99% of every river.
   const clearness = mode === 'river'
-    ? Fn(() => {
-      const out = float(1).toVar()
-      const s = settle.toVar()
-      If(s.lessThanEqual(0.001), () => {
-        out.assign(waterOpacityNode(depth, float(0), 2, float(0), opacityShared))
-      }).ElseIf(s.greaterThanEqual(0.999), () => {
-        out.assign(waterOpacityNode(depth, float(0), 1, float(0), opacityShared))
-      }).Else(() => {
-        out.assign(mix(waterOpacityNode(depth, float(0), 2, float(0), opacityShared), waterOpacityNode(depth, float(0), 1, float(0), opacityShared), s))
-      })
-      return out
+    ? (() => {
+      const negInvClarity1 = uniform(-2.3 / Math.max(1e-4, waterClarity.value))
+        .setGroup(renderGroup)
+        .onRenderUpdate(() => -2.3 / Math.max(1e-4, waterClarity.value))
+      const negInvClarity2 = negInvClarity1.mul(0.5)
+      return Fn(() => {
+        const out = float(1).toVar()
+        const s = settle.toVar()
+        If(s.lessThanEqual(0.001), () => {
+          out.assign(waterOpacityFn(viewY, float(0), path, negInvClarity2, grazingHere))
+        }).ElseIf(s.greaterThanEqual(0.999), () => {
+          out.assign(waterOpacityFn(viewY, float(0), path, negInvClarity1, grazingHere))
+        }).Else(() => {
+          out.assign(mix(
+            waterOpacityFn(viewY, float(0), path, negInvClarity2, grazingHere),
+            waterOpacityFn(viewY, float(0), path, negInvClarity1, grazingHere),
+            s,
+          ))
+        })
+        return out
+      })()
     })()
     : waterOpacityNode(depth, float(0), 1, float(0), opacityShared)
   const baseOpacity = clearness.mul(shoreClear).toVar()
@@ -1284,8 +1293,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         })
         const hDotN = max(H.dot(facetNormal), float(0)).toVar()
         If(hDotN.greaterThan(0.001), () => {
-          const tCross = crossNum.mul(invH).mul(inverseSqrt(vhSq)).div(crossWidth).clamp(0, 1).toVar()
-          const crossLobe = float(1).sub(tCross.mul(tCross).mul(float(3).sub(tCross.mul(2))))
+          const crossLobe = float(1).sub(smoothstep(0, 1, crossNum.mul(invH).mul(inverseSqrt(vhSq)).div(crossWidth)))
           const alongLobe = hDotN.pow(sunPathParams.y)
           const sparkleNoise = gWave1.add(gWave2).mul(0.25).add(0.5).clamp(0, 1).toVar()
           const sp2 = sparkleNoise.mul(sparkleNoise).toVar()
