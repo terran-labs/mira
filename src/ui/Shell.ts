@@ -552,6 +552,7 @@ export class Shell implements System {
       },
       // A new player: Game open on a desktop; touch screens and compact desktops start from the list.
       startOpen: this.touch.available || this.mqCoarse.matches || this.mqCompact.matches ? [] : ['game'],
+      startClosed: true,
     })
     // The owner's rule, 15 November 2026: "Panels being open or closed should be a simple
     // function of cursor locking." With the cursor captured you are driving and only the

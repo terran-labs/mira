@@ -188,7 +188,7 @@ export class LobbySettings {
     this.host.className = 'lobby-settings-host'
     // One section open at a time, and the card scrolls inside: on a short screen Graphics alone
     // may be taller than the card, and must not close itself to fit.
-    this.inspector = new Inspector(this.host, { summary: () => '', vehicles: () => ({ options: [], current: '' }), onVehicle() {}, sections: [], percent: isVolume, oneOpen: () => true })
+    this.inspector = new Inspector(this.host, { summary: () => '', vehicles: () => ({ options: [], current: '' }), onVehicle() {}, sections: [], percent: isVolume, oneOpen: () => true, deferBuild: true })
     const panel = this.inspector.element
     // One card, one glass surface: the class is on the card and on nothing inside it.
     panel.classList.add('lobby-settings', 'liquid-glass'); panel.id = 'lobby-settings'
