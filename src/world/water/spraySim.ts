@@ -96,6 +96,10 @@ const EXIT_QUIET = .6
  * easing back in as it surfaces, the envelope round a hovering jet dipping), which is no entry.
  */
 const ENTRY_CLEAR = .5
+/** Share of a driven vehicle's squared speed along the surface counted into its entry impact (a stone's is 0.2025). */
+const VEHICLE_ALONG = .36
+/** Ceilings on a vehicle entry's soft crown sheet, thrown sheet and mist sprites (each one instance in the pool). */
+export const ENTRY_CROWN_MAX = 110, ENTRY_SHEET_MAX = 70, ENTRY_MIST_MAX = 40
 /** Buggy mass and half beam, the reference an entry or exit is scaled against. */
 const REF_MASS = 30, REF_BEAM = 1.2
 
@@ -735,7 +739,9 @@ export class SpraySim {
     this.entries++
     const wide = ball ? 1 : Math.max(1, Math.min(3, (Number.isFinite(reach) && reach > 0 ? reach : REF_BEAM) / REF_BEAM))
     this.lastSplashScale = scale * wide
-    const impact = SpraySim.impact(vx, vy, vz)
+    // A vehicle driven in: its whole weight ploughs the water ahead of it, so more of its speed along
+    // the surface goes into the splash than a falling stone's would (issue 498).
+    const impact = priority ? Math.sqrt(vy * vy + VEHICLE_ALONG * (vx * vx + vz * vz)) : SpraySim.impact(vx, vy, vz)
     const k = splashShape(impact)
     // Whatever the impact, a splash takes at most half the pool, shared out by the throttle.
     const budget = Math.floor(this.cap.droplets * .5)
@@ -796,6 +802,45 @@ export class SpraySim {
       r[o + RSTRENGTH] = Math.min(1, .35 + impact * .05) * this.wakeStrength; r[o + RLIFE] = k.ringLife + .8; r[o + RSOFT] = 1
     }
     this.lastSplash = impact
+    if (priority) { this.lastEntryScale = scale * wide; this.lastEntryImpact = impact; this.entryMass(x, y, z, vx, vz, impact, scale * wide, ball ? ball : (Number.isFinite(reach) && reach > 0 ? reach : REF_BEAM)) }
+  }
+
+  /**
+   * The white mass of a vehicle's entry (issue 498): a crown sheet standing round the hole about as
+   * high as the craft, a sheet thrown ahead and to the sides along its travel, and mist that hangs
+   * a second or two. Soft aerated wisps and mist puffs (the drop shader's soft kinds, never hard
+   * quads), fewer and larger rather than many small drops, so the splash reads from a chase camera
+   * twenty metres off. `size` is the craft against a buggy (sizeScale times its width); counts, launch
+   * speeds, sprite sizes and lives all grow with it and with the impact, each with a ceiling.
+   */
+  private entryMass(x: number, y: number, z: number, vx: number, vz: number, impact: number, size: number, reach: number) {
+    const k = Math.max(.6, Math.min(3, size)), root = Math.sqrt(k), hit = Math.min(1, impact / 14)
+    // The smallest pool (the safe tier) takes fewer: never more than a quarter of it.
+    const pool = Math.min(1, this.cap.droplets / 900)
+    // Crown sheet: up to about the craft's own height (the buggy's ~1 m, a truck's ~2 m).
+    const crown = Math.round(Math.min(ENTRY_CROWN_MAX, (14 + 22 * hit) * k) * pool)
+    const up = Math.min(9, (3 + 4 * hit) * root)
+    for (let i = 0; i < crown; i++) {
+      const a = i / crown * Math.PI * 2 + this.random() * .4, ca = Math.cos(a), sa = Math.sin(a)
+      const r = reach * (.9 + this.random() * .5), out = (.8 + this.random() * 1.6) * root
+      this.drop(x + ca * r, y + .1, z + sa * r, ca * out + vx * .15, up * (.65 + this.random() * .45), sa * out + vz * .15, (.28 + this.random() * .3) * root, y, 2, 1, true, 1.15, .85 + this.random() * .45)
+    }
+    // A sheet thrown ahead and to both sides of the travel, as a hull pushing into water throws it.
+    const h = Math.sqrt(vx * vx + vz * vz)
+    if (h > 2) {
+      const fx = vx / h, fz = vz / h, sheet = Math.round(Math.min(ENTRY_SHEET_MAX, 16 * k * Math.min(1.5, h / 10)) * pool)
+      for (let i = 0; i < sheet; i++) {
+        const spread = (this.random() - .5) * 2.4, c = Math.cos(spread), sn = Math.sin(spread)
+        const dx = fx * c - fz * sn, dz = fz * c + fx * sn, out = h * (.3 + this.random() * .3)
+        this.drop(x + dx * reach * 1.1, y + .1, z + dz * reach * 1.1, dx * out, (2.2 + this.random() * 2.4) * root, dz * out, (.3 + this.random() * .3) * root, y, 2, 1, true, 1.2, .9 + this.random() * .5)
+      }
+    }
+    // Mist that hangs over the hole and drifts on.
+    const mist = Math.round(Math.min(ENTRY_MIST_MAX, (6 + 8 * hit) * k) * pool)
+    for (let i = 0; i < mist; i++) {
+      const a = this.random() * Math.PI * 2, r = reach * (.5 + this.random() * 1.1)
+      this.mistAt(x + Math.cos(a) * r, y + .4 + this.random() * up * .25, z + Math.sin(a) * r, vx * .25 + Math.cos(a) * .6, .4 + this.random() * .6, vz * .25 + Math.sin(a) * .6, (.8 + this.random() * .7) * root, y, 1, 1.3 + this.random() * .8)
+    }
   }
 
   /** Allocate a ring slot, evicting the oldest ring when full rather than overwriting slot 0. */
@@ -948,8 +993,11 @@ export class SpraySim {
   }
   /** Impact speed of the most recent entry splash, m/s: for the ripple field and evidence. */
   lastSplash = 0
-  /** Size of the most recent entry splash against a buggy's: its weight and beam (sizeScale) times its width. */
+  /** Size of the most recent splash of any kind against a buggy's (a tyre strike's too). */
   lastSplashScale = 0
+  /** Size and impact speed of the most recent vehicle entry splash alone: a tyre strike never overwrites them. */
+  lastEntryScale = 0
+  lastEntryImpact = 0
 
   /**
    * Lay one point of an arm at (x, z), joined to the last unless `fresh` (a skip, a teleport,

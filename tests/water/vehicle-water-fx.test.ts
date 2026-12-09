@@ -23,7 +23,7 @@ import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicl
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { vehicleWetBounce } from '../../src/vehicles/wetBounce'
-import { VehicleLiquidFx, type LiquidFxSink } from '../../src/world/water/vehicleWaterFx'
+import { VehicleLiquidFx, tyreFootprint, type LiquidFxSink } from '../../src/world/water/vehicleWaterFx'
 import { SpraySim, sprayCapacity } from '../../src/world/water/spraySim'
 import { waterTyreSpray } from '../../src/world/water/spray'
 import { entryLevel } from '../../src/audio'
@@ -128,7 +128,7 @@ describe('every vehicle meets water as itself (issue 498)', () => {
   it('(b) a heavier, wider vehicle splashes bigger than the buggy', () => {
     const size = (b: (typeof BUILDS)[number]) => {
       const r = drive(b, { level: 3, seaFrom: 1000, start: new THREE.Vector3(0, 8, 0), vel: new THREE.Vector3(0, -6, -4), seconds: 1.5, fxHz: 60 })
-      return { scale: r.sim.lastSplashScale, mass: r.v.mass, beam: r.fx.halfBeam(r.v) }
+      return { scale: r.sim.lastEntryScale, mass: r.v.mass, beam: r.fx.halfBeam(r.v) }
     }
     const buggy = size(BUILDS.find(b => b.kind === 'buggy' && b.config === 0)!)
     let compared = 0
@@ -152,6 +152,41 @@ describe('every vehicle meets water as itself (issue 498)', () => {
     const r = drive(build, { level: 0.4, seaFrom: 1e6, start: new THREE.Vector3(0, 1.5, 0), vel: new THREE.Vector3(0, 0, -6), seconds: 2.5, fxHz: 60, throttle: 1, keepPace: true })
     for (let i = 0; i < wheels.length; i++) expect(r.perWheel[i], `${build.name} wheel ${i}`).toBeGreaterThan(0)
     expect(r.rec.nonFinite).toBe(0)
+  }, 60_000)
+
+  it('(f) tyre spray does not fall as the tyres get bigger, and a truck\'s tyres throw no less than a buggy\'s', () => {
+    // The first smoke on 9 December: the Omega's four tyres threw 72 drops to the buggy's 102.
+    for (let r = .3; r <= 1.2; r += .05) for (let w = .2; w <= 1; w += .05) {
+      expect(tyreFootprint(r + .05, w)).toBeGreaterThanOrEqual(tyreFootprint(r, w))
+      expect(tyreFootprint(r, w + .05)).toBeGreaterThanOrEqual(tyreFootprint(r, w))
+    }
+    const perWheel = (b: (typeof BUILDS)[number]) => {
+      const r = drive(b, { level: 0.4, seaFrom: 1e6, start: new THREE.Vector3(0, 1.5, 0), vel: new THREE.Vector3(0, 0, -8), seconds: 2.5, fxHz: 60, throttle: 1, keepPace: true })
+      const n = r.v.getWaterWheels().length
+      return { mean: Array.from(r.perWheel.subarray(0, n)).reduce((a, x) => a + x, 0) / n, radius: r.v.getWaterWheels()[0].radius, width: r.v.getWaterWheels()[0].width, wheels: n }
+    }
+    const buggy = perWheel(BUILDS.find(b => b.kind === 'buggy' && b.config === 0)!)
+    for (const kind of ['omega', 'cyber'] as const) {
+      const builds = BUILDS.filter(b => b.kind === kind).map(b => ({ b, ...perWheel(b) }))
+      for (const x of builds) expect(x.mean, `${x.b.name} against the buggy`).toBeGreaterThanOrEqual(buggy.mean * .95)
+      // Within a kind and a wheel count (a six-wheeler spreads its weight over more tyres), a build
+      // with bigger tyres throws at least as much per tyre.
+      for (const a of builds) for (const c of builds) {
+        if (c.wheels === a.wheels && c.radius > a.radius * 1.05 && c.width >= a.width) expect(c.mean, `${c.b.name} against ${a.b.name}`).toBeGreaterThanOrEqual(a.mean * .95)
+      }
+    }
+  }, 60_000)
+
+  it('(g) a six-wheeler splashes no smaller than its four-wheeled sibling', () => {
+    const entry = (b: (typeof BUILDS)[number]) => drive(b, { level: 3, seaFrom: 1000, start: new THREE.Vector3(0, 8, 0), vel: new THREE.Vector3(0, -6, -4), seconds: 1.5, fxHz: 60 }).sim.lastEntryScale
+    let compared = 0
+    for (const kind of ['omega', 'cyber'] as const) {
+      const builds = BUILDS.filter(b => b.kind === kind)
+      const wheels = (b: (typeof BUILDS)[number]) => world(0).game && createVehicle(world(0).game, world(0).terrain, b.kind, new THREE.Vector3(0, 2, 0), 0, b.config).getWaterWheels().length
+      const four = builds.find(b => b.config === 0)!, six = builds.filter(b => wheels(b) === 6)
+      for (const b of six) { expect(entry(b), `${b.name} against ${four.name}`).toBeGreaterThanOrEqual(entry(four)); compared++ }
+    }
+    expect(compared).toBeGreaterThan(0)
   }, 60_000)
 
   it.each(BUILDS.map(b => [b.name, b] as const))('(d) %s reads wet after the water', (_name, build) => {

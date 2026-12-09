@@ -30,11 +30,11 @@ export function entryLevel(mass:number,vel:{x:number;y:number;z:number}):number{
 /** Seconds clear of the water before a skip's touchdown splashes again. */
 const SKIP_SPLASH_GAP=.15
 /**
- * A tyre skipping off the water (issue 78) splashes on its own, at most once a WHEEL_SPLASH_GAP
- * seconds per tyre and once a WHEELS_SPLASH_GAP across all four, so a walk across the water is a
- * patter of separate splashes rather than a machine gun.
+ * A tyre striking the water (issue 78; every wheel, issue 498) splashes on its own, at most once
+ * every 0.15 s per tyre (vehicleWaterFx.ts) and once a WHEELS_SPLASH_GAP across all of them, so a
+ * walk across the water is a patter of separate splashes rather than a machine gun.
  */
-const WHEEL_SPLASH_GAP=.2,WHEELS_SPLASH_GAP=.06
+const WHEELS_SPLASH_GAP=.06
 /**
  * Coming out of the water (the exit splash, src/world/water/spraySim.ts): a hull's centre, or a
  * Zorb ball's top, this far under arms it, so a hull riding the swell never sounds; it sounds as
@@ -57,6 +57,7 @@ import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
+import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
 import { deviceClassSync } from '../core/device'
@@ -144,7 +145,7 @@ export class GameAudio implements System {
   private readonly cueStops = new Set<() => void>()
   private readonly events = new Map<Vehicle,{wings:boolean;landed:boolean;liquid:'lava'|'water'|null;planingAt:number;under:boolean;deepest:number}>()
   /** Each vehicle's tyre strikes already heard, when each tyre last splashed, and when any did. */
-  private readonly wheelHeard = new WeakMap<Vehicle,{seq:Uint32Array;at:Float64Array;any:number}>()
+  private readonly wheelHeard = new WeakMap<Vehicle,{last:number;any:number}>()
   private readonly wheelPoint = new THREE.Vector3()
   private readonly materializing = new Map<object, MaterializeVoice>()
   private readonly expiredCharges = new WeakSet<object>()
@@ -995,24 +996,42 @@ export class GameAudio implements System {
     }
   }
   /**
-   * A splash at each tyre that struck the water since the last step (src/vehicles/skip.ts
-   * `WheelSkips`), louder the harder it went in, rate-limited per tyre and across them. True when
-   * the vehicle has tyres that skip (its hull's own touchdown cue then stays quiet).
+   * A splash at each tyre that struck the water since this vehicle was last heard (issue 78, generic
+   * in issue 498): every wheel the vehicle reports (Vehicle.getWaterWheels), by the same tyre-bottom
+   * crossing the water effects splash at (vehicleWaterFx.ts wheelStrikes), louder the harder it went
+   * in, at most once a WHEELS_SPLASH_GAP across the tyres. True when the
+   * vehicle has tyres in the water (its hull's own touchdown cue then stays quiet).
    */
   private wheelSplashes(v:Vehicle,now:number):boolean {
-    const s=v.liquidState?.wheelSkips
-    if(!s)return false
+    const terrain=this.terrain
+    if(!terrain||!v.getWaterWheels||!v.body)return false
     let h=this.wheelHeard.get(v)
-    if(!h){h={seq:Uint32Array.from(s.seq),at:new Float64Array(4).fill(-Infinity),any:-Infinity};this.wheelHeard.set(v,h);return false}
-    let tyred=false
-    for(let i=0;i<4;i++){
-      if(h.seq[i]===s.seq[i])continue
-      h.seq[i]=s.seq[i];tyred=true
-      if(now-h.at[i]<WHEEL_SPLASH_GAP||now-h.any<WHEELS_SPLASH_GAP)continue
-      h.at[i]=now;h.any=now
-      this.cue('splash',this.wheelPoint.set(s.x[i],s.y[i],s.z[i]),{level:THREE.MathUtils.clamp(s.into[i]/4,.2,1)})
-    }
-    return tyred||now-h.any<SKIP_SPLASH_GAP
+    if(!h){h={last:now,any:-Infinity};this.wheelHeard.set(v,h);return false}
+    const dt=now-h.last;h.last=now
+    if(!(dt>0))return now-h.any<SKIP_SPLASH_GAP
+    const fx=this.strikeFx??(this.strikeFx=new VehicleLiquidFx(terrain,this.strikeSink))
+    fx.time=now
+    const p=v.body.translation(),n=fx.place(v,p,0,0)
+    if(!n)return false
+    this.strikeVehicle=v;this.strikeHeard=h;this.strikeNow=now
+    fx.wheelStrikes(v,dt,n,v.body.linvel())
+    this.strikeVehicle=null;this.strikeHeard=null
+    return now-h.any<SKIP_SPLASH_GAP
+  }
+  private strikeFx:VehicleLiquidFx|null=null
+  private strikeVehicle:Vehicle|null=null
+  private strikeHeard:{last:number;any:number}|null=null
+  private strikeNow=0
+  /** Hears a tyre's strike: the effects' own detection, turned into a splash cue. */
+  private readonly strikeSink:LiquidFxSink={
+    tyreDrop(){},tyreFoam(){},
+    wheelSkip:(at,_dx,_dz,into)=>{
+      const h=this.strikeHeard,now=this.strikeNow
+      // Each tyre strikes at most once a 0.15 s already (vehicleWaterFx.ts); across them, a patter.
+      if(!h||now-h.any<WHEELS_SPLASH_GAP)return
+      h.any=now
+      this.cue('splash',this.wheelPoint.set(at.x,at.y,at.z),{level:THREE.MathUtils.clamp(into/4,.2,1)})
+    },
   }
   fixedUpdate(): void {
     // A landing flag may clear before the next rendered frame on a slow device.

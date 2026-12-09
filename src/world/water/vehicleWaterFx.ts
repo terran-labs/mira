@@ -66,6 +66,8 @@ export const ENTRY_CLEARANCE=.02,ENTRY_DEPTH=.04,ENTRY_WINDOW=.6,ENTRY_PACE=1.2,
 const WHEEL_STRIKE_GAP=.15
 /** Speed through the water (m/s) from which a tyre throws spray, and from which its bow ploughs it out sideways. */
 export const TYRE_SPRAY_PACE=.8,TYRE_BOW_PACE=2
+/** How deep under (times its radius) a tyre's bow still heaves water out; the most a tyre's load and its pace multiply its spray. */
+export const TYRE_BOW_DEPTH=1.6,TYRE_LOAD_MAX=2.2,TYRE_PACE_MAX=3.5
 /** Most drops one standard tyre throws in a frame; a bigger tyre's cap grows with its footprint. */
 const TYRE_DROPS_PER_FRAME=12
 /**
@@ -212,6 +214,9 @@ export class VehicleLiquidFx {
     if(!owed||owed.drops.length<wheelCount){owed={drops:new Float32Array(MAX_WATER_WHEELS),bow:new Float32Array(MAX_WATER_WHEELS),foam:new Float32Array(MAX_WATER_WHEELS)};this.tyreOwed.set(v,owed)}
     const f=this.basisF,u=this.basisU,side=this.basisS
     const forward=lin.x*f.x+lin.y*f.y+lin.z*f.z
+    // The weight on each tyre against the buggy's (30 over four), bounded.
+    const wheelsAll=Math.max(1,v.getWaterWheels().length)
+    const load=Math.max(1,Math.min(TYRE_LOAD_MAX,Math.sqrt((Number.isFinite(v.mass)&&v.mass>0?v.mass:30)/wheelsAll/7.5)))
     const t=this.terrain,hasLiquidKind=typeof t.liquidKindAt==='function'
     const byWheel=this.stats.tyreDropsByWheel
     byWheel.fill(0)
@@ -224,23 +229,29 @@ export class VehicleLiquidFx {
       const hub=this.tyreHub.set(this.wheelX[i],this.wheelY[i],this.wheelZ[i])
       const surface=hasLiquidKind&&t.liquidKindAt!(hub.x,hub.z)==='water'?t.liquidHeightAt?.(hub.x,hub.z)??-Infinity:-Infinity
       if(!Number.isFinite(surface))continue
-      // Wet from the tyre's bottom; a tyre almost wholly under throws nothing up into the air.
+      // Wet from the tyre's bottom. The rim throws water while its top clears the surface; the bow of a
+      // tyre a little under still heaves water up and out ahead of it.
       const dy=surface-hub.y
-      if(dy<-R||dy>R*.9){owed.drops[i]=0;owed.bow[i]=0;continue}
+      if(dy<-R||dy>R*TYRE_BOW_DEPTH){owed.drops[i]=0;owed.bow[i]=0;continue}
+      const rimOut=dy<=R*.95
       const bite=THREE.MathUtils.clamp((dy+R)/R,0,1)
-      const k=tyreFootprint(R,this.wheelW[i]),rootK=Math.sqrt(k)
+      // The tyre's footprint and the weight it carries: a four ton truck's tyre throws more than a
+      // buggy's of the same size (issue 498).
+      const k=tyreFootprint(R,this.wheelW[i])*load,rootK=Math.sqrt(k)
+      // Faster through the water, more of it thrown.
+      const pace=Math.min(TYRE_PACE_MAX,.6+through/5)
       // How hard the tyre works the water: its rim against the hull's speed, and its pace through it.
       const churn=THREE.MathUtils.clamp(.3+Math.abs(rim-forward)*(1/6)+through*.05,0,1)
       const dir=Math.sign(rim)||Math.sign(forward)||1
       // The rim's speed for the throw: its own, but at least what a tyre sheds ploughing through.
       const throwSpeed=dir*Math.min(10*rootK,Math.max(Math.abs(rim)*.55,1.6+through*.25))
-      owed.drops[i]+=rate*churn*bite*k*dt
+      if(rimOut)owed.drops[i]+=rate*churn*bite*k*pace*dt
       owed.foam[i]+=dt
       // Where the rim comes up out of the water: behind the hub for a tyre turning forward.
       const h=Math.sqrt(Math.max(0,R*R-dy*dy)),a=-h*dir
       if(owed.foam[i]>.18){owed.foam[i]=0;this.sink.tyreFoam(hub.x+f.x*a,hub.z+f.z*a,.25*churn*bite*rootK)}
       const cap=TYRE_DROPS_PER_FRAME*Math.ceil(k)
-      let n=Math.min(cap,Math.floor(owed.drops[i]));owed.drops[i]-=n
+      let n=rimOut?Math.min(cap,Math.floor(owed.drops[i])):0;owed.drops[i]-=n
       const sideSign=this.wheelSide[i],throwOverR=throwSpeed/R,speed=Math.abs(throwSpeed)
       byWheel[i]+=n;this.stats.tyreDrops+=n
       while(n-->0){
@@ -251,19 +262,22 @@ export class VehicleLiquidFx {
         const kk=throwOverR*(.55+.45*this.tyreRandom()),off=(this.tyreRandom()-.5)*.5
         const at=this.tyreAt.copy(hub).addScaledVector(f,pa).addScaledVector(u,Math.max(pb,dy)).addScaledVector(side,sideSign*.15*rootK+off*.3)
         const vf=kk*pb,vu=Math.min(4.8*rootK,Math.abs(kk*pa)*.45),spread=(this.tyreRandom()-.5)*.22*speed
-        this.sink.tyreDrop(at,lin.x+f.x*vf+u.x*vu+side.x*spread,lin.y+f.y*vf+u.y*vu+side.y*spread+.2,lin.z+f.z*vf+u.z*vu+side.z*spread,(.025+.03*this.tyreRandom())*rootK,this.tyreRandom()<.1)
+        // One in four a soft wisp of aerated water, so the tail reads as a continuous plume, not specks.
+        const wisp=this.tyreRandom()<.25
+        this.sink.tyreDrop(at,lin.x+f.x*vf+u.x*vu+side.x*spread,lin.y+f.y*vf+u.y*vu+side.y*spread+.2,lin.z+f.z*vf+u.z*vu+side.z*spread,wisp?(.16+.14*this.tyreRandom())*rootK:(.03+.035*this.tyreRandom())*rootK,wisp)
       }
       // The bow of the tyre: water it ploughs into is thrown out sideways and up from its front.
       const fwd=Math.abs(forward)
       if(fwd>TYRE_BOW_PACE){
-        owed.bow[i]+=rate*bite*k*Math.min(1.5,fwd/8)*.8*dt
+        owed.bow[i]+=rate*Math.max(bite,.5)*k*Math.min(2,fwd/7)*.9*dt
         let b=Math.min(cap,Math.floor(owed.bow[i]));owed.bow[i]-=b
         byWheel[i]+=b;this.stats.tyreDrops+=b
         const fs=Math.sign(forward)||1,front=h*fs
         while(b-->0){
           const out=(1+fwd*.12*(.6+.8*this.tyreRandom()))*rootK,up=(.8+fwd*.1*(.5+this.tyreRandom()))*rootK
           const at=this.tyreAt.copy(hub).addScaledVector(f,front).addScaledVector(u,dy+.05).addScaledVector(side,sideSign*this.wheelW[i]*.5)
-          this.sink.tyreDrop(at,lin.x*.55+side.x*sideSign*out+u.x*up,lin.y*.55+side.y*sideSign*out+u.y*up,lin.z*.55+side.z*sideSign*out+u.z*up,(.02+.035*this.tyreRandom())*rootK,this.tyreRandom()<.15)
+          const wisp=this.tyreRandom()<.35
+          this.sink.tyreDrop(at,lin.x*.55+side.x*sideSign*out+u.x*up,lin.y*.55+side.y*sideSign*out+u.y*up,lin.z*.55+side.z*sideSign*out+u.z*up,wisp?(.18+.16*this.tyreRandom())*rootK:(.03+.04*this.tyreRandom())*rootK,wisp)
         }
       }
     }
