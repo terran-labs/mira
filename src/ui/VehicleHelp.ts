@@ -32,7 +32,7 @@ export const gearTouchHelp = [
 ]
 /** Chat, on a keyboard: the left column's Chat row opens the same. */
 export const chatHelp = 'Y: Chat · Enter: send · Esc: close'
-export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: chase, cockpit, orbit, stationary, roam · Right click: cockpit', 'Wheel or + / −: distance · Z: scope', 'I: interface full, driving or hidden · Esc: back to full']
+export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: chase, cockpit, orbit, stationary, roam · Right click: cockpit', 'Wheel or + / −: distance · F: scope · Z: pause', 'I: interface full, driving or hidden · Esc: back to full']
 export function touchHelp(kind: VehicleKind, hoverSub = false): string {
   if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. MODE: switch to sub near water or back to hover. HOP: maglev jump. In sub mode, THR + climbs and THR − dives.'
   if (kind === 'cyber') return 'Left thumb: drive and steer. BRAKE: slow down. ZORB: ride in a ball.'

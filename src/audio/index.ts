@@ -1066,6 +1066,18 @@ export class GameAudio implements System {
     }
   }
   private readonly nearestDist = new Float64Array(4)
+  /** Lightweight pre-entry lobby tick so the adaptive score keeps scheduling while physics/render sleep (#505). */
+  lobbyUpdate(): void {
+    if (!this.context || this.disposed || this.paused || this.hushed || this.loadingHolds > 0) return
+    if (this.enabled) { this.update(); return }
+    const now = this.context.currentTime
+    if (this.enabled !== this.mixedFor) this.syncMix()
+    const heard = this.heardScratch ?? (this.heardScratch = { playing: false, speed: 0, throttle: 0, airborne: false, clearance: 0, altitude: 0, submerged: 0, lava: 0, convoy: this.convoy, relief: undefined, wind: 0 })
+    heard.playing = false; heard.speed = 0; heard.throttle = 0; heard.airborne = false
+    heard.clearance = 0; heard.altitude = 0; heard.submerged = 0
+    heard.lava = 0; heard.convoy = this.convoy; heard.relief = this.relief; heard.wind = 0; heard.air = 1
+    this.score?.update(heard, now)
+  }
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
     if (!this.context || this.disposed || this.paused || this.hushed || this.loadingHolds > 0) return

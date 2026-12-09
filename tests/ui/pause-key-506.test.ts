@@ -1,0 +1,110 @@
+/**
+ * #506: KeyZ toggles Pause for screenshots (releasing pointer lock via requestPause),
+ * hold-to-zoom Scope moves to KeyF (preserving Ctrl/Cmd+F inspector search), and help copy stays in sync.
+ */
+import { readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it } from 'vitest'
+import { PerspectiveCamera } from 'three/webgpu'
+import { ChaseCamera } from '../../src/core/ChaseCamera'
+import type { Game } from '../../src/core/Game'
+import { PAUSE_KEY, shouldTriggerPauseKey } from '../../src/ui/screenshot'
+import { cameraHelp } from '../../src/ui/VehicleHelp'
+import type { Terrain } from '../../src/world/Terrain'
+
+const baseState = () => ({
+  code: PAUSE_KEY,
+  repeat: false,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  inField: false,
+  started: true,
+  menuVisible: false,
+  modalOpen: false,
+})
+
+describe('#506 Z toggles Pause and F holds Scope', () => {
+  afterEach(() => {
+    // Nothing global to restore beyond per-test ChaseCamera disposal.
+  })
+
+  it('triggers Pause toggle on KeyZ in play and rejects repeats, modifiers, typing fields, lobby, and open modals', () => {
+    expect(PAUSE_KEY).toBe('KeyZ')
+    expect(shouldTriggerPauseKey(baseState())).toBe(true)
+    expect(shouldTriggerPauseKey({ ...baseState(), code: 'KeyF' })).toBe(false)
+    expect(shouldTriggerPauseKey({ ...baseState(), repeat: true })).toBe(false)
+    expect(shouldTriggerPauseKey({ ...baseState(), ctrlKey: true })).toBe(false)
+    expect(shouldTriggerPauseKey({ ...baseState(), metaKey: true })).toBe(false)
+    expect(shouldTriggerPauseKey({ ...baseState(), altKey: true })).toBe(false)
+    expect(shouldTriggerPauseKey({ ...baseState(), inField: true })).toBe(false)
+    expect(shouldTriggerPauseKey({ ...baseState(), started: false })).toBe(false)
+    expect(shouldTriggerPauseKey({ ...baseState(), menuVisible: true })).toBe(false)
+    expect(shouldTriggerPauseKey({ ...baseState(), modalOpen: true })).toBe(false)
+  })
+
+  it('holds Scope on KeyF (ignoring Ctrl/Cmd/Alt chords) and ignores KeyZ in ChaseCamera', () => {
+    const listeners = new Map<string, ((e: unknown) => void)[]>()
+    const prevWindow = globalThis.window
+    const prevHTMLElement = (globalThis as Record<string, unknown>).HTMLElement
+    class FakeHTMLElement {}
+    ;(globalThis as Record<string, unknown>).HTMLElement = FakeHTMLElement
+    const fakeWin = {
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        const list = listeners.get(type) ?? []
+        list.push(fn)
+        listeners.set(type, list)
+      },
+      removeEventListener: (type: string, fn: (e: unknown) => void) => {
+        const list = listeners.get(type)
+        if (!list) return
+        const idx = list.indexOf(fn)
+        if (idx >= 0) list.splice(idx, 1)
+      },
+    }
+    ;(globalThis as unknown as { window: unknown }).window = fakeWin
+    const game = {
+      camera: new PerspectiveCamera(60),
+      input: { suspended: false },
+      canvas: { addEventListener: () => {}, removeEventListener: () => {} },
+    } as unknown as Game
+    const terrain = { heightAt: () => 0 } as unknown as Terrain
+    const chase = new ChaseCamera(game, terrain)
+    const state = chase as unknown as { scopeHeld: boolean }
+    const emit = (type: string, event: Record<string, unknown>) => {
+      for (const fn of listeners.get(type) ?? []) fn({ preventDefault: () => {}, stopImmediatePropagation: () => {}, ...event })
+    }
+    try {
+      // KeyZ no longer holds Scope.
+      emit('keydown', { code: 'KeyZ', ctrlKey: false, metaKey: false, altKey: false })
+      expect(state.scopeHeld).toBe(false)
+
+      // Ctrl+F / Cmd+F / Alt+F must NOT activate Scope (preserves inspector search).
+      emit('keydown', { code: 'KeyF', ctrlKey: true, metaKey: false, altKey: false })
+      expect(state.scopeHeld).toBe(false)
+      emit('keydown', { code: 'KeyF', ctrlKey: false, metaKey: true, altKey: false })
+      expect(state.scopeHeld).toBe(false)
+
+      // Plain KeyF holds Scope and keyup releases it.
+      emit('keydown', { code: 'KeyF', ctrlKey: false, metaKey: false, altKey: false })
+      expect(state.scopeHeld).toBe(true)
+      emit('keyup', { code: 'KeyF' })
+      expect(state.scopeHeld).toBe(false)
+    } finally {
+      chase.dispose()
+      ;(globalThis as unknown as { window: unknown }).window = prevWindow
+      ;(globalThis as Record<string, unknown>).HTMLElement = prevHTMLElement
+    }
+  })
+
+  it('documents F: scope and Z: pause in cameraHelp and wires KeyZ in Shell.keydown', () => {
+    const joined = cameraHelp.join(' ')
+    expect(joined).toContain('F: scope')
+    expect(joined).toContain('Z: pause')
+    expect(joined).not.toContain('Z: scope')
+
+    const shell = readFileSync(new URL('../../src/ui/Shell.ts', import.meta.url), 'utf8')
+    expect(shell).toContain('shouldTriggerPauseKey(')
+    expect(shell).toContain('if (this.userPaused) this.requestResume()')
+    expect(shell).toContain('else this.requestPause()')
+  })
+})

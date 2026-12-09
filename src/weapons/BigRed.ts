@@ -219,7 +219,7 @@ export class BigRed implements System {
     // and the glow as before. Both are prepared at entry, so the switch builds nothing.
     const plasma = thunderPlasmaLook.value
     if (plasma && o) {
-      this.slot ??= this.field.look.claim()
+      this.slot ??= this.field.look.claim(!this.hooks.control)
       this.slot?.set(this.offset, this.aim, this.charge, this.game.time)
     } else this.dropSlot()
     this.motes.update(this.offset, o && !plasma ? this.charge : -1, this.game.time, o?.quaternion)

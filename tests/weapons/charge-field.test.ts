@@ -11,7 +11,8 @@ import { CHARGE_OFF, CHARGE_SILENCE, packChargeAim } from '../../shared/chargeAi
 import { params } from '../../shared/params'
 import { BigRed } from '../../src/weapons/BigRed'
 import { bigRedCharge } from '../../src/weapons/bigRedParams'
-import { CHARGE_SLOTS, ChargeField, FUNNEL_NEAR, PER_SLOT, chargeFieldOf, funnelAhead, funnelLength, funnelRadius } from '../../src/weapons/chargeField'
+import { APERTURE_INNER_R2, APERTURE_OUTER_R2, CHARGE_SLOTS, ChargeField, FUNNEL_NEAR, PER_SLOT, chargeAperture, chargeFieldOf, funnelAhead, funnelLength, funnelRadius } from '../../src/weapons/chargeField'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { RemoteCharges } from '../../src/weapons/remoteCharges'
 import { SparkBatch } from '../../src/weapons/impact/SparkBatch'
 import { thunderChargeFocus, thunderChargeLength } from '../../src/weapons/thunderParams'
@@ -253,4 +254,65 @@ describe('incandescent sparks', () => {
       sparks.dispose()
     }
   })
+})
+
+describe('#512 local Plasma Thunder aiming reticle aperture', () => {
+  it('carves a completely clear centre over the reticle for the local charger and preserves full orb for other observers', () => {
+    expect(chargeAperture(0, 1)).toEqual({ aperture: 0, coreScale: 0 })
+    expect(chargeAperture(APERTURE_INNER_R2 * 0.9, 1)).toEqual({ aperture: 0, coreScale: 0 })
+    const mid = chargeAperture((APERTURE_INNER_R2 + APERTURE_OUTER_R2) * 0.5, 1)
+    expect(mid.aperture).toBeCloseTo(0.5, 5)
+    expect(mid.coreScale).toBe(0)
+    expect(chargeAperture(APERTURE_OUTER_R2, 1)).toEqual({ aperture: 1, coreScale: 0 })
+    expect(chargeAperture(0.8, 1)).toEqual({ aperture: 1, coreScale: 0 })
+
+    // Remote / non-driver observer still sees the full solid orb and core.
+    expect(chargeAperture(0, 0)).toEqual({ aperture: 1, coreScale: 1 })
+    expect(chargeAperture(0.1, 0)).toEqual({ aperture: 1, coreScale: 1 })
+  })
+
+  it('tracks the local player slot in ChargeField (1st and 3rd person) and never claims localSlot for bots', () => {
+    const game = fakeGame()
+    ;(game as unknown as { camera: THREE.PerspectiveCamera; input: { state: { fire: boolean } } }).camera = new THREE.PerspectiveCamera(60)
+    ;(game as unknown as { input: { state: { fire: boolean } } }).input = { state: { fire: true } }
+    const held = chargeFieldOf(game), field = held.look
+    expect(field.localSlot.value).toBe(-1)
+
+    // Bot charger (hooks.control present) must NOT claim localSlot.
+    const botObj = new THREE.Object3D()
+    const botControl = { fire: true, direction: [0, 0, -1] as [number, number, number] }
+    const botRed = new BigRed(game, { control: () => botControl, body: () => undefined, object: () => botObj, inHand: () => true, fire: () => {} })
+    botRed.fixedUpdate(1 / 60)
+    game.time = 0.05; botRed.update()
+    expect(field.active).toBe(1)
+    expect(field.localSlot.value).toBe(-1)
+
+    // Local player charger (no hooks.control) claims localSlot so both 1st- and 3rd-person clear the centre.
+    const playerObj = new THREE.Object3D()
+    const playerRed = new BigRed(game, { body: () => undefined, object: () => playerObj, inHand: () => true, fire: () => {} })
+    playerRed.fixedUpdate(1 / 60)
+    game.time = 0.1; playerRed.update()
+    expect(field.localSlot.value).toBeGreaterThanOrEqual(0)
+
+    // Cancelling or releasing clears localSlot back to -1.
+    playerRed.cancel()
+    game.time = 0.15; playerRed.update()
+    expect(field.localSlot.value).toBe(-1)
+
+    botRed.dispose()
+    playerRed.dispose()
+    held.release()
+  })
+
+  for (const [lang, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) {
+    it(`compiles ChargeField cleanly with zero undeclared identifiers in ${lang}`, () => {
+      const field = new ChargeField(fakeGame())
+      try {
+        const { vertex, fragment } = buildStages(field.mesh, Builder)
+        expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
+      } finally {
+        field.dispose()
+      }
+    })
+  }
 })

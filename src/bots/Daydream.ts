@@ -36,7 +36,7 @@ const TOUCH_EXIT_SELECTOR = '.touch-actions button, .gear-selector, .gear-action
 
 /**
  * True when pressing `code` is a driving/gameplay command that should hand control back to the
- * player. Camera controls (`KeyC`, `KeyZ`, `Equal`, `Minus`, and `WASD`/`QE`/`ShiftLeft` while in
+ * player. Camera controls (`KeyC`, `Equal`, `Minus`, and `WASD`/`QE`/`ShiftLeft` while in
  * Roam camera mode 4) keep Daydream active so the player can look around scenically.
  */
 export function isDaydreamExitKey(code: string, roamMode: boolean): boolean {

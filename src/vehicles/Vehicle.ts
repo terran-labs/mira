@@ -20,6 +20,7 @@ import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava
  * which is why all control state lives in `input` and `getState`/`setState` here.
  */
 import { reportRescue } from '../core/rescueLog'
+import { worldGravity } from '../../shared/params'
 import * as THREE from 'three/webgpu'
 import { VehicleSurfaceResponse, vehicleWetBounce } from './wetBounce'
 import type { Game, System } from '../core/Game'
@@ -108,6 +109,10 @@ const ZERO_VEC = { x: 0, y: 0, z: 0 }
 const SHIFT_SCRATCH = { x: 0, y: 0, z: 0 }
 const tmpQuat = new THREE.Quaternion()
 const tmpForward = new THREE.Vector3()
+const tmpUp = new THREE.Vector3()
+const FLIP_IMPULSE = { x: 0, y: 0, z: 0 }
+const FLIP_POINT = { x: 0, y: 0, z: 0 }
+const FLIP_ANGVEL = { x: 0, y: 0, z: 0 }
 
 /**
  * How high each vehicle's origin sits above level ground when it rests on what carries it:
@@ -674,20 +679,83 @@ export abstract class Vehicle implements System {
     return false
   }
 
-  /** Set the vehicle upright where it is, keeping its heading, lifted 1.5 m clear of the ground. */
+  /** Minimum seconds between manual flip impulses so holding or spamming U cannot launch into orbit (#514). */
+  static readonly FLIP_COOLDOWN = 0.65
+  /** Game time of the last physics flip impulse; -Infinity before any flip. */
+  private lastFlipTime = -Infinity
+
+  /**
+   * Gentle explosion-style bouncy physics flip (#514): pops the vehicle off the ground with an
+   * upward impulse (using Rapier's `applyImpulseAtPoint`, never teleporting) and spins it cleanly
+   * onto its wheels around the shortest righting axis (or a clean barrel roll from a 180-degree
+   * dead-flat roof).
+   */
   protected setUpright(): void {
     this.stuckSteps = 0
+    this.lastFlipTime = this.game.time
+    this.releaseHoverHold?.()
     const b = this.body
     const r = b.rotation()
     const t = b.translation()
-    const ground = this.terrain.heightAt(t.x, t.z)
-    // Heading from the forward axis projected on the ground; fall back to the up axis when the
-    // nose points straight up or down.
+    const v = b.linvel()
+    const w = b.angvel()
     tmpQuat.set(r.x, r.y, r.z, r.w)
-    tmpForward.set(0, 0, -1).applyQuaternion(tmpQuat)
-    if (tmpForward.x * tmpForward.x + tmpForward.z * tmpForward.z < 0.01) tmpForward.set(0, 1, 0).applyQuaternion(tmpQuat).negate()
-    const heading = Math.atan2(-tmpForward.x, -tmpForward.z)
-    this.teleport(tmpForward.set(t.x, Math.max(t.y, ground) + 1.5, t.z), heading)
+    // Current world-space up vector of the vehicle.
+    tmpUp.set(0, 1, 0).applyQuaternion(tmpQuat)
+    const upY = Math.max(-1, Math.min(1, tmpUp.y))
+    const tilt = Math.acos(upY)
+    // Shortest axis to bring `up` back to world +Y is `up x Y = (-up.z, 0, up.x)`.
+    let ax = -tmpUp.z
+    let az = tmpUp.x
+    const axisLenSq = ax * ax + az * az
+    if (axisLenSq > 1e-4) {
+      const inv = 1 / Math.sqrt(axisLenSq)
+      ax *= inv
+      az *= inv
+    } else {
+      // Dead-flat 180-degree roof: pick the horizontal forward axis for a clean barrel roll.
+      tmpForward.set(0, 0, -1).applyQuaternion(tmpQuat)
+      const fwdLenSq = tmpForward.x * tmpForward.x + tmpForward.z * tmpForward.z
+      if (fwdLenSq > 1e-4) {
+        const inv = 1 / Math.sqrt(fwdLenSq)
+        ax = tmpForward.x * inv
+        az = tmpForward.z * inv
+      } else {
+        ax = 0
+        az = -1
+      }
+    }
+    // Scale the upward hop with local gravity so high-G worlds clear the ground and low-G worlds
+    // (Moon) stay playful instead of launching into orbit.
+    const rawG = Math.abs(this.game.world.gravity.y * b.gravityScale()) || Math.abs(worldGravity.value || 9.81)
+    const g = Math.max(2.5, Math.min(25, rawG))
+    const gScale = Math.sqrt(g / 9.81)
+    const tiltShare = Math.max(0.25, Math.min(1, (1 - upY) * 0.5))
+    const targetUpSpeed = (4.2 + 1.5 * tiltShare) * gScale
+    const deltaUp = Math.max(1.2, targetUpSpeed - Math.max(0, v.y))
+    const mass = b.mass()
+    if (mass > 0 && Number.isFinite(mass)) {
+      // Pop off the ground with a gentle upward physics impulse (blast.ts pattern, never teleporting).
+      FLIP_IMPULSE.x = 0
+      FLIP_IMPULSE.y = mass * deltaUp
+      FLIP_IMPULSE.z = 0
+      FLIP_POINT.x = t.x
+      FLIP_POINT.y = t.y - 0.15
+      FLIP_POINT.z = t.z
+      b.applyImpulseAtPoint(FLIP_IMPULSE, FLIP_POINT, true)
+    }
+    // Calibrate righting spin to complete ~95% of `tilt` by touchdown (~85% of airtime), accounting
+    // for the body's angular damping so every vehicle (from 12 kg hovercraft to 118 kg Omega) lands
+    // cleanly on its wheels without over-rotating back onto its roof.
+    const hangTime = Math.max(0.65, (2 * targetUpSpeed) / g)
+    const spinWindow = hangTime * 1.05
+    const damp = Math.max(0, b.angularDamping())
+    const effTime = damp > 1e-3 ? (1 - Math.exp(-damp * spinWindow)) / damp : spinWindow
+    const omega = Math.max(1.3, Math.min(4.2, (tilt * 0.88) / Math.max(0.25, effTime)))
+    FLIP_ANGVEL.x = ax * omega
+    FLIP_ANGVEL.y = w.y * 0.35
+    FLIP_ANGVEL.z = az * omega
+    b.setAngvel(FLIP_ANGVEL, true)
   }
 
   /** Slower than this, in metres per second, a vehicle may be flipped upright on request. */
@@ -702,6 +770,7 @@ export abstract class Vehicle implements System {
   /** Whether Flip upright would act now: tilted past FLIP_TILT, nearly at rest, not in a Zorb. */
   flipPossible(): boolean {
     if (this.zorbed) return false
+    if (this.game.time - this.lastFlipTime < Vehicle.FLIP_COOLDOWN) return false
     const r = this.body.rotation()
     if (1 - 2 * (r.x * r.x + r.z * r.z) >= Vehicle.FLIP_TILT) return false
     const v = this.body.linvel()
@@ -1037,11 +1106,13 @@ export abstract class Vehicle implements System {
     const l = this.liquidState
     l.heat = 0; l.stuck = false; l.lavaDepth = 0; l.entrySpeed = 0; l.hullWet = 0
     this.stuckSteps = 0
+    this.lastFlipTime = -Infinity
   }
 
   /** Teleport, clearing motion and interpolation history. */
   teleport(position: THREE.Vector3, heading = 0): void {
     this.throttleGesture.reset()
+    this.lastFlipTime = -Infinity
     this.liquidState.wingLiftSurface=-Infinity
     this.liquidState.wingLiftSpeed=0
     this.liquidState.wingLiftAvailable=false

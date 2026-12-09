@@ -138,7 +138,7 @@ import { PlayerPanel, type PlayerPanelActions } from './players/PlayerPanel'
 import { BanishedList, type Banish } from './players/BanishedList'
 import './players/shareLocation'
 import { shareLocation } from './players/shareLocation'
-import { DRIVE_KEYS, copyShotPromiseToClipboard, deliverShot, encodeShot, pausedKeyAction, shareShot, shotFileName, shouldTriggerBugshotKey } from './screenshot'
+import { DRIVE_KEYS, copyShotPromiseToClipboard, deliverShot, encodeShot, pausedKeyAction, shareShot, shotFileName, shouldTriggerBugshotKey, shouldTriggerPauseKey } from './screenshot'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
@@ -2535,6 +2535,23 @@ export class Shell implements System {
       this.copyBugshotToClipboard()
       return
     }
+    if (shouldTriggerPauseKey({
+      code: event.code,
+      repeat: event.repeat,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      inField,
+      started: this.started,
+      menuVisible: this.menuVisible,
+      modalOpen: Boolean(this.inviteOpen || this.aboutOpen || this.exitAsking || this.qualityVeil || this.reportSheet?.isOpen || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open || document.querySelector('dialog[open], .exit-confirm:not([hidden])')),
+    })) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (this.userPaused) this.requestResume()
+      else this.requestPause()
+      return
+    }
     if (this.started && !this.menuVisible && this.inspector.open && !event.repeat && (event.ctrlKey || event.metaKey) && event.code === 'KeyF') {
       event.preventDefault(); event.stopImmediatePropagation()
       if (this.inspector.element.classList.contains('is-single')) this.inspector.collapseAll()
@@ -4421,6 +4438,13 @@ export class Shell implements System {
   private lastLobbySeed: number | null = null
   private lastLobbyTime = NaN
   private lastLobbyClockMin = -1
+
+  /** Lightweight pre-entry lobby tick while world physics/rendering are deferred (#505). */
+  lobbyUpdate(): void {
+    if (!this.menuVisible) return
+    this.lobbySettings.update()
+    this.mobileNudge.sync()
+  }
 
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }

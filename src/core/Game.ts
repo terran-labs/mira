@@ -155,6 +155,8 @@ export interface System {
   postPhysics?(dt: number): void
   /** Once per animation frame. `alpha` blends between the previous and current physics state. */
   update?(dt: number, alpha: number): void
+  /** Lightweight ~15 Hz tick while the pre-entry lobby defers world physics and rendering (#505). */
+  lobbyUpdate?(dt: number): void
   /** Once per drawn world frame (skipped while covered or between frame-cap draws). */
   renderUpdate?(dt: number, alpha: number): void
   /** Existing hidden meshes that should participate in the covered precompile draw. */
@@ -261,8 +263,10 @@ export class Game {
   private readonly fixedSystems: System[] = []
   private readonly postPhysicsSystems: System[] = []
   private readonly updateSystems: System[] = []
+  private readonly lobbyUpdateSystems: System[] = []
   private readonly renderUpdateSystems: System[] = []
   private readonly prepareWorldDrawSystems: System[] = []
+  private lastLobbyTick = 0
   private accumulator = 0
   private last = 0
   private averageFrameMs = 1000 / 60
@@ -446,12 +450,14 @@ export class Game {
     this.fixedSystems.length = 0
     this.postPhysicsSystems.length = 0
     this.updateSystems.length = 0
+    this.lobbyUpdateSystems.length = 0
     this.renderUpdateSystems.length = 0
     this.prepareWorldDrawSystems.length = 0
     for (const s of this.systems) {
       if (s.fixedUpdate) this.fixedSystems.push(s)
       if (s.postPhysics) this.postPhysicsSystems.push(s)
       if (s.update) this.updateSystems.push(s)
+      if (s.lobbyUpdate) this.lobbyUpdateSystems.push(s)
       if (s.renderUpdate) this.renderUpdateSystems.push(s)
       if (s.prepareWorldDraw) this.prepareWorldDrawSystems.push(s)
     }
@@ -653,9 +659,30 @@ export class Game {
   private readonly stepBound = () => this.step()
 
   private frame(): void {
-    if (this.coveredTickSkipped()) return
+    if (this.coveredTickSkipped()) {
+      this.stepLobbyTick()
+      return
+    }
     try { runGuarded(this.renderer as unknown as GuardedRenderer, this.stepBound) }
     finally { longFrames.finish(performance.now()) }
+  }
+
+  /**
+   * Run lightweight audio and lobby-UI ticks (~15 Hz) while pre-entry defers world physics and
+   * WebGPU draws (#505), keeping the adaptive lobby score scheduled well inside its 0.35 s
+   * lookahead without running Rapier or scene rendering.
+   */
+  private stepLobbyTick(): void {
+    if (this.paused || !this.lobbyUpdateSystems.length) return
+    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
+    if (!deferLobby) return
+    const now = performance.now()
+    const elapsed = this.lastLobbyTick > 0 ? now - this.lastLobbyTick : 66
+    if (elapsed < 66) return
+    this.lastLobbyTick = now
+    const dt = Math.min(0.25, elapsed * 0.001)
+    const list = this.lobbyUpdateSystems
+    for (let i = 0; i < list.length; i++) list[i].lobbyUpdate!(dt)
   }
 
   /**
