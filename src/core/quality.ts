@@ -273,6 +273,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
+  // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
+  // instanced draw for all of them. None at Minimal and Low.
+  'weather.dustDevilCount': [0, 0, 2, 3, D, D],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -326,6 +329,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
+  // Dust devils on Mars: from High on a phone, one level later than on a desktop.
+  'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)
