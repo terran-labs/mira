@@ -606,7 +606,7 @@ export class MiraBuggy extends Vehicle {
     }
     this.updateMassProperties()
 
-    this.ub = new UnityBody(this.body, world, PREFAB_DRAG, PREFAB_ANGULAR_DRAG)
+    this.ub = new UnityBody(this.body, world, PREFAB_DRAG, PREFAB_ANGULAR_DRAG, this.state)
     this.ridePosition.position.set(0, this.chassis.rideHeight, 0)
     this.object.add(this.ridePosition)
     // A vehicle with a cockpit: the ride camera sits in it and hides nothing (PATTERN.md rule 3).
