@@ -65,6 +65,7 @@ import { LobbySettings } from './LobbySettings'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
 import { ColorPaletteModal } from './ColorPaletteModal'
 import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
+import { PauseOrbitController, attachPauseOrbit } from './pauseOrbit'
 import { installTooltips } from './tooltip'
 import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud } from './inspector/FocusHud'
@@ -77,7 +78,7 @@ import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } fro
 import { RESUME_KEY } from '../core/resume'
 import { qualityLevel } from './quality/ladder'
 import { Vector3 } from 'three/webgpu'
-import { PLANETS } from '../world/planets'
+import { lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
@@ -275,10 +276,12 @@ const presentationHtml = switchHtml('presentation-toggle', 'Presentation mode ·
 const hostHtml = `<fieldset class="host-controls"><legend>Host</legend>${switchHtml('host-lock', 'Lock shared sliders', ' id="host-lock"')}<p class="host-note"></p><button class="world-reset" type="button">Reset world to defaults</button></fieldset>`
 const heading = (text: string) => `<h2 tabindex="-1">${text}</h2>`
 
-/** A camera that can be posed from outside, used by the descent from the galaxy. */
+/** A camera that can be posed from outside, used by the descent from the galaxy and paused photo framing (#487). */
 export interface CinematicCamera {
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
+  orbitWhilePaused?(dx: number, dy: number): boolean
+  zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
 }
 export class Shell implements System {
   readonly element = document.createElement('div')
@@ -879,9 +882,18 @@ export class Shell implements System {
     signal.addEventListener('abort', chatLink.subscribe(showUnread), { once: true })
     toggle.addEventListener('click', () => { this.touchPanels = !this.touchPanels; this.syncPanels() }, { signal })
     command.querySelector('.rail-pause')!.addEventListener('click', () => { if (this.userPaused) this.requestResume(); else this.requestPause() }, { signal })
-    this.element.querySelector('.pause-veil')!.addEventListener('click', (event) => {
+    const pauseVeil = this.element.querySelector<HTMLElement>('.pause-veil')!
+    this.pauseOrbit = new PauseOrbitController({
+      isPaused: () => this.userPaused && !this.aboutOpen && !this.reportSheet?.isOpen && !this.exitAsking,
+      onOrbit: (dx, dy) => Boolean(this.cinematic?.orbitWhilePaused?.(dx, dy)),
+      onZoom: (deltaY, deltaMode, source) => Boolean(this.cinematic?.zoomWhilePaused?.(deltaY, deltaMode, source)),
+      onRedraw: () => this.game.redrawPaused(),
+      onFramingChange: framing => this.element.classList.toggle('is-pause-framing', framing),
+    })
+    attachPauseOrbit(pauseVeil, this.pauseOrbit, signal)
+    pauseVeil.addEventListener('click', (event) => {
       const now = event.timeStamp > 0 ? event.timeStamp : performance.now()
-      if (this.pauseGestures.shouldIgnoreVeilClick(now)) return
+      if (this.pauseGestures.shouldIgnoreVeilClick(now) || this.pauseOrbit.shouldIgnoreVeilClick(now)) return
       this.requestResume()
     }, { signal })
     this.pauseGestures = new PauseGestureTracker({
@@ -2193,6 +2205,7 @@ export class Shell implements System {
   private pauseControl?: PauseControl
   private pauseUnsubscribe?: () => void
   private readonly pauseGestures!: PauseGestureTracker
+  private readonly pauseOrbit!: PauseOrbitController
   private userPaused = false
   /** True while Welcome, opened in play, is what paused the player (openAbout). */
   private aboutPaused = false
@@ -2258,7 +2271,7 @@ export class Shell implements System {
     const pause = this.element.querySelector<HTMLButtonElement>('.rail-pause')
     if (pause) { const word = user ? 'Resume' : 'Pause'; pause.setAttribute('aria-label', word); pause.dataset.tip = word; pause.querySelector('path')!.setAttribute('d', user ? PLAY_ICON : PAUSE_ICON) }
     this.element.querySelector<HTMLElement>('.pause-actions')!.hidden = !user
-    if (!user) { this.reportSheet?.close(); this.shotReady = null; const hint = this.element.querySelector<HTMLElement>('.pause-shot-hint'); if (hint) hint.hidden = true }
+    if (!user) { this.pauseOrbit.reset(); this.reportSheet?.close(); this.shotReady = null; const hint = this.element.querySelector<HTMLElement>('.pause-shot-hint'); if (hint) hint.hidden = true }
     this.whisper(user)
     this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen
     if (user) {
@@ -2920,7 +2933,8 @@ export class Shell implements System {
     // Every planet recipe, up to the galaxy's limit with room for Custom. In development,
     // ?worlds=N repeats the recipes to rehearse a crowded system before new ones land.
     const rehearse = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get('worlds')) || 0 : 0
-    const recipes = Array.from({ length: Math.max(PLANETS.length, rehearse - 1) }, (_, i) => ({ recipe: PLANETS[i % PLANETS.length], copy: Math.floor(i / PLANETS.length) })).slice(0, GALAXY_MAX - 1)
+    const orbitPlanets = lobbyOrbitPlanets()
+    const recipes = Array.from({ length: Math.max(orbitPlanets.length, rehearse - 1) }, (_, i) => ({ recipe: orbitPlanets[i % orbitPlanets.length], copy: Math.floor(i / orbitPlanets.length) })).slice(0, GALAXY_MAX - 1)
     // Each planet is its public world, the same canonical world for every visitor and session
     // (core/publicWorlds.ts), so what the lobby shows is where a tap lands. The planet the player
     // is on in a private room (a parallel universe, a named room) shows that room's own world.
@@ -2993,7 +3007,7 @@ export class Shell implements System {
     if (this.twins) {
       this.element.classList.add('lobby-twins')
       this.installTwinChooser()
-      this.flatTwinPresence = new PresenceFeed(PLANETS.map(planet => planet.id), values => this.updateTwinPresence(values))
+      this.flatTwinPresence = new PresenceFeed(orbitPlanets.map(planet => planet.id), values => this.updateTwinPresence(values))
       document.addEventListener('visibilitychange', () => this.syncTwinLobby(), { signal: this.abort.signal })
     }
     for (const world of worlds) {

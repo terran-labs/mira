@@ -111,8 +111,9 @@ export function buildGrottoLayout(
 ): GrottoSite[] {
   const sites: GrottoSite[] = []
   if (!(treatment >= 1)) return sites
-  // Airless Moon (look 7) is barren rock: never spawn mushroom grottos (#478).
-  if (Math.round(data.settings.look) === 7) return sites
+  // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn mushroom grottos.
+  const look = Math.round(data.settings.look)
+  if (look === 7 || look === 9) return sites
   const structures = structuralOccupancy(data)
   const trees = forestOccupancy(data)
   const want = Math.round(2 + 10 * Math.max(0, Math.min(1, density)))

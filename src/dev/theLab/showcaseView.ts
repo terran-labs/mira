@@ -6,6 +6,7 @@ import { type BuildAction, type BuildFeature, buildManifest, issueURL, playtestU
 import { FEEDBACK_KEY, VERDICTS, allMarkdown, cardMarkdown, feedbackEvent, loadFeedback, reviewedCount, saveFeedback, setNote, toggleVerdict } from './sunFeedback'
 import { specimenPrint } from './specimenPrint'
 import { sectionLink } from './routes'
+import { renderMarsFeaturedCard } from './marsCard'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag)
@@ -56,7 +57,7 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
   const copyAll = el('button', 'review-copy', 'Copy All Feedback')
   copyAll.type = 'button'
   bar.append(count, said, copyAll)
-  cards.before(bar)
+  cards.before(renderMarsFeaturedCard(new URL(location.href), portal), bar)
   const tally = () => { count.textContent = `${reviewedCount(buildManifest, feedback)} / ${buildManifest.length} reviewed` }
   let quiet = 0
   const say = (text: string) => {

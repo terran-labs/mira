@@ -27,7 +27,9 @@ html:root .mira-shell.exploration-ui.is-paused:not(.is-whisper):not(.is-exit-ask
 .mira-shell.is-whisper .pause-veil > * { opacity: 0; }
 
 /* Fade the whole veil, including its lettering, while keeping its click-to-resume area. */
-.mira-shell.is-paused .pause-veil { opacity: var(--pause-veil-opacity, 1); transition: opacity .14s ease-out; }
+.mira-shell.is-paused .pause-veil { opacity: var(--pause-veil-opacity, 1); transition: opacity .14s ease-out; touch-action: none; }
+.mira-shell.is-paused.is-pause-framing { --pause-veil-opacity: 0; }
+.mira-shell.is-paused.is-pause-framing .pause-veil { cursor: grabbing; }
 .mira-shell.is-paused:has([data-shot-preview]:focus-visible) { --pause-veil-opacity: 0; }
 @media (hover: hover) {
   .mira-shell.is-paused:has([data-shot-preview]:hover) { --pause-veil-opacity: 0; }

@@ -317,8 +317,9 @@ async function main(): Promise<void> {
     }), 'Weather')
     game.add(new ThermalPlumes(game, terrain, environment.sunDirection), 'Thermal plumes')
     applyWeatherQuery(location.search)
-    // The round planet is drawn relative to the camera: place it after the camera has moved.
-    game.add({ update: () => (terrain as { afterCamera?: () => void }).afterCamera?.() }, 'Terrain after camera')
+    // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
+    const afterCamera = () => (terrain as { afterCamera?: () => void }).afterCamera?.()
+    game.add({ update: afterCamera, prepareWorldCapture: afterCamera }, 'Terrain after camera')
 
     // The start screen collects the name and unlocks audio. Networking joins on Play so the
     // room sees the chosen name. ?autoplay=1 skips the screen for automated checks.
