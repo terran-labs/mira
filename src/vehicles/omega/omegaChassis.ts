@@ -60,14 +60,14 @@ export const OMEGA_BUILDS: readonly OmegaBuild[] = [
     gear: 'road', wheels: FOUR, is6x6: false, tyre: 1, width: 1, lift: 0.06, outset: 0.02, travel: 0.24, grip: 1, speed: 1, weight: 1 },
   { id: 1, name: 'Behemoth', about: 'Lifted, on oversized knobbly tyres: slower, and over anything.',
     gear: 'offroad', wheels: FOUR, is6x6: false, tyre: 1.45, width: 1.3, lift: 0.26, outset: 0.26, travel: 0.30, grip: 1.15, speed: 0.82, weight: 1.08 },
-  { id: 2, name: 'Tracks', about: 'Four triangular rubber track pods: the most grip, wall-climbing traction, the least speed.',
+  { id: 2, name: 'Tracks', labOnly: true, about: 'Four triangular rubber track pods: the most grip, wall-climbing traction, the least speed.',
     gear: 'tracks', wheels: FOUR, is6x6: false, tyre: 1.3, width: 1.25, lift: 0.22, outset: 0.28, travel: 0.30, grip: 1.4, speed: 0.6, weight: 1.12, maxSteerDeg: 22 },
   { id: 3, name: 'Leviathan', about: 'A third axle under a longer bay: six driven wheels, the rear pair steering in tandem.',
     gear: 'road', wheels: SIX, is6x6: true, tyre: 1.08, width: 1.05, lift: 0.10, outset: 0.06, travel: 0.26, grip: 1.05, speed: 0.92, weight: 1.18, maxRearSteerDeg: 17 },
 ]
 
-/** The four builds as the Game card's configuration picker lists them. */
-export const OMEGA_CONFIGS: readonly VehicleConfig[] = OMEGA_BUILDS.map(({ id, name, about }) => ({ id, name, about }))
+/** The four builds as registered (Tracks is marked labOnly for Solar Laboratory, #482). */
+export const OMEGA_CONFIGS: readonly VehicleConfig[] = OMEGA_BUILDS.map(({ id, name, about, labOnly }) => ({ id, name, about, ...(labOnly ? { labOnly } : {}) }))
 registerVehicleConfigs(OMEGA_KIND, OMEGA_CONFIGS)
 
 /** The build for a configuration number; one the Omega does not offer is the standard truck. */

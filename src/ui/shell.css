@@ -755,8 +755,8 @@ dialog.modal-card::backdrop { background: var(--dialog-dim, rgb(0 0 0 / .45)); }
 @media (prefers-reduced-motion: reduce) { .modal-card header::after { transition: none; } }
 .play-help-dialog section { overflow-y: auto; max-height: 65dvh; }
 .play-help-dialog p { margin: 12px 0 22px; }
-.play-help-dialog .wi-vehicle-picker { display: flex; gap: 8px; }
-.play-help-dialog .wi-vehicle-option svg { width: 28px; height: 17px; fill: currentColor; }
+.play-help-dialog .wi-vehicle-picker { display: flex; flex-wrap: wrap; gap: 8px; }
+.play-help-dialog .wi-vehicle-option svg { width: 28px; height: 17px; fill: currentColor; flex: 0 0 auto; }
 @media (max-width: 520px) { .mira-shell dialog.modal-card { padding: 20px 20px 24px; } }
 
 

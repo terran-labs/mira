@@ -163,7 +163,7 @@ export interface CyberConfigBuild {
 }
 
 export function cyberBuildFor(rawConfig: number): CyberConfigBuild {
-  const config = resolveVehicleConfig('cyber', rawConfig) as CyberConfigId
+  const config = resolveVehicleConfig('cyber', rawConfig, { includeLabOnly: true }) as CyberConfigId
   switch (config) {
     case CYBER_CONFIG.knobby:
       return { config, wheels: CYBER_WHEELS, chassis: CYBER_KNOBBY_CHASSIS, shape: cyberShapeFor(config), hasThrusters: true }
@@ -371,6 +371,6 @@ export class Cyber extends MiraBuggy {
 registerVehicleConfigs('cyber', [
   { id: CYBER_CONFIG.standard, name: 'Standard', about: 'Oversized all-terrain tyres, four-wheel drive, four-wheel steering and cold-gas thrusters.' },
   { id: CYBER_CONFIG.knobby, name: 'Baja', about: 'Deeply-lugged off-road tyres on extra-clearance race-tuned Baja suspension, with cold-gas thrusters.' },
-  { id: CYBER_CONFIG.tracks, name: 'Tracks', about: 'Articulated triangular rubber-track pods for snow, sand and steep climbs, with cold-gas thrusters.' },
+  { id: CYBER_CONFIG.tracks, name: 'Tracks', labOnly: true, about: 'Articulated triangular rubber-track pods for snow, sand and steep climbs, with cold-gas thrusters.' },
   { id: CYBER_CONFIG.leviathan, name: 'Leviathan', about: 'Stretched six-wheel mega-chassis with tandem rear steering and heavy torque. Thrusters disabled.' },
 ])

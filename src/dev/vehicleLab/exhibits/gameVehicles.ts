@@ -20,6 +20,7 @@ import { emptyInput } from '../../../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../../core/physics'
 import { detailDistances } from '../../../vehicles/skins/mergeStatic'
 import { VEHICLE_KINDS, createVehicle, type VehicleKind } from '../../../vehicles'
+import { vehicleConfigs } from '../../../vehicles/configs'
 import type { Vehicle } from '../../../vehicles/Vehicle'
 import type { Terrain } from '../../../world/Terrain'
 import { visibleBounds } from '../logic'
@@ -93,10 +94,21 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
     aliases: kind === 'buggy' ? ['game-skins'] : undefined,
 
     async designs() {
+      const cfgs = vehicleConfigs(kind, { includeLabOnly: true })
+      if (cfgs.length > 1) {
+        return cfgs.map(cfg => ({
+          id: cfg.id === 0 ? 'game' : `cfg-${cfg.id}`,
+          name: cfg.name,
+          notes: [
+            cfg.about ?? `As the game builds it: createVehicle('${kind}', config ${cfg.id})`,
+            ...(cfg.labOnly ? ['Solar Laboratory showcase configuration'] : []),
+          ],
+        }))
+      }
       return [{ id: 'game', name, notes: [`As the game builds it: createVehicle('${kind}')`, kind === 'buggy' ? 'Mid begins at 30 m; Far begins at 120 m for other players' : 'Far shows the distant model used for other players'] }]
     },
 
-    async build(_design, ctx): Promise<LabModel> {
+    async build(design, ctx): Promise<LabModel> {
       ctx.status(`Loading ${name}…`)
       await initPhysics()
       const world = createWorld(9.81)
@@ -105,7 +117,8 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
       const eye = new THREE.Object3D()
       const game = { world, scene: new THREE.Scene(), input: { state: emptyInput() }, camera: eye, renderer: ctx.renderer } as unknown as Game
       countLoads()
-      const vehicle = createVehicle(game, flat, kind, new THREE.Vector3(0, 2, 0), 0)
+      const cfgId = design.id.startsWith('cfg-') ? Number(design.id.slice(4)) || 0 : 0
+      const vehicle = createVehicle(game, flat, kind, new THREE.Vector3(0, 2, 0), 0, cfgId)
       vehicle.isLocal = false
       await loaded(vehicle)
       await idle()
