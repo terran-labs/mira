@@ -29,6 +29,7 @@ import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } fro
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
 import { addWetSurface, wetDarkening } from './wetSurface'
+import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 
@@ -1102,7 +1103,8 @@ function buildGlow(source: Standard, accent: T.Color | null): T.Material {
     return out
   })()
   material.colorNode = vGlowTint.mul(core)
-  return material
+  // Unfogged (additive): it dims with the water as the hull beside it does (issue 501).
+  return fadeGlowWithWater(material, 'additive')
 }
 const GLOW_GAIN = 3
 /** The vehicle's accent, per object; a model shown alone falls back to the colour it was authored with. */
@@ -1196,7 +1198,8 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   // begin with, and that dimming (measured at 0.15 at 23:00) removed it altogether.
   material.colorNode = canopyTint.mul(strength)
   material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(select(isOutside, float(1), float(.2)))
-  return material
+  // Unfogged (premultiplied): light and cover dim with the water as the hull does (issue 501).
+  return fadeGlowWithWater(material, 'premultiplied')
 }
 /** Size of one cell of the canopy lattice, in metres. */
 const CANOPY_CELL = .11
@@ -1592,7 +1595,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         if (role === 'glass' && !paintCanopy.value) { e.mesh.material = tiers[0]!.get(e.mesh)!; continue }
         let canopy = plainCanopies.get(e.mesh)
         if (!canopy) {
-          const tint = new T.MeshBasicMaterial({ transparent: true, opacity: .08, depthWrite: false, side: T.DoubleSide, fog: false })
+          const tint = fadeGlowWithWater(new T.MeshBasicNodeMaterial({ transparent: true, opacity: .08, depthWrite: false, side: T.DoubleSide, fog: false }), 'alpha')
           tint.name = `${e.source.name || 'canopy'} plain force field`
           tint.color = accent ?? e.source.color
           tint.forceSinglePass = true

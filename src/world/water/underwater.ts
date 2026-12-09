@@ -840,8 +840,12 @@ export class Underwater {
   private lastShallowB = NaN
   private lastClarity = NaN
   /**
-   * `wash` (0..1) is the lens rule's waterline moment: it briefly thickens the water fog
-   * round the crossing so the surface reads as a soft pass, not a cut.
+   * `wash` (0..1) is the lens rule's waterline moment. It only readies the water's colours for
+   * the pixels below the line while the lens centre is still above it. It no longer thickens
+   * the fog: on 15 November 2026 it added up to 0.3 per metre to the extinction mid crossing,
+   * six times the water's own, so for half a second after every dive the player's own vehicle
+   * at chase distance kept 3% of its contrast and faded back in while its unfogged canopy
+   * shone (issue 501). The per-pixel medium and the waterline film soften the surface now.
    */
   update(dt = 1 / 60, wash = 0, knownKind?: 'water' | 'lava' | null, knownSurface?: number) {
     this.restore()
@@ -852,8 +856,9 @@ export class Underwater {
     const wet = Number.isFinite(depth) && depth > 0
     const split = this.lensPlane(kind, surface)
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
-    // rate, so it arrives with the camera during the one-second crossing.
-    const target = Math.max(wet ? underwaterRamp(depth) : 0, Number.isFinite(depth) && kind === 'water' ? wash * 0.6 : 0)
+    // rate, so it arrives with the camera during the one-second crossing. Only the lens's depth
+    // drives it: no murk is added for the crossing itself (issue 501).
+    const target = wet ? underwaterRamp(depth) : 0
     const step = Math.max(0, Math.min(0.25, dt)) * 4
     this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
     cameraAmounts.set(this.game.camera, this.blend.value)
@@ -900,7 +905,7 @@ export class Underwater {
       this.lava.value = 0
       this.tint.value.setRGB(look.red, look.green, look.blue)
       this.syncTintHue()
-      this.extinction.value = look.extinction + wash * 0.3
+      this.extinction.value = look.extinction
     }
     // The Mire's night glow: out only in the Mire's water after dark (mireGlow.ts).
     if (!this.seaKindParam) this.seaKindParam = params.get('world.seaKind')

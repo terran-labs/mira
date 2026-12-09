@@ -37,6 +37,7 @@ import { headlampGlare, headlampGlow, headlampOptics, headlampScintillation } fr
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
+import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { hotExposureNode } from '../skins/hotExposure'
 import type { LampPose } from './lamps'
 import { headlightFadeIn, headlightFadeOut } from './headlights'
@@ -452,7 +453,8 @@ export function headlampGlareMaterial(fading: N): T.MeshBasicNodeMaterial {
     return out
   })()
   applyCurve(m, 'vehicle')
-  return m
+  // Unfogged (additive): dims with the water as the lamp's housing does (issue 501).
+  return fadeGlowWithWater(m, 'additive')
 }
 
 /** How much of a lamp's glare shows from `facing`, the cosine between its beam and the way to the eye: none from the side or behind. */

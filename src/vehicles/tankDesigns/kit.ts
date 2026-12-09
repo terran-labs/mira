@@ -10,6 +10,7 @@ import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Fn, If, dot, normalView, positionViewDirection, sin, time } from 'three/tsl'
 import { abs, float, fract, max, min, mix, normalLocal, oneMinus, positionLocal, uniform, vec3 } from 'three/tsl'
+import { fadeGlowWithWater } from '../../world/water/glowSight'
 
 export interface Mats { paint: THREE.Material; accent: THREE.Material; chrome: THREE.Material; tail: THREE.Material; glass: THREE.Material; rubber: THREE.Material; dark: THREE.Material; glow: THREE.Material; /** Body colour, shared by every skin() of one design so a swatch can repaint it. */ paintU: { value: THREE.Color }; /** Headlamp brightness: 1 lit, about 0.3 for an unlit lens. */ lampU: { value: number }; /** Second colour: stripes, ribs, springs, rim rings and the force field. */ accentU: { value: THREE.Color }; /** Force field canopy, in the accent colour. */ field: THREE.Material }
 
@@ -36,7 +37,8 @@ function forceField(tint: unknown) {
   const bands: N = b4.mul(b4).mul(b2)
   const glow: N = rim.mul(1.2).add(bands.mul(rim.add(.25)).mul(.4)).add(.09).toVar()
   mat.colorNode = (tint as N).mul(glow).mul(.8); mat.opacityNode = glow.clamp(0, 1)
-  return mat
+  // Unfogged: dims with the water as the hull does (issue 501).
+  return fadeGlowWithWater(mat, 'additive')
 }
 
 export function makeMats(color: number, accent = 0xff5a12): Mats {

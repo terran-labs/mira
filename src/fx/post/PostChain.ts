@@ -3,6 +3,8 @@ import { monumentPhenomena, underwaterOptics } from '../../../shared/previewPara
 import { submergedOptics } from '../../world/water/opticsMath'
 import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
+import { select } from 'three/tsl'
+import { FOCUS_WIDE_PREFILTER_PX, focusSpacingLimit, focusWidthNode } from './underwaterFocusWidth'
 import { channel } from '../../core/channel'
 import { flatShaderSelected, glassShaderSelected } from '../../ui/glassMaterial'
 import type { GlassPost } from './GlassPost'
@@ -2079,7 +2081,20 @@ export class PostChain {
           })
         }
         const width = Math.ceil(1 / focusScale)
+        // The wide blur (post.underwaterFocusWidth above 0, issue 501): average 4 by 4 source
+        // pixels with four bilinear taps one pixel either side of the texel's centre, so the
+        // wider spacing below leaves no gaps. Away from a waterline only.
+        const wideGather = () => {
+          for (const oy of [-1, 1]) for (const ox of [-1, 1]) {
+            const q = p.add(vec2(ox, oy).mul(invSize).mul(FOCUS_WIDE_PREFILTER_PX / 4)).toVar()
+            const w = softnessHere(q, centreLenSq).mul(0.25).toVar()
+            If(w.greaterThan(0), () => {
+              sum.addAssign(vec4(color.sample(q).level(float(0)).rgb.mul(w), w))
+            })
+          }
+        }
         If(u.focusSplit.greaterThan(0.5), () => gather(width, true))
+          .ElseIf(focusWidthNode.greaterThan(0), wideGather)
           .Else(() => gather(Math.ceil(width / 2), false))
         return sum
       })
@@ -2090,7 +2105,14 @@ export class PostChain {
         const here = softnessHere(p).toVar()
         If(here.greaterThan(0.001), () => {
           const texel = vec2(1).div(vec2(first.size())).toVar()
-          const stride = min(texel.mul(FOCUS_BILINEAR_OFFSET), vec2(u.invAspect, 1).mul(FOCUS_RADIUS).mul(here)).toVar()
+          // Narrow (width 0): 1.2 texels at most, as shipped. Wide: up to the width asked, held to
+          // the widest spacing the prefilter keeps smooth (one texel at a waterline, whose gather
+          // is the narrow one; 4 source pixels elsewhere).
+          const wide = focusWidthNode.greaterThan(0)
+          const wideLimit = select(u.focusSplit.greaterThan(0.5), float(focusSpacingLimit(1)), float(focusSpacingLimit(FOCUS_WIDE_PREFILTER_PX * focusScale)))
+          const limit = select(wide, wideLimit, float(FOCUS_BILINEAR_OFFSET))
+          const radius = select(wide, focusWidthNode.mul(1 / 900), float(FOCUS_RADIUS))
+          const stride = min(texel.mul(limit), vec2(u.invAspect, 1).mul(radius).mul(here)).toVar()
           for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
             const weight = (x === 0 ? 6 : 5) * (y === 0 ? 6 : 5) / 256
             sum.addAssign(first.sample(p.add(vec2(x, y).mul(stride))).mul(weight))

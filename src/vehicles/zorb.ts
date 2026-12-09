@@ -67,6 +67,7 @@ import { type LiquidState, lavaCoolingTime, lavaViscosity, liquidKind } from './
 import { hotExposureNode } from './skins/hotExposure'
 import { hexCell } from './skins/showroom'
 import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
+import { fadeGlowWithWater } from '../world/water/glowSight'
 // Half-precision simplex where the GPU has shader-f16, MaterialX noise elsewhere (core/shaderF16.ts).
 import { fastNoise3 } from '../core/shaderF16'
 
@@ -1350,6 +1351,8 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.Me
   material.colorNode = vZorbColor.mul(strength).mul(w)
   material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(w)
   material.name = (cheap ? 'zorb-shield-cheap' : 'zorb-shield') + (half === 'far' ? '-beyond-water' : '')
+  // Unfogged (premultiplied): dims with the water as the ball inside does (issue 501).
+  fadeGlowWithWater(material, 'premultiplied')
   return material
 }
 
@@ -1565,7 +1568,8 @@ function morphMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMateri
   material.colorNode = mix(tint, vec3(1), clamp(hot.mul(0.4), 0, 0.4)).mul(strength).mul(vMorphGain).mul(weight)
   material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(weight)
   material.name = 'zorb-morph' + (half === 'far' ? '-beyond-water' : '')
-  return material
+  // Unfogged (premultiplied): dims with the water as the ball inside does (issue 501).
+  return fadeGlowWithWater(material, 'premultiplied')
 }
 
 let shared: {
