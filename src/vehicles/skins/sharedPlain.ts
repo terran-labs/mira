@@ -169,11 +169,15 @@ function paletteGeometry(mesh: T.Mesh): void {
 /**
  * Whether the palette draws a plain part exactly as its own material would: one opaque standard
  * paint with no textures, on a plain mesh. Anything else keeps the converted material below.
+ * An instanced part is drawn by the palette only in its far copy (`twinSources`, a remote vehicle
+ * past the plain-paint distance: showroom.ts faceForward), where it takes the body's night fill
+ * like the rest of the distant vehicle; near it keeps the converted material.
  */
 function paletteDrawable(mesh: T.Mesh, m: Standard): boolean {
+  const instanced = mesh as Partial<T.InstancedMesh>
   return !(m instanceof T.MeshPhysicalMaterial) && !m.transparent && m.opacity === 1 && !m.alphaTest && !m.vertexColors && !m.flatShading && !m.wireframe
     && !m.map && !m.normalMap && !m.bumpMap && !m.roughnessMap && !m.metalnessMap && !m.emissiveMap && !m.aoMap && !m.lightMap && !m.alphaMap && !m.envMap && !m.displacementMap
-    && !(mesh as Partial<T.InstancedMesh>).isInstancedMesh && !(mesh as Partial<T.SkinnedMesh>).isSkinnedMesh && !mesh.morphTargetInfluences
+    && (!instanced.isInstancedMesh || (twinSources.has(m) && !instanced.instanceColor)) && !(mesh as Partial<T.SkinnedMesh>).isSkinnedMesh && !mesh.morphTargetInfluences
 }
 
 /**

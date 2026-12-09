@@ -1699,8 +1699,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   // pixels front and back at 35 and 85 m), and faced forward the part builds the same shader as
   // the other plain parts instead of one of its own. The plain set itself stays double-sided for
   // the player's own vehicle at shading 0 and for anything near.
-  const faceable = entries.filter(e => e.source.side === T.DoubleSide && !e.source.transparent && !mergedSurfaces.has(e.source)
-    && !['canopy', 'glass', 'glow', 'lamp'].includes(roleOf(e.source, e.mesh.name)))
+  // Vehicles sharing the plain palette (`sharePlainPacked`, skins/sharedPlain.ts) give two more
+  // kinds of part a far copy, so that far away they too build no shader of their own:
+  //   instanced plain parts (Omega's wheels, the Cyber's spinning wheel parts), a copy as it is,
+  //     which the palette draws (sharedPlain.ts paletteDrawable) as it draws the plain parts;
+  //   see-through physical parts (the Cyber's clear-coated glass), a standard copy without the
+  //     coat, which draws with the standard glass shader Omega's glass far away has.
+  const farInstanced = (e: (typeof entries)[number]): boolean => sharePlainPacked && Boolean((e.mesh as Partial<T.InstancedMesh>).isInstancedMesh)
+    && !(e.mesh as Partial<T.InstancedMesh>).instanceColor && !e.source.transparent
+  const farUncoated = (e: (typeof entries)[number]): boolean => sharePlainPacked && e.source instanceof T.MeshPhysicalMaterial && e.source.transparent
+  const faceable = entries.filter(e => !mergedSurfaces.has(e.source) && !['canopy', 'glass', 'glow', 'lamp'].includes(roleOf(e.source, e.mesh.name))
+    && ((e.source.side === T.DoubleSide && !e.source.transparent) || farInstanced(e) || farUncoated(e)))
   const facedTwins = new Map<T.Mesh, T.Material>()
   const faceForward = (on: boolean): void => {
     if (!faceable.length || current !== 0) return
@@ -1709,8 +1718,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       if (!on) { const plain = tiers[0]?.get(e.mesh); if (plain) e.mesh.material = plain; continue }
       const twin = facedTwins.get(e.mesh)
       if (twin) { e.mesh.material = twin; continue }
-      const copy = e.source.clone()
-      copy.side = T.FrontSide
+      // A standard copy keeps every standard property of the physical part and leaves its coat.
+      const copy = farUncoated(e) ? new T.MeshStandardMaterial().copy(e.source) : e.source.clone()
+      if (copy.side === T.DoubleSide && !copy.transparent) copy.side = T.FrontSide
+      // Its sources had the one normal for both passes (oneProgramBothSides): a copy is given it too.
+      else oneProgramBothSides(copy)
       twinSources.set(copy, e.source)
       // A copy is a new material: the decorations' marks that the source carries are not its own.
       delete copy.userData.nightReadable; delete copy.userData.lavaGlow

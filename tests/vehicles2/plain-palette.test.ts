@@ -148,3 +148,43 @@ it('draws a body of up to sixteen surfaces (Omega\'s has fourteen) with the one 
     expect(Math.max(...Array.from(omegaLike.merged.geometry.getAttribute('surfaceId').array as ArrayLike<number>))).toBe(13)
   } finally { small.dispose(); omegaLike.dispose(); over.dispose() }
 })
+
+it('gives a far vehicle\'s instanced parts the palette and its coated glass the plain glass shader, and leaves them near', () => {
+  // Omega's wheels and the Cyber's spinning parts are instanced; the Cyber's glass is clear-coated,
+  // Omega's is not. Far away both glasses draw one shader and the wheels the body's palette.
+  params.set(vehicleShading.def.id, 0)
+  const { owner: vehicle, at } = owner(), root = new T.Group(), body = new T.Group()
+  body.add(new T.Mesh(new T.BoxGeometry(), setRole(new T.MeshStandardMaterial({ color: 0x3355aa }), 'paint')), new T.Mesh(new T.BoxGeometry(), setRole(new T.MeshStandardMaterial({ color: 0x222222 }), 'trim')))
+  mergeStatic(body)
+  const wheelSource = setRole(new T.MeshStandardMaterial({ color: 0x909090, roughness: .3, metalness: .9 }), 'chrome')
+  const wheels = new T.InstancedMesh(new T.BoxGeometry(), wheelSource, 4)
+  const coated = setRole(new T.MeshPhysicalMaterial({ color: 0x030508, roughness: .04, metalness: .16, clearcoat: 1, clearcoatRoughness: .02, ior: 1.52, transparent: true, opacity: .88, depthWrite: false, side: T.DoubleSide }), 'trim')
+  const plainGlass = setRole(new T.MeshStandardMaterial({ color: 0x030508, roughness: .04, metalness: .16, transparent: true, opacity: .86, depthWrite: false, side: T.DoubleSide }), 'trim')
+  coated.userData.glass = plainGlass.userData.glass = true
+  const cyberGlass = new T.Mesh(new T.BoxGeometry(), coated), omegaGlass = new T.Mesh(new T.BoxGeometry(), plainGlass)
+  root.add(body, wheels, cyberGlass, omegaGlass); vehicle.add(root)
+  const dispose = applySharedPlainShowroom(root)
+  try {
+    at(5, true)
+    const nearWheels = wheels.material as T.Material, nearGlass = cyberGlass.material as T.Material
+    expect(nearWheels.userData.paletteDrawn).toBeUndefined()
+    expect(nearGlass).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
+    at(200, true)
+    const merged = body.getObjectByName('Merged static surfaces') as Drawn
+    const fragment = (mesh: T.Mesh) => { const all = wgsl(mesh); return all.slice(all.indexOf('@fragment')).replace(/node(Uniform|Const|Var)\d+/g, 'node$1') }
+    // The wheels: the body's palette, reading the wheels' own paint.
+    const farWheels = wheels.material as unknown as T.MeshStandardNodeMaterial
+    expect(farWheels.userData.paletteDrawn).toBe(true)
+    expect(farWheels.color).toBe(wheelSource.color)
+    expect(fragment(wheels)).toBe(fragment(merged))
+    // The coated glass: a standard material, no coat, the same shader as the uncoated glass.
+    const farGlass = cyberGlass.material as unknown as T.MeshStandardNodeMaterial
+    expect(farGlass).not.toBeInstanceOf(T.MeshPhysicalNodeMaterial)
+    expect(farGlass.transparent).toBe(true); expect(farGlass.side).toBe(T.DoubleSide); expect(farGlass.opacity).toBe(.88)
+    expect(farGlass.color.getHex()).toBe(coated.color.getHex())
+    expect(wgsl(cyberGlass)).toBe(wgsl(omegaGlass))
+    // Near again: the parts' own materials, as they were.
+    at(5, true)
+    expect(wheels.material).toBe(nearWheels); expect(cyberGlass.material).toBe(nearGlass)
+  } finally { dispose() }
+})
