@@ -50,14 +50,37 @@ export function funnelLength(charge: number, full = thunderChargeLength.value): 
   return full * (0.72 + 0.28 * Math.max(0, Math.min(1, charge)))
 }
 
-/**
- * The funnel's radius `u` of the way along (0 at the cockpit end, 1 at the tip), m, as the
+/** The funnel's radius `u` of the way along (0 at the cockpit end, 1 at the tip), m, as the
  * shader draws it. `eye` is 1 for the charging driver's own camera and 0 for anyone else's.
  * For the driver the tip stays `focusDegrees` off the line of sight; for others it closes.
  */
 export function funnelRadius(u: number, length: number, eye: number, focusDegrees = thunderChargeFocus.value): number {
   const tip = FUNNEL_TIP_RADIUS + (length * Math.tan(focusDegrees * Math.PI / 180) - FUNNEL_TIP_RADIUS) * eye
   return FUNNEL_NEAR_RADIUS + (tip - FUNNEL_NEAR_RADIUS) * Math.pow(Math.max(0, Math.min(1, u)), 0.85)
+}
+
+/** Inner and outer squared-radius edges of the local driver's clear aiming aperture (#512). */
+export const APERTURE_INNER_R2 = 0.18
+export const APERTURE_OUTER_R2 = 0.46
+
+/**
+ * Fragment attenuation for the plasma orb at squared quad radius `r2` (0 at crosshair centre, 1 at edge).
+ * For the local charger (`driverView = 1`, both 1st- and 3rd-person), the central core drops to 0 and a
+ * hollow aperture opens smoothly across `[0.18, 0.46]` so the aiming reticle stays unobstructed while the
+ * outer ring and filaments glow around it. Observers (`driverView = 0`) see the full glowing orb.
+ */
+export function chargeAperture(r2: number, driverView: number): { aperture: number; coreScale: number } {
+  const dv = Math.max(0, Math.min(1, driverView))
+  const coreScale = 1 - dv
+  if (dv <= 0.001) return { aperture: 1, coreScale }
+  let ring = 0
+  if (r2 > APERTURE_INNER_R2) {
+    if (r2 < APERTURE_OUTER_R2) {
+      const t = (r2 - APERTURE_INNER_R2) / (APERTURE_OUTER_R2 - APERTURE_INNER_R2)
+      ring = t * t * (3 - 2 * t)
+    } else ring = 1
+  }
+  return { aperture: 1 + (ring - 1) * dv, coreScale }
 }
 
 /** Distance ahead of the cockpit `u` of the way along the funnel, m. */
@@ -81,7 +104,7 @@ export class ChargeSlot {
   private last = -1
   active = false
 
-  constructor(private readonly field: ChargeField, readonly index: number) {}
+  constructor(private readonly field: ChargeField, readonly index: number, readonly local = false) {}
 
   /**
    * Draw the charge leaving `origin` (the cockpit) along `aim` at `charge` (0 to 1) at game
@@ -98,6 +121,7 @@ export class ChargeSlot {
     this.flow = (this.flow + dt * thunderChargeRush.value * (0.3 + 0.7 * c)) % 4096
     const invLen = 1 / length
     this.field.write(this.index, origin, aim.x * invLen, aim.y * invLen, aim.z * invLen, c, this.flow)
+    if (this.local) this.field.setLocalSlot(this.index)
     const wasActive = this.active
     this.active = true
     this.field.touch(time, !wasActive)
@@ -106,6 +130,7 @@ export class ChargeSlot {
   clear(): void {
     const was = this.active
     if (was) this.field.write(this.index, ZERO_ORIGIN, 0, 0, -1, -1, 0)
+    if (this.local) this.field.clearLocalSlot(this.index)
     this.active = false
     this.last = -1
     if (was) this.field.sync()
@@ -131,6 +156,8 @@ export class ChargeField {
   private readonly glow = uniform(1)
   private readonly reach = uniform(thunderChargeLength.value)
   private readonly focusTan = uniform(0.1)
+  /** Active slot index belonging to the local player (-1 when none), so 3rd-person gets the clear aperture too (#512). */
+  readonly localSlot = uniform(-1)
   private lastFocusDeg = Number.NaN
   private lastTouchTime = Number.NaN
   private readonly slots: (ChargeSlot | null)[] = Array(CHARGE_SLOTS).fill(null)
@@ -177,16 +204,22 @@ export class ChargeField {
     const moteLimit = this.detail.mul(charge.mul(0.48).add(0.52))
     const shown: N = where.w.greaterThanEqual(0).and(isOrb.or(isTip).or(rank.lessThan(moteLimit))).toVar()
     // Guard camera distance sqrt + invHermite behind active slots and squared EYE_FAR bound.
+    // The local player's own charging slot always gets driverView = 1 (1st- and 3rd-person, #512).
+    const isLocalSlot: N = slot.equal(this.localSlot.toInt())
     const eye: N = Fn(() => {
       const e = float(0).toVar()
       If(shown, () => {
-        const d = cameraPosition.sub(origin).toVar()
-        const d2 = d.dot(d).toVar()
-        If(d2.lessThan(EYE_FAR * EYE_FAR), () => {
-          If(d2.greaterThan(EYE_NEAR * EYE_NEAR), () => {
-            e.assign(invHermite(d2.sqrt(), EYE_FAR, 1 / (EYE_FAR - EYE_NEAR)))
-          }).Else(() => {
-            e.assign(1)
+        If(isLocalSlot, () => {
+          e.assign(1)
+        }).Else(() => {
+          const d = cameraPosition.sub(origin).toVar()
+          const d2 = d.dot(d).toVar()
+          If(d2.lessThan(EYE_FAR * EYE_FAR), () => {
+            If(d2.greaterThan(EYE_NEAR * EYE_NEAR), () => {
+              e.assign(invHermite(d2.sqrt(), EYE_FAR, 1 / (EYE_FAR - EYE_NEAR)))
+            }).Else(() => {
+              e.assign(1)
+            })
           })
         })
       })
@@ -290,15 +323,23 @@ export class ChargeField {
                 If(eddyArg.greaterThan(-12), () => { wisps.addAssign(exp(eddyArg).mul(0.6)) })
                 const shell = r2.mul(10).mul(exp(r2.mul(-6.4)))
                 const gas = red.mul(halo.mul(0.48)).add(vec3(1.38, 0.14, 0.075).mul(shell))
-                const core = warm.mul(body.mul(body).mul(1.3))
-                // At the driver's eye, leave the scene visible through the centre; skip Hermite in 3rd-person (meta.z == 0).
-                const transmission = float(1).toVar()
-                If(meta.z.greaterThan(0.001), () => {
-                  const centreH = float(1).toVar()
-                  If(r2.lessThan(0.19), () => { centreH.assign(hermite(r2, 0, 1 / 0.19)) })
-                  transmission.assign(mix(float(1), centreH.mul(0.53).add(0.23), meta.z))
+                const driverView = meta.z
+                const core = warm.mul(body.mul(body).mul(1.3).mul(float(1).sub(driverView)))
+                // For the local charger (1st- or 3rd-person), carve a true hollow centre aperture over
+                // the aiming reticle while keeping the outer plasma ring and filaments glowing (#512).
+                const aperture = float(1).toVar()
+                If(driverView.greaterThan(0.001), () => {
+                  const ring = float(0).toVar()
+                  If(r2.greaterThan(APERTURE_INNER_R2), () => {
+                    If(r2.lessThan(APERTURE_OUTER_R2), () => {
+                      ring.assign(hermite(r2, APERTURE_INNER_R2, 1 / (APERTURE_OUTER_R2 - APERTURE_INNER_R2)))
+                    }).Else(() => {
+                      ring.assign(1)
+                    })
+                  })
+                  aperture.assign(mix(float(1), ring, driverView))
                 })
-                out.assign(vec4(gas.add(warm.mul(wisps).mul(halo)).add(core).mul(transmission), weight))
+                out.assign(vec4(gas.add(warm.mul(wisps).mul(halo)).add(core).mul(aperture), weight))
               }).Else(() => {
                 const core = body.mul(body)
                 out.assign(vec4(red.mul(halo.mul(0.42)).add(mix(red, warm, meta.w.mul(0.65)).mul(body)).add(warm.mul(core)), weight))
@@ -341,13 +382,24 @@ export class ChargeField {
   }
 
   /** A slot for one vehicle's charge, or null when every slot is taken. */
-  claim(): ChargeSlot | null {
+  claim(local = false): ChargeSlot | null {
     const index = this.slots.indexOf(null)
     if (index < 0) return null
-    return this.slots[index] = new ChargeSlot(this, index)
+    const slot = this.slots[index] = new ChargeSlot(this, index, local)
+    if (local) this.localSlot.value = index
+    return slot
+  }
+
+  setLocalSlot(index: number): void {
+    this.localSlot.value = index
+  }
+
+  clearLocalSlot(index: number): void {
+    if (this.localSlot.value === index) this.localSlot.value = -1
   }
 
   free(slot: ChargeSlot): void {
+    if (slot.local) this.clearLocalSlot(slot.index)
     if (this.slots[slot.index] === slot) this.slots[slot.index] = null
     this.sync()
   }

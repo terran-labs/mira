@@ -6,9 +6,10 @@ import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
 import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
 import { tyreMarkStrength } from '../../src/vehicles/effects/markParams'
 import { tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
+import { shaderScopeErrors } from '../lib/shaderScope'
 
-it.each([['WGSL', T.WGSLNodeBuilder], ['GLSL', T.GLSLNodeBuilder]] as const)(
-  '%s discards faded marks before writing colour or velocity on either water pass', (_, Builder) => {
+it.each([['WGSL', 'wgsl', T.WGSLNodeBuilder], ['GLSL', 'glsl', T.GLSLNodeBuilder]] as const)(
+  '%s discards faded marks before writing colour or velocity on either water pass', (_, lang, Builder) => {
     const batch = new RibbonBatch(4, tyreMarkAlpha)
     const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
     // Generate the actual shaders without a device or a cache of GPU bind groups.
@@ -30,58 +31,61 @@ it.each([['WGSL', T.WGSLNodeBuilder], ['GLSL', T.GLSLNodeBuilder]] as const)(
           builder.camera = new T.PerspectiveCamera()
           builder.scene = new T.Scene()
           builder.build()
+          expect(shaderScopeErrors(builder.vertexShader, builder.fragmentShader, lang)).toEqual([])
           const shader = builder.fragmentShader
           const kill = shader.indexOf('discard;')
           expect(kill).toBeGreaterThan(0)
           const writes = shader.slice(kill)
-          expect(writes).toMatch(/DiffuseColor\s*=\s*vec4(?:<f32>)?\(\s*0\.0, 0\.0, 0\.0,/)
+          // The share of light taken from each channel, alpha one (out = dst x (1 - src), RibbonBatch).
+          expect(writes).toMatch(/DiffuseColor\s*=\s*vec4(?:<f32>)?\([^;]*,\s*1\.0\s*\)/)
           expect(shader.slice(0, kill)).toContain('v_positionWorld.y') // unbent water depth
-          if (velocity) {
-            expect(builder.vertexShader).toContain('vVelCur')
-            expect(writes).toMatch(/\bm1\s*=\s*vec4(?:<f32>)?\([^;]*, 1\.0 \)/)
-          }
+          // Where the pass writes velocity, the mark writes zero, which the blend turns into the
+          // ground's own velocity (dst x (1 - 0)).
+          if (velocity) expect(writes).toMatch(/\bm1\s*=\s*vec4(?:<f32>)?\(\s*0\.0,\s*0\.0,\s*0\.0,\s*1\.0\s*\)/)
         }
       }
     } finally { target.dispose(); batch.dispose() }
   },
 )
 
-function factor(id: T.BlendingSrcFactor | T.BlendingDstFactor | null, alpha: number): number {
+/** A blend factor for one channel: `src` the shader's output channel, `alpha` its alpha. */
+function factor(id: T.BlendingSrcFactor | T.BlendingDstFactor | null, src: number, alpha: number): number {
   switch (id) {
     case T.ZeroFactor: return 0
     case T.OneFactor: return 1
     case T.SrcAlphaFactor: return alpha
     case T.OneMinusSrcAlphaFactor: return 1 - alpha
+    case T.SrcColorFactor: return src
+    case T.OneMinusSrcColorFactor: return 1 - src
     default: throw new Error('Unexpected tyre mark blend factor ' + id)
   }
 }
 
 it.each(LEVELS.map((tier, index) => [tier.name, index as QualityLevel] as const))(
-  '%s cannot brighten a coloured target or change its composited alpha', (_, level) => {
+  '%s cannot brighten a coloured target, change its composited alpha or disturb velocity', (_, level) => {
     const batch = new RibbonBatch(1, tyreMarkAlpha)
     try {
       const strength = Number(presetCell(tyreMarkStrength.def.id, level) ?? tyreMarkStrength.def.default)
       for (const { material: m } of [batch.mesh, batch.beyond]) {
         expect(m.blending).toBe(T.CustomBlending)
-        expect([m.blendEquation, m.blendSrc, m.blendDst]).toEqual([T.AddEquation, T.SrcAlphaFactor, T.OneMinusSrcAlphaFactor])
         expect([m.blendEquationAlpha, m.blendSrcAlpha, m.blendDstAlpha]).toEqual([T.AddEquation, T.ZeroFactor, T.OneFactor])
         expect([m.fog, m.toneMapped, m.depthWrite]).toEqual([false, false, false])
-        // In MRT compatibility mode even velocity uses the material blend, with source alpha one.
-        for (const motion of [-.4, .25]) {
-          expect(motion * factor(m.blendSrc, 1) + .1 * factor(m.blendDst, 1)).toBe(motion)
-        }
-        // Evaluate the actual factors with the compiled black source on dark, bright and HDR pixels.
+        const blend = (src: number, a: number, dst: number) => src * factor(m.blendSrc, src, a) + dst * factor(m.blendDst, src, a)
+        // Where velocity shares the material blend, the mark's zero leaves the ground's velocity.
+        for (const motion of [-.4, .1, .25]) expect(blend(0, 1, motion)).toBe(motion)
+        // Every channel's share taken, on dark, bright and HDR pixels: never brighter, alpha kept.
         for (const exposure of [.1, 1, 8]) for (const alpha of [0, .35, 1]) {
           const ground = [.04, .3, 1.5].map(channel => channel * exposure * alpha)
-          for (const coverage of [0, .0009, .0011, .25, .85]) {
-            const a = Math.min(1, strength * coverage)
-            const outAlpha = a * factor(m.blendSrcAlpha, a) + alpha * factor(m.blendDstAlpha, a)
+          for (const coverage of [0, .0009, .0011, .25, .85]) for (const cast of [1, .9, .6]) {
+            const take = Math.min(1, strength * coverage) * cast
+            const outAlpha = 1 * factor(m.blendSrcAlpha, take, 1) + alpha * factor(m.blendDstAlpha, take, 1)
             expect(outAlpha).toBe(alpha)
             for (const dst of ground) {
-              const rgb = a <= .001 ? dst : 0 * factor(m.blendSrc, a) + dst * factor(m.blendDst, a)
-              // Premultiplied composite over a bright background.
+              const rgb = take <= .001 ? dst : blend(take, 1, dst)
               expect(rgb + 1 - outAlpha).toBeLessThanOrEqual(dst + 1 - alpha)
-              if (a > .001 && dst > 0) expect(rgb).toBeLessThan(dst)
+              if (take > .001 && dst > 0) expect(rgb).toBeLessThan(dst)
+              // As shipped, an even shade: the same as the old dst x (1 - coverage).
+              if (cast === 1) expect(rgb).toBeCloseTo(take <= .001 ? dst : dst * (1 - take), 12)
             }
           }
         }

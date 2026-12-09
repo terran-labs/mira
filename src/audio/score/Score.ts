@@ -49,10 +49,10 @@ export const scoreReverb = tune('reverb', 'Hall size', 0.9, 0, 1.5)
  * strings). In the lobby the plucked string, the bell and the telemetry beeps give way to glass
  * tones that swell in slowly, and the shimmer and the hall come forward.
  */
-export const lobbyGlass = tune('lobbyGlass', 'Lobby: glass tones', 1, 0, 2, 0.01, 'Lobby music')
-export const lobbyShimmer = tune('lobbyShimmer', 'Lobby: high shimmer', 0.45, 0, 1, 0.01, 'Lobby music')
-export const lobbyHall = tune('lobbyHall', 'Lobby: hall send (times the hall size)', 1.35, 0.5, 2, 0.01, 'Lobby music')
-export const lobbyPad = tune('lobbyPad', 'Lobby: pads and drone', 1, 0, 1.5, 0.01, 'Lobby music')
+export const lobbyGlass = tune('lobbyGlass', 'Lobby: glass tones', 1.25, 0, 2, 0.01, 'Lobby music')
+export const lobbyShimmer = tune('lobbyShimmer', 'Lobby: high shimmer', 0.65, 0, 1, 0.01, 'Lobby music')
+export const lobbyHall = tune('lobbyHall', 'Lobby: hall send (times the hall size)', 1.6, 0.5, 2, 0.01, 'Lobby music')
+export const lobbyPad = tune('lobbyPad', 'Lobby: pads and drone', 1.15, 0, 1.5, 0.01, 'Lobby music')
 /** The plucked string, the bell and the telemetry beeps in the lobby: 0 since 17 November 2026. */
 export const lobbyPluck = tune('lobbyPluck', 'Lobby: plucked string, bell and beeps (the old lobby)', 0, 0, 1, 0.01, 'Lobby music')
 /**

@@ -393,10 +393,11 @@ export class Composer {
         const base = fold(degPitch, 48) - degPitch
         out.pluck = { midi: this.pitch(degree + ARP_TONES[line[s]]) + base, velocity: s === 0 ? 0.7 : 0.45, steps: 16 }
       }
-      // A high glass tone swells in on each chord's fifth, and on every second chord a softer
-      // third answers it. From the position, not the random stream, so play's music is unchanged.
+      // A high glass tone swells in on each chord's fifth, with a softer answering tone mid-chord.
+      // Driven from the position, not the random stream, so play's music is unchanged.
       if (inChord === 0) out.glass = { midi: fold(this.pitch(degree + 4), 74), velocity: 0.55, steps: STEPS_PER_CHORD }
       else if (inChord === 20 && suspended) out.glass = { midi: fold(this.pitch(degree + 2), 79), velocity: 0.4, steps: STEPS_PER_CHORD }
+      else if (inChord === 16 && !suspended) out.glass = { midi: fold(this.pitch(degree), 76), velocity: 0.34, steps: STEPS_PER_CHORD }
     }
     if (pos === 0 && (role === 'release' || role === 'still')) out.bell = { midi: fold(this.pitch(0), 48), velocity: role === 'release' ? 1 : 0.45, steps: 32 }
 

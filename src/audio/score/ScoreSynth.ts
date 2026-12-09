@@ -630,7 +630,8 @@ export class ScoreSynth {
     this.glide(16, this.weatherBus.gain, 0.5 * trim.weather, now)
     this.climb(arc, now)
     const organTarget = unit(Math.max(arc.release, level.choir * 0.5)) * 0.5 * trim.organ * carried2
-    const haloTarget = unit(arc.tension * 0.7 + level.choir * 0.4) * 0.12 * trim.pad
+    const haloBase = unit(arc.tension * 0.7 + level.choir * 0.4) * 0.12 * trim.pad
+    const haloTarget = lobby ? Math.max(haloBase, 0.055 * lobby.pad * trim.pad) : haloBase
     const arpTarget = level.arp * 0.6 * trim.sequencer
     const bassTarget = level.bass * 0.5 * trim.bass
     this.organPlug.step(organTarget, now)
@@ -663,7 +664,7 @@ export class ScoreSynth {
     // The algorithmic hall can do what a recorded impulse cannot: its tail lengthens at a release and under water.
     if (this.hall) {
       const pDecay = this.hallDecay ??= this.hall.parameters.get('decay')
-      if (pDecay) this.glide(31, pDecay, (this.lite ? 4 : 5.5) * (1 + 0.6 * arc.release + 0.5 * dUnit), now, 0.5, 1e-3)
+      if (pDecay) this.glide(31, pDecay, (this.lite ? 4 : 5.5) * (1 + 0.6 * arc.release + 0.5 * dUnit + (lobby ? 0.35 : 0)), now, 0.5, 1e-3)
     }
     if (this.braamUntil >= 0 && now > this.braamUntil) { this.braamVca.disconnect(); this.braamUntil = -1 }
     this.drumPlug.step(now); this.drumVerbPlug.step(now)

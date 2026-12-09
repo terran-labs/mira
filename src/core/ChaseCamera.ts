@@ -386,14 +386,14 @@ export class ChaseCamera implements System {
         params.set(camMode.def.id, nextMode); event.preventDefault()
         if (this.director.active) this.yieldDirector(nextMode !== 1)
       }
-      if (event.code === 'KeyZ') { this.scopeHeld = true; if (this.director.active) this.yieldDirector(false) }
+      if (event.code === 'KeyF' && !event.ctrlKey && !event.metaKey && !event.altKey) { this.scopeHeld = true; if (this.director.active) this.yieldDirector(false) }
       if (event.code === 'Equal' || event.code === 'Minus') {
         if (this.director.active) this.yieldDirector(true)
         params.set(camDistance.def.id, camDistance.value + (event.code === 'Minus' ? 1 : -1) * 2 * camZoomSpeed.value)
       }
       if (Math.round(camMode.value) === 4 && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(event.code)) { event.stopImmediatePropagation(); event.preventDefault() }
     }) as EventListener, { capture: true })
-    listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyZ') this.scopeHeld = false }) as EventListener)
+    listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyF') this.scopeHeld = false }) as EventListener)
     listen(window, 'blur', () => { this.keys.clear(); this.scopeHeld = false; this.dragging = false })
     listen(game.canvas, 'pointerdown', ((event: PointerEvent) => {
       if (event.button === 2) {
@@ -787,6 +787,7 @@ export class ChaseCamera implements System {
     else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
     this.previousTarget = target; this.previousPosition.copy(target.position)
     const speed = this.velocity.length(), mode = Math.round(camMode.value), first = mode === 1 || this.scopeHeld
+    camera.userData.firstPerson = first
     const subLava = Boolean(vehicle?.subLavaCamera)
     // A vehicle leaving the water (or lava for Omega, #477): how much of a breach it is in, for the pitch and the lens below.
     let breach = 0
@@ -974,7 +975,20 @@ export class ChaseCamera implements System {
       else if (this.lift !== wanted) this.lift = THREE.MathUtils.lerp(this.lift, wanted, ease(dt, wanted > this.lift ? 12 : 1.5))
       this.desired.y += this.lift
     }
-    camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 || first ? 0 : from, this.constrained, subLava))
+    if (first) {
+      // Cockpit/Ride stays locked to the driver's seat at and above the ground (including across
+      // waterlines and wave crests, #507), without terrain-clearance or liquid-surface push-off.
+      // Only a genuinely underground target clamps back above the terrain surface.
+      const ground = this.terrain.viewHeightAt
+        ? this.terrain.viewHeightAt(this.desired.x, this.desired.z, this.desired.y)
+        : this.terrain.heightAt(this.desired.x, this.desired.z)
+      camera.position.copy(this.desired)
+      if (Number.isFinite(ground) && camera.position.y < ground) {
+        camera.position.y = ground + Math.min(0.5, clearance)
+      }
+    } else {
+      camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 ? 0 : from, this.constrained, subLava))
+    }
     if (mode !== 4 && !first) {
       // If the arm still has to shorten (a cliff face behind the car), pull in quickly and
       // let out slowly, so the distance never snaps and never flutters.

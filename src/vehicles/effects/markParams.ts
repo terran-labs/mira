@@ -42,6 +42,25 @@ export const tyreMarkShoulder = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
+/**
+ * Pressed snow ruts (issue 511), in preview: on snow a tyre leaves a clear rut a little darker
+ * and bluer than the fresh snow, its tread unbroken along it, an undarkened rim of pushed-up
+ * snow either side and a thin shade under the wall at a low sun. 0 the snow mark as shipped.
+ */
+export const tyreMarkPressedSnow = defineParam({
+  id: 'gfx.tyreMarks.pressedSnow', label: 'Pressed snow ruts (preview)', group: 'Graphics', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Darkening of the thin shade a rut's sunward wall casts across its floor at a low sun, for
+ * marks that tint (treads.ts `tint`). Fades out as the sun climbs past about 40 degrees.
+ */
+export const tyreMarkWallShade = defineParam({
+  id: 'gfx.tyreMarks.wallShade', label: 'Tyre rut wall shade at a low sun', group: 'Graphics', scope: 'client',
+  default: 0.14, min: 0, max: 0.5, step: 0.01,
+})
+
 /** Multiplies how often a submerged wheel raises a silt cloud from a soft bed (treads.ts SILT). 0 raises none. */
 export const seabedSilt = defineParam({
   id: 'gfx.tyreMarks.silt', label: 'Underwater wheel silt', group: 'Graphics', scope: 'client',

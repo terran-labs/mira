@@ -38,6 +38,7 @@ import { heatOwner } from './lavaGlow'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 
@@ -1450,6 +1451,25 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   for (const e of entries) { const paint = { sources: mergedSurfaces.get(e.source) ?? [e.source], accent, look }; setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint) }
   // The plain set draws the sources themselves: see-through double-sided ones get one shader for both passes too.
   for (const e of entries) oneProgramBothSides(e.source)
+  // Canopies, glass, glows and other see-through parts drawn on their own are split at the sea's
+  // surface per pixel (issue 507): a clone that wears the part's material draws the half beyond the
+  // water before it, the part itself the camera's half after it, so a canopy half under water no
+  // longer flips whole between its crisp and its refracted look. Clear of the water the clone is
+  // culled. Each tier's material for such a part gets the half weight as it is built (weighWaterHalf).
+  const splitParts = new Set<T.Mesh>()
+  const detachHalves: (() => void)[] = []
+  for (const e of entries) {
+    if (mergedSurfaces.has(e.source)) continue
+    const role = roleOf(e.source, e.mesh.name)
+    if (!e.source.transparent && role !== 'canopy' && role !== 'glass' && role !== 'glow') continue
+    const g = e.mesh.geometry
+    if (!g.boundingSphere) g.computeBoundingSphere()
+    const bs = g.boundingSphere
+    e.mesh.updateWorldMatrix(true, false)
+    const reach = bs ? (bs.center.length() + bs.radius) * e.mesh.matrixWorld.getMaxScaleOnAxis() : 6
+    splitParts.add(e.mesh)
+    detachHalves.push(attachFollowingWaterHalf(e.mesh, reach))
+  }
   // Read before anything is decorated: tier 0 decoration wraps these nodes in place.
   const authored = new Map<T.Material, N | null>()
   for (const e of entries) authored.set(e.source, (e.source as unknown as T.MeshStandardNodeMaterial).emissiveNode ?? null)
@@ -1509,6 +1529,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
             variant = tier === 0
               ? plainPacked(e.source, sources, stator)
               : build(sources, Boolean(packed), program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator)
+            // Split at the waterline per pixel (issue 507): before it is first drawn or warmed.
+            if (splitParts.has(e.mesh)) weighWaterHalf(variant)
             // Only initialize new showroom materials. Parked users must preserve a live sky binding.
             if (tier > 0) (variant as Standard).envMap = sky
             if (key === null) showroomShare.unshared++
@@ -1663,6 +1685,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           tint.name = `${e.source.name || 'canopy'} plain force field`
           tint.color = accent ?? e.source.color
           tint.forceSinglePass = true
+          // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.
+          if (splitParts.has(e.mesh)) weighWaterHalf(tint)
           canopy = tint; plainCanopies.set(e.mesh, canopy); built.add(canopy)
         }
         e.mesh.material = canopy
@@ -1813,10 +1837,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   })
   // A first build that fails leaves nothing behind: no detail callback or settings listener for a
   // vehicle whose caller never got the disposer (use() has already given back what it took).
-  try { refresh() } catch (error) { detach(); unsubscribe(); throw error }
+  try { refresh() } catch (error) { for (const detachHalf of detachHalves) detachHalf(); detach(); unsubscribe(); throw error }
   coveredShading.set(root, useCoveredVariant)
   climbSets.set(root, climbStandIns)
   return () => {
+    for (const detachHalf of detachHalves) detachHalf()
     for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
     climbSets.delete(root); releaseClimbKept(climbKept); climbKept = []

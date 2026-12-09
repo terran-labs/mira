@@ -17,11 +17,11 @@
  * add to one at every fragment, so drawing both is drawing the thing once.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, mix, renderGroup, select, sin, uniform, vec2 } from 'three/tsl'
+import { Fn, If, abs, float, mix, output, positionWorld, renderGroup, select, sin, uniform, vec2, vec4 } from 'three/tsl'
 import { liquidWaves, type LiquidBody } from './liquidWaves'
 import { SEA_COMPONENTS } from './seaWaves'
 import { cameraInWaterNode } from './daylight'
-import { orderFor } from './acrossSurface'
+import { BELOW_WATER_SHIFT, orderFor } from './acrossSurface'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -375,4 +375,76 @@ export function beyondSurface(y: number, surface: number, cameraBelow: number): 
   const u = Math.min(1, Math.max(0, (SIDE_BAND - (y - surface)) / (2 * SIDE_BAND)))
   const below = u * u * (3 - 2 * u)
   return below + (1 - 2 * below) * cameraBelow
+}
+
+/**
+ * Materials whose output carries the near or far half weight (`weighWaterHalf`): drawn once by a
+ * mesh and once by its beyond-water clone, they add up to the thing drawn once.
+ */
+const weighedMaterials = new WeakSet<THREE.Material>()
+/** True when `material` was given the per-pixel half weight by `weighWaterHalf`. */
+export const isWaterHalfMaterial = (material: THREE.Material | THREE.Material[] | null | undefined): boolean =>
+  !!material && !Array.isArray(material) && weighedMaterials.has(material)
+
+/**
+ * Give a see-through node material the per-pixel water half weight (issue 507), wrapping its final
+ * output, so the mesh wearing it and a clone of it attached with `attachFollowingWaterHalf` each draw
+ * their own side of the sea's surface, split per fragment instead of the whole mesh flipping at once.
+ * How the weight applies follows the blend: additive scales the light; premultiplied (One,
+ * OneMinusSrcAlpha) scales light and cover together, so the halves add up exactly; ordinary alpha
+ * scales the cover. Call once, when the material is built, before it is first drawn or warmed: the
+ * near and far halves then share this one material and its one pipeline.
+ */
+export function weighWaterHalf<M extends THREE.Material>(material: M): M {
+  const m = material as unknown as { isNodeMaterial?: boolean; outputNode: N | null }
+  if (!m.isNodeMaterial || !material.transparent || weighedMaterials.has(material)) return material
+  const additive = material.blending === THREE.AdditiveBlending
+  const premultiplied = material.blending === THREE.CustomBlending && material.blendSrc === THREE.OneFactor
+  const base: N = m.outputNode ?? output
+  const weight = waterHalfWeight(positionWorld, 'auto')
+  m.outputNode = Fn(() => {
+    const colour = vec4(base).toVar()
+    const w = float(weight).toVar()
+    if (additive) return vec4(colour.rgb.mul(w), colour.a)
+    if (premultiplied) return colour.mul(w)
+    return vec4(colour.rgb, colour.a.mul(w))
+  })()
+  weighedMaterials.add(material)
+  return material
+}
+
+/**
+ * A beyond-water clone for a mesh whose material changes over its life (a vehicle part the showroom
+ * re-dresses at every shading tier, issue 507). The clone's material is the parent's, read live, so
+ * it can never fall out of step with a tier change and shares the parent's pipeline. The split
+ * applies only while the parent wears a material with the half weight (`weighWaterHalf`): otherwise
+ * the clone draws nothing and the parent is sorted across the water as a whole, as before.
+ * Clear of the water on the camera's side the clone is culled by `boundsRadius` (syncWaterHalves).
+ */
+export function attachFollowingWaterHalf(parent: THREE.Mesh, boundsRadius: number): () => void {
+  const beyond = new THREE.Mesh(parent.geometry, parent.material)
+  Object.defineProperty(beyond, 'material', { get: () => parent.material, set: () => {}, configurable: true })
+  const detach = attachWaterHalf(parent, beyond, parent.renderOrder, boundsRadius)
+  let shown = beyond.visible
+  Object.defineProperty(beyond, 'visible', {
+    get: () => shown && weighedMaterials.has(parent.material as THREE.Material),
+    set: (v: boolean) => { shown = v },
+    configurable: true,
+  })
+  // While split, the part keeps its own order: if the whole-mesh sort had moved it behind the
+  // water before its material was weighted (a tier change mid crossing), it is moved back here.
+  const base = parent.renderOrder
+  Object.defineProperty(parent.userData, 'splitAcrossWater', {
+    get: () => {
+      const split = weighedMaterials.has(parent.material as THREE.Material)
+      if (split && parent.renderOrder === base - BELOW_WATER_SHIFT) parent.renderOrder = base
+      return split
+    },
+    set: () => {},
+    configurable: true, enumerable: true,
+  })
+  return () => {
+    detach()
+    delete parent.userData.splitAcrossWater
+  }
 }

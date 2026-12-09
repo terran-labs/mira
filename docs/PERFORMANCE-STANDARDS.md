@@ -146,6 +146,8 @@ Resonant orbits (`lobby.resonantOrbits`, issue #421, 8 December 2026; Trojan sph
 
 Orbital stars (issue #437, 8 December 2026) use the sky dome's existing draw. The shader generates the star colours, the Milky Way and its dust rift without reading a texture. Bright daytime ground skips the starfield. On dark sky pixels, only directions near the galactic plane need the detailed band noise, and only clear views in the band need the finest stars. Bright stars have a narrow halo drawn on the dome; the post bloom pass excludes open sky by depth. Set `sky.orbitalStars` to zero to select the shipped starfield.
 
+The organic Milky Way (`sky.milkyWayLook`, beta preview, issue #510, 9 December 2026; `organicBand` in `src/world/sky/galacticSky.ts`) adds no draw, pass, texture or render target, and its settings are uniforms: switching it or dragging a slider builds nothing, because both bands are in the one sky shader behind a uniform branch. Where the band is drawn (within 30 degrees of the galactic plane, on sky pixels that already run the band) it takes 10 lattice noise lookups in place of the shipped band's 3, plus a few exponentials and smoothsteps. Its frame cost has not been measured. The airless shadow floor (`light.airlessFloor`, same issue) is a few multiplies on the CPU each frame into the hemisphere light's existing colours: no shader change.
+
 The sky material opts out of screen-space ambient occlusion. Otherwise Three r187 binds the occlusion map as a fifth texture in the colour-and-velocity pass, even though sky radiance never uses it. Both the AO and global illumination paths must compile the dome with its four sky maps. Surface materials still use occlusion (`tests/sky/sky-lighting-context.test.ts`).
 
 Atmospheric optics (issue #441, 8 December 2026; graduated to default 9 December 2026) use the existing dome draw and reflection capture. The client switch `sky.atmoOptics` defaults to 1. Twilight absorption, the anti-solar arch, lunar light and the ice halo use analytic functions of the viewing and lighting directions. They add no texture reads, samplers, render targets or passes. Frame cost on desktop and phone is unmeasured.
@@ -156,7 +158,7 @@ The surfacing effect draws its beads from Medium upward, using the waterline she
 duration of a breach. It samples the scene colour only where the renderer permits a mid-pass
 copy. Wakes and fissures share the existing underwater bubble pool (issue #354, 5 December 2026).
 
-Vehicle spray and splashes (`src/world/water/spraySim.ts`, `spray.ts`, `vehicleWaterFx.ts`; issue #498, 9 December 2026) are one instanced draw of droplets and one of foam, from a droplet pool of 384 at Minimal, 900 at Low and 1,800 from Medium up. Nothing is allocated per vehicle. Every source shares one throttle that holds demand to 85% of the pool, so a crowd of big tyres thins the spray rather than adding draws. A vehicle's entry splash takes the oldest droplets when the pool is full and adds at most 110 soft crown wisps, 70 thrown-sheet wisps and 40 mist puffs (sprites of about 0.3 to 1.6 m), never more than a quarter of the smallest pool. One tyre throws at most 12 drops a frame times its footprint. The fill cost of a truck's entry is transient, for about a second; it has not been measured.
+Vehicle spray and splashes (`src/world/water/spraySim.ts`, `spray.ts`, `vehicleWaterFx.ts`; issue #498, 9 December 2026) are one instanced draw of droplets and one of foam, from a droplet pool of 384 at Minimal, 900 at Low and 1,800 from Medium up. Nothing is allocated per vehicle. Every source shares one throttle that holds demand to 85% of the pool, so a crowd of big tyres thins the spray rather than adding draws. A vehicle's entry splash takes the oldest droplets when the pool is full and adds at most 110 soft crown wisps, 70 thrown-sheet wisps and 40 mist puffs (sprite radii of about 0.3 to 2.8 m), planned from the vehicle's mass, beam and speed by `entryShape`. A smaller pool takes proportionally fewer sprites, never lower or narrower ones, and never more than a quarter of the smallest pool. One tyre throws at most 12 drops a frame times its footprint. The fill cost of a truck's entry is transient, for about a second; it has not been measured.
 
 Underwater focus is enabled from High upward. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
@@ -353,6 +355,13 @@ every transparent mesh in the world takes part in the water surface draw order. 
 with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with
 `attachWaterHalf` (`src/world/water/sideOfSurface.ts`).
 `tests/water/underwater-fx-refraction.test.ts` blocks a release on this.
+
+See-through vehicle parts the showroom dresses on their own (canopies, glass, glows; issue #507,
+9 December 2026) are split this way with `attachFollowingWaterHalf`: the beyond-water half wears
+the part's own material, read live, so no second material or pipeline exists, and it is culled
+while the part and the camera are both clearly on one side of the sea. One more draw per part
+only near the water. Each fragment pays the half weight (the sea's swell, skipped outside its
+band). `tests/water/canopy-waterline.test.ts` holds this. Not measured on any device.
 
 Vehicle headlight fades and underwater range changes reuse the local spotlights and the
 shared cone, glare and ground-pool batches. Switching the lamps or crossing the surface

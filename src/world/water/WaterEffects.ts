@@ -474,9 +474,12 @@ export class WaterEffects implements System {
   private applyLens(dt:number,knownWaterSurface?:number){
     const {terrain}=this,p=this.game.camera.position
     // Roam mode moves the lens from its own last position, so the rule would trap it at
-    // the surface; the free camera crosses as the player flies it.
+    // the surface; Cockpit/Ride mode (1, or first-person scope) stays pinned to the driver's
+    // seat so wave crests never detach the eye above the roof or down into the floor (#507).
     let surface=-Infinity
-    if(waterUnderwater.value&&Math.round(camMode.value)!==4){
+    const mode=Math.round(camMode.value)
+    const firstPerson=mode===1||this.game.camera.userData.firstPerson===true
+    if(waterUnderwater.value&&mode!==4&&!firstPerson){
       surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
     }
     p.y=stepLens(this.lens,p.y,surface,dt)
