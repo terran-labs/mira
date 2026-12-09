@@ -357,6 +357,8 @@ export class CyberSkin implements BuggySkin {
       case 'CyberTonneau': return this.paint
       case 'CyberAlloy': return this.darkAlloy
       case 'CyberRotor': return this.rotor
+      // The mirrors' glass (cyber_build.py): bright polished metal, the nearest showroom surface to a mirror.
+      case 'CyberMirror': return this.rotor
       case 'CyberTyre': return this.tyre
       case 'CyberTrack': return this.track
       case 'CyberHeadLamp': return this.head

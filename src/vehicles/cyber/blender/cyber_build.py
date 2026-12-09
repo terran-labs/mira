@@ -1,26 +1,34 @@
-# The Cyber's body, built in Blender as closed solids and exported with no textures (issue 450).
+# The Cyber's body, built in Blender from its own measurements and exported with no textures (issue 450).
 #
-#   blender -b --python src/vehicles/cyber/blender/cyber_build.py -- --out <dir> [--render] [--config standard]
+#   blender -b --python src/vehicles/cyber/blender/cyber_build.py -- --out <dir> [--config standard] [--render]
+#           [--shots front34,rear34,...]
 #
-# The owner, 8 December 2026, after driving the first meshes: the body faced backwards, its surfaces were inside
-# out and stacked on each other, the roof and screen leaked, and it wore bull bars and lamps the truck does not
-# have. Those meshes were a downloaded model cut about, and an audit found every part of them to be loose
-# triangles. So this builds the truck from its measurements, and nothing is exported until an audit passes:
-# every solid closed, no edge shared by more than two faces, every surface facing out, the nose at the front.
+# The truck is a handful of planes, and this builds it from them. The hood and the windscreen are one plane from the
+# nose's top edge to the roof's peak; the deck is one plane from the peak to the tailgate's top edge; each upper flank
+# is one triangle between the peak, the nose's corner and the tail's corner, meeting the lower side along a straight
+# shoulder crease; the frunk's face is a shallow V with its corners cut back. The body above the wells is convex, so
+# it is made as the convex hull of those corners (named below), mirrored left to right, and then cut: the wells, the
+# glass, the cabin. Every plane is exact and the two sides are exact mirror images.
 #
-# Measurements (Tesla's owner's manual and site): 5,683 mm long, 2,032 mm wide without mirrors and 2,413 mm with
-# them out, 1,791 mm high, 3,635 mm wheelbase, 1,772 mm track.
+# Real truck (Tesla's owner's manual and site): 5,683 mm long, 2,032 mm wide without mirrors, 2,413 mm with them
+# out, 1,791 mm high, 3,635 mm wheelbase. The game's axles (Cyber.ts) are 3.70 m apart, and the body is laid out on
+# them: it comes out 5.645 m long, the tail's bumper 12 mm beyond that.
 #
-# Frame in Blender: +X right, +Y forward, +Z up, metres, the ground at z = 0. The exporter turns that into the
-# game's (+X right, +Y up, -Z forward) with no rotation left on any node: the nose is at -Z in the file itself.
+# Nothing is exported until an audit passes: every solid closed after a weld, no edge shared by more than two faces,
+# every surface facing out (positive volume), the head lamps at the nose and the tail lamps at the tail.
+#
+# Frame in Blender: +X right, +Y forward, +Z up, metres, the ground under the standard tyre at z = 0. The exporter
+# turns that into the game's (+X right, +Y up, -Z forward) with no rotation left on any node.
 #
 # Material slots are names the game maps to its own procedural shading (CyberSkin.ts mapGlbMaterial).
 import bpy, bmesh, math, sys, os
-from mathutils import Vector, Matrix
+from mathutils import Vector, Matrix, Euler
+from mathutils.bvhtree import BVHTree
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 def arg(name, default=None):
     return argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else default
+HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = arg('--out', '/tmp/mira450-cyber')
 CONFIG = arg('--config', 'standard')
 RENDER = '--render' in argv
@@ -37,13 +45,14 @@ def material(name, colour, rough=0.5, metal=0.0, emit=None, strength=0.0, alpha=
     return m
 MAT = {
     'CyberSteel': material('CyberSteel', (0.56, 0.58, 0.60), 0.30, 1.0),
-    'CyberGlass': material('CyberGlass', (0.010, 0.013, 0.016), 0.04, 0.0, None, 0.0, 0.62),
+    'CyberGlass': material('CyberGlass', (0.010, 0.013, 0.016), 0.04, 0.0, None, 0.0, 0.55),
     'CyberCladding': material('CyberCladding', (0.012, 0.012, 0.013), 0.80),
     'CyberLiner': material('CyberLiner', (0.008, 0.008, 0.009), 0.9),
-    'CyberTonneau': material('CyberTonneau', (0.50, 0.52, 0.54), 0.36, 1.0),
+    'CyberTonneau': material('CyberTonneau', (0.035, 0.037, 0.040), 0.42, 0.55),
+    'CyberAlloy': material('CyberAlloy', (0.05, 0.05, 0.055), 0.34, 0.8),
+    'CyberMirror': material('CyberMirror', (0.75, 0.78, 0.80), 0.05, 1.0),
     'CyberHeadLamp': material('CyberHeadLamp', (0.9, 0.95, 1.0), 0.2, 0.0, (0.9, 0.95, 1.0), 9.0),
     'CyberTailLamp': material('CyberTailLamp', (0.4, 0.01, 0.01), 0.25, 0.0, (1.0, 0.04, 0.02), 4.0),
-    'CyberAmberLamp': material('CyberAmberLamp', (1.0, 0.45, 0.05), 0.3, 0.0, (1.0, 0.42, 0.04), 3.0),
     'CyberInterior': material('CyberInterior', (0.030, 0.031, 0.034), 0.7),
     'CyberSeat': material('CyberSeat', (0.030, 0.032, 0.036), 0.8),
     'CyberInteriorLight': material('CyberInteriorLight', (0.52, 0.53, 0.54), 0.7),
@@ -53,12 +62,16 @@ COLLECTION = bpy.context.scene.collection
 for o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)
 
 # ---- builders: every one returns a closed solid ---------------------------------------------------------------
+def to_object(name, bm, mats):
+    mesh = bpy.data.meshes.new(name); bm.to_mesh(mesh); bm.free()
+    for m in mats: mesh.materials.append(MAT[m])
+    o = bpy.data.objects.new(name, mesh); COLLECTION.objects.link(o)
+    return o
+
 def solid(name, bm, mat):
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    mesh = bpy.data.meshes.new(name); bm.to_mesh(mesh); bm.free()
-    o = bpy.data.objects.new(name, mesh); COLLECTION.objects.link(o); mesh.materials.append(MAT[mat])
-    return o
+    return to_object(name, bm, [mat])
 
 def prism(name, outline, axis, a, b, mat, shape=None):
     """An outline extruded from `a` to `b` along `axis`: 'x' takes (y, z) points, 'z' takes (x, y) points.
@@ -72,24 +85,18 @@ def prism(name, outline, axis, a, b, mat, shape=None):
     for i in range(n): bm.faces.new((lo[i], hi[i], hi[(i + 1) % n], lo[(i + 1) % n]))
     return solid(name, bm, mat)
 
-def band(name, outer, inner, a, b, mat):
-    """The strip between two open outlines of (y, z) points, extruded from `a` to `b` along x: an arch's band.
-    Built face by face from four-sided pieces, since a single hollow outline is filled in when it is triangulated."""
-    bm = bmesh.new(); n = len(outer)
-    v = {(k, i, e): bm.verts.new((x, pts[i][0], pts[i][1])) for e, x in enumerate((a, b)) for k, pts in (('o', outer), ('i', inner)) for i in range(n)}
-    for i in range(n - 1):
-        for e in (0, 1): bm.faces.new((v['o', i, e], v['o', i + 1, e], v['i', i + 1, e], v['i', i, e]))
-        bm.faces.new((v['o', i, 0], v['o', i + 1, 0], v['o', i + 1, 1], v['o', i, 1]))
-        bm.faces.new((v['i', i, 0], v['i', i + 1, 0], v['i', i + 1, 1], v['i', i, 1]))
-    for i in (0, n - 1): bm.faces.new((v['o', i, 0], v['i', i, 0], v['i', i, 1], v['o', i, 1]))
-    return solid(name, bm, mat)
-
 def box(name, size, at, mat, turn=(0, 0, 0)):
     bm = bmesh.new(); bmesh.ops.create_cube(bm, size=1); bmesh.ops.scale(bm, vec=size, verts=bm.verts)
     o = solid(name, bm, mat)
-    from mathutils import Euler
     o.data.transform(Matrix.LocRotScale(Vector(at), Euler(turn), None))
     return o
+
+def hull_of(name, points, mat):
+    """The convex hull of `points`: a closed solid by construction."""
+    bm = bmesh.new()
+    for p in points: bm.verts.new(p)
+    bmesh.ops.convex_hull(bm, input=bm.verts)
+    return solid(name, bm, mat)
 
 def apply(o):
     bpy.context.view_layer.update()
@@ -98,9 +105,11 @@ def apply(o):
     old = o.data; o.modifiers.clear(); o.data = mesh; bpy.data.meshes.remove(old)
     return o
 
-def combine(o, other, how, keep=False):
-    """Cut `other` out of `o` ('DIFFERENCE'), keep only what they share ('INTERSECT') or weld them ('UNION')."""
+def combine(o, other, how, keep=False, folded=False):
+    """Cut `other` out of `o` ('DIFFERENCE'), keep only what they share ('INTERSECT') or weld them ('UNION').
+    `folded`: `o` may cross itself (a skin drawn in along its normals folds where the hull is thin)."""
     m = o.modifiers.new('bool', 'BOOLEAN'); m.operation = how; m.object = other; m.solver = 'EXACT'
+    if folded: m.use_self = True
     if hasattr(m, 'material_mode'): m.material_mode = 'TRANSFER'
     apply(o)
     if not keep: bpy.data.objects.remove(other, do_unlink=True)
@@ -122,7 +131,26 @@ def join(name, parts):
     parts[0].name = name
     return parts[0]
 
+def offset(o, d):
+    """Move every vertex `d` along its normal: a skin grown out (d > 0) or drawn in (d < 0)."""
+    bm = bmesh.new(); bm.from_mesh(o.data); bm.normal_update()
+    moves = [(v, v.normal.copy()) for v in bm.verts]
+    for v, n in moves: v.co += n * d
+    bm.to_mesh(o.data); bm.free(); o.data.update()
+    return o
+
 tris = lambda o: sum(len(p.vertices) - 2 for p in o.data.polygons)
+
+# Positions other code derives from this mesh (the owner, 8 December 2026: when the mesh changes, every position
+# taken from it changes too). Printed as `ANCHOR <build> <name>` in Blender's frame and the game's. The exporter
+# turns Blender (x, y, z) into glTF (x, z, -y): +Y up, the nose at -Z.
+def game(v): return (v[0], v[2], -v[1])
+def anchor(name, v, note=''):
+    g = game(v)
+    print(f'ANCHOR {CONFIG} {name}: blender ({v[0]:+.3f}, {v[1]:+.3f}, {v[2]:+.3f}) game ({g[0]:+.3f}, {g[1]:+.3f}, {g[2]:+.3f}){"; " + note if note else ""}')
+def anchor_box(name, o):
+    lo = [min(v.co[i] for v in o.data.vertices) for i in range(3)]; hi = [max(v.co[i] for v in o.data.vertices) for i in range(3)]
+    anchor(name, [(a + b) / 2 for a, b in zip(lo, hi)], f'extent blender x {lo[0]:+.3f} to {hi[0]:+.3f}, y {lo[1]:+.3f} to {hi[1]:+.3f}, z {lo[2]:+.3f} to {hi[2]:+.3f}')
 
 def audit(o):
     """Open edges, edges shared by more than two faces, and whether the solid's faces point out (its volume is positive)."""
@@ -132,105 +160,26 @@ def audit(o):
     volume = bm.calc_volume(signed=True); bm.free()
     return open_edges, crowded, volume
 
-# ---- measurements ----------------------------------------------------------------------------------------------
-# The four builds. Everything above the wheels is built once, at the standard truck's size, then carried to the
-# build's own size (`wide`, `tall`, and `ys`, where each station along the body goes); the wells and arches are
-# cut afterwards, where the game puts that build's wheels (Cyber.ts) and at their size.
-#   radius, hub: the tyre's radius and the hub's height in the body's frame (a lifted build's hub sits lower).
-#   hub_x: half the track. reach: how far out the arch's cladding stands. foot, head: half the arch's length at the sill and across its top.
-BUILDS = {
-    'standard': dict(axles=[1.924, -1.776], radius=0.45, hub=0.45, hub_x=0.905, reach=1.062, wide=1.0, tall=1.0, ys=None),
-    # Baja: lifted 0.14 on tyres 1.17 times the size, under wider arches that are still part of the body's line.
-    'baja': dict(axles=[1.924, -1.776], radius=0.527, hub=0.31, hub_x=0.905, reach=1.128, wide=1.0, tall=1.0, ys=None),
-    # Tracks: pods half again as large as before need a longer, squarer arch.
-    'tracks': dict(axles=[1.924, -1.776], radius=0.48, hub=0.36, hub_x=0.905, reach=1.110, wide=1.0, tall=1.0, ys=None, foot=0.88, head=0.60, band=0.038),
-    # Leviathan: a wider, taller body stretched over a third axle, with an arch for each rear wheel.
-    'leviathan': dict(axles=[2.061, -1.547, -2.918], radius=0.54, hub=0.54, hub_x=1.06, reach=1.305, wide=1.23, tall=1.145, ys=[3.02, 2.54, 1.96, 0.52, -1.02, -3.45, -4.00]),
-}
-B = BUILDS[CONFIG]
-AXLES, TYRE_R, HUB_X, HUB_Z = B['axles'], B['radius'], B['hub_x'], B['hub']
-# Stations from nose to tail. Each: y, the underside's height, the sill's half-width, the belt (x, z), the roof's edge (x, z), the roof's centre height.
-STATIONS = [
-    (2.84, 0.62, 0.90, (0.960, 0.86), (0.930, 1.040), 1.050),   # the nose: an upright fascia under the lamp bar
-    (2.42, 0.40, 0.98, (1.016, 0.93), (0.945, 1.100), 1.112),   # the front corner, where the underside comes level
-    (1.78, 0.34, 0.98, (1.016, 0.99), (0.950, 1.190), 1.200),   # the foot of the screen
-    (0.45, 0.34, 0.98, (1.016, 1.03), (0.760, 1.776), 1.791),   # the roof's peak
-    (-0.95, 0.34, 0.98, (1.016, 1.05), (0.860, 1.560), 1.568),  # the back of the cab, where the vault's cover starts
-    (-2.40, 0.36, 0.98, (1.016, 1.06), (0.940, 1.386), 1.392),  # the rear quarter
-    (-2.84, 0.70, 0.96, (1.000, 1.06), (0.940, 1.340), 1.346),  # the tailgate
-]
+def symmetrize(o):
+    """Keep the right half (x >= 0) and mirror it to the left, welded on the centreline. The cuts through the hull
+    are not mirror-exact (each side's triangles are cut on their own), and they once left slivers on the left alone:
+    the steel and the glass are made exact mirror images."""
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, 0, 0), plane_no=(1, 0, 0), clear_inner=True)
+    for v in bm.verts:
+        if abs(v.co.x) < 1e-6: v.co.x = 0.0
+    dup = bmesh.ops.duplicate(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:])['geom']
+    for e in dup:
+        if isinstance(e, bmesh.types.BMVert): e.co.x = -e.co.x
+    bmesh.ops.reverse_faces(bm, faces=[e for e in dup if isinstance(e, bmesh.types.BMFace)])
+    bmesh.ops.remove_doubles(bm, verts=[v for v in bm.verts if abs(v.co.x) < 1e-6], dist=1e-6)
+    bmesh.ops.dissolve_degenerate(bm, dist=1e-6, edges=bm.edges)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.to_mesh(o.data); bm.free(); o.data.update()
+    return o
 
-def hull():
-    """The whole truck as one closed solid: its eight-sided section carried from nose to tail and capped."""
-    bm = bmesh.new(); rings = []
-    for y, zb, xs, (xb, zbelt), (xt, zt), zc in STATIONS:
-        half = [(0, zb), (xs, zb), (xb, zbelt), (xt, zt), (0, zc)]
-        rings.append([bm.verts.new((x, y, z)) for x, z in half] + [bm.verts.new((-x, y, z)) for x, z in half[-2:0:-1]])
-    n = len(rings[0])
-    for a, b in zip(rings, rings[1:]):
-        for k in range(n): bm.faces.new((a[k], b[k], b[(k + 1) % n], a[(k + 1) % n]))
-    bm.faces.new(rings[0]); bm.faces.new(list(reversed(rings[-1])))
-    return solid('hull', bm, 'CyberSteel')
-
-whole = hull()
-
-def belt_at(y):
-    """The height of the crease along the body's side at `y`, at this build's size."""
-    ys = B['ys'] or [st[0] for st in STATIONS]
-    for i in range(len(ys) - 1):
-        if y <= ys[i] and (y >= ys[i + 1] or i == len(ys) - 2):
-            a, b = STATIONS[i][3][1], STATIONS[i + 1][3][1]
-            return (a + (b - a) * (y - ys[i]) / (ys[i + 1] - ys[i])) * B['tall']
-    return STATIONS[0][3][1] * B['tall']
-
-def arch(y, grow=0.0):
-    """A wheel arch in the side view: flat across the top, sloping out to the sill. The truck's are trapezoids."""
-    # The arch stops under the crease along the body's side, as the truck's does: it never breaks the shoulder.
-    top = min(HUB_Z + TYRE_R + 0.06, belt_at(y) - 0.035) + grow
-    foot, head = B.get('foot', TYRE_R + 0.30) + grow, B.get('head', TYRE_R * 0.62) + grow
-    return [(y - foot, 0.20), (y - head, top), (y + head, top), (y + foot, 0.20)]
-
-# The cabin's air: under the screen and the roof, leaning in with the sides.
-def lean(p):
-    if p.z > 1.03: p.x *= 1 - 0.30 * min(1.0, (p.z - 1.03) / 0.72)
-    return p
-cavity = prism('cavity', [(1.64, 0.50), (1.68, 1.10), (0.45, 1.725), (-0.90, 1.500), (-0.90, 0.50)], 'x', -0.90, 0.90, 'CyberInterior', lean)
-
-# Openings for the glass. The screen and the roof pane are cut from above, the side windows from the side.
-taper = lambda y, a, b, ya, yb: a + (b - a) * (y - ya) / (yb - ya)
-def from_above(name, y0, y1, w0, w1):
-    return prism(name, [(-w0, y0), (w0, y0), (w1, y1), (-w1, y1)], 'z', 1.0, 2.1, 'CyberGlass')
-OPENINGS = [
-    from_above('screen', 1.70, 0.56, 0.84, 0.675),
-    from_above('roofpane', 0.33, -0.86, 0.668, 0.765),
-    # The side glass: a long triangle under the roof's edge, split by the pillar behind the front door.
-    prism('sidefront', [(1.52, 1.085), (0.50, 1.585), (0.36, 1.585), (-0.02, 1.52), (-0.02, 1.105)], 'x', -1.3, 1.3, 'CyberGlass'),
-    prism('siderear', [(-0.13, 1.108), (-0.13, 1.505), (-0.84, 1.395), (-0.84, 1.12)], 'x', -1.3, 1.3, 'CyberGlass'),
-]
-
-# The wheels' tubs stand into the cabin's footwells and under its rear seat: take them out of the cabin's air,
-# so a well never opens into the cabin. The wells are placed at the build's size, so bring each back to the
-# standard truck's, where the cabin is cut.
-def back(y):
-    if not B['ys']: return y
-    ys, sy = B['ys'], [st[0] for st in STATIONS]
-    for i in range(len(ys) - 1):
-        if y <= ys[i] and (y >= ys[i + 1] or i == len(ys) - 2): return sy[i] + (sy[i + 1] - sy[i]) * (y - ys[i]) / (ys[i + 1] - ys[i])
-    return sy[0] + (y - ys[0])
-for i, y in enumerate(AXLES):
-    for side in (-1, 1):
-        tub = prism(f'tub{i}{side}', [(back(u), v / B['tall']) for u, v in arch(y, 0.03)], 'x', side * (HUB_X - 0.39) / B['wide'], side * 2.0, 'CyberInterior')
-        combine(cavity, tub, 'DIFFERENCE')
-body = copy(whole, 'steel')
-combine(body, cavity, 'DIFFERENCE', True)
-glass = []
-for opening in OPENINGS:
-    pane = copy(whole, 'pane-' + opening.name); combine(pane, opening, 'INTERSECT', True); combine(pane, cavity, 'DIFFERENCE', True)
-    glass.append(recolour(pane, 'CyberGlass'))
-    combine(body, opening, 'DIFFERENCE')
-bpy.data.objects.remove(cavity, do_unlink=True); bpy.data.objects.remove(whole, do_unlink=True)
-# The cuts can leave a sliver unclosed where two of them meet at a point: weld what coincides and close any such hole.
 def seal(o):
+    """Weld what coincides after the cuts and close any sliver a cut leaves where two cuts meet at a point."""
     bm = bmesh.new(); bm.from_mesh(o.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
     bmesh.ops.dissolve_degenerate(bm, dist=1e-6, edges=bm.edges)
@@ -238,132 +187,560 @@ def seal(o):
     bmesh.ops.triangulate(bm, faces=bm.faces); bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(o.data); bm.free()
     return o
-# Shut lines: fine grooves where the doors, the front trunk's lid and the tailgate close.
-for side in (-1, 1):
-    for y in (1.30, 0.0, -0.87):
-        # A door's line stops above the wheel arch where a build's larger arch reaches it, so the two cuts never cross.
-        low = 0.41
-        for a in AXLES:
-            # Measured at the standard truck's size, where these lines are cut, for a build that is carried afterwards.
-            outline = arch(a, 0.12); d = abs(y - back(a)); foot, head, top = a - outline[0][0], a - outline[1][0], outline[1][1] / B['tall']
-            if d < foot: low = max(low, (top if d <= head else 0.20 + (top - 0.20) * (foot - d) / (foot - head)) + 0.05)
-        if low < 0.93: combine(body, box(f'doorline{side}{y}', (0.05, 0.005, 1.03 - low), (side * 1.024, y, (1.03 + low) / 2), 'CyberLiner'), 'DIFFERENCE')
-combine(body, box('lidline', (1.80, 0.005, 0.05), (0, 2.26, 1.125), 'CyberLiner'), 'DIFFERENCE')
-combine(body, box('gateline', (1.84, 0.05, 0.005), (0, -2.85, 0.93), 'CyberLiner'), 'DIFFERENCE')
+
+# ---- the builds -------------------------------------------------------------------------------------------------
+# Axles and tyres are the game's (Cyber.ts, CyberSkin.ts). Each axle names the well (ARCHES) whose outline its arch
+# takes ('front' or 'rear') and how far that outline is stretched along the truck (`ky`), about the axle.
+#   radius, hub: the tyre's radius and the hub's height in the body's frame (a lifted build's hub sits lower).
+#   wide, tall: the leviathan's body is wider and taller; `length` (nose, tail) places its stretched body.
+BUILDS = {
+    'standard': dict(axles=[(1.924, 'front', 1.0), (-1.776, 'rear', 1.0)], radius=0.45, hub=0.45, hub_x=0.905, wide=1.0, tall=1.0, bells=True),
+    # Baja: lifted 0.14 on tyres 1.17 times the size. The standard wells clear them; a little more length for lock.
+    'baja': dict(axles=[(1.924, 'front', 1.06), (-1.776, 'rear', 1.06)], radius=0.527, hub=0.31, hub_x=0.905, wide=1.0, tall=1.0, bells=True),
+    # Tracks: the body is the baja's, arches and all (the owner, 8 December 2026: mount the pods further out rather
+    # than cut the body). `pod` is the shared track pod the mounting code places; this build only reports how far
+    # out its hubs must sit to clear the body (see the pod's report below).
+    'tracks': dict(axles=[(1.924, 'front', 1.06), (-1.776, 'rear', 1.06)], radius=0.48, hub=0.36, hub_x=0.905, wide=1.0, tall=1.0, bells=True,
+                   pod=dict(ahead=1.14, behind=0.97, half_w=0.29, height=1.0, travel=0.15, locks=(30.0, 20.0), margin=0.05)),
+    # Leviathan: a wider, taller body stretched over a third axle. Both rear axles share one long well on each side:
+    # one trapezoid, flat across the top between the tyres, clear of both at 0.15 m of bump (`shared`, side view).
+    # The rear tandem sits 1.20 m apart about the same midpoint as the game's (-1.547 and -2.918 before, 8 December
+    # 2026), for a tighter look: 120 mm between the tyres at rest. Cyber.ts must move its rear axles to match.
+    'leviathan': dict(axles=[(2.061, 'front', 1.20), (-1.6325, 'shared', 1.0), (-2.8325, 'shared', 1.0)], radius=0.54, hub=0.54, hub_x=1.06,
+                      wide=1.23, tall=1.145, length=(3.02, -4.00), bells=True, bump=0.15, old_rear=(-1.547, -2.918),
+                      shared=[(-3.46, 0.45), (-3.46, 0.80), (-3.18, 1.27), (-1.29, 1.27), (-0.99, 0.75), (-0.99, 0.45)]),
+}
+B = BUILDS[CONFIG]
+TYRE_R, HUB_X, HUB_Z = B['radius'], B['hub_x'], B['hub']
+
+# ---- the truck's dimensions --------------------------------------------------------------------------------------
+# The standard truck, in Blender's frame (+Y forward), metres, the ground under the standard tyre at z = 0. The game's
+# axles are at y +1.924 (front) and -1.776 (rear).
+NOSE_Y = 2.800                    # the nose's top edge on the centreline: the front of the hood, where the light bar runs
+PEAK_Y, PEAK_Z = 0.375, 1.791     # the roof's peak: 1.549 m behind the front axle, at the truck's full height
+RIDGE_HALF = 0.775                # half the peak's width, where the hood-and-screen plane meets the deck plane
+NOSE_EDGE_Z = 0.997               # the nose's top edge's height on the centreline (sets the hood-and-screen plane's slope)
+TAIL_Y, TAIL_Z = -2.840, 1.358    # the tailgate's top edge, where the deck plane ends
+SHOULDER_HALF = 1.016             # half the body's width along the shoulder crease: 2.032 m across
+CORNER_Y = 2.490                  # where the shoulder crease meets the nose's corner
+FACE_V = 0.069                    # the frunk's face sweeps back this far per metre out from the centreline
+FACE_KINK_X = 0.650               # where the face's V turns into its cut-back corner
+FACE_RAKE = 0.040                 # how far the face's foot sits behind its top edge
+FACE_FOOT_Z = 0.700               # the face's foot on the centreline, where the lower front begins
+CHIN_Z = 0.453                    # the underside's height under the nose
+CHIN = [(0.000, 2.678), (0.680, 2.642), (0.943, 2.464)]   # the chin's edge in plan (x, y), centreline to corner
+FLOOR_FRONT = (1.297, 0.414)      # the floor just behind the front wells: y, z
+FLOOR_REAR = (-1.189, 0.456)      # the floor just ahead of the rear wells: y, z
+SILL_HALF = 0.875                 # half-width of the underside's edge
+ROCKER_HALF, ROCKER_Z = 0.942, 0.600   # the lower side's foot, where it turns under to the sill
+REAR_ROCKER = (0.933, -2.296, 0.705)   # the lower side's foot behind the rear wheel
+TAIL_FOOT_Y, TAIL_FOOT_Z, TAIL_FOOT_HALF = -2.740, 0.729, 0.889   # the tail face's foot
+# Glass and the vault's cover.
+SCREEN_FOOT_Y, SCREEN_FOOT_SWEEP = 1.999, 0.121   # the windscreen's foot on the centreline, and how far it sweeps back per metre out
+SCREEN_HALF_FOOT, SCREEN_HALF_TOP = 0.925, 0.745  # the windscreen's half-width at its foot and at the peak
+PEAK_BAR = 0.015                  # half the steel header across the peak, between the windscreen and the roof glass
+ROOF_END = -0.858                 # the roof glass's back edge: the vault's cover starts here
+ROOF_HALF_BACK = 0.780            # the roof glass's half-width at its back edge
+COVER_HALF = (0.800, 0.930)       # the vault cover's half-width at its front and at the tailgate (steel rails outside it)
+CAB_BACK = -0.96                  # the cab's back wall
+WINDOW_DROP = 0.045               # the side glass's top edge sits this far below the roof's edge
+WINDOW_SILL = ((1.299, 1.271), (-0.861, 1.383))  # two points on the side glass's lower edge (y, z)
+WINDOW_FRONT, WINDOW_BACK = 1.850, -0.900         # the side glass's front tip and back edge
+B_PILLAR = (-0.120, -0.040)       # the pillar between the front and rear door glass
+
+def front_z(y): return PEAK_Z + (NOSE_EDGE_Z - PEAK_Z) * (y - PEAK_Y) / (NOSE_Y - PEAK_Y)     # the hood-and-screen plane
+def deck_z(y): return TAIL_Z + (PEAK_Z - TAIL_Z) * (y - TAIL_Y) / (PEAK_Y - TAIL_Y)           # the deck plane
+FRONT_N = Vector((0, (PEAK_Z - NOSE_EDGE_Z) / (NOSE_Y - PEAK_Y), 1)).normalized()
+DECK_N = Vector((0, -(PEAK_Z - TAIL_Z) / (PEAK_Y - TAIL_Y), 1)).normalized()
+def roof_edge_z(y): return front_z(y) if y > PEAK_Y else deck_z(y)
+
+HULL_MATS = ['CyberSteel', 'CyberGlass', 'CyberTonneau']
+STEEL, GLASS, TONNEAU = 0, 1, 2
+
+def corners():
+    """The body's corners on the right; the left are their mirror images."""
+    face_top = lambda x: (x, NOSE_Y - FACE_V * x, front_z(NOSE_Y - FACE_V * x))
+    # The face's foot runs parallel to its top edge, so each half of the V and each cut-back corner is one flat plane.
+    def foot(p): return (p[0], p[1] - FACE_RAKE, p[2] - (NOSE_EDGE_Z - FACE_FOOT_Z))
+    top = [face_top(0.0), face_top(FACE_KINK_X), (SHOULDER_HALF, CORNER_Y, front_z(CORNER_Y))]
+    pts = [(0.0, PEAK_Y, PEAK_Z), (RIDGE_HALF, PEAK_Y, PEAK_Z), (0.0, TAIL_Y, TAIL_Z), (SHOULDER_HALF, TAIL_Y, TAIL_Z)]
+    pts += top + [foot(p) for p in top]
+    pts += [(x, y, CHIN_Z) for x, y in CHIN]
+    pts += [(x, y, z) for y, z in (FLOOR_FRONT, FLOOR_REAR) for x in (0.0, SILL_HALF)]
+    pts += [(ROCKER_HALF, FLOOR_FRONT[0], ROCKER_Z), (ROCKER_HALF, FLOOR_REAR[0], ROCKER_Z), REAR_ROCKER]
+    pts += [(0.0, TAIL_FOOT_Y, TAIL_FOOT_Z), (TAIL_FOOT_HALF, TAIL_FOOT_Y, TAIL_FOOT_Z)]
+    return pts
+
+def body_hull():
+    bm = bmesh.new(); seen = set()
+    for x, y, z in corners():
+        for sx in ((1, -1) if x > 1e-9 else (1,)):
+            key = (round(sx * x, 6), round(y, 6), round(z, 6))
+            if key not in seen: seen.add(key); bm.verts.new(key)
+    res = bmesh.ops.convex_hull(bm, input=bm.verts[:])
+    bmesh.ops.delete(bm, geom=list({g for g in res['geom_interior'] + res['geom_unused'] if isinstance(g, bmesh.types.BMVert)}), context='VERTS')
+    # Lines the vault's cover is cut along: the roof glass's back edge and the cover's two side rails.
+    a, b = COVER_HALF
+    for sx in (1, -1):
+        d = Vector((sx * (b - a), TAIL_Y - ROOF_END, 0)); n = d.cross(Vector((0, 0, 1))).normalized()
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(sx * a, ROOF_END, 0), plane_no=n)
+    bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(0, ROOF_END, 0), plane_no=(0, 1, 0))
+    bmesh.ops.triangulate(bm, faces=bm.faces); bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    for f in bm.faces:
+        c = f.calc_center_median()
+        rail = a + (b - a) * (ROOF_END - c.y) / (ROOF_END - TAIL_Y)
+        if f.normal.angle(DECK_N, 0) < math.radians(0.5) and c.y < ROOF_END and abs(c.x) < rail: f.material_index = TONNEAU
+    return bm
+
+hull = to_object('hull', body_hull(), HULL_MATS)
+o, c, v = audit(hull)
+print(f'CYBER hull: open edges {o}, crowded edges {c}, volume {v:.3f}, {len(hull.data.polygons)} faces')
+if o or c or v <= 0: raise SystemExit('CYBER: the hull is not a closed solid')
+
+# The glass's openings, each a slab through the steel square to its plane (the windscreen, the roof) or straight
+# across the truck (the side glass, both sides at once).
+def plane_slab(name, plan, zf, n):
+    bm = bmesh.new()
+    top = [bm.verts.new(Vector((x, y, zf(y))) + n * 0.03) for x, y in plan]
+    bot = [bm.verts.new(Vector((x, y, zf(y))) - n * 0.12) for x, y in plan]
+    bm.faces.new(top); bm.faces.new(list(reversed(bot)))
+    for i in range(len(plan)): bm.faces.new((top[i], bot[i], bot[(i + 1) % len(plan)], top[(i + 1) % len(plan)]))
+    return solid(name, bm, 'CyberCladding')
+def sill_z(y):
+    (ya, za), (yb, zb) = WINDOW_SILL; return za + (zb - za) * (y - ya) / (yb - ya)
+def side_glass(name, y0, y1):
+    top = lambda y: roof_edge_z(y) - WINDOW_DROP
+    ys = [y0, y1] if not (y1 < PEAK_Y < y0) else [y0, PEAK_Y, y1]
+    outline = [(y, top(y)) for y in ys] + [(y1, sill_z(y1)), (y0, sill_z(y0))]
+    if abs(top(y0) - sill_z(y0)) < 0.02: outline = outline[:-1]
+    return prism(name, outline, 'x', -1.4, 1.4, 'CyberCladding')
+# The side glass's front tip: where its top and bottom edges meet ahead of the door.
+tip = WINDOW_FRONT
+while roof_edge_z(tip) - WINDOW_DROP - sill_z(tip) < 0.004 and tip > 1.0: tip -= 0.005
+OPENINGS = [
+    plane_slab('screen', [(-SCREEN_HALF_FOOT, SCREEN_FOOT_Y - SCREEN_FOOT_SWEEP * SCREEN_HALF_FOOT), (0.0, SCREEN_FOOT_Y),
+                          (SCREEN_HALF_FOOT, SCREEN_FOOT_Y - SCREEN_FOOT_SWEEP * SCREEN_HALF_FOOT), (SCREEN_HALF_TOP, PEAK_Y + PEAK_BAR), (-SCREEN_HALF_TOP, PEAK_Y + PEAK_BAR)], front_z, FRONT_N),
+    # The roof glass reaches 4 mm into the cover's line, so its edge never runs along one of the hull's own edges.
+    plane_slab('roof', [(-SCREEN_HALF_TOP, PEAK_Y - PEAK_BAR), (SCREEN_HALF_TOP, PEAK_Y - PEAK_BAR), (ROOF_HALF_BACK, ROOF_END - 0.004), (-ROOF_HALF_BACK, ROOF_END - 0.004)], deck_z, DECK_N),
+    side_glass('frontdoor', tip, B_PILLAR[1]),
+    side_glass('reardoor', B_PILLAR[0], WINDOW_BACK),
+]
+
+# ---- carried to the build's size --------------------------------------------------------------------------------
+# An affine map keeps every plane a plane, so the deck stays one plane on every build.
+Y_NOSE = max(v.co.y for v in hull.data.vertices); Y_TAIL = min(v.co.y for v in hull.data.vertices)
+if 'length' in B:
+    nose, tail = B['length']; ka = (nose - tail) / (Y_NOSE - Y_TAIL); kb = nose - Y_NOSE * ka
+else: ka, kb = 1.0, 0.0
+CARRY = Matrix.Translation((0, kb, 0)) @ Matrix.Diagonal((B['wide'], ka, B['tall'], 1))
+def carried(o):
+    o.data.transform(CARRY); o.data.update(); return o
+def carry_y(y): return y * ka + kb
+
+# ---- the cabin's air --------------------------------------------------------------------------------------------
+# The hull scaled in about the cabin's centre (an affine copy cannot cross itself, as a skin drawn in along its
+# normals does where the hull is thin), kept under the glass: from the screen's foot to the cab's back wall, from
+# the floor to the roof. Cut out of the hull it leaves a steel skin 23 to 35 mm thick with the cabin inside.
+cavity = copy(hull, 'cavity')
+cavity.data.transform(Matrix.Translation((0, 0.30, 1.0)) @ Matrix.Diagonal((0.965, 0.985, 0.96, 1)) @ Matrix.Translation((0, -0.30, -1.0)))
+cavity = combine(cavity, prism('cabin', [(1.40, 0.47), (1.40, 0.96), (2.06, 1.10), (2.06, 2.0), (CAB_BACK, 2.0), (CAB_BACK, 0.47)],
+                                'x', -1.2, 1.2, 'CyberInterior'), 'INTERSECT')
+recolour(cavity, 'CyberInterior')
+if '--debug' in argv: print('DBG cavity', audit(cavity), round(max(abs(v.co.x) for v in cavity.data.vertices), 3))
+carried(hull); carried(cavity)
+for op in OPENINGS: carried(op)
+BODY_BVH = BVHTree.FromObject(hull, bpy.context.evaluated_depsgraph_get())
+Y_NOSE, Y_TAIL = carry_y(Y_NOSE), carry_y(Y_TAIL)
+
+def surface_x(y, z, side):
+    """Where the hull's side is at (y, z), seen from outside."""
+    for dz in (0.0, 0.01, 0.03, -0.01, 0.06):
+        hit = BODY_BVH.ray_cast(Vector((side * 4.0, y, z + dz)), Vector((-side, 0, 0)))
+        if hit[0] is not None: return abs(hit[0].x)
+    return None
+
+def floor_z(y, side):
+    """The underside's height at `y`, just inside the side."""
+    hit = BODY_BVH.ray_cast(Vector((side * 0.80 * B['wide'], y, -3.0)), Vector((0, 0, 1)))
+    return hit[0].z if hit[0] is not None else 0.0
+
+# ---- wells ------------------------------------------------------------------------------------------------------
+# The wells' trapezoids in the side view: (metres ahead of the axle, height), from the well's back foot over its top
+# to its front foot. The front well's back leg rises straight to a knee, then slopes in to a top that falls gently
+# toward the nose; the rear well mirrors it, its back leg sloping down to the tail's underside.
+ARCHES = {
+    'front': [(-0.627, 0.414), (-0.627, 0.587), (-0.321, 1.053), (0.376, 0.991), (0.518, 0.701), (0.518, 0.647)],
+    'rear': [(-0.520, 0.705), (-0.287, 1.021), (0.320, 0.997), (0.587, 0.616), (0.587, 0.532), (0.587, 0.456)],
+}
+def well_outline(axle_y, which, ky, grow=0.0):
+    """The well's outline (side view) for `which` axle, stretched by `ky` about this build's axle. Points run from
+    the rear end over the top to the front end; the cutters take the ends straight down."""
+    if which == 'shared':
+        pts = list(B['shared'])
+        if grow:
+            cy = sum(p[0] for p in pts) / len(pts)
+            pts = [(y + math.copysign(grow, y - cy), z + grow if z > HUB_Z else z) for y, z in pts]
+        return pts
+    pts = [(axle_y + dy * ky, z * B['tall']) for dy, z in ARCHES[which]]
+    if grow:
+        cy = sum(p[0] for p in pts) / len(pts); cz = HUB_Z
+        pts = [(y + math.copysign(grow, y - cy), z + grow if z > cz else z) for y, z in pts]
+    return pts
+
+# The arch trims (below): their face stands FLARE out of the steel; BAND is their width round the opening.
+FLARE, BAND = 0.085, 0.065
+
+def well_cutters(grow=0.0, name='well'):
+    """One cutter per well and side: the arch's outline from the side, from `inner` outwards."""
+    out = []
+    for i, (y, which, ky) in enumerate(B['axles']):
+        for side in (-1, 1):
+            if which == 'shared' and i > 0 and B['axles'][i - 1][1] == 'shared': continue
+            pts = well_outline(y, which, ky, grow)
+            outline = [(pts[0][0], -1.0)] + pts + [(pts[-1][0], -1.0)]
+            inner = 0.54 * B['wide'] - grow
+            c = prism(f'{name}{i}{side}', outline, 'x', side * inner, side * 2.0 * B['wide'], 'CyberLiner')
+            out.append(c)
+            if '--debug' in argv: print('CUTTER', c.name, audit(c))
+    return out
+
+if 'shared' in B:
+    # Both rear tyres against the shared outline, at rest and at full bump: the nearest the tyre comes to any edge.
+    poly = B['shared']
+    def seg_dist(p, a, b):
+        ab = Vector((b[0] - a[0], b[1] - a[1])); ap = Vector((p[0] - a[0], p[1] - a[1]))
+        t = max(0.0, min(1.0, ap.dot(ab) / ab.length_squared)); return (ap - ab * t).length
+    for yy, which, _ in B['axles']:
+        if which != 'shared': continue
+        for bump in (0.0, B['bump']):
+            c = (yy, HUB_Z + bump)
+            gap = min(seg_dist(c, a, b) for a, b in zip(poly, poly[1:])) - TYRE_R
+            print(f'CYBER shared well: tyre at y {yy:+.3f}, bump {bump:.2f} m: {gap * 1000:.0f} mm clear of the outline')
+    rear_axles = [a[0] for a in B['axles'] if a[1] == 'shared']
+    print(f'CYBER shared well: {abs(rear_axles[0] - rear_axles[1]) * 1000 - 2 * TYRE_R * 1000:.0f} mm between the two rear tyres at rest')
+    for new, old in zip(rear_axles, B['old_rear']):
+        print(f'CYBER leviathan rear axle: Blender y {new:+.4f} (was {old:+.4f}); game z {-new:+.4f} (was {-old:+.4f})')
+
+# The wells' tubs come out of the cabin's air, so a well never opens into the cabin.
+for t in well_cutters(0.03, 'tub'):
+    nm = t.name; combine(cavity, t, 'DIFFERENCE')
+    if '--debug' in argv: print('DBG cavity -', nm, audit(cavity), round(max(abs(v.co.x) for v in cavity.data.vertices), 3))
+
+# ---- glass ------------------------------------------------------------------------------------------------------
+slabs = OPENINGS
+glass = []
+for s_ in slabs:
+    pane = copy(hull, 'pane-' + s_.name); combine(pane, s_, 'INTERSECT', True); combine(pane, cavity, 'DIFFERENCE', True)
+    if len(pane.data.polygons): glass.append(recolour(pane, 'CyberGlass'))
+    else: bpy.data.objects.remove(pane, do_unlink=True)
+
+body = copy(hull, 'steel')
+combine(body, cavity, 'DIFFERENCE', True)
+def dbg(tag, o):
+    if '--debug' in argv: print('DBG', tag, round(max(abs(v.co.x) for v in o.data.vertices), 3), audit(o))
+dbg('after cavity', body)
+for s in slabs: nm = s.name; combine(body, s, 'DIFFERENCE'); dbg(nm, body)
+for c in well_cutters(): nm = c.name; combine(body, c, 'DIFFERENCE'); dbg(nm, body)
 seal(body)
-for q in body.data.polygons:
-    if body.data.materials[q.material_index].name == 'CyberGlass': q.material_index = 0
 for pane in glass: seal(pane)
+# Faces the glass cut left in the body are the openings' edges: dark, as the truck's frames are.
+parts = {'Body_Steel_0': [body], 'Body_Window_0': glass, 'Body_Cladding_0': [], 'Body_FrontLight_0': [], 'Body_RearLight_0': [],
+         'Body_Mirror_0': [], 'Body_Thruster_0': [], 'Body_Interior_0': [], 'Body_Seats_0': [], 'Body_Screen_0': [], 'Body_Trim_0': []}
+STD = []   # parts built in the standard truck's frame, carried to the build's size below
 
-parts = {'Body_Steel_0': [body], 'Body_Window_0': glass, 'Body_Cladding_0': [], 'Body_FrontLight_0': [], 'Body_RearLight_0': [], 'Body_Amber_0': [], 'Body_Tonneau_0': [], 'Body_Interior_0': [], 'Body_Seats_0': [], 'Body_Screen_0': [], 'Body_Trim_0': []}
+# ---- lamps: one thin bar across the nose's top edge and one across the tail ---------------------------------------
+# Each is a slice of the hull, then grown 4 mm, so the bar follows the nose's own curve round its corners. The slice
+# is grown, not the hull: a small simple solid grows cleanly where the whole hull, drawn along its normals, folds.
+def slice_of_hull(name, grow, lo, hi, mat):
+    s = copy(hull, name)
+    combine(s, box(name + 'box', (hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), [(a + b) / 2 for a, b in zip(lo, hi)], mat), 'INTERSECT')
+    return recolour(offset(s, grow), mat)
 
-# ---- cladding: arches that are part of the body's line, the sills, the lower fascia and the rear bumper ----------
-# The fascia under the lamp bar is dark, and so is the bumper under it.
-parts['Body_Cladding_0'].append(prism('fascia', [(2.848, 0.985), (2.848, 0.66), (2.70, 0.415), (2.66, 0.44), (2.80, 0.67), (2.80, 0.985)], 'x', -0.90, 0.90, 'CyberCladding'))
-parts['Body_Cladding_0'].append(prism('rearbumper', [(-2.848, 0.90), (-2.848, 0.72), (-2.66, 0.40), (-2.62, 0.43), (-2.80, 0.74), (-2.80, 0.90)], 'x', -0.94, 0.94, 'CyberCladding'))
+W, H = B['wide'], B['tall']
+parts['Body_FrontLight_0'].append(slice_of_hull('lampbar', 0.004, (-0.97 * W, Y_NOSE - 0.40 * ka, 0.968 * H), (0.97 * W, Y_NOSE + 0.1, 0.992 * H), 'CyberHeadLamp'))
+parts['Body_RearLight_0'].append(slice_of_hull('tailbar', 0.004, (-0.99 * W, Y_TAIL - 0.1, 1.286 * H), (0.99 * W, Y_TAIL + 0.08, 1.343 * H), 'CyberTailLamp'))
 
-parts['Body_Cladding_0'].append(box('wiper', (0.028, 1.30, 0.022), (-0.66, 1.14, 1.512), 'CyberCladding', (math.atan2(1.776 - 1.19, 0.45 - 1.78) + math.pi, 0, 0.12)))
-parts['Body_Cladding_0'].append(prism('valance', [(2.72, 0.43), (2.69, 0.36), (2.36, 0.345), (2.36, 0.40)], 'x', -0.80, 0.80, 'CyberCladding'))
-parts['Body_Cladding_0'].append(prism('rearvalance', [(-2.70, 0.43), (-2.40, 0.40), (-2.40, 0.35), (-2.66, 0.36)], 'x', -0.84, 0.84, 'CyberCladding'))
-for side in (-1, 1): parts['Body_Cladding_0'].append(box(f'bedrail{side}', (0.03, 1.36, 0.02), (side * 0.90, -1.68, 1.478), 'CyberCladding', (math.atan2(1.56 - 1.386, -0.95 + 2.40), 0, 0)))
+# ---- arches: the truck's trapezoid trims, set into the body's side round each well -----------------------------
+# A band round the well's outline: its back face 30 mm inside the steel and its face standing `FLARE` out, so it
+# sits in the side and is never a plate stuck on. Its ends stop at the underside.
+def clip_to_floor(pts, side):
+    out = list(pts)
+    for end in (0, -1):
+        while len(out) > 2:
+            a = out[end]; b = out[end + 1] if end == 0 else out[end - 1]
+            fa, fb = floor_z(a[0], side), floor_z(b[0], side)
+            if a[1] >= fa - 1e-3: break
+            if b[1] < fb:
+                out.pop(end); continue
+            t = (fa - a[1]) / ((b[1] - a[1]) - (fb - fa) + 1e-9)
+            out[end] = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t); break
+    return out
 
-# ---- lamps: one bar of light across the nose and one across the tail. Nothing else is lit. -----------------------
-parts['Body_FrontLight_0'].append(box('lampbar', (1.80, 0.030, 0.026), (0, 2.838, 1.016), 'CyberHeadLamp'))
-for side in (-1, 1): parts['Body_FrontLight_0'].append(box(f'headlamp{side}', (0.26, 0.030, 0.055), (side * 0.70, 2.853, 0.80), 'CyberHeadLamp'))
-parts['Body_RearLight_0'].append(box('tailbar', (1.84, 0.030, 0.045), (0, -2.846, 1.265), 'CyberTailLamp'))
-for side in (-1, 1): parts['Body_Amber_0'].append(box(f'marker{side}', (0.012, 0.10, 0.03), (side * 1.012, 2.48, 0.95), 'CyberAmberLamp'))
+FOOT = 0.24
+def densify(pts, step=0.04):
+    out = [pts[0]]
+    for a, b in zip(pts, pts[1:]):
+        m = max(1, int(math.dist(a, b) / step))
+        out += [(a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m) for j in range(1, m + 1)]
+    return out
 
-# ---- mirrors: large matte black triangles on the doors, as the truck's are -----------------------------------------
+def arch_band(name, pts, side, hub):
+    pts = densify(pts); n = len(pts)
+    def normal(i):
+        acc = Vector((0, 0))
+        for j in (i - 1, i + 1):
+            if 0 <= j < n:
+                d = Vector((pts[j][0] - pts[i][0], pts[j][1] - pts[i][1])).normalized(); acc += Vector((-d.y, d.x)) if j > i else Vector((d.y, -d.x))
+        acc.normalize()
+        if acc.dot(Vector((pts[i][0] - hub[0], pts[i][1] - hub[1]))) < 0: acc = -acc
+        return acc
+    # Each foot tapers over its last FOOT metres: the trim thins and its face sinks to 4 mm proud, so it tucks into
+    # the valance, the sill or the bumper it meets instead of ending as a block.
+    run = [0.0]
+    for a, b in zip(pts, pts[1:]): run.append(run[-1] + math.dist(a, b))
+    bm = bmesh.new(); rings = []
+    for i, (y, z) in enumerate(pts):
+        t = min(1.0, min(run[i], run[-1] - run[i]) / FOOT); t = t * t * (3 - 2 * t)
+        flare, band = 0.004 + (FLARE - 0.004) * t, 0.018 + (BAND - 0.018) * t
+        nrm = normal(i); xs = surface_x(y, z, side) or surface_x(y, z + 0.05, side) or 0.98 * W
+        # The band's outer edge stays inside the body's length.
+        oy, oz = min(max(y + nrm.x * band, Y_TAIL + 0.004), Y_NOSE - 0.004), z + nrm.y * band
+        xo = surface_x(oy, oz, side) or xs
+        rings.append([bm.verts.new((side * (xs - 0.03), y, z)), bm.verts.new((side * (xs + flare), y, z)),
+                      bm.verts.new((side * (xo + flare), oy, oz)), bm.verts.new((side * (xo - 0.03), oy, oz))])
+    for a, b in zip(rings, rings[1:]):
+        for k in range(4): bm.faces.new((a[k], b[k], b[(k + 1) % 4], a[(k + 1) % 4]))
+    bm.faces.new(rings[0]); bm.faces.new(list(reversed(rings[-1])))
+    band = solid(name, bm, 'CyberCladding')
+    # A long band can defeat the normals' guess; a closed band with its faces in is turned the right way out.
+    if audit(band)[2] < 0: band.data.flip_normals()
+    return band
+
+for i, (y, which, ky) in enumerate(B['axles']):
+    for side in (-1, 1):
+        if which == 'shared' and i > 0 and B['axles'][i - 1][1] == 'shared': continue
+        pts = clip_to_floor(well_outline(y, which, ky), side)
+        hub = (y, HUB_Z) if which != 'shared' else ((B['shared'][0][0] + B['shared'][-1][0]) / 2, HUB_Z)
+        parts['Body_Cladding_0'].append(arch_band(f'arch{i}{side}', pts, side, hub))
+
+# ---- the face: a flat stainless frunk under the light bar, a black lower bumper with the lamps low in pockets ----
+front = slice_of_hull('frontbumper', 0.014, (-1.3 * W, Y_NOSE - 0.55 * ka, 0.36 * H), (1.3 * W, Y_NOSE + 0.2, 0.665 * H), 'CyberCladding')
+def nose_y(x, z):
+    hit = BVHTree.FromObject(front, bpy.context.evaluated_depsgraph_get()).ray_cast(Vector((x, Y_NOSE + 1, z)), Vector((0, -1, 0)))
+    return hit[0].y if hit[0] is not None else Y_NOSE
+lamps = []
 for side in (-1, 1):
-    wedge = prism(f'mirror{side}', [(1.50, 1.085), (1.30, 1.085), (1.30, 1.285)], 'x', side * 1.00, side * 1.205, 'CyberCladding',
-                  lambda p: Vector((p.x, p.y - 0.05 * (abs(p.x) - 1.0) / 0.2, p.z)))
-    parts['Body_Cladding_0'].append(wedge)
+    # Inside the straight run of the bumper's V (it bends at x 0.68), so each lamp sits square in its pocket.
+    x = side * 0.40 * W; zc = 0.575 * H
+    ya, yb = nose_y(x - 0.12, zc), nose_y(x + 0.12, zc); turn = math.atan2(yb - ya, 0.24); yc = nose_y(x, zc)
+    pocket = box(f'pocket{side}', (0.30, 0.10, 0.058), (x, yc, zc), 'CyberLiner', (0, 0, turn))
+    combine(front, pocket, 'DIFFERENCE')
+    lamps.append(box(f'headlamp{side}', (0.27, 0.03, 0.036), (x - math.sin(turn) * 0.0, yc - 0.035, zc), 'CyberHeadLamp', (0, 0, turn)))
+parts['Body_Cladding_0'].append(front); parts['Body_FrontLight_0'] += lamps
 
-# ---- the vault's cover: slats down the sloping back ---------------------------------------------------------------
-(yE, _, _, _, (xE, zE), _), (yF, _, _, _, (xF, zF), _) = STATIONS[4], STATIONS[5]
-slope = math.atan2(zE - zF, yE - yF)
-for k in range(9):
-    t = (k + 0.5) / 9; y = yE + (yF - yE) * t - 0.02; z = zE + (zF - zE) * t + 0.012
-    parts['Body_Tonneau_0'].append(box(f'slat{k}', (2 * (xE + (xF - xE) * t) - 0.10, (yE - yF) / 9 - 0.012, 0.014), (0, y, z), 'CyberTonneau', (slope, 0, 0)))
+def bumper_taper(piece, toward_front):
+    """The bumper's corner beside a well is cut away on the diagonal in plan, so it thins into the well's edge and
+    the arch's tapered foot meets it, instead of ending as a square block beside the wheel."""
+    for y, which, ky in B['axles']:
+        o = well_outline(y, which, ky)
+        edge = max(p[0] for p in o) if toward_front else min(p[0] for p in o)
+        if toward_front and y < 0: continue
+        if not toward_front and y > 0: continue
+        s_ = 1 if toward_front else -1
+        for side in (-1, 1):
+            tri = [(side * 0.80 * W, edge - s_ * 0.02), (side * 1.4 * W, edge - s_ * 0.02), (side * 1.4 * W, edge + s_ * 0.28)]
+            if side < 0: tri.reverse()
+            combine(piece, prism('taper', tri, 'z', 0.0, 1.2 * H, 'CyberCladding'), 'DIFFERENCE', folded=True)
+# Only the rear bumper: the front one is the hull's own skin grown 14 mm, so its corner is already flush, and cutting
+# it back bares the steel under it.
 
-# ---- the cabin: plain surfaces in a few colours, for the view from the seat -----------------------------------------
-I = parts['Body_Interior_0']
-I.append(box('floor', (0.94, 2.56, 0.04), (0, 0.38, 0.515), 'CyberInterior'))
-# The dash: a flat shelf from door to door, as the truck's is, on a block between the footwells.
-parts['Body_Trim_0'].append(prism('dash', [(1.66, 1.058), (1.66, 1.105), (1.30, 1.090), (1.21, 1.075), (1.23, 1.058)], 'x', -0.86, 0.86, 'CyberInteriorLight'))
-I.append(box('dashblock', (0.90, 0.40, 0.26), (0, 1.44, 0.925), 'CyberInterior'))
-I.append(box('dashstrip', (1.60, 0.012, 0.014), (0, 1.198, 1.045), 'CyberHeadLamp'))
-I.append(box('console', (0.30, 1.30, 0.24), (0, 0.62, 0.66), 'CyberInterior'))
-I.append(box('rearwall', (1.74, 0.04, 0.70), (0, -0.88, 0.86), 'CyberInterior'))
-# Light trim on the pillar between the doors and along the roof's edges inside, so the cabin is not a dark box.
+# ---- the tail: the bumper under the tailgate, and the cold-gas thrusters' bells recessed in its diffuser ---------
+# The bumper's underside sweeps up toward the tail: a shallow diffuser panel with five strakes under it.
+# The bumper's rear face stands 5 mm behind the tail face's foot; the diffuser rises over its last 0.425 m.
+REAR_FACE = carry_y(TAIL_FOOT_Y) - 0.005
+UP_FROM, UP_TO = REAR_FACE + 0.425, REAR_FACE
+def diffuser_z(y): return (0.355 + (UP_FROM - y) / (UP_FROM - UP_TO) * 0.145) * H
+rear = prism('rearbumper', [(REAR_FACE + 0.585, 0.355 * H), (UP_FROM, 0.355 * H), (UP_TO, 0.50 * H), (UP_TO, 0.735 * H),
+                            (REAR_FACE + 0.075, 0.765 * H), (REAR_FACE + 0.585, 0.745 * H)], 'x', -0.975 * W, 0.975 * W, 'CyberCladding')
+for k, x in enumerate((-0.80 * W, -0.40 * W, 0.0, 0.40 * W, 0.80 * W)):
+    fin = [(UP_FROM + 0.02, 0.36 * H), (REAR_FACE + 0.035, 0.405 * H), (REAR_FACE + 0.013, 0.43 * H), (REAR_FACE + 0.013, diffuser_z(REAR_FACE + 0.013) + 0.02), (UP_FROM + 0.02, diffuser_z(UP_FROM + 0.02) + 0.02)]
+    parts['Body_Cladding_0'].append(prism(f'strake{k}', fin, 'x', x - 0.011, x + 0.011, 'CyberCladding'))
+
+def bell_solid(name, throat, d, n=20, k=1.0, kl=None):
+    """A short flared bell: a horn widening to a rolled lip, dark metal outside, a darker throat inside. `throat` is
+    the closed end's centre, `d` the axis toward the mouth. Lofted ring by ring, so the flare is kept."""
+    u = Vector((1, 0, 0)); v = d.cross(u).normalized()
+    kl = k if kl is None else kl
+    outer = [(a * kl, b * k) for a, b in ((0.000, 0.030), (0.040, 0.034), (0.070, 0.041), (0.092, 0.050), (0.106, 0.059), (0.114, 0.064))]
+    lip = [(0.119 * kl, 0.062 * k)]
+    inner = [(a * kl, b * k) for a, b in ((0.112, 0.055), (0.100, 0.048), (0.080, 0.038), (0.050, 0.027), (0.016, 0.020))]
+    bm = bmesh.new()
+    def ring(sv, r): return [bm.verts.new(throat + d * sv + (u * math.cos(2 * math.pi * j / n) + v * math.sin(2 * math.pi * j / n)) * r) for j in range(n)]
+    rings = [(ring(sv, r), 0) for sv, r in outer] + [(ring(sv, r), 0) for sv, r in lip] + [(ring(sv, r), 1) for sv, r in inner]
+    for (a, _), (b, mat) in zip(rings, rings[1:]):
+        for j in range(n):
+            f = bm.faces.new((a[j], a[(j + 1) % n], b[(j + 1) % n], b[j])); f.material_index = mat
+    for (r, mat), sv in ((rings[0], 0.0), (rings[-1], inner[-1][0])):
+        c = bm.verts.new(throat + d * sv)
+        for j in range(n):
+            f = bm.faces.new((c, r[(j + 1) % n], r[j])); f.material_index = 1 if r is rings[-1][0] else 0
+    bmesh.ops.triangulate(bm, faces=bm.faces); bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return to_object(name, bm, ['CyberAlloy', 'CyberLiner'])
+
+if B['bells']:
+    # Four bells, one in each channel between the strakes, set up into the diffuser and aimed back and a little down.
+    # Their mouths sit 10 cm forward of the bumper's face and above its lower edge: from a standing height behind the
+    # truck they are dark recesses, from low behind they are bells. Dark metal, no glow: the plume is the game's.
+    d = Vector((0, -math.cos(math.radians(20)), -math.sin(math.radians(20)))).normalized()
+    for k, x in enumerate((-0.60 * W, -0.20 * W, 0.20 * W, 0.60 * W)):
+        my = REAR_FACE + 0.105; mouth = Vector((x, my, diffuser_z(my) - 0.010)); throat = mouth - d * 0.114
+        u, v = Vector((1, 0, 0)), d.cross(Vector((1, 0, 0))).normalized()
+        pocket = [mouth + d * sv + (u * math.cos(a) + v * math.sin(a)) * 0.074 for sv in (-0.16, 0.06) for a in [2 * math.pi * j / 20 for j in range(20)]]
+        combine(rear, hull_of(f'pocket{k}', pocket, 'CyberLiner'), 'DIFFERENCE')
+        parts['Body_Thruster_0'].append(bell_solid(f'bell{k}', throat, d))
+        g = game(d); anchor(f'diffuser_bell_{k}', mouth, f'axis blender ({d.x:+.3f}, {d.y:+.3f}, {d.z:+.3f}) game ({g[0]:+.3f}, {g[1]:+.3f}, {g[2]:+.3f})')
+bumper_taper(rear, False)
+parts['Body_Cladding_0'].append(rear)
+
+# ---- sills: a black rocker under each door, between the arches ----------------------------------------------------
 for side in (-1, 1):
-    parts['Body_Trim_0'].append(box(f'pillartrim{side}', (0.03, 0.10, 0.44), (side * 0.80, -0.075, 1.30), 'CyberInteriorLight', (0, side * 0.36, 0)))
-    parts['Body_Trim_0'].append(box(f'doortop{side}', (0.03, 1.60, 0.05), (side * 0.895, 0.30, 1.055), 'CyberInteriorLight'))
-for side in (-1, 1): I.append(box(f'doorcard{side}', (0.03, 1.10, 0.40), (side * 0.885, 0.26, 0.83), 'CyberInterior'))
-parts['Body_Screen_0'].append(box('screen', (0.46, 0.022, 0.27), (0, 1.185, 1.10), 'CyberScreen', (-0.22, 0, 0)))
+    ys = sorted([a[0] for a in B['axles']], reverse=True)
+    for a, b in zip(ys, ys[1:]):
+        sill = box(f'sill{side}{a}', (0.10, (a - b), 0.12), (side * 0.955 * W, (a + b) / 2, 0.40 * H), 'CyberCladding')
+        for c in well_cutters(0.01, 'sillcut'): combine(sill, c, 'DIFFERENCE')
+        if len(sill.data.polygons): parts['Body_Cladding_0'].append(sill)
+
+# ---- the belly: a flat armoured plate between the sills and the wells, and four lift nozzles let into it ----------
+# The plate's underside sits at 0.395 m, above the sills' 0.34 m, so the truck's lowest point and its clearance are
+# unchanged. Each nozzle is a short flared bell facing straight down in a round recess through the plate and into the
+# steel above it (which stops 10 mm short of the cabin), its mouth 5 mm inside the plate: nothing hangs below.
+ys = sorted([a[0] for a in B['axles']], reverse=True)
+outlines = [well_outline(y, w, k) for y, w, k in B['axles']]
+front_back = min(p[0] for p in outlines[0]); rear_front = max(max(p[0] for p in o) for o in outlines[1:])
+PLATE_LO, PLATE_HI = 0.395 * H, 0.428 * H
+y0, y1 = rear_front + 0.05, front_back - 0.05
+plate = hull_of('bellyplate', [Vector((sx * xw, yy, zz)) for sx in (-1, 1) for (xw, yy, zz) in
+                               ((0.90 * W, y0, PLATE_HI), (0.90 * W, y1, PLATE_HI), (0.88 * W, y0 + 0.02, PLATE_LO), (0.88 * W, y1 - 0.02, PLATE_LO))], 'CyberCladding')
+LIFT = [(sx * 0.60 * W, yy) for yy in (y1 - 0.25, y0 + 0.25) for sx in (-1, 1)]
+down = Vector((0, 0, -1))
+for k, (x, yy) in enumerate(LIFT):
+    # Wide and short: 1.35 times the diffuser bells' width at 0.80 of their length, so they read from below and stop
+    # under the cabin's floor.
+    mouth = Vector((x, yy, PLATE_LO + 0.005)); kr, kl_ = 1.35, 0.80
+    ring = [Vector((x + 0.098 * math.cos(a), yy + 0.098 * math.sin(a), z)) for z in (PLATE_LO - 0.02, 0.46 * H) for a in [2 * math.pi * j / 24 for j in range(24)]]
+    recess = hull_of(f'liftrecess{k}', ring, 'CyberLiner')
+    combine(plate, recess, 'DIFFERENCE', True); combine(body, recess, 'DIFFERENCE')
+    parts['Body_Thruster_0'].append(bell_solid(f'lift{k}', mouth - down * (0.119 * kl_), down, 28, kr, kl_))
+    anchor(f'lift_nozzle_{k}', mouth, 'axis straight down: blender (0, 0, -1), game (0, -1, 0)')
+parts['Body_Cladding_0'].append(plate)
+print(f'CYBER belly: plate y {y0:+.3f} to {y1:+.3f}, underside z {PLATE_LO:.3f}; lift nozzles at ' + ', '.join(f'({x:+.2f}, {yy:+.2f})' for x, yy in LIFT))
+
+# ---- mirrors: triangular housings at the foot of the A pillar, tapering in to the door ----------------------------
+# In the standard frame, then carried. Seen from behind the housing is a wedge: tall at its outer end, a sliver
+# where it meets the door. Seen from the side it is a triangle with its point forward. The glass is its own slot.
+for side in (-1, 1):
+    s = side
+    inner = [(0.975, 1.700, 1.135), (0.975, 1.700, 1.175), (0.975, 1.760, 1.150)]
+    outer = [(1.205, 1.585, 1.095), (1.215, 1.585, 1.265), (1.215, 1.770, 1.150)]
+    pts = [Vector((s * x, y, z)) for x, y, z in inner + outer]
+    STD.append(('Body_Mirror_0', hull_of(f'mirror{side}', pts, 'CyberCladding')))
+    # The mirror's face: the housing's back, inset 12 mm all round, 3 mm proud.
+    back = [Vector((s * x, y, z)) for x, y, z in ((0.99, 1.692, 1.142), (0.99, 1.692, 1.168), (1.198, 1.592, 1.108), (1.206, 1.592, 1.252))]
+    face = [p + Vector((0, -0.004, 0)) for p in back] + [p + Vector((0, 0.004, 0)) for p in back]
+    STD.append(('Body_Mirror_0', hull_of(f'mirrorface{side}', face, 'CyberMirror')))
+
+# ---- the cabin: plain surfaces in a few colours, for the view from the seat ----------------------------------------
+def I(name, size, at, mat, turn=(0, 0, 0), part='Body_Interior_0'): STD.append((part, box(name, size, at, mat, turn)))
+I('floor', (1.80, 2.30, 0.04), (0, 0.30, 0.49), 'CyberInterior')
+STD.append(('Body_Trim_0', prism('dash', [(1.98, 1.130), (1.98, 1.175), (1.30, 1.090), (1.21, 1.075), (1.23, 1.058), (1.60, 1.080)], 'x', -0.90, 0.90, 'CyberInteriorLight')))
+I('dashblock', (0.90, 0.40, 0.26), (0, 1.44, 0.925), 'CyberInterior')
+I('dashstrip', (1.60, 0.012, 0.014), (0, 1.198, 1.045), 'CyberHeadLamp', part='Body_Interior_0')
+I('console', (0.30, 1.30, 0.24), (0, 0.62, 0.62), 'CyberInterior')
+I('rearwall', (1.80, 0.04, 0.60), (0, -0.97, 0.78), 'CyberInterior')
+for side in (-1, 1):
+    I(f'pillartrim{side}', (0.03, 0.10, 0.44), (side * 0.86, -0.075, 1.30), 'CyberInteriorLight', (0, side * 0.36, 0), 'Body_Trim_0')
+    I(f'doorcard{side}', (0.03, 1.10, 0.40), (side * 0.90, 0.26, 0.83), 'CyberInterior')
+    I(f'doortop{side}', (0.03, 1.60, 0.05), (side * 0.91, 0.30, 1.055), 'CyberInteriorLight', part='Body_Trim_0')
+I('screen', (0.46, 0.022, 0.27), (0, 1.185, 1.10), 'CyberScreen', (-0.22, 0, 0), 'Body_Screen_0')
 # The yoke: a squared wheel, left-hand drive.
 for at, size in (((-0.42, 1.06, 1.005), (0.34, 0.03, 0.035)), ((-0.42, 1.06, 0.915), (0.24, 0.03, 0.03)), ((-0.575, 1.06, 0.96), (0.035, 0.03, 0.12)), ((-0.265, 1.06, 0.96), (0.035, 0.03, 0.12))):
-    I.append(box('yoke', size, at, 'CyberInterior', (-0.35, 0, 0)))
-I.append(box('column', (0.05, 0.22, 0.05), (-0.42, 1.17, 0.94), 'CyberInterior', (0.35, 0, 0)))
-S = parts['Body_Seats_0']
+    I('yoke', size, at, 'CyberInterior', (-0.35, 0, 0))
+I('column', (0.05, 0.22, 0.05), (-0.42, 1.17, 0.94), 'CyberInterior', (0.35, 0, 0))
 for x in (-0.42, 0.42):
-    S.append(box(f'squab{x}', (0.50, 0.50, 0.13), (x, 0.54, 0.70), 'CyberSeat'))
-    S.append(box(f'back{x}', (0.48, 0.12, 0.62), (x, 0.25, 1.02), 'CyberSeat', (-0.16, 0, 0)))
-    S.append(box(f'rest{x}', (0.24, 0.09, 0.16), (x, 0.185, 1.385), 'CyberSeat', (-0.16, 0, 0)))
-S.append(box('bench', (1.50, 0.48, 0.13), (0, -0.46, 0.70), 'CyberSeat'))
-S.append(box('benchback', (1.50, 0.12, 0.56), (0, -0.74, 0.99), 'CyberSeat', (-0.12, 0, 0)))
-for x in (-0.50, 0.0, 0.50): S.append(box(f'benchrest{x}', (0.24, 0.08, 0.14), (x, -0.785, 1.31), 'CyberSeat', (-0.12, 0, 0)))
+    I(f'squab{x}', (0.50, 0.50, 0.13), (x, 0.54, 0.62), 'CyberSeat', part='Body_Seats_0')
+    I(f'back{x}', (0.48, 0.12, 0.62), (x, 0.25, 0.96), 'CyberSeat', (-0.16, 0, 0), 'Body_Seats_0')
+    I(f'rest{x}', (0.24, 0.09, 0.16), (x, 0.185, 1.33), 'CyberSeat', (-0.16, 0, 0), 'Body_Seats_0')
+I('bench', (1.50, 0.48, 0.13), (0, -0.46, 0.62), 'CyberSeat', part='Body_Seats_0')
+I('benchback', (1.50, 0.12, 0.56), (0, -0.74, 0.93), 'CyberSeat', (-0.12, 0, 0), 'Body_Seats_0')
+for x in (-0.50, 0.0, 0.50): I(f'benchrest{x}', (0.24, 0.08, 0.14), (x, -0.785, 1.25), 'CyberSeat', (-0.12, 0, 0), 'Body_Seats_0')
 
-# ---- carry everything to this build's size, then cut the wells and set the arches where its wheels are --------------
-STANDARD_Y = [st[0] for st in STATIONS]
-def carry(v):
-    if B['ys']:
-        ys = B['ys']; y = v.y
-        for i in range(len(STANDARD_Y) - 1):
-            a, b = STANDARD_Y[i], STANDARD_Y[i + 1]
-            if y <= a and (y >= b or i == len(STANDARD_Y) - 2): y = ys[i] + (ys[i + 1] - ys[i]) * (v.y - a) / (b - a); break
-        else: y = ys[0] + (v.y - STANDARD_Y[0])
-        v.y = y
-    v.x *= B['wide']; v.z *= B['tall']
-for group in parts.values():
-    for o in group:
-        for v in o.data.vertices: carry(v.co)
-        o.data.update()
-for i, y in enumerate(AXLES):
-    for side in (-1, 1):
-        combine(body, prism(f'well{i}{side}', arch(y), 'x', side * (HUB_X - 0.36), side * (B['reach'] + 0.3), 'CyberLiner'), 'DIFFERENCE')
-seal(body)
-skin = 1.016 * B['wide']
-hi_y = max(v.co.y for v in body.data.vertices); lo_y = min(v.co.y for v in body.data.vertices)
-BAND = B.get('band', 0.05)
-for i, y in enumerate(AXLES):
-    for side in (-1, 1):
-        # The arch: a slim band round the well, drawn as one outline (out along the band's outer edge, back along the
-        # well's), flush with the body at its inner face and standing out to `reach`. Its top is held under the crease
-        # and its ends inside the body's length.
-        inner = arch(y, -0.004); outer = [(u, min(v, belt_at(y) - 0.014)) for u, v in arch(y, BAND)]
-        low = 0.335
-        cut_low = lambda pts: [(pts[0][0] + (pts[1][0] - pts[0][0]) * (low - pts[0][1]) / (pts[1][1] - pts[0][1]), low), pts[1], pts[2], (pts[3][0] + (pts[2][0] - pts[3][0]) * (low - pts[3][1]) / (pts[2][1] - pts[3][1]), low)]
-        clamp = lambda pts: [(min(hi_y - 0.03, max(lo_y + 0.03, u)), v) for u, v in pts]
-        parts['Body_Cladding_0'].append(band(f'arch{i}{side}', clamp(cut_low(outer)), clamp(cut_low(inner)), side * (skin - 0.03), side * B['reach'], 'CyberCladding'))
-for side in (-1, 1):
-    spans = sorted(AXLES, reverse=True); foot = B.get('foot', TYRE_R + 0.30) + 0.10
-    for front, rear in zip(spans, spans[1:]):
-        y0, y1 = front - foot, rear + foot
-        if y0 - y1 > 0.2: parts['Body_Cladding_0'].append(box(f'sill{side}{front}', (0.07, y0 - y1, 0.13), (side * (0.985 * B['wide']), (y0 + y1) / 2, 0.395), 'CyberCladding'))
-# The steel's folds are creased, not knife edges: a narrow chamfer on each.
-chamfer = body.modifiers.new('chamfer', 'BEVEL'); chamfer.width = 0.004; chamfer.segments = 1; chamfer.limit_method = 'ANGLE'; chamfer.angle_limit = math.radians(18)
-apply(body); seal(body)
+# Carried to the build's size; anything in the cabin that a well's tub reaches is cut back to it.
+tubs = well_cutters(0.035, 'tubcut')
+for name, o in STD:
+    carried(o)
+    lo = Vector([min(v.co[i] for v in o.data.vertices) for i in range(3)]); hi = Vector([max(v.co[i] for v in o.data.vertices) for i in range(3)])
+    if name not in ('Body_Mirror_0',):
+        for t in tubs:
+            tl = Vector([min(v.co[i] for v in t.data.vertices) for i in range(3)]); th = Vector([max(v.co[i] for v in t.data.vertices) for i in range(3)])
+            if all(lo[i] < th[i] and hi[i] > tl[i] for i in range(3)): combine(o, t, 'DIFFERENCE', True)
+    if len(o.data.polygons): parts[name].append(o)
+    else: bpy.data.objects.remove(o, do_unlink=True)
+for t in tubs: bpy.data.objects.remove(t, do_unlink=True)
+bpy.data.objects.remove(hull, do_unlink=True)
+
+# Where a build's wells reach the dressing (bumpers, lamp bars, sills), it gives way, 20 mm clear of the well.
+def bounds(o):
+    return (Vector([min(v.co[i] for v in o.data.vertices) for i in range(3)]), Vector([max(v.co[i] for v in o.data.vertices) for i in range(3)]))
+clear = well_cutters(0.02, 'clear')
+for name in ('Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0', 'Body_Thruster_0'):
+    keep = []
+    for o in parts[name]:
+        if o.name.startswith('arch'): keep.append(o); continue
+        if not len(o.data.vertices): print('CYBER empty part', name, o.name); continue
+        lo, hi = bounds(o)
+        for t in clear:
+            tl, th = bounds(t)
+            if all(lo[i] < th[i] and hi[i] > tl[i] for i in range(3)): combine(o, t, 'DIFFERENCE', True)
+        # A cut can leave a crumb: keep only pieces of any size.
+        if len(o.data.polygons) and audit(o)[2] > 1e-6: keep.append(o)
+        else: bpy.data.objects.remove(o, do_unlink=True)
+    parts[name] = keep
+for t in clear: bpy.data.objects.remove(t, do_unlink=True)
+
+symmetrize(body)
+# Each pane on its own (two panes meet at the roof's peak on the centreline): a pane wholly on the left goes, and its
+# mirror comes from the right's.
+panes = []
+for pane in parts['Body_Window_0']:
+    symmetrize(pane)
+    if len(pane.data.polygons): panes.append(pane)
+    else: bpy.data.objects.remove(pane, do_unlink=True)
+parts['Body_Window_0'] = panes
+
+# ---- anchors -----------------------------------------------------------------------------------------------------
+print(f'ANCHOR {CONFIG} frame: game = (blender x, blender z, -blender y); ground under the tyres at blender z {HUB_Z - TYRE_R:+.3f}, game y {HUB_Z - TYRE_R:+.3f}')
+outer = [o for nm in ('Body_Steel_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0') for o in parts[nm]]
+centre = [v.co for o in outer for v in o.data.vertices if abs(v.co.x) < 0.03]
+tip = max(centre, key=lambda c: c.y); anchor('nose_tip', tip, 'foremost point of the body within 30 mm of the centreline')
+fb = max((v.co for v in front.data.vertices), key=lambda c: c.y); anchor('front_bumper_front', fb, 'foremost point of the front bumper')
+rb = BVHTree.FromObject(rear, bpy.context.evaluated_depsgraph_get()).ray_cast(Vector((0, Y_TAIL - 2.0, 0.62 * H)), Vector((0, 1, 0)))[0]
+anchor('rear_bumper_rear', rb, 'the rear bumper\'s face on the centreline, at its mid height')
+eye = Vector((-0.42 * W, carry_y(0.36), 1.28 * H))
+anchor('driver_eye', eye, 'left seat: 0.60 m above the cushion top, 0.11 m ahead of the seat back, 0.70 m behind the yoke, on the seat centreline')
+anchor_box('head_lamp_bar', parts['Body_FrontLight_0'][0]); anchor_box('tail_lamp_bar', parts['Body_RearLight_0'][0])
+for i, (y, _, _) in enumerate(B['axles']):
+    for side in (-1, 1): anchor(f'hub_{i}_{"left" if side < 0 else "right"}', (side * HUB_X, y, HUB_Z), f'tyre radius {TYRE_R:.3f}')
 
 # ---- audit: nothing leaves here unless every solid is closed and faces out -----------------------------------------
-failed = False; objects = {}
+failed = False; objects = {}; report = []
 for name, group in parts.items():
+    group = [o for o in group if len(o.data.polygons)]
     if not group: continue
     for o in group:
         open_edges, crowded, volume = audit(o)
+        if name in ('Body_Steel_0',): report.append(f'{name}/{o.name}: open edges {open_edges}, crowded edges {crowded}, volume {volume:.4f} m3')
         if open_edges or crowded or volume <= 0:
             failed = True; print(f'AUDIT FAIL {name}/{o.name}: open edges {open_edges}, crowded edges {crowded}, volume {volume:.5f}')
-    mat = group[0].data.materials[0].name
     objects[name] = join(name, group)
     for p in objects[name].data.polygons: p.use_smooth = False
 lamp_y = sum((v.co.y for v in objects['Body_FrontLight_0'].data.vertices)) / len(objects['Body_FrontLight_0'].data.vertices)
@@ -371,8 +748,68 @@ tail_y = sum((v.co.y for v in objects['Body_RearLight_0'].data.vertices)) / len(
 if not (lamp_y > 2 and tail_y < -2 and lamp_y > tail_y): failed = True; print(f'AUDIT FAIL facing: head lamps at y {lamp_y:.2f}, tail lamps at y {tail_y:.2f}')
 total = sum(tris(o) for o in objects.values())
 lo = [min(v.co[i] for o in objects.values() for v in o.data.vertices) for i in range(3)]; hi = [max(v.co[i] for o in objects.values() for v in o.data.vertices) for i in range(3)]
-print(f'AUDIT {CONFIG}: {"FAILED" if failed else "passed"}; {total} triangles; {hi[1] - lo[1]:.3f} m long, {hi[0] - lo[0]:.3f} m wide with mirrors, {hi[2]:.3f} m high; nose at +Y (the game\'s -Z)')
+bw = max(abs(v.co.x) for v in objects['Body_Steel_0'].data.vertices) * 2
+for line in report: print('AUDIT ' + line)
+if '--debug' in argv:
+    for nm, o in objects.items(): print('DBG extent', nm, round(min(v.co.y for v in o.data.vertices), 3), round(max(v.co.y for v in o.data.vertices), 3))
+# The deck, checked on the exported steel: every vertex on it lies in one plane from the peak to the tailgate's edge.
+sv = [v.co for v in objects['Body_Steel_0'].data.vertices]
+pk = max(sv, key=lambda c: c.z); tz = max(c.z for c in sv if c.y < Y_TAIL + 0.03)
+dplane = lambda y: tz + (pk.z - tz) * (y - Y_TAIL) / (pk.y - Y_TAIL)
+# The 5 mm next to the peak is left out: the two vertices there belong to the ridge where the screen meets the roof.
+on = [c for c in sv if Y_TAIL + 0.005 < c.y < pk.y - 0.005 and abs(c.z - dplane(c.y)) < 0.02] + [c for c in sv if c.y <= Y_TAIL + 0.005 and abs(c.z - dplane(c.y)) < 2e-3]
+above = [c for c in sv if Y_TAIL - 1e-3 < c.y < pk.y - 1e-3 and c.z > dplane(c.y) + 1e-4]
+if '--debug' in argv:
+    for c in on:
+        if abs(c.z - dplane(c.y)) > 5e-4: print('DBG off deck', tuple(round(q, 3) for q in c), round((c.z - dplane(c.y)) * 1000, 2))
+print(f'AUDIT deck {CONFIG}: {len(on)} vertices on it, furthest {max(abs(c.z - dplane(c.y)) for c in on) * 1000:.3f} mm from one plane; {len(above)} vertices above the plane')
+print(f'AUDIT {CONFIG}: {"FAILED" if failed else "passed"}; LOD0 {total} triangles; {hi[1] - lo[1]:.3f} m long, steel {bw:.3f} m wide, {hi[0] - lo[0]:.3f} m with mirrors, {hi[2]:.3f} m high; nose at +Y (the game\'s -Z)')
+if 'Body_Thruster_0' in objects:
+    tv = [v.co for v in objects['Body_Thruster_0'].data.vertices]
+    rv = [c for c in tv if c.y < REAR_FACE + 0.5]; lv = [c for c in tv if c.y >= REAR_FACE + 0.5]
+    if rv: print(f'AUDIT bells {CONFIG}: diffuser bells\' rearmost point {(min(c.y for c in rv) - REAR_FACE) * 1000:.1f} mm forward of (inside) the rear face of the bumper, lowest {min(c.z for c in rv):.3f} m against its lower edge at {0.355 * H:.3f} m')
+    if lv: print(f'AUDIT bells {CONFIG}: lift nozzles\' lowest point {min(c.z for c in lv):.3f} m against the belly plate\'s underside at {PLATE_LO:.3f} m and the sills\' {0.34 * H:.3f} m')
 print('CYBER parts: ' + ', '.join(f'{n} {tris(o)}' for n, o in objects.items()))
+POD_HUB_X = [HUB_X, HUB_X]
+if 'pod' in B:
+    # How far out the pod's hub must sit so no part of the pod, at any yaw out to full lock and at full upward travel,
+    # comes within `margin` of the body or its trims. The body's half-width is sampled every centimetre along it,
+    # from the ground under the pod to the pod's top at full travel.
+    P = B['pod']; dg = bpy.context.evaluated_depsgraph_get()
+    trees = [BVHTree.FromObject(o, dg) for o in objects.values()]
+    zlo, zhi = HUB_Z - TYRE_R, HUB_Z - TYRE_R + P['height'] + P['travel']
+    halfw = {}
+    for j in range(int((Y_TAIL - 0.2) * 100), int((Y_NOSE + 0.2) * 100) + 1):
+        y = j / 100; best = 0.0
+        for zi in range(0, 41):
+            z = zlo + (zhi - zlo) * zi / 40
+            for t in trees:
+                hit = t.ray_cast(Vector((6.0, y, z)), Vector((-1, 0, 0)))
+                if hit[0] is not None: best = max(best, hit[0].x)
+        halfw[j] = best
+    def body_at(y): return max(halfw.get(int(round(y * 100)) + k, 0.0) for k in (-1, 0, 1))
+    edge = [(-P['half_w'], P['behind'] - k * 0.02) for k in range(int((P['ahead'] + P['behind']) / 0.02) + 1)]
+    edge = [(dx, -dy) for dx, dy in edge] + [(dx, P['ahead']) for dx in [-P['half_w'] + k * 0.02 for k in range(int(2 * P['half_w'] / 0.02) + 1)]] \
+           + [(dx, -P['behind']) for dx in [-P['half_w'] + k * 0.02 for k in range(int(2 * P['half_w'] / 0.02) + 1)]]
+    def hub_x_needed(axle_y, lock):
+        need = 0.0
+        for k in range(int(2 * lock) + 1 if lock else 1):
+            a = math.radians(-lock + k) if lock else 0.0
+            for dx, dy in edge:
+                px = dx * math.cos(a) - dy * math.sin(a); py = axle_y + dx * math.sin(a) + dy * math.cos(a)
+                need = max(need, body_at(py) + P['margin'] - px)
+        return need
+    rear_y = min(a[0] for a in B['axles']); front_y = max(a[0] for a in B['axles'])
+    rx = hub_x_needed(rear_y, 0.0); POD_HUB_X[:] = [hub_x_needed(front_y, 0.0), rx]
+    for nm, (yy, xx) in (('pod_hub_front', (front_y, POD_HUB_X[0])), ('pod_hub_rear', (rear_y, POD_HUB_X[1]))):
+        anchor(nm, (xx, yy, HUB_Z), 'recommended track pod hub, right side (mirror for the left), no steering lock')
+    side_x = max(halfw.values())
+    print(f'CYBER pod: body and trims reach x {side_x:.3f} at most between z {zlo:.2f} and {zhi:.2f}; margin {P["margin"]:.2f} m')
+    print(f'CYBER pod: rear pods (no steering): hub x {rx:.3f}, inner face x {rx - P["half_w"]:.3f}')
+    for lock in (0.0,) + tuple(P['locks']):
+        fx = hub_x_needed(front_y, lock)
+        print(f'CYBER pod: front pods at {lock:.0f} degrees of lock: hub x {fx:.3f}, inner face x {fx - P["half_w"]:.3f} straight ahead; '
+              f'overall width across the pods {2 * (max(fx, rx) + P["half_w"]):.3f} m')
 if failed and '--force' not in argv: raise SystemExit('CYBER: the audit failed; nothing exported')
 
 # ---- export -------------------------------------------------------------------------------------------------------
@@ -383,6 +820,7 @@ for o in objects.values(): o.parent = lod0
 exported = [lod0] + list(objects.values())
 def distant(level, target, names):
     node = bpy.data.objects.new(f'LOD{level}', None); COLLECTION.objects.link(node); made = [node]
+    names = [n for n in names if n in objects]
     budget = sum(tris(objects[n]) for n in names)
     for n in names:
         c = copy(objects[n], f'LOD{level}_{n}')
@@ -391,15 +829,14 @@ def distant(level, target, names):
         c.parent = node; made.append(c)
     print(f'CYBER LOD{level}: {sum(tris(o) for o in made[1:])} triangles')
     return made
-exported += distant(1, 2500, ['Body_Steel_0', 'Body_Window_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0', 'Body_Tonneau_0'])
-exported += distant(2, 500, ['Body_Steel_0', 'Body_Window_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0'])
+exported += distant(1, 2400, ['Body_Steel_0', 'Body_Window_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0', 'Body_Mirror_0'])
+exported += distant(2, 480, ['Body_Steel_0', 'Body_Window_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0'])
 bpy.ops.object.select_all(action='DESELECT')
 for o in exported: o.select_set(True)
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, f'cyber-{CONFIG}.glb'), export_format='GLB', use_selection=True, export_materials='EXPORT',
     export_image_format='NONE', export_texcoords=False, export_normals=True, export_apply=True, export_yup=True, export_cameras=False, export_lights=False)
 
 # ---- preview ------------------------------------------------------------------------------------------------------
-# The distant builds stand in the same place as the close one: keep them out of the picture.
 for o in exported:
     if o.name.startswith('LOD') and o.type == 'MESH': o.hide_render = True
 if RENDER:
@@ -409,17 +846,20 @@ if RENDER:
     except Exception: pass
     scene.view_settings.view_transform = 'AgX'
     world = bpy.data.worlds.new('studio'); scene.world = world; world.use_nodes = True
-    nt = world.node_tree; sky = nt.nodes.new('ShaderNodeTexSky')
-    for key, value in (('sun_elevation', math.radians(40)), ('sun_rotation', math.radians(140)), ('turbidity', 2.5)):
-        try: setattr(sky, key, value)
-        except Exception: pass
-    nt.links.new(sky.outputs['Color'], nt.nodes['Background'].inputs['Color']); nt.nodes['Background'].inputs['Strength'].default_value = 0.22
-    ground = box('ground', (120, 120, 0.1), (0, 0, HUB_Z - TYRE_R - 0.05), 'CyberCladding'); ground.data.materials.clear(); ground.data.materials.append(material('floor', (0.20, 0.19, 0.18), 0.9))
-    # The game's own wheels and track pods at the hubs, as the game mounts them (CyberSkin.ts): scaled to the build's
-    # tyre, and the pods half again as large from the tread's lowest point with a tread 1.5 times the tyre's width.
+    # A neutral studio: a soft grey world, a grey floor, and lights that turn with the camera (set in take() below),
+    # so black cladding reads black from every side and no warm sun lights the truck from behind.
+    # The world is a grey gradient, light overhead and darker toward the horizon, so the stainless has a sky to reflect.
+    nt = world.node_tree; bg = nt.nodes['Background']; bg.inputs['Strength'].default_value = 0.65
+    tc = nt.nodes.new('ShaderNodeTexCoord'); sep = nt.nodes.new('ShaderNodeSeparateXYZ'); ramp = nt.nodes.new('ShaderNodeValToRGB')
+    nt.links.new(tc.outputs['Generated'], sep.inputs[0]); nt.links.new(sep.outputs['Z'], ramp.inputs['Fac'])
+    ramp.color_ramp.elements[0].position = 0.0; ramp.color_ramp.elements[0].color = (0.30, 0.31, 0.32, 1)
+    ramp.color_ramp.elements[1].position = 0.75; ramp.color_ramp.elements[1].color = (0.92, 0.93, 0.95, 1)
+    nt.links.new(ramp.outputs['Color'], bg.inputs['Color'])
+    ground = box('ground', (120, 120, 0.1), (0, 0, HUB_Z - TYRE_R - 0.05), 'CyberCladding'); ground.data.materials.clear(); ground.data.materials.append(material('floor', (0.18, 0.18, 0.18), 0.9))
+    # The game's own wheels and track pods at the hubs, as the game mounts them (CyberSkin.ts).
     kind = {'standard': 'aero', 'baja': 'baja', 'tracks': 'track', 'leviathan': 'aero'}[CONFIG]
-    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'public', 'models', 'vehicles', f'cyber-wheel-{kind}.glb')
-    before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=source); bpy.context.view_layer.update()
+    wheel_file = os.path.join(HERE, '..', '..', '..', '..', 'public', 'models', 'vehicles', f'cyber-wheel-{kind}.glb')
+    before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=wheel_file); bpy.context.view_layer.update()
     meshes = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
     for o in meshes: o.data.transform(o.matrix_world); o.parent = None; o.matrix_world = Matrix.Identity(4)
     for o in [o for o in bpy.data.objects if o not in before and o.type != 'MESH']: bpy.data.objects.remove(o, do_unlink=True)
@@ -431,28 +871,64 @@ if RENDER:
             bsdf.inputs['Roughness'].default_value = 0.8 if 'Tyre' in name or 'Track' in name else 0.4
     low_z = min(v.co.z for v in wheel.data.vertices); half_w = {'aero': 0.152, 'baja': 0.175, 'track': 0.195}[kind]
     tyre_half = 0.152 * TYRE_R / 0.45 if CONFIG != 'tracks' else 0.152
-    for y in AXLES:
+    for y, _, _ in B['axles']:
         for side in (-1, 1):
             c = copy(wheel, 'wheel')
             if kind == 'track': scale = Matrix.Translation((0, 0, low_z * (1 - 1.5) * TYRE_R / 0.45)) @ Matrix.Diagonal((tyre_half * 1.5 / half_w, 1.5 * TYRE_R / 0.45, 1.5 * TYRE_R / 0.45, 1))
             else: scale = Matrix.Diagonal((tyre_half / half_w, TYRE_R / 0.45, TYRE_R / 0.45, 1))
-            c.matrix_world = Matrix.Translation((side * HUB_X, y, HUB_Z)) @ Matrix.Rotation(0 if side > 0 else math.pi, 4, 'Z') @ scale
+            # Tracks: the pods are placed for the preview where the pod report says they clear the body.
+            hx = HUB_X if kind != 'track' else (POD_HUB_X[0] if y > 0 else POD_HUB_X[1])
+            c.matrix_world = Matrix.Translation((side * hx, y, HUB_Z)) @ Matrix.Rotation(0 if side > 0 else math.pi, 4, 'Z') @ scale
     bpy.data.objects.remove(wheel, do_unlink=True)
-    sun = bpy.data.lights.new('sun', 'SUN'); sun.energy = 2.6; sun.angle = 0.25
-    so = bpy.data.objects.new('sun', sun); COLLECTION.objects.link(so); so.rotation_euler = (math.radians(50), 0, math.radians(-140))
-    cabin = bpy.data.lights.new('cabin', 'POINT'); cabin.energy = 45; co2 = bpy.data.objects.new('cabin', cabin); COLLECTION.objects.link(co2); co2.location = (0, 0.75, 1.50 * B['tall'])
+    if '--debug' in argv:
+        from collections import Counter
+        for nm in ('Body_Cladding_0', 'Body_Steel_0'):
+            o = objects[nm]; cnt = Counter(o.data.materials[p.material_index].name for p in o.data.polygons)
+            print('DBG mats', nm, [(m.name, tuple(round(c, 3) for c in m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value[:3])) for m in o.data.materials], dict(cnt))
+    # Key: from over the camera's shoulder, high. Fill: half as strong from the camera's other side, lower.
+    lamps = []
+    for nm, energy in (('key', 2.4), ('fill', 0.9)):
+        l = bpy.data.lights.new(nm, 'SUN'); l.energy = energy; l.angle = 0.35; l.color = (1.0, 1.0, 1.0)
+        lo_ = bpy.data.objects.new(nm, l); COLLECTION.objects.link(lo_); lamps.append(lo_)
+    def aim_lamps(at, look):
+        view = Vector(look) - Vector(at); flat = Vector((view.x, view.y, 0)).normalized() if Vector((view.x, view.y)).length > 1e-3 else Vector((0, 1, 0))
+        side = flat.cross(Vector((0, 0, 1))).normalized()
+        up = view.normalized().z > 0.5   # looking up at the underside: light it from below
+        for lamp, (turn, drop) in zip(lamps, ((0.45, -0.75), (-0.60, -0.35))):
+            d = (flat + side * turn + Vector((0, 0, abs(drop) if up else drop))).normalized()
+            lamp.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
+    cabin = bpy.data.lights.new('cabin', 'POINT'); cabin.energy = 45; co2 = bpy.data.objects.new('cabin', cabin); COLLECTION.objects.link(co2); co2.location = (0, carry_y(0.6), 1.45 * H)
     cam = bpy.data.cameras.new('cam'); co = bpy.data.objects.new('cam', cam); COLLECTION.objects.link(co); scene.camera = co
-    def shoot(name, at, look, lens=40):
+    SHOTS = arg('--shots', 'front34,rear34,side,front,rear,above,mirror,lightbar,bells,seat').split(',')
+    def take(name, at, look, lens=40):
+        if name not in SHOTS: return
         co.location = at; cam.lens = lens; cam.clip_start = 0.02
         co.rotation_euler = (Vector(look) - Vector(at)).to_track_quat('-Z', 'Y').to_euler()
+        aim_lamps(at, look)
         scene.render.filepath = os.path.join(OUT, f'{CONFIG}-{name}.png'); bpy.ops.render.render(write_still=True)
-    k = B['wide']; mid = (hi[1] + lo[1]) / 2; SHOTS = arg('--shots', '1,2,3,4,5,6').split(',')
-    def take(name, at, look, lens=40):
-        if name[0] in SHOTS: shoot(name, at, look, lens)
-    take('1-front', (-4.4 * k, hi[1] + 3.9 * k, 1.6 * k), (0, mid + 0.6, 0.8), 42)
-    take('2-rear', (4.6 * k, lo[1] - 3.9 * k, 2.0 * k), (0, mid - 0.4, 0.8), 42)
-    take('3-side', (-11.5 * k, mid, 1.0), (0, mid, 0.9), 62)
-    take('4-above', (-3.2, mid + 3.4, 6.4 * k), (0, mid, 0.9), 42)
-    take('5-detail', (-3.1 * k, AXLES[0] + 1.5, 1.15), (-0.95 * k, AXLES[0] - 0.2, 0.85), 50)
-    take('6-seat', (-0.42 * k, 0.50 * (B['ys'][3] / 0.45 if B['ys'] else 1), 1.34 * B['tall']), (-0.22 * k, 4.0, 1.04 * B['tall']), 17)
+    k = W; mid = (hi[1] + lo[1]) / 2; nose_z = 0.98 * H
+    take('front34', (-4.6 * k, hi[1] + 3.8 * k, 1.7 * k), (0, mid + 0.6, 0.85), 40)
+    take('rear34', (4.8 * k, lo[1] - 3.9 * k, 1.9 * k), (0, mid - 0.4, 0.85), 40)
+    take('side', (-12.5 * k, mid, 1.0), (0, mid, 0.9), 62)
+    take('front', (0, hi[1] + 9.0 * k, 1.0), (0, mid, 0.9), 50)
+    take('rear', (0, lo[1] - 9.0 * k, 0.75), (0, mid, 0.85), 50)
+    take('rearstand', (0.9, lo[1] - 6.0, 1.65), (0, lo[1] + 0.6, 0.62 * H), 40)
+    take('rearlow', (0.7, lo[1] - 2.6, 0.20 * H), (0, lo[1] + 0.4, 0.50 * H), 40)
+    take('pillar', (-2.0 * k, carry_y(3.4), 1.85 * H), (-0.82 * k, carry_y(1.15), 1.50 * H), 40)
+    for nm, sx in (('jointL', -1), ('jointR', 1)):
+        take(nm, (sx * 2.6 * k, carry_y(0.9), 2.45 * H), (sx * 0.80 * k, carry_y(0.05), 1.62 * H), 32)
+    fa = B['axles'][0][0]
+    take('archfoot', (-2.3 * k, fa + 1.15, 0.50 * H), (-1.0 * k, fa + 0.50, 0.55 * H), 45)
+    ra = B['axles'][-1][0]
+    take('archfootR', (-2.3 * k, ra - 1.15, 0.50 * H), (-1.0 * k, ra - 0.50, 0.55 * H), 45)
+    if 'under' in SHOTS:
+        ground.hide_render = True
+        take('under', (-1.2, mid - 0.6, -4.2), (0, mid, 0.4), 32)
+        ground.hide_render = False
+    take('above', (-3.0, mid + 2.2, 8.5 * k), (0, mid, 0.9), 40)
+    take('mirror', (-2.2 * k, carry_y(0.2), 1.45 * H), (-1.1 * k, carry_y(1.68), 1.17 * H), 45)
+    take('lightbar', (-1.25 * k, hi[1] + 1.5, 1.20 * H), (-0.15, hi[1] - 0.15, 0.78 * H), 34)
+    take('frontclose', (0, hi[1] + 3.2 * k, 1.75 * H), (0, mid + 0.8, 1.30 * H), 45)
+    take('bells', (0.9, lo[1] - 1.5, 0.30 * H), (0, lo[1] + 0.2, 0.52 * H), 40)
+    take('seat', (-0.42 * k, carry_y(0.50), 1.30 * H), (-0.22 * k, carry_y(4.0), 1.04 * H), 17)
 print('CYBER done')
