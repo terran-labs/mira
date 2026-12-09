@@ -26,7 +26,7 @@ import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import {
   Fn, If, abs, acos, add, cameraPosition, clamp, context, cos, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
-  modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4,
+  modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
@@ -34,7 +34,7 @@ import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHaze
 import { skyAuroraConfluence, skyLimbShafts } from '../../../shared/previewParams'
 import { params } from '../../../shared/params'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
-import { fastNoise2 } from '../../core/shaderF16'
+import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
@@ -362,6 +362,80 @@ const cometGlowFn = Fn(([dir, headVec, tailVec]: [N, N, N]) => {
   return out
 }, { dir: 'vec3', headVec: 'vec4', tailVec: 'vec4', return: 'vec3' })
 
+const meteorStreakF16 = wgslFn(`
+fn meteorStreakF16(dir : vec3<f32>, headVec : vec4<f32>, tanVec : vec4<f32>, packVec : vec4<f32>) -> vec3<f32> {
+  let rel = dir - headVec.xyz;
+  let relSq = dot(rel, rel);
+  if (relSq >= 0.012) { return vec3<f32>(0.0); }
+  let along = dot(rel, tanVec.xyz);
+  let perpSq = max(0.0, relSq - along * along);
+  let invSizeSq = packVec.x;
+  var headGlow : f16 = 0.0h;
+  if (relSq * invSizeSq < 1.5e-4) {
+    headGlow = f16(exp(relSq * -95000.0 * invSizeSq));
+  }
+  var trail : f16 = 0.0h;
+  if (along < 0.004 && perpSq * invSizeSq < 3.5e-5) {
+    let behind = clamp(-along * tanVec.w, 0.0, 1.0);
+    if (behind < 1.0) {
+      let inSpan = (1.0h - smoothstep(0.0h, 0.004h, f16(along))) * (1.0h - smoothstep(0.75h, 1.0h, f16(behind)));
+      trail = f16(exp(perpSq * -400000.0 * invSizeSq)) * inSpan * (1.0h - f16(behind));
+    }
+  }
+  let streakRaw = headGlow * f16(packVec.y) + trail * f16(packVec.z);
+  if (streakRaw <= 1e-6h) { return vec3<f32>(0.0); }
+  let streakLum = streakRaw * smoothstep(0.05h, 0.12h, f16(dir.y));
+  let streakColor = mix(vec3<f16>(0.72h, 0.88h, 1.0h), vec3<f16>(1.0h, 0.9h, 0.68h), f16(packVec.w));
+  return vec3<f32>(streakColor * streakLum);
+}
+`)
+
+const callMeteorStreak = (dir: N, headVec: N, tanVec: N, packVec: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return meteorStreakF16({ dir, headVec, tanVec, packVec })
+  }
+  return meteorStreakFn(dir, headVec, tanVec, packVec)
+})()
+
+const cometGlowF16 = wgslFn(`
+fn cometGlowF16(dir : vec3<f32>, headVec : vec4<f32>, tailVec : vec4<f32>) -> vec3<f32> {
+  let rel = dir - headVec.xyz;
+  let relSq = dot(rel, rel);
+  if (relSq >= 0.08) { return vec3<f32>(0.0); }
+  let along = dot(rel, tailVec.xyz);
+  let perpSq = max(relSq - along * along, 0.0);
+  let invTailLen = tailVec.w;
+  let halfWidth = 0.0022 + max(along, 0.0) * 0.048;
+  var coma : f16 = 0.0h;
+  var nucleus : f16 = 0.0h;
+  if (relSq < 5e-4) {
+    coma = f16(exp(relSq * -24000.0)) * 0.55h;
+    if (relSq < 5e-5) {
+      nucleus = f16(exp(relSq * -260000.0)) * 2.1h;
+    }
+  }
+  var tailContrib : f16 = 0.0h;
+  let alongFrac = along * invTailLen;
+  if (along > -0.002 && alongFrac < 1.0) {
+    let tailCross = f16(exp(max(-perpSq / (halfWidth * halfWidth), -20.0)));
+    let tLo = smoothstep(-0.002h, 0.006h, f16(along));
+    let tHi = 1.0h - smoothstep(0.35h, 1.0h, f16(alongFrac));
+    let tailMask = tLo * tHi * f16(exp(max(max(along, 0.0) * invTailLen * (-1.0 / 0.45), -20.0)));
+    tailContrib = tailCross * tailMask * 0.55h;
+  }
+  return vec3<f32>(vec3<f16>(0.95h, 0.97h, 1.0h) * (nucleus + coma) + vec3<f16>(0.62h, 0.86h, 1.0h) * tailContrib);
+}
+`)
+
+const callCometGlow = (dir: N, headVec: N, tailVec: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return cometGlowF16({ dir, headVec, tailVec })
+  }
+  return cometGlowFn(dir, headVec, tailVec)
+})()
+
 function legacyAurora(dir: N, colA: N, colB: N, curtainTime: N): N {
   return Fn(() => {
     const out = vec3(0.0).toVar()
@@ -420,8 +494,38 @@ const lowSunGradedFn = Fn(([b, g, tint]: [N, N, N]) => {
   return out
 }, { b: 'vec3', g: 'float', tint: 'vec3', return: 'vec3' })
 
+const lowSunGradedF16 = wgslFn(`
+fn lowSunGradedF16(b : vec3<f32>, g : f32, tint : vec3<f32>) -> vec3<f32> {
+  if (g <= 0.001) { return b; }
+  let lum = max(dot(b, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-9);
+  let lumRatio = lum * ${ (1 / GLOW_KNEE).toFixed(7) };
+  var gradedLum = lum;
+  var desat : f16 = 0.0h;
+  if (lumRatio > 1.0) {
+    gradedLum = ${ GLOW_KNEE.toFixed(6) } * pow(lumRatio, 1.0 - g * ${ (1.0 - GLOW_POWER).toFixed(6) });
+    desat = ${ GLOW_DESAT.toFixed(6) }h * smoothstep(${ GLOW_KNEE.toFixed(5) }h, ${ (6 * GLOW_KNEE).toFixed(5) }h, f16(min(lum, 65000.0)));
+  }
+  let hi = max(b.x, max(b.y, b.z));
+  let lo = min(b.x, min(b.y, b.z));
+  let invHi = 1.0 / max(hi, 1e-9);
+  let sat = f16((hi - lo) * invHi);
+  let coolRaw = max(b.y, b.z) - b.x;
+  let cool = smoothstep(0.0h, 0.25h, f16(clamp(coolRaw * invHi, 0.0, 1.0)));
+  let satTerm = smoothstep(0.15h, 0.6h, sat) * ${ SAT_LEAN.toFixed(6) }h * cool;
+  let lean = min(f16(g) * 1.5h, 1.0h) * max(desat, satTerm);
+  let normB = vec3<f16>(b * (1.0 / lum));
+  return vec3<f32>(mix(normB, vec3<f16>(tint), lean)) * gradedLum;
+}
+`)
+
 function lowSunGraded(base: N, grade: N, glowTint: N): N {
-  return lowSunGradedFn(base, grade, glowTint)
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return lowSunGradedF16({ b: base, g: grade, tint: glowTint })
+    }
+    return lowSunGradedFn(base, grade, glowTint)
+  })()
 }
 
 /**
@@ -1194,7 +1298,7 @@ export class AlienSkyMesh extends Mesh {
         // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail); kinematics uniform per frame.
         const cometStr = this.cometStrength as N
         If(vCometHead.w.greaterThan(0.001).and(cometStr.greaterThan(0.001)).and(stars.greaterThan(0.001)).and(select(terminatorOn, open, select(skyY.greaterThan(0.03), 1.0, 0.0)).greaterThan(0.5)), () => {
-          texColor.addAssign(cometGlowFn(direction, vCometHead, vCometTail).mul(vCometHead.w).mul(cometStr).mul(stars).mul(Fex))
+          texColor.addAssign(callCometGlow(direction, vCometHead, vCometTail).mul(vCometHead.w).mul(cometStr).mul(stars).mul(Fex))
         })
 
         // Periodic deterministic shooting stars; kinematics uniform per frame.
@@ -1202,7 +1306,7 @@ export class AlienSkyMesh extends Mesh {
         If(meteorStr.greaterThan(0.0).and(skyY.greaterThan(0.05)), () => {
           for (const m of vMeteors) {
             If(m.head.w.greaterThan(0.001), () => {
-              texColor.addAssign(meteorStreakFn(direction, m.head, m.tan, m.pack).mul(meteorStr).mul(Fex))
+              texColor.addAssign(callMeteorStreak(direction, m.head, m.tan, m.pack).mul(meteorStr).mul(Fex))
             })
           }
         })
