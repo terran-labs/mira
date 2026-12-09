@@ -211,6 +211,8 @@ class QualitySunShadow extends CSMShadowNode {
   readonly enabled = uniform(true)
   /** The land's own shadow joins the cascades' (weather/terrainShade.ts landSunlight, issue 357). Part of the graph. */
   land = false
+  /** Cloud shadows join the cascades' only once weather.cloudShadows is enabled (omits 2D weather + 3D atlas bindings on Mobile Minimal..High). */
+  clouds = false
 
   _init(builder: THREE.NodeBuilder) {
     ;(CSMShadowNode.prototype as unknown as { _init(b: THREE.NodeBuilder): void })._init.call(this, builder)
@@ -240,16 +242,17 @@ class QualitySunShadow extends CSMShadowNode {
         }
       }
     }
-    // The low cloud deck's shade on the same light (weather/cloudShadow.ts). It is here at every
-    // quality level, behind its own uniform, so a level change rebuilds no lit shader.
-    const clouds = cloudShade()
+    // The low cloud deck's shade on the same light (weather/cloudShadow.ts): included only once
+    // weather.cloudShadows is enabled (same one-way latch as land shadows), avoiding 2D+3D cloud
+    // shadow texture bindings and WGSL across all 60+ lit shaders on Mobile Minimal..High.
+    const clouds = this.clouds ? cloudShade() : null
     return Fn(() => {
       const value = vec4(1).toVar()
       // Far round the planet a place is lit from another angle than the map was drawn along (sky/terminatorNodes.ts).
       If(this.enabled, () => { value.assign(mix(vec4(1), sampled, shadowTrust(positionWorld))) })
       // The lesser of the two, not their product: a shadow inside a shadow is not darker.
       if (this.land) value.assign(min(value, vec4(landSunlightHere)))
-      return value.mul(clouds)
+      return clouds ? value.mul(clouds) : value
     })()
   }
 
@@ -382,6 +385,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // never has it on, production today, keeps the shipped graph.
   let landEverOn = false
   const landInGraph = () => (landEverOn ||= Number(landShadow.value) > 0)
+  let cloudsEverOn = false
+  const cloudsInGraph = () => (cloudsEverOn ||= Number(weatherCloudShadows.value) > 0)
 
   // Sun or moon: one directional light with cascaded shadows -----------------------------
   // Three's own lights with the gate off; with sky.orbitalTerminator each place has its own share of them.
@@ -406,9 +411,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     }
     setMap(light.shadow)
     csmAspect = 0
-    // The land's shadow is part of the shadow graph: the first time it is on builds the node anew.
+    // The land's and cloud deck's shadows are part of the shadow graph: the first time either turns on builds the node anew.
     const land = landInGraph()
-    if (csm && cascades === cascadeCount && csm.land === land) {
+    const clouds = cloudsInGraph()
+    if (csm && cascades === cascadeCount && csm.land === land && csm.clouds === clouds) {
       csm.enabled.value = enabled
       csm.resetCadence()
       for (const cascade of csm.lights) if (cascade.shadow) setMap(cascade.shadow)
@@ -439,6 +445,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     })
     csm.enabled.value = enabled
     csm.land = land
+    csm.clouds = clouds
     csm.fade = !flashSwitches.shadowFade0
     ;(light.shadow as unknown as { shadowNode: unknown }).shadowNode = csm
   }
@@ -683,6 +690,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
     else if (id === landShadow.def.id) { if (csm?.land !== landInGraph()) buildLight(P.shadowQuality.value); rebuildHemi() }
+    else if (id === weatherCloudShadows.def.id) { if (csm?.clouds !== cloudsInGraph()) buildLight(P.shadowQuality.value) }
     else if (id === P.skyPresetPicker.def.id) {
       const name = SKY_PRESET_NAMES[(value as number) - 1]
       if (name) {
