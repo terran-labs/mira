@@ -17,6 +17,37 @@ export type PausedKeyAction = 'shot' | 'resume' | null
 /** The keys that drive. While paused, all but S resume; S takes the screenshot. */
 export const DRIVE_KEYS: ReadonlySet<string> = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
 export const SHOT_KEY = 'KeyS'
+export const BUGSHOT_KEY = 'KeyB'
+
+export interface BugshotKeyState {
+  code: string
+  repeat: boolean
+  ctrlKey: boolean
+  metaKey: boolean
+  altKey: boolean
+  inField: boolean
+  started: boolean
+  menuVisible: boolean
+  shooting: boolean
+  modalOpen: boolean
+}
+
+/**
+ * Instant Bugshot shortcut (B). Works in live play and while paused (including when focus
+ * rests on a pause button), and ignores typing fields, modifier chords, repeats, and modals.
+ */
+export function shouldTriggerBugshotKey(state: BugshotKeyState): boolean {
+  return state.code === BUGSHOT_KEY
+    && !state.repeat
+    && !state.ctrlKey
+    && !state.metaKey
+    && !state.altKey
+    && !state.inField
+    && state.started
+    && !state.menuVisible
+    && !state.shooting
+    && !state.modalOpen
+}
 
 /**
  * The pause screen's keys. S is reverse and brake while driving, so it is a shortcut only while
@@ -122,6 +153,27 @@ export function copyShotToClipboard(blob: Blob): Promise<boolean> {
   }
   try {
     return navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]).then(() => true, () => false)
+  } catch {
+    return Promise.resolve(false)
+  }
+}
+
+/**
+ * Copy an asynchronously encoded PNG onto the system clipboard, starting the clipboard write
+ * synchronously inside the caller's user gesture so Safari/WebKit accepts it even when
+ * toBlob resolves on a later turn.
+ */
+export function copyShotPromiseToClipboard(blobPromise: Promise<Blob | null>): Promise<boolean> {
+  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.write !== 'function' || typeof ClipboardItem === 'undefined') {
+    return Promise.resolve(false)
+  }
+  const pngPromise = blobPromise.then(blob => {
+    if (!blob) throw new Error('Bugshot capture returned no image')
+    return blob
+  })
+  void pngPromise.catch(() => {})
+  try {
+    return navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]).then(() => true, () => false)
   } catch {
     return Promise.resolve(false)
   }
