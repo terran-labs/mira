@@ -44,10 +44,10 @@ os.makedirs(OUT, exist_ok=True)
 # ---- the running gear, as the game has it (omegaChassis.ts OMEGA_BUILDS, Omega.ts) --------------
 # Hubs: x = OMEGA.track 0.93 + the build's outset; at rest 0.48 m below the origin less the lift; full
 # bump half the travel above rest. A wheel is drawn 0.47 m in radius times the build's tyre size.
-# The owner, 8 December 2026, of the tracks build: "you should have mounted the tracks further out from the
-# body so you didn't need to cut the body any more than you did for the large tires." So the tracks build's
-# body is the large-tyre build's (BODY_GEAR offroad): its arches, cladding and bumper corners. The pods are
-# set outboard of it by the game; this script reports how far (POD_* below, and the audit).
+# The tracks build's body is the large-tyre build's (BODY_GEAR offroad) with the owner's chamfer (8 December 2026:
+# "increase the cut angle on the fenders so that the primary upper chamfer continues down through the bottom of
+# the body"): each arch's ends run on down at their own angle (see CHAMFER below), and the rocker, the sliders, the
+# sill plates and the bumpers' corners end on those lines, so the pods tuck in where the wheels were.
 PODS = CONFIG == 'tracks'
 BODY_GEAR = 'offroad' if PODS else CONFIG
 GROUND = -0.95
@@ -72,15 +72,19 @@ ARCH_TRAVEL = {'stock': 0.0, 'offroad': 0.10, '6x6': 0.0}[BODY_GEAR]     # upwar
 # The mesh's own wheel (scaled by the game to WHEEL_R) and where its preview copies stand.
 TYRE_R = {'stock': 0.445, 'offroad': 0.645, 'tracks': 0.445, '6x6': 0.48}[CONFIG]
 TYRE_W = {'stock': 0.36, 'offroad': 0.46, 'tracks': 0.36, '6x6': 0.37}[CONFIG]
-# The shared track pod (the lead's brief, 8 December 2026): 2.1 m long, reaching 1.14 m ahead of its hub and
-# 0.97 m behind, 1.0 m tall about the hub, 0.58 m wide; the fronts steer 30 degrees, 0.15 m of upward travel.
-# Its hub rests where the game has the tracks build's today (lift 0.10).
-POD_AHEAD, POD_BEHIND, POD_H, POD_W = 1.14, 0.97, 1.00, 0.58
-POD_LOCKS = tuple(math.radians(a) for a in (30, 20, 10, 0))    # the brief's 30 and 20, and two smaller locks for scale
-POD_REST, POD_UP = -0.48 - 0.10, 0.15
-POD_HUB_TODAY = 0.93 + 0.10
-POD_L, POD_FRONT_YAW, POD_REAR_YAW = POD_AHEAD + POD_BEHIND, POD_LOCKS[0], 0.0
-MARGIN = 0.05
+# The tracks build stands on the shared track pod (src/vehicles/tracks/blender/track_pod.py) in the owner's stance A
+# (8 December 2026): 1.65 m over its belt, drawn 1.177 times its modelled length and height and 1.0 times its width;
+# all four steering 15 degrees each way, the fronts one way and the rears the other; 0.15 m of upward travel; 0.05 m
+# clear of the body. The hubs were solved against this body by src/vehicles/tracks/blender/track_stance.py.
+#   POD_GROUND: the ground at rest in this frame. The game stands today's tracks build on z -1.337 (its hub 0.48 below
+#   the origin less its 0.22 lift, on pods 0.49 x 1.3 in radius: omegaChassis.ts, Omega.ts); POD_LIFT is how much
+#   higher the new stance stands than that.
+#   POD_HUB_Z: the pod's hub stands 0.459 m over its belt's foot as modelled.
+POD_LENGTH, POD_SCALE, POD_STEER, POD_UP, MARGIN = 1.65, 1.177, 15.0, 0.15, 0.05
+POD_LIFT = 0.0
+POD_GROUND = -1.337 - POD_LIFT
+POD_HUB_Z = POD_GROUND + 0.459 * POD_SCALE
+POD_HUB_X = 0.93                  # the stock wheels' track: the least that clears is 0.81, set by the rear pods (track_stance.py, 9 December 2026)
 
 # ---- the body's measurements (metres) -------------------------------------------------------
 # Every dimension here was measured on the real SUV, 8 December 2026, and is typed in as a number: nothing
@@ -400,6 +404,44 @@ def arch_for(axles, front):
     return {'axle': sum(axles) / len(axles), 'curve': curve, 'top': max(z for _, z in curve), 'front': front}
 ARCHES = [arch_for([AXLES[0]], True), arch_for(AXLES[1:], False)]
 
+# ---- the chamfer (the tracks build) ------------------------------------------------------------------------
+# Each arch's two ends carried on down as straight lines, at the angle of the arch's last CHAMFER_RUN of curve, to
+# below the body. The arch curves themselves are untouched, so no painted panel moves: the lines only decide where
+# the black lower body ends (the rocker, the sliders, the sill plates, the bumpers' corners) and where the flares and
+# the wells' liners run on to. A line is (y, z) at the arch's end, metres along the truck per metre down, and which
+# way it runs as it falls (-1 toward the tail, +1 toward the nose).
+CHAMFER = PODS
+CHAMFER_RUN = 0.20
+CHAMFER_FLOOR = SILL - 0.05       # the lines' liners and walls stop here, under the sill plates
+CHAMFER_X = 0.75                  # the inner wall behind a line's opening, under the doors: clear of a pod's swing
+def chamfer_line(curve, front_end):
+    pts = curve[::-1] if front_end else curve
+    end = pts[0]; run = 0.0
+    for a, b in zip(pts, pts[1:]):
+        step = math.dist(a, b)
+        if run + step >= CHAMFER_RUN:
+            t = (CHAMFER_RUN - run) / step; up = (lerp(a[0], b[0], t), lerp(a[1], b[1], t)); break
+        run += step
+    else: up = pts[-1]
+    return (end[0], end[1], abs(end[0] - up[0]) / max(1e-6, up[1] - end[1]), 1 if front_end else -1)
+def line_y(line, z):
+    """Where a chamfer line is at height z (z below its top end)."""
+    y0, z0, k, s_ = line; return y0 + s_ * k * (z0 - z)
+def line_z(line, y):
+    """How high a chamfer line is at y (y beyond its top end)."""
+    y0, z0, k, s_ = line; return z0 - (y - y0) * s_ / k
+if CHAMFER:
+    for a in ARCHES: a['lines'] = (chamfer_line(a['curve'], False), chamfer_line(a['curve'], True))
+    DOOR_FRONT, DOOR_REAR = ARCHES[0]['lines'][0], ARCHES[1]['lines'][1]       # the lines either side of the doors
+    NOSE_LINE, TAIL_LINE = ARCHES[0]['lines'][1], ARCHES[1]['lines'][0]         # the lines through the bumpers' corners
+    for nm, l_ in (('front arch, rear end', DOOR_FRONT), ('front arch, front end', NOSE_LINE), ('rear arch, rear end', TAIL_LINE), ('rear arch, front end', DOOR_REAR)):
+        print(f'OMEGA {CONFIG} chamfer: {nm} at y {l_[0]:+.3f} z {l_[1]:+.3f}, {l_[2]:.2f} m along per m down; at the rocker\'s foot (z {ROCKER_LO}) y {line_y(l_, ROCKER_LO):+.3f}')
+def line_points(line, z_lo, y_lo=-9.0, y_hi=9.0, step=0.04):
+    """Points down a chamfer line from just below its top end to z_lo, kept within y_lo..y_hi."""
+    y0, z0 = line[0], line[1]; n = max(1, int((z0 - z_lo) / step))
+    pts = [(line_y(line, z0 - (z0 - z_lo) * k / n), z0 - (z0 - z_lo) * k / n) for k in range(1, n + 1)]
+    return [p for p in pts if y_lo < p[0] < y_hi]
+
 def arch_z(y):
     """How high the body's lower edge rises over a wheel at y: the highest arch there, or -inf."""
     best = -1e9
@@ -688,13 +730,61 @@ def bumper_path():
     right = [(1.035, 2.10, 0), (0.99, 2.20, 0), (0.93, 2.27, 0), (0.83, 2.33, 0), (0.68, 2.40, 0), (0.55, BUMPER_Y, 0)]
     out = right + [(-x, y, 0) for x, y, _ in reversed(right)]
     return out
-bp = plan_frames(trim_path(bumper_path(), 0.16, True))      # the bumper's inner edge stands back from its face where it wraps round
-add(sweep('bumper', inward(bp), [(0, -0.43), (0, FASCIA_LO - 0.045), (0.006, FASCIA_LO - 0.023), (0.018, FASCIA_LO + 0.011), (0.22, FASCIA_LO + 0.011), (0.22, -0.525), (0.07, -0.525), (0.012, -0.48)], 'accent'), False, sharp=math.radians(35))
+# The chamfered build: outside NOSE_WALL each corner's underside rises along the nose line (the front arch's front end
+# carried on down), so the corner ends on that line as a chopped, high corner; the middle keeps its full depth.
+NOSE_WALL, TAIL_WALL = 0.68, 0.80
+def chop(path, line, wall, top, step=0.02):
+    """A bumper's path in plan for the chamfered build: dense, with a frame either side of the wall (5 mm apart) so
+    the full-depth middle ends square, and cut back at each end to where the chopped corner has 4 cm of height left
+    (`top` the bumper's top)."""
+    def alive(p): return abs(p[0]) <= wall or line_z(line, p[1]) < top - 0.04
+    out = []
+    for p0, p1 in zip(path, path[1:]):
+        p0, p1 = Vector(p0), Vector(p1); n = max(1, int((p1 - p0).length / step))
+        for j in range(n):
+            a_, b_ = p0.lerp(p1, j / n), p0.lerp(p1, (j + 1) / n)
+            out.append(a_)
+            if (abs(a_.x) <= wall) != (abs(b_.x) <= wall):
+                t = (wall - abs(a_.x)) / (abs(b_.x) - abs(a_.x)); d_ = 0.0025 / max(1e-6, (b_ - a_).length)
+                out += [a_.lerp(b_, min(1.0, max(0.0, t - d_))), a_.lerp(b_, min(1.0, max(0.0, t + d_)))]
+    out.append(Vector(path[-1]))
+    keep = [tuple(q) for q in out if alive(q)]
+    clean = [keep[0]]
+    for q in keep[1:]:
+        if math.dist(q, clean[-1]) > 0.002: clean.append(q)
+    return clean
+def chopped_sweep(name, frames, profile, mat, line, wall, top, bottom):
+    """sweep() for a chamfered bumper: outside `wall` (judged by each frame's own place on the path, so a ring is
+    never torn) the underside is raised to the chamfer line, each point squashed toward the top so the foot lands on
+    the line at its own y and the profile keeps its shape."""
+    bm = bmesh.new(); rings = []
+    for o, U, V in frames:
+        ring = []
+        for u, v in profile:
+            p = Vector(o) + Vector(U) * u + Vector(V) * v
+            if abs(o.x) > wall:
+                zb = max(bottom, line_z(line, p.y)); p.z = top - (top - p.z) * (top - zb) / (top - bottom)
+            ring.append(bm.verts.new(p))
+        rings.append(ring)
+    n = len(profile)
+    for a_, b_ in zip(rings, rings[1:]):
+        for i in range(n): bm.faces.new((a_[i], a_[(i + 1) % n], b_[(i + 1) % n], b_[i]))
+    bm.faces.new(rings[0]); bm.faces.new(list(reversed(rings[-1])))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return new_object(name, bm, mat)
+BUMPER_PROFILE = [(0, -0.43), (0, FASCIA_LO - 0.045), (0.006, FASCIA_LO - 0.023), (0.018, FASCIA_LO + 0.011), (0.22, FASCIA_LO + 0.011), (0.22, -0.525), (0.07, -0.525), (0.012, -0.48)]
+if CHAMFER:
+    bp = plan_frames(chop(bumper_path(), NOSE_LINE, NOSE_WALL, FASCIA_LO + 0.011))
+    add(chopped_sweep('bumper', inward(bp), BUMPER_PROFILE, 'accent', NOSE_LINE, NOSE_WALL, FASCIA_LO + 0.011, -0.525), False, sharp=math.radians(35))
+else:
+    bp = plan_frames(trim_path(bumper_path(), 0.16, True))      # the bumper's inner edge stands back from its face where it wraps round
+    add(sweep('bumper', inward(bp), BUMPER_PROFILE, 'accent'), False, sharp=math.radians(35))
 FOGS = []
 # The fog lamps (measured): in black bezels on the bumper's corner facets, facing out across the corner.
 for side in (-1, 1):
     # On the corner facet, or nearer the middle where a big tyre turned to full lock would reach it.
-    spot = next(((x_, y_) for x_, y_ in ((0.885, 2.30), (0.82, 2.335), (0.76, 2.37), (0.70, 2.40), (0.64, 2.43)) if math.hypot(x_ - HUB_X, y_ - AXLES[0]) > tyre_reach(-0.06) + 0.16), (0.60, 2.44))
+    spot = next(((x_, y_) for x_, y_ in ((0.885, 2.30), (0.82, 2.335), (0.76, 2.37), (0.70, 2.40), (0.64, 2.43)) if math.hypot(x_ - HUB_X, y_ - AXLES[0]) > tyre_reach(-0.06) + 0.16
+                 and (not CHAMFER or x_ < NOSE_WALL or line_z(NOSE_LINE, y_ - 0.06) < -0.215)), (0.60, 2.44))
     n = Vector((side * 0.55, 0.83, 0)).normalized(); turn = (0, 0, -side * math.atan2(0.55, 0.83))
     c = Vector((side * spot[0], spot[1], -0.13)) + n * 0.012
     for dz in (-0.045, 0.045): add(box(f'fogrim{side}{dz}', (0.21, 0.02, 0.014), tuple(c + n * 0.006 + Vector((0, 0, dz))), 'gloss', turn), False)
@@ -744,6 +834,19 @@ for a in ARCHES:
         wall = [[(side * well_depth(a, y), y, z), (side * well_depth(a, y), y, min(z, floor))] for y, z in c]
         add(surface(f'wall{a["axle"]}{side}', wall, 'matte', lambda p: (side, 0, 0)), False, sharp=SMOOTH)
         add(surface(f'wallin{a["axle"]}{side}', wall, 'cabin', lambda p: (-side, 0, 0)), False, sharp=SMOOTH)
+    if CHAMFER:
+        # The line beside the doors: its liner from the flank in to CHAMFER_X, and a wall there down to the floor, so
+        # the opening the line adds under the rocker is closed behind (a pod's end swings far below it).
+        line = a['lines'][0] if a['front'] else a['lines'][1]
+        run = [(line[0], line[1])] + line_points(line, CHAMFER_FLOOR + 0.005)
+        hub_y = a['axle']
+        for side in (-1, 1):
+            cols = [[(side * (X(y) - d(z) - 0.03), y, z), (side * CHAMFER_X, y, z)] for y, z in run]
+            add(surface(f'chamferliner{hub_y}{side}', cols, 'matte', lambda p: (0, hub_y - p[1], -0.2)), False, sharp=SMOOTH)
+            add(surface(f'chamferlinerin{hub_y}{side}', cols, 'cabin', lambda p: (0, p[1] - hub_y, 0.2)), False, sharp=SMOOTH)
+            wall = [[(side * CHAMFER_X, y, z), (side * CHAMFER_X, y, CHAMFER_FLOOR)] for y, z in run]
+            add(surface(f'chamferwall{hub_y}{side}', wall, 'matte', lambda p: (side, 0, 0)), False, sharp=SMOOTH)
+            add(surface(f'chamferwallin{hub_y}{side}', wall, 'cabin', lambda p: (-side, 0, 0)), False, sharp=SMOOTH)
 
 # ---- flares: squared black cladding round every arch ----------------------------------------------
 LIP_OUT = max(W + 0.093, HUB_X + 0.183)      # measured 1.113 for the stock truck; always over the drawn tyre (half width 0.17)
@@ -754,13 +857,19 @@ for a in ARCHES:
         frames = []
         c = [(y, z) for y, z in a['curve'] if y < CHAMFER_Y]
         if len(c) < 2: continue
+        if CHAMFER:
+            # Down each line to the rocker's foot, within the body's length (the nose turns in at CHAMFER_Y, the
+            # quarter meets the lamp at Q_END), the lip easing in from LIP_OUT to 3 cm over the cladding as it falls.
+            lr, lf = a['lines']
+            c = line_points(lr, ROCKER_LO, Q_END, CHAMFER_Y)[::-1] + c + line_points(lf, ROCKER_LO, Q_END, CHAMFER_Y)
         for k, (y, z) in enumerate(c):
             y0, z0 = c[max(0, k - 1)]; y1, z1 = c[min(len(c) - 1, k + 1)]
             t = Vector((0, y1 - y0, z1 - z0)).normalized()
             out = Vector((0, -t.z, t.y))                 # away from the wheel, in the side view
             if out.dot(Vector((0, y - a['axle'], z - (a['top'] - 0.5)))) < 0: out = -out
             xs = X(y) - d(z)
-            frames.append((Vector((side * xs, y, z)), out, Vector((side, 0, 0)), LIP_OUT - xs))
+            lip = LIP_OUT if not CHAMFER else lerp(LIP_OUT, xs + 0.04, smooth(-z, -min(cz_ for _, cz_ in a['curve']), -ROCKER_LO))
+            frames.append((Vector((side * xs, y, z)), out, Vector((side, 0, 0)), lip - xs))
         prof = lambda F: [(-0.018, -0.03), (-0.018, F), (0.055, F), (0.088, F * 0.35), (0.092, -0.012)]
         bm = bmesh.new()
         rings = [[bm.verts.new(o + U * u + V * v) for u, v in prof(F)] for o, U, V, F in frames]
@@ -775,12 +884,27 @@ for a in ARCHES:
 # rock slider with two step pads (photographs 27 and 28).
 front_foot = ARCHES[0]['curve'][0][0]
 rear_foot = ARCHES[1]['curve'][-1][0]
+def rocker_span(z):
+    """The chamfered build's rocker at height z: from the rear arch's line to the front arch's, 5 mm inside each,
+    so the flare running down the line covers the cladding's end."""
+    return line_y(DOOR_FRONT, min(z, DOOR_FRONT[1])) - 0.005, line_y(DOOR_REAR, min(z, DOOR_REAR[1])) + 0.005
 for side in (-1, 1):
     y0, y1 = front_foot - 0.01, rear_foot + 0.01
     # A big tyre, or one turned to the design lock, reaches past the arch's foot low down: the rocker stops short.
-    while y0 > y1 and not (gear_free_steered(W, y0, 0.03, SILL - 0.05, Z_BC) and gear_free_steered(W - 0.19, y0, 0.03, SILL - 0.05, Z_BC)): y0 -= 0.01
-    while y1 < y0 and not (gear_free_steered(W, y1, 0.03, SILL - 0.05, Z_BC) and gear_free_steered(W - 0.19, y1, 0.03, SILL - 0.05, Z_BC)): y1 += 0.01
-    if y0 - y1 > 0.3:
+    while not CHAMFER and y0 > y1 and not (gear_free_steered(W, y0, 0.03, SILL - 0.05, Z_BC) and gear_free_steered(W - 0.19, y0, 0.03, SILL - 0.05, Z_BC)): y0 -= 0.01
+    while not CHAMFER and y1 < y0 and not (gear_free_steered(W, y1, 0.03, SILL - 0.05, Z_BC) and gear_free_steered(W - 0.19, y1, 0.03, SILL - 0.05, Z_BC)): y1 += 0.01
+    if CHAMFER:
+        # The cladding's ends lie on the lines: each row runs between them at its own height.
+        cz = [ROCKER_LO, -0.56, -0.47, Z_BC + 0.012]
+        n_ = max(2, int((y0 - y1) / 0.15))
+        cols = [[(side * (X(lerp(*rocker_span(z)[::-1], u / n_)) - d(z) + 0.010), lerp(*rocker_span(z)[::-1], u / n_), z) for z in cz] for u in range(n_ + 1)]
+        add(surface(f'rocker{side}', cols[::-1], 'accent', lambda p: (side, 0, 0)), False, sharp=SMOOTH)
+        f_, r_ = rocker_span(-0.50)
+        n = int((f_ - r_) / 0.16)
+        for k in range(1, n):
+            y = r_ + (f_ - r_) * k / n
+            add(bevel(box(f'rib{side}{k}', (0.012, 0.018, 0.13), (side * (X(y) - d(-0.50) + 0.016), y, -0.50), 'accent', (0.6, 0, 0)), 0.004, 1))
+    elif y0 - y1 > 0.3:
         cz = [ROCKER_LO, -0.56, -0.47, Z_BC + 0.012]
         cols = [[(side * (X(y) - d(z) + 0.010), y, z) for z in cz] for y in columns(y0, y1, 0.15)]
         add(surface(f'rocker{side}', cols, 'accent', lambda p: (side, 0, 0)), False, sharp=SMOOTH)
@@ -788,14 +912,21 @@ for side in (-1, 1):
         for k in range(1, n):
             y = y1 + (y0 - y1) * k / n
             add(bevel(box(f'rib{side}{k}', (0.012, 0.018, 0.13), (side * (X(y) - d(-0.50) + 0.016), y, -0.50), 'accent', (0.6, 0, 0)), 0.004, 1))
-    # The slider, kept clear of the running gear.
+    # The slider, kept clear of the running gear (on the chamfered build, ending on the lines beside the doors).
     sy = [y / 100 for y in range(int(y1 * 100) + 4, int(y0 * 100) - 3)]
     ok = [y for y in sy if gear_free_steered(W + 0.10, y, 0.03, -0.60, -0.48) and gear_free_steered(W - 0.06, y, 0.03, -0.60, -0.48)]
-    if len(ok) > 30:
+    if CHAMFER: ok = [rocker_span(-0.555)[1] + 0.03, rocker_span(-0.555)[0] - 0.03]
+    if len(ok) > 30 or CHAMFER:
         s0, s1 = max(ok), min(ok)
         bm = bmesh.new()
         bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=10, radius1=0.035, radius2=0.035, depth=s0 - s1,
             matrix=Matrix.Translation((side * (W + 0.02), (s0 + s1) / 2, -0.555)) @ Matrix.Rotation(math.pi / 2, 4, 'X'))
+        if CHAMFER:
+            # Each end cut on its line: the cap's points slid along the tube to the line at their own height.
+            mid_ = (s0 + s1) / 2
+            for v in bm.verts:
+                f_, r_ = rocker_span(v.co.z)
+                v.co.y = (f_ - 0.03) if v.co.y > mid_ else (r_ + 0.03)
         add(new_object(f'slider{side}', bm, 'accent'), False, sharp=math.radians(40))
         for y in (s1 + 0.12, (s0 + s1) / 2, s0 - 0.12):
             add(bevel(box(f'bracket{side}{y:.2f}', (0.11, 0.05, 0.05), (side * (W - 0.01), y, -0.53), 'gloss'), 0.01, 1))
@@ -804,6 +935,7 @@ for side in (-1, 1):
                 add(bevel(box(f'step{side}{y:.2f}', (0.12, 0.36, 0.022), (side * (W + 0.03), y, -0.513), 'matte'), 0.006, 1))
                 for r in range(4): add(box(f'tread{side}{y:.2f}{r}', (0.11, 0.012, 0.006), (side * (W + 0.03), y - 0.135 + r * 0.09, -0.50), 'gloss'), False)
     # Under each rocker a plate closes the sill from below.
+    if CHAMFER: y0, y1 = rocker_span(SILL - 0.03)
     add(box(f'sillplate{side}', (0.18, max(0.1, y0 - y1), 0.02), (side * (W - 0.10), (y0 + y1) / 2, SILL - 0.03), 'matte'), False)
 
 # ---- the greenhouse: pillars, glass, and the screen -------------------------------------------------
@@ -1010,9 +1142,11 @@ REAR_TUCK = ARCHES[-1]['curve'][0][0] + 0.02
 for side in (-1, 1):
     # The measured plan at the bumper's middle height, round from the back to the side.
     path = [(side * x_, REAR + dy, 0) for x_, dy in ((0.55, 0.0), (0.80, 0.0), (0.847, 0.045), (0.919, 0.095), (0.946, 0.145), (0.971, 0.195), (0.992, 0.245), (1.009, 0.295), (1.026, 0.345))] + [(side * (W + 0.03), REAR_TUCK, 0)]
-    fr = plan_frames(trim_path(path, 0.16, True))
+    fr = plan_frames(chop(path, TAIL_LINE, TAIL_WALL, REAR_BUMPER_TOP) if CHAMFER else trim_path(path, 0.16, True))
     sign = -1 if side > 0 else 1
-    add(sweep(f'rearbumper{side}', [(o, n * sign, up) for o, n, up in fr], [(0, -0.46), (0, REAR_BUMPER_TOP - 0.015), (0.02, REAR_BUMPER_TOP), (0.24, REAR_BUMPER_TOP), (0.24, -0.50), (0.05, -0.50)], 'accent'), False, sharp=math.radians(35))
+    prof = [(0, -0.46), (0, REAR_BUMPER_TOP - 0.015), (0.02, REAR_BUMPER_TOP), (0.24, REAR_BUMPER_TOP), (0.24, -0.50), (0.05, -0.50)]
+    rf = [(o, n * sign, up) for o, n, up in fr]
+    add(chopped_sweep(f'rearbumper{side}', rf, prof, 'accent', TAIL_LINE, TAIL_WALL, REAR_BUMPER_TOP, -0.50) if CHAMFER else sweep(f'rearbumper{side}', rf, prof, 'accent'), False, sharp=math.radians(35))
 add(bevel(box('rearstep', (1.12, 0.24, 0.30), (0, REAR + 0.12, -0.33), 'accent'), 0.015, 2))
 add(box('steppad', (1.0, 0.16, 0.012), (0, REAR + 0.10, -0.174), 'matte'), False)
 add(bevel(box('hitch', (0.075, 0.08, 0.075), (0, REAR + 0.02, -0.36), 'gloss'), 0.008, 1))
@@ -1135,8 +1269,10 @@ for x in [BELLY_X * k for k in (-0.75, -0.375, 0.0, 0.375, 0.75)]:
     add(box(f'bellyrib{x}', (0.05, belly_front - belly_rear - 0.3, 0.012), (x, (belly_front + belly_rear) / 2, SILL - 0.079), 'silver'), False)
 add(bevel(box('tailshield', (min(1.05, 2 * BELLY_X + 0.1), 0.42, 0.03), (0, REAR + 0.17, SILL + 0.035), 'silver', (-0.5, 0, 0)), 0.008, 1))
 ARMS = []
+# On tracks the wells carry no wheel arms: a pod's inner face swings 0.31 m in from its hub at full lock, past where
+# the arms would end, and the pods hang on their own mounts, which the game draws.
 arm_end = HUB_X - WHEEL_HW - 0.02
-for y in AXLES:
+for y in (AXLES if not PODS else []):
     for side in (-1, 1):
         for dy in (-0.11, 0.11):
             o = box(f'arm{y}{side}{dy}', (arm_end - 0.56, 0.05, 0.04), (side * (0.56 + (arm_end - 0.56) / 2), y + dy, REST_HUB - 0.10), 'silver')
@@ -1270,32 +1406,6 @@ def wheel_clearance(P, front_yaw=0.0, rear_yaw=0.0, up=0.0, axles=None):
                 if float(out.min()) < best: best = float(out.min()); WORST_POINT[:] = list(near[int(out.argmin())])
     return best
 WORST_POINT = [0, 0, 0]
-def pod_clearance(P, hub_x, axle, yaw):
-    """The least distance from points P to a right-hand pod's sweep with its hub at hub_x: turned through
-    +-yaw, its hub from rest to POD_UP above. Negative where the pod would enter the body."""
-    hub = np.array([hub_x, axle])
-    near = P[(P[:, 0] > 0) & (np.abs(P[:, 1] - axle) < 1.6) & (P[:, 2] < POD_REST + POD_UP + POD_H / 2 + 0.3)]
-    if not len(near): return 1e9
-    hz = np.clip(near[:, 2], POD_REST, POD_REST + POD_UP); dz = np.abs(near[:, 2] - hz) - POD_H / 2
-    c0, half = (POD_AHEAD - POD_BEHIND) / 2, (POD_AHEAD + POD_BEHIND) / 2
-    best = 1e9
-    for k in range(-20, 21):
-        th = yaw * k / 20; c, s_ = math.cos(th), math.sin(th)
-        rel = near[:, :2] - hub
-        ax = np.abs(rel[:, 0] * c + rel[:, 1] * s_) - POD_W / 2
-        fw = np.abs((-rel[:, 0] * s_ + rel[:, 1] * c) - c0) - half
-        q = np.stack([ax, fw, dz], axis=1)
-        out = np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(axis=1), 0)
-        best = min(best, float(out.min()))
-    return best
-def pod_hub_needed(P, axle, yaw, gap):
-    """The least hub x at which a pod on `axle` keeps `gap` from every point of the body (bisection)."""
-    lo_, hi_ = 0.5, 4.0
-    for _ in range(18):
-        m = (lo_ + hi_) / 2
-        if pod_clearance(P, m, axle, yaw) >= gap: hi_ = m
-        else: lo_ = m
-    return hi_
 problems = []
 for o in PARTS:
     for v in o.data.vertices:
@@ -1332,19 +1442,6 @@ lo = cloud.min(axis=0); hi = cloud.max(axis=0)
 print(f'OMEGA {CONFIG} audit: extent y {lo[1]:.3f} to {hi[1]:.3f}, x {lo[0]:.3f} to {hi[0]:.3f}, z {lo[2]:.3f} to {hi[2]:.3f}')
 print(f'OMEGA {CONFIG} audit: {BODY_GEAR} tyres clear the body by {gear_clear:.3f} m at the closest (nearest part {worst.name}, {worst_clear:.3f} m)')
 print(f'OMEGA {CONFIG} audit: the driver\'s eye is {eye_clear:.3f} m from the nearest surface ({eye_part}); body {hi[1] - lo[1]:.3f} m long, {hi[0] - lo[0]:.3f} m wide (mirrors), {hi[2] - GROUND:.3f} m tall')
-POD_HUB = None
-if PODS:
-    # Where the game must mount the shared pod so that nothing of it enters the body or its flares (the owner:
-    # mount the tracks further out, cut the body no more than for the large tyres). Front pods steer, rear do not.
-    for lock in POD_LOCKS:
-        for gap in ((0.0, 0.03) if lock > 0.3 else (0.0,)):
-            f_ = pod_hub_needed(cloud, AXLES[0], lock, gap); r_ = pod_hub_needed(cloud, AXLES[1], 0.0, gap)
-            hub_ = max(f_, r_)
-            reach = hub_ + POD_W / 2 * math.cos(lock) + POD_AHEAD * math.sin(lock)
-            print(f'OMEGA tracks pods: {math.degrees(lock):.0f} degrees of front lock, {gap * 100:.0f} cm clear: front hub x {f_:.3f}, rear hub x {r_:.3f} '
-                  f'(today {POD_HUB_TODAY:.2f}); one hub for all four {hub_:.3f}: {2 * (hub_ + POD_W / 2):.3f} m wide over the pods straight ahead, '
-                  f'{2 * reach:.3f} m across the front pods at full lock')
-            if gap == 0.0 and lock == POD_LOCKS[1]: POD_HUB = (f_, r_)
 if gear_clear < 0.01: problems.append(f'a tyre at rest comes within {gear_clear:.3f} m of the body ({worst.name})')
 if eye_clear < 0.25: problems.append(f'a surface comes within {eye_clear:.3f} m of the driver\'s eye')
 if not (4.9 + STRETCH < hi[1] - lo[1] < 5.7 + STRETCH and 1.9 < hi[2] - GROUND < 2.05): problems.append('the body is not the size of the truck')
@@ -1513,7 +1610,7 @@ for y in AXLES:
     for side in (-1, 1):
         w = running.copy(); w.data = running.data; COLLECTION.objects.link(w)
         # Pods stand on the game's hubs as they are today, wheels where the game has them.
-        at = (side * POD_HUB_TODAY, y, POD_REST) if pod else (side * HUB_X, y, REST_HUB)
+        at = (side * POD_HUB_X, y, POD_HUB_Z) if pod else (side * HUB_X, y, REST_HUB)
         w.matrix_world = Matrix.Translation(at) @ Matrix.Rotation(0 if side < 0 else math.pi, 4, 'Z') @ Matrix.Scale(scale, 4)
         shown.append(w)
 if pod: pod.hide_render = True
@@ -1583,7 +1680,7 @@ def distant(name, n_y, n_side, sides):
     pieces = [whole]
     for y in AXLES:
         for side in (-1, 1):
-            fr_, fhw, fx, fz = (0.445, 0.21, POD_HUB_TODAY, POD_REST) if PODS else (WHEEL_R, WHEEL_HW, HUB_X, REST_HUB)
+            fr_, fhw, fx, fz = (POD_HUB_Z - POD_GROUND, 0.21, POD_HUB_X, POD_HUB_Z) if PODS else (WHEEL_R, WHEEL_HW, HUB_X, REST_HUB)
             bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=True, segments=sides, radius1=fr_, radius2=fr_, depth=2 * fhw - 0.03,
                 matrix=Matrix.Translation((side * fx, y, fz)) @ Matrix.Rotation(math.pi / 2, 4, 'Y'))
             pieces.append(new_object('farwheel', bm, 'tyre'))
@@ -1614,7 +1711,7 @@ wheel.hide_render = True
 # lies at the height the game rests the truck: 0.48 + lift + the running gear's radius below the origin.
 def g(v): return f'blender ({v[0]:.3f}, {v[1]:.3f}, {v[2]:.3f}) game ({v[0]:.3f}, {v[2]:.3f}, {-v[1]:.3f})'
 co_ = np.array([v.co[:] for v in shell.data.vertices])
-ground_rest = -(0.48 + LIFT + (0.49 * 1.3 if PODS else WHEEL_R))
+ground_rest = POD_GROUND if PODS else -(0.48 + LIFT + WHEEL_R)
 print(f'ANCHOR {CONFIG} ground-at-rest blender z {ground_rest:.3f} game y {ground_rest:.3f}')
 c_ = co_[np.abs(co_[:, 0]) < 0.05]; i_ = c_[:, 1].argmax()
 print(f'ANCHOR {CONFIG} nose-tip {g(c_[i_])}')
@@ -1626,8 +1723,12 @@ print(f'ANCHOR {CONFIG} lightbar-centre {g((0.0, FACE_Y, BAR_Z))} extents x +-{X
 for k_, f_ in enumerate(FOGS): print(f'ANCHOR {CONFIG} fog-lamp-{"left" if f_.x < 0 else "right"} {g(f_)}')
 for f_ in TAIL_LAMPS: print(f'ANCHOR {CONFIG} tail-lamp-{"left" if f_.x < 0 else "right"} {g(f_)}')
 for a_ in AXLES:
-    for side in (-1, 1): print(f'ANCHOR {CONFIG} hub-{"left" if side < 0 else "right"}-y{a_:+.3f} {g((side * (POD_HUB_TODAY if PODS else HUB_X), a_, POD_REST if PODS else REST_HUB))}')
-if PODS and POD_HUB: print(f'ANCHOR {CONFIG} pod-hub-x-recommended front {POD_HUB[0]:.3f} rear {POD_HUB[1]:.3f} (20 degrees of front lock, touching; see the pods audit for 30 degrees and margins)')
+    for side in (-1, 1): print(f'ANCHOR {CONFIG} hub-{"left" if side < 0 else "right"}-y{a_:+.3f} {g((side * (POD_HUB_X if PODS else HUB_X), a_, POD_HUB_Z if PODS else REST_HUB))}'
+                               + (f' track pod hub, {POD_HUB_Z - POD_GROUND:.3f} m above the ground at rest, steering {POD_STEER:.0f} degrees each way' if PODS else ''))
+if PODS:
+    print(f'ANCHOR {CONFIG} pod-lift {POD_LIFT:+.3f}: the truck stands {POD_LIFT:.3f} m higher on its pods than the game\'s tracks build today (ground blender z {POD_GROUND:.3f}, was -1.337)')
+    print(f'ANCHOR {CONFIG} pod: {POD_LENGTH:.2f} m long over its belt, drawn {POD_SCALE:.3f} times its modelled length and height and 1.0 times its width; '
+          f'all four steer {POD_STEER:.0f} degrees each way (fronts one way, rears the other); {POD_UP:.2f} m of upward travel; margin {MARGIN:.2f} m')
 cab = ((0.0, (CAB_FRONT_LOW + CAB_REAR) / 2, (SILL + 0.04 + GT(-0.5)) / 2), (wall, (CAB_FRONT_LOW - (CAB_REAR)) / 2, (GT(-0.5) - SILL - 0.04) / 2))
 print(f'ANCHOR {CONFIG} cabin-box centre {g(cab[0])} half blender ({cab[1][0]:.3f}, {cab[1][1]:.3f}, {cab[1][2]:.3f}) game ({cab[1][0]:.3f}, {cab[1][2]:.3f}, {cab[1][1]:.3f})')
 
@@ -1662,7 +1763,7 @@ if RENDER:
         except Exception: pass
     nt.links.new(sky.outputs['Color'], bg.inputs['Color']); bg.inputs['Strength'].default_value = 1.6
     scene.view_settings.exposure = 0.7
-    floor_z = GROUND if not pod else POD_REST + min(v.co.z for v in pod.data.vertices) * 1.0
+    floor_z = GROUND if not pod else POD_GROUND
     ground = box('ground', (120, 120, 0.1), (0, 0, floor_z - 0.05), 'matte')
     gm = material('floor', (0.16, 0.15, 0.14), 0.9); ground.data.materials.clear(); ground.data.materials.append(gm)
     sun = bpy.data.lights.new('sun', 'SUN'); sun.energy = 4.5; sun.angle = 0.25
