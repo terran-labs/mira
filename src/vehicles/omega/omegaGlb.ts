@@ -30,13 +30,14 @@ export function omegaGlbUrl(build: number): string { return OMEGA_GLBS[build] ??
 /** Every material name the files use; OmegaBody maps each one. */
 export const OMEGA_GLB_MATERIALS = [
   'paint', 'accent', 'gloss', 'matte', 'silver', 'glass', 'head', 'amber', 'fog', 'tail', 'cabin', 'seat', 'tyre', 'wheel',
+  'trimlight', 'bronze', 'screen',
 ] as const
 export type OmegaGlbMaterial = typeof OMEGA_GLB_MATERIALS[number]
 
 /** How far the door and tailgate glass drops into the doors with the roof off, metres. */
 export const DROP_GLASS = 0.5
 /** The steering wheel's centre, and its column's axis (rising toward the driver). */
-export const STEERING_PIVOT: readonly [number, number, number] = [-0.45, 0.25, -0.15]
+export const STEERING_PIVOT: readonly [number, number, number] = [-0.45, 0.36, -0.16]
 export const STEERING_AXIS = new T.Vector3(0, Math.sin(0.42), Math.cos(0.42)).normalize()
 
 const glbCache = new Map<string, Promise<GLTF>>()

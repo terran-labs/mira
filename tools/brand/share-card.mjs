@@ -3,7 +3,7 @@
  * do not ship it). The owner's card of 25 November 2026: the earlier cards' black silhouette and
  * warm gold glow on their own dark starfield, drawn by their own generator (logoSvg's 'card'
  * layout, through tools/brand/card-svg.ts), so mark, glow and sky are pixel for pixel the earlier
- * card's, with "Your galaxy awaits." under it in generate.ts's face and colour (Barlow Condensed
+ * card's, with "Your galaxy awaits" under it in generate.ts's face and colour (Barlow Condensed
  * 600, #edf3ff) at TAGLINE_SIZE, vertically centred in the space below the logo: the text's
  * optical centre (the mean of its cap-height and x-height middles, measured from the font) sits
  * midway between the bottom edge and where the glow fades out (the first row under the mark
@@ -31,7 +31,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 export const CARD = { width: 1200, height: 630 }
 /** The owner's choice of 25 November 2026 (the earlier cards had 38). */
 export const TAGLINE_SIZE = 66
-export const TAGLINE = 'Your galaxy awaits.'
+export const TAGLINE = 'Your galaxy awaits'
 /** The name index.html carries in the source; the build replaces it with the hashed name. */
 export const SOURCE_NAME = 'share-card.png'
 

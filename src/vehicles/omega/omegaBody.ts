@@ -31,9 +31,13 @@ export const OMEGA = { length: 5, width: 2.2, height: 2, stretch: 1.3, groundY: 
 
 /** The driver's seat (hips) and the steering wheel's centre: left-hand drive. */
 export const OMEGA_SEAT: readonly [number, number, number] = [-0.45, -0.12, 0.22]
-export const OMEGA_WHEEL: readonly [number, number, number] = [-0.45, 0.2, -0.2]
-/** The first-person eye: ahead of the driver's snout, behind the screen. */
-export const OMEGA_EYE: readonly [number, number, number] = [-0.45, 0.76, -0.62]
+export const OMEGA_WHEEL: readonly [number, number, number] = [-0.45, 0.36, -0.16]
+/**
+ * The first-person eye: at the driver's own head, as a person's is in the truck. From here the dash's top, the
+ * cluster, the middle screen and the wheel's rim sit under the view out over the bonnet. It was 0.78 m further
+ * forward, over the dash, where the view was mostly bonnet. The ride camera hides the driver (hideInRide).
+ */
+export const OMEGA_EYE: readonly [number, number, number] = [-0.45, 0.72, 0.16]
 
 /** The lightbar's letters, as rows of lit cells, top row first. */
 export const OMEGA_LETTERS: Readonly<Record<string, readonly string[]>> = {
@@ -337,11 +341,17 @@ export class OmegaBody {
       const gloss = craftMaterial('trim', 0x111214, { roughness: 0.16, metalness: 0.1 }); gloss.name = 'gloss'
       const matte = craftMaterial('frame', 0x18191b, { roughness: 0.85 }); matte.name = 'matte'
       const cabin = craftMaterial('trim', 0x232528, { roughness: 0.75 }); cabin.name = 'cabin'
+      // The cabin's second grey (seat middles, door cards), its bronze (vents, plaques) and a display's lit face:
+      // dim, so a screen reads as on without being a lamp in the driver's eyes.
+      const trimlight = craftMaterial('trim', 0x53575e, { roughness: 0.82 }); trimlight.name = 'trimlight'
+      const bronze = craftMaterial('frame', 0x8a6644, { roughness: 0.4, metalness: 0.8 }); bronze.name = 'bronze'
+      const screen = craftMaterial('lamp', 0x07141d, { glow: 0x2f8fc8, glowStrength: 0.38 }); screen.name = 'screen'
       const wheel = craftMaterial('frame', 0x2a2b2e, { roughness: 0.42, metalness: 0.7 }); wheel.name = 'wheel'
       const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: 0.85 }); amber.name = 'amber'
       this.palette = {
         paint: this.paint, accent: this.hook, gloss, matte, silver: this.steel, glass: this.glass,
         head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, wheel,
+        trimlight, bronze, screen,
       }
     }
     return (this.palette as Record<string, T.MeshStandardMaterial | undefined>)[name]

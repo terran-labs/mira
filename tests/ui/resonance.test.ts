@@ -11,7 +11,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../shared/previewParams'
-import { TROJANS_MOST, TROJAN_ANGLE, TROJAN_SIZE, orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
+import { orbitLayout, orbitalPaths, trojanPaths } from '../../src/ui/galaxy/Galaxy'
 import { OUTER_TURNS, TURNS_MOST, bunching, laplaceAngles, laplaceHeld, laplaceTriple, resonantOrbit, resonantTurns, searchPhases, spreadPhases } from '../../src/ui/galaxy/resonance'
 import { ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 import { dayFloor } from '../../src/world/sky/dayParams'
@@ -208,70 +208,22 @@ describe('the resonant chain', () => {
   })
 })
 
-describe('Trojan companions', () => {
-  it('ride exactly 60 degrees ahead of and behind two outer planets, on their own orbits, at every instant', () => {
-    set(lobbyResonantOrbits, 1)
-    const paths = orbitalPaths(bodies), trojans = trojanPaths(bodies)
-    expect(trojans.length).toBe(4)
-    expect(trojans.length).toBeLessThanOrEqual(TROJANS_MOST)
-    // The two outermost planets with no moon of their own: Ice and Archipelago (Alpine has the Moon).
-    expect([...new Set(trojans.map(t => bodies[t.parent].id))]).toEqual(['ice', 'archipelago'])
-    for (const trojan of trojans) {
-      const planet = paths[trojan.parent]
-      expect(planet.parent).toBeUndefined()
-      // Far smaller than its planet: it stays put, and is nothing to tap.
-      expect(trojan.radius).toBeLessThanOrEqual(planet.radius * Math.max(...TROJAN_SIZE) + 1e-12)
-      expect(trojan.radius).toBeLessThan(planet.radius * 0.3)
-      for (const t of [0, 77, 4321, 98765.4, 1.7e9]) {
-        const p = planet.positionAt(t), c = trojan.positionAt(t)
-        for (const v of c) expect(Number.isFinite(v)).toBe(true)
-        const cos = (p[0] * c[0] + p[1] * c[1] + p[2] * c[2]) / (Math.hypot(...p) * Math.hypot(...c))
-        // Exactly a sixth of a turn round the Sun from its planet.
-        expect(Math.acos(Math.min(1, Math.max(-1, cos)))).toBeCloseTo(TROJAN_ANGLE, 6)
-        // On the planet's own orbit: where the planet itself is a sixth of a turn later or earlier.
-        const there = planet.positionAt(t + trojan.lead * TROJAN_ANGLE / planet.rate!)
-        expect(Math.hypot(c[0] - there[0], c[1] - there[1], c[2] - there[2])).toBeLessThan(1e-9)
-        // Ahead means ahead: the one that leads is further round in the way the planet is going.
-        const turn = (angle(c) - angle(p) + 1.5) % 1 - 0.5
-        expect(Math.sign(turn)).toBe(trojan.lead)
+describe('Trojan companions removed (#467)', () => {
+  it('emits zero Trojan spheres in the lobby and in every planet sky whether resonant orbits are on or off', () => {
+    for (const flag of [0, 1]) {
+      set(lobbyResonantOrbits, flag)
+      set(skyNeighbourWorlds, 1)
+      expect(trojanPaths(bodies)).toEqual([])
+      const system = celestialSystem(bodies)
+      for (const id of bodies.map(b => b.id!)) {
+        const seen = projectCelestials(system, id, 5000, 9, 15, 0)
+        expect(seen.length, id).toBeLessThanOrEqual(MAX_CELESTIAL_BODIES)
+        expect(seen.some(b => b.kind === 'trojan'), id).toBe(false)
       }
-      // Never in another planet's lane: it keeps to its own orbit's near and far.
-      const e = planet.path!.eccentricity
-      for (let t = 0; t < 3000; t += 37) { const r = Math.hypot(...trojan.positionAt(t)); expect(r).toBeGreaterThanOrEqual(planet.orbit * (1 - e) - 1e-9); expect(r).toBeLessThanOrEqual(planet.orbit * (1 + e) + 1e-9) }
-    }
-  })
-
-  it('hang 60 degrees from the Sun in their planet\'s sky, lit from the side, and fit the sky\'s slots', () => {
-    set(lobbyResonantOrbits, 1)
-    set(skyNeighbourWorlds, 1)
-    const system = celestialSystem(bodies)
-    for (const id of bodies.map(b => b.id!)) {
-      const seen = projectCelestials(system, id, 5000, 9, 15, 0)
-      expect(seen.length, id).toBeLessThanOrEqual(MAX_CELESTIAL_BODIES)
-      expect(new Set(seen.map(b => b.id)).size, id).toBe(seen.length)
-      const own = seen.filter(b => b.kind === 'trojan')
-      expect(own.length, id).toBe(id === 'ice' || id === 'archipelago' ? 2 : 0)
-    }
-    for (const id of ['ice', 'archipelago']) for (const time of [0, 900, 44444]) for (const hour of [3, 11, 19]) {
       const sun: [number, number, number] = [0, 0, 0]
-      const seen = surfaceSky(id, time, hour, 10, 0, sun).filter(b => b.kind === 'trojan')
-      expect(seen.map(b => b.id).sort()).toEqual([`${id}:trojanL4`, `${id}:trojanL5`])
-      for (const body of seen) {
-        for (const v of [...body.direction, ...body.light, body.radius, body.phase]) expect(Number.isFinite(v)).toBe(true)
-        const elongation = Math.acos(Math.min(1, Math.max(-1, body.direction[0] * sun[0] + body.direction[1] * sun[1] + body.direction[2] * sun[2]))) * 180 / Math.PI
-        // The Sun, the planet and the companion make an equilateral triangle: 60 degrees, give or take the orbit's slight oval and the observer's place on the globe.
-        expect(elongation, `${body.id} at ${time}, ${hour} h`).toBeGreaterThan(54)
-        expect(elongation, `${body.id} at ${time}, ${hour} h`).toBeLessThan(66)
-        // Lit from the side: a gibbous disc, three quarters of it in sunlight.
-        expect(body.phase).toBeGreaterThan(0.2)
-        expect(body.phase).toBeLessThan(0.8)
-        expect(body.radius).toBeGreaterThan(0)
-        expect(body.radius).toBeLessThan(0.012)
+      for (const id of ['ice', 'archipelago']) {
+        expect(surfaceSky(id, 900, 11, 10, 0, sun).some(b => b.kind === 'trojan')).toBe(false)
       }
     }
-    // Off again: no companions in any sky.
-    set(lobbyResonantOrbits, 0)
-    const sun: [number, number, number] = [0, 0, 0]
-    expect(surfaceSky('ice', 900, 11, 10, 0, sun).some(b => b.kind === 'trojan')).toBe(false)
   })
 })

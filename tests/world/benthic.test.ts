@@ -6,6 +6,9 @@ import { REEF_KIND_HEIGHT } from '../../src/world/terrain/reefShapes'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
+import { waterPlantWake } from '../../shared/previewParams'
+// Issue 465's preview on, as the beta has it: what these hold is its behaviour.
+waterPlantWake.value = 1
 
 describe('deep-seafloor benthic rock spires and coral formations', () => {
   it('places deterministic rock spires and coral groves only in deep ocean water', () => {

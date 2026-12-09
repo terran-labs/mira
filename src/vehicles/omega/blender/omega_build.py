@@ -74,6 +74,9 @@ MAT = {
     'wheel': material('wheel', (0.022, 0.022, 0.024), 0.42, 0.7),
     'cabin': material('cabin', (0.020, 0.021, 0.023), 0.75, 0.0),
     'seat': material('seat', (0.035, 0.036, 0.040), 0.8, 0.0),
+    'trimlight': material('trimlight', (0.115, 0.120, 0.130), 0.8, 0.0),   # the lighter of the cabin's two greys: seat middles, door cards
+    'bronze': material('bronze', (0.30, 0.19, 0.11), 0.4, 0.8),            # vents, the dash's strip, the seats' plaques
+    'screen': material('screen', (0.01, 0.03, 0.05), 0.2, 0.0, (0.16, 0.52, 0.85), 1.6),   # the lit face of a display
 }
 
 # The preview can wear any pair, as a player's truck can: --paint and --accent take #rrggbb.
@@ -498,18 +501,51 @@ add(bevel(disc('sparetyre', 0.47, 0.30, REAR - 0.02 - 0.15, 'matte'), 0.03, 2))
 add(bevel(disc('sparecover', 0.405, 0.05, REAR - 0.02 - 0.315, 'paint'), 0.018, 2))
 add(bevel(disc('spareboss', 0.235, 0.03, REAR - 0.02 - 0.345, 'paint', 20), 0.012, 1))
 
-# ---- cabin: floor, dashboard, console, four seats ---------------------------------------
-add(bevel(box('dash', (1.76, 0.36, 0.26), (0, cab_front - 0.24, BELT - 0.19), 'cabin'), 0.05, 3))
-add(bevel(box('console', (0.27, 1.0, 0.25), (0, 0.05, -0.16), 'cabin'), 0.04, 3))
+# ---- cabin: dashboard, screens, console, door cards, four seats ---------------------------
+# The owner's cockpit photograph, 8 December 2026: an upright dash with a flat top just under the belt, a cluster
+# behind a squared wheel, a wide screen standing in the middle over a bank of switches, bronze vents at the dash's
+# ends, a tall wide console, and two-tone seats. The driver's eye (OMEGA_EYE in omegaBody.ts) is at his head, so
+# from the seat the dash's top, both screens and the wheel's rim show under the screen's view of the bonnet.
+DASH_TOP = BELT - 0.025
+add(bevel(box('dash', (1.76, 0.38, 0.30), (0, cab_front - 0.23, DASH_TOP - 0.15), 'cabin'), 0.04, 1))
+dash_face = cab_front - 0.42                              # the dash's face toward the seats
+add(box('dashstrip', (0.60, 0.012, 0.026), (0.47, dash_face - 0.004, DASH_TOP - 0.10), 'bronze'), False)
+add(box('dashshelf', (0.64, 0.012, 0.075), (0.47, dash_face - 0.003, DASH_TOP - 0.165), 'trimlight'), False)
+for x in (-0.83, 0.83): add(box(f'vent{x}', (0.05, 0.014, 0.17), (x, dash_face - 0.005, DASH_TOP - 0.12), 'bronze'), False)
+# The cluster behind the wheel and the wide screen in the middle: a black slab each, its face lit.
+for name, x, wide, tall, z in (('cluster', -0.45, 0.31, 0.135, DASH_TOP - 0.035), ('centre', 0.0, 0.40, 0.215, DASH_TOP - 0.045)):
+    add(bevel(box(f'{name}slab', (wide, 0.03, tall), (x, dash_face - 0.03, z), 'gloss', (-0.10, 0, 0)), 0.008, 1))
+    add(box(f'{name}face', (wide - 0.035, 0.004, tall - 0.035), (x, dash_face - 0.047, z + 0.0015), 'screen', (-0.10, 0, 0)), False)
+add(box('toggles', (0.36, 0.06, 0.05), (0, dash_face - 0.02, DASH_TOP - 0.20), 'gloss'), False)
+add(box('togglestrip', (0.32, 0.01, 0.012), (0, dash_face - 0.052, DASH_TOP - 0.195), 'silver'), False)
+# The console: tall and wide between the front seats, with the shifter on it.
+add(bevel(box('console', (0.30, 1.10, 0.42), (0, 0.0, -0.08), 'cabin'), 0.03, 1))
+add(box('consoletray', (0.20, 0.42, 0.012), (0, 0.20, 0.134), 'trimlight'), False)
+add(bevel(box('shifter', (0.065, 0.11, 0.075), (-0.03, -0.08, 0.165), 'gloss'), 0.015, 1))
+add(box('rearconsole', (0.27, 0.55, 0.25), (0, -1.05, -0.16), 'cabin'), False)
+# The mirror under the header.
+add(box('mirror', (0.25, 0.025, 0.065), (0, 0.52, ROOF - 0.155), 'gloss'), False)
+# Door cards: a lighter panel under the glass and an armrest, front and rear on each side; a grab handle on each
+# front pillar.
+wall = HALF_W - 0.15
+for side in (-1, 1):
+    for name, y, long in (('front', 0.05, 0.92), ('rear', -1.02, 0.86)):
+        add(box(f'card{name}{side}', (0.02, long, 0.26), (side * (wall - 0.012), y, BELT - 0.19), 'trimlight'), False)
+        add(bevel(box(f'armrest{name}{side}', (0.085, long * 0.72, 0.055), (side * (wall - 0.05), y - 0.04, BELT - 0.31), 'seat'), 0.015, 1))
+    add(box(f'grab{side}', (0.03, 0.03, 0.20), (side * (wall - 0.075), 0.80, BELT + 0.16), 'cabin', (0.55, 0, 0)), False)
 for x in (-0.45, 0.45):
     for y in (-0.22, -1.17):
         add(bevel(box(f'squab{x}{y}', (0.52, 0.52, 0.13), (x, y + 0.05, -0.20), 'seat'), 0.05, 1))
         add(bevel(box(f'backrest{x}{y}', (0.50, 0.12, 0.62), (x, y - 0.26, 0.13), 'seat', (-0.13, 0, 0)), 0.05, 1))
         add(bevel(box(f'headrest{x}{y}', (0.25, 0.09, 0.17), (x, y - 0.31, 0.55), 'seat', (-0.13, 0, 0)), 0.035, 1))
+        # Two-tone: a lighter middle on the cushion and the backrest, and a small bronze plaque at its top.
+        add(box(f'squabmid{x}{y}', (0.30, 0.40, 0.012), (x, y + 0.06, -0.131), 'trimlight'), False)
+        add(box(f'backmid{x}{y}', (0.28, 0.012, 0.42), (x, y - 0.198, 0.11), 'trimlight', (-0.13, 0, 0)), False)
+        add(box(f'plaque{x}{y}', (0.07, 0.012, 0.022), (x, y - 0.232, 0.375), 'bronze', (-0.13, 0, 0)), False)
 
 # The steering wheel: its own mesh, `omega-steering`, turning about its column. Left-hand drive.
 SEAT = Vector((-0.45, -0.27, -0.05))                     # the driver's hips
-WHEEL_AT, WHEEL_RAKE, WHEEL_R = SEAT + Vector((0, 0.42, 0.30)), 0.42, 0.17
+WHEEL_AT, WHEEL_RAKE, WHEEL_R = Vector((-0.45, 0.16, 0.36)), 0.42, 0.17    # STEERING_PIVOT in omegaGlb.ts
 def build_steering():
     axis = Vector((0, -math.cos(WHEEL_RAKE), math.sin(WHEEL_RAKE))); q = axis.to_track_quat('Z', 'Y')
     pieces = []
@@ -522,8 +558,9 @@ def build_steering():
     pieces.append(new_object('rim', bm, 'cabin'))
     for a in (0, math.pi, -math.pi / 2):
         pieces.append(box('spoke', (WHEEL_R - 0.03, 0.03, 0.012), ((WHEEL_R / 2 + 0.015) * math.cos(a), (WHEEL_R / 2 + 0.015) * math.sin(a), -0.012), 'cabin', (0, 0, a)))
-    pieces.append(bevel(box('hub', (0.09, 0.07, 0.03), (0, 0, -0.012), 'gloss'), 0.012, 2))
-    pieces.append(box('column', (0.045, 0.045, 0.34), (0, 0, -0.19), 'cabin'))
+    pieces.append(bevel(box('hub', (0.13, 0.11, 0.035), (0, 0, -0.012), 'gloss'), 0.012, 1))
+    for x in (-0.085, 0.085): pieces.append(box(f'pad{x}', (0.035, 0.05, 0.014), (x, 0, -0.004), 'silver'))
+    pieces.append(box('column', (0.055, 0.055, 0.40), (0, 0, -0.22), 'cabin'))
     for p in pieces:
         p.matrix_world = Matrix.Translation(WHEEL_AT) @ q.to_matrix().to_4x4() @ p.matrix_world
         finish(p, False)
@@ -775,6 +812,8 @@ if RENDER:
     shoot('c-tail', (2.4, REAR - 3.0, 0.35), (0.55, REAR, 0.35), 55)
     shoot('d-under', (-3.2, 4.6, -0.78), (0, 0.6, -0.35), 40)
     shoot('e-bar', (-0.9, FRONT + 2.2, 0.55), (0, FRONT, 0.33), 60)
+    shoot('s-seat', (-0.45, -0.16, 0.72), (-0.45, 3.0, 0.62), 15)
+    shoot('t-seatopen', (-0.45, -0.16, 0.72), (-0.30, 3.0, 0.95), 15, True)
     shoot('9-driver', (-1.15, 3.7, 1.05), (-0.45, -0.2, 0.62), 80, True)
     shoot('a-driverside', (-3.7, -0.05, 0.95), (-0.45, -0.1, 0.55), 90, True)
     shoot('b-drivertop', (-2.3, -1.9, 2.7), (-0.4, 0.0, 0.45), 70, True)

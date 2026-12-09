@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SHAFT_DRAG_MOST, SHAFT_EASE_SPEED, SHAFT_KINDS, SHAFT_PUSH_MOST, SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts, type SeaShaft, type ShaftKind,
-  shaftBend, shaftContact, shaftPush, shaftReach,
+  hullOf, shaftBend, shaftContact, shaftPush, shaftReach,
 } from '../../src/world/terrain/seaShaft'
 import { waterShaftContact } from '../../shared/previewParams'
 
@@ -203,5 +203,42 @@ describe('flexible sea plant shafts', () => {
     const none = new SeaShafts(2048)
     none.add(kelp({ height: NaN })); none.add(kelp({ x: Infinity })); none.add(kelp({ height: 0 }))
     expect(none.count).toBe(0)
+  })
+})
+
+// Issue 465: a hull is as tall and as long as it is, and a meadow is felt.
+describe('a whole hull among the plants', () => {
+  it('measures a hull from its colliders, and calls one it cannot measure ordinary', () => {
+    const box = (hx: number, hy: number, hz: number) => ({
+      translation: () => ({ x: 5, y: 2, z: -3 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }), numColliders: () => 1,
+      collider: () => ({ isSensor: () => false, shape: { halfExtents: { x: hx, y: hy, z: hz } }, translation: () => ({ x: 5, y: 2, z: -3 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }) }),
+    })
+    const truck = hullOf(box(1.1, 0.9, 2.9) as never)
+    expect(truck.halfLength).toBeCloseTo(2.9); expect(truck.halfWidth).toBeCloseTo(1.1); expect(truck.halfHeight).toBeCloseTo(0.9)
+    const broken = hullOf(box(NaN, 1, 1) as never)
+    expect(Number.isFinite(broken.halfLength + broken.halfWidth + broken.halfHeight)).toBe(true)
+    const none = hullOf({ numColliders: () => 0, translation: () => ({ x: 0, y: 0, z: 0 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }) } as never)
+    expect(none.halfWidth).toBeGreaterThan(0.5)
+  })
+
+  it('a meadow slows a hull down in it, a little, and never one above it; it never speeds one up or lifts it', () => {
+    const shafts = new SeaShafts(2048)
+    for (let i = 0; i < 80; i++) shafts.addMeadow(i % 9, -20, Math.floor(i / 9), 1)
+    const dt = 1 / 60
+    const low = vehicle(4, -18.6, 4, 6, -1, 2), high = vehicle(4, -12, 4, 6, -1, 2)
+    const before = Math.hypot(low.v.x, low.v.y, low.v.z)
+    for (let i = 0; i < 120; i++) shafts.step(low.body, dt, 1, 1)
+    const after = Math.hypot(low.v.x, low.v.y, low.v.z)
+    expect(after).toBeLessThan(before)
+    // Gentle: two seconds in a full meadow leave it most of its speed.
+    expect(after).toBeGreaterThan(before * 0.3)
+    // The same direction: a drag does not turn a vehicle or lift it.
+    expect(low.v.x).toBeGreaterThan(0); expect(low.v.z).toBeGreaterThan(0); expect(low.v.y).toBeLessThanOrEqual(0)
+    expect(shafts.step(high.body, dt, 1, 1)).toBe(0)
+    expect(high.v.x).toBe(6)
+    // Not drawn, or the setting off: not there.
+    expect(shafts.meadowDrag(4, -19.5, 4, dt, 1, 0)).toBe(0)
+    expect(shafts.meadowDrag(4, -19.5, 4, dt, 0, 1)).toBe(0)
+    expect(shafts.meadowDrag(4, NaN, 4, dt, 1, 1)).toBe(0)
   })
 })

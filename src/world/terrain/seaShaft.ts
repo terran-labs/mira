@@ -60,6 +60,61 @@ export const SHAFT_TOUCH_LEAST = 0.12
 /** How much of the push the shaft keeps above the touch at its very tip. */
 export const SHAFT_TIP_KEEPS = 0.72
 
+/** Seagrass tufts in a cell of the grid at which a meadow drags as much as it ever does. */
+export const MEADOW_FULL = 60
+/** The share of a vehicle's velocity a full meadow takes in a second, hull deep in it. */
+export const MEADOW_DRAG = 0.35
+
+/** Half a hull's length (along its nose), width and height, metres, in its own frame. */
+export interface Hull { halfLength: number; halfWidth: number; halfHeight: number }
+const HULLS = new WeakMap<object, Hull>()
+const ORDINARY: Readonly<Hull> = Object.freeze({ halfLength: 2.2, halfWidth: 1.1, halfHeight: 0.9 })
+
+/**
+ * The box a vehicle's solid colliders fill in its own frame, measured once a body (issue 465):
+ * a plant is parted by a hull's sides and brushed over its whole height, not by a point at its
+ * middle. A body with no solid collider, or one whose shape cannot be measured, is an ordinary hull.
+ */
+export function hullOf(body: RAPIER.RigidBody): Readonly<Hull> {
+  const known = HULLS.get(body)
+  if (known) return known
+  let hx = 0, hy = 0, hz = 0
+  try {
+    const bt = body.translation(), bq = body.rotation()
+    for (let i = 0; i < body.numColliders(); i++) {
+      const collider = body.collider(i)
+      if (collider.isSensor()) continue
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const shape = collider.shape as any
+      let ex = 0, ey = 0, ez = 0
+      if (shape?.halfExtents) { ex = shape.halfExtents.x; ey = shape.halfExtents.y; ez = shape.halfExtents.z }
+      else if (typeof shape?.halfHeight === 'number' && typeof shape?.radius === 'number') { ex = ez = shape.radius; ey = shape.halfHeight + shape.radius }
+      else if (typeof shape?.radius === 'number') ex = ey = ez = shape.radius
+      else if (shape?.vertices?.length >= 3) { for (let k = 0; k + 2 < shape.vertices.length; k += 3) { ex = Math.max(ex, Math.abs(shape.vertices[k])); ey = Math.max(ey, Math.abs(shape.vertices[k + 1])); ez = Math.max(ez, Math.abs(shape.vertices[k + 2])) } }
+      else continue
+      // The collider's place and turn in the body's frame: conj(body) * collider.
+      const ct = collider.translation(), cq = collider.rotation()
+      const qx = -bq.x, qy = -bq.y, qz = -bq.z, qw = bq.w
+      const dx = ct.x - bt.x, dy = ct.y - bt.y, dz = ct.z - bt.z
+      const tx = 2 * (qy * dz - qz * dy), ty = 2 * (qz * dx - qx * dz), tz = 2 * (qx * dy - qy * dx)
+      const lx = dx + qw * tx + (qy * tz - qz * ty), ly = dy + qw * ty + (qz * tx - qx * tz), lz = dz + qw * tz + (qx * ty - qy * tx)
+      const rx = qw * cq.x + qx * cq.w + qy * cq.z - qz * cq.y, ry = qw * cq.y - qx * cq.z + qy * cq.w + qz * cq.x
+      const rz = qw * cq.z + qx * cq.y - qy * cq.x + qz * cq.w, rw = qw * cq.w - qx * cq.x - qy * cq.y - qz * cq.z
+      // The turned box's reach along each of the body's axes: the rows of |R| times the half extents.
+      const ax = Math.abs(1 - 2 * (ry * ry + rz * rz)) * ex + Math.abs(2 * (rx * ry - rz * rw)) * ey + Math.abs(2 * (rx * rz + ry * rw)) * ez
+      const ay = Math.abs(2 * (rx * ry + rz * rw)) * ex + Math.abs(1 - 2 * (rx * rx + rz * rz)) * ey + Math.abs(2 * (ry * rz - rx * rw)) * ez
+      const az = Math.abs(2 * (rx * rz - ry * rw)) * ex + Math.abs(2 * (ry * rz + rx * rw)) * ey + Math.abs(1 - 2 * (rx * rx + ry * ry)) * ez
+      hx = Math.max(hx, Math.abs(lx) + ax); hy = Math.max(hy, Math.abs(ly) + ay); hz = Math.max(hz, Math.abs(lz) + az)
+    }
+  } catch { hx = hy = hz = 0 }
+  const ok = Number.isFinite(hx + hy + hz) && hx > 0.05 && hy > 0.05 && hz > 0.05
+  // Held to sizes a vehicle has: a broken collider must not part the whole sea.
+  const hull: Hull = ok ? { halfLength: Math.min(12, Math.max(hz, hx)), halfWidth: Math.min(6, Math.min(hz, hx)), halfHeight: Math.min(6, hy) } : { ...ORDINARY }
+  if (ok && hz < hx) { hull.halfLength = Math.min(12, hz); hull.halfWidth = Math.min(6, hx) }
+  HULLS.set(body, hull)
+  return hull
+}
+
 const clamp01 = (x: number) => (x > 0 ? (x < 1 ? x : 1) : 0)
 const smooth = (t: number) => t * t * (3 - 2 * t)
 
@@ -145,6 +200,8 @@ export class SeaShafts {
   private readonly probe = { x: 0, y: 0, z: 0 }
   private readonly force: ShaftForce = { x: 0, y: 0, z: 0 }
   private readonly impulse = { x: 0, y: 0, z: 0 }
+  /** Seagrass by cell: how many tufts, and the sum of their tops' heights. */
+  private readonly meadows = new Map<number, { tufts: number; tops: number }>()
   count = 0
 
   constructor(private readonly size: number) {
@@ -165,6 +222,23 @@ export class SeaShafts {
     this.count++
   }
 
+  /** A tuft of seagrass rooted at (x, y, z), `height` tall: a meadow is felt as a soft drag, never as a thing struck. */
+  addMeadow(x: number, y: number, z: number, height: number): void {
+    if (!Number.isFinite(x + y + z + height) || !(height > 0)) return
+    const key = this.cellOf(x, z), cell = this.meadows.get(key)
+    if (cell) { cell.tufts++; cell.tops += y + height } else this.meadows.set(key, { tufts: 1, tops: y + height })
+  }
+
+  /** The share of a vehicle's velocity the meadow under it takes in a step: more for a thicker meadow and a hull deeper in it. Never more than a little, so it can only slow. */
+  meadowDrag(x: number, lowest: number, z: number, dt: number, strength: number, density: number): number {
+    const cell = this.meadows.get(this.cellOf(x, z))
+    if (!cell || !(dt > 0 && strength > 0 && density > 0) || !Number.isFinite(lowest + dt + strength + density)) return 0
+    const top = cell.tops / cell.tufts
+    const deep = clamp01((top - lowest) / 0.6)
+    if (deep <= 0) return 0
+    return Math.min(0.02, MEADOW_DRAG * Math.min(1, cell.tufts * Math.min(1, density) / MEADOW_FULL) * deep * Math.min(2, strength) * dt)
+  }
+
   /** Every shaft within a cell of a place: the one it is in and the eight round it. */
   near(x: number, z: number, visit: (shaft: SeaShaft) => void): void {
     const n = this.across, cell = this.size / n, half = this.size * 0.5
@@ -178,34 +252,51 @@ export class SeaShafts {
 
   /**
    * One physics step for a vehicle among the shafts: every shaft its chassis presses into
-   * pushes and drags it (shaftContact). `density` is the seabed life setting: plants it does not
-   * draw do not touch. Returns how many shafts touched it.
+   * pushes and drags it (shaftContact), and a seagrass meadow it is down in drags it a little.
+   * A shaft is tried at the height of the hull's middle and near its top and its keel (issue 465:
+   * a tall hull's roof or a deep keel brushed nothing when only its middle was asked about), and
+   * the deepest of those touches is the one that counts. It is for any vehicle: the player's, a
+   * bot's, a Zorb. `density` is the seabed life setting: plants it does not draw do not touch.
+   * Returns how many things touched it.
    */
   step(body: RAPIER.RigidBody, dt: number, strength: number, density: number): number {
-    if (!(strength > 0) || !this.count || !body.isDynamic()) return 0
+    if (!(strength > 0) || (!this.count && !this.meadows.size) || !body.isDynamic()) return 0
     const p = body.translation(), v = body.linvel(), size = this.size, mass = body.mass()
     if (!Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + mass)) return 0
+    const hull = hullOf(body), tall = hull.halfHeight, far = hull.halfLength + 8
     let touched = 0
-    this.near(p.x, p.z, shaft => {
+    if (this.count) this.near(p.x, p.z, shaft => {
       if (density < shaft.from) return
       const top = shaft.y + shaft.height
-      if (p.y < shaft.y - 1.5 || p.y > top + SHAFT_OVER_TOP + 1.5) return
+      if (p.y + tall < shaft.y - 0.5 || p.y - tall > top + SHAFT_OVER_TOP + 0.5) return
       let dx = p.x - shaft.x, dz = p.z - shaft.z
       dx -= Math.round(dx / size) * size; dz -= Math.round(dz / size) * size
-      if (dx * dx + dz * dz > 100) return
-      // The point of the shaft level with the vehicle, held to the shaft's own length.
-      const y = Math.min(top, Math.max(shaft.y, p.y))
-      const u = (y - shaft.y) / shaft.height
-      const reach = shaftReach(shaft, u)
-      this.probe.x = p.x - dx; this.probe.y = y; this.probe.z = p.z - dz
-      const gap = chassisGap(body, this.probe)
-      if (!(gap < reach)) return
-      const force = shaftContact(shaft.kind, u, reach - gap, reach, dx, dz, v.x, v.y, v.z, dt, strength, this.force)
+      if (dx * dx + dz * dz > far * far) return
+      this.probe.x = p.x - dx; this.probe.z = p.z - dz
+      // The points of the shaft level with the hull's middle, its upper part and its lower, held to the shaft's own length.
+      let depth = 0, u = 0, reach = 0, last = NaN
+      for (let k = 0; k < 3; k++) {
+        const y = Math.min(top, Math.max(shaft.y, p.y + (k === 0 ? 0 : k === 1 ? tall * 0.8 : -tall * 0.8)))
+        if (k > 0 && (Math.abs(y - last) < 0.3 || tall < 0.5)) continue
+        if (k === 0) last = y
+        const at = (y - shaft.y) / shaft.height, r = shaftReach(shaft, at)
+        this.probe.y = y
+        const gap = chassisGap(body, this.probe)
+        if (gap < r && r - gap > depth) { depth = r - gap; u = at; reach = r }
+      }
+      if (!(depth > 0)) return
+      const force = shaftContact(shaft.kind, u, depth, reach, dx, dz, v.x, v.y, v.z, dt, strength, this.force)
       if (force.x === 0 && force.y === 0 && force.z === 0) return
       this.impulse.x = force.x * mass; this.impulse.y = force.y * mass; this.impulse.z = force.z * mass
       body.applyImpulse(this.impulse, true)
       touched++
     })
+    const drag = this.meadowDrag(p.x, p.y - tall, p.z, dt, strength, density)
+    if (drag > 0) {
+      this.impulse.x = -v.x * drag * mass; this.impulse.y = -v.y * drag * mass; this.impulse.z = -v.z * drag * mass
+      body.applyImpulse(this.impulse, true)
+      touched++
+    }
     return touched
   }
 }

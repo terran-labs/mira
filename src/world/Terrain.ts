@@ -44,6 +44,15 @@ export interface TerrainVent {
   size: number
 }
 
+/** Nearest/best springy plant selected inside a cone (Yoink grab). */
+export interface FloraPick {
+  handle: number
+  x: number
+  y: number
+  z: number
+  local: { x: number; y: number; z: number }
+}
+
 /** The top of the main volcano: where King of the Hill is fought. */
 export interface TerrainSummit {
   /** Drivable shoulder where the preview switchbacks meet the overlook. */
@@ -205,6 +214,22 @@ export interface Terrain {
   monumentProximity?(p: { x: number; y: number; z: number }): number
   /** Normalized [0, 1] Venturi tunnel intensity when driving or flying through a natural arch. */
   archDraftIntensity?(p: { x: number; y: number; z: number }, v: { x: number; z: number }): number
+  /** True when `bodyHandle` belongs to an active springy plant (mushroom, shrub, seabed flora). */
+  hasFloraBody?(bodyHandle: number): boolean
+  /** Inject a directional velocity-scale impulse into the springy plant owned by `bodyHandle`. */
+  impulseFloraByBody?(bodyHandle: number, ix: number, iy: number, iz: number, hitY?: number): boolean
+  /** Point impulse into field-driven flora (e.g. underwater kelp/seagrass wake on laser hit or quench). */
+  impulseFloraAt?(point: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, strength: number): void
+  /** Record a world point as a rest-frame offset on `bodyHandle` for moving grapple/yoink anchors. */
+  floraLocalOffset?(bodyHandle: number, worldPoint: { x: number; y: number; z: number }, out: { x: number; y: number; z: number }): boolean
+  /** Write the live bent world position of `localOffset` on `bodyHandle` into `out`. */
+  floraAnchorWorld?(bodyHandle: number, localOffset: { x: number; y: number; z: number }, out: THREE.Vector3): boolean
+  /** Push all nearby springy plants radially outward and ripple ground cover around `at`. */
+  blastFlora?(at: { x: number; y: number; z: number }, radius: number, strength: number): number
+  /** Push springy plants inside a forward cone and ripple ground cover along the gust. */
+  gustFlora?(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, range: number, coneCos: number, strength: number): number
+  /** Best active springy plant inside a cone (for Yoink grabbing flora when no vehicle is in cone). */
+  pickFloraInCone?(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, range: number, coneCos: number): FloraPick | null
   dispose(): void
 }
 
