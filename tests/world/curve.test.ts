@@ -141,4 +141,33 @@ describe('static curve subtree pruning', () => {
     expect(toggleVisited).toBeGreaterThanOrEqual(82)
     expect(postToggleSteady).toBe(steadyVisited)
   })
+
+  it('keeps curved sprite position and scale graphs out of the fragment shader under fog', async () => {
+    const T = await import('three/webgpu')
+    const { attribute, positionWorld, uniform, vec2, vec3 } = await import('three/tsl')
+    const { heightFog, weatherFog } = await import('../../src/world/weather/fog')
+    const { applyCurve } = await import('../../src/world/curve')
+
+    const geo = new T.PlaneGeometry(1, 1)
+    geo.setAttribute('aSpritePos', new T.InstancedBufferAttribute(new Float32Array(12), 3))
+    geo.setAttribute('aSpriteScale', new T.InstancedBufferAttribute(new Float32Array(4), 1))
+    const mat = new T.SpriteNodeMaterial({ transparent: true })
+    mat.positionNode = attribute('aSpritePos', 'vec3').mul(2)
+    mat.scaleNode = vec2(attribute('aSpriteScale', 'float'))
+    applyCurve(mat)
+    const mesh = new T.InstancedMesh(geo, mat, 4)
+    const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    Object.assign(renderer, { _bindings: undefined })
+    renderer.hasFeature = () => false
+    const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      camera: unknown; scene: unknown; fogNode: unknown; build(): void; vertexShader: string; fragmentShader: string
+    }
+    b.camera = new T.PerspectiveCamera()
+    b.scene = new T.Scene()
+    b.fogNode = weatherFog(heightFog(vec3(0.6, 0.7, 0.8).mul(positionWorld.y.mul(0).add(1)), uniform(0.002)))
+    b.build()
+    expect(b.vertexShader).toMatch(/aSpritePos/)
+    expect(b.fragmentShader).not.toMatch(/aSpritePos|aSpriteScale/)
+    expect(b.vertexShader).not.toMatch(/= aSpritePos;|= aSpriteScale;/)
+  })
 })
