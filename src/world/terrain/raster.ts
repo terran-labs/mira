@@ -84,6 +84,74 @@ export function distanceToPolyline(pts: readonly P2[], closed: boolean, x: numbe
   return Math.sqrt(best)
 }
 
+const POLY_CHUNK = 16
+
+interface PolylineIndex {
+  len: number
+  closed: boolean
+  segs: number
+  chunkCount: number
+  /** [minX, maxX, minZ, maxZ] per 16-segment chunk. */
+  chunkBounds: Float64Array
+  /** [minX, maxX, minZ, maxZ, ax, az, dx, dz] per segment (8 floats). */
+  segData: Float64Array
+  /** Squared length per segment. */
+  segLen2: Float64Array
+}
+
+const openPolylineCache = new WeakMap<readonly P2[], PolylineIndex>()
+const closedPolylineCache = new WeakMap<readonly P2[], PolylineIndex>()
+
+function getPolylineIndex(pts: readonly P2[], closed: boolean): PolylineIndex {
+  const cache = closed ? closedPolylineCache : openPolylineCache
+  const ptsLen = pts.length
+  const cached = cache.get(pts)
+  if (cached && cached.len === ptsLen && cached.closed === closed) return cached
+
+  const segs = closed ? ptsLen : ptsLen - 1
+  const chunkCount = (segs + POLY_CHUNK - 1) >> 4
+  const chunkBounds = new Float64Array(chunkCount * 4)
+  const segData = new Float64Array(segs * 8)
+  const segLen2 = new Float64Array(segs)
+
+  for (let c = 0; c < chunkCount; c++) {
+    let cMinX = Infinity, cMaxX = -Infinity, cMinZ = Infinity, cMaxZ = -Infinity
+    const sStart = c << 4
+    const sEnd = sStart + POLY_CHUNK < segs ? sStart + POLY_CHUNK : segs
+    for (let s = sStart; s < sEnd; s++) {
+      const a = pts[s]
+      const b = pts[s + 1 < ptsLen ? s + 1 : 0]
+      const ax = a.x, az = a.z, bx = b.x, bz = b.z
+      const minX = ax < bx ? ax : bx, maxX = ax > bx ? ax : bx
+      const minZ = az < bz ? az : bz, maxZ = az > bz ? az : bz
+      if (minX < cMinX) cMinX = minX
+      if (maxX > cMaxX) cMaxX = maxX
+      if (minZ < cMinZ) cMinZ = minZ
+      if (maxZ > cMaxZ) cMaxZ = maxZ
+      const dx = bx - ax, dz = bz - az
+      const o = s << 3
+      segData[o] = minX
+      segData[o + 1] = maxX
+      segData[o + 2] = minZ
+      segData[o + 3] = maxZ
+      segData[o + 4] = ax
+      segData[o + 5] = az
+      segData[o + 6] = dx
+      segData[o + 7] = dz
+      segLen2[s] = dx * dx + dz * dz
+    }
+    const co = c << 2
+    chunkBounds[co] = cMinX
+    chunkBounds[co + 1] = cMaxX
+    chunkBounds[co + 2] = cMinZ
+    chunkBounds[co + 3] = cMaxZ
+  }
+
+  const index: PolylineIndex = { len: ptsLen, closed, segs, chunkCount, chunkBounds, segData, segLen2 }
+  cache.set(pts, index)
+  return index
+}
+
 /** Distance from (x, z) to the nearest segment of a polyline within `cap`, or Infinity if none is within `cap`. */
 export function distanceToPolylineCapped(pts: readonly P2[], closed: boolean, x: number, z: number, cap: number): number {
   if (!(cap > 0)) return Infinity
@@ -92,6 +160,36 @@ export function distanceToPolylineCapped(pts: readonly P2[], closed: boolean, x:
   let found = false
   const ptsLen = pts.length
   const segs = closed ? ptsLen : ptsLen - 1
+  if (segs >= 24) {
+    const idx = getPolylineIndex(pts, closed)
+    const { chunkCount, chunkBounds, segData, segLen2 } = idx
+    for (let c = 0; c < chunkCount; c++) {
+      const co = c << 2
+      if (x < chunkBounds[co] - pad || x > chunkBounds[co + 1] + pad) continue
+      if (z < chunkBounds[co + 2] - pad || z > chunkBounds[co + 3] + pad) continue
+      const sStart = c << 4
+      const sEnd = sStart + POLY_CHUNK < segs ? sStart + POLY_CHUNK : segs
+      for (let s = sStart; s < sEnd; s++) {
+        const o = s << 3
+        if (x < segData[o] - pad || x > segData[o + 1] + pad) continue
+        if (z < segData[o + 2] - pad || z > segData[o + 3] + pad) continue
+        const ax = segData[o + 4], az = segData[o + 5]
+        const dx = segData[o + 6], dz = segData[o + 7]
+        const len2 = segLen2[s]
+        let t = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const px = ax + dx * t - x
+        const pz = az + dz * t - z
+        const d2 = px * px + pz * pz
+        if (d2 < best) {
+          best = d2
+          pad = Math.sqrt(d2) + 1e-6
+          found = true
+        }
+      }
+    }
+    return found ? Math.sqrt(best) : Infinity
+  }
   for (let s = 0; s < segs; s++) {
     const a = pts[s]
     const b = pts[s + 1 < ptsLen ? s + 1 : 0]
@@ -122,6 +220,32 @@ export function withinPolyline(pts: readonly P2[], closed: boolean, x: number, z
   const segs = closed ? ptsLen : ptsLen - 1
   const pad = dist + 1e-6
   const r2 = dist * dist * (1 + 1e-12)
+  if (segs >= 24) {
+    const idx = getPolylineIndex(pts, closed)
+    const { chunkCount, chunkBounds, segData, segLen2 } = idx
+    for (let c = 0; c < chunkCount; c++) {
+      const co = c << 2
+      if (x < chunkBounds[co] - pad || x > chunkBounds[co + 1] + pad) continue
+      if (z < chunkBounds[co + 2] - pad || z > chunkBounds[co + 3] + pad) continue
+      const sStart = c << 4
+      const sEnd = sStart + POLY_CHUNK < segs ? sStart + POLY_CHUNK : segs
+      for (let s = sStart; s < sEnd; s++) {
+        const o = s << 3
+        if (x < segData[o] - pad || x > segData[o + 1] + pad) continue
+        if (z < segData[o + 2] - pad || z > segData[o + 3] + pad) continue
+        const ax = segData[o + 4], az = segData[o + 5]
+        const dx = segData[o + 6], dz = segData[o + 7]
+        const len2 = segLen2[s]
+        let t = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const px = ax + dx * t - x
+        const pz = az + dz * t - z
+        const d2 = px * px + pz * pz
+        if (d2 <= r2 && Math.sqrt(d2) < dist) return true
+      }
+    }
+    return false
+  }
   for (let s = 0; s < segs; s++) {
     const a = pts[s]
     const b = pts[s + 1 < ptsLen ? s + 1 : 0]

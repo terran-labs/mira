@@ -11,7 +11,7 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
-import { distanceToPolyline } from './raster'
+import { distanceToPolylineCapped, withinPolyline } from './raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
 import { archPierPositions } from './archLayout'
@@ -141,7 +141,7 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
   for (let i = 0; i < rivers.length; i++) {
     const r = rivers[i], b = r.bounds
     if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) continue
-    if (distanceToPolyline(r.points, false, x, z) - r.width * 0.5 < pad) return false
+    if (withinPolyline(r.points, false, x, z, pad + r.width * 0.5)) return false
   }
   return true
 }
@@ -521,7 +521,11 @@ function planRampRoad(data: TerrainData, sampler: HeightSampler, site: Architect
     if (data.layout.massif && sampleRoadDist(data, x, z) <= reach) return false
     return (data.settings.dry || sampler.heightAt(x, z) > 1.5) &&
       liquidClear(data, x, z, ROAD_FLAT_HALF) &&
-      !data.lava.rivers.some(r => distanceToPolyline(r.points, false, x, z) < RIVER_ROAD_CLEARANCE + 2) &&
+      !data.lava.rivers.some(r => {
+        const b = r.bounds, lim = RIVER_ROAD_CLEARANCE + 2
+        if (x < b.minX - lim || x > b.maxX + lim || z < b.minZ - lim || z > b.maxZ + lim) return false
+        return withinPolyline(r.points, false, x, z, lim)
+      }) &&
       !obstacleInCorridor(data, others, x, z, reach) &&
       !piers.some(p => { const wx = wrapDelta(x, p.x, data.size), wz = wrapDelta(z, p.z, data.size), lim = p.radius + ROAD_FLAT_HALF; return wx * wx + wz * wz < lim * lim }) &&
       !data.layout.spawns.some(p => { const wx = wrapDelta(x, p.x, data.size), wz = wrapDelta(z, p.z, data.size), lim = SPAWN_BLEND_RADIUS + reach; return wx * wx + wz * wz < lim * lim })
@@ -734,8 +738,9 @@ export const architecturePass: TerrainPass = {
       let best = Infinity
       for (let r = 0; r < roadBoxes.length; r++) {
         const rb = roadBoxes[r]
-        if (cx < rb.minX - cap || cx > rb.maxX + cap || cz < rb.minZ - cap || cz > rb.maxZ + cap) continue
-        const d = distanceToPolyline(rb.road.points, rb.road.closed, cx, cz)
+        const lim = best < cap ? best : cap
+        if (cx < rb.minX - lim || cx > rb.maxX + lim || cz < rb.minZ - lim || cz > rb.maxZ + lim) continue
+        const d = distanceToPolylineCapped(rb.road.points, rb.road.closed, cx, cz, lim)
         if (d < best) best = d
       }
       return best

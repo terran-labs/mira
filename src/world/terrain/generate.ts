@@ -558,10 +558,18 @@ function spireField(x: number, z: number, seed: number): number {
   const gz = (z * count) / TILE
   const cx = Math.floor(gx)
   const cz = Math.floor(gz)
+  // Peak centres sit in [cell + 0.25, cell + 0.75] with maxR <= 0.3, so a neighbour cell
+  // can only overlap within 0.05 cells of its shared edge (cuts 9 -> 1.21 cells on average).
+  const fx = gx - cx
+  const fz = gz - cz
+  const iMin = fx < 0.0500001 ? -1 : 0
+  const iMax = fx > 0.9499999 ? 1 : 0
+  const jMin = fz < 0.0500001 ? -1 : 0
+  const jMax = fz > 0.9499999 ? 1 : 0
   let best = 0
-  for (let j = -1; j <= 1; j++) {
+  for (let j = jMin; j <= jMax; j++) {
     const czj = cz + j
-    for (let i = -1; i <= 1; i++) {
+    for (let i = iMin; i <= iMax; i++) {
       const cxi = cx + i
       const h = phash2(cxi, czj, seed, count)
       if ((h & 255) > 96) continue // most cells are empty
@@ -590,10 +598,18 @@ function craterField(x: number, z: number, count: number, cell: number, seed: nu
   const gz = z / cell
   const cx = Math.floor(gx)
   const cz = Math.floor(gz)
+  // Crater centres sit in [cell + 0.2, cell + 0.8] with outer apron reach <= 1.6 * 0.42 = 0.672,
+  // so i = -1 requires fx < 0.472 and i = +1 requires fx > 0.528 (never both; cuts 9 -> 3.78 cells).
+  const fx = gx - cx
+  const fz = gz - cz
+  const iMin = fx < 0.4720001 ? -1 : 0
+  const iMax = fx > 0.5279999 ? 1 : 0
+  const jMin = fz < 0.4720001 ? -1 : 0
+  const jMax = fz > 0.5279999 ? 1 : 0
   let sum = 0
-  for (let j = -1; j <= 1; j++) {
+  for (let j = jMin; j <= jMax; j++) {
     const czj = cz + j
-    for (let i = -1; i <= 1; i++) {
+    for (let i = iMin; i <= iMax; i++) {
       const cxi = cx + i
       const h = phash2(cxi, czj, seed, count)
       if ((h & 255) > fill) continue
