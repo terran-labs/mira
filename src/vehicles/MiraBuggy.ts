@@ -32,7 +32,7 @@ import type { BuggySkin } from './skins/BuggySkin'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
 import { Vehicle, type WheelEffect, createWheelEffects } from './Vehicle'
-import { zorbMorph, zorbMorphTime } from './zorb'
+import { zorbMorph } from './zorb'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
 
@@ -858,7 +858,7 @@ export class MiraBuggy extends Vehicle {
       // The fast morph (zorb.morph 1 to 3, #226) folds the wings away within its own time, and
       // on the way out with Space held over (Input.pressSpecial) draws them unfolding from the
       // closing shell. Drawn only: they carry nothing until the ball is gone.
-      const fast = zorbMorph.value > 0, fold = fast ? WING_FOLD_TURNS / Math.max(dt, zorbMorphTime.value) : 8
+      const fast = zorbMorph.value > 0, fold = fast ? WING_FOLD_TURNS / Math.max(dt, this.zorb.transitionTime) : 8
       if (fast && !this.zorb.on && this.zorb.raw.special) this.wingState = this.wingState > 0.95 ? 1 : lerp(this.wingState, 1, Math.min(1, dt * fold))
       else this.wingState = this.wingState < 0.05 ? 0 : this.wingState * Math.max(0, 1 - fold * dt)
       this.areWingsOpen = this.wingsOpen = false

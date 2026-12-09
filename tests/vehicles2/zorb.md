@@ -55,6 +55,37 @@ uniform: 1 meridian fold, 2 lattice bloom, 3 petal unfurl. `zorb.morphGlow` and
   through its vertical velocity. When a closing ball loses support, the car gives back the
   downward speed supplied by the morph and keeps its own fall. Opening and closing entirely
   in the air leave the fall alone.
+
+## Springy open and quick drop (`zorb.lively`, #483)
+
+A world preview setting, off in production and on in beta, for styles 1 to 3. It is latched when
+each morph begins, so a live change never reshapes a ball part way.
+
+- Opening: the radius follows 1 - (1 - s)^k (`zorb.openEase`, default 3) over `zorb.morphTime`,
+  with constant opening on or off. The carry still lifts the car with the growing sphere, but
+  gives back the lent speed only down to the speed that clears its support by
+  `zorb.deployBounce` (plus what the ball still has to grow), so the car leaves the ground,
+  falls back and bounces on the ball's restitution. On water or lava buoyancy lifts the ball
+  before the carry does, so the pop (`zorb.deployBounce` + `zorb.waterPop`) is given as the
+  field locks and the ball bobs back by buoyancy. Both are a speed straight up through the
+  centre of mass: every mass pops the same height and nothing is turned. Remote copies get no
+  lift; they follow their owner's pose.
+- Closing: the ball collapses on s squared over `zorb.collapseTime` and carries nothing. Its base
+  retreats faster than anything falls, so the car is under gravity from the first step and drops
+  from the middle of the ball onto its suspension or into the liquid. A shrinking sphere only
+  moves away from what it touches, so nothing ends inside the ground.
+- Look (client settings): the morph front follows the same ease, its light gathers to
+  1 + `zorb.lockFlash` at the lock, the shield flares by half that, the drawn shell springs past
+  its size by up to `zorb.lockWobble` on a damped spring, and the light and flare melt back over
+  `zorb.meltTime`. Same material, same uniforms, no new pipeline.
+- Measured headless with the defaults (`zorb-springy.test.ts`, 9 December 2026): every kind pops
+  0.65 to 0.70 m on flat ground, bounces once more (about 0.18 m) and rests within about a second;
+  on water the ball rises 1.77 m above its floating level, plunges 0.47 m, bobs once and rests in
+  about 3 s; a close on the ground falls at -9.77 to -9.81 m/s² from its first step. Landing
+  from the pop lights the shield's impact flare, as any bounce does.
+- `tests/vehicles2/zorb-springy.test.ts` holds the invariants, and `zorb-opening.test.ts` runs its
+  clearance checks (wall, gully, inverted slope, water, lava, every kind) with the preview off
+  and on.
 - The buggy's wings fold away within the morph's time. Leaving with Space, they are drawn
   unfolding from the closing shell and carry weight as soon as the ball is gone.
 - `tests/vehicles2/zorb-morph.test.ts` holds the invariants: no vehicle is thrown, buried or
