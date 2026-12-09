@@ -30,7 +30,7 @@ export function omegaGlbUrl(build: number): string { return OMEGA_GLBS[build] ??
 /** Every material name the files use; OmegaBody maps each one. */
 export const OMEGA_GLB_MATERIALS = [
   'paint', 'accent', 'gloss', 'matte', 'silver', 'glass', 'head', 'amber', 'fog', 'tail', 'cabin', 'seat', 'tyre', 'wheel',
-  'trimlight', 'bronze', 'screen',
+  'trimlight', 'bronze', 'screen', 'mirror',
 ] as const
 export type OmegaGlbMaterial = typeof OMEGA_GLB_MATERIALS[number]
 
