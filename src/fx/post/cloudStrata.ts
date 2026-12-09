@@ -31,7 +31,7 @@ import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
   int, inverseSqrt, max, min, mix, renderGroup, rtt,
-  screenCoordinate, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4,
+  screenCoordinate, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { shellDetail, thinShellIntersection } from './cloudHighLayers'
 import { cloudMarchJitter } from './cloudTemporal'
@@ -43,7 +43,7 @@ import { neutralWeatherTexture } from '../../world/weather/weatherMap'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
-import { fastPeriodicNoise3 } from '../../core/shaderF16'
+import { enableF16, fastPeriodicNoise3, useShaderF16 } from '../../core/shaderF16'
 import {
   BASE_DIP, BASE_LIFT, CIRRUS_FAR, CIRRUS_FLOOR, CIRRUS_NEAR, MID_FLOOR, MID_LEE, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles,
 } from './cloudColumns'
@@ -99,6 +99,83 @@ const BASE_BLEED = 0.03, GROUND_BOUNCE = 0.09
 const SUN_GAIN = 2.2, FILL_GAIN = 0.45
 /** How much more a shadow tap darkens than in look 1: the bodies are rounder and shade themselves. */
 const SHADOW_GAIN = 2.5
+
+/**
+ * Hardware f16 Look 2 cloud multi-scattering direct-light + base-shade step for WebGPU devices
+ * with `shader-f16`. Runs exp(), 2x sqrt(), powder sugar, and 3-octave vec3 lighting in native
+ * f16 (2x ALU throughput, half register pressure) and returns vec4(directLight, ambientScale).
+ */
+const cloudAtlasDirectF16 = wgslFn(`
+fn cloudAtlasDirectF16(
+  tauIn: f32, rhoIn: f32, lowerIn: f32, powderIn: f32,
+  singleIn: vec3<f32>, oct1In: vec3<f32>, oct2In: vec3<f32>, floorIn: vec3<f32>, bleedIn: vec3<f32>
+) -> vec4<f32> {
+  let tau = f16(min(max(tauIn, 0.0), 64.0));
+  var e0: f16 = 1.0h;
+  var e1: f16 = 1.0h;
+  var e2: f16 = 1.0h;
+  if (tau > 0.0001h) {
+    e0 = exp(-tau);
+    e1 = ${MS_ATTENUATION === 0.5 ? 'sqrt(e0)' : `exp(tau * f16(${-MS_ATTENUATION}))`};
+    e2 = ${MS_ATTENUATION === 0.5 ? 'sqrt(e1)' : `exp(tau * f16(${-MS_ATTENUATION * MS_ATTENUATION}))`};
+  }
+  let s0 = vec3<f16>(min(singleIn, vec3<f32>(60000.0)));
+  let s1 = vec3<f16>(min(oct1In, vec3<f32>(60000.0)));
+  let s2 = vec3<f16>(min(oct2In, vec3<f32>(60000.0)));
+  let sf = vec3<f16>(min(floorIn, vec3<f32>(60000.0)));
+  let bl = vec3<f16>(min(bleedIn, vec3<f32>(60000.0)));
+  var many = s1 * e1 + s2 * e2 + sf * max(e0, e2 * f16(${DEEP_SHARE}));
+  let powShare = f16(powderIn);
+  if (powShare > 0.001h) {
+    let sugar = 1.0h - exp((tau + f16(rhoIn) * 0.5h) * -2.0h);
+    many = many * (1.0h + (sugar * 1.7h - 1.0h) * powShare);
+  }
+  let low = f16(lowerIn);
+  let shaded = low * (1.0h - e1);
+  many = many * (1.0h - shaded * f16(${BASE_SHADE}));
+  let ambScale = 1.0h - shaded * f16(${BASE_SHADE * 0.6});
+  let direct = s0 * e0 + many + bl * (low * (1.0h - e2));
+  return vec4<f32>(vec3<f32>(direct), f32(ambScale));
+}
+`)
+
+function cloudAtlasDirectNode(
+  tau: N, rho: N, lower: N, powderShare: N, hasPowder: N,
+  lowSunSingle: N, lowSunOctave1: N, lowSunOctave2: N, lowSunFloor: N, bleed: N,
+): N {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return cloudAtlasDirectF16({
+        tauIn: tau, rhoIn: rho, lowerIn: lower, powderIn: powderShare,
+        singleIn: lowSunSingle, oct1In: lowSunOctave1, oct2In: lowSunOctave2, floorIn: lowSunFloor, bleedIn: bleed,
+      })
+    }
+    // Octaves: each reaches MS_ATTENUATION (a half) times as deep as the one before,
+    // so exp(-tau/2) and exp(-tau/4) are square roots of the first.
+    const e0 = float(1).toVar(), e1 = float(1).toVar(), e2 = float(1).toVar()
+    If(tau.greaterThan(0.0001), () => {
+      const e = exp(tau.negate()).toVar()
+      const half = (MS_ATTENUATION === 0.5 ? sqrt(e) : exp(tau.mul(-MS_ATTENUATION))).toVar()
+      e0.assign(e); e1.assign(half)
+      e2.assign(MS_ATTENUATION === 0.5 ? sqrt(half) : exp(tau.mul(-MS_ATTENUATION * MS_ATTENUATION)))
+    })
+    // Light that has scattered often: the later octaves and the even floor. The
+    // powder term darkens it on thin sunward edges, as in look 1.
+    const many = lowSunOctave1.mul(e1).add(lowSunOctave2.mul(e2)).add(lowSunFloor.mul(max(e0, e2.mul(DEEP_SHARE)))).toVar()
+    If(hasPowder, () => {
+      const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
+      many.mulAssign(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare)))
+    })
+    // Under a thick body the base is shaded: less of the scattered light and of the sky's.
+    const shaded = lower.mul(float(1).sub(e1)).toVar()
+    many.mulAssign(float(1).sub(shaded.mul(BASE_SHADE)))
+    const ambScale = float(1).sub(shaded.mul(BASE_SHADE * 0.6))
+    // And what the lit body above sends down into its own base.
+    const direct = lowSunSingle.mul(e0).add(many).add(bleed.mul(lower).mul(float(1).sub(e2)))
+    return vec4(direct, ambScale)
+  })()
+}
 
 /**
  * Depth-aware 3x3 average of the cloud volume at its own resolution (premultiplied rgba).
@@ -1095,28 +1172,12 @@ export function cloudVolumeStrata(
                 const depthToSun = gathered
                 const tau = depthToSun.mul(lightKMarch).toVar()
                 if (atlasLook) {
-                  // Octaves: each reaches MS_ATTENUATION (a half) times as deep as the one before,
-                  // so exp(-tau/2) and exp(-tau/4) are square roots of the first.
-                  const e0 = float(1).toVar(), e1 = float(1).toVar(), e2 = float(1).toVar()
-                  If(tau.greaterThan(0.0001), () => {
-                    const e = exp(tau.negate()).toVar()
-                    const half = (MS_ATTENUATION === 0.5 ? sqrt(e) : exp(tau.mul(-MS_ATTENUATION))).toVar()
-                    e0.assign(e); e1.assign(half)
-                    e2.assign(MS_ATTENUATION === 0.5 ? sqrt(half) : exp(tau.mul(-MS_ATTENUATION * MS_ATTENUATION)))
-                  })
-                  // Light that has scattered often: the later octaves and the even floor. The
-                  // powder term darkens it on thin sunward edges, as in look 1.
-                  const many = lowSunOctave1.mul(e1).add(lowSunOctave2.mul(e2)).add(lowSunFloor.mul(max(e0, e2.mul(DEEP_SHARE)))).toVar()
-                  If(hasPowder, () => {
-                    const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
-                    many.mulAssign(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare)))
-                  })
-                  // Under a thick body the base is shaded: less of the scattered light and of the sky's.
-                  const shaded = lower.mul(float(1).sub(e1)).toVar()
-                  many.mulAssign(float(1).sub(shaded.mul(BASE_SHADE)))
-                  ambient.mulAssign(float(1).sub(shaded.mul(BASE_SHADE * 0.6)))
-                  // And what the lit body above sends down into its own base.
-                  directLight.assign(lowSunSingle.mul(e0).add(many).add(bleed.mul(lower).mul(float(1).sub(e2))))
+                  const litStep = cloudAtlasDirectNode(
+                    tau, rho, lower, powderShare, hasPowder,
+                    lowSunSingle, lowSunOctave1, lowSunOctave2, lowSunFloor, bleed,
+                  ).toVar()
+                  ambient.mulAssign(litStep.w)
+                  directLight.assign(litStep.xyz)
                 } else {
                   // Look 1, as it was.
                   const expNegTau = float(1).toVar()
