@@ -139,6 +139,27 @@ export const CONE_ORDER_BEYOND_WATER = CONE_ORDER - 32
 
 /** The cone batch: one instanced mesh for every vehicle's front lamps. */
 export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?: T.InstancedMesh): T.InstancedMesh {
+  const material = share ? (share.material as T.MeshBasicNodeMaterial) : buildConeMaterial(haze)
+  const mesh = new T.InstancedMesh(share?.geometry ?? coneGeometry(), material, MAX_CONES)
+  mesh.userData.waterFarHalf = half === 'far'
+  mesh.name = half === 'far' ? 'headlight-cones-beyond-water' : 'headlight-cones'
+  mesh.frustumCulled = false
+  mesh.count = 0
+  // The far half sorts below the water (acrossSurface.ts), so the water is blended over it.
+  mesh.renderOrder = half === 'far' ? CONE_ORDER_BEYOND_WATER : CONE_ORDER
+  if (share) {
+    // One set of instances for both halves: written once, drawn twice.
+    mesh.instanceMatrix = share.instanceMatrix
+    mesh.instanceColor = share.instanceColor
+  } else {
+    mesh.setColorAt(0, new T.Color(0, 0, 0))
+    mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+    mesh.instanceColor?.setUsage(T.StreamDrawUsage)
+  }
+  return mesh
+}
+
+function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true, blending: T.AdditiveBlending, fog: false })
   const depthTex = new GatedViewportDepthTexture()
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
@@ -146,9 +167,10 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
   const eye = attribute('lampEye', 'vec4')
   // With the froxel volume drawing the beams (fx/post/froxelLamps.ts) the simulated cones are dark.
-  const vCone = vec4(vec3(instanceColor).mul(float(CONE_GAIN).mul(float(1).sub(froxelLampsActive))), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying(half === 'far' ? 'vConeFar' : 'vConeNear')
+  const vCone = vec4(vec3(instanceColor).mul(float(CONE_GAIN).mul(float(1).sub(froxelLampsActive))), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying('vCone')
   const water = attribute('lampWater', 'vec3') as N
   const wetScatter = uniform(0).onRenderUpdate(() => Math.min(1, underwaterReachScale.value - 1))
+  const isFar = uniform(0).onObjectUpdate(({ object }: { object?: T.Object3D | null }) => (object?.userData?.waterFarHalf ? 1 : 0)) as N
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
     const hermite = (x: N, lo: number, invSpan: number): N => {
@@ -163,7 +185,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
     const hasAirHaze = hasHeightHaze.or(hasBankHaze)
     const waterDensity = water.x.mul(wetScatter).mul(.006).toVar() as N
     const hasMedium = hasAirHaze.or(waterDensity.greaterThan(.0001))
-    const activeHalf = half === 'far' ? hasMedium.and(cameraInWaterNode.lessThan(0.999)) : hasMedium
+    const activeHalf = hasMedium.and(isFar.lessThan(0.5).or(cameraInWaterNode.lessThan(0.999)))
     If(activeHalf, () => {
       // Evaluate cheap local cone rim and axial falloff before sampling the 10-sine wave surface,
       // depth buffer, and fog-bank map, skipping all of them on grazing rims and faded cone ends.
@@ -202,7 +224,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
           const beyond = mix(below, float(1).sub(below), cameraInWaterNode).mul(side.x) as N
           // And nothing above the water is drawn for a camera under it: a passing hovercraft's beam in
           // the air must not glow through a dark sea. The near half there is the water's own side.
-          const halfWeight = (half === 'far' ? beyond.mul(float(1).sub(cameraInWaterNode)) : float(1).sub(beyond)).toVar() as N
+          const halfWeight = mix(float(1).sub(beyond), beyond.mul(float(1).sub(cameraInWaterNode)), isFar).toVar() as N
           // Skip depth copy fetch, fog-bank fetch, and 2x exp on the inactive water half.
           If(halfWeight.greaterThan(0.001), () => {
             // A beam belongs to its lamp's side of the water (#277): air beam stops at water, underwater stays under.
@@ -272,22 +294,7 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
   applyCurve(material, 'vehicle')
   // Unfogged (additive): the beam seen from afar dims with the water between, as the hull does (issue 501).
   fadeGlowWithWater(material, 'additive')
-  const mesh = new T.InstancedMesh(share?.geometry ?? coneGeometry(), material, MAX_CONES)
-  mesh.name = half === 'far' ? 'headlight-cones-beyond-water' : 'headlight-cones'
-  mesh.frustumCulled = false
-  mesh.count = 0
-  // The far half sorts below the water (acrossSurface.ts), so the water is blended over it.
-  mesh.renderOrder = half === 'far' ? CONE_ORDER_BEYOND_WATER : CONE_ORDER
-  if (share) {
-    // One set of instances for both halves: written once, drawn twice.
-    mesh.instanceMatrix = share.instanceMatrix
-    mesh.instanceColor = share.instanceColor
-  } else {
-    mesh.setColorAt(0, new T.Color(0, 0, 0))
-    mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-    mesh.instanceColor?.setUsage(T.StreamDrawUsage)
-  }
-  return mesh
+  return material
 }
 
 let cachedPitch = Number.NaN, cachedPitchCos = 1, cachedPitchSin = 0

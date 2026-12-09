@@ -1668,6 +1668,35 @@ export function setFrondParting(matrix: THREE.Matrix3, vx: number, vz: number): 
 const wrapCoordOf = (v: number, size: number): number => (v >= -size * 0.5 && v < size * 0.5 ? v : v - Math.round(v / size) * size)
 const nearDelta = (d: number, size: number): number => d - Math.round(d / size) * size
 
+interface FloraSpeciesParams {
+  readonly params: THREE.Vector4
+  readonly glow: THREE.Vector4
+  readonly metalness: number
+}
+
+const FLORA_SPECIES = {
+  grass: {
+    params: new THREE.Vector4(1.45, 0.28, 1.8, 0.72),
+    glow: new THREE.Vector4(0, 0, 1, 0),
+    metalness: 0.02,
+  },
+  kelp: {
+    params: new THREE.Vector4(1.05, 0.14, 3.6, 0.62),
+    glow: new THREE.Vector4(5, 0, 0, 1),
+    metalness: 0.04,
+  },
+  seaweed: {
+    params: new THREE.Vector4(1.65, 0.22, 2.2, 0.56),
+    glow: new THREE.Vector4(4, 0, 0, 0),
+    metalness: 0.04,
+  },
+  lantern: {
+    params: new THREE.Vector4(1.42, 0.19, 2.8, 0.42),
+    glow: new THREE.Vector4(6, 1, 0, 0),
+    metalness: 0.04,
+  },
+} as const satisfies Record<string, FloraSpeciesParams>
+
 export class SeabedLife implements System {
   sites: ThermalVent[] = []
   private readonly chimneys: Chimneys
@@ -1923,13 +1952,11 @@ export class SeabedLife implements System {
   private readonly lanternBase = buildLanternPlumeBase()
   private readonly fishBase = buildFishBase()
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
-  private readonly grassMat: THREE.MeshStandardNodeMaterial
-  private readonly kelpMat: THREE.MeshStandardNodeMaterial
+  /** Single shared material across grass, kelp, seaweed, and lantern plumes (species params read per mesh). */
+  private readonly floraMat: THREE.MeshStandardNodeMaterial
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private kelpFadeOpacity: any = null
   private kelpFadeActive = false
-  private readonly seaweedMat: THREE.MeshStandardNodeMaterial
-  private readonly lanternMat: THREE.MeshStandardNodeMaterial
   private readonly fishMat: THREE.MeshStandardNodeMaterial
   private readonly vehicleTravel = new THREE.Matrix3()
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
@@ -2122,23 +2149,18 @@ export class SeabedLife implements System {
     })()
 
     const GRASS_BAND = 0.14
-    const createFloraMaterial = (
-      swaySpeed: number,
-      swayAmp: number,
-      waveTravel: number,
-      roughness: number,
-      metalness: number,
-      speciesGlowU: N,
-      /** Kelp only: let a plant be drawn through a share of a screen pattern while it changes form. */
-      fades = false,
-    ) => {
+    const readSpecies = (object: THREE.Object3D | null | undefined) =>
+      (object?.userData?.floraSpecies as FloraSpeciesParams | undefined) ?? FLORA_SPECIES.kelp
+    const createFloraMaterial = () => {
       const mat = new THREE.MeshStandardNodeMaterial({
-        vertexColors: false, roughness, metalness, side: THREE.DoubleSide,
+        vertexColors: false, roughness: 0.62, metalness: 0.04, side: THREE.DoubleSide,
       })
-      // Unify all 4 seabed flora materials (grass, kelp, seaweed, plume) onto identical vertex and
-      // fragment WGSL and interleaved vertex buffer layout so renderPipelineCache compiles ONE
-      // GPURenderPipeline instead of three separate ~116 KB PowerVR pipelines.
-      const floraParamsU = uniform(new THREE.Vector4(swaySpeed, swayAmp, waveTravel, roughness))
+      // Share ONE material instance across all 4 seabed flora species (grass, kelp, seaweed, plume)
+      // with per-object species uniforms so Three.js runs NodeBuilder.build() and compiles ONE
+      // GPURenderPipeline instead of four separate ~63 KB shaders.
+      const floraParamsU = uniform(FLORA_SPECIES.kelp.params).onObjectUpdate(({ object }) => readSpecies(object).params)
+      const speciesGlowU = uniform(FLORA_SPECIES.kelp.glow).onObjectUpdate(({ object }) => readSpecies(object).glow)
+      const floraMetalnessU = uniform(FLORA_SPECIES.kelp.metalness).onObjectUpdate(({ object }) => readSpecies(object).metalness)
       const fOrig = attribute('floraOrigin', 'vec4') // x, y, z, height (scale for grass)
       const fSpin = attribute('floraSpin', 'vec4')   // yaw, phase, xzScale, share drawn while changing form (kelp)
       const fSurf = attribute('floraSurf', 'vec4')   // see FLORA_SURF (grass uses .x, .y)
@@ -2278,6 +2300,7 @@ export class SeabedLife implements System {
       const floraShare = bedShareNode(floraBed.w, FLORA_BAND).toVar()
       mat.colorNode = mix(floraOwn, floraBed.xyz, floraShare)
       mat.roughnessNode = mix(floraParamsU.w, float(BED_ROUGHNESS), floraShare)
+      mat.metalnessNode = floraMetalnessU
       // What the glow needs of the instance goes to the pixel as one varying of three floats.
       const wakeAt = vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(float(0.5).mul(float(1).sub(grassF)))), fOrig.z)
       const swayCarry = mix(phase, phase.mul(2).add(fSurf.y.mul(2.3)), grassF)
@@ -2285,43 +2308,30 @@ export class SeabedLife implements System {
       const floraGlowCol = attribute('floraGlow', 'vec3').toVarying('vFloraGlowCol')
       const floraSurfV = fSurf.toVarying('vFloraSurf')
       mat.emissiveNode = buildFloraEmissive(floraGlowCol, floraSurfV, carried, speciesGlowU)
-      if (fades) {
-        // Keep alphaTest = 0 and opacityNode = null whenever water.kelpFade is off so GPUs
-        // keep full hardware Early-Z and kelp shares the unified flora GPURenderPipeline.
-        const share = fSpin.w.toVarying('vFloraFade')
-        this.kelpFadeOpacity = Fn(() => {
-          const out = float(1).toVar()
-          const s = share.toVar()
-          If(s.notEqual(0), () => {
-            const grain = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189)).toVar()
-            const plainKeeps = step(s, grain)
-            const fullKeeps = select(s.lessThan(0), float(1).sub(step(s.negate(), grain)), float(1))
-            out.assign(plainKeeps.mul(fullKeeps))
-          })
-          return out
-        })()
-        this.kelpFadeActive = waterKelpFade.value > 0 && waterKelpMorph.value <= 0
-        mat.opacityNode = this.kelpFadeActive ? this.kelpFadeOpacity : null
-        mat.alphaTest = this.kelpFadeActive ? 0.5 : 0
-      }
+      // Keep alphaTest = 0 and opacityNode = null whenever water.kelpFade is off so GPUs
+      // keep full hardware Early-Z. Non-kelp species have fSpin.w === 0 so kelpFadeOpacity
+      // returns 1 for them if kelpFade is enabled without morph.
+      const share = fSpin.w.toVarying('vFloraFade')
+      this.kelpFadeOpacity = Fn(() => {
+        const out = float(1).toVar()
+        const s = share.toVar()
+        If(s.notEqual(0), () => {
+          const grain = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189)).toVar()
+          const plainKeeps = step(s, grain)
+          const fullKeeps = select(s.lessThan(0), float(1).sub(step(s.negate(), grain)), float(1))
+          out.assign(plainKeeps.mul(fullKeeps))
+        })
+        return out
+      })()
+      this.kelpFadeActive = waterKelpFade.value > 0 && waterKelpMorph.value <= 0
+      mat.opacityNode = this.kelpFadeActive ? this.kelpFadeOpacity : null
+      mat.alphaTest = this.kelpFadeActive ? 0.5 : 0
       applyCurve(mat)
       return mat
     }
 
-    // Seagrass: tip-droplet bioluminescence and meadow wave sway.
-    const grassGlowU = uniform(new THREE.Vector4(0, 0, 1, 0))
-    this.grassMat = createFloraMaterial(1.45, 0.28, 1.8, 0.72, 0.02, grassGlowU)
-    // Kelp: a midrib with nodes, float pods that glint as the fronds swing, and distance morph.
-    const kelpNodeU = uniform(new THREE.Vector4(5, 0, 0, 1))
-    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, 0.04, kelpNodeU, true)
-    // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
-    const seaweedGlowU = uniform(new THREE.Vector4(4, 0, 0, 0))
-    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, 0.04, seaweedGlowU)
-    // Plumes: the pearls answer the pulse that climbs the stalk, one after another.
-    const lanternGlowU = uniform(new THREE.Vector4(6, 1, 0, 0))
-    this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, 0.04, lanternGlowU)
-
-    this.grassMat.name = 'seabed-grass'; this.kelpMat.name = 'seabed-kelp'; this.seaweedMat.name = 'seabed-seaweed'; this.lanternMat.name = 'seabed-plume'
+    this.floraMat = createFloraMaterial()
+    this.floraMat.name = 'seabed-flora'
 
     // Fish. A school swims a loop that is its own shape: every fish follows it at the school's
     // pace, surging and easing a little in its own time, and faces exactly where it is going
@@ -2474,7 +2484,7 @@ export class SeabedLife implements System {
   }>(
     items: readonly T[],
     base: IndexedBase,
-    mat: THREE.MeshStandardNodeMaterial,
+    species: FloraSpeciesParams,
     name: string,
     xzScaleOf: (item: T) => number,
     patchIdx: (x: number, z: number) => number,
@@ -2545,7 +2555,8 @@ export class SeabedLife implements System {
         geom.setAttribute('floraGlow', gAttr)
         geom.boundingBox = box
         geom.boundingSphere = sphere
-        const mesh = new THREE.Mesh(geom, mat)
+        const mesh = new THREE.Mesh(geom, this.floraMat)
+        mesh.userData.floraSpecies = species
         mesh.frustumCulled = true
         mesh.castShadow = false
         mesh.receiveShadow = true
@@ -2714,7 +2725,8 @@ export class SeabedLife implements System {
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       geom.boundingSphere = sphere
 
-      const mesh = new THREE.Mesh(geom, this.grassMat)
+      const mesh = new THREE.Mesh(geom, this.floraMat)
+      mesh.userData.floraSpecies = FLORA_SPECIES.grass
       mesh.frustumCulled = true
       mesh.castShadow = false
       mesh.receiveShadow = true
@@ -2742,9 +2754,9 @@ export class SeabedLife implements System {
       for (const plant of list) buckets[patchIdx(plant.x, plant.z)].push(plant)
       for (const bucket of buckets) bucket.forEach((plant, index) => shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.scaleXZ, kind, from: (index + 0.5) / bucket.length }))
     }
-    this.buildFloraPatches(layout.kelp, this.kelpBase, this.kelpMat, 'seabed-kelp', item => item.girth, patchIdx, 14, this.kelpDetailBase)
-    this.buildFloraPatches(layout.seaweed, this.seaweedBase, this.seaweedMat, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
-    this.buildFloraPatches(layout.lanterns, this.lanternBase, this.lanternMat, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
+    this.buildFloraPatches(layout.kelp, this.kelpBase, FLORA_SPECIES.kelp, 'seabed-kelp', item => item.girth, patchIdx, 14, this.kelpDetailBase)
+    this.buildFloraPatches(layout.seaweed, this.seaweedBase, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
+    this.buildFloraPatches(layout.lanterns, this.lanternBase, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
 
     // 4. Fish shoals (InstancedBufferGeometry per patch)
     const fishBuckets: SeabedFishItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
@@ -2949,9 +2961,9 @@ export class SeabedLife implements System {
     const wantKelpFade = !morphOn && kelpBand > 0
     if (wantKelpFade !== this.kelpFadeActive) {
       this.kelpFadeActive = wantKelpFade
-      this.kelpMat.opacityNode = wantKelpFade ? this.kelpFadeOpacity : null
-      this.kelpMat.alphaTest = wantKelpFade ? 0.5 : 0
-      this.kelpMat.needsUpdate = true
+      this.floraMat.opacityNode = wantKelpFade ? this.kelpFadeOpacity : null
+      this.floraMat.alphaTest = wantKelpFade ? 0.5 : 0
+      this.floraMat.needsUpdate = true
     }
     const hs = horizonState()
     const curved = hs.invR > 0
@@ -3297,10 +3309,7 @@ export class SeabedLife implements System {
     this.chimneys.dispose()
     this.cobbleGeo.dispose()
     this.cobbleMat.dispose()
-    this.grassMat.dispose()
-    this.kelpMat.dispose()
-    this.seaweedMat.dispose()
-    this.lanternMat.dispose()
+    this.floraMat.dispose()
     this.fishMat.dispose()
   }
 }

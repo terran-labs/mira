@@ -118,8 +118,10 @@ it('draws the distant silhouettes, dressed once attached, with the plain parts\'
       expect(outline.material.userData.lavaGlow).toBe(true)
       expect(wgsl(outline)).toBe(wgsl(part.fin))
     }
-    expect(outlines[0].material.color.getHex()).toBe(0x123456)
-    expect(outlines[1].material.color.getHexString()).toBe('abcdef')
+    expect(outlines[0].material).toBe(part.fin.material)
+    expect(outlines[1].material).toBe(part.fin.material)
+    expect(getPackedSources(outlines[0])?.[0].color.getHex()).toBe(0x123456)
+    expect(getPackedSources(outlines[1])?.[0].color.getHexString()).toBe('abcdef')
   } finally { part.dispose(); hover.dispose(); jet.dispose() }
 })
 

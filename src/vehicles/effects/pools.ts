@@ -38,7 +38,7 @@
  * and the quality level sets it (core/quality.ts PRESET_TABLE).
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, varying, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, uniform, varying, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
@@ -142,15 +142,17 @@ export class GroundPools {
     geometry.setIndex(new T.BufferAttribute(this.indices, 1).setUsage(T.StreamDrawUsage))
     // Never culled by bounds: the positions move every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
-    this.mesh = new T.Mesh(geometry, poolMaterial('near'))
+    const mat = poolMaterial()
+    this.mesh = new T.Mesh(geometry, mat)
     this.mesh.name = "Other vehicles' headlight pools"
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = POOL_ORDER
     // Pools on the far side of the water from the camera (a submerged lamp's pool on the bed seen
     // from above, or a pool on land seen from under the water): drawn before the water, so the
-    // water refracts and tints them as it does the bed itself. Same geometry, drawn twice, each
-    // pool in exactly one of the two.
-    this.beyond = new T.Mesh(geometry, poolMaterial('far'))
+    // water refracts and tints them as it does the bed itself. Same geometry and material, drawn
+    // twice, each pool in exactly one of the two via object.userData.waterFarHalf.
+    this.beyond = new T.Mesh(geometry, mat)
+    this.beyond.userData.waterFarHalf = true
     this.beyond.name = "Other vehicles' headlight pools beyond the water"
     this.beyond.frustumCulled = false
     this.beyond.renderOrder = POOL_ORDER_BEYOND_WATER
@@ -306,7 +308,7 @@ export class GroundPools {
   }
 
   dispose(): void {
-    this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose(); (this.beyond.material as T.Material).dispose()
+    this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
   }
 }
 
@@ -316,16 +318,18 @@ export class GroundPools {
  * (penumbra 1), a linear fall with distance (decay 1, with three.js's cutoff at the reach),
  * times the ground facing the lamp. Tinted by the ground's colour and added.
  */
-function poolMaterial(half: 'near' | 'far'): T.MeshBasicNodeMaterial {
+function poolMaterial(): T.MeshBasicNodeMaterial {
   const material = new T.MeshBasicNodeMaterial()
   const tint = attribute('poolTint', 'vec3') as N
   // Beyond the water from the camera: on the bed seen from above, or out of the water seen from below.
   const under = attribute('poolBeneath', 'float') as N
   const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
+  const isFar = uniform(0).onObjectUpdate(({ object }: { object?: T.Object3D | null }) => (object?.userData?.waterFarHalf ? 1 : 0)) as N
+  const halfWeight = mix(float(1).sub(beyond), beyond, isFar) as N
   const lampA = attribute('poolLamp', 'vec4') as N, axisA = attribute('poolAxis', 'vec4') as N
   // Hoist per-pool strength (scaled by POOL_PEAK and water-half weight), 1/reach^2, and 1/(1 - cosSpread) to one vertex varying.
   const vPoolParams = varying(vec3(
-    (attribute('poolStrength', 'float') as N).mul(half === 'far' ? beyond : float(1).sub(beyond)).mul(POOL_PEAK),
+    (attribute('poolStrength', 'float') as N).mul(halfWeight).mul(POOL_PEAK),
     float(1).div(max(axisA.w.mul(axisA.w), float(1e-6))),
     float(1).div(max(float(1).sub(lampA.w), float(1e-4))),
   ), 'vPoolParams') as N
