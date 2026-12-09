@@ -784,7 +784,9 @@ export class Shell implements System {
     // nothing else: the touch never reaches the game, so no shot and no steer. Only a tap: a
     // drag, or a touch that started inside the panels, closes nothing.
     let outside: { id: number; x: number; y: number; at: number } | null = null
-    const panelsUp = () => this.touch.available && this.mqPhone.matches && this.playing && this.inspector.open
+    // All touch screens (phones, foldables, tablets) show Close controls and allow tapping any
+    // non-button area outside the open controls to close them and return to driving.
+    const panelsUp = () => this.touch.available && this.playing && this.inspector.open
     const beside = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Element)) return false
@@ -795,7 +797,9 @@ export class Shell implements System {
         const left = cards.getBoundingClientRect().left + cards.clientLeft
         return event.clientX >= left && event.clientX < left + cards.clientWidth
       }
-      return !target.closest('.world-inspector, .wi-tooltip, #player-panel, dialog, [aria-modal="true"], .exit-confirm, .chat-menu, .lobby-sheet, .bottom-stack, .pause-veil, .in-play-about, .report-sheet, .join-card')
+      // Never swallow taps on another interactive button or control (including Close controls itself).
+      if (target.closest('button, a, input, select, textarea, label, [role="button"]')) return false
+      return !target.closest('.world-inspector, .wi-tooltip, #player-panel, dialog, [aria-modal="true"], .exit-confirm, .chat-menu, .lobby-sheet, .bottom-stack > *, .pause-veil, .in-play-about, .report-sheet, .join-card')
     }
     const swallow = (event: Event) => { event.stopImmediatePropagation(); if (event.cancelable) event.preventDefault() }
     window.addEventListener('pointerdown', event => {
