@@ -75,7 +75,6 @@ export class ParticleBatch {
   private octaves = 0
   private readonly selectLook: (octaves: number) => void
   private readonly looks: Map<number, T.SpriteNodeMaterial>
-  private readonly beyondLooks: Map<number, T.SpriteNodeMaterial>
   private readonly detachHalf: () => void
   private next=0
   private maxExpiry = -Infinity
@@ -146,9 +145,10 @@ export class ParticleBatch {
     // level. The mesh swaps materials rather than one material swapping graphs: three releases a
     // pipeline when its last material moves to another graph, so switching back (a drop to Minimal
     // in play, or a covered Minimal draw) built it again, in play. Each material keeps its own.
+    // One material serves both water halves: which half a draw is comes from its mesh
+    // (waterHalfWeight 'auto', set by attachWaterHalf), so the far half builds nothing of its own.
     const looks = new Map<number, T.SpriteNodeMaterial>()
-    const beyondLooks = new Map<number, T.SpriteNodeMaterial>()
-    const makeLook = (count: number, half: 'near' | 'far', cache: Map<number, T.SpriteNodeMaterial>, like?: T.Material): T.SpriteNodeMaterial => {
+    const makeLook = (count: number, cache: Map<number, T.SpriteNodeMaterial>, like?: T.Material): T.SpriteNodeMaterial => {
       let m = cache.get(count)
       if (m) return m
       m=new T.SpriteNodeMaterial({transparent:true,depthWrite:false,blending:additive?T.AdditiveBlending:T.NormalBlending})
@@ -159,7 +159,7 @@ export class ParticleBatch {
       // and transparent particles (e.g. daytime firework smoke, birth/death edges) rasterize 0 pixels.
       const halfWeight: T.Node<'float'> = Fn(() => {
         const w = float(0).toVar()
-        If(aliveBool.and(this.opacity.greaterThan(0.001)), () => { w.assign(waterHalfWeight(positionNode, half)) })
+        If(aliveBool.and(this.opacity.greaterThan(0.001)), () => { w.assign(waterHalfWeight(positionNode, 'auto')) })
         return w
       })().toVar()
       const visible = aliveBool.and(halfWeight.greaterThan(0.001)).toVar()
@@ -241,10 +241,9 @@ export class ParticleBatch {
       return m
     }
     this.looks = looks
-    this.beyondLooks = beyondLooks
     const baseOrder = additive ? 4 : 3
-    this.mesh=new T.Mesh(this.buffers.geometry,makeLook(octaves, 'near', looks));this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
-    this.beyond=new T.Mesh(this.buffers.geometry,makeLook(octaves, 'far', beyondLooks))
+    this.mesh=new T.Mesh(this.buffers.geometry,makeLook(octaves, looks));this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
+    this.beyond=new T.Mesh(this.buffers.geometry,this.mesh.material)
     this.mesh.onBeforeRender = () => {
       const live = this.emitted > 0 && this.clock.value <= this.maxExpiry
       if (live) {
@@ -266,8 +265,7 @@ export class ParticleBatch {
     this.octaves = octaves
     this.selectLook = count => {
       if (this.octaves === count) return
-      this.mesh.material = makeLook(count, 'near', looks, this.mesh.material)
-      this.beyond.material = makeLook(count, 'far', beyondLooks, this.beyond.material)
+      this.mesh.material = this.beyond.material = makeLook(count, looks, this.mesh.material)
       this.octaves = count
     }
     batches.set(this.mesh, this)
@@ -368,6 +366,5 @@ export class ParticleBatch {
     this.mesh.dispose()
     this.mesh.geometry.dispose()
     for (const m of this.looks.values()) m.dispose()
-    for (const m of this.beyondLooks.values()) m.dispose()
   }
 }

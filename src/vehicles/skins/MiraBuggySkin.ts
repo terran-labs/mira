@@ -520,25 +520,26 @@ export class MiraBuggySkin implements BuggySkin {
     const wingExp = hotExposureNode()
     const wingEnergyCol = this.energyColor.mul(wingExp)
     const wingTintCol = this.energyColor.mul(.55).mul(wingExp)
-    const wingEnergy = (half: 'near' | 'far') => {
+    // One material each for both water halves: which half a draw is comes from its mesh (waterHalfWeight 'auto').
+    const wingEnergy = () => {
       const m = new THREE.MeshBasicNodeMaterial({transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false})
       m.fog = false
       m.forceSinglePass = true
-      const res = wingEnergyEval(waterHalfWeight(positionWorld, half), field.lattice, field.contact).toVar()
+      const res = wingEnergyEval(waterHalfWeight(positionWorld, 'auto'), field.lattice, field.contact).toVar()
       m.colorNode = wingEnergyCol.mul(res.x).add(wingExp.mul(res.y))
       m.opacityNode = res.z
       return m
     }
-    const wingTint = (half: 'near' | 'far') => {
+    const wingTint = () => {
       const m = new THREE.MeshBasicNodeMaterial({transparent: true, side: THREE.DoubleSide, depthWrite: false})
       m.fog = false
       m.forceSinglePass = true
       m.colorNode = wingTintCol
-      m.opacityNode = wingTintAlpha(waterHalfWeight(positionWorld, half), field.contact)
+      m.opacityNode = wingTintAlpha(waterHalfWeight(positionWorld, 'auto'), field.contact)
       return m
     }
-    const energy = wingEnergy('near'), energyBeyond = wingEnergy('far')
-    const tint = wingTint('near'), tintBeyond = wingTint('far')
+    const energy = wingEnergy(), energyBeyond = energy
+    const tint = wingTint(), tintBeyond = tint
     for (const o of meshes) {
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose()
       o.material = energy; o.castShadow = false; o.receiveShadow = false; o.renderOrder = 0

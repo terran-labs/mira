@@ -387,14 +387,17 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   return m
 }
 
-/** The glare at a lit lens: a soft core, a wide faint halo and a thin streak, all gone by the quad's edge. */
-export function headlampGlareMaterial(half: 'near' | 'far', fading: N): T.MeshBasicNodeMaterial {
+/**
+ * The glare at a lit lens: a soft core, a wide faint halo and a thin streak, all gone by the quad's edge.
+ * One material for both water halves: which half a draw is comes from its mesh (waterHalfWeight 'auto').
+ */
+export function headlampGlareMaterial(fading: N): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false })
-  m.name = half === 'far' ? 'headlamp-glare-beyond-water' : 'headlamp-glare'
+  m.name = 'headlamp-glare'
   const depthTex = new GatedViewportDepthTexture()
   // glareAt and glareLight are per-instance constants: evaluate waterHalfWeight (10 wave sines) and
   // hotExposure once per vertex, skip hotExposure on the inactive water half, and collapse inactive quads.
-  const sideVert = waterHalfWeight(attribute('glareAt', 'vec3'), half).toVar() as N
+  const sideVert = waterHalfWeight(attribute('glareAt', 'vec3'), 'auto').toVar() as N
   const light = attribute('glareLight', 'vec4') as N
   const glareVisible = sideVert.greaterThan(0.001).toVar()
   const vGlare = Fn(() => {
@@ -515,10 +518,10 @@ export class HeadlampBatch {
     addCurvePivots(quad, MAX_HEADLAMPS)
     quad.setAttribute('glareLight', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 4), 4).setUsage(T.StreamDrawUsage))
     quad.setAttribute('glareAt', new T.InstancedBufferAttribute(new Float32Array(MAX_HEADLAMPS * 3), 3).setUsage(T.StreamDrawUsage))
-    this.glare = new T.InstancedMesh(quad, headlampGlareMaterial('near', this.fading), MAX_HEADLAMPS)
+    this.glare = new T.InstancedMesh(quad, headlampGlareMaterial(this.fading), MAX_HEADLAMPS)
     this.glare.name = 'headlamp-glare'
     this.glare.renderOrder = GLARE_ORDER
-    this.glareBeyond = new T.InstancedMesh(quad, headlampGlareMaterial('far', this.fading), MAX_HEADLAMPS)
+    this.glareBeyond = new T.InstancedMesh(quad, this.glare.material, MAX_HEADLAMPS)
     // One set of instances for both halves: written once, drawn twice.
     this.glareBeyond.instanceMatrix = this.glare.instanceMatrix
     for (const mesh of [this.housing, this.pods, this.glare, this.glareBeyond]) {
