@@ -20,7 +20,7 @@ import { surfacingDrops } from '../../../shared/previewParams'
 import { GatedViewportTexture, midPassCopyAllowed } from '../../core/midPassCopy'
 import * as T from 'three/webgpu'
 import {
-  abs, dot, float, floor, Fn, fract, If, max, mix, renderGroup, screenUV, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
+  abs, dot, float, floor, Fn, fract, If, mat3, max, mix, renderGroup, screenUV, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { liquidDaylightNode } from './daylight'
@@ -82,14 +82,17 @@ interface DropLayerResult {
 }
 
 /**
- * One procedural grid layer of gravity-sliding organic droplets with stick-slip hesitation and
- * narrow beaded trails. Shifts cells per column vertically so drops travel down the full lens
- * without clipping at row seams, while keeping horizontal meander inside the column width.
+ * Pure leaf WGSL function for one procedural grid layer of gravity-sliding organic droplets with
+ * stick-slip hesitation and narrow beaded trails. Emits one shared WGSL function body across the
+ * large, medium, and fine droplet scales (~25 KB WGSL saved on waterline compile).
+ *
+ * Returns mat3 with column 0 = (body, rim, topShade), column 1 = (caustic, spec, trail).
  */
-function dropLayer(
-  q: N, scale: number, seedOffset: number, speedScale: number, sizeScale: number,
-  presenceMin: number, trailScale: number, t: N, frac: N, lava: N, clearBase: N, lavaSpeed: N,
-): DropLayerResult {
+const dropLayerFn = Fn(([q, cfgA, cfgB, cfgC]: [N, N, N, N]) => {
+  const scale = cfgA.x, seedOffset = cfgA.y, speedScale = cfgA.z, sizeScale = cfgA.w
+  const presenceMin = cfgB.x, trailScale = cfgB.y, lava = cfgB.z, clearBase = cfgB.w
+  const t = cfgC.x, frac = cfgC.y, lavaSpeed = cfgC.z
+
   const p = q.mul(scale).toVar()
   const col = floor(p.x).toVar()
   const colSeed = hash11(col.add(seedOffset)).toVar()
@@ -129,7 +132,7 @@ function dropLayer(
       const lx = fx.sub(meander).toVar()
       const ly = fy.toVar()
 
-      const rad = float(0.11).add(hD.mul(0.085)).mul(sizeScale).mul(float(0.42).add(fade.mul(0.58))).max(0.025).toVar()
+      const rad: N = float(0.11).add(hD.mul(0.085)).mul(sizeScale).mul(float(0.42).add(fade.mul(0.58))).max(0.025).toVar()
       const taper = float(1).toVar()
       If(ly.greaterThan(-0.08), () => {
         If(ly.lessThan(0.24), () => { taper.assign(mix(float(1), float(1.6), hermite(ly, -0.08, 1 / 0.32))) })
@@ -179,29 +182,42 @@ function dropLayer(
         })
       })
 
-      if (trailScale > 0) {
+      If(trailScale.greaterThan(0).and(ly.greaterThan(0.02)).and(ly.lessThan(0.46)), () => {
         // Test narrow vertical trail strip (|lx| < 1.15*tRad, ~5% of cell) before rise/fall Hermites and trail sin().
-        If(ly.greaterThan(0.02).and(ly.lessThan(0.46)), () => {
-          const tRad = rad.mul(0.22).toVar()
-          const absLx = abs(lx).toVar()
-          If(absLx.lessThan(tRad.mul(1.15)), () => {
-            // Rise [0.02, 0.14] and fall [0.26, 0.46] never overlap: evaluate only the active Hermite.
-            const behind = float(1).toVar()
-            If(ly.lessThan(0.14), () => { behind.assign(hermite(ly, 0.02, 1 / 0.12)) })
-              .ElseIf(ly.greaterThan(0.26), () => { behind.assign(invHermite(ly, 0.26, 5)) })
-            // hermite(sin*0.5 + 0.5, 0.15, 1/0.7) === hermite(sin, -0.7, 1/1.4).
-            const beadBreak = hermite(sin(ly.mul(26).add(hC.mul(6.283))), -0.7, 1 / 1.4).mul(0.55).add(0.45)
-            const across = float(1).toVar()
-            If(absLx.greaterThan(tRad.mul(0.4)), () => {
-              across.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)))
-            })
-            trail.assign(across.mul(behind).mul(beadBreak).mul(0.14 * trailScale).mul(fade))
+        const tRad = rad.mul(0.22).toVar()
+        const absLx = abs(lx).toVar()
+        If(absLx.lessThan(tRad.mul(1.15)), () => {
+          // Rise [0.02, 0.14] and fall [0.26, 0.46] never overlap: evaluate only the active Hermite.
+          const behind = float(1).toVar()
+          If(ly.lessThan(0.14), () => { behind.assign(hermite(ly, 0.02, 1 / 0.12)) })
+            .ElseIf(ly.greaterThan(0.26), () => { behind.assign(invHermite(ly, 0.26, 5)) })
+          // hermite(sin*0.5 + 0.5, 0.15, 1/0.7) === hermite(sin, -0.7, 1/1.4).
+          const beadBreak = hermite(sin(ly.mul(26).add(hC.mul(6.283))), -0.7, 1 / 1.4).mul(0.55).add(0.45)
+          const across = float(1).toVar()
+          If(absLx.greaterThan(tRad.mul(0.4)), () => {
+            across.assign(float(1).sub(smoothstep(tRad.mul(0.4), tRad.mul(1.15), absLx)))
           })
+          trail.assign(across.mul(behind).mul(beadBreak).mul(float(0.14).mul(trailScale)).mul(fade))
         })
-      }
+      })
     })
   })
-  return { body, rim, topShade, caustic, spec, trail }
+  return mat3(vec3(body, rim, topShade), vec3(caustic, spec, trail), vec3(0, 0, 0))
+}, { q: 'vec2', cfgA: 'vec4', cfgB: 'vec4', cfgC: 'vec3', return: 'mat3' })
+
+function dropLayer(
+  q: N, scale: number, seedOffset: number, speedScale: number, sizeScale: number,
+  presenceMin: number, trailScale: number, t: N, frac: N, lava: N, clearBase: N, lavaSpeed: N,
+): DropLayerResult {
+  const m: N = dropLayerFn(
+    q,
+    vec4(scale, seedOffset, speedScale, sizeScale),
+    vec4(presenceMin, trailScale, lava, clearBase),
+    vec3(t, frac, lavaSpeed),
+  ).toVar()
+  const c0 = m.element(0)
+  const c1 = m.element(1)
+  return { body: c0.x, rim: c0.y, topShade: c0.z, caustic: c1.x, spec: c1.y, trail: c1.z }
 }
 
 /**
