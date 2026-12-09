@@ -117,13 +117,15 @@ const POROSITY_SLOTS = 12
  * surface. Values, not literals in the graph, so materials that differ only in them build the same
  * shader: a distant jet's flaps, gear and nozzle, and every merged body, share programs instead of
  * compiling one each (about 70 to 83 KB of WGSL apiece). A table shorter than POROSITY_SLOTS is
- * padded with its first value, which is what any other surface read before.
+ * padded with its first value, which is what any other surface read before. `bySurface` asks for
+ * the table even when every value is the same: a palette drawn material's shader is then the
+ * merged bodies' whatever its surfaces.
  */
-function porosity(values: number[]): N {
-  const key = values.join(',')
+function porosity(values: number[], bySurface: boolean): N {
+  const key = (bySurface ? 'table:' : '') + values.join(',')
   let result = roles.get(key)
   if (result) return result
-  if (values.every(v => v === values[0])) result = uniform(values[0])
+  if (!bySurface && values.every(v => v === values[0])) result = uniform(values[0])
   else {
     const table = values.slice()
     while (table.length < POROSITY_SLOTS) table.push(values[0])
@@ -154,11 +156,11 @@ function wrapped(cache: Bindings['colors'], make: N, base: N, film: N, amount: N
   if (!result) { result = make(base, film, amount); byAmount.set(amount, result) }
   return result
 }
-export function addWetSurface(material: T.Material, owner: T.Object3D | null, darkening: number[]): void {
+export function addWetSurface(material: T.Material, owner: T.Object3D | null, darkening: number[], bySurface = false): void {
   if (!(material instanceof T.MeshStandardNodeMaterial) || material.transparent || coatings.has(material) || darkening.every(v => v === 0)) return
   let draw = (!owner || material.userData.sharedShowroom) ? shared ??= bindings(null) : own.get(owner)
   if (!draw) { draw = bindings(owner); if (owner) own.set(owner, draw) }
-  const amount = porosity(darkening)
+  const amount = porosity(darkening, bySurface)
   material.colorNode = wrapped(draw.colors, tint, material.colorNode ?? materialColor, draw.film, amount)
   material.roughnessNode = wrapped(draw.roughnesses, gloss, material.roughnessNode ?? materialRoughness, draw.film, amount)
   const original = material.setupMaterialLightings

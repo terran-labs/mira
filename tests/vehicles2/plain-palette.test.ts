@@ -1,0 +1,95 @@
+// Unmerged plain parts drawn by the merged bodies' palette shader (skins/sharedPlain.ts). Bugs
+// it catches: an unmerged part or a far faced copy building a program of its own (70 to 80 KB of
+// WGSL each on a cold entry); a part drawn with a colour copied when it was made, so a later
+// recolour misses it; a textured or see-through part forced into the palette, which cannot draw it.
+import { afterEach, expect, it } from 'vitest'
+import * as T from 'three/webgpu'
+import { params } from '../../shared/params'
+import { vehicleShading } from '../../src/core/quality'
+import { createLiquidState } from '../../src/vehicles/lava'
+import { mergeStatic, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
+import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
+import { setRole } from '../../src/vehicles/skins/showroom'
+
+afterEach(() => { params.set(vehicleShading.def.id, vehicleShading.def.default) })
+
+type Drawn = T.Mesh<T.BufferGeometry, T.MeshStandardNodeMaterial>
+
+function owner() {
+  const owner = new T.Group()
+  owner.userData.vehicleHeat = createLiquidState()
+  const callbacks = new Set<VehicleDetail>()
+  owner.userData.registerVehicleDetail = (fn: VehicleDetail) => { callbacks.add(fn); return () => callbacks.delete(fn) }
+  const at = (distance: number, remote: boolean) => callbacks.forEach(fn => fn(distance, remote, 2))
+  return { owner, at }
+}
+
+function craft() {
+  const { owner: vehicle, at } = owner(), root = new T.Group(), body = new T.Group()
+  const plain = (color: number, role: Parameters<typeof setRole>[1], extra: T.MeshStandardMaterialParameters = {}) =>
+    new T.Mesh(new T.BoxGeometry(), setRole(new T.MeshStandardMaterial({ color, roughness: .5, ...extra }), role))
+  body.add(plain(0x3355aa, 'paint'), plain(0x222222, 'trim', { roughness: .8 }))
+  mergeStatic(body)
+  const fin = plain(0xaa3322, 'paint', { roughness: .3, metalness: .6 })
+  const nozzle = plain(0xc0c8d0, 'chrome', { metalness: 1, roughness: .14, side: T.DoubleSide })
+  const decal = plain(0xffffff, 'paint', { map: new T.DataTexture(new Uint8Array(4), 1, 1) })
+  const glass = plain(0xffffff, 'glass', { transparent: true, opacity: .4 })
+  root.add(body, fin, nozzle, decal, glass); vehicle.add(root)
+  const sources = { fin: fin.material, nozzle: nozzle.material }
+  const dispose = applySharedPlainShowroom(root)
+  const merged = body.getObjectByName('Merged static surfaces') as Drawn
+  return { merged, fin: fin as T.Mesh as Drawn, nozzle: nozzle as T.Mesh as Drawn, decal, glass, sources, at, dispose }
+}
+
+/** Both shaders a mesh builds, in WGSL, with a sky light (the wet film adds ground bounce for it). */
+function wgsl(mesh: T.Mesh): string {
+  const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined })
+  Object.assign(renderer.backend, { renderer })
+  renderer.hasFeature = () => false
+  renderer.hasCompatibility = () => false
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sky = new T.HemisphereLight()
+  let top: T.Object3D = mesh
+  while (top.parent) top = top.parent
+  scene.add(top, sky)
+  try {
+    const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; build(): void; fragmentShader: string; vertexShader: string }
+    b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([sky])
+    b.build()
+    return b.vertexShader + '\n' + b.fragmentShader
+  } finally { scene.remove(top) }
+}
+
+it('draws an unmerged plain part with the merged body\'s shader, reading its own live paint', () => {
+  params.set(vehicleShading.def.id, 0)
+  const { merged, fin, decal, glass, sources, at, dispose } = craft()
+  try {
+    at(5, false)
+    expect(merged).toBeTruthy()
+    expect(fin.material.userData.paletteDrawn).toBe(true)
+    expect(fin.material.side).toBe(T.FrontSide)
+    expect(wgsl(fin)).toBe(wgsl(merged))
+    expect(Array.from(fin.geometry.getAttribute('surfaceId').array).every(v => v === 0)).toBe(true)
+    // Recolouring the vehicle recolours the part: the palette reads the part's own colour.
+    expect(fin.material.color).toBe(sources.fin.color)
+    // Parts the palette cannot draw keep a material of their own.
+    for (const m of [decal.material, glass.material] as T.Material[]) expect(m.userData.paletteDrawn).toBeUndefined()
+  } finally { dispose() }
+})
+
+it('draws a far faced copy with the same shader, reading the part it copies', () => {
+  params.set(vehicleShading.def.id, 0)
+  const { merged, nozzle, sources, at, dispose } = craft()
+  try {
+    at(5, false)
+    expect(nozzle.material.side).toBe(T.DoubleSide)
+    at(200, true)
+    const faced = nozzle.material
+    expect(faced.side).toBe(T.FrontSide)
+    expect(faced.userData.paletteDrawn).toBe(true)
+    expect(wgsl(nozzle)).toBe(wgsl(merged))
+    expect(faced.color).toBe(sources.nozzle.color)
+    at(5, true)
+    expect(nozzle.material.side).toBe(T.DoubleSide)
+  } finally { dispose() }
+})

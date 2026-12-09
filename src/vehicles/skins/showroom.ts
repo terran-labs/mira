@@ -109,6 +109,12 @@ interface Warm { key: string; group: T.Group | null; drawn: boolean; frames: num
 /** Vehicles waiting to warm, in order. Only the first one acts. */
 const warmQueue: Warm[] = []
 /** Counts for automated checks: sets warmed, turns given up or cancelled, and proxies now in a scene. */
+/**
+ * A distant part's single-sided copy (applyShowroom faceForward) to the plain part it copies: a
+ * decoration that reads a part's live values (its paint, sharedPlain.ts) reads them there.
+ */
+export const twinSources = new WeakMap<T.Material, T.MeshStandardMaterial>()
+
 export const showroomWarm = { warmed: 0, abandoned: 0, cancelled: 0, proxies: 0 }
 
 const coveredShading = new WeakMap<T.Object3D, (tier: 0 | 1 | 2) => (() => void) | undefined>()
@@ -1341,7 +1347,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       decorate(root)
       if (owner) for (const { mesh, source } of entries) {
         const surfaces = mergedSurfaces.get(source) ?? [source]
-        addWetSurface(mesh.material as T.Material, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)))
+        const drawn = mesh.material as T.Material
+        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true)
       }
       } catch (error) {
         // Part way through: give back what this set took (no tier set holds it, so nothing else
@@ -1563,6 +1570,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       if (twin) { e.mesh.material = twin; continue }
       const copy = e.source.clone()
       copy.side = T.FrontSide
+      twinSources.set(copy, e.source)
       // A copy is a new material: the decorations' marks that the source carries are not its own.
       delete copy.userData.nightReadable; delete copy.userData.lavaGlow
       e.mesh.material = copy
@@ -1571,7 +1579,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     if (!fresh) return
     decorate(root)
     for (const e of fresh) {
-      if (owner) addWetSurface(e.mesh.material as T.Material, owner, [wetDarkening(roleOf(e.source, e.mesh.name), e.source.roughness)])
+      const drawn = e.mesh.material as T.Material
+      if (owner) addWetSurface(drawn, owner, [wetDarkening(roleOf(e.source, e.mesh.name), e.source.roughness)], drawn.userData.paletteDrawn === true)
       facedTwins.set(e.mesh, e.mesh.material as T.Material); built.add(e.mesh.material as T.Material)
     }
   }

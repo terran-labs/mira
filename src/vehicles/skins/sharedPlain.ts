@@ -5,7 +5,7 @@ import { vehicleDecoration } from './decoration'
 import { addLavaGlow, heatOwner } from './lavaGlow'
 import { mergedSurfaces } from './mergeStatic'
 import { addNightReadability } from './nightReadability'
-import { applyShowroom, type Decorate } from './showroom'
+import { applyShowroom, twinSources, type Decorate } from './showroom'
 
 type Standard = T.MeshStandardMaterial
 type StandardNode = T.MeshStandardNodeMaterial
@@ -128,6 +128,39 @@ function packedGraph(sources: readonly Standard[]): PackedGraph {
   return graph
 }
 
+/** A material the palette draws with `paint` as its one surface. */
+function paletteMaterial(paint: Standard): StandardNode {
+  const graph = packedPaletteGraph(), material = new T.MeshStandardNodeMaterial()
+  material.colorNode = graph.colorNode
+  material.roughnessNode = graph.roughnessNode
+  material.metalnessNode = graph.metalnessNode
+  material.emissiveNode = graph.emissiveNode
+  // Not drawn (the palette reads `paint`), but whoever asks the material gets the paint's numbers.
+  material.color = paint.color
+  material.roughness = paint.roughness
+  material.metalness = paint.metalness
+  material.emissive = paint.emissive
+  material.emissiveIntensity = paint.emissiveIntensity
+  material.userData.paletteDrawn = true
+  return material
+}
+
+/** Surface 0 everywhere, once: the attribute the palette (and its wet film table) read. */
+function paletteGeometry(mesh: T.Mesh): void {
+  const { geometry } = mesh
+  if (!geometry.getAttribute('surfaceId')) geometry.setAttribute('surfaceId', new T.BufferAttribute(new Float32Array(geometry.getAttribute('position').count), 1))
+}
+
+/**
+ * Whether the palette draws a plain part exactly as its own material would: one opaque standard
+ * paint with no textures, on a plain mesh. Anything else keeps the converted material below.
+ */
+function paletteDrawable(mesh: T.Mesh, m: Standard): boolean {
+  return !(m instanceof T.MeshPhysicalMaterial) && !m.transparent && m.opacity === 1 && !m.alphaTest && !m.vertexColors && !m.flatShading && !m.wireframe
+    && !m.map && !m.normalMap && !m.bumpMap && !m.roughnessMap && !m.metalnessMap && !m.emissiveMap && !m.aoMap && !m.lightMap && !m.alphaMap && !m.envMap && !m.displacementMap
+    && !(mesh as Partial<T.InstancedMesh>).isInstancedMesh && !(mesh as Partial<T.SkinnedMesh>).isSkinnedMesh && !mesh.morphTargetInfluences
+}
+
 /**
  * The showroom owns the actual material instances and their tier switches. Share these
  * vehicles' plain shader nodes without sharing that ownership or changing other vehicles.
@@ -143,12 +176,38 @@ export function applySharedPlainShowroom(root: T.Object3D): () => void {
   const decorate: Decorate = Object.assign((group: T.Object3D) => {
     const packed = new Map<StandardNode, PackedGraph>()
     const basic = new Map<T.Mesh, Standard>()
+    const palette = new Map<Standard, StandardNode>()
     group.traverse(object => {
-      if (!(object instanceof T.Mesh) || Array.isArray(object.material) || !plain.has(object.material)) return
+      if (!(object instanceof T.Mesh) || Array.isArray(object.material)) return
       const source = object.material
+      // A distant part's single-sided copy is drawn for the plain part it copies.
+      const part = plain.has(source) ? source as Standard : twinSources.get(source)
+      if (!part || !plain.has(part)) return
       // Opt these particular materials into the existing per-object heat decoration.
       // They still belong to the craft and are disposed by the normal showroom lifecycle.
       source.userData.sharedShowroom = true
+      if (source instanceof T.MeshStandardMaterial && paletteDrawable(object, source)) {
+        // An unmerged plain part: the merged bodies' palette shader, with this part as its only
+        // surface, so it builds no program of its own. Its paint is read at each draw.
+        let material = palette.get(source)
+        if (!material) {
+          material = paletteMaterial(part)
+          material.side = source.side
+          material.name = source.name
+          // Its role and marks, but not the decorations: those are the palette's (below).
+          material.userData = { ...source.userData, paletteDrawn: true }
+          delete material.userData.nightReadable; delete material.userData.lavaGlow
+          palette.set(source, material)
+        }
+        paletteGeometry(object)
+        bindPackedSources(object, material, [part])
+        object.material = material
+        const graph = packedPaletteGraph()
+        material.emissiveNode = graph.decorated ?? graph.emissiveNode
+        if (graph.decorated) material.userData.nightReadable = material.userData.lavaGlow = true
+        packed.set(material, graph)
+        return
+      }
       const surfaces = mergedSurfaces.get(source)
       if (source instanceof T.MeshStandardNodeMaterial && surfaces) {
         bindPackedSources(object, source, surfaces)
