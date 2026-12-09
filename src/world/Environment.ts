@@ -19,6 +19,7 @@ import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
 import { SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
+import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
   diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, wrapHour, solarCoordinates, smoothstep, horizonColors, moonAmount, lightHandover, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
@@ -375,6 +376,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   // The box corners must stay inside the camera far plane (20 km).
   sky.scale.setScalar(10000)
   scene.add(sky)
+  const unskipSkyPrePass = registerNormalsOnlyPrePassSkip(scene, sky)
   const reflections = new SkyEnvironmentMap(scene, game.renderer, sky)
 
   // Whether the land's shadow is in the light graph (issue 357). It goes in the first time
@@ -1481,6 +1483,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     prepareWorldDraw: prepareReflections,
     prepareWorldCapture: prepareReflections,
     dispose() {
+      unskipSkyPrePass()
       unlisten()
       unbindDay()
       terrainShade.dispose()

@@ -63,7 +63,7 @@ import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { taau } from './TAAUNode'
 import { CurvedVelocity } from './CurvedVelocity'
-import { getPrePassSkip } from '../../core/prePassSkip'
+import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, compositeHighLayers, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
 import { filterCloudVolume } from './cloudStrata'
@@ -1473,6 +1473,7 @@ export class PostChain {
       const hiddenScratch: THREE.Object3D[] = []
       prePassNode.updateBefore = (frame: N) => {
         const skipSet = getPrePassSkip(scene)
+        const normalsSkipSet = !giOn ? getNormalsOnlyPrePassSkip(scene) : undefined
         // When !giOn, prePass outputs only normalView + depth (Output colour is discarded by MRT).
         // Detach scene.fogNode and scene.environment during the prepass so opaque materials do not
         // compile or execute dead fog/underwater/aerial/IBL shaders on every half-res frame.
@@ -1482,9 +1483,17 @@ export class PostChain {
           ;(scene as N).fogNode = null
           scene.environment = null
         }
+        hiddenScratch.length = 0
         if (skipSet && skipSet.size > 0) {
-          hiddenScratch.length = 0
           for (const obj of skipSet) {
+            if (obj.visible) {
+              obj.visible = false
+              hiddenScratch.push(obj)
+            }
+          }
+        }
+        if (normalsSkipSet && normalsSkipSet.size > 0) {
+          for (const obj of normalsSkipSet) {
             if (obj.visible) {
               obj.visible = false
               hiddenScratch.push(obj)

@@ -7,6 +7,7 @@ import { nodeObject } from 'three/tsl'
  * skipped during PostChain's half-res prepass while remaining untouched in the main beauty pass.
  */
 const skippedByScene = new WeakMap<THREE.Scene, Set<THREE.Object3D>>()
+const normalsOnlySkippedByScene = new WeakMap<THREE.Scene, Set<THREE.Object3D>>()
 
 export function registerPrePassSkip(scene: THREE.Scene, obj: THREE.Object3D): () => void {
   let set = skippedByScene.get(scene)
@@ -22,6 +23,26 @@ export function registerPrePassSkip(scene: THREE.Scene, obj: THREE.Object3D): ()
 
 export function getPrePassSkip(scene: THREE.Scene): ReadonlySet<THREE.Object3D> | undefined {
   return skippedByScene.get(scene)
+}
+
+/**
+ * Skip an object during normals-only prepass (`!giOn`, e.g. the depthWrite=false infinite sky
+ * dome) while still drawing it when SSGI (`giOn`) needs its radiance in the prepass.
+ */
+export function registerNormalsOnlyPrePassSkip(scene: THREE.Scene, obj: THREE.Object3D): () => void {
+  let set = normalsOnlySkippedByScene.get(scene)
+  if (!set) {
+    set = new Set()
+    normalsOnlySkippedByScene.set(scene, set)
+  }
+  set.add(obj)
+  return () => {
+    set?.delete(obj)
+  }
+}
+
+export function getNormalsOnlyPrePassSkip(scene: THREE.Scene): ReadonlySet<THREE.Object3D> | undefined {
+  return normalsOnlySkippedByScene.get(scene)
 }
 
 class NormalsPrePassSwitchNode extends THREE.Node {
