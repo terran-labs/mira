@@ -16,7 +16,7 @@ type N = any // TSL node
 
 const shapeValue = new Vector4(), lightValue = new Vector4(), extraValue = new Vector4()
 const derivedValue = new Vector4(), derived2Value = new Vector4(), derived3Value = new Vector4()
-const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3()
+const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3(), floorValue = new Vector4()
 const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 
 const LUT_SCALE = (ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE
@@ -69,6 +69,15 @@ export const atmoU = {
   tauR: liveU(tauRValue, () => tauRValue.set(atmoLive.tauR[0], atmoLive.tauR[1], atmoLive.tauR[2])),
   tauM: liveU(tauMValue, () => tauMValue.set(atmoLive.tauM[0], atmoLive.tauM[1], atmoLive.tauM[2])),
   ground: liveU(groundValue, () => groundValue.set(atmoLive.ground[0], atmoLive.ground[1], atmoLive.ground[2])),
+  /**
+   * The solid planet for the ground test (issue 489): (its radius as the ray meets it, 1 while
+   * that is below the planet's own radius, on a dry world or with the camera below its floor, and
+   * 1 / that radius). On a world with its sea at 0, from height 0 up, it is (radius, 0, 1 / radius).
+   */
+  floor: liveU(floorValue, () => {
+    const g = atmoLive.on > 0 && atmoLive.groundRadius > 0 ? atmoLive.groundRadius : atmoLive.radius
+    return floorValue.set(g, g < atmoLive.radius ? 1 : 0, 1 / Math.max(1e-6, g), 0)
+  }),
 }
 /** 1 while each step of a sky ray takes its own share of the sun (planetaryAtmo's `local`, sky.orbitalTerminator). */
 const localU: N = liveU(0, () => atmoLive.local)
@@ -201,11 +210,13 @@ export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
 export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N, mieParams?: N, includeLimbShafts = true): void {
   const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
   const top = atmoU.derived.x as N, rc = atmoU.derived.y as N
+  // The solid ground: the planet's own sphere from height 0 up, lower below it (skyGroundRadius).
+  const Rg = atmoU.floor.x as N
   const mu = direction.y as N
   const dirFlat = length(direction.xz).toVar() as N
   const rs = rc.mul(dirFlat).toVar() as N
   // Products, not differences of squares: exact where a ray grazes a large sphere.
-  const discGround = R.sub(rs).mul(R.add(rs)).toVar() as N
+  const discGround = Rg.sub(rs).mul(Rg.add(rs)).toVar() as N
   const ground = mu.lessThan(0.0).and(discGround.greaterThan(0.0))
   out.ground.assign(select(ground, 1.0, 0.0))
   // Uniform guard skips the entire 8-12 step atmosphere raymarch on airless worlds (planetAir == 0).
