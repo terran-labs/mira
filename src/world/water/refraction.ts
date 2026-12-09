@@ -89,7 +89,7 @@ type N = any
  * `absorb`, if given, is what the scene behind is multiplied by per channel when seen from above
  * (water.opticalLook, opticalLook.ts): exactly 1 with that off.
  */
-export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N }, depth: N, absorb?: N): void {
+export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N }, depth: N, absorb?: N, shouldEmit?: () => boolean): void {
   let lastRenderId = -1
   let lastRenderer: unknown = null
   let cachedOn = 0
@@ -112,6 +112,9 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
   const base = Object.getPrototypeOf(material).setupOutput as Setup
   m.setupOutput = function refractingOutput(builder, output) {
     const out = base.call(this, builder, output) as N
+    // Omit dead refraction bindings and depth/colour fetches at compile time on phones/tablets/WebKit
+    // where mid-pass copies are unproven and off by default; surface.ts latches on if enabled later.
+    if (shouldEmit && !shouldEmit()) return out
     // Guard refraction math and both full-res texture reads behind `on` (skipping 100% on
     // phones, WebGL 2, and Low) and behind `out.a < 0.998` (skipping both full-res fetches and
     // matrix transforms on opaque grazing/deep ocean pixels where behind weight is zero).

@@ -44,6 +44,7 @@ import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn } from './refraction'
+import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
@@ -1409,7 +1410,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // time when off (one-way latch in update() rebuilds cleanly if enabled later).
   let landInGraph = Number(landShadow.value) > 0
   let cloudsInGraph = Number(weatherCloudShadows.value) > 0
-  material.customProgramCacheKey = () => `water:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}`
+  let refractInGraph = midPassCopyAllowed()
+  material.customProgramCacheKey = () => `water:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
@@ -1595,7 +1597,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(path.max(0)))) })
     return out
   })()
-  refractThrough(material, { x: sx, z: sz }, depth, absorbExtra)
+  refractThrough(material, { x: sx, z: sz }, depth, absorbExtra, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
   // the near plane, the drawn edge of the water on the lens, as opaque green below bloom
   // threshold so ACES tone mapping, refraction and fog never wash it white or spread it.
@@ -1653,9 +1655,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       level.value = l
       const wantLand = !landInGraph && Number(landShadow.value) > 0
       const wantClouds = !cloudsInGraph && Number(weatherCloudShadows.value) > 0
-      if (wantLand || wantClouds) {
+      const wantRefract = !refractInGraph && midPassCopyAllowed()
+      if (wantLand || wantClouds || wantRefract) {
         if (wantLand) landInGraph = true
         if (wantClouds) cloudsInGraph = true
+        if (wantRefract) refractInGraph = true
         material.needsUpdate = true
       }
       // Whatever field this body was given (the sea's by default), or flat.
