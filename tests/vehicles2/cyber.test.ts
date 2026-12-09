@@ -197,9 +197,9 @@ describe('the Cyber truck\'s generated body', () => {
     skin.object.updateMatrixWorld(true)
     const lod0Body = skin.object.children[0]
     lod0Body.traverse(o => { if (o instanceof THREE.Mesh) box.expandByObject(o) })
-    // Lowest drawn body part clears the ground; the roof's peak is where the drawing puts it.
-    expect(box.min.y).toBeGreaterThan(-CYBER_REST_HEIGHT + 0.2)
-    expect(box.max.y).toBeCloseTo(CYBER_SHAPE.stations[CYBER_SHAPE.cab[1]].top[1] - CYBER_REST_HEIGHT, 1)
+    // Lowest drawn body part clears the drawing ground; the roof's peak is where the drawing puts it.
+    expect(box.min.y).toBeGreaterThan(-CYBER_SHAPE.ground + 0.2)
+    expect(box.max.y).toBeCloseTo(CYBER_SHAPE.stations[CYBER_SHAPE.cab[1]].top[1] - CYBER_SHAPE.ground, 1)
     expect(box.min.z).toBeLessThan(CYBER_SHAPE.stations[0].z + 0.01)
     skin.dispose()
   })
@@ -235,7 +235,7 @@ describe('the Cyber truck\'s generated body', () => {
   })
 
   it.each([
-    ['Baja Knobby', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby],
+    ['Baja', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby],
     ['Tracks', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks],
     ['Leviathan 6x6', LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan],
   ])('builds %s whole, tagged with showroom roles and inside the triangle budget', (_label, layout, shape, cfg) => {
@@ -268,7 +268,7 @@ describe('Cyber live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x
     const cfgs = vehicleConfigs('cyber')
     expect(cfgs.map(c => [c.id, c.name])).toEqual([
       [0, 'Standard'],
-      [1, 'Baja Knobby'],
+      [1, 'Baja'],
       [2, 'Tracks'],
       [3, 'Leviathan'],
     ])

@@ -9,7 +9,7 @@ import { forceField, type ForceField } from './forceField'
 import { graphicsLevel, levelNumber } from '../../core/quality'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
-import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness } from '../effects/headlights'
+import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
 import { headlightCones } from '../effects/cones'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
@@ -242,10 +242,17 @@ export class MiraBuggySkin implements BuggySkin {
   /** Follows the headlight setting and active headlight state while this skin lives; removed in dispose. */
   private updateHeadLamps() {
     const level = this.lampFade ?? ((headlightsEnabled.value || headlightCones.value > 0) ? this.lampNight : 0)
-    this.headLamps?.copy(HEAD_LAMP).multiplyScalar(this.headlightsOn ? level * headlightScale().lamp * headlightBrightness.value : 0)
+    const drlParam = Math.max(0, headlightDrl.value)
+    const switched = this.lampFade !== undefined ? this.lampFade > 0 : (headlightsEnabled.value || headlightCones.value > 0)
+    // Always-on HDR DRL floor (HEAD_LAMP ~2.86 * 4.5 = ~12.9 -> clears bloom in daylight),
+    // brightening further at night; setting light.headlightDrl = 0 restores night-only lamps.
+    const gain = drlParam > 0 && switched
+      ? 4.5 * drlParam + (5.5 - 4.5 * drlParam) * level
+      : level * headlightScale().lamp * headlightBrightness.value
+    this.headLamps?.copy(HEAD_LAMP).multiplyScalar(this.headlightsOn ? gain : 0)
   }
   private readonly unlistenLamps = params.onChange(id => {
-    if (id === buggyHeadlights.def.id || id === headlightsEnabled.def.id || id === headlightBrightness.def.id || id === headlightCones.def.id) this.updateHeadLamps()
+    if (id === buggyHeadlights.def.id || id === headlightsEnabled.def.id || id === headlightBrightness.def.id || id === headlightCones.def.id || id === headlightDrl.def.id) this.updateHeadLamps()
   })
   private bodyColor = new THREE.Color(0x1768b4)
   private accentColor = new THREE.Color(0x49e6ff)

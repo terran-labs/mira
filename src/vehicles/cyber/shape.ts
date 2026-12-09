@@ -7,7 +7,15 @@
  * half-width) tucked cleanly inside the sculpted stainless body's carved trapezoidal wheel
  * wells (hub.x + tyreHalfWidth = 1.10 m inside the 1.13 m body shoulder).
  */
-import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT } from './params'
+import { CYBER_CONFIG } from './params'
+
+/**
+ * Reference ground offset baked into the unlifted sculpted GLB drawings (metres below the physics
+ * origin). Cyber's lifted suspension raises `body.translation().y` above this baseline so the body
+ * and wheel arches sit visibly higher over the 35"/42" tyres with clean wheel-well daylight.
+ */
+export const CYBER_DRAWING_GROUND = 0.645
+export const LEVIATHAN_DRAWING_GROUND = 0.76
 
 /** A longitudinal station along the body: z (nose at -Z), belt [x, y], top [x, y], optional raised sill y. */
 export interface Station {
@@ -52,7 +60,7 @@ export const CYBER_SHAPE: CyberShape = {
   wheelRadius: 0.45,
   tyreHalfWidth: 0.152,
   hub: { x: 0.905, z: 1.85 },
-  ground: CYBER_REST_HEIGHT,
+  ground: CYBER_DRAWING_GROUND,
 }
 
 /**
@@ -75,7 +83,7 @@ export const LEVIATHAN_SHAPE: CyberShape = {
   wheelRadius: 0.54,
   tyreHalfWidth: 0.185,
   hub: { x: 1.06, z: 2.38 },
-  ground: LEVIATHAN_REST_HEIGHT,
+  ground: LEVIATHAN_DRAWING_GROUND,
 }
 
 export function cyberShapeFor(config: number): CyberShape {

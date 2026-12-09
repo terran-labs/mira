@@ -22,6 +22,7 @@ import { detailLevel, mergeStatic, registerVehicleDetail } from '../skins/mergeS
 import type { WheelSpec } from '../MiraBuggy'
 import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type PlumeShape, type PlumeWater, type ThrusterLook } from '../jetgen/JetPlume'
 import { params } from '../../../shared/params'
+import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_SHAPE, type CyberShape, type Station } from './shape'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
@@ -291,11 +292,16 @@ export class CyberSkin implements BuggySkin {
   private detachDetail: () => void = () => {}
   private detail: 0 | 1 | 2 = 0
   private lastHead: boolean | null = null
+  private lastHeadNight = NaN
+  private lastHeadDrl = NaN
   private lastTail = -1
   private readonly lastBodyColor = RAW_STAINLESS.clone()
   private hasBodyColor = false
   private readonly unlistenWrap = params.onChange(id => {
     if (id === cyberWrapTint.def.id && this.hasBodyColor) this.applyStainlessWrap()
+    if (id === headlightDrl.def.id && this.lastHead !== null) {
+      this.setLights(this.lastTail === 2, this.lastHead, Number.isFinite(this.lastHeadNight) ? this.lastHeadNight : 1)
+    }
   })
   private disposed = false
 
@@ -303,6 +309,8 @@ export class CyberSkin implements BuggySkin {
     this.config = config
     this.shape = shape
     this.wheelRadius = shape.wheelRadius
+    // Cyber renders as clean brushed stainless steel and satin cladding with zero buggy hex scales.
+    for (const m of this.sources) m.userData.noScales = true
     this.track.userData.trackWidth = shape.tyreHalfWidth * 2.48
     this.object.name = config === CYBER_CONFIG.leviathan ? 'cyber-leviathan' : 'cyber'
     this.wheelsGroup.name = 'cyber-wheels'
@@ -676,15 +684,20 @@ export class CyberSkin implements BuggySkin {
     this.accent.color.set(accent)
   }
 
-  setLights(braking: boolean, headlights = false): void {
-    if (headlights !== this.lastHead) {
+  setLights(braking: boolean, headlights = false, night = 1): void {
+    const drlParam = Math.max(0, headlightDrl.value)
+    if (headlights !== this.lastHead || night !== this.lastHeadNight || drlParam !== this.lastHeadDrl) {
       this.lastHead = headlights
-      this.head.emissive.set(0xeef6ff).multiplyScalar(headlights ? 3 : 0.35)
+      this.lastHeadNight = night
+      this.lastHeadDrl = drlParam
+      const drl = 13.5 * drlParam
+      const strength = headlights ? drl + (16.5 - drl) * night : 0.35
+      this.head.emissive.set(0xeef6ff).multiplyScalar(strength)
     }
     const mode = braking ? 2 : headlights ? 1 : 0
     if (mode !== this.lastTail) {
       this.lastTail = mode
-      this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 2.0 : headlights ? 0.65 : 0.16)
+      this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 2.6 : headlights ? 0.85 : 0.16)
     }
   }
 

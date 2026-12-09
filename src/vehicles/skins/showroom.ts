@@ -599,7 +599,11 @@ const bumpNormal = Fn(([height, base]: [N, N]) => {
 const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), dot(c, vec3(269.5, 183.3, 246.1)), dot(c, vec3(113.5, 271.9, 124.6)))).mul(43758.5453)), { c: 'vec3', return: 'vec3' })
 
 const MERGED_PALETTE_SLOTS = 12
-interface SurfaceMeta { role: SurfaceRole; own: boolean; isPhys: boolean; look: Look; invCell: number; flake: number }
+/** Materials with `userData.noScales === true` (e.g. Cyber & Omega) skip the hexagonal scale pattern while sharing the flat showroom shader pool. */
+function scaleCellOf(s: Standard, role: SurfaceRole): number {
+  return s.userData.noScales === true ? 0 : LOOK[role].cell
+}
+interface SurfaceMeta { role: SurfaceRole; own: boolean; isPhys: boolean; look: Look; cell: number; invCell: number; flake: number }
 const surfaceMetaCache = new WeakMap<readonly Standard[], SurfaceMeta[]>()
 function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMeta[] {
   let meta = surfaceMetaCache.get(list)
@@ -607,9 +611,10 @@ function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMet
   meta = list.map(s => {
     const role = roleOf(s, meshName)
     const look = LOOK[role]
+    const cell = scaleCellOf(s, role)
     const isPhys = s instanceof T.MeshPhysicalMaterial
     const own = isPhys || role === 'trim' || role === 'lamp'
-    return { role, own, isPhys, look, invCell: look.cell > 0 ? 1 / look.cell : 0, flake: role === 'paint' || role === 'accent' ? 1 : 0 }
+    return { role, own, isPhys, look, cell, invCell: cell > 0 ? 1 / cell : 0, flake: role === 'paint' || role === 'accent' ? 1 : 0 }
   })
   surfaceMetaCache.set(list, meta)
   return meta
@@ -657,8 +662,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const cellMasks = new Map<string, N>()
   let tyreMask: N | null = null
   if (id) {
-    sources.forEach((_, i) => {
-      const role = roles[i], cell = LOOK[role].cell
+    sources.forEach((source, i) => {
+      const role = roles[i], cell = scaleCellOf(source, role)
       if (cell > 0) {
         const key = `${cell}`
         const prev = cellMasks.get(key)
@@ -668,7 +673,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       }
     })
   }
-  const hasScale = roles.some(r => LOOK[r].cell > 0)
+  const hasScale = sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
   const posFw: N | null = (hasScale || tier === 3) ? fwidth(positionLocal) : null
   const posFwSq: N | null = posFw ? dot(posFw, posFw).toVar() : null
   let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
@@ -700,7 +705,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         cte[o] = md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat
         cte[o + 1] = md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : .06
         cte[o + 2] = md.flake; cte[o + 3] = 0
-        sce[o] = lk.cell; sce[o + 1] = md.invCell; sce[o + 2] = lk.relief; sce[o + 3] = lk.lean
+        sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = md.cell > 0 ? lk.lean : 0
       }
       for (let i = count; i < MERGED_PALETTE_SLOTS; i++) {
         const m = i >> 2, o = (i & 3) << 2
@@ -834,9 +839,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       // Lugs too small to resolve still scatter light: a little rougher, as the scales do.
       const tr = float(1).sub(track.fade).mul(.08).mul(mask)
       roughnessAdd = roughnessAdd ? roughnessAdd.add(tr) : tr
-    } else if (look.cell > 0) {
-      const key = `${look.cell}`
-      if (!scales.has(key)) { const field = scaleHeight(look.cell, look.relief, look.lean, posFwSq!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
+    } else if (scaleCellOf(source, role) > 0) {
+      const cell = scaleCellOf(source, role)
+      const key = `${cell}`
+      if (!scales.has(key)) { const field = scaleHeight(cell, look.relief, look.lean, posFwSq!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
       const field = scales.get(key)!
       height = height.add(field.height.mul(mask))
       lit = lit.sub(float(1).sub(field.lit).mul(mask))
@@ -1192,7 +1198,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       void m.roughness; void m.metalness
       const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
       if (effCoat > 0) hasCoat = true
-      if (LOOK[role].cell > 0) hasScale = true
+      if (scaleCellOf(m, role) > 0) hasScale = true
     }
     const m = sources[0]
     return [
@@ -1214,7 +1220,8 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
     const effCoatRough = m instanceof T.MeshPhysicalMaterial ? m.clearcoatRoughness : .06
     if (!merged && tier > 0) {
-      const lookKey = LOOK[role].cell > 0 ? `sc${LOOK[role].cell}:${LOOK[role].relief}:${LOOK[role].lean}` : (role === 'tyre' || role === 'track' ? role : 'flat')
+      const cell = scaleCellOf(m, role)
+      const lookKey = cell > 0 ? `sc${cell}:${LOOK[role].relief}:${LOOK[role].lean}` : (role === 'tyre' || role === 'track' ? role : 'flat')
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
         lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '',
@@ -1222,7 +1229,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       ].join(':')
     }
     return [
-      role, effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
+      role, m.userData.noScales === true ? 'nosc' : '', effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
       m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
     ].join(':')
   })

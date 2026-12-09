@@ -97,7 +97,7 @@ describe('Cyber texture-free GLBs on disk', () => {
 
   it.each([
     ['Standard', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE, 35000],
-    ['Baja Knobby', CYBER_CONFIG.knobby, CYBER_WHEELS, CYBER_SHAPE, 35000],
+    ['Baja', CYBER_CONFIG.knobby, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Tracks', CYBER_CONFIG.tracks, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Leviathan 6x6', CYBER_CONFIG.leviathan, LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, 40000],
   ])('mounts %s GLB with Mira orientation, procedural showroom PBR, dark automotive glass, and LOD budgets', async (_label, cfg, layout, shape, maxLod0Tris) => {
