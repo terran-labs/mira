@@ -64,20 +64,21 @@ export const TUBE_RINGS = 14
  * spreads (times the foot's radius); collar: metres the collar rises; collarDensity: how much
  * thicker the collar is; lean: scale on the field's lean; flare: widening toward the top;
  * topFade: share of the height where thinning out begins; lowFade: share of the height over which
- * the column rises into view (the faint take shows mostly against the sky); streaks: contrast of
- * the rising streaks; colour: the dust's albedo (linear).
+ * the column rises into view; streaks: contrast of the rising streaks; thin: how much thinner the
+ * column is at its top than in its lower third, where a dust devil is densest; colour: the
+ * dust's albedo (linear), warmer than the sky so it never takes the colour of what is behind it.
  */
 export interface DevilLook {
   opacity: number; height: number; radius: number; skirt: number; collar: number; collarDensity: number
-  lean: number; flare: number; topFade: number; lowFade: number; streaks: number; colour: readonly [number, number, number]
+  lean: number; flare: number; topFade: number; lowFade: number; streaks: number; thin: number; colour: readonly [number, number, number]
 }
 export const DEVIL_LOOKS: readonly [DevilLook, DevilLook, DevilLook] = [
-  // 1: pale and barely there, tall and narrow, seen mostly against the sky.
-  { opacity: 0.2, height: 1.25, radius: 0.7, skirt: 1.2, collar: 3, collarDensity: 0.4, lean: 0.8, flare: 1.6, topFade: 0.4, lowFade: 0.25, streaks: 0.8, colour: [0.82, 0.62, 0.47] },
-  // 2: a denser sunlit column with a clear collar at the ground and a visible lean.
-  { opacity: 0.42, height: 1, radius: 1, skirt: 2.6, collar: 7, collarDensity: 1.5, lean: 1.25, flare: 2.2, topFade: 0.5, lowFade: 0, streaks: 0.6, colour: [0.78, 0.5, 0.31] },
+  // 1: pale and light, tall and narrow, its streaks clearest against the sky.
+  { opacity: 0.4, height: 1.25, radius: 0.7, skirt: 1.2, collar: 3, collarDensity: 0.6, lean: 0.8, flare: 1.6, topFade: 0.45, lowFade: 0.08, streaks: 0.8, thin: 0.5, colour: [0.84, 0.58, 0.4] },
+  // 2: a denser sunlit column, thickest in its lower third, with a clear collar and a visible lean.
+  { opacity: 0.55, height: 1, radius: 1, skirt: 2.6, collar: 7, collarDensity: 1.6, lean: 1.25, flare: 2.2, topFade: 0.5, lowFade: 0, streaks: 0.6, thin: 0.65, colour: [0.8, 0.46, 0.24] },
   // 3: broad, low and diffuse, with a wide skirt of drifting dust.
-  { opacity: 0.28, height: 0.45, radius: 1.8, skirt: 2.5, collar: 14, collarDensity: 1, lean: 0.6, flare: 1.2, topFade: 0.3, lowFade: 0, streaks: 0.35, colour: [0.74, 0.53, 0.39] },
+  { opacity: 0.55, height: 0.45, radius: 1.8, skirt: 2.5, collar: 14, collarDensity: 1.2, lean: 0.6, flare: 1.2, topFade: 0.35, lowFade: 0, streaks: 0.35, thin: 0.4, colour: [0.76, 0.5, 0.32] },
 ]
 
 /** True where devils may be drawn: Mars with the preview on. Every other world draws nothing. */
@@ -155,6 +156,7 @@ export class DustDevils implements System {
     mood: uniform(new THREE.Vector4(0, 0.6, 0.42, 1)), // lowFade, streaks, opacity, spin
     colour: uniform(new THREE.Color(0.78, 0.5, 0.31)),
     light: uniform(new THREE.Vector3(1, 1, 1)), // brightness, glow, night thinning
+    body: uniform(0.65), // thinning with height
     sunDir: uniform(new THREE.Vector3(0, 1, 0)),
     sunCol: uniform(new THREE.Color(1, 1, 1)),
   }
@@ -218,17 +220,19 @@ export class DustDevils implements System {
       const n = normalize(vNormal)
       const toEye = normalize(cameraPosition.sub(positionWorld))
       // Dust along the sight line through a round column: none at the silhouette.
-      const through = pow(abs(dot(n, toEye)), float(1.2))
+      const through = abs(dot(n, toEye))
       const rise = smoothstep(0.6, 2, hh) // out of the ground with no line, the collar skimming it
       const collar = float(1).add(u.form.x.mul(exp(hh.negate().div(u.shape.w))))
       const top = float(1).sub(smoothstep(u.form.w, 1, yy)) // no cap
+      // Densest in the lower third and the collar, thinning with height.
+      const body = float(1).sub(u.body.mul(smoothstep(0.2, 0.95, yy)))
       const low = smoothstep(0, max(u.mood.x, 0.001), yy) // the faint take rises into view over its lower part
       const n1 = fastNoise3(streak), n2 = fastNoise3(streak.mul(2.7).add(vec3(5.2, 1.3, 7.9)))
       const wisp = clamp(n1.mul(0.55).add(n2.mul(0.3)).add(0.5), 0, 1)
       const dust = mix(float(1).sub(u.mood.y), float(1).add(u.mood.y.mul(0.5)), wisp)
       // At night the dust is harder to see as well as dimmer.
       const night = mix(u.light.z, float(1), smoothstep(-0.05, 0.15, u.sunDir.y))
-      return clamp(u.mood.z.mul(through).mul(rise).mul(collar).mul(top).mul(low).mul(dust).mul(alpha).mul(night), 0, 0.65)
+      return clamp(u.mood.z.mul(through).mul(rise).mul(collar).mul(top).mul(body).mul(low).mul(dust).mul(alpha).mul(night), 0, 0.75)
     })()
 
     this.material.colorNode = Fn(() => {
@@ -240,8 +244,9 @@ export class DustDevils implements System {
       const cosT = dot(normalize(positionWorld.sub(cameraPosition)), L)
       const g = 0.55, g2 = g * g
       const phase = float((1 - g2) / (4 * Math.PI)).div(pow(float(1 + g2).sub(cosT.mul(2 * g)), 1.5))
-      const sunLit = (u.sunCol as N).mul(wrap.mul(0.75).add(0.25).mul(1 / Math.PI).add(phase.mul(u.light.y).mul(0.5)))
-      const ambient = (u.sunCol as N).mul(0.08).add(vec3(0.004, 0.0035, 0.003))
+      const sunLit = (u.sunCol as N).mul(wrap.mul(0.4).add(0.6).mul(1 / Math.PI).add(phase.mul(u.light.y).mul(0.5)))
+      // Light scattered in from the whole sky keeps the shaded side's body: never near black.
+      const ambient = (u.sunCol as N).mul(0.22).add(vec3(0.006, 0.005, 0.004))
       return (u.colour as N).mul(sunLit.add(ambient)).mul(u.light.x)
     })()
   }
@@ -255,6 +260,7 @@ export class DustDevils implements System {
     ;(u.mood.value as THREE.Vector4).set(look.lowFade, look.streaks, look.opacity * dustDevilOpacity.value, dustDevilSpin.value)
     ;(u.colour.value as THREE.Color).setRGB(look.colour[0], look.colour[1], look.colour[2])
     ;(u.light.value as THREE.Vector3).set(dustDevilBrightness.value, dustDevilGlow.value, 0.35)
+    u.body.value = look.thin
     const d = this.sun.sunDirection
     if (Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.z) && d.lengthSq() > 0) (u.sunDir.value as THREE.Vector3).copy(d).normalize()
     const c = this.sun.sunColor
