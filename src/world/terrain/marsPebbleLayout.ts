@@ -35,12 +35,12 @@ export const PEBBLE_MIN_RADIUS = 0.04
 export const PEBBLE_MAX_RADIUS = 0.175
 /** Floats per stone in a cell's array and in the instance buffers (four vec4). */
 export const PEBBLE_FLOATS = 16
-/** The shallowest a stone is set into the ground, metres: more than the drawn ground's own wobble. */
-export const PEBBLE_MIN_EMBED = 0.012
+/** The shallowest a stone is set into the ground, metres: about the drawn ground's own wobble (1 cm). */
+export const PEBBLE_MIN_EMBED = 0.008
 /** Share of a stone's height set into the ground. */
 export const PEBBLE_EMBED_SHARE = 0.2
 /** A stone whose crown would stand less than this share of its height clear of the ground is not placed. */
-export const PEBBLE_MIN_SHOW = 0.35
+export const PEBBLE_MIN_SHOW = 0.6
 /** Horizontal reach of the shapes' base ring, in local units (`marsPebbleShapes.ts`). */
 export const PEBBLE_BASE_REACH = 1.12
 
@@ -130,26 +130,50 @@ export interface PebbleSignals {
   patch: number
   /** Nearness to a Phase 1 boulder: 1 at its foot, 0 a few of its radii away. */
   boulder: number
+  /**
+   * Phase 1's rocks within 20 m, as 0..1. Ten-metre curvature alone cannot tell a crater rim
+   * from the rounded top of a dune; ground Phase 1 found rocky enough to strew rocks on can.
+   */
+  cluster: number
 }
 
 /**
- * Stones per square metre at full density. Thick round boulders and on rims and talus, a
- * gravel lag on flat pans, thin in sand corridors and hollows, none on steep slopes.
+ * Stones per square metre at full density. Flat ground that is not rocky is the rippled sand,
+ * which the wind keeps swept: near none there. Stones gather round Phase 1's boulders and on
+ * rims, talus and volcanic ground, with a sparse lag on gravel pans; none on steep slopes.
  */
 export function pebbleDensity(s: PebbleSignals): number {
-  if (!Number.isFinite(s.slope + s.curv + s.volcanic + s.patch + s.boulder)) return 0
+  if (!Number.isFinite(s.slope + s.curv + s.volcanic + s.patch + s.boulder + s.cluster)) return 0
   const rim = smooth(0.12, 0.45, s.curv)
   const talus = smooth(0.06, 0.12, s.slope) * (1 - smooth(0.38, 0.46, s.slope))
   const volc = smooth(0.25, 0.5, s.volcanic)
-  const rocky = Math.max(rim, talus, volc)
-  const flat = 1 - smooth(0.06, 0.14, s.slope)
-  const pan = flat * smooth(0, 0.12, s.patch)
-  const corridor = flat * (1 - smooth(-0.04, 0.06, s.patch))
+  const rocky = Math.max(rim, talus, volc) * clamp01(s.cluster)
+  const boulder = clamp01(s.boulder)
+  const flat = 1 - smooth(0.06, 0.16, s.slope)
+  const pan = flat * smooth(0.04, 0.15, s.patch)
+  const sand = flat * (1 - rocky) * (1 - pan)
   const steep = 1 - smooth(0.40, 0.52, s.slope)
   const hollow = smooth(0.15, 0.5, -s.curv)
-  let d = 0.02 + 0.42 * rocky + 0.16 * pan + 0.85 * clamp01(s.boulder)
-  d *= steep * (1 - 0.7 * hollow) * (1 - 0.75 * corridor * (1 - rocky))
+  let d = PEBBLE_BASE_DENSITY + 0.5 * rocky + 1.1 * boulder + 0.06 * pan
+  d *= steep * (1 - 0.8 * hollow) * (1 - 0.97 * sand * (1 - boulder))
   return Math.max(0, d)
+}
+
+/** The thinnest scatter anywhere, stones per square metre. */
+const PEBBLE_BASE_DENSITY = 0.004
+/** The most `pebbleDensity` can give at a boulder nearness, for the cheap reject. */
+const densityBound = (near: number, cluster: number): number => PEBBLE_BASE_DENSITY + 0.5 * cluster + 0.06 + 1.1 * near
+
+/** Phase 1's rocks within 20 m of a point, as `PebbleSignals.cluster`: 0 with none, 1 with three or more. */
+export function rockCluster(field: PebbleField, x: number, z: number): number {
+  const bx = Math.floor(x / BOULDER_BUCKET), bz = Math.floor(z / BOULDER_BUCKET)
+  let n = 0
+  for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
+    const list = field.boulders.get(bucketKey(bx + a, bz + b))
+    if (!list) continue
+    for (let i = 0; i < list.length; i += 3) if (Math.hypot(x - list[i], z - list[i + 1]) < 20) n++
+  }
+  return smooth(0.5, 3, n)
 }
 
 /** How near a point is to Phase 1's boulders (`PebbleSignals.boulder`), or -1 inside one. */
@@ -249,6 +273,7 @@ export function plantPebbleCell(field: PebbleField, ci: number, cj: number, opts
   const curv = hC0 - hAvg
   const volcanic = data.volcanic[cellRoadIndex(data, cx, cz)] ?? 0
   const patch = fbm(cx * 0.011, cz * 0.011, field.patchSeed, 2)
+  const cluster = rockCluster(field, cx, cz)
   const spawns = data.layout.spawns
   const padClear = PAD_SURFACE_RADIUS + 2
   const step = cell / PEBBLE_GRID, area = step * step
@@ -264,13 +289,13 @@ export function plantPebbleCell(field: PebbleField, ci: number, cj: number, opts
       if (near < 0) continue
       // Cheap reject before the ground is sampled: the most this candidate could keep.
       const accept = unit(h, 20)
-      const bound = density * area * (0.02 + 0.42 + 0.16 + 0.85 * near)
+      const bound = density * area * densityBound(near, cluster)
       if (accept > bound) continue
 
       const hC = sampler.heightAndNormalAt(x, z, normal)
       if (!Number.isFinite(hC) || hC < 1.5) continue
       const slope = 1 - normal.y
-      const d = pebbleDensity({ slope, curv, volcanic, patch, boulder: near }) * density
+      const d = pebbleDensity({ slope, curv, volcanic, patch, boulder: near, cluster }) * density
       if (accept > d * area) continue
 
       const ri = cellRoadIndex(data, x, z)
@@ -290,15 +315,16 @@ export function plantPebbleCell(field: PebbleField, ci: number, cj: number, opts
 
       // Size and form: many small, few large; rocky ground and boulder aprons run larger and blockier.
       const h2 = hash2(wi * PEBBLE_GRID + gx + 7919, wj * PEBBLE_GRID + gz - 7907, field.seed)
-      const rocky = Math.max(smooth(0.12, 0.45, curv), smooth(0.06, 0.12, slope), smooth(0.25, 0.5, volcanic), near)
+      const rocky = Math.max(Math.max(smooth(0.12, 0.45, curv), smooth(0.06, 0.12, slope), smooth(0.25, 0.5, volcanic)) * cluster, near)
       const sizeU = Math.pow(unit(h2, 0), 2.4 - 1.1 * rocky)
       const r = Math.min(PEBBLE_MAX_RADIUS, (PEBBLE_MIN_RADIUS + (PEBBLE_MAX_RADIUS - PEBBLE_MIN_RADIUS) * sizeU) * sizeMul)
+      // Blocks and wedges stand up; plates are few and thick enough to read as stones.
       const pick = unit(h2, 10)
       let wBlock = 0, wWedge = 0, wPlate = 0, k: number
-      if (pick < 0.25 + 0.4 * rocky) { wBlock = 0.6 + 0.4 * unit(h2, 20); k = 0.55 + 0.25 * unit(h, 5) }
-      else if (pick < 0.55 + 0.25 * rocky) { wPlate = 0.7 + 0.3 * unit(h2, 20); k = 0.28 + 0.14 * unit(h, 5) }
-      else if (pick < 0.8) { wWedge = 0.65 + 0.35 * unit(h2, 20); k = 0.5 + 0.2 * unit(h, 5) }
-      else { k = 0.45 + 0.25 * unit(h, 5) } // wind-polished round pebble
+      if (pick < 0.4 + 0.3 * rocky) { wBlock = 0.65 + 0.35 * unit(h2, 20); k = 0.75 + 0.25 * unit(h, 5) }
+      else if (pick < 0.78 + 0.12 * rocky) { wWedge = 0.65 + 0.35 * unit(h2, 20); k = 0.7 + 0.25 * unit(h, 5) }
+      else if (pick < 0.92) { k = 0.65 + 0.25 * unit(h, 5) } // wind-polished round pebble
+      else { wPlate = 0.6 + 0.3 * unit(h2, 20); k = 0.42 + 0.14 * unit(h, 5) }
       const e = 1 + 0.45 * unit(h2, 5)
       const yaw = unit(h, 15) * Math.PI * 2
       const tint = unit(h2, 15)
