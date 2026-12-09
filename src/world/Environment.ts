@@ -9,7 +9,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, vec4, cameraPosition, context, dot, float, max, min, mix, normalWorld, normalize, positionWorld, pow, renderGroup, smoothstep as smoothstepNode, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, Loop, vec4, cameraPosition, context, dot, float, int, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, vogelDiskSample } from 'three/tsl'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
@@ -168,11 +168,49 @@ type N = any // TSL node
 const QUALITY: Record<number, [number, number]> = { 1: [2, 1024], 2: [3, 2048], 3: [4, 2048] }
 /** Mobile/tablet shadow cascade budgets: keep 2 crisp cascades at 512 px on Medium/High for 4x less shadow depth bandwidth. */
 const MOBILE_QUALITY: Record<number, [number, number]> = { 1: [2, 512], 2: [2, 1024], 3: [3, 1024] }
+/**
+ * Loop-rolled 5-tap Vogel disk PCF filter, bit-identical to Three.js r187's PCFShadowFilter.
+ * Emitting one Loop(5) per cascade instead of 5 unrolled texture comparisons cuts 8x-16x
+ * duplicate depth-compare expansions across every lit fragment shader in the scene.
+ */
+const shadowFilterUniforms = new WeakMap<THREE.LightShadow, { mapSize: N; radius: N }>()
+const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: { depthTexture: THREE.DepthTexture; shadowCoord: N; shadow: THREE.LightShadow; depthLayer: N }) => {
+  let u = shadowFilterUniforms.get(shadow)
+  if (!u) {
+    u = {
+      mapSize: reference('mapSize', 'vec2', shadow).setGroup(renderGroup),
+      radius: reference('radius', 'float', shadow).setGroup(renderGroup),
+    }
+    shadowFilterUniforms.set(shadow, u)
+  }
+  const radiusScaled = u.radius.mul(vec2(1).div(u.mapSize)).toVar()
+  const phi = interleavedGradientNoise(screenCoordinate.xy).mul(6.28318530718).toVar()
+  const sum = float(0).toVar()
+  Loop(5, ({ i }) => {
+    const sampleUv = shadowCoord.xy.add(vogelDiskSample(i, int(5), phi).mul(radiusScaled))
+    let depthSample: N = texture(depthTexture, sampleUv)
+    if ((depthTexture as unknown as { isArrayTexture?: boolean }).isArrayTexture) {
+      depthSample = depthSample.depth(depthLayer)
+    }
+    sum.addAssign(depthSample.compare(shadowCoord.z))
+  })
+  return sum.mul(1 / 5)
+})
+
 /** A sleeping cascade keeps its shader and bindings but samples and draws no shadows. */
 class QualitySunShadow extends CSMShadowNode {
   readonly enabled = uniform(true)
   /** The land's own shadow joins the cascades' (weather/terrainShade.ts landSunlight, issue 357). Part of the graph. */
   land = false
+
+  _init(builder: THREE.NodeBuilder) {
+    ;(CSMShadowNode.prototype as unknown as { _init(b: THREE.NodeBuilder): void })._init.call(this, builder)
+    if (!flashSwitches.shadowHard && builder.renderer.shadowMap.type === THREE.PCFShadowMap) {
+      for (const cascadeLight of this.lights) {
+        ;(cascadeLight.shadow as unknown as { filterNode: unknown }).filterNode = loopedPcfShadowFilter
+      }
+    }
+  }
 
   override setup(builder: THREE.NodeBuilder) {
     const initializing = this.camera === null
