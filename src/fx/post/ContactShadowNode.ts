@@ -42,7 +42,30 @@ export interface ContactShadowOptions {
   /** While the screen is covered (entry, a quality change) the march is drawn whatever its
    * strength, so its pipeline is built before the sun first shows it. */
   covered?: () => boolean
+  /** Field diagnostics, from post.debug 4 to 9 (CONTACT_DEBUG). 0 builds the shipped march and
+   * nothing else; any other value builds a different shader, chosen when the graph is built. */
+  debug?: number
 }
+
+/**
+ * What the march writes to its target instead of its shadow, for post.debug 4 to 9 (seen through
+ * the contact buffer view). White is 1. Each tells one of the march's inputs apart in one frame.
+ */
+export const CONTACT_DEBUG = {
+  /** Mid grey on every surface: the target reaches the debug view at all. */
+  constant: 1,
+  /** N.L, the surface's facing to the sun: white faces it, black is turned from it. */
+  facing: 2,
+  /** The view space normal's y, 0.5 + y / 2: ground seen from a chase camera reads light grey. */
+  normalY: 3,
+  /** 1 - weight (facing, distance fade and strength): dark where the march runs. */
+  weight: 4,
+  /** Black on any hit, ignoring weight and edges: whether the depth test finds occluders. */
+  hit: 5,
+  /** Distance over post.contactFar: the depth reconstruction, a smooth ramp away from the camera. */
+  distance: 6,
+} as const
+
 
 export class ContactShadowNode extends Node {
   static get type(): string { return 'ContactShadowNode' }
@@ -50,7 +73,7 @@ export class ContactShadowNode extends Node {
   /** Shadow strength, 0 to 1. PostChain folds in the sun's height and post.contact. */
   readonly strength = uniform(0)
   /** Ray length toward the light, metres (post.contactLength). */
-  readonly length = uniform(0.5)
+  readonly rayLength = uniform(0.5)
   /** Samples along the ray (post.contactSteps). */
   readonly steps = uniform(12)
   /** Distance by which the shadow has faded out, metres (post.contactFar). */
@@ -78,6 +101,7 @@ export class ContactShadowNode extends Node {
   private readonly texture: N
   private built?: { renderer: unknown; reversed: boolean; log: boolean; system: number }
   private warmed = false
+  private readonly diagnostic: number
   private reversed = false
   private readonly covered: () => boolean
 
@@ -86,6 +110,7 @@ export class ContactShadowNode extends Node {
     this.updateBeforeType = NodeUpdateType.FRAME
     this.temporal = uniform(options.temporal ? 1 : 0)
     this.covered = options.covered ?? (() => false)
+    this.diagnostic = options.debug ?? 0
     this.viewMatrix = uniform(camera.matrixWorldInverse)
     this.projection = uniform(camera.projectionMatrix)
     this.projectionInverse = uniform(camera.projectionMatrixInverse)
@@ -176,11 +201,20 @@ export class ContactShadowNode extends Node {
         const facing = smooth(float(CONTACT.facingStart), float(CONTACT.facingEnd), dot(n, l))
         const fade = float(1).sub(smooth(this.far.mul(CONTACT.fadeStartShare), this.far, dist))
         const weight = facing.mul(fade).mul(this.strength).toVar()
-        If(weight.greaterThan(0.001), () => {
+        const dbg = this.diagnostic
+        if (dbg === CONTACT_DEBUG.constant) shade.assign(0.5)
+        if (dbg === CONTACT_DEBUG.facing) shade.assign(dot(n, l).clamp(0, 1))
+        if (dbg === CONTACT_DEBUG.normalY) shade.assign(n.y.mul(0.5).add(0.5))
+        if (dbg === CONTACT_DEBUG.weight) shade.assign(float(1).sub(weight))
+        if (dbg === CONTACT_DEBUG.distance) shade.assign(dist.div(this.far).clamp(0, 1))
+        // The raw hit view marches every surface facing the sun, whatever its weight; the other
+        // views do not march at all.
+        const marches = dbg === 0 || dbg === CONTACT_DEBUG.hit
+        if (marches) If(dbg === CONTACT_DEBUG.hit ? dot(n, l).greaterThan(0) : weight.greaterThan(0.001), () => {
           const start = p.add(n.mul(max(float(CONTACT.minNormalOffset), this.normalBias.mul(dist)))).toVar()
           const noise = interleavedGradientNoise(screenCoordinate.xy.add(this.frame.mul(CONTACT.frameStep)))
           const jitter = mix(float(0.5), noise, this.temporal).toVar()
-          const stepLength = this.length.div(this.steps).toVar()
+          const stepLength = this.rayLength.div(this.steps).toVar()
           Loop(int(this.steps), ({ i }: N) => {
             const q = start.add(l.mul(float(i).add(jitter).mul(stepLength))).toVar()
             const rayDist = q.z.negate().toVar()
@@ -192,7 +226,7 @@ export class ContactShadowNode extends Node {
             If(delta.greaterThan(rayDist.mul(CONTACT.depthBias)).and(delta.lessThan(thick)), () => {
               const edge = smooth(float(0), float(CONTACT.edge), min(su.x, su.x.oneMinus()))
                 .mul(smooth(float(0), float(CONTACT.edge), min(su.y, su.y.oneMinus())))
-              shade.assign(float(1).sub(weight.mul(edge)))
+              shade.assign(dbg === CONTACT_DEBUG.hit ? float(0) : float(1).sub(weight.mul(edge)))
               Break()
             })
           })

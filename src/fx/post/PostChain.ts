@@ -763,7 +763,7 @@ export class PostChain {
     if (b.sssNode) {
       const n = b.sssNode as ContactShadowNode
       n.strength.value = contactStrength
-      n.length.value = P.postContactLength.value
+      n.rayLength.value = P.postContactLength.value
       n.steps.value = Math.round(P.postContactSteps.value)
       n.far.value = P.postContactFar.value
       n.thickness.value = P.postContactThickness.value
@@ -1537,7 +1537,7 @@ export class PostChain {
       // ground in a pattern fixed to the screen. Its noise moves each frame only when the
       // temporal filter is there to average it, and it is skipped at night, dusk and dawn
       // once its shader is built (ContactShadowNode.shouldDraw).
-      sssNode = contactShadow(prePass!.getTextureNode('depth'), normals, camera, light, { temporal: !!temporalNode, covered: () => this.covered })
+      sssNode = contactShadow(prePass!.getTextureNode('depth'), normals, camera, light, { temporal: !!temporalNode, covered: () => this.covered, debug: debug >= 4 ? debug - 3 : 0 })
       sssNode.resolutionScale = 0.5
       disposables.push(sssNode)
       // A 2x2 box of bilinear reads on the half-res target: an even upsample that also averages
@@ -2481,7 +2481,8 @@ export class PostChain {
     // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
     const aoDebugTex: N = aoNode ? aoNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : null)
     if (debug === 1 && aoDebugTex) out = vec4(vec3(aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
-    if (debug === 2 && contactTex) out = vec4(vec3(contactTex), 1)
+    // 4 to 9 are the contact march's own diagnostics (ContactShadowNode CONTACT_DEBUG), seen the same way.
+    if ((debug === 2 || debug >= 4) && contactTex) out = vec4(vec3(contactTex), 1)
     if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
     // In flatMode, composeFlatGlass outputs `out` bit-identically when bounds are empty.
     // Reuse its pipeline so we skip compiling a duplicate ~170 KB PostChain composite shader.

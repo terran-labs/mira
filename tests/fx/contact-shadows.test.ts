@@ -9,8 +9,9 @@
  * for step; the shader itself is seen only in a browser.
  */
 import { describe, expect, it } from 'vitest'
-import { DepthTexture, DirectionalLight, GLSLNodeBuilder, NodeMaterial, PerspectiveCamera, QuadMesh, Scene, Texture, Vector3, Vector4, WebGPUCoordinateSystem, WebGPURenderer, WGSLNodeBuilder, type NodeBuilder } from 'three/webgpu'
-import { texture } from 'three/tsl'
+import { readFileSync } from 'node:fs'
+import { Node, DepthTexture, DirectionalLight, GLSLNodeBuilder, HalfFloatType, NodeMaterial, PerspectiveCamera, QuadMesh, Scene, Texture, Vector3, Vector4, WebGPUCoordinateSystem, WebGPURenderer, WGSLNodeBuilder, type NodeBuilder } from 'three/webgpu'
+import { lightPosition, lightTargetPosition, texture } from 'three/tsl'
 import { contactJitter, contactOcclusion, viewPosition, type ContactSettings, type DepthBuffer } from '../../src/fx/post/contactShadowModel'
 import { ContactShadowNode } from '../../src/fx/post/ContactShadowNode'
 import { postContactBias, postContactFar, postContactLength, postContactSteps, postContactThickness } from '../../src/fx/post/params'
@@ -180,5 +181,86 @@ describe('contact shadow pass', () => {
         expect(material.version).toBe(version)
       } finally { node.dispose() }
     })
+  })
+})
+
+/**
+ * The march's inputs as the game provides them, checked against what contactShadowModel assumes.
+ * Round 2 of issue 488: the first capture showed a blank contact buffer and these were the
+ * suspects. What a CPU cannot check: the values a GPU actually writes and reads.
+ */
+describe('contact shadow inputs', () => {
+  const renderer = (forceWebGL = false) => {
+    const r = new WebGPURenderer({ canvas: {} as HTMLCanvasElement, forceWebGL })
+    Object.assign(r, { _bindings: undefined })
+    Object.assign(r.backend, { renderer: r })
+    r.hasFeature = () => false
+    r.hasCompatibility = () => false
+    return r
+  }
+  const fragment = (r: WebGPURenderer, Builder: typeof WGSLNodeBuilder | typeof GLSLNodeBuilder) => {
+    const camera = new PerspectiveCamera()
+    const depth = new DepthTexture(16, 16), normals = new Texture()
+    depth.isRenderTargetTexture = true
+    normals.isRenderTargetTexture = true
+    const node = new ContactShadowNode(texture(depth), texture(normals), camera, new DirectionalLight(), { temporal: true })
+    const reader = new Builder(new QuadMesh(new NodeMaterial()), r)
+    Object.assign(reader, { camera, scene: new Scene() })
+    node.setup(reader as unknown as NodeBuilder)
+    const builder = new Builder(new QuadMesh((node as unknown as { _material: NodeMaterial })._material), r)
+    Object.assign(builder, { camera, scene: new Scene() })
+    const native = builder as unknown as { build(): void; fragmentShader: string }
+    native.build()
+    node.dispose()
+    return native.fragmentShader
+  }
+
+  it('shadows no member of three\'s Node with its own fields', () => {
+    // A field named like a Node method (debug, length, and the other chained TSL methods) hides
+    // that method from three's own code that calls it on any node.
+    const node = new ContactShadowNode(texture(new DepthTexture(16, 16)), texture(new Texture()), new PerspectiveCamera(), new DirectionalLight(), { temporal: false })
+    const probe = new Node()
+    try {
+      const clashes = Object.keys(node).filter(k => k in probe && !Object.hasOwn(probe, k))
+      expect(clashes).toEqual([])
+    } finally { node.dispose() }
+  })
+
+  it('reads the light in world space and turns it to view space once', () => {
+    // lightPosition and lightTargetPosition are world positions (three's Lights.js reads
+    // matrixWorld), so a light under a moved parent still gives the true direction.
+    const parent = new Scene(), light = new DirectionalLight()
+    parent.position.set(40, -7, 12)
+    light.position.set(300, 400, 0)
+    parent.add(light, light.target)
+    parent.updateMatrixWorld(true)
+    const position = lightPosition(light) as unknown as { value: Vector3; update(frame: object): void }
+    const target = lightTargetPosition(light) as unknown as { value: Vector3; update(frame: object): void }
+    position.update({}); target.update({})
+    expect(position.value.clone().sub(target.value).normalize().distanceTo(new Vector3(3, 4, 0).normalize())).toBeLessThan(1e-9)
+    // and the shader multiplies that difference by the view matrix once, nothing else.
+    const wgsl = fragment(renderer(), WGSLNodeBuilder)
+    expect(wgsl.match(/vec4<f32>\(\s*\(\s*[\w.]+\s*-\s*[\w.]+\s*\),\s*0\.0\s*\)/g)?.length).toBe(1)
+  })
+
+  it('takes normals from a signed float target, as written', () => {
+    // The prepass writes normalView into its own colour target, typed by the renderer's output
+    // buffer type: half float by default, so negative components survive. The game never sets
+    // another type. The march reads the normal raw (no unpacking), as GTAO does.
+    expect(renderer().getOutputBufferType()).toBe(HalfFloatType)
+    for (const file of ['src/core/Game.ts', 'src/fx/post/PostChain.ts']) {
+      expect(readFileSync(file, 'utf8')).not.toMatch(/outputBufferType\s*:/)
+    }
+    expect(fragment(renderer(), WGSLNodeBuilder)).not.toMatch(/\*\s*2\.0\s*\)\s*-\s*vec3<f32>\(\s*1\.0\s*\)/)
+  })
+
+  it('loads depth texels from the same rows it samples on WebGL', () => {
+    // On WebGL three flips a render target's rows for sample() and load() alike (TextureNode
+    // flipY); every depth load in the march must take that flip, or it reads the mirrored row.
+    const glsl = fragment(renderer(true), GLSLNodeBuilder)
+    const loads = glsl.match(/texelFetch\(/g)?.length ?? 0
+    const flips = glsl.match(/int\(\s*textureSize\(\s*\w+,\s*0\s*\)\.y\s*\)\s*-\s*int\(/g)?.length ?? 0
+    expect(loads).toBe(6) // the centre's depth and normal, and four depth texels per step
+    expect(flips).toBe(loads)
   })
 })

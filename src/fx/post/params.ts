@@ -172,7 +172,7 @@ export const postContactFar = defineParam({ id: 'post.contactFar', label: 'Conta
 export const postContactThickness = defineParam({ id: 'post.contactThickness', label: 'Contact shadow occluder thickness (m)', group: g, scope: c, default: 0.3, min: 0.05, max: 2, step: 0.05 })
 export const postContactBias = defineParam({ id: 'post.contactBias', label: 'Contact shadow lift off the surface (per metre away)', group: g, scope: c, default: 0.002, min: 0, max: 0.01, step: 0.0005 })
 
-export const postDebug = defineParam({ id: 'post.debug', label: 'Debug view: 0 off, 1 occlusion, 2 contact shadows, 3 sun shaft openness (blue: sun disc seen)', group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true })
+export const postDebug = defineParam({ id: 'post.debug', label: 'Debug view: 0 off, 1 occlusion, 2 contact shadows, 3 sun shaft openness (blue: sun disc seen), 4 to 9 contact march inputs (constant, sun facing, normal y, weight, raw hits, distance)', group: g, scope: c, default: 0, min: 0, max: 9, step: 1, deferred: true })
 export const postToneMap = defineParam<number>({ id: 'post.toneMap', label: 'Tone mapping: 0 ACES, 1 AgX, 2 Neutral', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 2, step: 1, deferred: true })
 
 
