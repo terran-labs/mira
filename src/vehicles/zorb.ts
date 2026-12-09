@@ -50,7 +50,7 @@ import {
 import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
-  Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, min, mix, mx_fractal_noise_float, mx_noise_float, mx_noise_vec3, normalView,
+  Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, min, mix, mx_fractal_noise_float, mx_noise_vec3, normalView,
   positionLocal, positionViewDirection, positionWorld, round, sin, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
@@ -65,6 +65,8 @@ import { type LiquidState, lavaCoolingTime, lavaViscosity, liquidKind } from './
 import { hotExposureNode } from './skins/hotExposure'
 import { hexCell } from './skins/showroom'
 import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
+// Half-precision simplex where the GPU has shader-f16, MaterialX noise elsewhere (core/shaderF16.ts).
+import { fastNoise3 } from '../core/shaderF16'
 
 // Game/Settings.js 80-83 and 733-780. ramoSpheres defaults to 0 there (shields off) and the
 // "RORBs Enabled" toggle sets it to .5; zorb mode is per player here, so .5 is the default.
@@ -1415,7 +1417,7 @@ function morphMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMateri
       const wHalf = waterHalfWeight(positionWorld, half).toVar()
       If(wHalf.greaterThan(0.001), () => {
         // A slow drifting low-frequency noise (freq 2.3 on a 64x32 unit sphere): evaluate per vertex.
-        const wisp = mx_noise_float(positionLocal.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4)))).toVarying('vZorbMorphWisp').toVar()
+        const wisp = fastNoise3(positionLocal.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4)))).toVarying('vZorbMorphWisp').toVar()
         /** For a sweep coordinate `u` (0 where the front starts, `span` where it ends): covered, the front's glow, and light that fades behind it. */
         const sweep = (u: N, span: number) => {
           const at: N = u.add(wisp.mul(0.035)).toVar()
