@@ -17,6 +17,15 @@
  * their world matrices either refresh them first (getWorldPosition, updateWorldMatrix) or skip a
  * hidden vehicle. An explicit forced update (updateMatrixWorld(true)) still walks everything,
  * and showing the vehicle again walks it at once.
+ *
+ * The same holds for a hidden part (visible false) of a vehicle that is drawn: the detail models
+ * not in use, the jet's other tail pose, plume copies for the other side of the water line, and
+ * the like, about three parts in four of a fleet's walk. The scene walk passes a hidden part by,
+ * with everything under it: nothing draws it, and every reader of such a part's world matrix
+ * refreshes it first (a forced walk, updateWorldMatrix, Box3.setFromObject) or reads only what is
+ * drawn (the renderer, the shadow maps, traverseVisible). The first walk that finds it shown
+ * again recomputes it and all below it from its parent, as three would have kept them. A hidden
+ * part with a class of its own below it (its own updateMatrixWorld) is walked as before.
  */
 import { Object3D } from 'three/webgpu'
 
@@ -31,6 +40,10 @@ export class VehicleMatrixWalk {
   private end = new Int32Array(0)
   private forced = new Uint8Array(0)
   private delegate = new Uint8Array(0)
+  /** 1 where the subtree from this node holds a node with its own updateMatrixWorld (never passed by). */
+  private holdsDelegate = new Uint8Array(0)
+  /** 1 on a hidden part the walk passed by: its world matrices are recomputed when it is shown. */
+  private passed = new Uint8Array(0)
   private prs = new Float64Array(0)
   private stale = true
   private culled = false
@@ -82,6 +95,13 @@ export class VehicleMatrixWalk {
     this.forced = new Uint8Array(n)
     this.delegate = new Uint8Array(n)
     for (let i = 0; i < n; i++) this.delegate[i] = nodes[i].updateMatrixWorld !== stockUpdate ? 1 : 0
+    this.holdsDelegate = new Uint8Array(n)
+    for (let i = n - 1; i >= 0; i--) {
+      if (this.delegate[i] === 1) this.holdsDelegate[i] = 1
+      if (this.holdsDelegate[i] === 1 && this.parent[i] >= 0) this.holdsDelegate[this.parent[i]] = 1
+    }
+    // A rebuilt list starts with every part recomputed: what was passed by before is not known.
+    this.passed = new Uint8Array(n).fill(1)
     this.prs = new Float64Array(n * PRS).fill(NaN)
     this.stale = false
   }
@@ -102,9 +122,17 @@ export class VehicleMatrixWalk {
     if (this.culled && !forceArg) return
     if (this.stale) this.rebuild()
     const nodes = this.nodes, parent = this.parent, end = this.end, forced = this.forced, delegate = this.delegate, prs = this.prs
+    const holdsDelegate = this.holdsDelegate, passed = this.passed
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i], pi = parent[i]
       let f = pi < 0 ? force : forced[pi] === 1
+      if (!node.visible && !forceArg && holdsDelegate[i] === 0) {
+        // Hidden: pass it by with everything below it (see the note at the top).
+        passed[i] = 1
+        i = end[i] - 1
+        continue
+      }
+      if (passed[i] === 1) { passed[i] = 0; f = true }
       if (delegate[i] === 1) {
         // Its own updateMatrixWorld walks its subtree: skip it here.
         node.updateMatrixWorld(f)

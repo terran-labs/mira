@@ -1,7 +1,9 @@
 // A vehicle's own matrix walk (src/vehicles/matrixWalk.ts) against three's. Bug it catches: a
-// part whose world matrix differs from what three would have computed, after the vehicle moves,
-// a part animates, a covered climb moves a hidden detail model (Game.ts), a part is added or
-// removed, a hand-managed matrix changes, or the vehicle is culled and shown again.
+// drawn part whose world matrix differs from what three would have computed, after the vehicle
+// moves, a part animates, a covered climb moves a hidden detail model (Game.ts), a part is added
+// or removed, a hand-managed matrix changes, the vehicle is culled and shown again, or a hidden
+// part the walk passed by is shown, refreshed or force-walked; and a hidden part with a class
+// of its own below it not walked.
 import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { VehicleMatrixWalk } from '../../src/vehicles/matrixWalk'
@@ -25,11 +27,13 @@ function twins() {
     edit(a); edit(b)
     a.scene.updateMatrixWorld(); b.scene.updateMatrixWorld()
   }
-  const same = () => {
+  /** Every drawn part (its whole chain visible) holds three's world matrix; `all` includes hidden ones. */
+  const same = (all = false) => {
     const la: T.Object3D[] = [], lb: T.Object3D[] = []
     a.root.traverse(o => la.push(o)); b.root.traverse(o => lb.push(o))
     expect(la.length).toBe(lb.length)
-    for (let i = 0; i < la.length; i++) expect(Array.from(la[i].matrixWorld.elements)).toEqual(Array.from(lb[i].matrixWorld.elements))
+    const drawn = (o: T.Object3D) => { for (let p: T.Object3D | null = o; p && p !== a.root; p = p.parent) if (!p.visible) return false; return true }
+    for (let i = 0; i < la.length; i++) if (all || drawn(la[i])) expect(Array.from(la[i].matrixWorld.elements)).toEqual(Array.from(lb[i].matrixWorld.elements))
   }
   return { a, b, walk, step, same }
 }
@@ -82,5 +86,41 @@ describe('vehicle matrix walk', () => {
     walk.setCulled(false)
     same()
     step(t => { t.root.position.x += 1 }); same()
+  })
+
+  it('passes a hidden part by, and gives it three\'s matrices the moment it is shown or refreshed', () => {
+    const { a, b, step, same } = twins()
+    // Hidden from the start, the detail model is not walked at all; drawn parts are three's.
+    step(); same()
+    // Hidden, the detail model is left as it was while the vehicle drives on.
+    const before = Array.from(a.hull.matrixWorld.elements)
+    step(t => { t.root.position.set(12, 3, -4); t.root.rotation.y = 0.8 })
+    same()
+    expect(Array.from(a.hull.matrixWorld.elements)).toEqual(before)
+    // Its readers refresh it first, and get three's matrix: updateWorldMatrix, a forced walk.
+    a.hull.updateWorldMatrix(true, false)
+    expect(Array.from(a.hull.matrixWorld.elements)).toEqual(Array.from(b.hull.matrixWorld.elements))
+    step(t => { t.root.position.x += 5 })
+    a.root.updateMatrixWorld(true)
+    same(true)
+    // Shown again with the vehicle standing still since it was passed by: recomputed all the same.
+    step(t => { t.root.position.z += 2 })
+    step(t => { t.detail.visible = true }); same(true)
+    step(t => { t.detail.visible = false })
+    step(t => { t.root.position.y += 1 })
+    step(t => { t.detail.visible = true }); same(true)
+  })
+
+  it('walks a hidden part with a class of its own below it, as before', () => {
+    const { a, b, step, same } = twins()
+    // A part whose class runs its own updateMatrixWorld (which may do more than matrices).
+    let ran = 0
+    const own = new T.Group(), ownB = new T.Group()
+    own.updateMatrixWorld = function (force?: boolean) { ran++; T.Object3D.prototype.updateMatrixWorld.call(this, force) }
+    step(t => (t === a ? a : b).hull.add(t === a ? own : ownB))
+    step(); same(true)
+    const runs = ran
+    step(t => { t.root.position.x += 1 }); same(true)
+    expect(ran).toBeGreaterThan(runs)
   })
 })
