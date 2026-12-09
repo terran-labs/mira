@@ -57,6 +57,7 @@ import {
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastBloom } from './FastBloomNode'
+import { sunProbeCloudOpen } from './sunGlare'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { contactShadow, type ContactShadowNode } from './ContactShadowNode'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
@@ -2221,11 +2222,21 @@ export class PostChain {
       // u.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
       const skyDirection = (p: N) => u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
-      const cloudOpen = (p: N, direction: N) => {
+      const cloudAt = (p: N, direction: N) => {
         const cloud = float(0).toVar()
         if (volumeCover) {
           If(u.cloudActive.greaterThan(0), () => { cloud.assign(volumeCover.sample(p).level(float(0)).a) })
         } else if (skyCloud) cloud.assign(skyCloudField(direction, skyCloud).opacity)
+        return cloud
+      }
+      // The sun's disc as the glare and lens flare see it through cloud (issue 495, sunGlare.ts): by
+      // how covered it looks, on every path. Thin cloud veils a sun that still shows; only cloud that
+      // looks solid takes it away. The reworked shafts keep their continuous transmittance below.
+      const probeOpen = (p: N, direction: N) => cloudLook
+        ? sunProbeCloudOpen(cloudAt(p, direction), STRATA_THIN, STRATA_SOLID)
+        : sunProbeCloudOpen(cloudAt(p, direction), CLOUD_THIN, CLOUD_SOLID)
+      const cloudOpen = (p: N, direction: N) => {
+        const cloud = cloudAt(p, direction)
         // With the strata preview the thin mid and cirrus layers veil the sun without hiding
         // it (their opacity is capped, cloudStrata.ts THIN_LAYER_CAP): only the low deck's
         // body blocks it outright.
@@ -2287,7 +2298,7 @@ export class PostChain {
           const r = Math.sqrt((i + 0.5) / SUN_TAPS) * SUN_PROBE, a = i * 2.39996323
           sum.addAssign(hermite(depth.sample(u.sunUv.add(vec2(invAspect.mul(Math.cos(a) * r), Math.sin(a) * r))).level(float(0)).r, 0.99995, 20000))
         }
-        const seenVal = sum.mul(1 / SUN_TAPS).mul(cloudOpen(u.sunUv, skyDirection(u.sunUv)))
+        const seenVal: N = sum.mul(1 / SUN_TAPS).mul(probeOpen(u.sunUv, skyDirection(u.sunUv)) as N)
         const stepU = invAspect.mul(SUN_PROBE * 0.5)
         const stepV = float(SUN_PROBE * 0.5)
         const rawSun = min(max(
