@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { sharedTerrain } from './sharedTerrain'
-import { DROP_FALL, ROAD_CLEARANCE, findDrops, lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { DROP_FALL, ROAD_CLEARANCE, findDrops, lavaSurfaceAt, liquidFlowAt, riverSpeed, riverStripAt } from '../../src/world/terrain/lava'
+import { waterRiverLines } from '../../src/world/water/falls'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { FORD_DEPTH } from '../../src/world/terrain/roads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -139,5 +140,135 @@ describe('lava and vents', () => {
     expect(lavaSurfaceAt(d.lava, mid.x, mid.z, 0)).toBeCloseTo(mid.y, 3)
     // Open sea, far from the volcano: only the sea level applies.
     expect(lavaSurfaceAt(d.lava, 950, 950, 0)).toBe(0)
+  })
+
+  it('chunked river strip, unseated surface, and flow queries match naive linear scans bit-for-bit', () => {
+    const d = sharedTerrain(3, settings)
+    const s = new HeightSampler(d)
+    const lines = waterRiverLines(d, s, 0)!
+    expect(lines.length).toBeGreaterThan(0)
+
+    const refStretchDir = (pts: readonly { x: number; y: number; z: number }[], i: number, step: 1 | -1) => {
+      for (let k = i; k >= 0 && k + 1 < pts.length; k += step) {
+        const dx = pts[k + 1].x - pts[k].x, dz = pts[k + 1].z - pts[k].z
+        const l2 = dx * dx + dz * dz
+        if (l2 > 1e-18) { const inv = 1 / Math.sqrt(l2); return [dx * inv, dz * inv] as const }
+      }
+      return null
+    }
+    const refStripAt = (pts: readonly { x: number; y: number; z: number }[], half: number, x: number, z: number) => {
+      let best = half, y = -Infinity
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i], c = pts[i + 1]
+        const minX = a.x < c.x ? a.x : c.x, maxX = a.x > c.x ? a.x : c.x
+        if (x < minX - best || x > maxX + best) continue
+        const minZ = a.z < c.z ? a.z : c.z, maxZ = a.z > c.z ? a.z : c.z
+        if (z < minZ - best || z > maxZ + best) continue
+        const dx = c.x - a.x, dz = c.z - a.z, len2 = dx * dx + dz * dz
+        if (len2 < 1e-18) continue
+        const invLen = 1 / Math.sqrt(len2)
+        const ux = dx * invLen, uz = dz * invLen
+        const across = Math.abs((x - a.x) * -uz + (z - a.z) * ux)
+        if (across >= best) continue
+        let nax = ux, naz = uz
+        if (i > 0) {
+          const prev = refStretchDir(pts, i - 1, -1)
+          if (prev) {
+            const bx = prev[0] + ux, bz = prev[1] + uz, bl2 = bx * bx + bz * bz
+            if (bl2 > 1e-12) { const inv = 1 / Math.sqrt(bl2); nax = bx * inv; naz = bz * inv }
+          }
+        }
+        let ncx = ux, ncz = uz
+        const next = refStretchDir(pts, i + 1, 1)
+        if (next) {
+          const bx = ux + next[0], bz = uz + next[1], bl2 = bx * bx + bz * bz
+          if (bl2 > 1e-12) { const inv = 1 / Math.sqrt(bl2); ncx = bx * inv; ncz = bz * inv }
+        }
+        const s0 = (x - a.x) * nax + (z - a.z) * naz, s1 = (x - c.x) * ncx + (z - c.z) * ncz
+        if (s0 < -0.01 || s1 > 0.01) continue
+        const t = s0 - s1 > 1e-9 ? Math.min(1, Math.max(0, s0 / (s0 - s1))) : 0
+        best = across
+        y = a.y + (c.y - a.y) * t
+      }
+      return y
+    }
+    const refUnseatedAt = (x: number, z: number, fallback: number) => {
+      let y = fallback
+      const lake = d.lava.lake
+      if (lake && (x - lake.x) ** 2 + (z - lake.z) ** 2 < lake.radius ** 2 && lake.surface > y) y = lake.surface
+      for (const p of d.lava.pools) if ((x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2 && p.surface > y) y = p.surface
+      for (const r of d.lava.rivers) {
+        const w = r.width * 0.5, w2 = w * w
+        for (let i = 0; i + 1 < r.points.length; i++) {
+          const a = r.points[i], c = r.points[i + 1]
+          const dx = c.x - a.x, dz = c.z - a.z, len2 = dx * dx + dz * dz
+          let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          if ((a.x + dx * t - x) ** 2 + (a.z + dz * t - z) ** 2 < w2) {
+            const sy = a.y + (c.y - a.y) * t
+            if (sy > y) y = sy
+          }
+        }
+      }
+      return y
+    }
+    const refFlowAt = (x: number, z: number, maxSpeed: number) => {
+      let fx = 0, fz = 0, best = -Infinity
+      for (const r of d.lava.rivers) {
+        const w = r.width * 0.5, w2 = w * w
+        for (let i = 0; i + 1 < r.points.length; i++) {
+          const a = r.points[i], c = r.points[i + 1]
+          const dx = c.x - a.x, dz = c.z - a.z, len2 = dx * dx + dz * dz
+          if (len2 <= 0) continue
+          let t = ((x - a.x) * dx + (z - a.z) * dz) / len2
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          if ((a.x + dx * t - x) ** 2 + (a.z + dz * t - z) ** 2 >= w2) continue
+          const sy = a.y + (c.y - a.y) * t
+          if (sy <= best) continue
+          best = sy
+          const len = Math.sqrt(len2)
+          const speed = riverSpeed(Math.max(0, a.y - c.y) / len, maxSpeed)
+          fx = (dx / len) * speed; fz = (dz / len) * speed
+        }
+      }
+      if (best > -Infinity) {
+        const lake = d.lava.lake
+        if (lake && (x - lake.x) ** 2 + (z - lake.z) ** 2 < lake.radius ** 2 && lake.surface > best) { fx = 0; fz = 0 }
+        for (const p of d.lava.pools) if ((x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2 && p.surface > best) { fx = 0; fz = 0 }
+      }
+      return { x: fx, z: fz }
+    }
+
+    // Gather points right on river segments, joints, banks, plus random island points.
+    const samples: [number, number][] = []
+    for (let ri = 0; ri < lines.length; ri++) {
+      const pts = lines[ri]
+      const half = d.lava.rivers[ri].width * 0.5
+      for (let i = 0; i < pts.length; i += 7) {
+        const p = pts[i]
+        samples.push([p.x, p.z], [p.x + half * 0.6, p.z - half * 0.4], [p.x - half * 1.1, p.z + half * 0.8])
+      }
+    }
+    let seed = 918273645
+    const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296)
+    for (let i = 0; i < 400; i++) samples.push([(rand() - 0.5) * 1400, (rand() - 0.5) * 1400])
+
+    const flowOut = { x: 0, z: 0 }
+    let riverHits = 0
+    for (const [x, z] of samples) {
+      for (let ri = 0; ri < lines.length; ri++) {
+        const half = d.lava.rivers[ri].width * 0.5
+        const got = riverStripAt(lines[ri], half, x, z)
+        const ref = refStripAt(lines[ri], half, x, z)
+        if (got > -Infinity) riverHits++
+        expect(got).toBe(ref)
+      }
+      expect(lavaSurfaceAt(d.lava, x, z, -1e9)).toBe(refUnseatedAt(x, z, -1e9))
+      const flow = liquidFlowAt(d.lava, x, z, 12, flowOut)
+      const refFlow = refFlowAt(x, z, 12)
+      expect(flow.x).toBe(refFlow.x)
+      expect(flow.z).toBe(refFlow.z)
+    }
+    expect(riverHits).toBeGreaterThan(100)
   })
 })

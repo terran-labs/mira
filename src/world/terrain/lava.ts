@@ -791,27 +791,93 @@ function stretchDirection(pts: readonly RiverPoint[], i: number, step: 1 | -1): 
   return false
 }
 
-/**
- * A draped water river's surface at (x, z), the way its ribbon is drawn (surface.ts
- * buildRiverSurface): each stretch covers the strip between the cross-sections at its ends, which
- * at a joint halve the turn, out to `half` the river's width either side of its line, and the
- * height runs linearly between the two cross-sections. Where strips overlap on the inside of a
- * bend the stretch the point is nearest across wins. Square at both ends; -Infinity outside.
- */
-export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number, z: number): number {
-  let best = half, y = -Infinity
+const RIVER_TOP_CHUNK = 64
+const RIVER_SUB_CHUNK = 16
+
+interface RiverStripIndex {
+  readonly ptsLen: number
+  readonly segCount: number
+  readonly topBounds: Float64Array
+  readonly subBounds: Float64Array
+  readonly segs: Float64Array
+}
+
+interface RiverPointsIndex {
+  readonly ptsLen: number
+  readonly segCount: number
+  readonly topBounds: Float64Array
+  readonly subBounds: Float64Array
+  readonly segs: Float64Array
+}
+
+const riverStripCache = new WeakMap<readonly RiverPoint[], RiverStripIndex>()
+const riverPointsCache = new WeakMap<readonly RiverPoint[], RiverPointsIndex>()
+// 2-slot inline MRU cache ahead of WeakMap: worlds have 1-2 rivers, so hot queries skip WeakMap hashing.
+let lastStripPts0: readonly RiverPoint[] | null = null, lastStripIdx0: RiverStripIndex | null = null
+let lastStripPts1: readonly RiverPoint[] | null = null, lastStripIdx1: RiverStripIndex | null = null
+let lastPts0: readonly RiverPoint[] | null = null, lastPtsIdx0: RiverPointsIndex | null = null
+let lastPts1: readonly RiverPoint[] | null = null, lastPtsIdx1: RiverPointsIndex | null = null
+
+function buildChunkBounds(segs: Float64Array, segCount: number): { topBounds: Float64Array; subBounds: Float64Array } {
+  const subCount = Math.ceil(segCount / RIVER_SUB_CHUNK)
+  const topCount = Math.ceil(segCount / RIVER_TOP_CHUNK)
+  const subBounds = new Float64Array(subCount * 4)
+  const topBounds = new Float64Array(topCount * 4)
+  for (let sc = 0; sc < subCount; sc++) {
+    const start = sc * RIVER_SUB_CHUNK
+    const end = start + RIVER_SUB_CHUNK < segCount ? start + RIVER_SUB_CHUNK : segCount
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+    for (let s = start; s < end; s++) {
+      const o = s << 4
+      if (segs[o] < minX) minX = segs[o]
+      if (segs[o + 1] > maxX) maxX = segs[o + 1]
+      if (segs[o + 2] < minZ) minZ = segs[o + 2]
+      if (segs[o + 3] > maxZ) maxZ = segs[o + 3]
+    }
+    const bo = sc << 2
+    subBounds[bo] = minX
+    subBounds[bo + 1] = maxX
+    subBounds[bo + 2] = minZ
+    subBounds[bo + 3] = maxZ
+  }
+  for (let tc = 0; tc < topCount; tc++) {
+    const startSub = tc * (RIVER_TOP_CHUNK / RIVER_SUB_CHUNK)
+    const endSub = startSub + (RIVER_TOP_CHUNK / RIVER_SUB_CHUNK) < subCount ? startSub + (RIVER_TOP_CHUNK / RIVER_SUB_CHUNK) : subCount
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+    for (let sc = startSub; sc < endSub; sc++) {
+      const bo = sc << 2
+      if (subBounds[bo] < minX) minX = subBounds[bo]
+      if (subBounds[bo + 1] > maxX) maxX = subBounds[bo + 1]
+      if (subBounds[bo + 2] < minZ) minZ = subBounds[bo + 2]
+      if (subBounds[bo + 3] > maxZ) maxZ = subBounds[bo + 3]
+    }
+    const to = tc << 2
+    topBounds[to] = minX
+    topBounds[to + 1] = maxX
+    topBounds[to + 2] = minZ
+    topBounds[to + 3] = maxZ
+  }
+  return { topBounds, subBounds }
+}
+
+function compileRiverStrip(pts: readonly RiverPoint[]): RiverStripIndex {
+  if (pts === lastStripPts0 && lastStripIdx0!.ptsLen === pts.length) return lastStripIdx0!
+  if (pts === lastStripPts1 && lastStripIdx1!.ptsLen === pts.length) return lastStripIdx1!
+  const cached = riverStripCache.get(pts)
+  if (cached && cached.ptsLen === pts.length) {
+    lastStripPts1 = lastStripPts0; lastStripIdx1 = lastStripIdx0
+    lastStripPts0 = pts; lastStripIdx0 = cached
+    return cached
+  }
+  const maxSegs = Math.max(0, pts.length - 1)
+  const raw = new Float64Array(maxSegs * 16)
+  let segCount = 0
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i], c = pts[i + 1]
-    const minX = a.x < c.x ? a.x : c.x, maxX = a.x > c.x ? a.x : c.x
-    if (x < minX - best || x > maxX + best) continue
-    const minZ = a.z < c.z ? a.z : c.z, maxZ = a.z > c.z ? a.z : c.z
-    if (z < minZ - best || z > maxZ + best) continue
     const dx = c.x - a.x, dz = c.z - a.z, len2 = dx * dx + dz * dz
     if (len2 < 1e-18) continue
     const invLen = 1 / Math.sqrt(len2)
     const ux = dx * invLen, uz = dz * invLen
-    const across = Math.abs((x - a.x) * -uz + (z - a.z) * ux)
-    if (across >= best) continue
     let nax = ux, naz = uz
     if (i > 0 && stretchDirection(pts, i - 1, -1)) {
       const bx = stretch[0] + ux, bz = stretch[1] + uz, bl2 = bx * bx + bz * bz
@@ -822,12 +888,117 @@ export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number
       const bx = ux + stretch[0], bz = uz + stretch[1], bl2 = bx * bx + bz * bz
       if (bl2 > 1e-12) { const inv = 1 / Math.sqrt(bl2); ncx = bx * inv; ncz = bz * inv }
     }
-    // A centimetre of slack, for drawn vertices stored as 32 bit floats.
-    const s0 = (x - a.x) * nax + (z - a.z) * naz, s1 = (x - c.x) * ncx + (z - c.z) * ncz
-    if (s0 < -0.01 || s1 > 0.01) continue
-    const t = s0 - s1 > 1e-9 ? Math.min(1, Math.max(0, s0 / (s0 - s1))) : 0
-    best = across
-    y = a.y + (c.y - a.y) * t
+    const o = segCount++ << 4
+    raw[o] = a.x < c.x ? a.x : c.x
+    raw[o + 1] = a.x > c.x ? a.x : c.x
+    raw[o + 2] = a.z < c.z ? a.z : c.z
+    raw[o + 3] = a.z > c.z ? a.z : c.z
+    raw[o + 4] = a.x
+    raw[o + 5] = a.z
+    raw[o + 6] = a.y
+    raw[o + 7] = c.y - a.y
+    raw[o + 8] = c.x
+    raw[o + 9] = c.z
+    raw[o + 10] = ux
+    raw[o + 11] = uz
+    raw[o + 12] = nax
+    raw[o + 13] = naz
+    raw[o + 14] = ncx
+    raw[o + 15] = ncz
+  }
+  const segs = segCount === maxSegs ? raw : raw.slice(0, segCount * 16)
+  const { topBounds, subBounds } = buildChunkBounds(segs, segCount)
+  const index: RiverStripIndex = { ptsLen: pts.length, segCount, topBounds, subBounds, segs }
+  riverStripCache.set(pts, index)
+  lastStripPts1 = lastStripPts0; lastStripIdx1 = lastStripIdx0
+  lastStripPts0 = pts; lastStripIdx0 = index
+  return index
+}
+
+function compileRiverPoints(pts: readonly RiverPoint[]): RiverPointsIndex {
+  if (pts === lastPts0 && lastPtsIdx0!.ptsLen === pts.length) return lastPtsIdx0!
+  if (pts === lastPts1 && lastPtsIdx1!.ptsLen === pts.length) return lastPtsIdx1!
+  const cached = riverPointsCache.get(pts)
+  if (cached && cached.ptsLen === pts.length) {
+    lastPts1 = lastPts0; lastPtsIdx1 = lastPtsIdx0
+    lastPts0 = pts; lastPtsIdx0 = cached
+    return cached
+  }
+  const segCount = Math.max(0, pts.length - 1)
+  const segs = new Float64Array(segCount * 16)
+  for (let i = 0; i < segCount; i++) {
+    const a = pts[i], c = pts[i + 1]
+    const dx = c.x - a.x, dz = c.z - a.z, len2 = dx * dx + dz * dz
+    const len = len2 > 0 ? Math.sqrt(len2) : 0
+    const o = i << 4
+    segs[o] = a.x < c.x ? a.x : c.x
+    segs[o + 1] = a.x > c.x ? a.x : c.x
+    segs[o + 2] = a.z < c.z ? a.z : c.z
+    segs[o + 3] = a.z > c.z ? a.z : c.z
+    segs[o + 4] = a.x
+    segs[o + 5] = a.z
+    segs[o + 6] = a.y
+    segs[o + 7] = c.y - a.y
+    segs[o + 8] = dx
+    segs[o + 9] = dz
+    segs[o + 10] = len2
+    segs[o + 11] = len
+    segs[o + 12] = len > 0 ? dx / len : 0
+    segs[o + 13] = len > 0 ? dz / len : 0
+    segs[o + 14] = len > 0 ? Math.max(0, a.y - c.y) / len : 0
+    segs[o + 15] = 0
+  }
+  const { topBounds, subBounds } = buildChunkBounds(segs, segCount)
+  const index: RiverPointsIndex = { ptsLen: pts.length, segCount, topBounds, subBounds, segs }
+  riverPointsCache.set(pts, index)
+  lastPts1 = lastPts0; lastPtsIdx1 = lastPtsIdx0
+  lastPts0 = pts; lastPtsIdx0 = index
+  return index
+}
+
+/**
+ * A draped water river's surface at (x, z), the way its ribbon is drawn (surface.ts
+ * buildRiverSurface): each stretch covers the strip between the cross-sections at its ends, which
+ * at a joint halve the turn, out to `half` the river's width either side of its line, and the
+ * height runs linearly between the two cross-sections. Where strips overlap on the inside of a
+ * bend the stretch the point is nearest across wins. Square at both ends; -Infinity outside.
+ */
+export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number, z: number): number {
+  const index = compileRiverStrip(pts)
+  const segCount = index.segCount
+  if (segCount === 0) return -Infinity
+  const topBounds = index.topBounds
+  const subBounds = index.subBounds
+  const segs = index.segs
+  const subCount = subBounds.length >> 2
+  const topCount = topBounds.length >> 2
+  let best = half, y = -Infinity
+  for (let tc = 0; tc < topCount; tc++) {
+    const to = tc << 2
+    if (x < topBounds[to] - best || x > topBounds[to + 1] + best || z < topBounds[to + 2] - best || z > topBounds[to + 3] + best) continue
+    const subStart = tc << 2
+    const subEnd = subStart + 4 < subCount ? subStart + 4 : subCount
+    for (let sc = subStart; sc < subEnd; sc++) {
+      const bo = sc << 2
+      if (x < subBounds[bo] - best || x > subBounds[bo + 1] + best || z < subBounds[bo + 2] - best || z > subBounds[bo + 3] + best) continue
+      const sStart = sc << 4
+      const sEnd = sStart + RIVER_SUB_CHUNK < segCount ? sStart + RIVER_SUB_CHUNK : segCount
+      for (let s = sStart; s < sEnd; s++) {
+        const o = s << 4
+        if (x < segs[o] - best || x > segs[o + 1] + best || z < segs[o + 2] - best || z > segs[o + 3] + best) continue
+        const ax = segs[o + 4], az = segs[o + 5]
+        const across = Math.abs((x - ax) * -segs[o + 11] + (z - az) * segs[o + 10])
+        if (across >= best) continue
+        // A centimetre of slack, for drawn vertices stored as 32 bit floats.
+        const s0 = (x - ax) * segs[o + 12] + (z - az) * segs[o + 13]
+        if (s0 < -0.01) continue
+        const s1 = (x - segs[o + 8]) * segs[o + 14] + (z - segs[o + 9]) * segs[o + 15]
+        if (s1 > 0.01) continue
+        const t = s0 - s1 > 1e-9 ? Math.min(1, Math.max(0, s0 / (s0 - s1))) : 0
+        best = across
+        y = segs[o + 6] + segs[o + 7] * t
+      }
+    }
   }
   return y
 }
@@ -853,11 +1024,11 @@ export function lavaSurfaceAt(
 ): number {
   let y = fallback
   const lake = lava.lake
-  if (lake && sq(x - lake.x) + sq(z - lake.z) < sq(lake.radius) && lake.surface > y) y = lake.surface
+  if (lake && lake.surface > y && sq(x - lake.x) + sq(z - lake.z) < sq(lake.radius)) y = lake.surface
   const pools = lava.pools
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i]
-    if (sq(x - p.x) + sq(z - p.z) < sq(p.radius) && p.surface > y) y = p.surface
+    if (p.surface > y && sq(x - p.x) + sq(z - p.z) < sq(p.radius)) y = p.surface
   }
   const lavaRivers = lava.rivers
   for (let ri = 0; ri < lavaRivers.length; ri++) {
@@ -872,19 +1043,36 @@ export function lavaSurfaceAt(
       if (sy > y) y = sy
       continue
     }
-    const pts = r.points
+    const index = compileRiverPoints(r.points)
+    const segCount = index.segCount
+    if (segCount === 0) continue
+    const topBounds = index.topBounds
+    const subBounds = index.subBounds
+    const segs = index.segs
+    const subCount = subBounds.length >> 2
+    const topCount = topBounds.length >> 2
     const w2 = w * w
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i]
-      const c = pts[i + 1]
-      const dx = c.x - a.x
-      const dz = c.z - a.z
-      const len2 = dx * dx + dz * dz
-      let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
-      t = t < 0 ? 0 : t > 1 ? 1 : t
-      if (sq(a.x + dx * t - x) + sq(a.z + dz * t - z) < w2) {
-        const sy = a.y + (c.y - a.y) * t
-        if (sy > y) y = sy
+    for (let tc = 0; tc < topCount; tc++) {
+      const to = tc << 2
+      if (x < topBounds[to] - w || x > topBounds[to + 1] + w || z < topBounds[to + 2] - w || z > topBounds[to + 3] + w) continue
+      const subStart = tc << 2
+      const subEnd = subStart + 4 < subCount ? subStart + 4 : subCount
+      for (let sc = subStart; sc < subEnd; sc++) {
+        const bo = sc << 2
+        if (x < subBounds[bo] - w || x > subBounds[bo + 1] + w || z < subBounds[bo + 2] - w || z > subBounds[bo + 3] + w) continue
+        const sStart = sc << 4
+        const sEnd = sStart + RIVER_SUB_CHUNK < segCount ? sStart + RIVER_SUB_CHUNK : segCount
+        for (let s = sStart; s < sEnd; s++) {
+          const o = s << 4
+          if (x < segs[o] - w || x > segs[o + 1] + w || z < segs[o + 2] - w || z > segs[o + 3] + w) continue
+          const ax = segs[o + 4], az = segs[o + 5], dx = segs[o + 8], dz = segs[o + 9], len2 = segs[o + 10]
+          let t = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          if (sq(ax + dx * t - x) + sq(az + dz * t - z) < w2) {
+            const sy = segs[o + 6] + segs[o + 7] * t
+            if (sy > y) y = sy
+          }
+        }
       }
     }
   }
@@ -921,35 +1109,59 @@ export function liquidFlowAt(
   out.x = 0
   out.z = 0
   let best = -Infinity
-  for (const r of lava.rivers) {
+  const lavaRivers = lava.rivers
+  for (let ri = 0; ri < lavaRivers.length; ri++) {
+    const r = lavaRivers[ri]
     const b = r.bounds
-    const w = r.width / 2
+    const w = r.width * 0.5
     if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
-    const pts = r.points
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i]
-      const c = pts[i + 1]
-      const dx = c.x - a.x
-      const dz = c.z - a.z
-      const len2 = dx * dx + dz * dz
-      if (len2 <= 0) continue
-      let t = ((x - a.x) * dx + (z - a.z) * dz) / len2
-      t = t < 0 ? 0 : t > 1 ? 1 : t
-      if (sq(a.x + dx * t - x) + sq(a.z + dz * t - z) >= w * w) continue
-      const sy = a.y + (c.y - a.y) * t
-      if (sy <= best) continue
-      best = sy
-      const len = Math.sqrt(len2)
-      const speed = riverSpeed(Math.max(0, a.y - c.y) / len, maxSpeed)
-      out.x = (dx / len) * speed
-      out.z = (dz / len) * speed
+    const index = compileRiverPoints(r.points)
+    const segCount = index.segCount
+    if (segCount === 0) continue
+    const topBounds = index.topBounds
+    const subBounds = index.subBounds
+    const segs = index.segs
+    const subCount = subBounds.length >> 2
+    const topCount = topBounds.length >> 2
+    const w2 = w * w
+    for (let tc = 0; tc < topCount; tc++) {
+      const to = tc << 2
+      if (x < topBounds[to] - w || x > topBounds[to + 1] + w || z < topBounds[to + 2] - w || z > topBounds[to + 3] + w) continue
+      const subStart = tc << 2
+      const subEnd = subStart + 4 < subCount ? subStart + 4 : subCount
+      for (let sc = subStart; sc < subEnd; sc++) {
+        const bo = sc << 2
+        if (x < subBounds[bo] - w || x > subBounds[bo + 1] + w || z < subBounds[bo + 2] - w || z > subBounds[bo + 3] + w) continue
+        const sStart = sc << 4
+        const sEnd = sStart + RIVER_SUB_CHUNK < segCount ? sStart + RIVER_SUB_CHUNK : segCount
+        for (let s = sStart; s < sEnd; s++) {
+          const o = s << 4
+          if (x < segs[o] - w || x > segs[o + 1] + w || z < segs[o + 2] - w || z > segs[o + 3] + w) continue
+          const len2 = segs[o + 10]
+          if (len2 <= 0) continue
+          const ax = segs[o + 4], az = segs[o + 5], dx = segs[o + 8], dz = segs[o + 9]
+          let t = ((x - ax) * dx + (z - az) * dz) / len2
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          if (sq(ax + dx * t - x) + sq(az + dz * t - z) >= w2) continue
+          const sy = segs[o + 6] + segs[o + 7] * t
+          if (sy <= best) continue
+          best = sy
+          const speed = riverSpeed(segs[o + 14], maxSpeed)
+          out.x = segs[o + 12] * speed
+          out.z = segs[o + 13] * speed
+        }
+      }
     }
   }
   // Lake and pools are still: a higher still surface there overrides the river.
   if (best > -Infinity) {
     const lake = lava.lake
-    if (lake && sq(x - lake.x) + sq(z - lake.z) < sq(lake.radius) && lake.surface > best) { out.x = 0; out.z = 0 }
-    for (const p of lava.pools) if (sq(x - p.x) + sq(z - p.z) < sq(p.radius) && p.surface > best) { out.x = 0; out.z = 0 }
+    if (lake && lake.surface > best && sq(x - lake.x) + sq(z - lake.z) < sq(lake.radius)) { out.x = 0; out.z = 0 }
+    const pools = lava.pools
+    for (let i = 0; i < pools.length; i++) {
+      const p = pools[i]
+      if (p.surface > best && sq(x - p.x) + sq(z - p.z) < sq(p.radius)) { out.x = 0; out.z = 0 }
+    }
   }
   return out
 }
