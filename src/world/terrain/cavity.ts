@@ -42,8 +42,8 @@ export interface CavityField {
   cavity: Float32Array
 }
 
-/** The mean of `src` over a square of side 2 r + 1 round each cell of an n by n grid that wraps, into `out`. `tmp` is scratch. */
-function boxMean(src: Float32Array, n: number, r: number, tmp: Float32Array, out: Float32Array): void {
+/** The mean of `src` over a square of side 2 r + 1 round each cell of an n by n grid that wraps, into `out`. `tmp` and `colSum` are scratch. */
+function boxMean(src: Float32Array, n: number, r: number, tmp: Float32Array, out: Float32Array, colSum: Float64Array): void {
   const span = 2 * r + 1, inv = 1 / span
   for (let z = 0; z < n; z++) {
     const row = z * n
@@ -57,15 +57,22 @@ function boxMean(src: Float32Array, n: number, r: number, tmp: Float32Array, out
       sum += src[row + add] - src[row + drop]
     }
   }
-  for (let x = 0; x < n; x++) {
-    let sum = 0
-    for (let k = -r; k <= r; k++) sum += tmp[(((k % n) + n) % n) * n + x]
-    for (let z = 0; z < n; z++) {
-      out[z * n + x] = sum * inv
-      let add = z + r + 1, drop = z - r
-      if (add >= n) add -= n
-      if (drop < 0) drop += n
-      sum += tmp[add * n + x] - tmp[drop * n + x]
+  // Row-major vertical sliding window: L1-contiguous memory walks with bit-identical Float64 column sums.
+  colSum.fill(0)
+  for (let k = -r; k <= r; k++) {
+    const row = (((k % n) + n) % n) * n
+    for (let x = 0; x < n; x++) colSum[x] += tmp[row + x]
+  }
+  for (let z = 0; z < n; z++) {
+    const outRow = z * n
+    let add = z + r + 1, drop = z - r
+    if (add >= n) add -= n
+    if (drop < 0) drop += n
+    const addRow = add * n, dropRow = drop * n
+    for (let x = 0; x < n; x++) {
+      const sum = colSum[x]
+      out[outRow + x] = sum * inv
+      colSum[x] = sum + (tmp[addRow + x] - tmp[dropRow + x])
     }
   }
 }
@@ -73,7 +80,7 @@ function boxMean(src: Float32Array, n: number, r: number, tmp: Float32Array, out
 /** Bake the occlusion and the signed cavity of a terrain's heights. 9 ms for the default 512 by 512 island on an M2 Max at a load of 12 (best of five, 8 December 2026). */
 export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
   const row = data.resolution, n = row - 1, count = n * n
-  const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count)
+  const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count), colSum = new Float64Array(n)
   const ao = new Float32Array(count), cavity = new Float32Array(count)
   for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { const v = data.heights[z * row + x]; h[z * n + x] = Number.isFinite(v) ? v : 0 }
   const occluded = new Float32Array(count)
@@ -82,7 +89,7 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
   for (const [r, share] of CAVITY_RADII) {
     const radius = Math.min(r, (n - 1) >> 1)
     if (radius < 1) continue
-    boxMean(h, n, radius, tmp, mean)
+    boxMean(h, n, radius, tmp, mean, colSum)
     const perSlope = 1 / (radius * data.cell), sign = r <= 5 ? share / fine : 0
     for (let i = 0; i < count; i++) {
       // How steeply the ground round this cell rises above it, on average: above 0 in a hollow.

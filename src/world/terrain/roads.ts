@@ -375,30 +375,95 @@ function approachRoads(data: TerrainData, s: HeightSampler, foot: Road): Road[] 
   return roads
 }
 
+const ROAD_BOX_CHUNK = 16
+
 interface RoadBox {
   road: Road
   minX: number
   maxX: number
   minZ: number
   maxZ: number
+  segCount: number
+  chunks: Float64Array
+  segs: Float64Array
 }
 
 function makeRoadBox(road: Road): RoadBox {
+  const pts = road.points
+  const ptsLen = pts.length
+  const segCount = Math.max(0, road.closed ? ptsLen : ptsLen - 1)
+  const segs = new Float64Array(segCount * 8)
+  const chunkCount = Math.ceil(segCount / ROAD_BOX_CHUNK)
+  const chunks = new Float64Array(chunkCount * 4)
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
-  for (const p of road.points) {
-    if (p.x < minX) minX = p.x
-    if (p.x > maxX) maxX = p.x
-    if (p.z < minZ) minZ = p.z
-    if (p.z > maxZ) maxZ = p.z
+  for (let s = 0; s < segCount; s++) {
+    const a = pts[s]
+    const b = pts[s + 1 < ptsLen ? s + 1 : 0]
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z
+    const sMinX = ax < bx ? ax : bx, sMaxX = ax > bx ? ax : bx
+    const sMinZ = az < bz ? az : bz, sMaxZ = az > bz ? az : bz
+    if (sMinX < minX) minX = sMinX
+    if (sMaxX > maxX) maxX = sMaxX
+    if (sMinZ < minZ) minZ = sMinZ
+    if (sMaxZ > maxZ) maxZ = sMaxZ
+    const o = s << 3
+    segs[o] = sMinX
+    segs[o + 1] = sMaxX
+    segs[o + 2] = sMinZ
+    segs[o + 3] = sMaxZ
+    segs[o + 4] = ax
+    segs[o + 5] = az
+    segs[o + 6] = bx - ax
+    segs[o + 7] = bz - az
   }
-  return { road, minX, maxX, minZ, maxZ }
+  for (let c = 0; c < chunkCount; c++) {
+    const start = c * ROAD_BOX_CHUNK
+    const end = start + ROAD_BOX_CHUNK < segCount ? start + ROAD_BOX_CHUNK : segCount
+    let cMinX = Infinity, cMaxX = -Infinity, cMinZ = Infinity, cMaxZ = -Infinity
+    for (let s = start; s < end; s++) {
+      const o = s << 3
+      if (segs[o] < cMinX) cMinX = segs[o]
+      if (segs[o + 1] > cMaxX) cMaxX = segs[o + 1]
+      if (segs[o + 2] < cMinZ) cMinZ = segs[o + 2]
+      if (segs[o + 3] > cMaxZ) cMaxZ = segs[o + 3]
+    }
+    const co = c << 2
+    chunks[co] = cMinX
+    chunks[co + 1] = cMaxX
+    chunks[co + 2] = cMinZ
+    chunks[co + 3] = cMaxZ
+  }
+  return { road, minX, maxX, minZ, maxZ, segCount, chunks, segs }
 }
 
 function pointNearBoxes(boxes: readonly RoadBox[], x: number, z: number, dist: number, ignoreA?: Road, ignoreB?: Road): boolean {
-  for (const b of boxes) {
+  if (!(dist > 0)) return false
+  const pad = dist + 1e-6
+  const r2 = dist * dist * (1 + 1e-12)
+  for (let bi = 0; bi < boxes.length; bi++) {
+    const b = boxes[bi]
     if (b.road === ignoreA || b.road === ignoreB) continue
     if (x < b.minX - dist || x > b.maxX + dist || z < b.minZ - dist || z > b.maxZ + dist) continue
-    if (withinPolyline(b.road.points, b.road.closed, x, z, dist)) return true
+    const chunks = b.chunks, segs = b.segs, segCount = b.segCount
+    const chunkCount = chunks.length >> 2
+    for (let c = 0; c < chunkCount; c++) {
+      const co = c << 2
+      if (x < chunks[co] - pad || x > chunks[co + 1] + pad || z < chunks[co + 2] - pad || z > chunks[co + 3] + pad) continue
+      const start = c << 4
+      const end = start + ROAD_BOX_CHUNK < segCount ? start + ROAD_BOX_CHUNK : segCount
+      for (let s = start; s < end; s++) {
+        const o = s << 3
+        if (x < segs[o] - pad || x > segs[o + 1] + pad || z < segs[o + 2] - pad || z > segs[o + 3] + pad) continue
+        const ax = segs[o + 4], az = segs[o + 5], dx = segs[o + 6], dz = segs[o + 7]
+        const len2 = dx * dx + dz * dz
+        let t = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : 0
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const px = ax + dx * t - x
+        const pz = az + dz * t - z
+        const d2 = px * px + pz * pz
+        if (d2 <= r2 && Math.sqrt(d2) < dist) return true
+      }
+    }
   }
   return false
 }

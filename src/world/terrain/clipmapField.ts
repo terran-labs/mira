@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
+import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
@@ -24,12 +25,35 @@ export function packClipmap(data: TerrainData, cavity = false): Float32Array {
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
   const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
+  // Pre-mark only grid cells inside each cavern/cave bounding circle instead of calling nearWeldedRock 262k times.
+  let weldedMask: Uint8Array | null = null
+  if (data.settings?.caves && ((data.caverns && data.caverns.length > 0) || (data.caves && data.caves.length > 0))) {
+    weldedMask = new Uint8Array(n * n)
+    const invCell = 1 / cell
+    const stampBox = (cx: number, cz: number, reach: number) => {
+      const ix0 = Math.floor((cx - reach + halfSize) * invCell)
+      const ix1 = Math.ceil((cx + reach + halfSize) * invCell)
+      const iz0 = Math.floor((cz - reach + halfSize) * invCell)
+      const iz1 = Math.ceil((cz + reach + halfSize) * invCell)
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const z = ((iz % n) + n) % n
+        const wz = z * cell - halfSize
+        const zRow = z * n
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const x = ((ix % n) + n) % n
+          const idx = zRow + x
+          if (!weldedMask![idx] && nearWeldedRock(data, x * cell - halfSize, wz)) weldedMask![idx] = 1
+        }
+      }
+    }
+    for (const c of data.caverns ?? []) stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell)
+    for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
+  }
   for (let z = 0; z < n; z++) {
     const zRow = z * row
     const zmRow = (z === 0 ? n - 1 : z - 1) * row
     const zpRow = (z === n - 1 ? 0 : z + 1) * row
     const zN = z * n
-    const wz = z * cell - halfSize
     for (let x = 0; x < n; x++) {
       const i = zRow + x, k = 4 * (zN + x)
       rgba[k] = heights[i]
@@ -41,7 +65,7 @@ export function packClipmap(data: TerrainData, cavity = false): Float32Array {
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = roadDist[i] > 20 && !nearWeldedRock(data, x * cell - halfSize, wz)
+      const smooth = roadDist[i] > 20 && (!weldedMask || weldedMask[zN + x] === 0)
       rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + NORMAL_RANGE * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
       if (!smooth) {
         for (let j = -1; j <= 1; j++) {
