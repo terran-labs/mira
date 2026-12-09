@@ -719,3 +719,34 @@ export function screenMedium(at: N, projInv: N, camWorld: N, wholeLens: N = lens
     return out
   })()
 }
+
+/**
+ * Shared post-pass evaluator for both `screenMedium` and `screenSurfacePx` at screen UV `at`.
+ * Returns `vec2(under, surfacePx)` guarded by `postNear > 0.5`; call once at top-level of a
+ * post-pass `Fn` and pass the `.toVar()` result into `postWaterMedium(state, wholeLens)` and
+ * `state.y` so all stages share one near-plane ray and `heightAbove` lookup.
+ */
+export function evalPostWaterSurface(at: N, projInv: N, camWorld: N): N {
+  return Fn(() => {
+    const out = vec2(0, FAR_PX).toVar()
+    If(postNear.greaterThan(0.5), () => {
+      const v = getViewPosition(at, float(0.5), projInv).toVar()
+      const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
+      const p = camWorld.mul(vec4(atNear, 1)).xyz.toVar()
+      If(p.y.lessThan(bandMin), () => {
+        out.x.assign(1)
+      }).Else(() => {
+        If(p.y.lessThan(bandMax), () => {
+          const h = heightAbove(p).toVar()
+          out.x.assign(float(1).sub(smoothstep(0, 1, h.mul(lensInvFeather2).add(0.5))))
+          out.y.assign(h.mul(lensInvPixel))
+        })
+      })
+    })
+    return out
+  })()
+}
+
+export function postWaterMedium(state: N, wholeLens: N = lensBlend): N {
+  return select(postNear.greaterThan(0.5), state.x.mul(max(float(wholeLens), belowLine)), float(wholeLens))
+}

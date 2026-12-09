@@ -80,7 +80,7 @@ import { cloudShade } from '../../world/weather/cloudShadow'
 import { FroxelFogNode } from './froxelFog'
 import { hasFreshFroxelLamps, setFroxelLampsActive, setFroxelVolumeEnabled } from './froxelLamps'
 import { froxelGrid } from './froxelGrid'
-import { REFERENCE_HEIGHT, lensCoverNow, meniscusProfile, screenMedium, screenSurfacePx, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
+import { REFERENCE_HEIGHT, evalPostWaterSurface, lensCoverNow, meniscusProfile, postWaterMedium, screenMedium, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
 import type { TerrainShade } from '../../world/weather/terrainShade'
 import type { FogBanksInput, FogLayers } from '../../world/weather/fog'
@@ -1567,9 +1567,10 @@ export class PostChain {
       })
     }
 
+    const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
     const cloudPasses: Built['cloudPasses'] = []
     let cloudHistory: CloudTemporal | undefined
-    let inlineCloud: { volume: N; visibility: N } | null = null
+    let inlineCloud: { volume: N } | null = null
     if (cloudsOn) {
       const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal })
       // The strata preview averages the march's per-pixel offsets over neighbours, at the
@@ -1593,15 +1594,10 @@ export class PostChain {
         }
       }
       cloudCover = volume
-      // Capture the scene camera, not the fullscreen pass camera used by the composite.
-      // Surface crossings update only uniforms and preserve the pipeline graph. At a surface the
-      // clouds stop per pixel at the waterline (drawnSurface.ts screenMedium).
-      const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
-      const visibility = float(1).sub(screenMedium(uv(), u.projInv, u.camWorld, wholeLens))
       // Always fold cloud compositing into the final pass to eliminate a full-res rgba16float target.
       // Terrain and vehicles still receive motion blur and RCAS before high-altitude clouds layer on top.
       disposables.push(volume)
-      inlineCloud = { volume, visibility }
+      inlineCloud = { volume }
     }
 
     // The scene colour as the eye sees it this frame: heat shimmer bends where it reads from,
@@ -1633,7 +1629,7 @@ export class PostChain {
       const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax }) : color.sample(p).rgb).toVar()
       return c
     })
-    let hdr: N = composeOn ? base() : color.rgb
+    const hdrStages: Array<(inHdr: N, pw: N) => N> = []
     if (aaMode === 2) {
       // Single-pass FXAA-lite edge smoothing (MSAA off, zero extra render target).
       const edgeAA = Fn(([cM]: [N]) => {
@@ -1664,7 +1660,7 @@ export class PostChain {
         })
         return out
       })
-      hdr = edgeAA(hdr)
+      hdrStages.push((inHdr) => edgeAA(inHdr))
     }
     if (sharpenOn) {
       // Inline 5-tap Contrast-Adaptive Sharpening (RCAS, zero extra render pass).
@@ -1690,59 +1686,85 @@ export class PostChain {
         })
         return out
       })
-      hdr = rcas(hdr)
+      hdrStages.push((inHdr) => rcas(inHdr))
     }
-    const cloudBanks = (this.sun as SunSource).fogLayers
-    if (inlineCloud) {
-      const compositeCloud = Fn(([inHdr]: [N]) => {
-        const result = vec3(inHdr).toVar()
-        const vis = inlineCloud.visibility.toVar()
+    // Composite inline clouds and distant fog banks across the sky (unifiedFog.ts, issue 389).
+    // When both are active, share one depth read, one view ray, one waterline visibility, and
+    // one skyBankFactor expansion instead of duplicating the fog-bank shader in two passes.
+    const skyBanks = (this.sun as SunSource).fogLayers
+    if (inlineCloud && skyBanks?.openBank) {
+      const compositeCloudAndSkyBanks = Fn(([inHdr, pw]: [N, N]) => {
+        const out = vec3(inHdr).toVar()
+        const vis = float(1).sub(postWaterMedium(pw, wholeLens)).toVar()
+        const cloud = vec4(0).toVar()
         // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
           const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv).toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }) : deck
-          const cloud = layers.mul(vis).toVar()
-          // A cloud in front of a ridge has the land's depth, so the sky fog pass below misses it.
-          // Apply the same bank to the cloud's share before compositing it over the land.
-          if (cloudBanks?.openBank) {
-            const weights = cloudBanks.openBank.input.weights
-            If(cloud.a.greaterThan(0.003).and(unifiedFogOn.greaterThan(0.5)).and(weights.x.add(weights.y).greaterThan(0)), () => {
-              const p = uv().toVar()
-              If(depth.sample(p).level(float(0)).r.lessThan(0.99995), () => {
-                const direction = u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz.toVar()
-                const share = skyBankFactor(cloudBanks, u.camPos, direction)!.toVar()
-                If(share.greaterThan(0.0005), () => { cloud.assign(vec4(mix(cloud.rgb, cloudBanks.bankColor.mul(cloud.a), share), cloud.a)) })
+          cloud.assign(layers.mul(vis))
+        })
+        const bankShare = float(0).toVar()
+        const weights = skyBanks.openBank!.input.weights
+        If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
+          const p = uv().toVar()
+          const d0 = depth.sample(p).level(float(0)).r.toVar()
+          const cloudNeed = cloud.a.greaterThan(0.003).and(d0.lessThan(0.99995)).toVar()
+          const far = float(d0).toVar()
+          const edge = float(1).toVar()
+          // The four neighbour reads are left out of a graph without effects (tier 'base': Low, and a shed).
+          if (tier !== 'base') If(far.lessThan(0.99995), () => {
+            edge.assign(0.5)
+            const t = u.invScreenSize
+            far.assign(max(
+              max(depth.sample(p.add(vec2(t.x, 0))).level(float(0)).r, depth.sample(p.sub(vec2(t.x, 0))).level(float(0)).r),
+              max(depth.sample(p.add(vec2(0, t.y))).level(float(0)).r, depth.sample(p.sub(vec2(0, t.y))).level(float(0)).r),
+            ))
+          })
+          const skyNeed = far.greaterThanEqual(0.99995).toVar()
+          If(cloudNeed.or(skyNeed), () => {
+            const direction = u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz.toVar()
+            const skyOpen = skyNeed.and(seaShieldOpen(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), direction.y).greaterThan(0.5)).toVar()
+            If(cloudNeed.or(skyOpen), () => {
+              const share = skyBankFactor(skyBanks, u.camPos, direction)!.toVar()
+              If(cloudNeed.and(share.greaterThan(0.0005)), () => {
+                cloud.assign(vec4(mix(cloud.rgb, skyBanks.bankColor.mul(cloud.a), share), cloud.a))
+              })
+              If(skyOpen, () => {
+                bankShare.assign(share.mul(edge).mul(vis))
               })
             })
-          }
+          })
+        })
+        If(cloud.a.greaterThan(0).or(cloud.r.add(cloud.g).add(cloud.b).greaterThan(0)), () => {
+          out.assign(out.mul(float(1).sub(cloud.a)).add(cloud.rgb))
+        })
+        If(bankShare.greaterThan(0.0005), () => {
+          out.assign(mix(out, skyBanks.bankColor, bankShare))
+        })
+        return out
+      })
+      hdrStages.push((inHdr, pw) => compositeCloudAndSkyBanks(inHdr, pw))
+    } else if (inlineCloud) {
+      const compositeCloud = Fn(([inHdr, pw]: [N, N]) => {
+        const result = vec3(inHdr).toVar()
+        const vis = float(1).sub(postWaterMedium(pw, wholeLens)).toVar()
+        If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
+          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv).toVar()
+          const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }) : deck
+          const cloud = layers.mul(vis).toVar()
           result.assign(result.mul(float(1).sub(cloud.a)).add(cloud.rgb))
         })
         return result
       })
-      hdr = compositeCloud(hdr)
-    }
-    // One fog for land, sea and sky (issue 389): the sky's pixels take the fog banks the land's
-    // materials draw, by the same sums. Over the clouds, which stand behind the mist, and under
-    // the volumetric fog, which lies in it. A sky pixel is at the far plane with no sea in the way.
-    const skyBanks = (this.sun as SunSource).fogLayers
-    if (skyBanks?.openBank) {
-      const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
-      const bankOnSky = Fn(([inHdr]: [N]) => {
+      hdrStages.push((inHdr, pw) => compositeCloud(inHdr, pw))
+    } else if (skyBanks?.openBank) {
+      const bankOnSky = Fn(([inHdr, pw]: [N, N]) => {
         const out = vec3(inHdr).toVar()
-        // Two uniform tests before the depth read: nothing is fetched with the switch off or no banks out.
         const weights = skyBanks.openBank!.input.weights
         If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
           const p = uv().toVar()
-          // A pixel on a ridge's edge is part land and part sky, and its depth is the land's: left out, the
-          // sky's share of it kept the clear sky's colour, a dark line along every silhouette against the
-          // mist (Alpine at night). So a pixel beside the sky counts as sky. The land in it is in the same
-          // mist already, so the little extra on it does not show.
           const far = depth.sample(p).level(float(0)).r.toVar()
-          // Half the sky's share on such an edge pixel: all of it drew a pale rim where none drew a dark one.
           const edge = float(1).toVar()
-          // The four neighbour reads are left out of a graph without effects (tier 'base': Low, and a shed):
-          // five full-resolution depth reads a pixel where the budget is tightest (issue 445). A silhouette
-          // against mist keeps its one-pixel line there.
           if (tier !== 'base') If(far.lessThan(0.99995), () => {
             edge.assign(0.5)
             const t = u.invScreenSize
@@ -1753,18 +1775,15 @@ export class PostChain {
           })
           If(far.greaterThanEqual(0.99995), () => {
             const direction = u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz.toVar()
-            // The sea's edge is tested from a little higher than the camera stands, which lowers it by two or
-            // three pixels: on the drawn sea's own horizon the shield stood a pixel or two over the water, and
-            // the sky in that sliver went without its mist, a dark line along a pale horizon (Mire at night).
             If(seaShieldOpen(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), direction.y).greaterThan(0.5), () => {
-              const share = skyBankFactor(skyBanks, u.camPos, direction)!.mul(edge).mul(float(1).sub(screenMedium(p, u.projInv, u.camWorld, wholeLens))).toVar()
+              const share = skyBankFactor(skyBanks, u.camPos, direction)!.mul(edge).mul(float(1).sub(postWaterMedium(pw, wholeLens))).toVar()
               If(share.greaterThan(0.0005), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
             })
           })
         })
         return out
       })
-      hdr = bankOnSky(hdr)
+      hdrStages.push((inHdr, pw) => bankOnSky(inHdr, pw))
     }
     if (fogSteps > 0) {
       // Volumetric fog lies in front of the clouds, so it goes over them. The march is filtered
@@ -1782,17 +1801,16 @@ export class PostChain {
       fogMarchedRef = marched; fogAveragedRef = averaged; fogVolumeRef = volume
       // At a surface the fog stops per pixel at the waterline, as the clouds do.
       // Uniform-guard against u.fog <= 0.001 so sleeping fog passes are never read stale and skip screenMedium + 5 depth taps.
-      const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
-      const compositeMist = Fn(([inHdr]: [N]) => {
+      const compositeMist = Fn(([inHdr, pw]: [N, N]) => {
         const out = vec3(inHdr).toVar()
         If(u.fog.greaterThan(0.001), () => {
-          const visibility = float(1).sub(screenMedium(uv(), u.projInv, u.camWorld, wholeLens))
+          const visibility = float(1).sub(postWaterMedium(pw, wholeLens))
           const mist = sampleCompositeFog(volume, depth, u.projInv, visibility).toVar()
           out.assign(inHdr.mul(float(1).sub(mist.a)).add(mist.rgb))
         })
         return out
       })
-      hdr = compositeMist(hdr)
+      hdrStages.push((inHdr, pw) => compositeMist(inHdr, pw))
     }
 
     const froxels = froxelSlices > 0 ? froxelGrid(froxelSlices) : null
@@ -1807,14 +1825,13 @@ export class PostChain {
     if (froxelFog) {
       disposables.push(froxelFog)
       scene.userData.froxelFog = froxelFog.stats
-      const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
-      const compositeFroxels = Fn(([inHdr]: [N]) => {
+      const compositeFroxels = Fn(([inHdr, pw]: [N, N]) => {
         const out = vec3(inHdr).toVar()
         If(froxelFog.active.greaterThan(0.5), () => {
           const p = uv().toVar()
           const view = getViewPosition(p, depth.sample(p).level(float(0)).r, u.projInv).toVar()
           const distance = dot(view, view).max(1e-8).sqrt()
-          const dry = float(1).sub(screenMedium(p, u.projInv, u.camWorld, wholeLens))
+          const dry = float(1).sub(postWaterMedium(pw, wholeLens))
           if (froxelSun) {
             // Material fog already accounts for the scene's base extinction.
             const mist = froxelFog.lookupVolume(p, distance).toVar()
@@ -1826,7 +1843,7 @@ export class PostChain {
         })
         return out
       })
-      hdr = compositeFroxels(hdr)
+      hdrStages.push((inHdr, pw) => compositeFroxels(inHdr, pw))
     }
 
     if (focusOn) {
@@ -1930,14 +1947,14 @@ export class PostChain {
       disposables.push(first, focusTex)
       horizontalRef = first
       focusRef = focusTex
-      const applyFocus = Fn(([sharp]: [N]) => {
+      const applyFocus = Fn(([sharp, pw]: [N, N]) => {
         const c = vec3(sharp).toVar()
         // In air this branch is the whole cost: one uniform compare.
         If(u.focus.greaterThan(0.001), () => {
           const at = uv().toVar()
           // Full-resolution softness for the mix keeps a near silhouette crisp; at a surface only
           // the pixels below the waterline soften. Skip softnessHere on dry pixels in split-view.
-          const wet = screenMedium(at, u.projInv, u.camWorld, float(1)).toVar()
+          const wet = postWaterMedium(pw, float(1)).toVar()
           If(wet.greaterThan(0.001), () => {
             const share = hermite(softnessHere(at), 0, 1 / FOCUS_FULL).mul(min(u.focus, 1)).mul(wet).toVar()
             If(share.greaterThan(0.001), () => {
@@ -1948,7 +1965,7 @@ export class PostChain {
         })
         return c
       })
-      hdr = applyFocus(hdr)
+      hdrStages.push((inHdr, pw) => applyFocus(inHdr, pw))
     }
 
     if (drawsEffects(tier)) {
@@ -1956,7 +1973,7 @@ export class PostChain {
       // clings to the glass: a wedge a few pixels wide that smears what is seen through it and
       // bends it toward the line. So the air and the water meet in a soft band, not a cut. Five
       // taps across the line inside the band; elsewhere, and always away from a surface, nothing.
-      const applyLensWater = Fn(([sharp]: [N]) => {
+      const applyLensWater = Fn(([sharp, pw]: [N, N]) => {
         const c = vec3(sharp).toVar()
         If(u.optics.greaterThan(0), () => {
           const at = uv().toVar()
@@ -1964,7 +1981,7 @@ export class PostChain {
           const r2 = radial.dot(radial).toVar()
           // Skip sqrt, screenMedium, and all 3 full-res HDR taps inside the central r <= 0.5 disc (~20% of screen).
           If(r2.greaterThan(0.25), () => {
-            const wet = u.optics.mul(screenMedium(at, u.projInv, u.camWorld, float(1))).toVar()
+            const wet = u.optics.mul(postWaterMedium(pw, float(1))).toVar()
             // Skip all 3 full-res HDR taps on dry pixels above the waterline during split-view.
             If(wet.greaterThan(0.001), () => {
               const edge = hermite(r2.sqrt(), 0.5, 1 / 0.88).toVar()
@@ -1978,7 +1995,7 @@ export class PostChain {
         })
         If(u.meniscus.x.greaterThan(0.01), () => {
           const at = uv().toVar()
-          const px = screenSurfacePx(at, u.projInv, u.camWorld).toVar()
+          const px = pw.y.toVar()
           const film = meniscusProfile(px, u.meniscus.y).shade.toVar()
           If(film.greaterThan(0.004), () => {
             // One pixel of REFERENCE_HEIGHT across the line, in uv.
@@ -1996,7 +2013,7 @@ export class PostChain {
         })
         return c
       })
-      hdr = applyLensWater(hdr)
+      hdrStages.push((inHdr, pw) => applyLensWater(inHdr, pw))
     }
 
     if (glowOn) {
@@ -2026,7 +2043,7 @@ export class PostChain {
         })
         return out
       })
-      hdr = addBloom(hdr)
+      hdrStages.push((inHdr) => addBloom(inHdr))
     }
 
     if (shaftsOn) {
@@ -2185,7 +2202,7 @@ export class PostChain {
       raysRef = raysTex
       // Guard shafts, glare, and lens flare on live uniform strength so frames with the sun
       // off-screen or below the horizon skip 12+ full-resolution texture taps and math.
-      const applySunEffects = Fn(([inHdr]: [N]) => {
+      const applySunEffects = Fn(([inHdr, pw]: [N, N]) => {
         const out = vec3(inHdr).toVar()
         const anySunFx = flareOn
           ? u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005)).or(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)))
@@ -2202,7 +2219,7 @@ export class PostChain {
             If(solid.lessThan(0.5), () => { solid.assign(float(1).sub(seaShieldOpen(u.camPos.y, skyDirection(at).y))) })
             // Light through air: at a surface the rays stop per pixel at the waterline (the whole-lens
             // case is the CPU's dryness, already in u.shafts). Skip shaft and glare math below the waterline.
-            const inAir = float(1).sub(screenMedium(at, u.projInv, u.camWorld, float(0))).toVar()
+            const inAir = float(1).sub(postWaterMedium(pw, float(0))).toVar()
             If(inAir.greaterThan(0.001), () => {
               const reworkShafts = () => If(u.shafts.greaterThan(0.0005), () => {
                 // The reworked shafts: the cascade's light, streaked by the lobby's silk pattern,
@@ -2396,8 +2413,17 @@ export class PostChain {
         })
         return out
       })
-      hdr = applySunEffects(hdr)
+      hdrStages.push((inHdr, pw) => applySunEffects(inHdr, pw))
     }
+
+    // Evaluate the drawn-surface waterline state once at root scope so every post stage shares
+    // one near-plane ray and 9x9 heightAbove lookup instead of re-inlining it inside each branch.
+    const hdr: N = Fn(() => {
+      const pw = evalPostWaterSurface(uv(), u.projInv, u.camWorld).toVar()
+      let cur: N = composeOn ? base() : color.rgb
+      for (const stage of hdrStages) cur = stage(cur, pw)
+      return cur
+    })()
 
     // Tone map and convert as renderer.render would, then grade the display values.
     const mapped: N = renderOutput(vec4(hdr, 1), toneMap, renderer.outputColorSpace)
