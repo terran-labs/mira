@@ -87,19 +87,29 @@ export const glowsFadedWithWater = new WeakMap<T.Material, GlowBlend>()
  * the material's final output (after its colour, opacity and any output node of its own), so
  * it works whatever builds the colour. Call once, when the material is built.
  */
-export function fadeGlowWithWater<M extends T.Material>(material: M, blend: GlowBlend): M {
-  const m = material as unknown as { isNodeMaterial?: boolean; outputNode: N | null }
-  if (!m.isNodeMaterial) throw new Error(`fadeGlowWithWater needs a node material: ${material.name || material.type}`)
-  if (glowsFadedWithWater.has(material)) return material
-  const base: N = m.outputNode ?? output
+/** Shared default-output faded nodes by blend mode so per-vehicle materials share one shader graph. */
+const defaultFadedOutputs: Partial<Record<GlowBlend, N>> = {}
+
+function buildFadedOutput(base: N, blend: GlowBlend): N {
   const seen = lightSeenThroughWaterNode()
-  m.outputNode = Fn(() => {
+  return Fn(() => {
     const colour = vec4(base).toVar()
     const share = float(seen).toVar()
     if (blend === 'additive') return vec4(colour.rgb.mul(share), colour.a)
     if (blend === 'premultiplied') return colour.mul(share)
     return vec4(colour.rgb, colour.a.mul(share))
   })()
+}
+
+export function fadeGlowWithWater<M extends T.Material>(material: M, blend: GlowBlend): M {
+  const m = material as unknown as { isNodeMaterial?: boolean; outputNode: N | null }
+  if (!m.isNodeMaterial) throw new Error(`fadeGlowWithWater needs a node material: ${material.name || material.type}`)
+  if (glowsFadedWithWater.has(material)) return material
+  if (!m.outputNode) {
+    m.outputNode = defaultFadedOutputs[blend] ??= buildFadedOutput(output, blend)
+  } else {
+    m.outputNode = buildFadedOutput(m.outputNode, blend)
+  }
   glowsFadedWithWater.set(material, blend)
   return material
 }
