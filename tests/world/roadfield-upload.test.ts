@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest'
+import { RoadField } from '../../src/world/terrain/material'
+import type { Road } from '../../src/world/terrain/roads'
+
+const N = 512
+const ROW_BYTES = N * 4
+
+function makeRoads(): Road[] {
+  const pts = []
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * Math.PI * 2
+    pts.push({ x: Math.cos(a) * 260, y: 0, z: Math.sin(a) * 260 })
+  }
+  return [
+    { kind: 'rim', width: 8, fords: [], points: pts, closed: true, surface: 'causeway' },
+    { kind: 'plain', width: 6, fords: [], points: [{ x: -300, y: 0, z: -20 }, { x: 0, y: 0, z: 30 }, { x: 300, y: 0, z: -10 }], closed: false, surface: 'granite' },
+  ]
+}
+
+describe('RoadField WebGPU sub-rect texture uploads', () => {
+  it('keeps the GPU copy byte-identical across toroidal scrolls, teleports, and road rebuilds with >10x less bandwidth', () => {
+    const field = new RoadField()
+    const gpuCopy = new Uint8Array(N * N * 4)
+    const gpuTex = { label: 'mock-road-gpu' } as unknown as GPUTexture
+    let texCreated = false
+    let lastVersion = -1
+    let writeBytes = 0
+    let writeCalls = 0
+
+    const renderer = {
+      backend: {
+        isWebGPUBackend: true,
+        has: (t: object) => texCreated && t === field.texture,
+        get: (t: object) => (texCreated && t === field.texture ? { texture: gpuTex } : {}),
+        device: {
+          queue: {
+            writeTexture(
+              dest: { texture: GPUTexture; origin?: { x?: number; y?: number } },
+              data: Uint8Array,
+              layout: { offset?: number; bytesPerRow?: number },
+              size: { width: number; height: number },
+            ) {
+              expect(dest.texture).toBe(gpuTex)
+              const ox = dest.origin?.x ?? 0
+              const oy = dest.origin?.y ?? 0
+              const off = layout.offset ?? 0
+              const bpr = layout.bytesPerRow ?? ROW_BYTES
+              expect(bpr).toBe(ROW_BYTES)
+              expect(ox).toBeGreaterThanOrEqual(0)
+              expect(oy).toBeGreaterThanOrEqual(0)
+              expect(ox + size.width).toBeLessThanOrEqual(N)
+              expect(oy + size.height).toBeLessThanOrEqual(N)
+              for (let r = 0; r < size.height; r++) {
+                const srcOff = off + r * bpr
+                const dstOff = ((oy + r) * N + ox) * 4
+                gpuCopy.set(data.subarray(srcOff, srcOff + size.width * 4), dstOff)
+              }
+              writeBytes += size.width * size.height * 4
+              writeCalls++
+            },
+          },
+        },
+      },
+    }
+
+    const syncFrame = () => {
+      field.upload(renderer)
+      if (field.texture.version !== lastVersion) {
+        lastVersion = field.texture.version
+        texCreated = true
+        gpuCopy.set(field.data)
+      }
+      expect(gpuCopy).toEqual(field.data)
+    }
+
+    field.setRoads(makeRoads(), 2048)
+    field.update(0, 0)
+    syncFrame() // Initial Three.js full upload creates GPU texture
+    syncFrame() // Activates WebGPU sub-rect upload path
+
+    const versionAfterBoot = field.texture.version
+    writeBytes = 0
+    writeCalls = 0
+
+    // Scroll diagonally across toroidal wrap edges in both positive and negative directions
+    const path: [number, number][] = []
+    for (let i = 1; i <= 20; i++) path.push([i * 7.5, i * 6.5])
+    for (let i = 1; i <= 15; i++) path.push([150 - i * 8, 130 - i * 7])
+    for (const [x, z] of path) {
+      field.update(x, z)
+      syncFrame()
+    }
+
+    expect(field.texture.version).toBe(versionAfterBoot)
+    expect(writeCalls).toBeGreaterThan(0)
+    // 35 scroll steps would have uploaded ~35 MiB whole; sub-rect uploads stay far under 5 MiB.
+    expect(writeBytes).toBeLessThan(5 * 1024 * 1024)
+
+    // Teleport far away (triggers full write) and rebuild roads
+    field.update(900, -750)
+    syncFrame()
+    field.setRoads(makeRoads(), 2048)
+    field.update(20, 40)
+    syncFrame()
+  })
+
+  it('keeps Three.js full uploads via needsUpdate on WebGL 2', () => {
+    const field = new RoadField()
+    const webglRenderer = { backend: { isWebGPUBackend: false } }
+    field.setRoads(makeRoads(), 2048)
+    field.update(0, 0)
+    field.upload(webglRenderer)
+    const v0 = field.texture.version
+    field.update(20, 0)
+    field.upload(webglRenderer)
+    expect(field.texture.version).toBeGreaterThan(v0)
+  })
+})

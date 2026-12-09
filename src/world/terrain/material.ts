@@ -73,6 +73,8 @@ const RICH = [terrainDetailNormal, terrainSurfaceResponse, terrainMacroColour, t
 
 const MAX_PADS = 1
 const ROAD_TEX_N = 512
+const ROAD_TEX_ROW_BYTES = ROAD_TEX_N * 4
+const MAX_ROAD_DIRTY_RECTS = 16
 const STYLE_N = 256
 const ROAD_TEX_CELL = 0.375
 const INV_ROAD_TEX_CELL = 1 / ROAD_TEX_CELL
@@ -108,6 +110,13 @@ interface RoadSlice {
   segs: RoadSegment[]
 }
 
+interface RoadTexBackend {
+  isWebGPUBackend?: boolean
+  device?: { queue: { writeTexture(dest: GPUTexelCopyTextureInfo, data: BufferSource, layout: GPUTexelCopyBufferLayout, size: GPUExtent3DDict): void } }
+  has?(object: object): boolean
+  get?(object: object): { texture?: GPUTexture }
+}
+
 /**
  * Rolling high-resolution toroidal DataTexture around the camera storing exact sub-metre
  * distance to the nearest road centreline (R) and seamless longitudinal phase (G=cos, B=sin).
@@ -125,6 +134,14 @@ export class RoadField {
   private ox = NaN
   private oz = NaN
   private cleared = false
+  private readonly dirtyRects = new Int16Array(MAX_ROAD_DIRTY_RECTS * 4)
+  private dirtyCount = 0
+  private fullDirty = false
+  private subWrites = false
+  private lastGpuTex: GPUTexture | null = null
+  private readonly dest = { texture: null as unknown as GPUTexture, origin: { x: 0, y: 0 } }
+  private readonly layout = { offset: 0, bytesPerRow: ROAD_TEX_ROW_BYTES }
+  private readonly size = { width: ROAD_TEX_N, height: ROAD_TEX_N }
 
   constructor() {
     const t = this.texture
@@ -133,6 +150,99 @@ export class RoadField {
     t.generateMipmaps = false
     this.clearAll()
     t.needsUpdate = true
+  }
+
+  private pushDirtyRect(x: number, y: number, w: number, h: number): void {
+    if (this.fullDirty || w <= 0 || h <= 0) return
+    if (this.dirtyCount >= MAX_ROAD_DIRTY_RECTS) {
+      this.fullDirty = true
+      this.dirtyCount = 0
+      return
+    }
+    const o = this.dirtyCount++ * 4
+    this.dirtyRects[o] = x
+    this.dirtyRects[o + 1] = y
+    this.dirtyRects[o + 2] = w
+    this.dirtyRects[o + 3] = h
+  }
+
+  private markWorldRect(ix0: number, iz0: number, ix1: number, iz1: number): void {
+    if (this.fullDirty) return
+    const spanX = ix1 - ix0 + 1
+    const spanZ = iz1 - iz0 + 1
+    if (spanX >= ROAD_TEX_N && spanZ >= ROAD_TEX_N) {
+      this.fullDirty = true
+      this.dirtyCount = 0
+      return
+    }
+    const sx = ix0 & ROAD_TEX_MASK
+    const x1 = spanX >= ROAD_TEX_N ? 0 : sx
+    const w1 = spanX >= ROAD_TEX_N ? ROAD_TEX_N : Math.min(spanX, ROAD_TEX_N - sx)
+    const w2 = spanX >= ROAD_TEX_N ? 0 : spanX - w1
+
+    const sz = iz0 & ROAD_TEX_MASK
+    const y1 = spanZ >= ROAD_TEX_N ? 0 : sz
+    const h1 = spanZ >= ROAD_TEX_N ? ROAD_TEX_N : Math.min(spanZ, ROAD_TEX_N - sz)
+    const h2 = spanZ >= ROAD_TEX_N ? 0 : spanZ - h1
+
+    this.pushDirtyRect(x1, y1, w1, h1)
+    if (w2 > 0) this.pushDirtyRect(0, y1, w2, h1)
+    if (h2 > 0) {
+      this.pushDirtyRect(x1, 0, w1, h2)
+      if (w2 > 0) this.pushDirtyRect(0, 0, w2, h2)
+    }
+  }
+
+  private commitDirty(): void {
+    if (this.subWrites) return
+    this.texture.needsUpdate = true
+    this.fullDirty = false
+    this.dirtyCount = 0
+  }
+
+  /**
+   * Flush only the modified toroidal strips straight into the WebGPU texture instead of
+   * re-uploading all 1 MiB on every 6 m scroll step. WebGL 2 and first-frame WebGPU keep
+   * Three.js's full DataTexture upload via `needsUpdate`.
+   */
+  upload(renderer: { backend?: unknown }): void {
+    const backend = renderer.backend as RoadTexBackend | undefined
+    if (!backend?.isWebGPUBackend || !backend.device || !backend.has?.(this.texture)) return
+    const gpu = backend.get?.(this.texture)?.texture
+    if (!gpu) return
+    if (this.lastGpuTex && this.lastGpuTex !== gpu) {
+      this.fullDirty = true
+      this.dirtyCount = 0
+    }
+    this.lastGpuTex = gpu
+    this.subWrites = true
+    if (!this.fullDirty && this.dirtyCount === 0) return
+    const queue = backend.device.queue
+    const dest = this.dest, layout = this.layout, size = this.size, data = this.data
+    dest.texture = gpu
+    if (this.fullDirty) {
+      dest.origin.x = 0
+      dest.origin.y = 0
+      layout.offset = 0
+      size.width = ROAD_TEX_N
+      size.height = ROAD_TEX_N
+      queue.writeTexture(dest, data, layout, size)
+      this.fullDirty = false
+      this.dirtyCount = 0
+      return
+    }
+    const rects = this.dirtyRects
+    for (let i = 0; i < this.dirtyCount; i++) {
+      const o = i * 4
+      const x = rects[o], y = rects[o + 1], w = rects[o + 2], h = rects[o + 3]
+      dest.origin.x = x
+      dest.origin.y = y
+      layout.offset = (y * ROAD_TEX_N + x) * 4
+      size.width = w
+      size.height = h
+      queue.writeTexture(dest, data, layout, size)
+    }
+    this.dirtyCount = 0
   }
 
   private clearAll(): void {
@@ -153,7 +263,9 @@ export class RoadField {
       for (let z = 0; z < STYLE_N; z++) for (let x = 0; x < STYLE_N; x++) {
         this.data[4 * (z * ROAD_TEX_N + x) + 3] = style[z * STYLE_N + x]
       }
-      this.texture.needsUpdate = true
+      this.fullDirty = true
+      this.dirtyCount = 0
+      this.commitDirty()
     }
     this.hasStyles = hasStyles
     const slices: RoadSlice[] = []
@@ -213,7 +325,9 @@ export class RoadField {
     this.oz = NaN
     if (slices.length === 0 && !this.cleared) {
       this.clearAll()
-      this.texture.needsUpdate = true
+      this.fullDirty = true
+      this.dirtyCount = 0
+      this.commitDirty()
     }
   }
 
@@ -238,19 +352,31 @@ export class RoadField {
     const dz = nz - this.oz
     if (!Number.isFinite(dx) || !Number.isFinite(dz) || Math.abs(dx) >= ROAD_TEX_N || Math.abs(dz) >= ROAD_TEX_N) {
       this.stampRect(nx, nz, nx + ROAD_TEX_N - 1, nz + ROAD_TEX_N - 1)
+      this.fullDirty = true
+      this.dirtyCount = 0
     } else {
-      if (dx > 0) this.stampRect(this.ox + ROAD_TEX_N, nz, nx + ROAD_TEX_N - 1, nz + ROAD_TEX_N - 1)
-      else if (dx < 0) this.stampRect(nx, nz, this.ox - 1, nz + ROAD_TEX_N - 1)
+      if (dx > 0) {
+        this.stampRect(this.ox + ROAD_TEX_N, nz, nx + ROAD_TEX_N - 1, nz + ROAD_TEX_N - 1)
+        this.markWorldRect(this.ox + ROAD_TEX_N, nz, nx + ROAD_TEX_N - 1, nz + ROAD_TEX_N - 1)
+      } else if (dx < 0) {
+        this.stampRect(nx, nz, this.ox - 1, nz + ROAD_TEX_N - 1)
+        this.markWorldRect(nx, nz, this.ox - 1, nz + ROAD_TEX_N - 1)
+      }
       const rx0 = Math.max(nx, this.ox)
       const rx1 = Math.min(nx + ROAD_TEX_N - 1, this.ox + ROAD_TEX_N - 1)
       if (rx0 <= rx1) {
-        if (dz > 0) this.stampRect(rx0, this.oz + ROAD_TEX_N, rx1, nz + ROAD_TEX_N - 1)
-        else if (dz < 0) this.stampRect(rx0, nz, rx1, this.oz - 1)
+        if (dz > 0) {
+          this.stampRect(rx0, this.oz + ROAD_TEX_N, rx1, nz + ROAD_TEX_N - 1)
+          this.markWorldRect(rx0, this.oz + ROAD_TEX_N, rx1, nz + ROAD_TEX_N - 1)
+        } else if (dz < 0) {
+          this.stampRect(rx0, nz, rx1, this.oz - 1)
+          this.markWorldRect(rx0, nz, rx1, this.oz - 1)
+        }
       }
     }
     this.ox = nx
     this.oz = nz
-    this.texture.needsUpdate = true
+    this.commitDirty()
     longFrames.end('terrain.roadField', start)
   }
 
@@ -439,7 +565,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const bakedCavity: GroundNode = clipmap?.cavity ?? float(0)
 
   const roadField = sharedRoadField ?? new RoadField()
-  const roadTexActive = uniform(0)
+  const roadTexActive = uniform(0).setGroup(renderGroup)
+  roadTexActive.onRenderUpdate((frame) => {
+    if (frame.renderer) roadField.upload(frame.renderer)
+    return roadTexActive.value
+  })
   const uWorldSize = uniform(2048)
   const uInvWorldSize = uniform(1 / 2048)
   const uPadCount = uniform(0)
