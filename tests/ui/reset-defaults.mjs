@@ -165,7 +165,9 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.equal(await group.innerText(), 'Confirm: reset 2', 'a reset of several asks once, in place')
     assert.equal(await page.evaluate(() => mira.params.get('paint.flakes').value), 1.2, 'nothing changes before the confirmation')
     await (touch ? group.tap() : group.click())
-    assert.deepEqual(await page.evaluate(() => ['paint.flakes', 'paint.seams', 'hud.mapNorthUp'].map(id => mira.params.get(id).value)), [0.6, 0.35, true], 'its section only')
+    // Expected values are the registry's defaults, so retuning the paint does not break this check.
+    assert.deepEqual(await page.evaluate(() => ['paint.flakes', 'paint.seams', 'hud.mapNorthUp'].map(id => mira.params.get(id).value)),
+      await page.evaluate(() => ['paint.flakes', 'paint.seams'].map(id => mira.params.get(id).def.default).concat(true)), 'its section only')
     assert.equal(await group.isDisabled(), true); assert.equal(await group.innerText(), 'No changes')
     await page.evaluate(() => mira.params.set('hud.mapNorthUp', false, 'local'))
 

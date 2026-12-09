@@ -45,11 +45,21 @@ import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
  * frame with no recompile. Defaults are the tuned look; 0 on depth, seams and flakes gives
  * smooth lacquer with no pattern at all.
+ *
+ * The look (owner, 9 December 2026, #503): a finely etched metal under smooth lacquer, not
+ * hexagonal scales. Flat cells, a thin shallow seam, and a clear coat that barely follows the
+ * etch, so the panel carries one broad highlight. The v26.12.915 values were depth 0.45, seams
+ * 0.35, flakes 0.6, seam width 0.13 and coat texture 0.2; each slider reaches them again
+ * (cells were also leaned like overlapping scales then, which is gone).
  */
 export const paintScaleSize = defineParam({ id: 'paint.scaleSize', label: 'Scale size', group: 'Vehicle paint', scope: 'client', default: 1, min: .4, max: 4, step: .05 })
-export const paintScaleDepth = defineParam({ id: 'paint.scaleDepth', label: 'Scale depth', group: 'Vehicle paint', scope: 'client', default: .45, min: 0, max: 2, step: .05 })
-export const paintSeams = defineParam({ id: 'paint.seams', label: 'Seam darkness', group: 'Vehicle paint', scope: 'client', default: .35, min: 0, max: 1, step: .05 })
-export const paintFlakes = defineParam({ id: 'paint.flakes', label: 'Metal flakes', group: 'Vehicle paint', scope: 'client', default: .6, min: 0, max: 2, step: .05 })
+export const paintScaleDepth = defineParam({ id: 'paint.scaleDepth', label: 'Scale depth', group: 'Vehicle paint', scope: 'client', default: .18, min: 0, max: 2, step: .02 })
+export const paintSeams = defineParam({ id: 'paint.seams', label: 'Seam darkness', group: 'Vehicle paint', scope: 'client', default: .22, min: 0, max: 1, step: .02 })
+export const paintFlakes = defineParam({ id: 'paint.flakes', label: 'Metal flakes', group: 'Vehicle paint', scope: 'client', default: .35, min: 0, max: 2, step: .05 })
+/** Seam width as a share of the cell spacing (the seam's bevel; the rest of a cell is flat). */
+export const paintSeamWidth = defineParam({ id: 'paint.seamWidth', label: 'Seam width', group: 'Vehicle paint', scope: 'client', default: .055, min: .02, max: .2, step: .005 })
+/** How much of the etch's tilt shows through the clear coat: 0 is a perfectly level lacquer. */
+export const paintCoatTexture = defineParam({ id: 'paint.coatTexture', label: 'Pattern through lacquer', group: 'Vehicle paint', scope: 'client', default: .03, min: 0, max: .3, step: .01 })
 /**
  * Draw canopies still tagged `glass` as the shared force field by default. Players may
  * restore reflective glass; shading tier 0 uses a simple transparent tint.
@@ -62,7 +72,7 @@ const live = (param: { value: number; def: { id: string } }): N => {
   return node
 }
 // One uniform per control, shared by every vehicle material.
-let controls: { size: N; invSize: N; depth: N; seams: N; flakes: N } | null = null
+let controls: { size: N; invSize: N; depth: N; seams: N; flakes: N; seamWidth: N; coatTexture: N } | null = null
 const paintControls = () => controls ??= (() => {
   const size = uniform(paintScaleSize.value)
   const invSize = uniform(1 / Math.max(1e-4, paintScaleSize.value))
@@ -72,7 +82,7 @@ const paintControls = () => controls ??= (() => {
       invSize.value = 1 / Math.max(1e-4, paintScaleSize.value)
     }
   })
-  return { size, invSize, depth: live(paintScaleDepth), seams: live(paintSeams), flakes: live(paintFlakes) }
+  return { size, invSize, depth: live(paintScaleDepth), seams: live(paintSeams), flakes: live(paintFlakes), seamWidth: live(paintSeamWidth), coatTexture: live(paintCoatTexture) }
 })()
 
 /** `canopy` is the shared force field. `glass` is the first version's reflective canopy, kept until each vehicle moves over. */
@@ -381,8 +391,6 @@ interface Look {
   cell: number
   /** Scale relief as a fraction of its size. */
   relief: number
-  /** Each scale leans like an overlapping snake scale. */
-  lean: number
 }
 /**
  * Looks by role. Paint and accent follow the 2011 screenshots: small scales on the body colour
@@ -391,22 +399,23 @@ interface Look {
  * jet, hovercraft and tank prefab values) keeps its own roughness, metalness and coat.
  */
 const LOOK: Record<SurfaceRole, Look> = {
-  paint: { roughness: .3, metalness: .8, coat: 1, cell: .03, relief: .1, lean: .35 },
-  accent: { roughness: .26, metalness: .85, coat: 1, cell: .062, relief: .09, lean: .5 },
-  chrome: { roughness: .14, metalness: 1, coat: 0, cell: .012, relief: .1, lean: 0 },
+  // Fine etched cells under lacquer (owner, 9 December 2026, #503): small, flat, shallow.
+  paint: { roughness: .34, metalness: .72, coat: .85, cell: .022, relief: .028 },
+  accent: { roughness: .3, metalness: .78, coat: .85, cell: .034, relief: .024 },
+  chrome: { roughness: .14, metalness: 1, coat: 0, cell: .01, relief: .022 },
   // Dark structural metal: suspension arms, struts, sockets. The vehicle gives the colour only.
-  frame: { roughness: .38, metalness: .85, coat: 0, cell: 0, relief: 0, lean: 0 },
-  glow: { roughness: 1, metalness: 0, coat: 0, cell: 0, relief: 0, lean: 0 },
-  glass: { roughness: .05, metalness: .2, coat: 1, cell: 0, relief: 0, lean: 0 },
-  canopy: { roughness: .05, metalness: .2, coat: 1, cell: 0, relief: 0, lean: 0 },
-  tyre: { roughness: .86, metalness: 0, coat: 0, cell: 0, relief: 0, lean: 0 },
+  frame: { roughness: .38, metalness: .85, coat: 0, cell: 0, relief: 0 },
+  glow: { roughness: 1, metalness: 0, coat: 0, cell: 0, relief: 0 },
+  glass: { roughness: .05, metalness: .2, coat: 1, cell: 0, relief: 0 },
+  canopy: { roughness: .05, metalness: .2, coat: 1, cell: 0, relief: 0 },
+  tyre: { roughness: .86, metalness: 0, coat: 0, cell: 0, relief: 0 },
   // A rubber belt; its lugs are TRACK_LUGS below.
-  track: { roughness: .84, metalness: 0, coat: 0, cell: 0, relief: 0, lean: 0 },
-  lamp: { roughness: .3, metalness: 0, coat: 0, cell: 0, relief: 0, lean: 0 },
-  trim: { roughness: .5, metalness: .3, coat: 0, cell: 0, relief: 0, lean: 0 },
+  track: { roughness: .84, metalness: 0, coat: 0, cell: 0, relief: 0 },
+  lamp: { roughness: .3, metalness: 0, coat: 0, cell: 0, relief: 0 },
+  trim: { roughness: .5, metalness: .3, coat: 0, cell: 0, relief: 0 },
 }
 
-interface ScaleField { height: N; lit: N; fade: N }
+interface ScaleField { height: N; lit: N; fade: N; rough: N }
 type Standard = T.MeshStandardMaterial
 const isStandard = (m: T.Material): m is Standard => m instanceof T.MeshStandardMaterial || m instanceof T.MeshStandardNodeMaterial
 
@@ -440,13 +449,23 @@ export const hexCell = Fn(([p]: [N]) => {
   return vec2(float(.5).sub(max(q.x, q.x.mul(.5).add(q.y.mul(.8660254)))), g.y)
 }, { p: 'vec2', return: 'vec2' })
 
-/** Height of one scale, 0 in the groove to about 1 on its raised lip. */
-const scaleFn = Fn(([p, lean]: [N, N]) => {
+/** Clear coat roughness wherever the shared system supplies the look: a smooth lacquer (#503). */
+const LACQUER_ROUGHNESS = .09
+/** Roughness left where the etch is too small to resolve: seams too fine to see still scatter a little. */
+const UNRESOLVED_ROUGHNESS = .06
+
+/**
+ * Height of one etched cell: 0 in the seam, rising across a bevel `1 / invW` wide (a share of the
+ * cell spacing) to 1, and flat beyond it. Every cell's top is level, so no cell is a tilted
+ * mirror of its own (the cells leaned like overlapping scales until #503).
+ */
+const scaleFn = Fn(([p, invW]: [N, N]) => {
   const c = hexCell(p).toVar()
+  const t = c.x.mul(invW).toVar()
   const lip = float(1).toVar()
-  If(c.x.lessThan(.13), () => { lip.assign(hermite(c.x, 0, 1 / .13)) })
-  return lip.mul(float(1).add(c.y.mul(lean.mul(2))))
-}, { p: 'vec2', lean: 'float', return: 'float' })
+  If(t.lessThan(1), () => { lip.assign(t.mul(t).mul(float(3).sub(t.mul(2)))) })
+  return lip
+}, { p: 'vec2', invW: 'float', return: 'float' })
 
 const scaleFadeFn = Fn(([fpSq]: [N]) => {
   const f = float(0).toVar()
@@ -456,53 +475,60 @@ const scaleFadeFn = Fn(([fpSq]: [N]) => {
   return f
 }, { fpSq: 'float', return: 'float' })
 
-const triplanarScaleFn = Fn(([posLocal, nLocal, invSpan, lean]: [N, N, N, N]) => {
+const triplanarScaleFn = Fn(([posLocal, nLocal, invSpan, invW]: [N, N, N, N]) => {
   const out = float(0).toVar()
   const n: N = abs(nLocal).toVar(), n2: N = n.mul(n).toVar(), w4: N = n2.mul(n2).toVar()
   const w: N = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
   const p: N = posLocal.mul(invSpan).toVar()
-  If(w.x.greaterThan(0.001), () => { out.addAssign(scaleFn(p.zy, lean).mul(w.x)) })
-  If(w.y.greaterThan(0.001), () => { out.addAssign(scaleFn(p.xz, lean).mul(w.y)) })
-  If(w.z.greaterThan(0.001), () => { out.addAssign(scaleFn(p.xy, lean).mul(w.z)) })
+  If(w.x.greaterThan(0.001), () => { out.addAssign(scaleFn(p.zy, invW).mul(w.x)) })
+  If(w.y.greaterThan(0.001), () => { out.addAssign(scaleFn(p.xz, invW).mul(w.y)) })
+  If(w.z.greaterThan(0.001), () => { out.addAssign(scaleFn(p.xy, invW).mul(w.z)) })
   return out
-}, { posLocal: 'vec3', nLocal: 'vec3', invSpan: 'float', lean: 'float', return: 'float' })
-
-const scaleLitFn = Fn(([h, fade]: [N, N]) => {
-  const lh = float(1).toVar()
-  If(h.lessThan(.45), () => { lh.assign(hermite(h, 0, 1 / .45)) })
-  return mix(.88, lh, fade)
-}, { h: 'float', fade: 'float', return: 'float' })
+}, { posLocal: 'vec3', nLocal: 'vec3', invSpan: 'float', invW: 'float', return: 'float' })
 
 /**
- * Scales projected along the three body axes and blended by the surface normal, so the pattern
- * needs no UV unwrap and stays fixed to the body. Height is metres of relief. The relief fades
- * out as a scale shrinks toward a pixel, which is what stops distant paint from shimmering.
+ * The etch where it is drawn: (lip times amp, seam term times amp). The bevel is at least two
+ * pixels wide and at most the cell's half width; `amp` scales relief and seam down by as much
+ * as the bevel was widened. Every slider comes in as a parameter, so a node traversal sees it.
+ * The body position and normal come in as parameters too: with a layout this is a real WGSL
+ * function, and a varying read inside one is out of scope on the device (#503 round 2).
  */
-function scaleHeight(cell: N, invCell: N, relief: N, lean: N, posFwSq: N, activeMask: N | null): ScaleField {
-  const { size, invSize, depth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(invCell)
+const scaleEtchFn = Fn(([posLocal, nLocal, on, fade, fpSq, invSpan, seamWidth]: [N, N, N, N, N, N, N]) => {
+  const a = float(0).toVar(), seam = float(0).toVar()
+  If(on.greaterThan(.5).and(fade.greaterThan(.001)), () => {
+    const w = max(seamWidth, fpSq.sqrt().mul(2)).min(.5).toVar()
+    const amp = seamWidth.div(w).toVar()
+    const lip = triplanarScaleFn(posLocal, nLocal, invSpan, float(1).div(w)).toVar()
+    const lh = float(1).toVar()
+    If(lip.lessThan(.45), () => { lh.assign(hermite(lip, 0, 1 / .45)) })
+    a.assign(lip.mul(amp))
+    seam.assign(float(1).sub(lh).mul(amp))
+  })
+  return vec2(a, seam)
+}, { posLocal: 'vec3', nLocal: 'vec3', on: 'float', fade: 'float', fpSq: 'float', invSpan: 'float', seamWidth: 'float', return: 'vec2' })
+
+/**
+ * The etched cells, projected along the three body axes and blended by the surface normal, so
+ * the pattern needs no UV unwrap and stays fixed to the body. Height is metres of relief. The
+ * merged palette and single surfaces both call this, so the two cannot drift apart.
+ *
+ * Filtered by the pixel footprint, because a cell is a few pixels wide at play distance and its
+ * seam is less than one: the seam's bevel is widened to at least two pixels and its relief and
+ * darkness are scaled down by the same factor. The slope a pixel sees never steepens as the seam
+ * shrinks, and the panel's mean tone holds, so seams thin into the lacquer instead of sparkling
+ * and crawling under temporal antialiasing. Below about three pixels a cell, the whole pattern
+ * fades to its mean (about 1 minus the seam width) and leaves `UNRESOLVED_ROUGHNESS` behind.
+ */
+function scaleField(cell: N, invCell: N, relief: N, posFwSq: N, activeMask: N | null): ScaleField {
+  const { size, invSize, depth, seamWidth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(invCell)
+  // Squared footprint over the cell spacing: sqrt() runs only where the pattern is drawn.
   const fpSq = posFwSq.mul(invSpan.mul(invSpan)).toVar()
-  // Full relief down to about three pixels per scale, gone at about one and a half;
-  // compare squared footprint to skip sqrt() on both close-up and distant vehicle pixels.
   const fade = scaleFadeFn(fpSq).toVar()
-  const h = Fn(() => {
-    const out = float(0).toVar()
-    const run: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
-    If(run, () => {
-      out.assign(triplanarScaleFn(positionLocal, normalLocal, invSpan, lean))
-    })
-    return out
-  })().toVar()
-  // `lit` is 0 in a seam and 1 on a scale. Past the fade it settles on the average of the
-  // pattern, so paint too far away to resolve its scales keeps the same overall tone.
-  const lit = Fn(() => {
-    const out = float(.88).toVar()
-    const runLit: N = activeMask ? activeMask.greaterThan(0.5).and(fade.greaterThan(0.001)) : fade.greaterThan(0.001)
-    If(runLit, () => {
-      out.assign(scaleLitFn(h, fade))
-    })
-    return out
-  })().toVar()
-  return { height: h.mul(span).mul(relief).mul(depth).mul(fade), lit, fade }
+  const on: N = (activeMask ? invCell.greaterThan(.001).and(activeMask.greaterThan(.5)) : invCell.greaterThan(.001)).select(1, 0).toVar()
+  const etch: N = scaleEtchFn(positionLocal, normalLocal, on, fade, fpSq, invSpan, seamWidth).toVar()
+  // Off a cell surface lit is 1; on one it settles on the pattern's mean as the etch fades.
+  const lit: N = mix(1, mix(float(1).sub(seamWidth), float(1).sub(etch.y), fade), on)
+  return { height: etch.x.mul(span).mul(relief).mul(depth).mul(fade), lit, fade, rough: on.mul(float(1).sub(fade)).mul(UNRESOLVED_ROUGHNESS) }
 }
 
 const tyreHeightFn = Fn(([p, nGeomX, fpSq]: [N, N, N]) => {
@@ -850,16 +876,16 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         const ei = s.emissiveIntensity
         eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei; eme[o + 3] = md.own ? s.metalness : lk.metalness
         cte[o] = md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat
-        cte[o + 1] = md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : .06
+        cte[o + 1] = md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS
         cte[o + 2] = md.flake; cte[o + 3] = 0
-        sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = md.cell > 0 ? lk.lean : 0
+        sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
       }
       for (let i = count; i < MERGED_PALETTE_SLOTS; i++) {
         const m = i >> 2, o = (i & 3) << 2
         const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
         cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = .5
         eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
-        cte[o] = 0; cte[o + 1] = .06; cte[o + 2] = 0; cte[o + 3] = 0
+        cte[o] = 0; cte[o + 1] = LACQUER_ROUGHNESS; cte[o + 2] = 0; cte[o + 3] = 0
         sce[o] = 0; sce[o + 1] = 0; sce[o + 2] = 0; sce[o + 3] = 0
       }
     }
@@ -879,29 +905,13 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     coatRoughness = ct.y
     if (hasScale) {
       const sc: N = paletteSum(scMats.map(mat => uniform(mat).onObjectUpdate(() => mat)), w)
-      const { size, invSize, depth } = paintControls()
-      const cellV: N = sc.x, invCellV: N = sc.y, reliefV: N = sc.z, leanV: N = sc.w
-      const spanV: N = size.mul(cellV), invSpanV: N = invSize.mul(invCellV)
-      const fpSqV: N = posFwSq!.mul(invSpanV.mul(invSpanV)).toVar()
-      const scaleOut: N = Fn(() => {
-        const out: N = vec3(0, 1, 0).toVar()
-        If(invCellV.greaterThan(0.001), () => {
-          const fade: N = scaleFadeFn(fpSqV).toVar()
-          const h: N = float(0).toVar()
-          const l: N = float(.88).toVar()
-          If(fade.greaterThan(0.001), () => {
-            h.assign(triplanarScaleFn(positionLocal, normalLocal, invSpanV, leanV))
-            l.assign(scaleLitFn(h, fade))
-          })
-          out.assign(vec3(h.mul(spanV).mul(reliefV).mul(depth).mul(fade), l, float(1).sub(fade).mul(.16)))
-        })
-        return out
-      })().toVar()
-      height = scaleOut.x
-      lit = scaleOut.y
-      roughness = cr.w.add(scaleOut.z)
+      // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
+      const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
+      height = field.height
+      lit = field.lit
+      roughness = cr.w.add(field.rough)
       heights.set('palette', height)
-      scales.set('palette', { height, lit, fade: float(1) })
+      scales.set('palette', { height, lit, fade: float(1), rough: field.rough })
     } else {
       roughness = cr.w
     }
@@ -930,7 +940,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       const initR = own ? source.roughness : look.roughness
       const initM = own ? source.metalness : look.metalness
       const initC = own ? authoredCoat : look.coat
-      const initCR = source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : .06
+      const initCR = source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : LACQUER_ROUGHNESS
       const props = perObjectVec4(new T.Vector4(initR, initM, initC, initCR), (paint, out, object) => {
         const s = paint.sources[0]
         if (!s) return undefined
@@ -938,7 +948,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         const sLook = LOOK[sRole]
         const sOwn = s instanceof T.MeshPhysicalMaterial || sRole === 'trim' || sRole === 'lamp'
         const sCoat = sOwn ? (s instanceof T.MeshPhysicalMaterial ? s.clearcoat : 0) : sLook.coat
-        const sCR = s instanceof T.MeshPhysicalMaterial ? s.clearcoatRoughness : .06
+        const sCR = s instanceof T.MeshPhysicalMaterial ? s.clearcoatRoughness : LACQUER_ROUGHNESS
         return out.set(sOwn ? s.roughness : sLook.roughness, sOwn ? s.metalness : sLook.metalness, sCoat, sCR)
       })
       baseRoughness = props.x
@@ -949,7 +959,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       baseRoughness = baseRoughness.add(mask.mul(own ? source.roughness : look.roughness))
       metalness = metalness.add(mask.mul(own ? source.metalness : look.metalness))
       coat = coat.add(mask.mul(own ? authoredCoat : look.coat))
-      coatRoughness = coatRoughness.add(mask.mul(source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : .06))
+      coatRoughness = coatRoughness.add(mask.mul(source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : LACQUER_ROUGHNESS))
     }
     if (role === 'tyre') {
       const key = 'tyre'
@@ -985,29 +995,29 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       const cell = scaleCellOf(source, role)
       if (!merged) {
         const initInvCell = 1 / cell
-        const scaleProps = perObjectVec4(new T.Vector4(cell, initInvCell, look.relief, look.lean), (paint, out, object) => {
+        const scaleProps = perObjectVec4(new T.Vector4(cell, initInvCell, look.relief, 0), (paint, out, object) => {
           const s = paint.sources[0]
           if (!s) return undefined
           const sRole = roleOf(s, object?.name ?? '')
           const sLook = LOOK[sRole]
           const sc = scaleCellOf(s, sRole)
-          return out.set(sc, sc > 0 ? 1 / sc : 0, sLook.relief, sLook.lean)
+          return out.set(sc, sc > 0 ? 1 / sc : 0, sLook.relief, 0)
         })
-        const field = scaleHeight(scaleProps.x, scaleProps.y, scaleProps.z, scaleProps.w, posFwSq!, null)
+        const field = scaleField(scaleProps.x, scaleProps.y, scaleProps.z, posFwSq!, null)
         height = field.height
         lit = field.lit
-        const sr: N = float(1).sub(field.fade).mul(.16)
+        const sr: N = field.rough
         roughnessAdd = roughnessAdd ? roughnessAdd.add(sr) : sr
         heights.set('single-scale', height)
         scales.set('single-scale', field)
       } else {
         const key = `${cell}`
-        if (!scales.has(key)) { const field = scaleHeight(float(cell), float(1 / cell), float(look.relief), float(look.lean), posFwSq!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
+        if (!scales.has(key)) { const field = scaleField(float(cell), float(1 / cell), float(look.relief), posFwSq!, cellMasks.get(key) ?? null); scales.set(key, field); heights.set(key, field.height) }
         const field = scales.get(key)!
         height = height.add(field.height.mul(mask))
         lit = lit.sub(float(1).sub(field.lit).mul(mask))
         // Relief that has faded out still scatters light: unresolved bumps act as roughness.
-        const sr = float(1).sub(field.fade).mul(.16).mul(mask)
+        const sr = field.rough.mul(mask)
         roughnessAdd = roughnessAdd ? roughnessAdd.add(sr) : sr
       }
     }
@@ -1039,8 +1049,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const bumped: N = heights.size ? bumpNormal(height, baseNormal).toVar() : normalView
   let normal: N = bumped
   if (flaky) {
-    // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
-    // catch the sun and the sky as the vehicle turns. Fades before a flake reaches a pixel.
+    // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little (up to about 4
+    // degrees at the slider's default), so single cells catch the sun and the sky as the vehicle
+    // turns. Fades before a flake reaches a pixel.
     // Guard footprint Hermite and hash3 behind paint/accent flake mask and active flakes uniform.
     // Off (0) for a vehicle wearing these materials as tier 2: a remote vehicle, or any vehicle at
     // a tier 2 level once tier 3 has been asked for (programTier). Times 1 for tier 3 itself.
@@ -1054,7 +1065,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
           const w = amt.toVar()
           If(fpSq.greaterThan(.0625), () => { w.mulAssign(invHermite(fpSq.sqrt(), .25, 1 / .65)) })
           const cell = floor(positionLocal.mul(400))
-          out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.34).mul(w))))
+          out.assign(normalize(base.add(hash3(cell).sub(.5).mul(.22).mul(w))))
         })
       })
       return out
@@ -1094,17 +1105,18 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   material.metalnessNode = metalness
   if (heights.size || flaky) material.normalNode = normal
   if (material instanceof T.MeshPhysicalNodeMaterial) {
-    // The lacquer fills the grooves part way: highlights break up over the scales without
-    // losing the long, smooth reflection of the sky. It thins out in the seams, which keeps
-    // them dark.
+    // The lacquer levels the etch: its surface follows the relief by only `paint.coatTexture`,
+    // so the sun and sky make one long, smooth reflection over the whole panel. At 0.2 (the
+    // look until #503) every cell's bevel threw its own mirror-sharp glint of the sun. It thins
+    // out in the seams, which keeps them dark.
     material.clearcoatNode = seamDark ? coat.mul(float(1).sub(seamDark.mul(.85))) : coat
     material.clearcoatRoughnessNode = coatRoughness
     if (heights.size) {
-      material.clearcoatNormalNode = Fn(([base, bump, c]: [N, N, N]) => {
+      material.clearcoatNormalNode = Fn(([base, bump, c, k]: [N, N, N, N]) => {
         const out = vec3(base).toVar()
-        If(c.greaterThan(0.001), () => { out.assign(normalize(mix(base, bump, .2) as N)) })
+        If(c.greaterThan(0.001), () => { out.assign(normalize(mix(base, bump, k) as N)) })
         return out
-      })(baseNormal, bumped, coat)
+      })(baseNormal, bumped, coat, paintControls().coatTexture)
     }
   }
   // A see-through double-sided tier (a cabin's glass) builds one shader for both of its passes,
@@ -1390,7 +1402,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     const effRough = own ? rawRough : LOOK[role].roughness
     const effMetal = own ? rawMetal : LOOK[role].metalness
     const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
-    const effCoatRough = m instanceof T.MeshPhysicalMaterial ? m.clearcoatRoughness : .06
+    const effCoatRough = m instanceof T.MeshPhysicalMaterial ? m.clearcoatRoughness : LACQUER_ROUGHNESS
     if (!merged && tier > 0) {
       const cell = scaleCellOf(m, role)
       const lookKey = cell > 0 ? 'sc' : (role === 'tyre' || role === 'track' ? role : 'flat')
