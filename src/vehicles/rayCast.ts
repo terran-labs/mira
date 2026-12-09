@@ -22,15 +22,15 @@ type RawVector = ReturnType<typeof RAPIER.VectorOps.intoRaw>
 type Hit = RAPIER.RayColliderIntersection
 
 export class RayCaster {
-  private readonly origin: RawVector
-  private readonly dir: RawVector
+  // Made at the first cast, not with the caster: a vehicle part may be built before Rapier's
+  // wasm is loaded (in tests), and these are wasm objects.
+  private origin: RawVector | null = null
+  private dir: RawVector | null = null
   private readonly hits: Hit[]
   /** For worlds without a raw broad phase (test stand-ins): the plain call, with this ray. */
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
 
   constructor(slots = 1) {
-    this.origin = RAPIER.VectorOps.intoRaw({ x: 0, y: 0, z: 0 })
-    this.dir = RAPIER.VectorOps.intoRaw({ x: 0, y: -1, z: 0 })
     this.hits = Array.from({ length: slots }, () => new RAPIER.RayColliderIntersection(null as unknown as RAPIER.Collider, 0, { x: 0, y: 0, z: 0 }))
   }
 
@@ -47,7 +47,7 @@ export class RayCaster {
       this.ray.origin = origin; this.ray.dir = dir
       return world.castRayAndGetNormal(this.ray, maxToi, solid, flags, groups, undefined, exclude)
     }
-    const o = this.origin, d = this.dir
+    const o = this.origin ??= RAPIER.VectorOps.intoRaw(origin), d = this.dir ??= RAPIER.VectorOps.intoRaw(dir)
     o.x = origin.x; o.y = origin.y; o.z = origin.z
     d.x = dir.x; d.y = dir.y; d.z = dir.z
     const raw = broad.raw.castRayAndGetNormal(
@@ -58,5 +58,5 @@ export class RayCaster {
   }
 
   /** Release the two wasm vectors (the finalization registry would, later). */
-  dispose(): void { this.origin.free(); this.dir.free() }
+  dispose(): void { this.origin?.free(); this.dir?.free(); this.origin = this.dir = null }
 }

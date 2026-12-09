@@ -31,6 +31,7 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
+import { RayCaster } from '../rayCast'
 import type { Terrain } from '../../world/Terrain'
 import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
@@ -164,7 +165,8 @@ export class Omega extends Vehicle {
   private readonly chassis: RAPIER.Collider
   private readonly massUnits: number
   private readonly comLocal: { x: number; y: number; z: number }
-  private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+  /** Wheel and climb rays: slots 0 and 1 a pod's fore and aft, 2 the climb probe. */
+  private readonly rays = new RayCaster(3)
   private steerInput = 0
   private crabInput = 0
   private throttle = 0
@@ -375,10 +377,9 @@ export class Omega extends Vehicle {
     }
   }
 
-  private cast(maxDist: number): RAPIER.RayColliderIntersection | null {
-    this.ray.origin = ORIGIN
-    this.ray.dir = DOWN
-    return this.game.world.castRayAndGetNormal(this.ray, maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, undefined, this.body)
+  /** Down from ORIGIN, without per-ray garbage (rayCast.ts). A hit lasts until the next cast into its slot. */
+  private cast(maxDist: number, slot = 0): RAPIER.RayColliderIntersection | null {
+    return this.rays.cast(this.game.world, ORIGIN, DOWN, maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, this.body, slot)
   }
 
   protected applyForces(dt: number): void {
@@ -525,7 +526,8 @@ export class Omega extends Vehicle {
         for (let end = -1; end <= 1; end += 2) {
           const z = lz + end * reach
           ORIGIN.set(p.x + r00 * lx + r01 * bumpY + r02 * z, p.y + r10 * lx + r11 * bumpY + r12 * z, p.z + r20 * lx + r21 * bumpY + r22 * z)
-          const found = this.cast(travel + radius + reach)
+          // Fore and aft into their own slots: the fore hit may be the one kept.
+          const found = this.cast(travel + radius + reach, end < 0 ? 0 : 1)
           if (!found) continue
           if (end < 0) fore = found.timeOfImpact; else aft = found.timeOfImpact
           if (found.timeOfImpact < dist) { dist = found.timeOfImpact; hit = found; hitZ = z }
@@ -669,9 +671,7 @@ export class Omega extends Vehicle {
         const side = this.wheels[i].side
         const lx = side * hubX
         ORIGIN.set(p.x + r00 * lx + r01 * probeY + r02 * frontZ, p.y + r10 * lx + r11 * probeY + r12 * frontZ, p.z + r20 * lx + r21 * probeY + r22 * frontZ)
-        this.ray.origin = ORIGIN
-        this.ray.dir = FWD.set(climbDirX, climbDirY, climbDirZ)
-        const wall = this.game.world.castRayAndGetNormal(this.ray, CLIMB_REACH, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CLIMB_GROUPS, undefined, b)
+        const wall = this.rays.cast(this.game.world, ORIGIN, FWD.set(climbDirX, climbDirY, climbDirZ), CLIMB_REACH, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CLIMB_GROUPS, b, 2)
         if (!wall || wall.normal.y > 0.85) continue
         // Bite into the obstacle face: lift upward along the wall while pressing gently forward to maintain contact.
         const bite = throttle * (1 - wall.timeOfImpact / CLIMB_REACH * 0.35)
