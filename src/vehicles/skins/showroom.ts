@@ -464,20 +464,22 @@ const triplanarScaleFn = Fn(([posLocal, nLocal, invSpan, invW]: [N, N, N, N]) =>
  * The etch where it is drawn: (lip times amp, seam term times amp). The bevel is at least two
  * pixels wide and at most the cell's half width; `amp` scales relief and seam down by as much
  * as the bevel was widened. Every slider comes in as a parameter, so a node traversal sees it.
+ * The body position and normal come in as parameters too: with a layout this is a real WGSL
+ * function, and a varying read inside one is out of scope on the device (#503 round 2).
  */
-const scaleEtchFn = Fn(([on, fade, fpSq, invSpan, seamWidth]: [N, N, N, N, N]) => {
+const scaleEtchFn = Fn(([posLocal, nLocal, on, fade, fpSq, invSpan, seamWidth]: [N, N, N, N, N, N, N]) => {
   const a = float(0).toVar(), seam = float(0).toVar()
   If(on.greaterThan(.5).and(fade.greaterThan(.001)), () => {
     const w = max(seamWidth, fpSq.sqrt().mul(2)).min(.5).toVar()
     const amp = seamWidth.div(w).toVar()
-    const lip = triplanarScaleFn(positionLocal, normalLocal, invSpan, float(1).div(w)).toVar()
+    const lip = triplanarScaleFn(posLocal, nLocal, invSpan, float(1).div(w)).toVar()
     const lh = float(1).toVar()
     If(lip.lessThan(.45), () => { lh.assign(hermite(lip, 0, 1 / .45)) })
     a.assign(lip.mul(amp))
     seam.assign(float(1).sub(lh).mul(amp))
   })
   return vec2(a, seam)
-}, { on: 'float', fade: 'float', fpSq: 'float', invSpan: 'float', seamWidth: 'float', return: 'vec2' })
+}, { posLocal: 'vec3', nLocal: 'vec3', on: 'float', fade: 'float', fpSq: 'float', invSpan: 'float', seamWidth: 'float', return: 'vec2' })
 
 /**
  * The etched cells, projected along the three body axes and blended by the surface normal, so
@@ -497,7 +499,7 @@ function scaleField(cell: N, invCell: N, relief: N, posFwSq: N, activeMask: N | 
   const fpSq = posFwSq.mul(invSpan.mul(invSpan)).toVar()
   const fade = scaleFadeFn(fpSq).toVar()
   const on: N = (activeMask ? invCell.greaterThan(.001).and(activeMask.greaterThan(.5)) : invCell.greaterThan(.001)).select(1, 0).toVar()
-  const etch: N = scaleEtchFn(on, fade, fpSq, invSpan, seamWidth).toVar()
+  const etch: N = scaleEtchFn(positionLocal, normalLocal, on, fade, fpSq, invSpan, seamWidth).toVar()
   // Off a cell surface lit is 1; on one it settles on the pattern's mean as the etch fades.
   const lit: N = mix(1, mix(float(1).sub(seamWidth), float(1).sub(etch.y), fade), on)
   return { height: etch.x.mul(span).mul(relief).mul(depth).mul(fade), lit, fade, rough: on.mul(float(1).sub(fade)).mul(UNRESOLVED_ROUGHNESS) }
