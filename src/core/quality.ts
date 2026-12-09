@@ -206,6 +206,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Steps a sky pixel takes through the planet's air (src/world/sky/planetaryAtmo.ts), read
   // only with sky.planetaryAtmo on. The sky covers the screen, so weak levels take few.
   'sky.atmoRaySteps': [4, 4, 6, 8, 10, 12],
+  // Pre-marched 192x108 Hillaire Sky-View LUT (src/world/sky/SkyViewLut.ts): off on desktop by
+  // default and enabled on Mobile Minimal..High (MOBILE_PRESET_OVERRIDES) so high-DPR mobile
+  // sky scattering costs O(1) independent of display pixel ratio.
+  'sky.viewLut': [0, 0, 0, 0, 0, 0],
   // Layers the aurora's shell is cut into (src/world/sky/ionosphere.ts): a sky pixel takes a step
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
   // an aurora. Minimal and Low keep the dome's auroras.
@@ -305,6 +309,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
+  'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
   'post.temporal': [false, false, false, false, false, true],
   'post.taauScale': [0.65, 0.7, 0.75, 0.85, 0.85, 0.9],
