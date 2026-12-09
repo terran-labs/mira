@@ -328,7 +328,7 @@ async function main() {
 
       await step('load and reach the lobby', async () => {
         await page.goto(`${base}?room=asset-gate-${Date.now()}`, { waitUntil: 'load', timeout: 60000 })
-        await page.waitForFunction(() => window.mira?.shell && window.mira.game?.tick > 25 && (document.documentElement.dataset.boot ?? 'done') === 'done', null, { timeout: 120000 })
+        await page.waitForFunction(() => window.mira?.shell && window.mira.game && (document.documentElement.dataset.boot ?? 'done') === 'done' && document.documentElement.dataset.busy !== 'true', null, { timeout: 120000 })
         await page.waitForTimeout(4000)
       })
       await step('open the vehicle panel and preview every vehicle', async () => {

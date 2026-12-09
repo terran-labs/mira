@@ -48,6 +48,8 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
           const { params, game } = window.mira
           window.frameCostSky = sky
           game.quality.setAuto(false)
+          // Disable the 60 Hz default frame-rate cap so every sampled rAF draws an ordinary frame on 120 Hz displays.
+          params.set('gfx.frameCap', 0)
           // Measure settled presets. The manual transition veil starts asynchronous
           // preparation for other variants, which can continue into the next block.
           game.quality.manualChange = (_level, apply) => apply()
