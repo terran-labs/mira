@@ -28,6 +28,7 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cos, float, fract, inverseSqrt, mix, renderGroup, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../curve'
+import { vertexStageOnly } from '../../vehicles/effects/vertexStage'
 
 const P = { group: 'Terrain', scope: 'client' } as const
 // How many there are is the room's `terrain.nightLife` and this device's `cover.nightLife`.
@@ -40,25 +41,6 @@ export const fireflyBrightness = defineParam({ ...P, id: 'fireflies.brightness',
 
 /** Vehicles the flies part round: the three nearest, and where each was a moment ago. */
 const SCARERS = 6
-
-/**
- * `inner` in the vertex stage, `elsewhere` in any other. The fly's place and size are vertex work,
- * but the planet curve's sprite hook (curve.ts) builds the sprite's view position again while the
- * fragment stage resolves positionView for the fog, and that copy (every wander, scare and blink
- * term, about 230 lines of WGSL) is never read there: the fog reads the v_positionView varying.
- * Given this node, the fragment stage builds a zero instead of the dead copy; the vertex stage,
- * and so every drawn pixel, is unchanged.
- */
-class VertexStageOnly extends THREE.Node {
-  constructor(private readonly inner: THREE.Node, private readonly elsewhere: THREE.Node) { super() }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  override getNodeType(builder: any): string { return this.inner.getNodeType(builder) }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  override generate(builder: any, output?: string | null): string {
-    return (builder.shaderStage === 'vertex' ? this.inner : this.elsewhere).build(builder, output) as string
-  }
-}
-const vertexStageOnly = (inner: Node, elsewhere: Node): Node => new VertexStageOnly(inner as THREE.Node, elsewhere as THREE.Node) as unknown as Node
 
 /** What the material reads each frame. Set by GroundCover.update and FireflyScare. */
 export const fireflies = {
@@ -272,6 +254,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     return out
   })().toVar()
   const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  // Vertex work only (vehicles/effects/vertexStage.ts): the fragment stage would build an unread copy.
   material.positionNode = vertexStageOnly(centre, vec3(0))
   // The quad is five cores wide: the core, and a faint halo round it.
   material.scaleNode = vertexStageOnly(vec2(flyLook.x, flyLook.x), vec2(0))

@@ -5,6 +5,7 @@ import {applyFireBlend,particleSeed,unlitShadeNode,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
 import { markRange } from '../../fx/updateRanges'
+import { vertexStageOnly } from './vertexStage'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
 
@@ -153,7 +154,8 @@ export class ParticleBatch {
       if (m) return m
       m=new T.SpriteNodeMaterial({transparent:true,depthWrite:false,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if (like && "fog" in like) m.fog = (like as T.SpriteNodeMaterial).fog
-      m.positionNode=positionNode
+      // Vertex work only: see vertexStage.ts (the fragment stage builds a zero for the curve's unread copy).
+      m.positionNode=vertexStageOnly(positionNode,vec3(0))
       // Evaluate waterHalfWeight only on live particle vertices (skipping 10 wave sines on dead
       // ring slots) and collapse wrong-side or zero-opacity quads to zero size so inactive halves
       // and transparent particles (e.g. daytime firework smoke, birth/death edges) rasterize 0 pixels.
@@ -195,13 +197,13 @@ export class ParticleBatch {
         If(drawn, () => { len.assign(flight.length()) })
         return len
       })() : null
-      m.scaleNode=flightLen?vec2(visibleSize,visibleSize.mul(float(aspect).add(flightLen.mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect))
+      m.scaleNode=vertexStageOnly(flightLen?vec2(visibleSize,visibleSize.mul(float(aspect).add(flightLen.mul(streak)))):vec2(visibleSize,visibleSize.mul(aspect)),vec2(0))
       // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
-      if(flight)m.rotationNode=Fn(()=>{
+      if(flight)m.rotationNode=vertexStageOnly(Fn(()=>{
         const rot=float(0).toVar()
         If(drawn,()=>{rot.assign(atan(flight.y,flight.x.add(1e-5)).sub(Math.PI/2))})
         return rot
-      })()
+      })(),float(0))
       const p = uv().mul(2).sub(1).toVar()
       const pLenSq = p.lengthSq().toVar()
       // Round mask is identically 0 outside the inscribed disc (|p| >= 1, 21.5% of every quad);
