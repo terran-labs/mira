@@ -136,6 +136,7 @@ const blank = new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, 
 blank.name = 'Terrain shade stand-in'
 blank.needsUpdate = true
 const published = { amount: 0, sky: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
+let activeUpload: ((renderer: unknown) => boolean) | null = null
 const landMap = texture(blank) as N
 const landAmount = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.amount) as N
 const landSky = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.sky) as N
@@ -143,7 +144,10 @@ const landSoft = uniform(4).setGroup(renderGroup).onRenderUpdate(() => published
 const landInvSoft = uniform(0.25).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, published.soft)) as N
 const landInvSize = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => published.invSize) as N
 /** 0 at the sweep before (red, green), 1 at the latest (blue, alpha): the shadow's place between them now. */
-const landBlend = uniform(1).setGroup(renderGroup).onRenderUpdate(() => published.blend) as N
+const landBlend = uniform(1).setGroup(renderGroup).onRenderUpdate((frame: { renderer?: unknown }) => {
+  if (activeUpload && frame?.renderer) activeUpload(frame.renderer)
+  return published.blend
+}) as N
 const landInvSpan = uniform(1).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, published.span)) as N
 const LAND_EDGE_INV_SPAN = 1 / (LAND_EDGE_TO - LAND_EDGE_FROM)
 /** The shadow now from a texel: x its top, y its edge field. Both change evenly between two sweeps, so the mix is where the shadow is. */
@@ -474,8 +478,22 @@ export interface TerrainShade {
   readonly sweeps: number
   /** For checks: the texture's half floats (top and edge field of the sweep before, then of the latest) and where between them the shadow is, 0 to 1. */
   readonly state: { readonly data: Uint16Array; readonly blend: number; readonly sweeping: boolean; readonly work: Readonly<ShadeWork> }
+  /** Flush pending dirty 32x32 tiles directly to the GPU texture on WebGPU; returns true when WebGPU partial uploads are active. */
+  upload(renderer: unknown): boolean
   dispose(): void
 }
+
+/** What `TerrainShade.upload` needs of Three's WebGPU backend (other backends fall back to full uploads). */
+interface ShadeWebGPUBackend {
+  isWebGPUBackend?: boolean
+  device?: { queue: { writeTexture(dest: GPUTexelCopyTextureInfo, data: BufferSource, layout: GPUTexelCopyBufferLayout, size: GPUExtent3DDict): void } }
+  has?(object: object): boolean
+  get?(object: object): { texture?: GPUTexture }
+}
+
+/** Tile side (texels) for partial WebGPU uploads: 32 texels * 8 bytes/texel (rgba16float) = 256-byte exact alignment. */
+const SHADE_TILE = 32
+const SHADE_TILES = SHADE_CELLS / SHADE_TILE
 
 /** What the shade has cost on the main thread, for measurement: milliseconds in all, the frames that did any, and the most in one frame. */
 export interface ShadeWork { ms: number; frames: number; most: number }
@@ -490,7 +508,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   // Two sweeps in one texture, mixed by landBlend. Red and green: the shadow's top (the ground
   // and the smoothed clearance over it) and the edge field (shadeEdge, smoothed), of the sweep
   // before. Blue and alpha: the same of the latest.
-  const tex = new THREE.DataTexture(new Uint16Array(count * 4), cells, cells, THREE.RGBAFormat, THREE.HalfFloatType)
+  const data = new Uint16Array(count * 4)
+  const tex = new THREE.DataTexture(data, cells, cells, THREE.RGBAFormat, THREE.HalfFloatType)
   tex.name = 'Terrain shade height'
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = tex.minFilter = THREE.LinearFilter
@@ -504,7 +523,17 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const edgeU32 = new Uint32Array(edge.buffer)
   // The next texture is put together here over the stages and copied in whole, so a frame never draws half a sweep.
   const staged = new Uint16Array(count * 4)
-  const data = tex.image.data as Uint16Array
+  const data32 = new Uint32Array(data.buffer)
+  const staged32 = new Uint32Array(staged.buffer)
+  const dirtyTiles = new Uint8Array(SHADE_TILES * SHADE_TILES)
+  // Scratch buffer sized for one full tile-row (256 x 32 rgba16float = 64 KB) so adjacent dirty tiles pack into one writeTexture.
+  const tileScratch = new Uint32Array(cells * SHADE_TILE * 2)
+  let dirtyCount = 0
+  let partialActive = false
+  let uploadedGpuTex: GPUTexture | null = null
+  const writeDest = { texture: null as unknown as GPUTexture, origin: { x: 0, y: 0 } }
+  const writeLayout = { offset: 0, bytesPerRow: 0, rowsPerImage: SHADE_TILE }
+  const writeSize = { width: 0, height: SHADE_TILE }
   const swept = new THREE.Vector3(), sweeping = new THREE.Vector3(), dir = new THREE.Vector3()
   let sweptCurve = -1, sweepingCurve = 0
   let groundStale = true, sweeps = 0
@@ -517,6 +546,73 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const unsubscribe = terrain.onRegenerate?.(() => { groundStale = true }) ?? (() => {})
   const map = texture(tex) as N
   landMap.value = tex
+
+  const upload = (renderer: unknown): boolean => {
+    const backend = (renderer as { backend?: ShadeWebGPUBackend } | null)?.backend
+    const queue = backend?.isWebGPUBackend ? backend.device?.queue : undefined
+    if (!queue || !backend?.has?.(tex)) return false
+    const gpuTex = backend.get?.(tex)?.texture
+    if (!gpuTex) return false
+    if (!partialActive) {
+      // Three either already uploaded `tex` or will upload the pending `tex.needsUpdate` this frame.
+      uploadedGpuTex = gpuTex
+      partialActive = true
+      dirtyTiles.fill(0)
+      dirtyCount = 0
+      return true
+    }
+    if (gpuTex !== uploadedGpuTex) {
+      uploadedGpuTex = gpuTex
+      dirtyTiles.fill(1)
+      dirtyCount = SHADE_TILES * SHADE_TILES
+    }
+    if (dirtyCount === 0) return true
+    writeDest.texture = gpuTex
+    if (dirtyCount === SHADE_TILES * SHADE_TILES) {
+      dirtyTiles.fill(0)
+      dirtyCount = 0
+      writeDest.origin.x = 0
+      writeDest.origin.y = 0
+      writeLayout.bytesPerRow = cells * 8
+      writeLayout.rowsPerImage = cells
+      writeSize.width = cells
+      writeSize.height = cells
+      queue.writeTexture(writeDest, data, writeLayout, writeSize)
+      return true
+    }
+    writeLayout.rowsPerImage = SHADE_TILE
+    writeSize.height = SHADE_TILE
+    const rowWords = cells * 2
+    for (let ty = 0; ty < SHADE_TILES; ty++) {
+      const rowBase = ty * SHADE_TILES
+      let tx = 0
+      while (tx < SHADE_TILES) {
+        if (!dirtyTiles[rowBase + tx]) { tx++; continue }
+        const startTx = tx
+        while (tx < SHADE_TILES && dirtyTiles[rowBase + tx]) {
+          dirtyTiles[rowBase + tx] = 0
+          tx++
+        }
+        const spanTiles = tx - startTx
+        const spanTexels = spanTiles * SHADE_TILE
+        const spanWords = spanTexels * 2
+        const y0 = ty * SHADE_TILE
+        const xWord0 = startTx * SHADE_TILE * 2
+        for (let r = 0; r < SHADE_TILE; r++) {
+          const srcOff = (y0 + r) * rowWords + xWord0
+          tileScratch.set(data32.subarray(srcOff, srcOff + spanWords), r * spanWords)
+        }
+        writeDest.origin.x = startTx * SHADE_TILE
+        writeDest.origin.y = y0
+        writeLayout.bytesPerRow = spanTexels * 8
+        writeSize.width = spanTexels
+        queue.writeTexture(writeDest, tileScratch.subarray(0, spanWords * SHADE_TILE), writeLayout, writeSize)
+      }
+    }
+    dirtyCount = 0
+    return true
+  }
+  activeUpload = upload
 
   /** One stage of the sweep toward `sweeping`. */
   const work = () => {
@@ -553,8 +649,42 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   /** Show what is staged: the blend starts again from the sweep before. `whole` shows the new sweep at once. */
   const show = (now: number, whole: boolean) => {
     if (whole) for (let o = 0; o < staged.length; o += 4) { staged[o] = staged[o + 2]; staged[o + 1] = staged[o + 3] }
-    data.set(staged)
-    tex.needsUpdate = true
+    if (partialActive) {
+      if (whole) {
+        data32.set(staged32)
+        dirtyTiles.fill(1)
+        dirtyCount = SHADE_TILES * SHADE_TILES
+      } else {
+        const rowWords = cells * 2
+        const tileWords = SHADE_TILE * 2
+        for (let ty = 0; ty < SHADE_TILES; ty++) {
+          const y0 = ty * SHADE_TILE
+          const tileRowBase = ty * SHADE_TILES
+          for (let tx = 0; tx < SHADE_TILES; tx++) {
+            const xWord0 = tx * tileWords
+            let changed = false
+            for (let r = 0; r < SHADE_TILE; r++) {
+              const off = (y0 + r) * rowWords + xWord0
+              const end = off + tileWords
+              for (let k = off; k < end; k++) {
+                const v = staged32[k]
+                if (data32[k] !== v) {
+                  data32[k] = v
+                  changed = true
+                }
+              }
+            }
+            if (changed && !dirtyTiles[tileRowBase + tx]) {
+              dirtyTiles[tileRowBase + tx] = 1
+              dirtyCount++
+            }
+          }
+        }
+      }
+    } else {
+      data32.set(staged32)
+      tex.needsUpdate = true
+    }
     liveMax = whole ? stagedMax : Math.max(liveMax, stagedMax)
     maxCeilingU.value = liveMax
     swept.copy(sweeping); sweptCurve = sweepingCurve; sweeps++
@@ -619,8 +749,10 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       published.invSize = 1 / terrain.size
       this.refresh(light)
     },
+    upload,
     dispose() {
       unsubscribe()
+      if (activeUpload === upload) activeUpload = null
       if (landMap.value === tex) { landMap.value = blank; published.amount = 0; published.sky = 0; published.blend = 1 }
       tex.dispose()
     },
