@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, Fn, If, mix, normalGeometry, positionWorld, renderGroup, sin, uniform, vec3 } from 'three/tsl'
+import { attribute, float, Fn, If, mix, normalGeometry, positionWorld, renderGroup, select, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { stoneLook } from '../BenthicReef'
 import type { TerrainMaterial } from '../material'
@@ -26,43 +26,76 @@ export interface CaveRock {
   dispose(): void
 }
 
-export function createCaveRock(look: TerrainMaterial): CaveRock {
+export interface CaveRockOptions {
+  /** True for natural stone/ice arches so they share `cave-rock`'s GPURenderPipeline (~105 KB saved on land worlds). */
+  isArch?: boolean
+}
+
+export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}): CaveRock {
+  const isArch = !!opts.isArch
   // Set once a frame for every cave (SpringCaves.update) and read by every rock mesh: one write a
   // pass in the render group, not one for each mesh sharing the material.
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
+  const stoneU = uniform(new THREE.Vector4(
+    isArch ? 0.6 : 0.45,
+    isArch ? 1.3 : 1.25,
+    1,
+    isArch ? 0.35 : 0.15,
+  )).setGroup(renderGroup)
+  const modeU = uniform(new THREE.Vector2(isArch ? 1 : 0, 0.85)).setGroup(renderGroup)
+  const archOn = modeU.x.greaterThan(0.5)
   const p = positionWorld
-  // Pack skin, light, glow, and volcanic into one vec4 attribute to save 3 vertex inputs and 3 varyings.
+  // Pack per-vertex rock attributes into one vec4:
+  //   cave: (skin, light, glow, volcanic)
+  //   arch: (iceLook, ao, 0, volcanic)
   const cavernData = attribute('cavernData', 'vec4')
-  const skin = cavernData.x
+  const a0 = cavernData.x
   const light = cavernData.y
   const glow = cavernData.z
   const volcanic = cavernData.w
-  // The reef's stone at the size of a cave wall. Relief and bedding fade out toward the join,
-  // where the rock becomes the hill and takes the ground's own colour.
-  const stone = stoneLook(p, { scale: 0.45, relief: 1.25, silt: 0.15 })
-  const inside = float(1).sub(skin).toVar()
+  const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
+  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
-  // Call the shared groundColour WGSL helper (one function body instead of two inline copies) while
-  // guarding cavern interiors (skin=0) and outer skirts (inside=0) to skip unused evaluations.
+  // Use untyped `look.groundColour` (sharing one small `rockOnly=true` evaluation between cave
+  // interiors and natural arches) so captured TerrainMaterial uniforms bind safely in every
+  // shader pass without typed-Fn uniform index collisions.
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
   material.colorNode = Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
-    const groundCol = vec3(0).toVar()
-    If(inside.lessThan(0.999), () => {
-      groundCol.assign(look.groundColourShared(p, ny, volcanic, false))
+    const rockVol = select(archOn, volcanic, volcanic.max(0.55))
+    const outCol = vec3(0).toVar()
+    const rockBase = vec3(0).toVar()
+    If(archOn.or(inside.greaterThan(0.001)), () => {
+      rockBase.assign(look.groundColour(p, ny, rockVol, true))
     })
-    const rockCol = vec3(0).toVar()
-    If(inside.greaterThan(0.001), () => {
-      rockCol.assign(look.groundColourShared(p, ny, volcanic.max(0.55), true).mul(mix(vec3(1), stoneGain, inside)))
+    If(archOn, () => {
+      outCol.assign(rockBase.mul(stoneGain))
+      If(a0.greaterThan(0.001), () => {
+        const tinted = vec3(rockBase).toVar()
+        const iceW = a0.mul(modeU.y).toVar()
+        If(iceW.greaterThan(0.001), () => {
+          const iceTint = mix(vec3(0.54, 0.78, 0.94), rockBase, float(0.35).add(ny.max(0).mul(0.65)))
+          tinted.assign(mix(rockBase, iceTint, iceW))
+        })
+        outCol.assign(tinted.mul(mix(vec3(1), stoneGain, inside)))
+      })
+      outCol.mulAssign(light)
+    }).Else(() => {
+      const groundCol = vec3(0).toVar()
+      If(inside.lessThan(0.999), () => {
+        groundCol.assign(look.groundColour(p, ny, volcanic, false))
+      })
+      const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside))
+      const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, inside)))
+      outCol.assign(blended.mul(light))
     })
-    const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, inside)))
-    return blended.mul(light)
+    return outCol
   })()
-  material.roughnessNode = mix(float(0.92), stone.roughness, inside)
+  material.roughnessNode = select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside))
   material.normalNode = stone.normal(inside)
   material.emissiveNode = Fn(() => {
     const out = vec3(0).toVar()

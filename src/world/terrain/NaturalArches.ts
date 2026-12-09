@@ -15,6 +15,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { stoneLook } from './BenthicReef'
+import { createCaveRock } from './caves/rockMaterial'
 import { type TerrainMaterial } from './material'
 import { caveReliefNoise } from './springCaveLayout'
 import type { HeightSampler } from './sampler'
@@ -94,7 +95,8 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
 
   const vertCount = (SEG_U + 1) * SIDES
   const pos = new Float32Array(vertCount * 3)
-  const archData = new Float32Array(vertCount * 3)
+  // Pack (iceLook, ao, 0, volcanic) into `cavernData` vec4 to match cave-rock's vertex layout.
+  const cavernData = new Float32Array(vertCount * 4)
   const indices = new Uint16Array(SEG_U * SIDES * 6)
   const tangent = new THREE.Vector3()
   const sideB = new THREE.Vector3(0, 0, 1)
@@ -156,7 +158,8 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
       ] ?? centerSample
 
       pos[pOff] = vx; pos[pOff + 1] = vy; pos[pOff + 2] = vz
-      archData[pOff] = ao; archData[pOff + 1] = localVol; archData[pOff + 2] = iceVal
+      const cOff = (pOff / 3) * 4
+      cavernData[cOff] = iceVal; cavernData[cOff + 1] = ao; cavernData[cOff + 2] = 0; cavernData[cOff + 3] = localVol
       pOff += 3
     }
   }
@@ -176,10 +179,9 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
   }
 
   // Indexed, so every vertex takes the mean of the faces round it: a smooth eroded skin.
-  // Pack ao, volcanic, and iceLook into one vec3 attribute to save 2 vertex inputs and 2 varyings.
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  g.setAttribute('archData', new THREE.BufferAttribute(archData, 3))
+  g.setAttribute('cavernData', new THREE.BufferAttribute(cavernData, 4))
   g.setIndex(new THREE.BufferAttribute(indices, 1))
   g.name = 'natural-arch-mesh'
   g.computeVertexNormals()
@@ -214,45 +216,42 @@ export class NaturalArches implements System {
     this.group.name = 'natural-arches'
     this.group.visible = this.enabled
 
-    const p = positionWorld
-    // Bedding, grain, crevices and relief from the reef's stone, at the size of an arch. Ice
-    // keeps a third of the relief: glacier ice is scalloped, not bedded and pitted.
-    const stone = stoneLook(p, { scale: 0.6, relief: 1.3, silt: 0.35 })
-    const archData = attribute('archData', 'vec3')
-    const ao = archData.x
-    const volcanic = archData.y
-    const iceLook = archData.z
-
-    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0.02 })
-    const rocky = float(1).sub(iceLook.mul(0.67)).toVar()
-    const baseCol = look
-      ? look.groundColour(p, normalGeometry.y, volcanic, true)
-      : vec3(0.55, 0.56, 0.58)
-    // Exposed glacier-blue inner rock strata on Ice Moon arches while upper flat faces stay snowy white.
-    // Skip ice tinting and rocky gain/roughness mixes on the 8 non-ice worlds where iceLook == 0 (rocky == 1).
-    const sGain = stone.gain.toVar()
-    const sRough = stone.roughness.toVar()
-    const archSurf = Fn(() => {
-      const base = vec3(baseCol).toVar()
-      const outRgb = base.mul(sGain).toVar()
-      const outRough = float(sRough).toVar()
-      If(iceLook.greaterThan(0.001), () => {
-        const tinted = vec3(base).toVar()
-        const iceW = iceLook.mul(this.sunLightTint).toVar()
-        If(iceW.greaterThan(0.001), () => {
-          const iceTint = mix(vec3(0.54, 0.78, 0.94), base, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
-          tinted.assign(mix(base, iceTint, iceW))
+    if (look) {
+      // Share cave-rock's GPURenderPipeline across caves and natural arches (~105 KB saved on land worlds).
+      this.material = createCaveRock(look, { isArch: true }).material
+    } else {
+      const p = positionWorld
+      const stone = stoneLook(p, { scale: 0.6, relief: 1.3, silt: 0.35 })
+      const cavernData = attribute('cavernData', 'vec4')
+      const iceLook = cavernData.x
+      const ao = cavernData.y
+      const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0.02 })
+      const rocky = float(1).sub(iceLook.mul(0.67)).toVar()
+      const baseCol = vec3(0.55, 0.56, 0.58)
+      const sGain = stone.gain.toVar()
+      const sRough = stone.roughness.toVar()
+      const archSurf = Fn(() => {
+        const base = vec3(baseCol).toVar()
+        const outRgb = base.mul(sGain).toVar()
+        const outRough = float(sRough).toVar()
+        If(iceLook.greaterThan(0.001), () => {
+          const tinted = vec3(base).toVar()
+          const iceW = iceLook.mul(this.sunLightTint).toVar()
+          If(iceW.greaterThan(0.001), () => {
+            const iceTint = mix(vec3(0.54, 0.78, 0.94), base, float(0.35).add(normalGeometry.y.max(0).mul(0.65)))
+            tinted.assign(mix(base, iceTint, iceW))
+          })
+          outRgb.assign(tinted.mul(mix(vec3(1), sGain, rocky)))
+          outRough.assign(mix(float(0.42), sRough, rocky))
         })
-        outRgb.assign(tinted.mul(mix(vec3(1), sGain, rocky)))
-        outRough.assign(mix(float(0.42), sRough, rocky))
-      })
-      return vec4(outRgb.mul(ao), outRough)
-    })().toVar()
-    mat.colorNode = archSurf.xyz
-    mat.roughnessNode = archSurf.w
-    mat.normalNode = stone.normal(rocky)
-    applyCurve(mat)
-    this.material = mat
+        return vec4(outRgb.mul(ao), outRough)
+      })().toVar()
+      mat.colorNode = archSurf.xyz
+      mat.roughnessNode = archSurf.w
+      mat.normalNode = stone.normal(rocky)
+      applyCurve(mat)
+      this.material = mat
+    }
 
     // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group)
