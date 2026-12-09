@@ -15,6 +15,13 @@
  * Materials for a tier are built the first time that tier is used, so a phone that never
  * leaves tier 0 pays nothing. Remote vehicles drop to tier 0 beyond 30 m, where the detail is
  * smaller than a pixel, and never get flakes.
+ *
+ * Once tier 3 has been asked for, tier 2 is drawn with tier 3's materials (`programTier`), the
+ * flakes and the flip switched off for the vehicle by a per-object uniform (`VehicleLook.flakes`): with
+ * them off the shader computes exactly what tier 2's computes. So at a level that gives the
+ * player tier 3, the remote vehicles' tier 2 and the step down to a tier 2 level do not build a
+ * second set of every vehicle shader. A session that never reaches tier 3 (a phone below Ultra)
+ * keeps tier 2's own materials, without the flake code.
  */
 import * as T from 'three/webgpu'
 import {
@@ -273,7 +280,19 @@ export function addStatorGlow(material: T.MeshStandardNodeMaterial, tip: number)
 //     read per mesh without changing the plain look.
 
 /** What a drawn mesh paints with: its own source materials (packed order) and its vehicle's accent. */
-interface Paint { sources: readonly Standard[]; accent: T.Color | null }
+interface Paint { sources: readonly Standard[]; accent: T.Color | null; look?: VehicleLook }
+/** One vehicle's live choices that its shared tier 3 materials read as each of its meshes draws. */
+interface VehicleLook { flakes: number }
+
+/** Set once tier 3 has been asked for in this session: from then on tier 2 is built as tier 3 (see the file note). */
+let flakeTierSeen = false
+/** The tier whose materials draw `tier`: tier 3's for tier 2 once tier 3 has been asked for. */
+function programTier(tier: 1 | 2 | 3): 1 | 2 | 3 {
+  if (Math.round(vehicleShading.value) >= 3) flakeTierSeen = true
+  return tier === 2 && flakeTierSeen ? 3 : tier
+}
+/** For tests: whether `mesh` draws its flakes and colour flip (1) or not (0), as its vehicle wears its tier now. */
+export function showroomFlakesOn(mesh: T.Object3D): number { return paintFor(mesh)?.look?.flakes ?? 1 }
 /** By mesh, not userData: Object3D.clone copies userData through JSON. */
 const paintOf = new WeakMap<T.Object3D, Paint>()
 /**
@@ -766,7 +785,12 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     })
   }
   const hasScale = sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
-  const posFw: N | null = (hasScale || tier === 3) ? fwidth(positionLocal) : null
+  // Flakes and the colour flip are drawn on paint and accent only. A surface with neither (glass,
+  // tyres, chrome) builds at tier 3 exactly the shader it builds at tier 2, without the flake code
+  // it could never run: the same shader, so the same pixels to the bit, where code that is never
+  // run still moved a near-mirror's highlights by the last bits the GPU's compiler chose.
+  const flaky = tier === 3 && roles.some(role => role === 'paint' || role === 'accent')
+  const posFw: N | null = (hasScale || flaky) ? fwidth(positionLocal) : null
   const posFwSq: N | null = posFw ? dot(posFw, posFw).toVar() : null
   let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
@@ -995,11 +1019,14 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const baseNormal: N = eitherSideOpaque(material) ? eitherSideNormal : normalView
   const bumped: N = heights.size ? bumpNormal(height, baseNormal).toVar() : normalView
   let normal: N = bumped
-  if (tier === 3) {
+  if (flaky) {
     // Metal flakes: each 2.5 mm lattice cell tilts the base layer a little, so single cells
     // catch the sun and the sky as the vehicle turns. Fades before a flake reaches a pixel.
     // Guard footprint Hermite and hash3 behind paint/accent flake mask and active flakes uniform.
-    const flakeAmt = paintControls().flakes.mul(flake)
+    // Off (0) for a vehicle wearing these materials as tier 2: a remote vehicle, or any vehicle at
+    // a tier 2 level once tier 3 has been asked for (programTier). Times 1 for tier 3 itself.
+    const flakesOn: N = perObjectFloat(1, paint => paint.look?.flakes)
+    const flakeAmt = paintControls().flakes.mul(flake).mul(flakesOn)
     normal = Fn(([base, amt]: [N, N]) => {
       const out = vec3(base).toVar()
       If(amt.greaterThan(0.001), () => {
@@ -1024,7 +1051,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         out.assign(mix(baseColor, baseColor.zxy.mul(.35).add(baseColor.mul(.45)), grazing.mul(.6).mul(f)))
       })
       return out
-    })(color, flip)
+    })(color, flip.mul(flakesOn))
   }
   // A little colour sinks into the grooves so the scales read in flat light as well.
   let seamDark: N | null = null
@@ -1046,7 +1073,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   material.emissiveNode = stator ? emission.add(stator.glow) : authoredEmission ?? emission
   material.roughnessNode = clamp(roughness, .04, 1)
   material.metalnessNode = metalness
-  if (heights.size || tier === 3) material.normalNode = normal
+  if (heights.size || flaky) material.normalNode = normal
   if (material instanceof T.MeshPhysicalNodeMaterial) {
     // The lacquer fills the grooves part way: highlights break up over the scales without
     // losing the long, smooth reflection of the sky. It thins out in the seams, which keeps
@@ -1326,6 +1353,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     const m = sources[0]
     return [
       tier, 'merged12', tier >= 2 && hasCoat ? 'p' : 's', hasScale ? 'sc' : 'flat',
+      tier === 3 && roles.some(role => role === 'paint' || role === 'accent') ? 'fl' : '',
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
@@ -1385,7 +1413,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   // Lava glow coats a vehicle that can be heated; a model with no vehicle (a viewer) is left plain.
   const owner = heatOwner(root)
   const heated = Boolean(owner)
-  for (const e of entries) { const paint = { sources: mergedSurfaces.get(e.source) ?? [e.source], accent }; setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint) }
+  const look: VehicleLook = { flakes: 1 }
+  for (const e of entries) { const paint = { sources: mergedSurfaces.get(e.source) ?? [e.source], accent, look }; setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint) }
   // The plain set draws the sources themselves: see-through double-sided ones get one shader for both passes too.
   for (const e of entries) oneProgramBothSides(e.source)
   // Read before anything is decorated: tier 0 decoration wraps these nodes in place.
@@ -1415,6 +1444,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     while (top.parent) top = top.parent
     return (top as Partial<T.Scene>).isScene ? top as T.Scene : null
   }
+  /** Wear `tier`'s set from now: its flakes are drawn only when it is tier 3 itself (programTier). */
+  const wearing = (tier: number): void => { current = tier; look.flakes = tier === 3 ? 1 : 0 }
   const use = (tier: ShadingTier): void => {
     if (tier === current) return
     let set = tiers[tier]
@@ -1437,13 +1468,14 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         let variant = tier === 0 && !poolPlain ? e.source : shared.get(e.source)
         if (!variant) {
           const packed = mergedSurfaces.get(e.source), sources = packed ?? [e.source]
-          const key = signature(sources, Boolean(packed), tier, e.mesh.name, own, accent, instanced, decorate, heated, stator)
+          const program = tier === 0 ? 0 : programTier(tier as 1 | 2 | 3)
+          const key = signature(sources, Boolean(packed), program, e.mesh.name, own, accent, instanced, decorate, heated, stator)
           const found = key === null ? undefined : pool.get(key)
           if (found) { variant = found.material; if (!taken.has(variant)) { taken.add(variant); found.users++; showroomShare.users++; showroomShare.reused++ } }
           else {
             variant = tier === 0
               ? plainPacked(e.source, sources, stator)
-              : build(sources, Boolean(packed), tier as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator)
+              : build(sources, Boolean(packed), program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator)
             // Only initialize new showroom materials. Parked users must preserve a live sky binding.
             if (tier > 0) (variant as Standard).envMap = sky
             if (key === null) showroomShare.unshared++
@@ -1470,7 +1502,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       for (const m of set.values()) built.add(m)
       tiers[tier] = set
     }
-    current = tier
+    wearing(tier)
   }
 
   // --- Warming (see the note beside WARM_FRAMES) -------------------------------------------
@@ -1524,7 +1556,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         if (!tiers[tier]) {
           // Building a set dresses the meshes in it (decoration reads them there); put the
           // plain materials straight back, in the same update, before anything is drawn.
-          use(tier); current = -1; refresh()
+          use(tier); wearing(-1); refresh()
         }
         const set = tiers[tier]!, group = new T.Group(), seen = new Set<string>()
         group.name = 'Showroom warm'; group.scale.setScalar(WARM_SCALE)
@@ -1610,7 +1642,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     const displayed = entries.map(({ mesh }) => mesh.material), displayedTier = current
     const restore = () => {
       entries.forEach(({ mesh }, i) => { mesh.material = displayed[i] })
-      current = displayedTier
+      wearing(displayedTier)
     }
     try {
       use(tier)
@@ -1653,7 +1685,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       }
     } finally {
       entries.forEach(({ mesh }, i) => { mesh.material = displayed[i] })
-      current = displayedTier
+      wearing(displayedTier)
     }
     // The previous climb's stand-ins go once this render has drawn the new ones.
     const previous = climbKept

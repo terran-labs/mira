@@ -7,7 +7,7 @@ import {createLiquidState} from '../../src/vehicles/lava'
 import {graphicsLevel,vehicleShading} from '../../src/core/quality'
 import {DETAIL_HYSTERESIS,detailDistances,detailLevel,mergeStatic,mergedSurfaces,paintFar,vehicleDetailNear} from '../../src/vehicles/skins/mergeStatic'
 import {presetCell,type QualityLevel} from '../../src/core/quality'
-import {TRACK_LUGS,showroomShare,showroomWarm,applyShowroom,drawCoveredShowroom,drawCoveredShowroomVariant,markReducedShowroomDetail,paintCanopy,paintFlakes,paintGloss,paintScaleDepth,paintScaleSize,paintSeams,roleOf,setRole,wrapTrackScroll} from '../../src/vehicles/skins/showroom'
+import {TRACK_LUGS,showroomShare,showroomWarm,applyShowroom,drawCoveredShowroom,drawCoveredShowroomVariant,markReducedShowroomDetail,paintCanopy,paintFlakes,paintGloss,paintScaleDepth,paintScaleSize,paintSeams,roleOf,setRole,showroomFlakesOn,wrapTrackScroll} from '../../src/vehicles/skins/showroom'
 
 const box=()=>new T.BoxGeometry(1,1,1)
 const std=(name:string,color=0x336699)=>{const m=new T.MeshStandardMaterial({color});m.name=name;return m}
@@ -105,14 +105,18 @@ describe('showroom vehicle shading',()=>{
   const paint=setRole(std('Body'),'paint'),body=new T.Mesh(box(),paint);root.add(body)
   const dispose=applyShowroom(root,()=>{})
   const local=body.material
+  expect(showroomFlakesOn(body)).toBe(1)
+  // Near, a remote vehicle wears the tier 2 look: with tier 3 in play that is tier 3's material
+  // with this vehicle's flakes and colour flip switched off (showroom.ts programTier).
   detail(10,true,2);const near=body.material
-  expect(near).not.toBe(local);expect(near).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
+  expect(near).toBe(local);expect(near).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
+  expect(showroomFlakesOn(body)).toBe(0)
   // Distances from the registry: plain past the paint distance and its slack, back inside it.
   const {paint:at}=detailDistances(),out=at*(1+DETAIL_HYSTERESIS)
   detail(out*1.01,true,2);expect(body.material).toBe(paint)
   detail(at*1.01,true,2);expect(body.material).toBe(paint)
   detail(at*.99,true,2);expect(body.material).toBe(near)
-  detail(200,false,2);expect(body.material).toBe(local)
+  detail(200,false,2);expect(body.material).toBe(local);expect(showroomFlakesOn(body)).toBe(1)
   dispose()
  })
  it('warms a far vehicle\'s close-up materials on proxies, in turn, so arriving only swaps references',()=>{
