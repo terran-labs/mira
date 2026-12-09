@@ -48,6 +48,7 @@ import {
   time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { defineParam } from '../../../shared/params'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -457,7 +458,7 @@ export class Grottos implements System {
     const streak = domeDetail.y
     // After dark the lip is shaded down: it is the palest paint on the mushroom, and under the
     // night's raised exposure it read as a lit band.
-    this.material.colorNode = paint.mul(mottle.add(fibre).add(streak).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72)))
+    this.material.colorNode = skipInNormalsPrePass(paint.mul(mottle.add(fibre).add(streak).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72))), vec3(0.5))
 
     // The light after dark: embers under ash, not a sign. The whole underside glows faintly,
     // pooled round the stalk and fading to the rim; the gills are a low ripple in it, fine,
@@ -478,7 +479,7 @@ export class Grottos implements System {
       })
       return res
     })().toVarying('vGrottoEmber')
-    this.material.emissiveNode = Fn(() => {
+    this.material.emissiveNode = skipInNormalsPrePass(Fn(() => {
       const res = vec3(0, 0, 0).toVar()
       If(nightScaleV.greaterThan(0.001), () => {
         const gillLight = float(0).toVar()
@@ -533,7 +534,7 @@ export class Grottos implements System {
         res.assign(vGrottoEmber.xyz.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)))
       })
       return res
-    })()
+    })(), vec3(0))
 
     this.material.positionNode = mushroomBendNode(bio, pattern.w)
     Object.assign(this.material, { stationaryPositionHistory: pattern.w.greaterThan(0) })

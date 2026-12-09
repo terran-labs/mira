@@ -23,6 +23,7 @@ import {
   positionLocal, positionPrevious, positionView, positionViewDirection, positionWorld, sin, smoothstep, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
@@ -474,7 +475,7 @@ export function createOpaqueStoneMaterial(opts: {
   const stone = stoneLook(positionLocal, {
     bedAt: positionGeometry, scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w,
   })
-  mat.colorNode = Fn(() => {
+  mat.colorNode = skipInNormalsPrePass(Fn(() => {
     // Anchor stoneLook's shared noise/bedding/relief vars once at top-level so color, roughness,
     // and normal reuse one WGSL emission instead of re-emitting 4x 3D Simplex + bedding 3x.
     const out = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
@@ -493,14 +494,14 @@ export function createOpaqueStoneMaterial(opts: {
       })
     })
     return out
-  })()
-  mat.roughnessNode = mix(mix(float(0.38), stone.roughness, bare), float(0.62), polypF).add(roughBias)
-  mat.metalnessNode = mix(mix(float(0.1), float(0.03), bare), float(0.04), polypF)
+  })(), vec3(0.5))
+  mat.roughnessNode = skipInNormalsPrePass(mix(mix(float(0.38), stone.roughness, bare), float(0.62), polypF).add(roughBias), float(1))
+  mat.metalnessNode = skipInNormalsPrePass(mix(mix(float(0.1), float(0.03), bare), float(0.04), polypF), float(0))
   mat.normalNode = stone.normal(bare)
   const glow = surf.x
   const sight = positionWorld.sub(cameraPosition).normalize().toVar()
   const facing = normalView.dot(positionViewDirection).toVar()
-  mat.emissiveNode = Fn(() => {
+  mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     If(glow.greaterThan(0.001), () => {
       If(isPolyp, () => {
@@ -516,7 +517,7 @@ export function createOpaqueStoneMaterial(opts: {
       })
     })
     return out
-  })()
+  })(), vec3(0))
   applyCurve(mat, 'instance')
   return mat
 }

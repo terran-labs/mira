@@ -20,6 +20,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, clamp, float, mix, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -240,11 +241,11 @@ export class LavaBankRocks {
     const basalt = mix(vec3(0.014, 0.011, 0.01), vec3(0.075, 0.056, 0.046), broad.mul(broad).mul(0.75).add(fine.mul(0.25)))
     const rough = mix(float(0.42), float(0.88), fine.mul(0.6).add(broad.mul(0.4)))
     const bank = bankGround(p, normalWorld, camDist, basalt, rough, time)
-    material.colorNode = bank.colour
-    material.roughnessNode = bank.roughness
+    material.colorNode = skipInNormalsPrePass(bank.colour, vec3(0.5))
+    material.roughnessNode = skipInNormalsPrePass(bank.roughness, float(1))
     // A stone takes a little more of the lava's glow than open ground: it stands up into it.
     // Skip rockFade Hermite on the nearest 80% of stone draw range (camDist <= ROCK_FAR * 0.8 -> rockFade == 1).
-    material.emissiveNode = Fn(() => {
+    material.emissiveNode = skipInNormalsPrePass(Fn(() => {
       const rockFade = float(1).toVar()
       If(camDist.greaterThan(ROCK_FAR * 0.8), () => {
         If(camDist.lessThan(ROCK_FAR), () => {
@@ -255,7 +256,7 @@ export class LavaBankRocks {
         })
       })
       return bank.light.mul(1.15).mul(rockFade)
-    })()
+    })(), vec3(0))
     applyCurve(material)
     this.material = material
   }
