@@ -58,25 +58,35 @@
 .mira-shell .world-inspector .wi-vehicle-note { margin: 4px 2px 0; min-height: 0; font-size: 12px; color: var(--s3-soft, #989898); }
 .mira-shell .world-inspector .wi-vehicle-note:empty { display: none; }
 
-/* Colours: two labelled swatches, Randomize and Palette; wraps cleanly on narrow cards. */
-.mira-shell .world-inspector .wi-tint { display: flex; align-items: center; gap: 6px 8px; margin-top: 8px; flex-wrap: wrap; }
-.mira-shell .world-inspector label.wi-swatch {
-  display: flex; align-items: center; gap: 8px; width: auto; height: 44px; margin: 0; padding: 0 10px 0 6px;
+/* Colours: full-width 2x2 grid (Body | Accent on row 1, Randomize | Palette on row 2) in both Game -> Me and V switcher (#497). */
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-tint {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: 100%; margin-top: 8px; box-sizing: border-box;
+}
+.mira-shell .play-help-dialog .wi-tint { gap: 8px; margin-top: 10px; }
+.mira-shell :is(.world-inspector, .play-help-dialog) label.wi-swatch {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-width: 0; min-height: 44px; height: 44px; margin: 0; padding: 0 12px; box-sizing: border-box;
   border: 1px solid var(--s3-line-quiet, rgb(211 211 211 / .15)); border-radius: var(--glass-control-radius, 24px); cursor: pointer;
   font-size: 13px; color: var(--s3-dim, #bababa);
 }
-.mira-shell .world-inspector label.wi-swatch:hover { border-color: var(--s3-line, rgb(211 211 211 / .28)); color: var(--s3-ink, #efefef); }
-.mira-shell.exploration-ui .world-inspector label.wi-swatch input[type=color] { width: 30px; height: 30px; }
-.mira-shell .world-inspector .wi-tint-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
-.mira-shell .world-inspector .wi-randomize, .mira-shell .world-inspector .wi-palette, .mira-shell .world-inspector .wi-name-roll {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; margin: 0; padding: 0 12px;
+.mira-shell :is(.world-inspector, .play-help-dialog) label.wi-swatch:hover { border-color: var(--s3-line, rgb(211 211 211 / .28)); color: var(--s3-ink, #efefef); }
+.mira-shell.exploration-ui :is(.world-inspector, .play-help-dialog) label.wi-swatch input[type=color] { width: 30px; height: 30px; flex: none; }
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-tint-actions { display: contents; }
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-tint-actions > :only-child { grid-column: 1 / -1; }
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-randomize,
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-palette,
+.mira-shell .world-inspector .wi-name-roll {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-width: 0; min-height: 44px; height: 44px; margin: 0; padding: 0 12px; box-sizing: border-box;
   font: inherit; font-size: 13px; color: var(--s3-ink, #efefef); background: rgb(194 194 194 / .08);
   border: 1px solid var(--s3-line, rgb(211 211 211 / .28)); border-radius: var(--glass-control-radius, 24px); cursor: pointer;
 }
-.mira-shell .world-inspector .wi-randomize:hover, .mira-shell .world-inspector .wi-palette:hover, .mira-shell .world-inspector .wi-name-roll:hover { border-color: var(--s3-accent, #c2c2c2); background: rgb(194 194 194 / .16); }
-.mira-shell .world-inspector .wi-randomize:active .wi-dice, .mira-shell .world-inspector .wi-name-roll:active .wi-dice { transform: rotate(90deg); }
-.mira-shell .world-inspector .wi-dice, .mira-shell .world-inspector .wi-palette-icon { width: 16px; height: 16px; flex: none; }
-.mira-shell .world-inspector .wi-dice { transition: transform .25s ease; }
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-randomize:hover,
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-palette:hover,
+.mira-shell .world-inspector .wi-name-roll:hover { border-color: var(--s3-accent, #c2c2c2); background: rgb(194 194 194 / .16); }
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-randomize:active .wi-dice,
+.mira-shell .world-inspector .wi-name-roll:active .wi-dice { transform: rotate(90deg); }
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-dice,
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-palette-icon { width: 16px; height: 16px; flex: none; }
+.mira-shell :is(.world-inspector, .play-help-dialog) .wi-dice { transition: transform .25s ease; }
 .mira-shell .world-inspector .wi-name-roll { width: 44px; padding: 0; margin: 0; flex: 0 0 auto; }
 
 /* The name: reads as text until touched, then as a field. */
@@ -91,7 +101,7 @@
 .mira-shell .world-inspector .wi-name-input:focus { outline: none; text-align: left; border-color: var(--s3-accent, #c2c2c2); background: rgb(4 14 24 / .55); }
 
 @media (prefers-reduced-motion: reduce) {
-  .mira-shell .world-inspector .wi-vehicle-option, .mira-shell .world-inspector .wi-dice { transition: none; }
+  .mira-shell :is(.world-inspector, .play-help-dialog) :is(.wi-vehicle-option, .wi-config-option, .wi-dice) { transition: none; }
   .mira-shell .world-inspector .wi-vehicle-option.is-pending { animation: none; }
 }
 

@@ -62,6 +62,11 @@ export const playOnSilent = defineParam({ id: 'audio.playOnSilent', label: 'Play
 export const crossfade = defineParam({ id: 'audio.crossfade', label: 'Music fade in (s)', group: 'Audio', scope: 'client', default: 2, min: 0.1, max: 8, step: 0.1 })
 export const engineIdle = defineParam({ id: 'audio.engineIdle', label: 'Engine idle (Hz)', group: 'Audio', scope: 'client', default: 36, min: 20, max: 70, step: 1 })
 export const engineRange = defineParam({ id: 'audio.engineRange', label: 'Engine pitch range', group: 'Audio', scope: 'client', default: 95, min: 20, max: 180, step: 1 })
+/** Omega electric space-vehicle voice tuning (issue 500): deep consonant reactor core + silky turbine shimmer. */
+export const omegaBaseHz = defineParam({ id: 'audio.omegaBaseHz', label: 'Omega motor base (Hz)', group: 'Audio', scope: 'client', default: 36, min: 20, max: 80, step: 1 })
+export const omegaSpanHz = defineParam({ id: 'audio.omegaSpanHz', label: 'Omega motor span (Hz)', group: 'Audio', scope: 'client', default: 60, min: 20, max: 140, step: 1 })
+export const omegaResonance = defineParam({ id: 'audio.omegaResonance', label: 'Omega motor resonance (Q)', group: 'Audio', scope: 'client', default: 1.9, min: 0.5, max: 4.0, step: 0.1 })
+export const omegaShimmer = defineParam({ id: 'audio.omegaShimmer', label: 'Omega turbine shimmer', group: 'Audio', scope: 'client', default: 0.055, min: 0, max: 0.2, step: 0.005 })
 
 export const worldVolume = mix('world', 'World ambience', 0.45)
 export const cuesVolume = mix('cues', 'Game and UI cues', 0.5)

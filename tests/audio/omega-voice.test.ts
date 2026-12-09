@@ -4,9 +4,15 @@
 // cut off by the graph unplugging under it.
 import { afterEach, describe, expect, it } from 'vitest'
 import { OmegaVoice, omegaMix, scheduleLatch, type OmegaMotion } from '../../src/audio/omegaVoice'
-import { engineVolume } from '../../src/audio/params'
+import { engineVolume, omegaBaseHz, omegaResonance, omegaShimmer, omegaSpanHz } from '../../src/audio/params'
 
-afterEach(() => { engineVolume.value = engineVolume.def.default })
+afterEach(() => {
+  engineVolume.value = engineVolume.def.default
+  omegaBaseHz.value = omegaBaseHz.def.default
+  omegaSpanHz.value = omegaSpanHz.def.default
+  omegaResonance.value = omegaResonance.def.default
+  omegaShimmer.value = omegaShimmer.def.default
+})
 
 const motion = (over: Partial<OmegaMotion> = {}): OmegaMotion => ({ speed: 0, throttle: 0, grounded: true, submerged: 0, roofOpen: 0, crab: 0, ...over })
 const finite = (o: object) => Object.values(o).every(Number.isFinite)
@@ -34,14 +40,19 @@ function fakeContext() {
     return n
   }
   let started = 0, stopped = 0
+  const oscillators: Record<string, unknown>[] = []
   const context = {
     currentTime: 0,
-    createOscillator: () => node({ type: 'sine', frequency: param(440), detune: param(0), start() { started++ }, stop() { stopped++ } }),
+    createOscillator: () => {
+      const o = node({ type: 'sine', frequency: param(440), detune: param(0), start() { started++ }, stop() { stopped++ } })
+      oscillators.push(o)
+      return o
+    },
     createGain: () => node({ gain: param(1) }),
     createBiquadFilter: () => node({ type: 'lowpass', frequency: param(350), Q: param(1) }),
   }
   const output = node()
-  return { context: context as unknown as BaseAudioContext, output: output as unknown as AudioNode, links, scheduled, counts: () => ({ started, stopped }), reaches: () => links.some(l => l[1] === output) }
+  return { context: context as unknown as BaseAudioContext, output: output as unknown as AudioNode, links, scheduled, oscillators, counts: () => ({ started, stopped }), reaches: () => links.some(l => l[1] === output) }
 }
 
 describe('the Omega\'s mix', () => {
@@ -91,6 +102,22 @@ describe('the Omega\'s mix', () => {
     expect(servo.servo).toBeGreaterThan(0)
     // Faint: well under the hum it rides on.
     expect(servo.servo).toBeLessThan(servo.hum)
+  })
+
+  it('uses a deep resonant core without raw sawtooth buzz and keeps humCutoff warm (#500)', () => {
+    const { context, output, oscillators } = fakeContext()
+    const voice = new OmegaVoice(context, output)
+    const types = oscillators.map(o => o.type)
+    expect(types).not.toContain('sawtooth')
+    expect(types.filter(t => t === 'triangle').length).toBeGreaterThanOrEqual(2)
+    expect(types.filter(t => t === 'sine').length).toBeGreaterThanOrEqual(4)
+    const cruise = omegaMix(motion({ speed: 20, throttle: 1 }), 0, true)
+    const maxOut = omegaMix(motion({ speed: 42, throttle: 1 }), 0, true)
+    expect(cruise.pitch).toBeGreaterThan(50)
+    expect(cruise.pitch).toBeLessThan(90)
+    expect(maxOut.humCutoff).toBeLessThan(1000)
+    expect(cruise.whinePitch).toBeCloseTo(cruise.pitch * 4, 6)
+    voice.dispose()
   })
 })
 

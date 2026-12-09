@@ -1,7 +1,7 @@
 import { formatInt } from '../formatNumber'
 import { CREATOR_KEY_EVENT } from '../../core/creatorKey'
 import { VEHICLE_ACCESS_EVENT } from '../../vehicles/available'
-import { configOption, vehicleOption } from '../VehicleChoice'
+import { configOption, createTintControls, DICE_GLYPH, vehicleOption } from '../VehicleChoice'
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
 import { setLiveText } from '../liveText'
@@ -34,11 +34,25 @@ import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
 
-/** Two overlapping colour chips: the Saved Color Palette trigger beside Body/Accent/Randomize. */
-const PALETTE_GLYPH = '<svg class="wi-palette-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9.5" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="15" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
+function sameVehicleOptions(
+  a: readonly { id: string; label: string; glyph?: string }[] | undefined,
+  b: readonly { id: string; label: string; glyph?: string }[] | undefined,
+): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i].id !== b[i].id || a[i].label !== b[i].label) return false
+  return true
+}
 
-/** A die showing five, drawn as one path: the Randomize and roll-a-name buttons. */
-const DICE_GLYPH = '<svg class="wi-dice" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="13" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path fill="currentColor" d="M5 4a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm6 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2ZM8 7a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm-3 3a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm6 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg>'
+function sameConfigList(
+  a: readonly { id: number; name: string; about?: string }[] | undefined,
+  b: readonly { id: number; name: string; about?: string }[] | undefined,
+): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i].id !== b[i].id || a[i].name !== b[i].name) return false
+  return true
+}
 
 /**
  * Small line glyphs for the World card's actions, 16 px, drawn in the text colour: copy (two
@@ -789,32 +803,14 @@ export class Inspector {
     wrap.append(group, configGroup, note)
     if (!this.options.colors || !this.options.onColor) return wrap
     // Each swatch opens the platform's own colour picker; the vehicle repaints while it is dragged.
-    const tint = document.createElement('div'); tint.className = 'wi-tint'; tint.setAttribute('role', 'group'); tint.setAttribute('aria-label', 'Vehicle colours')
-    for (const [key, name] of [['body', 'Body'], ['accent', 'Accent']] as const) {
-      const swatch = document.createElement('label'); swatch.className = 'wi-swatch'; swatch.title = `${name} colour`
-      const input = document.createElement('input'); input.type = 'color'; input.dataset.tint = key; input.setAttribute('aria-label', `${name} colour`)
-      input.addEventListener('input', () => this.options.onColor!(key, input.value), { signal: this.abort.signal })
-      const caption = document.createElement('span'); caption.textContent = name
-      swatch.append(input, caption); tint.append(swatch); this.tintInputs.push(input)
-    }
-    if (this.options.onRandomizeColors || this.options.onOpenPalette) {
-      const actions = document.createElement('span'); actions.className = 'wi-tint-actions'
-      if (this.options.onRandomizeColors) {
-        const dice = document.createElement('button'); dice.type = 'button'; dice.className = 'wi-randomize'
-        dice.innerHTML = `${DICE_GLYPH}<span>Randomize</span>`; dice.title = 'Pick a new pair of colours'
-        dice.addEventListener('click', () => this.options.onRandomizeColors!(), { signal: this.abort.signal })
-        actions.append(dice)
-      }
-      if (this.options.onOpenPalette) {
-        const palette = document.createElement('button'); palette.type = 'button'; palette.className = 'wi-palette'
-        palette.innerHTML = `${PALETTE_GLYPH}<span>Palette</span>`; palette.title = 'Saved color palettes'
-        palette.setAttribute('aria-label', 'Saved color palettes')
-        palette.addEventListener('click', () => this.options.onOpenPalette!(), { signal: this.abort.signal })
-        actions.append(palette)
-      }
-      tint.append(actions)
-    }
-    wrap.append(tint); return wrap
+    const tintControls = createTintControls({
+      onColor: (key, value) => this.options.onColor!(key, value),
+      onRandomize: this.options.onRandomizeColors ? () => this.options.onRandomizeColors!() : undefined,
+      onOpenPalette: this.options.onOpenPalette ? () => this.options.onOpenPalette!() : undefined,
+      signal: this.abort.signal,
+    })
+    this.tintInputs.push(...tintControls.inputs)
+    wrap.append(tintControls.element); return wrap
   }
   private vehiclePickerGroup?: HTMLElement
   private lastVehicleOptions?: readonly { id: string; label: string; glyph?: string }[]
@@ -826,13 +822,14 @@ export class Inspector {
     const vehicles = this.options.vehicles()
     const configs = vehicles.configs
     const config = vehicles.config ?? 0
-    const optionsChanged = vehicles.options !== this.lastVehicleOptions
+    const optionsChanged = !sameVehicleOptions(vehicles.options, this.lastVehicleOptions)
+    const configsChanged = !sameConfigList(configs, this.lastConfigList)
     if (
       !optionsChanged &&
       vehicles.current === this.lastVehicleCurrent &&
       vehicles.pending === this.lastVehiclePending &&
       vehicles.note === this.lastVehicleNote &&
-      configs === this.lastConfigList &&
+      !configsChanged &&
       config === this.lastVehicleConfig
     ) return
     if (optionsChanged && this.vehiclePickerGroup) {
@@ -865,7 +862,7 @@ export class Inspector {
     }
     if (this.configPicker) {
       const show = Boolean(configs && configs.length > 1)
-      if (configs !== this.lastConfigList) {
+      if (configsChanged) {
         this.lastConfigList = configs
         this.configPicker.replaceChildren()
         if (show && configs) {

@@ -12,6 +12,8 @@ it('uses the shared card, close glyph and vehicle choices in the switcher', () =
   expect(dialog).toContain('class="wi-vehicle-picker"')
   expect(dialog).toContain('for (const vehicle of playVehicles())')
   expect(dialog).toContain('vehicleOption(vehicle, vehicle.id === current)')
+  expect(dialog).toContain('wi-config-picker')
+  expect(dialog).toContain('createTintControls(')
   const option = source('VehicleChoice.ts')
   expect(option).toContain('viewBox="0 0 24 14"')
   expect(option).toContain('d="${option.glyph}"')
@@ -75,22 +77,66 @@ it.each(['repeat', 'ctrlKey', 'metaKey', 'altKey'])('leaves V alone with %s', fl
   expect(shell.openVehicleSwitcher).not.toHaveBeenCalled()
 })
 
-it('switches to the chosen vehicle in place through the picker opened with V', () => {
+it('switches to the chosen vehicle in place and mounts config + palette controls in the V picker', () => {
   const { shell, event, document: dom } = awayFromPad()
-  const makeButton = () => ({ dataset: {}, setAttribute: vi.fn(), append: vi.fn(), onclick: () => {} })
-  const options: ReturnType<typeof makeButton>[] = []
-  const dialog = {
-    setAttribute: vi.fn(), close: vi.fn(), showModal: vi.fn(),
-    querySelector: (selector: string) => selector === 'button' ? makeButton() : { append: (button: ReturnType<typeof makeButton>) => options.push(button) },
+  type StubNode = {
+    tag: string
+    className: string
+    type?: string
+    value?: string
+    textContent?: string
+    innerHTML?: string
+    title?: string
+    dataset: Record<string, string>
+    children: StubNode[]
+    attrs: Record<string, string>
+    listeners: Record<string, (() => void)[]>
+    setAttribute: (k: string, v: string) => void
+    addEventListener: (k: string, fn: () => void) => void
+    append: (...nodes: StubNode[]) => void
+    onclick: () => void
   }
-  Object.assign(dom, { createElement: (tag: string) => tag === 'dialog' ? dialog : makeButton(), append: vi.fn() })
+  const makeNode = (tag = 'button'): StubNode => {
+    const n: StubNode = {
+      tag, className: '', dataset: {}, children: [], attrs: {}, listeners: {},
+      setAttribute(k, v) { n.attrs[k] = v },
+      addEventListener(k, fn) { (n.listeners[k] ??= []).push(fn) },
+      append(...nodes) { n.children.push(...nodes) },
+      onclick: () => {},
+    }
+    return n
+  }
+  const picker = makeNode('div')
+  const section = makeNode('section')
+  const closeBtn = makeNode('button')
+  const dialog = {
+    setAttribute: vi.fn(), close: vi.fn(), showModal: vi.fn(), remove: vi.fn(),
+    onclose: undefined as (() => void) | undefined,
+    querySelector: (selector: string) => {
+      if (selector === 'button') return closeBtn
+      if (selector === '.wi-vehicle-picker') return picker
+      if (selector === 'section') return section
+      return makeNode('div')
+    },
+  }
+  Object.assign(dom, { createElement: (tag: string) => tag === 'dialog' ? dialog : makeNode(tag), append: vi.fn() })
   Object.assign(shell, {
-    openVehicleSwitcher: Shell.prototype['openVehicleSwitcher'], game: { canvas: {}, input: {} }, choice: { vehicleKind: 'buggy-syn3h' },
+    openVehicleSwitcher: Shell.prototype['openVehicleSwitcher'], game: { canvas: {}, input: {} },
+    choice: { vehicleKind: 'buggy-syn3h', bodyColor: '#1768b4', accentColor: '#49e6ff' },
+    activeVehicleKind: 'buggy-syn3h', activeVehicleConfig: 0,
+    syncThrottleBlock: vi.fn(),
     vehicleSwap: vi.fn(() => ({ kind: 'jet' })), audio: { cue: vi.fn() },
+    setTint: vi.fn(), randomizeTint: vi.fn(), openColorPalette: vi.fn(),
   })
   shell.keydown(event)
   expect(dialog.showModal).toHaveBeenCalledOnce()
-  options.find(button => (button.dataset as { segVehicle?: string }).segVehicle === 'jet')!.onclick()
+  const tintWrap = section.children.find(c => c.className === 'wi-tint')
+  expect(tintWrap).toBeDefined()
+  const swatches = tintWrap!.children.filter(c => c.className === 'wi-swatch')
+  expect(swatches.map(s => s.children[1]?.textContent)).toEqual(['Body', 'Accent'])
+  const actions = tintWrap!.children.find(c => c.className === 'wi-tint-actions')!
+  expect(actions.children.map(c => c.className)).toEqual(['wi-randomize', 'wi-palette'])
+  picker.children.find(button => button.dataset.segVehicle === 'jet')!.onclick()
   expect(dialog.close).toHaveBeenCalledOnce()
   expect(shell.vehicleSwap).toHaveBeenCalledWith('jet')
   expect(shell.choice.vehicleKind).toBe('jet')

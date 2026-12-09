@@ -56,7 +56,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-card[data-glass-surface="sh
   --card-selection: #44484d;
   --card-selection-ink: white;
 }
-html[data-game-glass] .mira-shell.exploration-ui .world-inspector .wi-card :is(.wi-vehicle-picker, .wi-seg, .wi-swatch, .wi-vehicle-option, .wi-seg button, .liquid-glass) {
+html[data-game-glass] .mira-shell.exploration-ui .world-inspector .wi-card :is(.wi-vehicle-picker, .wi-seg, .wi-vehicle-option, .wi-seg button, .liquid-glass) {
   box-shadow: none;
   text-shadow: none;
   backdrop-filter: none;
