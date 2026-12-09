@@ -1,28 +1,28 @@
 {
-  "generatedAt": "2026-12-04T08:09:42.405Z",
+  "generatedAt": "2026-12-09T19:32:27.571Z",
   "commits": {
-    "total": 4468,
-    "last48h": 181,
-    "merges": 1114
+    "total": 7799,
+    "last48h": 1157,
+    "merges": 1451
   },
   "pullRequests": {
-    "count": 7,
-    "merged": 5,
-    "mergedDirectly": 1114,
-    "note": "Lanes merge branches directly; few changes went through pull requests."
+    "count": 16,
+    "merged": 12,
+    "mergedDirectly": 1451,
+    "note": ""
   },
   "releases": {
-    "production": 123,
+    "production": 124,
     "today": 1,
-    "withdrawn": 4,
-    "newest": "v26.12.315",
-    "newestAt": "2026-12-04 00:08 PST"
+    "withdrawn": 6,
+    "newest": "v26.12.920",
+    "newestAt": "2026-12-09 11:31 PST"
   },
   "code": {
-    "sourceFiles": 664,
-    "lines": 146109,
-    "testFiles": 487,
-    "params": 612
+    "sourceFiles": 907,
+    "lines": 242808,
+    "testFiles": 724,
+    "params": 799
   },
   "tokens": {
     "stale": true,
