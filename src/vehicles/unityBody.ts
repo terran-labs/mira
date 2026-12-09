@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { RAPIER } from '../core/physics'
+import { BodyWriter } from './bodyWrite'
 
 const fround = Math.fround
 const tmpQ = new THREE.Quaternion()
@@ -82,10 +83,15 @@ export class UnityBody {
   private readonly flushF = { x: 0, y: 0, z: 0 }
   private readonly flushT = { x: 0, y: 0, z: 0 }
 
-  constructor(readonly body: RAPIER.RigidBody, readonly world: RAPIER.World, drag: number, angularDrag: number) {
+  /** `state` is the vehicle's body snapshot (bodyState.ts): flush's velocity writes mark it stale. */
+  constructor(readonly body: RAPIER.RigidBody, readonly world: RAPIER.World, drag: number, angularDrag: number, state?: { invalidate(): void }) {
     this.drag = drag
     this.angularDrag = angularDrag
+    this.writer = new BodyWriter(body, world, state)
   }
+
+  /** The velocities, force and torque handed to Rapier each step, without per-call garbage (bodyWrite.ts). */
+  private readonly writer: BodyWriter
 
   get mass(): number {
     return this.cachedMass
@@ -274,8 +280,8 @@ export class UnityBody {
     lv.x = (v.x + this.accDVx) * kv
     lv.y = (v.y + this.accDVy) * kv
     lv.z = (v.z + this.accDVz) * kv
-    b.setLinvel(lv, true)
-    b.setAngvel(av, true)
+    this.writer.setLinvel(lv)
+    this.writer.setAngvel(av)
     v.x = lv.x; v.y = lv.y; v.z = lv.z
     w.x = av.x; w.y = av.y; w.z = av.z
     const fr = fround
@@ -291,7 +297,7 @@ export class UnityBody {
     } else {
       f.x = this.accFx; f.y = this.accFy; f.z = this.accFz
     }
-    if (f.x !== 0 || f.y !== 0 || f.z !== 0) b.addForce(f, true)
+    if (f.x !== 0 || f.y !== 0 || f.z !== 0) this.writer.addForce(f)
     // A zero cap means no rotation at all this step (Mira parks with maxAngularVelocity 0).
     const tk = cap === 0 ? 0 : kw
     if (tk !== 0 && (this.accTx !== 0 || this.accTy !== 0 || this.accTz !== 0)) {
@@ -299,7 +305,7 @@ export class UnityBody {
       t.x = this.accTx * tk
       t.y = this.accTy * tk
       t.z = this.accTz * tk
-      b.addTorque(t, true)
+      this.writer.addTorque(t)
     }
     this.accFx = 0; this.accFy = 0; this.accFz = 0
     this.accTx = 0; this.accTy = 0; this.accTz = 0

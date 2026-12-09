@@ -20,7 +20,8 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
@@ -263,6 +264,90 @@ const hazeTransmittanceFn = Fn(([L, y, sea, density, invHeight, uniformDensity, 
   camU: 'vec4', weights: 'vec3', return: 'vec4',
 })
 
+const bankProfileF16 = wgslFn(`
+fn bankProfileF16(lo : f32, hi : f32, topV : f32, invSoft : f32) -> f32 {
+  if (hi <= topV) { return 1.0; }
+  let aHi = (hi - topV) * invSoft;
+  if (lo < topV) {
+    let below = f16(clamp((topV - lo) / max(hi - lo, 1e-3), 0.0, 1.0));
+    var m : f16 = 0.0h;
+    if (abs(aHi) < 1e-3) {
+      m = 1.0h - f16(aHi * 0.5);
+    } else if (aHi >= 14.0) {
+      m = f16(1.0 / aHi);
+    } else {
+      m = f16((1.0 - exp(-aHi)) / aHi);
+    }
+    return f32(below + (1.0h - below) * m);
+  }
+  let aLo = (lo - topV) * invSoft;
+  if (aLo >= 14.0) { return 0.0; }
+  let ec = exp(-aLo);
+  let d = aHi - aLo;
+  if (abs(d) < 1e-3) { return ec * (1.0 - d * 0.5); }
+  if (aHi >= 14.0) { return select(0.0, ec / d, ec > 1e-6); }
+  return (ec - exp(-aHi)) / d;
+}
+`)
+
+const hazeTransmittanceF16 = wgslFn(`
+fn hazeTransmittanceF16(
+  L : f32, y : f32, sea : f32, density : f32, invHeight : f32,
+  uniformDensity : f32, planetary : f32, aerialDensity : f32, ah : f32,
+  camU : vec4<f32>, weights : vec3<f32>
+) -> vec4<f32> {
+  let above = max(y - sea, -5.0);
+  var aerialMean = 1.0;
+  if (aerialDensity > 1e-7 || (planetary > 0.5 && uniformDensity > 1e-7)) {
+    let ap = above * ah;
+    let d = ap - camU.z;
+    if (abs(d) < 1e-3) { aerialMean = camU.w * (1.0 - d * 0.5); }
+    else if (ap >= 14.0) { aerialMean = select(0.0, camU.w / d, camU.w > 1e-6); }
+    else { aerialMean = (camU.w - exp(-ap)) / d; }
+  }
+  let dist = L * uniformDensity * select(1.0, aerialMean, planetary > 0.5);
+  var hazeTau = 0.0;
+  if (density > 1e-7) {
+    let ap = above * invHeight;
+    let d = ap - camU.x;
+    var m = 0.0;
+    if (abs(d) < 1e-3) { m = camU.y * (1.0 - d * 0.5); }
+    else if (ap >= 14.0) { m = select(0.0, camU.y / d, camU.y > 1e-6); }
+    else { m = (camU.y - exp(-ap)) / d; }
+    hazeTau = density * L * m;
+  }
+  let tau = hazeTau + dist * dist;
+  let tauA = aerialDensity * L * aerialMean;
+  var t = vec3<f16>(1.0h);
+  if (tau + tauA > 1e-7) {
+    if (tau >= 14.0) {
+      t = vec3<f16>(0.0h);
+    } else {
+      let opt = vec3<f16>(f16(tau)) + vec3<f16>(weights) * f16(min(tauA, 20.0));
+      t = exp(max(-opt, vec3<f16>(-20.0h)));
+    }
+  }
+  let share = tauA / (tau + tauA + 1e-6);
+  return vec4<f32>(vec3<f32>(t), share);
+}
+`)
+
+const callBankProfile = (lo: N, hi: N, topV: N, invSoft: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return bankProfileF16({ lo, hi, topV, invSoft })
+  }
+  return bankProfile(lo, hi, topV, invSoft)
+})()
+
+const callHazeTransmittance = (L: N, y: N, sea: N, density: N, invHeight: N, uniformDensity: N, planetary: N, aerialDensity: N, ah: N, camU: N, weights: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return hazeTransmittanceF16({ L, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights })
+  }
+  return hazeTransmittanceFn(L, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights)
+})()
+
 /**
  * The scene fog node for a colour and a per channel factor. three's own `fog()` takes one
  * factor for all channels; the aerial layer needs three.
@@ -466,7 +551,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // share of it below the top is exact, and the part above takes meanExp in closed form.
         const lo = min(cam.y, y).toVar() as N, hi = max(cam.y, y).toVar() as N
         const invValleySoft = invValleyFalloff as N
-        const profile = (top: N, invSoft: N): N => bankProfile(lo, hi, top, invSoft) as N
+        const profile = (top: N, invSoft: N): N => callBankProfile(lo, hi, top, invSoft) as N
         // Each sample brings its own valley fog top: a ray over a hollow to a far peak takes the
         // hollow's lake where it crosses it, not the peak's. Guard coastal and valley profiles
         // separately and skip exp() evaluations wherever a sample carries zero bank weight.
@@ -547,7 +632,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // The height haze and aerial layer, per channel, and the fog banks, grey: the whole fog is
   // what both let through, 1 - tHaze * tBank. Computed in one typed WGSL helper so the aerial
   // and non-aerial branches never duplicate hazeTau/aerialMean in every fogged fragment shader.
-  const hazeRes = hazeTransmittanceFn(L, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
+  const hazeRes = callHazeTransmittance(L, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
   const tHaze = hazeRes.xyz as N
   const aerialShare = hazeRes.w as N
   const tBank = Fn(() => {
@@ -669,7 +754,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const distL = lenSq.mul(invL).toVar() as N
     const dir = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL).toVar() as N
     const litOnceFn = sun?.litAtDistFn ? () => sun.litAtDistFn!(distL) : sun?.litFn
-    const hRes = hazeTransmittanceFn(distL, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
+    const hRes = callHazeTransmittance(distL, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
     const tG = hRes.xyz as N
     const aShare = hRes.w as N
     const hasH = tG.x.add(tG.y).add(tG.z).lessThan(2.9999).toVar() as N

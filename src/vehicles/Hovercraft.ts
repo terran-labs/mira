@@ -13,6 +13,7 @@ import { GameHover } from './hover/GameHover'
 import { LOWWING_SPEC } from './hover/lowwing'
 import { headsIntoWater, SubPhysics, waterSurface } from './hover/subPhysics'
 import { RayCaster } from './rayCast'
+import { BodyWriter } from './bodyWrite'
 
 /**
  * The hovercraft rides on four magnetic repulsor pads (the owner on v26.11.3007, issue 98: "It
@@ -331,6 +332,12 @@ export class Hovercraft extends Vehicle {
   private hitZ = 0
 
   private readonly surfaceRay = new RAPIER.Ray({x:0,y:0,z:0}, {x:0,y:-1,z:0})
+  private bodyWriter: BodyWriter | null = null
+  /** Per-step writes to the body without per-call garbage (bodyWrite.ts), for the body it has now. */
+  private get writer(): BodyWriter {
+    const w = this.bodyWriter
+    return w && w.body === this.body ? w : (this.bodyWriter = new BodyWriter(this.body, this.game.world, this.state))
+  }
   /** The pad and ramp rays, without per-ray garbage (rayCast.ts). Each hit is read before the next cast. */
   private readonly rays = new RayCaster()
 
@@ -768,7 +775,7 @@ export class Hovercraft extends Vehicle {
       sumFx+=tfx;sumFy+=tfy;sumFz+=tfz
       sumTx+=try_*tfz-trz*tfy;sumTy+=trz*tfx-trx*tfz;sumTz+=trx*tfy-try_*tfx
     }
-    if(sumFx!==0||sumFy!==0||sumFz!==0)b.addForce(this.f.set(sumFx,sumFy,sumFz),true)
+    if(sumFx!==0||sumFy!==0||sumFz!==0)this.writer.addForce(this.f.set(sumFx,sumFy,sumFz))
     // Rudders in the duct's stream turn the hull about its own up axis toward the asked yaw rate.
     // At high speed (> 18 m/s), ease brake-turn boost smoothly as sideways slip grows so holding
     // brake + throttle + full turn carves a fast sweeping drift without whipping 180-230 degrees.
@@ -843,11 +850,11 @@ export class Hovercraft extends Vehicle {
     }else{
       this.landingFlare=Math.max(0,this.landingFlare-dt*4)
     }
-    b.addTorque(this.f.set(
+    this.writer.addTorque(this.f.set(
       up.x*yaw+right.x*pitchT+forward.x*rollT+sumTx,
       up.y*yaw+right.y*pitchT+forward.y*rollT+sumTy,
       up.z*yaw+right.z*pitchT+forward.z*rollT+sumTz,
-    ),true)
+    ))
   }
 
   override update(dt:number,alpha:number):void {

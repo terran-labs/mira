@@ -1939,9 +1939,35 @@ export class NetClient implements System {
       const traits = this.ctx.bots?.traitsOf?.(id - BOT_ID_BASE)
       this.send({ type: 'bot', id, kind: bot.kind, ...(traits ? { traits } : {}) })
     }
-    const s = this.vehicleState(bot)
-    this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true }) as Uint8Array<ArrayBuffer>)
+    if (bot.state) this.conn.send(encodeState(this.botWireOf(id, t, bot)) as Uint8Array<ArrayBuffer>)
+    else {
+      // A stand-in with no body snapshot: the state as the vehicle reports it.
+      const s = this.vehicleState(bot)
+      this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true }) as Uint8Array<ArrayBuffer>)
+    }
     this.stats.botStatesSent++
+  }
+
+  /**
+   * A bot's state record, in one message object kept for it: encodeState reads it at once and
+   * keeps nothing, so it need not be made anew (with its four arrays, an input copy and two
+   * spreads) for every bot every send. The same numbers as vehicleState: the body snapshot
+   * (bodyState.ts) gives what Rapier gives, and the position is made canonical as before.
+   */
+  private botWire?: WireState
+  private botWireOf(id: number, t: number, bot: Vehicle): WireState {
+    const m = this.botWire ??= { id: 0, t: 0, p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }, bot: true, hoverSub: false }
+    const st = bot.state
+    const p = st.translation(), q = st.rotation(), v = st.linvel(), w = st.angvel()
+    const size = this.wrapSize
+    m.p[0] = size > 0 ? wrapCoord(p.x, size) : p.x; m.p[1] = p.y; m.p[2] = size > 0 ? wrapCoord(p.z, size) : p.z
+    m.q[0] = q.x; m.q[1] = q.y; m.q[2] = q.z; m.q[3] = q.w
+    m.v[0] = v.x; m.v[1] = v.y; m.v[2] = v.z
+    m.w[0] = w.x; m.w[1] = w.y; m.w[2] = w.z
+    m.id = id; m.t = t
+    m.input = bot.input as WireState['input']
+    m.hoverSub = bot.kind === 'hovercraft' && bot.wingsOpen && !bot.zorbed
+    return m
   }
 
   /**
@@ -1997,7 +2023,8 @@ export class NetClient implements System {
         const entries = this.botRamEntries
         entries.length = live.length
         for (let i = 0; i < live.length; i++) {
-          const [id, v] = live[i]
+          // Read by index, not destructured: no iterator a bot a step.
+          const entry = live[i], id = entry[0], v = entry[1]
           const l = v.state.linvel()
           const speed = Math.sqrt(l.x * l.x + l.z * l.z)
           const row = entries[i]
@@ -2007,7 +2034,7 @@ export class NetClient implements System {
         for (const r of this.botRams.step(now, entries, this.touchingBound)) this.send({ type: 'ram', other: r.other, bot: r.bot })
       }
       for (let i = 0; i < live.length; i++) {
-        const [id, bot] = live[i]
+        const entry = live[i], id = entry[0], bot = entry[1]
         const touching = this.touching(this.ctx.player, bot)
         if (touching) this.ctx.audio?.vehicleRub?.(bot)
         const key = bot as Vehicle & { __netTouching?: boolean; __netRamAt?: number }
@@ -3002,6 +3029,23 @@ export class NetClient implements System {
    * the seed, the namer or the roster's names change.
    */
   private botNamesNow(): ReadonlyMap<number, string> {
+    // What the key below is made of, checked without making it: the roster's ids and names (in
+    // the map's order, against the list seen last time), the bots simulated here, the seed and
+    // the namer. The key is a few arrays, a sort and a join; the names are asked for every frame
+    // (the name tags, the rescue's clumsy bot), and nearly always nothing has changed.
+    const bots = this.bots?.vehicles, botCount = bots?.length ?? 0
+    const seen = this.rosterSeen ??= []
+    this.rosterSame = true; this.rosterAt = 0
+    this.players.forEach(this.checkRoster ??= (p: PlayerInfo): void => {
+      const list = this.rosterSeen!, at = this.rosterAt
+      if (list[at] !== p.id || list[at + 1] !== p.name) this.rosterSame = false
+      this.rosterAt = at + 2
+    })
+    if (this.rosterSame && this.rosterAt === seen.length && this.botNamesBots === bots && this.botNamesBotCount === botCount
+      && this.botNamesSeed === worldSeed.value && this.botNamer === this.ctx.names) return this.botNames
+    this.botNamesBots = bots; this.botNamesBotCount = botCount; this.botNamesSeed = worldSeed.value
+    seen.length = 0
+    for (const p of this.players.values()) seen.push(p.id, p.name)
     const ids: number[] = [], people: string[] = []
     for (const p of this.players.values()) if (isBotId(p.id)) ids.push(p.id); else people.push(p.name.toLowerCase())
     // Bots this client simulates may not be in the roster yet.
@@ -3021,6 +3065,14 @@ export class NetClient implements System {
   private botNamesTaken: ReadonlySet<string> = new Set()
   private readonly botNames = new Map<number, string>()
   private botNamesKey = ''
+  /** The roster as botNamesNow last built from it: id, name, id, name... Made on first use. */
+  private rosterSeen?: unknown[]
+  private rosterSame = true
+  private rosterAt = 0
+  private checkRoster?: (p: PlayerInfo) => void
+  private botNamesBots: unknown = undefined
+  private botNamesBotCount = -1
+  private botNamesSeed: unknown = undefined
   private botNamer: unknown = undefined
 
   private lastMatchKey = ''

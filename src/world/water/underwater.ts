@@ -25,8 +25,9 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld,
-  fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4,
+  fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { waterDepthZones, waterMireNightGlow } from '../../../shared/previewParams'
 import {
@@ -180,6 +181,41 @@ const causticPatternFn = Fn(([proj, sunDisp, tNow]: [N, N, N]) => {
   return out
 }, { proj: 'vec2', sunDisp: 'vec2', tNow: 'float', return: 'vec3' })
 
+const causticPatternF16 = wgslFn(`
+fn causticPatternF16(proj : vec2<f32>, sunDisp : vec2<f32>, tNow : f32) -> vec3<f32> {
+  let q = proj * 0.55;
+  let t = tNow * 0.9;
+  let warp = vec2<f32>(sin(q.y * 0.7 + t * 0.6), sin(q.x * 0.8 - t * 0.5)) * 1.4;
+  let r = q + warp;
+  let t1 = t * 1.13;
+  let t2 = t * 0.87;
+  let rx95 = r.x * -0.95;
+  let ry165 = r.y * 1.65;
+  let s = f16(sin(r.x * 1.9 + t) + sin(rx95 + ry165 + t1) + sin(rx95 - ry165 - t2));
+  let absS = abs(s);
+  if (absS >= 0.92h) { return vec3<f32>(0.0); }
+  let lines = 1.0h - smoothstep(0.0h, 0.4h, absS);
+  let shift = r + sunDisp;
+  let sx95 = shift.x * -0.95;
+  let sy165 = shift.y * 1.65;
+  let s2 = f16(sin(shift.x * 1.9 + t) + sin(sx95 + sy165 + t1) + sin(sx95 - sy165 - t2));
+  let lines2 = 1.0h - smoothstep(0.0h, 0.4h, abs(s2));
+  if (lines <= 0.001h && lines2 <= 0.001h) { return vec3<f32>(0.0); }
+  let patchW = f16(sin(q.x * 0.31 + q.y * 0.47 + t * 0.21) * sin(q.y * 0.27 - q.x * 0.19 - t * 0.17)) * 0.5h + 0.6h;
+  let mainSq = lines * lines;
+  let dispDelta = lines2 * lines2 - mainSq;
+  return vec3<f32>(vec3<f16>(mainSq + dispDelta * 0.35h, mainSq, mainSq + dispDelta * 0.25h) * (patchW * 1.9h));
+}
+`)
+
+const callCausticPattern = (proj: N, sunDisp: N, tNow: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return causticPatternF16({ proj, sunDisp, tNow })
+  }
+  return causticPatternFn(proj, sunDisp, tNow)
+})()
+
 /** Pure WGSL helper for Mire night biofilm mats and overhang bounce. */
 const mireBiofilmFn = Fn(([p, up, below, tNow]: [N, N, N, N]) => {
   const glow = vec3(0).toVar()
@@ -298,6 +334,34 @@ const lavaMediumFn = Fn(([camPos, view, tint, lit, kept, tNow]: [N, N, N, N, N, 
   return mix(glow, furnaceLit, sharpKept)
 }, { camPos: 'vec3', view: 'vec3', tint: 'vec3', lit: 'vec3', kept: 'float', tNow: 'float', return: 'vec3' })
 
+const lavaMediumF16 = wgslFn(`
+fn lavaMediumF16(camPos : vec3<f32>, view : vec3<f32>, tint : vec3<f32>, lit : vec3<f32>, kept : f32, tNow : f32) -> vec3<f32> {
+  let cp = (camPos + view * 3.5) * 0.75 + vec3<f32>(0.0, tNow * 1.05, tNow * 0.32);
+  let c1 = f16(sin(cp.x + sin(cp.y * 0.73 + cp.z * 0.61)) * sin(cp.z * 0.89 - sin(cp.x * 0.57 - cp.y * 0.83)));
+  let cell = c1 * 0.5h + 0.5h;
+  let kp = (camPos + view * 2.2) * 1.75 + vec3<f32>(tNow * 0.65, tNow * -1.2, 0.0);
+  let k1 = f16(sin(kp.x + sin(kp.z * 0.91 - kp.y * 0.67)) * sin(kp.y * 0.79 + sin(kp.x * 0.63 + kp.z * 0.71)));
+  let crust = smoothstep(0.56h, 0.76h, k1 * 0.5h + 0.5h);
+  let upward = f16(view.y) * 0.5h + 0.5h;
+  let tH = vec3<f16>(tint);
+  let thermalTint = mix(tH * vec3<f16>(0.45h, 0.14h, 0.10h), tH * vec3<f16>(1.18h, 1.75h, 2.2h), upward);
+  let glowCol = thermalTint * (cell * 0.95h + 0.35h) * (1.0h - crust * 0.72h);
+  let kH = f16(clamp(kept, 0.0, 1.0));
+  let depthMix = 1.0h - kH;
+  let furnaceLit = vec3<f16>(lit) * mix(vec3<f16>(1.0h, 0.97h, 0.94h), vec3<f16>(1.12h, 0.84h, 0.64h), depthMix) + tH * (depthMix * 0.05h);
+  let sharpKept = pow(max(kH, 0.0h), 0.85h);
+  return vec3<f32>(mix(glowCol, furnaceLit, sharpKept));
+}
+`)
+
+const callLavaMedium = (camPos: N, view: N, tint: N, lit: N, kept: N, tNow: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return lavaMediumF16({ camPos, view, tint, lit, kept, tNow })
+  }
+  return lavaMediumFn(camPos, view, tint, lit, kept, tNow)
+})()
+
 /** Installed after Environment, before the first frame. Crossings change uniforms only. */
 export class Underwater {
   private tint = uniform(new T.Color())
@@ -388,8 +452,9 @@ export class Underwater {
       const p = positionWorld
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
-      // exactly where the drawn water does.
-      const here = mediumHere(blend).toVar()
+      // exactly where the drawn water does. On waterless worlds (includeWater = false) omit the
+      // 9x9 sea clipmap grid from all lit shaders and evaluate only the fitted liquid plane.
+      const here = mediumHere(blend, undefined, includeWater).toVar()
       const distSq = positionView.dot(positionView).toVar()
       // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
@@ -429,7 +494,7 @@ export class Underwater {
                   upFace.assign(smoothstep(0.12, 0.55, flatN.y.abs().mul(inverseSqrt(nLen2))))
                 })
                 const proj = p.xz.sub(causticSunShift.mul(below))
-                const delta = causticPatternFn(proj, causticSunDisp, time)
+                const delta = callCausticPattern(proj, causticSunDisp, time)
                 lit.mulAssign(delta.mul(nearGain.mul(upFace)).add(vec3(1, 1, 1)))
               })
             })
@@ -557,7 +622,7 @@ export class Underwater {
         // crust tumbling past, brightest looking up toward the surface. Skip 3D noise on normal water pixels.
         const mediumColor = vec3(water).toVar()
         if (includeLava) If(lava.greaterThan(0.001), () => {
-          const molten = lavaMediumFn(cameraPosition, view, tint, lit, kept, time).toVar()
+          const molten = callLavaMedium(cameraPosition, view, tint, lit, kept, time).toVar()
           mediumColor.assign(lava.greaterThanEqual(0.999).select(molten, mix(water, molten, lava)))
         })
         finalRes.assign(here.greaterThanEqual(0.999).select(vec4(mediumColor, output.a), mix(airRes, vec4(mediumColor, output.a), here)))

@@ -559,9 +559,11 @@ export function applyCurve(material: Material, batch?: BatchPivot): void {
     const base = Object.getPrototypeOf(this).setupPositionView.call(this, builder)
     if (this.isSpriteNodeMaterial) {
       // Sprites return a vec4 in view space; the quad is built round the centre.
-      const b = base.toVar()
+      // Add the drop directly instead of calling base.toVar(): a top-level VarNode created in
+      // setupPositionView is hoisted into the fragment stage when fog resolves positionView,
+      // duplicating the entire sprite position/scale/rotation graph unread in every sprite fragment.
       const centre = modelWorldMatrix.mul(vec4(this.positionNode ? vec3(this.positionNode as never) : vec3(0), float(1)))
-      return vec4(b.xyz.add(viewDrop(centre)), b.w)
+      return base.add(vec4(viewDrop(centre), 0))
     }
     // positionLocal already includes skinning, morphs, instancing and positionNode here.
     const world = modelWorldMatrix.mul(vec4(positionLocal, 1))

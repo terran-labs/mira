@@ -839,6 +839,13 @@ export class Room {
     return n
   }
 
+  /** Latest server ms when any held place expires, or 0 when none are held (#462). */
+  get holdDeadline(): number {
+    let latest = 0
+    for (const p of this.players.values()) if (p.heldUntil > latest) latest = p.heldUntil
+    return latest
+  }
+
   /** The held or duplicate-free player this secret belongs to, if any. */
   private heldFor(token: string | null): [Peer, Player] | undefined {
     if (!token) return undefined
@@ -2758,6 +2765,28 @@ function decodeStoredBase64(encoded: string, id: number): WireState | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Latest server ms when any valid held place in a persisted snapshot expires, or 0 when
+ * rejoin is off, no roster is stored, or every entry has already run out (#462). Matches
+ * the exact eligibility rules `Room.restore` uses so a cold alarm never wipes live holds.
+ */
+export function snapshotHoldDeadline(s: RoomSnapshot | undefined, now: number): number {
+  if (!s || !Array.isArray(s.roster) || s.roster.length === 0) return 0
+  const channel: Channel = s.channel === 'beta' || s.channel === 'production' ? s.channel : 'production'
+  const raw = s.params?.[gameRejoin.def.id]
+  const rejoin = typeof raw === 'boolean' ? raw : Boolean(defaultForChannel(gameRejoin.def, channel))
+  if (!rejoin) return 0
+  let latest = 0
+  for (const entry of s.roster) {
+    if (!entry || !isToken(entry.token) || !entry.info || typeof entry.info.id !== 'number') continue
+    if (typeof entry.at !== 'number' || !Number.isFinite(entry.at)) continue
+    if (now - entry.at > REJOIN_GRACE * 1000) continue
+    const until = Math.min(entry.at, now) + REJOIN_GRACE * 1000
+    if (until > latest) latest = until
+  }
+  return latest
 }
 
 /** A rejoin secret: long enough not to be guessed, plain characters only. */

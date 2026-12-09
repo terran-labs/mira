@@ -14,6 +14,7 @@ import { Vehicle } from './Vehicle'
 import { GameJet } from './jetgen/GameJet'
 import { jetScale } from './jetgen/size'
 import { stepTailFold, tailFoldWanted, type TailFoldQuery } from './jetgen/tailFoldState'
+import { BodyWriter } from './bodyWrite'
 
 export const jetHoverDrag = defineParam({id:'jet.hoverDrag',label:'Hover drag',group:'Jet',scope:'world',default:.01,min:.005,max:.015,step:.0001})
 /**
@@ -267,6 +268,12 @@ export class Jet extends Vehicle {
   private readonly vBuf3 = new THREE.Vector3()
   private readonly vBuf4 = new THREE.Vector3()
   private readonly vBuf5 = new THREE.Vector3()
+  private bodyWriter: BodyWriter | null = null
+  /** Per-step writes to the body without per-call garbage (bodyWrite.ts), for the body it has now. */
+  private get writer(): BodyWriter {
+    const w = this.bodyWriter
+    return w && w.body === this.body ? w : (this.bodyWriter = new BodyWriter(this.body, this.game.world, this.state))
+  }
   private readonly vBuf6 = new THREE.Vector3()
   private readonly eulerBuf = new THREE.Euler()
   private readonly inputVecBuf = new THREE.Vector4()
@@ -536,7 +543,7 @@ export class Jet extends Vehicle {
         const cushion = clamp(.08 * weight - velNow.y * mass * 2, 0, weight)
         fy += cushion * catchLift * up.y
       }
-      this.body.addForce(this.vBuf5.set(fx, fy, fz), true)
+      this.writer.addForce(this.vBuf5.set(fx, fy, fz))
       const righting = hoverRightingTorque(up, mass, RIGHTING_SCRATCH)
       const hoverAngularDrag = 2
       angularDrag = this.input.brakes ? 10 : hoverAngularDrag
@@ -553,7 +560,7 @@ export class Jet extends Vehicle {
         r10 * stx + r11 * sty + r12 * stz + righting.y,
         r20 * stx + r21 * sty + r22 * stz + righting.z,
       )
-      this.body.addTorque(steerWorld, true)
+      this.writer.addTorque(steerWorld)
       const hoverAir=Math.max(0,atmosphereValue())
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
     }else{
@@ -638,8 +645,8 @@ export class Jet extends Vehicle {
         const lift=jetLift.value*this.atmosDensity*local.z*local.z*15*coefficient*(1-this.stallFactor)
         sumFx+=up.x*lift;sumFy+=up.y*lift;sumFz+=up.z*lift
       }
-      this.body.addForce(this.vBuf5.set(sumFx,sumFy,sumFz),true)
-      this.body.addTorque(this.torqueScratch.set(sumTx,sumTy,sumTz),true)
+      this.writer.addForce(this.vBuf5.set(sumFx,sumFy,sumFz))
+      this.writer.addTorque(this.torqueScratch.set(sumTx,sumTy,sumTz))
       if(this.stallFactor>=.5){
         // forward = (-r02, -r12, -r22) is unit length and dot(velNow, forward) === -local.z.
         const angle=speed>1e-8?Math.acos(clamp(-local.z/speed,-1,1))*RAD_TO_DEG:0
@@ -657,8 +664,8 @@ export class Jet extends Vehicle {
         ),true)
       }
     }
-    if(drag>0){const s=Math.max(0,1-drag*dt);this.body.setLinvel(this.vBuf5.set(velNow.x*s,velNow.y*s,velNow.z*s),true)}
-    if(angularDrag>0){const s=Math.max(0,1-angularDrag*dt);this.body.setAngvel(this.vBuf5.set(rawW.x*s,rawW.y*s,rawW.z*s),true)}
+    if(drag>0){const s=Math.max(0,1-drag*dt);this.writer.setLinvel(this.vBuf5.set(velNow.x*s,velNow.y*s,velNow.z*s))}
+    if(angularDrag>0){const s=Math.max(0,1-angularDrag*dt);this.writer.setAngvel(this.vBuf5.set(rawW.x*s,rawW.y*s,rawW.z*s))}
   }
   /**
    * The share of pitch the thrust vectoring holds, 0 to 1: pitch stick deflection times the
