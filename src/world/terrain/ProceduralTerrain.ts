@@ -58,6 +58,7 @@ import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { Grottos } from './Grottos'
 import { MarsRocks } from './MarsRocks'
+import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
 
@@ -182,6 +183,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly grottos: Grottos
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
   private readonly marsRocks: MarsRocks
+  private readonly marsPebbles: MarsPebbles
   private readonly cover: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
@@ -283,6 +285,7 @@ export class ProceduralTerrain implements Terrain {
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock), 'Caverns')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Grottos')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera), 'Mars basalt rocks')
+    this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
@@ -756,6 +759,7 @@ export class ProceduralTerrain implements Terrain {
       this.caverns.rebuild()
       this.grottos.rebuild()
       this.marsRocks.rebuild()
+      this.marsPebbles.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
     }
@@ -1312,6 +1316,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.caverns)
     this.game.remove(this.grottos)
     this.game.remove(this.marsRocks)
+    this.game.remove(this.marsPebbles)
     this.game.remove(this.cover)
     this.listeners.clear()
     this.game.scene.remove(this.meshes.group)

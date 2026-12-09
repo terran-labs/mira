@@ -935,3 +935,45 @@ export const terrainMarsRealism = defineParam<number>({
   id: 'terrain.marsRealism', label: 'Photorealistic Mars regolith, outcrops and basalt rocks (preview)',
   group: 'Terrain', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+// Mars Phase 2, close-range pebbles and cobbles (issue 486, src/world/terrain/MarsPebbles.ts).
+/**
+ * Small basalt stones, 8 to 35 cm, round the camera on Mars only: angular cobbles, ventifact
+ * wedges, flat plates and wind-polished pebbles, thick round boulders and along rims, thin on
+ * sand and steep slopes. Purely visual (no collider). World-scoped so everyone in a room sees the
+ * same stones; 0 leaves Mars as shipped.
+ */
+export const terrainMarsPebbles = defineParam<number>({
+  id: 'terrain.marsPebbles', label: 'Mars pebbles and cobbles near the camera (preview)',
+  group: 'Terrain', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** How many stones the Mars ground carries, times the layout's own density. Replants the cells over a few frames. */
+export const terrainMarsPebbleDensity = defineParam<number>({
+  id: 'terrain.marsPebbleDensity', label: 'Mars pebble density', group: 'Terrain', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+/** Stone size, times the layout's 8 to 35 cm. Replants the cells over a few frames. */
+export const terrainMarsPebbleSize = defineParam<number>({
+  id: 'terrain.marsPebbleSize', label: 'Mars pebble size', group: 'Terrain', scope: 'world',
+  default: 1, min: 0.5, max: 2, step: 0.05,
+})
+/** How much of the ground's dust lies on the stones' upper faces (a uniform: builds nothing). */
+export const terrainMarsPebbleDust = defineParam<number>({
+  id: 'terrain.marsPebbleDust', label: 'Dust on Mars pebbles', group: 'Terrain', scope: 'world',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
+/** Metres from the camera the stones reach; they shrink away over the outer fifth. Set by the graphics level. */
+export const marsPebbleReach = defineParam<number>({
+  id: 'terrain.marsPebbleReach', label: 'Mars pebble reach (m)', group: 'Graphics', scope: 'client',
+  default: 50, min: 0, max: 80, step: 1,
+})
+/** Share of the stones drawn, the same ones for everyone at a share. Set by the graphics level. */
+export const marsPebbleShare = defineParam<number>({
+  id: 'terrain.marsPebbleShare', label: 'Mars pebbles drawn (share)', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
+/** Most stones drawn at once, nearest first. Set by the graphics level. */
+export const marsPebbleBudget = defineParam<number>({
+  id: 'terrain.marsPebbleBudget', label: 'Mars pebbles drawn at most', group: 'Graphics', scope: 'client',
+  default: 2400, min: 0, max: 4000, step: 100,
+})
