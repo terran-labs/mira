@@ -185,10 +185,10 @@ export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over
  * 0 removes it from the pipeline. Enabled by default
  * at High, Cinematic and Ultra via PRESET_TABLE (issue 332).
  */
-export const postUnderwaterFocus = defineParam<number>({ id: 'post.underwaterFocus', label: 'Underwater murk focus (distance blur)', group: g, scope: c, default: 0.65, betaDefault: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
+export const postUnderwaterFocus = defineParam<number>({ id: 'post.underwaterFocus', label: 'Underwater murk focus (distance blur)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
 export const postUnderwaterFocusScale = defineParam({ id: 'post.underwaterFocusScale', label: 'Underwater focus resolution scale', group: g, scope: c, default: 0.5, min: 0.25, max: 0.5, step: 0.25, deferred: true })
-export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNear', label: 'Underwater focus: sharp within (m of water)', group: g, scope: c, default: 14, betaDefault: 9, min: 1, max: 40, step: 0.5 })
-export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar', label: 'Underwater focus: fully soft past (m of water)', group: g, scope: c, default: 60, betaDefault: 32, min: 10, max: 150, step: 1 })
+export const postUnderwaterFocusNear = defineParam({ id: 'post.underwaterFocusNear', label: 'Underwater focus: sharp within (m of water)', group: g, scope: c, default: 9, min: 1, max: 40, step: 0.5 })
+export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar', label: 'Underwater focus: fully soft past (m of water)', group: g, scope: c, default: 32, min: 10, max: 150, step: 1 })
 /**
  * Width of the murk focus, in pixels of a 900 pixel tall picture (issue 501, the owner on
  * 9 December 2026: "I like how things look more blurry in the distance right after I enter
@@ -197,11 +197,11 @@ export const postUnderwaterFocusFar = defineParam({ id: 'post.underwaterFocusFar
  * picture is first averaged over 4 by 4 source pixels and the blur spreads up to this width,
  * held to the widest spacing that leaves no gaps between its taps (4 x scale + 0.5 texels:
  * 5 source pixels at half resolution, 6 at quarter), so it cannot ring or band. A uniform: a
- * live slider. With the water's own visibility near 38 m, the beta values (sharp within 9 m,
+ * live slider. With the water's own visibility near 38 m, the graduated values (sharp within 9 m,
  * fully soft past 32 m, mix 1, width 6) make the far bed and open water visibly soft while
  * the vehicle stays sharp.
  */
-export const postUnderwaterFocusWidth = defineParam({ id: 'post.underwaterFocusWidth', label: 'Underwater focus: blur width (pixels, 0 the narrow blur)', group: g, scope: c, default: 0, betaDefault: 6, min: 0, max: 8, step: 0.5 })
+export const postUnderwaterFocusWidth = defineParam({ id: 'post.underwaterFocusWidth', label: 'Underwater focus: blur width (pixels, 0 the narrow blur)', group: g, scope: c, default: 6, min: 0, max: 8, step: 0.5 })
 
 /**
  * Volumetric fog (issues 328 and 357; src/fx/post/volumetricFog.ts): the air along each sight
