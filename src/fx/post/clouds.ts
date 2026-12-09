@@ -120,6 +120,8 @@ export function cloudVolume(
   // The strata preview (post.cloudLook, issue 327) is its own graph; below is the layer as shipped.
   // Look 2 (issue 384) is the same graph with its low deck from baked noise and the weather map.
   if (options.look) return cloudVolumeStrata(depth, camera, source, { ...options, scale: resScale, steps: marchSteps, lightTaps: options.lightTaps ?? 3 })
+  const marchStepsU = uniform(marchSteps, 'int').setGroup(renderGroup)
+  const invMarchStepsU = uniform(1 / marchSteps).setGroup(renderGroup)
   // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
   // each octave repeats at the tile boundary, including while wind moves the field.
   const INV_CLOUD_CELL = 1 / 0.024
@@ -341,7 +343,7 @@ export function cloudVolume(
       })
       const transmission = float(1).toVar(), radiance = vec3(0).toVar()
       If(end.greaterThan(start), () => {
-        const step = end.sub(start).mul(1 / marchSteps).toVar()
+        const step = end.sub(start).mul(invMarchStepsU).toVar()
         // Static spatial jitter avoids moving grain while temporal history is unavailable.
         const jitter = interleavedGradientNoise(screenCoordinate)
         // The light of the place the ray enters the layer (sky.orbitalTerminator): the sun's height
@@ -393,7 +395,7 @@ export function cloudVolume(
         const tFrac = air && invEnd ? distance.mul(invEnd).toVar() : null
         const tStep = air && invEnd ? step.mul(invEnd).toVar() : null
         const point = origin.add(direction.mul(distance)).toVar()
-        Loop(marchSteps, () => {
+        Loop(marchStepsU, () => {
           If(transmission.lessThan(0.01), () => { Break() })
           const rho = sampleDensity(point, float(0)).toVar()
           If(rho.greaterThan(0.001), () => {

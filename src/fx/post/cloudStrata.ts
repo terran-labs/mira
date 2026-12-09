@@ -185,6 +185,11 @@ export function cloudVolumeStrata(
   inlineDeck?: N,
 ): N {
   const marchSteps = options.steps
+  // Uniform step count and temporal jitter selector let full and shed cloud passes share one
+  // compiled 67 KB pipeline instead of compiling a duplicate pass during covered warm-up.
+  const marchStepsU = uniform(marchSteps, 'int').setGroup(renderGroup)
+  const invMarchStepsU = uniform(1 / marchSteps).setGroup(renderGroup)
+  const temporalJitterU = uniform(options.temporalJitter ? 1 : 0).setGroup(renderGroup)
   const weatherNode: N = texture(neutralWeatherTexture())
   /** Look 2: the low deck from baked noise and the weather map, lit by scattering octaves. */
   const atlasLook = (options.look ?? 1) >= 2
@@ -281,8 +286,8 @@ export function cloudVolumeStrata(
     s.speed = clouds.speed
     s.roundness = 0.3 * Math.min(1.5, s.strata.billow * postCloudBillow.value)
     s.anvil = 0.1 * s.strata.anvil
-    s.midAmount = s.strata.mid * postCloudMid.value * Math.min(1, clouds.coverage * (1 / 0.35)) * atmoCap * cloudCap
-    s.cirrusAmount = s.strata.cirrus * postCloudCirrus.value * (0.55 + 0.45 * Math.min(1, clouds.coverage * 2.5)) * atmoCap * cloudCap
+    s.midAmount = options.skipHighLayers ? 0 : s.strata.mid * postCloudMid.value * Math.min(1, clouds.coverage * (1 / 0.35)) * atmoCap * cloudCap
+    s.cirrusAmount = options.skipHighLayers ? 0 : s.strata.cirrus * postCloudCirrus.value * (0.55 + 0.45 * Math.min(1, clouds.coverage * 2.5)) * atmoCap * cloudCap
     const cf = curveFactor()
     s.invR = cf
     s.radius = 1 / Math.max(cf, 1e-6)
@@ -926,12 +931,12 @@ export function cloudVolumeStrata(
       // follow-up, with issue 438). Now only the part of the sheet within reach of the lens thins away.
       const midSeen = float(0).toVar(), cirrusSeen = float(0).toVar()
       const tMid = float(-1).toVar()
-      if (!options.skipHighLayers) If(midAmount.greaterThan(0.001).and(maxReachY.greaterThan(midAltitude)), () => {
+      If(midAmount.greaterThan(0.001).and(maxReachY.greaterThan(midAltitude)), () => {
         tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
         midSeen.assign(hermite(tMid, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
       })
       const tCirrus = float(-1).toVar()
-      if (!options.skipHighLayers) If(cirrusAmount.greaterThan(0.001).and(maxReachY.greaterThan(cirrusAltitude)), () => {
+      If(cirrusAmount.greaterThan(0.001).and(maxReachY.greaterThan(cirrusAltitude)), () => {
         tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
         cirrusSeen.assign(hermite(tCirrus, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
       })
@@ -966,8 +971,8 @@ export function cloudVolumeStrata(
         const runDeck = () => {
         if (inlineDeck) behind(inlineDeck)
         else If(deckHits, () => {
-          const step = end.sub(start).sub(gap).mul(1 / marchSteps).toVar()
-          const jitter = options.temporalJitter ? cloudMarchJitter() : marchOffset()
+          const step = end.sub(start).sub(gap).mul(invMarchStepsU).toVar()
+          const jitter = select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
           // The light of the place the ray enters the deck (sky.orbitalTerminator); off, the camera's as it was.
           const sunDeck = float(0).toVar()
           // At the middle of the sight line's stretch through the deck, not where it enters: from the night
@@ -1033,12 +1038,12 @@ export function cloudVolumeStrata(
           const gather = hermite(start, 0, 1 / 150).oneMinus().mul(0.55).toVar()
           const stepIndex = float(0).toVar()
           const along = start.toVar()
-          Loop(marchSteps, () => {
+          Loop(marchStepsU, () => {
             // What is left to see through is under a fiftieth: nothing behind shows.
             If(transmission.lessThan(0.02), () => { Break() })
-            const u = stepIndex.add(jitter).mul(1 / marchSteps).toVar()
+            const u = stepIndex.add(jitter).mul(invMarchStepsU).toVar()
             along.assign(start.add(marchLen.mul(u.mul(float(1).sub(gather)).add(gather.mul(u).mul(u)))))
-            const stepHere = marchLen.mul(float(1).sub(gather).add(gather.mul(u).mul(2))).mul(1 / marchSteps).toVar()
+            const stepHere = marchLen.mul(float(1).sub(gather).add(gather.mul(u).mul(2))).mul(invMarchStepsU).toVar()
             stepIndex.addAssign(1)
             const distance = along.add(select(along.greaterThan(gapStart), gap, float(0))).toVar()
             const point = origin.add(direction.mul(distance)).toVar()
@@ -1148,43 +1153,32 @@ export function cloudVolumeStrata(
         })
         }
 
-        if (options.skipHighLayers) {
-          runDeck()
-        } else {
-          // Stage 0: shells in front of the deck (cirrus then mid when camera is above).
-          // Stage 1: volumetric low deck march.
-          // Stage 2: shells behind the deck (mid then cirrus when camera is below, if transmission > 0.02).
-          // One loop keeps midLayer and cirrusLayer emitted once in WGSL instead of twice.
-          Loop(3, ({ i: stage }) => {
-            If(stage.equal(1), () => {
-              runDeck()
-            }).Else(() => {
-              const isFront = stage.equal(0).toVar()
-              If(isFront.or(transmission.greaterThan(0.02)), () => {
-                Loop(2, ({ i: si }) => {
-                  const wantMid = isFront.and(si.equal(1)).or(isFront.not().and(si.equal(0)))
-                  If(wantMid, () => {
-                    const side = isFront.and(origin.y.greaterThan(midAltitude)).or(isFront.not().and(origin.y.lessThanEqual(midAltitude)))
-                    If(midHits.and(side), () => { behind(midLayer(direction, tMid, midSeen, relSq, b, hazeColour, farHaze)) })
-                  }).Else(() => {
-                    const side = isFront.and(origin.y.greaterThan(cirrusAltitude)).or(isFront.not().and(origin.y.lessThanEqual(cirrusAltitude)))
-                    If(cirrusHits.and(side), () => { behind(cirrusLayer(direction, tCirrus, cirrusSeen, relSq, b, hazeColour, farHaze)) })
-                  })
+        // Stage 0: shells in front of the deck (cirrus then mid when camera is above).
+        // Stage 1: volumetric low deck march (emitted once in WGSL).
+        // Stage 2: shells behind the deck (mid then cirrus when camera is below, if transmission > 0.02).
+        const hasShells = midHits.or(cirrusHits).toVar()
+        Loop(3, ({ i: stage }) => {
+          If(stage.equal(1), () => {
+            runDeck()
+          }).Else(() => {
+            const isFront = stage.equal(0).toVar()
+            If(hasShells.and(isFront.or(transmission.greaterThan(0.02))), () => {
+              Loop(2, ({ i: si }) => {
+                const wantMid = isFront.and(si.equal(1)).or(isFront.not().and(si.equal(0)))
+                If(wantMid, () => {
+                  const side = isFront.and(origin.y.greaterThan(midAltitude)).or(isFront.not().and(origin.y.lessThanEqual(midAltitude)))
+                  If(midHits.and(side), () => { behind(midLayer(direction, tMid, midSeen, relSq, b, hazeColour, farHaze)) })
+                }).Else(() => {
+                  const side = isFront.and(origin.y.greaterThan(cirrusAltitude)).or(isFront.not().and(origin.y.lessThanEqual(cirrusAltitude)))
+                  If(cirrusHits.and(side), () => { behind(cirrusLayer(direction, tCirrus, cirrusSeen, relSq, b, hazeColour, farHaze)) })
                 })
               })
             })
           })
-        }
+        })
         // The deck and both shells now form one column. Scale their premultiplied
         // light and opacity together so thin clouds still transmit the aurora.
-        if (options.skipHighLayers) {
-          // The full-resolution shell pass still needs the original deck transmission.
-          out.assign(vec4(radiance, float(1).sub(transmission)))
-        } else {
-          // (The column was drawn at eight times its optical depth after dark, which crushed every night
-          // cloud to an opaque blot. Retired with issue 434: a night cloud is as thick as a day one.)
-          out.assign(vec4(radiance, float(1).sub(transmission)))
-        }
+        out.assign(vec4(radiance, float(1).sub(transmission)))
       })
     })
     return out
