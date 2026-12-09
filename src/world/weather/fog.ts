@@ -434,9 +434,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     // Inside its own shader function: If needs one, and heightFog builds its graph outside any.
     // One builder for every sight line: this surface's (no argument), and one that ends on nothing,
     // the sky's (unifiedFog.ts), so a hill and the sky beside it cross the same mist (issue 389).
-    const surfaceCam = cam, surfaceXZ = pXZ, surfaceY = y, surfaceL = L
-    const bankDepthFor = (open?: BankRay) => Fn(() => {
-      const cam = open?.cam ?? surfaceCam, pXZ = open?.pXZ ?? surfaceXZ, y = open?.y ?? surfaceY, L = open?.L ?? surfaceL
+    const surfaceCam = cam, surfaceXZ = pXZ, surfaceY = y
+    const bankDepthFor = (open?: BankRay) => Fn(([len]: [N]) => {
+      const cam = open?.cam ?? surfaceCam, pXZ = open?.pXZ ?? surfaceXZ, y = open?.y ?? surfaceY, rayL = open?.L ?? len
       const out = float(0).toVar() as N
       const bridgeWeight: N = banks.bridge ?? float(0)
       If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).add(bridgeWeight).greaterThan(0)), () => {
@@ -483,7 +483,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         })
         const invParts = float(0.5).toVar() as N
         // Skip the midpoint texture fetch on close surfaces (< 28 m) where endpoints lie within 1-2 map cells.
-        if (!open) If(banks.detail.greaterThan(1.5).and(L.greaterThan(28)), () => {
+        if (!open) If(banks.detail.greaterThan(1.5).and(rayL.greaterThan(28)), () => {
           const mid = mapAtXZ(vec2(cam.x, cam.z).add(pXZ).mul(0.5)).toVar()
           If(hasCoast, () => { coastSum.addAssign(mid.r.mul(4)) })
           If(hasValley.and(mid.g.greaterThan(0.0001)), () => {
@@ -502,23 +502,23 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           // A sight line that ends on nothing takes what it crosses and no more. A surface standing
           // above the banks is faded out of them (the summit rule).
           if (open) {
-            out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)))
+            out.assign(min(rayL.mul(total), float(FOG_BANK_TAU_MAX)))
           } else {
           const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
           // Below bankTop (~80% of foggy terrain) or with unifiedFog on, summit fade is 0.
           If(y.lessThanEqual(bankTop).or(unifiedFogOn.greaterThan(0.5)), () => {
-            out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)))
+            out.assign(min(rayL.mul(total), float(FOG_BANK_TAU_MAX)))
           }).Else(() => {
             const keep = float(1).sub(smoothstep(0, 1, y.sub(bankTop).mul(invSummitSpan)))
-            out.assign(min(L.mul(total), float(FOG_BANK_TAU_MAX)).mul(keep))
+            out.assign(min(rayL.mul(total), float(FOG_BANK_TAU_MAX)).mul(keep))
           })
           }
         })
       })
       return out
     })
-    tauBank = bankDepthFor()().toVar()
-    openBankDepth = (ray: BankRay) => bankDepthFor(ray)()
+    tauBank = bankDepthFor()(L).toVar()
+    openBankDepth = (ray: BankRay) => bankDepthFor(ray)(ray.L)
   }
 
   // The aerial layer, per channel. Zero when weather.aerial is 0 or there is no air.

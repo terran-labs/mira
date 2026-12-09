@@ -205,7 +205,7 @@ class QualitySunShadow extends CSMShadowNode {
 
   _init(builder: THREE.NodeBuilder) {
     ;(CSMShadowNode.prototype as unknown as { _init(b: THREE.NodeBuilder): void })._init.call(this, builder)
-    if (!flashSwitches.shadowHard && builder.renderer.shadowMap.type === THREE.PCFShadowMap) {
+    if (!flashSwitches.shadowHard && builder?.renderer?.shadowMap?.type === THREE.PCFShadowMap) {
       for (const cascadeLight of this.lights) {
         ;(cascadeLight.shadow as unknown as { filterNode: unknown }).filterNode = loopedPcfShadowFilter
       }
