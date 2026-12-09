@@ -116,7 +116,7 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
       // One uniform skips all of it while the preview is off: nothing is added to the light.
       If(subsurfaceU.greaterThan(0.5), () => {
         const w = weight.clamp().toVar()
-        If(w.greaterThan(0.001), () => {
+        If(w.greaterThan(0.001).and(lightColor.r.add(lightColor.g).add(lightColor.b).greaterThan(1e-5)), () => {
           const nl = normalView.dot(lightDirection).toVar()
           const wrap = nl.add(SUBSURFACE_WRAP).mul(1 / (1 + SUBSURFACE_WRAP)).clamp().sub(nl.clamp())
           const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()
