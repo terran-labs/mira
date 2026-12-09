@@ -1448,7 +1448,21 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   const owner = heatOwner(root)
   const heated = Boolean(owner)
   const look: VehicleLook = { flakes: 1 }
-  for (const e of entries) { const paint = { sources: mergedSurfaces.get(e.source) ?? [e.source], accent, look }; setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint) }
+  for (const e of entries) {
+    const sources = mergedSurfaces.get(e.source) ?? [e.source]
+    const paint = { sources, accent, look }
+    setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint)
+    // Procedural showroom vehicle shaders (all except track belts and textured parts) never read uv.
+    // Dropping stray uv attributes unifies RenderObject geometry cache keys across vehicles, wheels,
+    // gear batches, and materialize relief overlays so shared materials build once instead of 2x-6x.
+    if (heated && e.mesh.geometry.getAttribute('uv') && sources.every(s =>
+      s.userData?.showroom !== 'track' && s.name !== 'omega-tracks'
+      && !s.map && !s.normalMap && !s.bumpMap && !s.roughnessMap && !s.metalnessMap
+      && !s.emissiveMap && !s.aoMap && !s.lightMap && !s.alphaMap && !s.envMap && !s.displacementMap,
+    )) {
+      e.mesh.geometry.deleteAttribute('uv')
+    }
+  }
   // The plain set draws the sources themselves: see-through double-sided ones get one shader for both passes too.
   for (const e of entries) oneProgramBothSides(e.source)
   // Canopies, glass, glows and other see-through parts drawn on their own are split at the sea's

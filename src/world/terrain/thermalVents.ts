@@ -80,6 +80,9 @@ export class Chimneys {
       normals.setXYZ(i,joined.x,joined.y,joined.z)
       normals.setXYZ(last,joined.x,joined.y,joined.z)
     }
+    // Stone material is purely procedural (world-space); drop LatheGeometry's unused uv so
+    // hydrothermal chimneys share seabed-cobbles' RenderObject shader build instead of compiling a twin.
+    g.deleteAttribute('uv')
     this.mesh = new T.InstancedMesh(g, stone, CAPACITY*MOUTH_OFFSETS.length)
     this.mesh.name = 'hydrothermal chimneys'
     this.mesh.receiveShadow = true
