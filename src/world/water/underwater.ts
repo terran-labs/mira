@@ -325,7 +325,9 @@ export class Underwater {
   private fogNode!: T.Node
   private readonly savedFog: T.Scene['fogNode']
   private mireInGraph = false
-  private readonly installFogNode: (includeMire: boolean) => void
+  private waterInGraph = true
+  private lavaInGraph = true
+  private readonly installFogNode: (includeWater: boolean, includeLava: boolean, includeMire: boolean) => void
   private savedEnvironment = 1
   private appliedEnvironment = 1
   private lights: LightState[] = []
@@ -361,7 +363,7 @@ export class Underwater {
       }
       return depths
     })
-    this.installFogNode = (includeMire: boolean) => {
+    this.installFogNode = (includeWater: boolean, includeLava: boolean, includeMire: boolean) => {
       const node = Fn((builder) => {
       const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
       // Lightweight distance haze + underwater extinction for unlit sprites, beams, glows,
@@ -382,6 +384,7 @@ export class Underwater {
         const fogCol = fx ? mix(fx.color, tint.rgb, blend) : tint.rgb
         return vec4(mix(fogCol, output.rgb, keep), output.a)
       }
+      if (!includeWater && !includeLava) return air
       const p = positionWorld
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
@@ -395,7 +398,7 @@ export class Underwater {
       const receivesBedLight = !waterSurfaceMaterials.has(mat)
         && !mat.isSpriteNodeMaterial && !mat.isMeshBasicNodeMaterial && !mat.isPointsNodeMaterial
         && mat.blending !== T.AdditiveBlending
-      if (receivesBedLight) {
+      if (includeWater && receivesBedLight) {
         // Uniform guard skips all caustic derivative and trig work on lava worlds and at night.
         If(causticGain.greaterThan(0.002), () => {
           // Keep derivatives in uniform control flow so shaders compile cleanly on WebGPU and WebGL 2.
@@ -435,14 +438,14 @@ export class Underwater {
       }
       // At a surface the lights are not dimmed for the whole frame: the pixels below the line
       // take the water's transmission here (1 elsewhere, where the lights carry it).
-      If(here.greaterThan(0.001).and(pixelTransmission.lessThan(0.999)), () => {
+      if (includeWater) If(here.greaterThan(0.001).and(pixelTransmission.lessThan(0.999)), () => {
         lit.mulAssign(mix(float(1), pixelTransmission, here))
       })
       // The Mire by night: mats of biofilm glow on whatever faces up under the water, and their
       // light reaches the undersides of what hangs over them. Added as light of the surface's own,
       // so the water between it and the lens dims and tints it like anything else.
       // Omitted at compile time on non-Mire worlds (latched in once the Mire is entered).
-      if (includeMire && receivesBedLight) {
+      if (includeWater && includeMire && receivesBedLight) {
         If(mire.greaterThan(0.001), () => {
           // Derivatives stay in uniform control flow (WebGPU and WebGL 2 both require it).
           const dpx = p.dFdx()
@@ -465,7 +468,7 @@ export class Underwater {
       // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
       // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
       const seen = vec3(lit).toVar()
-      If(below.greaterThan(0.001).and(here.lessThan(0.999)), () => {
+      if (includeWater) If(below.greaterThan(0.001).and(here.lessThan(0.999)), () => {
         const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))
@@ -492,7 +495,7 @@ export class Underwater {
         emergesFlag.assign(float(0))
         airPath.assign(float(0))
         // Skip surface-exit division and Snell emergence math on downward-looking or lava pixels.
-        If(exits, () => {
+        if (includeWater) If(exits, () => {
           const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5)).toVar()
           waterDist.assign(distance.min(toSurface))
           const emerges = distance.greaterThan(toSurface).toVar()
@@ -509,13 +512,13 @@ export class Underwater {
       If(here.greaterThan(0.001), () => {
         // Beyond the surface, the sky and the peaks share the same overhead window.
         const window = float(1).toVar()
-        If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
+        if (includeWater) If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
           window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
         })
         const kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
         const water = vec3(0).toVar()
-        // Skip shafts and water scatter when fully submerged in lava (lava >= 0.999).
-        If(lava.lessThan(0.999), () => {
+        // Skip shafts and water scatter when fully submerged in lava (lava >= 0.999) or on lava-only worlds.
+        if (includeWater) If(lava.lessThan(0.999), () => {
           // Water: the object's colour, absorbed toward the water's hue, then in-scattered light.
           const emerges = emergesFlag.greaterThan(0.5).toVar()
           const incident = select(emerges, airRes.rgb, lit)
@@ -553,7 +556,7 @@ export class Underwater {
         // Lava: incandescent all round, cells of brighter melt drifting through it and darker
         // crust tumbling past, brightest looking up toward the surface. Skip 3D noise on normal water pixels.
         const mediumColor = vec3(water).toVar()
-        If(lava.greaterThan(0.001), () => {
+        if (includeLava) If(lava.greaterThan(0.001), () => {
           const molten = lavaMediumFn(cameraPosition, view, tint, lit, kept, time).toVar()
           mediumColor.assign(lava.greaterThanEqual(0.999).select(molten, mix(water, molten, lava)))
         })
@@ -652,7 +655,7 @@ export class Underwater {
             })
           })
           const mediumColor = vec3(water).toVar()
-          If(lava.greaterThan(0.001), () => {
+          if (includeLava) If(lava.greaterThan(0.001), () => {
             const molten = lavaMediumFn(cameraPosition, view, tint, lit, kept, time).toVar()
             mediumColor.assign(lava.greaterThanEqual(0.999).select(molten, mix(water, molten, lava)))
           })
@@ -663,15 +666,28 @@ export class Underwater {
       return res
     })())
     }
-    this.mireInGraph = Number(params.get('terrain.look')?.value ?? -1) === MIRE_LOOK && waterMireNightGlow.value > 0
-    this.installFogNode(this.mireInGraph)
+    const initDry = Number(params.get('terrain.dry')?.value ?? 0) > 0
+    const initSeaKind = Number(params.get('world.seaKind')?.value ?? 1)
+    const initKind = Number(params.get('terrain.kind')?.value ?? 1)
+    const initFrozen = params.get('world.seaFrozen')?.value === true
+    const initLook = Number(params.get('terrain.look')?.value ?? -1)
+    const initCamKind = terrain.liquidKindAt?.(game.camera.position.x, game.camera.position.z) ?? null
+    this.waterInGraph = (!initDry && initSeaKind === 1 && !initFrozen) || initCamKind === 'water'
+    this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava'
+    this.mireInGraph = this.waterInGraph && initLook === MIRE_LOOK && waterMireNightGlow.value > 0
+    this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
     setLensCamera(game.camera)
   }
 
-  private ensureMireInGraph() {
-    if (this.mireInGraph || this.look !== MIRE_LOOK || !(waterMireNightGlow.value > 0)) return
-    this.mireInGraph = true
-    this.installFogNode(true)
+  private ensureMediaInGraph(needWater: boolean, needLava: boolean, needMire: boolean) {
+    const nextWater = this.waterInGraph || needWater || needMire
+    const nextLava = this.lavaInGraph || needLava
+    const nextMire = this.mireInGraph || needMire
+    if (nextWater === this.waterInGraph && nextLava === this.lavaInGraph && nextMire === this.mireInGraph) return
+    this.waterInGraph = nextWater
+    this.lavaInGraph = nextLava
+    this.mireInGraph = nextMire
+    this.installFogNode(nextWater, nextLava, nextMire)
     const seen = new Set<T.Material>()
     this.game.scene.traverse((obj) => {
       const m = (obj as { material?: T.Material | T.Material[] }).material
@@ -738,7 +754,11 @@ export class Underwater {
     const look = Number(this.terrainLookParam?.value ?? 0)
     if (look === this.look) return
     this.look = look
-    this.ensureMireInGraph()
+    const dry = Number(this.terrainDryParam?.value ?? params.get('terrain.dry')?.value ?? 0) > 0
+    const seaKind = Number(this.seaKindParam?.value ?? params.get('world.seaKind')?.value ?? 1)
+    const seaIsWater = !dry && seaKind === 1 && (this.seaFrozenParam?.value ?? params.get('world.seaFrozen')?.value) !== true
+    const kindIsVolcanic = Number(params.get('terrain.kind')?.value ?? 1) === 0
+    this.ensureMediaInGraph(seaIsWater, !dry && (seaKind === 0 || kindIsVolcanic), !dry && look === MIRE_LOOK && waterMireNightGlow.value > 0)
     const palette = paletteFor(look)
     this.settings.shallow = srgbToLinear(palette.seaShallow)
     this.settings.deep = srgbToLinear(palette.seaDeep)
@@ -746,6 +766,7 @@ export class Underwater {
 
   private seaKindParam = params.get('world.seaKind')
   private seaFrozenParam = params.get('world.seaFrozen')
+  private terrainDryParam = params.get('terrain.dry')
   private lastSunX = NaN
   private lastSunY = NaN
   private lastSunZ = NaN
@@ -817,16 +838,22 @@ export class Underwater {
       this.extinction.value = look.extinction + wash * 0.3
     }
     // The Mire's night glow: out only in the Mire's water after dark (mireGlow.ts).
-    this.ensureMireInGraph()
+    if (!this.seaKindParam) this.seaKindParam = params.get('world.seaKind')
+    if (!this.seaFrozenParam) this.seaFrozenParam = params.get('world.seaFrozen')
+    if (!this.terrainDryParam) this.terrainDryParam = params.get('terrain.dry')
+    const dry = Number(this.terrainDryParam?.value ?? 0) > 0
+    const seaKind = this.seaKindParam !== undefined ? Number(this.seaKindParam.value) : 1
+    const seaIsWater = !dry && seaKind === 1 && this.seaFrozenParam?.value !== true
+    const wantWater = seaIsWater || kind === 'water'
+    const wantLava = (!dry && this.seaKindParam !== undefined && seaKind === 0) || kind === 'lava' || this.lava.value > 0
+    const wantMire = !dry && this.look === MIRE_LOOK && waterMireNightGlow.value > 0
+    this.ensureMediaInGraph(wantWater, wantLava, wantMire)
     const inWater = this.lava.value === 0 && (wet || split || nearSea) && kind === 'water'
     const glow = mireGlowStrength({ setting: waterMireNightGlow.value, look: this.look, sunY, kind: inWater ? 'water' : null })
     mireGlowUniforms.strength.value = glow
     if (glow > 0) setMireVents(this.terrain.thermalVentSites?.(), p.x, p.z, surface, (this.terrain as { wrapSize?: number }).wrapSize ?? 0)
     // Caustics under the camera's water, or on the bed of a water sea seen from above it.
     // A frozen sea is ice, not water: no caustics on what lies under it.
-    if (!this.seaKindParam) this.seaKindParam = params.get('world.seaKind')
-    if (!this.seaFrozenParam) this.seaFrozenParam = params.get('world.seaFrozen')
-    const seaIsWater = Number(this.seaKindParam?.value ?? 0) === 1 && this.seaFrozenParam?.value !== true
     // At a lake's surface its own level: the fog node measures the water a sight line crosses from it.
     const sl = seaLevel()
     this.causticLevel.value = (wet || split) && kind === 'water' ? surface : seaIsWater ? sl : -1e9
