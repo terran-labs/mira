@@ -373,7 +373,14 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     .add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
     .sub(pit.mul(0.022)).mul(reliefScale).toVar()
   const normal = (weight: N = 1): N => Fn(() => {
-    const dH = vec2(height.dFdx(), height.dFdy()).mul(weight).toVar()
+    // The relief's shared values (the noise octaves, the beds, the laminae) are first written at
+    // the top of the shader by the colour's `anchor`. In PostChain's normals pre-pass the colour is
+    // not built (skipInNormalsPrePass), so the height met them first inside the beds' and the
+    // laminae's branches and wrote the four noise octaves there, twice, and once more at the top.
+    // There the height reads them at the top first: zero times them, plus the height, is the
+    // height. Every other pass builds the height as before.
+    const relief: N = fineNoise.x.add(bedData.x).add(laminae).mul(0).add(height)
+    const dH = skipInNormalsPrePass(vec2(height.dFdx(), height.dFdy()), vec2(relief.dFdx(), relief.dFdy())).mul(weight).toVar()
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
     const n = normalView
