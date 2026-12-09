@@ -214,7 +214,8 @@ export function cloudVolume(
     )
     return mix(low, high, t.z)
   }, { point: 'vec3', period: 'float', invPeriod: 'float', return: 'float' })
-  const noise = (point: N, period: N, invPeriod: N) => fastPeriodicNoise3(point, period, invPeriod, noiseFp32 as N)
+  const noise = (point: N, period: N, invPeriod: N) =>
+    fastPeriodicNoise3(point, vec2(period, period), vec2(invPeriod, invPeriod), (p) => noiseFp32(p, period, invPeriod))
 
   const evolve = time.mul(speed).mul(300)
   const cells2 = cells.mul(2), invCells2 = invCells.mul(0.5)

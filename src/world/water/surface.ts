@@ -45,13 +45,13 @@ import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwate
 import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn } from './refraction'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
-import { waterOpticalLook } from '../../../shared/previewParams'
+import { waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
 import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
-import { LAND_SHADE_SEA, landShadowNow, landSunlight } from '../weather/terrainShade'
+import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { fastNoise3 } from '../../core/shaderF16'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
@@ -1281,13 +1281,19 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const below = underside.rgb
   const window = underside.w
   // Guard above-water albedo behind faceDirection > 0 so underwater underside pixels skip lagoon/foam color math.
-  // The land's shadow on the water (weather/terrainShade.ts, issue 357): one lookup shared by body and sun path.
-  const landLit = Fn(() => {
+  // The land's and cloud deck's shadows on the water (terrainShade.ts, cloudShadow.ts): omitted at compile
+  // time when off (one-way latch in update() rebuilds cleanly if enabled later).
+  let landInGraph = Number(landShadow.value) > 0
+  let cloudsInGraph = Number(weatherCloudShadows.value) > 0
+  material.customProgramCacheKey = () => `water:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}`
+  const landLit = Fn((_: unknown[], _builder: unknown) => {
+    if (!landInGraph) return float(1)
     const out = float(1).toVar()
     If(landShadowNow.greaterThan(0.001).and(faceDirection.greaterThan(0)), () => { out.assign(landSunlight(p)) })
     return out
   })().toVar()
-  const waterCloudLit = Fn(() => {
+  const waterCloudLit = Fn((_: unknown[], _builder: unknown) => {
+    if (!cloudsInGraph) return float(1)
     const out = float(1).toVar()
     If(faceDirection.greaterThan(0), () => { out.assign(cloudShade()) })
     return out
@@ -1505,6 +1511,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     setWaveSource(next: WaveSource | null) { source = next; wasEmptyField = false },
     update(l: number) {
       level.value = l
+      const wantLand = !landInGraph && Number(landShadow.value) > 0
+      const wantClouds = !cloudsInGraph && Number(weatherCloudShadows.value) > 0
+      if (wantLand || wantClouds) {
+        if (wantLand) landInGraph = true
+        if (wantClouds) cloudsInGraph = true
+        material.needsUpdate = true
+      }
       // Whatever field this body was given (the sea's by default), or flat.
       const field = source?.() ?? null
       if (!field) {

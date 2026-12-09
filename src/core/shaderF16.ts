@@ -148,14 +148,14 @@ fn gradNoise2F16(p : vec2<f32>) -> f32 {
 `)
 
 const periodicNoise3F16 = wgslFn(`
-fn periodicNoise3F16(point : vec3<f32>, period : f32, invPeriod : f32) -> f32 {
+fn periodicNoise3F16(point : vec3<f32>, period : vec2<f32>, invPeriod : vec2<f32>) -> f32 {
   let cell = floor(point);
   let f = vec3<f16>(point - cell);
   let t = f * f * (vec3<f16>(3.0h) - f * 2.0h);
 
   let xz0 = cell.xz - floor(cell.xz * invPeriod) * period;
   let xz1Next = xz0 + vec2<f32>(1.0);
-  let xz1 = select(xz1Next, vec2<f32>(0.0), xz1Next >= vec2<f32>(period));
+  let xz1 = select(xz1Next, vec2<f32>(0.0), xz1Next >= period);
   let pxz0 = fract(xz0 * vec2<f32>(0.1031, 0.13787));
   let pxz1 = fract(xz1 * vec2<f32>(0.1031, 0.13787));
   let py0 = fract(cell.y * 0.11369);

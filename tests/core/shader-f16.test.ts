@@ -43,7 +43,7 @@ describe('WebGPU shader-f16 fragment noise (fastNoise3 & fastNoise2)', () => {
   })
 
   it('emits enable f16 for fastPeriodicNoise3 and fastGalacticNoise3 on WebGPU with clean GLSL fallback', () => {
-    const cloudNode = vec3(fastPeriodicNoise3(positionWorld, float(16), float(1 / 16), () => float(0.5)))
+    const cloudNode = vec3(fastPeriodicNoise3(positionWorld, vec2(16, 16), vec2(1 / 16, 1 / 16), () => float(0.5)))
     const cloudWgsl = buildShader(T.WGSLNodeBuilder, true, cloudNode)
     expect(cloudWgsl).toContain('enable f16;')
     expect(cloudWgsl).toContain('fn periodicNoise3F16')

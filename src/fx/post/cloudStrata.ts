@@ -43,6 +43,7 @@ import { neutralWeatherTexture } from '../../world/weather/weatherMap'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
+import { fastPeriodicNoise3 } from '../../core/shaderF16'
 import {
   BASE_DIP, BASE_LIFT, CIRRUS_FAR, CIRRUS_FLOOR, CIRRUS_NEAR, MID_FLOOR, MID_LEE, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles,
 } from './cloudColumns'
@@ -409,7 +410,7 @@ export function cloudVolumeStrata(
     return fract(sXY.add(d.mul(2)).mul(pz.add(d)))
   }
   /** Value noise that repeats every `period.x` cells along x and `period.y` along z. */
-  const noise = Fn(([point, period, invPeriod]: [N, N, N]) => {
+  const noiseFp32 = Fn(([point, period, invPeriod]: [N, N, N]) => {
     const cell = floor(vec3(point)).toVar(), f = fract(vec3(point)).toVar()
     const t = f.mul(f).mul(float(3).sub(f.mul(2))).toVar()
     const per = vec2(period)
@@ -441,6 +442,7 @@ export function cloudVolumeStrata(
     )
     return mix(low, high, t.z)
   }, { point: 'vec3', period: 'vec2', invPeriod: 'vec2', return: 'float' })
+  const noise = (point: N, period: N, invPeriod: N) => fastPeriodicNoise3(point, vec2(period), vec2(invPeriod), noiseFp32 as N)
 
   const billowed = (n: N): N => abs(n.mul(2).sub(1))
   const evolve: N = time.mul(speed).mul(300)
