@@ -86,8 +86,13 @@ def build(key, s):
         w, top, bottom, zc = outline(s['eye_t'])
         # From a point inside the head, off its middle toward the eye's own side so two eyes turned to the front stand apart.
         spot = leaves(Vector((side * w * 0.42 * math.cos(math.radians(s['eye_yaw'])), at_y(s['eye_t']), zc + top * math.sin(math.radians(s['eye_elev'])) * 0.55)), turn @ Vector((0, 1, 0)))
-        c = spot - (turn @ Vector((0, 1, 0))) * depth * 0.30
+        c = spot - (turn @ Vector((0, 1, 0))) * depth * 0.72
         return c, Matrix.Translation(c) @ turn.to_matrix().to_4x4() @ Matrix.Diagonal((s['eye_w'] * (1 + grow), depth * (1 + grow), s['eye_h'] * (1 + grow), 1)), turn
+    for side in (-1, 1):
+        c, _, turn = eye_frame(side)
+        # Round the eye from ahead of its top, over it and down behind it: `back` is toward the tail, `up` is up.
+        for back, up, size in ((-0.55, 0.92, 0.75), (0.0, 1.04, 0.95), (0.52, 0.96, 1.0), (0.92, 0.55, 1.0), (1.08, 0.0, 0.95), (0.90, -0.55, 0.8)):
+            ball(bm, c + turn @ Vector((side * back * s['eye_w'], -0.010, up * s['eye_h'])), (0.019 * size, 0.024 * size, 0.019 * size), turn)
     for side in (-1, 1):
         if s['brow'] > 0:
             for along, size in ((0.05, 0.85), (-0.04, 1.0), (-0.15, 0.82), (-0.27, 0.55)):
@@ -95,7 +100,7 @@ def build(key, s):
                 ball(bm, q - Vector((side * 0.012, 0, 0.008)), (s['brow'] * 0.95 * size, 0.062 * size, s['brow'] * size))
     limb(bm, (0, at_y(0.26), HEAD - 0.040), (0, -0.02, COLLAR - 0.07), s['neck'], s['neck'] * 1.22)
     sockets = bmesh.new()
-    for side in (-1, 1): bmesh.ops.create_uvsphere(sockets, u_segments=24, v_segments=14, radius=1.0, matrix=eye_frame(side, 0.05)[1])
+    for side in (-1, 1): bmesh.ops.create_uvsphere(sockets, u_segments=24, v_segments=14, radius=1.0, matrix=eye_frame(side, 0.03)[1])
     skin = organic(f'skin-{key}', bm, 'skin', 0.005, 14, 3400, to_object('sockets', sockets, 'skin'))
     bvh = surface(skin); parts = [skin]
     for side in (-1, 1):
@@ -173,7 +178,9 @@ def lamp(name, energy, at, size, colour=(1, 1, 1)):
 lamp('key', 210, (1.5, 2.6, 2.3), 2.6, (1.0, 0.96, 0.91)); lamp('fill', 55, (-2.6, 1.8, 0.9), 3.8, (0.92, 0.95, 1.0)); lamp('rim', 120, (-1.3, -2.4, 2.1), 2.0, (1.0, 0.95, 0.9))
 cam = bpy.data.cameras.new('cam'); co = bpy.data.objects.new('cam', cam); COLLECTION.objects.link(co); scene.camera = co
 KEEP = {o.name for o in bpy.data.objects}
-VIEWS = (('front', (0, 2.6, HEAD + 0.02)), ('three', (1.75, 1.95, HEAD + 0.14)), ('side', (2.6, 0.07, HEAD + 0.01)), ('top', (0, 0.35, HEAD + 2.6)))
+VIEWS = (('front', (0, 2.6, HEAD + 0.02)), ('three', (1.75, 1.95, HEAD + 0.14)), ('side', (2.6, 0.07, HEAD + 0.01)), ('top', (0, 0.35, HEAD + 2.6)),
+         # From behind the eye, where its back would show if the brow did not cover it.
+         ('rear', (2.0, -1.7, HEAD + 0.10)), ('rearhigh', (1.3, -1.5, HEAD + 1.3)), ('low', (1.9, 1.3, HEAD - 0.75)))
 for key, name, note, change in STUDIES:
     if ONLY and key not in ONLY.split(','): continue
     s = dict(BASE); s.update(change)
