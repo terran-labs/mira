@@ -11,10 +11,11 @@
  * A tail on the card's edge points at its planet (issue #420), on whichever side the card stands.
  *
  * Motion: it follows its planet with no easing of its own and nothing slides. It appears and
- * goes by a holographic scan (issues #420 and #446; cardDissolve and cardScan below, drawn by
- * planet-tooltip.css): a ragged, turbulent front passes down the card where it stands, with a
- * bright seam and sparks along it and scan lines over the part still forming. Under reduced motion there is
- * no sweep: it is there or it is not. It is cut at once when a descent begins.
+ * goes by a fast simultaneous whole-card holographic dissolve (issues #420, #446, and #468;
+ * cardDissolve and cardScan below, drawn by planet-tooltip.css): the entire card materializes or
+ * dissolves uniformly in place with a holographic pixel shimmer, scan lines and sparks across the
+ * whole card. Under reduced motion there is no dissolve: it is there or it is not. It is cut at
+ * once when a descent begins.
  * Everything is CSS and inline SVG: no image is requested.
  *
  * Held open by a finger (issue 444): a first tap on a planet holds its card open beside the
@@ -38,8 +39,8 @@ export const STRIP_TOP = 76, STRIP_BOTTOM = 184
 
 /** The tail: how far it stands out of the card's edge, and the least it keeps from a corner, px. */
 export const TAIL_SIZE = 9, TAIL_INSET = 22
-/** How long the card's dissolve takes to show it and to take it away, ms. */
-export const CARD_DISSOLVE_IN_MS = 300, CARD_DISSOLVE_OUT_MS = 220
+/** How long the card's simultaneous holographic dissolve takes to show it and take it away, ms. */
+export const CARD_DISSOLVE_IN_MS = 180, CARD_DISSOLVE_OUT_MS = 140
 
 export type CardSide = 'left' | 'right' | 'above' | 'below'
 export type TailEdge = 'left' | 'right' | 'top' | 'bottom'
@@ -61,8 +62,42 @@ export function planetCardTail(place: { x: number; y: number }, at: { x: number;
 }
 
 /**
- * The card's dissolve, one step: `wipe` is how much of the card the sweep has uncovered, 0 none
- * to 1 all. It moves toward showing or going at a steady rate, and never past either end. Under
+ * Exact colour of `.planet-card::before`'s 135 deg border gradient at the tail's anchor point on
+ * the card edge (issue #468). Mirrors the five sRGB stops in planet-tooltip.css and interpolates
+ * in premultiplied sRGB so the 1 px tail stroke matches the card rim seamlessly on every planet
+ * and every edge.
+ */
+export function tailBorderColor(edge: TailEdge, offset: number, box: { width: number; height: number }, land: number, sea: number): string {
+  const w = Math.max(1, Number.isFinite(box.width) ? box.width : 1)
+  const h = Math.max(1, Number.isFinite(box.height) ? box.height : 1)
+  const pos = Number.isFinite(offset) ? offset : (edge === 'left' || edge === 'right' ? h : w) / 2
+  const x = edge === 'left' ? 0 : edge === 'right' ? w : Math.min(w, Math.max(0, pos))
+  const y = edge === 'top' ? 0 : edge === 'bottom' ? h : Math.min(h, Math.max(0, pos))
+  const t = Math.min(1, Math.max(0, (x + y) / (w + h)))
+  const lr = (land >> 16) & 255, lg = (land >> 8) & 255, lb = land & 255
+  const sr = (sea >> 16) & 255, sg = (sea >> 8) & 255, sb = sea & 255
+  const stops: readonly [number, number, number, number, number][] = [
+    [0.00, lr * 0.78 + 255 * 0.22, lg * 0.78 + 255 * 0.22, lb * 0.78 + 255 * 0.22, 1],
+    [0.26, 255, 255, 255, 0.26],
+    [0.52, sr * 0.70 + 255 * 0.30, sg * 0.70 + 255 * 0.30, sb * 0.70 + 255 * 0.30, 1],
+    [0.76, 255, 255, 255, 0.16],
+    [1.00, lr * 0.60 + sr * 0.40, lg * 0.60 + sg * 0.40, lb * 0.60 + sb * 0.40, 1],
+  ]
+  let i = 0
+  while (i < stops.length - 2 && t > stops[i + 1][0]) i++
+  const a = stops[i], b = stops[i + 1]
+  const u = (t - a[0]) / (b[0] - a[0])
+  const alpha = a[4] * (1 - u) + b[4] * u
+  const inv = alpha > 1e-6 ? 1 / alpha : 0
+  const r = Math.round((a[1] * a[4] * (1 - u) + b[1] * b[4] * u) * inv)
+  const g = Math.round((a[2] * a[4] * (1 - u) + b[2] * b[4] * u) * inv)
+  const bl = Math.round((a[3] * a[4] * (1 - u) + b[3] * b[4] * u) * inv)
+  return `rgb(${r} ${g} ${bl} / ${alpha.toFixed(3)})`
+}
+
+/**
+ * The card's dissolve, one step: `wipe` is how much of the card has materialized, 0 none to 1
+ * all. It moves toward showing or going at a steady rate, and never past either end. Under
  * reduced motion, or cut, it is at its end at once. Anything not finite reads as no time passed.
  */
 export function cardDissolve(wipe: number, show: boolean, elapsedMs: number, reducedMotion: boolean, cut = false): number {
@@ -72,22 +107,20 @@ export function cardDissolve(wipe: number, show: boolean, elapsedMs: number, red
   return show ? Math.min(1, from + dt / CARD_DISSOLVE_IN_MS) : Math.max(0, from - dt / CARD_DISSOLVE_OUT_MS)
 }
 /**
- * The holographic scan (issue 446): what the card's dissolve looks like at `wipe`. The owner: the
- * straight level cut read as "a boring vertical slide". Nothing moves: a ragged, turbulent front
- * passes down the card where it stands, with a bright seam and sparks along it and scan lines
- * over the part still forming.
- *  - `front`: how far down the card the front stands, 0 to 1, eased at both ends (a smoothstep of
- *    `wipe`), so it starts and lands softly whichever way it runs;
- *  - `glow`: the seam's and the sparks' brightness: nothing at rest at either end, most half way;
- *  - `lines`: how strongly the scan lines show over the card: most as it starts to form, gone as it settles.
+ * The simultaneous whole-card holographic dissolve (issues #446 and #468): what the card looks
+ * like at `wipe`. Nothing slides and nothing sweeps vertically: the entire card materializes or
+ * dissolves at once with uniform holographic shimmer, scan lines and sparks.
+ *  - `front`: whole-card materialize progress, 0 to 1, eased at both ends (smoothstep of `wipe`);
+ *  - `glow`: whole-card holographic shimmer and sparks brightness: nothing at rest at either end,
+ *    most half way;
+ *  - `lines`: how strongly the scan lines show across the whole card: most as it begins to form,
+ *    gone as it settles.
  */
 export function cardScan(wipe: number): { front: number; glow: number; lines: number } {
   const w = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0))
   return { front: w * w * (3 - 2 * w), glow: 4 * w * (1 - w), lines: w > 0 && w < 1 ? 1 - w * w : 0 }
 }
-/** The front is this ragged, px: the band over which the turbulent edge breaks up, and how far the seam and sparks reach past the card each side. */
-export const SCAN_BAND = 34, SCAN_REACH = 14
-/** The scan edge's brightness for a sweep at `wipe`: nothing at rest at either end, most half way. */
+/** The holographic shimmer's brightness at `wipe`: nothing at rest at either end, most half way. */
 export const cardScanGlow = (wipe: number): number => { const w = Math.min(1, Math.max(0, Number.isFinite(wipe) ? wipe : 0)); return 4 * w * (1 - w) }
 
 export interface CardPlace { x: number; y: number; radius: number; visible: boolean; /** Half the width of the planet's own caption, px: the card starts clear of it. */ caption?: number }
@@ -216,7 +249,7 @@ export class PlanetTooltip {
     el.className = 'planet-card'
     el.setAttribute('role', 'tooltip')
     el.setAttribute('aria-hidden', 'true')
-    el.innerHTML = '<span class="pc-tail" aria-hidden="true"></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><span class="pc-eyebrow"></span><strong class="pc-name"></strong></header><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter this world</button>'
+    el.innerHTML = '<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><span class="pc-scan" aria-hidden="true"></span><header class="pc-head"><span class="pc-eyebrow"></span><strong class="pc-name"></strong></header><p class="pc-history"></p><dl class="pc-facts"></dl><button class="pc-enter" type="button" tabindex="-1">Enter this world</button>'
     this.eyebrow = el.querySelector('.pc-eyebrow')!
     this.name = el.querySelector('.pc-name')!
     this.history = el.querySelector('.pc-history')!
@@ -292,6 +325,9 @@ export class PlanetTooltip {
     const tail = planetCardTail(this.at, at, this.box)
     this.element.dataset.tail = coarse ? 'none' : tail.edge
     this.element.style.setProperty('--pc-tail', `${Math.round(tail.offset)}px`)
+    if (!coarse && this.card) {
+      this.element.style.setProperty('--pc-tail-border', tailBorderColor(tail.edge, tail.offset, this.box, this.card.swatch[0], this.card.swatch[1]))
+    }
     this.show(true, false)
   }
 
@@ -327,16 +363,15 @@ export class PlanetTooltip {
       this.wipe = next
       this.element.style.setProperty('--pc-wipe', next.toFixed(4))
       this.element.style.setProperty('--pc-scan', cardScanGlow(next).toFixed(3))
-      // The scan front, eased, in px down the card (the mask's ragged band is placed by it), and the seam's light.
-      const scan = cardScan(next), y = scan.front * (this.box.height + SCAN_BAND) - SCAN_BAND
+      // Simultaneous whole-card holographic materialize/dissolve (issue #468): uniform across the card.
+      const scan = cardScan(next)
       for (const el of [this.element, this.holo]) {
         el.style.setProperty('--pc-front', scan.front.toFixed(4))
-        el.style.setProperty('--pc-front-px', `${y.toFixed(1)}px`)
         el.style.setProperty('--pc-glow', scan.glow.toFixed(3))
         el.style.setProperty('--pc-lines', scan.lines.toFixed(3))
       }
       this.holo.classList.toggle('is-scanning', next > 0 && next < 1)
-      // Drawn while any of it is uncovered; resting (all of it, or none) it carries no mask at all.
+      // Drawn while any of it is visible; at rest (settled or gone) no dissolve filters remain.
       this.element.classList.toggle('is-drawn', next > 0)
       this.element.classList.toggle('is-dissolving', next > 0 && next < 1)
     }
