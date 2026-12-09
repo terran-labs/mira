@@ -17,27 +17,11 @@
  * and strength, which is what a smoke puff or a plasma ball needs.
  */
 import type * as THREE from 'three/webgpu'
-import { Fn, mx_fractal_noise_float, vec3 } from 'three/tsl'
-import { fastNoise3, useShaderF16 } from '../../core/shaderF16'
+import { fastFractalNoise3 } from '../../core/shaderF16'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** Simplex position and weight that match one octave of three's Perlin noise (see above). */
-const SIMPLEX_SCALE = .5, SIMPLEX_WEIGHT = .76
-
 export function fastFractal3(p: N, octaves: number, lacunarity: number, diminish: number): THREE.Node<'float'> {
-  return Fn((_: unknown[], builder: N) => {
-    if (!useShaderF16(builder)) return mx_fractal_noise_float(p, octaves, lacunarity, diminish)
-    // Each octave's position from the first, not a running product: expressions here are
-    // emitted where they are used, after any assignment, so a running product would give every
-    // octave the last position. (For the lacunarity 2 every caller uses, the two are the same.)
-    const at = vec3(p).mul(SIMPLEX_SCALE).toVar()
-    let sum: N = fastNoise3(at).mul(SIMPLEX_WEIGHT), scale = 1, weight = SIMPLEX_WEIGHT
-    for (let i = 1; i < octaves; i++) {
-      scale *= lacunarity; weight *= diminish
-      sum = sum.add(fastNoise3(at.mul(scale)).mul(weight))
-    }
-    return sum
-  })() as unknown as THREE.Node<'float'>
+  return fastFractalNoise3(p, octaves, lacunarity, diminish)
 }
