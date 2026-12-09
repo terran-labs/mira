@@ -158,9 +158,25 @@ describe('seed-driven procedural biome monuments', () => {
           for (let k = 0; k < 9; k += 3) if (gx * n[i + k] + gy * n[i + k + 1] + gz * n[i + k + 2] <= 0) against++
         }
         expect(against, where).toBe(0)
-        expect(shape.colliders.length, where).toBeGreaterThan(1)
-        for (const c of shape.colliders) {
-          expect([...c.p, ...c.h, ...(c.q ?? [0, 0, 0, 1])].every(Number.isFinite), where).toBe(true)
+        // The paving faces up, both as drawn and as its one-sided collider mesh reads it (#484).
+        const pv = shape.paving!.position
+        let down = 0
+        for (let i = 0; i < pv.length; i += 9) {
+          const ux = pv[i + 3] - pv[i], uz = pv[i + 5] - pv[i + 2], vx = pv[i + 6] - pv[i], vz = pv[i + 8] - pv[i + 2]
+          if (uz * vx - ux * vz <= 0) down++
+        }
+        expect(down, where).toBe(0)
+        const mesh = shape.fitted.find(c => c.kind === 'mesh')!
+        const mp = mesh.points!, mi = mesh.indices!
+        let meshDown = 0
+        for (let t = 0; t < mi.length; t += 3) {
+          const a = mi[t] * 3, b = mi[t + 1] * 3, c = mi[t + 2] * 3
+          if ((mp[b + 2] - mp[a + 2]) * (mp[c] - mp[a]) - (mp[b] - mp[a]) * (mp[c + 2] - mp[a + 2]) <= 0) meshDown++
+        }
+        expect(meshDown, where).toBe(0)
+        expect(shape.colliders.length + shape.fitted.length, where).toBeGreaterThan(1)
+        for (const c of [...shape.colliders, ...shape.fitted]) {
+          expect([...c.p, ...c.h, ...(c.q ?? [0, 0, 0, 1]), ...(c.points ?? [])].every(Number.isFinite), where).toBe(true)
           expect(c.h[0], where).toBeGreaterThan(0)
           expect(c.h[1], where).toBeGreaterThan(0)
           if (c.kind === 'box') expect(c.h[2], where).toBeGreaterThan(0)
@@ -178,7 +194,7 @@ describe('seed-driven procedural biome monuments', () => {
       const s = buildMonumentShape(placed(kind, seed), -1, slope)
       let sum = 0
       for (let i = 0; i < s.position.length; i++) sum += s.position[i] * ((i % 7) + 1)
-      const col = s.colliders.map(c => [...c.p, ...c.h, ...(c.q ?? [])].map(v => v.toFixed(3)).join(',')).join(';')
+      const col = [...s.colliders, ...s.fitted].map(c => [...c.p, ...c.h, ...(c.q ?? []), ...(c.points ?? [])].map(v => v.toFixed(3)).join(',')).join(';')
       return `${s.position.length}|${sum.toFixed(1)}|${col}`
     }
     for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
@@ -266,9 +282,9 @@ describe('seed-driven procedural biome monuments', () => {
           }
           for (let i = 1; i < p.length; i += 3) if (p[i] < minSolidY) minSolidY = p[i]
           expect(against, `${label} design ${kind} seed ${seed}`).toBe(0)
-          expect(s.colliders.length, `${label} design ${kind} seed ${seed}`).toBeGreaterThan(1)
-          for (const c of s.colliders) {
-            expect([...c.p, ...c.h, ...(c.q ?? [0, 0, 0, 1])].every(Number.isFinite)).toBe(true)
+          expect(s.colliders.length + s.fitted.length, `${label} design ${kind} seed ${seed}`).toBeGreaterThan(1)
+          for (const c of [...s.colliders, ...s.fitted]) {
+            expect([...c.p, ...c.h, ...(c.q ?? [0, 0, 0, 1]), ...(c.points ?? [])].every(Number.isFinite)).toBe(true)
             expect(c.h[0]).toBeGreaterThan(0)
             expect(c.h[1]).toBeGreaterThan(0)
             if (c.kind === 'box') expect(c.h[2]).toBeGreaterThan(0)

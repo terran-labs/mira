@@ -58,11 +58,11 @@ const TRIPLE_CONS = /([^aeiouy])\1\1/g
 const SEED_NUMERALS = ['', '', '', ' II', ' III', ' IV', ' V', ' VII', ' IX'] as const
 
 /**
- * Worlds that have a name of their own, by name seed. The public Ares IV (issue 449) is named, not rolled:
+ * Worlds that have a name of their own, by name seed. The public Mars world (issue 449, #485) is named, not rolled:
  * its seed is the one every public world of that recipe gets (shared/publicWorldIdentity.ts), so the lobby,
  * the HUD, the server and a shared link all say the same. A player's own world of that biome keeps a rolled name.
  */
-const GIVEN_NAMES: ReadonlyMap<number, string> = new Map([[canonicalNameSeed('ares'), 'Ares IV']])
+const GIVEN_NAMES: ReadonlyMap<number, string> = new Map([[canonicalNameSeed('ares'), 'Mars']])
 
 /**
  * A generated planet name for a name seed. Deterministic, pronounceable, from about

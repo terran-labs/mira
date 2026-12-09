@@ -42,6 +42,50 @@ main { flex:1;min-height:0;overflow:auto;padding:0 clamp(15px,4.5vw,76px) max(22
 .showcase-head p { color:var(--stage-gold);font-size:.75rem;letter-spacing:.15em;text-transform:uppercase;font-weight:600;margin:0 0 7px }
 .showcase-head h2 { margin:0;color:#3c3025;font:400 clamp(42px,5vw,78px)/1.04 Georgia,serif;letter-spacing:-.055em }
 .build-cards { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(12px,1.1vw,20px) }
+.mars-featured-card {
+  display:grid; grid-template-columns:minmax(280px,42%) minmax(0,1fr); overflow:hidden;
+  margin:0 0 clamp(16px,1.8vw,26px);
+  background:var(--lab-glass); color:#fbf8ef; border-radius:var(--halo-r,16px);
+  border:1px solid rgb(216 146 98 / .34);
+  box-shadow:0 1px 1px rgb(255 245 232 / .18) inset, 0 14px 32px -18px rgb(68 32 14 / .75);
+}
+.mars-featured-art { position:relative; min-height:220px; background:#3b1e14 }
+.mars-featured-art svg { width:100%; height:100%; display:block }
+.mars-featured-body {
+  display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:12px;
+  padding:clamp(22px,2.8vw,36px); background:rgb(32 27 24 / .86);
+}
+.mars-featured-meta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; width:100% }
+.mars-featured-meta small { color:#ebb88e; font-size:.72rem; letter-spacing:.14em; text-transform:uppercase; font-weight:600 }
+.mars-featured-badge {
+  flex:none; padding:3px 10px; border-radius:99px; font-size:.7rem; font-weight:600; letter-spacing:.06em;
+  text-transform:uppercase; color:#23130b; background:#ebb88e;
+}
+.mars-featured-body h3 {
+  margin:0; color:#fffaf1; font:400 clamp(2rem,3.4vw,3.1rem)/1.02 Georgia,serif; letter-spacing:-.04em;
+}
+.mars-featured-copy { margin:0; max-width:56ch; color:#efe6d8; font-size:.96rem; line-height:1.5 }
+.mars-featured-specs {
+  display:flex; flex-wrap:wrap; gap:8px; list-style:none; margin:2px 0 0; padding:0;
+}
+.mars-featured-specs li {
+  padding:5px 11px; border-radius:99px; font-size:.74rem; font-weight:500; letter-spacing:.03em;
+  color:#f5dec7; background:rgb(255 240 226 / .08); border:1px solid rgb(235 184 142 / .24);
+}
+.mars-featured-actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:6px; width:100% }
+.mars-enter-cta {
+  appearance:none; cursor:pointer; text-decoration:none; font:600 .92rem/1 'Barlow',system-ui,sans-serif;
+  letter-spacing:.09em; text-transform:uppercase; color:#fffdf9;
+  display:inline-flex; align-items:center; justify-content:center; gap:9px; min-height:46px; padding:12px 26px;
+  border-radius:var(--glass-control-radius,24px); border:1px solid rgb(255 214 176 / .52);
+  background:linear-gradient(135deg, #d87a42 0%, #b95328 58%, #933c1c 100%);
+  box-shadow:inset 0 1px 0 rgb(255 244 230 / .42), 0 8px 24px -6px rgb(216 122 66 / .55);
+}
+.mars-enter-cta::after { content:'↗'; font-size:1em }
+.mars-enter-cta:hover,.mars-enter-cta:focus-visible {
+  outline:2px solid #f7cfa7; outline-offset:2px;
+  background:linear-gradient(135deg, #e2864d 0%, #c65d2e 58%, #a24420 100%);
+}
 .feature-card {
   display:flex;flex-direction:column;overflow:hidden;min-width:0;
   background:var(--lab-glass); color:#fbf8ef; text-decoration:none; border-radius:var(--halo-r,16px);
@@ -169,6 +213,11 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   .feature-info h3 { font-size:1.2rem }.feature-info p { font-size:.77rem }
   .feature-action { font-size:.75rem }
   .build-cards { grid-template-columns:minmax(0,1fr) }
+  .mars-featured-card { grid-template-columns:1fr }
+  .mars-featured-art { min-height:165px; max-height:190px }
+  .mars-featured-body { padding:18px 16px 20px; gap:10px }
+  .mars-featured-copy { font-size:.86rem }
+  .mars-enter-cta { width:100% }
   .review-bar { padding:8px 12px; gap:10px }
   .review-copy { padding:8px 12px }
   #grid { grid-template-columns:repeat(2,minmax(0,1fr)) }figure { aspect-ratio:1.3 }

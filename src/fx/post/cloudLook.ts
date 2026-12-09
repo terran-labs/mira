@@ -111,8 +111,8 @@ export const CLOUD_STRATA: readonly Readonly<CloudStrata>[] = [
   NO_CLOUDS,
   // 8 mire: humid low stratus and a heavy mid layer.
   { cumulus: 1.1, billow: 0.3, anvil: 0, mid: 0.8, lens: 0.1, cirrus: 0.3, ash: 0.1, tint: [0.62, 0.7, 0.5] },
-  // 9 Ares IV: thin air. Hardly any low cloud, lens cloud off the shield, and high thin wisps of ice.
-  { cumulus: 0.25, billow: 0.25, anvil: 0, mid: 0.2, lens: 0.8, cirrus: 0.9, ash: 0.2, tint: [0.94, 0.8, 0.66] },
+  // 9 Mars (#485): ~0.6% Earth pressure. Zero puffy cumulus or mid decks; only ultra-faint high Martian ice wisps.
+  { cumulus: 0, billow: 0, anvil: 0, mid: 0, lens: 0, cirrus: 0.28, ash: 0.06, tint: [0.94, 0.8, 0.66] },
 ]
 
 /** A planet's strata. An airless world has none, whatever its look. */

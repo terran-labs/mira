@@ -36,23 +36,32 @@ const sky = (preset: Record<string, unknown>): SkyParams => ({
 })
 
 describe('the tenth world', () => {
-  it('is Ares IV, last in the list, with the numbers before it unchanged', () => {
+  it('is Mars (recipe id ares), last in the list, with the numbers before it unchanged', () => {
     expect(RECIPE_IDS).toHaveLength(10)
     expect(RECIPE_IDS[9]).toBe('ares'); expect(LOOK_NAMES[9]).toBe('ares'); expect(recipeIdForLook(9)).toBe('ares')
     expect(RECIPE_IDS.slice(0, 9)).toEqual(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp'])
     expect(PLANETS[9]).toBe(ares)
     expect(ares.values['terrain.look']).toBe(9)
+    expect(BIOME_NAMES[9]).toBe('Mars')
     expect(ares.label).toBe(BIOME_NAMES[9])
     expect(PLANET_LORE.ares.temperature).toEqual([-125, 20])
   })
 
-  it('has 0.38 of the usual gravity, thin air, and no open liquid', () => {
+  it('has 0.38 of the usual gravity, thin air, barren ground, no cumulus clouds, and no open liquid', () => {
     expect(Number(ares.values['world.gravity']) / 9.81).toBeCloseTo(0.38, 2)
     expect(ares.values['world.atmosphere']).toBeGreaterThan(0.2); expect(ares.values['world.atmosphere']).toBeLessThan(0.45)
     expect(ares.values['terrain.dry']).toBe(1)
     // The lava level sits far under the ground, as on the Moon: none shows.
     expect(ares.values['world.lavaAltitude']).toBeLessThan(-40)
     expect(ares.values['terrain.treeCover']).toBe(0)
+    expect(ares.values['world.grottos']).toBe(0)
+    expect(ares.values['weather.cloudCoverage']).toBe(0)
+    // Thin Martian sky: zero puffy Earth cumulus or mid decks, only faint high ice wisps (#485).
+    expect(CLOUD_STRATA[9].cumulus).toBe(0)
+    expect(CLOUD_STRATA[9].billow).toBe(0)
+    expect(CLOUD_STRATA[9].mid).toBe(0)
+    expect(CLOUD_STRATA[9].cirrus).toBeGreaterThan(0)
+    expect(CLOUD_STRATA[9].cirrus).toBeLessThanOrEqual(0.35)
   })
 
   it('carries frost on its heights and old craters on its plains', () => {
@@ -80,12 +89,12 @@ describe('the tenth world', () => {
 })
 
 describe('its name', () => {
-  it('is Ares IV on the public world, and other public worlds keep the names they had', () => {
-    expect(worldName(canonicalNameSeed('ares'), canonicalSeed('ares'))).toBe('Ares IV')
-    expect(generatedWorldName(canonicalNameSeed('ares'))).toBe('Ares IV')
-    for (const id of RECIPE_IDS) if (id !== 'ares') expect(generatedWorldName(canonicalNameSeed(id)), id).not.toBe('Ares IV')
+  it('is Mars on the public world, and other public worlds keep the names they had', () => {
+    expect(worldName(canonicalNameSeed('ares'), canonicalSeed('ares'))).toBe('Mars')
+    expect(generatedWorldName(canonicalNameSeed('ares'))).toBe('Mars')
+    for (const id of RECIPE_IDS) if (id !== 'ares') expect(generatedWorldName(canonicalNameSeed(id)), id).not.toBe('Mars')
     // A player's own world of the biome is named like any other.
-    expect(generatedWorldName(12345)).not.toBe('Ares IV')
+    expect(generatedWorldName(12345)).not.toBe('Mars')
   })
 })
 

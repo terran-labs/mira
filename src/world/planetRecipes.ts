@@ -200,17 +200,19 @@ export const PLANETS: readonly PlanetRecipe[] = [
     },
   },
   {
-    // Ares IV (issue 449): a small cold rust desert under thin dusty air. A broad shield volcano with a
-    // wide caldera, rift canyons between mesas, old craters softened by dust, frost on the heights, no
-    // open liquid anywhere. Gravity is 0.38 of the usual; the sunsets are blue.
+    // Mars (issue 449, #485; recipe id stays 'ares' for backward-compatible links): a small cold barren
+    // rust desert under thin dusty air. A broad shield volcano with a wide caldera, rift canyons between
+    // mesas, old craters softened by dust, frost on the heights, no open liquid, no flora or mushrooms,
+    // and zero puffy cumulus clouds. Gravity is 0.38 of the usual; the sunsets are blue.
     id: 'ares', label: BIOME_NAMES[9], centre: 'A shield volcano with a caldera you could lose a city in',
-    blurb: 'Rust dust, rift canyons and old craters under a butterscotch sky, in 0.38 of the gravity. The sunsets are blue.',
+    blurb: 'Barren rust dust, rift canyons and old craters under thin butterscotch air, in 0.38 of the gravity. The sunsets are blue.',
     // Cold and far out: past the temperate band, inside the ice. Two captured moonlets cross its sky.
     swatch: [0xc77a44, 0x4a2c20], body: { size: 0.65, heat: 0.25, density: 3.93, moonlets: 2 },
     values: {
       ...planetWeather('ares'),
       ...SKY_PRESETS['Mars blue'], 'sky.aurora': 0.2, 'sky.meteors': 1.4,
-      'world.gravity': 3.72, 'world.atmosphere': 0.32,
+      'weather.cloudCoverage': 0,
+      'world.gravity': 3.72, 'world.atmosphere': 0.32, 'world.grottos': 0,
       'terrain.kind': 0, 'terrain.look': 9, 'terrain.dry': 1, 'terrain.craters': 0.55,
       'world.seaKind': 1, 'world.lavaAltitude': -80,
       'terrain.landShare': 0.75,
@@ -236,4 +238,12 @@ for (let i = 0; i < PLANETS.length; i++) {
 
 export function planetById(id: string | null | undefined): PlanetRecipe | undefined {
   return id ? PLANETS_BY_ID.get(id) : undefined
+}
+
+/** Worlds featured inside the Central Sun portal instead of orbiting in the primary lobby ring (#485). */
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['ares'])
+
+/** The worlds that orbit in the primary lobby galaxy (Mars lives in the Central Sun portal, #485). */
+export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {
+  return PLANETS.filter(planet => !LOBBY_ORBIT_HIDDEN.has(planet.id))
 }

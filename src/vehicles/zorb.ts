@@ -44,7 +44,9 @@
  * the three.js camera frame; an axial vector (torque) picks up the extra reflection sign and
  * becomes (-x, -y, z), the same rule as `unityTorque` in core/physics.
  */
-import { zorbAnchor, zorbConstantOpening, zorbGroundExposure, zorbMorph, zorbMorphTime, zorbSailTime } from '../../shared/previewParams'
+import {
+  zorbAnchor, zorbCollapseTime, zorbConstantOpening, zorbDeployBounce, zorbGroundExposure, zorbLively, zorbMorph, zorbMorphTime, zorbOpenEase,
+  zorbSailTime, zorbWaterPop } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
@@ -127,6 +129,17 @@ export const zorbMorphGlow = defineParam({ id: 'zorb.morphGlow', label: 'Morph b
 /** How fine the morph's pattern is: more ribs, smaller cells, more petals. */
 export const zorbMorphDetail = defineParam({ id: 'zorb.morphDetail', label: 'Morph pattern density', group: 'Zorb', scope: 'world', default: 1, min: 0.5, max: 2, step: 0.05 })
 
+/**
+ * The springy Zorb's look (`zorb.lively`, #483). Client scope: they change only how this
+ * player sees an opening lock, never the ball. Extra morph brightness at the moment the field
+ * locks; the seconds that light and the shield's flare take to melt into the resting look; and
+ * how far the drawn shell springs past its size, as a fraction of the radius.
+ */
+export const zorbLockFlash = defineParam({ id: 'zorb.lockFlash', label: 'Springy Zorb lock flash', group: 'Zorb', scope: 'client', default: 0.8, min: 0, max: 3, step: 0.05 })
+export const zorbMeltTime = defineParam({ id: 'zorb.meltTime', label: 'Springy Zorb glow fade (s)', group: 'Zorb', scope: 'client', default: 0.3, min: 0.05, max: 1.5, step: 0.01 })
+export const zorbLockWobble = defineParam({ id: 'zorb.lockWobble', label: 'Springy Zorb lock wobble', group: 'Zorb', scope: 'client', default: 0.035, min: 0, max: 0.12, step: 0.005 })
+export { zorbLively, zorbOpenEase, zorbDeployBounce, zorbWaterPop, zorbCollapseTime }
+
 /** XorbBall.physicmaterial dynamic and static friction. */
 export const ZORB_FRICTION = 0.1
 /** RamoSphere.ramColor alpha from ORB.prefab: the shield's resting brightness. */
@@ -167,6 +180,14 @@ const BRAKE_RESTITUTION = 0.1
 const BRAKE_EASE = 0.15
 /** A fast morph (zorb.morph 1 to 3) eases out: quick away, slowing into its end, so a car carried on the ball arrives gently. */
 export const morphEase = (s: number): number => 1 - (1 - s) * (1 - s)
+/**
+ * The springy opening (`zorb.lively`): 1 - (1 - s)^k, a burst that slows into its end. k 2 is
+ * `morphEase`, k 1 a steady speed. Its inverse is `openEaseInverse`.
+ */
+export const openEase = (s: number, k: number): number => s > 0 ? s < 1 ? 1 - Math.pow(1 - s, k) : 1 : 0
+export const openEaseInverse = (f: number, k: number): number => f > 0 ? f < 1 ? 1 - Math.pow(1 - f, 1 / k) : 1 : 0
+/** The springy opening's power, finite and within its slider. */
+const easePowerOf = (k: number): number => Number.isFinite(k) ? THREE.MathUtils.clamp(k, 1, 5) : 3
 /** A part-way fast morph takes its share of `zorb.morphTime`, never under this fraction of it. */
 const MORPH_MIN_SHARE = 0.3
 /** A closing ball counts as resting on what is under it within this many metres. */
@@ -204,10 +225,10 @@ export function zorbRadius(size: number, camOffset: number): number {
 const CARRY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 const BALL_GROUPS = groups(GROUP_VEHICLE, GROUP_ALL)
 const ZERO_ROTATION = { x: 0, y: 0, z: 0, w: 1 }
-type ZorbSupport = { gap: number; up: number; nx: number; nz: number }
+type ZorbSupport = { gap: number; up: number; nx: number; nz: number; liquid: boolean }
 const tmpV = new THREE.Vector3()
 const scratchVec = { x: 0, y: 0, z: 0 }
-const supportOut: ZorbSupport = { gap: 0, up: 1, nx: 0, nz: 0 }
+const supportOut: ZorbSupport = { gap: 0, up: 1, nx: 0, nz: 0, liquid: false }
 const skimFlow = { x: 0, z: 0 }
 const skimOut: ZorbSkim = { x: 0, y: 0, z: 0, share: 0, depth: 0 }
 
@@ -379,12 +400,70 @@ export class ZorbBall {
   /** Velocity lent for just one growing step. Keep the vehicle's own motion when returning it. */
   private readonly openingPush = new THREE.Vector3()
   private openingBaseSpeed = 0
+  /**
+   * The springy Zorb (`zorb.lively`) holds for the morph in hand, latched when it begins so a
+   * live settings change never reshapes a ball part way: opening on `openEase` with this power,
+   * closing on an accelerating collapse in `zorb.collapseTime` with nothing carried.
+   */
+  lively = false
+  easePower = 3
+  /** Share of a full opening the morph in hand makes, 0 for a live resize: it scales the pop. */
+  private popShare = 0
+  /** The opening ball last stood on a liquid rather than the ground or a structure. */
+  private supportLiquid = false
+
+  /** Seconds the transition in hand is paced on: the collapse for a springy close, else `zorb.morphTime`. */
+  get transitionTime(): number { return this.lively && this.morphDir === -1 ? zorbCollapseTime.value : zorbMorphTime.value }
 
   /** Radius of the fast morph in hand at time fraction `s`, toward `goal`. */
   morphRadius(s: number): number {
     const phase = THREE.MathUtils.clamp(s, 0, 1)
-    const linear = this.linearOpening && this.morphGoal > this.morphFrom
-    return this.morphFrom + (this.morphGoal - this.morphFrom) * (linear ? phase : morphEase(phase))
+    const growing = this.morphGoal > this.morphFrom
+    const law = this.lively ? (growing ? openEase(phase, this.easePower) : phase * phase)
+      : this.linearOpening && growing ? phase : morphEase(phase)
+    return this.morphFrom + (this.morphGoal - this.morphFrom) * law
+  }
+
+  /**
+   * The slowest an opening ball gives back the upward speed it lent the vehicle. Shipped, that
+   * is the vehicle's own upward speed before the lift, so it settles flat on the ball. Springy,
+   * it is the speed that rises `zorb.deployBounce` (plus `zorb.waterPop` on a liquid) under
+   * this world's gravity: as the burst slows below it the vehicle leaves its support at that
+   * speed and flies up and falls back by itself, bouncing on the ball's own restitution or
+   * bobbing on the liquid. `growth` is what the ball has still to grow: its base drops that
+   * much under a rising vehicle, so the speed covers it and the base clears its support by the
+   * setting. A speed, so every mass pops the same height; straight up through the centre of
+   * mass, so it turns nothing.
+   */
+  private carryFloor(growth = 0): number {
+    if (!this.lively || !(this.popShare > 0)) return this.carryBase
+    return Math.max(this.carryBase, this.popSpeed(this.supportLiquid, growth))
+  }
+
+  /** Upward speed that lifts the ball's base the springy pop's height (see `carryFloor`). */
+  private popSpeed(liquid: boolean, growth = 0): number {
+    const g = Math.max(0.1, -this.world.gravity.y)
+    const ground = Number.isFinite(zorbDeployBounce.value) ? Math.max(0, zorbDeployBounce.value) : 0
+    const extra = liquid && Number.isFinite(zorbWaterPop.value) ? Math.max(0, zorbWaterPop.value) : 0
+    const h = (ground + extra) * this.popShare
+    return h > 0 ? Math.sqrt(2 * g * (h + (growth > 0 ? growth : 0))) : 0
+  }
+
+  /**
+   * A springy opening that locks on water or lava. Buoyancy lifts a growing ball off a liquid
+   * before the carry does, so there is no lift to let go of as on the ground: the pop is given
+   * as the field locks instead, the ball's upward speed raised to the pop's (never lowered,
+   * never above it), and it falls back to bob on the surface by buoyancy alone.
+   */
+  private liquidPop(): void {
+    if (!this.lively || !(this.popShare > 0) || !this.onLiquid || this.followsRemotePose || this.body.isKinematic()) return
+    const v = this.body.linvel()
+    const vy = Math.max(v.y, this.popSpeed(true))
+    if (!(vy > v.y) || !Number.isFinite(vy)) return
+    scratchVec.x = v.x; scratchVec.y = vy; scratchVec.z = v.z
+    this.body.setLinvel(scratchVec, true)
+    // Not a collision: keep it out of the impact flare (`observe`), as a hop's lift is.
+    this.lastVelocity.y += vy - v.y
   }
 
   /** Begin a fast morph from the present radius toward `goal`, over its share of `zorb.morphTime`. */
@@ -395,8 +474,11 @@ export class ZorbBall {
     this.morphFrom = this.radius
     this.morphGoal = goal
     const full = Math.max(1e-3, this.target - (dir < 0 ? ZORB_RELEASE_RADIUS : 0))
-    const duration = zorbMorph.value > 0 ? zorbMorphTime.value : 1
-    const linear = this.linearOpening && goal > this.radius
+    this.lively = zorbLively.value && zorbMorph.value > 0
+    this.easePower = easePowerOf(zorbOpenEase.value)
+    this.popShare = this.lively && dir === 1 && !resizing ? THREE.MathUtils.clamp((goal - this.radius) / full, 0, 1) : 0
+    const duration = zorbMorph.value > 0 ? (this.lively && dir < 0 ? zorbCollapseTime.value : zorbMorphTime.value) : 1
+    const linear = this.linearOpening && goal > this.radius && !this.lively
     const share = THREE.MathUtils.clamp(Math.abs(goal - this.radius) / full, linear ? 0 : MORPH_MIN_SHARE, 1)
     this.morphSeconds = Math.max(FIXED_DT, duration * share)
     // A live size adjustment keeps a rolling vehicle supported as its radius changes.
@@ -413,14 +495,15 @@ export class ZorbBall {
       up = Math.max(CARRY_MIN_UP, hit.normal.y); gap = hit.timeOfImpact * up
       nx = hit.normal.x; nz = hit.normal.z
     }
+    let liquidSupport = false
     // A sinking hull still below this level rises by buoyancy, not by morph carry.
     const liquid = terrain?.liquidHeightAt?.(c.x, c.z) ?? -Infinity
     if (Number.isFinite(liquid)) {
       const float = c.y - (liquid - ZORB_FLOAT_DEPTH)
-      if (float >= 0 && float < gap) { gap = float; up = 1; nx = 0; nz = 0 }
+      if (float >= 0 && float < gap) { gap = float; up = 1; nx = 0; nz = 0; liquidSupport = true }
     }
     if (gap <= reach) {
-      supportOut.gap = gap; supportOut.up = up; supportOut.nx = nx; supportOut.nz = nz
+      supportOut.gap = gap; supportOut.up = up; supportOut.nx = nx; supportOut.nz = nz; supportOut.liquid = liquidSupport
       return supportOut
     }
     return undefined
@@ -429,7 +512,7 @@ export class ZorbBall {
   private openingVelocity(next: number, dt: number, vy: number, support?: ZorbSupport): number {
     if (!support || support.gap > next + CARRY_REST || this.body.isKinematic()) return vy
     const want = Math.min(next - support.gap, next - this.radius) / support.up / dt
-    return want > vy ? want : this.carried ? Math.max(want, Math.min(vy, this.carryBase)) : vy
+    return want > vy ? want : this.carried ? Math.max(want, Math.min(vy, this.carryFloor(this.morphGoal - next))) : vy
   }
 
   /** Rapier sees a resized ball as penetration, not as a moving surface. Advance the
@@ -584,7 +667,7 @@ export class ZorbBall {
     if (dir < 0) { this.releaseDescent(); return }
     if (dir === 0 || this.followsRemotePose || this.body.isKinematic()) return
     const v = this.body.linvel()
-    const vy = Math.min(v.y, this.carryBase)
+    const vy = Math.min(v.y, this.carryFloor())
     if (vy === v.y) return
     scratchVec.x = v.x; scratchVec.y = vy; scratchVec.z = v.z
     this.body.setLinvel(scratchVec, true)
@@ -621,6 +704,22 @@ export class ZorbBall {
         if (this.morphDir !== -1) this.beginMorph(-1, ZORB_RELEASE_RADIUS)
         this.morphS = Math.min(1, this.morphS + dt / this.morphSeconds)
         const wanted = Math.min(this.radius, this.morphRadius(this.morphS))
+        if (this.lively) {
+          // Springy close: the field collapses on an accelerating curve and carries nothing.
+          // Its base retreats faster than anything falls (tens of metres a second against a
+          // few), so it leaves what it stood on at once and gravity alone brings the vehicle
+          // down onto its suspension or into the liquid. Nothing can end inside the ground for
+          // it: the vehicle hangs inside the ball, which rests on the surface, and a shrinking
+          // sphere only moves away from everything it touches. An opening cut short first
+          // gives back what its lift lent (`settle`), so closing never throws the vehicle.
+          if (this.carried) { this.settling = 1; this.settle() }
+          this.releaseDescent()
+          this.carried = false
+          this.radius = this.morphS >= 1 ? ZORB_RELEASE_RADIUS : wanted
+          if (this.radius <= ZORB_RELEASE_RADIUS) this.remove()
+          else this.collider.setRadius(this.radius)
+          return
+        }
         const support = this.support(wanted, terrain)
         // The visual scan finishes on time. The supporting collider lowers the chassis
         // continuously until its wheels can take the load, including on a slope.
@@ -689,6 +788,7 @@ export class ZorbBall {
         const progress = phase >= 1 - 4 * Number.EPSILON ? 1 : phase
         const wanted = progress >= 1 ? this.target : this.morphRadius(progress)
         const support = this.support(wanted, terrain)
+        if (support) this.supportLiquid = support.liquid
         const growing = this.morphGoal > this.morphFrom
         if (growing) this.releaseDescent()
         const next = growing && !this.linearOpening ? this.openingRoom(wanted, dt, support) : wanted
@@ -697,8 +797,14 @@ export class ZorbBall {
         if (growing && this.linearOpening) this.separateOpening(next, dt)
         this.radius = next
         // Only the original clearance-limited morph maps its remaining radius back to time.
-        this.morphS = next === wanted ? progress : 1 - Math.sqrt(1 - (next - this.morphFrom) / (this.target - this.morphFrom))
-        if (this.morphS >= 1) { this.morphDir = 0; if (this.carried) this.settling = growing ? 1 : -1 }
+        this.morphS = next === wanted ? progress
+          : openEaseInverse((next - this.morphFrom) / (this.target - this.morphFrom), this.lively ? this.easePower : 2)
+        if (this.morphS >= 1) {
+          this.morphDir = 0
+          if (this.carried) this.settling = growing ? 1 : -1
+          // On a liquid the pop comes as the field locks; `settle` keeps it (its floor is the pop).
+          if (growing) this.liquidPop()
+        }
         this.collider.setRadius(Math.max(MIN_RADIUS, this.radius))
       } else this.carried = false
     } else if (this.radius !== this.target) {
@@ -1114,6 +1220,9 @@ export class ZorbBall {
     this.morphS = 0
     this.carried = false
     this.settling = 0
+    this.lively = false
+    this.popShare = 0
+    this.supportLiquid = false
   }
 }
 
@@ -1254,6 +1363,15 @@ const MORPH_SHIELD_HOLD = 0.6
 const MORPH_SHIELD_RISE = 8
 /** Closing, the plasma shield fades this many times in the morph's time. */
 const MORPH_SHIELD_FADE = 5
+/** Springy opening: the morph's light starts at this share and climbs to the lock flash as the field closes over. */
+const LOCK_LIGHT_START = 0.75
+/** The lock wobble's spring: angular frequency (rad/s) and damping ratio, a couple of soft rings over about a third of a second. */
+const WOBBLE_OMEGA = 17
+const WOBBLE_DAMPING = 0.3
+/** Longest step the wobble's spring integrates at once; a long frame is cut into steps of this. */
+const WOBBLE_STEP = 1 / 120
+/** Share of `zorb.lockFlash` the plasma shield flares by at the lock. */
+const LOCK_SHIELD_FLARE = 0.5
 
 /**
  * The morph shell (#226): the light a fast open or close is drawn with, in the vehicle's own
@@ -1573,6 +1691,11 @@ export class ZorbShield implements ShieldData {
   readonly contactDir = new THREE.Vector3(0, -1, 0)
   /** A hop's swell, as a fraction of the radius, easing back to 0. */
   swell = 0
+  /** The springy lock's wobble, as a fraction of the radius, and its rate: a damped spring set ringing at the lock. */
+  wobble = 0
+  private wobbleRate = 0
+  /** The morph last drawn was springy (`ZorbBall.lively`), kept after the ball is gone for its fade. */
+  private springy = false
   private readonly materials = acquireShared()
   private readonly detachHalf: () => void
   private readonly detachMorphHalf: () => void
@@ -1614,7 +1737,7 @@ export class ZorbShield implements ShieldData {
     // shield only fades and shrinks: no flare, no swell.
     const impact = ball.takeImpact()
     const pulse = ball.takePulse()
-    if (!on) this.swell = 0
+    if (!on) { this.swell = 0; this.wobble = 0; this.wobbleRate = 0 }
     if (on && impact > 3) this.alpha = Math.max(this.alpha, ZORB_REST_ALPHA + impact * 0.1)
     // A hop's pulse: the same flare as an impact, set by `zorb.pulseBrightness`, and a swell.
     // Both ease back on the shield's own rates, so it needs no new uniform or material.
@@ -1637,17 +1760,31 @@ export class ZorbShield implements ShieldData {
         this.foldFrom = this.fold; this.morphS = ball.morphS - step
       }
       this.morphS = THREE.MathUtils.clamp(this.morphS + dt / ball.morphSeconds, Math.max(0, ball.morphS - step), ball.morphS)
-      const sweep = style === 2 ? THREE.MathUtils.smoothstep(this.morphS, 0, 1) : this.morphS
+      this.springy = ball.lively
+      // Springy, the front keeps to the radius's own curve: it bursts out of the hull and slows
+      // into the poles, and a close falls in on itself faster and faster.
+      const sweep = this.springy ? (ball.morphDir > 0 ? openEase(this.morphS, ball.easePower) : this.morphS * this.morphS)
+        : style === 2 ? THREE.MathUtils.smoothstep(this.morphS, 0, 1) : this.morphS
       this.fold = THREE.MathUtils.lerp(this.foldFrom, ball.morphDir > 0 ? 1 : 0, sweep)
-      this.light += (1 - this.light) * Math.min(1, dt * 40)
+      // Springy opening: the light gathers as the shell closes over and peaks as it locks.
+      const s4 = this.morphS * this.morphS * this.morphS * this.morphS
+      const flash = Math.max(0, zorbLockFlash.value)
+      const target = this.springy && ball.morphDir > 0 ? LOCK_LIGHT_START + (1 - LOCK_LIGHT_START + flash) * s4 : 1
+      this.light += (target - this.light) * Math.min(1, dt * 40)
       radius = ball.morphRadius(this.morphS)
     } else {
+      // The springy field locks: the shield flares and the shell springs a little past its size
+      // and rings back, all on the existing uniforms and scale.
+      if (this.morphDir > 0 && this.springy && on && ball.active) {
+        this.alpha = Math.max(this.alpha, ZORB_REST_ALPHA + LOCK_SHIELD_FLARE * Math.max(0, zorbLockFlash.value))
+        this.wobbleRate += Math.max(0, zorbLockWobble.value) * WOBBLE_OMEGA
+      }
       // Whole or gone: the light the morph left fades, and the plasma shield carries on alone.
       this.morphDir = 0
       this.fold = on && ball.active ? 1 : 0
       if (fast && ball.active) {
         if (this.light > 1e-6) {
-          this.light *= Math.exp(-dt / MORPH_AFTERGLOW)
+          this.light *= Math.exp(-dt / (this.springy ? Math.max(0.05, zorbMeltTime.value) : MORPH_AFTERGLOW))
           if (this.light < 1e-6) this.light = 0
         }
       } else {
@@ -1657,11 +1794,14 @@ export class ZorbShield implements ShieldData {
     // Opening fast, the plasma waits for the morph to cover most of the ball, then comes up
     // under its afterglow; closing fast, it clears in a fraction of the morph's time.
     let rate = 3
-    if (fast && !on) rate = MORPH_SHIELD_FADE / Math.max(FIXED_DT, zorbMorphTime.value)
+    if (fast && !on) rate = MORPH_SHIELD_FADE / Math.max(FIXED_DT, this.springy ? zorbCollapseTime.value : zorbMorphTime.value)
     else if (moving && this.fold < MORPH_SHIELD_HOLD) rate = 0
+    // The springy lock's flare melts back on the glow's own time.
+    else if (this.springy && on && this.alpha > ZORB_REST_ALPHA) rate = 1 / Math.max(0.05, zorbMeltTime.value)
     else if (fast && this.light > 0.05) rate = MORPH_SHIELD_RISE
     this.alpha = THREE.MathUtils.lerp(this.alpha, on ? ZORB_REST_ALPHA : 0, Math.min(1, dt * rate))
-    const size = Math.max(MIN_RADIUS, radius) * (1 + this.swell)
+    if (this.wobble !== 0 || this.wobbleRate !== 0) this.ringWobble(dt)
+    const size = Math.max(MIN_RADIUS, radius) * (1 + this.swell + this.wobble)
     const nextScale = on ? size : Math.max(MIN_RADIUS, Math.min(this.mesh.scale.x, ball.active ? size : this.mesh.scale.x - ZORB_SHRINK_SPEED * dt))
     if (this.mesh.scale.x !== nextScale) this.mesh.scale.setScalar(nextScale)
     if (this.lastCurveOwner !== vehicle) {
@@ -1696,6 +1836,20 @@ export class ZorbShield implements ShieldData {
     this.morphDetail = zorbMorphDetail.value
     this.morphLight = this.light * zorbMorphGlow.value
     return ball.active || this.alpha > 0.004 || morphVisible
+  }
+
+  /** Step the lock wobble's damped spring, cutting a long frame into short steps so it stays stable. */
+  private ringWobble(dt: number): void {
+    let left = Math.min(Number.isFinite(dt) ? Math.max(0, dt) : 0, 0.25)
+    let x = this.wobble, v = this.wobbleRate
+    while (left > 0) {
+      const h = Math.min(left, WOBBLE_STEP)
+      v += (-WOBBLE_OMEGA * WOBBLE_OMEGA * x - 2 * WOBBLE_DAMPING * WOBBLE_OMEGA * v) * h
+      x += v * h
+      left -= h
+    }
+    if (Math.abs(x) < 1e-5 && Math.abs(v) < 1e-4 || !Number.isFinite(x + v)) { x = 0; v = 0 }
+    this.wobble = x; this.wobbleRate = v
   }
 
   dispose(): void {

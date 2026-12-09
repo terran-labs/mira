@@ -257,6 +257,42 @@ export const zorbMorphTime = defineParam<number>({
   group: 'Zorb', scope: 'world', default: 0.60, min: 0.1, max: 1.5, step: 0.01,
 })
 
+/**
+ * The springy Zorb (#483, preview). The owner, 9 December 2026: "Use some kind of easing
+ * transition when zorbs open so it looks less like a linear scan and more like a force field
+ * being deployed... make the vehicle bounce just a little bit when the zorb is deployed,
+ * especially over water... Vehicle also falls too slowly when the zorb is retracted."
+ * On: with `zorb.morph` 1 to 3 the ball bursts open on an ease-out (`zorb.openEase`), lets the
+ * vehicle pop off what it stands on (`zorb.deployBounce`, more over liquid with
+ * `zorb.waterPop`), and on closing collapses in `zorb.collapseTime` and leaves the vehicle to
+ * gravity at once. Off: the shipped opening and the carried set-down. World scope, because
+ * all of it is physics every copy of a ball must agree on (src/vehicles/zorb.ts).
+ */
+export const zorbLively = defineParam<boolean>({
+  id: 'zorb.lively', label: 'Springy Zorb open and quick drop (preview)', group: 'Zorb',
+  scope: 'world', default: false, betaDefault: true,
+})
+/** How sharply the springy opening starts and slows: 1 is a steady speed, higher bursts out faster and slows more into its end. */
+export const zorbOpenEase = defineParam<number>({
+  id: 'zorb.openEase', label: 'Springy opening burst (1 steady, higher snappier)', group: 'Zorb',
+  scope: 'world', default: 3, min: 1, max: 5, step: 0.1,
+})
+/** Height (m) the springy opening lets the vehicle pop off the ground, at any mass and gravity. */
+export const zorbDeployBounce = defineParam<number>({
+  id: 'zorb.deployBounce', label: 'Bounce when the Zorb opens (m)', group: 'Zorb',
+  scope: 'world', default: 0.8, min: 0, max: 2, step: 0.05,
+})
+/** Extra height (m) of that pop when the ball opens on water or lava. */
+export const zorbWaterPop = defineParam<number>({
+  id: 'zorb.waterPop', label: 'Extra bounce on water (m)', group: 'Zorb',
+  scope: 'world', default: 1.2, min: 0, max: 3, step: 0.05,
+})
+/** Seconds the springy Zorb takes to collapse when it closes; the vehicle falls freely meanwhile. */
+export const zorbCollapseTime = defineParam<number>({
+  id: 'zorb.collapseTime', label: 'Zorb collapse time (s)', group: 'Zorb',
+  scope: 'world', default: 0.16, min: 0.05, max: 0.6, step: 0.01,
+})
+
 export const macroShapes = defineParam<number>({
   id: 'terrain.macroShapes', label: 'Rounded terrain and shallow summit outlets',
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
