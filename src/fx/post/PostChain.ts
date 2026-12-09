@@ -1457,7 +1457,7 @@ export class PostChain {
       prePass.setMRT(giOn ? mrt({ output, normal: normalView }) : mrt({ output: normalView }))
       // The source pass must never inherit the final pass's screen-space lighting:
       // that would feed its own GI/contact textures back into their input.
-      prePass.contextNode = context({ getAO: () => null, getGI: () => null, getShadow: ({ shadowColorNode }: N) => shadowColorNode })
+      prePass.contextNode = context({ normalsOnly: !giOn, getAO: () => null, getGI: () => null, getShadow: ({ shadowColorNode }: N) => shadowColorNode })
       // Always give prePass its own Lighting instance so Three allocates a dedicated
       // RenderList for (scene, camera, prePass.lighting). Without this on Ultra (giOn),
       // prePass shares scenePass's RenderList and hiding skipSet shrinks renderList.opaque
