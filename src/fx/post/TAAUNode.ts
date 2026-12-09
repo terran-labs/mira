@@ -40,6 +40,7 @@ import {
   int,
   ivec2,
   max,
+  min,
   mix,
   passTexture,
   texture,
@@ -430,18 +431,29 @@ export class TAAUNode extends Node {
           const curYcc = rgbToYCoCg(currentRgb).toVar()
           const m1 = vec3(curYcc).toVar()
           const m2 = curYcc.mul(curYcc).toVar()
+          // The least and the most of the same five samples: the history is held inside them too (below).
+          const nbMin = vec3(curYcc).toVar(), nbMax = vec3(curYcc).toVar()
           for (const t of [ivec2(x0, by), ivec2(x1, by), ivec2(bx, y0), ivec2(bx, y1)] as N[]) {
             const nYcc = rgbToYCoCg(max(this.beautyNode.load(t).rgb, vec3(0))).toVar()
             m1.addAssign(nYcc)
             m2.addAssign(nYcc.mul(nYcc))
+            nbMin.assign(min(nbMin, nYcc)); nbMax.assign(max(nbMax, nYcc))
           }
           const mean = m1.mul(0.2).toVar()
           const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt().toVar()
 
           const gamma = mix(1.25, 0.75, motion)
           const extent = sigma.mul(gamma).toVar()
-          const minYcc = mean.sub(extent)
-          const maxYcc = mean.add(extent)
+          // The variance box alone is no bound beside the sun. One sample of the disc (about 60,000) among
+          // four of sky makes the deviation thousands wide, so the box reaches far below black, and the
+          // Catmull-Rom history filter's negative lobes, which undershoot to nothing one texel outside the
+          // disc, pass it untouched. The blend then trusts that black history over the bright current
+          // sample, and a one pixel dark ring hugs the sun (owner's screenshot, Moon, 8 December 2026;
+          // measured in Chrome at High, 0.75 scale: ring pixels at 33 of 255 in a sky at 180). So the box
+          // is cut to what the five samples really span: history can never be darker than the darkest of
+          // them or brighter than the brightest.
+          const minYcc = max(mean.sub(extent), nbMin)
+          const maxYcc = min(mean.add(extent), nbMax)
 
           // validUv guarantees historyUv is already within [0, 1].
           // When the 5-tap neighborhood is flat (sky, clouds, smooth road/water), or on stationary Zero-MRT
