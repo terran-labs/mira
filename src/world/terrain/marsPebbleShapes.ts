@@ -99,16 +99,18 @@ export function buildPebbleGeometry(detail: 0 | 1): THREE.BufferGeometry {
     tmp.dispose()
     return n
   }
+  // All eight vec3s of a vertex in one interleaved buffer: one vertex buffer for the shape.
+  const parts = [
+    targets.round, normalsFor(targets.round), targets.block, normalsFor(targets.block),
+    targets.wedge, normalsFor(targets.wedge), targets.plate, normalsFor(targets.plate),
+  ]
+  const packed = new Float32Array(count * 24)
+  for (let i = 0; i < count; i++) for (let t = 0; t < 8; t++) packed.set(parts[t].subarray(i * 3, i * 3 + 3), i * 24 + t * 3)
+  const buffer = new THREE.InterleavedBuffer(packed, 24)
   const out = new THREE.BufferGeometry()
   out.setIndex(g.getIndex())
-  out.setAttribute('position', new THREE.BufferAttribute(targets.round, 3))
-  out.setAttribute('normal', new THREE.BufferAttribute(normalsFor(targets.round), 3))
-  out.setAttribute('aBlockP', new THREE.BufferAttribute(targets.block, 3))
-  out.setAttribute('aBlockN', new THREE.BufferAttribute(normalsFor(targets.block), 3))
-  out.setAttribute('aWedgeP', new THREE.BufferAttribute(targets.wedge, 3))
-  out.setAttribute('aWedgeN', new THREE.BufferAttribute(normalsFor(targets.wedge), 3))
-  out.setAttribute('aPlateP', new THREE.BufferAttribute(targets.plate, 3))
-  out.setAttribute('aPlateN', new THREE.BufferAttribute(normalsFor(targets.plate), 3))
+  const names = ['position', 'normal', 'aBlockP', 'aBlockN', 'aWedgeP', 'aWedgeN', 'aPlateP', 'aPlateN']
+  names.forEach((name, t) => out.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, 3, t * 3)))
   g.dispose()
   return out
 }

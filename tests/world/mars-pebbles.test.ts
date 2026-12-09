@@ -79,6 +79,35 @@ describe('where the stones lie', () => {
     expect(stones).toBeGreaterThan(20)
   })
 
+  it('gathers stones round the boulders and leaves the swept sand nearly bare', () => {
+    // Round 1 strewed them over clean megaripple sand, the one place the wind keeps bare.
+    const rocks = plantMarsRocks(mars, sampler)
+    const normal = { x: 0, y: 1, z: 0 }
+    const buf = new Float32Array(PEBBLE_MAX_PER_CELL * PEBBLE_FLOATS)
+    const area = field.cell * field.cell
+    let nearStones = 0, nearArea = 0, sandStones = 0, sandArea = 0
+    const half = mars.size / 2, seen = new Set<number>()
+    for (const r of rocks.filter(b => b.solid).slice(0, 60)) {
+      for (const [ci, cj] of cellsRound(field, r.x, r.z, 4)) {
+        const key = (((ci % field.cellsPerSide) + field.cellsPerSide) % field.cellsPerSide) * 65536 + (((cj % field.cellsPerSide) + field.cellsPerSide) % field.cellsPerSide)
+        if (seen.has(key)) continue
+        seen.add(key)
+        const cx = -half + (ci + 0.5) * field.cell, cz = -half + (cj + 0.5) * field.cell
+        sampler.heightAndNormalAt(cx, cz, normal)
+        const nearest = Math.min(...rocks.map(b => Math.hypot(b.x - cx, b.z - cz) - b.radius))
+        const n = plantPebbleCell(field, ci, cj, OPTS, buf)
+        if (nearest < 5) { nearStones += n; nearArea += area }
+        // Open, flat ground well away from any rock: the rippled sand.
+        else if (nearest > 14 && 1 - normal.y < 0.04) { sandStones += n; sandArea += area }
+      }
+    }
+    expect(nearArea).toBeGreaterThan(0)
+    expect(sandArea).toBeGreaterThan(0)
+    const nearDensity = nearStones / nearArea, sandDensity = sandStones / sandArea
+    expect(nearDensity).toBeGreaterThan(10 * sandDensity)
+    expect(sandDensity).toBeLessThan(0.02)
+  })
+
   it('plants nothing on any world but Mars, or with the setting off', () => {
     for (const planet of PLANETS) {
       applyPlanet(planet.id, 7)
@@ -163,7 +192,7 @@ describe('how the stones sit', () => {
             if (p[1] <= 0.05 && above > 0.003) floats.push(`${label} stone ${k} r ${r.toFixed(3)} base ${(above * 100).toFixed(1)} cm up`)
             top = Math.max(top, above)
           }
-          if (top < 0.2 * r * kk) swallowed.push(`${label} stone ${k}: crown ${(top * 100).toFixed(1)} cm`)
+          if (top < 0.5 * r * kk) swallowed.push(`${label} stone ${k}: crown ${(top * 100).toFixed(1)} cm`)
         }
         checked++
       }
@@ -263,13 +292,13 @@ describe('what is drawn', () => {
     const drawnNear = (s: MarsPebbles) => {
       let c = 0
       for (const d of [s.near, s.far]) for (let i = 0; i < d.count; i++) {
-        if (Math.hypot(d.arrays[0][i * 4] - x, d.arrays[0][i * 4 + 2] - z) < reach * 0.8) c++
+        if (Math.hypot(d.data[i * PEBBLE_FLOATS] - x, d.data[i * PEBBLE_FLOATS + 2] - z) < reach * 0.8) c++
       }
       return c
     }
     expect(inView).toBeGreaterThan(50)
     expect(drawnNear(a)).toBe(inView)
-    expect(Array.from(a.far.arrays[0].subarray(0, a.far.count * 4))).toEqual(Array.from(b.far.arrays[0].subarray(0, b.far.count * 4)))
+    expect(Array.from(a.far.data.subarray(0, a.far.count * PEBBLE_FLOATS))).toEqual(Array.from(b.far.data.subarray(0, b.far.count * PEBBLE_FLOATS)))
     a.dispose(); b.dispose()
   }, 60_000)
 
@@ -280,9 +309,12 @@ describe('what is drawn', () => {
     system.prepareCoveredDraw()
     expect([...system.precompileMeshes()]).toEqual([system.near.mesh, system.far.mesh])
     const before = [system.near, system.far].map(d => Object.values(d.geometry.attributes))
-    const arrays = [system.near, system.far].map(d => d.arrays.slice())
+    const arrays = [system.near, system.far].map(d => d.data)
     for (const d of [system.near, system.far]) {
-      for (const a of Object.values(d.geometry.attributes)) expect((a as THREE.BufferAttribute).usage).not.toBe(THREE.DynamicDrawUsage)
+      for (const a of Object.values(d.geometry.attributes)) {
+        const buffer = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : a as THREE.BufferAttribute
+        expect(buffer.usage).not.toBe(THREE.DynamicDrawUsage)
+      }
     }
     // Drive 200 m across the plain, a frame at a time.
     for (let i = 0; i < 600; i++) {
@@ -294,12 +326,42 @@ describe('what is drawn', () => {
     const after = [system.near, system.far].map(d => Object.values(d.geometry.attributes))
     expect(after[0]).toHaveLength(before[0].length)
     after.forEach((list, i) => list.forEach((a, j) => expect(a).toBe(before[i][j])))
-    ;[system.near, system.far].forEach((d, i) => d.arrays.forEach((arr, j) => expect(arr).toBe(arrays[i][j])))
+    ;[system.near, system.far].forEach((d, i) => expect(d.data).toBe(arrays[i]))
     system.dispose()
   }, 60_000)
 })
 
 describe('the shader', () => {
+  it('needs no more vertex buffers than WebGPU allows, for both draws', () => {
+    // WebGPU fails the pipeline above 8 vertex buffers and draws nothing (#486 round 1: 12).
+    // The pipeline takes one buffer for each distinct buffer behind the attributes the vertex
+    // stage reads (three's WebGPUPipelineUtils groups interleaved attributes by their buffer).
+    params.set(terrainMarsPebbles.def.id, 1)
+    const look = createTerrainMaterial()
+    look.setLook(9, false, false, 1e6)
+    const system = new MarsPebbles(new THREE.Scene(), sampler, new THREE.PerspectiveCamera(), look)
+    for (const draw of [system.near, system.far]) {
+      const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+      Object.assign(renderer, { _bindings: undefined })
+      renderer.hasFeature = () => false
+      const b = new THREE.WGSLNodeBuilder(draw.mesh, renderer) as unknown as { camera: THREE.Camera; scene: THREE.Scene; build(): void; attributes: { name: string }[] }
+      b.camera = new THREE.PerspectiveCamera()
+      b.scene = new THREE.Scene()
+      b.build()
+      const buffers = new Set<unknown>()
+      for (const { name } of b.attributes) {
+        const a = draw.geometry.getAttribute(name) as THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined
+        if (a) buffers.add((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : a)
+      }
+      expect(b.attributes.map(a => a.name)).toEqual(expect.arrayContaining(['aStone0', 'aStone3', 'aBlockP', 'aPlateN']))
+      expect(buffers.size, draw.mesh.name).toBeLessThanOrEqual(8)
+      // Headroom for what the curve, shadows or a later change may add.
+      expect(buffers.size, draw.mesh.name).toBeLessThanOrEqual(4)
+    }
+    system.dispose()
+    look.dispose()
+  })
+
   it('builds for WebGPU and WebGL 2, reading every shape target and stone attribute', () => {
     params.set(terrainMarsPebbles.def.id, 1)
     // With the terrain's own material, as in play: the dust takes the ground's colour at the foot.

@@ -17,7 +17,7 @@
  *    clipmap matches within a centimetre out to the reach, and the vertex shader adds the clipmap's
  *    own micro relief at the stone's foot with the clipmap's uniforms, copied each frame.
  *  - Dark basalt with a dust mantle on upward faces in the ground's own colour at the stone's foot
- *    (`TerrainMaterial.groundColour`), worked out per vertex. They receive shadows and cast none.
+ *    (`TerrainMaterial.groundColour`), worked out per vertex. They receive shadows; the near draw casts.
  *  - No collider: tyres pass through them, as through Phase 1's smaller rocks.
  */
 import * as THREE from 'three/webgpu'
@@ -65,30 +65,32 @@ const KEEP = 4
 
 interface Cell { stones: Float32Array; count: number; birth: number }
 
-/** One draw: its mesh and the four per-stone vec4 attributes, sized once. */
+/**
+ * One draw: its mesh and one instanced interleaved buffer of the stones' sixteen floats, read as
+ * four vec4 attributes, sized once. One vertex buffer for the stones and one for the shape keep
+ * the pipeline at 2 of WebGPU's 8 vertex buffers (a separate buffer per attribute made 12).
+ */
 class PebbleDraw {
   readonly mesh: THREE.Mesh
   readonly geometry: THREE.InstancedBufferGeometry
-  readonly arrays: Float32Array[]
-  private readonly attrs: THREE.InstancedBufferAttribute[]
+  /** Sixteen floats a stone, as marsPebbleLayout lays them out, with the tile shift and birth applied. */
+  readonly data: Float32Array
+  private readonly buffer: THREE.InstancedInterleavedBuffer
   count = 0
-  constructor(shape: THREE.BufferGeometry, readonly capacity: number, material: THREE.Material, name: string) {
+  constructor(shape: THREE.BufferGeometry, readonly capacity: number, material: THREE.Material, name: string, castShadow: boolean) {
     const g = new THREE.InstancedBufferGeometry()
     g.index = shape.index
     for (const [key, a] of Object.entries(shape.attributes)) g.setAttribute(key, a)
-    this.arrays = [0, 1, 2, 3].map(() => new Float32Array(Math.max(1, capacity) * 4))
-    this.attrs = this.arrays.map((arr, i) => {
-      const a = new THREE.InstancedBufferAttribute(arr, 4).setUsage(THREE.StreamDrawUsage)
-      g.setAttribute(`aStone${i}`, a)
-      return a
-    })
+    this.data = new Float32Array(Math.max(1, capacity) * PEBBLE_FLOATS)
+    this.buffer = new THREE.InstancedInterleavedBuffer(this.data, PEBBLE_FLOATS, 1).setUsage(THREE.StreamDrawUsage)
+    for (let i = 0; i < 4; i++) g.setAttribute(`aStone${i}`, new THREE.InterleavedBufferAttribute(this.buffer, 4, i * 4))
     // One collapsed stone keeps the draw (and its pipeline) alive with nothing to show.
     g.instanceCount = 1
     this.geometry = g
     this.mesh = new THREE.Mesh(g, material)
     this.mesh.name = name
     this.mesh.frustumCulled = false
-    this.mesh.castShadow = false
+    this.mesh.castShadow = castShadow
     this.mesh.receiveShadow = true
     this.mesh.matrixAutoUpdate = false
     this.mesh.updateMatrix()
@@ -96,26 +98,21 @@ class PebbleDraw {
   /** Copy one stone's sixteen floats into slot `this.count` with its tile image shift and birth. */
   push(src: Float32Array, o: number, dx: number, dz: number, birth: number): boolean {
     if (this.count >= this.capacity) return false
-    const k = this.count++ * 4
-    const [a0, a1, a2, a3] = this.arrays
-    a0[k] = src[o] + dx; a0[k + 1] = src[o + 1]; a0[k + 2] = src[o + 2] + dz; a0[k + 3] = src[o + 3]
-    a1[k] = src[o + 4]; a1[k + 1] = src[o + 5]; a1[k + 2] = src[o + 6]; a1[k + 3] = src[o + 7]
-    a2[k] = src[o + 8]; a2[k + 1] = src[o + 9]; a2[k + 2] = src[o + 10]; a2[k + 3] = src[o + 11]
-    a3[k] = src[o + 12]; a3[k + 1] = src[o + 13]; a3[k + 2] = src[o + 14]; a3[k + 3] = birth
+    const k = this.count++ * PEBBLE_FLOATS, d = this.data
+    for (let i = 0; i < PEBBLE_FLOATS; i++) d[k + i] = src[o + i]
+    d[k] += dx; d[k + 2] += dz; d[k + 15] = birth
     return true
   }
   /** Upload what was written; an empty draw keeps one stone of radius zero. */
   end(): void {
-    if (this.count === 0) this.arrays[0][3] = 0
+    if (this.count === 0) this.data[3] = 0
     // An empty draw is skipped; the covered preparation still draws its one collapsed stone.
     this.mesh.visible = this.count > 0
     const n = Math.max(1, this.count)
     this.geometry.instanceCount = n
-    for (const a of this.attrs) {
-      a.clearUpdateRanges()
-      a.addUpdateRange(0, n * 4)
-      a.needsUpdate = true
-    }
+    this.buffer.clearUpdateRanges()
+    this.buffer.addUpdateRange(0, n * PEBBLE_FLOATS)
+    this.buffer.needsUpdate = true
   }
   dispose(): void {
     this.geometry.dispose()
@@ -165,10 +162,13 @@ export class MarsPebbles implements System {
     private readonly clipField: () => ClipmapField | null = () => null,
   ) {
     this.group.name = 'mars-pebbles'
+    // For the capture script: the system behind the group.
+    this.group.userData.pebbles = this
     this.group.matrixAutoUpdate = false
     this.material = this.createMaterial()
-    this.near = new PebbleDraw(this.nearShape, NEAR_CAPACITY, this.material, 'mars-pebbles-near')
-    this.far = new PebbleDraw(this.farShape, FAR_CAPACITY, this.material, 'mars-pebbles-far')
+    // The near stones cast into the existing shadow pass: their contact shadow. The far ones do not.
+    this.near = new PebbleDraw(this.nearShape, NEAR_CAPACITY, this.material, 'mars-pebbles-near', true)
+    this.far = new PebbleDraw(this.farShape, FAR_CAPACITY, this.material, 'mars-pebbles-far', false)
     this.group.add(this.near.mesh, this.far.mesh)
     this.scene.add(this.group)
     markStaticCurveTree(this.group)
@@ -251,16 +251,36 @@ export class MarsPebbles implements System {
     const soil = (this.look
       ? this.look.groundColour(origin, float(1), float(0))
       : color(MARS_COLORS.dustMantle)) as N
-    const basalt = mix(color(0x2a2220), color(0x56453d), tint)
-    const up = smoothstep(float(0.15), float(0.8), nWorld.y)
-    const dustMask = up.mul(this.uDust).mul(tint.mul(0.3).add(0.6)).toVar()
-    const foot = smoothstep(float(-0.05), float(0.35), localP.y).mul(0.3).add(0.7)
-    const col = mix(basalt, soil, dustMask.mul(0.85)).mul(foot).toVarying('vPebbleColour')
+    // Grey-brown basalt light enough that the sunlit side and the shade side part clearly; a
+    // pale dust cap on top, between the ground beside it and settled fine dust; a dark ring at
+    // the foot where the stone meets the soil, so it reads as sitting on the ground.
+    const basalt = mix(color(0x4a3c34), color(0x7a6454), tint)
+    const dust = mix(soil, color(MARS_COLORS.dustMantle), float(0.35)).mul(1.08)
+    const up = smoothstep(float(0.4), float(0.85), nWorld.y)
+    const dustMask = up.mul(this.uDust).mul(tint.mul(0.25).add(0.65)).toVar()
+    const foot = smoothstep(float(-0.05), float(0.4), localP.y).mul(0.5).add(0.5)
+    const col = mix(basalt, dust, dustMask.mul(0.9)).mul(foot).toVarying('vPebbleColour')
     const rough = mix(float(0.58), float(0.92), dustMask).toVarying('vPebbleRough')
     mat.colorNode = skipInNormalsPrePass(col, vec3(0.5))
     mat.roughnessNode = skipInNormalsPrePass(rough, float(1))
     applyCurve(mat)
     return mat
+  }
+
+  /**
+   * The height the vertex shader adds at a stone's foot for the clipmap's micro relief, from the
+   * same uniforms: the seat plus this is where the stone is drawn.
+   */
+  microAt(x: number, z: number, weight: number): number {
+    if (this.uMicroOn.value < 0.5 || weight <= 0.001) return 0
+    const sm = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
+    const cheb = Math.max(Math.abs(x - this.uEye.value.x), Math.abs(z - this.uEye.value.y)) / this.uFinest.value
+    const range = 1 - sm(this.uMorph.value - (MORPH_START - MICRO_FADE_START), this.uMorph.value, cheb)
+    const shore = sm(1, 4, this.sampler.heightAt(x, z) - this.uSea.value)
+    const p = this.uProfile.value, second = this.uHarmonics.value.x, cross = this.uHarmonics.value.y
+    const bend = Math.sin(x * p.z + z * p.w), phase = x * p.x + z * p.y + 1.5 * bend
+    const wave = (1 - second - cross) * Math.sin(phase) + second * Math.sin(2 * phase) + cross * bend
+    return this.uMicroGain.value * MICRO_HEIGHT * range * shore * weight * wave
   }
 
   /** Whether stones are drawn on this world at all. */

@@ -327,15 +327,21 @@ that profile in place. See `Grottos.ts` and `mushroomContact.ts` (issue #388).
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; beta preview `terrain.marsPebbles`, 0 in
 production; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
 triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends
-four shape targets per stone. No collider, no shadow cast, receives shadows. The level's rows in
+four shape targets per stone, and each draw reads 2 vertex buffers (one interleaved buffer for the
+shape's eight vec3s and one instanced interleaved buffer for the stone's sixteen floats; WebGPU
+allows 8, and one buffer an attribute made 12, which failed the pipeline). No collider. The near
+draw casts into the existing shadow pass, its stones' contact shadow (one more draw a cascade, at
+most 1,200 stones of 80 triangles, typically under 200); the far draw casts none. Both receive
+shadows. The level's rows in
 `PRESET_TABLE` set the reach, the share drawn and the most stones drawn: none at Minimal and Low,
 then 30, 40, 50 and 60 m with budgets of 600, 1200, 2400 and 3600 stones on desktop; on mobile
 none below Cinematic (40 m and 1200, Ultra 50 m and 2400). Instance buffers are allocated once
 (1,200 near and 4,000 far stones, 64 bytes each) and only their written part is uploaded when the
 camera's 8 m cell changes. Cells are planted on a budget of 0.6 ms a frame. Counted on the
-canonical Mars world on the M2 Max checkout (CPU, 9 December 2026): 60 to 700 stones within 30 m
-of a point, 370 to 1,940 within 50 m, 620 to 2,770 within 60 m, 5 to 185 within the near 16 m;
-planting cost 0.03 ms a cell on average. Frame cost has not been measured on any device.
+canonical Mars world on the M2 Max checkout (CPU, 9 December 2026, after the stones were gathered
+round Phase 1's rocks): 1 to 140 stones within 30 m of a point, 16 to 360 within 50 m, 40 to 400
+within 60 m, 0 to 114 within the near 16 m; planting cost 0.013 ms a cell on average. The level
+budgets are caps well above these. Frame cost has not been measured on any device.
 
 ## 5. Transparency
 
