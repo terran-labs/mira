@@ -944,6 +944,8 @@ export const terrainMarsRealism = defineParam<number>({
 export const weatherDustDevils = defineParam<number>({
   id: 'weather.dustDevils', label: 'Drifting dust devils on Mars (preview)',
   group: 'Weather', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 // Mars Phase 2, close-range pebbles and cobbles (issue 486, src/world/terrain/MarsPebbles.ts).
 /**
  * Small basalt stones, 8 to 35 cm, round the camera on Mars only: angular cobbles, ventifact
@@ -984,6 +986,8 @@ export const marsPebbleShare = defineParam<number>({
 export const marsPebbleBudget = defineParam<number>({
   id: 'terrain.marsPebbleBudget', label: 'Mars pebbles drawn at most', group: 'Graphics', scope: 'client',
   default: 2400, min: 0, max: 4000, step: 100,
+})
+
 // Mars sky (issue 486, Phase 2): src/world/sky/marsSky.ts. One block, so three branches merge cleanly.
 /**
  * The Martian sky, on Mars only (terrain.look 9, as Phase 1 decides): a sun two thirds the size,
