@@ -181,6 +181,8 @@ export interface FogSun {
    * and the terminator's nodes are not.
    */
   place?: N
+  /** Lazy builder for `place` so evalInScope skips fogScaleAt on zero-haze / airless fragments. */
+  placeFn?: () => N
   /** Optional single-scope horizon colour builder reusing apply()'s view dir and distance. */
   baseColorFn?: (dir: N, dist: N) => N
   /** Optional single-scope airLit builder reusing apply()'s distance. */
@@ -666,12 +668,17 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const invL = inverseSqrt(lenSq).toVar() as N
     const distL = lenSq.mul(invL).toVar() as N
     const dir = (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL).toVar() as N
-    const placeVal = sun?.place ? sun.place.toVar() : float(1)
     const litOnceFn = sun?.litAtDistFn ? () => sun.litAtDistFn!(distL) : sun?.litFn
     const hRes = hazeTransmittanceFn(distL, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
     const tG = hRes.xyz as N
     const aShare = hRes.w as N
     const hasH = tG.x.add(tG.y).add(tG.z).lessThan(2.9999).toVar() as N
+    const placeVal = (sun?.placeFn ? float(1) : (sun?.place ?? float(1))).toVar() as N
+    if (sun?.placeFn) {
+      If(hasH.or(aerialOn), () => {
+        placeVal.assign(sun.placeFn!())
+      })
+    }
     const fCol = vec3(0).toVar() as N
     If(hasH, () => {
       const baseCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL).mul(placeVal) : (color as N)).toVar() as N
