@@ -8,7 +8,8 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 import { terrainShadeCeiling } from '../weather/terrainShade'
 
@@ -216,6 +217,47 @@ const CLOUD_SHELL_DETAIL = 5
 export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
 
 /**
+ * Hardware f16 atmosphere scattering step for WebGPU devices with `shader-f16`.
+ * Keeps ray-sphere geometry (t, pr, h) in f32 while executing the per-step vec3 exp()
+ * and Rayleigh/Mie scattering accumulation in native vec3<f16> (2x ALU throughput, half register pressure).
+ */
+const atmoScatterStepF16 = wgslFn(`
+fn atmoScatterStepF16(
+  midR: f32, midM: f32, dR: f32, dM: f32, stepSun: f32,
+  negTauR: vec3<f32>, negTauM: vec3<f32>, tauRPhase: vec3<f32>, tauMPhase: vec3<f32>
+) -> vec3<f32> {
+  let ext = vec3<f16>(negTauR) * f16(min(midR, 65000.0)) + vec3<f16>(negTauM) * f16(min(midM, 65000.0));
+  if (max(ext.x, max(ext.y, ext.z)) > -16.0h) {
+    let gone = exp(ext);
+    let rP = vec3<f16>(min(tauRPhase, vec3<f32>(60000.0)));
+    let mP = vec3<f16>(min(tauMPhase, vec3<f32>(60000.0)));
+    return vec3<f32>((rP * f16(dR) + mP * f16(dM)) * gone * f16(stepSun));
+  }
+  return vec3<f32>(0.0);
+}
+`)
+
+function atmoScatterStepNode(
+  midR: N, midM: N, dR: N, dM: N, stepSun: N,
+  negTauR: N, negTauM: N, tauRPhase: N, tauMPhase: N,
+): N {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return atmoScatterStepF16({ midR, midM, dR, dM, stepSun, negTauR, negTauM, tauRPhase, tauMPhase })
+    }
+    const out = vec3(0.0).toVar() as N
+    const ext = negTauR.mul(midR).add(negTauM.mul(midM)).toVar() as N
+    // Skip vec3 exp() on planet-shadowed / deep-night steps where all 3 channels attenuate below 1.2e-7.
+    If(max(ext.x, max(ext.y, ext.z)).greaterThan(-16), () => {
+      const gone = exp(ext)
+      out.assign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(stepSun))
+    })
+    return out
+  })()
+}
+
+/**
  * planetaryAtmo.atmoMarch as nodes: assigns the ray's scattered light, what it lets through,
  * the air it crossed and whether it ends on the planet into `out` (vars the caller declared).
  * Call inside a shader function, under `If(atmoOn)`.
@@ -346,12 +388,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
           })
           If(stepSun.greaterThan(1e-4), () => {
             const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
-            const ext = negTauR.mul(midR).add(negTauM.mul(midM)).toVar() as N
-            // Skip vec3 exp() on planet-shadowed / deep-night steps where all 3 channels attenuate below 1.2e-7.
-            If(max(ext.x, max(ext.y, ext.z)).greaterThan(-16), () => {
-              const gone = exp(ext)
-              light.addAssign(tauRPhase.mul(dR).add(tauMPhase.mul(dM)).mul(gone).mul(stepSun))
-            })
+            light.addAssign(atmoScatterStepNode(midR, midM, dR, dM, stepSun, negTauR, negTauM, tauRPhase, tauMPhase))
           })
           sunDot.addAssign(sunDotStep)
         })

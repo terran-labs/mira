@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { builtinAOContext, mrt, nodeObject, output, screenUV, texture } from 'three/tsl'
-import { DataTexture, NodeMaterial, PerspectiveCamera, RenderTarget, Scene, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { DataTexture, LessEqualDepth, NodeMaterial, PerspectiveCamera, RenderTarget, Scene, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
 import { sceneGIContext } from '../../src/fx/post/sceneGIContext'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
@@ -46,6 +46,39 @@ it('keeps surface lighting out of the unlit sky fragment in both beauty passes',
   } finally {
     map.dispose()
     target.dispose()
+    sky.geometry.dispose()
+    material.dispose()
+  }
+})
+
+it('draws AlienSkyMesh last in the opaque pass for Early-Z rejection and uses f16 scattering when supported', () => {
+  const sky = new AlienSkyMesh()
+  const material = sky.material as NodeMaterial
+  expect(sky.renderOrder).toBeGreaterThan(0)
+  expect(material.transparent).toBe(false)
+  expect(material.depthTest).toBe(true)
+  expect(material.depthWrite).toBe(false)
+  expect(material.depthFunc).toBe(LessEqualDepth)
+
+  const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined })
+  const buildWithF16 = (enabled: boolean) => {
+    renderer.hasFeature = (f: string) => enabled && f === 'shader-f16'
+    const builder = new WGSLNodeBuilder(sky, renderer) as WGSLNodeBuilder & {
+      scene: Scene; build(): void; fragmentShader: string
+    }
+    builder.scene = new Scene()
+    builder.camera = new PerspectiveCamera()
+    builder.build()
+    return builder.fragmentShader
+  }
+  try {
+    const f16Wgsl = buildWithF16(true)
+    const f32Wgsl = buildWithF16(false)
+    expect(f16Wgsl).toContain('enable f16;')
+    expect(f16Wgsl).toContain('atmoScatterStepF16')
+    expect(f32Wgsl).not.toContain('atmoScatterStepF16')
+  } finally {
     sky.geometry.dispose()
     material.dispose()
   }

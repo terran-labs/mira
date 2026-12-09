@@ -19,7 +19,7 @@
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { scatteredWater } from '../water/underwater'
-import { BackSide, BoxGeometry, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node } from 'three/webgpu'
+import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node } from 'three/webgpu'
 import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
 import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
@@ -1609,12 +1609,17 @@ export class AlienSkyMesh extends Mesh {
     material.dispose = () => { unlistenTier(); origDispose() }
 
     material.side = BackSide
+    material.depthTest = true
+    material.depthFunc = LessEqualDepth
     material.depthWrite = false
     material.fog = false
     material.vertexNode = vertexNode
     material.colorNode = getSkyColorNode(skyFlags)
     material.customProgramCacheKey = () => `sky:${skyKey}`
     this.frustumCulled = false
-    this.renderOrder = -1000
+    // Draw the far-plane sky dome LAST in the opaque pass (still before every transparent pass,
+    // including WATER_RENDER_ORDER = -2) so hardware Early-Z / Hi-Z rejects the 55-75% of screen
+    // pixels occluded by terrain, vehicles, rocks, monuments, trees, and grass before fragment shading.
+    this.renderOrder = 1000
   }
 }
