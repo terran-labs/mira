@@ -27,6 +27,7 @@
  *  - The result takes Preetham's 1.5 power and is scaled so each planet's day sky is as
  *    bright as it was. Both are grading, as Preetham's own were.
  */
+import { createDustOptics, type DustOptics } from './marsSky'
 import {
   BETA_EPSILON, CUTOFF_ANGLE, MIE_ZENITH_LENGTH, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, TWILIGHT_LEVEL, type RGB, type SkyParams, type Vec3,
   betaM, betaR, clamp, smoothstep, diffuseSkyLevel, glowTint, gradeGlow, lowSunGrade, luminance, nightTint, skyRadianceBase, sunE, twilightAmount, twilightTint,
@@ -78,6 +79,8 @@ export const atmoLive = {
   tauR: [0, 0, 0] as RGB, tauM: [0, 0, 0] as RGB,
   /** What a sky ray that ends on the planet sees there, behind the terrain. */
   ground: [0, 0, 0] as RGB,
+  /** Martian dust for the shader's march (marsSky.ts): `on` 0 everywhere but Mars with sky.marsRealism. */
+  dust: createDustOptics(),
   /** The solid planet's radius as a sky ray from `altitude` meets it (skyGroundRadius): `radius` on a world with its sea at 0 and the camera above it. */
   groundRadius: 770,
   /** 1 while each stretch of air takes the sun's strength over its own ground (sky.orbitalTerminator), 0 for one strength for the whole sky. */
@@ -267,10 +270,12 @@ export interface AtmoState {
    * atmoSunlight's one number for the whole sky is not applied.
    */
   local: number
+  /** Martian dust (marsSky.ts, sky.marsRealism): off everywhere else, and the march is as shipped. */
+  dust: DustOptics
 }
 
 export function createAtmoState(): AtmoState {
-  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0 }
+  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0, dust: createDustOptics() }
 }
 
 interface AtmoCacheKey {
@@ -375,9 +380,21 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   const dsOverHr = ds * invHr, dsOverHm = ds * invHm
   const rc2 = rc * rc, b2 = 2 * b, rcSunY = rc * sun[1]
   const tauR0 = a.tauR[0], tauR1 = a.tauR[1], tauR2 = a.tauR[2]
-  const tauM0 = a.tauM[0], tauM1 = a.tauM[1], tauM2 = a.tauM[2]
+  // Martian dust (marsSky.ts) dims every colour alike: its own extinction. Off, the shipped Mie's.
+  const dExt = a.dust && a.dust.on > 0 ? a.dust.ext : null
+  const tauM0 = a.tauM[0] * (dExt ? dExt[0] : 1), tauM1 = a.tauM[1] * (dExt ? dExt[1] : 1), tauM2 = a.tauM[2] * (dExt ? dExt[2] : 1)
   const tauRP0 = tauR0 * rPhase, tauRP1 = tauR1 * rPhase, tauRP2 = tauR2 * rPhase
-  const tauMP0 = tauM0 * mPhase, tauMP1 = tauM1 * mPhase, tauMP2 = tauM2 * mPhase
+  let tauMP0 = tauM0 * mPhase, tauMP1 = tauM1 * mPhase, tauMP2 = tauM2 * mPhase
+  const dust = a.dust
+  if (dust && dust.on > 0) {
+    // Martian dust (marsSky.ts): a broad warm lobe and a narrow blue forward one; extinction is unchanged.
+    const fg = dust.forwardG, fg2 = fg * fg
+    const fDen = Math.max(1e-6, 1 - 2 * fg * cosTheta + fg2)
+    const fPhase = ONE_OVER_FOURPI * (1 - fg2) / (fDen * Math.sqrt(fDen))
+    tauMP0 = a.tauM[0] * (dust.broad[0] * mPhase + dust.forward[0] * fPhase)
+    tauMP1 = a.tauM[1] * (dust.broad[1] * mPhase + dust.forward[1] * fPhase)
+    tauMP2 = a.tauM[2] * (dust.broad[2] * mPhase + dust.forward[2] * fPhase)
+  }
   const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
   const local = a.local > 0
   let colR = 0, colM = 0
@@ -511,12 +528,30 @@ const _ref: RGB = [0, 0, 0]
  * The planetary sky's scattered light toward `dir` with the low sun grade: what skyRadianceBase
  * is to Preetham. Returns the ray too when `ray` is given.
  */
+/**
+ * The tint a low sun's deep sight lines lean to (ATMO_DUSK_WARMTH): the glow tint, as shipped,
+ * except on Mars with sky.marsRealism, where it goes `duskShare` of the way to the dusky brown
+ * grey of SkyParams.duskTint (marsSky.ts). Luminance 1.
+ */
+export function duskTint(p: SkyParams, out: RGB = [0, 0, 0]): RGB {
+  glowTint(p, out)
+  const share = p.duskTint && Number(p.duskShare) > 0 ? Math.min(1, Number(p.duskShare)) : 0
+  if (share === 0) return out
+  const d = p.duskTint!, l = 1 / Math.max(luminance(d), 1e-9)
+  for (let i = 0; i < 3; i++) out[i] += (d[i] * l - out[i]) * share
+  const inv = 1 / Math.max(luminance(out), 1e-9)
+  out[0] *= inv; out[1] *= inv; out[2] *= inv
+  return out
+}
+const _dusk: RGB = [0, 0, 0]
+
 export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, p: SkyParams, out: RGB = [0, 0, 0], ray: AtmoRay = _ray): RGB {
   atmoMarch(dir, sun, altitude, a, ray)
   const air = Math.min(1, ray.column) * a.air
   const sunlight = a.local > 0 ? 1 : atmoSunlight(sun[1], a.shape, altitude)
   const grade = lowSunGrade(sun[1])
   const tint = grade > 0 ? glowTint(p, _glow) : _glow
+  const dusk = grade > 0 ? duskTint(p, _dusk) : _dusk
   const airFloorScale = 0.1 * SKY_SCALE * air
   if (sunlight > 0 && a.sunScale > 0) {
     const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column * INV_ATMO_DUSK_COLUMN)
@@ -526,9 +561,9 @@ export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: Atmo
     const p0 = ATMO_POWER === 1.5 ? v0 * Math.sqrt(v0) : Math.pow(v0, ATMO_POWER)
     const p1 = ATMO_POWER === 1.5 ? v1 * Math.sqrt(v1) : Math.pow(v1, ATMO_POWER)
     const p2 = ATMO_POWER === 1.5 ? v2 * Math.sqrt(v2) : Math.pow(v2, ATMO_POWER)
-    out[0] = a.sunScale * p0 * (grade > 0 ? 1 + (tint[0] * tint[0] - 1) * warm : 1)
-    out[1] = a.sunScale * p1 * (grade > 0 ? 1 + (tint[1] * tint[1] - 1) * warm : 1)
-    out[2] = a.sunScale * p2 * (grade > 0 ? 1 + (tint[2] * tint[2] - 1) * warm : 1)
+    out[0] = a.sunScale * p0 * (grade > 0 ? 1 + (dusk[0] * dusk[0] - 1) * warm : 1)
+    out[1] = a.sunScale * p1 * (grade > 0 ? 1 + (dusk[1] * dusk[1] - 1) * warm : 1)
+    out[2] = a.sunScale * p2 * (grade > 0 ? 1 + (dusk[2] * dusk[2] - 1) * warm : 1)
     const deep = smoothstep(1, ATMO_DEEP_COLUMN, ray.column), grey = luminance(out)
     const paleK = ATMO_DEEP_PALE * deep * (1 - grade)
     const gainK = 1 + (ATMO_DEEP_GAIN - 1) * deep

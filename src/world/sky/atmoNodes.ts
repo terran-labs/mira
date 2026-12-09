@@ -17,6 +17,7 @@ type N = any // TSL node
 const shapeValue = new Vector4(), lightValue = new Vector4(), extraValue = new Vector4()
 const derivedValue = new Vector4(), derived2Value = new Vector4(), derived3Value = new Vector4()
 const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3(), floorValue = new Vector4()
+const dustAValue = new Vector4(), dustBValue = new Vector4(), dustCValue = new Vector4()
 const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 
 const LUT_SCALE = (ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE
@@ -74,6 +75,13 @@ export const atmoU = {
    * that is below the planet's own radius, on a dry world or with the camera below its floor, and
    * 1 / that radius). On a world with its sea at 0, from height 0 up, it is (radius, 0, 1 / radius).
    */
+  /** Martian dust (marsSky.ts): (broad lobe per channel, on), (forward lobe per channel, its asymmetry), (extinction per channel, its phase scale). */
+  dustA: liveU(dustAValue, () => dustAValue.set(atmoLive.dust.broad[0], atmoLive.dust.broad[1], atmoLive.dust.broad[2], atmoLive.on > 0 ? atmoLive.dust.on : 0)),
+  dustB: liveU(dustBValue, () => dustBValue.set(atmoLive.dust.forward[0], atmoLive.dust.forward[1], atmoLive.dust.forward[2], atmoLive.dust.forwardG)),
+  dustC: liveU(dustCValue, () => {
+    const g = atmoLive.dust.forwardG
+    return dustCValue.set(atmoLive.dust.ext[0], atmoLive.dust.ext[1], atmoLive.dust.ext[2], 0.07957747154594767 * (1 - g * g))
+  }),
   floor: liveU(floorValue, () => {
     const g = atmoLive.on > 0 && atmoLive.groundRadius > 0 ? atmoLive.groundRadius : atmoLive.radius
     return floorValue.set(g, g < atmoLive.radius ? 1 : 0, 1 / Math.max(1e-6, g), 0)
@@ -232,8 +240,10 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const cosTheta = (cosThetaIn ?? dot(direction, sunDir).toVar()) as N
       const tauR = atmoU.tauR as N
       const tauM = atmoU.tauM as N
+      // Martian dust (marsSky.ts) dims every colour alike: its own extinction; elsewhere the shipped Mie's.
+      const dustOn = atmoU.dustA.w.greaterThan(0.5).toVar() as N
       const negTauR = tauR.negate().toVar() as N
-      const negTauM = tauM.negate().toVar() as N
+      const negTauM = select(dustOn, tauM.mul(atmoU.dustC.xyz), tauM).negate().toVar() as N
       const tauRPhase = vec3(0.0).toVar() as N
       const tauMPhase = vec3(0.0).toVar() as N
       const rcSunY = float(0.0).toVar() as N
@@ -250,6 +260,14 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
         const mPhase = mieScale.mul(invSqrtM).mul(invSqrtM).mul(invSqrtM)
         tauRPhase.assign(tauR.mul(rPhase))
         tauMPhase.assign(tauM.mul(mPhase))
+        // Martian dust: a broad warm lobe and a narrow blue forward one (marsSky.ts). Uniform branch.
+        If(dustOn, () => {
+          const fg = atmoU.dustB.w as N
+          const fDen = max(1e-6, float(1.0).sub(fg.mul(2.0).mul(cosTheta)).add(fg.mul(fg)))
+          const invSqrtF = inverseSqrt(fDen).toVar() as N
+          const fPhase = (atmoU.dustC.w as N).mul(invSqrtF).mul(invSqrtF).mul(invSqrtF)
+          tauMPhase.assign(tauM.mul(atmoU.dustA.xyz.mul(mPhase).add(atmoU.dustB.xyz.mul(fPhase))))
+        })
         rcSunY.assign(rc.mul(sunDir.y))
         sunDotStep.assign(ds.mul(cosTheta))
       })
