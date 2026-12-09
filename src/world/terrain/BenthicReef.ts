@@ -58,13 +58,13 @@ type N = any
 
 export interface StoneOptions {
   /** How fine the stone's features are: 1 for a boulder metres across, about 3 for a cobble. */
-  scale?: number
+  scale?: number | N
   /** Depth of the surface relief the light reads, 1 as drawn on the reef. */
-  relief?: number
+  relief?: number | N
   /** Share of the bedding (partings, bed tones, laminae), 0..1: 1 for bedded outcrop, less for a cobble. */
-  bedding?: number
+  bedding?: number | N
   /** Share of the silt that settles on faces turned up, 0..1. */
-  silt?: number
+  silt?: number | N
   /**
    * Where the beds are laid out, when that is not `at`: a reef formation cuts its ledges in
    * its own metres (`bedCoord` in reefShapes.ts), so its beds are drawn there too and every
@@ -109,7 +109,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   /** 1 while a feature of `frequency` to the metre is wider than a pixel, 0 once it is not. */
   const resolved = (frequency: number): N => float(1).sub(smoothstep(0.25, 0.75, footprint.mul(frequency)))
 
-  const hasBedding = bedding > 0
+  const hasBedding = typeof bedding === 'number' ? bedding > 0 : true
   let b: N = float(0), bed: N = float(0), through: N = float(0), edge: N = float(0.5), bedPixel: N = float(0), bedSeen: N = float(0)
   if (hasBedding) {
     // The beds: the same sums as `bedCoord`, so they fall where the shapes have their ledges.
@@ -215,8 +215,9 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     return out
   })().toVar() : float(0)
   const patina: N = smoothstep(0.1, 0.55, broad.add(lump.mul(0.25))).toVar()
-  const silt: N = siltShare > 0
-    ? smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(0.5 * siltShare).toVar()
+  const hasSilt = typeof siltShare === 'number' ? siltShare > 0 : true
+  const silt: N = hasSilt
+    ? smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(float(0.5).mul(siltShare)).toVar()
     : float(0)
 
   const castSeen: N = hasBedding ? cast.mul(bedSeen).toVar() : float(0)
@@ -239,7 +240,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const pale = vec3(1.5, 1.46, 1.3)
   const paleGain = vec3(1.5 * 0.9, 1.46 * 0.9, 1.3 * 0.9)
   const paint = (base: N): N => {
-    if (!(siltShare > 0)) return base.mul(body)
+    if (!hasSilt) return base.mul(body)
     return Fn(() => {
       const bCol = base.toVar()
       const out = bCol.mul(body).toVar()
@@ -253,14 +254,15 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
       return out
     })()
   }
-  const gain: N = siltShare > 0 ? mix(body, paleGain, silt) : body
+  const gain: N = hasSilt ? mix(body, paleGain, silt) : body
   const roughness: N = float(0.9).sub(patina.mul(0.2)).add(silt.mul(0.1)).add(grit.mul(0.05)).add(parting.mul(0.08)).clamp(0.5, 1)
 
   // Metres of relief: proud beds, lumps and grain, pressed-in pits, and silt filling the
   // finest grain.
+  const reliefScale = typeof relief === 'number' && typeof scale === 'number' ? relief / scale : float(relief).div(scale)
   const height: N = nose.mul(0.06).mul(bedSeen).add(laminae.mul(0.004))
     .add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
-    .sub(pit.mul(0.022)).mul(relief / scale).toVar()
+    .sub(pit.mul(0.022)).mul(reliefScale).toVar()
   const normal = (weight: N = 1): N => Fn(() => {
     const dH = vec2(height.dFdx(), height.dFdy()).mul(weight).toVar()
     const sx = positionView.dFdx().toVar()
@@ -326,15 +328,103 @@ function flexibleReef(kind: number, scale: number): boolean {
     && (kind === REEF_KIND.tubeCoral || !benthicSolid(kind, scale))
 }
 
+/**
+ * Shared instanced opaque stone/reef material builder used by BenthicReef (rock, mineral, polyp)
+ * and SeabedLife (seabed-cobbles + hydrothermal chimneys). Parameterizing stone scale/relief/
+ * bedding/silt, polyp mode, roughness bias, and pebble variety via uniforms lets all four reuse
+ * one WGSL module and one GPURenderPipeline (~98 KB saved on mobile PowerVR).
+ */
+export function createOpaqueStoneMaterial(opts: {
+  isPolyp?: number
+  scale?: number
+  relief?: number
+  bedding?: number
+  silt?: number
+  roughBias?: number
+  cobbleVariety?: number
+} = {}): THREE.MeshStandardNodeMaterial {
+  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
+  const stoneU = uniform(new THREE.Vector4(opts.scale ?? 1, opts.relief ?? 1, opts.bedding ?? 1, opts.silt ?? 1))
+  const modeU = uniform(new THREE.Vector4(opts.isPolyp ?? 0, opts.roughBias ?? 0, opts.cobbleVariety ?? 0, 0))
+  const isPolyp = modeU.x.greaterThan(0.5)
+  const roughBias = modeU.y
+  const cobbleVar = modeU.z
+  const viewDist = positionView.length().toVar()
+  const vReefVert = vec3(
+    float(1).sub(smoothstep(35, 75, viewDist)),
+    float(instanceIndex).mul(0.6180339887).fract(),
+    wakeFlare(positionWorld),
+  ).toVarying('vReefVert')
+  const fineMottleW = vReefVert.x
+  const colony = vReefVert.y
+  const flare = vReefVert.z
+  const makeMottle = () => Fn(() => {
+    const fine = float(0).toVar()
+    const w = fineMottleW.toVar()
+    If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
+    return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
+  })()
+  const tint = attribute('color', 'vec3')
+  const surf = attribute('surf', 'vec2')
+  const bio = attribute('bio', 'vec4')
+  const bare = select(isPolyp, float(0), surf.y)
+  const stone = stoneLook(positionLocal, {
+    bedAt: positionGeometry, scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w,
+  })
+  mat.colorNode = Fn(() => {
+    const out = vec3(0).toVar()
+    If(isPolyp, () => {
+      out.assign(tint.mul(makeMottle()))
+    }).Else(() => {
+      const b = bare.toVar()
+      const baseTint = vec3(tint).toVar()
+      If(cobbleVar.greaterThan(0.001).and(fineMottleW.greaterThan(0.001)), () => {
+        baseTint.mulAssign(float(1).add(mx_noise_float(positionLocal.mul(1.9).add(41)).mul(0.14).mul(fineMottleW)))
+      })
+      const painted = stone.paint(baseTint).toVar()
+      out.assign(painted)
+      If(b.lessThan(0.999), () => {
+        out.assign(mix(baseTint.mul(makeMottle()), painted, b))
+      })
+    })
+    return out
+  })()
+  mat.roughnessNode = select(isPolyp, float(0.62), mix(float(0.38), stone.roughness, bare)).add(roughBias)
+  mat.metalnessNode = select(isPolyp, float(0.04), mix(float(0.1), float(0.03), bare))
+  mat.normalNode = stone.normal(bare)
+  const glow = surf.x
+  const sight = positionWorld.sub(cameraPosition).normalize().toVar()
+  const facing = normalView.dot(positionViewDirection).toVar()
+  mat.emissiveNode = Fn(() => {
+    const out = vec3(0).toVar()
+    If(glow.greaterThan(0.001), () => {
+      If(isPolyp, () => {
+        out.assign(polypGlow({
+          color: tint.mul(1.0), mask: glow, cells: positionGeometry.mul(POLYP_DENSITY),
+          along: bio.x, organ: bio.z, colony, dots: bio.w, world: positionWorld, flare,
+        }))
+      }).Else(() => {
+        out.assign(mineralGlow({
+          color: tint.mul(1.1), mask: glow, world: positionWorld, sight,
+          along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing,
+        }))
+      })
+    })
+    return out
+  })()
+  applyCurve(mat, 'instance')
+  return mat
+}
+
 export class BenthicReef implements System {
   private brushEnabled = false
   private springs?: SpringFlora
   private readonly group = new THREE.Group()
-  // Rock, mineral, and polyp reef formations share one unified opaque shader (`polypU` uniform
-  // selects polyp vs weathered-stone/mineral), saving two full ~90 KB fragment shaders and pipelines.
-  private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
+  // Rock, mineral, polyp reef formations, seabed cobbles, and hydrothermal chimneys share one
+  // unified opaque shader (`createOpaqueStoneMaterial`), saving ~280 KB of fragment shaders and pipelines.
+  private readonly rockMaterial = createOpaqueStoneMaterial({ isPolyp: 0 })
   // Every formation is a closed solid wound outward, so one side is all that is ever seen.
-  private readonly polypMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
+  private readonly polypMaterial = createOpaqueStoneMaterial({ isPolyp: 1 })
   /**
    * Translucent crystal spires (#314), used only with `water.crystalTranslucency` on. One side
    * and depth written: the nearest face of the nearest spire is what is seen, with the rock,
@@ -416,61 +506,12 @@ export class BenthicReef implements System {
     ).toVarying('vReefVert')
     const fineMottleW = vReefVert.x
     const colony = vReefVert.y
-    const flare = vReefVert.z
     const makeMottle = () => Fn(() => {
       const fine = float(0).toVar()
       const w = fineMottleW.toVar()
       If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
       return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
     })()
-    // Unify rock, mineral, and polyp opaque reef materials onto identical WGSL so
-    // shaderModuleCache compiles one fragment module and pipeline instead of two.
-    const setupOpaqueReef = (mat: THREE.MeshStandardNodeMaterial, isPolypFlag: number) => {
-      const polypU = uniform(isPolypFlag)
-      const isPolyp = polypU.greaterThan(0.5)
-      const tint = attribute('color', 'vec3')
-      const surf = attribute('surf', 'vec2')
-      const bio = attribute('bio', 'vec4')
-      const bare = select(isPolyp, float(0), surf.y)
-      const stone = stoneLook(positionLocal, { bedAt: positionGeometry })
-      mat.colorNode = Fn(() => {
-        const out = vec3(0).toVar()
-        If(isPolyp, () => {
-          out.assign(tint.mul(makeMottle()))
-        }).Else(() => {
-          const b = bare.toVar()
-          const painted = stone.paint(tint).toVar()
-          out.assign(painted)
-          If(b.lessThan(0.999), () => {
-            out.assign(mix(tint.mul(makeMottle()), painted, b))
-          })
-        })
-        return out
-      })()
-      mat.roughnessNode = select(isPolyp, float(0.62), mix(float(0.38), stone.roughness, bare))
-      mat.metalnessNode = select(isPolyp, float(0.04), mix(float(0.1), float(0.03), bare))
-      mat.normalNode = stone.normal(bare)
-      const glow = surf.x
-      const sight = positionWorld.sub(cameraPosition).normalize().toVar()
-      const facing = normalView.dot(positionViewDirection).toVar()
-      mat.emissiveNode = Fn(() => {
-        const out = vec3(0).toVar()
-        If(isPolyp, () => {
-          out.assign(polypGlow({
-            color: tint.mul(1.0), mask: glow, cells: positionGeometry.mul(POLYP_DENSITY),
-            along: bio.x, organ: bio.z, colony, dots: bio.w, world: positionWorld, flare,
-          }))
-        }).Else(() => {
-          out.assign(mineralGlow({
-            color: tint.mul(1.1), mask: glow, world: positionWorld, sight,
-            along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing,
-          }))
-        })
-        return out
-      })()
-    }
-    setupOpaqueReef(this.rockMaterial, 0)
-    setupOpaqueReef(this.polypMaterial, 1)
 
     // Translucent spires (#314): the crystal's own colour, its fracture light set drifting
     // inside it, and its upper faces let a little clear. The deep light and the ridges are drawn
@@ -488,7 +529,7 @@ export class BenthicReef implements System {
       along: bio.x, organ: bio.z.add(colony), facing, near: crystalNear,
     })
     this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNear })
-    for (const m of new Set(Object.values(this.materials))) applyCurve(m, 'instance')
+    applyCurve(this.crystalMaterial, 'instance')
     scene.add(this.group)
     this.rebuild()
   }

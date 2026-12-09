@@ -67,6 +67,10 @@ export class Chimneys {
       pos.setXYZ(i, x*rib + 0.22*y*y, y + 0.018*Math.sin(3*angle), z*rib)
     }
     g.setAttribute('color', new T.BufferAttribute(colors, 3))
+    const surf = new Float32Array(pos.count * 2)
+    for (let i = 0; i < pos.count; i++) surf[i * 2 + 1] = 1
+    g.setAttribute('surf', new T.BufferAttribute(surf, 2))
+    g.setAttribute('bio', new T.BufferAttribute(new Float32Array(pos.count * 4), 4))
     g.computeVertexNormals()
     // The lathe duplicates its first meridian for UVs. Join the lighting across that seam.
     const normals = g.attributes.normal, joined = new T.Vector3(), other = new T.Vector3()

@@ -31,7 +31,7 @@ import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { waterClarity, waterKelpGlow, waterSeabedLife } from '../water/params'
-import { stoneLook } from './BenthicReef'
+import { createOpaqueStoneMaterial } from './BenthicReef'
 import { bioSwell, nightBloomNode, nightVisNode, shoalGlow, stirBioWake, veinGlow, wakeStir } from './bioGlow'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
@@ -800,8 +800,13 @@ function buildCobbleGeometry(): THREE.BufferGeometry {
   addPebble(-0.4, 0.04, 0.34, 0.28, 0.15, 0.21, 2.5, 0.2, [0.4, 0.44, 0.49], 7, 12)
   addPebble(-0.12, 0.02, -0.5, 0.21, 0.11, 0.15, 0.8, -0.08, [0.31, 0.31, 0.32], 6, 10)
   const g = new THREE.BufferGeometry()
+  const vCount = pos.length / 3
+  const surf = new Float32Array(vCount * 2)
+  for (let i = 0; i < vCount; i++) surf[i * 2 + 1] = 1
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  g.setAttribute('surf', new THREE.Float32BufferAttribute(surf, 2))
+  g.setAttribute('bio', new THREE.Float32BufferAttribute(new Float32Array(vCount * 4), 4))
   g.setIndex(index)
   // Every stone is one closed welded skin, so the normals are smooth all the way round.
   g.computeVertexNormals()
@@ -1976,33 +1981,11 @@ export class SeabedLife implements System {
     })().toVarying(name)
     const bedUp = vec3(0, 1, 0)
 
-    // The reef's stone at a pebble's size: fine grain, faint bedding, a damp patina and a
-    // dusting of silt, from where each cobble lies (`stoneLook`). The stone paints its own
-    // vertex colour, so the material does not multiply it in again.
-    const cobbleMat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.86, metalness: 0.03 })
-    const pebble = stoneLook(positionLocal, { scale: 3.2, relief: 0.7, bedding: 0.3, silt: 0.3 })
-    // Each cobble in a cluster is a different rock: break the colour up at the scale of a stone,
-    // fading out past 50..100 m to skip 3D Simplex noise on distant seabed pebbles.
-    // Evaluate the fade in the vertex stage (cobbles are <1 m across) to skip per-fragment length().
-    const varietyW = Fn(() => {
-      const w = float(0).toVar()
-      const d2 = positionView.dot(positionView).toVar()
-      If(d2.lessThan(10000), () => {
-        If(d2.greaterThan(2500), () => { w.assign(invHermite(d2.sqrt(), 50, 0.02)) })
-          .Else(() => { w.assign(1) })
-      })
-      return w
-    })().toVarying('vCobbleVar')
-    const variety = Fn(() => {
-      const out = float(1).toVar()
-      const w = varietyW.toVar()
-      If(w.greaterThan(0.001), () => { out.addAssign(mx_noise_float(positionLocal.mul(1.9).add(41)).mul(0.14).mul(w)) })
-      return out
-    })()
-    cobbleMat.colorNode = pebble.paint(attribute('color', 'vec3').mul(variety))
-    cobbleMat.roughnessNode = pebble.roughness.sub(0.06)
-    cobbleMat.normalNode = pebble.normal()
-    applyCurve(cobbleMat, 'instance')
+    // Reuse BenthicReef's unified opaque stone shader (`createOpaqueStoneMaterial`) so seabed
+    // cobbles and hydrothermal chimneys share the reef's single GPURenderPipeline (~98 KB saved).
+    const cobbleMat = createOpaqueStoneMaterial({
+      isPolyp: 0, scale: 3.2, relief: 0.7, bedding: 0.3, silt: 0.3, roughBias: -0.06, cobbleVariety: 1,
+    })
     this.cobbleMat = cobbleMat
     this.chimneys = new Chimneys(scene, cobbleMat)
 
