@@ -1022,7 +1022,7 @@ export const skyMarsBlueTightness = defineParam<number>({
 })
 /** How widely the dust spreads its warm light: low is broad, high crowds it round the sun and hides the blue glow. */
 export const skyMarsDustSpread = defineParam<number>({
-  id: 'sky.marsDustSpread', label: 'Mars: dust glow spread round the sun', group: 'Sky', scope: 'world', default: 0.65, min: 0, max: 0.9, step: 0.01,
+  id: 'sky.marsDustSpread', label: 'Mars: dust glow spread round the sun', group: 'Sky', scope: 'world', default: 0.45, min: 0, max: 0.9, step: 0.01,
 })
 /** How far the dusk sky away from the sun goes to dusky brown grey. */
 export const skyMarsDusk = defineParam<number>({
@@ -1043,10 +1043,6 @@ export const skyMarsCirrusStreak = defineParam<number>({
 /** The dust's optical depth overhead, for the sun's disc alone: a low sun shines through it many times over and dims. */
 export const skyMarsSunsetDepth = defineParam<number>({
   id: 'sky.marsSunsetDepth', label: 'Mars: dust dimming the low sun', group: 'Sky', scope: 'world', default: 0.6, min: 0, max: 2, step: 0.01,
-})
-/** How far the sun's corona, lobe and fans take the dust's blue round a low sun on Mars (issue 493). */
-export const skyMarsHaloBlue = defineParam<number>({
-  id: 'sky.marsHaloBlue', label: 'Mars: blue in the low sun\'s corona', group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 0.01,
 })
 /** Debug: draw the Martian ice wisps' own opacity alone, on black, for captures that measure it. */
 export const skyMarsWispsDebug = defineParam<number>({

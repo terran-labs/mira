@@ -8,9 +8,11 @@ import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSprea
 import { presetFor } from '../../src/core/quality'
 import { curveRadius } from '../../src/world/curve'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { MARS_DISC_DEPTH_MOST, SUN_DISC_COS, createDustOptics, marsDayStars, marsHaloTint, marsWispAlpha, marsDustOptics, marsGlowClear, marsSunsetDisc, marsWispPatch, skyNoise2, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
+import { MARS_DISC_DEPTH_MOST, SUN_DISC_COS, createDustOptics, marsDayStars, marsDustOwnsAureole, marsWispAlpha, marsDustOptics, marsGlowClear, marsSunsetDisc, marsWispPatch, skyNoise2, marsSkyActive, marsSunScale, sunDiscShape } from '../../src/world/sky/marsSky'
 import { atmoDiscE, atmoMarch, createAtmoState, duskTint, planetarySkyRadiance, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
 import { glowTint, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
+import { sunOptics } from '../../src/world/sky/sunOptics'
+import { sunLookEnvelope } from '../../src/world/sky/sunLookReach'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import { terrainLook } from '../../src/world/terrain/settings'
 import { MARS_WIND } from '../../src/world/terrain/marsRegolith'
@@ -266,15 +268,24 @@ describe('issue 493: the wisps, measured on their CPU mirror', () => {
 })
 
 describe('issue 493: the halo and the day stars', () => {
-  it('the sun\'s corona takes the dust\'s blue round a low sun on Mars, and nowhere else', () => {
-    // The bug: the corona's near-white light, about as bright as the sky's blue, whitened the halo.
-    const base = [1, 0.97, 0.92]
-    expect(marsHaloTint(false, 0.1, 1, base)).toEqual(base)
-    const noon = marsHaloTint(true, Math.sin(60 * D), 1, base)
-    for (let i = 0; i < 3; i++) expect(Math.abs(noon[i] - base[i])).toBeLessThan(0.05)
-    const low = marsHaloTint(true, Math.sin(8 * D), 1, base)
-    expect(low[2]).toBeGreaterThan(low[0] * 1.5)
-    expect(marsHaloTint(true, Math.sin(8 * D), 0, base)).toEqual(base)
+  it('on Mars the sky\'s own march owns the aureole: the sun\'s look leaves the sky beyond 15 degrees its own colour', () => {
+    // The bug: the look's corona, lobe and fans flooded the low-sun sky pale blue grey and crossed the noon sun.
+    expect(marsDustOwnsAureole(false)).toBe(1)
+    expect(marsDustOwnsAureole(true)).toBe(0)
+    applyPlanet('ares', 1); params.set('sky.marsRealism', 1)
+    for (const el of [8, 60]) {
+      const s = skyFor(el), sp = s.sky
+      const so = sunOptics({ air: 0.32, rayleigh: sp.rayleigh, turbidity: sp.turbidity, mieCoefficient: sp.mieCoefficient, mieG: sp.mieDirectionalG, blueSunset: sp.blueSunset ?? 0, fogDensity: 0.00018, cloudCoverage: 0, sunY: s.sun[1], ice: 0, tint: glowTint(sp) })
+      const gain = (0.45 + 0.55 * 0.68) / 0.3, k = marsDustOwnsAureole(true)
+      const t = { lookW: 1 / 0.66, physX: 0.66 / so.coronaWidth, corona: so.corona * k, lobe: so.lobe * k, glow: gain, rays: gain }
+      const shipped = { ...t, corona: so.corona, lobe: so.lobe }
+      for (const ang of [15, 30, 60, 90]) {
+        const sky = lum(s.at(dir(el + ang * 0.7, ang * 0.7)))
+        expect(sunLookEnvelope(Math.cos(ang * D), t) / sky).toBeLessThan(0.1)
+      }
+      // Shipped, the look was more than the sky's own light out there at a low sun.
+      if (el === 8) expect(sunLookEnvelope(Math.cos(30 * D), shipped) / lum(s.at(dir(el + 21, 21)))).toBeGreaterThan(1)
+    }
   })
   it('stars and the Milky Way are hidden by the Martian day sky, and back at night', () => {
     // The bug: the galaxy's band drawn across the noon sun on Mars.

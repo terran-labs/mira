@@ -53,8 +53,12 @@ export const createDustOptics = (): DustOptics => ({ on: 0, broad: [1, 1, 1], fo
  * its single-scattering albedo, high in the red and lowest in the blue that iron oxide drinks.
  */
 export const MARS_DUST_ALBEDO: RGB = [0.97, 0.86, 0.66]
-/** The colour of the narrow forward peak, before its strength. */
-export const MARS_FORWARD_TINT: RGB = [0.32, 0.62, 1]
+/**
+ * The colour of the narrow forward peak, before its strength. Saturated (issue 493): the peak is the brightest
+ * part of the sky, where the tone map's shoulder and the Mars grade's warm gain take most of its colour out,
+ * so a paler blue reached the screen as white lilac.
+ */
+export const MARS_FORWARD_TINT: RGB = [0.12, 0.45, 1]
 /** Dusky brown grey: the deep dusk sky away from the sun, as a glow tint (skyMath.glowTint). */
 export const MARS_DUSK_TINT: RGB = [0.96, 1, 1.4]
 /** The sine of the sun's height over which the forward peak takes over, from a low sun to a high one. */
@@ -317,24 +321,23 @@ function shellGrazingFade(dir: [number, number, number], sky: WispSky): number {
 }
 
 /**
- * The dust's own blue in the sun's look on Mars (issue 493): the corona, lobe and fans of the
- * physical sun are the same forward scattering as the sky's forward lobe, so round a low sun they
- * take its colour instead of the near-white the air gives elsewhere. Their light, scaled to hold
- * on screen whatever the exposure, was about as bright as the sky's own blue round the sun and
- * whitened it. Writes the tint into `out`; `strength` 0, a high sun or any other world leave it.
+ * Whether the sun's look draws its air corona and wide dust lobe (and the fans they carry), 1, or the sky's
+ * march owns them, 0 (issue 493). On Mars with sky.marsRealism the march draws the dust's forward scattering
+ * itself, a broad warm lobe and a narrow blue one, and that is the aureole. The look drew it a second time,
+ * widened about three times as for thick dusty air (sunOptics eases any air past 0.2 to full and takes the
+ * preset's dust at full depth, where the march takes it at the world's 0.32) and held on screen whatever the
+ * exposure: 1.2 to 9.6 times the sky's own light beyond 10 degrees of a sun 8 degrees up, so the brown sky went
+ * pale blue grey, and its slow fans made a cross through the noon sun. The eye's tight core stays.
  */
-export const MARS_HALO_TINT: RGB = [0.42, 0.72, 1.3]
-export function marsHaloTint(active: boolean, sunY: number, strength: number, base: readonly number[], out: RGB = [0, 0, 0]): RGB {
-  const k = active ? Math.min(1, Math.max(0, Number(strength) || 0)) * marsForwardShare(sunY, 0, 1) : 0
-  for (let i = 0; i < 3; i++) out[i] = base[i] + (MARS_HALO_TINT[i] - base[i]) * k
-  return out
+export function marsDustOwnsAureole(active: boolean): number {
+  return active ? 0 : 1
 }
 
 /**
- * Daylight stars and the Milky Way on Mars (issue 493): the shipped sky lets them through by day
- * on thin-air worlds (the day star gain rises as the air thins, 0.3 of full on Mars), and the
- * galaxy's band crossed the noon sun. Under the Martian day sky's butterscotch glow they are not
- * seen: on Mars with sky.marsRealism they fade out as the sun rises past the horizon, by its height.
+ * Daylight stars and the Milky Way on Mars (issue 493): the shipped sky lets them through by day on
+ * thin-air worlds (the day star gain and the star field's own (1 - air) / exposure term), and the noon
+ * frame showed stars over the Martian day sky, where its butterscotch glow hides them. On Mars with
+ * sky.marsRealism they fade out as the sun rises past the horizon, by its height, inside the air only.
  * 1 everywhere else and at night.
  */
 export function marsDayStars(active: boolean, sunY: number): number {

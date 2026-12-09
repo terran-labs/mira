@@ -42,8 +42,8 @@ import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirIn
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
-import { skyMarsHaloBlue, skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
-import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsHaloTint, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
+import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
+import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
@@ -616,7 +616,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const discShape: [number, number] = [0, 1]
   const cachedDuskTint: RGB = [0, 0, 0]
   let marsSky = false
-  const haloTintScratch: RGB = [1, 1, 1]
   let marsStarsByDay = 1
   let terrainLookForSky = params.get('terrain.look')
   let atmoTable = 0
@@ -994,10 +993,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       const halo = so.halo * skySunHalo.value, aur = skySunAureole.value
       // The air's corona keeps its width in angle when the sun is drawn smaller (Mars): the
       // look's distances shrink with the sun (tl.sunSize below), so its width scale shrinks too.
-      sky.sunPhysA.value.set(marsSunScale(marsSky, skyMarsSunSize.value) / so.coronaWidth, so.corona * aur, so.lobe * aur, halo)
-      // On Mars the corona, lobe and fans are the dust's forward scattering: blue round a low sun (issue 493).
-      marsHaloTint(marsSky, sun[1], skyMarsHaloBlue.value, so.tint, haloTintScratch)
-      sky.sunPhysB.value.set(haloTintScratch[0], haloTintScratch[1], haloTintScratch[2], so.parhelic * skySunHalo.value)
+      // On Mars with sky.marsRealism the sky's march draws the dust's forward scattering itself (marsSky.ts),
+      // so the look's air corona, wide dust lobe and the fans they carry are not drawn a second time: they had
+      // flooded the low-sun sky and crossed the noon sun (issue 493). The eye's tight core stays.
+      const lookAir = marsDustOwnsAureole(marsSky)
+      sky.sunPhysA.value.set(marsSunScale(marsSky, skyMarsSunSize.value) / so.coronaWidth, so.corona * aur * lookAir, so.lobe * aur * lookAir, halo)
+      sky.sunPhysB.value.set(so.tint[0], so.tint[1], so.tint[2], so.parhelic * skySunHalo.value)
       sky.sunPhysC.value.set(so.sundogs * skySunHalo.value, so.sundogAngle, 0, 0)
       optics.z = 0
     }
@@ -1309,7 +1310,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.starExposure.value = game.renderer.toneMappingExposure
     scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, game.renderer.toneMappingExposure)
     // Airless daylight leaves the space background black even under fixed ground exposure.
-    sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure)
+    sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
     if (planetary) {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
       // exposure shows of them: the exposure stays the sunlit ground's.
