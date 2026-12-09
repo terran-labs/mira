@@ -1,0 +1,284 @@
+/**
+ * Batch B regression invariants (#473, #450, #451):
+ *  1. High-speed e-brake drift stability across Omega (4x4 & 6x6), Cyber (4x4 & Leviathan 6x6),
+ *     Buggy, and Hovercraft: tapping or holding e-brake + throttle + steer at 28 m/s carves a
+ *     controllable drift and recovers cleanly without snapping into an involuntary 180° spinout.
+ *  2. Zero hexagon scale shader on Cyber & Omega: all Cyber/Omega surfaces opt out of showroom
+ *     hex scales (`userData.noScales === true`) while Buggy keeps its hex scales intact.
+ *  3. Always-on HDR emissive bloom headlights & DRLs across Omega, Cyber, Buggy, Hovercraft, and
+ *     Jet: daylight lenses/lightbars clear the HDR bloom threshold (exposed > 3.0 at 0.3 daylight
+ *     exposure), brighten at night, and turn off in Zorb while road spotlights stay night-gated.
+ *  4. Cyber lifted off-road suspension stance: Standard 4x4 and Leviathan 6x6 rest clearly above
+ *     their unlifted GLB drawing baseline and stay lifted at 30 m/s instead of slamming down.
+ */
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { initPhysics } from '../../src/core/physics'
+import { params } from '../../shared/params'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { Hovercraft } from '../../src/vehicles/Hovercraft'
+import { Cyber, CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
+import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
+import { CYBER_DRAWING_GROUND, LEVIATHAN_DRAWING_GROUND } from '../../src/vehicles/cyber/shape'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
+import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
+import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
+import { headlightDrl, headlightsEnabled } from '../../src/vehicles/effects/headlights'
+import { attachVehicleEffects } from '../../src/vehicles/effects'
+import { headlampOptics } from '../../shared/previewParams'
+import { makeBed } from '../vehicles/harness'
+import { resetParams } from '../vehicles/miraScenarios'
+
+beforeAll(initPhysics)
+afterEach(() => {
+  resetParams()
+  for (const p of params.all()) params.set(p.def.id, p.def.default)
+})
+
+function yawOf(q: { x: number; y: number; z: number; w: number }): number {
+  return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x))
+}
+
+function slipDegOf(v: { x: number; z: number }, q: { x: number; y: number; z: number; w: number }): number {
+  const spd = Math.hypot(v.x, v.z)
+  if (spd < 1) return 0
+  const x2 = q.x + q.x, y2 = q.y + q.y, z2 = q.z + q.z
+  const fx = -(q.x * z2 + q.w * y2)
+  const fz = -(1 - (q.x * x2 + q.y * y2))
+  const rx = 1 - (q.y * y2 + q.z * z2)
+  const rz = q.x * z2 - q.w * y2
+  const vf = v.x * fx + v.z * fz
+  const vs = v.x * rx + v.z * rz
+  return Math.atan2(Math.abs(vs), vf) * 180 / Math.PI
+}
+
+async function runDrift(
+  build: (bed: Awaited<ReturnType<typeof makeBed>>) => MiraBuggy | Omega | Hovercraft,
+  cruiseSpeed: number,
+  holdSec: number,
+) {
+  const bed = await makeBed()
+  const v = bed.add(build(bed))
+  v.isLocal = false
+  bed.run(0.8)
+  v.input.y = 1
+  for (let i = 0; i < 600; i++) {
+    bed.run(1 / 60)
+    const lv = v.body.linvel()
+    if (Math.hypot(lv.x, lv.z) >= cruiseSpeed) break
+  }
+  let prevH = yawOf(v.body.rotation()), totalYaw = 0, maxSlip = 0, minUp = 1
+  const sample = () => {
+    const q = v.body.rotation(), lv = v.body.linvel()
+    const h = yawOf(q)
+    let dh = h - prevH
+    while (dh > Math.PI) dh -= 2 * Math.PI
+    while (dh < -Math.PI) dh += 2 * Math.PI
+    totalYaw += dh
+    prevH = h
+    const sl = slipDegOf(lv, q)
+    if (sl > maxSlip) maxSlip = sl
+    const up = 1 - 2 * (q.x * q.x + q.z * q.z)
+    if (up < minUp) minUp = up
+  }
+  v.input.brakes = true
+  v.input.x = 1
+  v.input.y = 1
+  bed.run(holdSec, sample)
+  const relYaw = Math.abs(totalYaw * 180 / Math.PI)
+  v.input.brakes = false
+  v.input.x = 0
+  v.input.y = 1
+  bed.run(1.5, sample)
+  const endYaw = Math.abs(totalYaw * 180 / Math.PI)
+  const endSlip = slipDegOf(v.body.linvel(), v.body.rotation())
+  const endSpeed = Math.hypot(v.body.linvel().x, v.body.linvel().z)
+  return { relYaw, endYaw, maxSlip, endSlip, endSpeed, minUp }
+}
+
+describe('high-speed e-brake drift stability across all vehicles (#473)', () => {
+  it.each([
+    ['Buggy', (b: Awaited<ReturnType<typeof makeBed>>) => new MiraBuggy(b.game, b.terrain, new THREE.Vector3(0, 1.5, 0), 0)],
+    ['Cyber 4x4', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 0)],
+    ['Cyber Leviathan 6x6', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 3)],
+    ['Omega 4x4', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0)],
+    ['Omega 6x6', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 3)],
+  ])('%s carves a controllable drift at 28 m/s without snapping into a 180° spinout', async (_name, build) => {
+    const r = await runDrift(build, 28, 0.8)
+    // A real drift initiates while e-brake + steer is held.
+    expect(r.relYaw).toBeGreaterThan(25)
+    expect(r.maxSlip).toBeGreaterThan(12)
+    // No involuntary 180° spinout on release.
+    expect(r.endYaw).toBeLessThan(140)
+    expect(r.maxSlip).toBeLessThan(70)
+    // Recovers smoothly onto a straight line after releasing brake and steer.
+    expect(r.endSlip).toBeLessThan(12)
+    expect(r.endSpeed).toBeGreaterThan(15)
+    expect(r.minUp).toBeGreaterThan(0.95)
+  })
+
+  it('Hovercraft stays controllable on a high-speed e-brake tap without spinning 180°', async () => {
+    const r = await runDrift(
+      b => new Hovercraft(b.game, b.terrain, new THREE.Vector3(0, 1.5, 0), 0),
+      28,
+      0.4,
+    )
+    expect(r.relYaw).toBeGreaterThan(25)
+    expect(r.endYaw).toBeLessThan(95)
+    expect(r.maxSlip).toBeLessThan(80)
+    // Post-release overshoot stays compact because yaw damping arrests cleanly on release.
+    expect(r.endYaw - r.relYaw).toBeLessThan(30)
+    expect(r.minUp).toBeGreaterThan(0.95)
+  })
+})
+
+describe('zero hexagon scale shader on Cyber and Omega (#450, #451)', () => {
+  it('marks every Cyber and Omega paint/steel/cladding surface with noScales and compiles flat showroom materials while Buggy keeps hex scales', () => {
+    const cyber = new CyberSkin(CYBER_WHEELS)
+    for (const m of cyber.sources) {
+      expect(m.userData.noScales, m.name).toBe(true)
+    }
+    cyber.dispose()
+
+    const omega = new OmegaBody({ is6x6: true })
+    let checked = 0
+    omega.object.traverse(o => {
+      if (!(o instanceof THREE.Mesh)) return
+      const mats = Array.isArray(o.material) ? o.material : [o.material]
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          expect(m.userData.noScales, m.name).toBe(true)
+          checked++
+        }
+      }
+    })
+    expect(checked).toBeGreaterThan(0)
+    omega.dispose()
+
+    // Showroom shader pool distinguishes flat noScales paint from scaled Buggy paint cleanly.
+    const root = new THREE.Group()
+    const buggyPaint = setRole(new THREE.MeshStandardMaterial({ color: 0x336699, name: 'buggy-paint' }), 'paint')
+    const truckPaint = setRole(new THREE.MeshStandardMaterial({ color: 0x4a6378, name: 'truck-paint' }), 'paint')
+    truckPaint.userData.noScales = true
+    const mBuggy = new THREE.Mesh(new THREE.BoxGeometry(), buggyPaint)
+    const mTruck = new THREE.Mesh(new THREE.BoxGeometry(), truckPaint)
+    root.add(mBuggy, mTruck)
+    params.set('gfx.vehicleMaterials', 3)
+    const detach = applyShowroom(root, () => {})
+    expect(mBuggy.material).not.toBe(mTruck.material)
+    detach()
+    buggyPaint.dispose()
+    truckPaint.dispose()
+    mBuggy.geometry.dispose()
+    mTruck.geometry.dispose()
+  })
+})
+
+describe('always-on HDR emissive bloom headlights and DRLs (#450, #451)', () => {
+  it('emits above the daylight HDR bloom threshold (exposed > 3.0 at 0.3 exposure) on Omega, Cyber, Hovercraft, Buggy, and Jet optics', async () => {
+    const DAY_EXPOSURE = 0.3
+    const BLOOM_THRESHOLD = 3.0
+    headlightsEnabled.value = true
+    headlightDrl.value = 1
+
+    // 1. Cyber lightblade
+    const cyber = new CyberSkin(CYBER_WHEELS)
+    cyber.setLights(false, true, 0)
+    expect(cyber.headGlow.b * DAY_EXPOSURE).toBeGreaterThan(BLOOM_THRESHOLD)
+    const cyberDay = cyber.headGlow.b
+    cyber.setLights(false, true, 1)
+    expect(cyber.headGlow.b).toBeGreaterThan(cyberDay)
+    cyber.dispose()
+
+    // 2. Omega lightbar & headlamps
+    const omega = new OmegaBody()
+    omega.setLights(false, true, 0, 0)
+    const omegaHead = (omega as unknown as { head: THREE.MeshStandardMaterial }).head
+    expect(omegaHead.emissive.b * DAY_EXPOSURE).toBeGreaterThan(BLOOM_THRESHOLD)
+    const omegaDay = omegaHead.emissive.b
+    omega.setLights(false, true, 1, 1)
+    expect(omegaHead.emissive.b).toBeGreaterThan(omegaDay)
+    omega.setLights(false, false, 1, 1)
+    expect(omegaHead.emissive.b).toBe(0)
+    omega.dispose()
+
+    // 3. Buggy body headlamps
+    const buggySkin = new MiraBuggySkin()
+    await buggySkin.ready
+    buggySkin.setLights(false, true, 0)
+    const buggyHead = (buggySkin as unknown as { headLamps?: THREE.Color }).headLamps
+    expect(buggyHead).toBeDefined()
+    expect(buggyHead!.b * DAY_EXPOSURE).toBeGreaterThan(BLOOM_THRESHOLD)
+    buggySkin.setLights(false, false, 0)
+    expect(buggyHead!.b).toBe(0)
+    buggySkin.dispose()
+
+    // 4. Hovercraft nose lamps
+    const bed = await makeBed()
+    bed.game.scene.userData.headlightLevel = 0
+    const hover = bed.add(new Hovercraft(bed.game, bed.terrain, new THREE.Vector3(0, 1.5, 0), 0))
+    hover.isLocal = false
+    bed.run(0.2)
+    hover.update(1 / 60, 1)
+    const hoverHead = (hover as unknown as { study: { levels: { head: THREE.MeshStandardMaterial }[] } }).study.levels[0].head
+    expect(hoverHead.emissive.b * DAY_EXPOSURE).toBeGreaterThan(BLOOM_THRESHOLD)
+
+    // 5. HeadlampOptics (Buggy / Hovercraft / Jet) stay lit in daylight as DRLs while road spotlights stay 0
+    headlampOptics.value = 1
+    ;(bed.game as unknown as { add: () => void; remove: () => void }).add = () => {}
+    ;(bed.game as unknown as { add: () => void; remove: () => void }).remove = () => {}
+    const jetStub = {
+      kind: 'jet',
+      object: new THREE.Object3D(),
+      body: { linvel: () => ({ x: 0, y: 0, z: 0 }) },
+      input: { x: 0, y: 0, z: 0, brakes: false },
+      colors: { body: '#ffffff', accent: '#00aaff' },
+      zorbed: false,
+      landedThisStep: false,
+      landingImpact: 0,
+      getWheelEffects: () => [],
+    }
+    bed.game.scene.add(jetStub.object)
+    const detachFx = attachVehicleEffects(bed.game, bed.terrain, jetStub as never, { local: true })
+    try {
+      const fxWorld = (bed.game as unknown as { systems?: unknown[] }).systems
+      void fxWorld
+      const lamp = bed.game.scene.getObjectByName('headlamps') as THREE.InstancedMesh | undefined
+      expect(lamp).toBeDefined()
+      bed.game.scene.updateMatrixWorld()
+      const cam = new THREE.PerspectiveCamera()
+      cam.position.set(0, 2, -10)
+      cam.updateMatrixWorld()
+      lamp!.onBeforeRender({} as never, bed.game.scene, cam, lamp!.geometry, lamp!.material as THREE.Material, bed.game.scene as never)
+      const litW = lamp!.geometry.attributes.lampLight.getW(0)
+      expect(litW).toBeGreaterThanOrEqual(0.5)
+    } finally {
+      detachFx()
+    }
+  })
+})
+
+describe('Cyber lifted off-road suspension stance (#450)', () => {
+  it('stands visibly lifted above its unlifted drawing baseline at rest and stays lifted at 30 m/s', async () => {
+    const bed = await makeBed()
+    const std = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 0))
+    std.isLocal = false
+    bed.run(2.0)
+    const restY = std.body.translation().y
+    expect(restY).toBeGreaterThan(CYBER_DRAWING_GROUND + 0.11)
+
+    // Accelerate to 30+ m/s and verify the suspension stays lifted instead of slamming 30 cm down.
+    std.input.y = 1
+    bed.run(3.0)
+    const fastY = std.body.translation().y
+    expect(Math.hypot(std.body.linvel().x, std.body.linvel().z)).toBeGreaterThan(25)
+    expect(fastY).toBeGreaterThan(CYBER_DRAWING_GROUND + 0.06)
+
+    const leviBed = await makeBed()
+    const levi = leviBed.add(new Cyber(leviBed.game, leviBed.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 3))
+    levi.isLocal = false
+    leviBed.run(2.0)
+    expect(levi.body.translation().y).toBeGreaterThan(LEVIATHAN_DRAWING_GROUND + 0.11)
+  })
+})

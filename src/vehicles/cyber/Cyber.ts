@@ -57,11 +57,13 @@ function buildChassis(
   floatHigh: number,
   standIn: { readonly x: number; readonly y: number; readonly z: number },
   tyreScaleMul: number,
+  wheelMountY: number,
   liftOffset: number,
   gripScale: number,
   powerScale: number,
   speedShare: number,
   restHeight: number,
+  speedRideHeight = 0.32,
 ): ChassisSpec {
   const { ground, sill, stations, hub, wheelRadius } = shape
   const nose = stations[0].z, tail = stations[stations.length - 1].z
@@ -69,7 +71,7 @@ function buildChassis(
   return {
     mass,
     wheelRadius,
-    wheel: { x: hub.x, y: 0.1, z: hub.z },
+    wheel: { x: hub.x, y: wheelMountY, z: hub.z },
     hull: cyberHullPoints(shape),
     hullCut,
     skid: {
@@ -83,6 +85,8 @@ function buildChassis(
     tyreSize: () => cyberTireScale.value * tyreScaleMul,
     wings: false,
     lift: () => cyberSuspensionLift.value + liftOffset,
+    speedRideHeight,
+    rollRelief: 0.72,
     gripScale,
     powerScale,
     topSpeed: () => cyberTopSpeed.value * speedShare,
@@ -98,24 +102,26 @@ function buildChassis(
 const CYBER_MASS = 62
 const LEVIATHAN_MASS = 105
 
+// Lowering the wheel mount ray origin from +0.10 to -0.06/-0.07 gives a true +12-13 cm lifted
+// off-road stance with crisp wheel-well daylight while keeping the spring rate taut (no body roll).
 export const CYBER_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS, 0.34, 0.54, -0.08, 1.12, 0.24,
-  { x: 2.26, y: 0.8, z: 5.64 }, 1, 0, 1, 1.0, 1.0, CYBER_REST_HEIGHT,
+  { x: 2.26, y: 0.8, z: 5.64 }, 1, -0.06, 0, 1, 1.0, 1.0, CYBER_REST_HEIGHT,
 )
 
 export const CYBER_KNOBBY_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS, 0.34, 0.54, -0.08, 1.14, 0.24,
-  { x: 2.38, y: 0.85, z: 5.95 }, 1.17, 0.14, 1.18, 1.06, 0.92, CYBER_REST_HEIGHT,
+  { x: 2.38, y: 0.85, z: 5.95 }, 1.17, -0.06, 0.14, 1.18, 1.06, 0.92, CYBER_REST_HEIGHT,
 )
 
 export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS + 4, 0.34, 0.54, -0.08, 1.14, 0.24,
-  { x: 2.34, y: 0.85, z: 5.70 }, 1.07, 0.09, 1.45, 1.1, 0.78, CYBER_REST_HEIGHT,
+  { x: 2.34, y: 0.85, z: 5.70 }, 1.07, -0.06, 0.09, 1.45, 1.1, 0.78, CYBER_REST_HEIGHT,
 )
 
 export const LEVIATHAN_CHASSIS: ChassisSpec = buildChassis(
   LEVIATHAN_SHAPE, LEVIATHAN_MASS, 0.42, 0.68, 0.18, 1.28, 0.30,
-  { x: 2.68, y: 0.95, z: 7.20 }, 1, 0, 1.25, 1.12, 0.86, LEVIATHAN_REST_HEIGHT,
+  { x: 2.68, y: 0.95, z: 7.20 }, 1, -0.07, 0, 1.25, 1.12, 0.86, LEVIATHAN_REST_HEIGHT, 0.24,
 )
 
 export interface CyberConfigBuild {

@@ -30,7 +30,13 @@ export const omegaCrabAngle = omega('crabAngle', 'Crab steer, degrees', 22, 0, 4
  */
 export const omegaLavaDrag = omega('lavaDrag', 'Lava drag while wading, 1/s', 3, 0.5, 12, 0.1)
 /** Rear axle grip multiplier while high-speed Shift + throttle brake-drift is held (0 disables drift). */
-export const omegaHandbrakeGrip = omega('handbrakeGrip', 'Handbrake rear grip', 0.55, 0, 1.2, 0.05)
+export const omegaHandbrakeGrip = omega('handbrakeGrip', 'Handbrake rear grip', 0.68, 0, 1.2, 0.05)
+/** Share of the slide-catching assists (counter-steer, drift stability) the handbrake eases while held. */
+export const omegaHandbrakeEase = omega('handbrakeEase', 'Handbrake eases assists', 0.5, 0, 1, 0.05)
+/** Counter-steer assist that points the front wheels into a slide once slip builds (0 off, 1 full). */
+export const omegaSteerFollow = omega('steerFollow', 'Counter-steer assist', 0.9, 0, 1, 0.05)
+/** Tail-fin and yaw-rate stability damping that catches high-speed drifts without spinning out. */
+export const omegaDriftStability = omega('driftStability', 'Drift stability damping', 1.0, 0, 2, 0.05)
 /** Speed (m/s) above which Shift + throttle triggers rear handbrake drift and below which it creeps. */
 export const omegaHandbrakeStop = omega('handbrakeStop', 'Handbrake below this, creep or brake (m/s)', 4, 0, 15, 0.5)
 /** Precision creep speed (m/s) when both brake and throttle are held below omega.handbrakeStop (0 disables). */

@@ -383,16 +383,17 @@ describe('the Omega\'s looks', () => {
     expect(v.craft.level).toBe(0)
   })
 
-  it('its lamps follow the night and the brake, and are dark in a Zorb', () => {
+  it('its lamps glow as always-on HDR DRLs by day, brighten at night and under braking, and are dark in a Zorb', () => {
     const { h, v, input } = truck(0)
     h.step(v, 50)
     const head = surface(v.object, 'head')[0], tail = surface(v.object, 'tail')[0]
     v.update(0.02, 1)
-    // By day the headlamps are off.
-    expect(head.emissive.r).toBe(0)
+    // By day the headlamps stay lit above HDR bloom threshold as always-on DRLs.
+    const dayGlow = head.emissive.r
+    expect(dayGlow).toBeGreaterThan(1)
     h.game.scene.userData.headlightLevel = 1
     v.update(0.02, 1)
-    expect(head.emissive.r).toBeGreaterThan(1)
+    expect(head.emissive.r).toBeGreaterThan(dayGlow)
     const idle = tail.emissive.r
     Object.assign(input.state, { brakes: true })
     h.step(v, 2)

@@ -172,6 +172,17 @@ export interface ChassisSpec {
   readonly wings: boolean
   /** Extra suspension travel in metres, live: a lifted truck stands this much taller on longer springs. */
   readonly lift: () => number
+  /**
+   * High-speed suspension ride height (metres, default uses buggy.rideHeight = 0.1).
+   * Lifted trucks like Cyber set this higher so they keep off-road wheel-well clearance at speed.
+   */
+  readonly speedRideHeight?: number
+  /**
+   * Share of the vertical distance from tyre contact to body origin lifted toward the roll centre
+   * (default 0 on low-slung Buggy; ~0.72 on lifted Cyber trucks, matching Omega's ROLL_RELIEF
+   * anti-roll geometry so a lifted truck corners flat without inside-wheel lift or spinouts).
+   */
+  readonly rollRelief?: number
   /** Multiplier on tyre grip (default 1). Tracked and knobby off-road builds raise it. */
   readonly gripScale?: number
   /** Multiplier on motor torque and acceleration (default 1). Heavy 6x6 builds raise it. */
@@ -570,6 +581,7 @@ export class MiraBuggy extends Vehicle {
     this.inertia = { ...this.parts.inertia }
     this.inertiaFrame = { ...this.parts.frame }
     this.updateMassProperties()
+    this.suspensionRange = 0.4 + this.chassis.lift()
 
     this.ub = new UnityBody(this.body, world, PREFAB_DRAG, PREFAB_ANGULAR_DRAG)
     this.ridePosition.position.set(0, this.chassis.rideHeight, 0)
@@ -853,7 +865,8 @@ export class MiraBuggy extends Vehicle {
     if (this.areWingsOpen) {
       if (!this.raycast(pos, this.v1.set(0, -1, 0), 5)) desired = 0
     } else {
-      desired = lerp(0.4, buggyNextGen.value ? buggyRideHeight.value : 0.1, Math.min(1, vOverS)) + this.chassis.lift()
+      const fastRide = this.chassis.speedRideHeight ?? (buggyNextGen.value ? buggyRideHeight.value : 0.1)
+      desired = lerp(0.4, fastRide, Math.min(1, vOverS)) + this.chassis.lift()
     }
     this.suspensionRange = lerp(this.suspensionRange, desired, dt * 1)
     this.updateMassProperties()
@@ -1387,8 +1400,8 @@ export class MiraBuggy extends Vehicle {
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
     // immovable. Mass terms follow the classic motor reaction (VB 323): dv = F dt / torque.
     const slipX = hv.x
-    // The handbrake loosens the rear wheels (2 and 3 on the buggy): their grip falls to buggy.handbrakeGrip
-    // of its peak, so the tail steps out and the driven rears spin it round under throttle.
+    // The handbrake loosens the rear wheels (2 and 3 on 4x4; tandem rear axles on 6x6 with a
+    // higher rear-grip floor so 4 rear wheels do not dump two-thirds of lateral stability at once).
     const rearLoose = this.handbrake && !this.wheels[i].front
     const travelSq = slipX * slipX + hv.z * hv.z
     const fastTravel = travelSq > SIDE_SPEED_MIN * SIDE_SPEED_MIN
@@ -1436,7 +1449,12 @@ export class MiraBuggy extends Vehicle {
       const u = (slip - SLIP_GRIP) / (SLIP_SLIDE - SLIP_GRIP)
       mu = grip * lerp(1, SLIDE_RATIO, u * u * (3 - 2 * u))
     }
-    if (rearLoose) mu *= lerp(handbrakeGrip, 1, recovery)
+    if (rearLoose) {
+      const hbBase = this.wheelCount > 4
+        ? lerp(handbrakeGrip, 1, this.wheels[i].steerShare < 1 ? 0.6 : 0.45)
+        : handbrakeGrip
+      mu *= lerp(hbBase, 1, recovery)
+    }
     // A tyre dragged sideways lets go. Steering works the tyre at a modest angle to its travel
     // (the buggy drifts at 20 to 40 degrees), and there it keeps its full grip. Past that, as
     // when the buggy lands or spins broadside, friction falls to buggy.sideGrip, so it slides
@@ -1475,7 +1493,16 @@ export class MiraBuggy extends Vehicle {
     }
     if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(fx, 0, fz, this.v2)
     else this.ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
-    this.ub.addForceAtPosition(this.v2, this.hitPoint)
+    const relief = this.chassis.rollRelief ?? 0
+    if (relief > 0) {
+      const p = this.body.translation()
+      const drop = (p.x - this.hitPoint.x) * this.up.x + (p.y - this.hitPoint.y) * this.up.y + (p.z - this.hitPoint.z) * this.up.z
+      const lift = relief * Math.max(0, drop)
+      this.v1.set(this.hitPoint.x + this.up.x * lift, this.hitPoint.y + this.up.y * lift, this.hitPoint.z + this.up.z * lift)
+      this.ub.addForceAtPosition(this.v2, this.v1)
+    } else {
+      this.ub.addForceAtPosition(this.v2, this.hitPoint)
+    }
     if (!locked) this.motorSpeed -= fz * dt * invMotorTorque
     eff.slip = sliding ? (slip >= 0 ? slip : Math.sqrt(slipSq)) : 0
     return load
@@ -1504,11 +1531,14 @@ export class MiraBuggy extends Vehicle {
     // The fin and the stability damper exist to catch slides; the handbrake eases them (buggy.handbrakeEase).
     const fin = buggyFin.value * handbrakeEase
     if (fin > 0 && speed > 1 && (grounded > 0 || buggyFinAir.value)) {
+      // Scale the tail-fin arm with wheelbase (equals FIN_Z identically on Buggy) so longer,
+      // higher-inertia trucks like Cyber 4x4 and Leviathan 6x6 get proportional yaw damping.
+      const finZ = FIN_Z * (this.hubZ / WHEEL_POS.z)
       // The tail (our +Z) moves right when the body does, and left of that as it yaws left.
-      const tailSide = side + FIN_Z * yawRate
+      const tailSide = side + finZ * yawRate
       const scale = -fin * FIN * mass * tailSide * Math.min(speed, AERO_SPEED_MAX)
       const right = this.v2.set(ub.r00 * scale, ub.r10 * scale, ub.r20 * scale)
-      ub.addForceAtPosition(right, this.v1.set(pos.x + ub.r02 * FIN_Z, pos.y + ub.r12 * FIN_Z, pos.z + ub.r22 * FIN_Z))
+      ub.addForceAtPosition(right, this.v1.set(pos.x + ub.r02 * finZ, pos.y + ub.r12 * finZ, pos.z + ub.r22 * finZ))
     }
     if (grounded >= 2 && speed > ASSIST_SPEED_MIN && absSteer < 1) {
       let assistVel = 1

@@ -197,9 +197,9 @@ describe('the Cyber truck\'s generated body', () => {
     skin.object.updateMatrixWorld(true)
     const lod0Body = skin.object.children[0]
     lod0Body.traverse(o => { if (o instanceof THREE.Mesh) box.expandByObject(o) })
-    // Lowest drawn body part clears the ground; the roof's peak is where the drawing puts it.
-    expect(box.min.y).toBeGreaterThan(-CYBER_REST_HEIGHT + 0.2)
-    expect(box.max.y).toBeCloseTo(CYBER_SHAPE.stations[CYBER_SHAPE.cab[1]].top[1] - CYBER_REST_HEIGHT, 1)
+    // Lowest drawn body part clears the drawing ground; the roof's peak is where the drawing puts it.
+    expect(box.min.y).toBeGreaterThan(-CYBER_SHAPE.ground + 0.2)
+    expect(box.max.y).toBeCloseTo(CYBER_SHAPE.stations[CYBER_SHAPE.cab[1]].top[1] - CYBER_SHAPE.ground, 1)
     expect(box.min.z).toBeLessThan(CYBER_SHAPE.stations[0].z + 0.01)
     skin.dispose()
   })

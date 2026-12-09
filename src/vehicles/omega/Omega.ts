@@ -33,8 +33,9 @@ import type { Game } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import {
-  omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaGrip, omegaHandbrakeGrip, omegaHandbrakeStop,
-  omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSuspensionLift, omegaTireScale,
+  omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
+  omegaHandbrakeStop, omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSteerFollow, omegaSuspensionLift,
+  omegaTireScale,
 } from '../../../shared/omegaParams'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
@@ -42,7 +43,7 @@ import { Vehicle, type WheelEffect, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 import { applyShowroom } from '../skins/showroom'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
-import { sampleBodyHeadlight } from '../effects/headlights'
+import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { vehicleDecoration } from '../skins/decoration'
 import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
@@ -83,6 +84,14 @@ const HOLD_SPEED = 1.5
 const DEADZONE = 0.05
 /** Maximum per-axle steering angle (rad) during precision creep (48 deg). */
 const CREEP_MAX_STEER = 48 * Math.PI / 180
+/** Speed band (m/s) over which counter-steer and drift stability assists ramp in. */
+const ASSIST_SPEED_MIN = 6, ASSIST_SPEED_FULL = 14
+/** Slip-angle deadband, max front counter-steer assist (rad), and filter time constant (s). */
+const FOLLOW_DEAD = 4 * Math.PI / 180, FOLLOW_MAX = 36 * Math.PI / 180, FOLLOW_TAU = 0.06
+/** Slip angle (rad) over which handbrake rear tyres recover full lateral grip and roll free. */
+const HANDBRAKE_RECOVERY_ANGLE = 35 * Math.PI / 180
+/** Tail-fin lateral stability coefficient (1/m) and yaw-rate stability gain (1/s). */
+const FIN_COEFF = 0.04, YAW_STABILITY = 3.0, AERO_SPEED_MAX = 50
 /** Closed-cabin water cutout volumes (issue 424): fitted inside glass and doors, clear of fenders. */
 export const OMEGA_COCKPIT_4X4: CockpitVolume = { centre: [0, 0.34, 0.45], half: [0.88, 0.62, 1.42], radius: 0.28 }
 export const OMEGA_COCKPIT_6X6: CockpitVolume = { centre: [0, 0.34, 1.05], half: [0.88, 0.62, 2.02], radius: 0.28 }
@@ -153,6 +162,7 @@ export class Omega extends Vehicle {
   private steerInput = 0
   private crabInput = 0
   private throttle = 0
+  private followPast = 0
   /** High-speed Shift + throttle rear handbrake drift (issue 463). */
   handbrake = false
   get handbraking(): boolean { return this.handbrake }
@@ -173,6 +183,7 @@ export class Omega extends Vehicle {
   private lastHeadOn: boolean | null = null
   private lastHeadLevel = NaN
   private lastNight = NaN
+  private lastHeadDrl = NaN
   /** Settles true once the sculpted meshes are mounted, false if they could not be (the box build stays). */
   private readonly sculpting: Promise<boolean>
   private gone = false
@@ -383,10 +394,13 @@ export class Omega extends Vehicle {
     const c = this.comLocal
     const comX = p.x + r00 * c.x + r01 * c.y + r02 * c.z, comY = p.y + r10 * c.x + r11 * c.y + r12 * c.z, comZ = p.z + r20 * c.x + r21 * c.y + r22 * c.z
     const forward = this.forwardSpeed = -(vx * r02 + vy * r12 + vz * r22)
+    const sideSpeed = vx * r00 + vy * r10 + vz * r20
+    const yawRate = avx * r01 + avy * r11 + avz * r21
 
     const gravity = -this.game.world.gravity.y
     const grip = omegaGrip.value * build.grip
     const horizSpeedSq = vx * vx + vz * vz
+    const horizSpeed = Math.sqrt(horizSpeedSq)
     const brakes = this.input.brakes
     const rawThrottle = Math.abs(this.input.y) > DEADZONE ? this.input.y : 0
     const throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
@@ -394,6 +408,7 @@ export class Omega extends Vehicle {
     const handbrakeGate = this.creep ? Math.max(omegaHandbrakeStop.value, omegaCreepSpeed.value + 1) : omegaHandbrakeStop.value
     this.handbrake = brakes && human && omegaHandbrakeGrip.value > 0 && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = brakes && !this.handbrake && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
+    const handbrakeEase = this.handbrake ? 1 - omegaHandbrakeEase.value : 1
 
     LIMITS.steerAngle = omegaSteerAngle.value; LIMITS.rearSteer = omegaRearSteer.value; LIMITS.crabAngle = omegaCrabAngle.value; LIMITS.grip = grip
     omegaSteering(this.steerInput, this.crabInput, forward, 2 * OMEGA_HUB_Z, Math.max(1, gravity), LIMITS, STEER)
@@ -403,6 +418,25 @@ export class Omega extends Vehicle {
       const rearBoost = scale * (1 + (scale - 1) * 1.4)
       STEER.rear = clamp(STEER.rear * rearBoost, -CREEP_MAX_STEER, CREEP_MAX_STEER)
     }
+    // Counter-steer assist (issue 473): once the tail steps out, swing the front wheels toward the
+    // front axle's velocity vector so high-speed e-brake drifts stay catchable instead of snapping
+    // 180 degrees. Disabled during intentional crab steer and fades out above 50% driver steering.
+    const crabbing = Math.abs(this.crabInput) > DEADZONE || Math.abs(STEER.same) > 1e-4
+    let followTarget = 0
+    if (!this.creep && !crabbing && omegaSteerFollow.value > 0 && forward > ASSIST_SPEED_MIN * 0.5 && this.wheelsGrounded > 0) {
+      const override = human ? Math.min(1, Math.abs(this.steerInput) / 0.5) : 0
+      const u = clamp((horizSpeed - ASSIST_SPEED_MIN) / (ASSIST_SPEED_FULL - ASSIST_SPEED_MIN), 0, 1)
+      const assistVel = u * u * (3 - 2 * u)
+      const follow = omegaSteerFollow.value * handbrakeEase * assistVel * (1 - override) * (this.wheelsGrounded / n)
+      if (follow > 0) {
+        // Front axle sits at z = -OMEGA_HUB_Z, so its lateral velocity is sideSpeed - OMEGA_HUB_Z * yawRate.
+        const travel = Math.atan2(-(sideSpeed - OMEGA_HUB_Z * yawRate), forward)
+        const mag = Math.max(0, Math.abs(travel) - FOLLOW_DEAD)
+        if (mag > 0) followTarget = follow * Math.min(FOLLOW_MAX, mag) * Math.sign(travel)
+      }
+    }
+    this.followPast = crabbing ? 0 : this.followPast + (followTarget - this.followPast) * (1 - Math.exp(-dt / FOLLOW_TAU))
+    if (this.followPast !== 0) STEER.front = clamp(STEER.front + this.followPast, -CREEP_MAX_STEER, CREEP_MAX_STEER)
 
     const m = this.massUnits, share = m / n
     const travel = build.travel, radius = this.wheelRadius, bumpY = this.bumpY, hubX = this.hubX
@@ -494,6 +528,14 @@ export class Omega extends Vehicle {
       const rearLoose = this.handbrake && !wheel.front
       const fullBrake = brakes && !this.handbrake && !this.creep
       const hold = fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)
+      // As the tail steps out under rear handbrake, progressively recover rear grip and let the
+      // rear tyres roll again so the drift catches smoothly instead of whipping into a 180 spinout.
+      let recovery = 0
+      if (rearLoose) {
+        const slipAngle = Math.atan2(Math.abs(vS), Math.abs(vF))
+        const u = clamp(slipAngle / HANDBRAKE_RECOVERY_ANGLE, 0, 1)
+        recovery = u * u * (3 - 2 * u)
+      }
       if (this.creep) {
         // 4/6-motor electric differential along the 4WS turning circle so tyres never scrub in tight circles.
         const diffScale = creepCurvature !== 0
@@ -503,9 +545,6 @@ export class Omega extends Vehicle {
         this.windF[i] += slipF * dt
         along = -(BRUSH_K * this.windF[i] + BRUSH_DAMP / dt * slipF) * share
       } else if (hold) {
-        // Under high-speed rear handbrake drift, ease longitudinal lock as slip angle builds so the slide stays catchable.
-        const slipAngle = rearLoose ? Math.atan2(Math.abs(vS), Math.abs(vF)) : 0
-        const recovery = rearLoose ? clamp(slipAngle / (40 * Math.PI / 180), 0, 1) : 0
         const targetVF = rearLoose ? vF * (1 - recovery) : vF
         this.windF[i] += targetVF * dt
         along = -(BRUSH_K * this.windF[i] + BRUSH_DAMP / dt * targetVF) * share
@@ -522,7 +561,10 @@ export class Omega extends Vehicle {
         }
       }
       // Never more than the ground gives: grip times load, shared between the two directions.
-      const wheelGrip = rearLoose ? grip * omegaHandbrakeGrip.value : grip
+      // On 6x6 (4 rear wheels vs 2 front), keep a higher rear-grip floor so tapping the e-brake
+      // does not dump two-thirds of the truck's total lateral stability at once.
+      const hbBase = n > 4 ? omegaHandbrakeGrip.value + (1 - omegaHandbrakeGrip.value) * (wheel.steerShare < 1 ? 0.5 : 0.35) : omegaHandbrakeGrip.value
+      const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : grip
       const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
       const asked = Math.hypot(side, along)
       if (asked > cap) {
@@ -549,6 +591,31 @@ export class Omega extends Vehicle {
     this.accel = pushed / m
     this.bump = bump
     if (!driven) return
+    // High-speed drift stability (issue 473): tail-fin restoring force + yaw-rate damper
+    // matching MiraBuggy's aero/stability assists, eased while the handbrake is held so slides
+    // initiate crisply and settle straight back down when released.
+    const stab = crabbing ? 0 : omegaDriftStability.value * handbrakeEase
+    if (stab > 0 && grounded >= 2 && horizSpeed > 1) {
+      const finZ = this.build.is6x6 ? 2.2 : 1.6
+      const tailSide = sideSpeed + finZ * yawRate
+      const finForce = -stab * FIN_COEFF * m * tailSide * Math.min(horizSpeed, AERO_SPEED_MAX)
+      const ffx = r00 * finForce, ffy = r10 * finForce, ffz = r20 * finForce
+      const arx = r02 * finZ - (r00 * c.x + r01 * c.y + r02 * c.z)
+      const ary = r12 * finZ - (r10 * c.x + r11 * c.y + r12 * c.z)
+      const arz = r22 * finZ - (r20 * c.x + r21 * c.y + r22 * c.z)
+      fx += ffx; fy += ffy; fz += ffz
+      tx += ary * ffz - arz * ffy; ty += arz * ffx - arx * ffz; tz += arx * ffy - ary * ffx
+      const absSteer = Math.abs(this.steerInput)
+      if (horizSpeed > ASSIST_SPEED_MIN && absSteer < 1) {
+        const u = clamp((horizSpeed - ASSIST_SPEED_MIN) / (ASSIST_SPEED_FULL - ASSIST_SPEED_MIN), 0, 1)
+        const assistVel = u * u * (3 - 2 * u)
+        // Approximate yaw inertia of the rectangular truck body (~m * (L^2 + W^2) / 12) for clean rad/s^2 damping.
+        const bodyLen = this.build.is6x6 ? OMEGA.length + OMEGA.stretch : OMEGA.length
+        const yawInertia = m * (bodyLen * bodyLen + OMEGA.width * OMEGA.width) / 12
+        const dampTorque = -stab * YAW_STABILITY * assistVel * (1 - absSteer) * yawRate * yawInertia
+        tx += r01 * dampTorque; ty += r11 * dampTorque; tz += r21 * dampTorque
+      }
+    }
     if (fx !== 0 || fy !== 0 || fz !== 0) b.addForce(FORCE.set(fx, fy, fz), true)
     if (tx !== 0 || ty !== 0 || tz !== 0) b.addTorque(TORQUE.set(tx, ty, tz), true)
   }
@@ -593,10 +660,10 @@ export class Omega extends Vehicle {
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
     this.breathe(dt)
     // The lamps on the body: the shared headlight level (dusk to dawn, with its fade), off in a Zorb; tail lamps brighten under the brake.
-    const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene)
+    const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene), drl = headlightDrl.value
     const headLevel = sampleBodyHeadlight(this.object, dt) ?? night
-    if (brakes !== this.lastBrakes || headOn !== this.lastHeadOn || headLevel !== this.lastHeadLevel || night !== this.lastNight) {
-      this.lastBrakes = brakes; this.lastHeadOn = headOn; this.lastHeadLevel = headLevel; this.lastNight = night
+    if (brakes !== this.lastBrakes || headOn !== this.lastHeadOn || headLevel !== this.lastHeadLevel || night !== this.lastNight || drl !== this.lastHeadDrl) {
+      this.lastBrakes = brakes; this.lastHeadOn = headOn; this.lastHeadLevel = headLevel; this.lastNight = night; this.lastHeadDrl = drl
       this.craft.setLights(brakes, headOn, night, headLevel)
     }
   }
@@ -605,6 +672,7 @@ export class Omega extends Vehicle {
     super.teleport(position, heading)
     this.handbrake = false
     this.creep = false
+    this.followPast = 0
     this.windS.fill(0); this.windF.fill(0)
     this.steerInput = this.crabInput = this.throttle = 0
     this.tyre = this.build.tyre * omegaTireScale.value
