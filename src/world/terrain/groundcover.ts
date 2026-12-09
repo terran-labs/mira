@@ -65,7 +65,7 @@ import { retire } from '../../core/retire'
 import { fireflyGlades, hoverJumpGrassRadius, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
   PUDDLE_DEPTH, PUDDLE_REACH, type PuddleField, blendU, clumpShadeNode, puddleShadeNode, puddles, rootMixNode, seatDropNode,
-  syncVegBlend, usePlantLighting,
+  syncVegBlend, useRoughPlantLighting,
 } from './vegBlend'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -2139,7 +2139,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     })
     return out
   })()
-  usePlantLighting(material, vMine.w)
+  useRoughPlantLighting(material, vMine.w)
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

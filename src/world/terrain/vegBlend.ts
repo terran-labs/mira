@@ -25,7 +25,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, diffuseColor, float, normalView, positionViewDirection, renderGroup, texture, uniform, vec2, vec3,
+  Fn, If, diffuseColor, float, isolate, materialEnvIntensity, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, texture, uniform, vec2, vec3,
 } from 'three/tsl'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
 
@@ -380,9 +380,54 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
   }
 }
 
+/**
+ * The environment for a plant: its irradiance (one sample of the prefiltered sky at the normal),
+ * and not the separate reflection sample the standard EnvironmentNode takes as well. Shares
+ * EnvironmentNode's prefiltered map, so nothing extra is filtered.
+ */
+class EnvironmentIrradiance extends THREE.EnvironmentNode {
+  /**
+   * `reflection`: also give the standard model its reflection, as this same sample over pi. At
+   * roughness 1 three's reflection lookup is exactly this: it turns the reflected ray all the way
+   * onto the normal and reads the same prefiltered level. One sample instead of two.
+   */
+  constructor(envNode: N, private readonly reflection = false) { super(envNode) }
+  override setup(builder: THREE.NodeBuilder): null {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const self = this as any
+    let env: N = this.envNode
+    if (env.isTextureNode || env.isMaterialReferenceNode) {
+      const cache = self._getPMREMNodeCache(builder.renderer)
+      let pmrem = cache.get(env)
+      if (pmrem === undefined) { pmrem = pmremTexture(self._getEnvTexture(builder)); cache.set(env, pmrem) }
+      self._pmremNode = pmrem
+      this.updateBeforeType = env.isMaterialReferenceNode ? 'object' : 'render'
+      env = pmrem
+    }
+    const irradiance = env.context({ getUV: () => normalWorld, getTextureLevel: () => float(1) }).mul(Math.PI).mul(materialEnvIntensity)
+    const context = (builder as unknown as { context: { iblIrradiance: N; radiance: N } }).context
+    const sample: N = isolate(irradiance)
+    context.iblIrradiance.addAssign(sample)
+    if (this.reflection) context.radiance.addAssign(sample.mul(1 / Math.PI))
+    return null
+  }
+}
+
 /** Give a plant material the lighting above. Call before its first build. */
 export function usePlantLighting(material: THREE.MeshStandardNodeMaterial, tip: N): void {
   material.setupLightingModel = () => new PlantLighting(tip)
+}
+
+/**
+ * The lighting above with one sample of the environment instead of two: exact for a plant at
+ * roughness 1 (see EnvironmentIrradiance), and within 1/255 where a root shows soil at about 0.9.
+ */
+export function useRoughPlantLighting(material: THREE.MeshStandardNodeMaterial, tip: N): void {
+  material.setupLightingModel = () => new PlantLighting(tip)
+  material.setupEnvironment = function (this: THREE.MeshStandardNodeMaterial, builder: THREE.NodeBuilder) {
+    const env = this.envNode ?? (builder as unknown as { environmentNode?: N }).environmentNode ?? null
+    return env ? new EnvironmentIrradiance(env, true) : null
+  } as THREE.MeshStandardNodeMaterial['setupEnvironment']
 }
 
 /** What a tip adds to a light's diffuse term, as a multiple of the light times the leaf's colour over pi. For tests. */
