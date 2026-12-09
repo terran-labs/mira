@@ -595,8 +595,10 @@ export class MiraBuggy extends Vehicle {
     // scaled to 30 kg, keeping wheels-down inertia identical to the unsplit chassis.
     this.inertia = { ...this.parts.inertia }
     this.inertiaFrame = { ...this.parts.frame }
+    if (this.chassis.lift() > 0 || this.chassis.speedRideHeight !== undefined) {
+      this.suspensionRange = 0.4 + this.chassis.lift()
+    }
     this.updateMassProperties()
-    this.suspensionRange = 0.4 + this.chassis.lift()
 
     this.ub = new UnityBody(this.body, world, PREFAB_DRAG, PREFAB_ANGULAR_DRAG)
     this.ridePosition.position.set(0, this.chassis.rideHeight, 0)
