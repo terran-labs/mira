@@ -30,7 +30,13 @@ import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
-import { LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
+import { FROXEL_NO_WATER_CEIL, LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
+
+/** Share of a lamp's beam injected into the dry-air froxel volume: 1 in air, smoothly 0 once >= 0.35 m under water (#508). */
+export function froxelLampDryShare(depth: number): number {
+  if (!Number.isFinite(depth) || depth <= 0) return 1
+  return Math.max(0, 1 - depth / 0.35)
+}
 
 type N = any // TSL node
 
@@ -347,14 +353,15 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     mesh.setMatrixAt(index, scratch)
     writeCurvePivot(mesh.geometry, index, object.matrixWorld)
     mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))
-    // The same lamp for the froxel volume: where it is, where its beam points, how far and how wide.
-    // Not the cone's own fade for a camera inside it: the volume has no shell to hide.
-    // The cone's base is at z = -1 (coneGeometry), so the beam runs against the matrix's third column.
-    const light = brightness * boost.gain, il = -1 / length
-    // Its reach is the beam's own, not the cone's length: the cone is cut where it meets the road so its
-    // shell does not pass through the ground, but light in the air is hidden by whatever stands in front of
-    // it, pixel by pixel, when the volume is looked up. And a real beam carries well past the simulated one.
-    addFroxelLamp(pe[12], pe[13], pe[14], se[8] * il, se[9] * il, se[10] * il, pose.reach * boost.reach * LAMP_REACH_SCALE, slope, colour.r * light, colour.g * light, colour.b * light)
+    // The same lamp for the dry-air froxel volume: submerged lamps never receive the underwater
+    // scatter boost in air and taper cleanly to zero once beneath the water surface (#508).
+    const dryShare = froxelLampDryShare(depth)
+    if (dryShare > 0) {
+      const light = brightness * dryShare, il = -1 / length
+      const drySlope = Math.tan(Math.min(MAX_SPREAD, pose.spread))
+      const waterY = depth > 0 ? pe[13] + depth : FROXEL_NO_WATER_CEIL
+      addFroxelLamp(pe[12], pe[13], pe[14], se[8] * il, se[9] * il, se[10] * il, pose.reach * LAMP_REACH_SCALE, drySlope, colour.r * light, colour.g * light, colour.b * light, waterY)
+    }
   }
   return index
 }
@@ -368,17 +375,20 @@ export function writeVehicleFroxelLamps(object: T.Object3D, points: readonly T.O
   for (let i = 0, k = 0; i < points.length; i += 2, k++) {
     const pe = points[i].matrixWorld.elements
     const depth = depths?.[k] ?? lampDepth(pe[13])
-    const pitch = -lampPitch(pose, lampRangeScale(depth))
+    // Submerged vehicles must never inject underwater-boosted beams into the dry-air froxel volume (#508).
+    const dryShare = froxelLampDryShare(depth)
+    if (!(dryShare > 0)) continue
+    const pitch = -lampPitch(pose, 1)
     if (pitch !== cachedPitch) { cachedPitch = pitch; cachedPitchCos = Math.cos(pitch); cachedPitchSin = Math.sin(pitch) }
     const cp = cachedPitchCos, sp = cachedPitchSin
-    const boost = underwaterBeam(depth)
-    const spreadAngle = Math.min(MAX_SPREAD, pose.spread * boost.spread)
+    const spreadAngle = Math.min(MAX_SPREAD, pose.spread)
     if (spreadAngle !== cachedSpreadAngle) { cachedSpreadAngle = spreadAngle; cachedSpreadTan = Math.tan(spreadAngle) }
     const dx = pe[4] * sp - pe[8] * cp
     const dy = pe[5] * sp - pe[9] * cp
     const dz = pe[6] * sp - pe[10] * cp
-    const light = brightness * boost.gain
-    addFroxelLamp(pe[12], pe[13], pe[14], dx, dy, dz, pose.reach * boost.reach * LAMP_REACH_SCALE, cachedSpreadTan, colour.r * light, colour.g * light, colour.b * light)
+    const light = brightness * dryShare
+    const waterY = depth > 0 ? pe[13] + depth : FROXEL_NO_WATER_CEIL
+    addFroxelLamp(pe[12], pe[13], pe[14], dx, dy, dz, pose.reach * LAMP_REACH_SCALE, cachedSpreadTan, colour.r * light, colour.g * light, colour.b * light, waterY)
   }
 }
 

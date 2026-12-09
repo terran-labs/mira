@@ -28,7 +28,7 @@
  *
  * Costs nothing with no banks out: one uniform test per sky pixel.
  */
-import { Fn, If, exp, float, max, renderGroup, uniform, vec2 } from 'three/tsl'
+import { Fn, If, exp, float, max, renderGroup, sqrt, uniform, vec2 } from 'three/tsl'
 import { weatherUnifiedFog } from '../../../shared/previewParams'
 import type { FogLayers } from './fog'
 import { FOG_BANK_TAU_MAX } from './fogMap'
@@ -106,7 +106,10 @@ export function skyBankFactor(layers: FogLayers | null | undefined, camPos: N, d
     const weights = bank.input.weights
     If(unifiedFogOn.greaterThan(0.5).and(bank.input.detail.greaterThan(0.5)).and(weights.x.add(weights.y).greaterThan(0)), () => {
       const end = vec2(camPos.x, camPos.z).add(vec2(dir.x, dir.z).mul(OPEN_BANK_REACH))
-      const tau = bank.depth({ cam: camPos, pXZ: end, y: camPos.y.add(max(dir.y, 0).mul(OPEN_BANK_REACH)), L: float(OPEN_BANK_REACH) }).toVar()
+      // Smooth C-infinity elevation knee instead of a sharp max(dir.y, 0) corner at eye level (#496),
+      // preventing a curved horizontal Mach-band fog cutoff across misty open sky.
+      const smoothUp = dir.y.add(sqrt(dir.y.mul(dir.y).add(0.12 * 0.12))).mul(0.5)
+      const tau = bank.depth({ cam: camPos, pXZ: end, y: camPos.y.add(smoothUp.mul(OPEN_BANK_REACH)), L: float(OPEN_BANK_REACH) }).toVar()
       If(tau.greaterThan(0.0001), () => { out.assign(float(1).sub(exp(tau.negate()))) })
     })
     return out

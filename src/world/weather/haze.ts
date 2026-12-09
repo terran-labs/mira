@@ -53,7 +53,7 @@ export interface HazeColourInputs {
  * view is used as it is, not normalised: a view looking down at the ground near the camera
  * points nowhere near the sun and takes the neutral side colour.
  */
-export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
+export function hazeDirectionalColour(view: N, u: HazeColourInputs, horizonY?: N): N {
   const evalHorizon = (viewV: N) => {
     const out = (u.side as N).toVar() as N
     const c = vec2(viewV.x, viewV.z).dot(u.sunXZ).toVar() as N
@@ -77,15 +77,16 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs): N {
   return Fn(() => {
     const viewV = vec3(view).toVar() as N
     if (!u.mid) return evalHorizon(viewV)
+    const elev = (horizonY ?? viewV.y).toVar() as N
     const res = vec3(0).toVar() as N
-    // Above view.y >= 0.35 the horizon-to-mid ramp is 1, so skip directional dot and pow().
-    If(viewV.y.greaterThanEqual(0.35), () => {
+    // Above elev >= 0.35 the horizon-to-mid ramp is 1, so skip directional dot and pow().
+    If(elev.greaterThanEqual(0.35), () => {
       res.assign(u.mid)
     }).Else(() => {
       const horizon = evalHorizon(viewV)
-      // All downward-looking terrain/ocean/road/vehicle pixels have viewV.y <= 0.03: skip smoothstep and vec3 mix.
-      If(viewV.y.greaterThan(0.03), () => {
-        res.assign(mix(horizon, u.mid, smoothstep(0.03, 0.35, viewV.y)))
+      // All downward-looking terrain/ocean/road/vehicle pixels have elev <= 0.03: skip smoothstep and vec3 mix.
+      If(elev.greaterThan(0.03), () => {
+        res.assign(mix(horizon, u.mid, smoothstep(0.03, 0.35, elev)))
       }).Else(() => {
         res.assign(horizon)
       })
@@ -134,9 +135,11 @@ export const SKY_HAZE_REACH = 20000
 
 // Approximate the integral of exp(-(s*y + s*s/(2R))/H). The denominator
 // matches the Gaussian tangent column and the plane-parallel zenith column.
-export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
+export function skyHazeDepth(dir: N, u: SkyHazeInputs, horizonY?: N): N {
   return Fn(() => {
-    const y = max(dir.y, 0).toVar()
+    // Anchor sky haze to the curved planet's dipped horizon (skyY) when provided (#496) so no
+    // horizontal dir.y = 0 shelf floats across the sky at altitude.
+    const y = max(horizonY ?? dir.y, 0).toVar()
     const y2 = y.mul(y).toVar()
     const column = (height: N, density: N, camDensity?: N, curvedK?: N) => Fn(() => {
       const out = float(0).toVar()
@@ -165,7 +168,9 @@ export function skyHazeDepth(dir: N, u: SkyHazeInputs): N {
       .add(column(u.aerialHeight, u.aerialDensity, u.camAerialDensity, u.aerialCurvedK)).toVar()
     if (u.uniformDensity) {
       If(u.uniformDensity.greaterThan(1e-7), () => {
-        const fogSpan = min(float(2800), float(420).div(max(y, 0.08).add(0.04)))
+        // Smooth C-infinity floor instead of hard max(y, 0.08) kink (#496).
+        const smoothY = sqrt(y2.add(0.08 * 0.08))
+        const fogSpan = min(float(2800), float(420).div(smoothY.add(0.04)))
         const uni = fogSpan.mul(u.uniformDensity).toVar()
         total.addAssign(uni.mul(uni))
       })

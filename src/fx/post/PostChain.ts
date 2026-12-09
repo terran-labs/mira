@@ -80,7 +80,7 @@ import { rayGlowShare } from '../../world/sky/skyMath'
 import { sunOpticsLive } from '../../world/sky/sunOptics'
 import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
-import { seaShieldOpen } from '../../world/water/seaShield'
+import { seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { FroxelFogNode } from './froxelFog'
@@ -1931,8 +1931,8 @@ export class PostChain {
           // skyOpen == false, saving ~2.5M full-res depth loads/frame with identical output.
           If(vis.greaterThan(0.0005), () => {
             ctx.ensureRay()
-            openSkyAboveSea.assign(seaShieldOpen(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y))
-            if (tier !== 'base') If(far.lessThan(0.99995).and(openSkyAboveSea.greaterThan(0.5)), () => {
+            openSkyAboveSea.assign(seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y))
+            if (tier !== 'base') If(far.lessThan(0.99995).and(openSkyAboveSea.greaterThan(0.005)), () => {
               edge.assign(0.5)
               const t = u.invScreenSize
               far.assign(max(
@@ -1941,7 +1941,7 @@ export class PostChain {
               ))
             })
           })
-          const skyOpen = far.greaterThanEqual(0.99995).and(openSkyAboveSea.greaterThan(0.5)).toVar()
+          const skyOpen = far.greaterThanEqual(0.99995).and(openSkyAboveSea.greaterThan(0.005)).toVar()
           If(cloudNeed.or(skyOpen), () => {
             ctx.ensureRay()
             const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.toVar()
@@ -1949,7 +1949,7 @@ export class PostChain {
               cloud.assign(vec4(mix(cloud.rgb, skyBanks.bankColor.mul(cloud.a), share), cloud.a))
             })
             If(skyOpen, () => {
-              bankShare.assign(share.mul(edge).mul(vis))
+              bankShare.assign(share.mul(edge).mul(vis).mul(openSkyAboveSea))
             })
           })
         })
@@ -1984,7 +1984,8 @@ export class PostChain {
           If(vis.greaterThan(0.0005), () => {
             const p = ctx.p
             ctx.ensureRay()
-            If(seaShieldOpen(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).greaterThan(0.5), () => {
+            const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
+            If(openSkyAboveSea.greaterThan(0.005), () => {
               const far = ctx.d0.toVar()
               const edge = float(1).toVar()
               if (tier !== 'base') If(far.lessThan(0.99995), () => {
@@ -1996,7 +1997,7 @@ export class PostChain {
                 ))
               })
               If(far.greaterThanEqual(0.99995), () => {
-                const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(edge).mul(vis).toVar()
+                const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(edge).mul(vis).mul(openSkyAboveSea).toVar()
                 If(share.greaterThan(0.0005), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
               })
             })

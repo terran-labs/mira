@@ -814,8 +814,9 @@ export class Volcanics implements System {
   private syncDrawnSea(level: number): void {
     const cam = this.camera?.position
     const opts = this.drawnSeaOpts
-    // The full-screen passes cannot see the sea in the depth buffer (water/seaShield.ts).
-    setSeaShield(this.clip ? level : null)
+    // The full-screen passes cannot see transparent water in the depth buffer (water/seaShield.ts);
+    // opaque lava seas write real depth and must never activate the water sea shield (#496).
+    setSeaShield(this.clip && !this.seaIsLava ? level : null)
     if (cam && this.clip && !this.seaIsLava) {
       const field = liquidWaves(SEA_BODY)
       let nearBand = false

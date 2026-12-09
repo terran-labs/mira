@@ -166,7 +166,8 @@ export class CloudTemporal extends Node {
     this.current.build(builder)
     this.depth.build(builder)
     const p = uv()
-    const view: N = getViewPosition(p, this.depth.sample(p).level(0).r, this.camera.projInv)
+    const centerRawD = this.depth.sample(p).level(0).r.toVar()
+    const view: N = getViewPosition(p, centerRawD, this.camera.projInv)
     this.material.depthNode = clamp(view.z.negate().mul(invDepthRange), 0, 1)
     this.material.fragmentNode = Fn(() => {
       const now = this.current.sample(p).level(0).toVar()
@@ -201,24 +202,41 @@ export class CloudTemporal extends Node {
           })
           const previous = this.historyDepth.sample(prevUv).level(0).r.mul(depthRange)
           If(compatibleCloudDepth(previous, expected), () => {
+            const centerSky = centerRawD.greaterThanEqual(0.99995).toVar()
+            const centerLin = clamp(viewPos.z.negate(), 0, depthRange).toVar()
+            const slopeTol = max(4, centerLin.mul(0.15)).toVar()
             const step = this.invSize.toVar()
             const uLo = p.x.sub(step.x).toVar(), uHi = p.x.add(step.x).toVar()
             const vLo = p.y.sub(step.y).toVar(), vHi = p.y.add(step.y).toVar()
             const xs = [uLo, p.x, uHi] as const
             const ys = [vLo, p.y, vHi] as const
-            const sum = now.toVar(), squares = now.mul(now).toVar()
+            const sum = now.toVar(), squares = now.mul(now).toVar(), count = float(1).toVar()
+            // Depth-gate the 3x3 neighborhood: strictly reject sky vs terrain across silhouettes so
+            // open-sky cloud texels never bleed onto mountains, while permitting continuous terrain
+            // slopes (within 15% / 4 m) to keep smooth temporal accumulation (#509).
             for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) {
               if (x === 1 && y === 1) continue
-              const tap = this.current.sample(vec2(xs[x], ys[y])).level(0).toVar()
-              sum.addAssign(tap)
-              squares.addAssign(tap.mul(tap))
+              const tapUv = vec2(xs[x], ys[y])
+              const tapD = this.depth.sample(tapUv).level(0).r.toVar()
+              const tapSky = tapD.greaterThanEqual(0.99995).toVar()
+              const accept = centerSky.and(tapSky).toVar()
+              If(centerSky.not().and(tapSky.not()), () => {
+                const tapLin = clamp(getViewPosition(tapUv, tapD, this.camera.projInv).z.negate(), 0, depthRange)
+                accept.assign(abs(tapLin.sub(centerLin)).lessThan(slopeTol))
+              })
+              If(accept, () => {
+                const tap = this.current.sample(tapUv).level(0).toVar()
+                sum.addAssign(tap)
+                squares.addAssign(tap.mul(tap))
+                count.addAssign(1)
+              })
             }
-            // When the 3x3 neighborhood is completely empty (~75-80% of screen: foreground terrain and
-            // clear sky), mean == 0 and sigma == 0 so clipCloudHistory clamps history to 0: skip
-            // history.sample(), vec4 sqrt(), clamp(), and mix().
+            // When the depth-compatible neighborhood is completely empty (~75-80% of screen: foreground
+            // terrain and clear sky), mean == 0 and sigma == 0 so clipCloudHistory clamps history to 0.
             If(max(sum.a, max(sum.r, max(sum.g, sum.b))).greaterThan(0.0001), () => {
-              const mean = sum.mul(1 / 9).toVar()
-              const history = clipCloudHistory(this.history.sample(prevUv).level(0), mean, squares.mul(1 / 9))
+              const invCount = float(1).div(count).toVar()
+              const mean = sum.mul(invCount).toVar()
+              const history = clipCloudHistory(this.history.sample(prevUv).level(0), mean, squares.mul(invCount))
               result.assign(mix(mix(now, mean, near.mul(CLOUD_NEAR_SMOOTH)), history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
             })
           })

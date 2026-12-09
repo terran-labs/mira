@@ -47,8 +47,8 @@ export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
   archipelago: { ...haze(0.0024, 26, [0.8, 0.9, 0.95], 0.25), ...banks(0.2, 30, 1, 0.5), ...air() },
   /** Pale winter crystal haze; sea smoke over the frozen sea. */
   ice: { ...haze(0.0015, 42, [0.78, 0.9, 1], 0.45), ...banks(0.44, 20, 1, 1), ...air() },
-  /** Dark smoke over black glass. */
-  obsidian: { ...haze(0.00155, 45, [0.45, 0.4, 0.52], 0.4), ...banks(0.17, 25, 0.6, 0.8), ...air() },
+  /** Dark smoke over black glass: restrained lavender haze & Rayleigh so distant peaks match the dark violet sky (#496). */
+  obsidian: { ...haze(0.00095, 36, [0.34, 0.30, 0.42], 0.35), ...banks(0.13, 22, 0.6, 0.8), ...air(0.22, 0.65) },
   /** Ochre dust. */
   badlands: { ...haze(0.002, 45, [1, 0.7, 0.45], 0.45), ...banks(0.15, 20, 0.5, 0.8), ...air() },
   /** The Mire's warm green mist, thick and low over the water, there all day. */

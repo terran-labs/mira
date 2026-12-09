@@ -111,8 +111,10 @@ export function froxelBlend(u: number, v: number, s: number, change: number): nu
   return FROXEL_BLEND + (1 - FROXEL_BLEND) * c * c
 }
 
-/** A lamp, as the volume is lit by it: where it is, where it points, how far and how wide, and its light. */
-export interface FroxelLamp { x: number; y: number; z: number; dx: number; dy: number; dz: number; reach: number; slope: number; r: number; g: number; b: number }
+/** Sentinel water ceiling for dry-air lamps (no water-surface clip). */
+export const FROXEL_NO_WATER_CEIL = 1e6
+/** A lamp, as the volume is lit by it: where it is, where it points, how far and how wide, its light, and optional water ceiling. */
+export interface FroxelLamp { x: number; y: number; z: number; dx: number; dy: number; dz: number; reach: number; slope: number; r: number; g: number; b: number; waterY?: number }
 
 /**
  * The share of a lamp's light at a place (px, py, pz): 1 on the beam's axis at the lamp,
@@ -130,7 +132,13 @@ export function lampShare(lamp: FroxelLamp, px: number, py: number, pz: number):
   const t = along / lamp.reach, down = (1 - t) * (1 - t)
   // The light spreads over the beam's widening disc: the square of the root over the radius.
   const spread = (LAMP_ROOT * LAMP_ROOT) / (radius * radius)
-  const share = across * across * down * Math.min(1, spread * LAMP_SPREAD_KEEP + (1 - LAMP_SPREAD_KEEP))
+  let underCeil = 1
+  if (lamp.waterY !== undefined && Number.isFinite(lamp.waterY) && lamp.waterY < FROXEL_NO_WATER_CEIL * 0.5) {
+    const u = Math.min(1, Math.max(0, (lamp.waterY - py) / 0.35))
+    underCeil = u * u * (3 - 2 * u)
+    if (!(underCeil > 0)) return 0
+  }
+  const share = across * across * down * Math.min(1, spread * LAMP_SPREAD_KEEP + (1 - LAMP_SPREAD_KEEP)) * underCeil
   return Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0
 }
 /** Metres of width a beam has at its lamp. */

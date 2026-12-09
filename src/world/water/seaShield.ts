@@ -16,7 +16,7 @@
  * Off (every ray open) with no water sea, with the sea frozen out of the frame, and with the
  * camera at or under the surface, where the lens passes have their own rules.
  */
-import { float, Fn, If, renderGroup, sqrt, uniform } from 'three/tsl'
+import { float, Fn, If, renderGroup, smoothstep, sqrt, uniform } from 'three/tsl'
 import { curveFactor } from '../curve'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -85,3 +85,23 @@ export const seaShieldDistanceNode = (camY: N, dirY: N): N => distanceFn(camY, d
 
 /** 1 where a ray from the camera reaches the sky, 0 where the sea is in the way. */
 export const seaShieldOpen = (camY: N, dirY: N): N => (distanceFn(camY, dirY) as N).greaterThanEqual(SEA_SHIELD_NONE * 0.5).select(float(1), float(0))
+
+/**
+ * Smoothly feathered sky-open weight across the curved water sea's tangent limb (#496), preventing
+ * a 1-pixel binary arc across open sky fog banks at altitude while still shielding water below.
+ */
+const openSoftFn = Fn(([camY, dirY]: [N, N]) => {
+  const out = float(1).toVar()
+  const h = camY.sub(levelU).toVar()
+  If(onU.greaterThan(0.5).and(h.greaterThan(LEAST_HEIGHT)), () => {
+    const limbDirY = float(0).toVar()
+    If(invRU.greaterThan(0), () => {
+      const ro = float(1).div(invRU).add(levelU).toVar()
+      limbDirY.assign(sqrt(h.mul(ro.mul(2).add(h))).div(ro.add(h)).negate())
+    })
+    out.assign(smoothstep(limbDirY.sub(0.008), limbDirY.add(0.012), dirY))
+  })
+  return out
+})
+
+export const seaShieldOpenSoft = (camY: N, dirY: N): N => openSoftFn(camY, dirY)
