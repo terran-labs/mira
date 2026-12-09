@@ -66,6 +66,7 @@ const FEATURE_PHRASES: Record<string, [string, string]> = {
   vent: ['the lava vent', 'the hot spring'], peak: ['the peak', 'the peak'], summit: ['the summit', 'the summit'],
   shore: ['the lava shore', 'the shore'], 'road-end': ['the end of the road', 'the end of the road'],
   'road-mid': ['the road', 'the road'], spawn: ['the landing pad', 'the landing pad'],
+  cavern: ['the secret cavern', 'the secret cavern'],
 }
 const SAMPLE = 0.5
 const THINK = 1
@@ -115,6 +116,8 @@ export class HostBanter implements System {
   /** Hovercraft bots breaching together (play/HoverPodBreach.ts, issue 455). */
   podBreach: HoverPodBreach | null = null
   readonly structures = new StructurePlay()
+  /** Periodic cavern hangout director owned by StructurePlay (#516). */
+  get cavernHangout() { return this.structures.cavernHangout }
   private sampleTime = 0
   private thinkTime = 0
   private readonly tracks = new Map<number, Track>()

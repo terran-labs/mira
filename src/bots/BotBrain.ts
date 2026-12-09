@@ -20,7 +20,7 @@ import { gameGear, intercept as interceptSkill, ramming, skill } from './skills'
 import { interceptPoint, pincerOffset } from './tactics'
 import { nearestImage, wrapCoord } from '../../shared/wrap'
 export type BotTerrain = Terrain & RoadTerrain & {
-  data?: Partial<Pick<TerrainData, 'monument' | 'architectures'>>
+  data?: Partial<Pick<TerrainData, 'monument' | 'architectures' | 'caverns'>>
   liquidHeightAt?(x: number, z: number): number | null | undefined
 }
 const clamp = (x: number, max = 1) => Math.max(-max, Math.min(max, x))

@@ -38,6 +38,7 @@ export interface Place extends NavPoint { kind: string; name?: string }
 const SIGHTS: Record<string, string> = {
   peak: 'climbing to a lookout', vent: 'going to see the fire', shore: 'heading for the shore',
   spawn: 'dropping by a landing pad', 'road-end': 'seeing where the road ends',
+  cavern: 'exploring a hidden cavern',
 }
 
 export interface MindOptions {
