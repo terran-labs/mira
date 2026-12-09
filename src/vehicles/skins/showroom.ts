@@ -734,7 +734,11 @@ const bumpNormal = Fn(([height, base]: [N, N]) => {
 /** Three decorrelated values in 0 to 1 for a lattice cell. */
 const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), dot(c, vec3(269.5, 183.3, 246.1)), dot(c, vec3(113.5, 271.9, 124.6)))).mul(43758.5453)), { c: 'vec3', return: 'vec3' })
 
-const MERGED_PALETTE_SLOTS = 12
+/**
+ * Sixteen, as the plain palette (palette.ts): Omega's body has fourteen surfaces, and with twelve
+ * it built a showroom graph of its own (per-surface uniforms and varyings, about 59 KB of WGSL).
+ */
+const MERGED_PALETTE_SLOTS = PALETTE_SLOTS
 /** Materials with `userData.noScales === true` (e.g. Cyber & Omega) skip the hexagonal scale pattern while sharing the flat showroom shader pool. */
 function scaleCellOf(s: Standard, role: SurfaceRole): number {
   return s.userData.noScales === true ? 0 : LOOK[role].cell
@@ -826,12 +830,13 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   let roughness: N
   if (merged && canUseMergedPalette(sources, roles, accent)) {
-    // Fixed 12-slot mat4 palette: every merged vehicle body/strut/shock mesh shares one shader
+    // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh shares one shader
     // and one WebGPU pipeline per (tier, physical, hasScale) instead of one per surface layout.
-    const crMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
-    const emMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
-    const ctMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
-    const scMats = [new T.Matrix4(), new T.Matrix4(), new T.Matrix4()]
+    const MATS = MERGED_PALETTE_SLOTS / 4
+    const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
+    const emMats = Array.from({ length: MATS }, () => new T.Matrix4())
+    const ctMats = Array.from({ length: MATS }, () => new T.Matrix4())
+    const scMats = Array.from({ length: MATS }, () => new T.Matrix4())
     const fill = (object: T.Object3D | null | undefined) => {
       const list = (object ? paintFor(object)?.sources : undefined) ?? sources
       const meta = surfaceMetaFor(list, object?.name || meshName)
@@ -857,21 +862,12 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         sce[o] = 0; sce[o + 1] = 0; sce[o + 2] = 0; sce[o + 3] = 0
       }
     }
-    const cr0 = uniform(crMats[0]).onObjectUpdate(({ object }) => { fill(object); return crMats[0] })
-    const cr1 = uniform(crMats[1]).onObjectUpdate(() => crMats[1])
-    const cr2 = uniform(crMats[2]).onObjectUpdate(() => crMats[2])
-    const em0 = uniform(emMats[0]).onObjectUpdate(({ object }) => { fill(object); return emMats[0] })
-    const em1 = uniform(emMats[1]).onObjectUpdate(() => emMats[1])
-    const em2 = uniform(emMats[2]).onObjectUpdate(() => emMats[2])
-    const ct0 = uniform(ctMats[0]).onObjectUpdate(() => ctMats[0])
-    const ct1 = uniform(ctMats[1]).onObjectUpdate(() => ctMats[1])
-    const ct2 = uniform(ctMats[2]).onObjectUpdate(() => ctMats[2])
-    const w0 = vec4(id!.equal(0).select(1, 0), id!.equal(1).select(1, 0), id!.equal(2).select(1, 0), id!.equal(3).select(1, 0)).toVar()
-    const w1 = vec4(id!.equal(4).select(1, 0), id!.equal(5).select(1, 0), id!.equal(6).select(1, 0), id!.equal(7).select(1, 0)).toVar()
-    const w2 = vec4(id!.equal(8).select(1, 0), id!.equal(9).select(1, 0), id!.equal(10).select(1, 0), id!.equal(11).select(1, 0)).toVar()
-    const cr = cr0.mul(w0).add(cr1.mul(w1)).add(cr2.mul(w2)).toVar()
-    const em = em0.mul(w0).add(em1.mul(w1)).add(em2.mul(w2)).toVar()
-    const ct = ct0.mul(w0).add(ct1.mul(w1)).add(ct2.mul(w2)).toVar()
+    // The first colour and the first emission matrix fill every set for the object being drawn.
+    const crU = crMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object }) => { fill(object); return mat } : () => mat))
+    const emU = emMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object }) => { fill(object); return mat } : () => mat))
+    const ctU = ctMats.map(mat => uniform(mat).onObjectUpdate(() => mat))
+    const w = paletteWeights(id!)
+    const cr = paletteSum(crU, w), em = paletteSum(emU, w), ct = paletteSum(ctU, w)
     color = cr.xyz
     flake = ct.z
     flip = flake
@@ -881,10 +877,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     coat = ct.x
     coatRoughness = ct.y
     if (hasScale) {
-      const sc0 = uniform(scMats[0]).onObjectUpdate(() => scMats[0])
-      const sc1 = uniform(scMats[1]).onObjectUpdate(() => scMats[1])
-      const sc2 = uniform(scMats[2]).onObjectUpdate(() => scMats[2])
-      const sc: N = sc0.mul(w0).add(sc1.mul(w1)).add(sc2.mul(w2)).toVar()
+      const sc: N = paletteSum(scMats.map(mat => uniform(mat).onObjectUpdate(() => mat)), w)
       const { size, invSize, depth } = paintControls()
       const cellV: N = sc.x, invCellV: N = sc.y, reliefV: N = sc.z, leanV: N = sc.w
       const spanV: N = size.mul(cellV), invSpanV: N = invSize.mul(invCellV)
@@ -1377,7 +1370,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     }
     const m = sources[0]
     return [
-      tier, 'merged12', tier >= 2 && hasCoat ? 'p' : 's', hasScale ? 'sc' : 'flat',
+      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's', hasScale ? 'sc' : 'flat',
       tier === 3 && roles.some(role => role === 'paint' || role === 'accent') ? 'fl' : '',
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
