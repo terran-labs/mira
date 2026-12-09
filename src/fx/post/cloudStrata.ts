@@ -254,12 +254,21 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
   return target
 }
 
+export interface CloudSharedView {
+  readonly dist: N
+  readonly invDist: N
+  readonly ray: N
+  ensureView(): void
+  ensureRay(): void
+}
+
 export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
   options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean },
   inlineDeck?: N,
+  sharedView?: CloudSharedView,
 ): N {
   const marchSteps = options.steps
   // Uniform step count and temporal jitter selector let full and shed cloud passes share one
@@ -937,9 +946,113 @@ export function cloudVolumeStrata(
   // behind it. Each stands for the stretch up to half way to its neighbours (issue 433).
   const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.25, 0.575], [0.9, 0.975], [2.2, 1.45]] : [[0.6, 1.2], [2.1, 1.8]]
 
-  const volume = Fn(() => {
+  const buildVolume = () => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(planetCover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
+      if (inlineDeck) {
+        If(inlineDeck.a.greaterThan(0), () => { out.assign(inlineDeck) })
+        const hasHigh = midAmount.greaterThan(0.001).or(cirrusAmount.greaterThan(0.001))
+        const minHighAlt = min(midAltitude, cirrusAltitude).toVar()
+        // Camera below both shells and low deck already opaque (transmission <= 0.02): neither
+        // shell can appear in front or behind, so skip depth/view/ray/sphere/haze work completely.
+        const deckOpaqueBelow = inlineDeck.a.greaterThanEqual(0.98).and(origin.y.lessThanEqual(minHighAlt))
+        If(hasHigh.and(deckOpaqueBelow.not()), () => {
+          let viewLen: N
+          let fallbackDir: N = null
+          if (sharedView) {
+            sharedView.ensureView()
+            viewLen = sharedView.dist
+          } else {
+            const p = uv()
+            const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
+            const viewLenSq = dot(view, view).max(1e-10).toVar()
+            const invViewLen = inverseSqrt(viewLenSq).toVar()
+            viewLen = viewLenSq.mul(invViewLen)
+            fallbackDir = view.mul(invViewLen).toVar()
+          }
+          const stop0 = min(viewLen, 10000).toVar()
+          // Exact triangle-inequality upper bound: along any flat or curved ray of length stop <= stop0,
+          // altitude <= origin.y + stop0. Foreground terrain/ocean/vehicles (~65-75% of screen) skip
+          // camWorld*vec4, planet sphereHitsFrom, both shellHitFrom calls, and skyHazeDepth.
+          If(origin.y.add(stop0).greaterThan(minHighAlt), () => {
+            let direction: N
+            if (sharedView) {
+              sharedView.ensureRay()
+              direction = sharedView.ray
+            } else {
+              direction = camera.camWorld.mul(vec4(fallbackDir, 0)).xyz.toVar()
+            }
+            const stop = stop0.toVar()
+            const relSq = float(1).toVar(), b = float(0).toVar()
+            If(invR.greaterThan(0), () => {
+              const relY = origin.y.add(radius).toVar()
+              const rSq = relY.mul(relY).toVar()
+              const bVal = relY.mul(direction.y).toVar()
+              relSq.assign(rSq); b.assign(bVal)
+              If(direction.y.lessThan(0), () => {
+                const planet = sphereHitsFrom(bVal, rSq, radius).toVar()
+                If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { stop.assign(min(stop0, planet.x)) })
+              })
+            })
+            const maxReachY = origin.y.add(stop).toVar()
+            const midSeen = float(0).toVar(), cirrusSeen = float(0).toVar()
+            const tMid = float(-1).toVar()
+            If(midAmount.greaterThan(0.001).and(maxReachY.greaterThan(midAltitude)), () => {
+              tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
+              midSeen.assign(hermite(tMid, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
+            })
+            const tCirrus = float(-1).toVar()
+            If(cirrusAmount.greaterThan(0.001).and(maxReachY.greaterThan(cirrusAltitude)), () => {
+              tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
+              cirrusSeen.assign(hermite(tCirrus, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
+            })
+            const midHits = tMid.greaterThan(0).and(tMid.lessThan(stop)).toVar()
+            const cirrusHits = tCirrus.greaterThan(0).and(tCirrus.lessThan(stop)).toVar()
+            // Only compute sky haze and composite stages when at least one thin shell intersects the ray.
+            If(midHits.or(cirrusHits), () => {
+              const air = source.clouds.haze
+              const band = invHermite(direction.y, SKY_HAZE_TOP * 0.35, 1 / (SKY_HAZE_TOP * 0.65)).toVar()
+              const hasHaze = air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)
+              const hazeColour = vec3(horizon).toVar()
+              const farHaze = float(0).toVar()
+              if (air) {
+                If(hasHaze, () => {
+                  const col = skyHazeDepth(direction, air).mul(air.strength).toVar()
+                  hazeColour.assign(hazeTinted(hazeDirectionalColour(direction, air), air.tint, air.tintAmount, air.tintNorm))
+                  farHaze.assign(skyHazeAmount(col, float(1)).mul(band))
+                })
+              }
+              const transmission = float(1).toVar(), radiance = vec3(0).toVar()
+              const behind = (layer: N) => {
+                const l = layer.toVar()
+                radiance.addAssign(l.rgb.mul(transmission))
+                transmission.mulAssign(float(1).sub(l.a))
+              }
+              Loop(3, ({ i: stage }) => {
+                If(stage.equal(1), () => {
+                  behind(inlineDeck)
+                }).Else(() => {
+                  const isFront = stage.equal(0).toVar()
+                  If(isFront.or(transmission.greaterThan(0.02)), () => {
+                    Loop(2, ({ i: si }) => {
+                      const wantMid = isFront.and(si.equal(1)).or(isFront.not().and(si.equal(0)))
+                      If(wantMid, () => {
+                        const side = isFront.and(origin.y.greaterThan(midAltitude)).or(isFront.not().and(origin.y.lessThanEqual(midAltitude)))
+                        If(midHits.and(side), () => { behind(midLayer(direction, tMid, midSeen, relSq, b, hazeColour, farHaze)) })
+                      }).Else(() => {
+                        const side = isFront.and(origin.y.greaterThan(cirrusAltitude)).or(isFront.not().and(origin.y.lessThanEqual(cirrusAltitude)))
+                        If(cirrusHits.and(side), () => { behind(cirrusLayer(direction, tCirrus, cirrusSeen, relSq, b, hazeColour, farHaze)) })
+                      })
+                    })
+                  })
+                })
+              })
+              out.assign(vec4(radiance, float(1).sub(transmission)))
+            })
+          })
+        })
+        return
+      }
       const p = uv()
       const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-10).toVar()
@@ -1243,9 +1356,9 @@ export function cloudVolumeStrata(
       })
     })
     return out
-  })
-  if (inlineDeck) return volume()
-  const target = rtt(volume(), null, null, { depthBuffer: false }).setResolutionScale(options.scale)
+  }
+  if (inlineDeck) return sharedView ? buildVolume() : Fn(buildVolume)()
+  const target = rtt(Fn(buildVolume)(), null, null, { depthBuffer: false }).setResolutionScale(options.scale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target
 }
