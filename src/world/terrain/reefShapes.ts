@@ -112,14 +112,30 @@ export interface SolidMesh {
   top: number
 }
 
+/** A builder's vertex buffers, `cap` vertices each. */
+interface Scratch { cap: number; pos: Float32Array; nor: Float32Array; col: Float32Array; surf: Float32Array; bio: Float32Array }
+/**
+ * Vertex buffers a finished builder gave back, for the next one. A world builds dozens of shapes
+ * in a row, each of thousands of vertices: every builder started at 1024 and doubled its five
+ * buffers several times, and `build` copies out what was written anyway. Only what `vert` has
+ * written (every value of every vertex it writes) is ever read, so a reused buffer's old
+ * contents are never seen. A stack, so a builder made while another is open takes its own.
+ */
+const scratch: Scratch[] = []
+const freshScratch = (cap: number): Scratch => ({
+  cap, pos: new Float32Array(cap * 3), nor: new Float32Array(cap * 3), col: new Float32Array(cap * 3),
+  surf: new Float32Array(cap * 2), bio: new Float32Array(cap * 4),
+})
+
 export class SolidBuilder {
-  private cap = 1024
+  private readonly buffers = scratch.pop() ?? freshScratch(1024)
+  private cap = this.buffers.cap
   private vCount = 0
-  private pos = new Float32Array(1024 * 3)
-  private nor = new Float32Array(1024 * 3)
-  private col = new Float32Array(1024 * 3)
-  private surf = new Float32Array(1024 * 2)
-  private bio = new Float32Array(1024 * 4)
+  private pos = this.buffers.pos
+  private nor = this.buffers.nor
+  private col = this.buffers.col
+  private surf = this.buffers.surf
+  private bio = this.buffers.bio
   /** The cap plane of the loft being written, if it has one (`BioCoords.plane`). */
   private plane: BioCoords['plane']
   private readonly parts: number[] = []
@@ -131,7 +147,7 @@ export class SolidBuilder {
   private skinSeg = 1
 
   private grow(minVerts: number): void {
-    let next = this.cap
+    let next = Math.max(this.cap, 1024)
     while (next < minVerts) next *= 2
     const p = new Float32Array(next * 3); p.set(this.pos); this.pos = p
     const n = new Float32Array(next * 3); n.set(this.nor); this.nor = n
@@ -139,6 +155,13 @@ export class SolidBuilder {
     const s = new Float32Array(next * 2); s.set(this.surf); this.surf = s
     const b = new Float32Array(next * 4); b.set(this.bio); this.bio = b
     this.cap = next
+  }
+
+  /** Give the buffers back for the next builder (see `scratch`); this one grows fresh ones if written again. */
+  private release(): void {
+    scratch.push({ cap: this.cap, pos: this.pos, nor: this.nor, col: this.col, surf: this.surf, bio: this.bio })
+    this.cap = 0
+    this.pos = this.nor = this.col = this.surf = this.bio = new Float32Array(0)
   }
 
   /**
@@ -348,7 +371,7 @@ export class SolidBuilder {
 
   build(): SolidMesh {
     const n = this.vCount
-    return {
+    const mesh: SolidMesh = {
       position: this.pos.slice(0, n * 3),
       normal: this.nor.slice(0, n * 3),
       color: this.col.slice(0, n * 3),
@@ -359,6 +382,8 @@ export class SolidBuilder {
       brushStems: this.brushStems,
       top: this.top,
     }
+    if (this.cap > 0) this.release()
+    return mesh
   }
 }
 
