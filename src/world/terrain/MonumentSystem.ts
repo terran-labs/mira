@@ -19,7 +19,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { paletteFor } from "./palettes"
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
-import { MONUMENT_ACCENT_HEX, type MonumentCollider, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
+import { MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
@@ -356,6 +356,54 @@ interface PlacedCollider {
   oz: number
 }
 
+/**
+ * The Rapier description of one shape collider for a placement turned by `yaw` about its
+ * origin, and its offset from that origin in world metres. Pure, so tests place the same
+ * colliders the game does. Shapes depend only on the world's layout, never on a client
+ * setting, so every player in a room meets the same obstacles.
+ */
+export function monumentColliderDesc(
+  spec: MonumentCollider,
+  origin: { x: number; y: number; z: number; scale: number },
+  yaw: number,
+): { desc: RAPIER.ColliderDesc; ox: number; oy: number; oz: number } {
+  const [hx, hy, hz] = spec.h
+  const s = origin.scale
+  let desc: RAPIER.ColliderDesc
+  if (spec.kind === 'mesh' && spec.points && spec.indices) {
+    const pts = new Float32Array(spec.points.length)
+    for (let i = 0; i < pts.length; i++) pts[i] = spec.points[i] * s
+    // Smooths contacts across the triangles' shared edges so wheels do not catch on them.
+    desc = RAPIER.ColliderDesc.trimesh(pts, spec.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+  } else if (spec.kind === 'hull' && spec.points) {
+    const pts = new Float32Array(spec.points.length)
+    for (let i = 0; i < pts.length; i++) pts[i] = spec.points[i] * s
+    // A hull of a real sweep always has volume; a speck stands in should Rapier refuse one.
+    desc = RAPIER.ColliderDesc.convexHull(pts) ?? RAPIER.ColliderDesc.ball(0.01)
+  } else if (spec.kind === 'cyl') {
+    desc = RAPIER.ColliderDesc.cylinder(hy * s, hx * s)
+  } else {
+    desc = RAPIER.ColliderDesc.cuboid(hx * s, hy * s, hz * s)
+  }
+  desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.8)
+  // The yaw about +Y, then the spec's own turn.
+  const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2)
+  const q = spec.q ?? [0, 0, 0, 1]
+  desc.setRotation({
+    x: cy * q[0] + sy * q[2],
+    y: cy * q[1] + sy * q[3],
+    z: cy * q[2] - sy * q[0],
+    w: cy * q[3] - sy * q[1],
+  })
+  const sinY = Math.sin(yaw), cosY = Math.cos(yaw)
+  const lx = spec.p[0] * s, lz = spec.p[2] * s
+  const ox = lx * cosY + lz * sinY
+  const oz = -lx * sinY + lz * cosY
+  const oy = spec.p[1] * s
+  desc.setTranslation(origin.x + ox, origin.y + oy, origin.z + oz)
+  return { desc, ox, oy, oz }
+}
+
 const MOTE_COUNT = 28
 const BOLT_STEP = 100 / MOTE_COUNT
 
@@ -370,6 +418,8 @@ const invHermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, in
 interface ArchEntry {
   placement: ArchitecturePlacement
   mesh: THREE.Mesh
+  /** Its draped paving, bent with the ground rather than with the structure (#484). */
+  paving: THREE.Mesh | null
   height: number
   colliders: PlacedCollider[]
   colTileX: number
@@ -402,6 +452,13 @@ function readVariantQuery(): void {
 export class Monument implements System {
   private readonly group = new THREE.Group()
   private readonly mainGroup = new THREE.Group()
+  /**
+   * The landmark's paving. The stone is bent with the planet as one rigid piece about its
+   * centre (`rigidCurveRoot`), which draws a point d metres out about d^2 / 2R higher than the
+   * ground there: 15 cm at an Alpine dial's rim. Paving lies on the ground, so it is bent per
+   * vertex like the ground and stays where the wheels rest (#484).
+   */
+  private readonly pavingGroup = new THREE.Group()
   private readonly archGroup = new THREE.Group()
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly releaseSolidMaterial: () => void
@@ -432,6 +489,7 @@ export class Monument implements System {
   private readonly ringRadius = uniform(10)
   private readonly fxMaterial: THREE.SpriteNodeMaterial
   private solidMesh: THREE.Mesh | null = null
+  private pavingMesh: THREE.Mesh | null = null
   private fxMesh: THREE.Mesh | null = null
   private placement: MonumentPlacement | null = null
   private colliders: PlacedCollider[] = []
@@ -455,7 +513,9 @@ export class Monument implements System {
     this.mainGroup.name = 'monument-primary'
     this.archGroup.name = 'monument-architectures'
     this.mainGroup.userData.rigidCurveRoot = true
+    this.pavingGroup.name = 'monument-paving'
     this.group.add(this.mainGroup)
+    this.group.add(this.pavingGroup)
     this.group.add(this.archGroup)
     readVariantQuery()
 
@@ -615,7 +675,7 @@ export class Monument implements System {
 
     // The monument moves only to re-seat across the seam (mainGroup, update), and the
     // architecture only per piece: kept out of the per-render matrix walk (staticMatrix.ts).
-    freezeMatrix(this.group); freezeMatrix(this.mainGroup); freezeMatrix(this.archGroup)
+    freezeMatrix(this.group); freezeMatrix(this.mainGroup); freezeMatrix(this.pavingGroup); freezeMatrix(this.archGroup)
     scene.add(this.group)
     this.rebuild()
   }
@@ -665,30 +725,25 @@ export class Monument implements System {
   private buildCollider(
     spec: MonumentCollider,
     origin: { x: number; y: number; z: number; scale: number },
-    sinY: number,
-    cosY: number,
-    yawQ: THREE.Quaternion,
-    qScratch: THREE.Quaternion,
+    yaw: number,
     enabled: boolean,
   ): PlacedCollider {
-    const [hx, hy, hz] = spec.h
-    const desc = (spec.kind === 'cyl'
-      ? RAPIER.ColliderDesc.cylinder(hy * origin.scale, hx * origin.scale)
-      : RAPIER.ColliderDesc.cuboid(hx * origin.scale, hy * origin.scale, hz * origin.scale)
-    )
-      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-      .setFriction(0.8)
-    qScratch.copy(yawQ)
-    if (spec.q) qScratch.multiply(new THREE.Quaternion(spec.q[0], spec.q[1], spec.q[2], spec.q[3]))
-    desc.setRotation({ x: qScratch.x, y: qScratch.y, z: qScratch.z, w: qScratch.w })
-    const lx = spec.p[0] * origin.scale, lz = spec.p[2] * origin.scale
-    const ox = lx * cosY + lz * sinY
-    const oz = -lx * sinY + lz * cosY
-    const oy = spec.p[1] * origin.scale
-    desc.setTranslation(origin.x + ox, origin.y + oy, origin.z + oz)
+    const { desc, ox, oy, oz } = monumentColliderDesc(spec, origin, yaw)
     const collider = this.world.createCollider(desc)
     collider.setEnabled(enabled)
     return { collider, ox, oy, oz }
+  }
+
+  /** A paving mesh for a site, turned with it; placed and shown by `place`. */
+  private buildPaving(paving: ShapeMesh, site: MonumentPlacement | ArchitecturePlacement, yaw: number, name: string): THREE.Mesh {
+    const mesh = new THREE.Mesh(this.buildShapeGeometry(paving, site), this.solidMaterial)
+    mesh.userData.archSolid = this.archSolidState
+    // A slab 16 cm thick casts nothing worth a shadow pass draw; it receives the stone's.
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    mesh.name = name
+    mesh.rotation.y = yaw
+    return mesh
   }
 
   private clear(): void {
@@ -697,6 +752,12 @@ export class Monument implements System {
       this.solidMesh.geometry.dispose()
       retire(this.solidMesh)
       this.solidMesh = null
+    }
+    if (this.pavingMesh) {
+      this.pavingGroup.remove(this.pavingMesh)
+      this.pavingMesh.geometry.dispose()
+      retire(this.pavingMesh)
+      this.pavingMesh = null
     }
     if (this.fxMesh) {
       unregisterAcrossWater(this.fxMesh)
@@ -713,6 +774,11 @@ export class Monument implements System {
       this.archGroup.remove(entry.mesh)
       entry.mesh.geometry.dispose()
       retire(entry.mesh)
+      if (entry.paving) {
+        this.archGroup.remove(entry.paving)
+        entry.paving.geometry.dispose()
+        retire(entry.paving)
+      }
       for (const c of entry.colliders) {
         if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
       }
@@ -750,10 +816,6 @@ export class Monument implements System {
     this.accent.setHex(MONUMENT_ACCENT_HEX[accentKind] ?? 0x48e8d8)
     this.fxColor.value.copy(this.accent)
 
-    const yAxis = new THREE.Vector3(0, 1, 0)
-    const yawQ = new THREE.Quaternion()
-    const q = new THREE.Quaternion()
-
     if (m) {
       this.mainGroup.visible = true
       const yaw = Math.atan2(m.dirX, m.dirZ)
@@ -787,6 +849,12 @@ export class Monument implements System {
       freezeMatrix(mesh)
       this.mainGroup.add(mesh)
       this.solidMesh = mesh
+      if (shape.paving) {
+        const paving = this.buildPaving(shape.paving, m, yaw, 'monument-paving')
+        freezeMatrix(paving)
+        this.pavingGroup.add(paving)
+        this.pavingMesh = paving
+      }
 
       // Subtle resonance motes (28 sprites, 1 draw): rising over a courtyard, or dancing inside a ring.
       const count = MOTE_COUNT
@@ -825,9 +893,8 @@ export class Monument implements System {
       this.mainGroup.add(fxMesh)
       this.fxMesh = fxMesh
 
-      yawQ.setFromAxisAngle(yAxis, yaw)
-      for (const spec of shape.colliders) {
-        this.colliders.push(this.buildCollider(spec, m, sinY, cosY, yawQ, q, true))
+      for (const spec of [...shape.colliders, ...shape.fitted]) {
+        this.colliders.push(this.buildCollider(spec, m, yaw, true))
       }
       this.colTileX = m.x
       this.colTileZ = m.z
@@ -859,13 +926,20 @@ export class Monument implements System {
       freezeMatrix(mesh)
       this.archGroup.add(mesh)
       mesh.userData.rigidCurveRoot = true
+      let paving: THREE.Mesh | null = null
+      if (shape.paving) {
+        paving = this.buildPaving(shape.paving, a, yaw, `monument-architecture-${a.kind}-paving`)
+        paving.position.set(a.x, a.y, a.z)
+        freezeMatrix(paving)
+        this.archGroup.add(paving)
+      }
 
-      yawQ.setFromAxisAngle(yAxis, yaw)
-      const colliders = shape.colliders.map(spec => this.buildCollider(spec, a, sinY, cosY, yawQ, q, this.archEnabled))
+      const colliders = [...shape.colliders, ...shape.fitted].map(spec => this.buildCollider(spec, a, yaw, this.archEnabled))
       const shD = 1040 + a.radius + 16
       this.archEntries.push({
         placement: a,
         mesh,
+        paving,
         height: shape.height,
         colliders,
         colTileX: a.x,
@@ -979,6 +1053,8 @@ export class Monument implements System {
       if (this.mainGroup.position.x !== wx || this.mainGroup.position.z !== wz || this.mainGroup.position.y !== m.y) {
         this.mainGroup.position.set(wx, m.y, wz)
         this.mainGroup.updateMatrix()
+        this.pavingGroup.position.copy(this.mainGroup.position)
+        this.pavingGroup.updateMatrix()
       }
       const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
       const maxD = drawDist + m.radius
@@ -1000,12 +1076,14 @@ export class Monument implements System {
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       this.mainGroup.visible = visible
+      this.pavingGroup.visible = visible
       if (this.solidMesh) {
         const shD = 1040 + m.radius
         this.solidMesh.castShadow = distSq <= shD * shD
       }
     } else {
       this.mainGroup.visible = false
+      this.pavingGroup.visible = false
     }
     if (this.archEnabled) {
       const entries = this.archEntries
@@ -1018,6 +1096,7 @@ export class Monument implements System {
         if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
           entry.mesh.position.set(wx, a.y, wz)
           entry.mesh.updateMatrix()
+          if (entry.paving) { entry.paving.position.copy(entry.mesh.position); entry.paving.updateMatrix() }
         }
         const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
         const maxD = drawDist + a.radius + 16
@@ -1039,6 +1118,7 @@ export class Monument implements System {
           if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
         }
         entry.mesh.visible = visible
+        if (entry.paving) entry.paving.visible = visible
         entry.mesh.castShadow = distSq <= entry.shDSq
       }
     }
@@ -1047,6 +1127,9 @@ export class Monument implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.solidMesh) yield this.solidMesh
     else if (this.archEntries.length > 0) yield this.archEntries[0].mesh
+    // Same material on its own object: prepared with the stone, never first built in view.
+    const paving = this.pavingMesh ?? this.archEntries.find(e => e.paving)?.paving
+    if (paving) yield paving
     if (this.fxMesh) yield this.fxMesh
   }
 

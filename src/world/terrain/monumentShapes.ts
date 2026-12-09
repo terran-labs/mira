@@ -50,13 +50,28 @@ export interface SweepOptions {
   capEnd?: boolean
 }
 
-/** A primitive collider in local metres. `cyl` reads h as [radius, half height, unused]. */
+/**
+ * A collider in local metres. `cyl` reads h as [radius, half height, unused]. `hull` is the
+ * convex hull of `points` (x, y, z triples) and `mesh` the triangle mesh of `points` and
+ * `indices`, wound to face up, both in the shape's own frame with p at its origin.
+ */
 export interface MonumentCollider {
-  kind: 'box' | 'cyl'
+  kind: 'box' | 'cyl' | 'hull' | 'mesh'
   p: V3
   h: V3
   /** Local rotation (x, y, z, w); identity when absent. */
   q?: readonly [number, number, number, number]
+  points?: Float32Array
+  indices?: Uint32Array
+}
+
+/** Drawn geometry as flat arrays: three floats a vertex, positions in placement metres. */
+export interface ShapeMesh {
+  position: Float32Array
+  normal: Float32Array
+  color: Float32Array
+  /** Three floats a vertex: glow, gloss, course. */
+  surf: Float32Array
 }
 
 export interface MonumentShape {
@@ -66,10 +81,21 @@ export interface MonumentShape {
   /** Three floats a vertex: glow, gloss, course. */
   surf: Float32Array
   colliders: MonumentCollider[]
+  /**
+   * Colliders fitted to drawn surfaces rather than primitives: a triangle mesh for each draped
+   * paving and a convex hull for each plinth or collar segment. Build them with
+   * `monumentColliderDesc` (MonumentSystem.ts).
+   */
+  fitted: MonumentCollider[]
   /** Top of the design above the placement's ground, metres, scale applied. */
   height: number
   /** The design's ring opening, scale applied; absent when it has none. */
   aperture?: MonumentAperture
+  /**
+   * The paving draped over the ground, kept apart from the stone so it can be drawn bent with
+   * the planet like the ground it lies on (MonumentSystem.ts). Absent when nothing is paved.
+   */
+  paving?: ShapeMesh
 }
 
 /**
@@ -82,6 +108,29 @@ export interface MonumentAperture { c: V3; u: V3; v: V3; r: number }
 
 /** Ground height at a local point (unscaled metres), relative to the placement's ground. */
 export type GroundFn = (lx: number, lz: number) => number
+
+/** How far the paving's top stands above the ground under it, local metres. */
+export const PAVING_LIFT = 0.16
+/** Width of the bevel that takes the paving's edge from its top down to the ground. */
+export const PAVING_BEVEL = 0.55
+/** How far past the paving's radius its buried rim reaches, local metres. */
+export const PAVING_RIM = 0.7
+/** How deep the rim's outer edge is buried, local metres. */
+const PAVING_BURY = 0.3
+
+/**
+ * The paving's top above the ground at distance r from its centre, for paving of radius R:
+ * level out to R, a bevel down to the ground over PAVING_BEVEL (about 16 degrees, so a wheel
+ * or a hovercraft's skirt rolls up it), then the rim dipping under the soil. The paving is
+ * drawn to this profile and its collider is the drawn triangles, so wheels rest on it.
+ */
+export function pavingLevel(r: number, R: number): number {
+  if (r <= R) return PAVING_LIFT
+  const b = R + PAVING_BEVEL
+  if (r < b) return PAVING_LIFT * (1 - (r - R) / PAVING_BEVEL)
+  if (r < R + PAVING_RIM) return -PAVING_BURY * (r - b) / (PAVING_RIM - PAVING_BEVEL)
+  return -PAVING_BURY
+}
 
 export const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 export const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -126,16 +175,31 @@ export class ShapeBuilder {
   readonly col: number[] = []
   readonly surf: number[] = []
   readonly colliders: MonumentCollider[] = []
+  readonly fitted: MonumentCollider[] = []
+  /** The draped paving, drawn apart from the stone (MonumentShape.paving). */
+  readonly paving = { pos: [] as number[], nor: [] as number[], col: [] as number[], surf: [] as number[] }
   top = 0
   /** Set by a design that is a ring to drive through. */
   aperture: MonumentAperture | null = null
+  private paved = false
 
   private vert(p: V3, n: V3, paint: Paint): void {
-    this.pos.push(p[0], p[1], p[2])
-    this.nor.push(n[0], n[1], n[2])
-    this.col.push(paint.c[0], paint.c[1], paint.c[2])
-    this.surf.push(paint.glow ?? 0, paint.gloss ?? 0, paint.course ?? 0)
+    const out = this.paved ? this.paving : this
+    out.pos.push(p[0], p[1], p[2])
+    out.nor.push(n[0], n[1], n[2])
+    out.col.push(paint.c[0], paint.c[1], paint.c[2])
+    out.surf.push(paint.glow ?? 0, paint.gloss ?? 0, paint.course ?? 0)
     if (p[1] > this.top) this.top = p[1]
+  }
+
+  /** The drawn shape and its paving at a placement's scale. */
+  meshes(scale: number): { stone: ShapeMesh; paving?: ShapeMesh } {
+    const pack = (a: { pos: number[]; nor: number[]; col: number[]; surf: number[] }): ShapeMesh => {
+      const position = new Float32Array(a.pos.length)
+      for (let i = 0; i < position.length; i++) position[i] = a.pos[i] * scale
+      return { position, normal: new Float32Array(a.nor), color: new Float32Array(a.col), surf: new Float32Array(a.surf) }
+    }
+    return { stone: pack(this), ...(this.paving.pos.length ? { paving: pack(this.paving) } : {}) }
   }
 
   /** One flat triangle whose normal is turned to face `facing`. */
@@ -276,12 +340,15 @@ export class ShapeBuilder {
   }
 
   /**
-   * Paving draped over the real ground: rings of stone 0.16 m above it out to radius R, one
-   * hairline circle of inlay at `circle`, a ring of 24 hairline hour marks outside that, and a
-   * rim that dips under the soil. It has no collider: the ground under it is the floor.
+   * Paving draped over the real ground: rings of stone PAVING_LIFT above it out to radius R,
+   * one hairline circle of inlay at `circle`, a ring of 24 hairline hour marks outside that,
+   * a bevel down to the ground and a rim that dips under the soil (`pavingLevel`). It is
+   * drawn into `paving`, apart from the stone, and its collider is a triangle mesh of the very
+   * vertices it is drawn with, so its top is where the wheels rest (#484). A mesh, not a
+   * heightfield: the hovercraft reads every heightfield as the terrain under `heightAt`.
    */
   drape(R: number, circle: number, ground: GroundFn, stone: RGB, rim: RGB, inlay: RGB): this {
-    const lift = 0.16, hair = 0.14
+    const hair = 0.14
     const marks0 = circle + 0.6, marks1 = circle + 1.35
     // 192 columns round, with two extra edges at each hour so its mark is `hair` wide.
     const angles: number[] = []
@@ -301,19 +368,20 @@ export class ShapeBuilder {
     const cosA = new Float64Array(segs)
     const sinA = new Float64Array(segs)
     for (let k = 0; k < segs; k++) { cosA[k] = Math.cos(angles[k]); sinA[k] = Math.sin(angles[k]) }
-    const special = [circle, circle + hair, marks0, marks1, R - 0.55, R, R + 0.7]
+    // Every corner of pavingLevel is a ring, so the drawn top is exactly that profile.
+    const special = [circle, circle + hair, marks0, marks1, R - 0.55, R, R + PAVING_BEVEL, R + PAVING_RIM]
     const radii = [...special]
     for (let r = 1; r < R - 0.55; r += 1) if (special.every(x => Math.abs(x - r) > 0.3)) radii.push(r)
     radii.sort((x, y) => x - y)
     const point = (r: number, k: number): [V3, V3] => {
       const x = cosA[k] * r, z = sinA[k] * r
-      const y = ground(x, z) + (r > R ? -0.3 : lift)
+      const y = ground(x, z) + pavingLevel(r, R)
       const dx = ground(x - 0.4, z) - ground(x + 0.4, z)
       const dz = ground(x, z - 0.4) - ground(x, z + 0.4)
       const inv = 1 / Math.sqrt(dx * dx + 0.64 + dz * dz)
       return [[x, y, z], [dx * inv, 0.8 * inv, dz * inv]]
     }
-    const centreP: V3 = [0, ground(0, 0) + lift, 0]
+    const centreP: V3 = [0, ground(0, 0) + PAVING_LIFT, 0]
     const centreN: V3 = [0, 1, 0]
     const inlayCirclePaint: Paint = { c: inlay, glow: 0.8, gloss: 0.3 }
     const inlayMarkPaint: Paint = { c: inlay, glow: 0.55, gloss: 0.3 }
@@ -322,10 +390,13 @@ export class ShapeBuilder {
     const stoneOddPaint: Paint = { c: mixc(stone, rim, 0.14), gloss: 0.08 }
     let inner: [V3, V3][] = []
     let from = 0
+    const rings: [V3, V3][][] = []
+    this.paved = true
     for (let i = 0; i < radii.length; i++) {
       const r = radii[i], mid = (from + r) * 0.5
       const outer: [V3, V3][] = new Array(segs)
       for (let k = 0; k < segs; k++) outer[k] = point(r, k)
+      rings.push(outer)
       const isCircle = mid > circle && mid < circle + hair
       const isMarksBand = !isCircle && mid > marks0 && mid < marks1
       const isRim = !isCircle && !isMarksBand && mid > R - 0.55
@@ -345,6 +416,22 @@ export class ShapeBuilder {
       inner = outer
       from = r
     }
+    this.paved = false
+    // The collider: the same rings and columns, triangulated as they are drawn.
+    const points = new Float32Array((1 + rings.length * segs) * 3)
+    points.set(centreP, 0)
+    for (let i = 0; i < rings.length; i++) for (let k = 0; k < segs; k++) points.set(rings[i][k][0], (1 + i * segs + k) * 3)
+    const indices = new Uint32Array((segs + (rings.length - 1) * segs * 2) * 3)
+    let t = 0
+    const at = (i: number, k: number) => 1 + i * segs + (k === segs ? 0 : k)
+    for (let k = 0; k < segs; k++) { indices[t++] = 0; indices[t++] = at(0, k + 1); indices[t++] = at(0, k) }
+    for (let i = 1; i < rings.length; i++) {
+      for (let k = 0; k < segs; k++) {
+        indices[t++] = at(i - 1, k); indices[t++] = at(i, k + 1); indices[t++] = at(i, k)
+        indices[t++] = at(i - 1, k); indices[t++] = at(i - 1, k + 1); indices[t++] = at(i, k + 1)
+      }
+    }
+    this.fitted.push({ kind: 'mesh', p: [0, 0, 0], h: [1, 1, 1], points, indices })
     return this
   }
 
@@ -372,6 +459,30 @@ export class ShapeBuilder {
       if (wide < 1e-6) continue
       const x: V3 = [across[0] / wide, across[1] / wide, across[2] / wide], z = cross(x, y)
       this.box(mul(add(A.o, B.o), 0.5), [Math.max(0.05, ha * wide), length / 2 + 0.04, Math.max(0.05, hb * Math.abs(dot(vm, z)))], [x, y, z])
+    }
+    return this
+  }
+
+  /**
+   * Solid colliders for a sweep of a convex profile: one convex hull for every `span`
+   * segments, of the very points the surface is swept through, so a plinth or collar is solid
+   * exactly where it is drawn. Over a curve a span of several segments fills the inside of the
+   * bend by the chord's sag. Spans wholly below `minY` are left out.
+   */
+  hulls(frames: readonly Frame[], profile: Profile, minY = -1.5, span = 1): this {
+    for (let i = 0; i < frames.length - 1; i += span) {
+      const group = frames.slice(i, Math.min(frames.length, i + span + 1))
+      if (group.every(f => f.o[1] < minY)) continue
+      const points = new Float32Array(profile.length * 3 * group.length)
+      let j = 0
+      for (const f of group) {
+        for (const [a, b] of profile) {
+          points[j++] = f.o[0] + f.u[0] * a + f.v[0] * b
+          points[j++] = f.o[1] + f.u[1] * a + f.v[1] * b
+          points[j++] = f.o[2] + f.u[2] * a + f.v[2] * b
+        }
+      }
+      this.fitted.push({ kind: 'hull', p: [0, 0, 0], h: [1, 1, 1], points })
     }
     return this
   }
@@ -733,7 +844,9 @@ const oculus: Design = (b, C, ground, seed, R) => {
     if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
     return { c: mixc(C.body, C.pale, 0.06), gloss: 0.3 }
   }, { smoothAlong: true })
-  b.beams(Array.from({ length: 29 }, (_, i) => frameAt(i / 28)), half, half, -20)
+  // Hulls of four sweep steps each, not boxes: the bar twists up to 19 degrees across a box,
+  // which left its faces 5 to 20 cm outside the boxes where it meets the ground (#484).
+  b.hulls(Array.from({ length: steps + 1 }, (_, i) => frameAt(i / steps)), bar(half, half, chamfer, hair), -20, 4)
   b.aperture = { c: aboutX([0, cy, 0], lean), u: [1, 0, 0], v: aboutX([0, 1, 0], lean), r: radius - half }
 
   // Dual granite anchor cradle piers clamping the ring sides well beneath sloped terrain.
@@ -751,8 +864,9 @@ const oculus: Design = (b, C, ground, seed, R) => {
       if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.8 }
       return { c: mixc(C.body, C.pale, 0.14), gloss: 0.16, course: 1 }
     }, { capEnd: true })
-    const colBot = Math.min(-2, footDeep + 1.5)
-    b.box([px, (colBot + cradleTop) / 2, 0], [half * 1.35, (cradleTop - colBot) / 2, half * 1.55])
+    // Solid exactly where the pier is drawn: a box stood 20 cm inside its foot and 10 cm
+    // proud of its top (#484).
+    b.hulls(pier, bar(1, 1, 0.24, 0.07), -Infinity)
   }
 }
 
@@ -908,10 +1022,13 @@ const spire: Design = (b, C, ground, seed, R) => {
     const girth = 0.34 + h * 0.022, t0 = Math.min(0.85, -needleDeep / (h - needleDeep)), wide = girth / Math.max(0.15, taper(t0))
     tusk(foot, slope, needleDeep, h, wide, 4, 0.72, a, 0.9, 14)
     const colTop = Math.max(0.75, collarY(ground, foot[0], foot[2], 1.4) + 0.65)
-    b.sweep([
+    const collar = [
       level(foot[0], needleDeep, foot[2], girth * 1.4, girth * 1.4, a),
       level(foot[0], colTop, foot[2], girth * 1.1, girth * 1.1, a),
-    ], polygon(6), () => ({ c: mixc(C.paving, C.pale, 0.4), gloss: 0.14, course: 0.6 }), { capEnd: true })
+    ]
+    b.sweep(collar, polygon(6), () => ({ c: mixc(C.paving, C.pale, 0.4), gloss: 0.14, course: 0.6 }), { capEnd: true })
+    // Collars are wider than the needles' colliders: solid where they are drawn (#484).
+    b.hulls(collar, polygon(6))
     const at = (y: number): Frame => {
       const rr = wide * taper((y - needleDeep) / (h - needleDeep)) * 0.85
       return { o: [foot[0] + slope[0] * y, y, foot[2] + slope[1] * y], u: [rr, 0, 0], v: [0, 0, rr] }
@@ -950,11 +1067,14 @@ const shardCrown: Design = (b, C, ground, seed, R) => {
 
     // Stepped chamfered basalt cradle collar with narrow hairline trim (never neon block panels).
     const colYaw = Math.atan2(tipZ - fz, tipX - fx)
-    b.sweep([
+    const cradle = [
       level(fx, footDeep, fz, huBase * 1.44, hvBase * 1.44, colYaw),
       level(fx, colTop - 0.4, fz, huBase * 1.3, hvBase * 1.3, colYaw),
       level(fx, colTop + 0.15, fz, huBase * 1.08, hvBase * 1.08, colYaw),
-    ], bar(1, 1, 0.28, 0.06), e => {
+    ]
+    // The cradle is wider than the shard's colliders: solid where it is drawn (#484).
+    b.hulls(cradle, bar(1, 1, 0.28, 0.06))
+    b.sweep(cradle, bar(1, 1, 0.28, 0.06), e => {
       if (e === 3 || e === 9) return { c: C.inlay, glow: 0.65, gloss: 0.4 }
       if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
       return { c: mixc(C.body, C.paving, 0.3), gloss: 0.18, course: 0.9 }
@@ -1068,10 +1188,13 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
 
     // Sandstone pier socket collar & capstone finial.
     const colTop = Math.max(1.1, collarY(ground, px, 0, 2.4) + 0.85)
-    b.sweep([
+    const socket = [
       level(px, pierDeep, 0, ha * 1.65, hb * 1.25),
       level(px, colTop, 0, ha * 1.45, hb * 1.15),
-    ], bar(1, 1, 0.22, 0.06), () => ({ c: mixc(C.body, C.paving, 0.4), gloss: 0.1, course: 1 }), { capEnd: true })
+    ]
+    b.sweep(socket, bar(1, 1, 0.22, 0.06), () => ({ c: mixc(C.body, C.paving, 0.4), gloss: 0.1, course: 1 }), { capEnd: true })
+    // The socket is wider than the pier's colliders: solid where it is drawn (#484).
+    b.hulls(socket, bar(1, 1, 0.22, 0.06))
     const finH = d.f(2.6, 4.4), finX = side * (x0 - (x0 - xk) * share * 0.55)
     b.sweep([
       level(finX, top - 0.6, 0, ha * 0.62, hb * 0.58),
@@ -1221,10 +1344,13 @@ const dolmen: Design = (b, C, ground, seed, R) => {
     b.beams(line(5), 0.95, 1.7, Math.min(-2, pierDeep + 1.5))
 
     // Stepped mossy pedestal collar grounding each curved pier.
-    b.sweep([
+    const pedestal = [
       level(px, pierDeep, pz, 1.45, 2.25, a),
       level(px, pierColTop, pz, 1.25, 2.0, a),
-    ], bar(1, 1, 0.24, 0.06), e => (e === 11 ? { c: C.inlay, glow: 0.75, gloss: 0.2 } : { c: mixc(stone, C.paving, 0.45), gloss: 0.08, course: 1 }), { capEnd: true })
+    ]
+    // The pedestal is wider than the pier's colliders: solid where it is drawn (#484).
+    b.hulls(pedestal, bar(1, 1, 0.24, 0.06))
+    b.sweep(pedestal, bar(1, 1, 0.24, 0.06), e => (e === 11 ? { c: C.inlay, glow: 0.75, gloss: 0.2 } : { c: mixc(stone, C.paving, 0.45), gloss: 0.08, course: 1 }), { capEnd: true })
   }
   // The ring beam the piers carry.
   const beamY = tall + 0.35
@@ -1337,14 +1463,12 @@ export function buildMonumentShape(m: MonumentPlacement, variant: number, ground
   const b = new ShapeBuilder()
   const design = resolveMonumentVariant(variant, m.kind)
   BUILDERS[design](b, C, ground, m.seed, MONUMENT_PAVING_RADIUS[design])
-  const position = new Float32Array(b.pos.length)
-  for (let i = 0; i < position.length; i++) position[i] = b.pos[i] * m.scale
+  const { stone, paving } = b.meshes(m.scale)
   return {
-    position,
-    normal: new Float32Array(b.nor),
-    color: new Float32Array(b.col),
-    surf: new Float32Array(b.surf),
+    ...stone,
+    ...(paving ? { paving } : {}),
     colliders: b.colliders,
+    fitted: b.fitted,
     height: b.top * m.scale,
     ...(b.aperture ? { aperture: { c: mul(b.aperture.c, m.scale), u: b.aperture.u, v: b.aperture.v, r: b.aperture.r * m.scale } } : {}),
   }
