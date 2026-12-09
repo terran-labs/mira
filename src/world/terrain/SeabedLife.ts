@@ -1899,7 +1899,9 @@ export class SeabedLife implements System {
     const travel = uniform(this.vehicleTravel).setGroup(renderGroup).onRenderUpdate(() => this.vehicleTravel)
     const vehiclePosU = uniform(this.vehicleVec).setGroup(renderGroup).onRenderUpdate(() => this.vehicleVec)
     /** 1 with flexible shafts on (water.shaftContact, issue 417): plants curve at the height they are touched. */
-    const shaftBendU = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (waterShaftContact.value > 0 ? 1 : 0))
+    // Keep vertex-only shaftBendU out of renderGroup so seabed-grass shares the 83 KB fragment shader with kelp/seaweed/plume.
+    const shaftBendGroup = sharedUniformGroup('shaftBend', 2)
+    const shaftBendU = uniform(0).setGroup(shaftBendGroup).onRenderUpdate(() => (waterShaftContact.value > 0 ? 1 : 0))
     /**
      * How a vehicle leans a plant rooted at `foot` (world) and `height` metres tall: a level
      * vector pointing forward and outward during travel, or radially outward at rest,
@@ -1954,12 +1956,12 @@ export class SeabedLife implements System {
      * ground is evaluated only for the vertices of the lowest stretch of a plant, and not at
      * all while the preview is off.
      */
-    const bedAt = (ownColour: N, height: N, band: number, footLocal: N, name: string): N => Fn(() => {
-      const out = vec4(ownColour, height).toVar()
+    const bedAt = (ownColour: N, height: N, band: number, footLocal: N, name: string, outHeight: N = height): N => Fn(() => {
+      const out = vec4(ownColour, outHeight).toVar()
       If(blendU.x.greaterThan(0.5).and(height.lessThan(band + 0.9)), () => {
         const at = modelWorldMatrix.mul(vec4(footLocal, 1)).xyz.toVar()
         const bed: N = look ? look.groundColour(at, float(1), float(0)) : vec3(0.3, 0.28, 0.22)
-        out.assign(vec4(bed, height))
+        out.assign(vec4(bed, outHeight))
       })
       return out
     })().toVarying(name)
@@ -1995,9 +1997,55 @@ export class SeabedLife implements System {
     this.cobbleMat = cobbleMat
     this.chimneys = new Chimneys(scene, cobbleMat)
 
+    const FLORA_BAND = 0.3
+    // Shared fragment emissive builder for all 4 seabed flora materials (grass, kelp, seaweed,
+    // plume): speciesGlowU = (nodes, chorus, isGrass). Keeping identical fragment varyings,
+    // uniform order, and node graph lets shaderModuleCache deduplicate all 4 into 1 module.
+    const buildFloraEmissive = (
+      color: N,
+      surf: N,
+      carried: N,
+      speciesGlowU: N,
+    ): N => Fn(() => {
+      const out = vec3(0).toVar()
+      If(speciesGlowU.z.greaterThan(0.5), () => {
+        // Seagrass tip-droplet bioluminescence: skip on the lower 80% of every blade.
+        If(surf.x.greaterThan(0.8).and(kelpGlowU.greaterThan(0.001)), () => {
+          const gf = carried.y.mul(3.7).fract().toVar()
+          const tuftLit = float(0).toVar()
+          If(nightVisNode.greaterThan(0.001).and(gf.greaterThan(0.62)), () => {
+            const lit = float(1).toVar()
+            If(gf.lessThan(0.72), () => { lit.assign(hermite(gf, 0.62, 10)) })
+            tuftLit.assign(lit.mul(float(bioSwell(carried.y.mul(0.159))).mul(0.5).add(0.14)))
+          })
+          const nightW = tuftLit.mul(nightVisNode).toVar()
+          If(nightW.greaterThan(0.001).or(carried.z.greaterThan(0.001)), () => {
+            const td = hermite(surf.x, 0.8, 5)
+            const glint = sin(carried.x).mul(0.5).add(0.5).toVar()
+            out.assign(
+              color
+                .mul(td)
+                .mul(nightW.mul(glint.mul(glint).mul(0.7).add(0.25)).add(carried.z.mul(0.9)))
+                .mul(nightBloomNode)
+                .mul(kelpGlowU),
+            )
+          })
+        })
+      }).Else(() => {
+        out.assign(veinGlow({
+          color, u: surf.x, across: surf.w, mask: surf.z, phase: surf.y,
+          plant: carried.y, sway: carried.x, flare: carried.z,
+          ribs: 1, nodes: speciesGlowU.x, chorus: speciesGlowU.y, scale: kelpGlowU.mul(0.7),
+        }))
+      })
+      return out
+    })()
+
     const grassMat = new THREE.MeshStandardNodeMaterial({
       vertexColors: false, roughness: 0.72, metalness: 0.02, side: THREE.DoubleSide,
     })
+    const grassParamsU = uniform(new THREE.Vector4(1.45, 0.28, 1.8, 0.72))
+    const grassSpeciesGlowU = uniform(new THREE.Vector3(0, 0, 1))
     const gOrig = attribute('grassOrigin', 'vec4')
     const gSpin = attribute('grassSpin', 'vec2')
     const gSurf = attribute('surf', 'vec2')
@@ -2005,14 +2053,14 @@ export class SeabedLife implements System {
     const lx = positionLocal.x.mul(gOrig.w).toVar(), ly = positionLocal.y.mul(gOrig.w).toVar(), lz = positionLocal.z.mul(gOrig.w).toVar()
     const rx = lx.mul(cy).sub(lz.mul(sy))
     const rz = lx.mul(sy).add(lz.mul(cy))
-    const swayAngle = time.mul(1.45).add(gSpin.y).add(ly.mul(1.8)).add(gSurf.y).toVar()
+    const swayAngle = time.mul(grassParamsU.x).add(gSpin.y).add(ly.mul(grassParamsU.z)).add(gSurf.y).toVar()
     // Skip sin/cos sway on blade root vertices where gSurf.x == 0.
     const grassSway = Fn(() => {
       const out = vec2(0).toVar()
       const sx = gSurf.x.toVar()
       If(sx.greaterThan(0.001), () => {
         const amp = sx.mul(sx).mul(gOrig.w)
-        out.assign(vec2(sin(swayAngle).mul(0.28), cos(swayAngle.mul(0.73).add(1.1)).mul(0.14)).mul(amp))
+        out.assign(vec2(sin(swayAngle).mul(grassParamsU.y), cos(swayAngle.mul(0.73).add(1.1)).mul(0.14)).mul(amp))
       })
       return out
     })().toVar()
@@ -2034,60 +2082,26 @@ export class SeabedLife implements System {
     const gNrx = gnAttr.x.mul(cy).sub(gnAttr.z.mul(sy))
     const gNrz = gnAttr.x.mul(sy).add(gnAttr.z.mul(cy))
     // Keep yaw trig and view-matrix rotation in the vertex stage; fragment only normalizes.
-    // The lowest hand-width of a tuft belongs to the bed.
+    // The lowest hand-width of a tuft belongs to the bed (scaled to FLORA_BAND so fragment shares bedShareNode).
     const GRASS_BAND = 0.14
-    grassMat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(gNrx, gnAttr.y, gNrz), bedUp, bedShareNode(ly, GRASS_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vGrassNormal'))
-    const grassOwn = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vGrassCol')
-    const grassBed = bedAt(grassOwn, ly, GRASS_BAND, vec3(gOrig.x, gOrig.y, gOrig.z), 'vGrassBed')
-    const grassShare = bedShareNode(grassBed.w, GRASS_BAND).toVar()
+    grassMat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(gNrx, gnAttr.y, gNrz), bedUp, bedShareNode(ly, GRASS_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vFloraNormal'))
+    const grassOwn = attribute('color', 'vec3').mul(attribute('grassTint', 'vec3')).toVarying('vFloraCol')
+    const grassBed = bedAt(grassOwn, ly, GRASS_BAND, vec3(gOrig.x, gOrig.y, gOrig.z), 'vFloraBed', ly.mul(FLORA_BAND / GRASS_BAND))
+    const grassShare = bedShareNode(grassBed.w, FLORA_BAND).toVar()
     grassMat.colorNode = mix(grassOwn, grassBed.xyz, grassShare)
-    grassMat.roughnessNode = mix(float(0.72), float(BED_ROUGHNESS), grassShare)
+    grassMat.roughnessNode = mix(grassParamsU.w, float(BED_ROUGHNESS), grassShare)
     // Grass carries no vein: a droplet of light at the tip of a blade, on about a third of the
     // tufts, glinting as the blade swings. Driving through a meadow lights every tip near the wake.
-    // One varying, as for the plants below.
-    // The fourth: blade height fraction (gSurf.x) replaces the implicit surf varying,
-    // while bioSwell is folded into grassBio.y with tuftLit to save 2 fragment ALU ops.
-    // Guard bioSwell (2 hash1 + 2 sin() calls) in the vertex shader so 100% of seagrass vertices in
-    // daylight (nightVisNode == 0) and ~62% of unlit tufts at night skip it completely.
-    const grassTuftSwell = Fn(() => {
-      const out = float(0).toVar()
-      If(nightVisNode.greaterThan(0.001), () => {
-        const gf = gSpin.y.mul(3.7).fract().toVar()
-        If(gf.greaterThan(0.62), () => {
-          const lit = float(1).toVar()
-          If(gf.lessThan(0.72), () => { lit.assign(hermite(gf, 0.62, 10)) })
-          out.assign(lit.mul(float(bioSwell(gSpin.y.mul(0.159))).mul(0.5).add(0.14)))
-        })
-      })
-      return out
-    })()
-    const grassBio = vec4(
+    // Pass gSpin.y in carried.y and evaluate bioSwell inside buildFloraEmissive so the vertex
+    // stage never touches bioPulseNode, keeping renderStruct uniform order identical to kelp/seaweed/plume.
+    const grassCarried = vec3(
       swayAngle.mul(2).add(gSurf.y.mul(2.3)),
-      grassTuftSwell,
+      gSpin.y,
       wakeStir(vec3(gOrig.x, gOrig.y, gOrig.z)),
-      gSurf.x,
-    ).toVarying('vGrassBio')
-    const grassGlowCol = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86)).toVarying('vGrassGlowCol')
-    const tuftSwell = grassBio.y, grassFlare = grassBio.z
-    grassMat.emissiveNode = Fn(() => {
-      const out = vec3(0).toVar()
-      // Skip tip Hermite on the lower 80% of every seagrass blade (grassBio.w <= 0.8 -> tipDrop == 0).
-      If(grassBio.w.greaterThan(0.8).and(kelpGlowU.greaterThan(0.001)), () => {
-        const nightW = tuftSwell.mul(nightVisNode).toVar()
-        If(nightW.greaterThan(0.001).or(grassFlare.greaterThan(0.001)), () => {
-          const td = hermite(grassBio.w, 0.8, 5)
-          const glint = sin(grassBio.x).mul(0.5).add(0.5).toVar()
-          out.assign(
-            grassGlowCol
-              .mul(td)
-              .mul(nightW.mul(glint.mul(glint).mul(0.7).add(0.25)).add(grassFlare.mul(0.9)))
-              .mul(nightBloomNode)
-              .mul(kelpGlowU),
-          )
-        })
-      })
-      return out
-    })()
+    ).toVarying('vFloraBio')
+    const grassGlowCol = attribute('grassTint', 'vec3').mul(vec3(0.28, 0.92, 0.86)).toVarying('vFloraGlowCol')
+    const grassSurfV = vec4(gSurf.x, float(0), float(0), float(0)).toVarying('vFloraSurf')
+    grassMat.emissiveNode = buildFloraEmissive(grassGlowCol, grassSurfV, grassCarried, grassSpeciesGlowU)
     grassMat.name = 'seabed-grass'
     applyCurve(grassMat)
     this.grassMat = grassMat
@@ -2097,7 +2111,7 @@ export class SeabedLife implements System {
       swayAmp: number,
       waveTravel: number,
       roughness: number,
-      glow: (p: FloraGlowParts) => N,
+      speciesGlowU: N,
       /** Kelp only: let a plant be drawn through a share of a screen pattern while it changes form. */
       fades = false,
       /** Kelp only: the full form grows out of the plain one by distance (water.kelpMorph, kelpMorph above). */
@@ -2205,7 +2219,6 @@ export class SeabedLife implements System {
       const fnrz = fnAttr.x.mul(syF).add(fnAttr.z.mul(cyF))
       // Keep yaw trig, morph blending, and view-matrix transform in the vertex stage.
       // A holdfast, and the first 30 cm of what grows from it, belongs to the bed.
-      const FLORA_BAND = 0.3
       mat.normalNode = normalize(cameraViewMatrix.mul(vec4(mix(vec3(fnrx, fnAttr.y, fnrz), bedUp, bedShareNode(syL, FLORA_BAND).mul(BED_NORMAL)), 0)).xyz.toVarying('vFloraNormal'))
       const painted: N = morphs ? Fn(() => {
         const out = vec3(attribute('color', 'vec3')).toVar()
@@ -2222,13 +2235,9 @@ export class SeabedLife implements System {
       // What the glow needs of the instance goes to the pixel as one varying of three floats,
       // not a varying for each instance attribute the pixel would otherwise read.
       const carried = vec3(phase, fSpin.y, wakeStir(vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(0.5)), fOrig.z))).toVarying('vFloraBio')
-      mat.emissiveNode = glow({
-        color: attribute('floraGlow', 'vec3'),
-        surf: fSurf,
-        sway: carried.x,
-        plant: carried.y,
-        flare: carried.z,
-      })
+      const floraGlowCol = attribute('floraGlow', 'vec3').toVarying('vFloraGlowCol')
+      const floraSurfV = fSurf.toVarying('vFloraSurf')
+      mat.emissiveNode = buildFloraEmissive(floraGlowCol, floraSurfV, carried, speciesGlowU)
       if (fades) {
         // A plant changing form (`sortDetail`) is in both of its meshes at once. `floraSpin.w`
         // says how much of each is drawn: 0 all of it; a positive share hides that much of
@@ -2260,23 +2269,14 @@ export class SeabedLife implements System {
     }
 
     // Kelp: a midrib with nodes, and float pods that glint as the fronds swing.
-    const kelpNodeU = uniform(new THREE.Vector2(5, 0))
-    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, p => veinGlow({
-      color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: kelpNodeU.x, chorus: kelpNodeU.y, scale: kelpGlowU.mul(0.7),
-    }), true, true)
+    const kelpNodeU = uniform(new THREE.Vector3(5, 0, 0))
+    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, kelpNodeU, true, true)
     // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
-    const seaweedGlowU = uniform(new THREE.Vector2(4, 0))
-    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, p => veinGlow({
-      color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: seaweedGlowU.x, chorus: seaweedGlowU.y, scale: kelpGlowU.mul(0.7),
-    }))
+    const seaweedGlowU = uniform(new THREE.Vector3(4, 0, 0))
+    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, seaweedGlowU)
     // Plumes: the pearls answer the pulse that climbs the stalk, one after another.
-    const lanternGlowU = uniform(new THREE.Vector2(6, 1))
-    this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, p => veinGlow({
-      color: p.color, u: p.surf.x, across: p.surf.w, mask: p.surf.z, phase: p.surf.y, plant: p.plant, sway: p.sway, flare: p.flare,
-      ribs: 1, nodes: lanternGlowU.x, chorus: lanternGlowU.y, scale: kelpGlowU.mul(0.7),
-    }))
+    const lanternGlowU = uniform(new THREE.Vector3(6, 1, 0))
+    this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, lanternGlowU)
 
     this.kelpMat.name = 'seabed-kelp'; this.seaweedMat.name = 'seabed-seaweed'; this.lanternMat.name = 'seabed-plume'
 

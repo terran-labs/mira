@@ -15,7 +15,7 @@ import { SpringFlora, instanceTilt, reefShapes } from './springFlora'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, mx_noise_float, normalView, normalWorld, normalWorldGeometry, positionGeometry,
-  positionLocal, positionView, positionViewDirection, positionWorld, sin, smoothstep, vec2, vec3, vec4,
+  positionLocal, positionView, positionViewDirection, positionWorld, select, sin, smoothstep, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -330,11 +330,11 @@ export class BenthicReef implements System {
   private brushEnabled = false
   private springs?: SpringFlora
   private readonly group = new THREE.Group()
-  // Rock and mineral formations share one unified weathered-stone material (`surf.y` = bare rock
-  // share, `surf.x` = mineral glow mask), saving one full ~95 KB fragment shader and pipeline.
+  // Rock, mineral, and polyp reef formations share one unified opaque shader (`polypU` uniform
+  // selects polyp vs weathered-stone/mineral), saving two full ~90 KB fragment shaders and pipelines.
   private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
   // Every formation is a closed solid wound outward, so one side is all that is ever seen.
-  private readonly polypMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.04 })
+  private readonly polypMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
   /**
    * Translucent crystal spires (#314), used only with `water.crystalTranslucency` on. One side
    * and depth written: the nearest face of the nearest spire is what is seen, with the rock,
@@ -423,45 +423,64 @@ export class BenthicReef implements System {
       If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
       return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
     })()
-    this.polypMaterial.colorNode = vec3(makeMottle())
+    // Unify rock, mineral, and polyp opaque reef materials onto identical WGSL so
+    // shaderModuleCache compiles one fragment module and pipeline instead of two.
+    const setupOpaqueReef = (mat: THREE.MeshStandardNodeMaterial, isPolypFlag: number) => {
+      const polypU = uniform(isPolypFlag)
+      const isPolyp = polypU.greaterThan(0.5)
+      const tint = attribute('color', 'vec3')
+      const surf = attribute('surf', 'vec2')
+      const bio = attribute('bio', 'vec4')
+      const bare = select(isPolyp, float(0), surf.y)
+      const stone = stoneLook(positionLocal, { bedAt: positionGeometry })
+      mat.colorNode = Fn(() => {
+        const out = vec3(0).toVar()
+        If(isPolyp, () => {
+          out.assign(tint.mul(makeMottle()))
+        }).Else(() => {
+          const b = bare.toVar()
+          const painted = stone.paint(tint).toVar()
+          out.assign(painted)
+          If(b.lessThan(0.999), () => {
+            out.assign(mix(tint.mul(makeMottle()), painted, b))
+          })
+        })
+        return out
+      })()
+      mat.roughnessNode = select(isPolyp, float(0.62), mix(float(0.38), stone.roughness, bare))
+      mat.metalnessNode = select(isPolyp, float(0.04), mix(float(0.1), float(0.03), bare))
+      mat.normalNode = stone.normal(bare)
+      const glow = surf.x
+      const sight = positionWorld.sub(cameraPosition).normalize().toVar()
+      const facing = normalView.dot(positionViewDirection).toVar()
+      mat.emissiveNode = Fn(() => {
+        const out = vec3(0).toVar()
+        If(isPolyp, () => {
+          out.assign(polypGlow({
+            color: tint.mul(1.0), mask: glow, cells: positionGeometry.mul(POLYP_DENSITY),
+            along: bio.x, organ: bio.z, colony, dots: bio.w, world: positionWorld, flare,
+          }))
+        }).Else(() => {
+          out.assign(mineralGlow({
+            color: tint.mul(1.1), mask: glow, world: positionWorld, sight,
+            along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing,
+          }))
+        })
+        return out
+      })()
+    }
+    setupOpaqueReef(this.rockMaterial, 0)
+    setupOpaqueReef(this.polypMaterial, 1)
 
-    // Bare rock and mineral formations share one material (`surf.y` = bare stone share, `surf.x` =
-    // mineral glow mask). Build mottle only when bare < 0.999 so rock and host rock skip both 3D
-    // Simplex noise calls, while keeping `stone.paint(tint)` unconditional for uniform derivatives.
-    const tint = attribute('color', 'vec3')
-    const surf = attribute('surf', 'vec2')
-    const bare = surf.y
-    const stone = stoneLook(positionLocal, { bedAt: positionGeometry })
-    this.rockMaterial.colorNode = Fn(() => {
-      const b = bare.toVar()
-      const painted = stone.paint(tint).toVar()
-      const out = vec3(painted).toVar()
-      If(b.lessThan(0.999), () => {
-        out.assign(mix(tint.mul(makeMottle()), painted, b))
-      })
-      return out
-    })()
-    this.rockMaterial.roughnessNode = mix(float(0.38), stone.roughness, bare)
-    this.rockMaterial.metalnessNode = mix(float(0.1), float(0.03), bare)
-    this.rockMaterial.normalNode = stone.normal(bare)
-
-    // The living light (bioGlow.ts). What a vertex's `bio` means is its family's business: see
-    // `BioCoords` in reefShapes.ts.
-    const glow = surf.x
-    const bio = attribute('bio', 'vec4')
-    this.polypMaterial.emissiveNode = polypGlow({
-      color: tint.mul(1.0), mask: glow, cells: positionGeometry.mul(POLYP_DENSITY),
-      along: bio.x, organ: bio.z, colony, dots: bio.w, world: positionWorld, flare,
-    })
-    const sight = positionWorld.sub(cameraPosition).normalize().toVar()
-    const facing = normalView.dot(positionViewDirection).toVar()
-    this.rockMaterial.emissiveNode = mineralGlow({
-      color: tint.mul(1.1), mask: glow, world: positionWorld, sight,
-      along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing,
-    })
     // Translucent spires (#314): the crystal's own colour, its fracture light set drifting
     // inside it, and its upper faces let a little clear. The deep light and the ridges are drawn
     // near the eye only; the fade is worked out a vertex at a time.
+    const tint = attribute('color', 'vec3')
+    const surf = attribute('surf', 'vec2')
+    const bio = attribute('bio', 'vec4')
+    const glow = surf.x
+    const sight = positionWorld.sub(cameraPosition).normalize().toVar()
+    const facing = normalView.dot(positionViewDirection).toVar()
     const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist)).toVarying('vCrystalNear')
     this.crystalMaterial.colorNode = vec3(makeMottle())
     this.crystalMaterial.emissiveNode = crystalGlow({
