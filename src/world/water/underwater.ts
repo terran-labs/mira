@@ -388,8 +388,9 @@ export class Underwater {
       const p = positionWorld
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
-      // exactly where the drawn water does.
-      const here = mediumHere(blend).toVar()
+      // exactly where the drawn water does. On waterless worlds (includeWater = false) omit the
+      // 9x9 sea clipmap grid from all lit shaders and evaluate only the fitted liquid plane.
+      const here = mediumHere(blend, undefined, includeWater).toVar()
       const distSq = positionView.dot(positionView).toVar()
       // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.

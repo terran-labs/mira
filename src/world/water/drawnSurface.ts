@@ -618,6 +618,27 @@ export const seaUnderAtLensVar = Fn(() => {
 })().toVar()
 
 /**
+ * Plane-only near-plane medium mask for waterless worlds (such as Volcanic lava lakes/pools/rivers):
+ * omits the 9x9 drawn-sea clipmap gridPacked uniform array and barycentric lookup from all ~48 lit
+ * shaders while keeping exact per-pixel waterline splitting on fitted liquid planes.
+ */
+export const planeUnderAtLensVar = Fn(() => {
+  const out = float(0).toVar()
+  If(lensNearSea.greaterThan(0.5), () => {
+    const p = nearPlanePoint().toVar()
+    If(p.y.lessThan(bandMin), () => {
+      out.assign(1)
+    }).Else(() => {
+      If(p.y.lessThan(bandMax), () => {
+        const h = p.y.sub(planeAt.z.add(planeSlope.x.mul(p.x.sub(planeAt.x))).add(planeSlope.y.mul(p.z.sub(planeAt.y))))
+        out.assign(float(1).sub(smoothstep(0, 1, h.mul(lensInvFeather2).add(0.5))))
+      })
+    })
+  })
+  return out
+})().toVar()
+
+/**
  * Signed distance of this pixel from the waterline on the lens, in pixels at REFERENCE_HEIGHT:
  * positive on the air side. FAR_PX away from a surface and outside `[bandMin, bandMax]`, where
  * `drawnSeaHeight` is skipped. For the sheet on the lens (a scene fragment).
@@ -701,11 +722,12 @@ export function meniscusProfile(px: N, width: N): { shade: N; sheen: N } {
  * plane (water.splitBelowLine), 0 above, feathered across FEATHER_PX. A `floor` given (the binary
  * users: the water surface's underside and haze) means water only: over lava they keep `wholeLens`.
  */
-export function mediumHere(wholeLens: N, floor?: number): N {
+export function mediumHere(wholeLens: N, floor?: number, includeWater = true): N {
   const least = floor === undefined ? belowLine : float(floor)
   const w = float(wholeLens)
   const nearF = floor === undefined ? lensNearSea : lensNearSea.mul(lensWater)
-  return mix(w, seaUnderAtLensVar.mul(max(w, least)), nearF)
+  const under = includeWater ? seaUnderAtLensVar : planeUnderAtLensVar
+  return mix(w, under.mul(max(w, least)), nearF)
 }
 
 /**
