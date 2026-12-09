@@ -1,13 +1,13 @@
-import { canonicalSeed } from '../../../shared/publicWorldIdentity'
-import { publicRoomFor } from '../../core/publicWorlds'
 import { copyLabVisitSwitches } from './visitURL'
 
-/** Canonical entry URL that launches straight into the public Mars world ('ares' recipe). */
+/**
+ * Canonical entry URL that launches straight into the public Mars world ('ares' recipe).
+ * Omitting ?seed= and ?room= matches publicWorlds.ts ("A planet alone is its public world")
+ * so the client joins public-ares with canonicalSeed('ares') and canonicalNameSeed('ares') ("Mars").
+ */
 export function marsEntryURL(from: URL): URL {
   const url = copyLabVisitSwitches(from, new URL('/', from))
   url.searchParams.set('planet', 'ares')
-  url.searchParams.set('seed', String(canonicalSeed('ares')))
-  url.searchParams.set('room', publicRoomFor('ares'))
   url.searchParams.set('autoplay', '1')
   return url
 }

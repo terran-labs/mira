@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BIOME_NAMES } from '../../shared/recipes'
-import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { LOBBY_ORBIT_HIDDEN, PLANETS, lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { currentPlanet } from '../../src/world/planets'
-import { joinRoom, publicRoomFor } from '../../src/core/publicWorlds'
+import { joinRoom, namesItsOwnWorld } from '../../src/core/publicWorlds'
+import { DEFAULT_ROOM, roomFromQuery } from '../../src/core/roomAddress'
+import { worldSeed } from '../../shared/params'
 import { marsEntryURL, renderMarsFeaturedCard } from '../../src/dev/theLab/marsCard'
 import { bodyOf, orbitLayout } from '../../src/ui/galaxy/Galaxy'
 
@@ -75,19 +76,21 @@ describe('#485 Mars lobby exclusion and Central Sun featured card', () => {
     expect(url.origin).toBe('https://beta.mira.cc')
     expect(url.pathname).toBe('/')
     expect(url.searchParams.get('planet')).toBe('ares')
-    expect(url.searchParams.get('seed')).toBe(String(canonicalSeed('ares')))
-    expect(url.searchParams.get('room')).toBe(publicRoomFor('ares'))
+    expect(url.searchParams.has('seed')).toBe(false)
+    expect(url.searchParams.has('room')).toBe(false)
     expect(url.searchParams.get('autoplay')).toBe('1')
     expect(url.searchParams.get('gfx')).toBe('3')
     expect(url.searchParams.get('webgl')).toBe('1')
     expect(url.searchParams.get('v')).toBe('26.12.900')
 
-    // Starting from this URL selects the Mars ('ares') recipe and canonical public room.
+    // Starting from this URL selects Mars ('ares') and routes straight into public-ares (not a parallel room).
     expect(applyStartWorld(url.searchParams, null).source).toBe('link')
     expect(currentPlanet().id).toBe('ares')
     expect(currentPlanet().label).toBe('Mars')
     expect(BIOME_NAMES[9]).toBe('Mars')
-    expect(joinRoom(url.searchParams.get('room')!, 'ares')).toEqual({ room: 'public-ares', recipe: 'ares' })
+    expect(namesItsOwnWorld(url.searchParams, worldSeed.value)).toBe(false)
+    expect(roomFromQuery(url.searchParams)).toBe(DEFAULT_ROOM)
+    expect(joinRoom(roomFromQuery(url.searchParams), 'ares')).toEqual({ room: 'public-ares', recipe: 'ares' })
   })
 
   it('renders a procedural zero-bitmap featured Mars card inside the Central Sun portal that dispatches mira-lab-playtest', () => {
