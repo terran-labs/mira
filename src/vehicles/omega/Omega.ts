@@ -13,7 +13,9 @@
  *             are scaled to the game's mass units, where the truck weighs MASS.
  *   Steering  omegaChassis.ts `omegaSteering`: fronts, rears against them when slow, and crab
  *             steer on Q and E, where every wheel turns the same way.
- *   Looks     The body takes the player's paint (Neptune Blue until they choose), its lamps
+ *   Looks     In the browser the body and wheels are the sculpted omega-*.glb meshes (omegaGlb.ts),
+ *             mounted when the file arrives over the box build, which headless tests keep.
+ *             The body takes the player's paint (Neptune Blue until they choose), its lamps
  *             follow the shared headlight level and the brake, and other players see it at
  *             three detail levels. Every build's running gear is kept, hidden, under the
  *             vehicle, so the entry warm-up compiles all of them and a change of build in
@@ -44,8 +46,10 @@ import { sampleBodyHeadlight } from '../effects/headlights'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { vehicleDecoration } from '../skins/decoration'
 import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
+import { exhaleBubbles } from '../../world/water/bubbles'
 import { OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaSteering, wheelZ, type OmegaBuild, type OmegaSteer, type OmegaSteerLimits } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
+import { loadOmegaGlb, omegaGlbUrl } from './omegaGlb'
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
 export const OMEGA_MASS = 118
@@ -99,7 +103,7 @@ const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > h
 
 const ORIGIN = new THREE.Vector3(), DOWN = new THREE.Vector3(), POINT = new THREE.Vector3(), NORMAL = new THREE.Vector3()
 const FWD = new THREE.Vector3(), SIDE = new THREE.Vector3(), FORCE = new THREE.Vector3(), TORQUE = new THREE.Vector3()
-const NOSE = new THREE.Vector3()
+const NOSE = new THREE.Vector3(), MOUTH = new THREE.Vector3()
 const STEER: OmegaSteer = { front: 0, rear: 0, same: 0 }
 const LIMITS: OmegaSteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, grip: 0 }
 
@@ -169,6 +173,9 @@ export class Omega extends Vehicle {
   private lastHeadOn: boolean | null = null
   private lastHeadLevel = NaN
   private lastNight = NaN
+  /** Settles true once the sculpted meshes are mounted, false if they could not be (the box build stays). */
+  private readonly sculpting: Promise<boolean>
+  private gone = false
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0, config = 0) {
     super(game, terrain, position, heading)
@@ -242,7 +249,47 @@ export class Omega extends Vehicle {
       this.gear.object.visible = next === 0
     })
     this.placeWheels(1)
+    this.sculpting = typeof window === 'undefined'
+      ? Promise.resolve(false)
+      : loadOmegaGlb(omegaGlbUrl(build.id)).then(gltf => {
+        if (this.gone) return false
+        // A file missing a node throws before anything is changed, so the box build stays whole.
+        this.mountSculpted(gltf.scene)
+        return true
+      }).catch(err => {
+        console.warn('Omega mesh failed to load or mount; keeping the box build', err)
+        return false
+      })
   }
+
+  /**
+   * Mount a parsed omega-*.glb over the box build: the body's close and distant builds, and the
+   * road wheels (track pods keep their own). The showroom comes off first and goes back on after,
+   * so the new surfaces get its look. Public so tests can mount a file read from disk.
+   */
+  mountSculpted(scene: THREE.Object3D): void {
+    if (this.craft.sculpted) return
+    this.detachShowroom?.()
+    this.detachShowroom = undefined
+    try {
+      this.craft.attachGlb(scene)
+      if (this.build.gear !== 'tracks') {
+        const wheel = scene.getObjectByName('omega-wheel')
+        if (wheel) this.gear.adoptGlb(wheel, this.build.width, name => this.craft.glbMaterial(name) ?? this.craft.glbMaterial('gloss')!)
+      }
+    } finally {
+      if (typeof window !== 'undefined') this.detachShowroom = applyShowroom(this.object, vehicleDecoration)
+      this.applyColors()
+      this.craft.setLevel(this.level)
+      this.gear.object.visible = this.level === 0
+      this.placeWheels(1)
+    }
+  }
+
+  /** True once the sculpted meshes show. */
+  get bodyReady(): boolean { return this.craft.sculpted }
+  /** Wait for the sculpted meshes before a covered warm-up draws the truck; false if it keeps the box build. */
+  waitForCoveredBody(): Promise<boolean> { return this.sculpting.then(ok => ok && !this.gone) }
 
   protected override bodyMass(): number { return this.massUnits }
   protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent) }
@@ -520,12 +567,31 @@ export class Omega extends Vehicle {
     this.gear.commit()
   }
 
+  private wetCheck = 0
+  /**
+   * With the roof panels off the cabin floods, so under water the driver takes out a rebreather and
+   * lets out a few bubbles with each breath (the owner, 8 December 2026). Roof on, the cabin is dry.
+   * Whether the driver's mouth is under water is asked five times a second.
+   */
+  private breathe(dt: number): void {
+    const driver = this.craft.driver
+    if ((this.wetCheck -= dt) <= 0) {
+      this.wetCheck = 0.2
+      driver.head.getWorldPosition(MOUTH); MOUTH.y += 0.7
+      const open = this.roofOpen > 0.02 && !this.zorbed
+      driver.setBreather(open && this.terrain.liquidKindAt?.(MOUTH.x, MOUTH.z) === 'water' && (this.terrain.liquidHeightAt?.(MOUTH.x, MOUTH.z) ?? -Infinity) > MOUTH.y + 0.05)
+    }
+    const bubbles = driver.breathe(dt)
+    if (bubbles > 0) { driver.mouthWorld(MOUTH); exhaleBubbles(MOUTH.x, MOUTH.y, MOUTH.z, bubbles) }
+  }
+
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
     if (!this.object.visible && !this.isLocal) return
     this.placeWheels(alpha)
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
+    this.breathe(dt)
     // The lamps on the body: the shared headlight level (dusk to dawn, with its fade), off in a Zorb; tail lamps brighten under the brake.
     const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene)
     const headLevel = sampleBodyHeadlight(this.object, dt) ?? night
@@ -546,6 +612,7 @@ export class Omega extends Vehicle {
   }
 
   override dispose(): void {
+    this.gone = true
     this.detachDetail()
     this.detachShowroom?.()
     for (const spare of this.spares) spare.dispose()

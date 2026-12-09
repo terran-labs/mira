@@ -30,6 +30,16 @@ export interface GeckoOptions {
 /** Heights from the seat, metres: the collar, and the middle and top of the head. */
 export const GECKO = { collar: 0.5, head: 0.74, top: 0.845, snout: 0.2, shoulder: 0.19 } as const
 
+/**
+ * The rebreather's breath: one every `period` seconds, let out over `exhale` seconds as `bubbles`
+ * bubbles. The owner, 8 December 2026: "little bubbles coming out of his rebreather as he takes
+ * each breath. Subtle, but important."
+ */
+export const GECKO_BREATH = { period: 3.4, exhale: 0.7, bubbles: 6 } as const
+/** Where the rebreather sits in the mouth, and where it is kept at the collar, in the head's frame. */
+const MOUTH: readonly [number, number, number] = [0, GECKO.head - 0.04, -0.192]
+const STOWED: readonly [number, number, number] = [0, GECKO.collar - 0.03, -0.12]
+
 /** Triangles `addGeckoSilhouette` adds, at most. */
 export const GECKO_SILHOUETTE_TRIANGLES = 200
 
@@ -58,6 +68,12 @@ export class GeckoDriver {
   readonly hands = new T.Group()
   /** Sways with the craft's motion. */
   readonly cape = new T.Group()
+  /** The rebreather: hidden at the collar on land, in the mouth under water. Rides the head. */
+  readonly breather = new T.Group()
+  private wet = false
+  private mask = 0
+  private breath = 0
+  private owed = 0
   private readonly shoulders = new T.Group()
   private headTurn = 0
   private wheelTurn = 0
@@ -172,6 +188,22 @@ export class GeckoDriver {
     this.object.add(this.shoulders)
     // One draw for each rigid part: the body here, and the head, the hands and the cape in their own groups.
     mergeStatic(this.object)
+    // The rebreather, after the merge so it stays a part of its own: a dark mouthpiece between two short
+    // steel cylinders, each with a gold band and a lit cyan end. Its materials are ones the driver already wears.
+    const steel = craftMaterial('chrome', 0xb9bec6, { roughness: 0.3, metalness: 0.9 }); steel.name = 'breather'
+    const piece = new Batch()
+    piece.add(dark, new T.SphereGeometry(0.03, 6, 4), [0, 0, 0], [0, 0, 0], [1.15, 0.72, 0.8])
+    for (const side of [-1, 1]) {
+      piece.add(steel, new T.CylinderGeometry(0.014, 0.014, 0.058, 8, 1, true), [side * 0.052, 0, 0.004], [0, 0, Math.PI / 2])
+      piece.add(seam, new T.CylinderGeometry(0.0165, 0.0165, 0.011, 6, 1, true), [side * 0.03, 0, 0.004], [0, 0, Math.PI / 2])
+      piece.add(halo, new T.CylinderGeometry(0.0125, 0.0125, 0.006, 6), [side * 0.083, 0, 0.004], [0, 0, Math.PI / 2])
+    }
+    piece.build(this.breather, 'gecko-breather')
+    mergeStatic(this.breather)
+    this.breather.name = 'gecko-breather'
+    this.breather.position.set(...STOWED)
+    this.breather.visible = false
+    this.head.add(this.breather)
     this.object.userData.cockpit = true
   }
 
@@ -199,6 +231,33 @@ export class GeckoDriver {
     this.cape.rotation.set(this.sway, 0, -s * 0.05)
     this.shoulders.rotation.set(this.lean, 0, 0)
   }
+
+  /** Under water with the cabin open, or not: the rebreather comes up to the mouth, or goes back to the collar. */
+  setBreather(on: boolean): void { this.wet = on }
+  /** How far the rebreather is out: 0 stowed, 1 in the mouth. */
+  get breatherOut(): number { return this.mask }
+  /**
+   * Once a frame. Moves the rebreather, and returns how many bubbles this frame's share of a breath lets
+   * out: none until it is fully in the mouth, then `GECKO_BREATH.bubbles` over the start of each breath.
+   */
+  breathe(dt: number): number {
+    const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0
+    this.mask = Math.max(0, Math.min(1, this.mask + (this.wet ? 1 : -1) * step * 2.5))
+    const t = this.mask * this.mask * (3 - 2 * this.mask)
+    this.breather.visible = this.mask > 0.01
+    this.breather.position.set(STOWED[0] + (MOUTH[0] - STOWED[0]) * t, STOWED[1] + (MOUTH[1] - STOWED[1]) * t, STOWED[2] + (MOUTH[2] - STOWED[2]) * t)
+    this.breather.scale.setScalar(0.45 + 0.55 * t)
+    if (this.mask < 1) { this.breath = 0; this.owed = 0; return 0 }
+    const before = this.breath
+    this.breath = (this.breath + step) % GECKO_BREATH.period
+    // The time spent breathing out this frame, as a share of a whole breath out.
+    const out = this.breath >= before ? Math.max(0, Math.min(this.breath, GECKO_BREATH.exhale) - Math.min(before, GECKO_BREATH.exhale)) : Math.min(this.breath, GECKO_BREATH.exhale)
+    this.owed += out / GECKO_BREATH.exhale * GECKO_BREATH.bubbles
+    const n = Math.floor(this.owed + 1e-6); this.owed -= n
+    return n
+  }
+  /** The rebreather's place in the world, as last drawn. */
+  mouthWorld(out: T.Vector3): T.Vector3 { return this.breather.getWorldPosition(out) }
 
   /** How far the head and the wheel are turned now, radians, and the cape's swing. For tests and tools. */
   get pose(): { head: number; wheel: number; cape: number } { return { head: this.headTurn, wheel: this.wheelTurn, cape: this.sway } }

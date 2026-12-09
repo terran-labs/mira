@@ -19,6 +19,7 @@ import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
 import { Hovercraft } from './Hovercraft'
 import { hoverSubMode } from '../../shared/previewParams'
 import { MiraBuggy } from './MiraBuggy'
+import { Omega } from './omega/Omega'
 import { seabedFloor } from './effects/Materialize'
 
 export { seabedFloor }
@@ -187,6 +188,9 @@ export function createVehicleSwapper(
         if (vehicle instanceof MiraBuggy) {
           const body = vehicle.waitForCoveredBody()
           if (!(await (warm.wait ? warm.wait(body) : body))) continue
+        } else if (vehicle instanceof Omega) {
+          const body = vehicle.waitForCoveredBody()
+          await (warm.wait ? warm.wait(body) : body)
         }
         if (disposed) return
         await warm.yieldFrame(`Warming ${kind}`)
