@@ -638,9 +638,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     mx_noise_float(at.mul(0.0041).add(77)), mx_noise_float(at.mul(0.006).add(3)),
   )
   const terrainSlow = slowNoise(p).toVarying()
-  // Pack 83 m macro noise (0.012) and 250 m vein mask (0.004) in one vertex varying so
-  // 100% of terrain fragments skip a full 3D Simplex noise evaluation.
-  const terrainMidSlow = vec2(mx_noise_float(p.mul(0.012)), mx_noise_float(p.mul(0.004).add(17))).toVarying()
+  // Pack 83 m macro noise (0.012), 250 m vein mask (0.004), and 300-370 m cliff-geology bed wave
+  // in one vec3 vertex varying so terrain fragments skip a full 3D Simplex noise and 2 sin() calls.
+  const terrainMidSlow = vec3(
+    mx_noise_float(p.mul(0.012)),
+    mx_noise_float(p.mul(0.004).add(17)),
+    sin(p.x.mul(BED_WAVE.kx)).mul(BED_WAVE.ax).add(sin(p.z.mul(BED_WAVE.kz)).mul(BED_WAVE.az)),
+  ).toVarying()
   // Share one 0.09/m noise across terrain ground(), shoreWet, roads, cliffs, and geology after rebuild().
   const terrainMid = mx_noise_float(p.mul(0.09)).toVar()
 
@@ -1574,7 +1578,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(max(cliff, ribBand).greaterThan(0.01), () => {
           const seen = invHermite(bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE))).toVar()
           If(seen.greaterThan(0.001), () => {
-            const b0 = p.y.add(sin(p.x.mul(BED_WAVE.kx)).mul(BED_WAVE.ax)).add(sin(p.z.mul(BED_WAVE.kz)).mul(BED_WAVE.az)).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(geologyRock.x).toVar()
+            const b0 = p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(geologyRock.x).toVar()
             const b = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
             const hard = hardOf(b.floor()).toVar()
             // Hard beds stand out of a gentler slope as ribs; the cliff itself is rock already. Roads and snow stay as they are.
