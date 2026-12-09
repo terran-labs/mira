@@ -17,6 +17,7 @@ import { Blast } from '../../src/weapons/blast'
 import { Bungee } from '../../src/weapons/bungee/Bungee'
 import { Yoink } from '../../src/weapons/yoink/Yoink'
 import { floraWakeStrength, floraWeaponForce, mushroomSpringUpgrade } from '../../shared/previewParams'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import type { Terrain } from '../../src/world/Terrain'
 
 function makeElder(scale = 3.2): MushroomContact {
@@ -500,5 +501,40 @@ describe('Universal mushroom & land flora spring physics (#464)', () => {
       flora.dispose()
       world.free()
     }
+  })
+
+  it('ProceduralTerrain forwards blasts, gusts, and point impulses to seabed seaWake once without double-stamping benthic (#464 + #465)', () => {
+    const calls = {
+      seabedBlast: 0, seabedGust: 0, seabedImpulse: 0,
+      benthicBlast: 0, benthicGust: 0, benthicImpulse: 0,
+      coverPulse: 0,
+    }
+    const stub = Object.assign(Object.create(ProceduralTerrain.prototype), {
+      grottos: { blastFlora: () => 1, gustFlora: () => 1 },
+      trees: { blastFlora: () => 0, gustFlora: () => 0 },
+      cover: { pulse: () => { calls.coverPulse++ } },
+      seabed: {
+        applyRadialBlast: () => { calls.seabedBlast++ },
+        applyConeGust: () => { calls.seabedGust++ },
+        impulseAt: () => { calls.seabedImpulse++ },
+      },
+      benthic: {
+        applyRadialBlast: () => { calls.benthicBlast++ },
+        applyConeGust: () => { calls.benthicGust++ },
+        impulseAt: () => { calls.benthicImpulse++ },
+      },
+    }) as ProceduralTerrain
+
+    stub.blastFlora({ x: 0, y: -3, z: 0 }, 12, 16)
+    stub.gustFlora({ x: 0, y: -3, z: 0 }, { x: 0, y: 0, z: -1 }, 18, 0.7, 14)
+    stub.impulseFloraAt({ x: 0, y: -3, z: 0 }, { x: 1, y: 0, z: 0 }, 1.2)
+
+    expect(calls.seabedBlast).toBe(1)
+    expect(calls.seabedGust).toBe(1)
+    expect(calls.seabedImpulse).toBe(1)
+    expect(calls.benthicBlast).toBe(0)
+    expect(calls.benthicGust).toBe(0)
+    expect(calls.benthicImpulse).toBe(0)
+    expect(calls.coverPulse).toBe(2)
   })
 })

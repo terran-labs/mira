@@ -411,6 +411,7 @@ export class ProceduralTerrain implements Terrain {
       const ox = dxo >= -half && dxo < half ? 0 : nearestImage(t.x, px, size) - t.x
       const oz = dzo >= -half && dzo < half ? 0 : nearestImage(t.z, pz, size) - t.z
       if (ox || oz) v.shiftBy(ox, oz)
+      this.seabed.addMover(v.body)
       otherBodies.push(v.body)
     }
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
@@ -428,6 +429,10 @@ export class ProceduralTerrain implements Terrain {
       this.grottos.interact(f.player.body, dt, otherBodies)
       this.seabed.interact(f.player.body, dt)
       this.benthic.interact(f.player.body, dt)
+      for (let i = 0; i < otherBodies.length; i++) {
+        this.seabed.interact(otherBodies[i], dt)
+        this.benthic.interact(otherBodies[i], dt)
+      }
     }
     otherBodies.length = 0
   }
@@ -1215,8 +1220,12 @@ export class ProceduralTerrain implements Terrain {
   impulseFloraByBody(bodyHandle: number, ix: number, iy: number, iz: number, hitY?: number): boolean {
     if (this.grottos.impulseFloraByBody(bodyHandle, ix, iy, iz, hitY)) return true
     if (this.trees.impulseFloraByBody(bodyHandle, ix, iy, iz, hitY)) return true
-    // #465 seabed/benthic spring flora plugs into this exact facade on merge.
     return false
+  }
+
+  impulseFloraAt(point: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, strength: number): void {
+    // Seabed and benthic share one seaWake texture: stamp through seabed only so nothing double-stamps.
+    this.seabed.impulseAt(point, dir, Math.min(2, Math.max(0.25, strength)))
   }
 
   floraLocalOffset(bodyHandle: number, worldPoint: { x: number; y: number; z: number }, out: { x: number; y: number; z: number }): boolean {
@@ -1234,6 +1243,8 @@ export class ProceduralTerrain implements Terrain {
   blastFlora(at: { x: number; y: number; z: number }, radius: number, strength: number): number {
     const count = this.grottos.blastFlora(at, radius, strength) + this.trees.blastFlora(at, radius, strength)
     this.cover.pulse(at.x, at.z, Math.min(24, radius * 1.15), Math.min(1.5, 0.55 + strength * 0.04))
+    // Forward to seabed only (NOT benthic too): both share one seaWake texture.
+    this.seabed.applyRadialBlast(at, radius, Math.min(2, Math.max(0.25, strength * 0.1)))
     return count
   }
 
@@ -1245,6 +1256,8 @@ export class ProceduralTerrain implements Terrain {
       + this.trees.gustFlora(origin, dir, range, coneCos, strength)
     const reach = Math.min(18, range * 0.45)
     this.cover.pulse(origin.x + dir.x * reach, origin.z + dir.z * reach, Math.min(18, range * 0.5), Math.min(1.4, 0.5 + strength * 0.035))
+    // Forward to seabed only (NOT benthic too): both share one seaWake texture.
+    this.seabed.applyConeGust(origin, dir, range, coneCos, Math.min(2, Math.max(0.25, strength * 0.12)))
     return count
   }
 

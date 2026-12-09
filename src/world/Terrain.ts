@@ -218,6 +218,8 @@ export interface Terrain {
   hasFloraBody?(bodyHandle: number): boolean
   /** Inject a directional velocity-scale impulse into the springy plant owned by `bodyHandle`. */
   impulseFloraByBody?(bodyHandle: number, ix: number, iy: number, iz: number, hitY?: number): boolean
+  /** Point impulse into field-driven flora (e.g. underwater kelp/seagrass wake on laser hit or quench). */
+  impulseFloraAt?(point: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, strength: number): void
   /** Record a world point as a rest-frame offset on `bodyHandle` for moving grapple/yoink anchors. */
   floraLocalOffset?(bodyHandle: number, worldPoint: { x: number; y: number; z: number }, out: { x: number; y: number; z: number }): boolean
   /** Write the live bent world position of `localOffset` on `bodyHandle` into `out`. */

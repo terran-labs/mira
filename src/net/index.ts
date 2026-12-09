@@ -542,6 +542,7 @@ export class NetClient implements System {
       onWorldHit: (h, at, dir, red) => {
         const s = red ? 34 : 18
         this.ctx.terrain.impulseFloraByBody?.(h, dir.x * s, dir.y * s, dir.z * s, at.y)
+        this.ctx.terrain.impulseFloraAt?.(at, dir, red ? 1.5 : 0.9)
       },
       bodyOf: (id) => this.vehicleOf(id)?.body,
       centreOf: (id, alpha, out) => {
@@ -564,7 +565,10 @@ export class NetClient implements System {
       },
       colorsOf: (id) => { const v = this.vehicleOf(id); return v ? [new THREE.Color(v.colors.body), new THREE.Color(v.colors.accent)] : undefined },
       onBurst: (shooter, at, cause, delay) => this.thunderBurst(shooter, at, cause, delay),
-      onQuench: (_shooter, at) => this.gearCue('bigRedFizzle', at),
+      onQuench: (_shooter, at) => {
+        this.gearCue('bigRedFizzle', at)
+        this.ctx.terrain.impulseFloraAt?.(at, { x: 0, y: -1, z: 0 }, 1.2)
+      },
       isVehicleBody: (h) => [...this.remotes.values()].some((r) => r.vehicle.body.handle === h),
       onHit: (shooter, shot, victim, at, dir, red) => {
         if (materializing(this.vehicleOf(shooter)) || materializing(this.vehicleOf(victim))) return
