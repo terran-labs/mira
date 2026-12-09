@@ -2188,13 +2188,16 @@ export class SeabedLife implements System {
       const floraSway = Fn(() => {
         const out = vec2(0).toVar()
         const uv = float(u).toVar()
+        // Read the phase here, outside the branch: its first use is where three writes it, and
+        // written inside the branch it was written again at the top level for its later uses.
+        const ph = float(phase).toVar()
         If(uv.greaterThan(0.001), () => {
           const basePlant = fOrig.w.mul(floraParamsU.y).add(fSpin.z.mul(0.16)).toVar()
           const sinAmp = mix(basePlant, floraParamsU.y.mul(fOrig.w), grassF)
           const cosAmp = mix(basePlant.mul(0.68), fOrig.w.mul(0.14), grassF)
           const cosMul = mix(float(0.76), float(0.73), grassF)
           const cosOff = mix(float(1.3), float(1.1), grassF)
-          out.assign(vec2(sin(phase).mul(sinAmp), cos(phase.mul(cosMul).add(cosOff)).mul(cosAmp)).mul(uv.mul(uv)))
+          out.assign(vec2(sin(ph).mul(sinAmp), cos(ph.mul(cosMul).add(cosOff)).mul(cosAmp)).mul(uv.mul(uv)))
         })
         return out
       })().toVar()
