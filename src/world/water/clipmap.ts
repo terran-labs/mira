@@ -200,6 +200,17 @@ export class Clipmap {
     this.lastSnapZ = new Float64Array(layout.levels).fill(Number.NaN)
     this.lastSnapY = new Float64Array(layout.levels).fill(Number.NaN)
     const positions = gridPositions(layout.cells)
+    // Shared settled-water vertex attributes (~108 KB total across all clipmap rings and hole
+    // variants) so Ocean, horizon apron, and Inland water share one vertex layout and one 166 KB
+    // GPURenderPipeline. Distinct BufferAttributes/arrays keep separate WebGPU vertex buffer slots
+    // matching buildRiverSurface/buildStillSurface.
+    const vCount = positions.count
+    const flowZero = new THREE.BufferAttribute(new Float32Array(vCount), 1)
+    const slopeZero = new THREE.BufferAttribute(new Float32Array(vCount), 1)
+    const churnZero = new THREE.BufferAttribute(new Float32Array(vCount), 1)
+    const zero2 = new THREE.BufferAttribute(new Float32Array(vCount * 2), 2)
+    const ones2 = new THREE.BufferAttribute(new Float32Array(vCount * 2).fill(1), 2)
+    const far1 = new THREE.BufferAttribute(new Float32Array(vCount).fill(1e4), 1)
     const reach = clipmapReach(layout)
     const halfCells = layout.cells * 0.5
     const invHalf = 2 / layout.cells
@@ -213,6 +224,12 @@ export class Clipmap {
       for (let v = 0; v < variantCount; v++) {
         const geometry = new THREE.BufferGeometry()
         geometry.setAttribute('position', positions)
+        geometry.setAttribute('uv', zero2)
+        geometry.setAttribute('flowSpeed', flowZero)
+        geometry.setAttribute('slope', slopeZero)
+        geometry.setAttribute('churn', churnZero)
+        geometry.setAttribute('edge', far1)
+        geometry.setAttribute('confluence', ones2)
         geometry.setIndex(clipmapIndices(layout.cells, ((v / 3) | 0) - 1, (v % 3) - 1, l > 0))
         // Displacement is in the vertex shader: give culling a sphere round the whole level.
         geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius)

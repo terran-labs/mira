@@ -109,6 +109,13 @@ export function apronGeometry(ground: Ground, hole = ground.size / 2): THREE.Buf
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geometry.setAttribute('groundHeight', new THREE.BufferAttribute(depth, 1))
+  // Match Clipmap + Inland water's 7-slot vertex layout (384 bytes) so the horizon apron reuses
+  // the single 166 KB sea GPURenderPipeline instead of compiling a dedicated pipeline.
+  geometry.setAttribute('flowSpeed', new THREE.BufferAttribute(new Float32Array(16), 1))
+  geometry.setAttribute('slope', new THREE.BufferAttribute(new Float32Array(16), 1))
+  geometry.setAttribute('churn', new THREE.BufferAttribute(new Float32Array(16), 1))
+  geometry.setAttribute('edge', new THREE.BufferAttribute(new Float32Array(16).fill(1e4), 1))
+  geometry.setAttribute('confluence', new THREE.BufferAttribute(new Float32Array(16 * 2).fill(1), 2))
   geometry.setIndex(new THREE.BufferAttribute(index, 1))
   geometry.computeBoundingSphere()
   return geometry

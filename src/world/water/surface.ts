@@ -539,17 +539,18 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // A river's confluence weights, per vertex (falls.ts confluenceLine; 0 and 1 along a free
   // river, so an unseated river is drawn exactly as before): `settle` is how far the ribbon has
   // become the still water it meets, `thin` fades an end that lies on that water to nothing.
-  const confluence = mode === 'river' ? attribute<'vec2'>('confluence', 'vec2') : null
+  // Both 'sea' (clipmap.ts) and 'river' carry these 6 attributes so they compile ONE identical
+  // vertex+fragment GPURenderPipeline; 'still' (lab-only plain meshes) uses constant defaults.
+  const hasRiverAttrs = mode !== 'still'
+  const confluence = hasRiverAttrs ? attribute<'vec2'>('confluence', 'vec2') : null
   const vertSettle: THREE.Node<'float'> = confluence ? confluence.x : float(0)
-  // Pack river-only attributes into two shared varyings so sea/still/river have identical fragment inputs.
-  // Touch `level` in the vertex stage on all modes so renderStruct uniform order stays identical.
-  const vWaterRiverA = (mode === 'river'
+  const vWaterRiverA = (hasRiverAttrs
     ? vec4(attribute<'float'>('flowSpeed', 'float'), attribute<'float'>('slope', 'float'), confluence!.x, confluence!.y)
     : vec4(0, 0, 1, 1)).toVarying('vWaterRiverA')
-  const vWaterRiverB = (mode === 'river'
+  const vWaterRiverB = (hasRiverAttrs
     ? vec4(attribute<'float'>('churn', 'float'), attribute<'float'>('edge', 'float'), uv().x, uv().y)
     : vec4(0, 0, 0, 0)).toVarying('vWaterRiverB')
-  const vWaterSurfY = (mode === 'sea' ? level : positionGeometry.y.add(level.mul(0))).toVarying('vWaterSurfY')
+  const vWaterSurfY = (hasRiverAttrs ? select(uIsSea, level, positionGeometry.y) : positionGeometry.y.add(level.mul(0))).toVarying('vWaterSurfY')
   const flowSpeed = vWaterRiverA.x
   const steep = vWaterRiverA.y
   const settle = vWaterRiverA.z
@@ -657,57 +658,68 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   const sunPathParams = uniform(computeSunPathParams(sunDir.value.y, sunLightCol.value, new THREE.Vector4())).setGroup(renderGroup)
   const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
-  // Vertex: swell, on the clipmap (clipmap.ts). Every component the shared field holds,
-  // evaluated at the morphed world xz; components too short for the level's cells fade out
-  // there and live on in the normals below. Depth for shoaling matches the terrain triangle split.
-  if (mode === 'sea') {
+  // Vertex: unified swell and detail displacement for Ocean ('sea') and Inland water ('river').
+  // Uniform-branching clipmap vs mesh geometry inside one vertex shader lets Ocean and Inland water
+  // share ONE compiled 166 KB GPURenderPipeline instead of compiling two separate PowerVR pipelines.
+  if (hasRiverAttrs) {
     const grid = clipmapNodes()
-    // Touch modelWorldMatrix right after clipmapNodes() before sampleBedHeight() so objectStruct
-    // matches inland water's vertex stage and Ocean + Inland water share one 166 KB fragment module.
-    const w = grid.world.add(modelWorldMatrix.mul(vec4(0, 0, 0, 0)).xz)
-    const bedHere = sampleBedHeight(w)
-    // Evaluate shoaling first so buried/dry clipmap vertices under land skip all swell/chop/ripple sines.
-    const shoal = shoalNode(level.sub(bedHere)).toVar()
-    const lift = Fn(() => {
-      const out = float(0).toVar()
-      If(shoal.greaterThan(0.0001), () => {
-        const sum = float(0).toVar()
-        const c3 = grid.fadeCell.mul(3).toVar(), invCell2 = float(0.5).div(grid.fadeCell.max(1e-5)).toVar()
-        for (let i = 0; i < WAVE_COUNT; i++) {
-          const u = wave[i]
-          const len = waveMeta[i].z
-          // Uniform guard skips inactive fan slots (50% on steady sea) and uses CPU-precomputed wavelength.
-          If(u.w.greaterThan(0.0001), () => {
-            const fade = hermite(len, c3, invCell2)
-            sum.addAssign(u.w.mul(fade).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
-          })
-        }
-        // The simulated ripples (vehicle wakes, splashes) and surface detail shoal cleanly with wave height
-        // so ripples and noise never lift water mesh above shallow shoreline sandbars.
-        out.assign(sum.add(detailHeight(w, grid.fadeCell, undefined, c3, invCell2)).add(rippleField.rippleLift(w)).mul(shoal))
-      })
-      return out
-    })()
-    material.positionNode = vec3(grid.local.x, lift, grid.local.y)
-  } else {
-    // Lakes, pools and rivers: their own meshes, at their own surface heights, displaced by
-    // whatever wave source they are given (`setWaveSource`; flat until one is). The mesh
-    // spacing (userData.spacing, metres) decides which components it can carry.
-    // Use vec4 to match clipmapNodes()'s packed vec4 in objectStruct so sea and inland fragment shaders deduplicate.
     const spacingVec = new THREE.Vector4(3, 9, 0.5 / 3, 0)
     const spacingParams = uniform(spacingVec).onObjectUpdate(({ object }) => {
       const s = (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3
       return spacingVec.set(s, s * 3, 0.5 / Math.max(s, 1e-5), 0)
     })
-    // Touch spacingParams before modelWorldMatrix and level in shoalNode so objectStruct and
-    // renderStruct uniform order matches clipmapNodes() in 'sea' mode for fragment deduplication.
+    material.positionNode = Fn(() => {
+      const w = vec2(0).toVar()
+      const cellStep = float(3).toVar()
+      const c3 = float(9).toVar()
+      const invCell2 = float(0.5 / 3).toVar()
+      const baseY = float(0).toVar()
+      const basePos = vec3(positionLocal).toVar()
+      If(uIsSea, () => {
+        w.assign(grid.world)
+        cellStep.assign(grid.fadeCell)
+        c3.assign(grid.fadeCell.mul(3))
+        invCell2.assign(float(0.5).div(grid.fadeCell.max(1e-5)))
+        baseY.assign(level)
+        basePos.assign(vec3(grid.local.x, 0, grid.local.y))
+      }).Else(() => {
+        w.assign(modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz)
+        cellStep.assign(spacingParams.x)
+        c3.assign(spacingParams.y)
+        invCell2.assign(spacingParams.z)
+        baseY.assign(positionGeometry.y)
+      })
+      const bedHere = sampleBedHeight(w)
+      const shoal = shoalNode(baseY.sub(bedHere)).toVar()
+      const lift = float(0).toVar()
+      If(shoal.greaterThan(0.0001), () => {
+        const sum = float(0).toVar()
+        for (let i = 0; i < WAVE_COUNT; i++) {
+          const u = wave[i]
+          const len = waveMeta[i].z
+          If(u.w.greaterThan(0.0001), () => {
+            sum.addAssign(u.w.mul(hermite(len, c3, invCell2)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
+          })
+        }
+        const detailScale = select(uIsSea, float(1), mix(float(0.4), float(0.7), vertSettle))
+        const rippleScale = select(uIsSea, float(1), vertSettle)
+        lift.assign(sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal))
+      })
+      return basePos.add(vec3(0, lift, 0))
+    })()
+  } else {
+    // Lab-only 'still' mode on plain geometry without river vertex attributes.
+    const spacingVec = new THREE.Vector4(3, 9, 0.5 / 3, 0)
+    const spacingParams = uniform(spacingVec).onObjectUpdate(({ object }) => {
+      const s = (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3
+      return spacingVec.set(s, s * 3, 0.5 / Math.max(s, 1e-5), 0)
+    })
     const spacing = spacingParams.x.toVar()
     const s3 = spacingParams.y.toVar()
     const invS2 = spacingParams.z.toVar()
     const w = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz.toVar()
     const bedHere = sampleBedHeight(w)
     const shoal = shoalNode(positionGeometry.y.add(level.mul(0)).sub(bedHere)).toVar()
-    // A river's small detail grows to the still water's as it settles into it.
     const lift = Fn(() => {
       const out = float(0).toVar()
       If(shoal.greaterThan(0.0001), () => {
@@ -719,7 +731,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             sum.addAssign(u.w.mul(hermite(len, s3, invS2)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
           })
         }
-        out.assign(sum.add(detailHeight(w, spacing, undefined, s3, invS2).mul(mode === 'still' ? float(0.7) : mix(float(0.4), float(0.7), vertSettle))).add(mode === 'still' ? rippleField.rippleLift(w) : rippleField.rippleLift(w).mul(vertSettle)).mul(shoal))
+        out.assign(sum.add(detailHeight(w, spacing, undefined, s3, invS2).mul(0.7)).add(rippleField.rippleLift(w)).mul(shoal))
       })
       return out
     })()
