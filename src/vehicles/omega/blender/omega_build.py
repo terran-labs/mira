@@ -466,7 +466,7 @@ for side in (-1, 1):
         add(box(f'tailblade{side}{off}', (0.016, 0.016, 0.52), (cx + off, REAR - 0.034, cz), 'tail', lean), False)
     add(box(f'tailbridge{side}', (0.072, 0.016, 0.026), (cx, REAR - 0.034, cz - 0.02), 'tail', lean), False)
     for z in (0.24, -0.26): add(box(f'tailhook{side}{z}', (0.05, 0.016, 0.018), (cx + side * 0.012, REAR - 0.034, cz + z), 'tail', lean), False)
-    add(box(f'reverse{side}', (0.03, 0.014, 0.15), (cx, REAR - 0.033, cz + 0.11), 'fog', lean), False)
+    add(box(f'reverse{side}', (0.03, 0.014, 0.15), (cx, REAR - 0.033, cz + 0.11), 'silver', lean), False)   # clear, and not a head lamp: it must not light with them
     add(box(f'tailside{side}', (0.012, 0.035, 0.42), (cx + side * 0.094, REAR + 0.04, cz), 'tail', lean), False)
     # A narrow red reflector in the bumper's corner under each lamp.
     add(bevel(box(f'reflector{side}', (0.035, 0.02, 0.13), (side * (HALF_W - 0.13), REAR - 0.052, -0.04), 'tail'), 0.006, 1))
