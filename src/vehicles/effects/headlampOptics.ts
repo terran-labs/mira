@@ -41,6 +41,7 @@ import { hotExposureNode } from '../skins/hotExposure'
 import type { LampPose } from './lamps'
 import { headlightFadeIn, headlightFadeOut } from './headlights'
 import { uploadChanged } from '../../fx/updateRanges'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 
 export { headlampGlare, headlampGlow, headlampOptics, headlampScintillation }
 
@@ -345,7 +346,6 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   })().toVar() as N
   m.normalNode = lensShade.xyz
   // The glass dome over it all.
-  m.clearcoatNode = lens
   m.clearcoatRoughnessNode = float(.03)
   m.clearcoatNormalNode = normalView
   // Guard lens interior albedo + roughness smoothsteps behind lens > 0.5 so chrome bezels and jet pods skip them.
@@ -379,10 +379,13 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
     })
     return out
   })().toVar() as N
-  m.colorNode = surfaceCR.xyz
+  // PostChain's normals pre-pass writes the normal alone: there the lens interior's colour and
+  // roughness, the lit glow and the dome's coat give way to constants; every other pass is unchanged.
+  m.colorNode = skipInNormalsPrePass(surfaceCR.xyz, vec3(.5))
   m.metalnessNode = float(1)
-  m.roughnessNode = surfaceCR.w
-  m.emissiveNode = vHotLight.xyz.mul(lensShade.w)
+  m.roughnessNode = skipInNormalsPrePass(surfaceCR.w, float(1))
+  m.emissiveNode = skipInNormalsPrePass(vHotLight.xyz.mul(lensShade.w), vec3(0))
+  m.clearcoatNode = skipInNormalsPrePass(lens, float(0))
   applyCurve(m, 'vehicle')
   return m
 }
