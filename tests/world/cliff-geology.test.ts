@@ -180,7 +180,7 @@ describe('ribs', () => {
 
 describe('each planet\'s rock', () => {
   it('has a style, within bounds, and an unknown look falls back to one', () => {
-    expect(GEOLOGY_STYLES).toHaveLength(9)
+    expect(GEOLOGY_STYLES).toHaveLength(10)
     for (const s of GEOLOGY_STYLES) {
       expect(s.bed).toBeGreaterThanOrEqual(1); expect(s.bed).toBeLessThanOrEqual(5)
       for (const v of [s.tone, s.parting, s.silt, s.ribs]) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1) }

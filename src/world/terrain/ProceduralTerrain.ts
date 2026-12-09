@@ -57,6 +57,7 @@ import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { Grottos } from './Grottos'
+import { MarsRocks } from './MarsRocks'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
 
@@ -179,12 +180,15 @@ export class ProceduralTerrain implements Terrain {
   private readonly caveRock: CaveRock
   /** Mushroom grottos on land (#37). Off unless world.grottos is set: it builds nothing at 0. */
   private readonly grottos: Grottos
+  /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
+  private readonly marsRocks: MarsRocks
   private readonly cover: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
   private staticObstacleArches = false
   private staticObstacleCaves = false
   private staticObstacleArchs = false
+  private staticObstacleMarsRocks = false
 
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
@@ -278,6 +282,7 @@ export class ProceduralTerrain implements Terrain {
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock), 'Caverns')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Grottos')
+    this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera), 'Mars basalt rocks')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
@@ -425,6 +430,7 @@ export class ProceduralTerrain implements Terrain {
     this.arches.syncColliders(px, pz)
     this.caverns.syncColliders(px, pz)
     this.grottos.syncColliders(px, pz)
+    this.marsRocks.syncColliders(px, pz)
     if (scenerySpringPhysics.value > 0) {
       this.trees.interact(f.player.body, dt, otherBodies)
       this.grottos.interact(f.player.body, dt, otherBodies)
@@ -749,6 +755,7 @@ export class ProceduralTerrain implements Terrain {
       this.arches.rebuild()
       this.caverns.rebuild()
       this.grottos.rebuild()
+      this.marsRocks.rebuild()
     } finally {
       longFrames.end('terrain.rebuild.trees', treesStart)
     }
@@ -1119,11 +1126,13 @@ export class ProceduralTerrain implements Terrain {
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
+    const marsRocksOn = this.marsRocks.active
     if (
       this.version === this.staticObstacleVer
       && archesOn === this.staticObstacleArches
       && cavesOn === this.staticObstacleCaves
       && archsOn === this.staticObstacleArchs
+      && marsRocksOn === this.staticObstacleMarsRocks
     ) return this.staticObstacleCache
     const obs: TerrainStaticObstacle[] = []
     const m = this.data.monument
@@ -1165,11 +1174,16 @@ export class ProceduralTerrain implements Terrain {
         }
       }
     }
+    if (marsRocksOn) {
+      const rocks = this.marsRocks.obstacles()
+      for (let i = 0; i < rocks.length; i++) obs.push(rocks[i])
+    }
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
     this.staticObstacleArches = archesOn
     this.staticObstacleCaves = cavesOn
     this.staticObstacleArchs = archsOn
+    this.staticObstacleMarsRocks = marsRocksOn
     return obs
   }
 
@@ -1195,6 +1209,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos.setDrawDistance(quality.drawDistance)
     this.arches.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.caverns.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.marsRocks.setDrawDistance(quality.drawDistance)
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.detail = quality.detail
     this.look.setDetail(quality.detail)
@@ -1296,6 +1311,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.arches)
     this.game.remove(this.caverns)
     this.game.remove(this.grottos)
+    this.game.remove(this.marsRocks)
     this.game.remove(this.cover)
     this.listeners.clear()
     this.game.scene.remove(this.meshes.group)

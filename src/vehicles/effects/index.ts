@@ -28,8 +28,10 @@ import {RibbonBatch} from './RibbonBatch'
 import {dustSprite,fireBodyValue,glowSprite,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
-import {DEFAULT_TREAD,DUSTS,SILT,TREADS,markChannel,siltChance,wheelMark,type WheelMark} from './treads'
-import {groundColour,markRatio,surfaceTone} from './groundTone'
+import {DEFAULT_TREAD,DUSTS,SILT,TREADS,dustStyleFor,markChannel,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
+import {groundColour,markRatio,marsDustTone,surfaceTone} from './groundTone'
+import {terrainMarsRealism} from '../../../shared/previewParams'
+import {marsRealismActive} from '../../world/terrain/marsRegolith'
 import {MARK_END_FADE,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength} from './markParams'
 import type {SurfaceKind} from '../../world/terrain/surface'
 import {windDrift} from '../../world/weather'
@@ -807,10 +809,13 @@ class VehicleEffects {
   }
   /** The dust colour of the ground at `p`, into `out`. */
   private dustAt(p:T.Vector3,out:T.Color):number {
-    const kind=(this.terrain.surfaceAt?.(p.x,p.z)??'dust') as SurfaceKind,style=DUSTS[kind]
+    const look=this.terrain.lookIndex?.()??0
+    const marsReal=marsRealismActive(look,terrainMarsRealism.value)
+    const kind=(this.terrain.surfaceAt?.(p.x,p.z)??'dust') as SurfaceKind,style=dustStyleFor(look,kind,marsReal)
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     if(kind!=='rock'&&(!t.liquidKindAt||t.liquidKindAt(p.x,p.z))&&(t.liquidHeightAt?.(p.x,p.z)??-Infinity)>t.heightAt(p.x,p.z)-.6){out.copy(SPRAY);return WET_DUST}
-    const c=surfaceTone(this.terrain.lookIndex?.()??0,kind,style,1);out.setRGB(c[0],c[1],c[2])
+    const c=marsReal&&(kind==='dust'||kind==='track'||kind==='sand')?marsDustTone(look,kind,style):surfaceTone(look,kind,style,1)
+    out.setRGB(c[0],c[1],c[2])
     return style.amount
   }
   private dry(p:T.Vector3){
@@ -911,6 +916,7 @@ class VehicleEffects {
         const contacts=this.wheeled?v.getWheelEffects?.():undefined
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
         const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>2
+        const marsReal=marsRealismActive(look,terrainMarsRealism.value)
         const hb=!tank&&Boolean((v as EffectsVehicle).handbraking)
         const slideBlend=Math.min(1,dt*5)
         const absLocalZ=Math.abs(this.localVelocity.z)*.3
@@ -954,12 +960,12 @@ class VehicleEffects {
           const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
           // Wet ground by the water takes a darker, firmer print; a bed under water a soft, light,
           // short lived trough (treads.ts wheelMark, issue 331).
-          const style=this.terrain.surfaceAt?TREADS[kind]:DEFAULT_TREAD
+          const style=this.terrain.surfaceAt?treadStyleFor(look,kind,marsReal):DEFAULT_TREAD
           const laid=wheelMark(style,kind,wheelLiq-y,this.slide[i],wheelLaid),wet=laid.wet
           if(needsMark){
             const alpha=laid.alpha
             // Carry the surface's authored contrast into the tyre shader.
-            const c=markRatio(look,kind,style)
+            const c=markRatio(look,kind,style,marsReal&&(kind==='dust'||kind==='track')?1:0)
             markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
             if(!hasMark){
               prev.copy(wp);this.hasMark[i]=true;this.runLength[i]=this.headEnd[i]=0;this.recentCount[i]=0;this.head[i]=-1
@@ -991,12 +997,15 @@ class VehicleEffects {
             }
           }else if(dustDue){
             // Colour, amount, size and how long it hangs come from the ground, set once per particle.
-            const ds=DUSTS[kind],amount=wet?WET_DUST:ds.amount
-            if(wet)groundDust.copy(SPRAY);else{const c=surfaceTone(look,kind,ds,1);groundDust.setRGB(c[0],c[1],c[2])}
+            const marsPlume=marsReal&&(kind==='dust'||kind==='track'||kind==='sand')
+            const ds=dustStyleFor(look,kind,marsReal),amount=wet?WET_DUST:ds.amount
+            if(wet)groundDust.copy(SPRAY)
+            else{const c=marsPlume?marsDustTone(look,kind,ds):surfaceTone(look,kind,ds,1);groundDust.setRGB(c[0],c[1],c[2])}
             const n=Math.floor(amount)+(w.noise()<amount%1?1:0),scale=ds.size*(1/.3)
+            const grow=(marsPlume?2.6:2)*scale
             for(let k=0;k<n;k++){
               velocity.set(raw.x*-.08+(w.noise()-.5)*slip*.3,ds.rise+w.noise()*ds.rise*1.6,raw.z*-.08)
-              w.dust.emit(wp,velocity,ds.life,(.25+Math.min(1,slip*.08+speed*.008))*scale,2*scale,groundDust)
+              w.dust.emit(wp,velocity,ds.life,(.25+Math.min(1,slip*.08+speed*.008))*scale,grow,groundDust)
             }
           }
         }
