@@ -588,6 +588,43 @@ const callChopSlot = (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slo
   return chopSlotFn(along, across, k, cOff, sOff, phase, slope, keep, warp)
 })()
 
+const swellSlotF16 = wgslFn(`
+fn swellSlotF16(
+  px : f32, pz : f32, u : vec4<f32>, wMeta : vec4<f32>, sw : vec2<f32>,
+  shadeDistFade : f32, fpGone : f32, invFpSpan : f32,
+  swellKeep : f32, breakOn : f32, pushLo : f32, pushMid : f32, aboveWater : f32
+) -> vec4<f32> {
+  if (wMeta.x <= 0.0001 && u.w <= 0.0001) { return vec4<f32>(0.0); }
+  let uw = f16(u.w);
+  let a = uw + (f16(wMeta.x) - uw) * f16(shadeDistFade);
+  let k = f16(wMeta.y);
+  let t = clamp(f16((wMeta.z - fpGone) * invFpSpan), 0.0h, 1.0h);
+  let w = t * t * (3.0h - t * 2.0h);
+  let wk = w * f16(swellKeep);
+  let ak = a * k;
+  let dl = ak * ak * 0.5h * (1.0h - wk * wk);
+  let needCos = wk > 0.0001h;
+  let crestKeep = mix(1.0h, wk, f16(breakOn));
+  let needSin = aboveWater > 0.5 && uw > 0.0001h && crestKeep > 0.0001h;
+  var sxW : f16 = 0.0h;
+  var szW : f16 = 0.0h;
+  var csW : f16 = 0.0h;
+  if (needCos || needSin) {
+    let pp = pushLo * sw.x + pushMid * sw.y;
+    let arg = u.x * px + u.y * pz + u.z + pp;
+    if (needCos) {
+      let c = f16(cos(arg)) * a * wk;
+      sxW = c * f16(u.x);
+      szW = c * f16(u.y);
+    }
+    if (needSin) {
+      csW = f16(sin(arg)) * uw * crestKeep;
+    }
+  }
+  return vec4<f32>(f32(sxW), f32(szW), f32(csW), f32(dl));
+}
+`)
+
 const waterUndersideF16 = wgslFn(`
 fn waterUndersideF16(
   toCam : vec3<f32>, invDist : f32, upNormal : vec3<f32>,
@@ -975,35 +1012,48 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         Loop(WAVE_COUNT, ({ i }) => {
           const u = waveArr.element(i).toVar() as N
           const wMeta = waveMetaArr.element(i).toVar() as N
-          If(wMeta.x.greaterThan(0.0001).or(u.w.greaterThan(0.0001)), () => {
-            const a = u.w.add(wMeta.x.sub(u.w).mul(shadeDistFade)).toVar() as N
-            const k = wMeta.y
-            const t = wMeta.z.sub(fpGone).mul(invFpSpan).clamp(0, 1).toVar() as N
-            const w = t.mul(t).mul(float(3).sub(t.mul(2)))
-            const wk = w.mul(swellKeep).toVar() as N
-            const ak = a.mul(k).toVar() as N
-            const dl = ak.mul(ak).mul(0.5).mul(float(1).sub(wk.mul(wk)))
-            const needCos = wk.greaterThan(0.0001).toVar() as N
-            const crestKeep = mix(float(1), wk, breakOn).toVar() as N
-            const needSin = aboveWater.greaterThan(0.5).and(u.w.greaterThan(0.0001)).and(crestKeep.greaterThan(0.0001)).toVar() as N
-            const sxW = float(0).toVar() as N
-            const szW = float(0).toVar() as N
-            const csW = float(0).toVar() as N
-            If(needCos.or(needSin), () => {
-              const sw = warpTbl.element(i).toVar() as N
-              const pp = pushLo.mul(sw.x).add(pushMid.mul(sw.y))
-              const arg = u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z).add(pp).toVar() as N
-              If(needCos, () => {
-                const c = cos(arg).mul(a).mul(wk).toVar() as N
-                sxW.assign(c.mul(u.x))
-                szW.assign(c.mul(u.y))
+          const sw = warpTbl.element(i).toVar() as N
+          const slot = Fn((_: unknown[], builder: N) => {
+            if (useShaderF16(builder)) {
+              enableF16(builder)
+              return swellSlotF16({
+                px: p.x, pz: p.z, u, wMeta, sw,
+                shadeDistFade, fpGone, invFpSpan,
+                swellKeep, breakOn, pushLo, pushMid, aboveWater,
               })
-              If(needSin, () => {
-                csW.assign(sin(arg).mul(u.w).mul(crestKeep))
+            }
+            const out = vec4(0, 0, 0, 0).toVar() as N
+            If(wMeta.x.greaterThan(0.0001).or(u.w.greaterThan(0.0001)), () => {
+              const a = u.w.add(wMeta.x.sub(u.w).mul(shadeDistFade)).toVar() as N
+              const k = wMeta.y
+              const t = wMeta.z.sub(fpGone).mul(invFpSpan).clamp(0, 1).toVar() as N
+              const w = t.mul(t).mul(float(3).sub(t.mul(2)))
+              const wk = w.mul(swellKeep).toVar() as N
+              const ak = a.mul(k).toVar() as N
+              const dl = ak.mul(ak).mul(0.5).mul(float(1).sub(wk.mul(wk)))
+              const needCos = wk.greaterThan(0.0001).toVar() as N
+              const crestKeep = mix(float(1), wk, breakOn).toVar() as N
+              const needSin = aboveWater.greaterThan(0.5).and(u.w.greaterThan(0.0001)).and(crestKeep.greaterThan(0.0001)).toVar() as N
+              const sxW = float(0).toVar() as N
+              const szW = float(0).toVar() as N
+              const csW = float(0).toVar() as N
+              If(needCos.or(needSin), () => {
+                const pp = pushLo.mul(sw.x).add(pushMid.mul(sw.y))
+                const arg = u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z).add(pp).toVar() as N
+                If(needCos, () => {
+                  const c = cos(arg).mul(a).mul(wk).toVar() as N
+                  sxW.assign(c.mul(u.x))
+                  szW.assign(c.mul(u.y))
+                })
+                If(needSin, () => {
+                  csW.assign(sin(arg).mul(u.w).mul(crestKeep))
+                })
               })
+              out.assign(vec4(sxW, szW, csW, dl))
             })
-            acc.addAssign(vec4(sxW, szW, csW, dl))
-          })
+            return out
+          })()
+          acc.addAssign(slot)
         })
       })
       return acc
