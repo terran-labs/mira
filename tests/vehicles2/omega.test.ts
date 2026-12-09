@@ -490,14 +490,15 @@ describe('the Omega from its driver\'s seat', () => {
     expect(nearest).toBeGreaterThanOrEqual(0.25)
   })
 
-  it('sees over the bonnet to the ground ahead, and straight up into the sky with the roof off', () => {
+  it('sees over the bonnet to the horizon, and straight up into the sky with the roof off', () => {
     const { h, v, input } = truck(0)
     v.craft.driver.object.visible = false
     const eye = new THREE.Vector3(...OMEGA_EYE)
-    // Ahead of the screen and within the bonnet's width, nothing rises above a line 8 degrees below level.
+    // Ahead of the screen and within the bonnet's width, nothing rises to the eye's level: the horizon is clear
+    // over the bonnet, with a margin. (The eye is at the driver's head, so the truck's long bonnet is in the view.)
     let highest = -Infinity
     for (const p of shownPoints(v)) if (p.z < v.craft.front + 1.4 && Math.abs(p.x) < 0.95) highest = Math.max(highest, Math.atan2(p.y - eye.y, eye.z - p.z))
-    expect(highest * 180 / Math.PI).toBeLessThan(-8)
+    expect(highest * 180 / Math.PI).toBeLessThan(-3)
     // Roof on: a panel is overhead. Roof off: a line straight up from the eye meets nothing.
     const overhead = () => {
       v.object.updateMatrixWorld(true)

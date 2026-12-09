@@ -220,7 +220,7 @@ describe('the Omega', () => {
     omega.dispose()
   })
 
-  it('seats the gecko in the cabin: ahead of its seat back, under the roof, clear of the first-person eye', () => {
+  it('seats the gecko in the cabin: ahead of its seat back, under the roof, with the first-person eye at its head', () => {
     const omega = new OmegaBody()
     expect(omega.driver.object.parent).toBe(omega.object)
     const body = box(omega.object), head = box(omega.driver.head), driver = box(omega.driver.object)
@@ -230,10 +230,10 @@ describe('the Omega', () => {
     expect(head.max.y).toBeLessThan(body.max.y - 0.08)
     expect(head.max.z).toBeLessThan(seatBack + 0.12)
     expect(OMEGA_SEAT[1] + GECKO.top).toBeCloseTo(head.max.y, 1)
-    // The eye is ahead of the snout by a quarter of a metre or more, on the driver's side, behind the screen.
+    // The eye is the driver's own: at his head, on his side, behind the screen. The ride camera hides him (hideInRide).
     const eye = new T.Vector3(...OMEGA_EYE)
-    expect(head.distanceToPoint(eye)).toBeGreaterThanOrEqual(0.25)
-    expect(eye.z).toBeLessThan(head.min.z); expect(eye.z).toBeGreaterThan(omega.front + 1.52)
+    expect(head.distanceToPoint(eye)).toBeLessThan(0.3)
+    expect(eye.z).toBeGreaterThan(omega.front + 1.52)
     expect(Math.sign(eye.x)).toBe(Math.sign(OMEGA_SEAT[0]))
     expect(omega.object.userData.cockpit).toBe(true)
     // The wheel turns with the driver's hands.
