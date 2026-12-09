@@ -917,7 +917,9 @@ export class Shell implements System {
     }, { signal })
     document.addEventListener('pointerlockerror', () => this.syncPanels(), { signal })
     window.addEventListener('mira:daydream', ((event: CustomEvent<{ active: boolean }>) => {
-      if (!event.detail?.active && (this.daydreamScenicUnlocked || this.daydreamLockGraceUntil > 0)) {
+      const active = Boolean(event.detail?.active)
+      this.element.classList.toggle('is-daydream', active)
+      if (!active && (this.daydreamScenicUnlocked || this.daydreamLockGraceUntil > 0)) {
         this.daydreamScenicUnlocked = false
         this.daydreamLockGraceUntil = 0
         this.syncPanels()
@@ -1561,7 +1563,7 @@ export class Shell implements System {
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
-    this.audio.enabled = false; this.audio.setLobbyVisible(true); this.element.classList.remove('is-playing'); this.showPanel(panel)
+    this.audio.enabled = false; this.audio.setLobbyVisible(true); this.element.classList.remove('is-playing', 'is-daydream'); this.showPanel(panel)
     this.hidePlayControls()
     if (fromPlay) this.mobileNudge.notifyWorldReturn()
     else this.mobileNudge.sync()
@@ -1746,7 +1748,7 @@ export class Shell implements System {
       this.hidePlayControls()
       this.audio.enabled = false; this.audio.setLobbyVisible(true)
       this.menuVisible = true
-      root.classList.add('is-descending'); root.classList.remove('is-playing')
+      root.classList.add('is-descending'); root.classList.remove('is-playing', 'is-daydream')
       // The galaxy wakes behind the game, transparent, in the world's air: its first frames
       // are drawn before anyone can see them.
       this.overlay.style.transition = 'none'; this.overlay.style.opacity = '0'
@@ -2275,6 +2277,7 @@ export class Shell implements System {
     if (!changed) return
     const veil = this.element.querySelector<HTMLButtonElement>('.pause-veil')!
     veil.hidden = !user; this.element.classList.toggle('is-paused', user)
+    if (user) this.element.classList.remove('is-daydream')
     // The sidebar's Pause shows play while paused, and resumes.
     const pause = this.element.querySelector<HTMLButtonElement>('.rail-pause')
     if (pause) { const word = user ? 'Resume' : 'Pause'; pause.setAttribute('aria-label', word); pause.dataset.tip = word; pause.querySelector('path')!.setAttribute('d', user ? PLAY_ICON : PAUSE_ICON) }

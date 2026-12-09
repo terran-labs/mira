@@ -93,7 +93,7 @@ export class HudExclusions {
   measure(width: number, height: number): Exclusion[] {
     this.stale = false; this.measuredAt = performance.now()
     if (this.listDirty) {
-      this.elements = [...new Set([...this.root.querySelectorAll(SELECTORS), ...this.root.ownerDocument.querySelectorAll('.touch-actions,.touch-stick')])]
+      this.elements = [...new Set([...this.root.querySelectorAll(SELECTORS), ...this.root.ownerDocument.querySelectorAll('.touch-actions,.touch-stick,.daydream-pill')])]
       this.softFlags.length = this.elements.length
       for (let i = 0; i < this.elements.length; i++) this.softFlags[i] = this.elements[i].matches(SOFT)
       this.listDirty = false
