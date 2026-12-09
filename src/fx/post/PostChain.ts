@@ -54,8 +54,9 @@ import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, abs, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
-  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, uniform, uv, vec2, vec3, vec4,
+  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { fastBloom } from './FastBloomNode'
 import { sunProbeCloudOpen } from './sunGlare'
 import { PreparedGTAONode } from './PreparedGTAONode'
@@ -104,6 +105,37 @@ const hermite = (x: N, e0: number | N, invSpan: number | N): THREE.Node<'float'>
 }
 const invHermite = (x: N, e1: number | N, invSpan: number | N): THREE.Node<'float'> =>
   float(1).sub(hermite(x, e1, invSpan))
+
+/**
+ * Hardware f16 display-space color grade (gain, shadow lift, S-curve contrast, saturation)
+ * for WebGPU devices with `shader-f16`. Runs on 100% of native-resolution output pixels every
+ * frame with 11-bit half-float mantissa (>8x finer than 8-bit sRGB) and half register pressure.
+ */
+const gradeDisplayF16 = wgslFn(`
+fn gradeDisplayF16(col: vec3<f32>, gain: vec3<f32>, lift: vec3<f32>, contrast: f32, saturation: f32) -> vec4<f32> {
+  let c0 = clamp(vec3<f16>(col), vec3<f16>(0.0h), vec3<f16>(1.0h)) * vec3<f16>(gain);
+  let inv = vec3<f16>(1.0h) - c0;
+  let c1 = c0 + vec3<f16>(lift) * inv * inv;
+  let s = c1 * c1 * (vec3<f16>(3.0h) - c1 * 2.0h);
+  let c2 = mix(c1, s, f16(contrast));
+  let lum = dot(c2, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
+  let c3 = mix(vec3<f16>(lum), c2, f16(saturation));
+  return vec4<f32>(vec3<f32>(c3), f32(lum));
+}
+`)
+
+const vignetteMulF16 = wgslFn(`
+fn vignetteMulF16(p: vec2<f32>, aspect: f32, vignette: f32) -> f32 {
+  let q = (vec2<f16>(p) - vec2<f16>(0.5h)) * vec2<f16>(max(f16(aspect), 1.0h) * 0.62h, 1.0h);
+  let q2 = dot(q, q);
+  if (q2 <= 0.1024h) { return 1.0; }
+  var vMask: f16 = 1.0h;
+  if (q2 < 0.81h) {
+    vMask = smoothstep(0.32h, 0.9h, sqrt(q2));
+  }
+  return f32(1.0h - f16(vignette) * vMask);
+}
+`)
 
 /**
  * The waterline film's blur: (offset as a share of water.meniscusBlur, weight) for the centre tap
@@ -2651,15 +2683,27 @@ export class PostChain {
     // Tone map and convert as renderer.render would, then grade the display values.
     const mapped: N = renderOutput(vec4(hdr, 1), toneMap, renderer.outputColorSpace)
     const sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
-    const graded = Fn(() => {
+    const graded = Fn((_: unknown[], builder: N) => {
       const p = uv()
-      const c0 = clamp(mapped.rgb, 0, 1).mul(u.gain).toVar()
-      const inv = float(1).sub(c0).toVar()
-      const c1 = c0.add(u.lift.mul(inv).mul(inv)).toVar()
-      const s = c1.mul(c1).mul(float(3).sub(c1.mul(2)))
-      const c2 = mix(c1, s, u.contrast).toVar()
-      const lum = dot(c2, vec3(0.2126, 0.7152, 0.0722)).toVar()
-      const c3 = mix(vec3(lum), c2, u.saturation).toVar()
+      const useF16 = useShaderF16(builder)
+      if (useF16) enableF16(builder)
+      let c3: N
+      let lum: N
+      if (useF16) {
+        const g = (gradeDisplayF16({
+          col: mapped.rgb, gain: u.gain, lift: u.lift, contrast: u.contrast, saturation: u.saturation,
+        }) as N).toVar()
+        c3 = g.xyz
+        lum = g.w
+      } else {
+        const c0 = clamp(mapped.rgb, 0, 1).mul(u.gain).toVar()
+        const inv = float(1).sub(c0).toVar()
+        const c1 = c0.add(u.lift.mul(inv).mul(inv)).toVar()
+        const s = c1.mul(c1).mul(float(3).sub(c1.mul(2)))
+        const c2 = mix(c1, s, u.contrast).toVar()
+        lum = dot(c2, vec3(0.2126, 0.7152, 0.0722)).toVar()
+        c3 = mix(vec3(lum), c2, u.saturation).toVar()
+      }
       const cX = vec3(c3).toVar()
       if (sanctuaryOptics) If(u.xray.greaterThan(0), () => {
         const edge = clamp(fwidth(lum).mul(6).add(fwidth(depth.r).mul(180)), 0, 1)
@@ -2668,13 +2712,17 @@ export class PostChain {
       })
       // Skip vignette coordinate/radius math when vignette is off, and skip sqrt+smoothstep inside 0.32 radius.
       If(u.vignette.greaterThan(0.001), () => {
-        const q = p.sub(0.5).mul(vec2(max(u.aspect, 1).mul(0.62), 1)).toVar()
-        const q2 = dot(q, q).toVar()
-        If(q2.greaterThan(0.32 * 0.32), () => {
-          const vMask = float(1).toVar()
-          If(q2.lessThan(0.9 * 0.9), () => { vMask.assign(hermite(q2.sqrt(), 0.32, 1 / 0.58)) })
-          cX.mulAssign(float(1).sub(u.vignette.mul(vMask)))
-        })
+        if (useF16) {
+          cX.mulAssign(vignetteMulF16({ p, aspect: u.aspect, vignette: u.vignette }) as N)
+        } else {
+          const q = p.sub(0.5).mul(vec2(max(u.aspect, 1).mul(0.62), 1)).toVar()
+          const q2 = dot(q, q).toVar()
+          If(q2.greaterThan(0.32 * 0.32), () => {
+            const vMask = float(1).toVar()
+            If(q2.lessThan(0.9 * 0.9), () => { vMask.assign(hermite(q2.sqrt(), 0.32, 1 / 0.58)) })
+            cX.mulAssign(float(1).sub(u.vignette.mul(vMask)))
+          })
+        }
       })
       // Grain: a dither everywhere (no banding in the sky) and a little more in the midtones.
       If(u.grain.greaterThan(0.001), () => {
