@@ -26,6 +26,7 @@ import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import type { CavernPlacement } from './cavernShape'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
+import { terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
 import { freezeMatrix } from '../../staticMatrix'
 
@@ -56,7 +57,21 @@ export interface CavernStats {
   ms: number
 }
 
-function groundGeometry(v: CavernVolume): THREE.BufferGeometry {
+function groundGeometry(v: CavernVolume, useCaveRock: boolean): THREE.BufferGeometry {
+  if (useCaveRock) {
+    const n = v.ground.volcanic.length
+    const ones = new Float32Array(n).fill(1)
+    const zeros = new Float32Array(n)
+    return caveRockGeometry('cavern-ground', {
+      positions: v.ground.positions,
+      normals: v.ground.normals,
+      volcanic: v.ground.volcanic,
+      skin: ones,
+      light: ones,
+      glow: zeros,
+      indices: v.ground.indices,
+    })
+  }
   const g = new THREE.BufferGeometry()
   g.name = 'cavern-ground'
   // The terrain chunks' own attributes, so the terrain's material draws it as it draws them.
@@ -128,7 +143,11 @@ export class Caverns implements System {
       for (const voxel of [1, 2]) {
         const volume = buildCavernVolume(data, c, voxel)
         stats.ms += volume.ms
-        const ground = new THREE.Mesh(groundGeometry(volume), this.look.material)
+        // When terrain.clipmap is active, the clipmap owns its own TerrainMaterial instance;
+        // reusing caveRock.material with skin=1 matches the terrain lip via look.groundColour
+        // and avoids compiling a second 144 KB non-clipmap fragment_terrain shader on cold entry.
+        const useCaveRock = terrainClipmap.value > 0
+        const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock), useCaveRock ? this.caveRock.material : this.look.material)
         const rock = new THREE.Mesh(rockGeometry(volume), this.caveRock.material)
         for (const mesh of [ground, rock]) {
           mesh.castShadow = true
