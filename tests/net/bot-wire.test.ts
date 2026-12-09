@@ -28,7 +28,7 @@ it('encodes each bot state byte for byte as the vehicle\'s own state did', () =>
     const net = Object.assign(Object.create(NetClient.prototype), {
       ctx: { terrain: { wrapSize: wrapSize || undefined } }, clock: { now: () => 12.5 }, welcomed: true, botKinds: new Map(), stats: {}, send: () => {},
       conn: { state: 'open', send: (bytes: Uint8Array) => sent.push(bytes) },
-    }) as NetClient & { sendBot(id: number, v: unknown): void }
+    }) as unknown as { sendBot(id: number, v: unknown): void }
     for (let step = 0; step < 40; step++) {
       for (const v of vehicles) { v.input.y = step % 7 === 0 ? 0 : 0.8; v.input.x = Math.sin(step) ; v.input.brakes = step % 5 === 0; v.fixedUpdate(1 / 50) }
       world.step()
