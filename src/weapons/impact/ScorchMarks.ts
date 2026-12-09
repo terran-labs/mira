@@ -8,7 +8,8 @@
  * pass both burns the ground and lights it.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, atan, attribute, exp, float, mx_noise_float, positionLocal, positionView, positionWorld, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, atan, attribute, exp, float, positionLocal, positionView, positionWorld, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import { impactScorchDark } from './params'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'

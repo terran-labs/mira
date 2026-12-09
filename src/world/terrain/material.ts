@@ -1442,32 +1442,40 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })().toVar()
 
   let geologyOn = uGeology.value > 0
-  const buildColour = (withGeo = geologyOn) => {
+  let biomeSnow = false
+  let biomeLava = false
+  let biomeSeam = false
+  let biomeAlpine = false
+  const buildColour = (withGeo = geologyOn, withSnow = biomeSnow, withAlpine = biomeAlpine) => {
     let col = base.col
-    const before = col
     const meadow = float(1).sub(zone).mul(float(1).sub(cliff)).toVar()
-    col = Fn(() => {
-      const baseC = vec3(before).toVar()
-      const c = vec3(baseC).toVar()
-      const open = meadow.toVar()
-      If(alpine.greaterThan(0.5).and(camDist.lessThan(160)).and(open.greaterThan(0.01)), () => {
-        const patch = hermite(mx_noise_float(p.mul(0.021).add(40)), 0.25, 1 / 0.35).toVar()
-        // Skip petal and bloom 3D Simplex noises on ~75% of Alpine meadow pixels outside wildflower patches.
-        If(patch.greaterThan(0.001), () => {
-          const petal = hermite(mx_noise_float(p.mul(1.9)), 0.35, 2.5).toVar()
-          // Skip bloom 3D Simplex noise on ~75% of wildflower patch pixels between petals.
-          If(petal.greaterThan(0.001), () => {
-            const bloom = mix(color(0xe8c93a), color(0xb06ad0), hermite(mx_noise_float(p.mul(0.008).add(90)), -0.2, 2.5))
-            const nearGround = invHermite(camDist, 30, 1 / 130)
-            c.assign(mix(baseC, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
+    if (withAlpine) {
+      const before = col
+      col = Fn(() => {
+        const baseC = vec3(before).toVar()
+        const c = vec3(baseC).toVar()
+        const open = meadow.toVar()
+        If(alpine.greaterThan(0.5).and(camDist.lessThan(160)).and(open.greaterThan(0.01)), () => {
+          const patch = hermite(mx_noise_float(p.mul(0.021).add(40)), 0.25, 1 / 0.35).toVar()
+          // Skip petal and bloom 3D Simplex noises on ~75% of Alpine meadow pixels outside wildflower patches.
+          If(patch.greaterThan(0.001), () => {
+            const petal = hermite(mx_noise_float(p.mul(1.9)), 0.35, 2.5).toVar()
+            // Skip bloom 3D Simplex noise on ~75% of wildflower patch pixels between petals.
+            If(petal.greaterThan(0.001), () => {
+              const bloom = mix(color(0xe8c93a), color(0xb06ad0), hermite(mx_noise_float(p.mul(0.008).add(90)), -0.2, 2.5))
+              const nearGround = invHermite(camDist, 30, 1 / 130)
+              c.assign(mix(baseC, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
+            })
           })
         })
-      })
-      return c
-    })()
+        return c
+      })()
+    }
     if (coverShade) col = coverShade(p, col)
     // Multiply by mixed tint so col (wildflowers Fn + coverShade puddle lookup) evaluates strictly once.
-    col = col.mul(mix(vec3(1, 1, 1), vec3(0.76, 0.89, 1.16), snowShadowAmt.mul(0.85)))
+    if (withSnow) {
+      col = col.mul(mix(vec3(1, 1, 1), vec3(0.76, 0.89, 1.16), snowShadowAmt.mul(0.85)))
+    }
 
     // Guard road & pad composite shading behind paved/padShoulder > 0.001 so ~92% of off-road
     // terrain pixels skip all 15 mix/smoothstep road evaluations every frame.
@@ -1607,8 +1615,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.colorNode = buildColour()
   // The sky's light reaches a hollow less: the baked occlusion, on every level and device. 1 with terrain.cavityAO off.
   material.aoNode = bakedAo
-  // Snow takes light a little past the terminator and glows where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
-  useSubsurfaceLighting(material, snowAmount.mul(float(1).sub(paved)).mul(SNOW_SHARE), SNOW_TINT, true)
+  // Snow takes light a little past the terminator and glows where the sun skims it (issue 430).
+  // Compile the custom subsurface lighting model ONLY on snow worlds (Alpine, Ice); snowless
+  // worlds keep standard PhysicalLightingModel so direct light loops skip subsurface math.
+  const applyLightingModel = () => {
+    if (biomeSnow) {
+      useSubsurfaceLighting(material, snowAmount.mul(float(1).sub(paved)).mul(SNOW_SHARE), SNOW_TINT, true)
+    } else {
+      material.setupLightingModel = THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
+    }
+  }
+  material.customProgramCacheKey = () => (biomeSnow ? 'terrain-sss' : 'terrain')
+  applyLightingModel()
 
   const shoreGlow = Fn(() => {
     const out = float(0).toVar()
@@ -1673,8 +1691,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })()
-  const baseEmissive: GroundNode = vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow).add(seam.mul(vein).mul(0.55)).add(snowSkyShadow)
-    .add(kerbMarkerEmissive)
+  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow): GroundNode => {
+    let em: GroundNode = kerbMarkerEmissive
+    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow))
+    if (withSeam) em = em.add(seam.mul(vein).mul(0.55))
+    if (withSnow) em = em.add(snowSkyShadow)
+    return em
+  }
 
   const spark = Fn(() => {
     const s = float(0).toVar()
@@ -1883,18 +1906,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let shadedNormal: GroundNode = buildNormal(rich, geologyOn)
   material.normalNode = shadedNormal
   material.roughnessNode = buildRoughness(shadedNormal, geologyOn)
-  material.emissiveNode = baseEmissive
+  material.emissiveNode = buildBaseEmissive()
   // The lava banks (lavaBanks.ts): laid over the finished colour and roughness, with their light
   // added to the emissive. Called after every build of those two from the ground up.
   let banks = false
   const applyBank = () => {
-    if (!banks) { material.emissiveNode = baseEmissive; return }
+    const em = buildBaseEmissive()
+    if (!banks) { material.emissiveNode = em; return }
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
-    material.emissiveNode = baseEmissive.add(bank.light)
+    material.emissiveNode = em.add(bank.light)
   }
-  const surfaceKey = () => (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks ? 4 : 0)
+  const surfaceKey = () =>
+    (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks ? 4 : 0)
+    | (biomeSnow ? 8 : 0) | (biomeLava ? 16 : 0) | (biomeSeam ? 32 : 0) | (biomeAlpine ? 64 : 0)
   const snapshot = () => ({ base, colorNode: material.colorNode, normalNode: material.normalNode, roughnessNode: material.roughnessNode, emissiveNode: material.emissiveNode })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
   const rebuild = () => {
@@ -2012,6 +2038,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       alpine.value = look === LOOK_ALPINE ? 1 : 0
       hasRoutePalette = !!PLANET_ROAD_SURFACES[look]
       applyRoadLook()
+      const nextLava = lavaSea || lavaLake
+      const nextSeam = Boolean(c.seam)
+      const nextSnow = snowHeight < 10000
+      const nextAlpine = look === LOOK_ALPINE
+      if (nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow || nextAlpine !== biomeAlpine) {
+        biomeLava = nextLava
+        biomeSeam = nextSeam
+        biomeSnow = nextSnow
+        biomeAlpine = nextAlpine
+        applyLightingModel()
+        rebuild()
+      }
     },
     setRoads(roads, worldSize, spawns = []) {
       const sz = Math.max(256, worldSize)
