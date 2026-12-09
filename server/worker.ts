@@ -21,7 +21,7 @@ import {
   POST_MAX_BYTES, postKey, PostLimiter, PRESENCE_SNAPSHOT_MS, readCapped, ROOM_ROWS_PER_MINUTE, RowBudget, type SessionRecord,
 } from './analytics'
 import { PresenceReporter } from './presenceReporter'
-import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, type RoomSnapshot } from './room'
+import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
@@ -846,7 +846,8 @@ export class RoomDO {
       // This replaces any clock alarm: nobody connected means nothing to time.
       this.clockAt = 0
       this.stopClock(room, 'only_held')
-      void this.state.storage.setAlarm(Date.now() + (REJOIN_GRACE + 2) * 1000)
+      const deadline = room.holdDeadline || (Date.now() + REJOIN_GRACE * 1000)
+      void this.state.storage.setAlarm(Math.max(Date.now() + 1000, deadline + 2000))
     }
   }
 
@@ -910,17 +911,33 @@ export class RoomDO {
       return
     }
     const room = this.room
-    room?.tick()
-    if (room) this.report(room)
-    // Evicted with only held places: they have all expired, so their sessions end here, as of
-    // when the room last saved them (Room's analytics comment lists every ending).
-    if (!room) this.endRosterSessions()
-    if (!room || room.connectionCount === 0) {
-      logEvent('room_cleanup', { room: this.tag(), reason: 'holds_expired' })
-      if (this.state.storage.delete) await this.state.storage.delete('room')
-      else await this.state.storage.deleteAll()
-      this.snapshot = undefined
+    if (room) {
+      room.tick()
+      this.report(room)
+      if (room.connectionCount > 0) {
+        // An earlier clock or hold alarm fired while places are still held: keep storage and
+        // reschedule cleanup for right after the latest remaining hold runs out (#462).
+        const nextAt = room.holdDeadline
+        if (nextAt > 0) await this.state.storage.setAlarm(Math.max(Date.now() + 1000, nextAt + 2000))
+        return
+      }
+    } else {
+      // Cold object woken by an alarm with zero sockets: an outstanding hill or race clock
+      // alarm can fire before the reconnect hold window expires (#462). Preserve saved room
+      // state while any persisted roster hold is still live and reschedule for hold expiry.
+      const holdUntil = snapshotHoldDeadline(this.snapshot, Date.now())
+      if (holdUntil > 0) {
+        await this.state.storage.setAlarm(holdUntil + 2000)
+        return
+      }
+      // Every held place has expired: end their sessions as of when the room last saved them
+      // (Room's analytics comment lists every ending).
+      this.endRosterSessions()
     }
+    logEvent('room_cleanup', { room: this.tag(), reason: 'holds_expired' })
+    if (this.state.storage.delete) await this.state.storage.delete('room')
+    else await this.state.storage.deleteAll()
+    this.snapshot = undefined
   }
 
   private endRosterSessions(): void {
@@ -953,7 +970,7 @@ export class RoomDO {
     if (this.room) return this.room
     const room = new Room(name, {
       channel,
-      onPersist: (s) => void this.state.storage.put('room', s),
+      onPersist: (s) => { this.snapshot = s; void this.state.storage.put('room', s) },
       banishes: this.banishes,
       onBanishes: (list) => void this.state.storage.put('banishes', list),
       // No binding, no analytics work at all: no sessions, copies or extra roster saves.
