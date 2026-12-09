@@ -5,7 +5,7 @@
  * procedural material per pool, no image assets.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, attribute, float, max, positionWorld, uv, vec3 } from 'three/tsl'
+import { Fn, If, abs, attribute, float, max, positionWorld, uniform, uv, vec3 } from 'three/tsl'
 import { vehicleNightAmount } from '../vehicles/skins/nightReadability'
 import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
@@ -206,6 +206,9 @@ export class ImpactPulses {
 
   constructor(private readonly game: Game, private readonly kind: 'ring' | 'glow' = 'ring') {
     const p: N = uv().mul(2).sub(1)
+    // Parameterize ring vs glow by uniform so both ImpactPulses variants share one compiled GPU pipeline.
+    const isGlowU = uniform(kind === 'glow' ? 1 : 0)
+    const opScaleU = uniform(kind === 'glow' ? 1 : 0.65)
     // Guard 10-wave-sine waterHalfWeight, sqrt, and pow behind unit disc radius squared (skips 21.5% corners + inactive water half).
     const shapeFor = (half: 'near' | 'far') => Fn(() => {
       const out = float(0).toVar()
@@ -216,12 +219,12 @@ export class ImpactPulses {
         If(w.greaterThan(0.001), () => {
           const r = rSq.sqrt().toVar()
           const inv = float(1).sub(r).toVar()
-          if (kind === 'glow') {
+          If(isGlowU.greaterThan(0.5), () => {
             out.assign(inv.pow(2.2).mul(w))
-          } else {
+          }).Else(() => {
             const band = max(float(0), float(1).sub(r.sub(0.74).abs().mul(5))).toVar()
             out.assign(band.mul(band).add(inv.mul(inv).mul(inv).mul(0.18)).mul(w))
-          }
+          })
         })
       })
       return out
@@ -233,7 +236,7 @@ export class ImpactPulses {
       })
       const sw: N = shapeFor(half)
       m.colorNode = sw.mul(hotExposureNode())
-      m.opacityNode = kind === 'glow' ? sw : sw.mul(0.65)
+      m.opacityNode = sw.mul(opScaleU)
       m.blending = THREE.AdditiveBlending
       m.fog = false
       return m

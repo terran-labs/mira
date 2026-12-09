@@ -403,6 +403,10 @@ export interface TerrainShade {
    */
   readonly map: N
   readonly invSize: N
+  /** Uniform holding the highest shadow ceiling currently in the map (metres), for early-out guards. */
+  readonly maxCeilingU: N
+  /** Highest shadow ceiling currently in the map (metres). */
+  readonly maxCeiling: number
   /** The height of the shadow's top over a point of the flat world now, for lit air. One texture read. */
   ceiling(world: N): N
   /** Bring the shade up to date for this light. Cheap when nothing has moved; one stage of a sweep a frame when it has. */
@@ -448,6 +452,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const swept = new THREE.Vector3(), sweeping = new THREE.Vector3(), dir = new THREE.Vector3()
   let sweptCurve = -1, sweepingCurve = 0
   let groundStale = true, sweeps = 0
+  let stagedMax = 260, liveMax = 260
+  const maxCeilingU = uniform(260) as N
   // stage 0: no sweep under way. 1 to STAGES: the stage to do next. STAGES + 1: staged, waiting for the blend to finish.
   let stage = 0, stagedAt = -Infinity, startedAt = -Infinity, blendFrom = -Infinity, blendMs = BLEND_MS_LEAST, blend = 1
   const spent: ShadeWork = { ms: 0, frames: 0, most: 0 }
@@ -465,12 +471,16 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
     else if (stage === 5) blurPass(edge, cells, scratch)
     else if (stage === 6) {
       // The latest becomes the one before; the new sweep takes its place.
+      let mx = -1e9
       for (let i = 0, o = 0; i < count; i++, o += 4) {
         staged[o] = data[o + 2]
         staged[o + 1] = data[o + 3]
-        staged[o + 2] = toHalfFloat(ground[i] + clear[i])
+        const h = ground[i] + clear[i]
+        if (h > mx) mx = h
+        staged[o + 2] = toHalfFloat(h)
         staged[o + 3] = toHalfFloat(edge[i])
       }
+      stagedMax = Number.isFinite(mx) && mx > -1e8 ? mx : 260
     }
     stage++
   }
@@ -479,6 +489,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
     if (whole) for (let o = 0; o < staged.length; o += 4) { staged[o] = staged[o + 2]; staged[o + 1] = staged[o + 3] }
     data.set(staged)
     tex.needsUpdate = true
+    liveMax = whole ? stagedMax : Math.max(liveMax, stagedMax)
+    maxCeilingU.value = liveMax
     swept.copy(sweeping); sweptCurve = sweepingCurve; sweeps++
     stage = 0
     blendFrom = now; blend = whole ? 1 : 0
@@ -487,6 +499,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   return {
     map,
     invSize,
+    maxCeilingU,
+    get maxCeiling() { return liveMax },
     ceiling(world: N): N {
       return terrainShadeCeiling(map, world.xz.mul(invSize).add(0.5))
     },

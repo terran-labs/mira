@@ -830,8 +830,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoShade.weatherInvSize = atmoShade.invSize
       atmoShade.camX = camera.x; atmoShade.camZ = camera.z
       atmoShade.cloudHeight = atmoLive.cloudHeight
+      atmoShade.landTop = terrainShade.maxCeiling
       // No land shadow or cloud stands higher than this: steps above it are not asked.
-      atmoShade.top = Math.max(atmoLive.cloudHeight, 260) + 60
+      atmoShade.top = Math.max(atmoLive.cloudHeight, terrainShade.maxCeiling) + 60
       atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5))
     }
     // The space sun: sharper the less air there is at the camera. With the planet's air off it is the shipped sun.

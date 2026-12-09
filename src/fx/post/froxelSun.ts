@@ -97,8 +97,16 @@ export class FroxelSun {
       const visibility = float(1).toVar()
       const shade = this.inputs.source.terrainShade
       if (shade) {
-        const top = shade.ceiling(world).toVar(), soft = slabDepth.mul(0.3).max(TERRAIN_SHADE_SOFT)
-        visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
+        const soft = slabDepth.mul(0.3).max(TERRAIN_SHADE_SOFT).toVar()
+        if (shade.maxCeilingU) {
+          If(world.y.lessThan(shade.maxCeilingU.add(soft)), () => {
+            const top = shade.ceiling(world).toVar()
+            visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
+          })
+        } else {
+          const top = shade.ceiling(world).toVar()
+          visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
+        }
       }
       If(visibility.greaterThan(0.001), () => {
         const found = float(0).toVar()

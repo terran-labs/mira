@@ -137,7 +137,7 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
 }
 
 /** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). */
-export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0 }
+export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0 }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
 blankHalf.needsUpdate = true
@@ -149,6 +149,7 @@ const weatherNode: N = texture(blankByte)
 const shadeValue = new Vector4(), shade2Value = new Vector4()
 const shadeU: N = liveU(shadeValue, () => shadeValue.set(atmoShade.strength, atmoShade.invSize, atmoShade.camX, atmoShade.camZ))
 const shade2U: N = liveU(shade2Value, () => shade2Value.set(atmoShade.top, atmoShade.cloud, atmoShade.cloudHeight, atmoShade.weatherInvSize))
+const shadeLandTopU: N = liveU(260, () => atmoShade.landTop)
 /**
  * How far the sun has sharpened, 0 to 1 (issue 387, sky.spaceSun): none in the planet's full
  * air, all of it above the air, by the setting. `air` is the air at the camera, 1 at the sea
@@ -251,6 +252,14 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const hLutScale = atmoU.derived2.y as N
       const rc2 = atmoU.derived.w as N
       const b2 = b.mul(2.0).toVar() as N
+      // Hoist loop-invariant limb-shaft projection and threshold terms outside the 8-12 step march.
+      const shaftOn = shadeU.x.greaterThan(0.001).toVar() as N
+      const shaftSoft = max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N
+      const shaftLandLimit = shadeLandTopU.add(shaftSoft).toVar() as N
+      const shaftCloudOn = shade2U.y.greaterThan(0.001).and(sunDir.y.greaterThan(0.03)).toVar() as N
+      const shaftInvSunY = float(1.0).div(max(sunDir.y, 0.03)).toVar() as N
+      const shaftDirR = select(dirFlat.greaterThan(1e-5), direction.xz.mul(R.div(max(dirFlat, 1e-5))), vec2(0.0)).toVar() as N
+      const shaftActiveTop = select(shaftCloudOn, max(shaftLandLimit, shade2U.z), shaftLandLimit).min(shade2U.x).toVar() as N
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       const t = t0.add(ds.mul(0.5)).toVar() as N
@@ -278,18 +287,19 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
           // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
           const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
           // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
-          If(shadeU.x.greaterThan(0.001).and(stepSun.greaterThan(1e-4)).and(h.lessThan(shade2U.x)), () => {
+          // Skip atan() and texture fetches on steps above both the world's highest terrain ceiling and clouds.
+          If(shaftOn.and(stepSun.greaterThan(1e-4)).and(h.lessThan(shaftActiveTop)), () => {
             const py = rc.add(direction.y.mul(t)).toVar() as N
             If(py.greaterThan(1.0), () => {
-              const flat = dirFlat.mul(t).toVar() as N
-              // Arc length on the sphere is distance on the tile (shaftTile); reuse dirFlat to skip sqrt per step.
-              const k = select(dirFlat.greaterThan(1e-5), R.mul(atan(flat.div(py))).div(max(dirFlat, 1e-5)), float(0.0)).toVar() as N
-              const xz = vec2(shadeU.z.add(direction.x.mul(k)), shadeU.w.add(direction.z.mul(k))).toVar() as N
-              const ceiling = terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5))
-              const soft = max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N
-              const lit = smoothstep(ceiling.sub(soft), ceiling.add(soft), h).toVar() as N
-              If(shade2U.y.greaterThan(0.001).and(h.lessThan(shade2U.z)).and(sunDir.y.greaterThan(0.03)), () => {
-                const reach = min(shade2U.z.sub(h).div(sunDir.y), float(SHAFT_CLOUD_REACH))
+              const ang = atan(dirFlat.mul(t).div(py)).toVar() as N
+              const xz = vec2(shadeU.z.add(shaftDirR.x.mul(ang)), shadeU.w.add(shaftDirR.y.mul(ang))).toVar() as N
+              const lit = float(1.0).toVar() as N
+              If(h.lessThan(shaftLandLimit), () => {
+                const ceiling = terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5))
+                lit.assign(smoothstep(ceiling.sub(shaftSoft), ceiling.add(shaftSoft), h))
+              })
+              If(shaftCloudOn.and(h.lessThan(shade2U.z)).and(lit.greaterThan(0.001)), () => {
+                const reach = min(shade2U.z.sub(h).mul(shaftInvSunY), float(SHAFT_CLOUD_REACH))
                 const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
                 lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
               })

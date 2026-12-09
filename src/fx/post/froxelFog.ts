@@ -81,10 +81,13 @@ export class FroxelFogNode extends Node {
   private readonly u = {
     projInv: uniform(new Matrix4()), camWorld: uniform(new Matrix4()), camPos: uniform(new Vector3()),
     /** Clip from world, for the last frame's camera: where a cell was. */
-    prevClipFromWorld: uniform(new Matrix4()), prevViewFromWorld: uniform(new Matrix4()),
+    prevViewFromWorld: uniform(new Matrix4()),
+    /** Perspective projection terms (p00, p11, p20, p21) for fast view->NDC reprojection without a 2nd mat4 multiply. */
+    prevProjParams: uniform(new Vector4(1, 1, 0, 0)),
     hasHistory: uniform(0), jitter: uniform(0.5),
     haze: uniform(new Vector4(0, 1 / 70, 0, 0)), // density, 1 / height, sea, valley slope
-    curve: uniform(new Vector4(0, 1e6, 0, 0)), // 1 / R, R
+    curve: uniform(new Vector4(0, 1e6, 0, 0)), // 1 / R, R, maxLampDist, 0
+    weatherCam: uniform(new Vector4(0, 1, 0, 0)), // startHeight, exp(-startHeight), 0, 0
     gain: uniform(1), forward: uniform(0.5),
     lampCount: uniform(0),
   }
@@ -192,20 +195,21 @@ export class FroxelFogNode extends Node {
         }
         let extra: N, lampDensity: N = sigma
         if (this.sun) {
-          const endHeight = above.mul(this.sun.weatherInvHeight)
-          const startHeight = origin.y.sub(u.haze.z).max(0).mul(this.sun.weatherInvHeight)
-          const change = endHeight.sub(startHeight).toVar()
-          const endDensity = exp(endHeight.negate()).toVar()
-          const level = change.abs().lessThan(0.001).toVar()
-          const mean = level.select(endDensity, exp(startHeight.negate()).sub(endDensity).div(level.select(1, change)))
-          sigma.addAssign(this.sun.weatherSlope.mul(distance).mul(mean).mul(endDensity))
+          // Guard weather optical depth behind weatherSlope > 1e-12 and reuse CPU-precomputed camera startHeight / exp(-startHeight).
+          If(this.sun.weatherSlope.greaterThan(1e-12), () => {
+            const endHeight = above.mul(this.sun!.weatherInvHeight)
+            const change = endHeight.sub(u.weatherCam.x).toVar()
+            const endDensity = exp(endHeight.negate()).toVar()
+            const level = change.abs().lessThan(0.001).toVar()
+            const mean = level.select(endDensity, u.weatherCam.y.sub(endDensity).div(level.select(1, change)))
+            sigma.addAssign(this.sun!.weatherSlope.mul(distance).mul(mean).mul(endDensity))
+          })
           extra = this.mistAt(direction.y, centre).toVar()
           lampDensity = sigma.add(extra).toVar()
         }
-        // The lamps' light scattered toward the eye. Each: nothing behind it or past its reach, brightest on
-        // its axis, thinning as the beam widens (froxelGrid.ts lampShare is this, term for term).
+        // The lamps' light scattered toward the eye. Skip the entire lamp loop on slices beyond maxLampDist (u.curve.z).
         const light = vec3(0).toVar()
-        If(u.lampCount.greaterThan(0.5).and(lampDensity.greaterThan(1e-7)), () => {
+        If(u.lampCount.greaterThan(0.5).and(distance.lessThan(u.curve.z)).and(lampDensity.greaterThan(1e-7)), () => {
           Loop(FROXEL_LAMPS, ({ i }: { i: N }) => {
             If(float(i).greaterThanEqual(u.lampCount), () => { Break() })
             const place = this.lampPlaceU.element(i), aim = this.lampAimU.element(i)
@@ -235,25 +239,30 @@ export class FroxelFogNode extends Node {
         const fresh: N = vec4(emission, sigma).toVar()
         out.assign(fresh)
         // Where this cell was in the last frame's volume, and the blend with it.
+        // Derive NDC directly from `was` (4 FMAs) instead of a second mat4 multiply (prevClipFromWorld * drawn).
         If(u.hasHistory.greaterThan(0.5), () => {
           const drawn = vec4(origin.add(direction.mul(centre)), 1)
-          const clip = u.prevClipFromWorld.mul(drawn).toVar()
           const was = u.prevViewFromWorld.mul(drawn).xyz.toVar()
-          const wasDistance = dot(was, was).max(1e-8).sqrt().toVar()
-          const s = log(wasDistance.mul(1 / FROXEL_NEAR)).mul(g.slices / LOG_SPAN).sub(0.5).toVar()
-          If(clip.w.greaterThan(1e-4).and(s.greaterThan(-0.5)).and(s.lessThan(g.slices - 0.5)), () => {
-            const ndc = clip.xy.div(clip.w)
-            const prevView = vec2(ndc.x.mul(0.5).add(0.5), ndc.y.mul(-0.5).add(0.5)).toVar()
-            If(prevView.x.greaterThan(0).and(prevView.x.lessThan(1)).and(prevView.y.greaterThan(0)).and(prevView.y.lessThan(1)), () => {
-              const k = floor(max(s, 0)).toVar(), f = clamp(s.sub(k), 0, 1)
-              const old: N = mix(
-                this.historyNode.sample(this.atlasAt(prevView, k)).level(float(0)),
-                this.historyNode.sample(this.atlasAt(prevView, min(k.add(1), g.slices - 1))).level(float(0)), f,
-              ).toVar()
-              // Let the history go where the light changed: a beam that swung away leaves no trail.
-              const now = dot(fresh.rgb, vec3(1 / 3)), then = dot(old.rgb, vec3(1 / 3))
-              const change = clamp(now.sub(then).abs().div(max(max(now, then), 1e-6)), 0, 1).toVar()
-              out.assign(mix(old, fresh, float(FROXEL_BLEND).add(change.mul(change).mul(1 - FROXEL_BLEND))))
+          const clipW = was.z.negate().toVar()
+          If(clipW.greaterThan(1e-4), () => {
+            const wasDistance = dot(was, was).max(1e-8).sqrt().toVar()
+            const s = log(wasDistance.mul(1 / FROXEL_NEAR)).mul(g.slices / LOG_SPAN).sub(0.5).toVar()
+            If(s.greaterThan(-0.5).and(s.lessThan(g.slices - 0.5)), () => {
+              const invW = float(1).div(clipW).toVar()
+              const ndcX = was.x.mul(u.prevProjParams.x).add(was.z.mul(u.prevProjParams.z)).mul(invW)
+              const ndcY = was.y.mul(u.prevProjParams.y).add(was.z.mul(u.prevProjParams.w)).mul(invW)
+              const prevView = vec2(ndcX.mul(0.5).add(0.5), ndcY.mul(-0.5).add(0.5)).toVar()
+              If(prevView.x.greaterThan(0).and(prevView.x.lessThan(1)).and(prevView.y.greaterThan(0)).and(prevView.y.lessThan(1)), () => {
+                const k = floor(max(s, 0)).toVar(), f = clamp(s.sub(k), 0, 1)
+                const old: N = mix(
+                  this.historyNode.sample(this.atlasAt(prevView, k)).level(float(0)),
+                  this.historyNode.sample(this.atlasAt(prevView, min(k.add(1), g.slices - 1))).level(float(0)), f,
+                ).toVar()
+                // Let the history go where the light changed: a beam that swung away leaves no trail.
+                const now = dot(fresh.rgb, vec3(1 / 3)), then = dot(old.rgb, vec3(1 / 3))
+                const change = clamp(now.sub(then).abs().div(max(max(now, then), 1e-6)), 0, 1).toVar()
+                out.assign(mix(old, fresh, float(FROXEL_BLEND).add(change.mul(change).mul(1 - FROXEL_BLEND))))
+              })
             })
           })
         })
@@ -409,14 +418,25 @@ export class FroxelFogNode extends Node {
     u.forward.value = Math.min(0.95, Math.max(0, postFroxelLampForward.value))
     ;(u.projInv.value as Matrix4).copy(camera.projectionMatrixInverse)
     ;(u.camWorld.value as Matrix4).copy(camera.matrixWorld)
-    ;(u.camPos.value as Vector3).setFromMatrixPosition(camera.matrixWorld)
-    ;(u.prevClipFromWorld.value as Matrix4).multiplyMatrices(this.prevProj, this.prevView)
+    const camPos = (u.camPos.value as Vector3).setFromMatrixPosition(camera.matrixWorld)
+    let maxLampDist = 0
+    if (lit && count > 0) {
+      for (let i = 0; i < count && i < FROXEL_LAMPS; i++) {
+        const l = lamps[i]
+        const d = Math.hypot(l.x - camPos.x, l.y - camPos.y, l.z - camPos.z) + l.reach + 2
+        if (d > maxLampDist) maxLampDist = d
+      }
+    }
     ;(u.prevViewFromWorld.value as Matrix4).copy(this.prevView)
+    const pe = this.prevProj.elements
+    ;(u.prevProjParams.value as Vector4).set(pe[0], pe[5], pe[8], pe[9])
     u.hasHistory.value = this.valid ? 1 : 0
     u.jitter.value = JITTER[this.frame++ % JITTER.length]
     ;(u.haze.value as Vector4).set(h.density, 1 / Math.max(1, h.height), h.sea, -1 / Math.max(1, fogValleyFalloff.value))
     const cf = curveFactor()
-    ;(u.curve.value as Vector4).set(cf, 1 / Math.max(cf, 1e-6), 0, 0)
+    ;(u.curve.value as Vector4).set(cf, 1 / Math.max(cf, 1e-6), maxLampDist, 0)
+    const startH = this.sun ? Math.max(0, camPos.y - h.sea) * this.sun.weatherInvHeight.value : 0
+    ;(u.weatherCam.value as Vector4).set(startH, Math.exp(-startH), 0, 0)
 
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
     const readTarget = this.targets[this.read], writeTarget = this.targets[1 - this.read]
