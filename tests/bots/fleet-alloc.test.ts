@@ -94,10 +94,25 @@ it.runIf(process.env.FLEET_ALLOC === '1')('nine bots: CPU per step and allocatio
   // FLEET_ALLOC_WARM: simulated seconds before measuring (default 10), for steady state JIT tiers.
   const warm = Number(process.env.FLEET_ALLOC_WARM ?? 10)
   for (let i = 0; i < warm / DT; i++) f.step()
+  const session = new Session(); session.connect()
+  // FLEET_ALLOC_CPU=1: a CPU profile of the timed window too, self time by function.
+  const cpu = process.env.FLEET_ALLOC_CPU === '1'
+  if (cpu) { await session.post('Profiler.enable'); await session.post('Profiler.setSamplingInterval', { interval: 100 }); await session.post('Profiler.start') }
   const t0 = performance.now()
   for (let i = 0; i < 20 / DT; i++) f.step()
   const ms = performance.now() - t0
-  const session = new Session(); session.connect()
+  let cpuTop: string[] = []
+  if (cpu) {
+    type P = { nodes: { id: number; callFrame: { functionName: string; url: string; lineNumber: number } }[]; samples: number[]; timeDeltas: number[] }
+    const { profile: p } = await session.post('Profiler.stop') as { profile: P }
+    const byId = new Map(p.nodes.map(n => [n.id, n])), self = new Map<string, number>()
+    for (let i = 0; i < p.samples.length; i++) {
+      const c = byId.get(p.samples[i])!.callFrame
+      const k = `${c.functionName || '(anon)'} ${c.url.replace(/^.*?\/(src|node_modules)\//, '$1/')}`
+      self.set(k, (self.get(k) ?? 0) + (p.timeDeltas[i] ?? 0) / 1000)
+    }
+    cpuTop = [...self].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([k, v]) => `${v.toFixed(1).padStart(8)} ms  ${k}`)
+  }
   await session.post('HeapProfiler.enable')
   await session.post('HeapProfiler.startSampling', { samplingInterval: 1024, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true })
   for (let i = 0; i < 20 / DT; i++) f.step()
@@ -126,7 +141,7 @@ it.runIf(process.env.FLEET_ALLOC === '1')('nine bots: CPU per step and allocatio
   const top = [...by].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, v]) => `${(v / 1024).toFixed(0).padStart(7)} KB  ${k}`)
   const summary = `msPerStep ${(ms / (20 / DT)).toFixed(3)} allocMBper20s ${(total / 1048576).toFixed(2)} fingerprint ${print}`
   const chainTop = [...chains].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${(v / 1024).toFixed(0).padStart(7)} KB  ${k}`)
-  appendFileSync(LOG, `${new Date().toISOString()} ${process.env.FLEET_ALLOC_TAG ?? ''} ${summary}\n${top.join('\n')}\n${chainTop.join('\n')}\n\n`)
+  appendFileSync(LOG, `${new Date().toISOString()} ${process.env.FLEET_ALLOC_TAG ?? ''} ${summary}\n${top.join('\n')}\n${chainTop.join('\n')}\n${cpuTop.length ? 'CPU self time over the timed 20 s:\n' + cpuTop.join('\n') + '\n' : ''}\n`)
   console.log(summary)
   expect(total).toBeGreaterThan(0)
 }, 600000)
