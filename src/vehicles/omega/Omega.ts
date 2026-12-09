@@ -120,6 +120,7 @@ const LIMITS: OmegaSteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, gr
 
 export class Omega extends Vehicle {
   readonly kind = OMEGA_KIND
+  readonly subLavaCamera = true
   readonly build: OmegaBuild
   readonly wheels: readonly WheelSpec[]
   readonly wheelCount: number
@@ -129,7 +130,7 @@ export class Omega extends Vehicle {
   readonly gear: OmegaWheels
   /** 0 the roof on, 1 all four panels off and stowed. Eased; Space sets where it is going (auto-seals underwater, #451). */
   roofOpen = 0
-  /** True while Omega is in water and automatically rolling up its windows and sealing the roof (#451). */
+  /** True while Omega is in water or lava and automatically rolling up its windows and sealing the roof (#451, #477). */
   underwaterSeal = false
   /** Smoothed crab-steer command (-1..1), exposed for HUD and OmegaVoice audio. */
   get crabLevel(): number { return this.crabInput }
@@ -362,10 +363,11 @@ export class Omega extends Vehicle {
     const driven = !(this.stepPreReady ? this.stepKinematic : b.isKinematic())
     for (let i = 0; i < n; i++) { this.lastDrop[i] = this.drop[i]; this.lastSteer[i] = this.steer[i]; this.lastSpin[i] = this.spin[i]; this.lastRun[i] = this.run[i] }
 
-    // Space takes the roof off and puts it back. Underwater auto-seal (#451) automatically rolls
-    // the windows up and seals the roof shut whenever Omega enters water so the interior stays dry.
+    // Space takes the roof off and puts it back. Auto-seal (#451, #477) automatically rolls
+    // the windows up and seals the roof shut whenever Omega enters water or lava so the interior stays dry.
     const posNow = b.translation()
-    this.underwaterSeal = this.terrain.liquidKindAt?.(posNow.x, posNow.z) === 'water'
+    const liqKind = this.terrain.liquidKindAt?.(posNow.x, posNow.z) ?? null
+    this.underwaterSeal = (liqKind === 'water' || liqKind === 'lava')
       && (this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity) > posNow.y + OMEGA.groundY + 0.35
     const wantRoof = this.input.special && !this.zorbed && !this.underwaterSeal ? 1 : 0
     this.roofOpen = moveToward(this.roofOpen, wantRoof, dt / ROOF_TIME)

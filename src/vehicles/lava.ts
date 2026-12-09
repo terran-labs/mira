@@ -298,11 +298,14 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   if(!cachedRot)cachedRot=body.rotation()
   const rx=cachedRot.x,ry=cachedRot.y,rz=cachedRot.z,rw=cachedRot.w
   const wasCold=state.heat===0
-  state.heat=1
+  // Omega's thermal armor shields its sealed cabin and upper body in lava (#477): keep a subtle
+  // lower-chassis/wheel ember glow below the beltline instead of washing the cockpit out to flat orange.
+  state.heat=kind==='omega'?0.42:1
   // Inverse rotation of world up (0, 1, 0) is row 1 of the rotation matrix.
   wetNormal.set(2*(rx*ry+rw*rz),1-2*(rx*rx+rz*rz),2*(ry*rz-rw*rx))
+  const bandTop=kind==='omega'?Math.min(surface-p.y,-0.15):surface-p.y
   // Keep the deepest wetted band while hot. A new cold entry starts a fresh band.
-  if(state.heatHeight===-100||surface-p.y>state.heatHeight||wasCold){state.heatNormal.copy(wetNormal);state.heatHeight=surface-p.y}
+  if(state.heatHeight===-100||bandTop>state.heatHeight||wasCold){state.heatNormal.copy(wetNormal);state.heatHeight=bandTop}
  }
  // Out of the liquid the hull is dry: nothing stale may drag the motor or soften the tyres.
  if(buggy&&!(lava||waterSinking.value)){state.hullWet=0;state.hull.mean=0;state.hull.axle=0}

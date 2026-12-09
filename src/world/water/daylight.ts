@@ -15,3 +15,11 @@ export const liquidDaylightNode = uniform(1).setGroup(renderGroup).onRenderUpdat
  */
 export const cameraInWater = { value: 0 }
 export const cameraInWaterNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => cameraInWater.value)
+
+/**
+ * 1 while the camera is submerged in lava (Omega sub-lava mode, #477), else 0. Seen from above,
+ * back faces of the lava surface past the horizon are discarded; from inside lava they draw as
+ * the incandescent molten ceiling overhead. Set by `Underwater.update`.
+ */
+export const cameraInLava = { value: 0 }
+export const cameraInLavaNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => cameraInLava.value)

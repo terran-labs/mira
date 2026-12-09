@@ -178,7 +178,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
       'terrain.volcanoHeight': 170, 'terrain.volcanoRadius': 460, 'terrain.calderaSize': 120,
       'terrain.mesaHeight': 70, 'terrain.cragDensity': 0.12, 'terrain.spireHeight': 0,
       'terrain.duneHeight': 0, 'terrain.roughness': 0.3, 'terrain.treeCover': 0,
-      'terrain.groundCover': 0,
+      'terrain.groundCover': 0, 'world.grottos': 0,
     },
   },
   {
