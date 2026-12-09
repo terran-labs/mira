@@ -1509,6 +1509,14 @@ export class Game {
     }
     const warmCurrentWorld = async () => {
       if (discover) {
+        // On WebGPU, discovery issues non-blocking createRenderPipelineAsync calls without GPU
+        // draws, so one sweep dispatches the heaviest world shaders (water, terrain, reefs, caves)
+        // immediately instead of slicing across 6 redundant scene traversals.
+        if (this.backend === 'webgpu') {
+          await yieldFrame('Preparing world')
+          withArrivals(() => draw(undefined, 'entry'))
+          return
+        }
         // Share actual materials across the draws. A single scenery group can contain most
         // of the cold shaders. Layer masks leave child lights and transforms intact.
         const groups = Array.from({ length: CLIMB_SHARES }, () => [] as THREE.Object3D[])
@@ -1650,7 +1658,9 @@ export class Game {
     // A cold autoplay can arrive before there has been a live scene target. One
     // normal covered draw establishes the production graph. The priority draws
     // above already did that if the world has mist or the player has submarine fittings.
-    const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle
+    // On WebGPU, warmCurrentWorld() runs first and establishes the production graph directly,
+    // so skip the redundant settled draw before discovery.
+    const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle && !(batch && this.backend === 'webgpu')
     if (establish) draw(undefined, 'settled')
     phaseAt = markPhase('priority', phaseAt)
     const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
@@ -1724,16 +1734,16 @@ export class Game {
       discover = false
       if (batch.needsConfirmation) await sweep()
     }
-    // Overlap async pipeline discovery across near fleet, current world, distant fleet, and
-    // alternate relief targets into one WebGPU wave so Dawn's compiler thread pool stays
-    // saturated without inter-stage tail-straggler stalls. Desktop WebGL 2 keeps two waves;
-    // mobile WebGL 2 keeps bounded per-phase batches.
+    // Longest-Job-First WebGPU async discovery: dispatch the heaviest world pipelines (water 166 KB,
+    // terrain 170 KB, reefs, caves) at t = 0 so Dawn's background compiler threads work on the
+    // critical-path stragglers while main-thread vehicle staging (fleetNear, fleetFar) and
+    // alternate target discovery overlap in the same batch.
     if (batch && this.backend === 'webgpu') {
+      discover = true
+      await warmCurrentWorld()
       const nearStaged = await stageFleet(true, batch)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
-      discover = true
-      await warmCurrentWorld()
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
       discover = true
