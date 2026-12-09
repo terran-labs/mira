@@ -259,17 +259,20 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     const plume = new JetPlume(MK2_FITTINGS)
     expect(plume.mesh.renderOrder).toBe(2)
     expect(plume.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(plume.mesh.material).not.toBe(plume.beyond.material)
+    expect(plume.mesh.material).toBe(plume.beyond.material)
+    expect(plume.beyond.userData.waterFarHalf).toBe(true)
     plume.dispose()
 
     const shield = new ZorbShield(scene)
     expect(shield.mesh.renderOrder).toBe(2)
     expect(shield.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(shield.mesh.material).not.toBe(shield.beyond.material)
+    expect(shield.mesh.material).toBe(shield.beyond.material)
+    expect(shield.beyond.userData.waterFarHalf).toBe(true)
     // The fast morph's shell (#226) splits across the surface the same way.
     expect(shield.morph.renderOrder).toBe(2)
     expect(shield.morphBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(shield.morph.material).not.toBe(shield.morphBeyond.material)
+    expect(shield.morph.material).toBe(shield.morphBeyond.material)
+    expect(shield.morphBeyond.userData.waterFarHalf).toBe(true)
     void ZorbBall
     shield.dispose()
 
@@ -285,13 +288,15 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     const particles = new ParticleBatch(4, dustSprite, true, 1)
     expect(particles.mesh.renderOrder).toBe(4)
     expect(particles.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(particles.mesh.material).not.toBe(particles.beyond.material)
+    expect(particles.mesh.material).toBe(particles.beyond.material)
+    expect(particles.beyond.userData.waterFarHalf).toBe(true)
     particles.dispose()
 
     const ribbons = new RibbonBatch(4, undefined, true, 1, { facing: true, keepLive: true })
     expect(ribbons.mesh.renderOrder).toBe(2)
     expect(ribbons.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(ribbons.mesh.material).not.toBe(ribbons.beyond.material)
+    expect(ribbons.mesh.material).toBe(ribbons.beyond.material)
+    expect(ribbons.beyond.userData.waterFarHalf).toBe(true)
     ribbons.dispose()
 
     const pester = new PesterCloud()
@@ -349,7 +354,8 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     const lamps = new HeadlampBatch()
     expect(lamps.glare.renderOrder).toBe(GLARE_ORDER)
     expect(lamps.glareBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(lamps.glare.material).not.toBe(lamps.glareBeyond.material)
+    expect(lamps.glare.material).toBe(lamps.glareBeyond.material)
+    expect(lamps.glareBeyond.userData.waterFarHalf).toBe(true)
     lamps.dispose()
 
     const glow = new GroundGlow(game)

@@ -101,7 +101,9 @@ export class RibbonBatch {
     const d=attribute('fxAge','vec3'),age=this.clock.sub(d.x).div(d.y)
     // rgb, and in w how deep a print the ground takes (tyre marks only; see treads.ts).
     const tint=attribute('fxColor','vec4')
-    const makeMaterial = (half: 'near' | 'far') => {
+    // One material serves both water halves: which half a draw is comes from its mesh
+    // (waterHalfWeight 'auto', set by attachWaterHalf), so the far half builds nothing of its own.
+    const makeMaterial = () => {
       const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:additive?T.AdditiveBlending:T.NormalBlending})
       if(mark){
         // On shared-blend MRTs, velocity has alpha one and must pass through in full.
@@ -128,7 +130,7 @@ export class RibbonBatch {
         // What reaches the camera of anything painted on the ground here: all of it in air; under
         // water what the haze leaves of the bed itself (sight.ts). Without it a mark darkened the
         // water's haze, not the bed: charcoal stripes out through the distance (issue 331).
-        const seen=far.mul(groundSeenThroughWaterNode()).mul(waterHalfWeight(positionWorld,half))
+        const seen=far.mul(groundSeenThroughWaterNode()).mul(waterHalfWeight(positionWorld,'auto'))
         // Pass `seen` as an explicit Fn parameter so node graph traversals inspect waterSightNodes
         // while wrong water-half and >160 m faded quads still skip tread pattern, markAlong/Across/Shoulder.
         m.colorNode=Fn(([s]:[any])=>{
@@ -208,7 +210,7 @@ export class RibbonBatch {
           const out=float(0).toVar()
           const base=vTrail.w.mul(across).toVar()
           If(base.greaterThan(0.001),()=>{
-            out.assign(base.mul(waterHalfWeight(positionWorld,half)))
+            out.assign(base.mul(waterHalfWeight(positionWorld,'auto')))
           })
           return out
         })()
@@ -216,8 +218,8 @@ export class RibbonBatch {
       return m
     }
     const baseOrder = additive ? 2 : 1
-    this.mesh=new T.Mesh(g,makeMaterial('near'));this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
-    this.beyond=new T.Mesh(g,makeMaterial('far'))
+    this.mesh=new T.Mesh(g,makeMaterial());this.mesh.frustumCulled=false;this.mesh.renderOrder=baseOrder
+    this.beyond=new T.Mesh(g,this.mesh.material)
     // The far-side clone is skipped while the camera and every live quad are on one side of the sea (heights).
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, baseOrder, undefined, this.heights.extent(this.clock))
     // For checks and tools that measure what the batch draws.

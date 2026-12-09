@@ -258,7 +258,9 @@ describe('the glare takes part in the water\'s draw order and cleans up', () => 
     expect(batch.glareBeyond.renderOrder).toBe(orderFor(GLARE_ORDER, true))
     expect(batch.glareBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
     expect(batch.glare.userData.splitAcrossWater).toBe(true); expect(batch.glareBeyond.userData.splitAcrossWater).toBe(true)
-    expect(batch.glare.material).not.toBe(batch.glareBeyond.material)
+    // One material for both halves; the far half is told by its mesh (waterHalfWeight 'auto').
+    expect(batch.glare.material).toBe(batch.glareBeyond.material)
+    expect(batch.glareBeyond.userData.waterFarHalf).toBe(true)
     expect(batch.glareBeyond.parent).toBe(batch.glare)
     expect(batch.glareBeyond.visible).toBe(false)
     setWaterSplitSurface(true, 0, true); syncWaterHalves()

@@ -1167,7 +1167,7 @@ const facingRamp = Fn(() => {
   return out
 })
 
-function shieldMaterial(cheap: boolean, half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
+function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
   const tint = uniform(new THREE.Color()).onObjectUpdate(({ object }) => shieldData(object)?.tint)
   const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
   const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
@@ -1275,7 +1275,7 @@ const MORPH_SHIELD_FADE = 5
  * slow noise, lines are faded before they pinch at a pole or thin to a pixel, and nothing has
  * a hard silhouette.
  */
-function morphMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
+function morphMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
   const tint = uniform(new THREE.Color()).onObjectUpdate(({ object }) => shieldData(object)?.tint)
   const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
   const light = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.morphLight ?? 0)
@@ -1458,12 +1458,12 @@ let shared: {
 
 function acquireShared() {
   shared ??= {
-    morph: morphMaterial('near'),
-    morphBeyond: morphMaterial('far'),
-    full: shieldMaterial(false, 'near'),
-    fullBeyond: shieldMaterial(false, 'far'),
-    cheap: shieldMaterial(true, 'near'),
-    cheapBeyond: shieldMaterial(true, 'far'),
+    // One material each for both water halves: which half a draw is comes from its mesh
+    // (waterHalfWeight 'auto', set by attachWaterHalf), so the far halves build nothing of their own.
+    ...(() => {
+      const morph = morphMaterial('auto'), full = shieldMaterial(false, 'auto'), cheap = shieldMaterial(true, 'auto')
+      return { morph, morphBeyond: morph, full, fullBeyond: full, cheap, cheapBeyond: cheap }
+    })(),
     geometry: new THREE.SphereGeometry(1, 64, 32),
     users: 0,
   }
@@ -1473,7 +1473,7 @@ function acquireShared() {
 
 function releaseShared(): void {
   if (!shared || --shared.users > 0) return
-  shared.morph.dispose(); shared.morphBeyond.dispose(); shared.full.dispose(); shared.fullBeyond.dispose(); shared.cheap.dispose(); shared.cheapBeyond.dispose(); shared.geometry.dispose()
+  shared.morph.dispose(); shared.full.dispose(); shared.cheap.dispose(); shared.geometry.dispose()
   shared = null
 }
 

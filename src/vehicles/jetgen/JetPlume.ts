@@ -106,7 +106,8 @@ const JET_SHAPE: PlumeShape = { main: MAIN_LENGTH, port: 2.2, ports: 'frustum', 
 /** The soft outer sheath round each rear cone: its width against the core, and its length. */
 const SHEATH_WIDTH = 1.8, SHEATH_LENGTH = .8
 
-let shared: { near?: THREE.Material; far?: THREE.Material } = {}
+/** The one plume material: both water halves draw it (waterHalfWeight 'auto', set by attachWaterHalf). */
+let shared: { both?: THREE.Material } = {}
 /** How far a cone bends with its nozzle, as a share of the nozzle's angle. */
 const BEND = .5
 /** Scale of the added light, before jet.plumeBrightness. */
@@ -234,11 +235,11 @@ const PORT_LOAD_WIDTH = .15
  * accent colour at the nozzle. No texture; the bubbles that rise off it are the water's own
  * (world/water/bubbles.ts, fed through thrusterOutlets.ts).
  */
-function plumeMaterial(half: 'near' | 'far'): THREE.Material {
-  const cached = shared[half]
+function plumeMaterial(): THREE.Material {
+  const cached = shared.both
   if (cached) return cached
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
-  material.name = half === 'far' ? 'thruster beyond water' : 'thruster'; material.fog = false; material.forceSinglePass = true
+  material.name = 'thruster'; material.fog = false; material.forceSinglePass = true
   // Per vertex, in one attribute (WebGPU allows eight vertex buffers): x the distance along the
   // cone 0..1; y 0 for a rear nozzle and 1 for a belly port; z which side the nozzle is on (-1
   // left boom, 0 main, 1 right boom); w 1 on the outer sheath, 0 on the core. Then the offset
@@ -429,7 +430,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   const vPlumeRear: N = varying(vec3(radial.xy.mul(across).mul(rearView.yz), astern), 'vPlumeRear')
   const offAxis: N = vPlumeRear.xy
   const lit: N = vPlumeRear.z
-  const w: N = waterHalfWeight(positionWorld, half)
+  const w: N = waterHalfWeight(positionWorld, 'auto')
   const shaded: N = Fn(([hw, rv]: [N, N]) => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(hw.greaterThan(0.001).and(coneActive), () => {
@@ -555,7 +556,7 @@ function plumeMaterial(half: 'near' | 'far'): THREE.Material {
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   material.colorNode = shaded.xyz
   material.opacityNode = shaded.w
-  return (shared[half] = material)
+  return (shared.both = material)
 }
 
 /** Core radius along a rear cone, as a share of the nozzle's: wider at the root, then to a point. */
@@ -719,9 +720,9 @@ export class JetPlume implements ThrusterOutletSource {
       ? (mk2PlumeGeometry ??= createPlumeGeometry(fittings))
       : createPlumeGeometry(fittings, shape)
     this.ownsGeometry = geometry !== mk2PlumeGeometry && !shareable.has(geometry)
-    this.mesh = new THREE.Mesh(geometry, plumeMaterial('near'))
+    this.mesh = new THREE.Mesh(geometry, plumeMaterial())
     this.mesh.name = 'jet-plume'; this.mesh.castShadow = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 2
-    this.beyond = new THREE.Mesh(geometry, plumeMaterial('far'))
+    this.beyond = new THREE.Mesh(geometry, plumeMaterial())
     for (const mesh of [this.mesh, this.beyond]) Object.assign(mesh.userData, {
       plume: this.state, plumeColor: this.colour, plumeVector: this.vector, thrusterLook: this.look, thrusterShape: this.shape,
       thrusterPorts: this.ports, thrusterPortFade: this.portFade, thrusterBob: this.bob, thrusterRear: this.rearView, thrusterPush: this.push,
