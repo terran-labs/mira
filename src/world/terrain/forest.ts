@@ -105,7 +105,8 @@ export const forestPass: TerrainPass = {
   name: 'forest',
   run(data) {
     const cover = data.settings.treeCover
-    if (!(cover > 0)) { data.trees = new Float32Array(0); return }
+    // Airless Moon (look 7) is barren rock: never spawn trees or land flora (#478).
+    if (!(cover > 0) || Math.round(data.settings.look) === 7) { data.trees = new Float32Array(0); return }
     const kind = data.settings.kind
     const occupancy = structuralOccupancy(data)
     const L = data.layout

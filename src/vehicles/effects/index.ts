@@ -605,10 +605,11 @@ class VehicleEffects {
   /** Each real spot's lamp x in the vehicle's frame, for re-posing it when the pose is retuned. */
   private readonly spotX:number[]=[]
   private readonly coneLengths=[0,0]
-  /** Transparent water lets headlight cones continue through to the seabed; opaque lava stops them. */
+  /** Transparent water lets headlight cones continue through to the seabed; opaque lava stops them unless the vehicle explores sub-lava (Omega, #477). */
   private readonly coneSurface=(x:number,z:number)=>{
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     const ground=t.heightAt(x,z)
+    if((this.vehicle as {subLavaCamera?:boolean}).subLavaCamera)return ground
     if(!t.liquidKindAt||t.liquidKindAt(x,z)!=='lava')return ground
     const liquid=t.liquidHeightAt?.(x,z)??-Infinity
     return liquid>ground?liquid:ground
@@ -640,7 +641,11 @@ class VehicleEffects {
   private lampWaterDepth(x:number,y:number,z:number):number {
     const terrain=this.terrain
     if(!terrain.liquidKindAt)return lampDepth(y)
-    return terrain.liquidKindAt(x,z)==='water' ? (terrain.liquidHeightAt?.(x,z)??-Infinity)-y : -Infinity
+    const kind=terrain.liquidKindAt(x,z)
+    if(kind==='water'||(kind==='lava'&&(this.vehicle as {subLavaCamera?:boolean}).subLavaCamera)){
+      return (terrain.liquidHeightAt?.(x,z)??-Infinity)-y
+    }
+    return -Infinity
   }
   samplePlankton(slot:PlanktonSource,light:number){
     slot.hull.copy(this.vehicle.object.position)

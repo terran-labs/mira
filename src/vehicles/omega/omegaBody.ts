@@ -60,9 +60,9 @@ export interface OmegaOptions { is6x6?: boolean; paint?: number; wheels?: OmegaL
  */
 const HEAD_DRL = 13.5, HEAD_GLOW = 16.5, TAIL_IDLE = 0.7, TAIL_BRAKE = 2.6
 
-/** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6. */
+/** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6 (synced to omega-*.glb v4). */
 export function omegaAxles(is6x6 = false): number[] {
-  return is6x6 ? [-1.6, 1.55, 1.55 + OMEGA.stretch] : [-1.6, 1.55]
+  return is6x6 ? [-1.6, 1.694, 2.784] : [-1.6, 1.694]
 }
 
 export class OmegaBody {
@@ -353,10 +353,12 @@ export class OmegaBody {
       const screen = craftMaterial('lamp', 0x07141d, { glow: 0x2f8fc8, glowStrength: 0.38 }); screen.name = 'screen'
       const wheel = craftMaterial('frame', 0x2a2b2e, { roughness: 0.42, metalness: 0.7 }); wheel.name = 'wheel'
       const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: 0.85 }); amber.name = 'amber'
+      // A door mirror's face: bright, reflective metal.
+      const mirror = craftMaterial('frame', 0xc8d0d8, { roughness: 0.05, metalness: 1 }); mirror.name = 'mirror'
       this.palette = {
         paint: this.paint, accent: this.hook, gloss, matte, silver: this.steel, glass: this.glass,
         head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, wheel,
-        trimlight, bronze, screen,
+        trimlight, bronze, screen, mirror,
       }
     }
     return (this.palette as Record<string, T.MeshStandardMaterial | undefined>)[name]

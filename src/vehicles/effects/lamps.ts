@@ -63,13 +63,13 @@ const SPREAD = Math.PI / 6
  *     its lift, and its beam lands that much further out.
  */
 export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega', LampPose>> = {
-  // The Cyber truck's light bar across its nose (cyber/CyberSkin.ts): the beams leave its two ends.
-  cyber: { x: .7, y: .12, z: -2.87, restHeight: .93, landing: 7, spread: SPREAD, reach: 55 },
+  // The Cyber truck's front lamps (cyber/CyberSkin.ts, v4.3): beams leave the bumper face.
+  cyber: { x: .7, y: .12, z: -2.76, restHeight: .93, landing: 7, spread: SPREAD, reach: 55 },
   buggy: { x: .6, y: .36, z: -1.74, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
   hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 },
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
   tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
-  omega: { x: .84, y: .06, z: -2.52, restHeight: 1.01, landing: 9, spread: SPREAD, reach: 55 },
+  omega: { x: .84, y: .14, z: -2.42, restHeight: 1.15, landing: 9, spread: SPREAD, reach: 55 },
 }
 
 /**

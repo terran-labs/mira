@@ -37,7 +37,7 @@ import { seaLevel } from '../seaLevel'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
-import { cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
+import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { underwaterShafts } from './shafts'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
@@ -80,17 +80,33 @@ export function cameraMedium(): Readonly<CameraMedium> { return medium }
 
 /** Narrow seam on AlienSkyMesh: see src/world/sky/AlienSkyMesh.ts. */
 interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterExtinction?: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 } }
-interface LightState { light: T.Light; before: number; applied: number; red: number; appliedRed: number; groundRed: number; appliedGroundRed: number }
+interface LightState {
+  light: T.Light
+  before: number
+  applied: number
+  red: number
+  appliedRed: number
+  green: number
+  appliedGreen: number
+  blue: number
+  appliedBlue: number
+  groundRed: number
+  appliedGroundRed: number
+  groundGreen: number
+  appliedGroundGreen: number
+  groundBlue: number
+  appliedGroundBlue: number
+}
 
 const srgbToLinear = (hex: number): [number, number, number] => {
   const c = new T.Color(hex)
   return [c.r, c.g, c.b]
 }
 
-/** Lava seen from inside: incandescent, at roughly the lava surface's own brightness. */
-const LAVA_GLOW = new T.Vector3(2.2, 0.62, 0.08)
-/** Metres of lava at which a tenth of an object's colour survives. */
-const LAVA_VISIBILITY = 7
+/** Lava seen from inside: rich incandescent molten orange-red furnace light (#477), tuned so brightest convection veins bloom gently without washing out the screen. */
+const LAVA_GLOW = new T.Vector3(1.12, 0.21, 0.022)
+/** Metres of lava at which a tenth of an object's colour survives: dense fiery furnace yet crisp near hull & readable caldera slopes. */
+const LAVA_VISIBILITY = 24
 
 /** Wave troughs can sit below sea level. Only solid receivers catch focused sunlight. */
 export const waterSurfaceMaterials = new WeakSet<T.Material>()
@@ -262,17 +278,24 @@ const mireWaterGlowFn = Fn(([camPos, view, waterDist, cLevel, kept, extinction, 
   return glow
 }, { camPos: 'vec3', view: 'vec3', waterDist: 'float', cLevel: 'float', kept: 'float', extinction: 'float', emergesF: 'float', isSurf: 'float', tNow: 'float', return: 'vec3' })
 
-/** Pure WGSL helper for submerged lava incandescent medium (trig convection avoids pulling 190-line 3D simplex into all 100+ fogged shaders). */
+/** Pure WGSL helper for submerged lava incandescent "glowing liquid furnace" medium (#477). */
 const lavaMediumFn = Fn(([camPos, view, tint, lit, kept, tNow]: [N, N, N, N, N, N]) => {
-  const cp = camPos.add(view.mul(3)).mul(0.85).add(vec3(0, tNow.mul(0.95), tNow.mul(0.35))).toVar()
+  const cp = camPos.add(view.mul(3.5)).mul(0.75).add(vec3(0, tNow.mul(1.05), tNow.mul(0.32))).toVar()
   const c1 = sin(cp.x.add(sin(cp.y.mul(0.73).add(cp.z.mul(0.61))))).mul(sin(cp.z.mul(0.89).sub(sin(cp.x.mul(0.57).sub(cp.y.mul(0.83))))))
   const cell = c1.mul(0.5).add(0.5)
-  const kp = camPos.add(view.mul(2)).mul(1.85).add(vec3(tNow.mul(0.7), tNow.mul(-1.15), 0)).toVar()
+  const kp = camPos.add(view.mul(2.2)).mul(1.75).add(vec3(tNow.mul(0.65), tNow.mul(-1.2), 0)).toVar()
   const k1 = sin(kp.x.add(sin(kp.z.mul(0.91).sub(kp.y.mul(0.67))))).mul(sin(kp.y.mul(0.79).add(sin(kp.x.mul(0.63).add(kp.z.mul(0.71))))))
-  const crust = smoothstep(0.62, 0.75, k1.mul(0.5).add(0.5))
+  const crust = smoothstep(0.56, 0.76, k1.mul(0.5).add(0.5))
   const upward = view.y.mul(0.5).add(0.5)
-  const glow = tint.mul(mix(float(0.55), float(1.5), upward)).mul(cell.mul(0.9).add(0.4)).mul(float(1).sub(crust.mul(0.75)))
-  return mix(glow, lit.add(tint.mul(0.25)), kept)
+  // Deep crimson-red magma below, hot molten orange at eye level, golden-amber incandescent ceiling overhead.
+  const thermalTint = mix(vec3(tint.x.mul(0.45), tint.y.mul(0.14), tint.z.mul(0.10)), vec3(tint.x.mul(1.18), tint.y.mul(1.75), tint.z.mul(2.2)), upward)
+  const glow = thermalTint.mul(cell.mul(0.95).add(0.35)).mul(float(1).sub(crust.mul(0.72)))
+  // Keep close surfaces (cockpit interior, hull, near headlight pools) high-contrast without flat-orange washout,
+  // blending smoothly into the incandescent molten furnace over distance.
+  const depthMix = float(1).sub(kept)
+  const furnaceLit = lit.mul(mix(vec3(1, 0.97, 0.94), vec3(1.12, 0.84, 0.64), depthMix)).add(tint.mul(depthMix.mul(0.05)))
+  const sharpKept = kept.pow(0.85)
+  return mix(glow, furnaceLit, sharpKept)
 }, { camPos: 'vec3', view: 'vec3', tint: 'vec3', lit: 'vec3', kept: 'float', tNow: 'float', return: 'vec3' })
 
 /** Installed after Environment, before the first frame. Crossings change uniforms only. */
@@ -652,7 +675,13 @@ export class Underwater {
       const s = this.lights[i]
       if (s.light.intensity === s.applied) s.light.intensity = s.before
       if (s.light.color.r === s.appliedRed) s.light.color.r = s.red
-      if (s.light instanceof T.HemisphereLight && s.light.groundColor.r === s.appliedGroundRed) s.light.groundColor.r = s.groundRed
+      if (s.light.color.g === s.appliedGreen) s.light.color.g = s.green
+      if (s.light.color.b === s.appliedBlue) s.light.color.b = s.blue
+      if (s.light instanceof T.HemisphereLight) {
+        if (s.light.groundColor.r === s.appliedGroundRed) s.light.groundColor.r = s.groundRed
+        if (s.light.groundColor.g === s.appliedGroundGreen) s.light.groundColor.g = s.groundGreen
+        if (s.light.groundColor.b === s.appliedGroundBlue) s.light.groundColor.b = s.groundBlue
+      }
     }
     this.lights.length = 0
     this.active = false
@@ -727,6 +756,7 @@ export class Underwater {
     this.lastCamRef = this.game.camera; this.lastCamMedium = camMedium
     camMedium.kind = mKind; camMedium.depth = mDepth; camMedium.amount = this.blend.value
     cameraInWater.value = wet && kind === 'water' ? 1 : 0
+    cameraInLava.value = wet && kind === 'lava' ? 1 : 0
 
     const sky = this.findSky()
     const sunY = sky?.sunDirection?.value?.y ?? 1
@@ -807,36 +837,59 @@ export class Underwater {
     // Per pixel at a surface: the fog node dims the pixels below the line, the lights stay whole.
     const perPixel = nearSea
     this.pixelTransmission.value = perPixel && this.lava.value === 0 ? look.transmission : 1
-    if (perPixel || this.blend.value === 0 || this.lava.value === 1) return
+    if (perPixel || this.blend.value === 0) return
     const scene = this.game.scene
-    const transmission = 1 + (look.transmission * lighting.ambient - 1) * this.blend.value
+    const inLavaMedium = this.lava.value >= 0.5
+    const blendVal = this.blend.value
+    const transmission = inLavaMedium
+      ? 1 + (0.48 - 1) * blendVal
+      : 1 + (look.transmission * lighting.ambient - 1) * blendVal
     this.savedEnvironment = scene.environmentIntensity
     this.appliedEnvironment = this.savedEnvironment * transmission
     scene.environmentIntensity = this.appliedEnvironment
     const children = scene.children
-    const zoned = wet && waterDepthZones.value > 0
-    // Downwelling light loses red on its way from the surface. Local lamps and emission
-    // retain their spectrum at the source and still receive the usual sight-line fog.
-    const redScale = zoned ? 1 - waterDepthZones.value * (1 - look.transmission) * .78 : 1
+    const zoned = !inLavaMedium && wet && waterDepthZones.value > 0
+    // In water, downwelling light loses red with depth. In lava (#477), the glowing molten furnace
+    // washes directional/hemisphere/ambient light in deep fiery orange-gold while keeping shadowed interiors crisp.
+    const redScale = inLavaMedium ? 1 + 0.12 * blendVal : (zoned ? 1 - waterDepthZones.value * (1 - look.transmission) * .78 : 1)
+    const greenScale = inLavaMedium ? 1 - 0.56 * blendVal : 1
+    const blueScale = inLavaMedium ? 1 - 0.86 * blendVal : 1
+    const gndRedScale = inLavaMedium ? 1 + 0.18 * blendVal : redScale
+    const gndGreenScale = inLavaMedium ? 1 - 0.62 * blendVal : 1
+    const gndBlueScale = inLavaMedium ? 1 - 0.90 * blendVal : 1
     for (let i = 0; i < children.length; i++) {
       const object = children[i] as T.Object3D & { isLight?: boolean; isDirectionalLight?: boolean; isHemisphereLight?: boolean; isAmbientLight?: boolean }
-      if (!object.isLight || (!object.isDirectionalLight && !object.isHemisphereLight && !(zoned && object.isAmbientLight))) continue
+      if (!object.isLight || (!object.isDirectionalLight && !object.isHemisphereLight && !((zoned || inLavaMedium) && object.isAmbientLight))) continue
       const light = object as T.Light
-      const before = light.intensity, applied = before * transmission
+      const before = light.intensity
+      const lightScale = inLavaMedium ? (object.isDirectionalLight ? 1 + (0.62 - 1) * blendVal : 1 + (0.58 - 1) * blendVal) : transmission
+      const applied = before * lightScale
       const slotIdx = this.lights.length
       let entry = this.lightPool[slotIdx]
       if (!entry) {
-        entry = { light, before, applied, red: 0, appliedRed: 0, groundRed: 0, appliedGroundRed: 0 }
+        entry = {
+          light, before, applied,
+          red: 0, appliedRed: 0, green: 0, appliedGreen: 0, blue: 0, appliedBlue: 0,
+          groundRed: 0, appliedGroundRed: 0, groundGreen: 0, appliedGroundGreen: 0, groundBlue: 0, appliedGroundBlue: 0,
+        }
         this.lightPool[slotIdx] = entry
       } else {
         entry.light = light; entry.before = before; entry.applied = applied
       }
       entry.red = light.color.r
+      entry.green = light.color.g
+      entry.blue = light.color.b
       entry.appliedRed = light.color.r *= redScale
+      entry.appliedGreen = light.color.g *= greenScale
+      entry.appliedBlue = light.color.b *= blueScale
       if (object.isHemisphereLight) {
         const hemi = light as T.HemisphereLight
         entry.groundRed = hemi.groundColor.r
-        entry.appliedGroundRed = hemi.groundColor.r *= redScale
+        entry.groundGreen = hemi.groundColor.g
+        entry.groundBlue = hemi.groundColor.b
+        entry.appliedGroundRed = hemi.groundColor.r *= gndRedScale
+        entry.appliedGroundGreen = hemi.groundColor.g *= gndGreenScale
+        entry.appliedGroundBlue = hemi.groundColor.b *= gndBlueScale
       }
       this.lights.push(entry)
       light.intensity = applied
@@ -882,6 +935,8 @@ export class Underwater {
     resetWaterSplitSurface()
     resetWaterSight()
     this.restore()
+    cameraInWater.value = 0
+    cameraInLava.value = 0
     cameraAmounts.delete(this.game.camera)
     cameraMedia.delete(this.game.camera)
     medium.kind = null; medium.depth = 0; medium.amount = 0

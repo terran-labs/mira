@@ -1,10 +1,12 @@
 import type { Node, Texture } from 'three/webgpu'
-import { Color, FrontSide, MeshBasicNodeMaterial, Vector2, Vector3, Vector4 } from 'three/webgpu'
+import { Color, DoubleSide, MeshBasicNodeMaterial, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, exp, float, floor, fract, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, sin,
+  Discard, Fn, If, attribute, cameraPosition, exp, faceDirection, float, floor, fract, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, sin,
   smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { NO_BED } from '../world/water/bed'
+import { cameraInLavaNode } from '../world/water/daylight'
+import { cutCockpit } from '../world/water/vehicleCutout'
 import { fireNoise, fireRamp, valueNoiseGraph } from '../vehicles/effects/sprites'
 import { clipmapNodes } from '../world/water/clipmap'
 import type { WaveSource } from '../world/water/surface'
@@ -204,9 +206,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     return out
   })()
 
-  // Front side only: from above, a back face is the lava sea curving away past the horizon,
-  // and no camera is ever under lava (ChaseCamera clamps every mode above it).
-  const material = new MeshBasicNodeMaterial({ side: FrontSide })
+  // DoubleSide so a sub-lava camera (Omega, #477) sees the incandescent molten ceiling overhead;
+  // from above, back faces curving past the horizon are discarded via cameraInLavaNode.
+  const material = new MeshBasicNodeMaterial({ side: DoubleSide })
   if (o.clipmap) {
     const grid = clipmapNodes()
     const w = grid.world
@@ -774,6 +776,18 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // Lava is 100% opaque so plunging vehicles disappear beneath the surface rather than showing through.
   material.transparent = false
   material.depthWrite = true
+  // Discard back faces when viewed from above the lava (far horizon curve), and keep sealed
+  // cabins (Omega, #477) dry by applying the shared cockpit cutout.
+  type OutputSetup = (this: unknown, builder: unknown, output: Node) => Node
+  const matOut = material as unknown as { setupOutput: OutputSetup }
+  const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
+  matOut.setupOutput = function lavaOutput(builder, output) {
+    const out = prevOutput.call(this, builder, output)
+    return Fn(() => {
+      If(faceDirection.lessThan(0).and(cameraInLavaNode.lessThan(0.5)), () => { Discard() })
+      return cutCockpit(out, positionWorld)
+    })()
+  }
 
   let lastFDir = NaN, lastFCos = 1, lastFSin = 0
   let wasEmptyField = false

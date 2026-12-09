@@ -1,30 +1,45 @@
-.mira-shell .sky-planet-tooltip.wi-glass {
-  position: fixed; inset: 0 auto auto 0; z-index: 12; pointer-events: none;
-  width: min(224px, calc(100vw - 24px)); box-sizing: border-box;
-  padding: 11px 14px; border-radius: 10px; overflow: hidden;
-  font: 400 12px/1.35 'Barlow', system-ui, sans-serif;
+/*
+ * In-game sky planet tooltip (issue #480): shares the lobby PlanetTooltip smoked-glass card
+ * styling, 135 deg planet border gradient, and seamless tail, stays strictly non-clickable
+ * (pointer-events: none, no Enter CTA), and reveals with a fast, crisp holographic luminance
+ * fade-in (~155 ms) when aiming over a sky planet (zero snow-crash static, zero slide).
+ */
+.mira-shell .planet-card.sky-planet-tooltip {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 12;
+  width: min(320px, calc(100vw - 24px));
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  filter: brightness(1.36);
+  transition: opacity 145ms ease-out, filter 145ms ease-out, visibility 0s 145ms;
 }
-.sky-planet-tooltip {
-  /* Calm, gentle opacity fade in place: zero noise static, zero slide. */
-  opacity: 0; visibility: hidden;
-  transition: opacity 180ms ease-in-out, visibility 0s 180ms;
-}
-.sky-planet-tooltip.is-visible {
-  opacity: .91; visibility: visible;
-  transition: opacity 200ms ease-out, visibility 0s;
+.mira-shell .planet-card.sky-planet-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+  filter: brightness(1);
+  transition: opacity 155ms ease-out, filter 155ms ease-out, visibility 0s;
 }
 @starting-style {
-  .sky-planet-tooltip.is-visible { opacity: 0; }
+  .mira-shell .planet-card.sky-planet-tooltip.is-visible {
+    opacity: 0;
+    filter: brightness(1.36);
+  }
 }
-.sky-planet-tooltip[hidden] { display: none; }
-.sky-planet-role { display: flex; align-items: center; gap: 5px; margin-bottom: 2px; font-size: 9px; text-transform: uppercase; letter-spacing: .09em; }
-.sky-planet-dot { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .28); }
-.sky-planet-tooltip strong, .sky-planet-tooltip small { display: block; }
-.sky-planet-tooltip strong { font-size: 15px; }
-.sky-planet-tooltip small, .sky-planet-tooltip dt { opacity: .72; }
-.sky-planet-tooltip dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 9px; margin: 7px 0 0; }
-.sky-planet-tooltip dd { margin: 0; text-align: right; }
+.mira-shell .planet-card.sky-planet-tooltip[hidden] {
+  display: none;
+}
 @media (prefers-reduced-motion: reduce) {
-  .sky-planet-tooltip.wi-glass { transition: none; }
-  @starting-style { .sky-planet-tooltip.is-visible { opacity: .91; } }
+  .mira-shell .planet-card.sky-planet-tooltip,
+  .mira-shell .planet-card.sky-planet-tooltip.is-visible {
+    transition: none;
+    filter: none;
+  }
+  @starting-style {
+    .mira-shell .planet-card.sky-planet-tooltip.is-visible {
+      opacity: 1;
+      filter: none;
+    }
+  }
 }

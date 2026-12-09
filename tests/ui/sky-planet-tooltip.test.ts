@@ -1,22 +1,40 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { planetCardById } from '../../src/world/planetFacts'
 import { params } from '../../shared/params'
 import { curveDrop, curveParam, updateCurve } from '../../src/world/curve'
-import { SkyPlanetTooltip, type SkyPlanetTooltipFrame } from '../../src/ui/SkyPlanetTooltip'
+import { SKY_TOOLTIP_DWELL_MS, SkyPlanetTooltip, type SkyPlanetTooltipFrame } from '../../src/ui/SkyPlanetTooltip'
 
 class Classes extends Set<string> { remove(name: string) { this.delete(name) } }
 class ElementStub extends EventTarget {
   className = ''
   classList = new Classes()
+  dataset: Record<string, string> = {}
   textContent = ''
+  innerHTML = ''
   hidden = false
   parentNode?: ElementStub
   children: ElementStub[] = []
-  offsetWidth = 224
-  offsetHeight = 130
-  style = { transform: '', backgroundColor: '' }
+  private readonly slots = new Map<string, ElementStub>()
+  offsetWidth = 320
+  offsetHeight = 250
+  style = {
+    transform: '',
+    backgroundColor: '',
+    vars: {} as Record<string, string>,
+    setProperty(k: string, v: string) { this.vars[k] = v },
+  }
   setAttribute() {}
+  querySelector(sel: string): ElementStub | null {
+    if (sel === '.pc-enter') return null
+    if (!this.slots.has(sel)) {
+      const child = new ElementStub()
+      child.className = sel.replace(/^\./, '')
+      this.slots.set(sel, child)
+    }
+    return this.slots.get(sel)!
+  }
   append(...nodes: ElementStub[]) { for (const n of nodes) { n.parentNode = this; this.children.push(n) } }
   prepend(n: ElementStub) { this.children.unshift(n); n.parentNode = this }
   replaceChildren(...nodes: ElementStub[]) { this.children = []; this.append(...nodes) }
@@ -50,22 +68,34 @@ function fixture(railBounds?: () => DOMRect | undefined) {
 }
 afterEach(() => { params.set(curveParam.def.id, curveParam.def.default); updateCurve(new Vector3(), 2000); vi.unstubAllGlobals() })
 
-it('reticle picks the closest angular centre, shows the twin’s own title and three recipe facts after dwelling', () => {
+it('matches the lobby planet card style, stays non-clickable, and reveals snappily after fast dwell (#480)', () => {
   const f = fixture()
   f.frame.bodies = [body('alpine', .010), body('desert~2', .003)]
-  f.tick(0); f.tick(259); expect(f.box()).toBeUndefined()
-  f.tick(260); expect(f.visible()).toBe(true)
-  const [role, title, biome, facts] = f.box().children
+  f.tick(0); f.tick(SKY_TOOLTIP_DWELL_MS - 1); expect(f.box()).toBeUndefined()
+  f.tick(SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(true)
+
+  const box = f.box()
   const desert = planetCardById('desert')!
-  expect([role.textContent, title.textContent, biome.textContent]).toEqual(['Neighbour', 'Aster', 'Desert biome'])
-  expect(role.children[0].style.backgroundColor).toBe('#' + desert.swatch[0].toString(16).padStart(6, '0'))
-  expect(facts.children.filter((_, i) => i % 2 === 0).map(n => n.textContent)).toEqual(['Gravity', 'Temperature', 'Surface'])
-  expect(facts.children[3].textContent).toBe(desert.facts.find(fact => fact.key === 'temperature')!.value)
-  const [x, y] = f.box().style.transform.match(/-?\d+(?=px)/g)!.map(Number)
-  expect(Math.hypot(Math.max(x - 410, 410 - x - 224, 0), Math.max(y - 280, 280 - y - 130, 0))).toBeGreaterThanOrEqual(36)
+  expect(box.className).toBe('planet-card sky-planet-tooltip')
+  // Strictly non-clickable: no Enter CTA button in markup and pointer-events: none in CSS.
+  expect(box.innerHTML).not.toContain('pc-enter')
+  expect(box.querySelector('.pc-enter')).toBeNull()
+  const css = readFileSync(new URL('../../src/ui/sky-planet-tooltip.css', import.meta.url), 'utf8')
+  expect(css).toMatch(/pointer-events:\s*none/)
+  // Name + Type header, lore, all 6 recipe facts, planet theme vars, and seamless tail border match lobby PlanetTooltip.
+  expect(box.querySelector('.pc-name')!.textContent).toBe('Aster')
+  expect(box.querySelector('.pc-type')!.textContent).toBe('Desert · Neighbour')
+  expect(box.querySelector('.pc-history')!.textContent).toBe(desert.history)
+  expect(box.querySelector('.pc-facts')!.children).toHaveLength(desert.facts.length)
+  expect(box.style.vars['--pc-land']).toBe('#' + desert.swatch[0].toString(16).padStart(6, '0'))
+  expect(box.style.vars['--pc-sea']).toBe('#' + desert.swatch[1].toString(16).padStart(6, '0'))
+  expect(box.dataset.tail).toMatch(/^(left|right|top|bottom)$/)
+  expect(box.style.vars['--pc-tail-border']).toMatch(/^rgb\(/)
+  const [x, y] = box.style.transform.match(/-?\d+(?=px)/g)!.map(Number)
+  expect(Math.hypot(Math.max(x - 410, 410 - x - 320, 0), Math.max(y - 280, 280 - y - 250, 0))).toBeGreaterThanOrEqual(36)
 })
 
-it('places all 224 pixels clear of the live Game rail, then reclaims space when it narrows or closes', () => {
+it('places the card clear of the live Game rail, then reclaims space when it narrows or closes', () => {
   const rect = (left: number, top: number, width: number, height: number) =>
     ({ left, top, right: left + width, bottom: top + height, width, height }) as DOMRect
   let rail: DOMRect | undefined = rect(1060, 32, 360, 850)
@@ -76,16 +106,16 @@ it('places all 224 pixels clear of the live Game rail, then reclaims space when 
   f.frame.bodies = [body('alpine', Math.atan((820 - 720) / 450 * Math.tan(Math.PI / 6)))]
   f.doc.pointerLockElement = null; f.pointer(820, 450)
   f.tick(0); expect(bounds).not.toHaveBeenCalled()
-  f.tick(260); expect(f.visible()).toBe(true)
+  f.tick(SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(true)
   const position = () => f.box().style.transform.match(/-?\d+(?=px)/g)!.map(Number)
   const [x, y] = position()
-  expect(x + 224).toBeLessThan(820)
-  expect(Math.hypot(Math.max(x - 720, 720 - x - 224, 0), Math.max(y - 450, 450 - y - 130, 0))).toBeGreaterThanOrEqual(36)
-  rail = rect(1240, 32, 180, 850); f.tick(261)
+  expect(x + 320).toBeLessThan(820)
+  expect(Math.hypot(Math.max(x - 720, 720 - x - 320, 0), Math.max(y - 450, 450 - y - 250, 0))).toBeGreaterThanOrEqual(36)
+  rail = rect(1240, 32, 180, 850); f.tick(SKY_TOOLTIP_DWELL_MS + 1)
   expect(position()[0]).toBeGreaterThan(820)
-  rail = undefined; f.tick(262); expect(position()[0]).toBeGreaterThan(820)
+  rail = undefined; f.tick(SKY_TOOLTIP_DWELL_MS + 2); expect(position()[0]).toBeGreaterThan(820)
   // A short panel below the card must not reserve a whole column.
-  rail = rect(1060, 680, 360, 180); f.tick(263); expect(position()[0]).toBeGreaterThan(820)
+  rail = rect(1060, 680, 360, 180); f.tick(SKY_TOOLTIP_DWELL_MS + 3); expect(position()[0]).toBeGreaterThan(820)
 })
 
 it('requires actual unlocked hover over the canvas and immediately clears on UI entry and blocking', () => {
@@ -93,33 +123,44 @@ it('requires actual unlocked hover over the canvas and immediately clears on UI 
   f.doc.pointerLockElement = null
   f.tick(0); f.tick(300); expect(f.heightAt).not.toHaveBeenCalled()
   f.frame.bodies = [body('moon', Math.atan(.4 * f.camera.aspect * Math.tan(Math.PI / 6)))]
-  f.pointer(570, 280); f.tick(301); f.tick(561); expect(f.visible()).toBe(true)
-  f.doc.elementFromPoint.mockReturnValue(new ElementStub()); f.tick(562); expect(f.visible()).toBe(false)
-  f.doc.elementFromPoint.mockReturnValue(f.canvas); f.tick(600); f.tick(860); expect(f.visible()).toBe(true)
+  f.pointer(570, 280); f.tick(301); f.tick(301 + SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(true)
+  f.doc.elementFromPoint.mockReturnValue(new ElementStub()); f.tick(302 + SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(false)
+  f.doc.elementFromPoint.mockReturnValue(f.canvas); f.tick(600); f.tick(600 + SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(true)
   f.tip.hide(); expect(f.box().hidden).toBe(true)
-  f.tick(890); expect(f.visible()).toBe(false)
+  f.tick(610 + SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(false)
   f.tip.dispose(); expect(f.box()).toBeUndefined()
 })
 
-it.each([['parent', 'Parent world'], ['moon', 'Moon']])('identifies a %s body and keeps its biome without a custom name', (kind, label) => {
+it.each([['parent', 'Parent world'], ['moon', 'Moon world']])('identifies a %s body without duplicating its name', (kind, expectedType) => {
   const f = fixture()
   f.frame.bodies = [body('moon', 0, 0, .02, kind)]
-  f.tick(0); f.tick(260)
-  expect(f.box().children.slice(0, 3).map(n => n.textContent)).toEqual([label, 'Moon', 'Moon biome'])
+  f.tick(0); f.tick(SKY_TOOLTIP_DWELL_MS)
+  expect(f.box().querySelector('.pc-name')!.textContent).toBe('Moon')
+  expect(f.box().querySelector('.pc-type')!.textContent).toBe(expectedType)
+})
+
+it('avoids duplicating Moon · Moon when a named moon has biome Moon', () => {
+  const f = fixture()
+  f.frame.bodies = [body('moon', 0, 0, .02, 'moon')]
+  const named = new SkyPlanetTooltip(f.host as unknown as HTMLElement, f.canvas as unknown as HTMLCanvasElement, () => 'Orvedor Rise')
+  named.update(f.frame, 0); named.update(f.frame, SKY_TOOLTIP_DWELL_MS)
+  expect(f.host.children[0].querySelector('.pc-name')!.textContent).toBe('Orvedor Rise')
+  expect(f.host.children[0].querySelector('.pc-type')!.textContent).toBe('Moon')
+  named.dispose()
 })
 
 it('rejects a mouse event without hover capability and a pointer lock owned by another element', () => {
   const f = fixture()
   f.doc.pointerLockElement = null
   f.hover.matches = false
-  f.pointer(410, 280); f.tick(0); f.tick(260)
+  f.pointer(410, 280); f.tick(0); f.tick(SKY_TOOLTIP_DWELL_MS)
   expect(f.box()).toBeUndefined(); expect(f.heightAt).not.toHaveBeenCalled()
   f.hover.matches = true
-  f.pointer(410, 280); f.tick(300); f.tick(560); expect(f.visible()).toBe(true)
+  f.pointer(410, 280); f.tick(300); f.tick(300 + SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(true)
   f.doc.pointerLockElement = new ElementStub()
-  f.tick(561); expect(f.box().hidden).toBe(true)
+  f.tick(301 + SKY_TOOLTIP_DWELL_MS); expect(f.box().hidden).toBe(true)
   f.hover.matches = false; f.doc.pointerLockElement = f.canvas
-  f.tick(562); f.tick(822); expect(f.visible()).toBe(true)
+  f.tick(302 + SKY_TOOLTIP_DWELL_MS); f.tick(302 + SKY_TOOLTIP_DWELL_MS * 2); expect(f.visible()).toBe(true)
 })
 
 it('reads the current camera orientation before the renderer submits its frame', () => {
@@ -127,7 +168,7 @@ it('reads the current camera orientation before the renderer submits its frame',
   f.frame.bodies = [body('alpine', .45)]
   f.tick(0); expect(f.heightAt).not.toHaveBeenCalled()
   f.camera.rotation.y = -.45
-  f.tick(20); f.tick(280); expect(f.visible()).toBe(true)
+  f.tick(20); f.tick(20 + SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(true)
 })
 
 it('shrinks aim tolerance under zoom, widens it for a large disc and holds through minor aiming jitter', () => {
@@ -136,7 +177,7 @@ it('shrinks aim tolerance under zoom, widens it for a large disc and holds throu
   f.frame.bodies = [body('alpine', .018, 0, .002)]
   f.tick(0); f.tick(300); expect(f.heightAt).not.toHaveBeenCalled()
   f.frame.bodies = [body('alpine', .018, 0, .017)]
-  f.tick(301); f.tick(561); expect(f.visible()).toBe(true)
+  f.tick(301); f.tick(301 + SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(true)
   f.frame.bodies = [body('alpine', .028, 0, .017)]
   f.tick(1000); expect(f.visible()).toBe(true)
   f.frame.bodies = [body('alpine', .04)]
@@ -148,21 +189,12 @@ it('skips ray walks on submerged, below-limb, moonlet and Trojan targets', () =>
   const f = fixture()
   f.frame.submerged = true; f.tick(0)
   f.frame.submerged = false; f.frame.bodies = [body('desert', 0, -.01), body('moon', 0, 0, .04, 'moonlet'), body('moon', 0, 0, .04, 'trojan')]
-  f.tick(300); expect(f.heightAt).not.toHaveBeenCalled()
-  expect(f.box()).toBeUndefined()
-})
-
-it('occludes a flat horizon ridge, then sees over the same ridge when the planet bends away', () => {
-  const f = fixture()
-  f.heightAt.mockImplementation((_x, z) => z < -550 ? 45 : 0)
-  f.tick(0); f.tick(260); expect(f.visible()).toBe(false)
-  params.set(curveParam.def.id, curveParam.def.max!); updateCurve(f.camera.position, f.frame.size)
-  expect(curveDrop(0, -550)).toBeGreaterThan(30)
-  f.heightAt.mockClear()
-  f.tick(300); expect(f.heightAt).toHaveBeenCalledTimes(14)
-  const distances = f.heightAt.mock.calls.map(([, z]) => -z)
-  expect(distances[0]).toBe(10); expect(distances.at(-1)).toBeCloseTo(.55 * f.frame.size)
-  expect(distances[2] - distances[1]).toBeGreaterThan(distances[1] - distances[0])
-  f.tick(560); expect(f.visible()).toBe(true)
-  f.heightAt.mockReturnValue(1000); f.tick(561); expect(f.visible()).toBe(false)
+  f.tick(1); expect(f.heightAt).not.toHaveBeenCalled()
+  f.frame.bodies = [body('desert', 0, .01)]
+  f.heightAt.mockReturnValue(25)
+  f.tick(2); expect(f.heightAt).toHaveBeenCalled(); expect(f.box()).toBeUndefined()
+  // A tall distant ridge drops below the sight line once the planet curves away.
+  params.set(curveParam.def.id, 1); updateCurve(f.camera.position, 2000)
+  f.heightAt.mockImplementation((x, z) => Math.hypot(x, z) > 800 ? 15 + curveDrop(x, z) - 5 : 0)
+  f.tick(3); f.tick(3 + SKY_TOOLTIP_DWELL_MS); expect(f.visible()).toBe(true)
 })

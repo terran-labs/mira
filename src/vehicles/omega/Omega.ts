@@ -91,9 +91,9 @@ const FOLLOW_DEAD = 4 * Math.PI / 180, FOLLOW_MAX = 36 * Math.PI / 180, FOLLOW_T
 const HANDBRAKE_RECOVERY_ANGLE = 35 * Math.PI / 180
 /** Tail-fin lateral stability coefficient (1/m) and yaw-rate stability gain (1/s). */
 const FIN_COEFF = 0.04, YAW_STABILITY = 3.0, AERO_SPEED_MAX = 50
-/** Closed-cabin water cutout volumes (issue 424): fitted inside glass and doors, clear of fenders. */
-export const OMEGA_COCKPIT_4X4: CockpitVolume = { centre: [0, 0.34, 0.45], half: [0.88, 0.62, 1.42], radius: 0.28 }
-export const OMEGA_COCKPIT_6X6: CockpitVolume = { centre: [0, 0.34, 1.05], half: [0.88, 0.62, 2.02], radius: 0.28 }
+/** Closed-cabin water/lava cutout volumes (issue 424 / 451 / 477), synced to omega-*.glb v4 cabin-box. */
+export const OMEGA_COCKPIT_4X4: CockpitVolume = { centre: [0, 0.22, 0.64], half: [0.78, 0.66, 1.56], radius: 0.24 }
+export const OMEGA_COCKPIT_6X6: CockpitVolume = { centre: [0, 0.22, 1.28], half: [0.78, 0.66, 2.18], radius: 0.24 }
 /** Tyre forces act this share of the way up from the contact to the centre of mass: a tall truck leans, not rolls. */
 const ROLL_RELIEF = 0.78
 /** How fast input eases (1/s), and how fast the tyre size and lift settings take effect (per second). */
@@ -120,6 +120,7 @@ const LIMITS: OmegaSteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, gr
 
 export class Omega extends Vehicle {
   readonly kind = OMEGA_KIND
+  readonly subLavaCamera = true
   readonly build: OmegaBuild
   readonly wheels: readonly WheelSpec[]
   readonly wheelCount: number
@@ -129,7 +130,7 @@ export class Omega extends Vehicle {
   readonly gear: OmegaWheels
   /** 0 the roof on, 1 all four panels off and stowed. Eased; Space sets where it is going (auto-seals underwater, #451). */
   roofOpen = 0
-  /** True while Omega is in water and automatically rolling up its windows and sealing the roof (#451). */
+  /** True while Omega is in water or lava and automatically rolling up its windows and sealing the roof (#451, #477). */
   underwaterSeal = false
   /** Smoothed crab-steer command (-1..1), exposed for HUD and OmegaVoice audio. */
   get crabLevel(): number { return this.crabInput }
@@ -324,15 +325,15 @@ export class Omega extends Vehicle {
     return this.build.is6x6 ? OMEGA_COCKPIT_6X6 : OMEGA_COCKPIT_4X4
   }
 
-  /** The foremost point of the sculpted front bumper: where static/flora winches tie (issue 452 / 474). */
-  noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.26, -2.67) }
+  /** The foremost point of the sculpted front bumper: where static/flora winches tie (issue 452 / 474, synced to omega-*.glb v4). */
+  noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.26, -2.48) }
   /** The nose as `update` draws it at blend `alpha`. */
   drawnNose(alpha: number, out: THREE.Vector3): THREE.Vector3 {
     return this.drawnCentre(alpha, out).add(this.noseLocal(NOSE).applyQuaternion(this.object.quaternion))
   }
 
-  /** Rear tow-hitch receiver under the rear bumper: auto-attached when towing another vehicle (issue 475). */
-  towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.34, this.craft.rear + 0.08) }
+  /** Rear tow-hitch receiver under the rear bumper: auto-attached when towing another vehicle (issue 475, synced to omega-*.glb v4). */
+  towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, -0.34, this.craft.rear + 0.04) }
   /** The rear tow-hitch receiver as `update` draws it at blend `alpha`. */
   drawnTowHitch(alpha: number, out: THREE.Vector3): THREE.Vector3 {
     return this.drawnCentre(alpha, out).add(this.towHitchLocal(HITCH).applyQuaternion(this.object.quaternion))
@@ -362,10 +363,11 @@ export class Omega extends Vehicle {
     const driven = !(this.stepPreReady ? this.stepKinematic : b.isKinematic())
     for (let i = 0; i < n; i++) { this.lastDrop[i] = this.drop[i]; this.lastSteer[i] = this.steer[i]; this.lastSpin[i] = this.spin[i]; this.lastRun[i] = this.run[i] }
 
-    // Space takes the roof off and puts it back. Underwater auto-seal (#451) automatically rolls
-    // the windows up and seals the roof shut whenever Omega enters water so the interior stays dry.
+    // Space takes the roof off and puts it back. Auto-seal (#451, #477) automatically rolls
+    // the windows up and seals the roof shut whenever Omega enters water or lava so the interior stays dry.
     const posNow = b.translation()
-    this.underwaterSeal = this.terrain.liquidKindAt?.(posNow.x, posNow.z) === 'water'
+    const liqKind = this.terrain.liquidKindAt?.(posNow.x, posNow.z) ?? null
+    this.underwaterSeal = (liqKind === 'water' || liqKind === 'lava')
       && (this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity) > posNow.y + OMEGA.groundY + 0.35
     const wantRoof = this.input.special && !this.zorbed && !this.underwaterSeal ? 1 : 0
     this.roofOpen = moveToward(this.roofOpen, wantRoof, dt / ROOF_TIME)
@@ -430,14 +432,21 @@ export class Omega extends Vehicle {
     const handbrakeEase = this.handbrake ? 1 - omegaHandbrakeEase.value : 1
 
     const steerCap = build.maxSteerDeg !== undefined ? Math.min(omegaSteerAngle.value, build.maxSteerDeg) : omegaSteerAngle.value
-    LIMITS.steerAngle = steerCap; LIMITS.rearSteer = omegaRearSteer.value; LIMITS.crabAngle = Math.min(omegaCrabAngle.value, steerCap); LIMITS.grip = grip
+    const rearCapDeg = build.maxRearSteerDeg !== undefined ? Math.min(omegaRearSteer.value, build.maxRearSteerDeg) : omegaRearSteer.value
+    const crabCapDeg = build.maxRearSteerDeg !== undefined ? Math.min(omegaCrabAngle.value, steerCap, build.maxRearSteerDeg) : Math.min(omegaCrabAngle.value, steerCap)
+    LIMITS.steerAngle = steerCap; LIMITS.rearSteer = rearCapDeg; LIMITS.crabAngle = crabCapDeg; LIMITS.grip = grip
     omegaSteering(this.steerInput, this.crabInput, forward, 2 * OMEGA_HUB_Z, Math.max(1, gravity), LIMITS, STEER)
     if (this.creep && omegaCreepSteerScale.value > 1) {
       const creepCap = build.maxSteerDeg !== undefined ? Math.min(CREEP_MAX_STEER, (build.maxSteerDeg + 4) * Math.PI / 180) : CREEP_MAX_STEER
+      const rearCreepCap = build.maxRearSteerDeg !== undefined ? Math.min(creepCap, build.maxRearSteerDeg * Math.PI / 180) : creepCap
       const scale = omegaCreepSteerScale.value
       STEER.front = clamp(STEER.front * scale, -creepCap, creepCap)
       const rearBoost = scale * (1 + (scale - 1) * 1.4)
-      STEER.rear = clamp(STEER.rear * rearBoost, -creepCap, creepCap)
+      STEER.rear = clamp(STEER.rear * rearBoost, -rearCreepCap, rearCreepCap)
+    }
+    if (build.maxRearSteerDeg !== undefined) {
+      const maxRearRad = build.maxRearSteerDeg * Math.PI / 180
+      STEER.rear = clamp(STEER.rear, -maxRearRad, maxRearRad)
     }
     // Counter-steer assist (issue 473): once the tail steps out, swing the front wheels toward the
     // front axle's velocity vector so high-speed e-brake drifts stay catchable instead of snapping
