@@ -13,9 +13,23 @@ const fnv = (h: number, a: ArrayLike<number>): number => {
   for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0
   return h
 }
+/** Expand an indexed attribute array to flat triangle-soup order for bit-exact parity against pre-indexed hashes. */
+const expand = (src: Float32Array, index: Uint32Array, width: number): Float32Array => {
+  const out = new Float32Array(index.length * width)
+  for (let i = 0; i < index.length; i++) {
+    const s = index[i] * width, d = i * width
+    for (let k = 0; k < width; k++) out[d + k] = src[s + k]
+  }
+  return out
+}
 const hashMesh = (m: SolidMesh): number => {
   let h = 2166136261
-  for (const a of [m.position, m.normal, m.color, m.surf, m.bio, Array.from(m.parts), [m.top]]) h = fnv(h, a)
+  const pos = expand(m.position, m.index, 3)
+  const nor = expand(m.normal, m.index, 3)
+  const col = expand(m.color, m.index, 3)
+  const surf = expand(m.surf, m.index, 2)
+  const bio = expand(m.bio, m.index, 4)
+  for (const a of [pos, nor, col, surf, bio, Array.from(m.indexParts), [m.top]]) h = fnv(h, a)
   for (const x of m.hulls) h = fnv(h, x)
   return h
 }
