@@ -1,4 +1,3 @@
-import { SpringFlora, instanceTilt, reefShapes } from './springFlora'
 /**
  * Draws the deep seabed's rock and coral formations (`buildBenthicLayout`) as an 8x8
  * instanced patch grid with 3 opaque materials (rock, and one for each kind of living light:
@@ -11,17 +10,23 @@ import { SpringFlora, instanceTilt, reefShapes } from './springFlora'
  * halves from the one shape: its host rock, solid as before, and its spires in a fourth
  * material that is slightly translucent and carries a slow light inside (`crystalGlow`).
  * With it off nothing here differs from the three materials above.
+ *
+ * Issue 465: stony corals (tables, brain domes, tube stands) never bend; each is a firm static
+ * obstacle wrapped where it is drawn. The soft reef (staghorn antlers, sea fans, anemones) is
+ * no longer a rigid statue rocked on a tilting spring: its vertex shader sways it in the
+ * current and bends it away from whatever pushes through the sea's wake (seaWake.ts), tips
+ * moving and roots planted. A vehicle brushing through soft growth feels only a gentle drag.
  */
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, mx_noise_float, normalView, normalWorld, normalWorldGeometry, positionGeometry,
-  positionLocal, positionView, positionViewDirection, positionWorld, sin, vec2, vec3, vec4,
+  positionLocal, positionPrevious, positionView, positionViewDirection, positionWorld, sin, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
+import { applyCurve, batchCurvePivot, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -30,9 +35,12 @@ import { CRYSTAL, crystalGlow, crystalOpacityNode, mineralGlow, polypGlow, wakeF
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
-import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSolid, worldReefLayout, type BenthicLayout } from './benthic'
-import { BED, REEF_KIND, REEF_KIND_HEIGHT, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
+import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, type BenthicLayout } from './benthic'
+import { BED, REEF_KIND, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
+import { chassisGap } from './sceneryContact'
+import { seaWake, wakeNode } from './seaWake'
 import { crystalTranslucency, scenerySpringPhysics } from '../../../shared/previewParams'
+import { defineParam } from '../../../shared/params'
 
 const PATCHES = 8
 /** The families the reef draws. */
@@ -55,6 +63,96 @@ const POLYP_DENSITY = 7.5
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+/** The soft reef's motion (issue 465), live on the parameter registry. */
+export const reefBend = defineParam({ id: 'water.reefBend', label: 'Soft reef: how far a passing wake bends it', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const reefSway = defineParam({ id: 'water.reefSway', label: 'Soft reef: how much the current sways it', group: 'Water', scope: 'client', default: 1, min: 0, max: 3, step: 0.05 })
+export const reefAnemoneSupple = defineParam({ id: 'water.reefAnemoneSupple', label: 'Soft reef: anemone suppleness', group: 'Water', scope: 'client', default: 1, min: 0, max: 1.5, step: 0.05 })
+export const reefFanSupple = defineParam({ id: 'water.reefFanSupple', label: 'Soft reef: sea fan suppleness', group: 'Water', scope: 'client', default: 0.7, min: 0, max: 1.5, step: 0.05 })
+export const reefStaghornSupple = defineParam({ id: 'water.reefStaghornSupple', label: 'Soft reef: staghorn suppleness', group: 'Water', scope: 'client', default: 0.3, min: 0, max: 1.5, step: 0.05 })
+export const reefBrushDrag = defineParam({ id: 'water.reefBrushDrag', label: 'Soft reef: drag on a vehicle brushing through', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+
+/** How supple a soft kind is: 1 bends like an anemone's arms, 0 not at all. */
+const suppleOf = (kind: number): number =>
+  kind === REEF_KIND.anemoneCrown ? reefAnemoneSupple.value
+    : kind === REEF_KIND.fanCoral ? reefFanSupple.value
+      : kind === REEF_KIND.staghornCoral ? reefStaghornSupple.value : 0
+/**
+ * Share of a full wake lean that the tip of a supple form moves, of its height: about a 24
+ * degree bend beside a slow vehicle. Sway is a few degrees.
+ */
+const REEF_BEND_REACH = 0.45
+const REEF_SWAY_REACH = 0.06
+/** Velocity a full brush takes from a vehicle each second, and the most any one physics step takes. */
+const REEF_DRAG_RATE = 0.9
+const REEF_DRAG_MOST = 0.08
+/** How firmly each soft kind holds a vehicle back, at the setting's 1. */
+const reefFirmness = (kind: number): number =>
+  kind === REEF_KIND.staghornCoral ? 1 : kind === REEF_KIND.fanCoral ? 0.75 : 0.55
+
+/** What one draw of the polyp material is told about its kind (`onObjectUpdate`). */
+interface ReefFlex { kind: number; invTop: number; v: THREE.Vector4 }
+const NO_FLEX = new THREE.Vector4(0, 0, 0, 0)
+/** (bend, 1 / the shape's top, sway, 0) for a soft patch; all zero for anything stony. */
+function reefFlexOf(object: THREE.Object3D | undefined): THREE.Vector4 {
+  const f = object?.userData.reefFlex as ReefFlex | undefined
+  if (!f) return NO_FLEX
+  const supple = Math.max(0, Math.min(1.5, suppleOf(f.kind)))
+  const bend = Math.max(0, Math.min(2, reefBend.value)) * supple
+  const sway = Math.max(0, Math.min(3, reefSway.value)) * supple
+  return f.v.set(Number.isFinite(bend) ? bend : 0, f.invTop, Number.isFinite(sway) ? sway : 0, 0)
+}
+
+/** A soft form a vehicle can brush, for the drag. */
+interface SoftForm { mesh: THREE.InstancedMesh; slot: number; x: number; y: number; z: number; height: number; reach: number; firm: number }
+
+/**
+ * The flex for the polyp material's vertices (issue 465). Three has placed the vertex by its
+ * instance here, so `positionLocal` is in the patch's frame, which only translates. The
+ * instance's foot (`batchCurvePivot`) addresses the wake, so a form bends as one; the share
+ * of the shape's height a vertex is at (`positionGeometry.y`, which is unscaled) sets how far
+ * it moves: the root stays planted, the tips go furthest. A push far above or below the form
+ * leaves it alone. Stony kinds get zero from their object uniform and skip all of it.
+ */
+function reefFlexNode(flex: N): N {
+  const foot = batchCurvePivot('instance') as N
+  return Fn((_: unknown[], builder: N) => {
+    const p = positionLocal.toVar()
+    If(flex.x.add(flex.z).greaterThan(0), () => {
+      const share = positionGeometry.y.mul(flex.y).clamp(0, 1).toVar()
+      If(share.greaterThan(0.001), () => {
+        const above = max(p.y.sub(foot.y), 0).toVar()
+        // Height above the foot over share of the height is the drawn form's whole height.
+        const tall = above.div(max(share, 0.02)).toVar()
+        // A cantilever's curve: flat at the root, the full reach at the tip.
+        const curve = share.mul(share).mul(float(3).sub(share)).mul(0.5).mul(tall).toVar()
+        const wake = wakeNode(foot.xz).toVar()
+        const bottom = wake.z.sub(wake.w), top = wake.z.add(wake.w)
+        const gap = max(bottom.sub(foot.y.add(tall)), foot.y.sub(top))
+        const reach = float(1).sub(gap.sub(0.5).mul(1 / 2.5)).clamp(0, 1)
+        const bent = wake.xy.mul(flex.x.mul(reach).mul(REEF_BEND_REACH))
+        // The current: a slow swing with a quicker one over it, each instance in its own phase,
+        // the tips a little behind the root so the form ripples instead of rocking.
+        const phase = float(instanceIndex).mul(0.6180339887).fract().mul(6.2831853).toVar()
+        const lag = share.mul(1.3)
+        const swing: N = sin(time.mul(0.9).add(phase).sub(lag)).mul(0.65).add(sin(time.mul(1.57).add(phase.mul(2.1)).sub(lag.mul(0.7))).mul(0.35))
+        const across: N = sin(time.mul(0.63).add(phase.mul(1.7)).sub(lag)).mul(0.35)
+        const current: N = vec2(swing.mul(0.8).sub(across.mul(0.6)), swing.mul(0.6).add(across.mul(0.8))).mul(flex.z.mul(REEF_SWAY_REACH))
+        const off = bent.add(current).mul(curve).toVar()
+        // Never further than most of the vertex's own height, however the settings are turned.
+        const most = above.mul(0.8)
+        const size = off.length().toVar()
+        If(size.greaterThan(most), () => { off.mulAssign(most.div(max(size, 1e-4))) })
+        // Swung, not sheared: what leans over also sinks a little, as a rod bending does.
+        const drop = off.dot(off).div(max(above, 0.3).mul(2)).min(above.mul(0.5))
+        p.assign(vec3(p.x.add(off.x), p.y.sub(drop), p.z.add(off.y)))
+      })
+    })
+    // The motion vectors see the form where it is drawn now, as mushroomBendNode does.
+    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
+    return p
+  })()
+}
 
 const hermite = (x: N, lo: number, invSpan: number): N => {
   const shifted = lo === 0 ? x : x.sub(lo)
@@ -381,14 +479,15 @@ export const bareSolid = (shape: SolidMesh, firstVertex: number): boolean => sha
 /** Keys in the reef's geometry cache for the two halves of a kind drawn split. */
 const ROCK_HALF = 100, CLEAR_HALF = 200
 
-function flexibleReef(kind: number, scale: number): boolean {
-  return reefKindFamily(kind) === 'polyp' && kind !== REEF_KIND.coralArch
-    && (kind === REEF_KIND.tubeCoral || !benthicSolid(kind, scale))
-}
-
 export class BenthicReef implements System {
+  /** `world.scenerySpringPhysics`: on, soft growth drags gently at a vehicle passing through. */
   private brushEnabled = false
-  private springs?: SpringFlora
+  /** Soft forms by patch, for the brush drag. */
+  private soft: SoftForm[][] = []
+  private softCount = 0
+  private readonly softReach = new Map<number, number>()
+  private readonly probe = { x: 0, y: 0, z: 0 }
+  private readonly dragImpulse = { x: 0, y: 0, z: 0 }
   private readonly group = new THREE.Group()
   // Rock paints its own vertex colour (`stoneLook`), so the material does not multiply it in again.
   private readonly rockMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
@@ -484,6 +583,14 @@ export class BenthicReef implements System {
       return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
     })()
     this.polypMaterial.colorNode = vec3(makeMottle())
+    // Soft growth flexes (issue 465): one object uniform, so a stony patch and a soft one share
+    // this material and its pipeline, and no setting builds a shader.
+    const flex = (uniform(new THREE.Vector4()) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => reefFlexOf(object))
+    this.polypMaterial.positionNode = reefFlexNode(flex)
+    // The flex carries itself into positionPrevious, so the motion vectors (CurvedVelocity)
+    // keep their history for every coral at rest, the stony ones always, and reject it only on
+    // a soft vertex that is moving this frame, as the grottos' mushrooms do.
+    Object.assign(this.polypMaterial, { stationaryPositionHistory: flex.x.add(flex.z).greaterThan(0) })
 
     // Bare rock is weathered stone all over. An instanced mesh's local position is where the
     // instance put the vertex, so every boulder has its own grain, staining and silt; its beds
@@ -580,9 +687,23 @@ export class BenthicReef implements System {
     this.shapes.clear()
   }
 
+  /** How far out from its axis a soft kind's growth reaches at unit girth, from its drawn shape. */
+  private reachOf(kind: number): number {
+    let r = this.softReach.get(kind)
+    if (r === undefined) {
+      const pos = this.shapeFor(kind).position
+      r = 0
+      for (let i = 0; i < pos.length; i += 3) if (pos[i + 1] > 0.3) r = Math.max(r, Math.hypot(pos[i], pos[i + 2]))
+      // The outermost tips are thin; most of the body is inside about four fifths of that.
+      r = Math.max(0.5, r * 0.8)
+      this.softReach.set(kind, r)
+    }
+    return r
+  }
+
   private clear(): void {
-    this.springs?.dispose()
-    this.springs = undefined
+    this.soft = []
+    this.softCount = 0
     for (const p of this.patches) {
       if (p.family === 'crystal') unregisterAcrossWater(p.mesh)
       this.group.remove(p.mesh)
@@ -619,7 +740,7 @@ export class BenthicReef implements System {
     this.clear()
     this.brushEnabled = scenerySpringPhysics.value > 0
     this.translucent = crystalTranslucency.value > 0
-    if (this.brushEnabled) this.springs = new SpringFlora(this.world, this.sampler.data.size)
+    this.softReach.clear()
     const data = this.sampler.data
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
@@ -646,6 +767,7 @@ export class BenthicReef implements System {
 
     const half = data.size / 2
     const cell = data.size / PATCHES
+    this.soft = Array.from({ length: PATCHES * PATCHES }, () => [])
     const buckets: number[][] = Array.from({ length: PATCHES * PATCHES * BENTHIC_KIND_COUNT }, () => [])
     for (let i = 0; i < fullTotal; i++) {
       const x = inst[i * BENTHIC_STRIDE]
@@ -677,6 +799,12 @@ export class BenthicReef implements System {
       // A crystal cluster with the preview on: this mesh is its host rock, the spires follow.
       const split = this.translucent && kindIdx === REEF_KIND.crystalCluster
       const mesh = new THREE.InstancedMesh(split ? this.halfFor(kindIdx, ROCK_HALF) : this.geometryFor(kindIdx), this.materials[family], list.length)
+      const softKind = benthicSoft(kindIdx)
+      if (softKind) {
+        const flex: ReefFlex = { kind: kindIdx, invTop: 1 / Math.max(0.5, this.shapeFor(kindIdx).top), v: new THREE.Vector4() }
+        mesh.userData.reefFlex = flex
+      }
+      const softList = this.soft[Math.floor(b / BENTHIC_KIND_COUNT)]
       const box = new THREE.Box3()
       let maxY = -Infinity
       list.forEach((i, slot) => {
@@ -690,11 +818,9 @@ export class BenthicReef implements System {
         const girth = inst[i * BENTHIC_STRIDE + 6]
         m.compose(p.set(x, y, z), q, sc.set(girth, s, girth))
         mesh.setMatrixAt(slot, m)
-        if (this.springs && flexibleReef(kindIdx, s)) {
-          const shape = this.shapeFor(kindIdx)
-          this.springs.register({ x, y, z, yaw, radius: REEF_KIND_HEIGHT[kindIdx] * s + 5 * girth,
-            visible: () => slot < mesh.count, draw: instanceTilt(mesh, slot, m),
-            shapes: () => reefShapes(shape.hulls.length ? shape.hulls : [shape.position], s, girth) })
+        if (softKind && this.brushEnabled) {
+          softList.push({ mesh, slot, x, y, z, height: this.shapeFor(kindIdx).top * s, reach: this.reachOf(kindIdx) * girth, firm: reefFirmness(kindIdx) })
+          this.softCount++
         }
         const shade = 0.78 + 0.38 * (((h >>> 8) & 255) / 255)
         if (isRock) tint.setRGB(shade, shade, shade)
@@ -749,7 +875,6 @@ export class BenthicReef implements System {
     // drawn. An arch gets one wrap per stretch of its curve, so the way through stays open.
     const scaled: number[] = []
     for (const c of layout.colliders) {
-      if (this.springs && flexibleReef(c.kind, c.scale)) continue
       const half = c.yaw / 2
       const rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
       const hulls = this.shapeFor(c.kind).hulls
@@ -829,8 +954,97 @@ export class BenthicReef implements System {
     }
   }
 
+  /**
+   * A vehicle brushing through soft growth (antlers, fans, anemones) is held back a little: a
+   * drag on its level velocity, firmer low on a form than at its tips, only where the growth is
+   * drawn. It only ever takes speed away, never along the vertical, and never more than a small
+   * share in a step, so it cannot lift, launch, turn or speed up a vehicle (AGENTS.md: nothing
+   * but physics moves a player). Stony corals are firm static colliders and need nothing here.
+   */
   interact(body: RAPIER.RigidBody, dt: number): void {
-    this.springs?.step(body, dt)
+    if (!this.brushEnabled || this.softCount === 0 || !(dt > 0) || !body.isDynamic()) return
+    const strength = Math.max(0, Math.min(2, reefBrushDrag.value))
+    if (!(strength > 0)) return
+    const p = body.translation()
+    if (!Number.isFinite(p.x + p.y + p.z) || p.y > this.builtSea + 1.5) return
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size, cell = size / PATCHES
+    // The widest soft form reaches a few metres; 16 m covers it and any hull.
+    const R = 16
+    const ix0 = Math.floor((p.x - R + half) / cell), ix1 = Math.floor((p.x + R + half) / cell)
+    const iz0 = Math.floor((p.z - R + half) / cell), iz1 = Math.floor((p.z + R + half) / cell)
+    let share = 0
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const row = (((iz % PATCHES) + PATCHES) % PATCHES) * PATCHES
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const list = this.soft[row + (((ix % PATCHES) + PATCHES) % PATCHES)]
+        if (!list) continue
+        for (let i = 0; i < list.length; i++) {
+          const f = list[i]
+          if (p.y < f.y - 2 || p.y > f.y + f.height + 2 || f.slot >= f.mesh.count) continue
+          let dx = p.x - f.x, dz = p.z - f.z
+          if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
+          if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
+          const near = f.reach + 8
+          if (dx > near || dx < -near || dz > near || dz < -near || dx * dx + dz * dz > near * near) continue
+          // The form's axis at the vehicle's height, and how far the chassis is from it.
+          const pr = this.probe
+          pr.x = p.x - dx; pr.z = p.z - dz; pr.y = Math.max(f.y, Math.min(f.y + f.height, p.y))
+          const gap = chassisGap(body, pr)
+          if (!(gap < f.reach)) continue
+          const depth = Math.min(1, (f.reach - Math.max(0, gap)) / f.reach)
+          const up = f.height > 0 ? (pr.y - f.y) / f.height : 0
+          share += depth * (1 - 0.6 * up) * f.firm
+        }
+      }
+    }
+    if (!(share > 0)) return
+    const take = Math.min(REEF_DRAG_MOST, REEF_DRAG_RATE * strength * Math.min(1.5, share) * dt)
+    if (!(take > 0)) return
+    const v = body.linvel(), m = body.mass()
+    if (!Number.isFinite(v.x + v.z + m)) return
+    const imp = this.dragImpulse
+    imp.x = -v.x * take * m; imp.y = 0; imp.z = -v.z * take * m
+    body.applyImpulse(imp, true)
+  }
+
+  /**
+   * A point in the sea for the hooks below, or nothing: a reef must be built, the point finite
+   * and at or under the surface.
+   */
+  private wakePoint(at: { x: number; y: number; z: number }): boolean {
+    return !!this.layout && this.layout.instances.length > 0
+      && Number.isFinite(at.x + at.y + at.z) && at.y <= seaLevel()
+  }
+
+  /**
+   * A burst at `at` (an explosion, a mine): soft reef growth within `radius` is thrown out from
+   * it, through the sea's one wake (seaWake.ts). The seabed's plants read the same wake, so a
+   * caller with both systems calls `SeabedLife`'s hook alone; this one is for a caller that only
+   * has the reef, and is a thin stamp with nothing reef-only on top, so calling both stirs the
+   * wake twice. Nothing above the sea, nothing for a non-finite input.
+   */
+  applyRadialBlast(at: { x: number; y: number; z: number }, radius: number, strength: number): void {
+    if (!this.wakePoint(at) || !Number.isFinite(radius + strength)) return
+    seaWake.blast(at.x, at.y, at.z, radius, strength)
+  }
+
+  /**
+   * A gust from `origin` along `dir` within a cone (a thruster, a water cannon): soft growth in
+   * it is swept along it; a negative strength pulls. One shared wake, as `applyRadialBlast`:
+   * call `SeabedLife`'s hook instead when both exist.
+   */
+  applyConeGust(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, range: number, cosHalfAngle: number, strength: number): void {
+    if (!this.wakePoint(origin) || !Number.isFinite(dir.x + dir.y + dir.z + range + cosHalfAngle + strength)) return
+    seaWake.gust(origin.x, origin.y, origin.z, dir.x, dir.z, range, cosHalfAngle, strength)
+  }
+
+  /**
+   * A push at one point (a laser's strike, a grapple's tug): growth near it is shoved along
+   * `dir`. One shared wake, as `applyRadialBlast`: call `SeabedLife`'s hook instead when both exist.
+   */
+  impulseAt(point: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, strength: number): void {
+    if (!this.wakePoint(point) || !Number.isFinite(dir.x + dir.y + dir.z + strength)) return
+    seaWake.impulse(point.x, point.y, point.z, dir.x, dir.z, strength)
   }
 
   update(): void {
