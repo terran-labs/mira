@@ -1028,9 +1028,13 @@ export const skyMarsDustSpread = defineParam<number>({
 export const skyMarsDusk = defineParam<number>({
   id: 'sky.marsDusk', label: 'Mars: dusky brown dusk', group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 0.01,
 })
-/** The high ice wisps: how much of the sky they veil. */
+/**
+ * The high ice wisps: how much of the sky they veil. 0 by default (9 December 2026): in a browser
+ * they read first as bright scratches, then as nothing, then as a milky band across the sun, so
+ * they stay off until they are right. Raise it to see them.
+ */
 export const skyMarsCirrus = defineParam<number>({
-  id: 'sky.marsCirrus', label: 'Mars: high ice wisps', group: 'Sky', scope: 'world', default: 0.5, min: 0, max: 1, step: 0.01,
+  id: 'sky.marsCirrus', label: 'Mars: high ice wisps', group: 'Sky', scope: 'world', default: 0, min: 0, max: 1, step: 0.01,
 })
 /** How long and fine the wisps are drawn along the wind. */
 export const skyMarsCirrusStreak = defineParam<number>({
