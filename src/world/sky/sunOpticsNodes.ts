@@ -13,7 +13,9 @@ type N = any // TSL node
 const DEG = Math.PI / 180
 const COS_INNER = Math.cos(17 * DEG), COS_OUTER = Math.cos(32 * DEG)
 /** Brightness of each part against the halo strength, in the sun look's glow units. */
-const RING_GAIN = 0.1, BAND_GAIN = 0.03, DOG_GAIN = 0.35
+// Seen in Chrome on the Ice world, 9 December 2026: at a third of these the ring could not be made out against
+// the bright overcast; at these it is there to an eye that looks for it, and no brighter.
+const RING_GAIN = 0.32, BAND_GAIN = 0.08, DOG_GAIN = 0.8
 /** Half widths in radians: the band is a thin level line, a sundog a little taller. */
 const BAND_HALF = 0.005, DOG_HALF = 0.014
 
