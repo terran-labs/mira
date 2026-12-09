@@ -1031,7 +1031,8 @@ class VehicleEffects {
           velocity.set(0,0,(jet?10:7)*throttle).applyQuaternion(this.q).add(rawVelocity)
           w.energy.emit(at,velocity,.3,(jet?1:.8)*Math.max(.2,throttle),-.95,this.color)
         }
-        if(hover&&v.wheelsGrounded===0&&this.throttle>.01)for(const [x,z] of HOVER_THRUSTERS){
+        // Indexed, not `for (const [x, z] of ...)`: no iterator or destructuring per thruster per frame.
+        if(hover&&v.wheelsGrounded===0&&this.throttle>.01)for(let k=0;k<HOVER_THRUSTERS.length;k++){const x=HOVER_THRUSTERS[k][0],z=HOVER_THRUSTERS[k][1]
           // 25/s per thruster, life1, size max(.1,throttle*.3), lateral spread .4.
           if(w.noise()<.25){velocity.set((w.noise()-.5)*.8,-this.throttle,(w.noise()-.5)*.8).applyQuaternion(this.q).add(rawVelocity)
             w.energy.emit(this.point(x,-1.256482,z,at),velocity,1,Math.max(.1,this.throttle*.3),2,this.color)}
