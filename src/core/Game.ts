@@ -1659,14 +1659,14 @@ export class Game {
       signal.addEventListener('abort', abort, { once: true })
       work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
     })
-    // On a synchronous driver the first stage has no persistent native receipts.
-    // Its staged poses still belong to this entry and need no second submission.
+    // Track poses staged during near-fleet discovery so the distant-fleet sweep skips duplicates
+    // even when both sweeps overlap into one WebGPU async batch.
     const directNear = new Set<string>()
     const stageFleet = async (near: boolean, sharedBatch: CoveredPipelines | null): Promise<StagedCoveredFleet | null> => {
       if (!fleet.length) return null
       let fleetDiscovery = false
       return stageCoveredFleet(async warm => {
-        if (!sharedBatch && near && warm.stage) {
+        if (near && warm.stage) {
           const stage = warm.stage
           warm.stage = pose => { directNear.add(pose.key); stage(pose) }
         } else if (!near && directNear.size) {
@@ -1724,10 +1724,33 @@ export class Game {
       discover = false
       if (batch.needsConfirmation) await sweep()
     }
-    // Overlap async pipeline discovery across priority, near fleet, and current world on desktop
-    // and WebGPU mobile so Dawn's multi-threaded compiler saturates all CPU cores without inter-phase
-    // tail-straggler stalls. Keep bounded per-phase batches on mobile WebGL 2.
-    if (batch && (deviceClassSync() === 'desktop' || this.backend === 'webgpu')) {
+    // Overlap async pipeline discovery across near fleet, current world, distant fleet, and
+    // alternate relief targets into one WebGPU wave so Dawn's compiler thread pool stays
+    // saturated without inter-stage tail-straggler stalls. Desktop WebGL 2 keeps two waves;
+    // mobile WebGL 2 keeps bounded per-phase batches.
+    if (batch && this.backend === 'webgpu') {
+      const nearStaged = await stageFleet(true, batch)
+      phaseAt = markPhase('fleetNear', phaseAt)
+      beginScenery?.()
+      discover = true
+      await warmCurrentWorld()
+      const farStaged = await stageFleet(false, batch)
+      phaseAt = markPhase('fleetFar', phaseAt)
+      discover = true
+      await warmAlternates()
+      if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
+      check()
+      const startup = this.startupWarm
+      if (startup) await wait(startup)
+      discover = false
+      if (drewPriority) drawPriority()
+      if (nearStaged && !await nearStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
+      if (farStaged && !await farStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
+      if (batch.needsConfirmation) await warmCurrentWorld()
+      phaseAt = markPhase('world', phaseAt)
+      if (batch.needsConfirmation) await warmAlternates()
+      phaseAt = markPhase('alternates', phaseAt)
+    } else if (batch && deviceClassSync() === 'desktop') {
       const nearStaged = await stageFleet(true, batch)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
