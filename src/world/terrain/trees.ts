@@ -26,11 +26,12 @@ import type { HeightSampler } from './sampler'
 /** Patches per side of the world. */
 const PATCHES = 8
 
-/** Accumulates triangles with flat-ish normals and vertex colours. */
+/** Accumulates indexed triangles with smooth/analytic normals and vertex colours. */
 class Builder {
   readonly pos: number[] = []
   readonly nor: number[] = []
   readonly col: number[] = []
+  readonly idx: number[] = []
 
   /**
    * A frustum (or cone when r1 is 0) along the segment a to b, with `seg` sides, coloured
@@ -54,36 +55,29 @@ class Builder {
     const invNormLen = 1 / Math.sqrt(1 + slope * slope)
     const sax = ax * slope, say = ay * slope, saz = az * slope
     const step = (Math.PI * 2) / seg
-    let t0 = phase * step
-    let cA = Math.cos(t0), sA = Math.sin(t0)
-    let daX = ux * cA + vx * sA, daY = uy * cA + vy * sA, daZ = uz * cA + vz * sA
-    let naX = (daX + sax) * invNormLen, naY = (daY + say) * invNormLen, naZ = (daZ + saz) * invNormLen
     const ar = c.r, ag = c.g, ab = c.b, br = cTop.r, bg = cTop.g, bb = cTop.b
-    const pos = this.pos, nor = this.nor, col = this.col
+    const pos = this.pos, nor = this.nor, col = this.col, idx = this.idx
+    const base = pos.length / 3
     for (let i = 0; i < seg; i++) {
-      const t1 = (i + 1 + phase) * step
-      const cB = Math.cos(t1), sB = Math.sin(t1)
-      const dbX = ux * cB + vx * sB, dbY = uy * cB + vy * sB, dbZ = uz * cB + vz * sB
-      const nbX = (dbX + sax) * invNormLen, nbY = (dbY + say) * invNormLen, nbZ = (dbZ + saz) * invNormLen
+      const t = (i + phase) * step
+      const cA = Math.cos(t), sA = Math.sin(t)
+      const dX = ux * cA + vx * sA, dY = uy * cA + vy * sA, dZ = uz * cA + vz * sA
+      const nX = (dX + sax) * invNormLen, nY = (dY + say) * invNormLen, nZ = (dZ + saz) * invNormLen
+      // Bottom ring vertex (base + 2*i) and top ring vertex (base + 2*i + 1)
       pos.push(
-        a.x + daX * r0, a.y + daY * r0, a.z + daZ * r0,
-        a.x + dbX * r0, a.y + dbY * r0, a.z + dbZ * r0,
-        b.x + dbX * r1, b.y + dbY * r1, b.z + dbZ * r1,
+        a.x + dX * r0, a.y + dY * r0, a.z + dZ * r0,
+        b.x + dX * r1, b.y + dY * r1, b.z + dZ * r1,
       )
-      nor.push(naX, naY, naZ, nbX, nbY, nbZ, nbX, nbY, nbZ)
-      col.push(ar, ag, ab, ar, ag, ab, br, bg, bb)
+      nor.push(nX, nY, nZ, nX, nY, nZ)
+      col.push(ar, ag, ab, br, bg, bb)
+    }
+    for (let i = 0; i < seg; i++) {
+      const i1 = i + 1 === seg ? 0 : i + 1
+      const botA = base + i * 2, topA = botA + 1
+      const botB = base + i1 * 2, topB = botB + 1
+      idx.push(botA, botB, topB)
       // A cone's tip quad collapses to one triangle; skip the degenerate half.
-      if (r1 !== 0) {
-        pos.push(
-          a.x + daX * r0, a.y + daY * r0, a.z + daZ * r0,
-          b.x + dbX * r1, b.y + dbY * r1, b.z + dbZ * r1,
-          b.x + daX * r1, b.y + daY * r1, b.z + daZ * r1,
-        )
-        nor.push(naX, naY, naZ, nbX, nbY, nbZ, naX, naY, naZ)
-        col.push(ar, ag, ab, br, bg, bb, br, bg, bb)
-      }
-      daX = dbX; daY = dbY; daZ = dbZ
-      naX = nbX; naY = nbY; naZ = nbZ
+      if (r1 !== 0) idx.push(botA, topB, topA)
     }
     return this
   }
@@ -92,11 +86,13 @@ class Builder {
   tri(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, col: THREE.Color, colTip = col): this {
     const nn = b.clone().sub(a).cross(c.clone().sub(a)).normalize()
     if (nn.y < 0) nn.negate()
+    const base = this.pos.length / 3
     for (const [p, cc] of [[a, col], [b, colTip], [c, col]] as const) {
       this.pos.push(p.x, p.y, p.z)
       this.nor.push(nn.x, nn.y, nn.z)
       this.col.push(cc.r, cc.g, cc.b)
     }
+    this.idx.push(base, base + 1, base + 2)
     return this
   }
 
@@ -105,6 +101,7 @@ class Builder {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3))
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3))
+    g.setIndex(this.idx)
     return g
   }
 }
@@ -134,7 +131,7 @@ function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   const sr = soil.r, sg = soil.g, sb = soil.b
   const br = bark.r, bg = bark.g, bb = bark.b
   const cr = crown.r, cg = crown.g, cb = crown.b
-  const pos = b.pos, nor = b.nor, col = b.col
+  const pos = b.pos, nor = b.nor, col = b.col, idx = b.idx
   function vertex(y: number, side: number, expY: number, soilW: number) {
     const a = side * (Math.PI / 6)
     const ca = Math.cos(a), sa = Math.sin(a)
@@ -155,13 +152,19 @@ function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
     const mb = bb + (cb - bb) * tCrown
     col.push(mr + (sr - mr) * soilW, mg + (sg - mg) * soilW, mb + (sb - mb) * soilW)
   }
+  const base = pos.length / 3
+  for (let row = 0; row < rings.length; row++) {
+    const y = rings[row]
+    const expY = Math.exp(-y * 2)
+    const soilW = expY < 1 ? expY : 1
+    for (let i = 0; i < 12; i++) vertex(y, i, expY, soilW)
+  }
   for (let row = 1; row < rings.length; row++) {
-    const lo = rings[row - 1], hi = rings[row]
-    const expLo = Math.exp(-lo * 2), expHi = Math.exp(-hi * 2)
-    const soilLo = expLo < 1 ? expLo : 1, soilHi = expHi < 1 ? expHi : 1
+    const rLo = base + (row - 1) * 12
+    const rHi = base + row * 12
     for (let i = 0; i < 12; i++) {
-      vertex(lo, i, expLo, soilLo); vertex(hi, i, expHi, soilHi); vertex(hi, i + 1, expHi, soilHi)
-      vertex(lo, i, expLo, soilLo); vertex(hi, i + 1, expHi, soilHi); vertex(lo, i + 1, expLo, soilLo)
+      const i1 = i === 11 ? 0 : i + 1
+      idx.push(rLo + i, rHi + i, rHi + i1, rLo + i, rHi + i1, rLo + i1)
     }
   }
   return b
