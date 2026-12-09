@@ -22,7 +22,7 @@
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, max, min, mix, modelWorldMatrix,
-  Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup,
+  Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
 // The fragment's colour as the scene fog reads it (hazeCurve).
 import { output as fogInput } from 'three/tsl'
@@ -53,7 +53,7 @@ export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
-import { fastSimplex3 } from '../../core/shaderF16'
+import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
@@ -252,6 +252,31 @@ const waterOpacityFn = Fn(([vy, floorOp, pathVal, negInvClarity, grz]: [N, N, N,
   return out
 }, { vy: 'float', floorOp: 'float', pathVal: 'float', negInvClarity: 'float', grz: 'float', return: 'float' })
 
+const waterOpacityF16 = wgslFn(`
+fn waterOpacityF16(vy : f32, floorOp : f32, pathVal : f32, negInvClarity : f32, grz : f32) -> f32 {
+  if (vy >= 0.0) {
+    if (floorOp >= 0.999) { return floorOp; }
+    let attenArg = pathVal * negInvClarity;
+    if (attenArg <= -12.0) { return 1.0; }
+    let kept = exp(f16(attenArg));
+    let f1 = 1.0h - min(abs(f16(grz)), 1.0h);
+    let f2 = f1 * f1;
+    let mirror = f2 * f2 * f1 * 0.98h + 0.02h;
+    return f32(max(1.0h - (1.0h - mirror) * kept, f16(floorOp)));
+  }
+  let win = smoothstep(${ (SNELL_COS - 0.14).toFixed(6) }h, ${ (SNELL_COS + 0.06).toFixed(6) }h, f16(-vy));
+  return f32(mix(0.98h, 0.12h, win));
+}
+`)
+
+const callWaterOpacity = (vy: N, floorOp: N, pathVal: N, negInvClarity: N, grz: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return waterOpacityF16({ vy, floorOp, pathVal, negInvClarity, grz })
+  }
+  return waterOpacityFn(vy, floorOp, pathVal, negInvClarity, grz)
+})()
+
 export function waterOpacityNode(
   depth: THREE.Node<'float'>,
   foam: THREE.Node<'float'>,
@@ -271,7 +296,7 @@ export function waterOpacityNode(
   const grazing = precomputed?.grazing ?? bentGrazing(positionWorld, cameraPosition)
   const floorOp = max(foam.mul(0.9), behindIsAbove)
   const pathVal = precomputed?.path ?? waterPath(depth, grazing)
-  return waterOpacityFn(viewY, floorOp, pathVal, negInvClarity, grazing)
+  return callWaterOpacity(viewY, floorOp, pathVal, negInvClarity, grazing)
 }
 
 /** Metres below the bed over which a sight line counts as reaching it (sightLineMeetsBed). */
@@ -541,6 +566,97 @@ const chopSlotFn = Fn(([along, across, k, cOff, sOff, phase, slope, keep, warp]:
   along: 'float', across: 'float', k: 'float', cOff: 'float', sOff: 'float',
   phase: 'float', slope: 'float', keep: 'float', warp: 'float', return: 'vec3',
 })
+
+const chopSlotF16 = wgslFn(`
+fn chopSlotF16(along : f32, across : f32, k : f32, cOff : f32, sOff : f32, phase : f32, slope : f32, keep : f32, warp : f32) -> vec3<f32> {
+  let sl = f16(slope);
+  let kp = f16(keep);
+  let lost = sl * sl * 0.5h * (1.0h - kp * kp);
+  if (kp <= 0.001h) { return vec3<f32>(0.0, 0.0, f32(lost)); }
+  let arg = along * (k * cOff) + across * (k * sOff) + phase + warp;
+  let c = f16(cos(arg)) * sl * kp;
+  return vec3<f32>(f32(c * f16(cOff)), f32(c * f16(sOff)), f32(lost));
+}
+`)
+
+const callChopSlot = (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return chopSlotF16({ along, across, k, cOff, sOff, phase, slope, keep, warp })
+  }
+  return chopSlotFn(along, across, k, cOff, sOff, phase, slope, keep, warp)
+})()
+
+const waterUndersideF16 = wgslFn(`
+fn waterUndersideF16(
+  toCam : vec3<f32>, invDist : f32, upNormal : vec3<f32>,
+  underTirCos : f32, invUnderWindow : f32,
+  shallowCol : vec3<f32>, deepCol : vec3<f32>, dayLight : f32
+) -> vec4<f32> {
+  let lookUp = vec3<f16>(-toCam * invDist);
+  let cosUp = dot(lookUp, vec3<f16>(upNormal));
+  let win = smoothstep(0.0h, 1.0h, (cosUp - f16(underTirCos)) * f16(invUnderWindow));
+  let edgeGlow = smoothstep(0.0h, 1.0h, (cosUp - (f16(underTirCos) - 0.2h)) * ${ (1 / 0.22).toFixed(5) }h) * (1.0h - win);
+  let skyBelow = mix(vec3<f16>(0.3467h, 0.7157h, 0.8879h), vec3<f16>(1.0h), smoothstep(0.68h, 1.0h, cosUp)) * 1.15h;
+  let sh = vec3<f16>(shallowCol);
+  let dp = vec3<f16>(deepCol);
+  let mirror = mix(sh * 0.55h, dp * 0.9h, smoothstep(-0.2h, 0.6h, -lookUp.y));
+  let belowCol = mix(mirror + sh * (edgeGlow * 0.75h), skyBelow, win) * f16(dayLight);
+  return vec4<f32>(vec3<f32>(belowCol), f32(win));
+}
+`)
+
+const waterSunPathCoreF16 = wgslFn(`
+fn waterSunPathCoreF16(
+  hRaw : vec3<f32>, invH : f32, vhSq : f32, crossNum : f32, crossWidth : f32,
+  upNormal : vec3<f32>, dist : f32, gWave1 : f32, gWave2 : f32,
+  grazingHere : f32, foam : f32, depthMask : f32, glitter : f32,
+  sunPathStrength : f32, sunPathParams : vec4<f32>, sunLightCol : vec3<f32>,
+  dayAt : f32, landLit : f32, waterCloudLit : f32
+) -> vec3<f32> {
+  let H = vec3<f16>(hRaw * invH);
+  var facetNormal = vec3<f16>(upNormal);
+  if (dist < 950.0) {
+    var glintFade : f16 = 1.0h;
+    if (dist > 220.0) { glintFade = 1.0h - smoothstep(220.0h, 950.0h, f16(dist)); }
+    let w1 = f16(gWave1);
+    let w2 = f16(gWave2);
+    let pert = vec3<f16>((w1 * 0.08h + w2 * 0.05h) * glintFade, 0.0h, (w2 * 0.08h - w1 * 0.05h) * glintFade);
+    facetNormal = normalize(facetNormal + pert);
+  }
+  let hDotN = max(dot(H, facetNormal), 0.0h);
+  if (hDotN <= 0.001h) { return vec3<f32>(0.0); }
+  let crossLobe = 1.0h - smoothstep(0.0h, 1.0h, f16(crossNum * invH * inverseSqrt(vhSq) / crossWidth));
+  let alongLobe = f16(pow(f32(hDotN), sunPathParams.y));
+  let sparkleNoise = clamp((f16(gWave1) + f16(gWave2)) * 0.25h + 0.5h, 0.0h, 1.0h);
+  let sp2 = sparkleNoise * sparkleNoise;
+  let sparkle = sp2 * sp2 * sp2 * 2.8h + 0.32h;
+  let fr1 = 1.0h - min(abs(f16(grazingHere)), 1.0h);
+  let fr2 = fr1 * fr1;
+  let fresnelAbove = fr2 * fr2 * fr1 * 0.98h + 0.02h;
+  let foamMask = max(1.0h - f16(foam) * 0.85h, 0.0h);
+  let spScalar = crossLobe * alongLobe * sparkle * fresnelAbove * foamMask * f16(depthMask) * f16(glitter) * f16(sunPathStrength) * f16(sunPathParams.x);
+  let gain = min(spScalar * f16(sunPathParams.z), 3.5h) * f16(sunPathParams.w) * f16(dayAt) * f16(landLit * landLit) * f16(waterCloudLit);
+  return vec3<f32>(vec3<f16>(sunLightCol) * gain);
+}
+`)
+
+const waterCrestLightF16 = wgslFn(`
+fn waterCrestLightF16(
+  toCam : vec3<f32>, invDist : f32, sunDir : vec3<f32>, upNormal : vec3<f32>,
+  crestN : f32, sunLowShare : f32, shallowCol : vec3<f32>, sunLightCol : vec3<f32>,
+  dayAt : f32, landLit : f32, waterCloudLit : f32, foam : f32
+) -> vec3<f32> {
+  let viewDir = vec3<f16>(toCam * invDist);
+  let bend = normalize(vec3<f16>(sunDir) + vec3<f16>(upNormal) * ${ SSS_NORMAL_BEND.toFixed(4) }h);
+  let against = max(dot(viewDir, -bend), 0.0h);
+  if (against <= 0.2h) { return vec3<f32>(0.0); }
+  let a2 = against * against;
+  let thin = smoothstep(${ SSS_CREST[0].toFixed(4) }h, ${ SSS_CREST[1].toFixed(4) }h, f16(crestN));
+  let gain = a2 * a2 * thin * f16(sunLowShare) * ${ SSS_GAIN.toFixed(4) }h * f16(dayAt) * f16(landLit) * f16(waterCloudLit) * max(1.0h - f16(foam) * 0.85h, 0.0h);
+  return vec3<f32>(vec3<f16>(shallowCol) * vec3<f16>(sunLightCol) * gain);
+}
+`)
 
 export function createWaterSurface(mode: WaterMode): WaterSurface {
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
@@ -1000,7 +1116,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             const slope = chopShare.mul(cp.x).mul(weight)
             const keep = resolved(cg.x).mul(facet).mul(chopKeep)
             const warp = n1.mul(cp.y).add(n2.mul(cp.z)).add(pushLo.mul(cp.w)).add(pushMid.mul((chopWarpMidVec as N).element(i)))
-            const r = chopSlotFn(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+            const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
             cAlong.addAssign(r.x); cAcross.addAssign(r.y); lostDetail.addAssign(r.z)
           })
           if (longCount >= 0) {
@@ -1019,7 +1135,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
                 const slope = rippleShare.mul(cp.x).mul(weight)
                 const keep = resolved(cg.x).mul(facet).mul(rippleSeen.mul(rippleResolved(cg.x)))
                 const warp = n1.mul(cp.y).add(n2.mul(cp.z)).add(n3.mul(cp.w))
-                const r = chopSlotFn(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+                const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
                 cAlong.addAssign(r.x); cAcross.addAssign(r.y); lostDetail.addAssign(r.z)
               })
             }).Else(() => {
@@ -1238,11 +1354,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const c1 = float(1).toVar()
     const has1 = s.greaterThan(0.001).toVar()
     If(has1, () => {
-      c1.assign(waterOpacityFn(viewY, float(0), path, negInvClarity1, grazingHere))
+      c1.assign(callWaterOpacity(viewY, float(0), path, negInvClarity1, grazingHere))
     })
     const out = float(c1).toVar()
     If(s.lessThan(0.999), () => {
-      const c2 = waterOpacityFn(viewY, float(0), path, negInvClarity2, grazingHere)
+      const c2 = callWaterOpacity(viewY, float(0), path, negInvClarity2, grazingHere)
       out.assign(select(has1, mix(c2, c1, s), c2))
     })
     return out
@@ -1264,17 +1380,25 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
   // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
   // above-water HDR effects bleed through. Guard behind faceDirection < 0 so above-water pixels skip it.
-  const underside = Fn(() => {
+  const underside = Fn((_: unknown[], builder: N) => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(faceDirection.lessThan(0), () => {
-      const lookUp = toCam.negate().mul(invDist).toVar()
-      const cosUp = lookUp.dot(upNormal).toVar()
-      const win = hermite(cosUp, underTirCos, invUnderWindow).toVar()
-      const edgeGlow = hermite(cosUp, underTirCos.sub(0.2), 1 / 0.22).mul(float(1).sub(win))
-      const skyBelow = mix(color(0x9fdcf2), color(0xffffff), hermite(cosUp, 0.68, 1 / 0.32)).mul(1.15)
-      const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), hermite(lookUp.y.negate(), -0.2, 1.25))
-      const belowCol = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, win).mul(liquidDaylightNode)
-      out.assign(vec4(belowCol, win))
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        out.assign(waterUndersideF16({
+          toCam, invDist, upNormal, underTirCos, invUnderWindow,
+          shallowCol: shallowColour, deepCol: deepColour, dayLight: liquidDaylightNode,
+        }))
+      } else {
+        const lookUp = toCam.negate().mul(invDist).toVar()
+        const cosUp = lookUp.dot(upNormal).toVar()
+        const win = hermite(cosUp, underTirCos, invUnderWindow).toVar()
+        const edgeGlow = hermite(cosUp, underTirCos.sub(0.2), 1 / 0.22).mul(float(1).sub(win))
+        const skyBelow = mix(color(0x9fdcf2), color(0xffffff), hermite(cosUp, 0.68, 1 / 0.32)).mul(1.15)
+        const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), hermite(lookUp.y.negate(), -0.2, 1.25))
+        const belowCol = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, win).mul(liquidDaylightNode)
+        out.assign(vec4(belowCol, win))
+      }
     })
     return out
   })().toVar()
@@ -1335,7 +1459,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Anisotropic grazing low-sun specular glitter column plus distant micro-facets kept alive toward the horizon.
   // Compute the narrow cross-axis alignment first so >90% of ocean pixels outside the glitter column
   // (and 100% at night) skip both 3D Simplex noises and high-exponent specular math.
-  const sunPathGlow = Fn(() => {
+  const sunPathGlow = Fn((_: unknown[], builder: N) => {
     const out = vec3(0).toVar()
     // sunDir is already unit-length on CPU; also skip underwater back-face pixels completely.
     If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
@@ -1351,33 +1475,40 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const crossWidth = float(0.045).add(foam.mul(0.03)).toVar()
       If(crossNum.mul(crossNum).lessThan(crossWidth.mul(crossWidth).mul(hRawSq).mul(vhSq)), () => {
         const invH = inverseSqrt(hRawSq).toVar()
-        const H = hRaw.mul(invH).toVar()
         const gWave1 = waterNoise3DFn(vec3(p.x.mul(0.45).add(time.mul(0.55)), p.z.mul(0.45).sub(time.mul(0.4)), time.mul(0.25))).toVar()
         const gWave2 = waterNoise3DFn(vec3(p.x.mul(1.9).sub(time.mul(0.7)), p.z.mul(1.9).add(time.mul(0.6)), time.mul(0.35))).toVar()
-        const facetNormal = vec3(upNormal).toVar()
-        If(dist.lessThan(950), () => {
-          const glintFade = float(1).toVar()
-          If(dist.greaterThan(220), () => { glintFade.assign(invHermite(dist, 220, 1 / 730)) })
-          facetNormal.assign(normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade)))))
-        })
-        const hDotN = max(H.dot(facetNormal), float(0)).toVar()
-        If(hDotN.greaterThan(0.001), () => {
-          const crossLobe = float(1).sub(smoothstep(0, 1, crossNum.mul(invH).mul(inverseSqrt(vhSq)).div(crossWidth)))
-          const alongLobe = hDotN.pow(sunPathParams.y)
-          const sparkleNoise = gWave1.add(gWave2).mul(0.25).add(0.5).clamp(0, 1).toVar()
-          const sp2 = sparkleNoise.mul(sparkleNoise).toVar()
-          const sparkle = sp2.mul(sp2).mul(sp2).mul(2.8).add(0.32)
-          const grazingAbove = abs(grazingHere).min(1)
-          const fr1 = float(1).sub(grazingAbove).toVar()
-          const fr2 = fr1.mul(fr1).toVar()
-          const fresnelAbove = fr2.mul(fr2).mul(fr1).mul(0.98).add(0.02)
-          const foamMask = float(1).sub(foam.mul(0.85)).max(0)
-          const depthMask = mix(riverFade, shoreClear, waterModeU.x)
-          const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(fresnelAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(sunPathParams.x)
-          // The sun's own light on the water: under a cloud's shadow the glint goes with it (weather/cloudShadow.ts).
-          // No sun path on water that lies in the planet's night (sky.orbitalTerminator): 1 with it off and round the camera.
-          out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)).mul(daylightAt(positionWorld, float(1))).mul(landLit.mul(landLit)).mul(waterCloudLit))
-        })
+        const depthMask = mix(riverFade, shoreClear, waterModeU.x)
+        if (useShaderF16(builder)) {
+          enableF16(builder)
+          out.assign(waterSunPathCoreF16({
+            hRaw, invH, vhSq, crossNum, crossWidth, upNormal, dist, gWave1, gWave2,
+            grazingHere, foam, depthMask, glitter, sunPathStrength, sunPathParams,
+            sunLightCol, dayAt: daylightAt(positionWorld, float(1)), landLit, waterCloudLit,
+          }))
+        } else {
+          const H = hRaw.mul(invH).toVar()
+          const facetNormal = vec3(upNormal).toVar()
+          If(dist.lessThan(950), () => {
+            const glintFade = float(1).toVar()
+            If(dist.greaterThan(220), () => { glintFade.assign(invHermite(dist, 220, 1 / 730)) })
+            facetNormal.assign(normalize(upNormal.add(vec3(gWave1.mul(0.08).add(gWave2.mul(0.05)).mul(glintFade), 0, gWave2.mul(0.08).sub(gWave1.mul(0.05)).mul(glintFade)))))
+          })
+          const hDotN = max(H.dot(facetNormal), float(0)).toVar()
+          If(hDotN.greaterThan(0.001), () => {
+            const crossLobe = float(1).sub(smoothstep(0, 1, crossNum.mul(invH).mul(inverseSqrt(vhSq)).div(crossWidth)))
+            const alongLobe = hDotN.pow(sunPathParams.y)
+            const sparkleNoise = gWave1.add(gWave2).mul(0.25).add(0.5).clamp(0, 1).toVar()
+            const sp2 = sparkleNoise.mul(sparkleNoise).toVar()
+            const sparkle = sp2.mul(sp2).mul(sp2).mul(2.8).add(0.32)
+            const grazingAbove = abs(grazingHere).min(1)
+            const fr1 = float(1).sub(grazingAbove).toVar()
+            const fr2 = fr1.mul(fr1).toVar()
+            const fresnelAbove = fr2.mul(fr2).mul(fr1).mul(0.98).add(0.02)
+            const foamMask = float(1).sub(foam.mul(0.85)).max(0)
+            const sunPathScalar = crossLobe.mul(alongLobe).mul(sparkle).mul(fresnelAbove).mul(foamMask).mul(depthMask).mul(glitter).mul(sunPathStrength).mul(sunPathParams.x)
+            out.assign(sunLightCol.mul(sunPathScalar.mul(sunPathParams.z).min(3.5).mul(sunPathParams.w)).mul(daylightAt(positionWorld, float(1))).mul(landLit.mul(landLit)).mul(waterCloudLit))
+          })
+        }
       })
     })
     return out
@@ -1386,16 +1517,25 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // where the view looks across the waves toward a low sun. Nothing with water.opticalLook off, at
   // night, down-sun, or on water that is not a crest: one uniform and three tests skip it.
   const sunLowShare = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sssSunShare(sunDir.value.y))
-  const crestLight = Fn(() => {
+  const crestLight = Fn((_: unknown[], builder: N) => {
     const out = vec3(0).toVar()
     If(opticalOn.greaterThan(0.5).and(sunLowShare.greaterThan(0.001)).and(faceDirection.greaterThan(0)).and(crestN.greaterThan(SSS_CREST[0])), () => {
-      const viewDir = toCam.mul(invDist)
-      const against = viewDir.dot(sunDir.add(upNormal.mul(SSS_NORMAL_BEND)).normalize().negate()).max(0).toVar()
-      If(against.greaterThan(0.2), () => {
-        const a2 = against.mul(against).toVar()
-        const thin = hermite(crestN, SSS_CREST[0], 1 / (SSS_CREST[1] - SSS_CREST[0]))
-        out.assign((shallowColour as Sum).mul(sunLightCol as Sum).mul(a2.mul(a2).mul(thin).mul(sunLowShare).mul(SSS_GAIN)).mul(daylightAt(positionWorld, float(1))).mul(landLit).mul(waterCloudLit).mul(float(1).sub(foam.mul(0.85)).max(0)))
-      })
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        out.assign(waterCrestLightF16({
+          toCam, invDist, sunDir, upNormal, crestN, sunLowShare,
+          shallowCol: shallowColour, sunLightCol, dayAt: daylightAt(positionWorld, float(1)),
+          landLit, waterCloudLit, foam,
+        }))
+      } else {
+        const viewDir = toCam.mul(invDist)
+        const against = viewDir.dot(sunDir.add(upNormal.mul(SSS_NORMAL_BEND)).normalize().negate()).max(0).toVar()
+        If(against.greaterThan(0.2), () => {
+          const a2 = against.mul(against).toVar()
+          const thin = hermite(crestN, SSS_CREST[0], 1 / (SSS_CREST[1] - SSS_CREST[0]))
+          out.assign((shallowColour as Sum).mul(sunLightCol as Sum).mul(a2.mul(a2).mul(thin).mul(sunLowShare).mul(SSS_GAIN)).mul(daylightAt(positionWorld, float(1))).mul(landLit).mul(waterCloudLit).mul(float(1).sub(foam.mul(0.85)).max(0)))
+        })
+      }
     })
     return out
   })()
