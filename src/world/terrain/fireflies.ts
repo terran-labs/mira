@@ -41,6 +41,25 @@ export const fireflyBrightness = defineParam({ ...P, id: 'fireflies.brightness',
 /** Vehicles the flies part round: the three nearest, and where each was a moment ago. */
 const SCARERS = 6
 
+/**
+ * `inner` in the vertex stage, `elsewhere` in any other. The fly's place and size are vertex work,
+ * but the planet curve's sprite hook (curve.ts) builds the sprite's view position again while the
+ * fragment stage resolves positionView for the fog, and that copy (every wander, scare and blink
+ * term, about 230 lines of WGSL) is never read there: the fog reads the v_positionView varying.
+ * Given this node, the fragment stage builds a zero instead of the dead copy; the vertex stage,
+ * and so every drawn pixel, is unchanged.
+ */
+class VertexStageOnly extends THREE.Node {
+  constructor(private readonly inner: THREE.Node, private readonly elsewhere: THREE.Node) { super() }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  override getNodeType(builder: any): string { return this.inner.getNodeType(builder) }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  override generate(builder: any, output?: string | null): string {
+    return (builder.shaderStage === 'vertex' ? this.inner : this.elsewhere).build(builder, output) as string
+  }
+}
+const vertexStageOnly = (inner: Node, elsewhere: Node): Node => new VertexStageOnly(inner as THREE.Node, elsewhere as THREE.Node) as unknown as Node
+
 /** What the material reads each frame. Set by GroundCover.update and FireflyScare. */
 export const fireflies = {
   /** 0 by day, 1 at night. */
@@ -253,9 +272,9 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
     return out
   })().toVar()
   const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
-  material.positionNode = centre
+  material.positionNode = vertexStageOnly(centre, vec3(0))
   // The quad is five cores wide: the core, and a faint halo round it.
-  material.scaleNode = vec2(flyLook.x, flyLook.x)
+  material.scaleNode = vertexStageOnly(vec2(flyLook.x, flyLook.x), vec2(0))
   const flyGain: Node = f.glow.mul(f.brightness).mul(8)
   // Pre-multiply uniform flyGain into tint in the vertex stage (drops extra vFireflyGain varying slot).
   const lit: Node = varying(vec4(tint.mul(flyGain) as Node, flyLook.y) as Node, 'vFirefly')
