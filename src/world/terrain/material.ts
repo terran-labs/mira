@@ -1520,29 +1520,37 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
 
   /**
-   * The three close octaves of grain (3.1, 8.7 and 23 to the metre), each weighted as the normal weights
-   * it and faded before it is finer than a pixel. The normal computed these and nothing else saw them;
-   * with cliff geology on, colour and roughness read them too (issue 448). Nested, so a pixel past about
-   * 30 m skips the two finer noises and one past 12 m the finest.
+   * The three close octaves of grain (3.1, 8.7 and 23 to the metre), packed as
+   * `vec2(closeSum, grainMix)` once inside `camDist < 60` so normal, colour, and roughness
+   * share one evaluation without carrying three separate octaves or recomputing the fade.
    */
   const closeGrain = Fn(() => {
-    const out = vec3(0).toVar()
+    const out = vec2(0).toVar()
     If(camDist.lessThan(60).and(uDetail.greaterThan(0)), () => {
       const r31 = resolved(3.1).toVar()
       If(r31.greaterThan(0.001), () => {
-        out.x.assign(mx_noise_float(p.mul(3.1)).mul(0.05).mul(r31))
+        const g0 = mx_noise_float(p.mul(3.1)).mul(r31).toVar()
+        const sum = g0.mul(0.05).toVar()
+        const mixSum = g0.mul(0.5).toVar()
         const r87 = resolved(8.7).toVar()
         If(r87.greaterThan(0.001), () => {
-          out.y.assign(mx_noise_float(p.mul(8.7)).mul(0.02).mul(r87))
+          const g1 = mx_noise_float(p.mul(8.7)).mul(r87).toVar()
+          sum.addAssign(g1.mul(0.02))
+          mixSum.addAssign(g1.mul(0.3))
           const r23 = resolved(23).toVar()
-          If(r23.greaterThan(0.001), () => { out.z.assign(mx_noise_float(p.mul(23)).mul(0.008).mul(r23)) })
+          If(r23.greaterThan(0.001), () => {
+            const g2 = mx_noise_float(p.mul(23)).mul(r23).toVar()
+            sum.addAssign(g2.mul(0.008))
+            mixSum.addAssign(g2.mul(0.2))
+          })
         })
+        out.assign(vec2(sum, mixSum.mul(invHermite(camDist, 6, 1 / 54))))
       })
     })
     return out
   })().toVar()
   /** The grain as one number about -1 to 1, each octave back at its own size, for colour and roughness. */
-  const grainMix: GroundNode = closeGrain.x.mul(0.5 / 0.05).add(closeGrain.y.mul(0.3 / 0.02)).add(closeGrain.z.mul(0.2 / 0.008)).mul(invHermite(camDist, 6, 1 / 54))
+  const grainMix: GroundNode = closeGrain.y
 
   /**
    * Cliff geology (cliffGeology.ts, issue 448), worked out once a pixel and read by colour, roughness and
@@ -1844,9 +1852,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const out: GroundNode = vec3(sharedAnchor, sharedAnchor, sharedAnchor).toVar()
       out.addAssign(dry)
       if (withGeo) {
-        const grain = closeGrain.toVar()
+        const grainVal = closeGrain.y.toVar()
         const gMark = curGeo.mark.toVar()
-        const grainVal = grain.x.mul(0.5 / 0.05).add(grain.y.mul(0.3 / 0.02)).add(grain.z.mul(0.2 / 0.008)).mul(invHermite(camDist, 6, 1 / 54))
         If(uGeology.greaterThan(1.5), () => {
           // Grit, sand and soil vary by a tenth or so close up; a road keeps its made surface.
           out.mulAssign(float(1).add(grainVal.mul(GRAIN_ALBEDO).mul(float(1).sub(paved))))
@@ -2148,7 +2155,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Nest monotonic resolution octaves (3.1 < 8.7 < 23/m) so pixels past ~30 m skip
         // 8.7/m & 23/m smoothsteps + noises and past ~12 m skip 23/m noise.
         // The three octaves are worked out once for the pixel (closeGrain above) and shared with colour and roughness.
-        const close = closeGrain.x.add(closeGrain.y).add(closeGrain.z).toVar()
+        const close = closeGrain.x.toVar()
         const ripple = float(0).toVar()
         if (withSparkle) {
           const curRock = base.rockAmount
@@ -2234,11 +2241,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
     }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
-    // nose is real metres of relief. When compiled out (Mobile Minimal..Medium), skip geologyLedge & its derivatives.
-    const dH = (withGeo
-      ? vec2(height.dFdx(), height.dFdy()).mul(uRelief).add(vec2(curGeo.ledge.dFdx(), curGeo.ledge.dFdy()).mul(uGeologyRelief))
-      : vec2(height.dFdx(), height.dFdy()).mul(uRelief)
+    // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
+    const totalH = (withGeo
+      ? height.mul(uRelief).add(curGeo.ledge.mul(uGeologyRelief))
+      : height.mul(uRelief)
     ).toVar()
+    const dH = vec2(totalH.dFdx(), totalH.dFdy()).toVar()
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
     const n = (clipmap?.viewNormal ?? normalView).toVar()
