@@ -16,14 +16,15 @@
  *     at night. The world's own fog and aerial haze are applied as to any surface.
  *   - Three takes for the owner's choice, `weather.dustDevilLook`, all uniforms (no rebuild).
  *
- * Cost: one draw, 504 triangles a devil, at most DEVIL_INSTANCES instances. No texture, no render
+ * Cost: one draw, 504 triangles a devil, at most DEVIL_INSTANCES instances in one interleaved
+ * instance buffer (three vertex buffers bound). No texture, no render
  * target, no pass of its own. Two 3D noise reads and one fog evaluation a fragment; overdraw is the
  * columns' screen area. Count by level is `weather.dustDevilCount` (PRESET_TABLE).
  * No collider and no force: nothing here touches a vehicle.
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, abs, atan, cameraPosition, clamp, cos, dot, exp, float, instancedBufferAttribute, max, mix, normalize, positionGeometry,
+  Fn, abs, atan, bufferAttribute, cameraPosition, clamp, cos, dot, exp, float, max, mix, normalize, positionGeometry,
   positionWorld, pow, sin, smoothstep, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, worldSeed } from '../../../shared/params'
@@ -54,6 +55,8 @@ export const dustDevilSpin = defineParam({ ...P, id: 'weather.dustDevilSpin', la
 
 /** Instances allocated: the most dustDevilCount can ask for. */
 export const DEVIL_INSTANCES = 6
+/** Floats per devil in the interleaved instance buffer (six vec4 slots). */
+export const INSTANCE_FLOATS = 24
 /** Segments round the tube and rings up it (rings crowd toward the foot, where the collar is). */
 export const TUBE_SEGMENTS = 18
 export const TUBE_RINGS = 14
@@ -126,6 +129,90 @@ export function finiteDevil(d: Devil): boolean {
 }
 
 /**
+ * Constants the shader and its CPU mirror (devilVertexCpu, devilOpacityCpu) share, so a test of
+ * the mirror is a test of the numbers the shader is built from.
+ */
+export const DEVIL_SHADE = {
+  /** The column starts this far under the local ground, plus a share of the skirt's ring radius. */
+  sinkBase: 0.6, sinkPerRing: 0.03,
+  /** Dust thins toward the local ground over this height, plus a share of the ring radius. */
+  riseBase: 1.5, risePerRing: 0.1,
+  /** How far the streak noise breaks the ground fade, as a share of its height. */
+  riseNoise: 0.4,
+  /** How strongly the skirt's raggedness thins and thickens its rim. */
+  rimGain: 1.2,
+  /** Streak noise weights. */
+  wispA: 0.55, wispB: 0.3,
+  /** A dust devil is never opaque. */
+  maxOpacity: 0.75,
+  /** Wobble amplitude (times the foot's radius) and the lean's extra curve toward the top. */
+  wobble: 0.9, leanCurve: 0.5,
+  /** Height shares between which the column thins. */
+  bodyLo: 0.2, bodyHi: 0.95,
+} as const
+
+const smoothCpu = (e0: number, e1: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
+  return t * t * (3 - 2 * t)
+}
+
+/** The skirt's raggedness at a bearing, as the vertex shader computes it. */
+export function devilRag(theta: number, age: number, seed: number): number {
+  return Math.sin(theta * 3 + age * 0.35 + seed * 11) * 0.6 + Math.sin(theta * 5 - age * 0.5 + seed * 5) * 0.4
+}
+
+/** The ring radius at which the ground is sampled round a devil's skirt, as write() samples it. */
+export function devilRingRadius(d: Devil, look: DevilLook): number {
+  return Math.max(1, d.radius * look.radius * (1 + look.skirt))
+}
+
+/**
+ * CPU mirror of the vertex shader: where the tube's vertex at unit direction (px, pz) and height
+ * share y01 lands, and what it passes on. `ring` is the ground's height at the eight bearings.
+ */
+export function devilVertexCpu(d: Devil, look: DevilLook, ring: readonly number[], ringR: number, px: number, y01: number, pz: number) {
+  const H = d.height * look.height, h = y01 * H, r0 = d.radius * look.radius
+  const theta = Math.atan2(pz, px), rag = devilRag(theta, d.age, d.seed)
+  const skirtW = Math.exp(-h / look.collar)
+  const r = r0 * (1 + look.flare * y01) + r0 * look.skirt * skirtW * (1 + look.ragged * rag)
+  const lean = d.lean * look.lean * h * (1 + y01 * DEVIL_SHADE.leanCurve)
+  const wob = d.age * 0.21 + d.seed * 40 + h * 0.012
+  const x = d.x + px * r + d.dirX * lean + Math.cos(wob) * r0 * DEVIL_SHADE.wobble * y01
+  const z = d.z + pz * r + d.dirZ * lean + Math.sin(wob) * r0 * DEVIL_SHADE.wobble * y01
+  let sum = 0, wsum = 0
+  for (let k = 0; k < 8; k++) {
+    const w = Math.max(px * Math.cos(k * Math.PI / 4) + pz * Math.sin(k * Math.PI / 4) - Math.SQRT1_2, 0)
+    sum += w * ring[k]; wsum += w
+  }
+  const ringH = sum / Math.max(wsum, 0.0001)
+  const R = Math.max(ringR, 1)
+  const out = Math.min(1.5, Math.max(0, Math.hypot(x - d.x, z - d.z) / R))
+  const ground = d.y + (ringH - d.y) * out
+  const sink = R * DEVIL_SHADE.sinkPerRing + DEVIL_SHADE.sinkBase
+  return { x, y: ground + h - sink, z, y01, h, above: h - sink, riseLen: R * DEVIL_SHADE.risePerRing + DEVIL_SHADE.riseBase, rimRag: rag * skirtW }
+}
+
+/**
+ * CPU mirror of the fragment shader's opacity. n1 and n2 are the two streak noise reads (-1 to 1),
+ * nDotV the facing of the column to the eye, sunY the sun's height (its direction's y).
+ */
+export function devilOpacityCpu(look: DevilLook, v: ReturnType<typeof devilVertexCpu>, o: { nDotV: number; n1: number; n2: number; alpha: number; sunY: number; opacityScale?: number }): number {
+  const S = DEVIL_SHADE
+  const through = Math.abs(o.nDotV)
+  const rise = smoothCpu(0, v.riseLen, v.above + o.n1 * v.riseLen * S.riseNoise)
+  const collar = 1 + look.collarDensity * Math.exp(-v.h / look.collar)
+  const top = 1 - smoothCpu(look.topFade, 1, v.y01)
+  const body = 1 - look.thin * smoothCpu(S.bodyLo, S.bodyHi, v.y01)
+  const low = smoothCpu(0, Math.max(look.lowFade, 0.001), v.y01)
+  const rim = Math.max(1 + look.ragged * v.rimRag * S.rimGain, 0)
+  const wisp = Math.min(1, Math.max(0, o.n1 * S.wispA + o.n2 * S.wispB + 0.5))
+  const dust = (1 - look.streaks) + ((1 + look.streaks * 0.5) - (1 - look.streaks)) * wisp
+  const night = 0.35 + (1 - 0.35) * smoothCpu(-0.05, 0.15, o.sunY)
+  const op = look.opacity * (o.opacityScale ?? 1) * through * rise * collar * top * body * low * rim * dust * o.alpha * night
+  return Math.min(S.maxOpacity, Math.max(0, op))
+}
+
+/**
  * World points bounding a devil as the vertex shader draws it with `look`: rings up the column at
  * the shader's own radius (foot, flare and collar), wobble and lean, over the ground's slope.
  */
@@ -152,17 +239,17 @@ export interface DevilSun { readonly sunDirection: THREE.Vector3; readonly sunCo
 export class DustDevils implements System {
   readonly mesh: THREE.InstancedMesh
   private readonly material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.FrontSide })
-  /** Per instance: foot x, ground y, foot z, height. */
-  private readonly a0 = new THREE.InstancedBufferAttribute(new Float32Array(DEVIL_INSTANCES * 4), 4)
-  /** Per instance: radius, lean, downwind x, downwind z. */
-  private readonly a1 = new THREE.InstancedBufferAttribute(new Float32Array(DEVIL_INSTANCES * 4), 4)
-  /** Per instance: ground slope x, slope z, alpha, seed. */
-  private readonly a2 = new THREE.InstancedBufferAttribute(new Float32Array(DEVIL_INSTANCES * 4), 4)
-  /** Per instance: age (seconds), spin direction (+1 or -1), radius of the ground ring samples. */
-  private readonly a3 = new THREE.InstancedBufferAttribute(new Float32Array(DEVIL_INSTANCES * 4), 4)
-  /** Per instance: the ground's height at eight bearings round the skirt (0 to 3, 4 to 7). */
-  private readonly a4 = new THREE.InstancedBufferAttribute(new Float32Array(DEVIL_INSTANCES * 4), 4)
-  private readonly a5 = new THREE.InstancedBufferAttribute(new Float32Array(DEVIL_INSTANCES * 4), 4)
+  /**
+   * Every devil's data in one interleaved instance buffer, INSTANCE_FLOATS floats each, so the
+   * draw binds three vertex buffers in all (the tube, this, and the instance matrices), well under
+   * WebGPU's default limit of eight. Slots of four floats:
+   *   0 foot x, ground y, foot z, height
+   *   1 radius, lean, downwind x, downwind z
+   *   2 ground slope x, slope z, alpha, seed
+   *   3 age (seconds), spin (+1 or -1), radius of the ground ring samples, 0
+   *   4, 5 the ground's height at eight bearings round the skirt
+   */
+  private readonly inst = new THREE.InstancedInterleavedBuffer(new Float32Array(DEVIL_INSTANCES * INSTANCE_FLOATS), INSTANCE_FLOATS)
   private readonly u = {
     shape: uniform(new THREE.Vector4(1, 1, 2.6, 7)), // height, radius, skirt, collar
     form: uniform(new THREE.Vector4(1.5, 1.25, 2.2, 0.5)), // collarDensity, lean, flare, topFade
@@ -185,7 +272,7 @@ export class DustDevils implements System {
     private readonly sun: DevilSun,
     private readonly player: () => { x: number; z: number } | null | undefined = () => null,
   ) {
-    for (const a of this.attributes()) a.setUsage(THREE.StreamDrawUsage)
+    this.inst.setUsage(THREE.StreamDrawUsage)
     this.buildMaterial()
     this.mesh = new THREE.InstancedMesh(devilTube(), this.material, DEVIL_INSTANCES)
     this.mesh.name = 'mars-dust-devils'
@@ -202,9 +289,8 @@ export class DustDevils implements System {
 
   private buildMaterial(): void {
     const u = this.u
-    const a0 = instancedBufferAttribute(this.a0) as N, a1 = instancedBufferAttribute(this.a1) as N
-    const a2 = instancedBufferAttribute(this.a2) as N, a3 = instancedBufferAttribute(this.a3) as N
-    const a4 = instancedBufferAttribute(this.a4) as N, a5 = instancedBufferAttribute(this.a5) as N
+    const slot = (i: number): N => (bufferAttribute(this.inst as never, 'vec4', INSTANCE_FLOATS, i * 4) as N).setInstanced(true)
+    const a0 = slot(0), a1 = slot(1), a2 = slot(2), a3 = slot(3), a4 = slot(4), a5 = slot(5)
     const p = positionGeometry as N
     const y01 = p.y
     const H = a0.w.mul(u.shape.x)
@@ -214,15 +300,15 @@ export class DustDevils implements System {
     const ragged = u.extra.x, wind = u.extra.y
     // The skirt's rim is ragged and turns: two slow waves round the axis, strongest at the ground.
     const theta = atan(p.z, p.x)
-    const rag = sin(theta.mul(3).add(age.mul(0.35)).add(seed.mul(11))).mul(0.6).add(sin(theta.mul(5).sub(age.mul(0.5)).add(seed.mul(5))).mul(0.4))
+    const rag = sin(theta.mul(3).add(age.mul(0.35)).add(seed.mul(11))).mul(0.6).add(sin(theta.mul(5).sub(age.mul(0.5)).add(seed.mul(5))).mul(0.4)) // devilRag
     const skirtW = exp(h.negate().div(u.shape.w))
     // Radius up the column: the foot's, widening toward the top, plus the collar spreading at the ground.
     const r = r0.mul(float(1).add(u.form.z.mul(y01))).add(r0.mul(u.shape.z).mul(skirtW).mul(float(1).add(ragged.mul(rag))))
     // The axis: downwind lean, straight and then curving further over with height, and a slow
     // wobble that travels up the column.
-    const lean = a1.y.mul(u.form.y).mul(h).mul(float(1).add(y01.mul(0.5)))
+    const lean = a1.y.mul(u.form.y).mul(h).mul(float(1).add(y01.mul(DEVIL_SHADE.leanCurve)))
     const wob = age.mul(0.21).add(seed.mul(40)).add(h.mul(0.012))
-    const wobble = vec2(cos(wob), sin(wob)).mul(r0.mul(0.9).mul(y01))
+    const wobble = vec2(cos(wob), sin(wob)).mul(r0.mul(DEVIL_SHADE.wobble).mul(y01))
     const xz = a0.xz.add(vec2(p.x, p.z).mul(r)).add(vec2(a1.z, a1.w).mul(lean)).add(wobble)
     // The ground under this vertex: eight heights sampled round the skirt on the CPU, mixed by
     // bearing and scaled by how far out the vertex is, so a wide skirt follows dunes, not a plane.
@@ -237,7 +323,7 @@ export class DustDevils implements System {
     const out = clamp(xz.sub(a0.xz).length().div(ringR), 0, 1.5)
     const ground = a0.y.add(ringH.sub(a0.y).mul(out))
     // Buried deeper the wider the skirt, so no part of its rim stands on a dune's crest.
-    const sink = ringR.mul(0.03).add(0.6)
+    const sink = ringR.mul(DEVIL_SHADE.sinkPerRing).add(DEVIL_SHADE.sinkBase)
     this.material.positionNode = vec3(xz.x, ground.add(h).sub(sink), xz.y)
 
     // Streak coordinates: round the axis, turning with the devil's age, winding round it as they
@@ -250,7 +336,7 @@ export class DustDevils implements System {
     const vShape = varying(vec4(y01, h, a2.z, seed), 'vDevilShape') as N
     // Height above the local ground, the length it rises over (longer for a wider skirt), and how
     // uneven the skirt is at this vertex.
-    const vGround = varying(vec3(h.sub(sink), ringR.mul(0.1).add(1.5), rag.mul(skirtW)), 'vDevilGround') as N
+    const vGround = varying(vec3(h.sub(sink), ringR.mul(DEVIL_SHADE.risePerRing).add(DEVIL_SHADE.riseBase), rag.mul(skirtW)), 'vDevilGround') as N
 
     this.material.opacityNode = Fn(() => {
       const yy = vShape.x, hh = vShape.y, alpha = vShape.z
@@ -261,19 +347,19 @@ export class DustDevils implements System {
       const n1 = fastNoise3(streak), n2 = fastNoise3(streak.mul(2.7).add(vec3(5.2, 1.3, 7.9)))
       // Out of the ground with no line: thin near the local ground, over a height that grows with
       // the skirt, and ragged, so where a rise in front cuts the foot it cuts thin dust.
-      const rise = smoothstep(0, vGround.y, vGround.x.add(n1.mul(vGround.y).mul(0.4)))
+      const rise = smoothstep(0, vGround.y, vGround.x.add(n1.mul(vGround.y).mul(DEVIL_SHADE.riseNoise)))
       const collar = float(1).add(u.form.x.mul(exp(hh.negate().div(u.shape.w))))
       const top = float(1).sub(smoothstep(u.form.w, 1, yy)) // no cap
       // Densest in the lower third and the collar, thinning with height.
-      const body = float(1).sub(u.body.mul(smoothstep(0.2, 0.95, yy)))
+      const body = float(1).sub(u.body.mul(smoothstep(DEVIL_SHADE.bodyLo, DEVIL_SHADE.bodyHi, yy)))
       const low = smoothstep(0, max(u.mood.x, 0.001), yy) // the faint take rises into view over its lower part
       // The skirt is uneven round its rim.
-      const rim = max(float(1).add(u.extra.x.mul(vGround.z).mul(1.2)), 0)
-      const wisp = clamp(n1.mul(0.55).add(n2.mul(0.3)).add(0.5), 0, 1)
+      const rim = max(float(1).add(u.extra.x.mul(vGround.z).mul(DEVIL_SHADE.rimGain)), 0)
+      const wisp = clamp(n1.mul(DEVIL_SHADE.wispA).add(n2.mul(DEVIL_SHADE.wispB)).add(0.5), 0, 1)
       const dust = mix(float(1).sub(u.mood.y), float(1).add(u.mood.y.mul(0.5)), wisp)
       // At night the dust is harder to see as well as dimmer.
       const night = mix(u.light.z, float(1), smoothstep(-0.05, 0.15, u.sunDir.y))
-      return clamp(u.mood.z.mul(through).mul(rise).mul(collar).mul(top).mul(body).mul(low).mul(rim).mul(dust).mul(alpha).mul(night), 0, 0.75)
+      return clamp(u.mood.z.mul(through).mul(rise).mul(collar).mul(top).mul(body).mul(low).mul(rim).mul(dust).mul(alpha).mul(night), 0, DEVIL_SHADE.maxOpacity)
     })()
 
     this.material.colorNode = Fn(() => {
@@ -355,39 +441,39 @@ export class DustDevils implements System {
     this.applyLook()
   }
 
-  private attributes(): THREE.InstancedBufferAttribute[] { return [this.a0, this.a1, this.a2, this.a3, this.a4, this.a5] }
-
   private write(n: number): void {
-    const a0 = this.a0.array as Float32Array, a1 = this.a1.array as Float32Array
-    const a2 = this.a2.array as Float32Array, a3 = this.a3.array as Float32Array
-    const a4 = this.a4.array as Float32Array, a5 = this.a5.array as Float32Array
+    const f = this.inst.array as Float32Array
     const look = currentLook()
     let k = 0
     for (let i = 0; i < n; i++) {
       const d = this.devils[i]
       // A broken value draws nothing rather than a streak to infinity.
       if (!finiteDevil(d)) continue
-      const o = k * 4
-      a0[o] = d.x; a0[o + 1] = d.y; a0[o + 2] = d.z; a0[o + 3] = d.height
-      a1[o] = d.radius; a1[o + 1] = d.lean; a1[o + 2] = d.dirX; a1[o + 3] = d.dirZ
-      a2[o] = d.slopeX; a2[o + 1] = d.slopeZ; a2[o + 2] = Math.min(1, Math.max(0, d.alpha)); a2[o + 3] = d.seed
+      const o = k * INSTANCE_FLOATS
+      f[o] = d.x; f[o + 1] = d.y; f[o + 2] = d.z; f[o + 3] = d.height
+      f[o + 4] = d.radius; f[o + 5] = d.lean; f[o + 6] = d.dirX; f[o + 7] = d.dirZ
+      f[o + 8] = d.slopeX; f[o + 9] = d.slopeZ; f[o + 10] = Math.min(1, Math.max(0, d.alpha)); f[o + 11] = d.seed
+      const ringR = devilRingRadius(d, look)
+      f[o + 12] = d.age; f[o + 13] = d.seed < 0.5 ? -1 : 1; f[o + 14] = ringR; f[o + 15] = 0
       // The ground round the skirt's foot, at eight bearings (the vertex shader mixes them).
-      const ringR = Math.max(1, d.radius * look.radius * (1 + look.skirt))
       for (let j = 0; j < 8; j++) {
         const g = this.terrain.heightAt(d.x + Math.cos(j * Math.PI / 4) * ringR, d.z + Math.sin(j * Math.PI / 4) * ringR)
-        const v = Number.isFinite(g) ? g : d.y
-        if (j < 4) a4[o + j] = v; else a5[o + j - 4] = v
+        f[o + 16 + j] = Number.isFinite(g) ? g : d.y
       }
-      a3[o] = d.age; a3[o + 1] = d.seed < 0.5 ? -1 : 1; a3[o + 2] = ringR; a3[o + 3] = 0
       k++
     }
     this.mesh.count = k
     this.mesh.visible = k > 0
-    if (k) for (const a of this.attributes()) {
-      a.clearUpdateRanges()
-      a.addUpdateRange(0, k * 4)
-      a.needsUpdate = true
+    if (k) {
+      this.inst.clearUpdateRanges()
+      this.inst.addUpdateRange(0, k * INSTANCE_FLOATS)
+      this.inst.needsUpdate = true
     }
+  }
+
+  /** For capture tools and tests: the floats written for instance i, slot by slot. */
+  instanceData(i: number): number[] {
+    return Array.from((this.inst.array as Float32Array).subarray(i * INSTANCE_FLOATS, (i + 1) * INSTANCE_FLOATS))
   }
 
   /**
@@ -398,13 +484,12 @@ export class DustDevils implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!dustDevilsActive(terrainLook.value, weatherDustDevils.value)) return
     if (this.mesh.count === 0) {
-      const cam = this.game.camera.position
-      const a0 = this.a0.array as Float32Array, a1 = this.a1.array as Float32Array, a2 = this.a2.array as Float32Array
-      a0[0] = cam.x; a0[1] = cam.y - 1e4; a0[2] = cam.z; a0[3] = 1
-      a1[0] = 1; a1[1] = 0; a1[2] = 1; a1[3] = 0
-      a2[0] = 0; a2[1] = 0; a2[2] = 0; a2[3] = 0
-      ;(this.a3.array as Float32Array)[2] = 1
-      for (const a of this.attributes()) a.needsUpdate = true
+      const cam = this.game.camera.position, f = this.inst.array as Float32Array
+      f.fill(0, 0, INSTANCE_FLOATS)
+      f[0] = cam.x; f[1] = cam.y - 1e4; f[2] = cam.z; f[3] = 1
+      f[4] = 1; f[6] = 1; f[14] = 1
+      for (let j = 0; j < 8; j++) f[16 + j] = f[1]
+      this.inst.needsUpdate = true
       this.mesh.count = 1
     }
     yield this.mesh

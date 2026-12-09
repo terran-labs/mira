@@ -7,7 +7,7 @@ import { GLSLNodeBuilder, QuadMesh, WGSLNodeBuilder, WebGPURenderer } from 'thre
 import { params } from '../../shared/params'
 import { weatherDustDevils } from '../../shared/previewParams'
 import { DEVIL, devilsNear, slopeAt, type Devil, type DevilQuery, type DevilTerrain } from '../../src/world/weather/dustDevilsField'
-import { DEVIL_INSTANCES, DustDevils, dustDevilCount, dustDevilsActive, finiteDevil } from '../../src/world/weather/dustDevils'
+import { DEVIL_INSTANCES, DEVIL_LOOKS, DustDevils, INSTANCE_FLOATS, TUBE_RINGS, TUBE_SEGMENTS, devilOpacityCpu, devilRingRadius, devilVertexCpu, dustDevilCount, dustDevilsActive, finiteDevil } from '../../src/world/weather/dustDevils'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { applyPlanet } from '../../src/world/planets'
@@ -210,6 +210,83 @@ describe('the dust devils system', () => {
       }
       devils.hold(null)
       expect(devils.now()).toBeGreaterThan(1_700_000_000)
+    } finally { devils.dispose() }
+  })
+
+  it('draws a visible column in every look: dust over most of its lower third, above the ground', () => {
+    // Round 4 shipped a look that drew nothing; this holds the shader's own numbers (DEVIL_SHADE,
+    // through its CPU mirror) to a visible column on flat ground, on a slope and on the real Mars.
+    const cases: { name: string; ground: (x: number, z: number) => number; devils: Devil[] }[] = []
+    const flat = (_x: number, _z: number) => 10, slope = (x: number, z: number) => 10 + 0.15 * x + 0.05 * z
+    const mk = (y: number, height: number): Devil => ({ id: 1, x: 0, y, z: 0, height, radius: 5, lean: 0.2, dirX: 1, dirZ: 0, slopeX: 0, slopeZ: 0, alpha: 1, seed: 0.37, age: 90 })
+    cases.push({ name: 'flat', ground: flat, devils: [mk(10, 60), mk(10, 320)] })
+    cases.push({ name: 'slope', ground: slope, devils: [mk(10, 120)] })
+    applyPlanet('ares', 4)
+    const data = sharedTerrain(4, currentTerrainSettings()), sampler = new HeightSampler(data)
+    const mars = (x: number, z: number) => sampler.heightAt(x, z), live: Devil[] = []
+    devilsNear({ wrapSize: data.size, heightAt: mars }, query({ seed: 4, sea: seaLevel(), max: 6 }), live)
+    cases.push({ name: 'Mars', ground: mars, devils: live.filter(d => d.alpha > 0.5).map(d => ({ ...d, alpha: 1 })) })
+    applyPlanet('volcanic', 1)
+    expect(cases[2].devils.length).toBeGreaterThan(0)
+    for (const c of cases) for (const d of c.devils) for (let li = 0; li < 3; li++) {
+      const look = DEVIL_LOOKS[li], R = devilRingRadius(d, look)
+      const ring = Array.from({ length: 8 }, (_, j) => c.ground(d.x + Math.cos(j * Math.PI / 4) * R, d.z + Math.sin(j * Math.PI / 4) * R))
+      let n = 0, seen = 0, above = 0
+      for (let k = 1; k <= TUBE_RINGS; k++) {
+        const y = Math.pow(k / TUBE_RINGS, 1.5)
+        if (y > 0.34) continue
+        for (let sg = 0; sg < TUBE_SEGMENTS; sg++) {
+          const a = sg / TUBE_SEGMENTS * Math.PI * 2, v = devilVertexCpu(d, look, ring, R, Math.cos(a), y, Math.sin(a))
+          n++
+          if (v.y > c.ground(v.x, v.z)) above++
+          for (const n1 of [-0.5, 0, 0.5]) if (devilOpacityCpu(look, v, { nDotV: 0.9, n1, n2: 0, alpha: 1, sunY: 0.2 }) > 0.08) seen++
+        }
+      }
+      const where = `${c.name}, look ${li + 1}, ${d.height.toFixed(0)} m`
+      expect(seen / (n * 3), where).toBeGreaterThan(0.6)
+      expect(above / n, where).toBeGreaterThan(0.75)
+    }
+  })
+
+  it('writes each devil into the instance buffer as the shader reads it, ground ring included', () => {
+    const { devils, camera } = make()
+    try {
+      setLook(LOOK_MARS); weatherDustDevils.value = 1
+      camera.position.set(-1500, 20, 900)
+      devils.hold(1_765_000_200)
+      devils.update()
+      const list = devils.devilsAt(-1500, 900)
+      expect(devils.mesh.count).toBe(list.length)
+      for (let i = 0; i < list.length; i++) {
+        const d = list[i], f = devils.instanceData(i)
+        expect(f).toHaveLength(INSTANCE_FLOATS)
+        expect(f.every(Number.isFinite)).toBe(true)
+        expect([f[0], f[2], f[3]]).toEqual([Math.fround(d.x), Math.fround(d.z), Math.fround(d.height)])
+        const R = f[14]
+        for (let j = 0; j < 8; j++) expect(f[16 + j]).toBeCloseTo(terrain.heightAt(d.x + Math.cos(j * Math.PI / 4) * R, d.z + Math.sin(j * Math.PI / 4) * R), 3)
+      }
+    } finally { devils.dispose() }
+  })
+
+  it('binds few vertex buffers: far under WebGPU\'s default limit of eight', () => {
+    // At the limit a device may refuse the pipeline, and the devils draw nothing with no error.
+    const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    Object.assign(renderer, { _bindings: undefined })
+    Object.assign(renderer.backend, { renderer })
+    renderer.hasFeature = () => false
+    renderer.hasCompatibility = () => false
+    const { devils, camera, scene } = make()
+    try {
+      const builder = new WGSLNodeBuilder(devils.mesh as unknown as QuadMesh, renderer)
+      Object.assign(builder, { camera, scene })
+      ;(builder as unknown as { build(): void }).build()
+      const b = builder as unknown as { attributes: unknown[]; bufferAttributes: { node: { attribute: { data?: object } & object } }[] }
+      const buffers = new Set(b.bufferAttributes.map(x => x.node.attribute.data ?? x.node.attribute))
+      expect(b.attributes.length + buffers.size).toBeLessThanOrEqual(4)
+      // Every devil slot steps once per instance, not per vertex.
+      const slots = b.bufferAttributes.map(x => x.node.attribute as { data?: { stride?: number }; isInstancedBufferAttribute?: boolean }).filter(a => a.data?.stride === INSTANCE_FLOATS)
+      expect(slots).toHaveLength(6)
+      expect(slots.every(a => a.isInstancedBufferAttribute === true)).toBe(true)
     } finally { devils.dispose() }
   })
 
