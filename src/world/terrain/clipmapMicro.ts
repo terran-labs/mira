@@ -35,6 +35,10 @@ export function reliefProfile(look: number, size: number) {
   if (look === 7) {
     return [Math.round(0.78 * invCycle) * cycle, Math.round(-0.54 * invCycle) * cycle, Math.round(0.63 * invCycle) * cycle, Math.round(0.69 * invCycle) * cycle]
   }
+  if (look === 9) {
+    // Mars (#486): transverse aeolian megaripples aligned with MARS_WIND (0.84, 0.54) and cross-wind bifurcation.
+    return [Math.round(1.62 * invCycle) * cycle, Math.round(1.04 * invCycle) * cycle, Math.round(-0.34 * invCycle) * cycle, Math.round(0.52 * invCycle) * cycle]
+  }
   return [Math.round(1.22 * invCycle) * cycle, Math.round(-0.82 * invCycle) * cycle, Math.round(0.32 * invCycle) * cycle, Math.round(0.93 * invCycle) * cycle]
 }
 

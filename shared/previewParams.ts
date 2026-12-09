@@ -922,3 +922,16 @@ export const postCloudFogBridge = defineParam<number>({
   id: 'post.cloudFogBridge', label: 'Fog rises into the cloud (preview)',
   group: 'Weather', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Photorealistic Mars surface (issue 486): directional wind-sculpted aeolian sand ripples and
+ * megaripples, exposed layered ochre/hematite/sulfate sedimentary outcrops and fractured dark
+ * basalt bedrock, angular dust-mantled basaltic float rocks and crater boulder fields, and
+ * calibrated iron-oxide regolith tyre marks and billowing Martian dust plumes. Applies only to
+ * Mars (look 9); 0 leaves Mars as shipped. World-scoped because large crater boulders carry
+ * solid colliders every player in a room must agree on.
+ */
+export const terrainMarsRealism = defineParam<number>({
+  id: 'terrain.marsRealism', label: 'Photorealistic Mars regolith, outcrops and basalt rocks (preview)',
+  group: 'Terrain', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

@@ -62,7 +62,7 @@ export interface GeologyStyle {
   ribs: number
 }
 
-/** By planet look (palettes.ts LOOK_NAMES): volcanic, desert, alpine, archipelago, ice, obsidian, badlands, moon, swamp. */
+/** By planet look (palettes.ts LOOK_NAMES): volcanic, desert, alpine, archipelago, ice, obsidian, badlands, moon, swamp, ares (Mars). */
 export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
   { bed: 1.8, tone: 0.30, parting: 0.55, cast: 0.02, silt: 0.15, ribs: 0.6 }, // volcanic: dark basalt ledges
   { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, ribs: 0.8 }, // desert: warm sandstone, as its arches
@@ -73,6 +73,7 @@ export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
   { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, ribs: 0.9 }, // badlands: banded canyon walls
   { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, ribs: 0.4 }, // moon: dusty regolith over basalt
   { bed: 2.0, tone: 0.30, parting: 0.40, cast: 0.05, silt: 0.30, ribs: 0.5 }, // swamp: mossy cliff rock
+  { bed: 2.1, tone: 0.46, parting: 0.62, cast: 0.09, silt: 0.42, ribs: 0.85 }, // ares (Mars): Gale/Jezero layered sedimentary & fractured basalt
 ]
 export const geologyStyle = (look: number): GeologyStyle => GEOLOGY_STYLES[Math.round(look)] ?? GEOLOGY_STYLES[1]
 

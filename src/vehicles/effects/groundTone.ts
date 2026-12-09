@@ -16,6 +16,7 @@
  */
 import { SURFACE_KINDS, type SurfaceKind } from '../../world/terrain/surface'
 import { PALETTES, paletteFor } from '../../world/terrain/palettes'
+import { applyMarsDustGlow } from '../../world/terrain/marsRegolith'
 
 export type RGB = [number, number, number]
 
@@ -133,7 +134,21 @@ export function surfaceTone(look: number, kind: SurfaceKind, t: Tone, table: num
 }
 
 const ratios = new Map<number, RGB>()
-const ratiosFast: (RGB | undefined)[] = new Array(256)
+const ratiosFast: (RGB | undefined)[] = new Array(512)
+const marsDustFast: (RGB | undefined)[] = new Array(256)
+
+/** Warm sunlit butterscotch iron-oxide dust colour on Mars (issue 486), cached with zero allocation. */
+export function marsDustTone(look: number, kind: SurfaceKind, t: Tone): Readonly<RGB> {
+  const k = look * 16 + (kindIndexMap[kind] ?? -1)
+  if (k >= 0 && k < 256) {
+    const hit = marsDustFast[k]
+    if (hit) return hit
+  }
+  const base = surfaceTone(look, kind, t, 3)
+  const out = applyMarsDustGlow(base, [0, 0, 0])
+  if (k >= 0 && k < 256) marsDustFast[k] = out
+  return out
+}
 
 /**
  * A tyre mark's authored tone relative to the ground, per channel. RibbonBatch uses the
@@ -141,9 +156,9 @@ const ratiosFast: (RGB | undefined)[] = new Array(256)
  * ground that is already dark, down to DARK_KEEP of it on near-black ground, so a mark there
  * does not read as a black stripe. Cached per planet and surface, so a wheel allocates nothing.
  */
-export function markRatio(look: number, kind: SurfaceKind, t: Tone): Readonly<RGB> {
-  const k = look * 16 + (kindIndexMap[kind] ?? -1)
-  if (k >= 0 && k < 256) {
+export function markRatio(look: number, kind: SurfaceKind, t: Tone, variant = 0): Readonly<RGB> {
+  const k = (variant * 16 + look) * 16 + (kindIndexMap[kind] ?? -1)
+  if (k >= 0 && k < 512) {
     const hit = ratiosFast[k]
     if (hit) return hit
   }
@@ -157,7 +172,7 @@ export function markRatio(look: number, kind: SurfaceKind, t: Tone): Readonly<RG
     const q = Math.min(MAX_RATIO, Math.max(0, mark[i] / Math.max(1e-4, ground[i])))
     r[i] = q < 1 ? 1 - (1 - q) * keep : q
   }
-  if (k >= 0 && k < 256) ratiosFast[k] = r
+  if (k >= 0 && k < 512) ratiosFast[k] = r
   else ratios.set(k, r)
   return r
 }

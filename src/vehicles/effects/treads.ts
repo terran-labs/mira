@@ -17,6 +17,7 @@
  */
 import type {SurfaceKind} from '../../world/terrain/surface'
 import type {Tone} from './groundTone'
+import {LOOK_MARS,MARS_WHEEL} from '../../world/terrain/marsRegolith'
 
 export interface TreadStyle extends Tone {
   /** Alpha when the wheel simply rolls. */
@@ -59,6 +60,18 @@ export const TREADS:Readonly<Record<SurfaceKind,TreadStyle>>={
 
 /** Used where a terrain cannot say what it is made of (stand-in terrains in tests and demos). */
 export const DEFAULT_TREAD:TreadStyle=TREADS.dust
+
+/** Resolve tread style, applying calibrated compacted iron-oxide regolith tracks on Mars (#486). */
+export function treadStyleFor(look:number,kind:SurfaceKind,marsRealism=false):TreadStyle {
+  if(marsRealism&&look===LOOK_MARS&&(kind==='dust'||kind==='track'))return MARS_WHEEL.tread
+  return TREADS[kind]
+}
+
+/** Resolve dust plume style, applying billowing low-gravity Martian iron-oxide dust on Mars (#486). */
+export function dustStyleFor(look:number,kind:SurfaceKind,marsRealism=false):DustStyle {
+  if(marsRealism&&look===LOOK_MARS&&(kind==='dust'||kind==='track'||kind==='sand'))return MARS_WHEEL.dust
+  return DUSTS[kind]
+}
 
 export interface DustStyle extends Tone {
   /** Emission relative to dry soil: 0 none, above 1 more. */

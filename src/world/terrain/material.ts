@@ -24,7 +24,12 @@ import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
 import { defineParam, params } from '../../../shared/params'
-import { alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA } from '../../../shared/previewParams'
+import { alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism } from '../../../shared/previewParams'
+import {
+  LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
+  MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
+  MARS_ROUGHNESS_MAX, MARS_ROUGHNESS_MIN, MARS_SAND_ROUGHNESS, MARS_WIND, marsRealismActive,
+} from './marsRegolith'
 import {
   BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, RIB_FROM, RIB_FULL,
   ROUGHNESS_MAX, ROUGHNESS_MIN, geologyStyle, geologyTier,
@@ -538,6 +543,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uGeologyRelief = uniform(terrainCliffGeologyRelief.value)
   const geologyRock = uniform(new THREE.Vector4(2.6, 0.42, 0.5, 0.08))
   const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
+  /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */
+  const uMarsRealism = uniform(0)
+  let currentLook = 0
   // Blend widths are uniforms: moving a slider never compiles a shader.
   const uBlend = uniform(terrainBlendWidth.value)
   const uBlendParams = uniform(new THREE.Vector4(0.16, 1 / 0.22, 2, 1 / 6))
@@ -1449,7 +1457,75 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeAlpine = false
   let biomeRouteLook = false
   let biomeSparkle = false
-  const buildColour = (withGeo = geologyOn, withSnow = biomeSnow, withAlpine = biomeAlpine, withRouteLook = biomeRouteLook) => {
+  let biomeMars = false
+
+  /**
+   * Photorealistic Mars surface fields (issue 486, `marsRegolith.ts`): compiled ONLY when
+   * `biomeMars` is active (`look === 9`) and gated at runtime by `uMarsRealism` so turning the
+   * preview off builds nothing and every other planet pays zero GPU instructions.
+   *
+   * Returns `vec4(rippleHeight, rippleCrest, basaltSand, basaltOutcrop)`:
+   *  - x: distance-antialiased asymmetric aeolian megaripple + fine dust ripple height (m)
+   *  - y: signed crest/trough contrast (-0.5..0.5) for windward ochre dust vs leeward hematite
+   *  - z: dark wind-sorted basaltic sand pocket share (0..1) in crater basins and hollows
+   *  - w: exposed fractured dark basaltic bedrock share (0..1) on steep walls and scarps
+   */
+  const marsAeolianCrest = (phase: GroundNode): GroundNode => {
+    const skewed = sin(phase.add(sin(phase).mul(0.38)))
+    const u = skewed.mul(0.5).add(0.5).clamp(0, 1)
+    return pow(u, float(1.55))
+  }
+  const marsSignal: GroundNode = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(uMarsRealism.greaterThan(0.5), () => {
+      const slope = float(1).sub(surfaceNormal.y).toVar()
+      const notRoad = float(1).sub(paved).mul(float(1).sub(snowAmount)).toVar()
+      const flatW = invHermite(slope, MARS_RIPPLE_SLOPE_LO, 1 / (MARS_RIPPLE_SLOPE_HI - MARS_RIPPLE_SLOPE_LO)).mul(notRoad).toVar()
+      const warp = big.mul(0.75).add(mid.mul(0.35)).toVar()
+      const rippleH = float(0).toVar()
+      const crestTone = float(0).toVar()
+      If(flatW.greaterThan(0.005).and(camDist.lessThan(MARS_MEGA_REACH)), () => {
+        const along = p.x.mul(MARS_WIND[0]).add(p.z.mul(MARS_WIND[1])).toVar()
+        const across = p.x.mul(MARS_CROSS[0]).add(p.z.mul(MARS_CROSS[1])).toVar()
+        // Medium wind-aligned Transverse Aeolian Ridges (megaripples, ~1.6 m spacing), bifurcating cross-wind.
+        const megaRes = resolved(MARS_MEGA_FREQ).mul(invHermite(camDist, 35, 1 / (MARS_MEGA_REACH - 35))).toVar()
+        If(megaRes.greaterThan(0.002), () => {
+          const bifurcate = sin(across.mul(0.17).add(warp.mul(3.1))).mul(1.65).add(sin(across.mul(0.07).sub(big.mul(2.4))).mul(2.1))
+          // Natural wind-swept TAR corridors interleaved with smoother gravelly flats (no uniform corduroy wallpaper).
+          const trainMask = hermite(big.mul(0.85).add(mid.mul(0.55)).add(bakedCavity.max(0).mul(0.55)), -0.08, 1 / 0.68).mul(0.92).add(0.08)
+          const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.4)).add(bifurcate))
+          const signed = megaC.sub(0.5).mul(megaRes).mul(trainMask)
+          rippleH.addAssign(signed.mul(MARS_MEGA_AMP))
+          crestTone.addAssign(signed.mul(0.78))
+        })
+        // Fine close-up aeolian dust ripples (~0.29 m spacing), slightly angled across micro-basins.
+        If(camDist.lessThan(MARS_FINE_REACH), () => {
+          const fineRes = resolved(MARS_FINE_FREQ).mul(invHermite(camDist, 8, 1 / (MARS_FINE_REACH - 8))).toVar()
+          If(fineRes.greaterThan(0.002), () => {
+            const fineAlong = along.mul(0.96).add(across.mul(0.28))
+            const fineC = marsAeolianCrest(fineAlong.mul(Math.PI * 2 * MARS_FINE_FREQ).add(warp.mul(2.1)))
+            const signedF = fineC.sub(0.5).mul(fineRes)
+            rippleH.addAssign(signedF.mul(MARS_FINE_AMP))
+            crestTone.addAssign(signedF.mul(0.35))
+          })
+        })
+        rippleH.mulAssign(flatW)
+        crestTone.mulAssign(flatW)
+      })
+      // Dark wind-sorted basaltic sand pockets in sheltered hollows, crater floors, and low basins.
+      const hollowBias = bakedCavity.max(0).mul(1.25).add(invHermite(p.y, 18, 1 / 38).mul(0.28))
+      const sandNoise = hermite(big.mul(0.7).sub(mid.mul(0.45)).add(hollowBias), 0.12, 1 / 0.58)
+      const sandPocket = sandNoise.mul(flatW).mul(0.88).clamp(0, 1)
+      // Exposed fractured dark basalt bedrock on steep crater walls, caldera rims, and canyon scarps.
+      const wallMask = max(cliff, rockAmount.mul(0.85)).mul(notRoad).toVar()
+      const basaltBand = hermite(sin(p.y.mul(0.22).add(big.mul(4.5)).add(mid.mul(1.4))), -0.1, 1 / 0.65)
+      const basaltOutcrop = wallMask.mul(basaltBand.mul(0.65).add(rockAmount.mul(0.45)).add(0.18)).clamp(0, 1)
+      out.assign(vec4(rippleH, crestTone, sandPocket, basaltOutcrop))
+    })
+    return out
+  })().toVar()
+
+  const buildColour = (withGeo = geologyOn, withSnow = biomeSnow, withAlpine = biomeAlpine, withRouteLook = biomeRouteLook, withMars = biomeMars) => {
     let col = base.col
     const meadow = float(1).sub(zone).mul(float(1).sub(cliff)).toVar()
     if (withAlpine) {
@@ -1614,6 +1690,48 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(mix(out, mix(lit, pale, mark.w.mul(seen)), share))
         })
       }
+      if (withMars) {
+        If(uMarsRealism.greaterThan(0.5), () => {
+          const ms = marsSignal.toVar()
+          const notRoad = float(1).sub(paved).mul(float(1).sub(snowAmount)).toVar()
+          // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
+          const ochre = color(MARS_COLORS.ochreCrest)
+          const hemTrough = color(MARS_COLORS.hematiteTrough)
+          const crestAmt = ms.y.max(0).mul(0.95).clamp(0, 0.40)
+          const troughAmt = ms.y.negate().max(0).mul(1.05).clamp(0, 0.38)
+          out.assign(mix(out, ochre, crestAmt))
+          out.assign(mix(out, hemTrough, troughAmt))
+          // 2. Wind-sorted dark basaltic sand pockets in crater basins and sheltered hollows.
+          const basaltSandCol = mix(color(MARS_COLORS.basaltSand), color(MARS_COLORS.charcoalBasalt), fine.mul(0.35).add(0.5).clamp(0, 1))
+          out.assign(mix(out, basaltSandCol, ms.z.mul(0.68)))
+          // 3. Exposed layered sedimentary & fractured dark basaltic bedrock on crater walls & canyon scarps.
+          const wall = max(cliff, geologyBed.z).mul(notRoad).toVar()
+          If(wall.greaterThan(0.01), () => {
+            const stratPhase = p.y.mul(0.68).add(big.mul(5.8)).add(mid.mul(1.85)).toVar()
+            // Dusty ochre mudstone vs deep oxidized hematite layers.
+            const hemBand = hermite(sin(stratPhase), 0.15, 1 / 0.55)
+            const dustLedge = hermite(sin(stratPhase.mul(0.55).add(1.7)), 0.2, 1 / 0.5)
+            const stratCol = mix(out, color(MARS_COLORS.hematiteBed), hemBand.mul(0.45)).toVar()
+            stratCol.assign(mix(stratCol, color(MARS_COLORS.dustMantle), dustLedge.mul(0.35)))
+            // Thin pale calcium-sulfate / evaporite mineral veins cutting sedimentary cliff bands (anti-aliased).
+            const veinRes = resolved(1.1).toVar()
+            If(veinRes.greaterThan(0.002).and(camDist.lessThan(220)), () => {
+              const veinWave = sin(stratPhase.mul(2.15).add(fine.mul(0.5))).abs()
+              const veinMask = invHermite(veinWave, 0.015, 1 / 0.065).mul(veinRes).mul(hermite(mid, -0.1, 1 / 0.55))
+              stratCol.assign(mix(stratCol, color(MARS_COLORS.sulfateVein), veinMask.mul(0.52)))
+            })
+            // Fractured charcoal basalt caprock & vertical/diagonal joint cracks.
+            const darkBasalt = mix(color(MARS_COLORS.charcoalBasalt), color(MARS_COLORS.basaltSand), fine.mul(0.3).add(0.45).clamp(0, 1))
+            stratCol.assign(mix(stratCol, darkBasalt, ms.w.mul(0.62)))
+            const fracRes = resolved(1.4).toVar()
+            If(fracRes.greaterThan(0.002).and(camDist.lessThan(140)), () => {
+              const crack = invHermite(mx_noise_float(vec3(p.x.mul(1.25), p.y.mul(0.42), p.z.mul(1.25)).add(37)).abs(), 0.02, 1 / 0.09).mul(fracRes)
+              stratCol.mulAssign(float(1).sub(crack.mul(ms.w.mul(0.45).add(0.15))))
+            })
+            out.assign(mix(out, stratCol, wall.clamp(0, 1)))
+          })
+        })
+      }
       If(shoreWet.greaterThan(0.001), () => {
         out.assign(mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), shoreWet))
       })
@@ -1755,7 +1873,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const alpha = r.mul(r)
     return select(uFarRelief.greaterThan(0.5), alpha.mul(alpha).add(kernel).sqrt().sqrt().min(1), r)
   })()
-  const buildRoughness = (shadedNormal: GroundNode, withGeo = geologyOn, withRouteLook = biomeRouteLook, withGlint = biomeSnow || biomeSparkle) => {
+  const buildRoughness = (shadedNormal: GroundNode, withGeo = geologyOn, withRouteLook = biomeRouteLook, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars) => {
     const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
     const wetted = (r: GroundNode): GroundNode => mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
@@ -1790,7 +1908,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })()
     const shipped = (withGlint ? mix(mix(plain, zoned, uResponse), float(0.1), spark) : mix(plain, zoned, uResponse)).sub(gloss).max(0.08)
     const glintNode = withGlint ? spark : undefined
-    if (!withGeo) return steadyHighlight(wetted(shipped), shadedNormal, glintNode)
+    const applyMarsRoughness = (rNode: GroundNode): GroundNode => {
+      if (!withMars) return rNode
+      return Fn(() => {
+        const r = float(rNode).toVar()
+        If(uMarsRealism.greaterThan(0.5), () => {
+          const ms = marsSignal.toVar()
+          const notRoad = float(1).sub(paved).mul(float(1).sub(snowAmount))
+          // Dusty ochre regolith stays matte (~0.92), basalt sand pockets drop (~0.78),
+          // and exposed wind-scoured basaltic outcrops glint crisply (~0.58).
+          const regolithR = mix(float(MARS_DUST_ROUGHNESS), float(MARS_SAND_ROUGHNESS), ms.z)
+          const targetR = mix(regolithR, float(MARS_BASALT_ROUGHNESS), ms.w.mul(0.88))
+          const dustBoost = ms.y.max(0).mul(0.04)
+          r.assign(mix(r, targetR.add(dustBoost).clamp(MARS_ROUGHNESS_MIN, MARS_ROUGHNESS_MAX), notRoad))
+        })
+        return r
+      })()
+    }
+    if (!withGeo) return steadyHighlight(wetted(applyMarsRoughness(shipped)), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
     const withGeology = Fn(() => {
       const out = float(shipped).toVar()
@@ -1812,10 +1947,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(wetted(withGeology), shadedNormal, glintNode)
+    return steadyHighlight(wetted(applyMarsRoughness(withGeology)), shadedNormal, glintNode)
   }
 
-  const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle) => Fn(() => {
+  const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars) => Fn(() => {
     const dist = camDist.toVar()
     const height = float(0).toVar()
     If(dist.lessThan(220), () => {
@@ -1900,6 +2035,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const crags = midN.mul(CRAG_HEIGHT).add(bigN.mul(BUTTRESS_HEIGHT)).mul(resolved(CRAG_FREQUENCY))
       height.addAssign(strata.add(crags).mul(cliffAmount).mul(float(1).sub(paved)).mul(share).mul(MACRO_GAIN))
     })
+    if (withMars) {
+      If(uMarsRealism.greaterThan(0.5), () => {
+        const ms = marsSignal.toVar()
+        // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
+        height.addAssign(ms.x.mul(2.1))
+        // Crisp vertical/diagonal basalt fracture seams on steep Martian crater walls and canyon scarps.
+        If(ms.w.greaterThan(0.02).and(dist.lessThan(140)), () => {
+          const fracRes = resolved(1.4).mul(invHermite(dist, 45, 1 / 95)).toVar()
+          If(fracRes.greaterThan(0.002), () => {
+            const frac = mx_noise_float(vec3(p.x.mul(1.25), p.y.mul(0.42), p.z.mul(1.25)).add(37)).abs()
+            const seamGroove = invHermite(frac, 0.02, 1 / 0.1).mul(fracRes).mul(ms.w)
+            height.subAssign(seamGroove.mul(0.18))
+          })
+        })
+      })
+    }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
     // nose is real metres of relief. When compiled out (Mobile Minimal..Medium), skip geologyLedge & its derivatives.
     const dH = (withGeo
@@ -1953,7 +2104,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const surfaceKey = () =>
     (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks ? 4 : 0)
     | (biomeSnow ? 8 : 0) | (biomeLava ? 16 : 0) | (biomeSeam ? 32 : 0) | (biomeAlpine ? 64 : 0)
-    | (biomeRouteLook ? 128 : 0) | (biomeSparkle ? 256 : 0)
+    | (biomeRouteLook ? 128 : 0) | (biomeSparkle ? 256 : 0) | (biomeMars ? 512 : 0)
   const snapshot = () => ({ base, colorNode: material.colorNode, normalNode: material.normalNode, roughnessNode: material.roughnessNode, emissiveNode: material.emissiveNode })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
   const rebuild = () => {
@@ -1968,19 +2119,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.emissiveNode = saved.emissiveNode
     } else {
       base = ground(p, surfaceNormal.y, volcanic)
-      material.colorNode = buildColour(geologyOn)
-      shadedNormal = buildNormal(rich, geologyOn)
+      material.colorNode = buildColour(geologyOn, biomeSnow, biomeAlpine, biomeRouteLook, biomeMars)
+      shadedNormal = buildNormal(rich, geologyOn, biomeRouteLook, biomeSparkle, biomeSnow || biomeSparkle, biomeMars)
       material.normalNode = shadedNormal
-      material.roughnessNode = buildRoughness(shadedNormal, geologyOn)
+      material.roughnessNode = buildRoughness(shadedNormal, geologyOn, biomeRouteLook, biomeSnow || biomeSparkle, biomeMars)
       applyBank()
       surfaces.set(key, snapshot())
     }
     material.needsUpdate = true
   }
+  const syncMarsRealism = () => {
+    uMarsRealism.value = marsRealismActive(currentLook, terrainMarsRealism.value) ? 1 : 0
+  }
   const stopMaterialSettings = params.onChange((id) => {
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (id === terrainMacroNormalsAA.def.id) { uFarRelief.value = terrainMacroNormalsAA.value > 0 ? 1 : 0; return }
+    if (id === terrainMarsRealism.def.id) { syncMarsRealism(); return }
     if (id === terrainCliffGeology.def.id || id === terrainCliffGeologyDetail.def.id) {
       const next = geologyTier(terrainCliffGeology.value, terrainCliffGeologyDetail.value)
       uGeology.value = next
@@ -2038,6 +2193,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     [0.12, 0.4, 0.06, 0.55],  // 6 Badlands: compacted red-clay aggregate
     [0.35, 0.6, 0.08, 0.85],  // 7 Moon: pressed regolith rover treads
     [0.05, 0.3, -0.2, 0.6],   // 8 Swamp: damp dark compacted mud tracks
+    [0.10, 0.45, 0.08, 0.78], // 9 Mars: compacted iron-oxide regolith rover tracks
   ]
 
   let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
@@ -2049,6 +2205,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       summit.value = Math.max(20, height)
     },
     setLook(look, lavaSea, lavaLake, snowHeight) {
+      currentLook = look
+      syncMarsRealism()
       const c = paletteFor(look)
       for (const k in pal) pal[k as keyof typeof pal].value.setHex(c[k as keyof typeof pal])
       snowColour.value.setHex(c.snow)
@@ -2077,13 +2235,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextAlpine = look === LOOK_ALPINE
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0
-      if (nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow || nextAlpine !== biomeAlpine || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle) {
+      const nextMars = Math.round(look) === LOOK_MARS
+      if (nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow || nextAlpine !== biomeAlpine || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle || nextMars !== biomeMars) {
         biomeLava = nextLava
         biomeSeam = nextSeam
         biomeSnow = nextSnow
         biomeAlpine = nextAlpine
         biomeRouteLook = nextRouteLook
         biomeSparkle = nextSparkle
+        biomeMars = nextMars
         applyLightingModel()
         rebuild()
       }
