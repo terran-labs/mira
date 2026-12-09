@@ -1145,11 +1145,11 @@ export class AlienSkyMesh extends Mesh {
 
         If(optics.y.greaterThan(0).and(openSky), () => {
           const diffuse = graded.add(night).toVar()
-          night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y).sub(diffuse))
+          night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y, skyY).sub(diffuse))
         })
         texColor.assign(graded.add(sundiscColor).add(night))
         If(optics.z.greaterThan(0).and(openSky), () => {
-          texColor.addAssign(iceHaloNode(direction, sunDir, opticalAir, optics.z).mul(Fex))
+          texColor.addAssign(iceHaloNode(direction, sunDir, opticalAir, optics.z, skyY).mul(Fex))
         })
 
         // The planet itself, behind the terrain: what the sky's reflection and any gap see.
@@ -1499,17 +1499,17 @@ export class AlienSkyMesh extends Mesh {
           })
         }
 
-        // The horizon's haze band, after the clouds so a cloud low on the horizon fades too.
-        // Skip skyHazeDepth/directional colour completely on orbital rays through space (air == 0).
+        // The horizon's haze band, anchored to the curved planet's dipped horizon skyY (#496) so
+        // no horizontal dir.y = 0 shelf floats across the open sky at altitude.
         const haze = this.haze as Record<string, N>
-        If(haze.strength.greaterThan(0.0).and(direction.y.lessThan(SKY_HAZE_TOP)).and(terminatorOn.not().or(air.greaterThan(1e-6))), () => {
-          const tau = skyHazeDepth(direction, haze as never).toVar()
+        If(haze.strength.greaterThan(0.0).and(skyY.lessThan(SKY_HAZE_TOP)).and(terminatorOn.not().or(air.greaterThan(1e-6))), () => {
+          const tau = skyHazeDepth(direction, haze as never, skyY).toVar()
           If(tau.greaterThan(1e-5), () => {
-            const colour = hazeTinted(hazeDirectionalColour(direction, haze as never), haze.tint, haze.tintAmount, haze.tintNorm)
+            const colour = hazeTinted(hazeDirectionalColour(direction, haze as never, skyY), haze.tint, haze.tintAmount, haze.tintNorm)
             // Faded out before the test's edge, so no line is drawn across the sky there.
             const fade = float(1.0).toVar()
-            If(direction.y.greaterThan(SKY_HAZE_TOP * 0.35), () => {
-              fade.assign(invHermite(direction.y, SKY_HAZE_TOP * 0.35, 1 / (SKY_HAZE_TOP * 0.65)))
+            If(skyY.greaterThan(SKY_HAZE_TOP * 0.35), () => {
+              fade.assign(invHermite(skyY, SKY_HAZE_TOP * 0.35, 1 / (SKY_HAZE_TOP * 0.65)))
             })
             // The band is haze in the planet's air. A ray that crosses none of that air has none of it:
             // from high up it stood across black space at the level of the eye and swallowed the sun

@@ -239,7 +239,8 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
         for (let i = 0; i < neighbours.length; i++) {
           const { tap, cloud } = neighbours[i], td = tds[i]
           const weight = float(0).toVar()
-          If(sky0.and(td.greaterThanEqual(0.99995)), () => { weight.assign(1) }).Else(() => {
+          const tapSky = td.greaterThanEqual(0.99995).toVar()
+          If(sky0.and(tapSky), () => { weight.assign(1) }).ElseIf(sky0.not().and(tapSky.not()), () => {
             const tapDistance = getViewPosition(tap, td, projInv).length()
             weight.assign(invHermite(abs(tapDistance.sub(distance)).mul(invDistance), 0.3, 2.5))
           })
@@ -366,7 +367,9 @@ export function cloudVolumeStrata(
     const cloudCap = Math.min(1, postCloudVal)
     s.planetCover = clouds.coverage
     s.cover = Math.min(1, clouds.coverage * s.strata.cumulus)
-    s.density = clouds.density * clouds.atmosphere * postCloudVal
+    // Cap atmosphere on low-deck density (matching midAmount/cirrusAmount) so dense-atmosphere worlds
+    // like Mire (1.65) do not render solid opaque putty over dark terrain (#509).
+    s.density = clouds.density * atmoCap * postCloudVal
     s.threshold = 0.85 - s.cover * 0.65
     s.frequency = s.cells * s.invTileSize
     s.speed = clouds.speed

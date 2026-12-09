@@ -32,8 +32,9 @@ const headlightWaterAttenFn = Fn(([lc, lightVec, range, worldY, camWater, ext]: 
       const extraPath = d.mul(float(1).sub(range.x.reciprocal())).mul(far)
       transmission.assign(exp(extraPath.mul(ext).mul(camWater).min(3)))
     })
-    const below = smoothstep(0, 0.5, range.y.sub(worldY))
-    const depthMix = smoothstep(1, 1.25, range.x)
+    // Clip submerged spotlights cleanly at the water surface even at shallow submergence (#508).
+    const below = smoothstep(-0.05, 0.25, range.y.sub(worldY))
+    const depthMix = smoothstep(1, 1.04, range.x)
     out.mulAssign(throwGain.mul(transmission).mul(mix(float(1), below, depthMix)))
   })
   return out

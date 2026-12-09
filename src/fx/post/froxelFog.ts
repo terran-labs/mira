@@ -42,7 +42,7 @@ import { hazeNow } from '../../world/weather/fog'
 import { atmosphereValue } from '../../world/weather/params'
 import type { FogBanksInput } from '../../world/weather/fog'
 import { fogValleyFalloff } from '../../../shared/previewParams'
-import { FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_NEAR, LAMP_ROOT, LAMP_SPREAD_KEEP, type FroxelGrid } from './froxelGrid'
+import { FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_NEAR, FROXEL_NO_WATER_CEIL, LAMP_ROOT, LAMP_SPREAD_KEEP, type FroxelGrid } from './froxelGrid'
 import { froxelLampsNow } from './froxelLamps'
 import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
 export type { FroxelSunInputs } from './froxelSun'
@@ -171,26 +171,30 @@ export class FroxelFogNode extends Node {
         // Its place in the flat world the lamps, the fog map and the heights are in: off the drawn
         // sphere under the camera (curve.ts), as the march does (volumetricFog.ts).
         const origin = u.camPos
-        const world = vec3(origin.add(direction.mul(distance))).toVar()
-        If(u.curve.x.greaterThan(0), () => {
-          const horizSq = dot(direction.xz, direction.xz).max(1e-10).toVar()
-          const invHoriz = inverseSqrt(horizSq).toVar()
-          const across = horizSq.mul(invHoriz).mul(distance).toVar()
-          const radialY = origin.y.add(u.curve.y).add(direction.y.mul(distance)).toVar()
-          const lenSq = across.mul(across).add(radialY.mul(radialY)).max(1e-8).toVar()
-          const invLen = inverseSqrt(lenSq).toVar()
-          // Exact 4-term asin(s) polynomial for near froxels (s^2 < 0.0625, ~75% of slices, < 0.04 mm error at 195 m)
-          // avoids acos() on the vast majority of froxel cells.
-          const s = across.mul(invLen).toVar()
-          const s2 = s.mul(s).toVar()
-          const arc = float(0).toVar()
-          If(s2.lessThan(0.0625), () => {
-            arc.assign(s.mul(float(1).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(5 / 112))))))).mul(u.curve.y))
-          }).Else(() => {
-            arc.assign(acos(radialY.mul(invLen).clamp(-1, 1)).mul(u.curve.y))
+        const unbendAt = (dist: N) => {
+          const outPos = vec3(origin.add(direction.mul(dist))).toVar()
+          If(u.curve.x.greaterThan(0), () => {
+            const horizSq = dot(direction.xz, direction.xz).max(1e-10).toVar()
+            const invHoriz = inverseSqrt(horizSq).toVar()
+            const across = horizSq.mul(invHoriz).mul(dist).toVar()
+            const radialY = origin.y.add(u.curve.y).add(direction.y.mul(dist)).toVar()
+            const lenSq = across.mul(across).add(radialY.mul(radialY)).max(1e-8).toVar()
+            const invLen = inverseSqrt(lenSq).toVar()
+            // Exact 4-term asin(s) polynomial for near froxels (s^2 < 0.0625, ~75% of slices, < 0.04 mm error at 195 m)
+            // avoids acos() on the vast majority of froxel cells.
+            const s = across.mul(invLen).toVar()
+            const s2 = s.mul(s).toVar()
+            const arc = float(0).toVar()
+            If(s2.lessThan(0.0625), () => {
+              arc.assign(s.mul(float(1).add(s2.mul(float(1 / 6).add(s2.mul(float(3 / 40).add(s2.mul(5 / 112))))))).mul(u.curve.y))
+            }).Else(() => {
+              arc.assign(acos(radialY.mul(invLen).clamp(-1, 1)).mul(u.curve.y))
+            })
+            outPos.assign((vec3 as N)(origin.x.add(direction.x.mul(invHoriz).mul(arc)), lenSq.mul(invLen).sub(u.curve.y), origin.z.add(direction.z.mul(invHoriz).mul(arc))))
           })
-          world.assign(vec3(origin.x.add(direction.x.mul(invHoriz).mul(arc)), lenSq.mul(invLen).sub(u.curve.y), origin.z.add(direction.z.mul(invHoriz).mul(arc))))
-        })
+          return outPos
+        }
+        const world = unbendAt(distance).toVar()
         // The mist here: the height haze and, where one lies, the fog bank (as the march reads them).
         const above = max(world.y.sub(u.haze.z), 0).toVar()
         const sigma = float(0).toVar()
@@ -218,13 +222,15 @@ export class FroxelFogNode extends Node {
           extra = this.mistAt(direction.y, centre).toVar()
           lampDensity = sigma.add(extra).toVar()
         }
-        // The lamps' light scattered toward the eye. Skip the entire lamp loop on slices beyond maxLampDist (u.curve.z).
+        // Analytic headlight cones evaluated at the unjittered slab centre so Halton depth jitter
+        // never hops across a stationary/slow cone wall and trips history discard into strobing (#508).
         const light = vec3(0).toVar()
-        If(u.lampCount.greaterThan(0.5).and(distance.lessThan(u.curve.z)).and(lampDensity.greaterThan(1e-7)), () => {
+        If(u.lampCount.greaterThan(0.5).and(centre.lessThan(u.curve.z)).and(lampDensity.greaterThan(1e-7)), () => {
+          const lampWorld = unbendAt(centre).toVar()
           Loop(FROXEL_LAMPS, ({ i }: { i: N }) => {
             If(float(i).greaterThanEqual(u.lampCount), () => { Break() })
-            const place = this.lampPlaceU.element(i), aim = this.lampAimU.element(i)
-            const rel = world.sub(place.xyz).toVar()
+            const place = this.lampPlaceU.element(i), aim = this.lampAimU.element(i), lampCol = this.lampLightU.element(i)
+            const rel = lampWorld.sub(place.xyz).toVar()
             const along = dot(rel, aim.xyz).toVar()
             If(along.greaterThan(0).and(along.lessThan(place.w)), () => {
               const offSq = max(dot(rel, rel).sub(along.mul(along)), 0).toVar()
@@ -232,13 +238,17 @@ export class FroxelFogNode extends Node {
               const invR2 = float(1).div(radius.mul(radius)).toVar()
               const across = float(1).sub(min(offSq.mul(invR2), 1)).toVar()
               If(across.greaterThan(0), () => {
-                const t = float(1).sub(along.div(place.w)).toVar()
-                const spread = min(invR2.mul(LAMP_ROOT * LAMP_ROOT * LAMP_SPREAD_KEEP).add(1 - LAMP_SPREAD_KEEP), 1)
-                // Forward scattering: brightest looking back along the beam toward the lamp.
-                const toEye = direction.negate()
-                const cosine = dot(rel.mul(inverseSqrt(max(dot(rel, rel), 1e-6))), toEye)
-                const phase = float(1).add(u.forward.mul(cosine)).max(0.05)
-                light.addAssign(this.lampLightU.element(i).xyz.mul(across.mul(across).mul(t).mul(t).mul(spread).mul(phase)))
+                // Clip submerged lamps cleanly at their water ceiling (lampCol.w = 1e6 for dry-air lamps, #508).
+                const underCeil = smoothstep(float(0), float(0.35), lampCol.w.sub(lampWorld.y)).toVar()
+                If(underCeil.greaterThan(0.001), () => {
+                  const t = float(1).sub(along.div(place.w)).toVar()
+                  const spread = min(invR2.mul(LAMP_ROOT * LAMP_ROOT * LAMP_SPREAD_KEEP).add(1 - LAMP_SPREAD_KEEP), 1)
+                  // Forward scattering: brightest looking back along the beam toward the lamp.
+                  const toEye = direction.negate()
+                  const cosine = dot(rel.mul(inverseSqrt(max(dot(rel, rel), 1e-6))), toEye)
+                  const phase = float(1).add(u.forward.mul(cosine)).max(0.05)
+                  light.addAssign(lampCol.xyz.mul(across.mul(across).mul(t).mul(t).mul(spread).mul(phase).mul(underCeil)))
+                })
               })
             })
           })
@@ -423,17 +433,14 @@ export class FroxelFogNode extends Node {
     }
     this.lit = lit
     this.active.value = inAir ? 1 : 0
-    if (this.sun && (covered || froxelTurnCut(camera.matrixWorld, this.prevView) || this.u.lampCount.value !== count)) this.valid = false
+    // Only reset whole-volume temporal history on genuine camera cuts (#508); per-cell reprojection
+    // and adaptive change blending handle moving lamps cleanly without suspension-pitch strobing.
+    if (this.sun && (covered || froxelTurnCut(camera.matrixWorld, this.prevView))) this.valid = false
     for (let i = 0; i < FROXEL_LAMPS; i++) {
       const l = lamps[i], on = i < count
-      if (this.sun && on) {
-        const aim = this.lampAim[i], place = this.lampPlace[i]
-        if (aim.x * l.dx + aim.y * l.dy + aim.z * l.dz < 0.998 ||
-          Math.hypot(place.x - l.x, place.y - l.y, place.z - l.z) > LAMP_ROOT) this.valid = false
-      }
       this.lampPlace[i].set(on ? l.x : 0, on ? l.y : 0, on ? l.z : 0, on ? l.reach : 0)
       this.lampAim[i].set(on ? l.dx : 0, on ? l.dy : 0, on ? l.dz : 1, on ? l.slope : 0)
-      this.lampLight[i].set(on ? l.r : 0, on ? l.g : 0, on ? l.b : 0, 0)
+      this.lampLight[i].set(on ? l.r : 0, on ? l.g : 0, on ? l.b : 0, on ? (l.waterY ?? FROXEL_NO_WATER_CEIL) : FROXEL_NO_WATER_CEIL)
     }
     u.lampCount.value = lit ? count : 0
     u.gain.value = gain

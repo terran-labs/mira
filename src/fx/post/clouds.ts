@@ -90,15 +90,17 @@ export function sampleCompositeCloud(
         ]
         for (const [tap, td, wx, wy] of taps) {
           const compatible = float(0).toVar()
-          // Skip getViewPosition mat4*vec4 + length() when both centre and tap lie on open sky.
-          If(sky0.and(td.greaterThanEqual(0.99995)), () => {
+          const tapSky = td.greaterThanEqual(0.99995).toVar()
+          // Never blend open-sky cloud taps onto foreground terrain pixels or vice versa (#509).
+          If(sky0.and(tapSky), () => {
             compatible.assign(1)
-          }).Else(() => {
+          }).ElseIf(sky0.not().and(tapSky.not()), () => {
             const tapDistance = getViewPosition(tap, td, projInv).length()
             const relDiff = abs(tapDistance.sub(distance)).mul(invDistance).toVar()
-            // Skip Hermite on smooth surfaces (relDiff <= 0.05 => 1) and skip volume fetch on depth jumps (relDiff >= 0.2 => 0).
-            If(relDiff.lessThan(0.2), () => {
-              If(relDiff.greaterThan(0.05), () => { compatible.assign(invHermite(relDiff, 0.2, 1 / 0.15)) })
+            // Smooth terrain-to-terrain bilateral window (0.05..0.18) preserves grazing slopes while
+            // rejecting sharp ridge-vs-ridge discontinuities (#509).
+            If(relDiff.lessThan(0.18), () => {
+              If(relDiff.greaterThan(0.05), () => { compatible.assign(invHermite(relDiff, 0.18, 1 / 0.13)) })
                 .Else(() => { compatible.assign(1) })
             })
           })
@@ -108,8 +110,13 @@ export function sampleCompositeCloud(
           })
         }
         // The volume is premultiplied: fade its colour and opacity together so submersion
-        // cannot leave a bright cloud painted over the water fog.
-        out.assign(sum.mul(float(1).div(weights.max(1e-5))).mul(visibility))
+        // cannot leave a bright cloud painted over the water fog. Guard zero-weight edge notches
+        // on sky silhouette pixels while keeping zero bleed on foreground terrain (#509).
+        If(weights.greaterThan(1e-4), () => {
+          out.assign(sum.mul(float(1).div(weights)).mul(visibility))
+        }).ElseIf(sky0, () => {
+          out.assign(quick.mul(visibility))
+        })
       })
     })
     return out

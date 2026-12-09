@@ -7,12 +7,12 @@
  * then, by a uniform, so a beam is never drawn twice and nothing is rebuilt when it changes.
  */
 import { renderGroup, uniform } from 'three/tsl'
-import { FROXEL_LAMPS, type FroxelLamp } from './froxelGrid'
+import { FROXEL_LAMPS, FROXEL_NO_WATER_CEIL, type FroxelLamp } from './froxelGrid'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-const lamps: FroxelLamp[] = Array.from({ length: FROXEL_LAMPS }, () => ({ x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 1, reach: 0, slope: 0, r: 0, g: 0, b: 0 }))
+const lamps: FroxelLamp[] = Array.from({ length: FROXEL_LAMPS }, () => ({ x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 1, reach: 0, slope: 0, r: 0, g: 0, b: 0, waterY: FROXEL_NO_WATER_CEIL }))
 const distance = new Float64Array(FROXEL_LAMPS)
 let count = 0, generation = 0, eyeX = 0, eyeY = 0, eyeZ = 0
 
@@ -23,7 +23,7 @@ export function beginFroxelLamps(x: number, y: number, z: number): void {
 }
 
 /** Add a lamp at (x, y, z) pointing along the unit vector (dx, dy, dz). A dark or broken one is left out. */
-export function addFroxelLamp(x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number, slope: number, r: number, g: number, b: number): void {
+export function addFroxelLamp(x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number, slope: number, r: number, g: number, b: number, waterY = FROXEL_NO_WATER_CEIL): void {
   if (!(reach > 0) || !(r + g + b > 0) || !Number.isFinite(x + y + z + dx + dy + dz + reach + slope + r + g + b)) return
   const d = (x - eyeX) * (x - eyeX) + (y - eyeY) * (y - eyeY) + (z - eyeZ) * (z - eyeZ)
   let at = count
@@ -36,6 +36,7 @@ export function addFroxelLamp(x: number, y: number, z: number, dx: number, dy: n
   const lamp = lamps[at]
   lamp.x = x; lamp.y = y; lamp.z = z; lamp.dx = dx; lamp.dy = dy; lamp.dz = dz
   lamp.reach = reach; lamp.slope = Math.max(0, slope); lamp.r = r; lamp.g = g; lamp.b = b
+  lamp.waterY = Number.isFinite(waterY) ? waterY : FROXEL_NO_WATER_CEIL
   distance[at] = d
 }
 
