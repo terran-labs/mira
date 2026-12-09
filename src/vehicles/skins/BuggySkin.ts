@@ -8,6 +8,8 @@ export interface BuggySkin {
   /** True when the model's own faces are the lamps, so the effects lane skips its lamp blobs. */
   readonly ownLamps?: boolean
   setWheel(index: number, localPosition: THREE.Vector3, steerAngle: number, spinAngle: number): void
+  /** Articulated track-pod pitch angle (radians about local +X) following the slope under wheel `index`. */
+  setPodRock?(index: number, pitchAngle: number): void
   /**
    * Tyre size (buggy.tyreSize): every wheel's radius and width as multiples of the standard
    * wheel's, applied from the next setWheel. Optional: skins without it keep standard wheels.
@@ -18,6 +20,9 @@ export interface BuggySkin {
   /** Expose real wing draws under cover without changing the live wing pose. */
   readonly coveredWingMeshes?: readonly THREE.Mesh[]
   drawCoveredWings?(draw: () => void): void
+  /** Expose configurable sub-parts (knobby tyres, track pods, cold-gas plumes) under cover. */
+  readonly coveredExtraMeshes?: readonly THREE.Mesh[]
+  drawCoveredParts?(draw: () => void): void
   /** Caller advances openAmount by dt * 2 for the original half-second transition. */
   setWings(openAmount: number, steer: number, pitch: number): void
   /** Actual visible wing tip in skin-local coordinates; false before load or when folded. */

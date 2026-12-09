@@ -25,6 +25,11 @@ export const bubbleBatchCapacity = capacities[2]
 /** Small bubbles rise slower: roughly terminal velocity for millimetre to centimetre bubbles. */
 export const bubbleRiseSpeed = (radius:number) => .18+Math.min(.5,radius*9)
 
+/** The bubbles in the world now, for whatever breathes in it. */
+let live: UnderwaterBubbles | null = null
+/** A driver breathing out under water at a point: `count` small bubbles, if any water effects are running. */
+export function exhaleBubbles(x:number,y:number,z:number,count:number):void { live?.breath(x,y,z,count) }
+
 /** Bounded CPU lifecycle; water queries pop each bubble at the actual moving surface. */
 export class BubbleField {
   readonly particles:Bubble[]=[]
@@ -170,6 +175,7 @@ export class UnderwaterBubbles {
   private warmed = false
   constructor(private scene:T.Scene,private terrain:Water & Pick<Terrain,"onRegenerate"|"thermalVentSites"|"size"|"wrapSize">,private camera:T.Camera){
     this.unsubscribe=terrain.onRegenerate?.(()=>this.clear())
+    live=this
     const plane=new T.PlaneGeometry(1,1),g=new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry);plane.dispose()
     this.posAttr=new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.StreamDrawUsage)
     this.lookAttr=new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.StreamDrawUsage)
@@ -242,6 +248,11 @@ export class UnderwaterBubbles {
   }
   clear(){this.field.clear();this.mesh.geometry.instanceCount=0;if(this.warmed)this.mesh.visible=false}
   /** Trail from a submerged vehicle: denser the faster it moves. */
+  /** A breath let out at a point: a few bubbles in a tight cluster, only near enough to the eye to be seen. */
+  breath(x:number,y:number,z:number,count:number){
+    const e=this.camera.position,dx=x-e.x,dy=y-e.y,dz=z-e.z
+    if(count>0&&dx*dx+dy*dy+dz*dz<196)this.field.emit(x,y,z,count,.07,this.terrain,bubbleCapacity(graphicsLevel.value))
+  }
   trail(x:number,y:number,z:number,speed:number,dt:number){
     const capacity=bubbleCapacity(graphicsLevel.value)
     const rate=Math.min(1,speed*.125)*capacity*.9
@@ -322,5 +333,5 @@ export class UnderwaterBubbles {
     pos.clearUpdateRanges();pos.addUpdateRange(0,n*3);pos.needsUpdate=true
     look.clearUpdateRanges();look.addUpdateRange(0,n*3);look.needsUpdate=true
   }
-  dispose(){unregisterAcrossWater(this.mesh);this.unsubscribe?.();this.clear();this.scene.remove(this.mesh);this.mesh.geometry.dispose();this.mesh.material.dispose()}
+  dispose(){if(live===this)live=null;unregisterAcrossWater(this.mesh);this.unsubscribe?.();this.clear();this.scene.remove(this.mesh);this.mesh.geometry.dispose();this.mesh.material.dispose()}
 }

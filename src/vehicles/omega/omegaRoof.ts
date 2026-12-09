@@ -1,0 +1,105 @@
+/**
+ * The Omega's sky roof (issue 451): four framed panels of tinted glass over the cabin, front
+ * left, front right, rear left and rear right, that come off. `setRoofOpen(0)` is a closed SUV;
+ * `setRoofOpen(1)` has all four lifted off their rails and stowed, the cabin open to the sky.
+ *
+ * Each panel is one piece and one draw: a pane of tinted glass with its own dark border and latch,
+ * all in the one glass material. The rails it sits in are the body's.
+ */
+import * as T from 'three/webgpu'
+import { Batch, craftMaterial, disposeCraft } from './craftKit'
+
+export type RoofPanelId = 'front-left' | 'front-right' | 'rear-left' | 'rear-right'
+export const ROOF_PANELS: readonly RoofPanelId[] = ['front-left', 'front-right', 'rear-left', 'rear-right']
+
+export interface RoofOpening {
+  /** The opening's middle in the vehicle's frame, and its half width (x) and half length (z), metres. */
+  centre: readonly [number, number, number]
+  halfWidth: number
+  halfLength: number
+  /** Where the panels are stowed: the middle of the cargo floor. */
+  stow: readonly [number, number, number]
+}
+
+const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * (3 - 2 * u) }
+
+/** A panel's place for an opening amount: offset from closed, its tilt, and how much of it is left to see (0 stowed away). */
+export function roofPanelPose(index: number, open: number, opening: RoofOpening, out = { x: 0, y: 0, z: 0, tilt: 0, roll: 0, shown: 1 }): typeof out {
+  const t = Math.max(0, Math.min(1, Number.isFinite(open) ? open : 0))
+  // The panels leave one after another: front left first, rear right last.
+  const own = Math.max(0, Math.min(1, t * 1.45 - index * 0.15))
+  const lift = smooth(own / 0.45), carry = smooth((own - 0.35) / 0.65)
+  const left = index % 2 === 0, front = index < 2
+  const homeX = (left ? -1 : 1) * opening.halfWidth * 0.5, homeZ = (front ? -1 : 1) * opening.halfLength * 0.5
+  // Up off the rails and out to its own side, then back and down onto the stack in the cargo bay.
+  out.x = (left ? -1 : 1) * 0.22 * lift * (1 - carry) + (opening.stow[0] - opening.centre[0] - homeX) * carry + 0
+  out.y = 0.34 * lift * (1 - carry) + (opening.stow[1] + index * 0.045 - opening.centre[1]) * carry
+  out.z = (opening.stow[2] - opening.centre[2] - homeZ) * carry
+  // (+ 0: a product with a closed roof's 0 can be -0.)
+  out.tilt = (front ? -1 : 1) * 0.16 * lift * (1 - carry) + 0
+  out.roll = (left ? 1 : -1) * 0.2 * lift * (1 - carry) + 0
+  out.shown = own >= 1 ? 0 : 1
+  return out
+}
+
+export class OmegaRoof {
+  readonly object = new T.Group()
+  readonly panels: readonly T.Group[]
+  private amount = 0
+  private readonly pose = { x: 0, y: 0, z: 0, tilt: 0, roll: 0, shown: 1 }
+
+  constructor(private readonly opening: RoofOpening) {
+    this.object.name = 'omega-roof'
+    // Dark automotive glass, not the canopy's honeycomb (see omegaBody.ts).
+    const pane = craftMaterial('trim', 0x030508, { roughness: 0.04, metalness: 0.16, opacity: 0.86, doubleSided: true }); pane.name = 'roof-glass'
+    pane.depthWrite = false; pane.userData.glass = true
+    const frame = pane
+    const w = opening.halfWidth - 0.02, l = opening.halfLength - 0.02, rail = 0.04
+    const panels: T.Group[] = []
+    for (const [index, id] of ROOF_PANELS.entries()) {
+      const group = new T.Group()
+      group.name = `omega-roof:${id}`
+      const b = new Batch()
+      // A frame of four rails, and the pane inside it, a little lower than the frame's top.
+      b.box(frame, [w, 0.035, rail], [0, 0, -l / 2 + rail / 2]); b.box(frame, [w, 0.035, rail], [0, 0, l / 2 - rail / 2])
+      b.box(frame, [rail, 0.035, l - rail * 2], [-w / 2 + rail / 2, 0, 0]); b.box(frame, [rail, 0.035, l - rail * 2], [w / 2 - rail / 2, 0, 0])
+      b.box(pane, [w - rail * 2, 0.012, l - rail * 2], [0, -0.004, 0])
+      // A recessed latch at the outer edge, so each panel reads as a thing that comes off.
+      b.box(frame, [0.09, 0.02, 0.03], [(index % 2 === 0 ? -1 : 1) * (w / 2 - rail - 0.06), 0.012, 0])
+      b.build(group, group.name)
+      group.userData.panel = id
+      this.object.add(group)
+      panels.push(group)
+    }
+    this.panels = panels
+    this.setRoofOpen(0)
+  }
+
+  /** 0 closed, 1 fully open. Anything between is the panels on their way. */
+  setRoofOpen(open: number): void {
+    this.amount = Math.max(0, Math.min(1, Number.isFinite(open) ? open : 0))
+    const o = this.opening
+    for (const [index, panel] of this.panels.entries()) {
+      const pose = roofPanelPose(index, this.amount, o, this.pose)
+      const homeX = (index % 2 === 0 ? -1 : 1) * o.halfWidth * 0.5, homeZ = (index < 2 ? -1 : 1) * o.halfLength * 0.5
+      panel.position.set(o.centre[0] + homeX + pose.x, o.centre[1] + pose.y, o.centre[2] + homeZ + pose.z)
+      panel.rotation.set(pose.tilt, 0, pose.roll)
+      panel.visible = pose.shown > 0
+    }
+  }
+
+  get open(): number { return this.amount }
+
+  /**
+   * Show every panel in its closed place, whatever the roof is set to, so a covered warm-up draws
+   * (and so compiles) all of them. Returns a function that puts the roof back as it was.
+   */
+  exposeAllForWarm(): () => void {
+    const was = this.amount
+    this.setRoofOpen(0)
+    for (const panel of this.panels) panel.visible = true
+    return () => this.setRoofOpen(was)
+  }
+
+  dispose(): { geometries: number; materials: number } { return disposeCraft(this.object) }
+}

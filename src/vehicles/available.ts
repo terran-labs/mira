@@ -1,3 +1,6 @@
+import { newTrucks } from '../../shared/previewParams'
+import { creatorKey } from '../core/creatorKey'
+
 /**
  * The one switch for vehicles that are built but not offered. The owner hid the tank on
  * 16 November 2026: "It's just not good enough to be playable." Set TANK_AVAILABLE to true
@@ -10,7 +13,45 @@
  */
 export const TANK_AVAILABLE = false
 
-/** Whether a vehicle kind may be offered to or built for a player in this build. */
+/** Fired on window when session role changes vehicle picker eligibility. */
+export const VEHICLE_ACCESS_EVENT = 'mira:vehicle-access'
+
+/**
+ * Room-verified admin role for the current multiplayer session:
+ *   true  = room confirmed role === 'creator'
+ *   false = connected to a room without creator role
+ *   null  = offline / not yet welcomed in a room (falls back to local key presence)
+ */
+let roomCreatorRole: boolean | null = null
+
+export function setCreatorSession(isCreator: boolean | null): void {
+  if (roomCreatorRole === isCreator) return
+  roomCreatorRole = isCreator
+  try { globalThis.dispatchEvent?.(new Event(VEHICLE_ACCESS_EVENT)) } catch { /* no window */ }
+}
+
+/** Whether the local player currently has admin access to early-access trucks in the switcher. */
+export function hasCreatorTruckAccess(): boolean {
+  if (roomCreatorRole !== null) return roomCreatorRole
+  return creatorKey() !== null
+}
+
+/**
+ * Whether a vehicle kind may be built or rendered in this build (including remote players in a
+ * shared room). Read live from vehicles.newTrucks: on in beta, off in production.
+ */
 export function isVehicleAvailable(kind: string): boolean {
+  if (kind === 'cyber' || kind === 'omega') return newTrucks.value > 0
   return kind !== 'tank' || TANK_AVAILABLE
+}
+
+/**
+ * Whether the local player may pick this vehicle from the Vehicle Switcher or Game card.
+ * Cyber (#450) and Omega (#451) are restricted to authenticated admins while their bodies are
+ * being rebuilt, while regular players still see Buggy, Hovercraft and Jet (and still render
+ * an admin's remote truck in multiplayer rooms).
+ */
+export function isVehicleSelectable(kind: string): boolean {
+  if (kind === 'cyber' || kind === 'omega') return isVehicleAvailable(kind) && hasCreatorTruckAccess()
+  return isVehicleAvailable(kind)
 }

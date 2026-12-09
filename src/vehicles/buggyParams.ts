@@ -231,6 +231,24 @@ export const buggyHandbrakeStop = defineParam({
   default: 4, min: 0, max: 15, step: 0.5,
 })
 /**
+ * Precision creep speed (m/s) when both brake and throttle are held below buggy.handbrakeStop.
+ * Instead of locking all four wheels into a dead stop, the buggy crawls smoothly in the
+ * commanded direction with tightened steering for docks, ramps and narrow gaps. 0 restores
+ * the full four-wheel brake whenever Shift is held below buggy.handbrakeStop.
+ */
+export const buggyCreepSpeed = defineParam<number>({
+  id: 'buggy.creepSpeed', label: 'Creep speed with brake + throttle (m/s)', group: 'Buggy', scope: 'world',
+  default: 3, min: 0, max: 10, step: 0.25,
+})
+/**
+ * Steering multiplier applied during brake+throttle precision creep, tightening the turn radius
+ * for low-speed maneuvering (capped per axle so wheels stay well clear of 90-degree lock).
+ */
+export const buggyCreepSteerScale = defineParam<number>({
+  id: 'buggy.creepSteerScale', label: 'Creep turn-radius tighten', group: 'Buggy', scope: 'world',
+  default: 1.55, min: 1, max: 2, step: 0.05,
+})
+/**
  * Next-gen rear steering at speed, as a fraction of the Mira rear angle. Mira steers the
  * rear wheels against the fronts at every speed (1), which tightens slow turns but makes the
  * tail step out at speed. 0 holds the rear wheels straight by the grip fade speed; negative

@@ -75,6 +75,12 @@ export const hoverTopSpeedParam = defineParam({id:'hover.topSpeed',label:'Top sp
 export const hoverCoastDrag = defineParam({id:'hover.coastDrag',label:'Coast drag (g)',group:'Hovercraft',scope:'world',default:.15,min:0,max:1.5,step:.05})
 /** Reverse thrust on brakes, newtons, at the duct; it fades out below 2 m/s, so Shift braking never drives backward. */
 export const hoverBrakeForce = defineParam({id:'hover.brakeForce',label:'Brake reverse thrust (N)',group:'Hovercraft',scope:'world',default:72,min:10,max:800,step:2})
+/**
+ * Precision creep speed (m/s) when both brake and throttle are held at slow speed or standstill
+ * (issue 463), keeping tightened yaw turn authority for docks and ramps. 0 disables creep.
+ */
+export const hoverCreepSpeed = defineParam<number>({ id: 'hover.creepSpeed', label: 'Creep speed with brake + throttle (m/s)', group: 'Hovercraft', scope: 'world', default: 3, min: 0, max: 10, step: 0.25 })
+const HOVER_CREEP_THRESHOLD = 4
 /** Top speed in slow-speed precision reverse (holding S without brakes), m/s. */
 export const hoverReverseSpeed = defineParam({ id: 'hover.reverseSpeed', label: 'Reverse top speed (m/s)', group: 'Hovercraft', scope: 'world', default: 12, min: 2, max: 40, step: 1 })
 /** Precision reverse thrust (newtons) applied along the local surface tangent while reversing. */
@@ -233,6 +239,8 @@ export class Hovercraft extends Vehicle {
   private cliffFlight = false
   private airTime = 0
   private lastRevEngage = 0
+  private creep = false
+  get creeping(): boolean { return this.creep }
   private landingFlare = 0
   private lastRemoteSpecial = false
   private hitStructure = false
@@ -524,6 +532,7 @@ export class Hovercraft extends Vehicle {
         if (reachesDryCushion || pos.y <= lavaSurface + .25) this.wingsOpen = false
       }
       if (this.wingsOpen) {
+        this.creep = false
         const water = wasSub ? surface : waterSurface(this.terrain, pos.x, pos.z)
         this.subPhysics.apply(b, this.input, water - pos.y, g, mass, this.inertia, forward, right, up, v, w)
         forces.fill(0)
@@ -674,6 +683,11 @@ export class Hovercraft extends Vehicle {
         }else alignAngle=0
       }
     }
+    const speedSq=v.x*v.x+v.y*v.y+v.z*v.z
+    const speed=speedSq>0?Math.sqrt(speedSq):0
+    const creepGate = this.creep ? Math.max(HOVER_CREEP_THRESHOLD, hoverCreepSpeed.value + 1) : HOVER_CREEP_THRESHOLD
+    const creeping = this.input.brakes && hoverCreepSpeed.value > 0 && !this.botDriven && !this.object.userData.autopilot && Math.abs(this.input.y) > 0.05 && speedSq <= creepGate * creepGate
+    this.creep = creeping
     // Sideways grip: the field holds the hull against sliding sideways, up to a share of what the
     // pads push. It acts at the centre of mass: shared out by load it put most of it on the
     // front pads (thrust lowers the nose), and at 87 m/s that turned the craft into a spin.
@@ -681,7 +695,7 @@ export class Hovercraft extends Vehicle {
     if(total>0&&hoverGrip.value>0){
       const grip=THREE.MathUtils.clamp(-slip*mass*hoverGrip.value,-hoverGripLimit.value*total,hoverGripLimit.value*total)
       let brakeSteer=0
-      if(this.input.brakes){
+      if(this.input.brakes && !creeping){
         const ax=Math.abs(this.input.x)
         if(ax>=1)brakeSteer=1
         else if(ax>.05){const u=(ax-.05)*(1/.95);brakeSteer=u*u*(3-2*u)}
@@ -693,8 +707,6 @@ export class Hovercraft extends Vehicle {
     // mass and behind it by the fin arm, so it turns the nose into the airflow like a dart's fins
     // (higher, it trims the nose well above its path and flips it backward off a cliff).
     // Full thrust balances it at the top speed.
-    const speedSq=v.x*v.x+v.y*v.y+v.z*v.z
-    const speed=speedSq>0?Math.sqrt(speedSq):0
     // Stay stable over short crests. Clearance opens up stunt authority over a cliff.
     let freeAir = 0
     if (stunt && alt > 3 && levelEngage < 1) {
@@ -714,7 +726,7 @@ export class Hovercraft extends Vehicle {
     }
     // Gentle horizontal eddy/skirt drag when coasting off-throttle with active pad cushion.
     const throttle=THREE.MathUtils.clamp(this.input.y,0,1)
-    const drive=Math.max(throttle,revEngage)
+    const drive=creeping?1:Math.max(throttle,revEngage)
     if(total>0&&drive<1){
       const hsSq=v.x*v.x+v.z*v.z
       if(hsSq>1e-8){
@@ -728,7 +740,13 @@ export class Hovercraft extends Vehicle {
     const frontSupport=THREE.MathUtils.clamp((forces[0]+forces[1])/padDenom,0,1)
     const rearSupport=THREE.MathUtils.clamp((forces[2]+forces[3])/padDenom,0,1)
     let ductForce=0,ductSupport=0
-    if(this.input.brakes){
+    if(creeping){
+      const targetCreep = Math.sign(this.input.y) * hoverCreepSpeed.value * Math.min(1, Math.abs(this.input.y))
+      const maxBrake = hoverBrakeForce.value * scale
+      const maxFwd = hoverThrust.value * scale
+      ductForce = THREE.MathUtils.clamp((targetCreep - along) * mass * 3, -maxBrake, maxFwd)
+      ductSupport = ductForce >= 0 ? frontSupport : rearSupport
+    }else if(this.input.brakes){
       ductSupport=rearSupport
       ductForce=-hoverBrakeForce.value*scale*THREE.MathUtils.clamp(along*0.5,-1,1)
     }else if(this.input.y<0&&along>.2){
