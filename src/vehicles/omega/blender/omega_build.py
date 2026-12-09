@@ -243,7 +243,7 @@ roof_front, roof_rear = 0.30, -1.62
 # removed. That's how the factory body works." So the roof has two openings, not one: a pair of panels
 # over the front seats and a pair over the rear, with a fixed crossmember between them above the pillar
 # behind the front doors. Only the panels and the spine down the middle of each pair lift out.
-CROSS = (0.03, -0.09)          # the crossmember's front and rear edges
+CROSS = (0.05, -0.14)          # the bow's front and rear edges: a thick hoop over the pillars between the doors
 ROOF_BAYS = [(roof_front, CROSS[0]), (CROSS[1], roof_rear)]
 # One opening is cut and the crossmember is set across it (further down, with the roof's parts): two
 # openings side by side left the body's flanks with broken shading.
@@ -353,7 +353,8 @@ edge = bar_w / 2
 for i, (wide, letter) in enumerate(segments):
     cx = edge - wide / 2; edge -= wide      # from the viewer's left, which is the truck's right: +X
     cell_w = wide
-    add(bevel(box(f'cell{i}', (cell_w - 0.03, 0.02, 0.135), (cx, FRONT + 0.012, BAR_Z), 'head'), 0.008, 2))
+    # Each cell is a crystal block; the light is one blade through the middle of them all (drawn once, below).
+    add(bevel(box(f'cell{i}', (cell_w - 0.03, 0.02, 0.135), (cx, FRONT + 0.012, BAR_Z), 'silver'), 0.008, 2))
     # Crystal ribs across each cell, and a letter's cell has its letter, small and dark, in the middle.
     for r in range(1, 4 if letter else 6):
         add(box(f'rib{i}{r}', (0.004, 0.006, 0.125), (cx - (cell_w - 0.03) / 2 + (cell_w - 0.03) * r / (4 if letter else 6), FRONT + 0.024, BAR_Z), 'glass'), False)
@@ -367,6 +368,8 @@ for i, (wide, letter) in enumerate(segments):
                 bm.faces.new([bm.verts.new((x - dot / 2, FRONT + 0.0235, z - dot / 2)), bm.verts.new((x - dot / 2, FRONT + 0.0235, z + dot / 2)), bm.verts.new((x + dot / 2, FRONT + 0.0235, z + dot / 2)), bm.verts.new((x + dot / 2, FRONT + 0.0235, z - dot / 2))])
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         add(new_object(f'letter{i}', bm, 'matte'), False)
+add(box('blade', (bar_w - 0.02, 0.006, 0.040), (0, FRONT + 0.019, BAR_Z), 'head'), False)
+for k in (-1, 1): add(box(f'bladeedge{k}', (bar_w - 0.02, 0.006, 0.008), (0, FRONT + 0.019, BAR_Z + k * 0.052), 'head'), False)
 for side in (-1, 1):
     marker = loft(f'marker{side}', [(FRONT + 0.034, 0.165 + RAISE), (FRONT + 0.034, 0.35 + RAISE), (FRONT - 0.14, 0.35 + RAISE), (FRONT - 0.14, 0.165 + RAISE)], [side * k for k in (0.845, 0.89, 0.94, 0.975, 0.995)], 'amber', lambda x, y, z: (x, y - sweep(x), z))
     add(bevel(marker, 0.018, 2))
@@ -422,6 +425,22 @@ for i, y in enumerate(AXLES):
 for c in CUTTERS: bpy.data.objects.remove(c, do_unlink=True)
 CUTTERS.clear()
 
+# The owner, 8 December 2026: a proper shiny steel armour plate under the vehicle. Behind the front shield the
+# battery's armour runs the whole length between the wheels: a broad stamped plate with ribs along it, wider
+# between the axles, rising at the tail to the rear bumper. Lower arms of bright metal show in each well.
+belly_front, belly_rear = FRONT - 0.36, REAR + 0.34
+add(bevel(box('belly', (1.12, belly_front - belly_rear, 0.03), (0, (belly_front + belly_rear) / 2, SILL - 0.06), 'silver'), 0.008, 1))
+span0, span1 = max(AXLES) - TYRE_R - 0.30, min(AXLES) + TYRE_R + 0.30
+if CONFIG != '6x6':
+    for side in (-1, 1): add(bevel(box(f'bellyside{side}', (0.40, span0 - span1, 0.03), (side * 0.76, (span0 + span1) / 2, SILL - 0.06), 'silver'), 0.008, 1))
+for x in (-0.42, -0.21, 0.0, 0.21, 0.42):
+    add(box(f'bellyrib{x}', (0.05, belly_front - belly_rear - 0.3, 0.012), (x, (belly_front + belly_rear) / 2, SILL - 0.079), 'silver'), False)
+add(bevel(box('tailshield', (1.05, 0.42, 0.03), (0, REAR + 0.17, SILL + 0.035), 'silver', (-0.5, 0, 0)), 0.008, 1))
+for y in AXLES:
+    for side in (-1, 1):
+        for dy in (-0.11, 0.11):
+            add(box(f'arm{y}{side}{dy}', (TRACK - 0.74, 0.05, 0.04), (side * (0.56 + (TRACK - 0.74) / 2), y + dy, HUB_Z - 0.10), 'silver'), False)
+
 # ---- sides: rock sliders, mirrors, handles, shut lines ----------------------------------
 for side in (-1, 1):
     y0, y1 = AXLES[0] - TYRE_R - 0.28, AXLES[1] + TYRE_R + 0.28
@@ -437,8 +456,20 @@ for side in (-1, 1):
 
 # ---- the tail: lamps, bumper, skid, the spare -------------------------------------------
 for side in (-1, 1):
-    add(bevel(box(f'tail{side}', (0.065, 0.05, 0.60), (side * (HALF_W * 0.862), REAR - 0.016, 0.50), 'tail', (0, side * -0.085, 0)), 0.014, 1))
-    add(bevel(box(f'tailframe{side}', (0.125, 0.04, 0.70), (side * (HALF_W * 0.862), REAR - 0.002, 0.50), 'gloss', (0, side * -0.085, 0)), 0.018, 1))
+    # The tail lamp: a tall gloss black housing that wraps the rear corner, seen from behind and from the side.
+    # Behind its smoked lens two upright red blades are joined by a bar across the middle (the truck's signature),
+    # with a clear reversing prism between them above the bar and a red marker strip down the housing's outer side.
+    lean = (0, side * -0.085, 0); cx = side * (HALF_W * 0.868); cz = 0.50
+    add(bevel(box(f'tailhouse{side}', (0.175, 0.20, 0.70), (cx, REAR + 0.075, cz), 'gloss', lean), 0.022, 2))
+    add(bevel(box(f'taillens{side}', (0.135, 0.012, 0.62), (cx, REAR - 0.028, cz), 'glass', lean), 0.01, 1))
+    for off in (-0.036, 0.036):
+        add(box(f'tailblade{side}{off}', (0.016, 0.016, 0.52), (cx + off, REAR - 0.034, cz), 'tail', lean), False)
+    add(box(f'tailbridge{side}', (0.072, 0.016, 0.026), (cx, REAR - 0.034, cz - 0.02), 'tail', lean), False)
+    for z in (0.24, -0.26): add(box(f'tailhook{side}{z}', (0.05, 0.016, 0.018), (cx + side * 0.012, REAR - 0.034, cz + z), 'tail', lean), False)
+    add(box(f'reverse{side}', (0.03, 0.014, 0.15), (cx, REAR - 0.033, cz + 0.11), 'fog', lean), False)
+    add(box(f'tailside{side}', (0.012, 0.035, 0.42), (cx + side * 0.094, REAR + 0.04, cz), 'tail', lean), False)
+    # A narrow red reflector in the bumper's corner under each lamp.
+    add(bevel(box(f'reflector{side}', (0.035, 0.02, 0.13), (side * (HALF_W - 0.13), REAR - 0.052, -0.04), 'tail'), 0.006, 1))
     # The body's colour rises under the quarter glass behind the rear door: a panel leaning in with the cabin's side.
     kick = prism(f'kick{side}', [(PILLAR[0] + 0.10, BELT + 0.02), (PILLAR[1] + 0.08, BELT + 0.165), (REAR + 0.03, BELT + 0.165), (REAR + 0.03, BELT + 0.02)], 0.0, 1.0, 'paint')
     for v in kick.data.vertices:
@@ -722,7 +753,7 @@ if RENDER:
     fill = bpy.data.lights.new('fill', 'AREA'); fill.energy = 900; fill.size = 9
     fo = bpy.data.objects.new('fill', fill); COLLECTION.objects.link(fo); fo.location = (-7, 6, 4.5)
     cam = bpy.data.cameras.new('cam'); co = bpy.data.objects.new('cam', cam); COLLECTION.objects.link(co); scene.camera = co
-    SHOTS = arg('--shots', '1,2,3,4,5,6,7,8,9,a,b').split(',')
+    SHOTS = arg('--shots', '1,2,3,4,5,6,7,8,9,a,b,c,d,e').split(',')
     def shoot(name, at, look, lens=40, open_top=False):
         if name[0] not in SHOTS: return
         # Open: the panels and their spines are off, and the door and tailgate glass is down.
@@ -741,6 +772,9 @@ if RENDER:
     shoot('6-open', (-3.4, 3.6, 4.2), (0, -0.3, 0.3), 40, True)
     shoot('7-openside', (-7.5, mid - 2.5, 2.6), (0, mid, 0.3), 55, True)
     shoot('8-openrear', (3.6, REAR - 4.6, 2.4), (0, mid - 0.2, 0.3), 40, True)
+    shoot('c-tail', (2.4, REAR - 3.0, 0.35), (0.55, REAR, 0.35), 55)
+    shoot('d-under', (-3.2, 4.6, -0.78), (0, 0.6, -0.35), 40)
+    shoot('e-bar', (-0.9, FRONT + 2.2, 0.55), (0, FRONT, 0.33), 60)
     shoot('9-driver', (-1.15, 3.7, 1.05), (-0.45, -0.2, 0.62), 80, True)
     shoot('a-driverside', (-3.7, -0.05, 0.95), (-0.45, -0.1, 0.55), 90, True)
     shoot('b-drivertop', (-2.3, -1.9, 2.7), (-0.4, 0.0, 0.45), 70, True)
