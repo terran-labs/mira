@@ -6,7 +6,7 @@ import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
-import { Vehicle } from './Vehicle'
+import { Vehicle, type WaterWheel, createWaterWheels } from './Vehicle'
 
 
 import { detailLevel, registerVehicleDetail } from './skins/mergeStatic'
@@ -78,6 +78,22 @@ export class Tank extends Vehicle {
   private readonly podRock=new Float32Array(6)
   /** Distance each belt has run, in metres. Doubles: this only ever grows. */
   private readonly podRun=new Float64Array(6)
+  /** Each pod's belt speed from the last step, m/s, forward positive: for the liquid effects. */
+  private readonly podBelt=new Float32Array(6)
+  private readonly waterWheels=createWaterWheels(6)
+  /**
+   * Vehicle.getWaterWheels (issue 498): a track pod reports as one wheel at its centre, its radius
+   * half the pod's height and its width the pod's, its rim the belt. The belt's ends throw water
+   * as a tyre's tread does.
+   */
+  override getWaterWheels():readonly WaterWheel[]{
+    for(let i=0;i<6;i++){
+      const w=this.waterWheels[i]
+      w.x=(i&1)?2:-2;w.z=((i>>1)-1)*2.5;w.y=this.podLift[i]
+      w.radius=POD_HEIGHT/2;w.width=1;w.rimSpeed=this.podBelt[i]
+    }
+    return this.waterWheels
+  }
   // Last step's values, so the drawn pods move between physics steps as the body does.
   private readonly lastLift=new Float32Array(6)
   private readonly lastRock=new Float32Array(6)
@@ -236,7 +252,8 @@ export class Tank extends Vehicle {
         rockTarget=THREE.MathUtils.clamp(Math.atan2(lieZ,lieY),-ROCK_LIMIT,ROCK_LIMIT)
       }
       this.podRock[i]+=(rockTarget-this.podRock[i])*rockBlend
-      if(!touching)continue
+      // Off the ground the belt runs with the throttle (as the drawn belt does under it).
+      if(!touching){this.podBelt[i]=this.input.y*3;continue}
       this.groundedTracks++
       if(!hasCom){
         const com=this.body.worldCom()
@@ -262,6 +279,7 @@ export class Tank extends Vehicle {
       else if(this.input.y>0.05)beltSpeed=Math.max(groundSpeed,this.input.y*3)
       else if(this.input.y<-0.05)beltSpeed=Math.min(groundSpeed,this.input.y*3)
       this.podRun[i]+=beltSpeed*dt
+      this.podBelt[i]=beltSpeed
       if(!driven)continue
       // Replaces joint/contact support with a damped spring. Force formula below stays original.
       const support=Math.max(0,(SPRING_LENGTH-hit!.time_of_impact)*SPRING-(pvX*nx+pvY*ny+pvZ*nz)*DAMPER)

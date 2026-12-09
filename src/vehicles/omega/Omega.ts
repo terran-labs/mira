@@ -40,7 +40,7 @@ import {
 } from '../../../shared/omegaParams'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
-import { Vehicle, type WheelEffect, createWheelEffects } from '../Vehicle'
+import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
@@ -163,6 +163,19 @@ export class Omega extends Vehicle {
   private readonly windF: number[]
   private readonly wheelEffects: readonly WheelEffect[]
   getWheelEffects(): readonly WheelEffect[] { return this.wheelEffects }
+  /** Each wheel's (or pod's belt's) rim speed from the last step, m/s, forward positive: for the liquid effects. */
+  private readonly rimSpeed: number[]
+  private readonly waterWheels: WaterWheel[]
+  /** Vehicle.getWaterWheels: every wheel or track pod of this build (four or six), updated in place (issue 498). */
+  override getWaterWheels(): readonly WaterWheel[] {
+    const radius = this.wheelRadius, width = OMEGA.wheelWidth * this.build.width, bumpY = this.bumpY, hubX = this.hubX
+    for (let i = 0; i < this.wheels.length; i++) {
+      const wheel = this.wheels[i], w = this.waterWheels[i]
+      w.x = wheel.side * hubX; w.z = wheelZ(wheel); w.y = bumpY - this.drop[i]
+      w.radius = radius; w.width = width; w.rimSpeed = this.rimSpeed[i]
+    }
+    return this.waterWheels
+  }
 
   /** Tyre size and lift in effect, eased toward the build's and the live settings. */
   tyre: number
@@ -213,6 +226,8 @@ export class Omega extends Vehicle {
     this.run = new Float64Array(n); this.lastRun = new Float64Array(n)
     this.drop = build.wheels.map(() => build.travel / 2); this.lastDrop = [...this.drop]
     this.wheelEffects = createWheelEffects(n)
+    this.rimSpeed = zeros()
+    this.waterWheels = createWaterWheels(n)
     this.tyre = build.tyre * omegaTireScale.value
     this.lift = build.lift + omegaSuspensionLift.value
 
@@ -557,6 +572,7 @@ export class Omega extends Vehicle {
         const airCmd = Math.abs(rawThrottle) > DEADZONE ? rawThrottle : throttle
         if (pods) { this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6); this.run[i] += airCmd * top * dt }
         else this.spin[i] -= airCmd * top / radius * dt
+        this.rimSpeed[i] = airCmd * top
         this.load[i] = 0; this.windS[i] = this.windF[i] = 0
         eff.grounded = false; eff.slip = 0
         continue
@@ -596,6 +612,7 @@ export class Omega extends Vehicle {
       // A pod rocks to lie along the ground and its belt runs with the driven traction; a wheel turns.
       if (pods) { this.spin[i] += (rock - this.spin[i]) * Math.min(1, dt * 12); this.run[i] += beltSpeed * dt }
       else this.spin[i] -= beltSpeed / radius * dt
+      this.rimSpeed[i] = beltSpeed
       if (!driven) continue
 
       // Suspension: the spring over its travel, stiffer past the bump stop, and the damper.

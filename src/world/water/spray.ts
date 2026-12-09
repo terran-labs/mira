@@ -7,7 +7,7 @@ import { graphicsLevel } from '../../core/quality'
 import { applyCurve } from '../curve'
 import { waterWakeLook, type Ripples } from './ripples'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
-import { SpraySim, sprayCapacity, type SprayWater, type WakeShape } from './spraySim'
+import { SpraySim, sizeScale, sprayCapacity, type SprayWater, type WakeShape } from './spraySim'
 export const waterSpray=defineParam<boolean>({id:'water.spray',label:'Spray and wakes',group:'Water',scope:'client',default:true})
 export const waterSprayScale=defineParam({id:'water.sprayScale',label:'Spray size',group:'Water',scope:'client',default:1,min:.25,max:3,step:.05})
 /** How strongly soft wakes and skip rings show: 0 none, 1 as tuned, 2 twice as dense. */
@@ -587,7 +587,10 @@ export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: 
   if (near > .02) ripples.disturb(x, z, (shape!.beam ?? 1.5) * 1.5, -k * near * (shape!.air === 'cushion' ? .16 : .1) * frame)
   // Rings spreading from the hole: a crater, wider and deeper for a harder hit, ringed by a lip.
   if (entry >= 0) {
-    ripples.splash(x, z, (ball ? Math.max(1.5, ball * 1.1) : 1.8) + Math.min(3, entry * .12), k * Math.min(3.2, .7 + entry * .12))
+    // A heavier, wider craft opens a wider, deeper hole (issue 498): by its size against a buggy's
+    // (sizeScale: weight and beam) and its own beam.
+    const size = ball ? 1 : sizeScale(shape ?? { ball: 0 }) * Math.max(1, Math.min(3, (shape?.beam ?? 1.2) / 1.2))
+    ripples.splash(x, z, ((ball ? Math.max(1.5, ball * 1.1) : 1.8) + Math.min(3, entry * .12)) * Math.sqrt(size), k * Math.min(3.2, .7 + entry * .12) * Math.min(2.5, size))
   }
   if (exited) {
     const rise = Math.max(0, velocity.y), r = (ball ? ball * 1.6 : 2.2) + Math.min(3, rise * .12)
@@ -730,11 +733,11 @@ export class Spray {
   /** The spray's batches, for warm-ups and covered entry. */
   get meshes(): T.Mesh[] { return this.drops && this.foam ? [this.drops.mesh, this.foam.mesh] : [] }
   /** One vehicle this frame; `shape` says what touches the liquid (spraySim.ts WakeShape). */
-  vehicle(id: string, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape?: WakeShape, touchdown = false) {
+  vehicle(id: string, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape?: WakeShape, touchdown = false, crossing?: boolean) {
     if (!waterSpray.value) {
-      // Spray off: the water still ripples round a moving hull.
-      if (this.liquid !== 'lava') vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, -1, false)
-      return
+      // Spray off: the water still ripples round a moving hull, and still takes the hole an entry makes.
+      if (this.liquid !== 'lava') vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, crossing ? SpraySim.impact(velocity.x, Math.min(0, velocity.y), velocity.z) : -1, false)
+      return crossing === true
     }
     if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
     const sim = this.sim!
@@ -743,7 +746,7 @@ export class Spray {
     const exitsBefore = sim.exits
     const isLava = this.liquid === 'lava'
     sim.restrainedWake = !isLava && waterWakeLook.value === 1
-    const entering = sim.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (isLava ? .7 : 1), shape, touchdown)
+    const entering = sim.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (isLava ? .7 : 1), shape, touchdown, crossing)
     if (isLava) return entering
     vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? sim.lastSplash : -1, sim.exits > exitsBefore)
     return entering

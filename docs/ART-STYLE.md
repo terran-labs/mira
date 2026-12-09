@@ -95,7 +95,17 @@ A vehicle skimming across water leaves successive V-shaped waves spreading behin
 The owner chose the full wake and approved the existing splash when a vehicle breaks the
 surface (6 December 2026, #372).
 
-When a buggy, jet or hovercraft leaves open water, keep the wet line on the vehicle as it drives away. Tyres and matte trim below that line darken and catch narrow highlights. Feather the line and let the sheen dry gradually. The underside also picks up a faint colour from the surface close beneath it, including red clay, snow and sand (owner direction, 8 December 2026, #443).
+Every vehicle splashes as big as it is (owner, 9 December 2026, #498: "The Hummer should make a
+massive splash when it enters the water. Its tires should splinter, fling water everywhere."). Its
+entry splash comes from its lowest point, body or tyre, going in, at any frame rate and down a beach
+at a drive; the crown, column, foam ring and hole in the water grow with its weight and its beam, so
+a four ton truck throws far more water, and wider, than a buggy. Every wheel or track pod it has
+(six on a six-wheeler) throws water off its rim where it comes up out of the water, and ploughs it
+out sideways and up at its front, by its pace through the water whether driven or coasting, more and
+larger and further the bigger the tyre. Each tyre that strikes the water splashes. Effects only:
+none of it moves the vehicle.
+
+When any vehicle leaves open water, keep the wet line on the vehicle as it drives away (#498: every wheel and its body). Tyres and matte trim below that line darken and catch narrow highlights. Feather the line and let the sheen dry gradually. The underside also picks up a faint colour from the surface close beneath it, including red clay, snow and sand (owner direction, 8 December 2026, #443).
 
 ## 6. Sky, Atmosphere, Cockpit, and Underwater Optics
 

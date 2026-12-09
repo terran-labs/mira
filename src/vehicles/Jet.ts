@@ -223,6 +223,8 @@ export class Jet extends Vehicle {
   /** Rear tow-hitch point behind the main nozzle, scaling with the airframe (issue 475). */
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { const size = this.size ?? 1; return out.set(0, -0.05 * size, 3.1 * size) }
   readonly kind = 'jet' as const
+  /** Liquid effects (issue 498): its downwash works the water under it. */
+  override liquidAir(): 'cushion' | 'downwash' | null { return 'downwash' }
   /** Camera distance: the original's 5 at the design size, scaled with the jet. */
   readonly camOffset: number
   /**
