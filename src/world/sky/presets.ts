@@ -54,13 +54,14 @@ export const SKY_PRESETS = {
     'sun.timeOfDay': 15.8,
   },
   /**
-   * Ares IV's sky (issue 449): thin air full of fine rust dust. Butterscotch by day, from red scattering
-   * and a strong forward haze, and an ice-blue glow round the low sun, which sky.blueSunset keeps cold.
+   * Mars sky (issue 449, #485): thin air full of fine rust dust with zero puffy cumulus clouds.
+   * Butterscotch by day, from red scattering and a strong forward haze, and an ice-blue glow round
+   * the low sun, which sky.blueSunset keeps cold.
    */
   'Mars blue': {
     'sky.rayleighR': 26, 'sky.rayleighG': 15.5, 'sky.rayleighB': 6, 'sky.rayleigh': 0.85,
     'sky.turbidity': 7, 'sky.mieCoefficient': 0.014, 'sky.mieDirectionalG': 0.78,
-    'sky.nightBrightness': 1.6, 'sky.blueSunset': 1, 'weather.cloudCoverage': 0.08, 'weather.fogDensity': 0.00018,
+    'sky.nightBrightness': 1.6, 'sky.blueSunset': 1, 'weather.cloudCoverage': 0, 'weather.fogDensity': 0.00018,
     'sun.timeOfDay': 15.5,
   },
 } satisfies Record<string, SkyPreset>

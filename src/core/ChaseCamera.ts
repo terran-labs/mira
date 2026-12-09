@@ -445,6 +445,120 @@ export class ChaseCamera implements System {
     this.lastManual = this.elapsed
   }
 
+  private pausedFramingActive = false
+
+  /** Seed paused orbit state directly from the live camera pose so the first framing pixel never jumps. */
+  private ensurePausedOrbitSeed(): boolean {
+    const target = this.target
+    if (!target) return false
+    if (this.directed || this.cinematic) {
+      this.yieldDirector(true)
+      this.cinematic = null
+      this.blend = null
+    }
+    if (!this.pausedFramingActive) {
+      this.pausedFramingActive = true
+      const camera = this.game.camera
+      const vehicle = this.vehicle?.object === target ? this.vehicle : null
+      const [near, far] = zoomLimits(vehicle?.kind)
+      const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.zorb?.radius ?? 0)
+      if (!Number.isFinite(this.offset)) this.offset = wantedOffset
+      if (!Number.isFinite(this.pivotY)) this.pivotY = target.position.y
+      this.euler.setFromQuaternion(camera.quaternion, 'YXZ')
+      this.yaw = this.shownYaw = this.euler.y
+      this.pitch = this.shownPitch = clamp(this.euler.x, -Math.PI * 0.49, Math.PI * 0.49)
+      this.shownRoll = 0
+      this.turn[0] = this.turn[1] = 0
+      this.lastManual = this.elapsed
+      const mode = Math.round(camMode.value)
+      if (mode === 1 || this.scopeHeld) {
+        // Leaving cockpit/scope to frame a paused photo reveals the vehicle cleanly.
+        this.restoreVisibility()
+        this.distance = clamp(camDistance.value, near, far)
+      } else {
+        const liveDist = camera.position.distanceTo(target.position) - this.offset
+        this.distance = clamp(Number.isFinite(liveDist) && liveDist > 0.5 ? liveDist : camDistance.value, near, far)
+      }
+      this.arm = 1
+      this.lift = 0
+    }
+    return true
+  }
+
+  /** Apply the current paused orbit yaw, pitch, and distance to the live camera with ground clearance (#487). */
+  private applyPausedOrbitPose(): void {
+    const target = this.target
+    if (!target) return
+    const camera = this.game.camera
+    const vehicle = this.vehicle?.object === target ? this.vehicle : null
+    const subLava = Boolean(vehicle?.subLavaCamera)
+    const distance = this.offset + this.distance
+    this.pivot.set(target.position.x, this.pivotY + distance * camHeight.value, target.position.z)
+    this.shownYaw = this.yaw
+    this.shownPitch = this.pitch
+    this.shownRoll = 0
+    this.lastRotYaw = this.yaw
+    this.lastRotPitch = this.pitch
+    this.lastRotRoll = 0
+    this.rotation.setFromEuler(this.euler.set(this.pitch, this.yaw, 0, 'YXZ'))
+    this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
+    const armRadius = rigidCurve.value ? curveRadius(this.terrain.size, curveParam.value) : Infinity
+    placeCurvedCamera(target.position, this.desired, armRadius)
+    const clearance = camClearance.value
+    const wantedLift = armLift(this.terrain, this.pivot, this.desired, clearance, 10, 0.2, subLava)
+    this.lift = wantedLift
+    this.desired.y += this.lift
+    camera.position.copy(constrainCamera(this.terrain, this.pivot, this.desired, clearance, 0.2, this.constrained, subLava))
+    const full = this.pivot.distanceTo(this.desired)
+    this.arm = full > 1e-3 ? Math.min(1, camera.position.distanceTo(this.pivot) / full) : 1
+    camera.position.lerpVectors(this.pivot, this.desired, this.arm)
+    const floor = ringHeight(this.terrain, camera.position.x, camera.position.z, 1.2, subLava) + clearance
+    if (camera.position.y < floor) { this.lift += floor - camera.position.y; camera.position.y = floor }
+    camera.quaternion.copy(this.rotation)
+    if (Number.isFinite(armRadius)) {
+      const dx = target.position.x - camera.position.x, dz = target.position.z - camera.position.z
+      const arcSq = dx * dx + dz * dz
+      if (arcSq > 0) {
+        const arc = Math.sqrt(arcSq)
+        camera.quaternion.premultiply(this.armTilt.setFromAxisAngle(
+          this.direction.set(dz / arc, 0, -dx / arc), arc / armRadius))
+      }
+    }
+    camera.fov = camFov.value
+    camera.near = Math.min(0.5, clearance / 2)
+    if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
+      this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
+      camera.updateProjectionMatrix()
+    }
+    this.lastManual = this.elapsed
+  }
+
+  /** Orbit the paused camera around the frozen vehicle by CSS px without advancing simulation (#487). */
+  orbitWhilePaused(dx: number, dy: number): boolean {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return false
+    if (!this.ensurePausedOrbitSeed()) return false
+    const sensitivity = camSensitivity.value * Math.PI / 180 * 0.1
+    this.yaw -= dx * sensitivity
+    this.pitch = clamp(this.pitch - dy * sensitivity, -Math.PI * 0.49, Math.PI * 0.49)
+    this.applyPausedOrbitPose()
+    return true
+  }
+
+  /** Zoom the paused camera in/out within vehicle limits without advancing simulation (#487). */
+  zoomWhilePaused(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): boolean {
+    if (!Number.isFinite(deltaY) || deltaY === 0) return false
+    if (!this.ensurePausedOrbitSeed()) return false
+    const [near, far] = zoomLimits(this.vehicle?.kind)
+    const step = camZoomSpeed.value * (source === 'pinch' ? 1.2 : 1)
+    const next = clamp(this.distance + cameraWheelNotches(deltaY, deltaMode) * step, near, far)
+    if (Math.abs(next - this.distance) < 1e-5) return false
+    this.distance = next
+    params.set(camDistance.def.id, next)
+    try { sessionStorage.setItem(DISTANCE_KEY, String(params.get(camDistance.def.id)?.value ?? next)) } catch { /* Storage is optional. */ }
+    this.applyPausedOrbitPose()
+    return true
+  }
+
   /**
    * Proportional wheel input (and a touch pinch, as wheel pixels), preserving scope and roam
    * units and parameter ranges. The chase and orbit distance stops at the vehicle's limits
@@ -625,6 +739,7 @@ export class ChaseCamera implements System {
     if (t >= 1) this.blend = null
   }
   private follow(dt: number): void {
+    this.pausedFramingActive = false
     // The round mapping is refreshed after this by terrain.afterCamera() (wired in main.ts),
     // so the world is bent about this frame's camera, not the last one's.
     this.direct(dt)
