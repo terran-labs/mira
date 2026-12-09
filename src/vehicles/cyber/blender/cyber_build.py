@@ -849,12 +849,30 @@ if RENDER:
     # A neutral studio: a soft grey world, a grey floor, and lights that turn with the camera (set in take() below),
     # so black cladding reads black from every side and no warm sun lights the truck from behind.
     # The world is a grey gradient, light overhead and darker toward the horizon, so the stainless has a sky to reflect.
-    nt = world.node_tree; bg = nt.nodes['Background']; bg.inputs['Strength'].default_value = 0.65
+    nt = world.node_tree; bg = nt.nodes['Background']; bg.inputs['Strength'].default_value = 1.05
     tc = nt.nodes.new('ShaderNodeTexCoord'); sep = nt.nodes.new('ShaderNodeSeparateXYZ'); ramp = nt.nodes.new('ShaderNodeValToRGB')
     nt.links.new(tc.outputs['Generated'], sep.inputs[0]); nt.links.new(sep.outputs['Z'], ramp.inputs['Fac'])
-    ramp.color_ramp.elements[0].position = 0.0; ramp.color_ramp.elements[0].color = (0.30, 0.31, 0.32, 1)
-    ramp.color_ramp.elements[1].position = 0.75; ramp.color_ramp.elements[1].color = (0.92, 0.93, 0.95, 1)
+    ramp.color_ramp.elements[0].position = 0.0; ramp.color_ramp.elements[0].color = (0.36, 0.37, 0.38, 1)
+    ramp.color_ramp.elements[1].position = 0.75; ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1)
     nt.links.new(ramp.outputs['Color'], bg.inputs['Color'])
+    # The preview's own looks, set after the export so the shipped files are untouched (the game shades these slots
+    # itself): bright brushed steel, glass glossier and darker than anything else, and the vault cover satin dark
+    # grey with fine slats across it, so it never reads as a second pane of glass.
+    def bsdf(name): return MAT[name].node_tree.nodes['Principled BSDF']
+    b = bsdf('CyberSteel'); b.inputs['Base Color'].default_value = (0.80, 0.81, 0.82, 1); b.inputs['Roughness'].default_value = 0.20
+    b = bsdf('CyberGlass'); b.inputs['Base Color'].default_value = (0.002, 0.003, 0.004, 1); b.inputs['Roughness'].default_value = 0.02; b.inputs['Alpha'].default_value = 0.90
+    cover = MAT['CyberTonneau']; nt2 = cover.node_tree; b = bsdf('CyberTonneau')
+    b.inputs['Base Color'].default_value = (0.085, 0.088, 0.092, 1); b.inputs['Roughness'].default_value = 0.55; b.inputs['Metallic'].default_value = 0.15
+    tco = nt2.nodes.new('ShaderNodeTexCoord'); wave = nt2.nodes.new('ShaderNodeTexWave'); bump = nt2.nodes.new('ShaderNodeBump')
+    wave.wave_type = 'BANDS'; wave.bands_direction = 'Y'; wave.wave_profile = 'SAW'; wave.inputs['Scale'].default_value = 3.9   # slats about 80 mm wide (the wave's period is 2 pi / 20 / scale)
+    nt2.links.new(tco.outputs['Object'], wave.inputs['Vector']); nt2.links.new(wave.outputs['Fac'], bump.inputs['Height'])
+    bump.inputs['Strength'].default_value = 0.6; bump.inputs['Distance'].default_value = 0.004
+    nt2.links.new(bump.outputs['Normal'], b.inputs['Normal'])
+    # A thin dark line at each slat's joint.
+    lines = nt2.nodes.new('ShaderNodeValToRGB'); nt2.links.new(wave.outputs['Fac'], lines.inputs['Fac'])
+    lines.color_ramp.elements[0].position = 0.0; lines.color_ramp.elements[0].color = (0.02, 0.02, 0.022, 1)
+    lines.color_ramp.elements[1].position = 0.10; lines.color_ramp.elements[1].color = (0.13, 0.135, 0.14, 1)
+    nt2.links.new(lines.outputs['Color'], b.inputs['Base Color'])
     ground = box('ground', (120, 120, 0.1), (0, 0, HUB_Z - TYRE_R - 0.05), 'CyberCladding'); ground.data.materials.clear(); ground.data.materials.append(material('floor', (0.18, 0.18, 0.18), 0.9))
     # The game's own wheels and track pods at the hubs, as the game mounts them (CyberSkin.ts).
     kind = {'standard': 'aero', 'baja': 'baja', 'tracks': 'track', 'leviathan': 'aero'}[CONFIG]
@@ -887,7 +905,7 @@ if RENDER:
             print('DBG mats', nm, [(m.name, tuple(round(c, 3) for c in m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value[:3])) for m in o.data.materials], dict(cnt))
     # Key: from over the camera's shoulder, high. Fill: half as strong from the camera's other side, lower.
     lamps = []
-    for nm, energy in (('key', 2.4), ('fill', 0.9)):
+    for nm, energy in (('key', 3.8), ('fill', 1.3)):
         l = bpy.data.lights.new(nm, 'SUN'); l.energy = energy; l.angle = 0.35; l.color = (1.0, 1.0, 1.0)
         lo_ = bpy.data.objects.new(nm, l); COLLECTION.objects.link(lo_); lamps.append(lo_)
     def aim_lamps(at, look):
