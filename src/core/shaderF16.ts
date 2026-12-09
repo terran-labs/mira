@@ -11,7 +11,7 @@
  * without `shader-f16`, or when `gfx.shaderF16` is disabled.
  */
 import type * as THREE from 'three/webgpu'
-import { Fn, mx_noise_float, wgslFn } from 'three/tsl'
+import { Fn, mx_fractal_noise_float, mx_noise_float, wgslFn } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -223,6 +223,29 @@ export function fastNoise3(p: N, fallback: (v: N) => N = mx_noise_float): THREE.
       return simplex3F16({ p })
     }
     return fallback(p)
+  })() as unknown as THREE.Node<'float'>
+}
+
+/**
+ * 3D fractal Brownian motion using hardware `f16` `simplex3F16` octaves on WebGPU devices with
+ * `shader-f16`, falling back cleanly to `mx_fractal_noise_float` on WebGL 2 or non-f16 WebGPU.
+ */
+export function fastFractalNoise3(p: N, octaves = 2, lacunarity = 2, diminish = 0.5): THREE.Node<'float'> {
+  const count = Math.max(1, Math.min(6, Math.round(octaves)))
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      let sum: N = simplex3F16({ p })
+      let freq = 1
+      let amp = 1
+      for (let i = 1; i < count; i++) {
+        freq *= lacunarity
+        amp *= diminish
+        sum = sum.add((simplex3F16({ p: p.mul(freq) }) as N).mul(amp))
+      }
+      return sum
+    }
+    return mx_fractal_noise_float(p, count, lacunarity, diminish)
   })() as unknown as THREE.Node<'float'>
 }
 

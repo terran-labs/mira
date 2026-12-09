@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt, max, mix, mx_fractal_noise_float, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt, max, mix, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { float, positionLocal, positionWorld, vec2, vec3 } from 'three/tsl'
-import { fastGalacticNoise3, fastNoise2, fastNoise3, fastPeriodicNoise3, shaderF16Enabled } from '../../src/core/shaderF16'
+import { fastFractalNoise3, fastGalacticNoise3, fastNoise2, fastNoise3, fastPeriodicNoise3, shaderF16Enabled } from '../../src/core/shaderF16'
 
 type Built = { camera: T.Camera; scene: T.Scene; build(): void; vertexShader: string; fragmentShader: string }
 
@@ -79,6 +79,17 @@ describe('WebGPU shader-f16 fragment noise (fastNoise3 & fastNoise2)', () => {
     expect(vertex).toContain('enable f16;')
     expect(vertex).toContain('fn simplex3F16')
     expect(fragment).toContain('vTestF16')
+  })
+
+  it('emits enable f16 and simplex3F16 octaves for fastFractalNoise3 with clean GLSL fallback', () => {
+    const fbmNode = vec3(fastFractalNoise3(positionWorld, 2, 2, 0.5))
+    const wgsl = buildShader(T.WGSLNodeBuilder, true, fbmNode)
+    expect(wgsl).toContain('enable f16;')
+    expect(wgsl).toContain('fn simplex3F16')
+    expect(wgsl).not.toContain('mx_fractal_noise')
+    const glsl = buildShader(T.GLSLNodeBuilder, true, fbmNode)
+    expect(glsl).not.toContain('enable f16')
+    expect(glsl).not.toContain('simplex3F16')
   })
 
   it('falls back cleanly to GLSL on WebGL 2 without touching f16 directives', () => {

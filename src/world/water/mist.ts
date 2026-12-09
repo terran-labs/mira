@@ -6,9 +6,10 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cos, cross, float, fract, inverseSqrt, max, mix, mx_fractal_noise_float, renderGroup,
+  Fn, If, attribute, cameraPosition, cos, cross, float, fract, inverseSqrt, max, mix, renderGroup,
   select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
+import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
