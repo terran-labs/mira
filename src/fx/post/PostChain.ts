@@ -72,6 +72,7 @@ import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/s
 import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
+import { sunOpticsLive } from '../../world/sky/sunOptics'
 import { CLOUD_AIR_SHARE, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayLight, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { seaShieldOpen } from '../../world/water/seaShield'
@@ -424,10 +425,10 @@ export class PostChain {
   private lastAt = 0
   private readonly grade: Grade = { gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1 }
   private readonly gradeOpts = { contrast: 0, saturation: 0, warmth: 0 }
-  private readonly godRayTuning: GodRayTuning = { amount: 0, air: 0, beams: 1, corona: 1, silk: 1, warmth: 1, shade: 1, ceiling: 1, length: 0.9 }
+  private readonly godRayTuning: GodRayTuning = { amount: 0, air: 0, beams: 1, corona: 1, warmth: 1, shade: 1, ceiling: 1, length: 0.9, physical: null }
   private readonly godRayFrameBuf: GodRayFrame = {
     strength: 0, tint: [1, 1, 1], core: [0, 1], wide: [0, 1], mie: [0, 0],
-    warm: 0, lift: 0, shade: 0, streak: 0, cap: 1, cloudPower: 1, spread: 0, length: 0.9, falloff: 0.3,
+    warm: 0, lift: 0, shade: 0, cap: 1, cloudPower: 1, spread: 0, length: 0.9, falloff: 0.3,
   }
   private lastSceneLook?: Look
   private lastGradeLook = NaN
@@ -668,7 +669,13 @@ export class PostChain {
     u.bloomRadius.value = P.postBloomRadius.value
     u.sharpen.value = spec.sharpenOn ? P.postSharpen.value : 0
     // The burst needs the sun on screen (its openness march aims at it); past 1 it deepens.
-    const shaftAmount = shaftsOn ? P.postShafts.value * shaftShare * dry : 0
+    // Reworked shafts are light through air: with none in view (an airless world, space), or none the
+    // physical sun's air would light (sunOptics.ts), the amount is 0, so the mask and both blurs are
+    // not redrawn and the composite skips them: the pass costs nothing and nothing is built.
+    const reworkAir = spec.shaftRework ? shaftAir(atmoLive.on > 0 ? atmoLive.air : this.sun.clouds?.atmosphere ?? 1) : 1
+    const physicalAir = spec.shaftRework && sunOpticsLive.on > 0 ? sunOpticsLive.optics : null
+    const airLit = reworkAir > 0 && (!physicalAir || physicalAir.shafts > 0)
+    const shaftAmount = shaftsOn && airLit ? P.postShafts.value * shaftShare * dry : 0
     u.shafts.value = shaftAmount
     u.shaftLength.value = P.postShaftLength.value
     u.shaftHaze.value = P.postShaftHaze.value
@@ -683,10 +690,10 @@ export class PostChain {
       // Light through air: none above the planet's air or on a world without any.
       const gt = this.godRayTuning
       gt.amount = shaftAmount
-      gt.air = shaftAir(atmoLive.on > 0 ? atmoLive.air : this.sun.clouds?.atmosphere ?? 1)
+      gt.air = reworkAir
       gt.beams = P.postShaftBeams.value
       gt.corona = P.postShaftCorona.value
-      gt.silk = P.postShaftSilk.value
+      gt.physical = physicalAir
       gt.warmth = P.postShaftWarmth.value
       gt.shade = P.postShaftShade.value
       gt.ceiling = P.postShaftCeiling.value
@@ -1345,7 +1352,8 @@ export class PostChain {
     // on, that air thins as the camera climbs, and above it there is nothing for a ray to light.
     const share = rayGlowShare(sun.y, P.postRayHighSun.value) * (atmoLive.on > 0 ? atmoLive.air : 1)
     writeBurstFrame(this.burst, sun, seed, this.burstClock, P.postShaftContrast.value, reach)
-    // The reworked shafts streak with the lobby's silk pattern, here and in the sky's cheap form.
+    // With the reworked shafts the sky's cheap form streaks with the lobby's silk pattern. The
+    // reworked pass itself has no streak (issue 470).
     this.burst.silk.value = Number(P.postShaftRework.value) > 0 ? 1 : 0
     this.u.rayShare.value = share
     this.u.rayFill.value = P.postRayFill.value
@@ -1364,7 +1372,9 @@ export class PostChain {
       dst.silk.value = src.silk.value
       sky.rays.share.value = share
       sky.rays.fill.value = P.postRayFill.value
-      sky.rays.strength.value = skyStrength
+      // The physical sun (sky.sunLook 4, issue 470) has shafts only where something breaks the light:
+      // the cheap form is a streak pattern with nothing occluding it, so it is not drawn.
+      sky.rays.strength.value = sunOpticsLive.on > 0 ? 0 : skyStrength
       sky.raysCamera = camera
     }
   }
@@ -2234,7 +2244,7 @@ export class PostChain {
             const inAir = float(1).sub(postWaterMedium(pw, float(0))).toVar()
             If(inAir.greaterThan(0.001), () => {
               const reworkShafts = () => If(u.shafts.greaterThan(0.0005), () => {
-                // The reworked shafts: the cascade's light, streaked by the lobby's silk pattern,
+                // The reworked shafts: the cascade's light, smooth (no streak pattern, issue 470),
                 // under a shoulder. Open sky takes it whole; cloud and distant terrain take the
                 // haze share (the lit air in front of them); near things such as the vehicle none.
                 const view = vec3(0).toVar()
@@ -2272,15 +2282,7 @@ export class PostChain {
                     If(share.greaterThan(0.0005), () => {
                       const ray = u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz.toVar()
                       const cosSun = dot(ray, this.burst.sun).toVar()
-                      // Defer 3-octave 24-hash burstSwing until beam light and streak strength are actually active.
-                      const swing = Fn(() => {
-                        const s = float(0).toVar()
-                        If(blurred.r.greaterThan(0.0001).and(this.godRays.light.x.greaterThan(0.0005)).and(this.godRays.shape.x.greaterThan(0.0005)), () => {
-                          s.assign(burstSwing(ray, this.burst, 3))
-                        })
-                        return s
-                      })()
-                      const lit = godRayLight(out, blurred, share, swing, cosSun, u.exposure, u.invExposure, this.godRays)
+                      const lit = godRayLight(out, blurred, share, cosSun, u.exposure, u.invExposure, this.godRays)
                       out.assign(max(lit, vec3(0)))
                     })
                   })

@@ -2,7 +2,7 @@
  * The reworked sun shafts (issue 360), what must stay true: production ships the graph it
  * shipped, a beam never reaches white or goes dark or non-finite whatever a slider or a broken
  * input gives it, a cloud's edge makes no hard edge in a beam, there are none without air,
- * and choosing a look builds nothing.
+ * no streak pattern shapes the beams (issue 470), and choosing a look builds nothing.
  */
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -10,15 +10,15 @@ import { applyChannelDefaults, type Param, type ParamValue } from '../../shared/
 import { PostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
 import {
-  GOD_RAY_LOOKS, GOD_RAY_PASSES, LENGTH_DEFAULT, LENGTH_MAX, STREAK_FLOOR, type GodRayStyle, type GodRayTuning,
-  cloudTransmittance, forwardLobe, godRayAddCpu, godRayCascade, godRayEmitterCpu, godRayFrame, godRayStyle, godRayTaps, shaftAir, shoulder,
+  GOD_RAY_LOOKS, GOD_RAY_PASSES, LENGTH_DEFAULT, LENGTH_MAX, type GodRayStyle, type GodRayTuning,
+  cloudTransmittance, forwardLobe, godRayAddCpu, godRayCascade, godRayEmitterCpu, godRayFrame, godRayLight, godRayStyle, godRayTaps, shaftAir, shoulder,
 } from '../../src/fx/post/godRays'
 import { shaftTaps } from '../../src/fx/post/gate'
 import { SILK_MEAN, silkPatternCpu, sunburstPatternCpu } from '../../src/fx/post/sunburst'
 
 const styles: GodRayStyle[] = [1, 2, 3]
 const tuning = (over: Partial<GodRayTuning> = {}): GodRayTuning => ({
-  amount: P.postShafts.def.default, air: 1, beams: 1, corona: 1, silk: 1, warmth: 1, shade: 1, ceiling: 1, length: LENGTH_DEFAULT, ...over,
+  amount: P.postShafts.def.default, air: 1, beams: 1, corona: 1, warmth: 1, shade: 1, ceiling: 1, length: LENGTH_DEFAULT, ...over,
 })
 const sunHeights = [-0.2, 0, 0.05, 0.3, 0.7, 1]
 
@@ -66,7 +66,7 @@ describe('reworked sun shafts: shipping', () => {
       expect(chain.builds).toBe(builds + 1)
       for (const style of styles) {
         ;(P.postShaftStyle as Param<number>).value = style
-        for (const slider of [P.postShaftBeams, P.postShaftCorona, P.postShaftSilk, P.postShaftWarmth, P.postShaftShade, P.postShaftCeiling]) {
+        for (const slider of [P.postShaftBeams, P.postShaftCorona, P.postShaftWarmth, P.postShaftShade, P.postShaftCeiling]) {
           ;(slider as Param<number>).value = slider.def.max!
           chain.render(renderer, scene, camera)
           ;(slider as Param<number>).value = slider.def.default
@@ -92,14 +92,14 @@ describe('reworked sun shafts: shipping', () => {
 describe('reworked sun shafts: the light', () => {
   it('never adds more than the ceiling, however bright the source, and never takes light away', () => {
     for (const style of styles) for (const sunY of sunHeights) {
-      const sliders = [P.postShaftBeams, P.postShaftCorona, P.postShaftSilk, P.postShaftCeiling]
+      const sliders = [P.postShaftBeams, P.postShaftCorona, P.postShaftCeiling]
       for (const pick of ['min', 'default', 'max'] as const) {
-        const [beams, corona, silk, ceiling] = sliders.map(s => s.def[pick]!)
-        const frame = godRayFrame(style, sunY, tuning({ amount: P.postShafts.def.max!, beams, corona, silk, ceiling }))
+        const [beams, corona, ceiling] = sliders.map(s => s.def[pick]!)
+        const frame = godRayFrame(style, sunY, tuning({ amount: P.postShafts.def.max!, beams, corona, ceiling }))
         // Whatever is behind the beam: night sky, blue sky, a white cloud or the sun's own disc.
-        for (const pixel of [0, 0.2, 3, 6e4]) for (const blurred of [0, 1e-6, 0.01, 0.5, 4, 1e6, Infinity]) for (const swing of [-50, -1, 0, 0.5, 3, 50]) {
-          const add = godRayAddCpu(Math.min(blurred, 1e30), swing, 1, frame, pixel)
-          expect(Number.isFinite(add), `style ${style} blurred ${blurred} swing ${swing} pixel ${pixel}`).toBe(true)
+        for (const pixel of [0, 0.2, 3, 6e4]) for (const blurred of [0, 1e-6, 0.01, 0.5, 4, 1e6, Infinity]) {
+          const add = godRayAddCpu(Math.min(blurred, 1e30), 1, frame, pixel)
+          expect(Number.isFinite(add), `style ${style} blurred ${blurred} pixel ${pixel}`).toBe(true)
           expect(add).toBeGreaterThanOrEqual(0)
           expect(add).toBeLessThanOrEqual(frame.cap + 1e-9)
         }
@@ -109,9 +109,9 @@ describe('reworked sun shafts: the light', () => {
   it('keeps every number of a look finite and in range for any setting', () => {
     const bad = [Number.NaN, -Infinity, Infinity, -5, 0, 1, 1e9]
     for (const style of styles) for (const sunY of [...sunHeights, Number.NaN]) for (const v of bad) {
-      const frame = godRayFrame(style, sunY, { amount: v, air: v, beams: v, corona: v, silk: v, warmth: v, shade: v, ceiling: v, length: v })
+      const frame = godRayFrame(style, sunY, { amount: v, air: v, beams: v, corona: v, warmth: v, shade: v, ceiling: v, length: v, physical: { shafts: v, coronaWidth: v, tint: [v, v, v] } })
       // Infinite strength is only ever asked for by a broken input; the shoulder still bounds what it adds.
-      for (const n of [...frame.tint, ...frame.core, ...frame.wide, ...frame.mie, frame.warm, frame.lift, frame.shade, frame.streak, frame.cap, frame.cloudPower, frame.length, frame.falloff]) {
+      for (const n of [...frame.tint, ...frame.core, ...frame.wide, ...frame.mie, frame.warm, frame.lift, frame.shade, frame.cap, frame.cloudPower, frame.length, frame.falloff]) {
         expect(Number.isFinite(n), `style ${style} input ${v}`).toBe(true)
         expect(n).toBeGreaterThanOrEqual(0)
       }
@@ -128,8 +128,19 @@ describe('reworked sun shafts: the light', () => {
       const frame = godRayFrame(style, sunY, tuning({ air: 0 }))
       expect(frame.strength).toBe(0)
       expect(frame.shade).toBe(0)
-      expect(godRayAddCpu(100, 2, 1, frame)).toBe(0)
+      expect(godRayAddCpu(100, 1, frame)).toBe(0)
     }
+  })
+  it('draws no beams where the physical sun finds no air to light', () => {
+    for (const style of styles) for (const sunY of sunHeights) {
+      const frame = godRayFrame(style, sunY, tuning({ physical: { shafts: 0, coronaWidth: 1, tint: [1, 1, 1] } }))
+      expect(frame.strength).toBe(0)
+      expect(godRayAddCpu(100, 1, frame)).toBe(0)
+    }
+  })
+  it('takes the air\'s colour with the physical sun: an ice-blue glow stays blue', () => {
+    const blue = godRayFrame(1, 0.05, tuning({ physical: { shafts: 1, coronaWidth: 1, tint: [0.7, 0.95, 1.3] } }))
+    expect(blue.tint[2]).toBeGreaterThan(blue.tint[0])
   })
   it('keeps its strength wherever there is still a sky and fades smoothly to nothing in space', () => {
     expect(shaftAir(1)).toBe(1)
@@ -155,16 +166,19 @@ describe('reworked sun shafts: the light', () => {
       expect(dusk.warm).toBeGreaterThanOrEqual(noon.warm)
     }
   })
-  it('lets a streak shade a beam but never cut a hole in it', () => {
-    const frame = godRayFrame(1, 0.5, tuning({ silk: P.postShaftSilk.def.max! }))
-    const plain = godRayAddCpu(0.2, 0, 1, frame, 1)
-    expect(godRayAddCpu(0.2, -100, 1, frame, 1)).toBeGreaterThan(plain * STREAK_FLOOR * 0.9)
+  it('shapes beams by occlusion alone: no streak pattern multiplies them (issue 470)', () => {
+    // The hairline spiderweb the owner saw came from a streak pattern on the beams. Neither the
+    // look, the frame nor the composite carries one now: the composite's inputs are the colour,
+    // the blurred light, the share, the angle to the sun and the exposure.
+    for (const style of styles) expect('streak' in GOD_RAY_LOOKS[style]).toBe(false)
+    expect('streak' in godRayFrame(1, 0.3, tuning())).toBe(false)
+    expect(godRayLight.length).toBe(7)
   })
   it('shows a beam on a bright sky as on a dark one: it lifts what is behind it', () => {
     for (const style of styles) for (const sunY of [0.05, 0.9]) {
       const frame = godRayFrame(style, sunY, tuning())
       expect(frame.lift).toBeGreaterThan(0)
-      expect(godRayAddCpu(0.3, 0, 1, frame, 2.5)).toBeGreaterThan(godRayAddCpu(0.3, 0, 1, frame, 0.2))
+      expect(godRayAddCpu(0.3, 1, frame, 2.5)).toBeGreaterThan(godRayAddCpu(0.3, 1, frame, 0.2))
     }
   })
 })

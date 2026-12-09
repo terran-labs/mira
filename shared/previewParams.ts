@@ -711,12 +711,25 @@ export const skyTerminatorNight = defineParam<number>({
 })
 /**
  * The sun's look with the preview on: 0 the plain disc, 1 the lobby's sun (core, bloom, haze and
- * moving shafts), 2 an eclipse corona of streamers, 3 a starburst of fine spikes. The planet's
- * edge cuts across all of it. A client setting: it is a look.
+ * moving shafts), 2 an eclipse corona of streamers, 3 a starburst of fine spikes, 4 the physical
+ * sun (issue 470, the owner's choice on 8 December 2026): a clean aureole where there is no air,
+ * and where there is, a smooth corona, occlusion shafts and ice halos from the world's live air
+ * (src/world/sky/sunOptics.ts). 4 also sets the reworked post shafts by the same air. The
+ * planet's edge cuts across all of it. A client setting: it is a look.
  */
 export const skySunLook = defineParam<number>({
-  id: 'sky.sunLook', label: 'Sun look (preview): 0 disc, 1 lobby sun, 2 corona streamers, 3 starburst',
-  group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 3, step: 1,
+  id: 'sky.sunLook', label: 'Sun look (preview): 0 disc, 1 lobby sun, 2 corona streamers, 3 starburst, 4 physical (from the air)',
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 4, min: 0, max: 4, step: 1,
+})
+/** The physical sun's corona in air (sky.sunLook 4), as a multiple of what the air gives. */
+export const skySunAureole = defineParam<number>({
+  id: 'sky.sunAureole', label: 'Sun: corona in air (physical look)', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+/** The physical sun's 22 degree ice halo, parhelic band and sundogs (sky.sunLook 4), as a multiple of what the air gives. */
+export const skySunHalo = defineParam<number>({
+  id: 'sky.sunHalo', label: 'Sun: ice halo and sundogs (physical look)', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.05,
 })
 export const skySunGlow = defineParam<number>({
   id: 'sky.sunGlow', label: 'Sun: corona brightness', group: 'Sky', scope: 'client',

@@ -16,8 +16,9 @@
  *             squared evenly spaced samples (64 or 144) for the cost of 16 or 24. Weights
  *             decay along the ray from the pixel toward the sun, and the first pass is
  *             jittered, so a beam is feathered along its length and across it.
- *   composite the blurred light, streaked a little by the lobby's own three octave pattern
- *             (sunburst.ts, uncubed). It lifts the pixel's own colour by a share of itself (a
+ *   composite the blurred light, smooth: no streak pattern multiplies it (the owner, 8 December
+ *             2026, issue 470: the streaks read as a spiderweb of hairlines; a beam's shape comes
+ *             from occlusion alone, cloud and terrain breaking the light). It lifts the pixel's own colour by a share of itself (a
  *             beam shows on a bright dusty sky as it does on a dark blue one, and blue stays
  *             blue) and adds warm light, the two together under a filmic shoulder so no beam
  *             reaches white. Where the way to
@@ -25,10 +26,12 @@
  *             haze; near things take none.
  *
  * Three looks (post.shaftStyle) are sets of numbers for the same shader, so choosing one
- * builds nothing. Everything here that is not a node is plain maths, for the tests.
+ * builds nothing. With the physical sun (sky.sunLook 4, src/world/sky/sunOptics.ts) the beams'
+ * strength, the corona's width and the light's colour follow the world's live air on top of the
+ * look. Everything here that is not a node is plain maths, for the tests.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Fn, If, Loop, clamp, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { PostTier } from './gate'
 import { lowSunAmount } from './gate'
 
@@ -40,14 +43,6 @@ export const GOD_RAY_PASSES = 2
 export function godRayTaps(tier: PostTier): number {
   return tier === 'full' ? 12 : tier === 'lite' ? 8 : 0
 }
-/** A streak never takes a beam below this share of itself: gaps are shade, never holes. */
-export const STREAK_FLOOR = 0.3
-/**
- * The streaks come in over these angles from the sun (radians), so the corona next to the disc
- * is a round glow and the streaks are wide where they start: fine ones at the disc read as needles.
- */
-export const STREAK_FROM = 0.03, STREAK_FULL = 0.24
-const INV_STREAK_SPAN = 1 / (STREAK_FULL - STREAK_FROM)
 const INV_NEAR_SPAN = 1 / (0.98 - 0.35)
 
 /**
@@ -88,8 +83,6 @@ export interface GodRayLook {
   falloff: number
   /** How much darker air is where the way to the sun is shut. */
   shade: Pair
-  /** How strongly the lobby's streak pattern shapes the beams. */
-  streak: number
   /** The shoulder's ceiling, in exposed brightness: no beam adds more. */
   cap: number
   /** Power on a cloud's transmittance: higher and thin cloud blocks more. */
@@ -103,23 +96,23 @@ export interface GodRayLook {
 }
 
 export const GOD_RAY_LOOKS: Readonly<Record<GodRayStyle, GodRayLook>> = {
-  // The lobby's sun on a planet: a round warm glow, long silky streaks, gold.
+  // The lobby's sun on a planet: a round warm glow, long silky beams, gold.
   1: {
     name: 'Lobby Golden Silk', beams: [0.75, 2.2], core: [2.0, 0.036], wide: [0.5, 0.3], mie: [0.25, 0.76], far: [0.3, 1],
     tintHigh: [1.0, 0.92, 0.76], tintLow: [1.0, 0.68, 0.36], warm: [0.4, 0.9], lift: [0.5, 0.7], length: 0.72, falloff: 0.3,
-    shade: [0.1, 0.22], streak: 0.7, cap: 1.5, cloudPower: 1.5, spread: 0.03,
+    shade: [0.1, 0.22], cap: 1.5, cloudPower: 1.5, spread: 0.03,
   },
-  // Light in air by the book: a smooth forward lobe, long soft beams, little streaking.
+  // Light in air by the book: a smooth forward lobe, long soft beams.
   2: {
     name: 'Cinematic Atmospheric Mie', beams: [0.6, 2.2], core: [1.4, 0.034], wide: [0.35, 0.36], mie: [0.6, 0.82], far: [0.35, 1],
     tintHigh: [1.0, 0.96, 0.88], tintLow: [1.0, 0.76, 0.5], warm: [0.25, 0.7], lift: [0.6, 0.8], length: 0.85, falloff: 0.2,
-    shade: [0.16, 0.3], streak: 0.25, cap: 1.3, cloudPower: 1.8, spread: 0.045,
+    shade: [0.16, 0.3], cap: 1.3, cloudPower: 1.8, spread: 0.045,
   },
   // Sunset drama: the longest beams, deep amber, the darkest shade between them.
   3: {
     name: 'Dramatic Golden-Hour Crepuscular', beams: [0.9, 3.6], core: [2.0, 0.04], wide: [0.6, 0.34], mie: [0.4, 0.8], far: [0.35, 1],
     tintHigh: [1.0, 0.88, 0.68], tintLow: [1.0, 0.56, 0.22], warm: [0.5, 1.0], lift: [0.6, 1.1], length: 0.95, falloff: 0.12,
-    shade: [0.24, 0.42], streak: 0.55, cap: 1.8, cloudPower: 2.2, spread: 0.03,
+    shade: [0.24, 0.42], cap: 1.8, cloudPower: 2.2, spread: 0.03,
   },
 }
 
@@ -187,12 +180,16 @@ export interface GodRayTuning {
   air: number
   beams: number
   corona: number
-  silk: number
   warmth: number
   shade: number
   ceiling: number
   /** post.shaftLength, whose default is LENGTH_DEFAULT. */
   length: number
+  /**
+   * The physical sun's air (sunOptics.ts), present while sky.sunLook is 4: the beams scale by
+   * `shafts`, the wide corona by `coronaWidth`, and the light takes `tint`.
+   */
+  physical?: { shafts: number; coronaWidth: number; tint: readonly [number, number, number] } | null
 }
 export const LENGTH_DEFAULT = 0.9
 /** The cascade never reaches the sun itself: the last sample would sit on the disc for every pixel. */
@@ -207,7 +204,6 @@ export interface GodRayFrame {
   warm: number
   lift: number
   shade: number
-  streak: number
   cap: number
   cloudPower: number
   spread: number
@@ -228,19 +224,23 @@ export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuni
   const warmth = Math.min(2, Math.max(0, finite(tuning.warmth, 1)))
   const corona = Math.max(0, finite(tuning.corona, 1))
   // Warmth 0 is white light, 1 the look's own colour, 2 as far again from white.
+  // With the physical sun the light is the air's own colour: white-warm high, the world's low-sun tint low.
+  const physical = tuning.physical ?? null
   const th = look.tintHigh, tl = look.tintLow
-  const t0 = Math.max(0, 1 + (lerp(th[0], tl[0], low) - 1) * warmth)
-  const t1 = Math.max(0, 1 + (lerp(th[1], tl[1], low) - 1) * warmth)
-  const t2 = Math.max(0, 1 + (lerp(th[2], tl[2], low) - 1) * warmth)
+  const base = (i: 0 | 1 | 2) => physical ? Math.min(4, Math.max(0, finite(physical.tint[i], lerp(th[i], tl[i], low)))) : lerp(th[i], tl[i], low)
+  const t0 = Math.max(0, 1 + (base(0) - 1) * warmth)
+  const t1 = Math.max(0, 1 + (base(1) - 1) * warmth)
+  const t2 = Math.max(0, 1 + (base(2) - 1) * warmth)
   const far = pick(look.far)
-  const strength = Math.max(0, finite(tuning.amount, 0)) * air * pick(look.beams) * Math.max(0, finite(tuning.beams, 1))
+  const airShafts = physical ? Math.min(4, Math.max(0, finite(physical.shafts, 0))) : 1
+  const strength = Math.max(0, finite(tuning.amount, 0)) * air * pick(look.beams) * Math.max(0, finite(tuning.beams, 1)) * airShafts
+  const widen = physical ? Math.min(4, Math.max(0.5, finite(physical.coronaWidth, 1))) : 1
   const core0 = look.core[0] * corona, core1 = look.core[1]
-  const wide0 = look.wide[0] * corona * far, wide1 = look.wide[1]
+  const wide0 = look.wide[0] * corona * far, wide1 = look.wide[1] * widen
   const mie0 = look.mie[0] * far, mie1 = look.mie[1]
   const warm = clamp01(pick(look.warm) * Math.min(1, warmth))
   const lift = pick(look.lift)
   const shade = clamp01(pick(look.shade) * Math.max(0, finite(tuning.shade, 1))) * air
-  const streak = Math.min(2, Math.max(0, look.streak * finite(tuning.silk, 1)))
   const cap = Math.max(0.05, look.cap * Math.max(0, finite(tuning.ceiling, 1)))
   const length = Math.min(LENGTH_MAX, Math.max(0.05, look.length * finite(tuning.length, LENGTH_DEFAULT) / LENGTH_DEFAULT))
   if (out) {
@@ -252,7 +252,6 @@ export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuni
     out.warm = warm
     out.lift = lift
     out.shade = shade
-    out.streak = streak
     out.cap = cap
     out.cloudPower = look.cloudPower
     out.spread = look.spread
@@ -269,7 +268,6 @@ export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuni
     warm,
     lift,
     shade,
-    streak,
     cap,
     cloudPower: look.cloudPower,
     spread: look.spread,
@@ -282,11 +280,11 @@ export function godRayFrame(style: GodRayStyle, sunY: number, tuning: GodRayTuni
 const tintLuminance = (frame: GodRayFrame) => 0.2126 * frame.tint[0] + 0.7152 * frame.tint[1] + 0.0722 * frame.tint[2]
 /**
  * The exposed brightness a beam adds to a pixel whose own exposed brightness is `pixel`: the
- * blurred emitter, streaked, lifting the pixel and adding warm light, the sum under the
- * shoulder. The same arithmetic as `godRayLight`, for the tests.
+ * blurred emitter, lifting the pixel and adding warm light, the sum under the shoulder. The same
+ * arithmetic as `godRayLight`, for the tests. Nothing but the blurred light shapes it.
  */
-export function godRayAddCpu(blurred: number, swing: number, share: number, frame: GodRayFrame, pixel = 0): number {
-  const x = Math.max(0, blurred) * Math.max(STREAK_FLOOR, 1 + swing * frame.streak) * share * frame.strength
+export function godRayAddCpu(blurred: number, share: number, frame: GodRayFrame, pixel = 0): number {
+  const x = Math.max(0, blurred) * share * frame.strength
   return shoulder(x * (Math.max(0, pixel) * frame.lift + frame.warm * tintLuminance(frame)), frame.cap)
 }
 
@@ -302,7 +300,7 @@ export interface GodRayUniforms {
   march: N
   /** Strength, shade, warm share, ceiling. */
   light: N
-  /** Streak amount, cloud power, angular spread, lift. */
+  /** Unused (was the streak, removed in issue 470), cloud power, angular spread, lift. */
   shape: N
   /** Precomputed scalars: fine blur invWeight, coarse blur invWeight, tint luminance, 1 / ceiling. */
   norm: N
@@ -343,7 +341,7 @@ export function writeGodRayFrame(u: GodRayUniforms, frame: GodRayFrame, taps: nu
   }
   ;(u.march.value as Vector4).set(_cascadeFineStep, _cascadeCoarseStep, _cascadeFineDecay, _cascadeCoarseDecay)
   ;(u.light.value as Vector4).set(frame.strength, frame.shade, frame.warm, frame.cap)
-  ;(u.shape.value as Vector4).set(frame.streak, frame.cloudPower, frame.spread, frame.lift)
+  ;(u.shape.value as Vector4).set(0, frame.cloudPower, frame.spread, frame.lift)
   ;(u.norm.value as Vector4).set(_cascadeFineInv, _cascadeCoarseInv, 0.2126 * t0 + 0.7152 * t1 + 0.0722 * t2, 1 / frame.cap)
 }
 
@@ -428,17 +426,17 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeigh
 /**
  * A pixel with the sun's light through the air on it. `colour` is the scene's (not exposed),
  * `blurred` the cascade's light (r) and openness (g) here, `share` how much of the air's light
- * this pixel shows (1 in open sky, the haze share in front of cloud and far terrain, 0 near),
- * `swing` the streak pattern (sunburst.burstSwing, mean 0) and `cosAngle` the cosine of the
- * angle between the sight line and the sun.
+ * this pixel shows (1 in open sky, the haze share in front of cloud and far terrain, 0 near) and
+ * `cosAngle` the cosine of the angle between the sight line and the sun. No pattern multiplies
+ * the beams (issue 470): their shape is the occlusion the cascade blurred.
  */
-export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle: N, exposure: N, invExposure: N, g: GodRayUniforms): N {
+export function godRayLight(colour: N, blurred: N, share: N, cosAngle: N, exposure: N, invExposure: N, g: GodRayUniforms): N {
   return Fn(() => {
     const lum = vec3(0.2126, 0.7152, 0.0722)
     const cosVal = cosAngle.toVar()
     const shareVal = share.toVar()
     const out = vec3(colour).toVar()
-    // Foreground terrain/vehicles (share === 0) and night/airless frames skip darkening, streak, luminance, and shoulder math.
+    // Foreground terrain/vehicles (share === 0) and night/airless frames skip darkening, luminance, and shoulder math.
     If(g.light.x.greaterThan(0.0005).or(g.light.y.greaterThan(0.0005)).and(shareVal.greaterThan(0.0005)), () => {
       // Skip darkening Hermite when blurred.g >= 0.999 or cosVal <= 0.35.
       If(g.light.y.greaterThan(0.0005).and(blurred.g.lessThan(0.999)).and(cosVal.greaterThan(0.35)), () => {
@@ -450,24 +448,9 @@ export function godRayLight(colour: N, blurred: N, share: N, swing: N, cosAngle:
         const dark = float(1).sub(g.light.y.mul(float(1).sub(blurred.g)).mul(near).mul(shareVal))
         out.mulAssign(dark)
       })
-      // Skip streak sqrt, luminance dot, and shoulder division when beam light is zero.
+      // Skip luminance dot and shoulder division when beam light is zero.
       If(blurred.r.greaterThan(0.0001).and(g.light.x.greaterThan(0.0005)), () => {
-        const streakMul = float(1).toVar()
-        const swingVal = swing.toVar()
-        If(g.shape.x.greaterThan(0.0005).and(swingVal.abs().greaterThan(0.0005)), () => {
-          // Beyond STREAK_FULL (0.24 rad => cos <= 1 - 0.5*0.24^2 = 0.9712, >96% of screen), streaked == 1: skip sqrt + Hermite.
-          const streaked = float(1).toVar()
-          If(cosVal.greaterThan(1 - 0.5 * STREAK_FULL * STREAK_FULL), () => {
-            If(cosVal.greaterThanEqual(1 - 0.5 * STREAK_FROM * STREAK_FROM), () => {
-              streaked.assign(0)
-            }).Else(() => {
-              const streakT = clamp(sqrt(max(float(1).sub(cosVal), 0).mul(2)).sub(STREAK_FROM).mul(INV_STREAK_SPAN), 0, 1).toVar()
-              streaked.assign(streakT.mul(streakT).mul(float(3).sub(streakT.mul(2))))
-            })
-          })
-          streakMul.assign(max(swingVal.mul(streaked).mul(g.shape.x).add(1), STREAK_FLOOR))
-        })
-        const x = blurred.r.mul(streakMul).mul(shareVal).mul(g.light.x).toVar()
+        const x = blurred.r.mul(shareVal).mul(g.light.x).toVar()
         // The beam lifts the pixel's own colour by a share of itself (blue sky stays blue, and a beam
         // shows on a bright sky) and adds warm light.
         const lift = x.mul(g.shape.w).toVar()

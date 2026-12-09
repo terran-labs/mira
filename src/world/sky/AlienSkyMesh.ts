@@ -36,6 +36,7 @@ import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } f
 import { auroraLight, createAuroraUniforms } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER } from './planetaryAtmo'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
+import { iceHaloSky } from './sunOpticsNodes'
 import { spaceSunU, atmoMarchNode, atmoOn, atmoU, cloudShellNode } from './atmoNodes'
 import { galacticSkyNode } from './galacticSky'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
@@ -450,6 +451,14 @@ export class AlienSkyMesh extends Mesh {
   readonly sunDirection = uniform(new Vector3(0, 1, 0))
   /** Air for the dome fallback, twilight window, ice halo window and lunar visibility. */
   readonly optics = uniform(new Vector4(0, 0, 0, 0))
+  /**
+   * The physical sun (sky.sunLook 4, issue 470), from sunOptics.ts each frame: (1 / corona width,
+   * corona, wide lobe, ice halo), (corona colour, parhelic band) and (sundogs, their azimuth from
+   * the sun in radians, 0, 0). All zero but the width and colour on a world with no air.
+   */
+  readonly sunPhysA = uniform(new Vector4(1, 0, 0, 0))
+  readonly sunPhysB = uniform(new Vector4(1, 0.97, 0.92, 0))
+  readonly sunPhysC = uniform(new Vector4(0, 0.38, 0, 0))
   readonly celestialEnabled = uniform(0)
   readonly moonDirection = uniform(new Vector3(0, 1, 0))
   readonly moonStrength = uniform(1)
@@ -887,7 +896,8 @@ export class AlienSkyMesh extends Mesh {
               glow.assign(vec3(1.0, 0.98, 0.94).mul(exp(d.mul(crisp.mul(-38.0).sub(42.0))).mul(crisp.mul(1.3).add(2.4))).add(vec3(1.0, 0.785, 0.525).mul(exp(d.mul(crisp.mul(-7.0).sub(11.0))).mul(float(0.8).sub(crisp.mul(0.4))))))
             })
             // Fine diffraction spikes, four and four fainter between: a lens's mark on a point of light with no air round it.
-            If(spaceSunU.greaterThan(0.01).and(rayGain.greaterThan(0.0005)), () => {
+            // Not on the physical sun (look 4): the owner wants no spikes round the Moon's sun (issue 470).
+            If(spaceSunU.greaterThan(0.01).and(rayGain.greaterThan(0.0005)).and(look.x.lessThan(3.5)), () => {
               const c2 = round.x.mul(round.x).sub(round.y.mul(round.y)).toVar() as N, s2 = round.x.mul(round.y).mul(2.0).toVar() as N
               const fine = (v: N): N => { const v2 = v.mul(v).toVar(), v4 = v2.mul(v2).toVar(), v8 = v4.mul(v4).toVar(), v16 = v8.mul(v8).toVar(), v32 = v16.mul(v16).toVar(); return v32.mul(v32) }
               const cross = fine(c2).add(fine(s2).mul(0.3))
@@ -916,7 +926,7 @@ export class AlienSkyMesh extends Mesh {
                 const rT = clamp(d.sub(0.01).mul(1 / 0.04), 0.0, 1.0).toVar() as N
                 rays.assign(vec3(0.95, 0.96, 1.0).mul(fine.mul(fine).mul(fine).mul(exp(d.mul(-9.0))).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(1.6)))
               })
-            }).Else(() => {
+            }).ElseIf(look.x.lessThan(3.5), () => {
               // 3, a starburst: six fine spikes, six fainter between them and a trace of the shafts.
               If(coreGain.greaterThan(0.0005), () => {
                 glow.addAssign(vec3(1.0, 0.885, 0.75).mul(exp(d.mul(-4.0)).mul(0.14)))
@@ -928,6 +938,36 @@ export class AlienSkyMesh extends Mesh {
                 const soft = wave(6.5, 3.0, 0.12).toVar()
                 const rT = clamp(d.sub(0.01).mul(1 / 0.07), 0.0, 1.0).toVar() as N
                 rays.assign(vec3(1.0, 0.95, 0.86).mul(spikes.mul(exp(d.mul(-3.2))).mul(1.5).add(soft.mul(soft).mul(exp(d.mul(-2.4))).mul(0.25)).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0))))))
+              })
+            }).Else(() => {
+              // 4, the physical sun (the owner, 8 December 2026, issue 470: "much smoother sun shafts with
+              // far fewer individual filament tendrils"). The look is the air's: sunOptics.ts turns the
+              // world's live atmosphere into the numbers here. Nothing finer than two slow noise octaves,
+              // no spikes and no hairlines. With no air every air term is 0 and this is the clean aureole.
+              const phys = this.sunPhysA as N, physTint = this.sunPhysB as N, dogs = this.sunPhysC as N
+              If(coreGain.greaterThan(0.0005), () => {
+                // The aureole the eye and lens give any point of light: a close exponential core and a
+                // wide inverse-square skirt, the same with or without air.
+                glow.addAssign(vec3(1.0, 0.97, 0.92).mul(exp(d.mul(-9.0)).mul(0.35).add(float(0.005).div(d.mul(d).mul(8.0).add(0.05)))))
+                If(phys.y.add(phys.z).greaterThan(0.0005), () => {
+                  // In air the forward scattering round the sun: a measured solar aureole falls about as the
+                  // inverse square of the angle, over a soft core, and dust adds a wide glow beyond.
+                  const dw = d.mul(phys.x).toVar() as N
+                  const corona = exp(dw.mul(-2.2)).mul(0.16).add(float(0.006).div(dw.mul(dw).add(0.12))).mul(phys.y)
+                  const lobe = exp(dw.mul(-0.9)).mul(0.07).mul(phys.z)
+                  glow.addAssign(physTint.xyz.mul(corona.add(lobe)))
+                })
+                If(phys.w.greaterThan(0.0005), () => {
+                  glow.addAssign(iceHaloSky(direction, sunDir, cosTheta, phys.w, physTint.w, dogs.x, dogs.y))
+                })
+              })
+              If(rayGain.greaterThan(0.0005).and(phys.y.greaterThan(0.0005)), () => {
+                // The silky corona's few broad fans (the study's look 4): the two slowest octaves only,
+                // as wide as the corona, and only where there is air to carry them.
+                const f1 = wave(0.85, 0.0, 0.012).toVar(), f2 = wave(1.45, 5.0, 0.018).toVar()
+                const fans = f1.mul(f1).mul(0.75).add(f2.mul(f2).mul(0.4))
+                const rT = clamp(d.sub(0.02).mul(1 / 0.3), 0.0, 1.0).toVar() as N
+                rays.assign(physTint.xyz.mul(fans.mul(exp(d.mul(phys.x).negate())).mul(rT.mul(rT).mul(float(3.0).sub(rT.mul(2.0)))).mul(min(phys.y, 1.5)).mul(0.35)))
               })
             })
             sundiscColor.addAssign(glow.mul(coreGain).add(rays.mul(rayGain)).mul(Fex))

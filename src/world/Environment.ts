@@ -30,13 +30,14 @@ import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver 
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
-import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunGlow, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
 import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, updateAtmoState } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
+import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
@@ -699,6 +700,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const poleScratch: [number, number, number] = [0, 0, -1]
   let poleSide = 0, poleHeading = Number.NaN
   let terrainLookParam = params.get('terrain.look')
+  let snowLineParam = params.get('terrain.snowLine')
+  // The live air for the physical sun, filled each frame (sunOptics.ts).
+  const sunAirInput: SunAirInput = { air: 0, rayleigh: 1, turbidity: 0, mieCoefficient: 0, mieG: 0.8, blueSunset: 0, fogDensity: 0, cloudCoverage: 0, sunY: 1, ice: 0, tint: [1, 1, 1] }
   let lastShadowFloor = Number.NaN, cachedSinShadowFloor = 0
   // Cache SkyParams-only and (sun, SkyParams) atmospheric scattering outputs so steady-hour frames
   // skip ~10 full skyRadiance / Preetham evaluations + exp/pow calls while staying bit-identical.
@@ -913,6 +917,29 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         : 0
       optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)), nightVis)
     } else optics.set(0, 0, 0, 0)
+    // The physical sun (sky.sunLook 4, issue 470): the sun's corona, shafts and ice optics from this
+    // world's live air (sunOptics.ts). It draws its own halo, so the optics preview's halo steps aside.
+    const physical = P.skySunDisc.value && Math.round(skySunLook.value) === SUN_LOOK_PHYSICAL
+    sunOpticsLive.on = physical ? 1 : 0
+    if (physical) {
+      if (!snowLineParam) snowLineParam = params.get('terrain.snowLine')
+      const summit = Math.max(1, terrainShade.maxCeiling)
+      const cold = freezingAir(Number(snowLineParam?.value ?? 2), game.camera.position.y / summit)
+      // Cirrus is ice cloud: it rings the sun on any world with air, cold or not.
+      const cirrusIce = air > 0 && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
+        ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, postClouds.value))
+        : 0
+      const si = sunAirInput
+      si.air = effectiveAir; si.rayleigh = sp.rayleigh; si.turbidity = sp.turbidity; si.mieCoefficient = sp.mieCoefficient
+      si.mieG = sp.mieDirectionalG; si.blueSunset = sp.blueSunset ?? 0; si.fogDensity = P.fogDensity.value
+      si.cloudCoverage = sky.cloudCoverage.value; si.sunY = sun[1]; si.ice = Math.max(cold, cirrusIce); si.tint = cachedGlowTint
+      const so = sunOptics(si, sunOpticsLive.optics)
+      const halo = so.halo * skySunHalo.value, aur = skySunAureole.value
+      sky.sunPhysA.value.set(1 / so.coronaWidth, so.corona * aur, so.lobe * aur, halo)
+      sky.sunPhysB.value.set(so.tint[0], so.tint[1], so.tint[2], so.parhelic * skySunHalo.value)
+      sky.sunPhysC.value.set(so.sundogs * skySunHalo.value, so.sundogAngle, 0, 0)
+      optics.z = 0
+    }
     const confluence = skyAuroraConfluence.value > 0
     sky.curtainClock.value = confluence ? (now * skyAuroraSpeed.value) % 3600 : -1
     const lunarStorm = confluence && lookIdx === 7
