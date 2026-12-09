@@ -19,7 +19,7 @@ import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts, hullOf } from './seaShaf
 import { seaWake, wakeNode, type WakeMover } from './seaWake'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, clamp, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, mx_noise_float, normalize, positionLocal, positionView, renderGroup,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, clamp, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, normalize, positionLocal, positionView, renderGroup,
   screenCoordinate, select, sharedUniformGroup, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'

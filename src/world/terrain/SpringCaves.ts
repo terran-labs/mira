@@ -7,7 +7,8 @@
  * snow caps match the surrounding mountain seamlessly without rebuilding shaders on quality changes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, mx_noise_float, normalGeometry, positionView, positionWorld, sin, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, normalGeometry, positionView, positionWorld, sin, uniform, vec2, vec3 } from 'three/tsl'
+import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'

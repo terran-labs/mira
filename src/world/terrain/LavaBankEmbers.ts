@@ -13,7 +13,8 @@
  * the world, no texture.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, clamp, float, instanceIndex, mx_noise_float, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, clamp, float, instanceIndex, uniform, uv, vec3 } from 'three/tsl'
+import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import { lavaBankEmbers } from '../../../shared/previewParams'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
