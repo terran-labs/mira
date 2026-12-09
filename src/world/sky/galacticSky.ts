@@ -125,7 +125,7 @@ export function organicBandSample([x, y, z]: RGB, t: MilkyWayTune = MILKY_WAY_DE
   const riftWidth = .02 + .035 * r2
   const rift = (1 - smooth(0, riftWidth, Math.abs(lat - (r1 - .5) * .1))) * smooth(.46, .66, r2)
   const lanes = smooth(.56, .8, fbm3Cpu(x, y, z, 9, 41))
-  const dust = Math.min(.85, rift * .85 + lanes * .5 * core) * t.dust
+  const dust = Math.min(.95, Math.min(.85, rift * .85 + lanes * .5 * core) * t.dust)
   const bulge = smooth(.3, 1, x) * Math.exp(-lat * lat / (2 * (1.4 * sigma) ** 2))
   const lum = t.glow * (core * (.45 + .9 * mottle) * (1 - dust) * (1 + .8 * bulge)) + halo * t.glow
   const mask = Math.min(1, core * (.45 + .9 * mottle) * (1 - dust) * .8)
@@ -285,7 +285,7 @@ function organicBand(d: V, clarity: N): Node<'vec4'> {
       const riftWidth = r2.mul(.035).add(.02)
       const rift = float(1).sub(smoothstep(0, riftWidth, abs(lat.sub(r1.sub(.5).mul(.1))))).mul(smoothstep(.46, .66, r2))
       const lanes = smoothstep(.56, .8, fbm3(9, 41))
-      const dust = min(rift.mul(.85).add(lanes.mul(.5).mul(core)), .85).mul(u.dust).toVar()
+      const dust = min(min(rift.mul(.85).add(lanes.mul(.5).mul(core)), .85).mul(u.dust), .95).toVar()
       const wide = sigma.mul(1.4)
       const bulge = smoothstep(.3, 1, d.x).mul(exp(lat.mul(lat).div(wide.mul(wide).mul(-2)))).toVar()
       const clouds = core.mul(mottle.mul(.9).add(.45)).mul(float(1).sub(dust)).toVar()

@@ -6,9 +6,10 @@ import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
 import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
 import { tyreMarkStrength } from '../../src/vehicles/effects/markParams'
 import { tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
+import { shaderScopeErrors } from '../lib/shaderScope'
 
-it.each([['WGSL', T.WGSLNodeBuilder], ['GLSL', T.GLSLNodeBuilder]] as const)(
-  '%s discards faded marks before writing colour or velocity on either water pass', (_, Builder) => {
+it.each([['WGSL', 'wgsl', T.WGSLNodeBuilder], ['GLSL', 'glsl', T.GLSLNodeBuilder]] as const)(
+  '%s discards faded marks before writing colour or velocity on either water pass', (_, lang, Builder) => {
     const batch = new RibbonBatch(4, tyreMarkAlpha)
     const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
     // Generate the actual shaders without a device or a cache of GPU bind groups.
@@ -30,6 +31,7 @@ it.each([['WGSL', T.WGSLNodeBuilder], ['GLSL', T.GLSLNodeBuilder]] as const)(
           builder.camera = new T.PerspectiveCamera()
           builder.scene = new T.Scene()
           builder.build()
+          expect(shaderScopeErrors(builder.vertexShader, builder.fragmentShader, lang)).toEqual([])
           const shader = builder.fragmentShader
           const kill = shader.indexOf('discard;')
           expect(kill).toBeGreaterThan(0)

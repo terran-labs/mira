@@ -83,16 +83,18 @@ describe('upright rescue', () => {
     b.body.setRotation(yaw.multiply(roof), true)
     b.body.setTranslation({ x: 0, y: 0.6, z: 0 }, true)
     // Lying still on its roof for just under 3 s (the native self righting may also act, so
-    // drive the timer directly to test the fallback itself).
+    // drive the timer directly to test the fallback itself). Since #514, upright rescue pops
+    // the vehicle back onto its wheels via a gentle physics flip impulse rather than teleporting.
     b.stuckSteps = 149
     bed.run(0.02)
+    expect(b.body.linvel().y).toBeGreaterThan(1)
+    bed.run(2.5)
     const q = b.body.rotation()
     const quat = new THREE.Quaternion(q.x, q.y, q.z, q.w)
-    expect(new THREE.Vector3(0, 1, 0).applyQuaternion(quat).y).toBeGreaterThan(0.99)
+    expect(new THREE.Vector3(0, 1, 0).applyQuaternion(quat).y).toBeGreaterThan(0.95)
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(quat)
-    expect(Math.abs(Math.atan2(-f.x, -f.z) - heading)).toBeLessThan(0.05)
-    expect(Math.hypot(b.body.translation().x, b.body.translation().z)).toBeLessThan(0.5)
-    bed.run(3)
+    expect(Math.abs(Math.atan2(-f.x, -f.z) - heading)).toBeLessThan(0.25)
+    expect(Math.hypot(b.body.translation().x, b.body.translation().z)).toBeLessThan(3)
     expect(b.wheelsGrounded).toBe(4)
   })
 

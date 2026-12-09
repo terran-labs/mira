@@ -33,7 +33,7 @@ describe('hovercraft studies based on the original', () => {
           expect(size.z / BUGGY_GROUND_SIZE.length).toBeLessThan(1.1)
           expect(craft.triangles()).toBeLessThanOrEqual([12000, 2500, 500][level])
           let draws = 0, highRearLeft = false, highRearRight = false
-          craft.object.traverse(o => {
+          craft.object.traverseVisible(o => {
             if (!(o instanceof T.Mesh)) return
             draws++
             const p = o.geometry.attributes.position, point = new T.Vector3()

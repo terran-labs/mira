@@ -102,7 +102,7 @@ describe('vehicle canopies split at the waterline per pixel', () => {
 
   it('falls back to the whole-mesh sort while the part wears a material without the half weight', () => {
     setWaterSplitSurface(true, 0, false)
-    const part = new T.Mesh(new T.SphereGeometry(0.5), new T.MeshStandardMaterial({ transparent: true }))
+    const part: T.Mesh = new T.Mesh(new T.SphereGeometry(0.5), new T.MeshStandardMaterial({ transparent: true }))
     const root = new T.Group(); root.add(part)
     const detach = attachFollowingWaterHalf(part, 1)
     try {
