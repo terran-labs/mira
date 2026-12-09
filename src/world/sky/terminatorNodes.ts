@@ -14,9 +14,9 @@
  *  - The sky and the cloud shells are drawn in the picture's own space, where the sun's
  *    direction is the same everywhere: they need only `drawnSunHeight` and `placeLight`.
  */
-import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
+import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, positionWorld, renderGroup, select, sin,
+  Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec3, vec4,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
@@ -111,33 +111,38 @@ export function directionIn(frame: N, v: N): N {
   return (vec3 as N)(v.x.add(frame.x.mul(shift)), radial.mul(frame.z).add(v.y.mul(frame.w)), v.z.add(frame.y.mul(shift)))
 }
 
+/** Direct light from precomputed softened height `hs` and near weight `nw`. */
+const lightFromSoftNear = (hsIn: N, nwIn: N): N => Fn(([hs, nw]: [N, N]) => {
+  const out = vec3(0).toVar()
+  If(hs.greaterThan(SUN_SET_HEIGHT), () => {
+    const p = sqrt(clamp(hs.sub(SUN_SET_HEIGHT).mul(1 / (1 - SUN_SET_HEIGHT)), 0, 1)).mul(LIGHT_KEYS - 1).toVar()
+    const i = min(floor(p), LIGHT_KEYS - 2).toVar()
+    const idx = int(i).toVar()
+    out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
+  }).Else(() => {
+    If(hs.lessThan(MOON_RISE), () => {
+      out.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, MOON_RISE, hs))))
+    })
+  })
+  return mix(out, terminatorU.camLight, nw)
+})(hsIn, nwIn)
+
 /** terminator.directLightAt as nodes: the direct light where the sun's height is `h`. */
 export function lightAt(h: N): N {
-  return Fn(([height]: [N]) => {
-    const hs = softened(height).toVar()
-    const out = vec3(0).toVar()
-    If(hs.greaterThan(SUN_SET_HEIGHT), () => {
-      const p = sqrt(clamp(hs.sub(SUN_SET_HEIGHT).mul(1 / (1 - SUN_SET_HEIGHT)), 0, 1)).mul(LIGHT_KEYS - 1).toVar()
-      const i = min(floor(p), LIGHT_KEYS - 2).toVar()
-      const idx = int(i).toVar()
-      out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
-    }).Else(() => {
-      If(hs.lessThan(MOON_RISE), () => {
-        out.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, MOON_RISE, hs))))
-      })
-    })
-    return mix(out, terminatorU.camLight, near(height))
-  })(h)
+  return Fn(([height]: [N]) => lightFromSoftNear(softened(height).toVar(), near(height)))(h)
 }
 
-const ambientScaleFn = Fn(([height, k, invSoft, camSunY]: [N, N, N, N]) => {
-  const hs = softenedFn(height, invSoft).toVar()
+const ambientScaleFromSoftNearFn = Fn(([hs, nw, k]: [N, N, N]) => {
   const lum = select(
     hs.lessThan(AMBIENT_HEIGHTS[1]),
     mix(k.x, k.y, smoothstep(-0.2, AMBIENT_HEIGHTS[1], hs)),
     mix(k.y, k.z, smoothstep(AMBIENT_HEIGHTS[1], 0.45, hs)),
   )
-  return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), nearFn(height, camSunY))
+  return mix(clamp(lum.mul(k.w), 0, AMBIENT_SCALE_MAX), float(1), nw)
+}, { hs: 'float', nw: 'float', k: 'vec4', return: 'float' })
+
+const ambientScaleFn = Fn(([height, k, invSoft, camSunY]: [N, N, N, N]) => {
+  return ambientScaleFromSoftNearFn(softenedFn(height, invSoft), nearFn(height, camSunY), k)
 }, { height: 'float', k: 'vec4', invSoft: 'float', camSunY: 'float', return: 'float' })
 
 /** terminator.ambientScaleAt as nodes: what the camera's sky light is multiplied by where the sun's height is `h`. */
@@ -233,9 +238,55 @@ const fogScaleAtFn = Fn(([worldXZ, frameVec, sunVec, ambientVec, shapeVec]: [N, 
   return out
 }, { worldXZ: 'vec2', frameVec: 'vec4', sunVec: 'vec3', ambientVec: 'vec4', shapeVec: 'vec4', return: 'float' })
 
+interface SharedTerminatorTerms {
+  world: N
+  frame: N
+  /** (h, near(h), softened(h), ambientScale(h)) when terminatorOn; (0, 1, 0, 1) when off. */
+  terms: N
+}
+
+// Share one flatFrame + heightIn + softened + near + ambientScale evaluation per (NodeBuilder, world)
+// across TerminatorSunLight, TerminatorSkyLight, and fogScaleAt instead of repeating flatFrameFn 3x
+// and heightIn/softenedFn/nearFn 4x per fragment across every lit shader.
+const sharedTerminatorByBuilder = new WeakMap<NodeBuilder, SharedTerminatorTerms>()
+
+function getSharedTerminator(builder: NodeBuilder, world: N): SharedTerminatorTerms {
+  const cached = sharedTerminatorByBuilder.get(builder)
+  if (cached && cached.world === world) return cached
+  const frame = Fn(() => {
+    const f = vec4(0, 0, 0, 1).toVar()
+    If(terminatorOn, () => { f.assign(flatFrame(world)) })
+    return f
+  })().toVar()
+  const terms = Fn(() => {
+    const out = vec4(0, 1, 0, 1).toVar()
+    If(terminatorOn, () => {
+      const h = heightIn(frame, terminatorU.sun).toVar()
+      const nw = near(h).toVar()
+      const hs = softened(h).toVar()
+      const amb: N = ambientScaleFromSoftNearFn(hs, nw, terminatorU.ambient)
+      out.assign((vec4 as N)(h, nw, hs, amb))
+    })
+    return out
+  })().toVar()
+  const entry: SharedTerminatorTerms = { world, frame, terms }
+  sharedTerminatorByBuilder.set(builder, entry)
+  return entry
+}
+
+class SharedFogScaleNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'float' }
+  override setup(builder: NodeBuilder): ThreeNode {
+    const cached = sharedTerminatorByBuilder.get(builder)
+    if (cached && cached.world === this.world) return cached.terms.w as ThreeNode
+    return fogScaleAtFn(this.world.xz, terminatorU.frame, terminatorU.sun, terminatorU.ambient, terminatorU.shape) as ThreeNode
+  }
+}
+
 /** What the fog's colour at a flat world position is multiplied by: the place's share of the camera's sky light. */
 export function fogScaleAt(world: N): N {
-  return fogScaleAtFn(world.xz, terminatorU.frame, terminatorU.sun, terminatorU.ambient, terminatorU.shape)
+  return nodeObject(new SharedFogScaleNode(world))
 }
 
 /**
@@ -280,23 +331,16 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     // A caller with its own shadow lookup (context.getShadow returning another node) keeps three's light as it stands.
     if (!builder || (shadowed && (self.colorNode !== self.shadowColorNode || self.shadowNode === null))) return base
     const world = litWorld(builder)
-    // Compute flatFrame once per fragment for both sun direction and sun colour inside setupDirect
-    // (halves flatFrameFn calls in TerminatorSunLightNode across every lit PBR and water shader).
-    const termFrame = Fn(() => {
-      const f = vec4(0, 0, 0, 1).toVar()
-      If(terminatorOn, () => { f.assign(flatFrame(world)) })
-      return f
-    })().toVar()
+    const { frame: termFrame, terms } = getSharedTerminator(builder, world)
     const direction = Fn(() => {
       const out = vec3(base.lightDirection).toVar()
       If(terminatorOn, () => {
-        const h = heightIn(termFrame, terminatorU.sun).toVar()
         // Round the camera the colour is the camera's own light (lightAt mixes it in by `near`), so the
         // direction is the camera's too. Choosing sun or night by this place's softened height there set
         // the camera's moonlight along the sun's direction for a band of the dusk, then turned it in one
         // step (#415). Far round the planet each place keeps its own, as the clouds' placeLight does.
-        If(near(h).lessThan(0.5), () => {
-          const toward = select(sunLitNode(h), terminatorU.sun, terminatorU.night)
+        If(terms.y.lessThan(0.5), () => {
+          const toward = select(terms.z.greaterThan(SUN_SET_HEIGHT), terminatorU.sun, terminatorU.night)
           // directionIn rotates a unit vector and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
           out.assign((cameraViewMatrix as N).mul(vec4(directionIn(termFrame, toward), 0)).xyz)
         })
@@ -305,7 +349,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     })()
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
-      If(terminatorOn, () => { out.assign(lightAt(heightIn(termFrame, terminatorU.sun))) })
+      If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
       return out
     })()
     return { lightDirection: direction, lightColor: shadowed ? colour.mul(self.shadowNode) : colour }
@@ -325,7 +369,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
   override setup(builder: NodeBuilder) {
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
     const occlusion = (builder.context as { ambientOcclusion?: N }).ambientOcclusion
-    if (occlusion) occlusion.mulAssign(fogScaleAt(litWorld(builder)))
+    if (occlusion) occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w)
     return undefined as never
   }
 }
