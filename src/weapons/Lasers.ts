@@ -41,6 +41,10 @@ export interface LaserHooks {
   judgedId(handle: number): number | null
   /** True if the body belongs to some vehicle simulated elsewhere. */
   isVehicleBody(handle: number): boolean
+  /** True if the body belongs to an active springy plant (allows laser hits on yielding young caps). */
+  isFloraBody?(handle: number): boolean
+  /** A shot struck a non-fixed physics body (e.g. a springy flora hinge). */
+  onWorldHit?(bodyHandle: number, at: THREE.Vector3, dir: THREE.Vector3, red: boolean): void
   /** A shot hit a vehicle this client judges. `dir` is the shot's unit direction; `red` for Big Red. */
   onHit(shooter: number, shot: number, victim: number, at: THREE.Vector3, dir: THREE.Vector3, red: boolean): void
   /**
@@ -385,6 +389,7 @@ export class Lasers implements System {
   private rayShooterHandle = -1
   private readonly rayFilter = (c: RAPIER.Collider): boolean => {
     const parent = c.parent()
+    if (c.isSensor()) return Boolean(parent && this.hooks.isFloraBody?.(parent.handle))
     if (!parent) return true
     // The launcher is immune (Rocket.js 79).
     if (this.rayShooterHandle !== -1 && parent.handle === this.rayShooterHandle) return false
@@ -560,7 +565,7 @@ export class Lasers implements System {
     this.rayShooter = p.shooter
     this.rayShooterHandle = shooterBody ? shooterBody.handle : -1
     const hit = this.game.world.castRayAndGetNormal(
-      this.ray, dist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
+      this.ray, dist, true, undefined, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
       undefined, shooterBody,
       this.rayFilter,
     )
@@ -631,6 +636,7 @@ export class Lasers implements System {
     const parent = hit.collider.parent()
     const n = new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z)
     const isBody = parent && !parent.isFixed()
+    if (isBody) this.hooks.onWorldHit?.(parent.handle, point, dir, p.red)
     if (p.red) {
       // Plasma Thunder off the ground: a skip if it came in shallow and has skips left, else
       // it goes off. Nothing skips off anything that moves.

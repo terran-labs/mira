@@ -58,6 +58,8 @@ export interface BlastHooks {
   /** True if this client simulates the vehicle, so it may push it. */
   owns(id: number): boolean
   wrapSize(): number
+  /** Push nearby springy flora and ripple ground cover when a blast goes off. */
+  onFloraBlast?(at: { x: number; y: number; z: number }, radius: number, strength: number): void
 }
 
 /** How far from its centre, toward the blast, a vehicle is pushed: off centre, so it spins. */
@@ -91,6 +93,7 @@ export class Blast {
     const radiusSq = radius * radius
     const invRadiusSq = 1 / radiusSq
     this.stats.blasts++
+    this.hooks.onFloraBlast?.(at, radius, pushMax)
     const size = this.hooks.wrapSize()
     const half = size * 0.5
     const ids = this.hooks.vehicleIds()

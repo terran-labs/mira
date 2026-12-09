@@ -358,6 +358,14 @@ export const floraFlip = defineParam<number>({
   id: 'world.floraFlip', label: 'Plant rebound leverage', group: 'World', scope: 'world',
   default: 0.8, min: 0, max: 1, step: 0.05,
 })
+export const floraWakeStrength = defineParam<number>({
+  id: 'world.floraWakeStrength', label: 'Plant flyby wake sway', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+export const floraWeaponForce = defineParam<number>({
+  id: 'world.floraWeaponForce', label: 'Weapon push on plants', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
 export const sceneryStemStrength = defineParam<number>({
   id: 'world.sceneryStemStrength', label: 'Mushroom stem pushback', group: 'World', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,

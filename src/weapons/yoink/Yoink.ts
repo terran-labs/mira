@@ -55,12 +55,23 @@ export interface YoinkHooks {
   responding?(id: number): boolean
   send?(y: YoinkWire): void
   cue?(name: 'yoinkGrab' | 'yoinkFling' | 'yoinkGust', at: THREE.Vector3): void
+  /** World terrain, for Yoink gusts and local rubbery pulls on springy plants. */
+  terrain?(): import('../../world/Terrain').Terrain | undefined
 }
 
 interface Carry {
   holder: number
   since: number
   field: THREE.Mesh
+}
+
+interface FloraCarry {
+  handle: number
+  since: number
+  local: { x: number; y: number; z: number }
+  anchor: THREE.Vector3
+  field: THREE.Mesh
+  dist: number
 }
 
 const EARTH_G = 9.81
@@ -138,6 +149,9 @@ class YoinkLook {
 export class Yoink implements System {
   /** Every carry in the room, by carried vehicle id. */
   private readonly carries = new Map<number, Carry>()
+  /** Local springy plant currently being yanked and wobbled when no vehicle was in the cone. */
+  private floraCarry: FloraCarry | null = null
+  private readonly floraTargetScratch = new THREE.Vector3()
   private readonly shared: { look: YoinkLook; release(): void }
   private readonly look: YoinkLook
   private readonly waves: Wave[] = []
@@ -171,13 +185,18 @@ export class Yoink implements System {
     return this.carries.get(id)?.holder ?? null
   }
 
+  /** True while the local player is pulling a springy plant with Yoink. */
+  get holdingFlora(): boolean {
+    return this.floraCarry !== null
+  }
+
   /**
    * Press: grab what is in the cone, or gust if nothing is. For the tag control and
    * automated checks. Returns what happened.
    */
   press(): 'grab' | 'gust' | null {
     const me = this.hooks.vehicleOf(this.hooks.self())
-    if (!me || !yoinkAllowed.value || this.game.time < this.readyAt || this.holding !== null) return null
+    if (!me || !yoinkAllowed.value || this.game.time < this.readyAt || this.holding !== null || this.floraCarry !== null) return null
     const aim = aimFrom(this.game, me.body, yoinkRange.value, 0.4, 2.4, 0, !this.hooks.control)
     const control = this.hooks.control?.()
     if (control) aim.d.set(...control.direction).normalize()
@@ -190,12 +209,45 @@ export class Yoink implements System {
       if (v) this.hooks.cue?.('yoinkGrab', v.object.position)
       return 'grab'
     }
+    const flora = this.hooks.terrain?.()?.pickFloraInCone?.(
+      aim.o, aim.d, yoinkRange.value, Math.cos((yoinkCone.value * Math.PI) / 180),
+    )
+    if (flora) {
+      const anchor = new THREE.Vector3(flora.x, flora.y, flora.z)
+      const field = this.look.field.create()
+      field.position.copy(anchor)
+      this.game.scene.add(field)
+      const size = this.hooks.wrapSize()
+      const dx = size > 0 ? wrapDelta(aim.o.x, anchor.x, size) : anchor.x - aim.o.x
+      const dy = anchor.y - aim.o.y
+      const dz = size > 0 ? wrapDelta(aim.o.z, anchor.z, size) : anchor.z - aim.o.z
+      const dist = Math.max(4, Math.min(yoinkRange.value * 0.75, Math.hypot(dx, dy, dz)))
+      this.floraCarry = { handle: flora.handle, since: this.game.time, local: flora.local, anchor, field, dist }
+      this.stats.grabs++
+      this.hooks.cue?.('yoinkGrab', anchor)
+      return 'grab'
+    }
     this.gust(aim.o, aim.d)
     return 'gust'
   }
 
   /** Release: fling what the local player carries where they aim. */
   release(): void {
+    const fc = this.floraCarry
+    if (fc) {
+      const me = this.hooks.vehicleOf(this.hooks.self())
+      const aim = me ? aimFrom(this.game, me.body, yoinkRange.value, 0.4, 2.4, 0, !this.hooks.control) : null
+      if (aim && this.hooks.control) aim.d.set(...this.hooks.control().direction).normalize()
+      const d = aim?.d ?? this.defaultFlingDir.set(0, 0.3, -1).normalize()
+      const invD = 1 / (d.length() || 1)
+      const spd = yoinkFling.value * 0.9 * invD
+      this.hooks.terrain?.()?.impulseFloraByBody?.(fc.handle, d.x * spd, d.y * spd, d.z * spd, fc.anchor.y)
+      this.hooks.cue?.('yoinkFling', fc.anchor)
+      this.endFloraCarry()
+      this.stats.flings++
+      this.readyAt = this.game.time + yoinkCooldown.value
+      return
+    }
     const to = this.holding
     if (to === null) return
     const me = this.hooks.vehicleOf(this.hooks.self())
@@ -216,6 +268,12 @@ export class Yoink implements System {
 
   /** Put down what the local player carries, without a fling. */
   drop(): void {
+    if (this.floraCarry) {
+      this.endFloraCarry()
+      this.stats.drops++
+      this.readyAt = this.game.time + yoinkCooldown.value
+      return
+    }
     const to = this.holding
     if (to === null) return
     this.endCarry(to)
@@ -240,6 +298,7 @@ export class Yoink implements System {
   reset(): void {
     const mine = this.holding
     this.clearCarries()
+    this.endFloraCarry()
     if (mine !== null) this.hooks.send?.({ s: 'drop', to: mine })
     for (const w of this.waves) {
       unregisterAcrossWater(w.mesh)
@@ -255,7 +314,7 @@ export class Yoink implements System {
 
   /** Live carries and gust rings, for automated checks. */
   get count(): number {
-    return this.carries.size + this.waves.length
+    return this.carries.size + (this.floraCarry ? 1 : 0) + this.waves.length
   }
 
   /** Another player's Yoink, as relayed. */
@@ -309,10 +368,12 @@ export class Yoink implements System {
   fixedUpdate(dt: number): void {
     if (!yoinkAllowed.value) {
       this.clearCarries()
+      this.endFloraCarry()
       this.fireWas = false
       return
     }
     this.controls()
+    if (this.floraCarry) this.carryFlora(dt)
     if (this.carries.size) {
       const keys = this.carryKeys
       keys.length = 0
@@ -327,7 +388,7 @@ export class Yoink implements System {
   }
 
   update(dt: number): void {
-    if (this.carries.size === 0 && this.waves.length === 0) {
+    if (this.carries.size === 0 && !this.floraCarry && this.waves.length === 0) {
       if (this.wasDrawing) {
         this.wasDrawing = false
         this.look.edges.look.commit()
@@ -335,9 +396,18 @@ export class Yoink implements System {
       return
     }
     this.wasDrawing = true
-    if (this.carries.size) {
+    if (this.carries.size || this.floraCarry) {
       this.look.field.update(this.game.time)
       for (const [to, c] of this.carries) this.drawField(to, c)
+      if (this.floraCarry) {
+        const fc = this.floraCarry
+        if (this.hooks.terrain?.()?.floraAnchorWorld?.(fc.handle, fc.local, fc.anchor)) {
+          fc.field.position.copy(fc.anchor)
+          fc.field.visible = true
+        } else {
+          fc.field.visible = false
+        }
+      }
     }
     if (this.waves.length) {
       const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
@@ -375,6 +445,7 @@ export class Yoink implements System {
 
   dispose(): void {
     this.clearCarries()
+    this.endFloraCarry()
     for (const w of this.waves) {
       unregisterAcrossWater(w.mesh)
       this.game.scene.remove(w.mesh)
@@ -455,6 +526,7 @@ export class Yoink implements System {
     const cos = Math.cos((Math.min(80, yoinkCone.value * GUST_CONE_SCALE) * Math.PI) / 180)
     const puntRange = yoinkPuntRange.value, puntRangeSq = puntRange * puntRange
     const puntStrength = yoinkPunt.value
+    this.hooks.terrain?.()?.gustFlora?.(o, d, puntRange, cos, puntStrength)
     const size = this.hooks.wrapSize()
     const ids = this.hooks.vehicleIds()
     for (let i = 0; i < ids.length; i++) {
@@ -512,6 +584,63 @@ export class Yoink implements System {
     ;(c.field.userData.detachWaterHalf as (() => void) | undefined)?.()
     this.game.scene.remove(c.field)
     this.carries.delete(to)
+  }
+
+  private endFloraCarry(): void {
+    const fc = this.floraCarry
+    if (!fc) return
+    ;(fc.field.userData.detachWaterHalf as (() => void) | undefined)?.()
+    this.game.scene.remove(fc.field)
+    this.floraCarry = null
+  }
+
+  /** Pull a grabbed mushroom or shrub toward the player's live aim point so it bends and wobbles. */
+  private carryFlora(dt: number): void {
+    const fc = this.floraCarry
+    if (!fc) return
+    const me = this.hooks.vehicleOf(this.hooks.self())
+    const terrain = this.hooks.terrain?.()
+    if (!me || !terrain || !terrain.floraAnchorWorld?.(fc.handle, fc.local, fc.anchor)) {
+      this.endFloraCarry()
+      return
+    }
+    const limit = yoinkHoldTime.value
+    if (limit > 0 && this.game.time - fc.since > limit) {
+      this.drop()
+      return
+    }
+    const aim = aimFrom(this.game, me.body, yoinkRange.value, 0.4, 2.4, 0, !this.hooks.control)
+    const control = this.hooks.control?.()
+    if (control) aim.d.set(...control.direction).normalize()
+    const size = this.hooks.wrapSize()
+    const dxMe = size > 0 ? wrapDelta(aim.o.x, fc.anchor.x, size) : fc.anchor.x - aim.o.x
+    const dyMe = fc.anchor.y - aim.o.y
+    const dzMe = size > 0 ? wrapDelta(aim.o.z, fc.anchor.z, size) : fc.anchor.z - aim.o.z
+    const maxDist = yoinkRange.value * 1.45
+    if (dxMe * dxMe + dyMe * dyMe + dzMe * dzMe > maxDist * maxDist) {
+      this.drop()
+      return
+    }
+    const target = this.floraTargetScratch.copy(aim.o).addScaledVector(aim.d, fc.dist)
+    const px = size > 0 ? wrapDelta(fc.anchor.x, target.x, size) : target.x - fc.anchor.x
+    const py = target.y - fc.anchor.y
+    const pz = size > 0 ? wrapDelta(fc.anchor.z, target.z, size) : target.z - fc.anchor.z
+    // Blend pulling toward the live aim point with pulling gently toward the player's carry spot.
+    let pullX = px, pullY = py, pullZ = pz
+    const pLen = Math.hypot(pullX, pullY, pullZ)
+    if (pLen > 18) {
+      const k = 18 / pLen
+      pullX *= k; pullY *= k; pullZ *= k
+    }
+    // If aimed straight at the plant's own anchor, still give a live tug toward the player's nose.
+    if (pLen < 0.8) {
+      const towardLen = Math.max(1, Math.hypot(dxMe, dzMe))
+      pullX = (-dxMe / towardLen) * 4.5
+      pullZ = (-dzMe / towardLen) * 4.5
+    }
+    const gain = 16 * dt
+    terrain.impulseFloraByBody?.(fc.handle, pullX * gain, pullY * gain, pullZ * gain, fc.anchor.y)
+    this.stats.carried++
   }
 
   /** Where a holder carries things: ahead along its heading, and up. */

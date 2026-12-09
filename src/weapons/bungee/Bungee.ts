@@ -61,6 +61,8 @@ export interface BungeeVehicle {
 export interface BungeeHooks {
   /** Local visual surface only; never changes the anchor or spring force. */
   surface?: CordSurface
+  /** World terrain, for springy flora grapple anchors and live tension bending. */
+  terrain?(): import('../../world/Terrain').Terrain | undefined
   control?(): GearControl
   /** Bots can send fewer reel updates while local cord physics still runs every step. */
   reportInterval?: number
@@ -123,6 +125,9 @@ interface Cord {
   to: number | null
   /** Ground anchor, canonical, and its surface normal. */
   at: THREE.Vector3 | null
+  /** Optional springy flora body handle and rest-frame attachment offset when grappled to a plant. */
+  floraHandle?: number
+  floraLocal?: { x: number; y: number; z: number }
   normal: THREE.Vector3
   rest: number
   since: number
@@ -554,6 +559,8 @@ export class Bungee implements System {
     c.hook = null
     c.to = wire.to ?? null
     c.at = wire.at ? new THREE.Vector3(...wire.at) : null
+    c.floraHandle = undefined
+    c.floraLocal = undefined
     if (wire.n) c.normal.set(...wire.n)
     if (c.rest === 0 || Math.abs(c.rest - wire.r) > 0.01) {
       if (c.rest === 0) { c.twang = 1; c.since = this.game.time }
@@ -792,6 +799,15 @@ export class Bungee implements System {
     const span = this.span(c, ref, victim, h.pos)
     c.to = victim
     c.at = victim === null ? this.canonical3(h.pos) : null
+    c.floraHandle = undefined
+    c.floraLocal = undefined
+    if (victim === null && hit.handle !== null) {
+      const local = { x: 0, y: 0, z: 0 }
+      if (this.hooks.terrain?.()?.floraLocalOffset?.(hit.handle, h.pos, local)) {
+        c.floraHandle = hit.handle
+        c.floraLocal = local
+      }
+    }
     c.normal.copy(hit.normal)
     c.rest = Math.min(bungeeLength.value, Math.max(bungeeMinLength.value, span))
     c.since = this.game.time
@@ -811,6 +827,7 @@ export class Bungee implements System {
   private castActiveSkipped: Set<number> = this.castSkipped
   private readonly castFilter = (col: RAPIER.Collider): boolean => {
     const p = col.parent()
+    if (col.isSensor()) return Boolean(p && this.hooks.terrain?.()?.hasFloraBody?.(p.handle))
     if (!p) return true
     if (this.hooks.idOfBody(p.handle) === this.castSelf) return false
     return !this.castActiveSkipped.has(p.handle)
@@ -832,7 +849,7 @@ export class Bungee implements System {
     for (let attempt = 0; attempt < 4 && remaining > 0.01; attempt++) {
       ro.x = origin.x; ro.y = origin.y; ro.z = origin.z
       const hit = this.game.world.castRayAndGetNormal(
-        this.ray, remaining, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
+        this.ray, remaining, true, undefined, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
         undefined, skip, this.castFilter,
       )
       if (!hit) return null
@@ -882,6 +899,17 @@ export class Bungee implements System {
     const out = this.pullEnds
     out.ma = ma
     if (c.to === null) {
+      if (c.floraHandle !== undefined && c.floraLocal && this.hooks.terrain?.()?.floraAnchorWorld?.(c.floraHandle, c.floraLocal, this.pullB)) {
+        const size = this.hooks.wrapSize()
+        if (size > 0) {
+          this.pullB.x = nearestImage(this.pullB.x, a.x, size)
+          this.pullB.z = nearestImage(this.pullB.z, a.z, size)
+        }
+        if (c.at) c.at.copy(this.canonical3(this.pullB))
+        this.pullVb.set(0, 0, 0)
+        out.mb = Infinity
+        return out
+      }
       if (!c.at) return null
       this.nearestTo(c.at, a, this.pullB)
       this.pullVb.set(0, 0, 0)
@@ -935,6 +963,12 @@ export class Bungee implements System {
     if (ownsB) {
       this.impulseScratch.x = -dir.x * j; this.impulseScratch.y = -dir.y * j; this.impulseScratch.z = -dir.z * j
       this.hooks.vehicleOf(c.to!)!.body.applyImpulse(this.impulseScratch, true)
+    } else if (c.to === null && c.floraHandle !== undefined) {
+      // Continuously bend a grappled mushroom or shrub along the cord's tension vector.
+      const floraPush = Math.min(4.5, (j / Math.max(10, e.ma)) * 2.4)
+      this.hooks.terrain?.()?.impulseFloraByBody?.(
+        c.floraHandle, -dir.x * floraPush, -dir.y * floraPush, -dir.z * floraPush, e.b.y,
+      )
     }
   }
 
@@ -1024,6 +1058,8 @@ export class Bungee implements System {
       if (!other) { look.hideCord(c.slot); return }
       curveAttachment(other.object.position, this.hitch(other, b))
       if (size > 0) { b.x = a.x + wrapDelta(a.x, b.x, size); b.z = a.z + wrapDelta(a.z, b.z, size) }
+    } else if (c.floraHandle !== undefined && c.floraLocal && this.hooks.terrain?.()?.floraAnchorWorld?.(c.floraHandle, c.floraLocal, b)) {
+      if (size > 0) { b.x = nearestImage(b.x, a.x, size); b.z = nearestImage(b.z, a.z, size) }
     } else if (c.at) {
       b.copy(c.at)
       if (size > 0) { b.x = nearestImage(b.x, a.x, size); b.z = nearestImage(b.z, a.z, size) }

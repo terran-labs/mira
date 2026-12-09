@@ -1,12 +1,19 @@
 import * as THREE from 'three/webgpu'
 import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
-import { nearestImage } from '../../../shared/wrap'
-import { floraBend, floraLaunch, floraFlip, mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, sceneryStemStrength } from '../../../shared/previewParams'
-import { bendMushroomColliders, mushroomColliders, mushroomResistance, smallMushroom, type MushroomContact } from './mushroomContact'
+import { nearestImage, wrapDelta } from '../../../shared/wrap'
+import {
+  floraBend, floraLaunch, floraFlip, floraWakeStrength, floraWeaponForce,
+  mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, sceneryStemStrength,
+} from '../../../shared/previewParams'
+import {
+  bendMushroomColliders, mushroomBentPoint, mushroomColliders, mushroomResistance,
+  mushroomRestPoint, smallMushroom, type MushroomContact,
+} from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { newLean, recover, type Lean } from './sceneryContact'
+import type { FloraPick } from '../Terrain'
 
-interface Plant {
+export interface FloraPlant {
   x: number; y: number; z: number; yaw: number; radius: number
   mushroom?: MushroomContact
   shapes(): RAPIER.ColliderDesc[]
@@ -14,23 +21,38 @@ interface Plant {
   visible(): boolean
 }
 interface Active {
-  plant: Plant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
-  x: number; z: number; yawSin: number; yawCos: number; touching: boolean
+  plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
+  x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
   mushroom?: MushroomContact; popArmed: boolean
 }
-const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion()
+const MAX_LEAN_VEL = 18
+const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion(), invTilt = new THREE.Quaternion()
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()
 const tiltMat = new THREE.Matrix4(), tiltQuat = new THREE.Quaternion()
+const anchorScratch = new THREE.Vector3()
 const hit = new RAPIER.ShapeContact(0, new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3())
 const still = new THREE.Vector3()
 const pose = new THREE.Quaternion()
 // The cast reports a local-space witness; apply the impulse at that chassis point.
 const chassisScratch: RAPIER.Collider[] = []
 
+function setTiltQuat(lean: Lean, out: THREE.Quaternion): number {
+  const angleSq = lean.x * lean.x + lean.z * lean.z
+  if (!(angleSq > 0)) {
+    out.set(0, 0, 0, 1)
+    return 0
+  }
+  const angle = Math.sqrt(angleSq)
+  const s = Math.sin(angle * 0.5) / angle
+  out.set(lean.z * s, 0, -lean.x * s, Math.cos(angle * 0.5))
+  return angle
+}
+
 /** Root-pivoted compound shapes. Only the nearest tile image has a physics body. */
 export class SpringFlora {
-  private index: SceneryOccupancy<Plant & { clearance: number; category: string }>
-  private active = new Map<Plant, Active>()
+  private index: SceneryOccupancy<FloraPlant & { clearance: number; category: string }>
+  private active = new Map<FloraPlant, Active>()
+  private byHandle = new Map<number, Active>()
   private activeList: Active[] = []
   private castHit?: RAPIER.ColliderShapeCastHit
   private hasPlants = false
@@ -39,13 +61,246 @@ export class SpringFlora {
     this.halfSize = size * 0.5
     this.index = new SceneryOccupancy(size)
   }
-  register(plant: Plant) {
+  register(plant: FloraPlant) {
     this.hasPlants = true
     this.index.register(Object.assign(plant, { clearance: 65, category: 'flora' }))
   }
-  step(body: RAPIER.RigidBody, dt: number) {
+
+  private inertiaOf(entry: Active): number {
+    if (!entry.mushroom) return 1
+    const res = mushroomResistance(entry.mushroom, mushroomSpringResistance.value)
+    return Math.pow(res, 0.85)
+  }
+
+  private heightOf(entry: Active): number {
+    return entry.mushroom ? entry.mushroom.height : Math.max(1.5, entry.plant.radius * 0.65)
+  }
+
+  private addLeanVel(lean: Lean, dvx: number, dvz: number): void {
+    if (!Number.isFinite(dvx + dvz)) return
+    lean.vx += dvx
+    lean.vz += dvz
+    const sq = lean.vx * lean.vx + lean.vz * lean.vz
+    if (sq > MAX_LEAN_VEL * MAX_LEAN_VEL) {
+      const k = MAX_LEAN_VEL / Math.sqrt(sq)
+      lean.vx *= k
+      lean.vz *= k
+    }
+  }
+
+  hasBody(bodyHandle: number): boolean {
+    return this.byHandle.has(bodyHandle)
+  }
+
+  /**
+   * Inject a directional velocity-scale impulse (m/s equivalent) into the springy plant owned by
+   * `bodyHandle`, leveraged by world hit height `hitY` when provided.
+   */
+  impulseByBody(bodyHandle: number, ix: number, iy: number, iz: number, hitY?: number): boolean {
+    const entry = this.byHandle.get(bodyHandle)
+    if (!entry) return false
+    const weaponScale = floraWeaponForce.value
+    if (!(weaponScale > 0)) return true
+    const inertia = this.inertiaOf(entry)
+    const height = this.heightOf(entry)
+    const lever = hitY !== undefined
+      ? Math.max(0.35, Math.min(1.6, ((hitY - entry.plant.y) / height) * 1.2 + 0.25))
+      : 1
+    let hx = ix, hz = iz
+    // A nearly vertical strike still wobbles the plant along its current lean or a deterministic axis.
+    const hSq = hx * hx + hz * hz
+    if (hSq < 1e-4 && Math.abs(iy) > 0.05) {
+      const leanSq = entry.lean.x * entry.lean.x + entry.lean.z * entry.lean.z
+      if (leanSq > 1e-6) {
+        const inv = Math.abs(iy) * 0.35 / Math.sqrt(leanSq)
+        hx = entry.lean.x * inv
+        hz = entry.lean.z * inv
+      } else {
+        const a = entry.plant.yaw
+        hx = Math.cos(a) * Math.abs(iy) * 0.35
+        hz = Math.sin(a) * Math.abs(iy) * 0.35
+      }
+    }
+    const scale = (weaponScale * lever) / inertia
+    this.addLeanVel(entry.lean, hx * scale, hz * scale)
+    return true
+  }
+
+  /** Record a world contact point as a rest-frame offset from the plant's root. */
+  attachOffset(
+    bodyHandle: number, worldPoint: { x: number; y: number; z: number },
+    outLocal: { x: number; y: number; z: number },
+  ): boolean {
+    const entry = this.byHandle.get(bodyHandle)
+    if (!entry) return false
+    const size = this.size, half = this.halfSize
+    let rx = worldPoint.x - entry.x
+    if (size > 0 && (rx > half || rx < -half)) rx = wrapDelta(entry.x, worldPoint.x, size)
+    let rz = worldPoint.z - entry.z
+    if (size > 0 && (rz > half || rz < -half)) rz = wrapDelta(entry.z, worldPoint.z, size)
+    const ry = worldPoint.y - entry.plant.y
+    const angle = setTiltQuat(entry.lean, tilt)
+    if (entry.mushroom) {
+      mushroomRestPoint(entry.mushroom, entry.lean.x, entry.lean.z, angle, { x: rx, y: ry, z: rz }, outLocal)
+    } else if (angle > 1e-6) {
+      invTilt.copy(tilt).invert()
+      anchorScratch.set(rx, ry, rz).applyQuaternion(invTilt)
+      outLocal.x = anchorScratch.x; outLocal.y = anchorScratch.y; outLocal.z = anchorScratch.z
+    } else {
+      outLocal.x = rx; outLocal.y = ry; outLocal.z = rz
+    }
+    return true
+  }
+
+  /** Write the live bent world position of `localOffset` on `bodyHandle` into `outWorld`. */
+  anchorWorld(
+    bodyHandle: number, localOffset: { x: number; y: number; z: number }, outWorld: THREE.Vector3,
+  ): boolean {
+    const entry = this.byHandle.get(bodyHandle)
+    if (!entry) return false
+    const angle = setTiltQuat(entry.lean, tilt)
+    if (entry.mushroom) {
+      mushroomBentPoint(entry.mushroom, entry.lean.x, entry.lean.z, angle, localOffset, outWorld)
+    } else if (angle > 1e-6) {
+      outWorld.set(localOffset.x, localOffset.y, localOffset.z).applyQuaternion(tilt)
+    } else {
+      outWorld.set(localOffset.x, localOffset.y, localOffset.z)
+    }
+    outWorld.x += entry.x
+    outWorld.y += entry.plant.y
+    outWorld.z += entry.z
+    return true
+  }
+
+  /** Radial blast pushing all active plants within `radius` metres outward from `at`. */
+  blast(at: { x: number; y: number; z: number }, radius: number, strength: number): number {
+    const list = this.activeList
+    const weaponScale = floraWeaponForce.value
+    if (list.length === 0 || !(radius > 0) || !(strength > 0) || !(weaponScale > 0)) return 0
+    const rSq = radius * radius, invRSq = 1 / rSq
+    const size = this.size, half = this.halfSize
+    let count = 0
+    for (let k = 0; k < list.length; k++) {
+      const entry = list[k]
+      const height = this.heightOf(entry)
+      let dx = entry.x - at.x
+      if (size > 0 && (dx > half || dx < -half)) dx = wrapDelta(at.x, entry.x, size)
+      let dz = entry.z - at.z
+      if (size > 0 && (dz > half || dz < -half)) dz = wrapDelta(at.z, entry.z, size)
+      const dy = (entry.plant.y + height * 0.5) - at.y
+      const dSq = dx * dx + dy * dy + dz * dz
+      if (dSq >= rSq) continue
+      const f = 1 - dSq * invRSq
+      const falloff = f * f
+      const hSq = dx * dx + dz * dz
+      let nx: number, nz: number
+      if (hSq > 1e-4) {
+        const inv = 1 / Math.sqrt(hSq)
+        nx = dx * inv; nz = dz * inv
+      } else {
+        nx = Math.cos(entry.plant.yaw); nz = Math.sin(entry.plant.yaw)
+      }
+      const mag = (strength * falloff * weaponScale * 0.85) / this.inertiaOf(entry)
+      this.addLeanVel(entry.lean, nx * mag, nz * mag)
+      count++
+    }
+    return count
+  }
+
+  /** Forward cone gust pushing active plants along `dir` and slightly outward. */
+  gust(
+    origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number },
+    range: number, coneCos: number, strength: number,
+  ): number {
+    const list = this.activeList
+    const weaponScale = floraWeaponForce.value
+    if (list.length === 0 || !(range > 0) || !(strength > 0) || !(weaponScale > 0)) return 0
+    const rangeSq = range * range, invRange = 1 / range
+    const size = this.size, half = this.halfSize
+    let count = 0
+    for (let k = 0; k < list.length; k++) {
+      const entry = list[k]
+      const height = this.heightOf(entry)
+      let ox = entry.x - origin.x
+      if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(origin.x, entry.x, size)
+      let oz = entry.z - origin.z
+      if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(origin.z, entry.z, size)
+      const oy = (entry.plant.y + height * 0.55) - origin.y
+      const distSq = ox * ox + oy * oy + oz * oz
+      if (distSq < 0.04 || distSq >= rangeSq) continue
+      const dist = Math.sqrt(distSq), invDist = 1 / dist
+      const c = (ox * dir.x + oy * dir.y + oz * dir.z) * invDist
+      if (c < coneCos) continue
+      const falloff = 0.3 + 0.7 * (1 - dist * invRange)
+      const hSq = ox * ox + oz * oz
+      const outX = hSq > 1e-4 ? ox / Math.sqrt(hSq) : dir.x
+      const outZ = hSq > 1e-4 ? oz / Math.sqrt(hSq) : dir.z
+      let px = dir.x * 0.72 + outX * 0.28
+      let pz = dir.z * 0.72 + outZ * 0.28
+      const pSq = px * px + pz * pz
+      if (pSq > 1e-6) { const invP = 1 / Math.sqrt(pSq); px *= invP; pz *= invP }
+      else { px = outX; pz = outZ }
+      const mag = (strength * falloff * weaponScale * 0.75) / this.inertiaOf(entry)
+      this.addLeanVel(entry.lean, px * mag, pz * mag)
+      count++
+    }
+    return count
+  }
+
+  /** Pick the best active springy plant inside a forward cone (smallest angle, then nearest). */
+  pickInCone(
+    origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number },
+    range: number, coneCos: number,
+  ): (FloraPick & { score: number }) | null {
+    const list = this.activeList
+    if (list.length === 0 || !(range > 0)) return null
+    const rangeSq = range * range, invRange = 1 / range
+    const size = this.size, half = this.halfSize
+    let best: Active | null = null
+    let bestScore = Infinity
+    let bestLocalY = 0
+    for (let k = 0; k < list.length; k++) {
+      const entry = list[k]
+      const localY = entry.mushroom ? entry.mushroom.neckHeight + (entry.mushroom.height - entry.mushroom.neckHeight) * 0.45 : this.heightOf(entry) * 0.6
+      const angle = setTiltQuat(entry.lean, tilt)
+      if (entry.mushroom) mushroomBentPoint(entry.mushroom, entry.lean.x, entry.lean.z, angle, { x: 0, y: localY, z: 0 }, anchorScratch)
+      else anchorScratch.set(0, localY, 0).applyQuaternion(tilt)
+      const wx = entry.x + anchorScratch.x
+      const wy = entry.plant.y + anchorScratch.y
+      const wz = entry.z + anchorScratch.z
+      let ox = wx - origin.x
+      if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(origin.x, wx, size)
+      let oz = wz - origin.z
+      if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(origin.z, wz, size)
+      const oy = wy - origin.y
+      const distSq = ox * ox + oy * oy + oz * oz
+      if (distSq < 0.25 || distSq > rangeSq) continue
+      const dist = Math.sqrt(distSq)
+      const c = (ox * dir.x + oy * dir.y + oz * dir.z) / dist
+      if (c < coneCos) continue
+      const score = (1 - c) * 50 + dist * invRange
+      if (score < bestScore) {
+        bestScore = score
+        best = entry
+        bestLocalY = localY
+      }
+    }
+    if (!best) return null
+    const local = { x: 0, y: bestLocalY, z: 0 }
+    this.anchorWorld(best.hinge.handle, local, anchorScratch)
+    return {
+      handle: best.hinge.handle,
+      x: anchorScratch.x,
+      y: anchorScratch.y,
+      z: anchorScratch.z,
+      local,
+      score: bestScore,
+    }
+  }
+
+  step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
     if (!this.hasPlants && this.activeList.length === 0) return
-    const p = body.translation(pos), v = body.linvel(velocity)
+    const p = body.translation(pos)
     const px = p.x, py = p.y, pz = p.z
     const size = this.size, half = this.halfSize
     const cands = this.index.candidates(px, pz)
@@ -71,112 +326,202 @@ export class SpringFlora {
         colliders[s] = this.world.createCollider(shapes[s].setFriction(0.45)
           .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
       }
-      const entry: Active = { plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(), touching: false, mushroom, popArmed: true }
+      const entry: Active = {
+        plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
+        touchingBodies: new Set(), mushroom, popArmed: true,
+      }
       this.active.set(plant, entry)
+      this.byHandle.set(hinge.handle, entry)
       this.activeList.push(entry)
     }
     const list = this.activeList
     if (list.length === 0) return
-    let liftBudget = Math.max(0, 10 - v.y)
-    let smallPopUsed = false
-    let speed = -1
-    let chassisReady = false
-    let bodyMass = -1
-    const stemK = 17 * sceneryStemStrength.value + 1
-    const maxBend = floraBend.value
+
+    // Prune out-of-range or hidden plants once relative to the primary body.
     for (let k = list.length - 1; k >= 0; k--) {
       const entry = list[k]
-      const { plant, hinge, x, z, lean, mushroom } = entry
-      const soft = mushroom && smallMushroom(mushroom)
-      const dx = px - x, dz = pz - z
-      const d2 = dx * dx + dz * dz
-      if (d2 > 4225 || Math.abs(py - plant.y) > 65 || !plant.visible()) { this.removeAt(k); continue }
-      const resistance = mushroom ? mushroomResistance(mushroom, mushroomSpringResistance.value) : 1
-      let touching = false
-      const sweep = mushroom ? Math.sqrt(v.x*v.x + v.y*v.y + v.z*v.z) * dt : 0
-      const reach = plant.radius + 8 + sweep
-      if (d2 < reach * reach) {
-        if (!chassisReady) {
-          chassisReady = true
-          chassisScratch.length = 0
-          const n = body.numColliders()
-          for (let i = 0; i < n; i++) {
-            const c = body.collider(i)
-            if (!c.isSensor()) chassisScratch.push(c)
-          }
-        }
-        const plantColliders = entry.colliders
-        const pcLen = plantColliders.length
-        for (let i = 0; i < chassisScratch.length && !touching; i++) {
-          const chassis = chassisScratch[i]
-          for (let j = 0; j < pcLen; j++) {
-            const col = plantColliders[j]
-            if (!chassis.contactCollider(col, Math.max(.12, sweep), hit)) continue
-            if (hit.distance > .12) {
-              // Rapier CCD stops a solid cap. Sensors have no solver response, so
-              // sample the same chassis shape along its next fixed-step travel.
-              const crossing = chassis.castCollider(v, col, still, 0, dt, true, this.castHit)
-              if (!crossing) continue
-              this.castHit = crossing
-              point.copy(crossing.witness1).applyQuaternion(chassis.rotation(pose)).add(chassis.translation(impulse))
-              hit.point1.x = point.x; hit.point1.y = point.y; hit.point1.z = point.z
+      const dx = px - entry.x, dz = pz - entry.z
+      if (dx * dx + dz * dz > 4225 || Math.abs(py - entry.plant.y) > 65 || !entry.plant.visible()) {
+        this.removeAt(k)
+      }
+    }
+    if (list.length === 0) return
+
+    const extraLen = extraBodies ? extraBodies.length : 0
+    const wakeStrength = floraWakeStrength.value
+    for (let bi = -1; bi < extraLen; bi++) {
+      const b = bi < 0 ? body : extraBodies![bi]
+      if (!b.isValid()) continue
+      const bp = b.translation(pos), v = b.linvel(velocity)
+      const bpx = bp.x, bpy = bp.y, bpz = bp.z
+      const handle = b.handle
+      let liftBudget = Math.max(0, 10 - v.y)
+      let smallPopUsed = false
+      let speed = -1
+      let speed3 = -1
+      let chassisReady = false
+      let bodyMass = -1
+      for (let k = 0; k < list.length; k++) {
+        const entry = list[k]
+        const { plant, lean, mushroom } = entry
+        const soft = Boolean(mushroom && smallMushroom(mushroom))
+        let dx = bpx - entry.x
+        if (size > 0 && (dx > half || dx < -half)) dx = wrapDelta(entry.x, bpx, size)
+        let dz = bpz - entry.z
+        if (size > 0 && (dz > half || dz < -half)) dz = wrapDelta(entry.z, bpz, size)
+        const d2 = dx * dx + dz * dz
+        let touching = false
+        if (speed3 < 0) speed3 = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+        const sweep = mushroom ? speed3 * dt : 0
+        const reach = plant.radius + 8 + sweep
+        if (d2 < reach * reach) {
+          if (!chassisReady) {
+            chassisReady = true
+            chassisScratch.length = 0
+            const n = b.numColliders()
+            for (let i = 0; i < n; i++) {
+              const col = b.collider(i)
+              if (!col.isSensor()) chassisScratch.push(col)
             }
-            touching = true
-            break
+          }
+          const plantColliders = entry.colliders
+          const pcLen = plantColliders.length
+          for (let i = 0; i < chassisScratch.length && !touching; i++) {
+            const chassis = chassisScratch[i]
+            for (let j = 0; j < pcLen; j++) {
+              const col = plantColliders[j]
+              if (!chassis.contactCollider(col, Math.max(0.12, sweep), hit)) continue
+              if (hit.distance > 0.12) {
+                // Rapier CCD stops a solid cap. Sensors have no solver response, so
+                // sample the same chassis shape along its next fixed-step travel.
+                const crossing = chassis.castCollider(v, col, still, 0, dt, true, this.castHit)
+                if (!crossing) continue
+                this.castHit = crossing
+                point.copy(crossing.witness1).applyQuaternion(chassis.rotation(pose)).add(chassis.translation(impulse))
+                hit.point1.x = point.x; hit.point1.y = point.y; hit.point1.z = point.z
+              }
+              touching = true
+              break
+            }
+          }
+        }
+        const wasTouching = entry.touchingBodies.has(handle)
+        if (touching) {
+          if (speed < 0) speed = Math.sqrt(v.x * v.x + v.z * v.z)
+          if (speed > 0.1) {
+            if (bodyMass < 0) bodyMass = b.mass()
+            const dist = Math.sqrt(d2)
+            const invSpeed = 1 / speed
+            const inX = dist > 0.05 ? -dx / dist : v.x * invSpeed
+            const inZ = dist > 0.05 ? -dz / dist : v.z * invSpeed
+            const approach = v.x * inX + v.z * inZ
+            let pushX = 0, pushZ = 0
+            if (mushroom && !soft) {
+              // Solid stems and crowns take inward approach + tangential brush only;
+              // a rebounding Zorb (approach < 0) never pulls the bend back.
+              const tanX = v.x - approach * inX
+              const tanZ = v.z - approach * inZ
+              pushX = (approach > 0 ? approach * inX : 0) + tanX * 0.5
+              pushZ = (approach > 0 ? approach * inZ : 0) + tanZ * 0.5
+            } else if (!wasTouching || approach >= -1 || v.x * lean.vx + v.z * lean.vz >= 0) {
+              pushX = v.x
+              pushZ = v.z
+            }
+            const pushSpeed = Math.sqrt(pushX * pushX + pushZ * pushZ)
+            if (pushSpeed > 0.1) {
+              const effSpeed = pushSpeed <= 16 ? pushSpeed : Math.min(82, 16 + (pushSpeed - 16) * 0.72)
+              const massScale = Math.pow(Math.max(10, bodyMass) / 30, 0.3)
+              const lever = mushroom && !soft
+                ? 0.7 + 0.5 * Math.min(1.2, Math.max(0, (hit.point1.y - plant.y) / Math.max(1, mushroom.height)))
+                : 1
+              const inertia = this.inertiaOf(entry)
+              const invPush = 1 / pushSpeed
+              const targetMag = (effSpeed * massScale * lever) / inertia
+              const targetVx = pushX * invPush * targetMag
+              const targetVz = pushZ * invPush * targetMag
+              if (!wasTouching) {
+                this.addLeanVel(lean, targetVx, targetVz)
+              } else {
+                const curAlong = (lean.vx * pushX + lean.vz * pushZ) * invPush
+                if (targetMag > curAlong) {
+                  const rate = Math.min(1, 10 * dt)
+                  lean.vx += (targetVx - lean.vx) * rate
+                  lean.vz += (targetVz - lean.vz) * rate
+                }
+              }
+            }
+            // A soft cap yields under the chassis. Only a new inward crossing kicks;
+            // rolling away, settling back on it or two overlapping caps cannot stack kicks.
+            const impact = Math.min(16, speed)
+            const resistance = mushroom ? mushroomResistance(mushroom, mushroomSpringResistance.value) : 1
+            const approachPop = soft ? -(v.x * dx + v.z * dz) / Math.max(0.01, dist) : speed
+            if (soft && smallPopUsed) entry.popArmed = false
+            if (!wasTouching && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
+              const desired = soft
+                ? Math.min(16, approachPop) * floraLaunch.value * mushroomSpringPop.value
+                : (impact * floraLaunch.value) / resistance
+              const lift = Math.min(liftBudget, soft ? Math.max(0, desired - Math.max(0, v.y)) : desired)
+              liftBudget -= lift
+              point.copy(hit.point1).sub(bp).clampLength(0, soft ? 1.25 : 3).multiplyScalar(floraFlip.value).add(bp)
+              b.applyImpulseAtPoint(impulse.set(0, lift * bodyMass, 0), point, true)
+              if (soft) { entry.popArmed = false; smallPopUsed = true }
+            }
+          }
+          entry.touchingBodies.add(handle)
+        } else {
+          if (wasTouching) entry.touchingBodies.delete(handle)
+          if (soft && bi < 0 && entry.touchingBodies.size === 0 && d2 > (mushroom!.cap + 3) ** 2) entry.popArmed = true
+          // Aerodynamic flyby wake: fast vehicles zipping past sway nearby plants without disturbing the vehicle.
+          if (wakeStrength > 0) {
+            if (speed < 0) speed = Math.sqrt(v.x * v.x + v.z * v.z)
+            if (speed > 10) {
+              const height = this.heightOf(entry)
+              const wakeReach = plant.radius + 5 + Math.min(18, speed * 0.22)
+              if (d2 < wakeReach * wakeReach && bpy > plant.y - 3 && bpy < plant.y + height + 8) {
+                const dist = Math.sqrt(d2)
+                const u = Math.max(0, 1 - dist / wakeReach)
+                const sp = Math.min(1, (speed - 10) / 55)
+                const invSpd = 1 / speed
+                const outX = dist > 0.05 ? -dx / dist : 0
+                const outZ = dist > 0.05 ? -dz / dist : 0
+                const wx = v.x * invSpd * 0.65 + outX * 0.35
+                const wz = v.z * invSpd * 0.65 + outZ * 0.35
+                const wMag = (32 * sp * sp * u * u * wakeStrength * dt) / Math.pow(this.inertiaOf(entry), 0.7)
+                this.addLeanVel(lean, wx * wMag, wz * wMag)
+              }
+            }
           }
         }
       }
-      if (touching) {
-        if (speed < 0) speed = Math.sqrt(v.x * v.x + v.z * v.z)
-        if (speed > 0.1) {
-          const impact = Math.min(16, speed)
-          const rate = entry.touching ? Math.min(1, 10 * dt) : 1
-          const invSpeed = 1 / speed
-          lean.vx += (v.x * invSpeed * impact / resistance - lean.vx) * rate
-          lean.vz += (v.z * invSpeed * impact / resistance - lean.vz) * rate
-          // A soft cap yields under the chassis. Only a new inward crossing kicks;
-          // rolling away, settling back on it or two overlapping caps cannot stack kicks.
-          const approach = soft ? -(v.x * dx + v.z * dz) / Math.max(.01, Math.sqrt(d2)) : speed
-          if (soft && smallPopUsed) entry.popArmed = false
-          if (!entry.touching && liftBudget > 0 && (!soft || entry.popArmed && !smallPopUsed && approach > 1)) {
-            const desired = soft ? Math.min(16, approach) * floraLaunch.value * mushroomSpringPop.value : impact * floraLaunch.value / resistance
-            const lift = Math.min(liftBudget, soft ? Math.max(0, desired - Math.max(0, v.y)) : desired)
-            liftBudget -= lift
-            if (bodyMass < 0) bodyMass = body.mass()
-            point.copy(hit.point1).sub(pos).clampLength(0, soft ? 1.25 : 3).multiplyScalar(floraFlip.value).add(pos)
-            body.applyImpulseAtPoint(impulse.set(0, lift * bodyMass, 0), point, true)
-            if (soft) { entry.popArmed = false; smallPopUsed = true }
-          }
-        }
-      }
-      if (soft && !touching && d2 > (mushroom.cap + 3) ** 2) entry.popArmed = true
-      entry.touching = touching
+      if (chassisReady) chassisScratch.length = 0
+    }
+
+    const stemK = 17 * sceneryStemStrength.value + 1
+    const maxBend = floraBend.value
+    for (let k = 0; k < list.length; k++) {
+      const entry = list[k]
+      const { plant, hinge, lean, mushroom } = entry
       if (!(lean.vx || lean.vz || lean.x || lean.z)) continue
-      recover(lean, dt, stemK * resistance, 4 * Math.sqrt(resistance), maxBend)
-      const angleSq = lean.x * lean.x + lean.z * lean.z
-      let angle = 0, tx = 0, tz = 0, tw = 1
-      if (angleSq > 0) {
-        angle = Math.sqrt(angleSq)
-        const s = Math.sin(angle * 0.5) / angle
-        tx = lean.z * s
-        tz = -lean.x * s
-        tw = Math.cos(angle * 0.5)
-      }
-      tilt.set(tx, 0, tz, tw)
+      // Taller mushrooms have lower natural frequency (deep, resonant sway), never stiffer.
+      const heightScale = mushroom ? Math.max(1, mushroom.scale) : 1
+      const stiffness = mushroom ? stemK / Math.pow(heightScale, 0.75) : stemK
+      const damping = mushroom ? 4 / Math.pow(heightScale, 0.45) : 4
+      recover(lean, dt, stiffness, damping, maxBend)
+      const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
       else {
         const yc = entry.yawCos, ys = entry.yawSin
-        rotation.set(tx * yc - tz * ys, tw * ys, tz * yc + tx * ys, tw * yc)
+        rotation.set(tilt.x * yc - tilt.z * ys, tilt.w * ys, tilt.z * yc + tilt.x * ys, tilt.w * yc)
         hinge.setNextKinematicRotation(rotation)
       }
       plant.draw(tilt)
     }
-    if (chassisReady) chassisScratch.length = 0
   }
   private removeAt(idx: number) {
     const list = this.activeList
     const entry = list[idx]
     entry.plant.draw(tilt.identity())
+    this.byHandle.delete(entry.hinge.handle)
     this.world.removeRigidBody(entry.hinge)
     this.active.delete(entry.plant)
     const last = list.length - 1
@@ -188,6 +533,7 @@ export class SpringFlora {
     if (idx >= 0) this.removeAt(idx)
     else {
       entry.plant.draw(tilt.identity())
+      this.byHandle.delete(entry.hinge.handle)
       this.world.removeRigidBody(entry.hinge)
       this.active.delete(entry.plant)
     }
