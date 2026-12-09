@@ -7,7 +7,7 @@ import {createLiquidState} from '../../src/vehicles/lava'
 import {graphicsLevel,vehicleShading} from '../../src/core/quality'
 import {DETAIL_HYSTERESIS,detailDistances,detailLevel,mergeStatic,mergedSurfaces,paintFar,vehicleDetailNear} from '../../src/vehicles/skins/mergeStatic'
 import {presetCell,type QualityLevel} from '../../src/core/quality'
-import {TRACK_LUGS,showroomShare,showroomWarm,applyShowroom,drawCoveredShowroom,drawCoveredShowroomVariant,markReducedShowroomDetail,paintCanopy,paintFlakes,paintGloss,paintScaleDepth,paintScaleSize,paintSeams,roleOf,setRole,showroomFlakesOn,wrapTrackScroll} from '../../src/vehicles/skins/showroom'
+import {TRACK_LUGS,showroomShare,showroomWarm,applyShowroom,drawCoveredShowroom,drawCoveredShowroomVariant,markReducedShowroomDetail,paintCanopy,paintCoatTexture,paintFlakes,paintGloss,paintScaleDepth,paintScaleSize,paintSeamWidth,paintSeams,roleOf,setRole,showroomFlakesOn,wrapTrackScroll} from '../../src/vehicles/skins/showroom'
 
 const box=()=>new T.BoxGeometry(1,1,1)
 const std=(name:string,color=0x336699)=>{const m=new T.MeshStandardMaterial({color});m.name=name;return m}
@@ -345,13 +345,13 @@ describe('showroom vehicle shading',()=>{
   for(const tier of [1,2,3]){params.set(vehicleShading.def.id,tier);expect(mesh.material).not.toBe(merged);expect(has(mesh.material as T.MeshStandardNodeMaterial)).toBe(true)}
   dispose()
  })
- it('drives scale depth, seams, size and flakes from live sliders without rebuilding materials',()=>{
+ it('drives scale depth, seams, seam width, size, flakes and the lacquer from live sliders without rebuilding materials',()=>{
   params.set(vehicleShading.def.id,3)
   const root=new T.Group(),body=new T.Mesh(box(),setRole(std('Body'),'paint'));root.add(body)
   const dispose=applyShowroom(root,()=>{})
   const built=body.material as unknown as T.MeshPhysicalNodeMaterial
-  const values=()=>{const seen=new Set<number>();for(const node of [built.normalNode!,built.colorNode!,built.aoNode!])node.traverse(n=>{const v=(n as unknown as {value?:unknown}).value;if(typeof v==='number')seen.add(v)});return seen}
-  for(const [param,value] of [[paintScaleDepth,1.37],[paintSeams,.93],[paintScaleSize,2.61],[paintFlakes,1.83]] as const){
+  const values=()=>{const seen=new Set<number>();for(const node of [built.normalNode!,built.colorNode!,built.aoNode!,built.clearcoatNormalNode!])node.traverse(n=>{const v=(n as unknown as {value?:unknown}).value;if(typeof v==='number')seen.add(v)});return seen}
+  for(const [param,value] of [[paintScaleDepth,1.37],[paintSeams,.93],[paintScaleSize,2.61],[paintFlakes,1.83],[paintSeamWidth,.135],[paintCoatTexture,.21]] as const){
    expect(values().has(value)).toBe(false)
    params.set(param.def.id,value)
    expect(values().has(value)).toBe(true)
@@ -359,6 +359,34 @@ describe('showroom vehicle shading',()=>{
   }
   expect(body.material).toBe(built)
   dispose()
+ })
+ it('gives a paint surface the same finish merged into a body draw as drawn alone',()=>{
+  // The bug: a part that merges into the body's one draw (or one drawn apart, like a moving
+  // fender) wears a different cell size, relief or lacquer than the panel next to it. The
+  // merged palette and the single surface read the role's look through separate tables.
+  params.set(vehicleShading.def.id,3)
+  const alone=new T.Group(),single=new T.Mesh(box(),setRole(std('Body'),'paint'));alone.add(single)
+  const offAlone=applyShowroom(alone,()=>{})
+  const body=new T.Group();body.add(new T.Mesh(box(),setRole(std('Body'),'paint')),new T.Mesh(box(),setRole(std('Stripe'),'accent')))
+  mergeStatic(body,true)
+  const offBody=applyShowroom(body,()=>{})
+  try {
+   const one=single.material as unknown as T.MeshPhysicalNodeMaterial,merged=(body.children[0] as T.Mesh).material as unknown as T.MeshPhysicalNodeMaterial
+   const of=<V,>(node:unknown,object:T.Object3D,type:new(...a:never[])=>V)=>drawnFor(node,object).filter((v):v is V=>v instanceof type)
+   // Single: (cell, 1 / cell, relief, 0) for the etch and (roughness, metalness, coat, coat roughness).
+   const etch=of(one.normalNode,single,T.Vector4).find(v=>v.x>0&&Math.abs(v.x*v.y-1)<1e-9)!
+   const look=of(one.clearcoatRoughnessNode,single,T.Vector4)[0]
+   expect(etch.x).toBeGreaterThan(0)
+   // Merged: slot 0 of the palette matrices holds the paint surface.
+   const slot0=(m:T.Matrix4)=>m.elements.slice(0,4)
+   const close=(a:number[],b:number[])=>a.every((x,i)=>Math.abs(x-b[i])<1e-6)
+   const mergedNode=body.children[0] as T.Mesh
+   // The colour graph fills every palette matrix for the mesh being drawn, as a real draw does.
+   drawnFor(merged.colorNode,mergedNode)
+   expect(of(merged.normalNode,mergedNode,T.Matrix4).some(m=>close(slot0(m).slice(0,3),[etch.x,etch.y,etch.z]))).toBe(true)
+   expect(of(merged.roughnessNode,mergedNode,T.Matrix4).some(m=>Math.abs(slot0(m)[3]-look.x)<1e-6)).toBe(true)
+   expect(of(merged.clearcoatRoughnessNode,mergedNode,T.Matrix4).some(m=>close([slot0(m)[0],slot0(m)[1]],[look.z,look.w]))).toBe(true)
+  } finally { offAlone();offBody() }
  })
  it('gives every vehicle the same canopy, glow and frame from a role tag alone',()=>{
   params.set(vehicleShading.def.id,3)
