@@ -494,10 +494,16 @@ export class CyberSkin implements BuggySkin {
           mLocal.multiplyMatrices(invWheel, o.matrixWorld)
           geo.applyMatrix4(mLocal)
           this.owned.push(geo)
-          const mesh = new T.Mesh(geo, mat)
+          // The spinning parts as one-instance instanced meshes (identity instance matrix, so the
+          // same vertices, normals and pixels): Omega's wheels draw the same Cyber alloy and tyre
+          // materials instanced, and one vertex layout lets both share one pipeline each rather
+          // than compiling a second for Cyber's plain meshes. The caliper does not spin and has
+          // no instanced twin, so it stays a plain mesh.
+          const caliper = o.name === 'Wheel_Caliper'
+          const mesh = caliper ? new T.Mesh(geo, mat) : new T.InstancedMesh(geo, mat, 1)
           mesh.name = o.name
           mesh.castShadow = mesh.receiveShadow = true
-          if (o.name === 'Wheel_Caliper') sideFlip.add(mesh)
+          if (caliper) sideFlip.add(mesh)
           else spinner.add(mesh)
         })
         sideFlip.add(spinner)
