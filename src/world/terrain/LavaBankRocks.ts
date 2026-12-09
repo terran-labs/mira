@@ -18,7 +18,8 @@
  * beyond (discrete levels of detail, docs/PERFORMANCE-STANDARDS.md).
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, clamp, float, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, clamp, float, mix, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
+import { fastNoise3 } from '../../core/shaderF16'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -221,11 +222,11 @@ export class LavaBankRocks {
     const camDist = p.sub(cameraPosition).length().toVarying('vRockCamDist')
     // Cooled basalt: near black, a little iron brown and grey in broad patches, finer mottle on it.
     // Skip the fine 5.3/m 3D Perlin noise past 70 m (coarse LOD stones) where it falls below a pixel.
-    const broad = (mx_noise_float(p.mul(0.9)) as N).mul(0.5).add(0.5).toVar()
+    const broad = (fastNoise3(p.mul(0.9)) as N).mul(0.5).add(0.5).toVar()
     const fine = Fn(() => {
       const f = float(0.5).toVar()
       If(camDist.lessThan(70), () => {
-        const raw = (mx_noise_float(p.mul(5.3).add(11.1)) as N).mul(0.5).add(0.5)
+        const raw = (fastNoise3(p.mul(5.3).add(11.1)) as N).mul(0.5).add(0.5)
         If(camDist.greaterThan(35), () => {
           const ft = clamp(camDist.sub(35).mul(1 / 35), 0, 1).toVar()
           const fade = float(1).sub(ft.mul(ft).mul(float(3).sub(ft.mul(2))))

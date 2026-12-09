@@ -228,6 +228,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The cloud strata preview (post.cloudLook, issue 327): shadow samples a lit step takes toward
   // the sun. High takes two, as its clouds are the frame's dearest pass on the reference phone.
   'post.cloudLightTaps': [2, 2, 2, 2, 3, 3],
+  // Full-resolution high cloud layers inline +47 KB / +92 branches into the native fullscreen
+  // composite shader; keep them in the sub-resolution cloud pass below Cinematic on desktop
+  // and below Ultra on mobile (MOBILE_PRESET_OVERRIDES).
+  'post.cloudHighRes': [false, false, false, false, D, D],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -299,6 +303,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.cloudScale': [0.25, 0.25, 0.25, 0.25, 0.25, 0.35],
   'post.cloudSteps': [12, 12, 12, 12, 12, 16],
   'post.cloudLightTaps': [2, 2, 2, 2, 2, 3],
+  'post.cloudHighRes': [false, false, false, false, false, D],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   'post.volumetricFog': [0, 0, 0, 0, 0, 0],
