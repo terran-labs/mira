@@ -527,8 +527,15 @@ export interface RungSettings { kind: RungKind | 'base'; pixelRatio: number; veh
  * TAAU_SCALE_FLOOR so temporal reconstruction stays sharp; below this the governor falls
  * back to pixelRatio.
  */
-export const TAAU_SCALE_LADDER = [0.85, 0.75, 0.65] as const
+export const TAAU_SCALE_LADDER = [0.85, 0.75, 0.65, 0.55] as const
 export const TAAU_SCALE_FLOOR = 0.65
+/**
+ * Lower TAAU internal scale floor when the player drives a high-DPR output canvas (>= 1.75x,
+ * such as 75% to 100% native on a 2.6x to 3x phone). At 2.625x native, 0.55x internal still
+ * shades ~1.44x effective DPR into the full native TAAU history buffer while cutting scenePass
+ * pixel fill by 2.4x versus fixed 0.85x.
+ */
+export const TAAU_HIGH_DPR_FLOOR = 0.55
 /** The preset's starting TAAU internal render scale for a level and profile. */
 export function presetTaauScale(level: QualityLevel, profile: QualityProfile = resolvedQualityProfile()): number {
   const cell = presetCell('post.taauScale', level, profile) ?? PRESET_TABLE['post.taauScale'][level]
@@ -707,19 +714,21 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
   const baseRadius = Number(presetCell('terrain.lodRadius', level, profile) ?? PRESET_TABLE['terrain.lodRadius'][level])
   // A pinned level can still earn the next prebuilt terrain radius on sustained headroom.
   let terrainRadius = terrainAuto ? TERRAIN_LOD_RADII.find(radius => radius > baseRadius) ?? baseRadius : undefined
-  const dynamicTaau = taauAuto && renderResolution(resolution) === null
+  const chosen = renderResolution(resolution)
+  const dynamicTaau = taauAuto
+  const taauFloor = chosen !== null && start >= 1.75 ? TAAU_HIGH_DPR_FLOOR : TAAU_SCALE_FLOOR
   const baseTaau = dynamicTaau ? presetTaauScale(level, profile) : undefined
   const taauStepsDown: number[] = []
   if (baseTaau !== undefined) {
     let prev = baseTaau
     for (const step of TAAU_SCALE_LADDER) {
-      if (step <= prev - 0.09 && step >= TAAU_SCALE_FLOOR - 1e-4) {
+      if (step <= prev - 0.09 && step >= taauFloor - 1e-4) {
         taauStepsDown.push(step)
         prev = step
       }
     }
   }
-  const minTaau = baseTaau !== undefined ? (taauStepsDown.at(-1) ?? Math.min(baseTaau, TAAU_SCALE_FLOOR)) : undefined
+  const minTaau = baseTaau !== undefined ? (taauStepsDown.at(-1) ?? Math.min(baseTaau, taauFloor)) : undefined
   const at = (pixelRatio: number, post: number, kind: RungKind | 'base', taauScale = baseTaau): RungSettings => (
     taauScale === undefined
       ? { kind, pixelRatio, vehicleShading: budget.shading, particles: budget.particles, shadows: budget.shadows, post, terrainRadius }
@@ -735,10 +744,17 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
     push(at(start, postActive ? 1 : 0, 'terrain', baseTaau))
     terrainRadius = baseRadius
   }
-  // The level's start, then the post budget fades, then dynamic TAAU scale slides down before pixelRatio.
+  // The level's start. On a high-DPR manual resolution (>= 1.75x) with dynamic TAAU, shed
+  // internal TAAU scale first while keeping post effects intact, then fade post at minTaau.
+  // Otherwise fade post first, then slide TAAU scale down before shrinking output pixelRatio.
   push(at(start, postActive ? 1 : 0, 'base', baseTaau))
-  push(at(start, 0, 'post', baseTaau))
-  for (const step of taauStepsDown) push(at(start, 0, 'resolution', step))
+  if (chosen !== null && start >= 1.75 && taauStepsDown.length > 0) {
+    for (const step of taauStepsDown) push(at(start, postActive ? 1 : 0, 'resolution', step))
+    push(at(start, 0, 'post', minTaau))
+  } else {
+    push(at(start, 0, 'post', baseTaau))
+    for (const step of taauStepsDown) push(at(start, 0, 'resolution', step))
+  }
   // Keep the display scale steady while easing the prebuilt terrain rings one step at a time.
   if (terrainRadius !== undefined) {
     for (let i = TERRAIN_LOD_RADII.length - 1; i >= 0; i--) {
@@ -1858,7 +1874,7 @@ export class QualityController implements QualitySource {
     const taauPresetVal = Boolean(params.get('post.taauPreset')?.value ?? true)
     const levelEffects = budget.postTier === 'lite' || budget.postTier === 'full'
     const taauActive = postOnVal && budget.postTier !== 'off' && (aaModeVal === 1 || aaModeVal === 3 || (aaModeVal === 0 && taauPresetVal && levelEffects))
-    g.setTaauAuto(taauActive && g.resolution === null && !('post.taauScale' in this.overrides), by === 'start')
+    g.setTaauAuto(taauActive && !('post.taauScale' in this.overrides), by === 'start')
     const s = g.settings
     this.appliedLevel = level
     if (qualityLevel.value !== level) this.write(qualityLevel.def.id, level)

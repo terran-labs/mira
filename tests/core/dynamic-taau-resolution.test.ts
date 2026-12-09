@@ -14,7 +14,7 @@ import * as THREE from 'three/webgpu'
 import { texture } from 'three/tsl'
 import { params } from '../../shared/params'
 import {
-  GOVERNOR, QualityGovernor, TAAU_SCALE_FLOOR, buildLadder, defaultMaxPixelRatio,
+  GOVERNOR, QualityGovernor, TAAU_HIGH_DPR_FLOOR, TAAU_SCALE_FLOOR, buildLadder, defaultMaxPixelRatio,
   presetTaauScale, qualityProfile,
 } from '../../src/core/quality'
 import { TAAUNode } from '../../src/fx/post/TAAUNode'
@@ -86,6 +86,26 @@ describe('thermal-safe mobile maxPixelRatio and dynamic TAAU scaling', () => {
     const resRungs = ladder.slice(base + 2).filter(r => r.pixelRatio < 1)
     expect(resRungs.length).toBeGreaterThanOrEqual(2)
     for (const r of resRungs) expect(r.taauScale).toBe(TAAU_SCALE_FLOOR)
+  })
+
+  it('keeps dynamic TAAU active down to TAAU_HIGH_DPR_FLOOR on manual high-DPR native resolution', () => {
+    mobile()
+    const ladder = buildLadder(4, 2.625, true, 1.0, 1.5, false, 'mobile', true)
+    // Every rung holds the chosen 100% native output pixelRatio (2.63).
+    for (const rung of ladder) expect(rung.pixelRatio).toBe(2.63)
+    // Internal TAAU steps down from 0.85 -> 0.75 -> 0.65 -> 0.55 before shedding post effects.
+    expect(ladder[0]).toMatchObject({ kind: 'base', pixelRatio: 2.63, post: 1, taauScale: 0.85 })
+    const taauSteps = ladder.filter(r => r.post === 1).map(r => r.taauScale)
+    expect(taauSteps).toEqual([0.85, 0.75, 0.65, TAAU_HIGH_DPR_FLOOR])
+    expect(ladder.at(-1)).toMatchObject({ kind: 'post', pixelRatio: 2.63, post: 0, taauScale: TAAU_HIGH_DPR_FLOOR })
+
+    // Under sustained slow frames on a manual 100% native selection, the governor sheds TAAU
+    // down to 0.55 while preserving the 2.63 output canvas ratio.
+    const g = new QualityGovernor({ level: 4, ceiling: 4, levelPinned: true, devicePixelRatio: 2.625, resolution: 1.0, taauAuto: true })
+    g.setPostActive(true)
+    run(g, 30_000, 38)
+    expect(g.settings.pixelRatio).toBe(2.63)
+    expect(g.settings.taauScale).toBe(TAAU_HIGH_DPR_FLOOR)
   })
 
   it('updates TAAUNode renderScale live without resetting valid history', () => {
