@@ -15,7 +15,10 @@ const COS_INNER = Math.cos(17 * DEG), COS_OUTER = Math.cos(32 * DEG)
 /** Brightness of each part against the halo strength, in the sun look's glow units. */
 // Seen in Chrome on the Ice world, 9 December 2026: at a third of these the ring could not be made out against
 // the bright overcast; at these it is there to an eye that looks for it, and no brighter.
-const RING_GAIN = 0.32, BAND_GAIN = 0.08, DOG_GAIN = 0.8
+// Second look in Chrome, 9 December 2026, with the halo off, at 1, 2 and 3 side by side: at 0.32 the ring was only
+// just there and the sundogs could not be found at any setting. The ring sits between those 1 and 2 frames now; the
+// sundogs are doubled so they have a chance of being seen at the ring's sides.
+const RING_GAIN = 0.5, BAND_GAIN = 0.12, DOG_GAIN = 1.6
 /** Half widths in radians: the band is a thin level line, a sundog a little taller. */
 const BAND_HALF = 0.005, DOG_HALF = 0.014
 
