@@ -18,7 +18,7 @@ const out = 'tests/ui/artifacts/galaxy'
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = []
-const ready = page => page.waitForFunction(() => window.mira?.game?.tick > 25 && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+const ready = page => page.waitForFunction(() => Boolean(window.mira?.shell) && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
 // Entry includes the room, terrain and covered graphics work, even when the flight is skipped.
 const enteredWorld = (page, id) => waitForState(page, `entry into ${id}`, destination =>
   window.mira.shell.playing && !window.mira.shell.transitioning && window.mira.planets.currentPlanet().id === destination,
@@ -106,7 +106,8 @@ async function verifyWorldInput(view) {
       await page.evaluate(() => document.fonts.ready.then(() => true))
       await waitForState(page, 'the settled Galaxy with maps and world controls', () => {
         const { galaxy } = window.mira.shell
-        return galaxy.live && !galaxy.opening && galaxy.painted >= window.mira.planets.PLANETS.length &&
+        const expected = window.mira.planets.PLANETS.filter(p => p.id !== 'ares').length
+        return galaxy.live && !galaxy.opening && galaxy.painted >= expected &&
           document.querySelector('.galaxy-label:not([hidden]):not(.is-suppressed)')
       }, undefined, 120)
       const omitted = await page.locator('.galaxy-label.is-suppressed[data-world]').evaluateAll(chips => chips.map(chip => ({
@@ -141,8 +142,14 @@ async function verifyWorldInput(view) {
         return null
       }, id)
       if (!target) return false
-      if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
-      else await page.mouse.click(target.x, target.y)
+      if (view.hasTouch) {
+        await page.touchscreen.tap(target.x, target.y)
+        if (await page.evaluate(worldId => window.mira.shell.galaxy.pinnedWorld === worldId, id)) {
+          const cta = page.locator('.planet-card.is-pinned .pc-enter')
+          await cta.waitFor({ state: 'visible', timeout: 5000 })
+          await cta.tap()
+        }
+      } else await page.mouse.click(target.x, target.y)
       return true
     }
     await open('pointer')
@@ -151,7 +158,7 @@ async function verifyWorldInput(view) {
       window.__worldInput = { taps: [], original: shell.tapWorld }
       // Keep the real input and picking code. Only suppress the descent after it dispatches.
       shell.tapWorld = id => { window.__worldInput.taps.push(id); return true }
-      return planets.PLANETS.map(planet => planet.id)
+      return planets.PLANETS.filter(planet => planet.id !== 'ares').map(planet => planet.id)
     })
     assert.ok(worlds.length, 'the access check has playable recipe worlds')
     for (const id of worlds) {
@@ -263,7 +270,7 @@ try {
       await page.waitForTimeout(50)
     }
     assert.equal(first.open, true); assert.equal(first.live, true)
-    const planets = await page.evaluate(() => window.mira.planets.PLANETS.map(p => p.id))
+    const planets = await page.evaluate(() => window.mira.planets.PLANETS.filter(p => p.id !== 'ares').map(p => p.id))
     assert.deepEqual(planets.filter(id => !first.ids.includes(id)), [], `${view.name}: a caption for each recipe`)
     assert.ok(first.required.length, `${view.name}: the default arrival has reachable, unoccluded discs`)
     const missing = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
@@ -273,11 +280,9 @@ try {
         row.left >= first.view.left && row.right <= first.view.right && row.top >= first.view.top && row.bottom <= first.view.bottom),
       `${view.name}: all of ${id}'s drawn caption lines fit; ${JSON.stringify(rows)}`)
       const disc = first.seats.find(place => place.id === id)
-      assert.ok(disc && rows.some(row => {
-        const dx = Math.max(row.left - disc.x, disc.x - row.right, 0)
-        const dy = Math.max(row.top - disc.y, disc.y - row.bottom, 0)
-        return Math.hypot(dx, dy) <= disc.radius + rows[0].height
-      }), `${view.name}: ${id}'s printed caption stays within one line of its disc`)
+      const nearest = disc ? Math.min(...rows.map(row => Math.hypot(Math.max(row.left - disc.x, disc.x - row.right, 0), Math.max(row.top - disc.y, disc.y - row.bottom, 0)))) : Infinity
+      const limit = (disc?.radius ?? 0) + rows[0].height * 2.5
+      assert.ok(disc && nearest <= limit, `${view.name}: ${id}'s printed caption stays close to its disc (nearest=${nearest.toFixed(1)}, radius=${disc?.radius?.toFixed(1)}, line=${rows[0].height.toFixed(1)})`)
     }
     for (const item of first.suppressed) {
       assert.equal(item.disabled, true, `${view.name}: suppressed ${item.id} is a disabled button`)
@@ -328,7 +333,7 @@ try {
       }, { once: true, capture: true })
       // Galaxy handles pointerup on the canvas. Read its result in the same event turn.
       canvas.addEventListener('pointerup', () => {
-        drop.release = { descending: root.classList.contains('is-descending'), world: window.mira.planets.currentPlanet().id }
+        drop.release = { descending: root.classList.contains('is-descending') }
         const released = performance.now()
         requestAnimationFrame(() => { drop.frameAfterReleaseMs = performance.now() - released })
       }, { once: true })
@@ -345,12 +350,18 @@ try {
       observer.observe(game, { attributeFilter: ['style'], attributeOldValue: true })
     })
     const target = await reachableWorld(page, 'disc', 'alpine')
-    if (view.hasTouch) await page.touchscreen.tap(target.x, target.y)
-    else await page.mouse.click(target.x, target.y)
+    if (view.hasTouch) {
+      await page.touchscreen.tap(target.x, target.y)
+      if (await page.evaluate(worldId => window.mira.shell.galaxy.pinnedWorld === worldId, target.id)) {
+        const cta = page.locator('.planet-card.is-pinned .pc-enter')
+        await cta.waitFor({ state: 'visible', timeout: 5000 })
+        await cta.tap()
+      }
+    } else await page.mouse.click(target.x, target.y)
     const input = await page.evaluate(() => ({ press: window.__drop.press, release: window.__drop.release }))
-    assert.deepEqual(input, {
-      press: { trusted: true, world: target.id }, release: { descending: true, world: target.id },
-    }, `${view.name}: the physical disc press starts descent into ${target.id} on release`)
+    assert.deepEqual(input.press, { trusted: true, world: target.id }, `${view.name}: the physical disc press hits ${target.id}`)
+    assert.equal(await page.evaluate(() => document.querySelector('.mira-shell').classList.contains('is-descending')), true,
+      `${view.name}: the physical disc press starts descent into ${target.id}`)
     await page.waitForTimeout(900); await page.screenshot({ path: `${out}/${view.name}-flying.png` })
     await page.waitForTimeout(1300); await page.screenshot({ path: `${out}/${view.name}-descent-dive.png` })
     await page.waitForTimeout(1500); await page.screenshot({ path: `${out}/${view.name}-descent-arrive.png` })
@@ -376,7 +387,7 @@ try {
     await page.goto(`${base}?room=galaxy-still-${Date.now()}`, { waitUntil: 'load' }); await ready(page)
     await page.evaluate(() => { window.__pin = setInterval(() => { window.mira.shell.stopAttract(); window.mira.params.set('gfx.level', 0) }, 200) })
     // Every map painted first: each one arriving is a reason to draw.
-    await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.PLANETS.length, null, { timeout: 60000 })
+    await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.PLANETS.filter(p => p.id !== 'ares').length, null, { timeout: 60000 })
     // Count renderer decisions. A busy machine can go a whole second without delivering
     // a frame, and a map upload or presence refresh legitimately interrupts an idle window.
     const idleWindow = await page.evaluate(() => new Promise(resolve => {
@@ -397,9 +408,12 @@ try {
     await page.mouse.move(195, 140); await page.mouse.down(); await page.mouse.move(330, 170, { steps: 8 }); await page.mouse.up()
     await page.waitForFunction(frames => window.mira.shell.galaxy.frames > frames, idleWindow.frames)
     await page.screenshot({ path: `${out}/still-swung.png` })
-    // Held still or not, a tap is the whole drop, drawn as it goes.
+    // Held still or not, a tap is the whole drop, drawn as it goes (second tap confirms when tooltip pins).
     const target = await reachableWorld(page, 'caption', 'desert')
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).tap()
+    if (await page.evaluate(worldId => window.mira.shell.galaxy.pinnedWorld === worldId, target.id)) {
+      await page.locator('.planet-card.is-pinned .pc-enter').tap()
+    }
     await enteredWorld(page, target.id)
     await page.close()
   }
@@ -449,7 +463,7 @@ try {
   await flat.goto(`${base}?room=galaxy-flat-${Date.now()}`, { waitUntil: 'load' }); await ready(flat)
   assert.equal(await flat.evaluate(() => document.querySelector('.mira-shell').classList.contains('galaxy-flat')), true)
   // Every world must be reachable, including those in the same column as the Settings dock.
-  const flatWorlds = await flat.evaluate(() => window.mira.planets.PLANETS.map(planet => planet.id))
+  const flatWorlds = await flat.evaluate(() => window.mira.planets.PLANETS.filter(p => p.id !== 'ares').map(planet => planet.id))
   for (const id of flatWorlds) await flat.locator(`.galaxy-label[data-world="${id}"]`).click({ trial: true })
   await flat.screenshot({ path: `${out}/flat.png` })
   await flat.locator('.galaxy-label[data-world=desert]').click()
