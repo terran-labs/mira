@@ -749,9 +749,36 @@ export class MiraBuggy extends Vehicle {
     this.comY = y
     // Unity (x, y, 0.2): z forward, ours -0.2.
     this.comLocal.set(0, y, this.chassis.comZ)
-    this.body.setAdditionalMassProperties(this.chassis.mass, this.comLocal, this.inertia, this.inertiaFrame, true)
+    this.setMassProperties()
     this.body.recomputeMassPropertiesFromColliders()
     this.ub?.syncCom()
+  }
+
+  /**
+   * body.setAdditionalMassProperties(mass, comLocal, inertia, inertiaFrame, true), without its
+   * per-call garbage: the centre of mass moves with the ride height every step, and each call made
+   * three wasm objects, registered and freed them again. The same call on the world's rigid body
+   * set (public, as `world.bodies.raw`) with a vector of its own for the centre, and the inertia
+   * and its frame made once (again only if they ever change): the same f32 values reach Rapier.
+   */
+  private massRaw: { com: ReturnType<typeof RAPIER.VectorOps.intoRaw>; inertia: ReturnType<typeof RAPIER.VectorOps.intoRaw>; frame: ReturnType<typeof RAPIER.RotationOps.intoRaw>; i: number[] } | null = null
+  private setMassProperties(): void {
+    const set = (this.game.world as Partial<RAPIER.World>).bodies?.raw
+    if (!set) {
+      this.body.setAdditionalMassProperties(this.chassis.mass, this.comLocal, this.inertia, this.inertiaFrame, true)
+      return
+    }
+    const i = this.inertia, f = this.inertiaFrame
+    let raw = this.massRaw
+    const k = raw?.i
+    if (!raw || !k || k[0] !== i.x || k[1] !== i.y || k[2] !== i.z || k[3] !== f.x || k[4] !== f.y || k[5] !== f.z || k[6] !== f.w) {
+      raw = this.massRaw = { com: RAPIER.VectorOps.intoRaw(this.comLocal), inertia: RAPIER.VectorOps.intoRaw(i), frame: RAPIER.RotationOps.intoRaw(f), i: [i.x, i.y, i.z, f.x, f.y, f.z, f.w] }
+    }
+    const c = raw.com
+    c.x = this.comLocal.x; c.y = this.comLocal.y; c.z = this.comLocal.z
+    set.rbSetAdditionalMassProperties(this.body.handle, this.chassis.mass, c, raw.inertia, raw.frame, true)
+    // As the body's own setter does (bodyState.ts); the recompute that follows marks it too.
+    this.state.invalidate()
   }
 
   private lastBodyGrip = NaN
