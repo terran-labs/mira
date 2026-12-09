@@ -35,6 +35,7 @@ import { hotExposureNode } from './hotExposure'
 import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
@@ -335,6 +336,30 @@ function perObjectVec4(fallback: T.Vector4, read: (paint: Paint, out: T.Vector4,
   const own = fallback.clone(), scratch = fallback.clone()
   return uniform(own).onObjectUpdate(({ object }) => { const paint = object ? paintFor(object) : undefined; return (paint ? read(paint, scratch, object) : undefined) ?? own })
 }
+/** Showroom materials already lean in the normals pre-pass (each is made so once, before it is first drawn). */
+const prePassLean = new WeakSet<T.Material>()
+/**
+ * PostChain's half-resolution normals pre-pass (no SSGI: `normalsOnly`) writes the normal and
+ * depth alone, but a material still built its colour (paint, colour flip, seams, wet film), its
+ * response (roughness, metalness, clear coat) and its glow into that pass's shader, all of it
+ * then thrown away. Each of those gives way to a constant there; the beauty pass and every other
+ * pass build exactly the nodes they did, and the normal (relief, flakes) is left as it is. Only an
+ * opaque material without a cut-out is changed: its colour's alpha decides nothing in that pass.
+ */
+function leanInNormalsPrePass(material: T.Material): void {
+  if (prePassLean.has(material) || !(material instanceof T.MeshStandardNodeMaterial) || material.transparent || material.alphaTest > 0 || material.opacityNode) return
+  prePassLean.add(material)
+  if (material.colorNode) material.colorNode = skipInNormalsPrePass(material.colorNode, vec3(.5))
+  if (material.roughnessNode) material.roughnessNode = skipInNormalsPrePass(material.roughnessNode, float(1))
+  if (material.metalnessNode) material.metalnessNode = skipInNormalsPrePass(material.metalnessNode, float(0))
+  if (material.emissiveNode) material.emissiveNode = skipInNormalsPrePass(material.emissiveNode, vec3(0))
+  if (material.aoNode) material.aoNode = skipInNormalsPrePass(material.aoNode, float(1))
+  if (material instanceof T.MeshPhysicalNodeMaterial) {
+    if (material.clearcoatNode) material.clearcoatNode = skipInNormalsPrePass(material.clearcoatNode, float(0))
+    if (material.clearcoatRoughnessNode) material.clearcoatRoughnessNode = skipInNormalsPrePass(material.clearcoatRoughnessNode, float(1))
+  }
+}
+
 /** Shared materials by signature, with how many vehicle tier sets hold each. */
 const pool = new Map<string, { material: T.Material; users: number }>()
 const pooled = new Map<T.Material, string>()
@@ -1491,6 +1516,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         const drawn = mesh.material as T.Material
         addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true)
       }
+      // Last, over the decorated and wet graphs: each new showroom material, once (leanInNormalsPrePass).
+      if (tier > 0) for (const { mesh } of entries) leanInNormalsPrePass(mesh.material as T.Material)
       } catch (error) {
         // Part way through: give back what this set took (no tier set holds it, so nothing else
         // would) and put the meshes back as they were, then let the caller see the error.
