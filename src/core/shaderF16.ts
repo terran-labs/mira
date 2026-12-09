@@ -210,7 +210,7 @@ fn galacticNoise3F16(p : vec3<f32>) -> f32 {
  * 3D Simplex noise in `[-1, 1]` using hardware `f16` vector math on WebGPU devices with
  * `shader-f16`, falling back cleanly to `fallback` (default `mx_noise_float`) on WebGL 2 or non-f16 WebGPU.
  */
-function enableF16(builder: N): void {
+export function enableF16(builder: N): void {
   builder.enableShaderF16()
   builder.enableDirective('f16', 'vertex')
   builder.enableDirective('f16', 'fragment')

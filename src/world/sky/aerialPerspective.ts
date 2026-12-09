@@ -27,8 +27,9 @@
  *
  * Pure maths first (the tests hold it), then the same sums as shader nodes with no sampler.
  */
-import { Fn, If, clamp as clampNode, dot, exp, float, inverseSqrt, max, min, renderGroup, smoothstep, sqrt, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, clamp as clampNode, dot, exp, float, inverseSqrt, max, min, renderGroup, smoothstep, sqrt, uniform, vec3, vec4, wgslFn } from 'three/tsl'
 import { Vector3, Vector4 } from 'three/webgpu'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import {
   ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_MIN_ALTITUDE, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE,
   atmoSunlight, localSunlight, sampleAtmoLut, type AtmoState,
@@ -298,6 +299,79 @@ const aerialLightFn = Fn(([pts, through, cosTheta, litVal, place, shape, sun, gr
   return: 'vec3',
 })
 
+const aerialThroughF16 = wgslFn(`
+fn aerialThroughF16(pts : vec4<f32>, shape : vec4<f32>, tauR : vec3<f32>, tauM : vec3<f32>) -> vec3<f32> {
+  let eA = f16(pts.x);
+  let eB = f16(pts.y);
+  let unitR = f16(min(pts.z * shape.z, 512.0));
+  let totR = unitR * 0.5h * (eA + eB);
+  let eA2 = eA * eA;
+  let eB2 = eB * eB;
+  let totM = unitR * ${ (MIE_PER_RAYLEIGH * 0.5).toFixed(4) }h * (eA2 * eA2 + eB2 * eB2);
+  let opt = vec3<f16>(tauR) * totR + vec3<f16>(tauM) * totM;
+  return vec3<f32>(exp(max(-opt, vec3<f16>(-20.0h))));
+}
+`)
+
+const aerialLightF16 = wgslFn(`
+fn aerialLightF16(
+  pts : vec4<f32>, through : vec3<f32>, cosTheta : f32, litVal : f32, place : f32,
+  shape : vec4<f32>, sun : vec4<f32>, grade : vec4<f32>,
+  tauR : vec3<f32>, tauM : vec3<f32>, warm : vec3<f32>, ambient : vec3<f32>
+) -> vec3<f32> {
+  let eA = f16(pts.x);
+  let eB = f16(pts.y);
+  let e0 = f16(grade.w);
+  let eA2 = eA * eA; let mA = eA2 * eA2;
+  let eB2 = eB * eB; let mB = eB2 * eB2;
+  let e02 = e0 * e0; let m0 = e02 * e02;
+  let unitR = f16(min(pts.z * shape.z, 512.0));
+  let unitM = unitR * ${ MIE_PER_RAYLEIGH.toFixed(1) }h;
+  let cAR = unitR * ${ (AERIAL_GAUSS_A * 0.5).toFixed(7) }h * (e0 + eA);
+  let cBR = cAR + unitR * ${ (GAUSS_GAP * 0.5).toFixed(7) }h * (eA + eB);
+  let totR = unitR * 0.5h * (eA + eB);
+  let cAM = unitM * ${ (AERIAL_GAUSS_A * 0.5).toFixed(7) }h * (m0 + mA);
+  let cBM = cAM + unitM * ${ (GAUSS_GAP * 0.5).toFixed(7) }h * (mA + mB);
+  let c = f16(cosTheta) * 0.5h + 0.5h;
+  let rPhase = ${ THREE_OVER_SIXTEENPI.toFixed(7) }h * (c * c + 1.0h);
+  let g = sun.z;
+  let g2 = g * g;
+  let invSqrtM = inverseSqrt(max(1e-6, 1.0 - g * 2.0 * cosTheta + g2));
+  let mPhase = f16(min(${ ONE_OVER_FOURPI.toFixed(7) } * (1.0 - g2) * invSqrtM * invSqrtM * invSqrtM * litVal, 4096.0));
+  let tR = vec3<f16>(tauR);
+  let tM = vec3<f16>(tauM);
+  let srcR = tR * (rPhase * unitR * 0.5h);
+  let srcM = tM * (mPhase * unitM * 0.5h);
+  let sunX = f16(sun.x);
+  let sunY = f16(sun.y);
+  let atA = (srcR * eA + srcM * mA) * exp(max(-(tR * (cAR + sunX * eA) + tM * (cAM + sunY * mA)), vec3<f16>(-20.0h)));
+  let atB = (srcR * eB + srcM * mB) * exp(max(-(tR * (cBR + sunX * eB) + tM * (cBM + sunY * mB)), vec3<f16>(-20.0h)));
+  let raw = max(atA + atB, vec3<f16>(0.0h));
+  let deepIn = totR * f16(grade.y);
+  let scattered = raw * sqrt(raw) * f16(sun.w) * (vec3<f16>(1.0h) + vec3<f16>(warm) * min(deepIn * ${ (1 / ATMO_DUSK_COLUMN).toFixed(6) }h, 1.0h));
+  let deep = smoothstep(1.0h, ${ ATMO_DEEP_COLUMN.toFixed(3) }h, deepIn);
+  let grey = dot(scattered, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
+  let graded = (scattered + (vec3<f16>(grey) - scattered) * (f16(grade.x) * deep)) * (deep * ${ (ATMO_DEEP_GAIN - 1).toFixed(4) }h + 1.0h);
+  return vec3<f32>((graded + vec3<f16>(ambient) * (vec3<f16>(1.0h) - vec3<f16>(through))) * f16(place));
+}
+`)
+
+const callAerialThrough = (pts: N, shape: N, tauR: N, tauM: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return aerialThroughF16({ pts, shape, tauR, tauM })
+  }
+  return aerialThroughFn(pts, shape, tauR, tauM)
+})()
+
+const callAerialLight = (pts: N, through: N, cosTheta: N, litVal: N, place: N, shape: N, sun: N, grade: N, tauR: N, tauM: N, warm: N, ambient: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return aerialLightF16({ pts, through, cosTheta, litVal, place, shape, sun, grade, tauR, tauM, warm, ambient })
+  }
+  return aerialLightFn(pts, through, cosTheta, litVal, place, shape, sun, grade, tauR, tauM, warm, ambient)
+})()
+
 /**
  * Evaluate aerial scattering directly inside an existing `Fn()` scope so `points` and `through`
  * are materialized once as local WGSL variables instead of re-emitted across sibling `Fn()` blocks.
@@ -308,12 +382,12 @@ export function evalAerialInScope(height: N, chord: N, dir: N, sunDir: N, lit: (
   If(aerialOn, () => {
     const pts = aerialPointsFn(height, chord, U.shape, U.grade, U.entry).toVar() as N
     If(pts.z.greaterThan(0.0), () => {
-      const th = aerialThroughFn(pts, U.shape, U.tauR, U.tauM).toVar() as N
+      const th = callAerialThrough(pts, U.shape, U.tauR, U.tauM).toVar() as N
       through.assign(th)
       const cosTheta = dot(dir, sunDir).toVar() as N
       const litVal = float(1.0).toVar() as N
       if (lit) If(cosTheta.greaterThan(AERIAL_LIT_FROM), () => { litVal.assign(clampNode(lit(), 0.0, 1.0)) })
-      light.assign(aerialLightFn(pts, th, cosTheta, litVal, place, U.shape, U.sun, U.grade, U.tauR, U.tauM, U.warm, U.ambient))
+      light.assign(callAerialLight(pts, th, cosTheta, litVal, place, U.shape, U.sun, U.grade, U.tauR, U.tauM, U.warm, U.ambient))
     })
   })
   return { through, light }
@@ -335,7 +409,7 @@ export function aerialScatteringNode(height: N, chord: N, dir: N, sunDir: N, lit
   })().toVar() as N
   const through = Fn(() => {
     const out = vec3(1.0).toVar() as N
-    If(aerialOn.and(points.z.greaterThan(0.0)), () => { out.assign(aerialThroughFn(points, U.shape, U.tauR, U.tauM)) })
+    If(aerialOn.and(points.z.greaterThan(0.0)), () => { out.assign(callAerialThrough(points, U.shape, U.tauR, U.tauM)) })
     return out
   })().toVar() as N
   const light = Fn(() => {
@@ -344,7 +418,7 @@ export function aerialScatteringNode(height: N, chord: N, dir: N, sunDir: N, lit
       const cosTheta = dot(dir, sunDir).toVar() as N
       const litVal = float(1.0).toVar() as N
       if (lit) If(cosTheta.greaterThan(AERIAL_LIT_FROM), () => { litVal.assign(clampNode(lit(), 0.0, 1.0)) })
-      out.assign(aerialLightFn(points, through, cosTheta, litVal, place, U.shape, U.sun, U.grade, U.tauR, U.tauM, U.warm, U.ambient))
+      out.assign(callAerialLight(points, through, cosTheta, litVal, place, U.shape, U.sun, U.grade, U.tauR, U.tauM, U.warm, U.ambient))
     })
     return out
   })().toVar() as N
