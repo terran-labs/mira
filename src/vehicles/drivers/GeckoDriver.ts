@@ -170,6 +170,9 @@ export class GeckoDriver {
     this.cape.position.set(0, 0.47, 0.1)
     this.shoulders.add(this.cape)
     this.object.add(this.shoulders)
+    // Shaded by the car round it, as its body is (it casts none): and with the body's materials,
+    // the body's shaders (a driver that took no shadow built its own copies of them).
+    this.object.traverse(o => { if (o instanceof T.Mesh) o.receiveShadow = true })
     // One draw for each rigid part: the body here, and the head, the hands and the cape in their own groups.
     mergeStatic(this.object)
     this.object.userData.cockpit = true
