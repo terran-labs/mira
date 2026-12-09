@@ -16,6 +16,7 @@ import {
   uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
@@ -1612,9 +1613,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
 
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
+  const wrapPrePassOutputs = () => {
+    material.colorNode = skipInNormalsPrePass(material.colorNode, vec3(0.5))
+    material.roughnessNode = skipInNormalsPrePass(material.roughnessNode, float(1))
+    material.emissiveNode = skipInNormalsPrePass(material.emissiveNode, vec3(0))
+  }
   material.colorNode = buildColour()
   // The sky's light reaches a hollow less: the baked occlusion, on every level and device. 1 with terrain.cavityAO off.
-  material.aoNode = bakedAo
+  material.aoNode = skipInNormalsPrePass(bakedAo, float(1))
   // Snow takes light a little past the terminator and glows where the sun skims it (issue 430).
   // Compile the custom subsurface lighting model ONLY on snow worlds (Alpine, Ice); snowless
   // worlds keep standard PhysicalLightingModel so direct light loops skip subsurface math.
@@ -1907,16 +1913,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.normalNode = shadedNormal
   material.roughnessNode = buildRoughness(shadedNormal, geologyOn)
   material.emissiveNode = buildBaseEmissive()
+  wrapPrePassOutputs()
   // The lava banks (lavaBanks.ts): laid over the finished colour and roughness, with their light
   // added to the emissive. Called after every build of those two from the ground up.
   let banks = false
   const applyBank = () => {
     const em = buildBaseEmissive()
-    if (!banks) { material.emissiveNode = em; return }
+    if (!banks) {
+      material.emissiveNode = em
+      wrapPrePassOutputs()
+      return
+    }
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
     material.emissiveNode = em.add(bank.light)
+    wrapPrePassOutputs()
   }
   const surfaceKey = () =>
     (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks ? 4 : 0)

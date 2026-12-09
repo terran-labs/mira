@@ -10,6 +10,7 @@ import type { System } from '../../core/Game'
 // The stone's grain, mottling and streaks: half-precision simplex where the GPU has shader-f16, the
 // same MaterialX noise as before on WebGL 2 and on GPUs without it (core/shaderF16.ts).
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
@@ -314,13 +315,13 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
     return out
   })().toVar()
 
-  solid.colorNode = monColRough.xyz
-  solid.roughnessNode = monColRough.w
-  solid.metalnessNode = isPadOn.select(
+  solid.colorNode = skipInNormalsPrePass(monColRough.xyz, vec3(0.5))
+  solid.roughnessNode = skipInNormalsPrePass(monColRough.w, float(1))
+  solid.metalnessNode = skipInNormalsPrePass(isPadOn.select(
     mix(float(0.12), float(0.55), auxData.y),
     isSunkenOn.select(vSurf.z.mul(float(1).sub(auxData.x)), polish.mul(0.62)),
-  )
-  solid.emissiveNode = Fn(() => {
+  ), float(0))
+  solid.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     If(isPadOn, () => {
       out.assign(padEmit.mul(auxData.x))
@@ -343,7 +344,7 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
       })
     })
     return out
-  })()
+  })(), vec3(0))
   applyCurve(solid)
   return solid
 }

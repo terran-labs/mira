@@ -14,6 +14,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, float, Fn, If, mix, normalGeometry, positionWorld, renderGroup, select, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
+import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
 import type { TerrainMaterial } from '../material'
 
@@ -63,7 +64,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
-  material.colorNode = Fn(() => {
+  material.colorNode = skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
     const rockVol = select(archOn, volcanic, volcanic.max(0.55))
@@ -94,17 +95,17 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       outCol.assign(blended.mul(light))
     })
     return outCol
-  })()
-  material.roughnessNode = select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside))
+  })(), vec3(0.5))
+  material.roughnessNode = skipInNormalsPrePass(select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside)), float(1))
   material.normalNode = stone.normal(inside)
-  material.emissiveNode = Fn(() => {
+  material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     const g = glow.mul(lavaGlow).toVar()
     If(g.greaterThan(0.001), () => {
       out.assign(vec3(1.25, 0.28, 0.03).mul(g).mul(sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)))
     })
     return out
-  })()
+  })(), vec3(0))
   applyCurve(material)
   return { material, lavaGlow, clock, dispose: () => material.dispose() }
 }
