@@ -384,6 +384,61 @@ export function blurPass(out: Float32Array, cells: number, scratch: Float32Array
   return out
 }
 
+/** Precomputed IEEE-754 float32 -> float16 tables matching THREE.DataUtils.toHalfFloat bit-for-bit without per-element store-forwarding stalls. */
+const HALF_BASE = new Uint32Array(512)
+const HALF_SHIFT = new Uint8Array(512)
+for (let i = 0; i < 256; i++) {
+  const e = i - 127
+  if (e < -24) {
+    HALF_BASE[i] = 0x0000; HALF_BASE[i | 0x100] = 0x8000
+    HALF_SHIFT[i] = 24; HALF_SHIFT[i | 0x100] = 24
+  } else if (e < -14) {
+    HALF_BASE[i] = 0x0400 >> (-e - 14); HALF_BASE[i | 0x100] = (0x0400 >> (-e - 14)) | 0x8000
+    HALF_SHIFT[i] = -e - 1; HALF_SHIFT[i | 0x100] = -e - 1
+  } else if (e <= 15) {
+    HALF_BASE[i] = (e + 15) << 10; HALF_BASE[i | 0x100] = ((e + 15) << 10) | 0x8000
+    HALF_SHIFT[i] = 13; HALF_SHIFT[i | 0x100] = 13
+  } else if (e < 128) {
+    HALF_BASE[i] = 0x7c00; HALF_BASE[i | 0x100] = 0xfc00
+    HALF_SHIFT[i] = 24; HALF_SHIFT[i | 0x100] = 24
+  } else {
+    HALF_BASE[i] = 0x7c00; HALF_BASE[i | 0x100] = 0xfc00
+    HALF_SHIFT[i] = 13; HALF_SHIFT[i | 0x100] = 13
+  }
+}
+
+/** Two consecutive 1-2-1 passes fused into one exact separable 5-tap [1, 4, 6, 4, 1] / 16 pass, halving memory traffic. */
+function blurPassTwice(out: Float32Array, cells: number, scratch: Float32Array): Float32Array {
+  if (cells < 4) {
+    blurPass(out, cells, scratch)
+    return blurPass(out, cells, scratch)
+  }
+  const last = cells - 1
+  const last2 = cells - 2
+  for (let j = 0; j < cells; j++) {
+    const row = j * cells
+    scratch[row] = (out[row + last2] + 4 * out[row + last] + 6 * out[row] + 4 * out[row + 1] + out[row + 2]) * 0.0625
+    scratch[row + 1] = (out[row + last] + 4 * out[row] + 6 * out[row + 1] + 4 * out[row + 2] + out[row + 3]) * 0.0625
+    for (let i = 2; i < last2; i++) {
+      const idx = row + i
+      scratch[idx] = (out[idx - 2] + 4 * out[idx - 1] + 6 * out[idx] + 4 * out[idx + 1] + out[idx + 2]) * 0.0625
+    }
+    scratch[row + last2] = (out[row + last2 - 2] + 4 * out[row + last2 - 1] + 6 * out[row + last2] + 4 * out[row + last] + out[row]) * 0.0625
+    scratch[row + last] = (out[row + last2 - 1] + 4 * out[row + last2] + 6 * out[row + last] + 4 * out[row] + out[row + 1]) * 0.0625
+  }
+  for (let j = 0; j < cells; j++) {
+    const rM2 = (j < 2 ? j + cells - 2 : j - 2) * cells
+    const rM1 = (j === 0 ? last : j - 1) * cells
+    const r0 = j * cells
+    const rP1 = (j === last ? 0 : j + 1) * cells
+    const rP2 = (j >= last2 ? j - last2 : j + 2) * cells
+    for (let i = 0; i < cells; i++) {
+      out[r0 + i] = (scratch[rM2 + i] + 4 * scratch[rM1 + i] + 6 * scratch[r0 + i] + 4 * scratch[rP1 + i] + scratch[rP2 + i]) * 0.0625
+    }
+  }
+  return out
+}
+
 /**
  * For surfaces, over every cell and smoothed with a 1-2-1 pass each way, twice, round the
  * wrapping tile: how far the shadow stands clear of the ground (shade - ground, never
@@ -392,8 +447,7 @@ export function blurPass(out: Float32Array, cells: number, scratch: Float32Array
  */
 export function blurShade(shade: Float32Array, ground: Float32Array, cells: number, signed: Float32Array | false = false, out = new Float32Array(cells * cells), scratch = new Float32Array(cells * cells)): Float32Array {
   if (signed) shadeEdge(signed, out); else shadeClearance(shade, ground, out)
-  blurPass(out, cells, scratch)
-  return blurPass(out, cells, scratch)
+  return blurPassTwice(out, cells, scratch)
 }
 
 export interface TerrainShade {
@@ -426,8 +480,8 @@ export interface TerrainShade {
 /** What the shade has cost on the main thread, for measurement: milliseconds in all, the frames that did any, and the most in one frame. */
 export interface ShadeWork { ms: number; frames: number; most: number }
 
-/** The stages of a sweep, one a frame: none costs more than a pass over the grid or two. */
-const STAGES = 6
+/** The stages of a sweep, one a frame: none costs more than one pass over the grid. */
+const STAGES = 4
 /** Calls closer together than this, milliseconds, are the same frame's (the fog and the land shadow both ask). */
 const SAME_FRAME_MS = 3
 
@@ -445,10 +499,12 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const invSize = uniform(1 / 2048) as N
   const ground = new Float32Array(count), shade = new Float32Array(count), travel = new Float32Array(count)
   const clear = new Float32Array(count), edge = new Float32Array(count), signed = new Float32Array(count), scratch = new Float32Array(count)
+  const topBuf = new Float32Array(count)
+  const topU32 = new Uint32Array(topBuf.buffer)
+  const edgeU32 = new Uint32Array(edge.buffer)
   // The next texture is put together here over the stages and copied in whole, so a frame never draws half a sweep.
   const staged = new Uint16Array(count * 4)
   const data = tex.image.data as Uint16Array
-  const toHalfFloat = THREE.DataUtils.toHalfFloat
   const swept = new THREE.Vector3(), sweeping = new THREE.Vector3(), dir = new THREE.Vector3()
   let sweptCurve = -1, sweepingCurve = 0
   let groundStale = true, sweeps = 0
@@ -465,20 +521,30 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   /** One stage of the sweep toward `sweeping`. */
   const work = () => {
     if (stage === 1) sweepTerrainShade(ground, cells, terrain.size, sweeping, sweepingCurve, shade, travel, signed)
-    else if (stage === 2) blurPass(shadeClearance(shade, ground, clear), cells, scratch)
-    else if (stage === 3) blurPass(clear, cells, scratch)
-    else if (stage === 4) blurPass(shadeEdge(signed, edge), cells, scratch)
-    else if (stage === 5) blurPass(edge, cells, scratch)
-    else if (stage === 6) {
+    else if (stage === 2) blurPassTwice(shadeClearance(shade, ground, clear), cells, scratch)
+    else if (stage === 3) blurPassTwice(shadeEdge(signed, edge), cells, scratch)
+    else if (stage === 4) {
       // The latest becomes the one before; the new sweep takes its place.
+      // Write top heights into a contiguous Float32Array first, then convert both channels to
+      // half-float via Uint32Array views to avoid 131k DataUtils.toHalfFloat store-forwarding stalls.
       let mx = -1e9
+      for (let i = 0; i < count; i++) {
+        let h = ground[i] + clear[i]
+        if (h > mx) mx = h
+        if (h > 65504) h = 65504
+        else if (h < -65504) h = -65504
+        else if (!(h === h)) h = 0
+        topBuf[i] = h
+      }
       for (let i = 0, o = 0; i < count; i++, o += 4) {
         staged[o] = data[o + 2]
         staged[o + 1] = data[o + 3]
-        const h = ground[i] + clear[i]
-        if (h > mx) mx = h
-        staged[o + 2] = toHalfFloat(h)
-        staged[o + 3] = toHalfFloat(edge[i])
+        const fh = topU32[i]
+        const eh = (fh >>> 23) & 0x1ff
+        staged[o + 2] = HALF_BASE[eh] + ((fh & 0x007fffff) >>> HALF_SHIFT[eh])
+        const fe = edgeU32[i]
+        const ee = (fe >>> 23) & 0x1ff
+        staged[o + 3] = HALF_BASE[ee] + ((fe & 0x007fffff) >>> HALF_SHIFT[ee])
       }
       stagedMax = Number.isFinite(mx) && mx > -1e8 ? mx : 260
     }
