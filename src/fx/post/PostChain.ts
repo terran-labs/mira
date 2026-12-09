@@ -1473,17 +1473,31 @@ export class PostChain {
       const hiddenScratch: THREE.Object3D[] = []
       prePassNode.updateBefore = (frame: N) => {
         const skipSet = getPrePassSkip(scene)
-        if (!skipSet || skipSet.size === 0) return origUpdateBefore(frame)
-        hiddenScratch.length = 0
-        for (const obj of skipSet) {
-          if (obj.visible) {
-            obj.visible = false
-            hiddenScratch.push(obj)
+        // When !giOn, prePass outputs only normalView + depth (Output colour is discarded by MRT).
+        // Detach scene.fogNode and scene.environment during the prepass so opaque materials do not
+        // compile or execute dead fog/underwater/aerial/IBL shaders on every half-res frame.
+        const savedFog = !giOn ? (scene as N).fogNode : null
+        const savedEnv = !giOn ? scene.environment : null
+        if (!giOn) {
+          ;(scene as N).fogNode = null
+          scene.environment = null
+        }
+        if (skipSet && skipSet.size > 0) {
+          hiddenScratch.length = 0
+          for (const obj of skipSet) {
+            if (obj.visible) {
+              obj.visible = false
+              hiddenScratch.push(obj)
+            }
           }
         }
         try {
           return origUpdateBefore(frame)
         } finally {
+          if (!giOn) {
+            ;(scene as N).fogNode = savedFog
+            scene.environment = savedEnv
+          }
           for (let i = 0; i < hiddenScratch.length; i++) hiddenScratch[i].visible = true
           hiddenScratch.length = 0
         }
