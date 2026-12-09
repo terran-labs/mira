@@ -202,6 +202,16 @@ export class Cyber extends MiraBuggy {
     return this.config === CYBER_CONFIG.leviathan ? LEVIATHAN_COCKPIT : CYBER_COCKPIT
   }
 
+  /** Physical front bumper nose tip (issue 474), matching cyber-standard.glb (-2.885 m) and cyber-leviathan.glb (-3.071 m). */
+  override noseLocal(out: THREE.Vector3): THREE.Vector3 {
+    return this.config === CYBER_CONFIG.leviathan ? out.set(0, 0.14, -3.08) : out.set(0, 0.14, -2.89)
+  }
+
+  /** Rear tow-hitch receiver under the tailgate bumper (issue 475), matching cyber-standard.glb (+2.861 m) and cyber-leviathan.glb (+4.026 m). */
+  override towHitchLocal(out: THREE.Vector3): THREE.Vector3 {
+    return this.config === CYBER_CONFIG.leviathan ? out.set(0, -0.10, 4.03) : out.set(0, -0.08, 2.87)
+  }
+
   constructor(
     game: Game,
     terrain: Terrain,

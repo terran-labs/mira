@@ -187,7 +187,7 @@ describe('what the water\'s shader is given each frame', () => {
     expect([customKind.box.x, customKind.box.y, customKind.box.z]).toEqual([...closedCabin.half])
   })
 
-  it('keeps Cyber dry in Standard and Leviathan 6x6 Boat Mode and toggles Omega dry/flooded with convertible roof', async () => {
+  it('keeps Cyber dry in Standard and Leviathan 6x6 Boat Mode and auto-seals Omega dry underwater (#451)', async () => {
     const bed = await makeBed()
     waterVehicleCutout.value = 1
 
@@ -210,8 +210,15 @@ describe('what the water\'s shader is given each frame', () => {
     expect(cockpitDistance(0, 0.68, 0, LEVIATHAN_COCKPIT)).toBeLessThan(0)
     expect(cockpitDistance(1.35, 0.4, 0, LEVIATHAN_COCKPIT)).toBeGreaterThan(0)
 
-    // Omega 4x4: roof closed -> dry cutout active; roof open -> null (flooded); roof closed again -> dry
-    const omega = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(-8, 1.8, 0), 0, 0))
+    // Omega 4x4: always keeps cockpit cutout active so water never floods the interior;
+    // entering water with the convertible top/windows open automatically seals roof & rolls windows up.
+    let waterLevel = -100
+    const waterTerrain = {
+      ...bed.terrain,
+      liquidKindAt: () => (waterLevel > -50 ? 'water' as const : null),
+      liquidHeightAt: () => waterLevel,
+    }
+    const omega = bed.add(new Omega(bed.game, waterTerrain, new THREE.Vector3(-8, 1.8, 0), 0, 0))
     omega.isLocal = false
     omega.object.updateMatrixWorld(true)
     setCutoutSubject(() => omega)
@@ -223,19 +230,28 @@ describe('what the water\'s shader is given each frame', () => {
     expect(cockpitDistance(OMEGA_SEAT[0], OMEGA_SEAT[1], OMEGA_SEAT[2], OMEGA_COCKPIT_4X4)).toBeLessThan(0)
     expect(cockpitDistance(1.2, 0.3, 0, OMEGA_COCKPIT_4X4)).toBeGreaterThan(0)
 
-    // Open convertible roof panels via Space -> cutout disables (water fills open cabin)
+    // Open convertible roof panels & drop windows on dry land via Space
     omega.input.special = true
-    bed.run(0.6)
-    expect(omega.roofOpen).toBeGreaterThan(0.1)
-    expect(omega.cockpitCutout()).toBeNull()
-    expect(refreshCutout(++frame).box.w).toBe(0)
-
-    // Close convertible roof panels again -> dry cutout restores seamlessly
-    omega.input.special = false
-    bed.run(1.2)
-    expect(omega.roofOpen).toBeLessThanOrEqual(0.1)
+    bed.run(1.5)
+    expect(omega.roofOpen).toBeGreaterThan(0.9)
+    expect(omega.underwaterSeal).toBe(false)
+    // Cutout stays active so water can never flood the cabin if the player plunges straight in
     expect(omega.cockpitCutout()).toBe(OMEGA_COCKPIT_4X4)
     expect(refreshCutout(++frame).box.w).toBe(1)
+
+    // Submerge in water while Space is still held open -> underwater auto-seal rolls windows up and closes roof!
+    waterLevel = omega.body.translation().y + 3
+    bed.run(1.6)
+    expect(omega.underwaterSeal).toBe(true)
+    expect(omega.roofOpen).toBe(0)
+    expect(omega.cockpitCutout()).toBe(OMEGA_COCKPIT_4X4)
+    expect(refreshCutout(++frame).box.w).toBe(1)
+
+    // Back onto dry land with Space still open -> convertible top opens back up cleanly
+    waterLevel = -100
+    bed.run(1.6)
+    expect(omega.underwaterSeal).toBe(false)
+    expect(omega.roofOpen).toBeGreaterThan(0.9)
 
     // Omega 6x6 uses stretched closed cabin volume
     const omega6 = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(-16, 1.8, 0), 0, 3))

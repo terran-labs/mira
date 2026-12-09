@@ -823,9 +823,23 @@ export abstract class Vehicle implements System {
    * (issue 452, weapons/nose.ts). Each vehicle gives its own; this is the fallback for a small body.
    */
   noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.30, -1.90) }
-  /** The nose tip as `update` draws it at blend `alpha`: where the Energy Grapple's cord is tied. */
+  /** The nose tip as `update` draws it at blend `alpha`: where the Energy Grapple's cord is tied for static anchors. */
   drawnNose(alpha: number, out: THREE.Vector3): THREE.Vector3 {
     const local = this.noseLocal(this.noseScratch)
+    const pq = this.prevQuat, cq = this.currQuat
+    const q = (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w))
+      ? cq
+      : this.cockpitQuat.slerpQuaternions(pq, cq, alpha)
+    return this.drawnCentre(alpha, out).add(local.applyQuaternion(q))
+  }
+  /**
+   * The rear tow-hitch receiver in the body's own frame (+Z rear, +Y up): where the Energy Grapple
+   * auto-attaches when towing another vehicle (issue 475). Each vehicle gives its own.
+   */
+  towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.25, 1.90) }
+  /** The rear tow-hitch receiver as `update` draws it at blend `alpha`. */
+  drawnTowHitch(alpha: number, out: THREE.Vector3): THREE.Vector3 {
+    const local = this.towHitchLocal(this.noseScratch)
     const pq = this.prevQuat, cq = this.currQuat
     const q = (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w))
       ? cq

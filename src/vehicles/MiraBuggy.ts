@@ -401,6 +401,7 @@ export interface SkinFactory {
 export class MiraBuggy extends Vehicle {
   /** The front-most tip of the cage: the bumper winch (issue 452). */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.28, -1.96) }
+  override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.30, 1.96) }
   readonly kind: 'buggy' | 'buggy-syn3h' | 'cyber'
   /** The lower hull, below the roof (HULL_CUT). */
   readonly hull: RAPIER.Collider

@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+/**
+ * Hard blocking build-size & zero-video release gate (#476).
+ *
+ * Inspects a built `dist/` folder (excluding source maps `.map`, `.assetsignore`, and frozen
+ * `v/` archive metadata), prints a concise category breakdown table, and exits 1 if:
+ *   1. Any video/animated-gif binary (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) ships in `dist/`.
+ *   2. Total deployed size exceeds MAX_TOTAL_RAW_BYTES or MAX_TOTAL_GZIP_BYTES.
+ *   3. Any individual `.glb` exceeds MAX_GLB_BYTES, any share card exceeds MAX_SHARE_CARD_BYTES,
+ *      or any other image exceeds MAX_IMAGE_BYTES.
+ *
+ * Usage:
+ *   node tools/build-size-check.mjs [distDir]
+ */
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
+
+const KiB = 1024
+const MiB = 1024 * 1024
+
+export const VIDEO_RE = /\.(mp4|mov|webm|avi|gif)$/i
+export const IMAGE_RE = /\.(png|jpe?g|webp|avif|bmp|ico)$/i
+export const SHARE_CARD_RE = /^brand\/share-[0-9a-f]{8}\.png$/
+
+export const LIMITS = {
+  maxTotalRawBytes: Math.round(21.0 * MiB),
+  maxTotalGzipBytes: Math.round(8.2 * MiB),
+  maxGlbBytes: 1 * MiB,
+  maxShareCardBytes: 320 * KiB,
+  maxImageBytes: 250 * KiB,
+}
+
+function walk(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) walk(full, out)
+    else if (entry.isFile()) out.push(full)
+  }
+  return out
+}
+
+function categoryOf(rel) {
+  if (VIDEO_RE.test(rel)) return 'video'
+  if (rel.endsWith('.wasm')) return 'wasm'
+  if (rel.endsWith('.glb')) return 'glb'
+  if (rel.startsWith('assets/lab/') || rel.startsWith('lab/')) return 'lab'
+  if (rel.endsWith('.js')) return 'js'
+  if (rel.endsWith('.css')) return 'css'
+  if (rel.startsWith('welcome/')) return 'welcome'
+  if (rel.startsWith('brand/') && /\.(png|webp|jpe?g|svg)$/i.test(rel)) return 'brand'
+  if (rel.startsWith('fonts/') || /\.(woff2?|ttf|otf)$/i.test(rel)) return 'fonts'
+  return 'other'
+}
+
+export function fmtBytes(bytes) {
+  if (bytes >= MiB) return `${(bytes / MiB).toFixed(2)} MiB`
+  if (bytes >= KiB) return `${(bytes / KiB).toFixed(1)} KiB`
+  return `${bytes} B`
+}
+
+/**
+ * Measure and validate all deployed files in `distDir` against `limits`.
+ * Returns `{ ok, files, totalRaw, totalGzip, categories, violations }`.
+ */
+export function checkBuildSize(distDir, limits = LIMITS) {
+  if (!existsSync(distDir)) {
+    return {
+      ok: false,
+      files: 0,
+      totalRaw: 0,
+      totalGzip: 0,
+      categories: {},
+      violations: [`missing build directory: ${distDir}`],
+    }
+  }
+  const categories = {}
+  const violations = []
+  let files = 0
+  let totalRaw = 0
+  let totalGzip = 0
+
+  for (const full of walk(distDir)) {
+    const rel = relative(distDir, full).split(sep).join('/')
+    if (rel.startsWith('v/') || rel.endsWith('.map') || rel === '.assetsignore') continue
+    const buf = readFileSync(full)
+    const raw = buf.length
+    const gzip = gzipSync(buf, { level: 6 }).length
+    files++
+    totalRaw += raw
+    totalGzip += gzip
+
+    const cat = categoryOf(rel)
+    if (!categories[cat]) categories[cat] = { files: 0, raw: 0, gzip: 0 }
+    categories[cat].files++
+    categories[cat].raw += raw
+    categories[cat].gzip += gzip
+
+    if (VIDEO_RE.test(rel)) {
+      violations.push(`forbidden video/animation binary in dist/: ${rel} (${fmtBytes(raw)})`)
+    } else if (rel.endsWith('.glb') && raw > limits.maxGlbBytes) {
+      violations.push(`GLB exceeds ${fmtBytes(limits.maxGlbBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
+    } else if (SHARE_CARD_RE.test(rel) && raw > limits.maxShareCardBytes) {
+      violations.push(`share card exceeds ${fmtBytes(limits.maxShareCardBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
+    } else if (IMAGE_RE.test(rel) && !SHARE_CARD_RE.test(rel) && raw > limits.maxImageBytes) {
+      violations.push(`image exceeds ${fmtBytes(limits.maxImageBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
+    }
+  }
+
+  if (totalRaw > limits.maxTotalRawBytes) {
+    violations.push(`total deployed raw size ${fmtBytes(totalRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalRawBytes)}`)
+  }
+  if (totalGzip > limits.maxTotalGzipBytes) {
+    violations.push(`total deployed gzip size ${fmtBytes(totalGzip)} exceeds ceiling ${fmtBytes(limits.maxTotalGzipBytes)}`)
+  }
+
+  return { ok: violations.length === 0, files, totalRaw, totalGzip, categories, violations }
+}
+
+export function formatReport(res, limits = LIMITS) {
+  const lines = [
+    `BUILD SIZE (${res.files} deployed files, excluding .map): ${fmtBytes(res.totalRaw)} raw (limit ${fmtBytes(limits.maxTotalRawBytes)}) | ${fmtBytes(res.totalGzip)} gzip (limit ${fmtBytes(limits.maxTotalGzipBytes)})`,
+    '  category   files       raw      gzip',
+  ]
+  const ordered = Object.entries(res.categories).sort((a, b) => b[1].raw - a[1].raw)
+  for (const [cat, stats] of ordered) {
+    lines.push(
+      `  ${cat.padEnd(10)} ${String(stats.files).padStart(5)} ${fmtBytes(stats.raw).padStart(9)} ${fmtBytes(stats.gzip).padStart(9)}`,
+    )
+  }
+  if (res.violations.length) {
+    lines.push('BUILD SIZE CHECK FAILED:')
+    for (const v of res.violations) lines.push(`  - ${v}`)
+  } else {
+    lines.push('BUILD SIZE OK')
+  }
+  return lines.join('\n')
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const dir = process.argv[2] ?? 'dist'
+  const res = checkBuildSize(dir)
+  console.log(formatReport(res))
+  if (!res.ok) process.exit(1)
+}

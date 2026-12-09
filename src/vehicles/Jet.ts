@@ -219,6 +219,8 @@ const NOZZLE_AT_DESIGN = new THREE.Vector3(0,0,2.971839)
 export class Jet extends Vehicle {
   /** The tip of the nose cone, which scales with the airframe: the bumper winch (issue 452). */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 { const size = this.size ?? 1; return out.set(0, -0.02 * size, -3.5 * size) }
+  /** Rear tow-hitch point behind the main nozzle, scaling with the airframe (issue 475). */
+  override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { const size = this.size ?? 1; return out.set(0, -0.05 * size, 3.1 * size) }
   readonly kind = 'jet' as const
   /** Camera distance: the original's 5 at the design size, scaled with the jet. */
   readonly camOffset: number

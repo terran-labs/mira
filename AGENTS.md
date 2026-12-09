@@ -32,6 +32,22 @@ In practice:
   load time and improve visual quality. Choose implementation techniques for this
   browser experience and measure their results.
 - Measure before claiming a win: bytes shipped, time to first frame, frame cost.
+- **Build size and zero embedded media (8 December 2026, `#476`):** Never embed video or
+  animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) or dead/legacy images into the
+  deployed build. Curated Welcome/About stills stay lightweight WebP files loaded strictly after
+  deliberate entry, with zero requests before entry. Every release must pass the blocking
+  `tools/build-size-check.mjs` gate (`<= 21.0 MiB` raw / `<= 8.2 MiB` gzip deployed `dist/`
+  excluding `.map`, `0` video binaries, `<= 1.0 MiB` per `.glb`, `<= 250 KiB` per non-share-card
+  image).
+- **Zero third-party reference meshes in git (8 December 2026):** Keep all external reference
+  `.glb`, `.fbx`, `.blend` or downloaded model files strictly outside the repository in `/tmp/`
+  only. Never commit reference binaries to git or cite them in repository commits, docs or
+  source comments.
+- **Vehicle camera, grapple, hitch and port anchor sync (8 December 2026, `#474`, `#475`):**
+  Whenever any vehicle mesh, silhouette, ride height, wheelbase, track width or cabin changes,
+  update and verify its front/rear/ride cameras, front grapple nose tip (`noseLocal`), rear
+  tow-hitch receiver (`towHitchLocal`), weapon and thruster ports, lamps, wheel/track hubs and
+  cockpit water cutouts in the same change.
 
 Worked examples: the terrain and its roads, the sky and its scattering, vehicle engine
 voices (`src/audio/`), the lobby starfield and nebula (`src/ui/Starfield.ts`), the Mira

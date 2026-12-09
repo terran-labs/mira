@@ -10,16 +10,18 @@ import type * as THREE from 'three/webgpu'
 
 /** A vehicle with no nose of its own: a little ahead of a small body's middle (the body frame: -Z forward, +Y up). */
 export const NOSE_FALLBACK: readonly [number, number, number] = [0, 0.30, -1.90]
+/** A vehicle with no rear tow-hitch receiver of its own: rear bumper on the centre line (+Z rear, #475). */
+export const HITCH_FALLBACK: readonly [number, number, number] = [0, 0.25, 1.90]
 
 export interface Nosed {
   body: { translation(): { x: number; y: number; z: number }; rotation(): { x: number; y: number; z: number; w: number } }
   /** The foremost point of the body in its own frame (Vehicle.noseLocal). */
   noseLocal?(out: THREE.Vector3): THREE.Vector3
+  /** The rear tow-hitch receiver in the body's own frame (Vehicle.towHitchLocal, #475). */
+  towHitchLocal?(out: THREE.Vector3): THREE.Vector3
 }
 
-/** The nose tip in the world, from the body's simulated pose, into `out`. */
-export function noseWorld(vehicle: Nosed, out: THREE.Vector3): THREE.Vector3 {
-  if (vehicle.noseLocal) vehicle.noseLocal(out); else out.set(NOSE_FALLBACK[0], NOSE_FALLBACK[1], NOSE_FALLBACK[2])
+function localToWorld(vehicle: Nosed, out: THREE.Vector3): THREE.Vector3 {
   const r = vehicle.body.rotation(), t = vehicle.body.translation()
   const vx = out.x, vy = out.y, vz = out.z
   const qx = r.x, qy = r.y, qz = r.z, qw = r.w
@@ -28,6 +30,18 @@ export function noseWorld(vehicle: Nosed, out: THREE.Vector3): THREE.Vector3 {
   out.y = vy + qw * ty + (qz * tx - qx * tz) + t.y
   out.z = vz + qw * tz + (qx * ty - qy * tx) + t.z
   return out
+}
+
+/** The nose tip in the world, from the body's simulated pose, into `out`. */
+export function noseWorld(vehicle: Nosed, out: THREE.Vector3): THREE.Vector3 {
+  if (vehicle.noseLocal) vehicle.noseLocal(out); else out.set(NOSE_FALLBACK[0], NOSE_FALLBACK[1], NOSE_FALLBACK[2])
+  return localToWorld(vehicle, out)
+}
+
+/** The rear tow-hitch receiver in the world, from the body's simulated pose, into `out` (#475). */
+export function towHitchWorld(vehicle: Nosed, out: THREE.Vector3): THREE.Vector3 {
+  if (vehicle.towHitchLocal) vehicle.towHitchLocal(out); else out.set(HITCH_FALLBACK[0], HITCH_FALLBACK[1], HITCH_FALLBACK[2])
+  return localToWorld(vehicle, out)
 }
 
 /**

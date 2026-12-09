@@ -209,6 +209,7 @@ const TARGET_NORMAL_Y_RATIO = 0.55 / Math.sqrt(1 - 0.55 * 0.55)
 export class Hovercraft extends Vehicle {
   /** The front-most tip of the bow: the bumper winch (issue 452). */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.10, -2.04) }
+  override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.25, 2.05) }
   readonly kind = 'hovercraft' as const
   readonly camOffset = 2
   readonly ridePosition = new THREE.Object3D()

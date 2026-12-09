@@ -29,7 +29,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
 const CWEBP = process.env.CWEBP ?? '/opt/homebrew/bin/cwebp'
 const IMG2WEBP = process.env.IMG2WEBP ?? '/opt/homebrew/bin/img2webp'
-const WIDTHS = [640, 960, 1280, 1920]
+const WIDTHS = [1280]
 /**
  * Quality for a page whose job is to look good (Foreman, 17 November 2026): WebP quality 88
  * with noise shaping and the deblocking filter off, which keeps the fine detail (the wings' hex
@@ -38,17 +38,12 @@ const WIDTHS = [640, 960, 1280, 1920]
  */
 const QUALITY = ['-q', '88', '-sns', '0', '-f', '0']
 const MAX_BYTES = 120 * 1024
-const ANIM_WIDTH = 960
-const ANIM_FPS = 16
-const ANIM_SECONDS = 4.5
-const ANIM_MAX_BYTES = 1200 * 1024
 
-/** The carousel slides, alternating animated WebP clips and stills, in the order Welcome shows them. */
+/** Active Welcome ring stills and invite link-preview pictures (1280w WebP only; no embedded videos or heavy animated WebP). */
 export const SHOTS = [
   { id: 'jet-formation-anim', anim: true, alt: 'Jets flying in formation toward the camera above a curved world with moving plasma streaks' },
   { id: 'canyon-convoy-v2', alt: 'Multi-vehicle Badlands action at golden hour with plasma streaks, a Zorb ball, and an incoming jet' },
   { id: 'grapple-zorb-anim', anim: true, alt: 'A Zorb-wrapped buggy towed by a glowing energy grapple behind a hovercraft in the Badlands' },
-  { id: 'lobby-galaxy', alt: 'The galaxy lobby with the Mira wordmark above orbiting worlds' },
   { id: 'water-splash-anim', anim: true, alt: 'Buggy and hovercraft plunging into Archipelago waves throwing water spray' },
   { id: 'lagoon-splash', alt: 'Buggy and hovercraft skipping across an Archipelago lagoon with waves and spray' },
   { id: 'lava-splash-anim', anim: true, alt: 'Vehicles rushing along a glowing volcanic night shore with lava splashes and plasma streaks' },
@@ -57,14 +52,7 @@ export const SHOTS = [
 
 const sourceOf = (shot) => join(root, 'art/welcome', `${shot.id}.${shot.anim ? 'mp4' : 'jpg'}`)
 const outputOf = (id, width) => join(root, 'public/welcome', `${id}-${width}.webp`)
-const animOutputOf = (id) => join(root, 'public/welcome', `${id}-anim.webp`)
 const manifestPath = join(root, 'src/ui/welcome/shots.generated.ts')
-
-function webpWidth(file) {
-  const buf = readFileSync(file).subarray(0, 30)
-  if (buf.toString('ascii', 12, 16) === 'VP8X') return 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16))
-  return ANIM_WIDTH
-}
 
 /** Average colour of the picture, as a CSS hex colour: ffmpeg scales it to one pixel. */
 function averageColour(shot, file) {
@@ -107,35 +95,11 @@ for (const shot of SHOTS) {
       if (!existsSync(out)) { console.error(`missing ${out}`); process.exit(1) }
       files.push({ width, url: `/welcome/${shot.id}-${width}.webp`, bytes: statSync(out).size })
     }
-    if (shot.anim) {
-      const animOut = animOutputOf(shot.id)
-      if (!check) {
-        const framesDir = join(scratch, 'frames')
-        const delayMs = String(Math.round(1000 / ANIM_FPS))
-        const encodeAnim = (w, qualities) => {
-          rmSync(framesDir, { recursive: true, force: true })
-          mkdirSync(framesDir, { recursive: true })
-          execFileSync(FFMPEG, [
-            '-hide_banner', '-loglevel', 'error', '-y', '-i', source, '-t', String(ANIM_SECONDS),
-            '-vf', `fps=${ANIM_FPS},scale=${w}:-2:flags=lanczos`, '-q:v', '2', join(framesDir, '%04d.jpg'),
-          ])
-          const frameFiles = readdirSync(framesDir).filter((f) => f.endsWith('.jpg')).sort().map((f) => join(framesDir, f))
-          for (const q of qualities) {
-            execFileSync(IMG2WEBP, ['-loop', '0', '-lossy', '-q', String(q), '-m', '4', '-d', delayMs, ...frameFiles, '-o', animOut], { maxBuffer: 1 << 26 })
-            if (statSync(animOut).size <= ANIM_MAX_BYTES) return true
-          }
-          return false
-        }
-        if (!encodeAnim(ANIM_WIDTH, [68, 56, 46, 36])) encodeAnim(720, [58, 48, 38, 30])
-      }
-      if (!existsSync(animOut)) { console.error(`missing ${animOut}`); process.exit(1) }
-      anim = { width: webpWidth(animOut), url: `/welcome/${shot.id}-anim.webp`, bytes: statSync(animOut).size }
-    }
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true })
   }
   // The originals are 16:9; the outputs keep that shape.
-  entries.push({ id: shot.id, alt: shot.alt, colour: averageColour(shot, source), width: 16, height: 9, files, ...(anim ? { anim } : {}) })
+  entries.push({ id: shot.id, alt: shot.alt, colour: averageColour(shot, source), width: 16, height: 9, files })
 }
 const text = manifestText(entries)
 if (check) {
