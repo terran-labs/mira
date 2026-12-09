@@ -593,6 +593,9 @@ export class AlienSkyMesh extends Mesh {
    * Thin high ice wisps on Mars (sky.marsRealism, marsSky.ts): (amount, streaking, size, the sun's
    * height for the wisps), and the wind's direction across the sky. Amount 0 draws none.
    */
+  /** Re-sync compile-time sky feature branches when world or settings change (zero-cost no-op when unchanged). */
+  syncShaderFeatures: () => void = () => {}
+
   readonly marsCirrus = uniform(new Vector4(0, 7, 1, 0))
   readonly marsCirrusWind = uniform(new Vector2(MARS_WIND[0], MARS_WIND[1]))
   /** Mars: how far the horizon haze band steps aside inside a low sun's glow (strength, outer and inner cosine). Strength 0 elsewhere. */
@@ -927,7 +930,11 @@ export class AlienSkyMesh extends Mesh {
       pack: uniform(m.pack).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.pack }) as N,
     }))
 
-    const buildSkyColorNode = (includeIono: boolean, includeLimbShafts: boolean) => Fn(() => {
+    const buildSkyColorNode = (
+      includeIono: boolean,
+      includeLimbShafts: boolean,
+      includeMarsCirrus: boolean,
+    ) => Fn(() => {
       // The disc's edge: as shipped, or two thirds the size on Mars (marsSky.sunDiscShape).
       const sunAngularDiameterCos = (this.sunDisc as N).x
 
@@ -1433,7 +1440,7 @@ export class AlienSkyMesh extends Mesh {
         // reaches them (from higher up than the land), and are never brighter than the sky behind them by
         // more than a little. Uniform guard: nothing is evaluated anywhere else, or with the amount at 0.
         const cirrus = this.marsCirrus as N
-        If(cirrus.x.greaterThan(0.001).and(skyY.greaterThan(0.0)), () => {
+        if (includeMarsCirrus) If(cirrus.x.greaterThan(0.001).and(skyY.greaterThan(0.0)), () => {
           const shell = cloudShellNode(direction)
           const toward = select(atmoOn, shell.dir, direction).toVar() as N
           const fade = select(atmoOn, shell.fade, smoothstep(0.0, 0.08, direction.y))
@@ -1541,25 +1548,34 @@ export class AlienSkyMesh extends Mesh {
       return {
         includeIono: !leanMobile,
         includeLimbShafts: !leanMobile && skyLimbShafts.value > 0,
+        includeMarsCirrus: this.marsCirrus.value.x > 0.001,
       }
     }
-    const getSkyColorNode = (includeIono: boolean, includeLimbShafts: boolean) => {
-      const key = (includeIono ? 1 : 0) | (includeLimbShafts ? 2 : 0)
+    const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
+      (f.includeIono ? 1 : 0)
+      | (f.includeLimbShafts ? 2 : 0)
+      | (f.includeMarsCirrus ? 4 : 0)
+    const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
+      const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
       if (!cached) {
-        cached = buildSkyColorNode(includeIono, includeLimbShafts)
+        cached = buildSkyColorNode(f.includeIono, f.includeLimbShafts, f.includeMarsCirrus)
         skyColorCache.set(key, cached)
       }
       return cached
     }
     let skyFlags = wantSkyFlags()
+    let skyKey = skyFlagKey(skyFlags)
     const syncSkyTier = () => {
       const next = wantSkyFlags()
-      if (next.includeIono === skyFlags.includeIono && next.includeLimbShafts === skyFlags.includeLimbShafts) return
+      const nextKey = skyFlagKey(next)
+      if (nextKey === skyKey) return
       skyFlags = next
-      material.colorNode = getSkyColorNode(next.includeIono, next.includeLimbShafts)
+      skyKey = nextKey
+      material.colorNode = getSkyColorNode(next)
       material.needsUpdate = true
     }
+    this.syncShaderFeatures = syncSkyTier
     const unlistenTier = params.onChange((id) => {
       if (id === qualityLevel.def.id || id === qualityProfile.def.id || id === skyLimbShafts.def.id) syncSkyTier()
     })
@@ -1570,7 +1586,8 @@ export class AlienSkyMesh extends Mesh {
     material.depthWrite = false
     material.fog = false
     material.vertexNode = vertexNode
-    material.colorNode = getSkyColorNode(skyFlags.includeIono, skyFlags.includeLimbShafts)
+    material.colorNode = getSkyColorNode(skyFlags)
+    material.customProgramCacheKey = () => `sky:${skyKey}`
     this.frustumCulled = false
     this.renderOrder = -1000
   }

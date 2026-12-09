@@ -1068,6 +1068,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       writeIonoUniforms(sky.iono, iono, ionoOn)
     }
     sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0)
+    sky.syncShaderFeatures()
     sky.position.copy(game.camera.position)
 
     // Direct light: the sun until it stops lighting the sky, then the moon opposite it.
