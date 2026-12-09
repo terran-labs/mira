@@ -67,7 +67,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
     const rockVol = select(archOn, volcanic, volcanic.max(0.55))
-    const outCol = vec3(0).toVar()
+    const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
     const rockBase = vec3(0).toVar()
     If(archOn.or(inside.greaterThan(0.001)), () => {
       rockBase.assign(look.groundColour(p, ny, rockVol, true))

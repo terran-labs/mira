@@ -85,10 +85,13 @@ function buildPadGeometry(): THREE.BufferGeometry {
   }
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geom.setIndex(new THREE.BufferAttribute(indices, 1))
+  // Compute normals BEFORE setting color/surf so the vertex buffer slot order matches
+  // MonumentSystem and SunkenStructureSystem ([position, normal, color, surf]) and all three
+  // share one compiled GPURenderPipeline.
+  geom.computeVertexNormals()
   geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3))
   geom.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3))
-  geom.setIndex(new THREE.BufferAttribute(indices, 1))
-  geom.computeVertexNormals()
   return geom
 }
 

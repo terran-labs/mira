@@ -175,7 +175,10 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
   })().toVar()
 
   const monColRough = Fn(() => {
-    const out = vec4(0, 0, 0, 0.76).toVar()
+    // Anchor auxData once at top-level before mode branches so colorNode, roughnessNode,
+    // metalnessNode, and emissiveNode reuse one WGSL emission instead of duplicating auxData 6x.
+    const auxAnchor = auxData.x.mul(0)
+    const out = vec4(auxAnchor, auxAnchor, auxAnchor, 0.76).toVar()
     If(isPadOn, () => {
       const inlay = auxData.x, trimMask = auxData.y, grain = auxData.z
       const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))

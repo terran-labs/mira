@@ -82,6 +82,8 @@ export interface StoneLook {
   roughness: N
   /** The view-space normal with the relief pressed into it; `weight` 0 leaves it as the mesh has it. */
   normal: (weight?: N) => N
+  /** Zero-valued top-level anchor node so color/roughness/normal channels share one WGSL emission. */
+  anchor: N
 }
 
 /**
@@ -279,7 +281,8 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     })
     return out
   })()
-  return { gain, paint, roughness, normal }
+  const anchor: N = fineNoise.x.add(bedData.x).add(laminae).add(patina).add(silt).add(height).mul(0)
+  return { gain, paint, roughness, normal, anchor }
 }
 
 /** Wrap a generated shape's arrays as a geometry. `living` adds what the living glow reads (bioGlow.ts). */
@@ -372,7 +375,9 @@ export function createOpaqueStoneMaterial(opts: {
     bedAt: positionGeometry, scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w,
   })
   mat.colorNode = Fn(() => {
-    const out = vec3(0).toVar()
+    // Anchor stoneLook's shared noise/bedding/relief vars once at top-level so color, roughness,
+    // and normal reuse one WGSL emission instead of re-emitting 4x 3D Simplex + bedding 3x.
+    const out = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
     If(isPolyp, () => {
       out.assign(tint.mul(makeMottle()))
     }).Else(() => {

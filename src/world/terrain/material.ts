@@ -1539,13 +1539,31 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const dry = col.mul(fine.mul(0.08).add(0.96)).mul(weathered)
     // Cliff geology (issue 448): the close grain in the colour of all ground, and the beds on its rock.
     return Fn(() => {
-      // Anchor closeGrain and geologyMark at top-level flow (each already self-guards on
-      // camDist/uDetail/geologyShare) so buildColour, buildRoughness, and buildNormal reuse
-      // one WGSL emission instead of re-emitting 3D Simplex closeGrain 4x and geologyMark 2x.
+      // Anchor shared road/pad/look/wet/grain/geology vars at top-level flow BEFORE `dry`
+      // (which invokes `col`'s inner Fn) so buildColour, buildRoughness, buildNormal,
+      // emissiveNode, and subsurfaceLighting reuse ONE evaluation instead of re-emitting
+      // RoadField texture fetches (10x -> 2x), road/pad profiles (3x -> 1x), and closeGrain (4x -> 1x).
+      const sharedAnchor = roadSample.x
+        .add(roadDist)
+        .add(padDist)
+        .add(padSignals.x)
+        .add(roadSignals.x)
+        .add(paved)
+        .add(weight)
+        .add(uLook)
+        .add(patternStrength)
+        .add(uLookSmooth)
+        .add(legacyPaved)
+        .add(roadAlongWave.x)
+        .add(lookPat.x)
+        .add(lookAux.x)
+        .add(shoreWet)
+        .mul(0)
       const grain = closeGrain.toVar()
       const gMark = geologyMark.toVar()
       const grainVal = grain.x.mul(0.5 / 0.05).add(grain.y.mul(0.3 / 0.02)).add(grain.z.mul(0.2 / 0.008)).mul(invHermite(camDist, 6, 1 / 54))
-      const out: GroundNode = vec3(dry).toVar()
+      const out: GroundNode = vec3(sharedAnchor, sharedAnchor, sharedAnchor).toVar()
+      out.addAssign(dry)
       If(uGeology.greaterThan(1.5), () => {
         // Grit, sand and soil vary by a tenth or so close up; a road keeps its made surface.
         out.mulAssign(float(1).add(grainVal.mul(GRAIN_ALBEDO).mul(float(1).sub(paved))))
