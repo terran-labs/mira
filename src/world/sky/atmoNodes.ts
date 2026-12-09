@@ -71,8 +71,8 @@ export const atmoU = {
   ground: liveU(groundValue, () => groundValue.set(atmoLive.ground[0], atmoLive.ground[1], atmoLive.ground[2])),
   /**
    * The solid planet for the ground test (issue 489): (its radius as the ray meets it, 1 while
-   * that is below the planet's own radius, that is while the camera is below height 0, and
-   * 1 / that radius). From height 0 up it is (radius, 0, 1 / radius), the sphere as shipped.
+   * that is below the planet's own radius, on a dry world or with the camera below its floor, and
+   * 1 / that radius). On a world with its sea at 0, from height 0 up, it is (radius, 0, 1 / radius).
    */
   floor: liveU(floorValue, () => {
     const g = atmoLive.on > 0 && atmoLive.groundRadius > 0 ? atmoLive.groundRadius : atmoLive.radius

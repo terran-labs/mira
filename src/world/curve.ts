@@ -95,16 +95,13 @@ let lastUpdEye = Number.NaN
 let lastUpdFloor = Number.NaN
 
 /**
- * The view floor (issue 489). Everything here, and the sky's solid planet (atmoNodes.ts), took
- * the planet's surface to be the sphere at height 0. That holds while the camera is at or above
- * 0, and it is what every world has always been drawn with. A camera below 0, down in a crater
- * or a dry basin, is inside that sphere: the ground it can see beyond the crater's rim may be
- * lower than 0, and so is the sky between the rim and that ground. There the floor drops to
- * the lowest ground in the world's own height data, the one sphere no ground goes below.
- *
- * The lowest ground of the whole world is not used from higher cameras: from height 0 or a peak
- * it would lower the sky's horizon by tens of degrees through every gap in the land and draw
- * far more of the map over the horizon, for ground that is only ever reached from below.
+ * The view floor of the horizon culling (issue 489). Everything here took the planet's surface
+ * to be the sphere at height 0, which every world has always been culled with. A camera below
+ * 0, down in a crater or a dry basin, is inside that sphere: the ground it can see beyond the
+ * crater's rim may be lower than 0. There the floor drops to the lowest ground in the world's
+ * own height data, the one sphere no ground goes below. From height 0 and above it stays 0:
+ * using the lowest ground there would draw far more of the map over the horizon. The sky's own
+ * ground is set apart, per world (planetaryAtmo.skyFloorHeight).
  */
 let worldLowest = 0
 const lowestCache = new WeakMap<object, number>()

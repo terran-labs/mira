@@ -1080,7 +1080,7 @@ export class AlienSkyMesh extends Mesh {
         const spDx = dFdx(sp).toVar() as N, spDy = dFdy(sp).toVar() as N
         const pixelSq = max(dot(spDx, spDx), dot(spDy, spDy)).toVar() as N
         // Wherever the planet is not in the way, below the level of the eye too; else above the old horizon band,
-        // and with the camera below height 0 (issue 489) also wherever the planet's lowered ground is not in the way.
+        // and wherever the planet's lowered ground is not in the way (issue 489: a dry world, or a camera below the floor).
         const starsClear = select(terminatorOn, open, select(skyY.greaterThan(-0.05).or(atmoU.floor.y.greaterThan(0.5).and(openSky)), 1.0, 0.0))
         const moon = float(0).toVar()
         If(legacyMoon.and(skyNeed).and(starsHere.greaterThan(0)).and(starsClear.greaterThan(0.5)), () => {

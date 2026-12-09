@@ -34,7 +34,7 @@ import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAu
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyGroundRadius, updateAtmoState } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
@@ -49,7 +49,8 @@ import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from 
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
-import { curveFactor, lowestHeight, setWorldLowest, viewFloor } from './curve'
+import { curveFactor, lowestHeight, setWorldLowest } from './curve'
+import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, type WeatherMap } from './weather/weatherMap'
 import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope } from './weather/params'
@@ -811,8 +812,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // The world's lowest ground (issue 489), for the sky's ground and the horizon culling while
     // the camera is below height 0 (curve.viewFloor). Read from the world's own height grid,
     // once per grid; the curve takes it from the next frame's horizon on.
-    const heights = (_terrain as Partial<{ data: { heights?: Float32Array } }>).data?.heights
-    setWorldLowest(heights ? lowestHeight(heights) : 0)
+    const worldData = (_terrain as Partial<{ data: { heights?: Float32Array; settings?: { dry?: number } } }>).data
+    const worldLowest = worldData?.heights ? lowestHeight(worldData.heights) : 0
+    setWorldLowest(worldLowest)
     atmoLive.groundRadius = atmoLive.radius
     let camAirAtAltitude = 1
     if (planetary) {
@@ -823,7 +825,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.height = atmo.shape.height
       atmoLive.altitude = altitude
       // The air is measured from height 0 as always; only the solid ground it ends on drops with the camera.
-      atmoLive.groundRadius = skyGroundRadius(atmo.shape.radius, game.camera.position.y, viewFloor(game.camera.position.y))
+      // A dry world's ground is its lowest land from every height, a sea world's the lower of 0 and the sea
+      // (skyFloorHeight). The land is drawn half the tile round the camera: past that the sky's sphere shows.
+      const dryWorld = (worldData?.settings?.dry ?? 0) > 0
+      const skyFloor = skyFloorHeight(dryWorld, worldLowest, seaLevel(), game.camera.position.y, atmo.shape.radius, _terrain.size / 2)
+      atmoLive.groundRadius = skyGroundRadius(atmo.shape.radius, game.camera.position.y, skyFloor)
       atmoLive.steps = atmo.steps
       // The sun's strength is one number for the whole sky; the disc keeps Preetham's own units.
       const sunlight = atmoSunlight(sun[1], atmo.shape, altitude)

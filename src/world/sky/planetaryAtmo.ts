@@ -78,7 +78,7 @@ export const atmoLive = {
   tauR: [0, 0, 0] as RGB, tauM: [0, 0, 0] as RGB,
   /** What a sky ray that ends on the planet sees there, behind the terrain. */
   ground: [0, 0, 0] as RGB,
-  /** The solid planet's radius as a sky ray from `altitude` meets it (skyGroundRadius): `radius` unless the camera is below 0. */
+  /** The solid planet's radius as a sky ray from `altitude` meets it (skyGroundRadius): `radius` on a world with its sea at 0 and the camera above it. */
   groundRadius: 770,
   /** 1 while each stretch of air takes the sun's strength over its own ground (sky.orbitalTerminator), 0 for one strength for the whole sky. */
   local: 0,
@@ -88,17 +88,45 @@ export const atmoLive = {
  * The radius of the solid planet's sphere for the sky's ground test (issue 489). The sky's ray
  * starts `radius + max(cameraY, ATMO_MIN_ALTITUDE)` from the centre, so the air is measured
  * from height 0 as it always was. The ground it can end on is the sphere at `floor`
- * (curve.viewFloor: 0 from the ground up, lower only while the camera is below 0), and never
- * less than ATMO_MIN_ALTITUDE below the camera. A ray from radius a meets a sphere of radius g
+ * (skyFloorHeight), and never less than ATMO_MIN_ALTITUDE below the camera. A ray from radius a meets a sphere of radius g
  * exactly when it meets one of radius g k from radius a k, so that sphere is scaled to the
  * ray's start: the test is the true one from the camera's real height, while the air's march
- * is untouched. Exactly `radius` whenever `floor` is 0, which is every camera at or above 0.
+ * is untouched. Exactly `radius` whenever `floor` is 0 and the camera is at or above 0.
  */
 export function skyGroundRadius(radius: number, cameraY: number, floor: number): number {
   if (!(floor < 0) || !Number.isFinite(cameraY) || !(radius > 0)) return radius
   const f = Math.max(Math.min(floor, cameraY - ATMO_MIN_ALTITUDE), -0.9 * radius)
   const from = Math.max(cameraY, ATMO_MIN_ALTITUDE)
   return (radius + from) * (radius + f) / (radius + cameraY)
+}
+
+/**
+ * Where the sky's solid planet stands, metres from height 0 (issue 489, the coordinator's
+ * decision of 9 December 2026). A dry world (`terrain.dry`) has no sea at 0 to stop the eye,
+ * so its ground is the lowest ground in the world's own data, from every camera: past a ridge
+ * or over a basin the sky shows down to where the real land can be, and the land, drawn in
+ * front, hides it by depth. A world with a sea keeps its ground at the lower of 0 and the sea.
+ *
+ * One guard: the land is drawn only `reach` metres round the planet from the camera. Once the
+ * dry floor's own horizon would lie past that edge, the sky's sphere is what is seen there, so
+ * from there up to orbit the floor rises back to 0, and the planet's limb and the stars round
+ * it are as shipped. It starts rising when that horizon is at 0.8 of the edge and is at 0 by
+ * the height where it would reach the edge.
+ */
+export function skyFloorHeight(dry: boolean, lowest: number, sea: number, cameraY: number, radius: number, reach: number): number {
+  if (!dry) return Math.min(0, Number.isFinite(sea) ? sea : 0)
+  if (!(lowest < 0) || !(radius > 0)) return 0
+  const floor = Math.max(lowest, -0.9 * radius)
+  const edge = reach / radius
+  if (!(edge > 0)) return 0
+  // Land drawn a quarter of the way round or more reaches past every horizon the floor can have.
+  if (edge >= Math.PI / 2) return floor
+  const g = radius + floor
+  const from = g / Math.cos(0.8 * edge) - radius, to = g / Math.cos(edge) - radius
+  if (!(cameraY > from)) return floor
+  if (cameraY >= to) return 0
+  const t = (cameraY - from) / (to - from)
+  return floor * (1 - t * t * (3 - 2 * t))
 }
 
 /** Ground projection stays fixed. Add the climb beyond the shell to the depth range. */
