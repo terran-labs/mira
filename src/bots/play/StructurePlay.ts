@@ -5,6 +5,8 @@ import { isSafeGround, type BotBrain, type BotTerrain, type BrainDirective } fro
 import { createGroundPilot } from '../pilot/ground'
 import * as tuning from '../params'
 import { canStageMarkedRamp, markedRampPace } from './rampApproach'
+import { CavernHangout } from './CavernHangout'
+export { CavernHangout, CAVERN_HANGOUT_MAX_S, CAVERN_HANGOUT_MIN_S, CAVERN_INVITE_LINES, CAVERN_REPLY_LINES, CAVERN_INSIDE_LINES, CAVERN_EXIT_LINES, cavernFormationPoint, cavernPillarLocal, cavernTunnelWaypoint } from './CavernHangout'
 
 type Point = { x: number; z: number }
 type Site = Point & { radius: number; dirX: number; dirZ: number; scale: number }
@@ -41,17 +43,26 @@ function pathsWithin(stopX: number, stopZ: number, fromX: number, fromZ: number,
 export class StructurePlay {
   private people: Vehicle[] = []
   private readonly controls = new Map<BotBrain, Control>()
+  /** Periodic multi-bot cavern hangout director (#516): invites bots to gather inside caverns. */
+  readonly cavernHangout = new CavernHangout()
   private next = 0
   private preferRamp = false
   clear(): void {
     for (const [brain, control] of this.controls) if (brain.directive === control) brain.directive = null
     this.controls.clear()
+    this.cavernHangout.clear()
     this.next = 0
   }
 
   update(now: number, terrain: BotTerrain, brains: readonly BotBrain[], people: Vehicle[], explore: boolean, say: Tell): void {
     this.people = people
-    if (!explore || !tuning.structureRange.value || brains.some(b => b.raceGoal)) { this.clear(); return }
+    this.cavernHangout.update(now, terrain, brains, people, explore, say)
+    if (!explore || !tuning.structureRange.value || brains.some(b => b.raceGoal)) {
+      for (const [brain, control] of this.controls) if (brain.directive === control) brain.directive = null
+      this.controls.clear()
+      this.next = 0
+      return
+    }
     const hadVisit = this.controls.size > 0
     for (const [brain, control] of this.controls) {
       if (!brains.includes(brain) || brain.directive !== control) this.controls.delete(brain)

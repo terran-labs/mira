@@ -339,6 +339,23 @@ export class ZorbBall {
   contact = 0
   /** World direction from the ball centre to the ground contact. */
   readonly contactDir = new THREE.Vector3(0, -1, 0)
+  /** 0..1: intensity of an active Energy Grapple tether contact on the outer Zorb shell (#515). */
+  tetherContact = 0
+  /** Outward world unit normal from the ball centre to the tether shell contact (#515). */
+  readonly tetherDir = new THREE.Vector3(0, 1, 0)
+  /** Remaining seconds before tether contact fades out once no tether refreshes it (#515). */
+  tetherHold = 0
+
+  /** Refresh the glowing energy contact field where a Grapple tether meets the outer Zorb shell (#515). */
+  setTetherContact(dir: { x: number; y: number; z: number }, strength: number): void {
+    const lenSq = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z
+    if (lenSq > 1e-8) {
+      const inv = 1 / Math.sqrt(lenSq)
+      this.tetherDir.set(dir.x * inv, dir.y * inv, dir.z * inv)
+    }
+    this.tetherContact = THREE.MathUtils.clamp(strength, 0, 1.5)
+    this.tetherHold = 0.12
+  }
   private readonly lastVelocity = new THREE.Vector3()
   private hasVelocity = false
   private restitution = -1
@@ -1220,6 +1237,8 @@ export class ZorbBall {
     this.shrinkSpeed = 0
     this.sail = 0
     this.contact = 0
+    this.tetherContact = 0
+    this.tetherHold = 0
     this.impact = 0
     this.morphDir = 0
     this.carriedDescent = 0
@@ -1248,6 +1267,9 @@ const PATTERN_SCALE = 3.2
 
 interface ShieldData {
   tint: THREE.Color; alpha: number; contact: number; contactDir: THREE.Vector3
+  /** Active Energy Grapple outer-shell contact intensity and outward unit direction (#515). */
+  tether?: number
+  tetherDir?: THREE.Vector3
   /** The morph shell (see `morphMaterial`): how much of the shell has unfolded, 0 to 1. */
   fold?: number
   /** Its brightness now: the morph's own envelope times `zorb.morphGlow`. */
@@ -1287,6 +1309,8 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.Me
   const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
   const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
   const contactDir = uniform(new THREE.Vector3(0, -1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.contactDir)
+  const tether = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.tether ?? 0)
+  const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
   // Guard waterHalfWeight, plasma fBM, and ramp behind alpha > 0 so transparent shields skip
   // the 10-sine wave split check and non-visible water halves skip 6x 3D Perlin noise.
   const shieldEval = Fn(() => {
@@ -1305,10 +1329,23 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.Me
             patch.assign(zorbHermite(cd, 0.93, 1 / 0.07).mul(contact))
           })
         })
+        // Glowing outer-shell energy contact field and soft ring where an Energy Grapple tether anchors (#515).
+        const tetherPatch = float(0).toVar()
+        If(tether.greaterThan(0.001), () => {
+          const td = dot(dir, tetherDir).toVar()
+          If(td.greaterThan(0.91), () => {
+            const core = zorbHermite(td, 0.91, 1 / 0.09).toVar()
+            const ringDist = td.sub(0.965).mul(1 / 0.014).toVar()
+            const ringSq = ringDist.mul(ringDist).toVar()
+            const ringGlow = float(0).toVar()
+            If(ringSq.lessThan(9), () => { ringGlow.assign(exp(ringSq.negate())) })
+            tetherPatch.assign(core.mul(0.55).add(ringGlow.mul(0.95)).mul(tether))
+          })
+        })
         const ramp = facingRamp()
         if (cheap) {
           // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
-          out.assign(vec2(ramp.mul(0.45).add(patch.mul(0.35)).mul(alpha), wHalf))
+          out.assign(vec2(ramp.mul(0.45).add(patch.mul(0.35)).add(tetherPatch.mul(0.55)).mul(alpha), wHalf))
         } else {
           // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
           // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
@@ -1323,8 +1360,9 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.Me
           const b2 = base.mul(base).toVar()
           const ridge = b2.mul(b2).mul(base).toVar()
           const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
-          // Where the ball meets the ground the ridges brighten into a caustic-like patch.
-          out.assign(vec2(marble.mul(ramp).add(patch.mul(ridge.mul(1.3).add(0.1))).mul(alpha), wHalf))
+          // Where the ball meets the ground or an Energy Grapple tether, the ridges brighten into an energy field.
+          const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(0.9).add(0.55)))
+          out.assign(vec2(marble.mul(ramp).add(totalPatch).mul(alpha), wHalf))
         }
       })
     })
@@ -1629,7 +1667,7 @@ export function warmZorbShields(game: Game): System {
       mesh.renderOrder = 2
       mesh.frustumCulled = false
       mesh.visible = false
-      mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1 }
+      mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), tether: 0, tetherDir: new THREE.Vector3(0, 1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1 }
       game.camera.getWorldPosition(mesh.position).addScaledVector(forward, 8 + i * 3)
       if (!mesh.parent) game.scene.add(mesh)
       return mesh
@@ -1698,6 +1736,8 @@ export class ZorbShield implements ShieldData {
   alpha = 0
   contact = 0
   readonly contactDir = new THREE.Vector3(0, -1, 0)
+  tether = 0
+  readonly tetherDir = new THREE.Vector3(0, 1, 0)
   /** A hop's swell, as a fraction of the radius, easing back to 0. */
   swell = 0
   /** The springy lock's wobble, as a fraction of the radius, and its rate: a damped spring set ringing at the lock. */
@@ -1828,6 +1868,16 @@ export class ZorbShield implements ShieldData {
     if ((this.contact > 0 || contactTarget > 0) &&
       (this.contactDir.x !== ball.contactDir.x || this.contactDir.y !== ball.contactDir.y || this.contactDir.z !== ball.contactDir.z)) {
       this.contactDir.lerp(ball.contactDir, Math.min(1, dt * 8)).normalize()
+    }
+    if (ball.tetherHold > 0) ball.tetherHold = Math.max(0, ball.tetherHold - dt)
+    const tetherTarget = ball.active && ball.tetherHold > 0 ? ball.tetherContact : 0
+    if (this.tether !== tetherTarget) {
+      this.tether = THREE.MathUtils.lerp(this.tether, tetherTarget, Math.min(1, dt * 12))
+      if (tetherTarget === 0 && this.tether < 1e-4) this.tether = 0
+    }
+    if ((this.tether > 0 || tetherTarget > 0) &&
+      (this.tetherDir.x !== ball.tetherDir.x || this.tetherDir.y !== ball.tetherDir.y || this.tetherDir.z !== ball.tetherDir.z)) {
+      this.tetherDir.lerp(ball.tetherDir, Math.min(1, dt * 16)).normalize()
     }
     if (accent !== this.lastAccent) {
       this.lastAccent = accent

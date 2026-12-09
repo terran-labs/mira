@@ -107,7 +107,7 @@ describe('where the grapple leaves from and is tied', () => {
     expect(bungee.match(/this\.ownerEnd\(/g)?.length).toBeGreaterThanOrEqual(5)
     // Vehicle tows auto-attach to the rear tow-hitch receiver (towHitchWorld / drawnTowHitch); static/flora stay on the front nose.
     expect(bungee).toMatch(/return toVehicle \? towHitchWorld\(vehicle, out\) : noseWorld\(vehicle, out\)/)
-    expect(bungee.match(/this\.hitchOwner\(owner, this\.drawA, (c|l)\.to !== null\)/g)?.length).toBe(2)
+    expect(bungee.match(/this\.hitchOwner\(owner, this\.drawA, (c|l)\.to !== null/g)?.length).toBeGreaterThanOrEqual(2)
     // The far end stays on the other vehicle's centre of mass: a tow rescue pulls a body, not its bumper.
     expect(bungee).toMatch(/this\.hitch\(other, b\)/)
     expect(bungee).toMatch(/const b = bodyCom\(other\.body, this\.pullB\)/)
@@ -208,12 +208,13 @@ describe('the winch\'s pull', () => {
     }
   })
 
-  it('acts at the centre of mass in the Zorb', () => {
+  it('attaches to the outer Zorb sphere shell with maglev leveling (#515)', () => {
     const bungee = readFileSync(resolve(root, 'src/weapons/bungee/Bungee.ts'), 'utf8')
-    // In the ball the owner's end is its centre, its damping the centre's, and the impulse has no arm.
-    expect(bungee).toMatch(/if \(vehicle\.zorbed\) return bodyCom\(vehicle\.body, out\)/)
+    // In the ball the owner's end projects onto the outer Zorb shell facing the anchor (falling back to COM),
+    // skips nose pointVelocity, and applies the pull at the outer shell point with maglev leveling.
+    expect(bungee).toMatch(/zorbShellPoint\(out, toward, vehicle\.zorb\.radius, out\)/)
     expect(bungee).toMatch(/if \(!owner\.zorbed\) pointVelocity\(/)
-    expect(bungee).toMatch(/if \(owner\.zorbed\) owner\.body\.applyImpulse\(this\.impulseScratch, true\)\n\s+else owner\.body\.applyImpulseAtPoint\(/)
+    expect(bungee).toMatch(/if \(owner\.zorbed\) owner\.body\.applyImpulseAtPoint\(this\.impulseScratch, e\.a, true\)/)
     // With no arm the winch turns nothing.
     const still = winch(200, 6, 0, false)
     expect(still.fastest).toBe(0)

@@ -7,9 +7,10 @@
  */
 import type { NavPoint, NavProfile, Navigator, Route } from '../pilot/types'
 import type { Terrain } from '../../world/Terrain'
+import { type CavernPlacement, floorAt, toWorld } from '../../world/terrain/caves/cavernShape'
 import { EDGE_MARGIN, WET_CLEARANCE } from './grid'
 
-export type PoiKind = 'spawn' | 'summit' | 'road-end' | 'road-mid' | 'vent' | 'peak' | 'shore'
+export type PoiKind = 'spawn' | 'summit' | 'road-end' | 'road-mid' | 'vent' | 'peak' | 'shore' | 'cavern'
 
 export interface PointOfInterest {
   x: number
@@ -52,7 +53,7 @@ function dry(terrain: Terrain, x: number, z: number): boolean {
  * Named, deterministic places worth driving to: spawn pads, the summit rim, road ends and
  * midpoints, vents, the highest local peaks and a few shore points, in that order.
  */
-export function pointsOfInterest(terrain: Terrain): PointOfInterest[] {
+export function pointsOfInterest(terrain: Terrain & { data?: { caverns?: readonly CavernPlacement[] } }): PointOfInterest[] {
   const out: PointOfInterest[] = []
   const half = terrain.size / 2 - EDGE_MARGIN
   const add = (x: number, z: number, kind: PoiKind, name?: string, y?: number) => {
@@ -107,6 +108,18 @@ export function pointsOfInterest(terrain: Terrain): PointOfInterest[] {
 
   const vents = terrain.vents?.()
   if (vents) for (let i = 0; i < vents.length; i++) { const v = vents[i]; add(v.x, v.z, 'vent', `${v.kind} vent`, v.y) }
+
+  // Hillside caverns (#516): register each cavern's domed chamber as a named destination so
+  // exploring bots discover and drive inside them.
+  const caverns = terrain.data?.caverns
+  if (caverns) {
+    const spot = { x: 0, z: 0 }
+    for (let i = 0; i < caverns.length; i++) {
+      const c = caverns[i]
+      toWorld(c, c.length, c.bend, spot)
+      add(spot.x, spot.z, 'cavern', caverns.length > 1 ? `Hidden cavern ${i + 1}` : 'Hidden cavern', floorAt(c, c.length))
+    }
+  }
 
   // Local peaks on a coarse grid, away from the summit, highest first.
   const n = Math.floor(terrain.size / PEAK_GRID)

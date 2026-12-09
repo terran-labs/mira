@@ -276,3 +276,30 @@ export const glassStyle = defineParam<number>({
 export const surfaceCoverage = defineParam<number>({
   id: 'hud.surfaceCoverage', label: 'Tint', group: 'Interface', scope: 'client', default: 65, min: 0, max: 100, step: 1,
 })
+
+/** Airborne wheel-inertia pitch authority (rad/s²) under throttle or braking (#513). */
+export const buggyAirGyroPitch = defineParam({
+  id: 'buggy.airGyroPitch', label: 'Airborne pitch authority', group: 'Buggy', scope: 'world',
+  default: 4.8, min: 0, max: 15, step: 0.1,
+})
+/** Airborne gyroscopic roll authority (rad/s²) from steered spinning wheels (#513). */
+export const buggyAirGyroRoll = defineParam({
+  id: 'buggy.airGyroRoll', label: 'Airborne roll authority', group: 'Buggy', scope: 'world',
+  default: 5.2, min: 0, max: 15, step: 0.1,
+})
+/** Airborne four-wheel steering max reach (degrees) unlocked at all speeds (#513). */
+export const buggyAirMaxSteer = defineParam({
+  id: 'buggy.airMaxSteer', label: 'Airborne 4WS reach (deg)', group: 'Buggy', scope: 'world',
+  default: 45, min: 15, max: 55, step: 1,
+})
+
+/** Maglev leveling stiffness (rad/s²) while Zorbed and grappled in the air (#515). */
+export const zorbMaglevLevel = defineParam({
+  id: 'zorb.maglevLevel', label: 'Tethered Zorb leveling', group: 'Zorb', scope: 'world',
+  default: 10, min: 0, max: 25, step: 0.5,
+})
+/** Lateral-acceleration turn banking gain while Zorbed and grappled (#515). */
+export const zorbMaglevBank = defineParam({
+  id: 'zorb.maglevBank', label: 'Tethered Zorb turn bank', group: 'Zorb', scope: 'world',
+  default: 0.45, min: 0, max: 1.2, step: 0.05,
+})
