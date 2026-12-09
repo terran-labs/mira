@@ -5,7 +5,7 @@
  * or bitmaps: one shared procedural stone/obsidian/inlay material across everything.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, atan, attribute, float, fract, mix, modelViewMatrix, mx_noise_float, positionLocal, positionView, sin, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, atan, attribute, float, fract, length, max, mix, modelViewMatrix, mx_noise_float, positionLocal, positionView, sin, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -25,6 +25,161 @@ import { monumentPhenomena } from '../../../shared/previewParams'
 import { channel } from '../../core/channel'
 import { landmarkAnswer } from '../../audio/params'
 import { freezeMatrix } from '../staticMatrix'
+import { PAD_DECK_RADIUS } from './roadConstants'
+
+export interface ArchitecturalSolidUniforms {
+  isPad?: boolean
+  finish?: THREE.UniformNode<'vec4', THREE.Vector4>
+  archLampScaled?: THREE.UniformNode<'color', THREE.Color>
+  archTuning?: THREE.UniformNode<'vec3', THREE.Vector3>
+  clock?: THREE.UniformNode<'float', number>
+  emissiveGain?: THREE.UniformNode<'float', number>
+  fxColor?: THREE.UniformNode<'color', THREE.Color>
+  padEmit?: THREE.UniformNode<'color', THREE.Color>
+}
+
+/**
+ * Shared opaque procedural PBR material for landmarks, secondary architecture, and the
+ * materialization pad deck. Parameterizing the pad deck vs monolith stone via `padMode` uniform
+ * lets both share one WGSL module and one GPURenderPipeline (~89 KB saved on mobile PowerVR).
+ */
+export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms = {}): THREE.MeshStandardNodeMaterial {
+  const solid = new THREE.MeshStandardNodeMaterial()
+  const padMode = uniform(opts.isPad ? 1 : 0)
+  const isPadOn = padMode.greaterThan(0.5)
+  const finish = opts.finish ?? uniform(new THREE.Vector4())
+  const archLampScaled = opts.archLampScaled ?? uniform(new THREE.Color())
+  const archTuning = opts.archTuning ?? uniform(new THREE.Vector3(1, 1, 1))
+  const clock = opts.clock ?? uniform(0)
+  const emissiveGain = opts.emissiveGain ?? uniform(2.1)
+  const fxColor = opts.fxColor ?? uniform(new THREE.Color(0x48e8d8))
+  const padEmit = opts.padEmit ?? uniform(new THREE.Color(0x5ae8ff).multiplyScalar(0.82 * 1.6))
+
+  const surf = attribute('surf', 'vec3')
+  // Negative course values identify secondary structures in the same vertex layout.
+  // Hoist per-vertex surf decoding (arch, course, polish, glow) into one vec4 varying.
+  const archV = surf.z.lessThan(0).toFloat().toVar()
+  const courseV = mix(surf.z, surf.z.negate().sub(1), archV)
+  const polishV = mix(surf.y, surf.y.add(finish.x.mul(float(1).sub(surf.y))).mul(archTuning.y).clamp(0, 1), archV)
+  const vSurf = vec4(archV, courseV, polishV, surf.x).toVarying('vMonSurf')
+  const arch = vSurf.x, course = vSurf.y, polish = vSurf.z, glowAttr = vSurf.w
+  const matt = float(1).sub(polish).toVar()
+  // Pack fineFade, groundAO, and 1/spacing into one vec3 varying to save varyings and a per-fragment divide.
+  const vMonVert = Fn(() => {
+    const vLen2 = positionView.dot(positionView).toVar()
+    const fFade = float(0).toVar()
+    If(vLen2.lessThan(19600), () => {
+      If(vLen2.lessThanEqual(4900), () => { fFade.assign(1) })
+        .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 70, 1 / 70)) })
+    })
+    const gAO = float(1).toVar()
+    If(positionLocal.y.lessThan(3.2), () => {
+      If(positionLocal.y.lessThanEqual(-0.8), () => { gAO.assign(0.72) })
+        .Else(() => { gAO.assign(hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72)) })
+    })
+    return vec3(fFade, gAO, mix(float(1 / 2.3), finish.y, archV))
+  })().toVarying('vMonVert')
+  const fineFade = vMonVert.x, groundAO = vMonVert.y, invSpacing = vMonVert.z
+
+  // Evaluate either monument/architecture shading OR materialization-pad deck shading once per
+  // fragment, returning (col.r, col.g, col.b, rough) and (metal, emit.r, emit.g, emit.b).
+  const padData = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(isPadOn, () => {
+      const pos = positionLocal
+      const r = length(vec2(pos.x, pos.z)).toVar()
+      const grain = float(0).toVar()
+      If(fineFade.greaterThan(0.001), () => {
+        grain.assign(mx_noise_float(pos.mul(1.8)).mul(0.08).mul(fineFade))
+      })
+      const outerInlay = float(0).toVar()
+      const dr = r.sub(5.15).abs().toVar()
+      If(dr.lessThan(0.16), () => {
+        const ringW = invHermite(dr, 0.06, 10)
+        const angle = atan(pos.x, pos.z)
+        const sectorPhase = fract(angle.mul(4 / Math.PI).add(0.5)).sub(0.5).abs()
+        outerInlay.assign(ringW.mul(hermite(sectorPhase, 0.04, 25)))
+      })
+      const innerRing = invHermite(r.sub(1.85).abs(), 0.04, 12.5)
+      const chevron = float(0).toVar()
+      const absPosX = abs(pos.x).toVar()
+      If(pos.z.lessThanEqual(-2.6).and(absPosX.lessThanEqual(1.35)), () => {
+        const fwdDist = abs(pos.z.add(4.2).sub(absPosX.mul(0.85)))
+        chevron.assign(invHermite(fwdDist, 0.06, 10))
+      })
+      const inlay = max(max(outerInlay, innerRing.mul(0.8)), chevron)
+      const trimMask = hermite(r, 4.5, 1 / 1.15).mul(invHermite(r, 5.65, 1 / (PAD_DECK_RADIUS - 5.65)))
+      out.assign(vec4(inlay, trimMask, grain, 0))
+    })
+    return out
+  })().toVar()
+
+  const monColRough = Fn(() => {
+    const out = vec4(0, 0, 0, 0.76).toVar()
+    If(isPadOn, () => {
+      const inlay = padData.x, trimMask = padData.y, grain = padData.z
+      const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
+      const col = mix(deckColor, fxColor, inlay.mul(0.45))
+      const rough = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
+      out.assign(vec4(col, rough))
+    }).Else(() => {
+      const mottleFine = float(0).toVar()
+      const w = fineFade.toVar()
+      If(w.greaterThan(0.001), () => { mottleFine.assign(mx_noise_float(positionLocal.mul(3.7)).mul(0.045).mul(w)) })
+      const mottle = mx_noise_float(positionLocal.mul(0.4)).mul(0.11).add(mottleFine).toVar()
+      const streak = float(0).toVar()
+      const m = matt.toVar()
+      If(m.greaterThan(0.001), () => { streak.assign(mx_noise_float(positionLocal.mul(vec3(1.1, 0.07, 1.1))).mul(0.14).mul(m)) })
+      const cut = positionLocal.y.add(positionLocal.z.mul(0.38).add(positionLocal.x.abs().mul(finish.z)).mul(arch)).toVar()
+      const joint = float(0).toVar()
+      const band = float(0).toVar()
+      const c = course.toVar()
+      If(c.greaterThan(0.001), () => {
+        const row = fract(cut.mul(invSpacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
+        const rowOff = row.sub(0.5).abs().toVar()
+        If(rowOff.lessThan(0.028), () => {
+          const jh = float(1).toVar()
+          If(rowOff.greaterThan(0.012), () => { jh.assign(invHermite(rowOff, 0.012, 1 / 0.016)) })
+          joint.assign(jh.mul(c).mul(0.4))
+        })
+        const bandOff = fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs().toVar()
+        If(bandOff.lessThan(0.06), () => {
+          const bh = float(1).toVar()
+          If(bandOff.greaterThan(0.02), () => { bh.assign(invHermite(bandOff, 0.02, 25)) })
+          band.assign(bh.mul(c).mul(0.22))
+        })
+      })
+      const detail = mix(float(1), archTuning.x, arch).toVar()
+      const deposit = float(0).toVar()
+      const g = finish.w.mul(arch).mul(matt).mul(0.27).toVar()
+      If(g.greaterThan(0.001), () => { deposit.assign(sin(cut.mul(2.7).add(mottle.mul(24))).mul(g)) })
+      const col = attribute('color', 'vec3').mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
+        .mul(float(1).sub(joint.mul(detail))).mul(float(1).sub(band.mul(detail))).mul(groundAO)
+      const rough = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
+      out.assign(vec4(col, rough))
+    })
+    return out
+  })().toVar()
+
+  solid.colorNode = monColRough.xyz
+  solid.roughnessNode = monColRough.w
+  solid.metalnessNode = isPadOn.select(mix(float(0.12), float(0.55), padData.y), polish.mul(0.62))
+  solid.emissiveNode = Fn(() => {
+    const out = vec3(0).toVar()
+    If(isPadOn, () => {
+      out.assign(padEmit.mul(padData.x))
+    }).Else(() => {
+      const glowW = glowAttr.toVar()
+      If(glowW.greaterThan(0.001), () => {
+        const wave = sin(positionLocal.y.mul(0.26).sub(clock.mul(1.05))).mul(0.22).add(0.88)
+        out.assign(mix(fxColor, archLampScaled, arch).mul(glowW).mul(wave).mul(emissiveGain))
+      })
+    })
+    return out
+  })()
+  applyCurve(solid)
+  return solid
+}
 
 interface PlacedCollider {
   collider: RAPIER.Collider
@@ -80,7 +235,7 @@ export class Monument implements System {
   private readonly group = new THREE.Group()
   private readonly mainGroup = new THREE.Group()
   private readonly archGroup = new THREE.Group()
-  private readonly solidMaterial = new THREE.MeshStandardNodeMaterial()
+  private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly finish = uniform(new THREE.Vector4())
   private readonly archLamp = uniform(new THREE.Color())
   private readonly archLampScaled = uniform(new THREE.Color())
@@ -134,94 +289,15 @@ export class Monument implements System {
     this.group.add(this.archGroup)
     readVariantQuery()
 
-    // Stone, drawn from position alone so a 40 m face is not flat paint: mottling, rain
-    // streaks down the height and hairline masonry joints every 2.3 m. `surf` is (glow,
-    // gloss, course): polished obsidian where gloss is high (it takes no streaks), joints
-    // where course is, and a hairline inlay lit in the biome's accent where glow is.
-    const surf = attribute('surf', 'vec3')
-    // Negative course values identify secondary structures in the same vertex layout.
-    // Hoist per-vertex surf decoding (arch, course, polish, glow) into one vec4 varying.
-    const archV = surf.z.lessThan(0).toFloat().toVar()
-    const courseV = mix(surf.z, surf.z.negate().sub(1), archV)
-    const polishV = mix(surf.y, surf.y.add(this.finish.x.mul(float(1).sub(surf.y))).mul(this.archTuning.y).clamp(0, 1), archV)
-    const vSurf = vec4(archV, courseV, polishV, surf.x).toVarying('vMonSurf')
-    const arch = vSurf.x, course = vSurf.y, polish = vSurf.z, glowAttr = vSurf.w
-    const matt = float(1).sub(polish).toVar()
-    // Pack fineFade, groundAO, and 1/spacing into one vec3 varying to save varyings and a per-fragment divide.
-    const vMonVert = Fn(() => {
-      const vLen2 = positionView.dot(positionView).toVar()
-      const fFade = float(0).toVar()
-      If(vLen2.lessThan(19600), () => {
-        If(vLen2.lessThanEqual(4900), () => { fFade.assign(1) })
-          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 70, 1 / 70)) })
-      })
-      const gAO = float(1).toVar()
-      If(positionLocal.y.lessThan(3.2), () => {
-        If(positionLocal.y.lessThanEqual(-0.8), () => { gAO.assign(0.72) })
-          .Else(() => { gAO.assign(hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72)) })
-      })
-      return vec3(fFade, gAO, mix(float(1 / 2.3), this.finish.y, archV))
-    })().toVarying('vMonVert')
-    const fineFade = vMonVert.x, groundAO = vMonVert.y, invSpacing = vMonVert.z
-    const mottleFine = Fn(() => {
-      const out = float(0).toVar()
-      const w = fineFade.toVar()
-      If(w.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(3.7)).mul(0.045).mul(w)) })
-      return out
-    })().toVar()
-    const mottle = mx_noise_float(positionLocal.mul(0.4)).mul(0.11).add(mottleFine).toVar()
-    const streak = Fn(() => {
-      const out = float(0).toVar()
-      const m = matt.toVar()
-      If(m.greaterThan(0.001), () => { out.assign(mx_noise_float(positionLocal.mul(vec3(1.1, 0.07, 1.1))).mul(0.14).mul(m)) })
-      return out
-    })().toVar()
-    const cut = positionLocal.y.add(positionLocal.z.mul(0.38).add(positionLocal.x.abs().mul(this.finish.z)).mul(arch)).toVar()
-    const jointAndBand = Fn(() => {
-      const out = vec2(0, 0).toVar()
-      const c = course.toVar()
-      If(c.greaterThan(0.001), () => {
-        const row = fract(cut.mul(invSpacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))
-        const rowOff = row.sub(0.5).abs().toVar()
-        If(rowOff.lessThan(0.028), () => {
-          const jh = float(1).toVar()
-          If(rowOff.greaterThan(0.012), () => { jh.assign(invHermite(rowOff, 0.012, 1 / 0.016)) })
-          out.x.assign(jh.mul(c).mul(0.4))
-        })
-        const bandOff = fract(positionLocal.y.mul(1 / 5.8)).sub(0.5).abs().toVar()
-        If(bandOff.lessThan(0.06), () => {
-          const bh = float(1).toVar()
-          If(bandOff.greaterThan(0.02), () => { bh.assign(invHermite(bandOff, 0.02, 25)) })
-          out.y.assign(bh.mul(c).mul(0.22))
-        })
-      })
-      return out
-    })().toVar()
-    const joint = jointAndBand.x
-    const band = jointAndBand.y
-    const solid = this.solidMaterial
-    const detail = mix(float(1), this.archTuning.x, arch).toVar()
-    const depositGain = this.finish.w.mul(arch).mul(matt).mul(0.27)
-    const deposit = Fn(() => {
-      const out = float(0).toVar()
-      const g = depositGain.toVar()
-      If(g.greaterThan(0.001), () => { out.assign(sin(cut.mul(2.7).add(mottle.mul(24))).mul(g)) })
-      return out
-    })().toVar()
-    solid.colorNode = attribute('color', 'vec3').mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
-      .mul(float(1).sub(joint.mul(detail))).mul(float(1).sub(band.mul(detail))).mul(groundAO)
-    solid.roughnessNode = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
-    solid.metalnessNode = polish.mul(0.62)
-    solid.emissiveNode = Fn(() => {
-      const out = vec3(0).toVar()
-      const glowW = glowAttr.toVar()
-      If(glowW.greaterThan(0.001), () => {
-        const wave = sin(positionLocal.y.mul(0.26).sub(this.clock.mul(1.05))).mul(0.22).add(0.88)
-        out.assign(mix(this.fxColor, this.archLampScaled, arch).mul(glowW).mul(wave).mul(this.emissiveGain))
-      })
-      return out
-    })()
-    applyCurve(solid)
+    this.solidMaterial = createArchitecturalSolidMaterial({
+      isPad: false,
+      finish: this.finish,
+      archLampScaled: this.archLampScaled,
+      archTuning: this.archTuning,
+      clock: this.clock,
+      emissiveGain: this.emissiveGain,
+      fxColor: this.fxColor,
+    })
 
     const mSeed = attribute('moteSeed', 'vec3')
     const sanctuaryOptics = this.sanctuaryOptics
