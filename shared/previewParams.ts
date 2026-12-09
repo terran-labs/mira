@@ -935,3 +935,13 @@ export const terrainMarsRealism = defineParam<number>({
   id: 'terrain.marsRealism', label: 'Photorealistic Mars regolith, outcrops and basalt rocks (preview)',
   group: 'Terrain', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Drifting dust devils on Mars (issue 486, Phase 2; src/world/weather/dustDevils.ts). 0 leaves
+ * Mars as shipped and every other world draws none either way. World-scoped because each devil
+ * is placed from the world's seed and the room's clock, so every player in a room sees the same.
+ */
+export const weatherDustDevils = defineParam<number>({
+  id: 'weather.dustDevils', label: 'Drifting dust devils on Mars (preview)',
+  group: 'Weather', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
