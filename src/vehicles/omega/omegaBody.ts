@@ -411,6 +411,9 @@ export class OmegaBody {
 
     const lod1 = bakeGlbNode(nodes.lod1, map, `${this.object.name}-lod1`), lod2 = bakeGlbNode(nodes.lod2, map, `${this.object.name}-lod2`)
     shade(lod1, true); shade(lod2, false)
+    // The far build casts no shadow, but takes the world's as the closer ones do (as Cyber's far
+    // model does): and with their palette, their shader (CyberSkin.ts).
+    lod2.traverse(o => { if (o instanceof T.Mesh && !unlit.has(o.material as T.Material)) o.receiveShadow = true })
     mergeStatic(lod1, true); mergeStatic(lod2, true)
     markReducedShowroomDetail(lod1); markReducedShowroomDetail(lod2)
 
