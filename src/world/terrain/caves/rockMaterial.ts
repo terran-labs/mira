@@ -58,21 +58,19 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
-  // Use untyped `look.groundColour` (sharing one small `rockOnly=true` evaluation between cave
-  // interiors and natural arches) so captured TerrainMaterial uniforms bind safely in every
-  // shader pass without typed-Fn uniform index collisions.
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
+  // Share one groundColourPair pass (with slow/big macro noise in vertex varyings and one
+  // emitted post-blend tail) across cave interiors, collar blends, and natural arches.
   material.colorNode = skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
     const rockVol = select(archOn, volcanic, volcanic.max(0.55))
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
-    const rockBase = vec3(0).toVar()
-    If(archOn.or(inside.greaterThan(0.001)), () => {
-      rockBase.assign(look.groundColour(p, ny, rockVol, true))
-    })
+    const wantRock = archOn.or(inside.greaterThan(0.001))
+    const wantGround = archOn.not().and(inside.lessThan(0.999))
+    const { rockBase, groundCol } = look.groundColourPair(p, ny, rockVol, volcanic, wantRock, wantGround)
     If(archOn, () => {
       outCol.assign(rockBase.mul(stoneGain))
       If(a0.greaterThan(0.001), () => {
@@ -86,10 +84,6 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       })
       outCol.mulAssign(light)
     }).Else(() => {
-      const groundCol = vec3(0).toVar()
-      If(inside.lessThan(0.999), () => {
-        groundCol.assign(look.groundColour(p, ny, volcanic, false))
-      })
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside))
       const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, inside)))
       outCol.assign(blended.mul(light))

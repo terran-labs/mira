@@ -389,6 +389,18 @@ export interface TerrainMaterial {
   /** Update the rolling high-resolution RoadField around the active camera position. */
   updateRoadCamera(camX: number, camZ: number): void
   groundColour(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly?: boolean): GroundNode
+  /**
+   * Evaluate rock-only and full ground colours at the same surface point while emitting the
+   * ground shading graph strictly once (for cave-rock hoods and natural arches).
+   */
+  groundColourPair(
+    at: GroundNode,
+    normalY: GroundNode,
+    rockMaskA: GroundNode,
+    rockMaskB: GroundNode,
+    wantRock: GroundNode,
+    wantGround: GroundNode,
+  ): { rockBase: GroundNode; groundCol: GroundNode }
   /** Shared WGSL function variant for materials that sample both ground and rock modes (e.g. cave-rock). */
   groundColourShared(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly: boolean): GroundNode
   /**
@@ -2332,6 +2344,129 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     },
     groundColour(at, normalY, rockMask, rockOnly) {
       return ground(at, normalY, rockMask, rockOnly).col
+    },
+    groundColourPair(at, normalY, rockMaskA, rockMaskB, wantRock, wantGround) {
+      const slow = slowNoise(at).toVarying()
+      const huge = slow.x
+      const big = mx_noise_float(at.mul(0.012)).toVarying()
+      const mid = mx_noise_float(at.mul(0.09)).toVar()
+      const slope = float(1).sub(normalY).toVar()
+      const grit = float(0).toVar()
+      const needSnow = snowLine.lessThan(10000).and(slope.lessThan(0.5))
+      If(wantGround.or(needSnow), () => {
+        grit.assign(mx_noise_float(at.mul(0.7)))
+      })
+      const snow = float(0).toVar()
+      If(needSnow, () => {
+        const sIn = at.y.add(big.mul(22)).add(mid.mul(6)).add(huge.mul(16).add(grit.mul(3)).mul(uBlend)).toVar()
+        If(sIn.greaterThan(uSnowParams.x), () => {
+          snow.assign(smoothstep(uSnowParams.x, uSnowHi.x, sIn).mul(float(1).sub(smoothstep(0.22, 0.5, slope))))
+        })
+      })
+
+      const cliff = float(1).toVar()
+      const rockInit = vec3(0).toVar()
+      const groundInit = vec3(0).toVar()
+      const needRockStrata = select(wantRock, float(1), float(0)).toVar()
+      If(wantGround, () => {
+        const sh = smoothstep(0.02, 0.12, slope)
+        const wSlope = huge.mul(0.05).add(big.mul(0.07)).add(grit.mul(0.035)).mul(uBlend).mul(sh)
+        const x = slope.add(mid.mul(uBlend.mul(0.07).add(0.05))).add(wSlope)
+        cliff.assign(smoothstep(uBlendParams.x, uBlendHi.x, x))
+        If(cliff.greaterThan(0.001), () => { needRockStrata.assign(1) })
+      })
+      If(needRockStrata.greaterThan(0.5), () => {
+        const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
+        rockInit.assign(mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35)))
+      })
+      If(wantGround, () => {
+        const soilCol = vec3(0).toVar()
+        If(cliff.lessThan(0.999), () => {
+          soilCol.assign(mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)))))
+          groundInit.assign(soilCol)
+        })
+        If(cliff.greaterThan(0.001), () => {
+          const rockMix = select(cliff.greaterThanEqual(0.999), rockInit, mix(soilCol, rockInit, cliff)).toVar()
+          groundInit.assign(rockMix)
+          const screeAmt = cliff.mul(float(1).sub(cliff)).mul(4).mul(uScree).mul(0.7).toVar()
+          If(screeAmt.greaterThan(0.001), () => {
+            const stones = smoothstep(-0.6, 0.7, grit.add(mid.mul(0.6)))
+            const talus = mix(soilCol.mul(0.88), rockInit.mul(1.1), stones)
+            groundInit.assign(mix(rockMix, talus, screeAmt))
+          })
+        })
+      })
+
+      const macroMul = rich
+        ? (() => {
+          const m1 = slow.y
+          const m2 = slow.z
+          const warm = m2.mul(0.07).mul(uMacro).toVar()
+          return vec3(float(1).add(warm), 1, float(1).sub(warm)).mul(m1.mul(0.1).mul(uMacro).add(1)).toVar()
+        })()
+        : null
+
+      const rockOut = vec3(0).toVar()
+      const groundOut = vec3(0).toVar()
+      Loop({ start: 0, end: 2, type: 'int', condition: '<' }, ({ i }) => {
+        const isRock = i.equal(0)
+        const active = select(isRock, wantRock, wantGround)
+        If(active, () => {
+          const c = select(isRock, float(1), cliff).toVar()
+          const rm = select(isRock, rockMaskA, rockMaskB).toVar()
+          const col = select(isRock, rockInit, groundInit).toVar()
+          If(rm.greaterThan(0.0001), () => {
+            const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
+            const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
+            const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1)
+            col.assign(mix(col, basalt, clamped))
+          })
+          If(isRock, () => {
+            const dy = at.y.sub(sea).toVar()
+            If(dy.lessThan(5.0), () => {
+              col.assign(mix(col, pal.shore, float(1).sub(smoothstep(0, 5, dy)).mul(0.4)))
+            })
+          }).Else(() => {
+            const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+            If(strand.lessThan(uBlendHi.y), () => {
+              col.assign(mix(col, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
+            })
+          })
+          if (macroMul) {
+            col.mulAssign(macroMul)
+            If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
+              const where = smoothstep(0, 0.45, slow.w).toVar()
+              If(where.greaterThan(0.001), () => {
+                const streak = float(0).toVar()
+                If(c.greaterThan(0.01).and(accentMode.y.lessThan(0.99)), () => {
+                  streak.assign(smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(c))
+                })
+                const margin = float(0).toVar()
+                If(accentMode.y.greaterThan(0.01), () => {
+                  const up = at.y.sub(sea).toVar()
+                  If(up.greaterThan(1.5).and(up.lessThan(16.0)), () => {
+                    const upBand = smoothstep(1.5, 4.0, up).mul(float(1).sub(smoothstep(7.0, 16.0, up)))
+                    margin.assign(upBand.mul(float(1).sub(c)).mul(smoothstep(-0.3, 0.3, mid)))
+                  })
+                })
+                col.assign(mix(col, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
+              })
+            })
+          }
+          If(isRock.not().and(alpine.greaterThan(0.5)), () => {
+            const zIn = at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend)).toVar()
+            If(zIn.greaterThan(uSnowParams.z), () => {
+              const zVal = smoothstep(uSnowParams.z, uSnowHi.y, zIn)
+              const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
+              col.assign(mix(col, tundra, zVal.mul(float(1).sub(c))))
+            })
+          })
+          col.mulAssign(float(1).sub(glow.mul(rm).mul(0.28)))
+          col.assign(mix(col, snowColour, snow))
+          If(isRock, () => { rockOut.assign(col) }).Else(() => { groundOut.assign(col) })
+        })
+      })
+      return { rockBase: rockOut, groundCol: groundOut }
     },
     groundColourShared(at, normalY, rockMask, rockOnly) {
       return getSharedGroundFn()(at, normalY, rockMask, float(rockOnly ? 1 : 0))
