@@ -148,6 +148,27 @@ export class TAAUNode extends Node {
     this._resolveMaterial = new NodeMaterial()
     this._resolveMaterial.name = 'TAAU.resolve'
     this._textureNode = passTexture(this as never, b.texture)
+    // Three.js r187 PassTextureNode.clone() drops uvNode/levelNode/etc., causing chained
+    // `.sample(offset).level(0)` calls (RCAS, meniscus, lens optics, GlassPost) to silently
+    // sample default `uv()` instead of `offset`. Preserve TextureNode sampling properties on clone.
+    const passTexProto = Object.getPrototypeOf(this._textureNode)
+    if (passTexProto && !passTexProto.__miraClonePatched) {
+      passTexProto.__miraClonePatched = true
+      const origClone = passTexProto.clone
+      passTexProto.clone = function patchedPassTextureClone(this: Record<string, unknown>) {
+        const cloned = origClone.call(this) as Record<string, unknown>
+        if (this.uvNode !== null && this.uvNode !== undefined) cloned.uvNode = this.uvNode
+        if (this.levelNode !== null && this.levelNode !== undefined) cloned.levelNode = this.levelNode
+        if (this.biasNode !== null && this.biasNode !== undefined) cloned.biasNode = this.biasNode
+        if (this.depthNode !== null && this.depthNode !== undefined) cloned.depthNode = this.depthNode
+        if (this.compareNode !== null && this.compareNode !== undefined) cloned.compareNode = this.compareNode
+        if (this.offsetNode !== null && this.offsetNode !== undefined) cloned.offsetNode = this.offsetNode
+        if (this.gradNode !== null && this.gradNode !== undefined) cloned.gradNode = this.gradNode
+        if (this.sampler === false) cloned.sampler = false
+        if (this.referenceNode !== null && this.referenceNode !== undefined) cloned.referenceNode = this.referenceNode
+        return cloned
+      }
+    }
   }
 
   getTextureNode(): N { return this._textureNode }

@@ -66,4 +66,17 @@ describe('TAAU and cloud tuning parameters', () => {
     node.clearViewOffset()
     node.dispose()
   })
+
+  it('preserves uvNode when chaining .sample(uv).level(0) on PassTextureNode', async () => {
+    const { vec2, float } = await import('three/tsl')
+    const cam = new PerspectiveCamera(60, 16 / 9, 0.1, 1000)
+    cam.updateMatrixWorld()
+    const fakeNode = { build() {} }
+    const node = new TAAUNode(fakeNode, fakeNode, null, cam, 0.75)
+    const offsetUv = vec2(0.25, 0.75)
+    const sampled = node.getTextureNode().sample(offsetUv).level(float(0))
+    expect(sampled.uvNode).toBe(offsetUv)
+    expect(sampled.levelNode).toBeTruthy()
+    node.dispose()
+  })
 })
