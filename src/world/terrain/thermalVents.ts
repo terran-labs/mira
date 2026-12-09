@@ -78,6 +78,7 @@ export class Chimneys {
     }
     this.mesh = new T.InstancedMesh(g, stone, CAPACITY*MOUTH_OFFSETS.length)
     this.mesh.name = 'hydrothermal chimneys'
+    this.mesh.receiveShadow = true
     this.mesh.frustumCulled = false
     this.mesh.setColorAt(0, new T.Color(1,1,1))
     this.mesh.count = 1

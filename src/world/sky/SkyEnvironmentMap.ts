@@ -30,10 +30,10 @@ export function skyRefreshDue(dot: number, sunY: number, elapsed: number, qualit
   return elapsed >= (dot < COS_BIG_JUMP ? 2 / (quality > 1 ? quality : 1) : 4)
 }
 
-function target(mips: boolean) {
+function target(mips: boolean, depthBuffer = false) {
   return new THREE.CubeRenderTarget(SIZE, {
     minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: mips, type: THREE.HalfFloatType,
-    colorSpace: THREE.LinearSRGBColorSpace, depthBuffer: false,
+    colorSpace: THREE.LinearSRGBColorSpace, depthBuffer,
   })
 }
 
@@ -92,7 +92,9 @@ function skyFilter(
 /** Capture the live sky once per refresh, then filter one whole roughness level per draw. */
 export class SkyEnvironmentMap {
   private readonly capture = new THREE.Scene()
-  private readonly source = target(true)
+  // Match the main scene's depth24plus attachment on the 128x128 capture cubemap so AlienSkyMesh
+  // (141 KB) shares one GPURenderPipeline across sky capture and main rendering instead of compiling twice.
+  private readonly source = target(true, true)
   private readonly target = target(false)
   private readonly skyCamera = new THREE.CubeCamera(0.1, 20000, this.source)
   private readonly filterCamera = new THREE.CubeCamera(0.1, 10, this.target)
