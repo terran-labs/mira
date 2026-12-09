@@ -63,10 +63,12 @@ export class FastBloomNode extends Node {
   readonly updateBeforeType = NodeUpdateType.FRAME
 
   private _resolutionScale = 0.25
+  private _maxBaseSize = 0
   private _activeMips = MIPS
   private _lastW = -1
   private _lastH = -1
   private _lastScale = -1
+  private _lastMaxBase = -1
   private _wasActive = true
   /** Exposed arrays so PostChain.ownedTargets() parks and disposes every target. */
   readonly _downTargets: RenderTarget[] = []
@@ -130,13 +132,28 @@ export class FastBloomNode extends Node {
 
   getResolutionScale(): number { return this._resolutionScale }
 
+  /** Cap the base bloom target's long edge (0 = uncapped) while preserving aspect ratio. */
+  setMaxBaseSize(maxDim: number): this {
+    this._maxBaseSize = Math.max(0, Math.floor(maxDim))
+    return this
+  }
+
   setSize(width: number, height: number): void {
-    if (width === this._lastW && height === this._lastH && this._resolutionScale === this._lastScale) return
+    if (width === this._lastW && height === this._lastH && this._resolutionScale === this._lastScale && this._maxBaseSize === this._lastMaxBase) return
     this._lastW = width
     this._lastH = height
     this._lastScale = this._resolutionScale
+    this._lastMaxBase = this._maxBaseSize
     let w = Math.max(1, Math.floor(width * this._resolutionScale))
     let h = Math.max(1, Math.floor(height * this._resolutionScale))
+    if (this._maxBaseSize > 0) {
+      const longEdge = Math.max(w, h)
+      if (longEdge > this._maxBaseSize) {
+        const k = this._maxBaseSize / longEdge
+        w = Math.max(1, Math.floor(w * k))
+        h = Math.max(1, Math.floor(h * k))
+      }
+    }
     // On mobile phones (0.25x scale -> base <= 440 px, e.g. 346x156 on Pixel 11 Pro), a 3-level
     // Dual-Kawase pyramid skips the tiny 43x19 d3/u2 passes (-2 WebGPU render passes/frame) while
     // widening the top tent radius slightly to preserve the same soft halo.

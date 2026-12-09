@@ -74,7 +74,7 @@ import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
 import { sunOpticsLive } from '../../world/sky/sunOptics'
-import { CLOUD_AIR_SHARE, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
+import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { seaShieldOpen } from '../../world/water/seaShield'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
@@ -865,10 +865,30 @@ export class PostChain {
     const built = b
     const sunLit = sunVis > 0.001
     const debugView = Math.round(P.postDebug.value)
-    updateFocusPass(built.maskTex, sunLit && (shaftAmount > 0 || debugView === 3) ? 1 : 0)
+    // Reworked shafts only shade pixels inside the 45-degree cone around the sun (godRayShadeWindow)
+    // and only when shade * min(1, strength) > 0. Skip all 3 off-screen shaft passes and the composite
+    // read whenever the entire frustum lies outside that cone or shade is zero.
+    let reworkShaftsActive = shaftAmount > 0
+    if (reworkShaftsActive && spec.shaftRework && debugView !== 3) {
+      const gfb = this.godRayFrameBuf
+      if (!(gfb.shade * Math.min(1, gfb.strength) > 1e-5)) {
+        reworkShaftsActive = false
+      } else {
+        const pcam = camera as THREE.PerspectiveCamera
+        const halfV = ((pcam.fov || 60) * Math.PI / 180) * 0.5
+        const aspect = u.aspect.value || (16 / 9)
+        const halfDiag = Math.atan(Math.tan(halfV) * Math.hypot(aspect, 1))
+        const maxAngle = halfDiag + 48 * Math.PI / 180
+        if (maxAngle < Math.PI && this.forward.dot(this.sun.sunDirection) < Math.cos(maxAngle)) {
+          reworkShaftsActive = false
+        }
+      }
+      if (!reworkShaftsActive) u.shafts.value = 0
+    }
+    updateFocusPass(built.maskTex, sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0)
     updateFocusPass(built.sunSeenTex, sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0)
-    updateFocusPass(built.raysTex, sunLit && shaftAmount > 0 ? 1 : 0)
-    updateFocusPass(built.raysFirstTex, sunLit && shaftAmount > 0 ? 1 : 0)
+    updateFocusPass(built.raysTex, sunLit && reworkShaftsActive ? 1 : 0)
+    updateFocusPass(built.raysFirstTex, sunLit && reworkShaftsActive ? 1 : 0)
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
     // The active and manually pinned levels prepare through ordinary covered draws.
     // Only neighbouring presets necessarily pass through renderCovered.
@@ -2192,7 +2212,10 @@ export class PostChain {
       const glow: N = fastBloom(vec4(exposed, 1), u.bloom, u.bloomRadius, u.bloomThreshold)
       // Quarter-res Dual-Kawase bloom on lite/base tiers and 0.35x on full Cinematic/Ultra
       // cuts 5 full render passes per frame (12 -> 7) without depending on live taauScale.
+      // Cap the base long edge so high-DPR Retina phones and 4K displays do not scale soft bloom
+      // bandwidth quadratically with physical pixel density.
       glow.setResolutionScale(tier === 'full' ? 0.35 : 0.25)
+      glow.setMaxBaseSize(tier === 'full' ? 512 : 440)
       disposables.push(glow)
       const glowTex: N = glow.getTextureNode()
       const addBloom = Fn(([inHdr]: [N]) => {
@@ -2252,18 +2275,27 @@ export class PostChain {
       // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.
       const emitterMask = Fn(() => {
         const p = uv().toVar()
-        const open = hermite(depth.sample(p).level(float(0)).r, 0.99995, 20000).toVar()
-        // The emitter as if nothing stood in the way (b), on every pixel, terrain and cloud included: the
-        // reference the shade measures against (godRays.ts godRayShade, issue 493). The occluded light (r)
-        // is the same number times the openness, so an open ray's two blurs are equal by construction.
         const direction = skyDirection(p).toVar()
-        const reference = godRayEmitter(dot(direction, this.burst.sun), this.godRays).toVar()
-        If(open.greaterThan(0.001), () => {
-          // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
-          open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
-          open.mulAssign(cloudOpen(p, direction))
-        })
-        return vec4(reference.mul(open), open, reference, open)
+        const cosAngle = dot(direction, this.burst.sun).toVar()
+        const out = vec4(0).toVar()
+        // godRayShade only acts inside 45 deg of the sun and radial blurs march strictly toward the sun
+        // (with <= 2.6 deg spread), so pixels beyond 60 deg (cos <= 0.5) are never read except in debug 3.
+        const computeMask = () => {
+          const open = hermite(depth.sample(p).level(float(0)).r, 0.99995, 20000).toVar()
+          // The emitter as if nothing stood in the way (b), on every pixel, terrain and cloud included: the
+          // reference the shade measures against (godRays.ts godRayShade, issue 493). The occluded light (r)
+          // is the same number times the openness, so an open ray's two blurs are equal by construction.
+          const reference = godRayEmitter(cosAngle, this.godRays).toVar()
+          If(open.greaterThan(0.001), () => {
+            // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
+            open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
+            open.mulAssign(cloudOpen(p, direction))
+          })
+          out.assign(vec4(reference.mul(open), open, reference, open))
+        }
+        if (debug !== 3) If(cosAngle.greaterThan(0.5), computeMask)
+        else computeMask()
+        return out
       })
       const mask = shaftRework ? emitterMask : Fn(() => {
         const p = uv().toVar()
@@ -2322,8 +2354,10 @@ export class PostChain {
       const taps = shaftRework ? godRayTaps(tier) : shaftTaps(tier)
       // Reworked: two radial blurs toward the sun at a quarter of the frame, the second reading
       // the first, so taps squared evenly spaced samples shape each beam (godRays.ts).
+      // Guard each 12-tap loop to a generous cone around the sun (56.6 deg for pass 1, 51.7 deg for pass 2)
+      // because godRayShade only reads within 45 deg and all taps march toward the sun.
       const raysFirst: N = shaftRework
-        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null, dot(skyDirection(uv()), this.burst.sun).greaterThan(0.55)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
         : null
       if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
       // How open the way to the sun is, judged near the sun: the march averages the mask's
@@ -2365,7 +2399,7 @@ export class PostChain {
         return vec4(open.mul(open), edged, 0, 1)
       })
       const raysTex: N = shaftRework
-        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirection(uv()), this.burst.sun).greaterThan(0.62)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
         : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, depthBuffer: false })
       disposables.push(raysTex)
       raysRef = raysTex
@@ -2393,39 +2427,43 @@ export class PostChain {
             // case is the CPU's dryness, already in u.shafts). Skip shaft and glare math below the waterline.
             const inAir = float(1).sub(postWaterMedium(ctx.pw, float(0))).toVar()
             If(inAir.greaterThan(0.001), () => {
-              const reworkShafts = () => If(u.shafts.greaterThan(0.0005), () => {
-                // The reworked shafts: the cascade's light, smooth (no streak pattern, issue 470),
-                // under a shoulder. Open sky takes it whole; cloud and distant terrain take the
-                // haze share (the lit air in front of them); near things such as the vehicle none.
-                const haze = float(CLOUD_AIR_SHARE).toVar()
-                If(solid.greaterThan(0.5), () => {
-                  If(u.shaftHaze.greaterThan(0.001), () => {
-                    ctx.ensureView()
-                    haze.assign(u.shaftHaze.mul(float(1).sub(exp(ctx.dist.mul(-1 / SHAFT_HAZE_DEPTH)))))
-                  }).Else(() => {
-                    haze.assign(0)
-                  })
-                })
-                If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
-                  // Four taps half a texel of the quarter-size target apart: the first blur's jitter never shows.
-                  const texel = u.invScreenSize.mul(2).toVar()
-                  const flip = vec2(texel.x, texel.y.negate()).toVar()
-                  const blurred = raysTex.sample(at.add(texel)).level(float(0))
-                    .add(raysTex.sample(at.sub(texel)).level(float(0)))
-                    .add(raysTex.sample(at.add(flip)).level(float(0)))
-                    .add(raysTex.sample(at.sub(flip)).level(float(0)))
-                    .mul(0.25).toVar()
-                  // Only where the way to the sun is shut somewhere along it: an open ray's two blurs are equal.
-                  If(blurred.b.sub(blurred.r).greaterThan(1e-5), () => {
-                    const skyOpen = float(0).toVar()
-                    If(solid.lessThan(0.5), () => {
-                      skyOpen.assign(maskTex.sample(at).level(float(0)).a)
+              const reworkShafts = () => If(u.shafts.greaterThan(0.0005).and(this.godRays.light.y.greaterThan(1e-5)), () => {
+                // godRayShade only acts inside the 1.5..45 deg ring around the sun (SHADE_GONE_COS..SHADE_CORE_COS).
+                // Check cosSun FIRST so ~75-95% of full-res screen pixels skip haze exp() and all 5 half-float fetches.
+                ctx.ensureRay()
+                const cosSun = dot(ctx.ray, this.burst.sun).toVar()
+                If(cosSun.greaterThan(SHADE_GONE_COS).and(cosSun.lessThan(SHADE_CORE_COS)), () => {
+                  // The reworked shafts: the cascade's light, smooth (no streak pattern, issue 470),
+                  // under a shoulder. Open sky takes it whole; cloud and distant terrain take the
+                  // haze share (the lit air in front of them); near things such as the vehicle none.
+                  const haze = float(CLOUD_AIR_SHARE).toVar()
+                  If(solid.greaterThan(0.5), () => {
+                    If(u.shaftHaze.greaterThan(0.001), () => {
+                      ctx.ensureView()
+                      haze.assign(u.shaftHaze.mul(float(1).sub(exp(ctx.dist.mul(-1 / SHAFT_HAZE_DEPTH)))))
+                    }).Else(() => {
+                      haze.assign(0)
                     })
-                    const share = mix(haze, float(1), skyOpen).mul(inAir).toVar()
-                    If(share.greaterThan(0.0005), () => {
-                      ctx.ensureRay()
-                      const cosSun = dot(ctx.ray, this.burst.sun).toVar()
-                      out.assign(godRayShade(out, blurred, share, cosSun, this.godRays))
+                  })
+                  If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
+                    // Four taps half a texel of the quarter-size target apart: the first blur's jitter never shows.
+                    const texel = u.invScreenSize.mul(2).toVar()
+                    const flip = vec2(texel.x, texel.y.negate()).toVar()
+                    const blurred = raysTex.sample(at.add(texel)).level(float(0))
+                      .add(raysTex.sample(at.sub(texel)).level(float(0)))
+                      .add(raysTex.sample(at.add(flip)).level(float(0)))
+                      .add(raysTex.sample(at.sub(flip)).level(float(0)))
+                      .mul(0.25).toVar()
+                    // Only where the way to the sun is shut somewhere along it: an open ray's two blurs are equal.
+                    If(blurred.b.sub(blurred.r).greaterThan(1e-5), () => {
+                      const skyOpen = float(0).toVar()
+                      If(solid.lessThan(0.5), () => {
+                        skyOpen.assign(maskTex.sample(at).level(float(0)).a)
+                      })
+                      const share = mix(haze, float(1), skyOpen).mul(inAir).toVar()
+                      If(share.greaterThan(0.0005), () => {
+                        out.assign(godRayShade(out, blurred, share, cosSun, this.godRays))
+                      })
                     })
                   })
                 })

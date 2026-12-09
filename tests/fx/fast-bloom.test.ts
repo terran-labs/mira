@@ -34,6 +34,16 @@ describe('FastBloomNode', () => {
       expect(rt.width).toBeGreaterThanOrEqual(1)
       expect(rt.height).toBeGreaterThanOrEqual(1)
     }
+
+    // Optional base long-edge cap preserves aspect ratio on high-DPR phones and 4K displays.
+    node.setResolutionScale(0.35).setMaxBaseSize(512)
+    node.setSize(2243, 1017)
+    expect(node._downTargets[0].width).toBe(512)
+    expect(node._downTargets[0].height).toBe(231)
+    // Smaller viewports below the cap remain untouched.
+    node.setSize(1279, 580)
+    expect(node._downTargets[0].width).toBe(447)
+    expect(node._downTargets[0].height).toBe(203)
     node.dispose()
   })
 

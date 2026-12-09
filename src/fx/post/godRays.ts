@@ -425,40 +425,46 @@ export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
  * `spread` radians either way in an order that differs per pixel, so a beam is feathered
  * across its width as well as along it.
  */
-export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeight: N, taps: number, aspect: N, invAspect: N, spread: N | null): N {
+export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeight: N, taps: number, aspect: N, invAspect: N, spread: N | null, inCone: N | null = null): N {
   return Fn(() => {
-    const p = uv().toVar()
-    const toSun = sunUv.sub(p).toVar()
-    const step = toSun.mul(stepShare).toVar()
-    const noise = interleavedGradientNoise(screenCoordinate)
-    const sum = vec3(0).toVar()
-    const w = float(1).toVar()
-    if (spread) {
-      // Square to the way to the sun, on a screen that is not square: a turn of one radian,
-      // pre-scaled by angular spread outside the tap loop.
-      const turnSpread = vec2(toSun.y.negate().mul(invAspect), toSun.x.mul(aspect)).mul(spread).toVar()
-      // The golden ratio spreads the taps' turns evenly; the pixel's noise shifts the whole set.
-      const sidePhase = noise.toVar()
-      const left = float(1).toVar()
-      Loop({ start: 0, end: taps, type: 'int' }, () => {
-        const side = fract(sidePhase).mul(2).sub(1)
-        const s = source.sample(p.add(turnSpread.mul(side.mul(left)))).level(float(0))
-        sum.addAssign(s.rgb.mul(w))
-        p.addAssign(step)
-        w.mulAssign(decay)
-        sidePhase.addAssign(0.6180339887)
-        left.subAssign(stepShare)
-      })
-    } else {
-      p.addAssign(step.mul(noise))
-      Loop({ start: 0, end: taps, type: 'int' }, () => {
-        const s = source.sample(p).level(float(0))
-        sum.addAssign(s.rgb.mul(w))
-        p.addAssign(step)
-        w.mulAssign(decay)
-      })
+    const out = vec4(0, 0, 0, 1).toVar()
+    const run = () => {
+      const p = uv().toVar()
+      const toSun = sunUv.sub(p).toVar()
+      const step = toSun.mul(stepShare).toVar()
+      const noise = interleavedGradientNoise(screenCoordinate)
+      const sum = vec3(0).toVar()
+      const w = float(1).toVar()
+      if (spread) {
+        // Square to the way to the sun, on a screen that is not square: a turn of one radian,
+        // pre-scaled by angular spread outside the tap loop.
+        const turnSpread = vec2(toSun.y.negate().mul(invAspect), toSun.x.mul(aspect)).mul(spread).toVar()
+        // The golden ratio spreads the taps' turns evenly; the pixel's noise shifts the whole set.
+        const sidePhase = noise.toVar()
+        const left = float(1).toVar()
+        Loop({ start: 0, end: taps, type: 'int' }, () => {
+          const side = fract(sidePhase).mul(2).sub(1)
+          const s = source.sample(p.add(turnSpread.mul(side.mul(left)))).level(float(0))
+          sum.addAssign(s.rgb.mul(w))
+          p.addAssign(step)
+          w.mulAssign(decay)
+          sidePhase.addAssign(0.6180339887)
+          left.subAssign(stepShare)
+        })
+      } else {
+        p.addAssign(step.mul(noise))
+        Loop({ start: 0, end: taps, type: 'int' }, () => {
+          const s = source.sample(p).level(float(0))
+          sum.addAssign(s.rgb.mul(w))
+          p.addAssign(step)
+          w.mulAssign(decay)
+        })
+      }
+      out.assign(vec4(sum.mul(float(invWeight)), 1))
     }
-    return vec4(sum.mul(float(invWeight)), 1)
+    if (inCone) If(inCone, run)
+    else run()
+    return out
   })()
 }
 
