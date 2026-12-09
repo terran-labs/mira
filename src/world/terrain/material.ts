@@ -1894,7 +1894,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     material.roughnessNode = bank.roughness
     material.emissiveNode = baseEmissive.add(bank.light)
   }
-  const surfaceKey = () => (rich ? 1 : 0) | (geologyOn ? 2 : 0)
+  const surfaceKey = () => (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks ? 4 : 0)
   const snapshot = () => ({ base, colorNode: material.colorNode, normalNode: material.normalNode, roughnessNode: material.roughnessNode, emissiveNode: material.emissiveNode })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
   const rebuild = () => {

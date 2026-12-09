@@ -11,7 +11,7 @@ type N = any
 export interface LiftFieldOptions { radius: number; height: number; seed: number }
 export const liftFieldOptions: LiftFieldOptions = { radius: 3.2, height: 3.8, seed: 17 }
 
-function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
+function liftFieldMaterial(clock: N, breath: N, detail: N, seed: number, half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
   const m = new THREE.MeshBasicNodeMaterial({
     name: half === 'far' ? 'gear yoink lift field beyond water' : 'gear yoink lift field',
     transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false,
@@ -71,9 +71,9 @@ export class LiftFieldLook {
   private readonly unwarm: () => void
 
   constructor(game: Game, readonly options = liftFieldOptions) {
-    this.material = liftFieldMaterial(this.clock, this.breath, this.detail, options.seed, 'near')
-    this.beyondMaterial = liftFieldMaterial(this.clock, this.breath, this.detail, options.seed, 'far')
-    this.unwarm = warmGear(game, [[this.geometry, this.material], [this.geometry, this.beyondMaterial]])
+    this.material = liftFieldMaterial(this.clock, this.breath, this.detail, options.seed, 'auto')
+    this.beyondMaterial = this.material
+    this.unwarm = warmGear(game, [[this.geometry, this.material]])
   }
 
   create(): THREE.Mesh {

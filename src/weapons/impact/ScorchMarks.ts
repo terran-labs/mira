@@ -98,7 +98,7 @@ export class ScorchMarks {
     })().toVarying('vScorchGlow')
     // Collapse expired scorch ring slots to zero area at the vertex stage so mixed-age pools rasterize 0 pixels for dead marks.
     const collapsedPos: N = positionLocal.mul(liveBool.select(float(1), float(0)))
-    const makeMaterial = (half: 'near' | 'far') => {
+    const makeMaterial = (half: 'near' | 'far' | 'auto') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'gear scorch beyond water' : 'gear scorch', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
       m.positionNode = collapsedPos
       m.blending = T.CustomBlending; m.blendSrc = T.OneFactor; m.blendDst = T.OneMinusSrcAlphaFactor
@@ -184,12 +184,13 @@ export class ScorchMarks {
       m.fog = false
       return m
     }
-    this.mesh = new T.InstancedMesh(g, makeMaterial('near'), SCORCH_CAPACITY)
+    const mat = makeMaterial('auto')
+    this.mesh = new T.InstancedMesh(g, mat, SCORCH_CAPACITY)
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 2; this.mesh.count = 0
     this.mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
     const hidden = new T.Matrix4().makeScale(0, 0, 0)
     for (let i = 0; i < SCORCH_CAPACITY; i++) this.mesh.setMatrixAt(i, hidden)
-    this.beyond = new T.InstancedMesh(g, makeMaterial('far'), SCORCH_CAPACITY)
+    this.beyond = new T.InstancedMesh(g, mat, SCORCH_CAPACITY)
     this.beyond.instanceMatrix = this.mesh.instanceMatrix; this.beyond.count = 0
     this.mesh.visible = false
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)

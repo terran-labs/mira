@@ -230,10 +230,12 @@ export class TetherLook {
     this.sK = sparkKAttr.array as Float32Array
     sparkGeo.instanceCount = 0
 
-    this.cord = new THREE.Mesh(cordGeo, this.cordMaterial('near'))
-    this.cordBeyond = new THREE.Mesh(cordGeo, this.cordMaterial('far'))
-    this.sparks = new THREE.Mesh(sparkGeo, this.sparkMaterial('near'))
-    this.sparksBeyond = new THREE.Mesh(sparkGeo, this.sparkMaterial('far'))
+    const cordMat = this.cordMaterial('auto')
+    const sparkMat = this.sparkMaterial('auto')
+    this.cord = new THREE.Mesh(cordGeo, cordMat)
+    this.cordBeyond = new THREE.Mesh(cordGeo, cordMat)
+    this.sparks = new THREE.Mesh(sparkGeo, sparkMat)
+    this.sparksBeyond = new THREE.Mesh(sparkGeo, sparkMat)
     for (const m of [this.cord, this.sparks]) { m.frustumCulled = false; m.visible = false }
     this.cord.renderOrder = 3
     this.sparks.renderOrder = 4
@@ -250,12 +252,12 @@ export class TetherLook {
     const sparkProxy = sparkGeometry(1)
     this.proxies = [cordProxy, sparkProxy]
     this.unwarm = warmGear(game, [
-      [cordProxy, this.cord.material], [cordProxy, this.cordBeyond.material],
-      [sparkProxy, this.sparks.material], [sparkProxy, this.sparksBeyond.material],
+      [cordProxy, this.cord.material],
+      [sparkProxy, this.sparks.material],
     ], undefined, () => [this.cord, this.sparks])
   }
 
-  private cordMaterial(sideHalf: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
+  private cordMaterial(sideHalf: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
     const m = new THREE.MeshBasicNodeMaterial({ name: sideHalf === 'far' ? 'gear bungee tether beyond water' : 'gear bungee tether' })
     tintAndLight(m)
     const along: N = attribute('gtAlong', 'vec4'), col: N = attribute('gtColor', 'vec4'), fade: N = attribute('gtFade', 'float')
@@ -326,7 +328,7 @@ export class TetherLook {
     return m
   }
 
-  private sparkMaterial(half: 'near' | 'far'): THREE.MeshBasicNodeMaterial {
+  private sparkMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
     const m = new THREE.MeshBasicNodeMaterial({ name: half === 'far' ? 'gear bungee spark beyond water' : 'gear bungee spark' })
     tintAndLight(m)
     const centre: N = attribute('gsCentre', 'vec4'), axisU: N = attribute('gsAxisU', 'vec4')

@@ -250,7 +250,7 @@ export class ChargeField {
     })().toVarying('vChargeMeta')
     const xy: N = corner.xy.mul(2)
 
-    const evalChargeFor = (half: 'near' | 'far') => Fn(() => {
+    const evalChargeFor = (half: 'near' | 'far' | 'auto') => Fn(() => {
       const out = vec4(0, 0, 0, 0).toVar()
       If(meta.x.greaterThan(0.001), () => {
         If(meta.y.greaterThan(1.5), () => {
@@ -310,7 +310,7 @@ export class ChargeField {
       return out
     })()
 
-    const material = (half: 'near' | 'far') => {
+    const material = (half: 'near' | 'far' | 'auto') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'thunder charge beyond water' : 'thunder charge', transparent: true, depthWrite: false, blending: T.AdditiveBlending })
       m.positionNode = positionNode
       const res = evalChargeFor(half).toVar()
@@ -319,10 +319,11 @@ export class ChargeField {
       m.fog = false
       return m
     }
-    this.mesh = new T.Mesh(g, material('near'))
+    const mat = material('auto')
+    this.mesh = new T.Mesh(g, mat)
     this.mesh.frustumCulled = false
     this.mesh.visible = false
-    this.beyond = new T.Mesh(g, material('far'))
+    this.beyond = new T.Mesh(g, mat)
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 4)
     game.scene.add(this.mesh)
     this.unwarm = warmGear(game, [], () => { this.warming = 2; this.sync() }, () => [this.mesh])

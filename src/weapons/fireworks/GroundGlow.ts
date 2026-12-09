@@ -61,7 +61,7 @@ export class GroundGlow {
         continue
       }
       const fade = uniform(0), litTint = uniform(new T.Color())
-      const makeMaterial = (half: 'near' | 'far') => {
+      const makeMaterial = (half: 'near' | 'far' | 'auto') => {
         const material = new T.MeshBasicNodeMaterial({
           name: half === 'far' ? 'firework ground glow beyond water' : 'firework ground glow',
           transparent: true, depthWrite: false, blending: T.AdditiveBlending,
@@ -86,9 +86,10 @@ export class GroundGlow {
         material.polygonOffset = true; material.polygonOffsetFactor = -2; material.polygonOffsetUnits = -2
         return material
       }
-      const mesh = new T.Mesh(geometry, makeMaterial('near'))
+      const mat = makeMaterial('auto')
+      const mesh = new T.Mesh(geometry, mat)
       mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 3
-      const beyond = new T.Mesh(geometry, makeMaterial('far'))
+      const beyond = new T.Mesh(geometry, mat)
       const detachHalf = attachWaterHalf(mesh, beyond, 3)
       this.game.scene.add(mesh)
       this.slots.push({ mesh, beyond, detachHalf, fade, litTint, baseTint: new T.Color(), start: -Infinity, seconds: 1, invSeconds: 1 })

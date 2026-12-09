@@ -86,7 +86,7 @@ export class RingEdges {
     geometry.setAttribute('edgeLook', this.look)
     const look: N = attribute('edgeLook', 'vec4')
     const p: N = uv().mul(2).sub(1)
-    const makeMat = (half: 'near' | 'far') => {
+    const makeMat = (half: 'near' | 'far' | 'auto') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: half === 'far' ? 'gear ring edge beyond water' : 'gear ring edge',
         transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
@@ -122,14 +122,15 @@ export class RingEdges {
       })()
       return m
     }
-    this.mesh = new THREE.InstancedMesh(geometry, makeMat('near'), EDGE_SLOTS)
+    const edgeMat = makeMat('auto')
+    this.mesh = new THREE.InstancedMesh(geometry, edgeMat, EDGE_SLOTS)
     this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.mesh.frustumCulled = false
     this.mesh.visible = false
     // Darken first, then the rings' light on top.
     this.mesh.renderOrder = 3
     for (let i = 0; i < EDGE_SLOTS; i++) this.mesh.setMatrixAt(i, this.hidden)
-    this.beyond = new THREE.InstancedMesh(geometry, makeMat('far'), EDGE_SLOTS)
+    this.beyond = new THREE.InstancedMesh(geometry, edgeMat, EDGE_SLOTS)
     this.beyond.instanceMatrix = this.mesh.instanceMatrix
     // The far half draws only while a ring reaches past the sea from the camera's side: the
     // edge is chosen per fragment by unbent world position, inside each ring's quad.
@@ -210,7 +211,7 @@ export class ImpactPulses {
     const isGlowU = uniform(kind === 'glow' ? 1 : 0)
     const opScaleU = uniform(kind === 'glow' ? 1 : 0.65)
     // Guard 10-wave-sine waterHalfWeight, sqrt, and pow behind unit disc radius squared (skips 21.5% corners + inactive water half).
-    const shapeFor = (half: 'near' | 'far') => Fn(() => {
+    const shapeFor = (half: 'near' | 'far' | 'auto') => Fn(() => {
       const out = float(0).toVar()
       const pv = p.toVar()
       const rSq = pv.dot(pv).toVar()
@@ -229,7 +230,7 @@ export class ImpactPulses {
       })
       return out
     })().toVar()
-    const makeMaterial = (half: 'near' | 'far') => {
+    const makeMaterial = (half: 'near' | 'far' | 'auto') => {
       const m = new THREE.MeshBasicNodeMaterial({
         name: (kind === 'glow' ? 'gear impact light' : 'gear impact ring') + (half === 'far' ? ' beyond water' : ''),
         transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
@@ -241,8 +242,8 @@ export class ImpactPulses {
       m.fog = false
       return m
     }
-    this.material = makeMaterial('near')
-    this.beyondMaterial = makeMaterial('far')
+    this.material = makeMaterial('auto')
+    this.beyondMaterial = this.material
     this.mesh = new THREE.InstancedMesh(this.geometry, this.material, CAPACITY)
     this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.mesh.frustumCulled = false

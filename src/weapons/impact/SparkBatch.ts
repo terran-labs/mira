@@ -155,7 +155,7 @@ export class SparkBatch {
     })()
     // Skip hotExposure / colour ramp evaluation on expired ring-buffer spark slots.
     const head: N = corner.y.add(0.5)
-    const makeMaterial = (half: 'near' | 'far') => {
+    const makeMaterial = (half: 'near' | 'far' | 'auto') => {
       const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${name} beyond water` : name, transparent: true, depthWrite: false, blending: solid ? T.NormalBlending : T.AdditiveBlending })
       // Evaluate waterHalfWeight only on live, visible spark vertices (skipping 10 wave sines on dead
       // ring slots or faded batches) and collapse wrong-side, faded, or dead quads to zero size before velocity/basis ALU.
@@ -337,8 +337,9 @@ export class SparkBatch {
       m.fog = false
       return m
     }
-    this.mesh = new T.Mesh(g, makeMaterial('near')); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4
-    this.beyond = new T.Mesh(g, makeMaterial('far'))
+    const mat = makeMaterial('auto')
+    this.mesh = new T.Mesh(g, mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4
+    this.beyond = new T.Mesh(g, mat)
     this.mesh.onBeforeRender = () => {
       const live = this.emitted > 0 && this.clock.value <= this.maxExpiry
       if (live) {

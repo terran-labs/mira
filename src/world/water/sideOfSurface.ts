@@ -277,10 +277,13 @@ export function surfaceOffsetNode(world: N, level?: N): N {
 }
 
 /** Per-fragment weight for either the near (camera-side) or far (beyond-water) half of a split batch.
- * Uses a uniform selector so near and far materials emit identical WGSL and share one GPU pipeline. */
-export function waterHalfWeight(world: N, half: 'near' | 'far', level?: N): N {
+ * Pass `'auto'` (with a single shared material between parent and beyond-water mesh attached via
+ * `attachWaterHalf`) to select near/far per object so both halves share ONE GPU shader module and pipeline. */
+export function waterHalfWeight(world: N, half: 'near' | 'far' | 'auto', level?: N): N {
   const beyond = beyondSurfaceNode(world, level)
-  const isFar = uniform(half === 'far' ? 1 : 0)
+  const isFar = half === 'auto'
+    ? uniform(0).onObjectUpdate(({ object }: { object?: THREE.Object3D | null }) => (object?.userData?.waterFarHalf ? 1 : 0))
+    : uniform(half === 'far' ? 1 : 0)
   return mix(float(1).sub(beyond), beyond, isFar)
 }
 
@@ -295,6 +298,7 @@ export function waterHalfWeight(world: N, half: 'near' | 'far', level?: N): N {
 export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrder: number, boundsRadius?: number, extent?: WaterHalfExtent): () => void {
   parent.userData.splitAcrossWater = true
   beyond.userData.splitAcrossWater = true
+  beyond.userData.waterFarHalf = true
   beyond.name = `${parent.name || 'fx'}-beyond-water`
   beyond.renderOrder = orderFor(baseOrder, true)
   beyond.frustumCulled = boundsRadius !== undefined ? parent.frustumCulled : false

@@ -155,7 +155,7 @@ export class PesterCloud {
       })
       return out
     })
-    const makeLight = (half: 'near' | 'far') => {
+    const makeLight = (half: 'near' | 'far' | 'auto') => {
       const m = new THREE.SpriteNodeMaterial({
         name: half === 'far' ? 'gear pester light beyond water' : 'gear pester light',
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -189,7 +189,7 @@ export class PesterCloud {
       })
       return out
     })
-    const makeHaze = (half: 'near' | 'far') => {
+    const makeHaze = (half: 'near' | 'far' | 'auto') => {
       const m = new THREE.SpriteNodeMaterial({
         name: half === 'far' ? 'gear pester haze beyond water' : 'gear pester haze',
         transparent: true, depthWrite: false,
@@ -209,10 +209,12 @@ export class PesterCloud {
       return m
     }
 
-    this.light = new THREE.Mesh(lightGeo, makeLight('near'))
-    this.lightBeyond = new THREE.Mesh(lightGeo, makeLight('far'))
-    this.haze = new THREE.Mesh(hazeGeo, makeHaze('near'))
-    this.hazeBeyond = new THREE.Mesh(hazeGeo, makeHaze('far'))
+    const lightMat = makeLight('auto')
+    const hazeMat = makeHaze('auto')
+    this.light = new THREE.Mesh(lightGeo, lightMat)
+    this.lightBeyond = new THREE.Mesh(lightGeo, lightMat)
+    this.haze = new THREE.Mesh(hazeGeo, hazeMat)
+    this.hazeBeyond = new THREE.Mesh(hazeGeo, hazeMat)
     for (const m of [this.light, this.haze]) { m.frustumCulled = false; m.visible = false }
     this.haze.renderOrder = 3
     this.light.renderOrder = 4

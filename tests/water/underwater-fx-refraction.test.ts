@@ -248,10 +248,12 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     const tether = new TetherLook(game)
     expect(tether.cord.renderOrder).toBe(3)
     expect(tether.cordBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(tether.cord.material).not.toBe(tether.cordBeyond.material)
+    expect(tether.cord.material).toBe(tether.cordBeyond.material)
+    expect(tether.cordBeyond.userData.waterFarHalf).toBe(true)
     expect(tether.sparks.renderOrder).toBe(4)
     expect(tether.sparksBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(tether.sparks.material).not.toBe(tether.sparksBeyond.material)
+    expect(tether.sparks.material).toBe(tether.sparksBeyond.material)
+    expect(tether.sparksBeyond.userData.waterFarHalf).toBe(true)
     tether.dispose()
 
     const plume = new JetPlume(MK2_FITTINGS)
@@ -275,7 +277,8 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     const fieldMesh = lift.create()
     const fieldBeyond = fieldMesh.children[0] as THREE.Mesh
     expect(fieldBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(fieldMesh.material).not.toBe(fieldBeyond.material)
+    expect(fieldMesh.material).toBe(fieldBeyond.material)
+    expect(fieldBeyond.userData.waterFarHalf).toBe(true)
     ;(fieldMesh.userData.detachWaterHalf as () => void)()
     lift.dispose()
 
@@ -294,8 +297,10 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     const pester = new PesterCloud()
     expect(pester.hazeBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
     expect(pester.lightBeyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(pester.haze.material).not.toBe(pester.hazeBeyond.material)
-    expect(pester.light.material).not.toBe(pester.lightBeyond.material)
+    expect(pester.haze.material).toBe(pester.hazeBeyond.material)
+    expect(pester.light.material).toBe(pester.lightBeyond.material)
+    expect(pester.hazeBeyond.userData.waterFarHalf).toBe(true)
+    expect(pester.lightBeyond.userData.waterFarHalf).toBe(true)
     pester.dispose()
 
     const pulses = new ImpactPulses(game)
@@ -309,7 +314,8 @@ describe('underwater grapple drape and transparent effect water splits', () => {
 
     const sparks = new SparkBatch(4, 'test-sparks')
     expect(sparks.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(sparks.mesh.material).not.toBe(sparks.beyond.material)
+    expect(sparks.mesh.material).toBe(sparks.beyond.material)
+    expect(sparks.beyond.userData.waterFarHalf).toBe(true)
     sparks.dispose()
 
     // Plasma Thunder's fireworks draw their stars with the incandescent look (#294).
@@ -317,7 +323,8 @@ describe('underwater grapple drape and transparent effect water splits', () => {
       const stars = new SparkBatch(4, 'test-stars', solid, true)
       expect(stars.mesh.userData.splitAcrossWater).toBe(true)
       expect(stars.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-      expect(stars.mesh.material).not.toBe(stars.beyond.material)
+      expect(stars.mesh.material).toBe(stars.beyond.material)
+      expect(stars.beyond.userData.waterFarHalf).toBe(true)
       stars.dispose()
     }
 
@@ -327,13 +334,15 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     expect(charge.mesh.userData.splitAcrossWater).toBe(true)
     expect(charge.beyond.userData.splitAcrossWater).toBe(true)
     expect(charge.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(charge.mesh.material).not.toBe(charge.beyond.material)
+    expect(charge.mesh.material).toBe(charge.beyond.material)
+    expect(charge.beyond.userData.waterFarHalf).toBe(true)
     charge.dispose()
     expect(scene.children).toHaveLength(0)
 
     const scorches = new ScorchMarks()
     expect(scorches.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-    expect(scorches.mesh.material).not.toBe(scorches.beyond.material)
+    expect(scorches.mesh.material).toBe(scorches.beyond.material)
+    expect(scorches.beyond.userData.waterFarHalf).toBe(true)
     scorches.dispose()
 
     // Headlamp glare (#304): one instanced batch for every vehicle, split like the beams.
