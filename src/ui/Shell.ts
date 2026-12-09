@@ -112,7 +112,7 @@ import { PlayHints, type Hint } from './PlayHints'
 import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
 import './label-plate.css'
-import { PlanetTooltip } from './galaxy/PlanetTooltip'
+import { PlanetTooltip, cardCovers } from './galaxy/PlanetTooltip'
 import { planetCardById } from '../world/planetFacts'
 import { SkyPlanetTooltip, type SkyPlanetTooltipFrame } from './SkyPlanetTooltip'
 import type { Environment } from '../world/Environment'
@@ -3212,12 +3212,14 @@ export class Shell implements System {
     // The planet card beside the world under the pointer (issue 411). It takes no pointer events.
     const coarsePointer = matchMedia('(pointer: coarse)')
     let lobbyDock: HTMLElement | null = null
+    let lobbyVersionDock: HTMLElement | null = null
     const planetCards = this.planetCards = new PlanetTooltip(this.overlay, {
       enabled: () => lobbyPlanetCards.value === true,
       recipeOf: id => { const world = worlds.find(w => w.id === id); return world && !world.forming ? world.recipe ?? world.id : undefined },
+      nameOf: id => { const world = worlds.find(w => w.id === id); return world && !world.forming ? planetLabelText(world).name : undefined },
+      onShown: shownId => { for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId) },
       descending: () => this.dropping || this.element.classList.contains('is-descending'),
       coarse: () => this.isMobileDevice || coarsePointer.matches,
-      captionHalf: id => (chips.get(id)?.offsetWidth ?? 0) / 2,
       // A finger's first tap holds the card open; its button enters the world as a second tap does (issue 444).
       pinned: () => this.galaxy?.pinnedWorld,
       onEnter: id => this.galaxy?.activate(id),
@@ -3230,6 +3232,14 @@ export class Shell implements System {
         return d.width > 0 && d.height > 0 ? { x: d.left - o.left, y: d.top - o.top, width: d.width, height: d.height } : undefined
       },
       onCover: covering => { this.element.classList.toggle('card-over-dock', covering) },
+      onCardRect: rect => {
+        if (!rect) { this.element.classList.remove('card-over-version'); return }
+        const dock = lobbyVersionDock ??= this.element.querySelector<HTMLElement>('.lobby-version-dock')
+        if (!dock || dock.hidden) { this.element.classList.remove('card-over-version'); return }
+        const d = dock.getBoundingClientRect(), o = this.overlay.getBoundingClientRect()
+        const box = d.width > 0 && d.height > 0 ? { x: d.left - o.left, y: d.top - o.top, width: d.width, height: d.height } : undefined
+        this.element.classList.toggle('card-over-version', cardCovers(rect, rect, box))
+      },
     })
     this.galaxy = new Galaxy(this.overlay, {
       worlds,

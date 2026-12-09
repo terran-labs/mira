@@ -475,6 +475,20 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
    the resting 350 ms; the type line rises with it and stays a step quieter (as v26.11.2504). */
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) { opacity: min(1, calc(var(--caption-strength) * 100)); color: var(--caption-accent); transition: opacity .22s ease-out, color .22s ease-out, visibility 0s linear 0s; }
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) .galaxy-caption-text > small { opacity: .85; transition: opacity .22s ease-out; }
+/* While a planet's tooltip card is open (issue #469), fade out its duplicate floating label so
+   its name and type hand off cleanly into the card header. Pointer events stay active so hovering
+   the caption spot never flickers. */
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-card-open,
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus).is-card-open {
+  opacity: 0;
+  transition: opacity .16s ease-out, color .22s ease-out, visibility 0s linear 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-card-open,
+  .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus).is-card-open {
+    transition: none;
+  }
+}
 /* Reduced motion keeps the cross-fades: a fade is not movement. */
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):focus-visible { outline: 1px solid rgb(238 244 248 / .5); outline-offset: 3px; }
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption)[hidden] { display: none; }

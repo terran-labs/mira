@@ -339,4 +339,85 @@ describe('the card in the lobby', () => {
     card.point('alpine'); card.layout(places.map(p => ({ ...p, visible: false })))
     expect(card.visible).toBe(false)
   })
+
+  it('shows planet name over biome type without Planetary record and reports active shown world (issue #469)', () => {
+    const dom = fakeDom()
+    vi.stubGlobal('document', { createElement: dom.createElement })
+    const names: Record<string, string | undefined> = {
+      desert: 'Moririon Prime',
+      'desert~2': 'Aster',
+      archipelago: 'Ulveneth',
+      moon: 'Moon',
+    }
+    const shownLog: (string | undefined)[] = []
+    const rectLog: ({ x: number; y: number; width: number; height: number } | undefined)[] = []
+    const state = { enabled: true, descending: false, now: 0 }
+    const card = new PlanetTooltip(dom.host, {
+      enabled: () => state.enabled,
+      recipeOf: id => id.split('~')[0],
+      nameOf: id => names[id],
+      onShown: id => shownLog.push(id),
+      onCardRect: rect => rectLog.push(rect),
+      descending: () => state.descending,
+      coarse: () => false,
+      reducedMotion: () => true,
+      now: () => state.now,
+    })
+    const nameEl = card.element.querySelector('.pc-name')!
+    const typeEl = card.element.querySelector('.pc-type')!
+    const dualPlaces = [
+      { id: 'desert', x: 260, y: 400, radius: 30, visible: true },
+      { id: 'desert~2', x: 560, y: 400, radius: 30, visible: true },
+      { id: 'archipelago', x: 960, y: 400, radius: 30, visible: true },
+      { id: 'moon', x: 1120, y: 400, radius: 30, visible: true },
+    ]
+    // Proper name on top, biome type beneath; never "Planetary record".
+    card.point('desert'); card.layout(dualPlaces)
+    expect(nameEl.textContent).toBe('Moririon Prime')
+    expect(typeEl.textContent).toBe('Desert')
+    expect(card.element.innerHTML).not.toContain('Planetary record')
+    expect(shownLog.at(-1)).toBe('desert')
+
+    // Switching directly to another world with the same recipe updates the proper name and shown world.
+    card.point('desert~2'); card.layout(dualPlaces)
+    expect(nameEl.textContent).toBe('Aster')
+    expect(typeEl.textContent).toBe('Desert')
+    expect(shownLog.at(-1)).toBe('desert~2')
+
+    // Switching to Archipelago updates both header lines.
+    card.point('archipelago'); card.layout(dualPlaces)
+    expect(nameEl.textContent).toBe('Ulveneth')
+    expect(typeEl.textContent).toBe('Archipelago')
+    expect(shownLog.at(-1)).toBe('archipelago')
+
+    // Proper name matching biome type does not duplicate the word.
+    card.point('moon'); card.layout(dualPlaces)
+    expect(nameEl.textContent).toBe('Moon')
+    expect(typeEl.textContent).toBe('')
+
+    // Leaving or disabling clears onShown cleanly so the floating lobby label returns.
+    card.point(undefined); card.layout(dualPlaces)
+    expect(shownLog.at(-1)).toBeUndefined()
+    card.point('desert'); card.layout(dualPlaces)
+    expect(shownLog.at(-1)).toBe('desert')
+    state.enabled = false; card.layout(dualPlaces)
+    expect(shownLog.at(-1)).toBeUndefined()
+    state.enabled = true; card.layout(dualPlaces)
+    expect(shownLog.at(-1)).toBe('desert')
+    card.dispose()
+    expect(shownLog.at(-1)).toBeUndefined()
+
+    // Shell styles and wiring keep duplicate lobby labels and overlapping footer links stepped aside while the card is open.
+    expect(rectLog.some(r => !!r && r.width === 336 && r.height === 300)).toBe(true)
+    expect(rectLog.at(-1)).toBeUndefined()
+    const shellCss = readFileSync(new URL('../../src/ui/shell.css', import.meta.url), 'utf8')
+    const tooltipCss = readFileSync(new URL('../../src/ui/galaxy/planet-tooltip.css', import.meta.url), 'utf8')
+    const shellTs = readFileSync(new URL('../../src/ui/Shell.ts', import.meta.url), 'utf8')
+    expect(shellCss).toContain('.is-card-open')
+    expect(tooltipCss).toContain('.mira-shell.card-over-version .lobby-version-dock { visibility: hidden; }')
+    expect(shellTs).not.toContain('Planetary record')
+    expect(shellTs).toContain("chip.classList.toggle('is-card-open'")
+    expect(shellTs).toContain("this.element.classList.toggle('card-over-version'")
+    expect(shellTs).not.toContain('captionHalf:')
+  })
 })
