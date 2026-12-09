@@ -155,9 +155,11 @@ describe('wordmark in space', () => {
   })
   it('drives the holographic dissolve right as the letters cross the galactic plane', () => {
     const halfBand = logoPlaneFade.value
-    // Fully solid while above the galactic plane (including resting 20 deg and low 10 deg views).
+    expect(logoPlaneFade.def.default).toBeLessThanOrEqual(0.03)
+    // Fully solid while above the galactic plane (including resting 20 deg, 10 deg, and low 3 deg views).
     expect(planeWipeAtHeight(Math.sin(20 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
     expect(planeWipeAtHeight(Math.sin(10 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
+    expect(planeWipeAtHeight(Math.sin(3 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
     expect(planeWipeAtHeight(halfBand * 16, 16, halfBand)).toBe(1)
     // Passes cleanly through 0.5 right as the letters cross y = 0, and reaches 0 below (-halfBand).
     expect(planeWipeAtHeight(0, 16, halfBand)).toBeCloseTo(0.5, 6)

@@ -2753,7 +2753,7 @@ export class Galaxy {
     // dissolve runs right along the horizontal planet/sun line on every aspect ratio (#466),
     // raising only as much as needed to clear `ringTop` and never hoisting halfway up a tall portrait sky.
     const markSize = base.shape.kind !== 0 ? base.shape.size : Math.hypot(base.up[0], base.up[1], base.up[2])
-    const minRise = (0.5 + 0.08 - wordmarkRise.def.default) * markSize
+    const minRise = (0.5 + MARK_PLANE_FEATHER - wordmarkRise.def.default) * markSize
     const gap = Math.max(8, Math.min(20, (ringTop - safe) * 0.08))
     const goalBottom = ringTop - gap
     let rise = minRise

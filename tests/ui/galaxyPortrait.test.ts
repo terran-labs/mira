@@ -38,11 +38,11 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     // Rest framing: safely below safeTop and cleanly above the outermost projected orbit ring.
     expect(top).toBeGreaterThanOrEqual(safe)
     expect(bottom).toBeLessThan(ringTop - 6)
-    // Edge-on mid-dissolve at pitch = 0: bottom sits directly above the y = 0 galactic plane (within 2.5% of viewport height).
+    // Edge-on mid-dissolve at pitch = 0: bottom sits flush right on top of the y = 0 galactic plane (within 2.5 px on desktop and phone).
     const edgeBottom = Math.max(...galaxy['projectLine'](mark, edgeView, -0.5, 8).map(p => p[1]))
     const planeY = height / 2
     expect(edgeBottom).toBeLessThan(planeY)
-    expect((planeY - edgeBottom) / height).toBeLessThan(0.025)
+    expect(planeY - edgeBottom).toBeLessThanOrEqual(2.5)
   })
 
   it('restores the subtle original orbital trace opacity', () => {
