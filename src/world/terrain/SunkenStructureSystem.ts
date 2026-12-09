@@ -9,8 +9,9 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cos, float, mix, mx_noise_float, positionGeometry, positionView, sin, uniform, uv, vec2, vec3,
+  Fn, If, attribute, cos, float, mix, positionGeometry, positionView, sin, uniform, uv, vec2, vec3,
 } from 'three/tsl'
+import { fastNoise3 } from '../../core/shaderF16'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -333,8 +334,8 @@ export class SunkenStructures implements System {
           const spin = this.clock.mul(0.09).mul(sheetId.mul(2).sub(1)).add(r.mul(1.1)).toVar()
           const cs = cos(spin).toVar(), sn = sin(spin).toVar()
           const turnedX = disc.x.mul(cs).sub(disc.y.mul(sn)).toVar(), turnedY = disc.x.mul(sn).add(disc.y.mul(cs)).toVar()
-          const broad = mx_noise_float(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3)))).toVar()
-          const fine = mx_noise_float(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
+          const broad = fastNoise3(vec3(turnedX.mul(1.7), turnedY.mul(1.7), this.clock.mul(0.13).add(sheetId.mul(7.3)))).toVar()
+          const fine = fastNoise3(vec3(turnedX.mul(4.1).add(broad.mul(0.9)), turnedY.mul(4.1).sub(broad.mul(0.7)), this.clock.mul(0.27).add(sheetId.mul(3.1))))
           const wIn = broad.mul(0.65).add(fine.mul(0.5)).toVar()
           If(wIn.greaterThan(-0.25), () => {
             const w = float(1).toVar()

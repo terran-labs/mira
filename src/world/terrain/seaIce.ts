@@ -9,7 +9,8 @@
  * Lakes and rivers inland stay liquid; only the sea freezes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, color, dot, float, mix, mx_noise_float, positionWorld, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, cameraPosition, color, dot, float, mix, positionWorld, smoothstep, vec2, vec3 } from 'three/tsl'
+import { fastNoise3 } from '../../core/shaderF16'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -74,13 +75,11 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     material.positionNode = vec3(grid.local.x, 0, grid.local.y)
   }
   const p = positionWorld.xz.toVar()
-  const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => {
-    const t = (e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan)).clamp(0, 1).toVar()
-    return t.mul(t).mul(float(3).sub(t.mul(2)))
-  }
+  const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> =>
+    smoothstep(e0, e0 + 1 / invSpan, x)
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpan))
-  const at = (scale: number, salt: number) => mx_noise_float(vec3(p.x.mul(scale), float(salt), p.y.mul(scale)))
+  const at = (scale: number, salt: number) => fastNoise3(vec3(p.x.mul(scale), float(salt), p.y.mul(scale)))
   // How far away: fine detail fades out by 160 m, before it is smaller than a pixel; evaluate per vertex.
   const near = Fn(() => {
     const out = float(0).toVar()

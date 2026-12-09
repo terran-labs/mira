@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, materialColor, max, mix, mx_noise_float, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
+import { fastNoise3 } from '../../core/shaderF16'
 import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
 import { KIND_VOLCANIC } from '../terrain/settings'
@@ -396,12 +397,12 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
       If(side.lessThan(0.2), () => { e.assign(hermite(side, 0, 5)) })
       out.x.assign(e)
       If(e.greaterThan(0.001), () => {
-        const baseCoarse = rope(mx_noise_float(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2)))).toVar()
+        const baseCoarse = rope(fastNoise3(vec3(p.x.mul(7), travel.mul(0.6), time.mul(0.2)))).toVar()
         const coarse = float(baseCoarse).toVar()
         const w = vFall.y.toVar()
         // foam = smoothstep(0.3, 0.75, ropes): skip fine 3D Perlin noise when coarse already saturates >= 0.75.
         If(w.greaterThan(0.001).and(baseCoarse.lessThan(0.75)), () => {
-          coarse.assign(max(baseCoarse, rope(mx_noise_float(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
+          coarse.assign(max(baseCoarse, rope(fastNoise3(vec3(p.x.mul(17), travel.mul(1.3), time.mul(0.3).add(5)))).mul(0.8).mul(w)))
         })
         If(coarse.greaterThan(0.3), () => {
           If(coarse.lessThan(0.75), () => { out.y.assign(hermite(coarse, 0.3, 1 / 0.45)) })
