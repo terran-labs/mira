@@ -137,7 +137,7 @@ import { PlayerPanel, type PlayerPanelActions } from './players/PlayerPanel'
 import { BanishedList, type Banish } from './players/BanishedList'
 import './players/shareLocation'
 import { shareLocation } from './players/shareLocation'
-import { DRIVE_KEYS, deliverShot, encodeShot, pausedKeyAction, shareShot, shotFileName } from './screenshot'
+import { DRIVE_KEYS, copyShotPromiseToClipboard, deliverShot, encodeShot, pausedKeyAction, shareShot, shotFileName, shouldTriggerBugshotKey } from './screenshot'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
@@ -447,7 +447,7 @@ export class Shell implements System {
     <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the controls" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Controls</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
-    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-word pause-long">Daydream</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
+    <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-word pause-long">Daydream</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics (B copies to clipboard)">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
     <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-how">Click to resume</span><small hidden>The world carries on without you.</small></button>
     <aside class="spawn-help" role="status" hidden><strong>Controls</strong><div></div><small></small></aside>
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
@@ -2340,6 +2340,53 @@ export class Shell implements System {
       if (!waiting) this.shotTimer = setTimeout(() => say('', false), 2200)
     }
   }
+  private copyBugshotToClipboard(): void {
+    if (this.shooting) return
+    this.shooting = true
+    const blobPromise = this.captureBugshot().catch(() => null)
+    // Start clipboard write synchronously in the keydown gesture so Safari/WebKit accepts it.
+    const copiedPromise = copyShotPromiseToClipboard(blobPromise)
+    void (async () => {
+      try {
+        const [blob, copied] = await Promise.all([blobPromise, copiedPromise])
+        if (!blob) {
+          this.showShotFeedback('The view could not be captured.')
+          return
+        }
+        if (copied) {
+          this.showShotFeedback('Bugshot copied to clipboard.')
+          return
+        }
+        const fallback = await deliverShot(
+          blob,
+          shotFileName('bugshot-' + (build ?? 'dev'), currentPlanet().label, new Date()),
+          this.touch.available,
+        )
+        if (fallback.outcome === 'shared') this.showShotFeedback('Bugshot shared.')
+        else if (fallback.outcome === 'saved') this.showShotFeedback('Bugshot saved.')
+        else if (fallback.outcome === 'failed') this.showShotFeedback('The picture could not be saved.')
+      } catch {
+        this.showShotFeedback('The view could not be captured.')
+      } finally {
+        this.shooting = false
+      }
+    })()
+  }
+  private showShotFeedback(text: string): void {
+    if (this.userPaused) {
+      const hint = this.element.querySelector<HTMLElement>('.pause-shot-hint')
+      if (hint) {
+        hint.textContent = text
+        hint.hidden = false
+        clearTimeout(this.shotTimer)
+        this.shotTimer = setTimeout(() => { hint.textContent = ''; hint.hidden = true }, 2200)
+      }
+      const message = this.element.querySelector('.shell-message')
+      if (message) message.textContent = text
+      return
+    }
+    this.toast(text, { urgent: true })
+  }
   private async captureBugshot(): Promise<Blob | null> {
     const vehicle = this.drivenVehicle
     const pos = vehicle?.body.translation()
@@ -2446,6 +2493,23 @@ export class Shell implements System {
       if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.invite.element.querySelectorAll<HTMLButtonElement>('button')]; buttons[document.activeElement === buttons[0] ? 1 : 0].focus() }
       return
     }
+    if (shouldTriggerBugshotKey({
+      code: event.code,
+      repeat: event.repeat,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      inField,
+      started: this.started,
+      menuVisible: this.menuVisible,
+      shooting: this.shooting,
+      modalOpen: Boolean(document.querySelector('dialog[open], .exit-confirm:not([hidden])')),
+    })) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      this.copyBugshotToClipboard()
+      return
+    }
     if (this.started && !this.menuVisible && this.inspector.open && !event.repeat && (event.ctrlKey || event.metaKey) && event.code === 'KeyF') {
       event.preventDefault(); event.stopImmediatePropagation()
       if (this.inspector.element.classList.contains('is-single')) this.inspector.collapseAll()
@@ -2499,12 +2563,18 @@ export class Shell implements System {
       else if (!event.shiftKey && (document.activeElement === last || !targets.includes(document.activeElement as HTMLElement))) { event.preventDefault(); first?.focus() }
     }
   }
-  private toast(text: string): void {
+  private toast(text: string, options?: { urgent?: boolean }): void {
     const element = this.element.querySelector<HTMLElement>('.shell-toast')!
     // A bot named in the toast carries its mark, as everywhere else (playerMarks.ts).
-    element.replaceChildren(...markedText(text, this.roster())); element.hidden = false; clearTimeout(this.toastTimer)
+    element.replaceChildren(...markedText(text, this.roster())); element.hidden = false
+    element.classList.toggle('is-shot-toast', Boolean(options?.urgent))
+    clearTimeout(this.toastTimer)
     this.element.querySelector('.shell-message')!.textContent = text
-    this.toastTimer = setTimeout(() => { element.hidden = true; this.element.querySelector('.shell-message')!.textContent = '' }, 4500)
+    this.toastTimer = setTimeout(() => {
+      element.hidden = true
+      element.classList.remove('is-shot-toast')
+      this.element.querySelector('.shell-message')!.textContent = ''
+    }, 4500)
   }
   private async copyInvite(): Promise<void> {
     const url = new URL(this.lobbyAddress?.inviteURL(this.room, encodeWorld()) ?? inviteUrl(location.origin, this.room, encodeWorld()))

@@ -199,7 +199,7 @@ html[data-cutout-side="right"] { --safe-left: 0px; }
 @supports (font: -apple-system-body) and (-webkit-appearance: none) { .mira-shell.exploration-ui[data-glass] .wi-glass { --body: rgb(18 18 18 / .86); } }
 html[data-gfx="0"] .mira-shell.exploration-ui[data-glass] .wi-glass { --body: rgb(18 18 18 / .9); -webkit-backdrop-filter: none; backdrop-filter: none; }
 
-.mira-shell.exploration-ui.has-inspector .shell-toast { opacity: 0; }
+.mira-shell.exploration-ui.has-inspector .shell-toast:not(.is-shot-toast) { opacity: 0; }
 .mira-shell.exploration-ui.has-touch.has-inspector .focus-hud { opacity: 0; }
 .mira-shell.exploration-ui[data-glass] .wi-tooltip { --body: rgb(15 15 15 / .96); }
 @media (max-height: 500px) {
