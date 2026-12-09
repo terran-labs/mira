@@ -636,14 +636,32 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       let bestNx = 0
       let bestNz = 0
 
+      // Directions with dot < tc clamp onto the exact same left or right turn heading (nhx, nhz).
+      // Because dirX/dirZ are ordered by decreasing goalAlign, the first clamped candidate on each
+      // side dominates all later clamped candidates on that side (exact feasibility & score tie check).
+      let leftState = 0 // 0 untried, -1 infeasible, 1 feasible
+      let rightState = 0
+      let leftBestAlign = -Infinity
+      let rightBestAlign = -Infinity
+
       for (let di = 0; di < 11; di++) {
         const cdx = dirX[di]
         const cdz = dirZ[di]
         let nhx = cdx
         let nhz = cdz
+        let clampedSide = 0
         const dot = hx * cdx + hz * cdz
         if (dot < tc) {
           const cross = hx * cdz - hz * cdx
+          if (cross >= 0) {
+            if (leftState === -1) continue
+            if (leftState === 1 && cdx * gx + cdz * gz <= leftBestAlign) continue
+            clampedSide = 1
+          } else {
+            if (rightState === -1) continue
+            if (rightState === 1 && cdx * gx + cdz * gz <= rightBestAlign) continue
+            clampedSide = -1
+          }
           const rotS = cross >= 0 ? ts : -ts
           const rx = hx * tc - hz * rotS
           const rz = hx * rotS + hz * tc
@@ -658,34 +676,50 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         const fx = px + nhx * 44
         const fz = pz + nhz * 44
 
-        if (Math.abs(nx) > half - 46 || Math.abs(nz) > half - 46) continue
-        if (Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) continue
+        if (Math.abs(nx) > half - 46 || Math.abs(nz) > half - 46 || Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) {
+          if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
+          continue
+        }
 
         const dASq = sq(nx - start.x) + sq(nz - start.z)
         const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
         const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
-        if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) continue
-        if (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48)) continue
+        if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
+          if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
+          continue
+        }
 
         // Avoid crossing earlier segments of this same route before costlier noise/polyline checks.
         let selfClose = false
         for (let j = 0; j < points.length - 16; j++) {
           if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
         }
-        if (selfClose) continue
+        if (selfClose) {
+          if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
+          continue
+        }
 
         const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
         const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
-        if (nr < fR + (nearEnd ? -2 : 20)) continue
+        if (nr < fR + (nearEnd ? -2 : 20)) {
+          if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
+          continue
+        }
 
         const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
         const skipB = nearEnd ? foot : undefined
-        if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
+        if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) {
+          if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
+          continue
+        }
 
         const nh = s.heightAt(nx, nz)
         const lh = s.heightAt(lx, lz)
         const fh = Math.abs(fx) <= half - 20 && Math.abs(fz) <= half - 20 ? s.heightAt(fx, fz) : lh
-        if (!dry && (nh < 2.6 || lh < 2.6)) continue
+        if (!dry && (nh < 2.6 || lh < 2.6)) {
+          if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
+          continue
+        }
 
         const dh1 = Math.abs(lh - curY)
         const dh2 = Math.abs(fh - curY)
@@ -700,6 +734,8 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         const smoothAlign = nhx * hx + nhz * hz
         const elevBonus = Math.min(70, Math.max(0, lh - SPAWN_LEVEL)) * valley * 0.2
         const score = goalAlign * 10 + smoothAlign * 3.5 + elevBonus - excess1 * 2.2 - excess2 * 1.4 - wallPen - stepSteep - spawnPen - footPen
+        if (clampedSide === 1) { leftState = 1; leftBestAlign = goalAlign }
+        else if (clampedSide === -1) { rightState = 1; rightBestAlign = goalAlign }
         if (score > bestScore) {
           bestScore = score
           bestHx = nhx
@@ -711,14 +747,28 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
 
       // If straight TURN_GENTLE got wedged against a sheer cliff/road, try TURN_HAIRPIN around the bend.
       if (bestScore === -Infinity || bestScore < -40) {
+        let hLeftState = 0
+        let hRightState = 0
+        let hLeftBestAlign = -Infinity
+        let hRightBestAlign = -Infinity
         for (let di = 0; di < 11; di++) {
           const cdx = dirX[di]
           const cdz = dirZ[di]
           let nhx = cdx
           let nhz = cdz
+          let clampedSide = 0
           const dot = hx * cdx + hz * cdz
           if (dot < hairpinC) {
             const cross = hx * cdz - hz * cdx
+            if (cross >= 0) {
+              if (hLeftState === -1) continue
+              if (hLeftState === 1 && cdx * gx + cdz * gz <= hLeftBestAlign) continue
+              clampedSide = 1
+            } else {
+              if (hRightState === -1) continue
+              if (hRightState === 1 && cdx * gx + cdz * gz <= hRightBestAlign) continue
+              clampedSide = -1
+            }
             const rotS = cross >= 0 ? hairpinS : -hairpinS
             const rx = hx * hairpinC - hz * rotS
             const rz = hx * rotS + hz * hairpinC
@@ -730,30 +780,49 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
           const nz = pz + nhz * STEP
           const lx = px + nhx * 20
           const lz = pz + nhz * 20
-          if (Math.abs(nx) > half - 46 || Math.abs(nz) > half - 46) continue
-          if (Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) continue
+          if (Math.abs(nx) > half - 46 || Math.abs(nz) > half - 46 || Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) {
+            if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
+            continue
+          }
           const dASq = sq(nx - start.x) + sq(nz - start.z)
           const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
           const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
-          if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) continue
-          if (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48)) continue
+          if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
+            if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
+            continue
+          }
           let selfClose = false
           for (let j = 0; j < points.length - 16; j++) {
             if (sq(nx - points[j].x) + sq(nz - points[j].z) < 1936) { selfClose = true; break }
           }
-          if (selfClose) continue
+          if (selfClose) {
+            if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
+            continue
+          }
           const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
           const fR = footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1))
-          if (nr < fR + (nearEnd ? -2 : 20)) continue
+          if (nr < fR + (nearEnd ? -2 : 20)) {
+            if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
+            continue
+          }
           const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
           const skipB = nearEnd ? foot : undefined
-          if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) continue
+          if (pointNearBoxes(allBoxes, nx, nz, 40, skipA, skipB)) {
+            if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
+            continue
+          }
           const nh = s.heightAt(nx, nz)
           const lh = s.heightAt(lx, lz)
-          if (!dry && (nh < 2.6 || lh < 2.6)) continue
+          if (!dry && (nh < 2.6 || lh < 2.6)) {
+            if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
+            continue
+          }
           const dh1 = Math.abs(lh - curY)
           const wallPen = dh1 > 24 ? 140 + (dh1 - 24) * 5 : 0
-          const score = (cdx * gx + cdz * gz) * 8 + (nhx * hx + nhz * hz) * 2 - wallPen - 8
+          const goalAlign = cdx * gx + cdz * gz
+          const score = goalAlign * 8 + (nhx * hx + nhz * hz) * 2 - wallPen - 8
+          if (clampedSide === 1) { hLeftState = 1; hLeftBestAlign = goalAlign }
+          else if (clampedSide === -1) { hRightState = 1; hRightBestAlign = goalAlign }
           if (score > bestScore) {
             bestScore = score
             bestHx = nhx

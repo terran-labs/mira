@@ -512,6 +512,37 @@ export function volcanoT(v: Volcano, x: number, z: number): number {
   return r / (v.radius * (1 + v.gentleStretch * g))
 }
 
+interface CellularTable {
+  seed: number
+  count: number
+  /** Interleaved [0.7 * ((h & 1023) / 1023), 0.7 * (((h >>> 10) & 1023) / 1023)] per wrapped cell. */
+  jitter: Float64Array
+}
+const CELLULAR_CACHE_SIZE = 6
+const cellularCache: CellularTable[] = []
+let cellularCacheNext = 0
+
+function getCellularTable(seed: number, count: number): Float64Array {
+  for (let i = 0; i < cellularCache.length; i++) {
+    const e = cellularCache[i]
+    if (e.seed === seed && e.count === count) return e.jitter
+  }
+  const jitter = new Float64Array(count * count * 2)
+  for (let z = 0; z < count; z++) {
+    const row = z * count
+    for (let x = 0; x < count; x++) {
+      const h = phash2(x, z, seed, count)
+      const o = (row + x) << 1
+      jitter[o] = 0.7 * ((h & 1023) / 1023)
+      jitter[o + 1] = 0.7 * (((h >>> 10) & 1023) / 1023)
+    }
+  }
+  const entry: CellularTable = { seed, count, jitter }
+  if (cellularCache.length < CELLULAR_CACHE_SIZE) cellularCache.push(entry)
+  else { cellularCache[cellularCacheNext] = entry; cellularCacheNext = (cellularCacheNext + 1) % CELLULAR_CACHE_SIZE }
+  return jitter
+}
+
 /**
  * Cellular Voronoi, the "cellular" blend of MapMagic's Voronoi node: the gap between the
  * nearest and second nearest feature point. It is 0 on cell borders and largest at the
@@ -522,15 +553,24 @@ function cellular(x: number, z: number, count: number, seed: number): number {
   const gz = (z * count) / TILE
   const cx = Math.floor(gx)
   const cz = Math.floor(gz)
+  const jitter = getCellularTable(seed, count)
+  let rx0 = cx % count; if (rx0 < 0) rx0 += count
+  let rz0 = cz % count; if (rz0 < 0) rz0 += count
+  const rxM = rx0 === 0 ? count - 1 : rx0 - 1
+  const rxP = rx0 + 1 === count ? 0 : rx0 + 1
+  const rzM = (rz0 === 0 ? count - 1 : rz0 - 1) * count
+  const rzC = rz0 * count
+  const rzP = (rz0 + 1 === count ? 0 : rz0 + 1) * count
   let d1 = 9
   let d2 = 9
   for (let j = -1; j <= 1; j++) {
     const czj = cz + j
+    const row = j === -1 ? rzM : j === 0 ? rzC : rzP
     for (let i = -1; i <= 1; i++) {
       const cxi = cx + i
-      const h = phash2(cxi, czj, seed, count)
-      const px = cxi + 0.15 + 0.7 * ((h & 1023) / 1023)
-      const pz = czj + 0.15 + 0.7 * (((h >>> 10) & 1023) / 1023)
+      const o = (row + (i === -1 ? rxM : i === 0 ? rx0 : rxP)) << 1
+      const px = cxi + 0.15 + jitter[o]
+      const pz = czj + 0.15 + jitter[o + 1]
       const ddx = gx - px
       const ddz = gz - pz
       const d = ddx * ddx + ddz * ddz
