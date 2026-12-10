@@ -3985,7 +3985,7 @@ export class Shell implements System {
     this.helpStateCache.init = false
     this.activeVehicleKind = kind
     this.activeVehicleConfig = resolveVehicleConfig(kind, config)
-    this.touch.setVehicleKind(kind)
+    this.touch.setVehicleKind(kind, this.activeVehicleConfig)
     if (this.started) this.showHelp(false)
   }
   /**

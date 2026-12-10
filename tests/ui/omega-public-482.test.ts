@@ -62,15 +62,15 @@ describe('#482: Omega public selectability, in-game Tracks removal, and Solar La
     expect(resolveInitialVehicleKind('cyber', 'buggy-syn3h')).toBe('cyber')
   })
 
-  it('excludes Tracks (2) from in-game selectors and sanitizes saved 2 -> 0 while keeping Stock/Behemoth/Leviathan and Standard/Baja/Leviathan', () => {
+  it('excludes Tracks (2) from in-game selectors and sanitizes saved 2 -> 0 while keeping unified Standard/Behemoth/Leviathan', () => {
     expect(vehicleConfigs('omega').map(c => [c.id, c.name])).toEqual([
-      [0, 'Stock'],
+      [0, 'Standard'],
       [1, 'Behemoth'],
       [3, 'Leviathan'],
     ])
     expect(vehicleConfigs('cyber').map(c => [c.id, c.name])).toEqual([
       [0, 'Standard'],
-      [1, 'Baja'],
+      [1, 'Behemoth'],
       [3, 'Leviathan'],
     ])
 
@@ -104,14 +104,14 @@ describe('#482: Omega public selectability, in-game Tracks removal, and Solar La
     const omegaDesigns = await omegaExhibit!.designs()
     const cyberDesigns = await cyberExhibit!.designs()
     expect(omegaDesigns.map(d => [d.id, d.name])).toEqual([
-      ['game', 'Stock'],
+      ['game', 'Standard'],
       ['cfg-1', 'Behemoth'],
       ['cfg-2', 'Tracks'],
       ['cfg-3', 'Leviathan'],
     ])
     expect(cyberDesigns.map(d => [d.id, d.name])).toEqual([
       ['game', 'Standard'],
-      ['cfg-1', 'Baja'],
+      ['cfg-1', 'Behemoth'],
       ['cfg-2', 'Tracks'],
       ['cfg-3', 'Leviathan'],
     ])

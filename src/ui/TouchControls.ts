@@ -518,8 +518,9 @@ export class TouchControls {
       this.input.external.w = 0
     }
   }
-  setVehicleKind(kind: VehicleKind): void {
-    this.reset(); this.kind = kind; this.syncHandedness()
+  private config = 0
+  setVehicleKind(kind: VehicleKind, config = 0): void {
+    this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
     this.syncModeButtons()
   }
@@ -574,8 +575,8 @@ export class TouchControls {
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
       else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas thrusters')
       else special.removeAttribute('aria-label')
-      // The tank has nothing on Space. The Cyber truck's Space is its thrusters, held (THRUST).
-      special.hidden = kind === 'tank'
+      // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
+      special.hidden = kind === 'tank' || (kind === 'cyber' && this.config !== 0)
     }
   }
   set enabled(value: boolean) {

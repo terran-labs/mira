@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Builder, COLLAR, GROUND_Y, PETAL, type Leg, type Mat } from './shapes'
 import type { JetDesign } from './shipped'
 import { setRole } from '../skins/showroom'
+import { pickEnergyTint } from '../effects/energyTint'
 
 import { mergeStatic } from '../skins/mergeStatic'
 
@@ -403,7 +404,8 @@ export class NextJet {
 
   /** `trim` (issue 529): the intakes, nozzle walls and gear skids, and the cockpit's tub and rim. */
   setColors(paint: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
-    this.paint.color.set(paint); this.accent.color.set(accent); this.canopy.color.set(accent); this.glow.color.set(accent)
+    const energy = pickEnergyTint(accent, [paint, trim])
+    this.paint.color.set(paint); this.accent.color.set(accent); this.canopy.color.set(energy); this.glow.color.set(energy)
     if (trim !== undefined) for (const key of ['dark', 'trim'] as const) (this.materials[key] as THREE.MeshStandardMaterial).color.set(trim)
   }
 
