@@ -264,6 +264,12 @@ export function placeMark(dx: number, dz: number, unitsPerMetre: number, lane: n
   return out
 }
 
+/** The near pole uses the same wrapped projection as other landmarks. */
+export function placePole(cx: number, cz: number, size: number, pole: { x: number; z: number } | null, out: MarkPlace): void {
+  if (pole) placeMark(wrapDelta(cx, pole.x, size), wrapDelta(cz, pole.z, size), UNITS / size, 0, out)
+  else out.blend = 1
+}
+
 const parsed = new Map<string, string>()
 /**
  * The colour a mark is drawn in: the vehicle's own tint, lifted to at least a readable
@@ -403,24 +409,30 @@ export class Minimap {
   private viewHeading = 0
   private hasView = false
   private northUp = false
-  private northLabel!: HTMLSpanElement
-  /** The N label's resting centre and the rim radius, in CSS pixels from the map's centre. */
+  private readonly northLabel = document.createElement('span')
+  private readonly poleLabel = document.createElement('span')
+  private pole: { x: number; z: number } | null = null
+  private readonly polePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 1 }
+  /** The labels' shared resting centre and the rim radius, measured in CSS pixels. */
   private labelRadius = 0
+  private labelX = 0
   private labelY = 0
   private width = 0
   private readonly offset = { x: 0, y: 0 }
   private canvasCtx: CanvasRenderingContext2D | null = null
   private marksCtx: CanvasRenderingContext2D | null = null
-  private lastNorthTurn = Number.NaN
-  private lastNorthWidth = -1
-  private lastNorthLabelR = -1
   constructor(private readonly terrain: Terrain, parent: HTMLElement) {
     this.element.className = 'shell-minimap'; this.canvas.width = this.canvas.height = this.base.width = this.base.height = this.pixels
     this.marks.className = 'shell-minimap-marks'; this.marks.width = this.marks.height = 2 * UNITS
     this.canvas.setAttribute('role', 'img'); this.describe()
     this.marks.setAttribute('aria-hidden', 'true')
     this.ring.className = 'shell-minimap-ring'; this.ring.setAttribute('aria-hidden', 'true')
-    const north = this.northLabel = document.createElement('span'); north.textContent = 'N'; this.element.append(this.canvas, this.marks, north, this.ring); parent.append(this.element)
+    const north = this.northLabel, pole = this.poleLabel
+    north.textContent = pole.textContent = 'N'
+    north.setAttribute('aria-hidden', 'true'); pole.setAttribute('aria-hidden', 'true')
+    pole.style.opacity = '0'
+    // The vehicle dart stays above the geographic label when both are centred.
+    this.element.append(this.canvas, pole, this.marks, north, this.ring); parent.append(this.element)
     // Layout is read only here: on resize, and when the screen's pixel ratio changes (a window
     // moved to another monitor, or zoom), never per draw.
     const fit = (): void => {
@@ -434,13 +446,13 @@ export class Minimap {
       this.marksK = device / UNITS
       // Where the N label rests (north up), measured without the turn, in mark units so
       // glyphs can keep off it; placeNorth turns it round the rim from there.
-      const turned = north.style.transform; north.style.transform = ''
+      const translated = north.style.translate; north.style.translate = ''
       const label = north.getBoundingClientRect(), k = UNITS / width
-      north.style.transform = turned
+      north.style.translate = translated
       this.width = width
       this.labelY = label.top + label.height / 2 - box.top - box.height / 2
-      const labelX = label.left + label.width / 2 - box.left - width / 2
-      this.labelRadius = Math.sqrt(labelX * labelX + this.labelY * this.labelY)
+      this.labelX = label.left + label.width / 2 - box.left - width / 2
+      this.labelRadius = Math.hypot(this.labelX, this.labelY)
       this.northR = label.width > 0 ? Math.max(label.width, label.height) / 2 * k : 0
       // The N's offset depends on the size just measured: let the next draw place it again.
       this.turned = ''
@@ -461,6 +473,8 @@ export class Minimap {
   private lastRz = NaN
   private regenerate(): void {
     this.bakedKey = this.colourKey(); this.baked = performance.now()
+    // The lobby globe projects this same generated summit centre onto its north pole.
+    this.pole = this.terrain.summit?.() ?? null
     this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
     data.data.set(heightPixels(this.terrain, this.pixels)); ctx.putImageData(data, 0, 0)
@@ -512,7 +526,7 @@ export class Minimap {
     this.turn = northUp ? 0 : this.viewHeading
   }
   private describe(): void {
-    this.canvas.setAttribute('aria-label', `Terrain map, centred on your vehicle. White dart is you (a white circle while Zorb is active); people are larger folded darts, bots small flat plates, and vehicles in Zorb mode show as circles in their own colour. Glowing ticks on the ring point to vehicles beyond it, fainter and shorter the farther away. ${this.northUp ? 'North is up.' : 'The map turns with the camera: up is the way you are looking, and N on the ring marks north.'}`)
+    this.canvas.setAttribute('aria-label', `Terrain map, centred on your vehicle. White dart is you (a white circle while Zorb is active); people are larger folded darts, bots small flat plates, and vehicles in Zorb mode show as circles in their own colour. Glowing ticks on the ring point to vehicles beyond it, fainter and shorter the farther away. ${this.northUp ? 'North is up.' : 'The map turns with the camera, so up is the way you are looking.'} N marks compass north on the ring and the North Pole when it comes into view.`)
   }
   update(knownNow?: number): void {
     const now = knownNow ?? performance.now()
@@ -540,10 +554,15 @@ export class Minimap {
    * Vehicles past the rim become glyphs on it, on the bearing toward them.
    */
   private draw(now = performance.now()): void {
-    this.drawnTurn = this.turn; this.placeNorth()
+    this.drawnTurn = this.turn
     const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels, size = this.terrain.size
     const me = this.self
     const cx = me && Number.isFinite(me.x) ? me.x : 0, cz = me && Number.isFinite(me.z) ? me.z : 0
+    placePole(cx, cz, size, me ? this.pole : null, this.polePlace)
+    this.placeNorth(true)
+    const k = this.width > 0 ? UNITS / this.width : 0
+    turnOffset(0, -1, this.drawnTurn, this.offset)
+    this.northX = this.offset.x * this.labelRadius * k; this.northY = this.offset.y * this.labelRadius * k
     // Where the tile's top left corner lands so that (cx, cz) is at the centre, wrapped into
     // (-n, 0], then the tile is tiled four times to fill the square.
     const invSize = 1 / size
@@ -563,8 +582,7 @@ export class Minimap {
   /**
    * Turn the terrain and the ring's ticks by a CSS transform (the picture is never redrawn
    * to turn it), carry the marks from the angle they were drawn at to this one the same way,
-   * and move the N round the rim to where north is. Its keep-clear spot for rim glyphs is
-   * where it was when the marks were drawn.
+   * and carry both compass and summit labels at the same angle as the terrain.
    *
    * Each transform is set on the element that turns, not as a custom property on the map: a
    * property there restyles the map and everything in it, and a heading-up map turns on almost
@@ -572,42 +590,49 @@ export class Minimap {
    */
   private turnedQ = NaN
   private carriedQ = NaN
-  private lastPlaceTurn = NaN
   private marksStyled = false
-  private placeNorth(): void {
+  private placeNorth(redraw = false): void {
     const turn = this.turn
-    if (turn === this.lastPlaceTurn && this.drawnTurn === this.lastNorthTurn && this.width === this.lastNorthWidth && this.labelRadius === this.lastNorthLabelR && this.turned !== '') return
-    this.lastPlaceTurn = turn
     const north = this.offset
     const carryDelta = wrapAngle(turn - this.drawnTurn)
     const carryQ = Math.round(carryDelta * 10000)
     const turnQ = Math.round(turn * 10000)
+    const turned = turnQ !== this.turnedQ
+    if (!redraw && !turned && carryQ === this.carriedQ) return
     // Quantize before string formatting so steady frames allocate zero CSS transform strings.
     if (carryQ !== this.carriedQ) {
       this.carriedQ = carryQ
       const carry = `rotate(${carryDelta.toFixed(4)}rad)`
       if (carry !== this.carried) { this.carried = carry; this.marks.style.transform = carry }
     }
-    if (turnQ !== this.turnedQ) {
+    if (turned) {
       this.turnedQ = turnQ
       const angle = `rotate(${turn.toFixed(4)}rad)`
       if (angle !== this.turned) {
         // CSS rotate() and turnOffset turn the same way: clockwise on screen for a positive angle.
         this.turned = angle
         this.canvas.style.transform = angle; this.ring.style.transform = angle
-        // North is the world's -z: one metre north, turned like everything else.
-        turnOffset(0, -1, turn, north)
-        const r = this.labelRadius
-        this.northLabel.style.transform = turn === 0 ? '' : `translate(-50%, 0) translate(${(north.x * r).toFixed(2)}px, ${(north.y * r - this.labelY).toFixed(2)}px)`
       }
     }
-    if (this.drawnTurn !== this.lastNorthTurn || this.width !== this.lastNorthWidth || this.labelRadius !== this.lastNorthLabelR) {
-      this.lastNorthTurn = this.drawnTurn
-      this.lastNorthWidth = this.width
-      this.lastNorthLabelR = this.labelRadius
-      turnOffset(0, -1, this.drawnTurn, north)
-      const k = this.width > 0 ? UNITS / this.width : 0
-      this.northX = north.x * this.labelRadius * k; this.northY = north.y * this.labelRadius * k
+    const pole = this.polePlace
+    if (redraw) {
+      // Cross-fade at the rim. Interpolating positions could sweep through the centre
+      // during the handoff when the summit is on the opposite bearing from compass north.
+      this.northLabel.style.opacity = pole.blend.toFixed(3)
+      this.poleLabel.style.opacity = (1 - pole.blend).toFixed(3)
+    }
+    if (!redraw && !turned) return
+    if (pole.blend > 0) {
+      turnOffset(0, -1, turn, north)
+      const r = this.labelRadius
+      this.northLabel.style.translate = turn === 0 ? '' : `${(north.x * r - this.labelX).toFixed(2)}px ${(north.y * r - this.labelY).toFixed(2)}px`
+    }
+    if (pole.blend < 1) {
+      turnOffset(pole.x, pole.y, turn, north)
+      const k = this.width / UNITS
+      this.poleLabel.style.translate = `${(north.x * k - this.labelX).toFixed(2)}px ${(north.y * k - this.labelY).toFixed(2)}px`
+      // Leave enough of the N visible around the dart on arrival, including on small maps.
+      if (redraw) this.poleLabel.style.scale = (1 + Math.max(0, 1 - Math.hypot(pole.x, pole.y) / (2 * ARROW.self * this.markScale))).toFixed(3)
     }
   }
   private drawMarks(cx: number, cz: number, size: number, now: number): void {
@@ -721,7 +746,7 @@ export class Minimap {
   }
   /** True if the glyph touches a higher-priority glyph or the N label. */
   private collides(index: number, s: Slot): boolean {
-    if (this.northR > 0) {
+    if (this.northR > 0 && this.polePlace.blend > 0) {
       const gap = s.look.radius + this.northR, dx = s.place.x - this.northX, dy = s.place.y - this.northY
       if (dx * dx + dy * dy < gap * gap) return true
     }
