@@ -16,6 +16,7 @@ import { attribute, float, Fn, If, mix, normalGeometry, positionWorld, renderGro
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
+import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { TerrainMaterial } from '../material'
 
 export interface CaveRock {
@@ -58,6 +59,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
+  useAdaptiveRoughEnvironment(material, 0.84)
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.

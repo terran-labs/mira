@@ -26,6 +26,7 @@ import { params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
+import { useAdaptiveRoughEnvironment } from './vegBlend'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_DUST_ROUGHNESS, marsRealismActive,
 } from './marsRegolith'
@@ -204,6 +205,7 @@ export class MarsRocks implements System {
   private createMaterial(): THREE.MeshStandardNodeMaterial {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.78, metalness: 0.04 })
     mat.name = 'Mars basalt float rocks'
+    useAdaptiveRoughEnvironment(mat, 0.84)
     const p = positionWorld as N
     const nW = normalWorld as N
     const camDist = p.sub(cameraPosition).length().toVarying('vMarsRockDist')

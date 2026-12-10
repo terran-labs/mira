@@ -25,7 +25,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, diffuseColor, float, isolate, materialEnvIntensity, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, texture, uniform, vec2, vec3, wgslFn,
+  Fn, If, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, mix, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, roughness, texture, uniform, vec2, vec3, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
@@ -653,12 +653,66 @@ function plantEnvironment(material: THREE.MeshStandardNodeMaterial, reflection: 
 }
 
 /**
+ * Adaptive single-sample prefiltered environment lookup for mixed-roughness world materials
+ * (terrain, stone, rock, architecture): always takes the irradiance cubemap sample once, and
+ * skips the second specular PMREM lookup plus reflection/world-matrix transform on matte pixels
+ * (`roughness >= threshold`), while keeping exact Three.js specular PMREM reflections on wet,
+ * snowy, metallic, paved, or polished surfaces (`roughness < threshold`).
+ */
+class AdaptiveRoughEnvironment extends THREE.EnvironmentNode {
+  constructor(envNode: N, private readonly threshold = 0.84) { super(envNode) }
+  override setup(builder: THREE.NodeBuilder): null {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const self = this as any
+    let env: N = this.envNode
+    if (env.isTextureNode || env.isMaterialReferenceNode) {
+      const cache = self._getPMREMNodeCache(builder.renderer)
+      let pmrem = cache.get(env)
+      if (pmrem === undefined) { pmrem = pmremTexture(self._getEnvTexture(builder)); cache.set(env, pmrem) }
+      self._pmremNode = pmrem
+      this.updateBeforeType = env.isMaterialReferenceNode ? 'object' : 'render'
+      env = pmrem
+    }
+    const irradianceBase: N = isolate(
+      env.context({ getUV: () => normalWorld, getTextureLevel: () => float(1) }).mul(materialEnvIntensity),
+    )
+    const context = (builder as unknown as { context: { iblIrradiance: N; radiance: N } }).context
+    context.iblIrradiance.addAssign(irradianceBase.mul(Math.PI))
+    const radiance = Fn(() => {
+      const out = vec3(irradianceBase).toVar()
+      If(roughness.lessThan(this.threshold), () => {
+        const r = roughness.toVar()
+        const r2 = r.mul(r)
+        const r4 = r2.mul(r2)
+        const refl = positionViewDirection.negate().reflect(normalView)
+        const uv = mix(refl, normalView, r4).normalize().transformDirection(cameraWorldMatrix)
+        out.assign(env.context({ getUV: () => uv, getTextureLevel: () => r }).mul(materialEnvIntensity))
+      })
+      return out
+    })()
+    context.radiance.addAssign(radiance)
+    return null
+  }
+}
+
+/**
  * Single-sample prefiltered environment lookup for matte materials (roughness >= 0.85):
  * reuses the irradiance cubemap sample for diffuse reflection, halving PMREM fetches and
  * skipping world-space reflection transforms within 1/255 of the two-sample path.
  */
 export function useRoughEnvironment(material: THREE.MeshStandardNodeMaterial): void {
   plantEnvironment(material, true)
+}
+
+/**
+ * Adaptive PMREM environment lookup: reuses irradiance on matte pixels (`roughness >= threshold`)
+ * and runs the full specular PMREM lookup only where `roughness < threshold`.
+ */
+export function useAdaptiveRoughEnvironment(material: THREE.MeshStandardNodeMaterial, threshold = 0.84): void {
+  material.setupEnvironment = function (this: THREE.MeshStandardNodeMaterial, builder: THREE.NodeBuilder) {
+    const env = this.envNode ?? (builder as unknown as { environmentNode?: N }).environmentNode ?? null
+    return env ? new AdaptiveRoughEnvironment(env, threshold) : null
+  } as THREE.MeshStandardNodeMaterial['setupEnvironment']
 }
 
 /** Give a plant material pure matte diffuse lighting (MattePlantLighting) for mobile GPUs. */

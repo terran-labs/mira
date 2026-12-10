@@ -44,6 +44,7 @@ import { shaftContact, type ShaftForce } from './seaShaft'
 import { seaWake, wakeNode } from './seaWake'
 import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
 import { crystalTranslucency, scenerySpringPhysics, waterPlantWake } from '../../../shared/previewParams'
+import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { defineParam } from '../../../shared/params'
 
 const PATCHES = 8
@@ -552,6 +553,7 @@ export function createOpaqueStoneMaterial(opts: {
 } = {}): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
   mat.name = opts.name ?? 'benthic-stone'
+  useAdaptiveRoughEnvironment(mat, 0.84)
   const stoneU = uniform(new THREE.Vector4(opts.scale ?? 1, opts.relief ?? 1, opts.bedding ?? 1, opts.silt ?? 1))
   const modeU = uniform(new THREE.Vector4(opts.isPolyp ?? 0, opts.roughBias ?? 0, opts.cobbleVariety ?? 0, 0))
   const isPolyp = modeU.x.greaterThan(0.5)

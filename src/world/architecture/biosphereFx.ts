@@ -36,6 +36,7 @@ import {
 import type { BiosphereDomeAnchor } from './meshBuilder'
 import { archRng, range } from './grammar'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 
 const _sampleFloatUniform = () => uniform(0)
 const _sampleColorUniform = () => uniform(new THREE.Color())
@@ -56,6 +57,7 @@ export function createSpaceBaseSolidMaterial(
     side: THREE.DoubleSide,
   })
   mat.name = 'space-base-solid'
+  useAdaptiveRoughEnvironment(mat, 0.84)
   const baseCol = attribute('color', 'vec3')
   const surfAttr = attribute('aSurface', 'vec4')
   const pulse = sin(clock.mul(1.45)).mul(surfAttr.w).add(1.0)
