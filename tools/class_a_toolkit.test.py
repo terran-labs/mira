@@ -17,6 +17,8 @@ Runs inside `npm run test:tools`:
   4. Verifies the Zebra-Stripe reflection audit shader + 6-panel contact sheet renderer produces
      a valid non-empty PNG strictly in `/private/tmp/` (cleaned up after verification).
 """
+from __future__ import annotations
+
 import json
 import os
 from pathlib import Path
@@ -37,6 +39,8 @@ def find_blender() -> str | None:
 
 
 SMOKE_DRIVER = r"""
+from __future__ import annotations
+
 import json
 import os
 import sys
