@@ -608,10 +608,7 @@ export class Volcanics implements System {
       if (lava.lake && aboveSea(lava.lake.surface)) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
       for (const p of lava.pools) {
         if (!aboveSea(p.surface)) continue
-        // The ribbon already carries water through both notches. Seat the disc's
-        // whole rim so the pool cannot show as a floating ledge between samples.
-        const poolLip = p.cascadeShelf ? () => true : lip
-        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, poolLip), still, true)
+        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
         this.hasStillMesh = true
       }
       for (const { source: p } of lava.rivers) {
