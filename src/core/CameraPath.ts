@@ -399,6 +399,8 @@ const ZERO: Vec3 = [0, 0, 0]
 const scratchVec2: Vec3 = [0, 0, 0]
 const subjectPos = new THREE.Vector3()
 const subjectQuat = new THREE.Quaternion()
+/** The subject's drawn orientation (Vehicle.drawnQuaternion), between its last two physics steps. */
+const drawnQuat = new THREE.Quaternion()
 const local = new THREE.Vector3()
 
 /**
@@ -432,7 +434,7 @@ export class CameraPathPlayer {
     else subjectPos.copy(subject.object.position)
     if (frame === 'world') subjectQuat.identity()
     else {
-      const q = subject.body.rotation()
+      const q = subject.drawnQuaternion ? subject.drawnQuaternion(alpha, drawnQuat) : subject.body.rotation()
       if (frame === 'vehicle') subjectQuat.set(q.x, q.y, q.z, q.w)
       else subjectQuat.setFromAxisAngle(local.set(0, 1, 0), headingOf(q))
     }

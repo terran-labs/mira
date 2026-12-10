@@ -13,6 +13,7 @@ export interface PathSubject {
   readonly body: { translation(): { x: number; y: number; z: number }; rotation(): { x: number; y: number; z: number; w: number }; isValid(): boolean }
   readonly object: THREE.Object3D
   drawnCentre?(alpha: number, out: THREE.Vector3): THREE.Vector3
+  drawnQuaternion?(alpha: number, out: THREE.Quaternion): THREE.Quaternion
 }
 
 /** The bots, registered by BotManager so camera paths can follow them without main.ts wiring. */

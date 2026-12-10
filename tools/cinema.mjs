@@ -310,7 +310,8 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps })
         if (index >= trace[0] && index <= trace[1] && (trace[0] === trace[1] || k === 0)) {
           const r = (v) => [v.x, v.y, v.z].map((n) => n.toFixed(3)).join(' ')
           const all = [['player', s.player], ...s.bots.vehicles.map((b, i) => [`bot${i}`, b])]
-          console.log(`cinema:trace frame ${index} sub ${k} tick ${s.game.tick} scale ${scale.toFixed(3)} ` + all.map(([n, b]) => `${n} drawn ${r(b.object.position)} body ${r(b.body.translation())}`).join(' | '))
+          const cq = s.game.camera.quaternion, yaw = Math.atan2(2 * (cq.w * cq.y + cq.x * cq.z), 1 - 2 * (cq.y * cq.y + cq.x * cq.x)) * 180 / Math.PI
+          console.log(`cinema:trace frame ${index} sub ${k} tick ${s.game.tick} scale ${scale.toFixed(3)} camera yaw ${yaw.toFixed(4)} ` + all.map(([n, b]) => `${n} drawn ${r(b.object.position)} body ${r(b.body.translation())}`).join(' | '))
         }
         cin.shotMs += dtMs
       }
