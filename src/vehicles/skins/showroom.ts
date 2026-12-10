@@ -1087,8 +1087,6 @@ function canUseMergedPalette(sources: readonly Standard[], roles: readonly Surfa
   if (sources.length > MERGED_PALETTE_SLOTS) return false
   for (let i = 0; i < sources.length; i++) {
     const r = roles[i]
-    // Metallic paint masks its own layers per surface: the per-surface path, the same one draw.
-    if (isMetallicPaint(sources[i], r)) return false
     if (r === 'tyre' || r === 'track') return false
     if (r === 'paint' && sources[i].userData.accentMask === true && accent) return false
   }
@@ -1155,9 +1153,11 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   let groove: N = float(1), trackAo: N = float(1), track: { height: N; raised: N; sidewall: N; kevlar: N; fade: N } | null = null
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   let roughness: N
+  let paletteMetalMask: N | null = null
+  const hasMetallic = tier >= 2 && sources.some((s, i) => isMetallicPaint(s, roles[i]))
   if (merged && canUseMergedPalette(sources, roles, accent)) {
     // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh (and eligible single-surface
-    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasScale).
+    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasScale, hasMetallic).
     material.userData.mergedPalette = true
     const MATS = MERGED_PALETTE_SLOTS / 4
     const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
@@ -1170,14 +1170,17 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       const count = Math.min(list.length, MERGED_PALETTE_SLOTS)
       for (let i = 0; i < count; i++) {
         const s = list[i], md = meta[i], lk = md.look
+        const metal = tier >= 2 && isMetallicPaint(s, md.role)
         const m = i >> 2, o = (i & 3) << 2
         const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
-        cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b; cre[o + 3] = md.own ? s.roughness : lk.roughness
+        cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
+        cre[o + 3] = metal ? METALLIC_BASE.roughness : (md.own ? s.roughness : lk.roughness)
         const ei = s.emissiveIntensity
-        eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei; eme[o + 3] = md.own ? s.metalness : lk.metalness
-        cte[o] = md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat
-        cte[o + 1] = md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS
-        cte[o + 2] = md.flake; cte[o + 3] = 0
+        eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
+        eme[o + 3] = metal ? METALLIC_BASE.metalness : (md.own ? s.metalness : lk.metalness)
+        cte[o] = metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
+        cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
+        cte[o + 2] = md.flake; cte[o + 3] = metal ? 1 : 0
         sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
       }
       for (let i = count; i < MERGED_PALETTE_SLOTS; i++) {
@@ -1203,6 +1206,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     metalness = em.w
     coat = ct.x
     coatRoughness = ct.y
+    if (hasMetallic) paletteMetalMask = ct.w
     if (hasScale) {
       const sc: N = paletteSum(scMats.map(mat => uniform(mat).onObjectUpdate(() => mat)), w)
       // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
@@ -1344,13 +1348,15 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // surfaces trade the etched lacquer's single response for a broad metallic base lobe under a
   // mirror-sharp coat, and deepen toward grazing angles. Any player colour: the flop squares it,
   // which darkens and saturates whatever hue it is.
-  const metalMask: N | null = tier >= 2 ? sources.reduce<N | null>((acc, src, i) => isMetallicPaint(src, roles[i]) ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null) : null
+  const metalMask: N | null = paletteMetalMask ?? (tier >= 2 ? sources.reduce<N | null>((acc, src, i) => isMetallicPaint(src, roles[i]) ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null) : null)
   if (metalMask) {
     const m = metalMask.toVar()
-    roughness = mix(roughness, METALLIC_BASE.roughness, m)
-    metalness = mix(metalness, METALLIC_BASE.metalness, m)
-    coat = mix(coat, 1, m)
-    coatRoughness = mix(coatRoughness, METALLIC_COAT_ROUGHNESS, m)
+    if (!paletteMetalMask) {
+      roughness = mix(roughness, METALLIC_BASE.roughness, m)
+      metalness = mix(metalness, METALLIC_BASE.metalness, m)
+      coat = mix(coat, 1, m)
+      coatRoughness = mix(coatRoughness, METALLIC_COAT_ROUGHNESS, m)
+    }
     color = Fn(([base, k]: [N, N]) => {
       const out = vec3(base).toVar()
       If(k.greaterThan(0.001), () => {
@@ -1797,7 +1803,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
   }
   const roles = sources.map(m => roleOf(m, meshName))
   if (merged && tier > 0 && canUseMergedPalette(sources, roles, accent)) {
-    let hasCoat = false, hasScale = false
+    let hasCoat = false, hasScale = false, hasMetallic = false
     for (let i = 0; i < sources.length; i++) {
       const m = sources[i], role = roles[i]
       const own = m instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
@@ -1806,10 +1812,11 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
       if (effCoat > 0) hasCoat = true
       if (scaleCellOf(m, role) > 0) hasScale = true
+      if (tier >= 2 && isMetallicPaint(m, role)) hasMetallic = true
     }
     const m = sources[0]
     return [
-      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's', hasScale ? 'sc' : 'flat',
+      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's', hasScale ? 'sc' : 'flat', hasMetallic ? 'mp' : '',
       tier === 3 && roles.some(role => role === 'paint' || role === 'accent') ? 'fl' : '',
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
