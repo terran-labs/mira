@@ -1,4 +1,5 @@
 import { headlightLevel } from '../../world/headlightDaylight'
+import { params } from '../../../shared/params'
 import { rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
@@ -284,10 +285,20 @@ class EffectWorld implements System {
     // Keep sleeping ribbons registered. The covered draw exposes their live materials on both water halves.
     this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond,...this.headlamps.meshes])
   }
+  private hasLavaNow(): boolean {
+    if (Number(params.get('terrain.dry')?.value ?? 0) > 0) return false
+    const seaKind = Number(params.get('world.seaKind')?.value ?? 1)
+    const kind = Number(params.get('terrain.kind')?.value ?? 1)
+    return seaKind === 0 || kind === 0
+  }
   // Idle particle parents hide themselves after a draw. Entry and quality preparation
   // must expose both halves even when the camera has no active water surface.
+  // Skip lava-contact batches on non-lava worlds so 8 of 10 planets avoid compiling unused fire/spark pipelines.
   *precompileMeshes(): Iterable<T.Mesh> {
-    for (const batch of [this.dust, this.energy, this.sparks, this.redSparks, this.fire, this.embers, this.crustSparks]) {
+    const batches = this.hasLavaNow()
+      ? [this.dust, this.energy, this.sparks, this.redSparks, this.fire, this.embers, this.crustSparks]
+      : [this.dust, this.energy, this.sparks, this.redSparks]
+    for (const batch of batches) {
       yield batch.mesh
       yield batch.beyond
     }
@@ -333,6 +344,14 @@ class EffectWorld implements System {
     this.fire = batch(this.fire, Math.max(32, Math.floor(all * FIRE_SHARE)), contactWispSprite, true, FLAME_MOTION)
     this.embers = batch(this.embers, Math.max(24, Math.floor(all * EMBER_SHARE)), sparkSprite, true, EMBER_MOTION)
     this.crustSparks = batch(this.crustSparks, Math.max(32, Math.floor(all * SPARK_SHARE)), sparkSprite, true, SPARK_MOTION)
+    const hasLava = this.hasLavaNow()
+    for (const lavaBatch of [this.fire, this.embers, this.crustSparks]) {
+      lavaBatch.skipCoveredWarmup = !hasLava
+      if (!hasLava) {
+        lavaBatch.mesh.visible = false
+        lavaBatch.beyond.visible = false
+      }
+    }
     // Gas and embers lean with the wind, and flecks are carried off by it (lava.fleckWind, set each frame).
     this.fire.windShare=EXHAUST_WIND;this.fire.drift=windDrift;this.embers.windShare=DUST_WIND;this.embers.drift=windDrift;this.crustSparks.drift=windDrift
     // Dust and exhaust lean downwind with the weather; weapon sparks are too brief to. Tyre

@@ -269,6 +269,8 @@ export class ParticleBatch {
   private lift = 0
   private drag = 0
   private inCoveredWarmup = false
+  /** Skip covered minimal warmup on worlds where this batch cannot emit (e.g. lava fire on non-lava worlds). */
+  skipCoveredWarmup = false
   private buffers: ReturnType<typeof particleBuffers>
   private disposed = false
   get capacity(): number { return this.buffers.capacity }
@@ -356,7 +358,7 @@ export class ParticleBatch {
     try {
       scene.traverse(object => {
         const batch = batches.get(object)
-        if (!batch) return
+        if (!batch || batch.skipCoveredWarmup) return
         batch.inCoveredWarmup = true
         if (batch.octaves !== 1) {
           changed.set(batch, batch.octaves)
