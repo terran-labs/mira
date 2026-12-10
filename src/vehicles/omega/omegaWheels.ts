@@ -247,15 +247,24 @@ export class OmegaWheels {
    * ground where the suspension's ray does, and `set` scales it as before. Call with the
    * showroom detached, then place every wheel again.
    */
-  adoptGlb(node: T.Object3D, width: number, map: (name: string) => T.Material): void {
-    if (this.gear === 'tracks' || this.mirrored) return
+  adoptGlb(node: T.Object3D, width: number, map: (name: string) => T.Material, replace = false): void {
+    if (this.gear === 'tracks' || (this.mirrored && !replace)) return
     const baked = bakeGlbNode(node, map, this.object.name)
     const k = OMEGA.wheelRadius / outerRadius(baked)
-    const normal = new T.Matrix4().makeScale(1 / width, k, k)
+    let sx = 1 / width
+    if (replace) {
+      const box = new T.Box3().setFromObject(baked)
+      const bakedWidth = box.max.x - box.min.x
+      if (bakedWidth > 1e-4) sx = OMEGA.wheelWidth / bakedWidth
+    }
+    const normal = new T.Matrix4().makeScale(sx, k, k)
+    const keepSharedMaterials = this.mirrored
     for (const mesh of this.meshes) {
       mesh.removeFromParent()
       mesh.geometry.dispose()
-      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
+      if (!keepSharedMaterials) {
+        for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
+      }
       mesh.dispose()
     }
     this.meshes.length = 0

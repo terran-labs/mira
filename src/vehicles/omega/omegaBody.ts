@@ -23,7 +23,7 @@ import { OmegaRoof, type RoofOpening } from './omegaRoof'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import {
-  ROOF_BOW_Z, STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlassPose, omegaGlbNodes, omegaRoofPanelPose, pivotAt, splitByTriangle,
+  OMEGA_6X6_REAR_SHIFT_Z, ROOF_BOW_Z, STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlassPose, omegaGlbNodes, omegaRoofPanelPose, pivotAt, splitByTriangle,
   type GlassPose, type OmegaGlbMaterial, type RoofPanelPose,
 } from './omegaGlb'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
@@ -424,28 +424,37 @@ export class OmegaBody {
   get sculptedParts(): OmegaSculptedParts | null { return this.glb }
 
   /**
-   * Draw the sculpted meshes of a parsed omega-*.glb (omegaGlb.ts) in place of the box build:
-   * the close build (body with the spare on the gate, drop glass, roof, steering wheel) and
-   * the two distant ones. The driver stays. The box build's shapes are disposed; its
-   * materials the sculpted ones share are kept. Call with the showroom detached.
+   * Draw the sculpted modular meshes (`omega-base.glb` + optional config-delta GLB) in place of
+   * the box build: the close build (composed Class-A exterior shell + shared cabin/hardware,
+   * drop glass, roof, steering wheel) and the two distant ones. The driver stays. The box build's
+   * shapes are disposed; its materials the sculpted ones share are kept. Call with the showroom detached.
    */
-  attachGlb(scene: T.Object3D): void {
+  attachGlb(baseScene: T.Object3D, deltaScene?: T.Object3D | null): void {
     if (this.glb) return
-    const nodes = omegaGlbNodes(scene)
+    const nodes = omegaGlbNodes(baseScene, deltaScene)
+    const rearShiftZ = this.is6x6 ? OMEGA_6X6_REAR_SHIFT_Z : 0
     const gloss = this.glbMaterial('gloss')!
     const map = (name: string) => this.glbMaterial(name) ?? gloss
     const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber])
     const shade = (root: T.Object3D, on: boolean) => root.traverse(o => { if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = on && !unlit.has(o.material as T.Material) })
 
     const body = bakeGlbNode(nodes.body, map, 'omega-body')
-    // The spare is part of the body's own mesh: the tyre's edge under a hard cover in the body's colour, as the
-    // owner's truck carries it (his photographs, 8 December 2026). No wheel is hung on the gate.
+    if (nodes.sharedFront) body.add(bakeGlbNode(nodes.sharedFront, map, 'omega-shared-front'))
+    if (nodes.sharedRear) body.add(bakeGlbNode(nodes.sharedRear, map, 'omega-shared-rear', rearShiftZ))
+    // The spare is part of the body's own mesh: the tyre's edge under a hard cover in the body's colour.
     shade(body, true)
     mergeStatic(body, true)
 
     // The door and tailgate glass: one pane group a side and the tailgate's, each hung from its foot so it
     // can swing upright as it drops (omegaGlb.ts omegaGlassPose), all in one group that drops.
-    const dropBaked = bakeGlbNode(nodes.dropGlass, map, 'omega-drop-glass-parts')
+    const dropBaked = new T.Group()
+    dropBaked.name = 'omega-drop-glass-parts'
+    if (nodes.dropGlass) {
+      dropBaked.add(bakeGlbNode(nodes.dropGlass, map, 'omega-drop-glass-all'))
+    } else {
+      if (nodes.dropGlassSide) dropBaked.add(bakeGlbNode(nodes.dropGlassSide, map, 'omega-drop-glass-side'))
+      if (nodes.dropGlassBack) dropBaked.add(bakeGlbNode(nodes.dropGlassBack, map, 'omega-drop-glass-back', rearShiftZ))
+    }
     const backFrom = this.rear - 0.7
     const [left, right, back] = splitByTriangle(dropBaked, 3, (x, _y, z) => z > backFrom ? 2 : x < 0 ? 0 : 1)
     const footOf = (g: T.Group, which: 'left' | 'right' | 'back') => {
