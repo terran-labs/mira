@@ -6,9 +6,11 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
   const slug = query.get('forge')?.trim().toLowerCase()
   const result = new URLSearchParams()
   if (slug === undefined) return result
-  const exhibit = slug === 'hover-sub' ? 'hover-sub-morph' : slug
+  const exhibit = slug === 'hover-sub' ? 'hover-sub-morph' : slug === 'splashes' ? 'water-splashes' : slug
   const studies = ['jet-headlights', 'buggy-headlights', 'hover-sub-morph']
-  const section = studies.includes(exhibit) ? 'vehicles' : slug === 'volcanoes' ? 'planets'
+  const section = studies.includes(exhibit) ? 'vehicles'
+    : slug === 'volcanoes' ? 'planets'
+    : exhibit === 'water-splashes' ? 'effects'
     : sections.find(name => name.toLowerCase() === slug)?.toLowerCase() ?? 'in this build'
   result.set('section', section)
   const choice = (key: string, choices: readonly string[], fallback?: string) => {
@@ -54,7 +56,17 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
         break
     }
   } else if (section !== 'in this build') {
-    id('item'); choice('biome', RECIPE_IDS); choice('lineup', ['0', '1'])
+    if (exhibit === 'water-splashes') {
+      result.set('item', 'water-splashes')
+      choice('look', ['1', '2', '3'])
+      choice('trigger', ['omega-entry', 'buggy-entry', 'upward-breach'])
+      choice('pulse', ['0', '1'])
+      choice('cycle', ['0', '1'])
+      choice('slow', ['0', '1'])
+      choice('biome', RECIPE_IDS, query.get('biome') === 'mire' ? 'swamp' : undefined)
+    } else {
+      id('item'); choice('biome', RECIPE_IDS); choice('lineup', ['0', '1'])
+    }
   }
   return result
 }
