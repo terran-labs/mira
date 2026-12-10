@@ -2278,7 +2278,7 @@ export class Shell implements System {
     this.pauseUnsubscribe = control.subscribe((paused, reason) => this.applyPause(paused, reason))
     if (control.paused) this.applyPause(true, control.reason)
   }
-  /** True when active gameplay can be frozen via 3+ finger tap or quick middle-click (#481). */
+  /** True when active gameplay can be frozen via 4+ finger tap or quick middle-click (#481). */
   private canPauseByGesture(): boolean {
     return this.started
       && !this.menuVisible
