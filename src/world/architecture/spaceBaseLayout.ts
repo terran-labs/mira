@@ -81,6 +81,27 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
   return true
 }
 
+interface OverlookMetrics {
+  readonly minH: number
+  readonly maxH: number
+  readonly meanH: number
+  readonly relief: number
+  readonly outerRise: number
+  readonly dryOk: boolean
+  /** Highest terrain wall rising above `meanH` across 1.25x and 1.75x footprint rings (#552). */
+  readonly cliffWallMax: number
+  /** Count of 12 azimuth sectors (30 deg each) where terrain towers > 12 m above the base. */
+  readonly cliffSectors: number
+  /** Count of 12 azimuth sectors with open sightlines (terrain <= meanH + 3 m). */
+  readonly openSectors: number
+  /** Vertical drop from plateau/ridge overlook down to surrounding valley/water (m). */
+  readonly vistaDrop: number
+  /** True when the wide vista ring overlooks open ocean/lake water. */
+  readonly hasWaterVista: boolean
+  /** Azimuth angle (radians) pointing toward the widest, lowest panoramic vista. */
+  readonly vistaAngle: number
+}
+
 function footprintMetrics(
   s: HeightSampler,
   x: number,
@@ -88,7 +109,7 @@ function footprintMetrics(
   radius: number,
   outerRadius: number,
   wet: boolean,
-): { minH: number; maxH: number; meanH: number; relief: number; outerRise: number; dryOk: boolean } {
+): OverlookMetrics {
   const centerH = s.heightAt(x, z)
   let minH = centerH
   let maxH = centerH
@@ -113,6 +134,38 @@ function footprintMetrics(
       if (h > outerMaxH) outerMaxH = h
     }
   }
+
+  // Panoramic overlook & cliff-wall clearance check across 1.25x and 1.75x footprint rings (#552).
+  const ring1 = Math.max(radius + 16, outerRadius * 1.25)
+  const ring2 = Math.max(radius + 32, outerRadius * 1.75)
+  let cliffWallMax = 0
+  let cliffSectors = 0
+  let openSectors = 0
+  let minVistaH = meanH
+  let hasWaterVista = false
+  let vistaVecX = 0
+  let vistaVecZ = 0
+
+  for (let k = 0; k < 12; k++) {
+    const h1 = s.heightAt(x + RING_COS[k] * ring1, z + RING_SIN[k] * ring1)
+    const h2 = s.heightAt(x + RING_COS[k] * ring2, z + RING_SIN[k] * ring2)
+    const sectorMax = Math.max(h1, h2)
+    const sectorMin = Math.min(h1, h2)
+    const rise = sectorMax - meanH
+    if (rise > cliffWallMax) cliffWallMax = rise
+    if (rise > 12) cliffSectors++
+    if (rise <= 3.5) {
+      openSectors++
+      // Weight open sectors by how deeply the vista drops away below the overlook plateau.
+      const dropW = 1 + Math.max(0, Math.min(24, meanH - sectorMin)) * 0.14
+      vistaVecX += RING_COS[k] * dropW
+      vistaVecZ += RING_SIN[k] * dropW
+    }
+    if (sectorMin < minVistaH) minVistaH = sectorMin
+    if (wet && sectorMin <= 0.6) hasWaterVista = true
+  }
+
+  const vistaAngle = Math.hypot(vistaVecX, vistaVecZ) > 1e-4 ? Math.atan2(vistaVecZ, vistaVecX) : 0
   return {
     minH,
     maxH,
@@ -120,6 +173,12 @@ function footprintMetrics(
     relief: maxH - minH,
     outerRise: outerMaxH - meanH,
     dryOk: !wet || minH >= 0.8,
+    cliffWallMax,
+    cliffSectors,
+    openSectors,
+    vistaDrop: Math.max(0, meanH - minVistaH),
+    hasWaterVista,
+    vistaAngle,
   }
 }
 
@@ -206,9 +265,10 @@ export const spaceBasesPass: TerrainPass = {
     const placed: SpaceBasePlacement[] = []
 
     const tiers = [
-      { minY: 3.5, minNy: 0.90, maxRelief: 14, maxOuterRise: 9, roadPad: 22, liqPad: 22, archPad: 22 },
-      { minY: 2.2, minNy: 0.82, maxRelief: 22, maxOuterRise: 16, roadPad: 16, liqPad: 14, archPad: 14 },
-      { minY: 1.5, minNy: 0.72, maxRelief: 32, maxOuterRise: 30, roadPad: 10, liqPad: 10, archPad: 10 },
+      { minY: 3.5, minNy: 0.90, maxRelief: 14, maxOuterRise: 8, maxCliffWall: 10, maxCliffSectors: 1, minOpenSectors: 9, roadPad: 22, liqPad: 22, archPad: 22 },
+      { minY: 2.2, minNy: 0.82, maxRelief: 22, maxOuterRise: 14, maxCliffWall: 18, maxCliffSectors: 2, minOpenSectors: 7, roadPad: 16, liqPad: 14, archPad: 14 },
+      { minY: 1.5, minNy: 0.72, maxRelief: 34, maxOuterRise: 26, maxCliffWall: 36, maxCliffSectors: 4, minOpenSectors: 4, roadPad: 10, liqPad: 10, archPad: 10 },
+      { minY: 1.5, minNy: 0.65, maxRelief: 48, maxOuterRise: 44, maxCliffWall: 80, maxCliffSectors: 7, minOpenSectors: 2, roadPad: 8, liqPad: 8, archPad: 8 },
     ] as const
 
     for (let slot = 0; slot < targetCount; slot++) {
@@ -216,10 +276,10 @@ export const spaceBasesPass: TerrainPass = {
       const archetype = selectSpaceBaseArchetype(look, slot, baseSeed, data.seed)
       const plan = generateWorldSpaceBase(archetype, look, stationSeed)
       const footprintRadius = plan.footprintRadius
-      const plinthRadius = Math.min(36, Math.max(24, footprintRadius * 0.52))
+      const plinthRadius = Math.min(36, Math.max(24, footprintRadius * 0.56))
       const spawnClear = SPAWN_BLEND_RADIUS + footprintRadius + 24
 
-      let bestSite: { x: number; y: number; z: number; score: number; ci: number } | null = null
+      let bestSite: { x: number; y: number; z: number; score: number; ci: number; vistaAngle: number } | null = null
 
       for (const tier of tiers) {
         for (let ci = 0; ci < candidates.length; ci++) {
@@ -281,21 +341,34 @@ export const spaceBasesPass: TerrainPass = {
           if (structHit) continue
 
           const fm = footprintMetrics(s, cx, cz, plinthRadius, footprintRadius, !dry)
-          if (!fm.dryOk || fm.relief > tier.maxRelief || fm.outerRise > tier.maxOuterRise) continue
+          if (
+            !fm.dryOk
+            || fm.relief > tier.maxRelief
+            || fm.outerRise > tier.maxOuterRise
+            || fm.cliffWallMax > tier.maxCliffWall
+            || fm.cliffSectors > tier.maxCliffSectors
+            || fm.openSectors < tier.minOpenSectors
+          ) continue
 
-          // Reward discoverable scenic sites: slot 0 within comfortable drive from spawn, slot 1 further out.
+          // Reward panoramic scenic overlooks: open 270-360 deg sightlines, coastal/valley drops,
+          // broad plateaus, and strong penalties against enclosing cliffs (#552).
           const d0 = pad0 ? Math.hypot(wrapDelta(cx, pad0.x, size), wrapDelta(cz, pad0.z, size)) : 400
           const distPref = slot === 0
-            ? smoothstep(140, 320, d0) * smoothstep(820, 440, d0) * 2.2
+            ? smoothstep(140, 320, d0) * smoothstep(820, 440, d0) * 2.0
             : smoothstep(320, 620, d0) * 1.4
-          const flatScore = (1 - fm.relief / Math.max(1, tier.maxRelief)) * 2.4 + nrm.y * 1.2
-          const elevScore = smoothstep(4, 28, fm.meanH) * (1 - 0.35 * smoothstep(110, 210, fm.meanH))
-          const tie = unit(hash2(ci, stationSeed, 941)) * 0.45
-          const score = flatScore + distPref + elevScore + tie
+          const flatScore = (1 - fm.relief / Math.max(1, tier.maxRelief)) * 2.2 + nrm.y * 1.1
+          const elevScore = smoothstep(4, 28, fm.meanH) * (1 - 0.30 * smoothstep(110, 210, fm.meanH)) * 1.3
+          const openRatio = fm.openSectors / 12
+          const vistaDropScore = smoothstep(3, 22, fm.vistaDrop) * 2.6
+          const waterVistaBonus = fm.hasWaterVista ? 1.4 : 0
+          const cliffPenalty = Math.max(0, fm.cliffWallMax - 4) * 0.22 + fm.cliffSectors * 1.25
+          const overlookScore = openRatio * 3.4 + vistaDropScore + waterVistaBonus - cliffPenalty
+          const tie = unit(hash2(ci, stationSeed, 941)) * 0.35
+          const score = flatScore + distPref + elevScore + overlookScore + tie
 
           if (!bestSite || score > bestSite.score) {
             const targetY = dry ? fm.meanH + 0.35 : Math.max(2.4, fm.meanH + 0.35)
-            bestSite = { x: cx, y: targetY, z: cz, score, ci }
+            bestSite = { x: cx, y: targetY, z: cz, score, ci, vistaAngle: fm.vistaAngle }
           }
         }
         if (bestSite) break
@@ -303,8 +376,10 @@ export const spaceBasesPass: TerrainPass = {
 
       if (!bestSite) continue
 
-      gradeSpaceBasePlinth(data, bestSite.x, bestSite.z, bestSite.y, plinthRadius, 22)
-      const yaw = unit(hash2(bestSite.ci, stationSeed, 947)) * Math.PI * 2
+      gradeSpaceBasePlinth(data, bestSite.x, bestSite.z, bestSite.y, plinthRadius, 26)
+      // Orient the station cleanly toward the open panoramic vista (with a subtle deterministic twist).
+      const yawJitter = (unit(hash2(bestSite.ci, stationSeed, 947)) - 0.5) * 0.45
+      const yaw = -bestSite.vistaAngle + Math.PI * 0.5 + yawJitter
       placed.push({
         x: bestSite.x,
         y: bestSite.y,

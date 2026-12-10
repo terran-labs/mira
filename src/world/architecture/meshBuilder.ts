@@ -442,6 +442,7 @@ function emitRibbon(
   railHeight: number,
   openTip: boolean,
   lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
 ): void {
   const n = pts.length
   if (n < 2) return
@@ -464,18 +465,30 @@ function emitRibbon(
     const lT1: V3 = [p1[0] - r1[0] * halfWidth, p1[1], p1[2] - r1[1] * halfWidth]
     const rT1: V3 = [p1[0] + r1[0] * halfWidth, p1[1], p1[2] + r1[1] * halfWidth]
     const subW = halfWidth * 0.88
-    const lB0: V3 = [p0[0] - r0[0] * subW, p0[1] - thickness, p0[2] - r0[1] * subW]
-    const rB0: V3 = [p0[0] + r0[0] * subW, p0[1] - thickness, p0[2] + r0[1] * subW]
-    const lB1: V3 = [p1[0] - r1[0] * subW, p1[1] - thickness, p1[2] - r1[1] * subW]
-    const rB1: V3 = [p1[0] + r1[0] * subW, p1[1] - thickness, p1[2] + r1[1] * subW]
+    // Ground-entry ramp segments extend their foundation skirt below actual local terrain so
+    // side-slopes never show a floating gap beneath the ramp edges (#552).
+    let botY0 = p0[1] - thickness
+    let botY1 = p1[1] - thickness
+    if (localGroundY && !closed && i < 4 && (p0[1] < 3.2 || p1[1] < 3.2)) {
+      const g0 = Math.min(localGroundY(lT0[0], lT0[2]), localGroundY(p0[0], p0[2]), localGroundY(rT0[0], rT0[2]))
+      const g1 = Math.min(localGroundY(lT1[0], lT1[2]), localGroundY(p1[0], p1[2]), localGroundY(rT1[0], rT1[2]))
+      botY0 = Math.min(botY0, g0 - 0.8)
+      botY1 = Math.min(botY1, g1 - 0.8)
+    }
+    const lB0: V3 = [p0[0] - r0[0] * subW, botY0, p0[2] - r0[1] * subW]
+    const rB0: V3 = [p0[0] + r0[0] * subW, botY0, p0[2] + r0[1] * subW]
+    const lB1: V3 = [p1[0] - r1[0] * subW, botY1, p1[2] - r1[1] * subW]
+    const rB1: V3 = [p1[0] + r1[0] * subW, botY1, p1[2] + r1[1] * subW]
 
     m.addQuad('deck', lT0, rT0, rT1, lT1, true)
     m.addQuad('shell', rB0, lB0, lB1, rB1, false)
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
     m.addQuad('shell', rT0, rB0, rB1, rT1, true)
 
-    const groundEntryFlare = !closed && i === 0 && p0[1] <= 0.45
-    const railedHere = guardRails && !groundEntryFlare && !(openTip && i === count - 1) && (p0[1] > 0.35 || p1[1] > 0.35)
+    const groundEntryFlare = !closed && i === 0 && (p0[1] <= 0.45 || (localGroundY ? p0[1] - localGroundY(p0[0], p0[2]) <= 0.55 : false))
+    const railedHere = guardRails && !groundEntryFlare && !(openTip && i === count - 1) && (
+      localGroundY ? (p0[1] - localGroundY(p0[0], p0[2]) > 0.45 || p1[1] - localGroundY(p1[0], p1[2]) > 0.45) : (p0[1] > 0.35 || p1[1] > 0.35)
+    )
     if (curbHeight > 0 && lod <= 1) {
       const cw = 0.34
       for (const s of [-1, 1]) {
@@ -535,11 +548,87 @@ function emitRibbon(
   }
 }
 
-function emitRamp(m: MeshCollector, r: RampSpec, lod: SpaceBaseLod): void {
+/**
+ * Extend a ground-entry ramp toe cleanly down into the actual local terrain height so no ramp foot
+ * ever hovers in mid-air above sloped terrain (#552).
+ */
+export function anchorRampPointsToTerrain(
+  pts: readonly (readonly [number, number, number])[],
+  halfWidth: number,
+  localGroundY?: (lx: number, lz: number) => number,
+): readonly (readonly [number, number, number])[] {
+  if (!localGroundY || pts.length < 2) return pts
+  const p0 = pts[0], p1 = pts[1]
+  // Only anchor ground-level ramp entries (elevated jump ramps start high on upper decks).
+  if (p0[1] > 1.5) return pts
+  const dx = p1[0] - p0[0], dz = p1[2] - p0[2]
+  const segLen = Math.hypot(dx, dz)
+  if (segLen < 1e-4) return pts
+  const tx = dx / segLen, tz = dz / segLen
+  const rx = -tz, rz = tx
+
+  const sampleWidth = (cx: number, cz: number): { min: number; max: number } => {
+    const gc = localGroundY(cx, cz)
+    const gl = localGroundY(cx - rx * halfWidth, cz - rz * halfWidth)
+    const gr = localGroundY(cx + rx * halfWidth, cz + rz * halfWidth)
+    return { min: Math.min(gc, gl, gr), max: Math.max(gc, gl, gr) }
+  }
+
+  const entryG = sampleWidth(p0[0], p0[2])
+  // Case A: Ramp toe hovers above sloped ground -> prepend a smooth earth-hugging approach apron.
+  if (p0[1] > entryG.min + 0.08) {
+    const maxApronTan = Math.tan((19 * Math.PI) / 180)
+    let apronLen = Math.max(4.0, Math.min(20.0, (p0[1] - (entryG.min - 0.18)) / maxApronTan))
+    let toeX = p0[0] - tx * apronLen
+    let toeZ = p0[2] - tz * apronLen
+    let toeG = sampleWidth(toeX, toeZ)
+    // One refinement pass if terrain slopes further down along the apron extension.
+    if (p0[1] > toeG.min + 0.08) {
+      apronLen = Math.max(apronLen, Math.min(24.0, (p0[1] - (toeG.min - 0.20)) / maxApronTan))
+      toeX = p0[0] - tx * apronLen
+      toeZ = p0[2] - tz * apronLen
+      toeG = sampleWidth(toeX, toeZ)
+    }
+    const toeY = toeG.min - 0.16
+    const apronSteps = 3
+    const extended: [number, number, number][] = []
+    for (let s = 0; s < apronSteps; s++) {
+      const u = s / apronSteps
+      const smooth = u * u * (3 - 2 * u)
+      const yBlend = u * 0.72 + smooth * 0.28
+      extended.push([
+        toeX + (p0[0] - toeX) * u,
+        toeY + (p0[1] - toeY) * yBlend,
+        toeZ + (p0[2] - toeZ) * u,
+      ])
+    }
+    for (let i = 0; i < pts.length; i++) extended.push([pts[i][0], pts[i][1], pts[i][2]])
+    return extended
+  }
+
+  // Case B: Terrain rises slightly above the ramp toe -> gently lift the first 3 points so the entry never buries.
+  if (entryG.max > p0[1] + 0.12) {
+    const lift = Math.min(1.6, entryG.max - p0[1] + 0.12)
+    const lifted: [number, number, number][] = pts.map((p, i) => {
+      const w = i === 0 ? 1 : i === 1 ? 0.55 : i === 2 ? 0.2 : 0
+      return [p[0], p[1] + lift * w, p[2]]
+    })
+    return lifted
+  }
+  return pts
+}
+
+function emitRamp(
+  m: MeshCollector,
+  r: RampSpec,
+  lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
+): void {
+  const anchoredPts = anchorRampPointsToTerrain(r.points, r.halfWidth, localGroundY)
   emitRibbon(
-    m, r.points, r.halfWidth, r.thickness, false,
+    m, anchoredPts, r.halfWidth, r.thickness, false,
     r.curbHeight ?? 0.35, r.supportEvery ?? 4, Boolean(r.glowRails),
-    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod,
+    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY,
   )
 }
 
@@ -600,7 +689,7 @@ function emitRoom(m: MeshCollector, r: RoomSpec, lod: SpaceBaseLod): void {
       const innerR1X = Math.cos(a1) * halfWidth, innerR1Y = Math.sin(a1) * ceilingHeight
       const outerR0X = Math.cos(a0) * (halfWidth + wallThickness), outerR0Y = Math.sin(a0) * (ceilingHeight + 1.2)
       const outerR1X = Math.cos(a1) * (halfWidth + wallThickness), outerR1Y = Math.sin(a1) * (ceilingHeight + 1.2)
-      m.addQuad(role, pt(outerR0X, outerR0Y, z0), pt(outerR1X, outerR1Y, z0), pt(outerR1X, outerR1Y, z1), pt(outerR0X, outerR0Y, z1), role === 'shell')
+      m.addQuad(role, pt(outerR0X, outerR0Y, z0), pt(outerR1X, outerR1Y, z0), pt(outerR1X, outerR1Y, z1), pt(outerR0X, outerR0Y, z1), true)
       m.addQuad(role, pt(innerR1X, innerR1Y, z0), pt(innerR0X, innerR0Y, z0), pt(innerR0X, innerR0Y, z1), pt(innerR1X, innerR1Y, z1), role === 'shell')
     }
     if (lod <= 1) {
@@ -614,7 +703,19 @@ function emitRoom(m: MeshCollector, r: RoomSpec, lod: SpaceBaseLod): void {
     }
   }
 
-  // Flat drivable roof sky-terrace flanks on top of the pavilion vault + outer roof guard rails + barrier colliders.
+  // Flat drivable roof sky-terrace flanks + flush collidable crystal skylight roof strip across crown (#552).
+  const terraceTopY = ceilingHeight + 1.0
+  const skyHalfW = halfWidth * 0.28
+  if (r.skylight) {
+    m.addQuad(
+      'glass',
+      pt(-skyHalfW, terraceTopY, -halfL * 0.94),
+      pt(-skyHalfW, terraceTopY, halfL * 0.94),
+      pt(skyHalfW, terraceTopY, halfL * 0.94),
+      pt(skyHalfW, terraceTopY, -halfL * 0.94),
+      true,
+    )
+  }
   for (const side of [-1, 1]) {
     const [bx, by, bz] = pt(side * (halfWidth * 0.62), ceilingHeight + 0.65, 0)
     m.addBox('deck', bx, by, bz, halfWidth * 0.36, 0.35, halfL * 0.94, yaw, true)
@@ -1606,13 +1707,14 @@ export function buildSpaceBaseGeometry(
   plan: SpaceBasePlan,
   lod: SpaceBaseLod = 1,
   buildCollider = true,
+  localGroundY?: (lx: number, lz: number) => number,
 ): BuiltSpaceBase {
   const m = new MeshCollector(buildCollider)
   for (const prim of plan.primitives) {
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod); break
       case 'deck': emitDeck(m, prim, lod); break
-      case 'ramp': emitRamp(m, prim, lod); break
+      case 'ramp': emitRamp(m, prim, lod, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod); break
       case 'skybridge': emitSkybridge(m, prim, lod); break
       case 'room': emitRoom(m, prim, lod); break

@@ -246,11 +246,18 @@ export class SpaceBaseSystem implements System {
       const p = placements[i]
       const plan = generateWorldSpaceBase(p.archetype, p.look, p.seed)
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
+      // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
+      const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
+      const localGroundY = (lx: number, lz: number): number => {
+        const wx = p.x + lx * cosY + lz * sinY
+        const wz = p.z - lx * sinY + lz * cosY
+        return this.sampler.heightAt(wx, wz) - p.y
+      }
       // Build canonical LOD1 first with full Rapier physics collider; LOD0/2/3 reuse the exact collider.
-      const built1 = buildSpaceBaseGeometry(plan, 1, true)
-      const built0 = buildSpaceBaseGeometry(plan, 0, false)
-      const built2 = buildSpaceBaseGeometry(plan, 2, false)
-      const built3 = buildSpaceBaseGeometry(plan, 3, false)
+      const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY)
+      const built0 = buildSpaceBaseGeometry(plan, 0, false, localGroundY)
+      const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY)
+      const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
       const builtByLod = [built0, built1, built2, built3] as const
 
       const root = new THREE.Group()

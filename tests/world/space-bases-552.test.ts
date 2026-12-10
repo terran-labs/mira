@@ -21,21 +21,25 @@ import * as THREE from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import {
   BASE_ARCHETYPE_IDS,
   DESERT_SANCTUARY_IDS,
   SpaceBaseSystem,
+  anchorRampPointsToTerrain,
   attachSpaceBaseCollider,
   auditStructureClearance,
   buildSpaceBaseGeometry,
   generateBaseArchetype,
   generateDesertSanctuary,
+  generateWorldSpaceBase,
   selectSpaceBaseLod,
   type DeckSpec,
   type DomeSpec,
   type GirihRosetteSpec,
   type RampSpec,
+  type RoomSpec,
   type SkybridgeSpec,
   type SpaceBasePlan,
 } from '../../src/world/architecture'
@@ -371,5 +375,173 @@ describe('Space Bases airtight geodesic domes, upward colliders, railings & mult
       world.free()
       applyPlanet('volcanic', 1)
     }
+  })
+
+  it('keeps pavilion-hangar roof terraces & central skylight glass solid with strictly outward box winding and supports Buggy driving across the skylight', () => {
+    const plan = generateBaseArchetype('pavilion-hangar', 42)
+    const room = plan.primitives.find((p): p is RoomSpec => p.kind === 'room')!
+    const built = buildSpaceBaseGeometry(plan, 1, true)
+    const roofY = room.y + room.ceilingHeight + 1.0
+    const cosY = Math.cos(room.yaw), sinY = Math.sin(room.yaw)
+    const toWorld = (lx: number, ly: number, lz: number) => ({
+      x: room.x + lx * cosY + lz * sinY,
+      y: room.y + ly,
+      z: room.z - lx * sinY + lz * cosY,
+    })
+
+    // 1. Raycast across left terrace, central glass skylight, and right terrace: every hit lands at roofY with ny > 0.95!
+    const h = harness(9.81, true)
+    const input = new Input(new EventTarget() as unknown as Window)
+    const game = h.game as unknown as { input: Input; time: number }
+    game.input = input
+    game.time = 0
+    const col = attachSpaceBaseCollider(h.world, built, { x: 0, y: 0, z: 0 }, 0)
+    h.world.step()
+    try {
+      // 0. Verify outward CCW winding on addCylinder (spire) & addBox (roof/wall slabs) via raycasts from outside!
+      const spirePlan: SpaceBasePlan = {
+        archetype: 'pavilion-hangar',
+        title: 'Winding Probe',
+        subtitle: '',
+        seed: 1,
+        palette: plan.palette,
+        primitives: [{ kind: 'spire', x: 0, y: 0, z: 0, baseRadius: 2.2, height: 10, fins: 0, haloRings: 0 }],
+        footprintRadius: 4,
+        scaleVehiclePose: { x: 0, y: 0, z: 0, yaw: 0 },
+      }
+      const spireBuilt = buildSpaceBaseGeometry(spirePlan, 1, true)
+      for (const role of ['shell', 'trim'] as const) {
+        const m = spireBuilt.meshes[role]
+        for (let i = 0; i < m.indices.length; i += 3) {
+          const a = m.indices[i] * 3, b = m.indices[i + 1] * 3, c = m.indices[i + 2] * 3
+          const cx = (m.positions[a] + m.positions[b] + m.positions[c]) / 3
+          const cy = (m.positions[a + 1] + m.positions[b + 1] + m.positions[c + 1]) / 3
+          const cz = (m.positions[a + 2] + m.positions[b + 2] + m.positions[c + 2]) / 3
+          const ux = m.positions[b] - m.positions[a], uy = m.positions[b + 1] - m.positions[a + 1], uz = m.positions[b + 2] - m.positions[a + 2]
+          const vx = m.positions[c] - m.positions[a], vy = m.positions[c + 1] - m.positions[a + 1], vz = m.positions[c + 2] - m.positions[a + 2]
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+          const len = Math.hypot(nx, ny, nz)
+          if (len < 1e-6) continue
+          // Outward relative to spire centroid (0, 5, 0): every face points outward (never inverted!).
+          const dot = cx * nx + (cy - 5) * ny + cz * nz
+          expect(dot, `spire ${role} face outward CCW winding`).toBeGreaterThan(-1e-4)
+        }
+      }
+
+      // 1. Raycast across left terrace, central glass skylight, and right terrace: every hit lands at roofY with ny > 0.95!
+      for (const lx of [-room.halfWidth * 0.62, 0, room.halfWidth * 0.62]) {
+        const probe = toWorld(lx, room.ceilingHeight + 5.0, 0)
+        const hit = h.world.castRayAndGetNormal(
+          new RAPIER.Ray(probe, { x: 0, y: -1, z: 0 }),
+          10,
+          true,
+          undefined,
+          groups(GROUP_ALL, GROUP_TERRAIN),
+        )
+        expect(hit, `hangar roof hit at lx=${lx.toFixed(1)}`).not.toBeNull()
+        expect(hit!.normal.y, `hangar roof outward +Y normal at lx=${lx.toFixed(1)}`).toBeGreaterThan(0.95)
+        const hitY = probe.y - hit!.timeOfImpact
+        expect(Math.abs(hitY - roofY), `hangar roof exact elevation at lx=${lx.toFixed(1)}`).toBeLessThan(0.25)
+      }
+
+      // 2. Real Buggy drives from left roof terrace straight across the central skylight to the right terrace without falling!
+      const startW = toWorld(-room.halfWidth * 0.62, room.ceilingHeight + 2.2, 2)
+      // Face +lx across the skylight toward +room.halfWidth: local -Z rotated by (room.yaw - PI/2) points +lx!
+      const buggyHeading = room.yaw - Math.PI * 0.5
+      const buggy = new MiraBuggy(h.game, h.terrain, new THREE.Vector3(startW.x, startW.y, startW.z), buggyHeading)
+      buggy.isLocal = true
+      try {
+        h.step(buggy, 90)
+        expect(buggy.wheelsGrounded).toBe(4)
+        expect(buggy.body.translation().y).toBeGreaterThan(roofY)
+
+        input.state.y = 0.55
+        let minRoofY = Infinity
+        for (let step = 0; step < 120; step++) {
+          h.step(buggy, 1)
+          minRoofY = Math.min(minRoofY, buggy.body.translation().y)
+        }
+        // Buggy never dropped through the inverted box top or skylight into the hangar below!
+        expect(minRoofY).toBeGreaterThan(roofY - 0.15)
+        expect(buggy.wheelsGrounded).toBeGreaterThanOrEqual(3)
+      } finally {
+        buggy.dispose()
+      }
+    } finally {
+      h.world.removeCollider(col, false)
+    }
+  })
+
+  it('anchors ground-entry ramp aprons cleanly into sloped terrain with zero floating toes', () => {
+    const plan = generateBaseArchetype('pavilion-hangar', 42)
+    const ramps = plan.primitives.filter((p): p is RampSpec => p.kind === 'ramp')
+    expect(ramps.length).toBeGreaterThanOrEqual(2)
+
+    // Simulate sloping ground dropping 2.5 m below local y=0 outside radius 25 m (like Mire slopes).
+    const slopedGround = (lx: number, lz: number): number => {
+      const r = Math.hypot(lx, lz)
+      return r <= 25 ? 0 : -Math.min(4.0, (r - 25) * 0.14)
+    }
+
+    for (const r of ramps) {
+      const anchored = anchorRampPointsToTerrain(r.points, r.halfWidth, slopedGround)
+      expect(anchored.length).toBeGreaterThan(r.points.length)
+      const toe = anchored[0]
+      const gToe = slopedGround(toe[0], toe[2])
+      // Anchored toe buries flush into sloped ground (never floating in mid-air!).
+      expect(toe[1]).toBeLessThanOrEqual(gToe + 0.05)
+      expect(toe[1]).toBeGreaterThan(gToe - 0.65)
+      // Check approach slope stays gently drivable (<= 24 deg).
+      for (let i = 0; i < 3; i++) {
+        const a = anchored[i], b = anchored[i + 1]
+        const slopeDeg = Math.atan2(Math.abs(b[1] - a[1]), Math.hypot(b[0] - a[0], b[2] - a[2])) * 180 / Math.PI
+        expect(slopeDeg).toBeLessThanOrEqual(24)
+      }
+    }
+
+    // Verify full geometry builds finite buffers with sloped localGroundY and no NaN vertices.
+    const built = buildSpaceBaseGeometry(plan, 1, true, slopedGround)
+    expect(built.meshes.deck.positions.every(Number.isFinite)).toBe(true)
+    expect(built.collider.vertices.every(Number.isFinite)).toBe(true)
+  })
+
+  it('places Space Bases on scenic panoramic overlooks clear of enclosing cliffs with terrain-anchored ramp toes across biomes', () => {
+    for (const biome of ['swamp', 'desert', 'alpine', 'archipelago'] as const) {
+      applyPlanet(biome, 1)
+      const data = generateTerrain(1, { ...currentTerrainSettings(), spaceBases: 1 })
+      const sampler = new HeightSampler(data)
+      const bases = data.spaceBases ?? []
+      expect(bases.length, `${biome} places space base(s)`).toBeGreaterThanOrEqual(1)
+
+      for (const sb of bases) {
+        // Check 1.25x & 1.75x horizon rings: never hemmed in by towering cliffs around the majority of the skyline.
+        const r1 = Math.max(sb.plinthRadius + 16, sb.footprintRadius * 1.25)
+        const r2 = Math.max(sb.plinthRadius + 32, sb.footprintRadius * 1.75)
+        let cliffSectors = 0
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2
+          const hMax = Math.max(
+            sampler.heightAt(sb.x + Math.cos(a) * r1, sb.z + Math.sin(a) * r1),
+            sampler.heightAt(sb.x + Math.cos(a) * r2, sb.z + Math.sin(a) * r2),
+          )
+          if (hMax - sb.y > 18) cliffSectors++
+        }
+        expect(cliffSectors, `${biome} ${sb.archetype} avoids cliff-hemmed pit`).toBeLessThanOrEqual(4)
+
+        // Check every ground-entry ramp toe anchors flush to real world terrain (zero floating toes!).
+        const plan = generateWorldSpaceBase(sb.archetype, sb.look, sb.seed)
+        const cosY = Math.cos(sb.yaw), sinY = Math.sin(sb.yaw)
+        const localGroundY = (lx: number, lz: number) =>
+          sampler.heightAt(sb.x + lx * cosY + lz * sinY, sb.z - lx * sinY + lz * cosY) - sb.y
+        for (const prim of plan.primitives) {
+          if (prim.kind !== 'ramp' || prim.points[0][1] > 1.5) continue
+          const anchored = anchorRampPointsToTerrain(prim.points, prim.halfWidth, localGroundY)
+          const toe = anchored[0]
+          const gToe = localGroundY(toe[0], toe[2])
+          expect(toe[1] - gToe, `${biome} ${sb.archetype} ramp toe anchored flush to terrain`).toBeLessThanOrEqual(0.25)
+        }
+      }
+    }
+    applyPlanet('volcanic', 1)
   })
 })
