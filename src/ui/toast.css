@@ -1,0 +1,87 @@
+/* Unified floating toast messaging stack (#540).
+   Matches the floating chat strip's smoked-glass bubble language, uses opacity-only fades
+   with zero slide animations so nothing already on screen jumps, and honours desktop/phone
+   safe areas and prefers-reduced-motion. */
+
+.mira-shell > .shell-toast.toast-stack {
+  position: fixed;
+  z-index: 50;
+  left: 50%;
+  top: var(--edge-top, max(20px, env(safe-area-inset-top)));
+  transform: translateX(-50%);
+  width: auto;
+  max-width: min(90vw, 440px);
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.mira-shell > .shell-toast.toast-stack[hidden] {
+  display: none;
+}
+
+.toast-stack .toast-line {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 6px 14px;
+  border-radius: 17px;
+  border: 1px solid rgb(255 255 255 / .12);
+  background: rgb(12 12 13 / .68);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--glass-ink, var(--s3-ink, #f4f4f4));
+  text-shadow: var(--glass-under, 0 1px 2px rgb(0 0 0 / .6));
+  font: 500 13.5px/1.35 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif;
+  text-align: center;
+  opacity: 1;
+  transition: opacity .28s ease-out;
+  overflow: hidden;
+}
+
+.toast-stack .toast-content {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.toast-stack .toast-line.is-urgent {
+  border-color: rgb(237 172 115 / .52);
+  background: rgb(36 18 12 / .78);
+  color: #fff6ed;
+}
+
+.toast-stack .toast-line.is-leaving {
+  opacity: 0;
+}
+
+/* Phones: keep one line at a time so touch controls and readouts stay completely clear. */
+.mira-shell.has-touch > .shell-toast.toast-stack {
+  max-width: min(calc(100vw - var(--edge-left, 16px) - var(--edge-right, 16px)), 380px);
+}
+.mira-shell.has-touch > .shell-toast.toast-stack .toast-line {
+  font-size: 12.5px;
+  padding: 5px 12px;
+}
+.mira-shell.has-touch > .shell-toast.toast-stack .toast-line:not(:last-child) {
+  display: none;
+}
+
+@media (orientation: portrait) {
+  .mira-shell.has-touch > .shell-toast.toast-stack {
+    top: calc(var(--readouts-bottom, 290px) + 8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-stack .toast-line {
+    transition: none;
+  }
+}

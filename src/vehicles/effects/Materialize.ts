@@ -59,7 +59,7 @@ import {graphicsLevel,legacyTier,levelNumber,type QualityLevel} from '../../core
 import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
 import type {Sprite} from './sprites'
-import {materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed} from './materializeParams'
+import {materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed,materializeScanIn,materializeXray,solidifyProgress} from './materializeParams'
 import {ArrivalLook, ArrivalMaterials} from './arrivalLook'
 import {registerAcrossWater,unregisterAcrossWater} from '../../world/water/acrossSurface'
 
@@ -409,14 +409,17 @@ export class Materialize implements System {
       vehicle.object.userData.materializing=true
     }
     hold.staged=options.stagedArrival??false
-    if(hold.staged){
+    this.calm=reducedMotion()
+    // For staged arrivals and two-pass stationary beam-downs (#538), conceal the opaque vehicle
+    // mesh while the X-ray hologram beams in and holds suspended, revealing it as Pass 2 begins.
+    const twoPassConceal=hold.holds&&!moving&&!hold.staged&&Number(materializeScanIn.value)>0&&!this.calm
+    if(hold.staged||twoPassConceal){
       vehicle.object.position.copy(hold.point)
       vehicle.object.quaternion.copy(hold.rotation)
       // Its own reason, so the round-world cull cannot reveal it early (Vehicle.setHidden).
       vehicle.setHidden(VehicleHidden.conceal,true)
       hold.concealed=true
     }
-    this.calm=reducedMotion()
     hold.departing=false
     const promise=new Promise<void>(resolve=>hold.done.push(resolve))
     if(!hold.staged)this.startLook(hold)
@@ -541,7 +544,12 @@ export class Materialize implements System {
         while(hold.owed>=1){hold.owed--;this.puff(centre,hold.departing)}
         inherited.set(0,0,0)
         if(arcs>0&&this.noise()<arcs*dt*30)this.arc(centre)
-        if(hold.look){hold.look.centre.copy(centre);this.progress.set(hold.look,hold.seconds>0?Math.min(1,hold.elapsed/hold.seconds):1)}
+        const progress=hold.seconds>0?Math.min(1,hold.elapsed/hold.seconds):1
+        if(hold.concealed&&!hold.departing&&solidifyProgress(progress,materializeXray.value,Number(materializeScanIn.value))>0){
+          hold.vehicle.setHidden(VehicleHidden.conceal,false)
+          hold.concealed=false
+        }
+        if(hold.look){hold.look.centre.copy(centre);this.progress.set(hold.look,progress)}
       }
     }
     if(padGlow!==this.lastPadGlow){this.lastPadGlow=padGlow;this.terrain.setPadArrivalGlow?.(padGlow)}
