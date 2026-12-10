@@ -2247,6 +2247,16 @@ export class GroundCover implements System {
   private treeLine = 0
   /** Coverage of the shading layer, one byte per slot; see SHADE_N. */
   private readonly cover = new Uint8Array(SHADE_N * SHADE_N)
+  /** Complete pre-allocated CPU mipmap chain (176 -> 1) so scrolling grass never triggers 7 GPU mipmap render passes. */
+  private readonly coverMips: { data: Uint8Array; width: number; height: number }[] = (() => {
+    const mips: { data: Uint8Array; width: number; height: number }[] = [{ data: this.cover, width: SHADE_N, height: SHADE_N }]
+    let w = SHADE_N, h = SHADE_N
+    while (w > 1 || h > 1) {
+      w = Math.max(1, w >> 1); h = Math.max(1, h >> 1)
+      mips.push({ data: new Uint8Array(w * h), width: w, height: h })
+    }
+    return mips
+  })()
   private plantedMushrooms?: SceneryOccupancy
   private readonly coverTex = new THREE.DataTexture(this.cover, SHADE_N, SHADE_N, THREE.RedFormat, THREE.UnsignedByteType)
   private readonly unregisterPrePassSkip: () => void
@@ -2271,7 +2281,9 @@ export class GroundCover implements System {
     t.wrapS = t.wrapT = THREE.RepeatWrapping
     t.magFilter = THREE.LinearFilter
     t.minFilter = THREE.LinearMipmapLinearFilter
-    t.generateMipmaps = true
+    t.generateMipmaps = false
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    t.mipmaps = this.coverMips as any
     t.needsUpdate = true
     look?.setCoverShade((at: GroundNode, col: GroundNode) => {
       // Five taps spread over about three cells: the shade follows the density of the
@@ -2417,8 +2429,28 @@ export class GroundCover implements System {
     }
   }
 
+  private updateCoverMipmaps(): void {
+    const mips = this.coverMips
+    for (let level = 1; level < mips.length; level++) {
+      const prev = mips[level - 1], cur = mips[level]
+      const src = prev.data, dst = cur.data
+      const sw = prev.width, sh = prev.height, dw = cur.width, dh = cur.height
+      for (let y = 0; y < dh; y++) {
+        const y0 = y << 1
+        const y1 = y0 + 1 < sh ? y0 + 1 : y0
+        const r0 = y0 * sw, r1 = y1 * sw, dr = y * dw
+        for (let x = 0; x < dw; x++) {
+          const x0 = x << 1
+          const x1 = x0 + 1 < sw ? x0 + 1 : x0
+          dst[dr + x] = (src[r0 + x0] + src[r0 + x1] + src[r1 + x0] + src[r1 + x1] + 2) >> 2
+        }
+      }
+    }
+    this.coverTex.needsUpdate = true
+  }
+
   private clearCover(): void {
-    this.cover.fill(0)
+    for (let i = 0; i < this.coverMips.length; i++) this.coverMips[i].data.fill(0)
     this.coverTex.needsUpdate = true
   }
 
@@ -2616,8 +2648,8 @@ export class GroundCover implements System {
       if (kind !== 'motes' && lChanged) plantsChanged = true
     }
     this.shadePuddles(p.x, p.z, plantsChanged, blended)
-    // The coverage map is 31 kB: re-uploading it when the shading layer scrolled is cheap.
-    if (shadeChanged) this.coverTex.needsUpdate = true
+    // The coverage map + mip chain is ~41 kB: computing mips on CPU (~30 us) avoids 7 GPU mipmap render passes per scroll.
+    if (shadeChanged) this.updateCoverMipmaps()
   }
 
   /**
