@@ -666,6 +666,7 @@ export class Volcanics implements System {
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
+      const outlet = data.caverns?.find(c => c.outletPilot)
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
@@ -682,7 +683,10 @@ export class Volcanics implements System {
           (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
           seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
         )
-        clearCascadeBed(ribbon)
+        // The pilot's sides are real cliff banks. Raising the water vertices to
+        // their height makes spikes above the waterline at the carved throat.
+        const carvedHead = outlet && r.source && Math.hypot(r.source.x - outlet.centreX, r.source.z - outlet.centreZ) < outlet.clearRadius
+        if (!carvedHead) clearCascadeBed(ribbon)
         // Seated, a river is drawn after the still water it runs onto, every frame from every
         // side (they were sorted by distance, and whichever came second covered the other where
         // the water composites what is behind it). Still below everything drawn over the water.
