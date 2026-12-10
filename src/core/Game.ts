@@ -685,6 +685,11 @@ export class Game {
   } | null = null
   /** Why the last capture ended, for the tool: 'ended' when endCapture was asked for. */
   captureEnded: string | null = null
+  /**
+   * Called once each time a capture ends, whatever ended it, after the page's clocks are back:
+   * main.ts lets the bots' capture mode go (bots.choreo.release) so the two always end together.
+   */
+  onCaptureEnded: ((reason: string) => void) | null = null
   /** Objects a capture leaves out of the picture: gameplay markers that registered (hideInCapture). */
   private readonly captureHidden = new Set<THREE.Object3D>()
   /** Whether a capture leaves gameplay markers out of the picture. On unless a scene wants them. */
@@ -878,6 +883,7 @@ export class Game {
     this.last = performance.now()
     this.accumulator = 0
     if (!this.paused) animation.start()
+    try { this.onCaptureEnded?.(reason) } catch (error) { console.error('Ending capture', error) }
   }
 
   /** Frames the loop has run since start, drawn or not. Stands still while paused. */

@@ -204,6 +204,8 @@ export class ItMarker implements System {
     this.mesh.visible = false
     registerAcrossWater(this.mesh, 'origin')
     game.scene.add(this.mesh)
+    // Left out of filmed shots (Game.hideInCapture, issue 535).
+    if (typeof game.hideInCapture === 'function') game.hideInCapture(this.mesh)
   }
 
   update(dt: number): void {

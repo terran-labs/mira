@@ -28,7 +28,7 @@ export interface CapturedFrame {
   height: number
   /** Sub-frames averaged into this frame. */
   samples: number
-  /** RGBA, 8 bits a channel, sRGB, top row first, alpha 255. */
+  /** RGBA, 8 bits a channel, sRGB, top row first; alpha is the canvas's (255 on WebGL 2). */
   pixels: Uint8Array
   /** Wall milliseconds of the read: waiting for the GPU and the map, then copying the bytes out. */
   timing: { mapMs: number; copyMs: number }
@@ -44,9 +44,10 @@ fn toLinear(c: vec3<f32>) -> vec3<f32> {
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= size.x || id.y >= size.y) { return; }
-  let c = clamp(textureLoad(frame, vec2<i32>(id.xy), 0).rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+  let t = textureLoad(frame, vec2<i32>(id.xy), 0);
+  let c = clamp(t.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
   let i = id.y * size.x + id.x;
-  sum[i] = sum[i] + vec4<f32>(toLinear(c), 1.0);
+  sum[i] = sum[i] + vec4<f32>(toLinear(c), clamp(t.a, 0.0, 1.0));
 }`
 
 const FINISH_WGSL = /* wgsl */`
@@ -62,7 +63,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= u.width || id.y >= u.height) { return; }
   let i = id.y * u.width + id.x;
   let c = toSrgb(clamp(sum[i].rgb * u.scale, vec3<f32>(0.0), vec3<f32>(1.0)));
-  bytes[i] = pack4x8unorm(vec4<f32>(c, 1.0));
+  // Alpha is the canvas's own, averaged: the colour is what the canvas holds (premultiplied, as
+  // shown over the page's black), and alpha says whether any of it was see-through.
+  bytes[i] = pack4x8unorm(vec4<f32>(c, clamp(sum[i].a * u.scale, 0.0, 1.0)));
 }`
 
 /** GPUBufferUsage and GPUTextureUsage, as numbers, so this module loads where WebGPU does not exist. */

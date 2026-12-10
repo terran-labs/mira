@@ -91,6 +91,8 @@ export class HillMarker implements System {
     registerAcrossWater(this.group, 'above')
     registerAcrossWater(this.posts, 'above')
     game.scene.add(this.group, this.posts)
+    // Left out of filmed shots (Game.hideInCapture, issue 535).
+    if (typeof game.hideInCapture === 'function') { game.hideInCapture(this.group); game.hideInCapture(this.posts) }
   }
 
   setZone(zone: HillZone | null): void {

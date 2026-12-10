@@ -771,6 +771,9 @@ async function main(): Promise<void> {
     for (const p of net.players.values()) if (!p.bot && !isBotId(p.id) && p.id !== net.id) others++
     return others
   }
+  // One notion of capturing: the bots' capture mode (bots.choreo.play with `bots`, tools/scenes/
+  // cinema) ends whenever the game's does, for any reason.
+  game.onCaptureEnded = () => bots.choreo.release()
   const capture = {
     begin: (options?: { epochMs?: number; seed?: string | number }) => game.beginCapture({
       ...options,

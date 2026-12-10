@@ -6,8 +6,9 @@
  * A scene file is JSON:
  *
  *   {
- *     "name": "ridge-run",                 // file names; letters, digits, - and _
- *     "world": "https://mira.cc/?planet=terra&seed=7",   // optional: a world link; its query is used
+ *     "name": "ridge-run",                 // made into a file name (spaces become -)
+ *     "world": "https://mira.cc/?planet=terra&seed=7",   // optional: a world link; its query is used,
+ *              // or { "planet", "seed", "vehicle", "params", "query" } (tools/scenes/cinema)
  *     "planet": "terra", "seed": 7,        // optional: override the link's
  *     "vehicle": "buggy",                  // optional
  *     "timeOfDay": 17.25,                  // hours, 0 to 24 (sun.timeOfDay)
@@ -28,7 +29,19 @@
  *     "camera": { ... },                   // opaque: window.mira.camera.playPath(camera), if present
  *     "bots": { ... }                      // opaque: window.mira.bots.choreo.play(bots), if present
  *   }
+ *
+ * Unknown fields (such as "about") are ignored. The scene files of tools/scenes/cinema (their
+ * README) are read as written: `world.params` join `params`, and a scene there sets
+ * `sun.dayLength` 0 itself.
  */
+
+/**
+ * The largest frame the GPU sum can hold: 16 bytes a pixel in one storage binding, and WebGPU's
+ * default limit for a binding is 128 MiB (src/core/captureFrame.ts). 3840 x 2160 fits; 4096 x 2304 does not.
+ */
+export const MAX_SUM_BYTES = 134_217_728
+/** A draft's long side: 1920 x 1080 or 1080 x 1920, whatever the scene's own size. */
+export const DRAFT_LONG_SIDE = 1920
 
 export const FRAME_RATES = [60, 30, 24]
 /** 9 December 2026, 00:00 UTC: the epoch when a scene names none (Game.ts CAPTURE_EPOCH_MS). */
@@ -41,12 +54,12 @@ export function readScene(raw) {
   const problems = []
   const need = (ok, text) => { if (!ok) problems.push(text) }
   if (!isObject(raw)) throw new Error('A scene is a JSON object')
-  const name = raw.name ?? 'scene'
-  need(typeof name === 'string' && /^[\w-]{1,64}$/.test(name), 'name: letters, digits, - and _ only, at most 64')
+  const name = String(raw.name ?? 'scene').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'scene'
   const res = /^(\d{2,4})x(\d{2,4})$/.exec(String(raw.resolution ?? '3840x2160'))
   need(!!res, 'resolution: WIDTHxHEIGHT, e.g. 3840x2160 or 2160x3840')
   const width = res ? Number(res[1]) : 0, height = res ? Number(res[2]) : 0
   need(!res || (width % 2 === 0 && height % 2 === 0 && Math.max(width, height) <= 4096 && Math.min(width, height) >= 128), 'resolution: even sides, 128 to 4096')
+  need(!res || width * height * 16 <= MAX_SUM_BYTES, `resolution: ${width}x${height} needs ${width * height * 16} bytes for the frame sum, more than the ${MAX_SUM_BYTES} a GPU storage binding holds by default; 3840x2160 is the largest 16:9 size`)
   const fps = Number(raw.fps ?? 60)
   need(FRAME_RATES.includes(fps), `fps: one of ${FRAME_RATES.join(', ')}`)
   const duration = Number(raw.duration ?? 10)
@@ -77,13 +90,21 @@ export function readScene(raw) {
   need(raw.start === undefined || (isObject(raw.start) && Number.isFinite(raw.start.x) && Number.isFinite(raw.start.z)), 'start: { x, z, heading?, clearance? }')
   need(raw.params === undefined || isObject(raw.params), 'params: an object of registry ids and values')
   need(raw.query === undefined || isObject(raw.query), 'query: an object of address parameters')
-  if (raw.world !== undefined) { try { new URL(String(raw.world)) } catch { problems.push('world: a full link, e.g. https://mira.cc/?planet=terra&seed=7') } }
+  const world = raw.world === undefined || raw.world === null ? null : isObject(raw.world) ? raw.world : String(raw.world)
+  if (typeof world === 'string') { try { new URL(world) } catch { problems.push('world: a full link, e.g. https://mira.cc/?planet=terra&seed=7, or { planet, seed, params }') } }
+  if (isObject(world)) {
+    need(world.params === undefined || isObject(world.params), 'world.params: an object of registry ids and values')
+    need(world.query === undefined || isObject(world.query), 'world.query: an object of address parameters')
+  }
+  const worldObject = isObject(world) ? world : {}
   if (problems.length) throw new Error(`Scene problems:\n  ${problems.join('\n  ')}`)
   return {
     name, width, height, fps, duration, preroll, quality, timeOfDay, dayLength, weather, epochMs, blur,
-    world: raw.world ?? null, planet: raw.planet ?? null, seed: raw.seed ?? null, vehicle: raw.vehicle ?? null,
+    world: typeof world === 'string' ? world : null,
+    planet: raw.planet ?? worldObject.planet ?? null, seed: raw.seed ?? worldObject.seed ?? null, vehicle: raw.vehicle ?? worldObject.vehicle ?? null,
     random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at),
-    params: raw.params ?? {}, query: raw.query ?? {}, camera: raw.camera ?? null, bots: raw.bots ?? null,
+    params: { ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
+    camera: raw.camera ?? null, bots: raw.bots ?? null,
     frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps),
   }
 }
@@ -143,19 +164,42 @@ export function frameSteps(fps, blur) {
 /** Registry values for an accumulated capture: the game's own motion blur and temporal smoothing off. */
 export const ACCUMULATION_PARAMS = { 'post.motionBlur': 0, 'post.temporal': false, 'post.aaMode': 0, 'post.taauPreset': false }
 
-/** ffmpeg arguments: raw RGBA frames on stdin to ProRes 422 HQ, BT.709, limited range, tagged. */
-export function proresArgs({ width, height, fps, output }) {
+/**
+ * The encoders: a ProRes 422 HQ master in software (prores_ks) or on the Mac's media engine
+ * (prores_videotoolbox), or a draft in HEVC or H.264 on the media engine. Each takes 10-bit 4:2:2
+ * (ProRes) or 4:2:0 (drafts) converted from the frames' RGB by ffmpeg.
+ */
+export const ENCODERS = {
+  prores_ks: { ext: 'mov', pixFmt: 'yuv422p10le', args: ['-c:v', 'prores_ks', '-profile:v', '3', '-vendor', 'apl0'] },
+  prores_videotoolbox: { ext: 'mov', pixFmt: 'p210le', args: ['-c:v', 'prores_videotoolbox', '-profile:v', 'hq'] },
+  hevc_videotoolbox: { ext: 'mp4', pixFmt: 'p010le', args: ['-c:v', 'hevc_videotoolbox', '-profile:v', 'main10', '-b:v', '40M', '-tag:v', 'hvc1'] },
+  h264_videotoolbox: { ext: 'mp4', pixFmt: 'nv12', args: ['-c:v', 'h264_videotoolbox', '-b:v', '30M'] },
+}
+
+/** ffmpeg arguments: raw RGBA frames on stdin to `encoder`, BT.709 limited range, tagged. */
+export function encoderArgs({ width, height, fps, output, encoder = 'prores_ks' }) {
+  const e = ENCODERS[encoder]
+  if (!e) throw new Error(`Unknown encoder ${encoder}; one of ${Object.keys(ENCODERS).join(', ')}`)
   return [
     '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
     '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-framerate', String(fps), '-i', 'pipe:0',
     // The frames carry their own colour description, which this ffmpeg prefers to the options below:
     // setparams writes it, and the options write the same into the stream.
-    '-vf', 'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv422p10le,'
+    '-vf', `scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=${e.pixFmt},`
       + 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
-    '-c:v', 'prores_ks', '-profile:v', '3', '-vendor', 'apl0',
+    ...e.args,
     '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
     '-movflags', '+write_colr', output,
   ]
+}
+
+/** The ProRes master's arguments (encoderArgs with prores_ks). */
+export const proresArgs = (o) => encoderArgs({ ...o, encoder: 'prores_ks' })
+
+/** A scene made a draft: the long side DRAFT_LONG_SIDE in the scene's own orientation, no sub-frames. */
+export function draftOf(scene) {
+  const portrait = scene.height > scene.width
+  return { ...scene, width: portrait ? 1080 : 1920, height: portrait ? 1920 : 1080, blur: null }
 }
 
 /** Recorded frames whose pixels are hashed for the run's record: first, a few between, last. */

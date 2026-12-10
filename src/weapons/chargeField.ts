@@ -367,6 +367,10 @@ export class ChargeField {
     this.beyond = new T.Mesh(g, mat)
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 4)
     game.scene.add(this.mesh)
+    // A gameplay marker for filming (Game.hideInCapture, issue 535): the charge with its aiming
+    // ring. Every Thunder charge's glow is one mesh, so a capture leaves all of them out.
+    // Unit tests build gear on a bare object without it.
+    if (typeof game.hideInCapture === 'function') { game.hideInCapture(this.mesh); game.hideInCapture(this.beyond) }
     this.unwarm = warmGear(game, [], () => { this.warming = 2; this.sync() }, () => [this.mesh])
     // Unit tests build gear on a bare object with no systems.
     if (typeof game.add === 'function') { game.add(this, 'Thunder charge'); this.leave = () => game.remove(this, false) }

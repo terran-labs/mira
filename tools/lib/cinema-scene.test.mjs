@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { frameSteps, proresArgs, readScene, sceneAddress, softwareAdapter } from './cinema-scene.mjs'
+import { readFileSync } from 'node:fs'
+import { ENCODERS, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter } from './cinema-scene.mjs'
 
 // Bugs caught: sub-frames that do not add up to one frame, so a shot drifts off its timeline and
 // out of step with sound; a master without its BT.709 limited-range tags, which an editor reads
@@ -20,10 +21,12 @@ test('the sub-frames of a frame add up to exactly one frame', () => {
   }
 })
 
-test('the master is ProRes 422 HQ, tagged BT.709 limited range', () => {
-  const args = proresArgs({ width: 3840, height: 2160, fps: 60, output: '/tmp/x.mov' }).join(' ')
-  for (const want of ['-c:v prores_ks', '-profile:v 3', '-color_primaries bt709', '-color_trc bt709', '-colorspace bt709', '-color_range tv', '-movflags +write_colr', 'yuv422p10le', 'out_range=tv']) {
-    assert.ok(args.includes(want), want)
+test('every encoder tags its film BT.709 limited range', () => {
+  for (const encoder of Object.keys(ENCODERS)) {
+    const args = encoderArgs({ width: 3840, height: 2160, fps: 60, output: '/tmp/x', encoder }).join(' ')
+    for (const want of ['-color_primaries bt709', '-color_trc bt709', '-colorspace bt709', '-color_range tv', '-movflags +write_colr', 'out_range=tv', 'out_color_matrix=bt709']) {
+      assert.ok(args.includes(want), `${encoder}: ${want}`)
+    }
   }
 })
 
@@ -37,6 +40,18 @@ test('a scene opens in capture mode in a room of its own, and bad scenes are ref
   assert.ok(url.searchParams.get('room').length <= 32)
   assert.throws(() => readScene({ fps: 50 }), /fps/)
   assert.throws(() => readScene({ resolution: '3841x2160' }), /resolution/)
+  // Bigger than the GPU frame sum holds by default (src/core/captureFrame.ts).
+  assert.throws(() => readScene({ resolution: '4096x2304' }), /storage binding/)
+  assert.deepEqual([draftOf(scene).width, draftOf(scene).height, draftOf(scene).blur], [1080, 1920, null])
+})
+
+test('the scene files of tools/scenes/cinema are read as written, world.params applied', () => {
+  for (const file of ['rim-run', 'formation-pass']) {
+    const scene = readScene(JSON.parse(readFileSync(new URL(`../scenes/cinema/${file}.json`, import.meta.url), 'utf8')))
+    assert.equal(scene.params['sun.dayLength'], 0)
+    assert.equal(typeof scene.params['sun.timeOfDay'], 'number')
+    assert.ok(scene.camera && scene.bots && scene.planet)
+  }
 })
 
 test('a software adapter is refused', () => {
