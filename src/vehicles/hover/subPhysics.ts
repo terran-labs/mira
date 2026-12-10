@@ -187,7 +187,7 @@ export class HoverSubPhysics {
     if (throttle !== 0) {
       point.copy(position).addScaledVector(up, duct.y).addScaledVector(forward, -duct.z)
       const depth = waterSurface(terrain, point.x, point.z) - point.y
-      // The oval rear duct is 24 cm tall. Uncovering its opening unloads water thrust.
+      // Approximate the duct opening with the exhaust plume’s 24 cm vertical span.
       const driveWet = MathUtils.smoothstep(depth, -.12, .12)
       force.copy(forward).multiplyScalar(throttle * hover.thrust.value * mass * driveWet)
       total.add(force)
