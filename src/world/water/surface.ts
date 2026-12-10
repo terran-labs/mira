@@ -866,8 +866,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     return h.add(bedFrame.z)
   })(xz)
   // Fragment bed sample: 1 hardware-bilinear fetch on deep open water (depth > shallowGuard),
-  // reserving the exact 4-texel anti-diagonal triangle-split + slope for shorelines and shoals.
-  const shallowGuard = shoalDepth.max(shoreOffset.add(shoreWidth.mul(1.5)).add(6)).add(6)
+  // reserving the exact anti-diagonal triangle-split + slope for shorelines and shoals.
+  // Precompute shallowGuard once per render pass on CPU instead of per fragment.
+  const shallowGuard = uniform(12).setGroup(renderGroup).onRenderUpdate(
+    () => Math.max(shoalDepth.value, waterShoreFoamOffset.value + waterShoreFoamWidth.value * 1.5 + 6) + 6,
+  )
   const bed = Fn(() => {
     const xz = vec2(p.x, p.z).toVar()
     const coarse = bedAt(xz).toVar()
@@ -878,13 +881,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const bedBase = bedCell.floor().toVar(), bedFrac = bedCell.sub(bedBase).toVar()
       const invTexels = bedFrame.y.mul(2).toVar()
       const tex = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).mul(invTexels)).level(float(0)).r
-      const c00 = tex(0, 0).toVar(), c10 = tex(1, 0).toVar(), c01 = tex(0, 1).toVar(), c11 = tex(1, 1).toVar()
-      const tri1 = c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00)))
-      const tri2 = c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11)))
-      outH.assign(select(bedFrac.x.add(bedFrac.y).lessThanEqual(1), tri1, tri2).add(bedFrame.z))
-      // Bed slope (for shoreline foam distance) is only used on above-water faces.
+      const c10 = tex(1, 0).toVar(), c01 = tex(0, 1).toVar()
+      // Above-water faces need bed slope (all 4 corners); underwater underside skips slope and the 4th corner tap.
       If(faceDirection.greaterThan(0), () => {
+        const c00 = tex(0, 0).toVar(), c11 = tex(1, 1).toVar()
+        const tri1 = c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00)))
+        const tri2 = c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11)))
+        outH.assign(select(bedFrac.x.add(bedFrac.y).lessThanEqual(1), tri1, tri2).add(bedFrame.z))
         outS.assign(vec2(mix(c10.sub(c00), c11.sub(c01), bedFrac.y), mix(c01.sub(c00), c11.sub(c10), bedFrac.x)).length().mul(bedTexels.mul(bedFrame.x)))
+      }).Else(() => {
+        If(bedFrac.x.add(bedFrac.y).lessThanEqual(1), () => {
+          const c00 = tex(0, 0).toVar()
+          outH.assign(c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00))).add(bedFrame.z))
+        }).Else(() => {
+          const c11 = tex(1, 1).toVar()
+          outH.assign(c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11))).add(bedFrame.z))
+        })
       })
     })
     return vec2(outH, outS)
@@ -1031,10 +1043,17 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Rivers keep their own running texture: uBreaks is 0 on rivers so farBreak == 0 skips farNoise and bands.
   const farBreak = max(hermite(camAlt, BREAK_HEIGHT[0], 1 / (BREAK_HEIGHT[1] - BREAK_HEIGHT[0])), hermite(dist, BREAK_DISTANCE[0], 1 / (BREAK_DISTANCE[1] - BREAK_DISTANCE[0]))).mul(altBreakup.min(2)).mul(uBreaks).toVar()
   const macroT = seaNoiseTime.mul(0.06)
-  // Each band's own frame: the wind's, turned by the band's angle. (along its travel, across it).
+  // Each band's own frame: the wind's, turned by the band's angle, precomputed once per render pass on CPU.
   const bandDir = OCEAN_BANDS.map(([, turn]) => {
     const c = Math.cos(turn), sn = Math.sin(turn)
-    return vec2(seaWindDir.x.mul(c).sub(seaWindDir.y.mul(sn)), seaWindDir.x.mul(sn).add(seaWindDir.y.mul(c)))
+    const v = new THREE.Vector2(c, sn)
+    return uniform(v).setGroup(renderGroup).onRenderUpdate(() => {
+      const s = currentSeaDetailSnapshot()
+      const x = s.windCos * c - s.windSin * sn
+      const y = s.windCos * sn + s.windSin * c
+      if (v.x !== x || v.y !== y) v.set(x, y)
+      return v
+    })
   })
   const bandCoord = (b: number, shift: THREE.Node<'vec2'> | null = null) => {
     const d = bandDir[b], f = 1 / OCEAN_BANDS[b][0]
@@ -1042,15 +1061,27 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     return vec2(q.x.mul(d.x).add(q.y.mul(d.y)).mul(f * Math.sqrt(BAND_STRETCH)), q.y.mul(d.x).sub(q.x.mul(d.y)).mul(f / Math.sqrt(BAND_STRETCH)))
   }
   // Two slow noises and an offset twin of each, behind farBreak > 0.001 so the near sea and rivers skip them:
-  // (mid, mid twin, wide, wide twin). They push every wave's phase by its own weights, and they are
-  // the two wider bands of the far sea's shape: nothing else is sampled for either.
+  // (mid, mid twin, wide, wide twin). The offset twins (wMidB, wLoB) are only multiplied by w2/w3 or inside
+  // w1 > 0.001 (with w1 <= w2 <= w3), so guard each twin behind its band's resolution weight to skip 1-2
+  // 3D Simplex noise calls on distant horizon ocean pixels.
+  const bandW1 = float(0).toVar(), bandW2 = float(0).toVar(), bandW3 = float(0).toVar()
   const farNoise = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(farBreak.greaterThan(0.001), () => {
+      bandW1.assign(resolved(OCEAN_BANDS[0][0]))
+      bandW2.assign(resolved(OCEAN_BANDS[1][0]))
+      bandW3.assign(resolved(OCEAN_BANDS[2][0]))
       const m = bandCoord(1).toVar(), l = bandCoord(2).toVar()
       const mQ = vec3(m.x.add(seaSeedOffset.x).add(41.3), m.y.add(seaSeedOffset.y).add(19.7), macroT.mul(1.7)).toVar()
       const lQ = vec3(l.x.add(seaSeedOffset.x), l.y.add(seaSeedOffset.y), macroT).toVar()
-      out.assign(vec4(waterNoise3DFn(mQ), waterNoise3DFn(mQ.add(vec3(11.4, 37.9, 8.1))), waterNoise3DFn(lQ), waterNoise3DFn(lQ.add(vec3(29.1, 13.7, 5.3)))))
+      out.x.assign(waterNoise3DFn(mQ))
+      If(bandW2.greaterThan(0.001), () => {
+        out.y.assign(waterNoise3DFn(mQ.add(vec3(11.4, 37.9, 8.1))))
+      })
+      out.z.assign(waterNoise3DFn(lQ))
+      If(bandW3.greaterThan(0.001), () => {
+        out.w.assign(waterNoise3DFn(lQ.add(vec3(29.1, 13.7, 5.3))))
+      })
     })
     return out
   })().toVar()
@@ -1136,7 +1167,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             slopeZ.addAssign(a.mul(d.y).add(c.mul(d.x)))
             gone.addAssign(sl.mul(sl).mul(0.5).mul(float(1).sub(w.mul(w))))
           }
-          const w1 = resolved(OCEAN_BANDS[0][0]).toVar(), w2 = resolved(OCEAN_BANDS[1][0]).toVar(), w3 = resolved(OCEAN_BANDS[2][0]).toVar()
+          const w1 = bandW1, w2 = bandW2, w3 = bandW3
           put(1, wMid, wMidB, w2)
           put(2, wLo, wLoB, w3)
           // The finest band has its own two samples, and only where a pixel can show it.
