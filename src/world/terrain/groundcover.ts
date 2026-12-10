@@ -1403,6 +1403,19 @@ class Layer {
         if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius })
       }
     }
+    const spaceBases = data.spaceBases
+    if (spaceBases && spaceBases.length) {
+      for (let i = 0; i < spaceBases.length; i++) {
+        const sb = spaceBases[i]
+        const clearR = sb.plinthRadius + 4
+        const cr = treadRad + clearR
+        let dx = cx - sb.x
+        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+        let dz = cz - sb.z
+        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: sb.x, z: sb.z, r2: clearR * clearR })
+      }
+    }
 
     const nearPiers = this.nearPiers
     nearPiers.length = 0

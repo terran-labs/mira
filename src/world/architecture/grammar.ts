@@ -21,7 +21,16 @@ export const LEVIATHAN_ENVELOPE = {
   height: 3.1,
 } as const
 
-export type ArchMaterialRole = 'shell' | 'deck' | 'glass' | 'glow' | 'trim' | 'accent'
+export type ArchMaterialRole =
+  | 'shell'
+  | 'deck'
+  | 'glass'
+  | 'glow'
+  | 'trim'
+  | 'accent'
+  | 'foliage'
+  | 'soil'
+  | 'blossom'
 
 export type BaseArchetypeId =
   | 'mire-spire-atrium'
@@ -45,12 +54,16 @@ export interface ArchPalette {
   readonly glow: string
   readonly trim: string
   readonly accent: string
+  readonly foliage: string
+  readonly soil: string
+  readonly blossom: string
+  readonly mist: string
   readonly skyTop: string
   readonly skyHorizon: string
   readonly ground: string
 }
 
-export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'desert', ArchPalette>> = {
+export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'desert' | 'volcanic', ArchPalette>> = {
   mire: {
     id: 'mire',
     label: 'Mire Bioluminescent Sanctuary',
@@ -60,6 +73,10 @@ export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'des
     glow: '#2cf6d8',
     trim: '#1d2b34',
     accent: '#f7c45f',
+    foliage: '#28c98e',
+    soil: '#3c3128',
+    blossom: '#ff7ee6',
+    mist: '#62f8e4',
     skyTop: '#1c3b4d',
     skyHorizon: '#63b8b2',
     ground: '#243a36',
@@ -69,10 +86,14 @@ export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'des
     label: 'Utopian Solarpunk Outpost',
     shell: '#edf3f8',
     deck: '#cfd9e3',
-    glass: '#69d2ff',
+    glass: '#72d8ff',
     glow: '#35e8ff',
     trim: '#4f6478',
     accent: '#ff8a4c',
+    foliage: '#36bd6e',
+    soil: '#5b4432',
+    blossom: '#ffd15c',
+    mist: '#94ecff',
     skyTop: '#2f72b8',
     skyHorizon: '#bfe6ff',
     ground: '#7e9b85',
@@ -82,10 +103,14 @@ export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'des
     label: 'Alpine Skydeck Sanctuary',
     shell: '#f1f5fa',
     deck: '#c6d2e0',
-    glass: '#7ec8ff',
+    glass: '#82ceff',
     glow: '#48f0ff',
     trim: '#46586e',
     accent: '#ff9e42',
+    foliage: '#2eb87e',
+    soil: '#524034',
+    blossom: '#ff87b8',
+    mist: '#a8e8ff',
     skyTop: '#265c9c',
     skyHorizon: '#cde7ff',
     ground: '#8da3b4',
@@ -95,14 +120,49 @@ export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'des
     label: 'Sunlit Pavilion Outpost',
     shell: '#f3e9dc',
     deck: '#d2c8bc',
-    glass: '#5fd4e8',
+    glass: '#62d6e8',
     glow: '#3de6d4',
     trim: '#605853',
     accent: '#f2783d',
+    foliage: '#44b86a',
+    soil: '#6d4b34',
+    blossom: '#ffb84d',
+    mist: '#9df0e8',
     skyTop: '#316ea8',
     skyHorizon: '#f4d9b5',
     ground: '#b9936c',
   },
+  volcanic: {
+    id: 'volcanic',
+    label: 'Obsidian Horizon Station',
+    shell: '#dce3eb',
+    deck: '#aebbc9',
+    glass: '#76d4ff',
+    glow: '#44f2ff',
+    trim: '#3a4654',
+    accent: '#ff7a3c',
+    foliage: '#34c978',
+    soil: '#4a3b34',
+    blossom: '#ff9a52',
+    mist: '#8ce8ff',
+    skyTop: '#1a2233',
+    skyHorizon: '#c26b4a',
+    ground: '#3a3230',
+  },
+}
+
+/** Pick an architectural palette harmonised with a Mira biome look index (0..9). */
+export function paletteForLook(look: number): ArchPalette {
+  switch (Math.round(look)) {
+    case 8: return ARCH_PALETTES.mire
+    case 2:
+    case 4: return ARCH_PALETTES.alpine
+    case 3: return ARCH_PALETTES.utopian
+    case 1:
+    case 6:
+    case 9: return ARCH_PALETTES.desert
+    default: return ARCH_PALETTES.volcanic
+  }
 }
 
 /** Deterministic Mulberry32 PRNG matching the game's seeded procedural generators. */
@@ -124,7 +184,20 @@ export function rangeInt(next: () => number, min: number, max: number): number {
   return Math.floor(min + (max - min + 1) * next())
 }
 
-/** Elevated or ground-level polygonal/circular drivable deck with glowing trim and optional support columns. */
+/** Ground plinth foundation skirt that tapers below local y = 0 so stations never float on slopes. */
+export interface PlinthSkirtSpec {
+  readonly kind: 'plinth'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  readonly topRadius: number
+  readonly bottomRadius: number
+  readonly depth: number
+  readonly sides: number
+  readonly yaw?: number
+}
+
+/** Elevated or ground-level polygonal/circular drivable deck with glowing trim, optional columns, and guard rails. */
 export interface DeckSpec {
   readonly kind: 'deck'
   readonly x: number
@@ -138,6 +211,11 @@ export interface DeckSpec {
   readonly yaw?: number
   readonly columns?: number
   readonly glowRim?: boolean
+  /** Add futuristic stanchion + glowing top rail along exposed elevated deck perimeters. */
+  readonly guardRails?: boolean
+  readonly railHeight?: number
+  /** Angles (radians) along the deck perimeter left open where ramps/skybridges connect. */
+  readonly railOpenings?: readonly { readonly angle: number; readonly halfArc: number }[]
 }
 
 /** Drivable ribbon ramp (straight, curved arc, or full multi-turn spiral) with automatic slope enforcement. */
@@ -150,6 +228,11 @@ export interface RampSpec {
   readonly curbHeight?: number
   readonly supportEvery?: number
   readonly glowRails?: boolean
+  /** Sleek futuristic stanchion + handrail guard rails along both ramp sides. */
+  readonly guardRails?: boolean
+  readonly railHeight?: number
+  /** Keep the final lip open (e.g. jump kickers) instead of closing off with rails. */
+  readonly openTip?: boolean
 }
 
 /** Elevated drivable overpass bridge or circular loop with guaranteed clearance underneath. */
@@ -161,6 +244,22 @@ export interface OverpassSpec {
   readonly thickness: number
   readonly underClearance: number
   readonly pylons?: number
+  readonly glowRails?: boolean
+  readonly guardRails?: boolean
+  readonly railHeight?: number
+}
+
+/** Elevated railed skybridge connecting a main hub structure to a satellite dome, pad, or deck. */
+export interface SkybridgeSpec {
+  readonly kind: 'skybridge'
+  readonly from: readonly [number, number, number]
+  readonly to: readonly [number, number, number]
+  /** Drivable half-width (m), strictly >= LEVIATHAN_MIN_HALF_WIDTH. */
+  readonly halfWidth: number
+  readonly thickness: number
+  readonly pylons?: number
+  readonly guardRails?: boolean
+  readonly railHeight?: number
   readonly glowRails?: boolean
 }
 
@@ -184,19 +283,39 @@ export interface RoomSpec {
   readonly interiorBalconies?: boolean
 }
 
-/** Triangulated utopian geodesic observatory dome with open ground portals. */
+/** Living greenhouse ecosystem housed inside a sealed Buckminster Fuller geodesic showcase dome. */
+export interface BiosphereSpec {
+  readonly seed: number
+  /** Number of tiered circular garden terrace levels inside the dome. */
+  readonly terraces: number
+  /** Number of lush arching procedural fern clusters. */
+  readonly ferns: number
+  /** Number of sculptural Fibonacci agave / succulent rosettes. */
+  readonly succulents: number
+  /** Number of glowing alien botanical blossom / spore clusters. */
+  readonly blossoms: number
+  /** Number of animated fluttering glowing butterflies orbiting inside the sunlit dome. */
+  readonly butterflies: number
+  /** Optional custom swirling interior atmosphere mist colour hex. */
+  readonly mistColor?: string
+}
+
+/** Triangulated Buckminster Fuller icosahedral geodesic dome (open drive-through OR sealed living Biosphere). */
 export interface DomeSpec {
   readonly kind: 'dome'
   readonly x: number
   readonly y: number
   readonly z: number
   readonly radius: number
-  readonly subdivisions: 1 | 2
-  /** Optional drive-through ground portal height & half-width cut out along 2 or 4 axes. */
+  /** Geodesic icosahedral frequency (1, 2, or 3). Higher gives finer Buckminster triangles. */
+  readonly subdivisions: 1 | 2 | 3
+  /** Optional drive-through ground portal height & half-width cut out along 2 or 4 axes (omitted for sealed Biosphere domes). */
   readonly portalHalfWidth?: number
   readonly portalHeight?: number
   readonly portalAxes?: 2 | 4
   readonly haloRing?: boolean
+  /** When present, turns the dome into a sealed showcase Biosphere Greenhouse with interior flora, mist & butterflies. */
+  readonly biosphere?: BiosphereSpec
 }
 
 /** Playful sky-reaching glowing beacon spire with tapered ribs and floating luminous rings. */
@@ -229,9 +348,11 @@ export interface SweepingArchSpec {
 }
 
 export type ArchPrimitive =
+  | PlinthSkirtSpec
   | DeckSpec
   | RampSpec
   | OverpassSpec
+  | SkybridgeSpec
   | RoomSpec
   | DomeSpec
   | SpireSpec
@@ -244,6 +365,8 @@ export interface SpaceBasePlan {
   readonly seed: number
   readonly palette: ArchPalette
   readonly primitives: readonly ArchPrimitive[]
+  /** Approximate outer footprint radius (m) used for world placement clearance and plinth grading. */
+  readonly footprintRadius: number
   /** Recommended placement for a scale-reference Omega Leviathan silhouette beside the main entrance. */
   readonly scaleVehiclePose: { readonly x: number; readonly y: number; readonly z: number; readonly yaw: number }
 }
@@ -255,8 +378,8 @@ export interface ClearanceIssue {
 }
 
 /**
- * Audit every drivable surface, portal, ceiling, and ramp slope in a generated `SpaceBasePlan`
- * against Omega Leviathan clearance invariants. Returns an empty array when valid.
+ * Audit every drivable surface, portal, ceiling, skybridge, biosphere dome, and ramp slope in a
+ * generated `SpaceBasePlan` against Omega Leviathan clearance invariants. Returns an empty array when valid.
  */
 export function auditStructureClearance(plan: SpaceBasePlan): ClearanceIssue[] {
   const issues: ClearanceIssue[] = []
@@ -286,6 +409,18 @@ export function auditStructureClearance(plan: SpaceBasePlan): ClearanceIssue[] {
       if (prim.underClearance < LEVIATHAN_MIN_CEILING) {
         issues.push({ primitiveIndex: idx, kind: 'overpass', message: `overpass underClearance ${prim.underClearance.toFixed(2)} < ${LEVIATHAN_MIN_CEILING}` })
       }
+    } else if (prim.kind === 'skybridge') {
+      if (prim.halfWidth < LEVIATHAN_MIN_HALF_WIDTH) {
+        issues.push({ primitiveIndex: idx, kind: 'skybridge', message: `skybridge halfWidth ${prim.halfWidth.toFixed(2)} < ${LEVIATHAN_MIN_HALF_WIDTH}` })
+      }
+      const horiz = Math.hypot(prim.to[0] - prim.from[0], prim.to[2] - prim.from[2])
+      const dy = Math.abs(prim.to[1] - prim.from[1])
+      if (horiz < 1e-4) {
+        issues.push({ primitiveIndex: idx, kind: 'skybridge', message: 'skybridge has zero horizontal span' })
+      } else if (dy / horiz > MAX_DRIVABLE_RAMP_TAN + 0.01) {
+        const deg = (Math.atan2(dy, horiz) * 180) / Math.PI
+        issues.push({ primitiveIndex: idx, kind: 'skybridge', message: `skybridge slope ${deg.toFixed(1)} deg exceeds ${MAX_DRIVABLE_RAMP_SLOPE_DEG} deg` })
+      }
     } else if (prim.kind === 'room') {
       if (prim.halfWidth < LEVIATHAN_MIN_HALF_WIDTH) {
         issues.push({ primitiveIndex: idx, kind: 'room', message: `room halfWidth ${prim.halfWidth.toFixed(2)} < ${LEVIATHAN_MIN_HALF_WIDTH}` })
@@ -306,12 +441,17 @@ export function auditStructureClearance(plan: SpaceBasePlan): ClearanceIssue[] {
       if (prim.height < LEVIATHAN_MIN_CEILING) {
         issues.push({ primitiveIndex: idx, kind: 'arch', message: `arch height ${prim.height.toFixed(2)} < ${LEVIATHAN_MIN_CEILING}` })
       }
-    } else if (prim.kind === 'dome' && prim.portalHalfWidth !== undefined && prim.portalHeight !== undefined) {
-      if (prim.portalHalfWidth < LEVIATHAN_MIN_HALF_WIDTH) {
-        issues.push({ primitiveIndex: idx, kind: 'dome', message: `dome portalHalfWidth ${prim.portalHalfWidth.toFixed(2)} < ${LEVIATHAN_MIN_HALF_WIDTH}` })
+    } else if (prim.kind === 'dome') {
+      if (prim.biosphere && (prim.portalHalfWidth || prim.portalHeight)) {
+        issues.push({ primitiveIndex: idx, kind: 'dome', message: 'biosphere showcase dome must stay sealed (no portal cutouts)' })
       }
-      if (prim.portalHeight < LEVIATHAN_MIN_CEILING) {
-        issues.push({ primitiveIndex: idx, kind: 'dome', message: `dome portalHeight ${prim.portalHeight.toFixed(2)} < ${LEVIATHAN_MIN_CEILING}` })
+      if (prim.portalHalfWidth !== undefined && prim.portalHeight !== undefined) {
+        if (prim.portalHalfWidth < LEVIATHAN_MIN_HALF_WIDTH) {
+          issues.push({ primitiveIndex: idx, kind: 'dome', message: `dome portalHalfWidth ${prim.portalHalfWidth.toFixed(2)} < ${LEVIATHAN_MIN_HALF_WIDTH}` })
+        }
+        if (prim.portalHeight < LEVIATHAN_MIN_CEILING) {
+          issues.push({ primitiveIndex: idx, kind: 'dome', message: `dome portalHeight ${prim.portalHeight.toFixed(2)} < ${LEVIATHAN_MIN_CEILING}` })
+        }
       }
     } else if (prim.kind === 'deck') {
       const radialWidth = prim.innerRadius ? prim.radius - prim.innerRadius : prim.radius
