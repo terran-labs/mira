@@ -75,7 +75,7 @@ const _impulse = { x: 0, y: 0, z: 0 }
  * How far a point is from a vehicle's chassis, metres: its nearest solid collider at its
  * current orientation. Negative inside one. Infinity for a body with no solid collider.
  */
-export function chassisGap(body: RigidBody, point: { x: number; y: number; z: number }): number {
+export function chassisGap(body: RigidBody, point: { x: number; y: number; z: number }, closest?: { x: number; y: number; z: number }): number {
   let gap = Infinity
   const numColliders = body.numColliders()
   for (let i = 0; i < numColliders; i++) {
@@ -89,7 +89,14 @@ export function chassisGap(body: RigidBody, point: { x: number; y: number; z: nu
     if (!hit.isInside && gap > 0 && sepSq >= gap * gap) continue
     const separation = Math.sqrt(sepSq)
     const signed = hit.isInside ? -separation : separation
-    if (signed < gap) gap = signed
+    if (signed < gap) {
+      gap = signed
+      if (closest) {
+        closest.x = hp.x
+        closest.y = hp.y
+        closest.z = hp.z
+      }
+    }
   }
   return gap
 }
