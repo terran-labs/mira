@@ -5,8 +5,8 @@ its length, a camera path and a bot timeline. The capture tool (`tools/cinema.mj
 two parts to the game, in the same step so they share a start time:
 
 ```js
-window.mira.bots.choreo.play(scene.bots)   // src/bots/choreo.ts
-window.mira.camera.playPath(scene.camera)  // src/core/CameraPath.ts
+await window.mira.bots.choreo.play(scene.bots)   // src/bots/choreo.ts, loaded on first play
+await window.mira.camera.playPath(scene.camera)  // src/core/CameraPath.ts, loaded on first play
 ```
 
 Both run on simulation time (`Game.time`), never wall time, so a shot rendered at one frame a
@@ -122,7 +122,7 @@ Shots cut in hard at `at` seconds. Key times `t` are seconds from the start of t
 - `safety`: `true` (default), `false`, or per surface. Ground safety keeps the lens `clearance`
   above the ground (`camera.pathClearance`, 0.6 m, when not given). Turn `liquid` off to film
   under water or to crane up through the surface.
-- `playPath(path, { at })` takes the start's simulation time (default now) and returns
+- `playPath(path, { at })` takes the start's simulation time (default now) and returns a promise of
   `{ duration, shots }`. `camera.pathActive` and `camera.pathTime` report on it.
 
 ## Bot timeline (`bots`)
@@ -167,7 +167,7 @@ Shots cut in hard at `at` seconds. Key times `t` are seconds from the start of t
 
 When the timeline ends, every bot it directed goes back to its own mind. A directed bot is not
 hopped back to a pad for being slow or far from home; a broken state (below the world, a
-non-finite pose) is still recovered. `play` returns `{ end, cues, bots }`; `stop()` ends the
+non-finite pose) is still recovered. `play` returns a promise of `{ end, cues, bots }`; `stop()` ends the
 timeline early; `choreo.active` and `choreo.time` report on it.
 
 Every place in a timeline, landmarks included, is resolved when `play` is called: a world

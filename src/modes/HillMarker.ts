@@ -92,7 +92,7 @@ export class HillMarker implements System {
     registerAcrossWater(this.posts, 'above')
     game.scene.add(this.group, this.posts)
     // Left out of filmed shots (Game.hideInCapture, issue 535).
-    if (typeof game.hideInCapture === 'function') { game.hideInCapture(this.group); game.hideInCapture(this.posts) }
+    if (typeof game.hideInCapture === 'function') this.unhide.push(game.hideInCapture(this.group), game.hideInCapture(this.posts))
   }
 
   setZone(zone: HillZone | null): void {
@@ -174,7 +174,10 @@ export class HillMarker implements System {
     }
   }
 
+  /** Unregisters from Game.hideInCapture, called in dispose. */
+  private readonly unhide: (() => void)[] = []
   dispose(): void {
+    for (const off of this.unhide.splice(0)) off()
     unregisterAcrossWater(this.group)
     unregisterAcrossWater(this.posts)
     this.game.scene.remove(this.group, this.posts)

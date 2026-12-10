@@ -774,11 +774,22 @@ async function main(): Promise<void> {
   // One notion of capturing: the bots' capture mode (bots.choreo.play with `bots`, tools/scenes/
   // cinema) ends whenever the game's does, for any reason.
   game.onCaptureEnded = () => bots.choreo.release()
+  const othersReason = () => { const n = othersInRoom(); return n ? `${n === 1 ? 'someone else is' : `${n} others are`} in this room` : null }
+  // Before the room's welcome its player list is empty, not known: starting then could film in a
+  // shared room. So a capture starts only once the room has answered, or with the browser off line.
+  const startReason = (): string | null => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null
+    if (!sessionNetwork) return 'this page has not joined a world yet'
+    if (!sessionNetwork.connected) return 'the room has not answered yet; try again once connected'
+    return othersReason()
+  }
   const capture = {
-    begin: (options?: { epochMs?: number; seed?: string | number }) => game.beginCapture({
-      ...options,
-      guard: () => { const n = othersInRoom(); return n ? `${n === 1 ? 'someone else is' : `${n} others are`} in this room` : null },
-    }),
+    begin: async (options?: { epochMs?: number; seed?: string | number }) => {
+      const refused = startReason()
+      if (refused) throw new Error(`Capture refused: ${refused}`)
+      // While it runs, only someone else arriving ends it: a dropped connection does not.
+      return game.beginCapture({ ...options, guard: othersReason })
+    },
     step: (dtMs: number, options?: Parameters<Game['stepFrame']>[1]) => game.stepFrame(dtMs, options),
     frame: (format?: 'rgba' | 'rgb') => game.captureFrame(format),
     end: () => game.endCapture(),

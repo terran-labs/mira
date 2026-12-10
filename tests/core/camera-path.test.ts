@@ -85,12 +85,12 @@ describe('camera path in the chase camera', () => {
     return { game, camera, chase: new ChaseCamera(game, hills) }
   }
 
-  it('takes its pose from simulation time, however long each frame took', () => {
+  it('takes its pose from simulation time, however long each frame took', async () => {
     const frames = [0.5, 1.25, 3, 4.75, 7.5, 9.9]
-    const poses = (frameDt: number) => {
+    const poses = async (frameDt: number) => {
       const { game, camera, chase } = rig()
       game.time = 10
-      chase.playPath(lowPath)
+      await chase.playPath(lowPath)
       return frames.map((t) => {
         // Simulation has advanced t seconds past the start; the frame's own dt is whatever the
         // renderer took (a 60 fps player, or a capture at one frame a second).
@@ -99,7 +99,7 @@ describe('camera path in the chase camera', () => {
         return [camera.position.clone(), camera.quaternion.clone(), camera.fov] as const
       })
     }
-    const realtime = poses(1 / 60), slow = poses(1)
+    const realtime = await poses(1 / 60), slow = await poses(1)
     realtime.forEach(([p, q, fov], i) => {
       expect(p.distanceTo(slow[i][0]), `position at ${frames[i]} s`).toBeLessThan(1e-9)
       const o = slow[i][1]
@@ -108,9 +108,9 @@ describe('camera path in the chase camera', () => {
     })
   })
 
-  it('hands back to the chase camera after a path that ends with release', () => {
+  it('hands back to the chase camera after a path that ends with release', async () => {
     const { game, chase } = rig()
-    chase.playPath({ ...lowPath, end: 'release' })
+    await chase.playPath({ ...lowPath, end: 'release' })
     game.time = 5; chase.update(1 / 60, 1)
     expect(chase.pathActive).toBe(true)
     game.time = 11; chase.update(1 / 60, 1)

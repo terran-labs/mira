@@ -20,7 +20,7 @@
  * places bots; it places the player's own vehicle only when the timeline says `"player": true`,
  * which a capture scene does on purpose.
  */
-import { defineParam } from '../../shared/params'
+import { choreoCatchUp, choreoReach, choreoSpacing } from './choreoParams'
 import type { InputState } from '../core/Input'
 import { forwardOf, headingOf, resolvePoint, type LandmarkTerrain, type PointSpec, type Vec3 } from '../core/CameraPath'
 import type { Vehicle } from '../vehicles/Vehicle'
@@ -28,13 +28,8 @@ import type { BotBrain, BrainDirective } from './BotBrain'
 import type { DriveGoal, Pilot } from './pilot/types'
 import { Vector3 } from 'three/webgpu'
 
-const number = (id: string, label: string, value: number, min: number, max: number, step = 0.1) => defineParam({ id: `bots.choreo.${id}`, label, group: 'Bots', scope: 'client', default: value, min, max, step })
-/** Metres between formation slots when a cue gives no spacing. */
-export const choreoSpacing = number('spacing', 'Choreography formation spacing (m)', 10, 2, 60, 0.5)
-/** How hard a formation member closes on its slot along the leader's path, m/s per metre. */
-export const choreoCatchUp = number('catchUp', 'Choreography formation catch-up (1/s)', 0.5, 0, 3, 0.05)
-/** Metres from a waypoint at which a bot moves on to the next. */
-export const choreoReach = number('reach', 'Choreography waypoint reach (m)', 7, 1, 40, 0.5)
+// The parameters load with every page (choreoParams.ts); this module loads with the first timeline.
+export { choreoCatchUp, choreoReach, choreoSpacing } from './choreoParams'
 
 export type ChoreoActor = number | 'player'
 export type ChoreoTarget = 'player' | number

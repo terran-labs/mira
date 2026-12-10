@@ -27,8 +27,8 @@ import { difficultyScale, PER_PERSON, skill } from './skills'
 import { wrapDistance } from '../../shared/wrap'
 import { BOT_TRAITS, cleanBotKind, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
 import type { Personality } from './mind/personality'
-import { BotChoreographer } from './choreo'
-import { pathBotSource, setPathBotSource } from '../core/CameraPath'
+import { ChoreoHandle } from './choreoHandle'
+import { pathBotSource, setPathBotSource } from '../core/cameraPathShared'
 
 /** The arrival effect (src/vehicles/effects/Materialize.ts), as far as bots use it. */
 export interface BotArrivalEffect {
@@ -109,6 +109,9 @@ export class BotManager implements System {
       this.choreo.stop()
       this.endCapture(true)
     }
+    // The game's own capture (Game.beginCapture) ends now too, not at the tool's next frame: a
+    // stalled tool would otherwise leave this player frozen in front of whoever just arrived.
+    if (this.playerCount > 1 && this.game.capturing) this.game.endCapture('another player joined the room')
   }
   get roomBotCap(): number {
     return Math.max(0, MAX_WORLD_VEHICLES - this.playerCount)
@@ -175,8 +178,8 @@ export class BotManager implements System {
   }
   /** Let go of a vehicle an arrival cloud is holding, so a scripted placement is not undone by the hold. */
   cancelArrival(vehicle: Vehicle): void { this.effect?.cancel(vehicle) }
-  /** Scripted cues for filmed shots: `bots.choreo.play(timeline)` (src/bots/choreo.ts). */
-  readonly choreo: BotChoreographer
+  /** Scripted cues for filmed shots: `await bots.choreo.play(timeline)` (src/bots/choreo.ts, loaded on first play). */
+  readonly choreo: ChoreoHandle
   /** What the host asked for, within the world vehicle cap and quality budget: never exceeded. */
   get requested(): number {
     if (this.capture) return Math.min(this.roomBotCap, this.capture.count)
@@ -202,7 +205,7 @@ export class BotManager implements System {
   private readonly places = () => this.sights ??= pointsOfInterest(this.terrain)
   constructor(readonly game: Game, readonly terrain: BotTerrain, private player: Vehicle) {
     this.targets = [player]
-    this.choreo = new BotChoreographer(this)
+    this.choreo = new ChoreoHandle(this)
     // Camera paths (src/core/CameraPath.ts) follow bots by index without main.ts wiring.
     setPathBotSource(this.botSubjects)
     this.syncAllVehicles()

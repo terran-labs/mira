@@ -370,7 +370,7 @@ export class ChargeField {
     // A gameplay marker for filming (Game.hideInCapture, issue 535): the charge with its aiming
     // ring. Every Thunder charge's glow is one mesh, so a capture leaves all of them out.
     // Unit tests build gear on a bare object without it.
-    if (typeof game.hideInCapture === 'function') { game.hideInCapture(this.mesh); game.hideInCapture(this.beyond) }
+    if (typeof game.hideInCapture === 'function') this.unhide.push(game.hideInCapture(this.mesh), game.hideInCapture(this.beyond))
     this.unwarm = warmGear(game, [], () => { this.warming = 2; this.sync() }, () => [this.mesh])
     // Unit tests build gear on a bare object with no systems.
     if (typeof game.add === 'function') { game.add(this, 'Thunder charge'); this.leave = () => game.remove(this, false) }
@@ -448,7 +448,10 @@ export class ChargeField {
 
   private disposed = false
   /** Safe to call twice: the game disposes its systems, and so does the last gear to let go of the field. */
+  /** Unregisters from Game.hideInCapture, called in dispose: the field is rebuilt as Thunder users come and go. */
+  private readonly unhide: (() => void)[] = []
   dispose(): void {
+    for (const off of this.unhide.splice(0)) off()
     if (this.disposed) return
     this.disposed = true
     this.leave()

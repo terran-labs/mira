@@ -526,8 +526,10 @@ export class Game {
    * shader or pipeline is rebuilt on the way back. Safe before `start` and when already paused.
    */
   pause(): void {
-    // A capture owns the loop (beginCapture): it steps frames itself, visible or not.
-    if (this.paused || this.captureLoop) return
+    // A capture ends first, without restarting the loop, then the game pauses as in play: whichever
+    // of the lifecycle and the capture's own listener hears the page go hidden first.
+    if (this.captureLoop) this.endCapture('the page was hidden', false)
+    if (this.paused) return
     longFrames.pause()
     this.paused = true
     if (!this.started) return
@@ -733,7 +735,7 @@ export class Game {
     if (this.captureLoop || capturing()) throw new Error('A capture is already running')
     const animation = this.animation()
     animation.stop()
-    const onHidden = () => { if (document.hidden) this.endCapture('the page was hidden') }
+    const onHidden = () => { if (document.hidden) this.pause() }
     const onLeave = () => this.endCapture('the page was closed')
     document.addEventListener('visibilitychange', onHidden)
     addEventListener('pagehide', onLeave)
@@ -869,7 +871,7 @@ export class Game {
    * and called by the capture itself on every way out (see beginCapture). `reason` is kept in
    * captureEnded for whoever asks next.
    */
-  endCapture(reason = 'ended'): void {
+  endCapture(reason = 'ended', restart = true): void {
     const loop = this.captureLoop
     if (!loop) return
     this.captureLoop = null
@@ -882,7 +884,8 @@ export class Game {
     animation.setContext(self)
     this.last = performance.now()
     this.accumulator = 0
-    if (!this.paused) animation.start()
+    // Not restarted when pause() ends it: the pause stops the loop and resume() starts it, from now.
+    if (restart && !this.paused) animation.start()
     try { this.onCaptureEnded?.(reason) } catch (error) { console.error('Ending capture', error) }
   }
 

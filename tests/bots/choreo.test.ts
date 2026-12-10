@@ -76,20 +76,20 @@ function timeline(pad: { position: Vector3; heading: number }): ChoreoTimeline {
 const finite = (v: { x: number; y: number; z: number }) => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)
 
 describe('bot choreography', () => {
-  it('films with exactly the bots asked for, never non-finite, and hands them back at the end', () => {
+  it('films with exactly the bots asked for, never non-finite, and hands them back at the end', async () => {
     const { game, manager, step, pad } = scene()
     try {
       // Networking says another client simulates the bots: a capture with no room host.
       manager.remote = true
       expect(manager.vehicles.length).toBe(0)
       const keepBefore = params.get('bots.keepCount')?.value
-      const started = manager.choreo.play(timeline(pad))
+      const started = await manager.choreo.play(timeline(pad))
       expect(manager.remote, 'capture simulates the bots here').toBe(false)
       expect(started.bots, 'every bot present at frame 0, unpaced').toBe(4)
       expect(manager.vehicles.map(v => v.kind)).toEqual(['buggy', 'buggy', 'jet', 'jet'])
       // A world without the landmark a place names fails in play, before anything moves: the
       // timeline already playing carries on untouched.
-      expect(() => manager.choreo.play({ cues: [{ t: 0, bot: 0, place: { at: { landmark: 'road', road: 'no-such-road' } } }] })).toThrow(TypeError)
+      await expect(manager.choreo.play({ cues: [{ t: 0, bot: 0, place: { at: { landmark: 'road', road: 'no-such-road' } } }] })).rejects.toThrow(TypeError)
       expect(manager.choreo.active).toBe(true)
       for (let i = 0; i < Math.ceil(4.3 / FIXED_DT); i++) {
         step()
@@ -111,26 +111,26 @@ describe('bot choreography', () => {
     } finally { game.remove(manager) }
   }, 120_000)
 
-  it('plays the same timeline the same way twice', () => {
-    const run = () => {
+  it('plays the same timeline the same way twice', async () => {
+    const run = async () => {
       const { game, manager, step, pad } = scene()
       try {
-        manager.choreo.play(timeline(pad))
+        await manager.choreo.play(timeline(pad))
         for (let i = 0; i < Math.ceil(2 / FIXED_DT); i++) step()
         return manager.vehicles.map(v => { const p = v.body.translation(); return [p.x, p.y, p.z] })
       } finally { game.remove(manager) }
     }
-    expect(run()).toEqual(run())
+    expect(await run()).toEqual(await run())
   }, 120_000)
 
-  it('refuses a shared room, ends when someone joins, and gives back the line-up it changed', () => {
+  it('refuses a shared room, ends when someone joins, and gives back the line-up it changed', async () => {
     const { game, manager, pad } = scene()
     try {
       manager.setPlayerCount(2)
-      expect(() => manager.choreo.play(timeline(pad))).toThrow(/alone in its room/)
+      await expect(manager.choreo.play(timeline(pad))).rejects.toThrow(/alone in its room/)
       expect(manager.capturing).toBe(false)
       manager.setPlayerCount(1)
-      manager.choreo.play(timeline(pad))
+      await manager.choreo.play(timeline(pad))
       expect(manager.vehicles.map(v => v.kind)).toEqual(['buggy', 'buggy', 'jet', 'jet'])
       // Someone joins: capture ends and the room's own count and line-up return.
       manager.setPlayerCount(2)

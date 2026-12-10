@@ -227,11 +227,11 @@ async function beginShot({ scene, steps }) {
   // before its start is at its first key) and no cue has fired. So the preroll draws from where the
   // shot opens, and the terrain, ground cover and shaders there are built before frame 0.
   const hooks = [], at = s.game.time + scene.prerollFrames * frameMs / 1000
-  if (scene.camera && typeof s.camera?.playPath === 'function') { s.camera.playPath(scene.camera, { at }); hooks.push('camera.playPath') }
+  if (scene.camera && typeof s.camera?.playPath === 'function') { await s.camera.playPath(scene.camera, { at }); hooks.push('camera.playPath') }
   // The timeline one physics step earlier: a cue fires in the first step at or after its time, so its
   // t 0 places are in the world when frame 0 is drawn (without this the camera of frame 0 aimed at
   // bots not yet placed). Every cue is 20 ms early, which no shot can show.
-  if (scene.bots && typeof s.bots?.choreo?.play === 'function') { s.bots.choreo.play(scene.bots, { at: at - 0.02 }); hooks.push('bots.choreo.play') }
+  if (scene.bots && typeof s.bots?.choreo?.play === 'function') { await s.bots.choreo.play(scene.bots, { at: at - 0.02 }); hooks.push('bots.choreo.play') }
   // A fixed number of preroll steps, so every run steps alike; after each, the wall clock waits (no
   // stepping) for terrain the camera asked for and shaders being built, so neither arrives mid-shot.
   const wall = window.__cinemaWall

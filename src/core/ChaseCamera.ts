@@ -6,7 +6,7 @@ import type { Vehicle } from '../vehicles/Vehicle'
 import type { Game, System } from './Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from './physics'
 import { CameraDirector } from './CameraDirector'
-import { CameraPathPlayer, parseCameraPath, type CameraPathSpec, type CameraPose } from './CameraPath'
+import type { CameraPathPlayer, CameraPathSpec, CameraPose } from './CameraPath'
 import { FIXED_DT } from './physics'
 import { curveOffset, curveRadius, curveParam } from '../world/curve'
 import { rigidCurve } from '../../shared/previewParams'
@@ -834,7 +834,9 @@ export class ChaseCamera implements System {
    * `at` is the simulation time of the path's start: by default the time now, the same start
    * `bots.choreo.play` takes when both are called together.
    */
-  playPath(spec: CameraPathSpec, options: { at?: number } = {}): { duration: number; shots: number } {
+  async playPath(spec: CameraPathSpec, options: { at?: number } = {}): Promise<{ duration: number; shots: number }> {
+    // The parser and player load with the first path (CameraPath.ts), not with every page.
+    const { CameraPathPlayer, parseCameraPath } = await import('./CameraPath')
     const parsed = parseCameraPath(spec, this.terrain)
     const at = options.at ?? this.game.time ?? 0
     if (!Number.isFinite(at)) throw new TypeError('playPath: options.at must be a finite simulation time')

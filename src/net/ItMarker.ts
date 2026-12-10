@@ -205,7 +205,7 @@ export class ItMarker implements System {
     registerAcrossWater(this.mesh, 'origin')
     game.scene.add(this.mesh)
     // Left out of filmed shots (Game.hideInCapture, issue 535).
-    if (typeof game.hideInCapture === 'function') game.hideInCapture(this.mesh)
+    if (typeof game.hideInCapture === 'function') this.unhide.push(game.hideInCapture(this.mesh))
   }
 
   update(dt: number): void {
@@ -248,7 +248,10 @@ export class ItMarker implements System {
     this.dim.value = hotExposureDim(this.game.renderer.toneMappingExposure)
   }
 
+  /** Unregisters from Game.hideInCapture, called in dispose. */
+  private readonly unhide: (() => void)[] = []
   dispose(): void {
+    for (const off of this.unhide.splice(0)) off()
     unregisterAcrossWater(this.mesh)
     this.game.scene.remove(this.mesh)
     this.mesh.geometry.dispose()
