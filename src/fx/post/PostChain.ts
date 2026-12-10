@@ -57,9 +57,9 @@ import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, abs, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
-  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, uniform, uv, vec2, vec3, vec4, wgslFn,
+  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { fastBloom } from './FastBloomNode'
 import { sunProbeCloudOpen } from './sunGlare'
 import { PreparedGTAONode } from './PreparedGTAONode'
@@ -158,6 +158,38 @@ fn rcasCombineF16(cIn: vec3<f32>, nIn: vec3<f32>, sIn: vec3<f32>, wIn: vec3<f32>
   let k = amp * (f16(sharpenIn) * -0.22h);
   let sharp = vec3<f32>(max((c + (n + s + w + e) * k) / (vec3<f16>(1.0h) + k * 4.0h), vec3<f16>(0.0h)));
   return select(cIn, sharp, mx32 < vec3<f32>(2.0));
+}
+`)
+
+// Single-pass FXAA-lite edge smoothing in hardware f16 (runs on 100% of full-res pixels on Mobile Minimal..Medium).
+// Scales neighbor averages and 2nd-difference terms by 0.5h before summing so HalfFloatType HDR pixels cannot overflow.
+const edgeAaF16 = wgslFn(`
+fn edgeAaF16(cMIn: vec3<f32>, cNIn: vec3<f32>, cSIn: vec3<f32>, cWIn: vec3<f32>, cEIn: vec3<f32>) -> vec3<f32> {
+  let cM = vec3<f16>(cMIn);
+  let cN = vec3<f16>(cNIn);
+  let cS = vec3<f16>(cSIn);
+  let cW = vec3<f16>(cWIn);
+  let cE = vec3<f16>(cEIn);
+  let k = vec3<f16>(0.299h, 0.587h, 0.114h);
+  let lM = dot(cM, k);
+  let lN = dot(cN, k);
+  let lS = dot(cS, k);
+  let lW = dot(cW, k);
+  let lE = dot(cE, k);
+  let lMin = min(lM, min(min(lN, lS), min(lW, lE)));
+  let lMax = max(lM, max(max(lN, lS), max(lW, lE)));
+  let rng = lMax - lMin;
+  let edgeLo = max(0.0312h, lMax * 0.125h);
+  if (rng <= edgeLo) { return cMIn; }
+  let edgeHi = max(0.0625h, lMax * 0.25h);
+  var edge: f16 = 1.0h;
+  if (rng < edgeHi) { edge = smoothstep(edgeLo, edgeHi, rng); }
+  let horiz = abs(lN * 0.5h + lS * 0.5h - lM);
+  let vert = abs(lW * 0.5h + lE * 0.5h - lM);
+  let avgH = cW * 0.5h + cE * 0.5h;
+  let avgV = cN * 0.5h + cS * 0.5h;
+  let blended = select(avgV, avgH, horiz >= vert);
+  return vec3<f32>(mix(cM, blended, edge * 0.5h));
 }
 `)
 
@@ -1886,13 +1918,17 @@ export class PostChain {
       : null
     if (aaMode === 2) {
       // Single-pass FXAA-lite edge smoothing (MSAA off, zero extra render target).
-      const edgeAA = Fn(([cM]: [N]) => {
-        const out = vec3(cM).toVar()
+      const edgeAA = Fn(([cM]: [N], b: N) => {
         const p = uv().toVar()
         const cN = color.sample(vec2(p.x, vNbrUv.z)).level(float(0)).rgb.toVar()
         const cS = color.sample(vec2(p.x, vNbrUv.w)).level(float(0)).rgb.toVar()
         const cW = color.sample(vec2(vNbrUv.x, p.y)).level(float(0)).rgb.toVar()
         const cE = color.sample(vec2(vNbrUv.y, p.y)).level(float(0)).rgb.toVar()
+        if (useShaderF16(b)) {
+          enableF16(b)
+          return edgeAaF16({ cMIn: cM, cNIn: cN, cSIn: cS, cWIn: cW, cEIn: cE })
+        }
+        const out = vec3(cM).toVar()
         const luma = (v: N) => dot(v, vec3(0.299, 0.587, 0.114))
         const lM = luma(cM).toVar(), lN = luma(cN).toVar(), lS = luma(cS).toVar(), lW = luma(cW).toVar(), lE = luma(cE).toVar()
         const lMin = min(lM, min(min(lN, lS), min(lW, lE)))
@@ -2785,8 +2821,15 @@ export class PostChain {
       return cur
     })()
 
-    // Tone map and convert as renderer.render would, then grade the display values.
-    const mapped: N = renderOutput(vec4(hdr, 1), toneMap, renderer.outputColorSpace)
+    // Tone map and convert as renderer.render would (in hardware f16 for ACES+sRGB on WebGPU), then grade display values.
+    const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && renderer.outputColorSpace === THREE.SRGBColorSpace
+    const mapped: N = Fn((_: unknown[], builder: N) => {
+      if (useF16Aces && useShaderF16(builder)) {
+        enableF16(builder)
+        return vec4(acesToSrgbF16({ rawIn: hdr, exposure: toneMappingExposure }) as N, float(1))
+      }
+      return renderOutput(vec4(hdr, 1), toneMap, renderer.outputColorSpace)
+    })()
     const sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
     const graded = Fn((_: unknown[], builder: N) => {
       const p = uv()
