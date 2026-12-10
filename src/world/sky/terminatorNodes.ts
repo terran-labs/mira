@@ -114,18 +114,23 @@ export function directionIn(frame: N, v: N): N {
 
 /** Direct light from precomputed softened height `hs` and near weight `nw`. */
 const lightFromSoftNear = (hsIn: N, nwIn: N): N => Fn(([hs, nw]: [N, N]) => {
-  const out = vec3(0).toVar()
-  If(hs.greaterThan(SUN_SET_HEIGHT), () => {
-    const p = sqrt(clamp(hs.sub(SUN_SET_HEIGHT).mul(1 / (1 - SUN_SET_HEIGHT)), 0, 1)).mul(LIGHT_KEYS - 1).toVar()
-    const i = min(floor(p), LIGHT_KEYS - 2).toVar()
-    const idx = int(i).toVar()
-    out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
-  }).Else(() => {
-    If(hs.lessThan(MOON_RISE), () => {
-      out.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, MOON_RISE, hs))))
+  const out = vec3(terminatorU.camLight).toVar()
+  // Foreground pixels with nw >= 0.9995 blend >= 99.95% camLight: skip sqrt(), floor(), and 2x sunKeys LUT reads.
+  If(nw.lessThan(0.9995), () => {
+    const remote = vec3(0).toVar()
+    If(hs.greaterThan(SUN_SET_HEIGHT), () => {
+      const p = sqrt(clamp(hs.sub(SUN_SET_HEIGHT).mul(1 / (1 - SUN_SET_HEIGHT)), 0, 1)).mul(LIGHT_KEYS - 1).toVar()
+      const i = min(floor(p), LIGHT_KEYS - 2).toVar()
+      const idx = int(i).toVar()
+      remote.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
+    }).Else(() => {
+      If(hs.lessThan(MOON_RISE), () => {
+        remote.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, MOON_RISE, hs))))
+      })
     })
+    out.assign(mix(remote, terminatorU.camLight, nw))
   })
-  return mix(out, terminatorU.camLight, nw)
+  return out
 })(hsIn, nwIn)
 
 /** terminator.directLightAt as nodes: the direct light where the sun's height is `h`. */
@@ -264,9 +269,15 @@ function getSharedTerminator(builder: NodeBuilder, world: N): SharedTerminatorTe
     If(terminatorOn, () => {
       const h = heightIn(frame, terminatorU.sun).toVar()
       const nw = near(h).toVar()
-      const hs = softened(h).toVar()
-      const amb: N = ambientScaleFromSoftNearFn(hs, nw, terminatorU.ambient)
-      out.assign((vec4 as N)(h, nw, hs, amb))
+      // Skip softened() and ambientScaleFromSoftNearFn() when nw >= 0.9995 (near-camera foreground):
+      // ambientScale === 1 and neither direction nor lightFromSoftNear reads hs there.
+      If(nw.lessThan(0.9995), () => {
+        const hs = softened(h).toVar()
+        const amb: N = ambientScaleFromSoftNearFn(hs, nw, terminatorU.ambient)
+        out.assign((vec4 as N)(h, nw, hs, amb))
+      }).Else(() => {
+        out.x.assign(h)
+      })
     })
     return out
   })().toVar()
