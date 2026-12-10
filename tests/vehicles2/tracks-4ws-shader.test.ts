@@ -168,13 +168,13 @@ describe('All-4-tracks steering (+/-15 deg counter-phase + 4-track diagonal crab
     expect((OMEGA.track + omegaTracks.outset) - sweptHalf).toBeGreaterThan(0.54)
   })
 
-  it('Cyber Tracks steers counter-phase <= 15 deg normally and walks diagonally with Q / E held while Space stays on the thrusters', () => {
+  it('Cyber Tracks steers counter-phase <= 15 deg normally and walks diagonally with Q / E held (thrusters disabled on non-Standard Cyber)', () => {
     const h = harness()
     const cyber = new Cyber(h.game, h.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, CYBER_CONFIG.tracks)
     cyber.isLocal = false
     expect(cyber.hasCrabToggle).toBe(true)
     expect(CYBER_CRAB.shown?.(cyber)).toBe(true)
-    expect(cyber.hasThrusters).toBe(true)
+    expect(cyber.hasThrusters).toBe(false)
 
     // Standard config does NOT show Cyber Tracks crab toggle.
     const std = new Cyber(h.game, h.terrain, new THREE.Vector3(10, 1.8, 0), 0, undefined, CYBER_CONFIG.standard)
@@ -212,11 +212,11 @@ describe('All-4-tracks steering (+/-15 deg counter-phase + 4-track diagonal crab
     expect(pos.z).toBeLessThan(-3)
     expect(Math.abs(pos.x)).toBeGreaterThan(0.5)
 
-    // 3. Space cold-gas thrusters still fire cleanly on Cyber Tracks.
+    // 3. Space cold-gas thrusters stay disabled on Cyber Tracks (#450: Standard Cyber only).
     cyber.input.w = 0
     cyber.input.special = true
     h.step(cyber, 10)
-    expect(cyber.thrusterActive).toBeGreaterThan(0)
+    expect(cyber.thrusterActive).toBe(0)
 
     cyber.dispose()
     h.world.free()

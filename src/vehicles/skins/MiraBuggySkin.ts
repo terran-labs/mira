@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
 import { headlightCones } from '../effects/cones'
+import { pickEnergyColor } from '../effects/energyTint'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -409,10 +410,11 @@ export class MiraBuggySkin implements BuggySkin {
   })
   private bodyColor = new THREE.Color(0x1768b4)
   private accentColor = new THREE.Color(0x49e6ff)
+  private wingEnergyColor = new THREE.Color(0x49e6ff)
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = []
   private readonly accentMaterials: THREE.MeshStandardMaterial[] = []
   private readonly scanOpen = { value: 1 }
-  private readonly wingLook: WingLookState = { accentColor: this.accentColor, scanOpen: this.scanOpen }
+  private readonly wingLook: WingLookState = { accentColor: this.wingEnergyColor, scanOpen: this.scanOpen }
   private readonly wingFieldState: ForceFieldState = createForceFieldState()
   private readonly wheels = Array.from({length: 4}, () => new THREE.Group())
   /** Wheel scale from setTyreScale: width along the axle (x), radius in y and z. */
@@ -1027,6 +1029,7 @@ export class MiraBuggySkin implements BuggySkin {
   }
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
     this.bodyColor.set(body); this.accentColor.set(accent)
+    pickEnergyColor(accent, [body], this.wingEnergyColor)
     this.bodyMaterials.forEach(m => m.color.copy(this.bodyColor))
     this.accentMaterials.forEach(m => m.color.copy(this.accentColor))
   }

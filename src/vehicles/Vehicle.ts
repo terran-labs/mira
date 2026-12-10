@@ -1,4 +1,5 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
+import { pickEnergyTint } from './effects/energyTint'
 import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
 import { CYBER_REST_HEIGHT } from './cyber/params'
@@ -258,6 +259,11 @@ export abstract class Vehicle implements System {
    * front right, rear left, rear right.
    */
   getWheelEffects?(): readonly WheelEffect[]
+  /** Non-black luminous tint for this vehicle's Zorb shield and energy fields (#541). */
+  energyTint(): string {
+    const trim = (this.colors as { trim?: string }).trim
+    return pickEnergyTint(this.colors.accent, [this.colors.body, trim])
+  }
   /** Body and accent colours, kept here so networking can replicate them. */
   readonly colors = { body: '#1768b4', accent: '#49e6ff' }
 
@@ -266,6 +272,8 @@ export abstract class Vehicle implements System {
     this.liveColors.body.set(body); this.liveColors.accent.set(accent)
     this.colors.body = `#${this.liveColors.body.getHexString()}`
     this.colors.accent = `#${this.liveColors.accent.getHexString()}`
+    // Keep the published live energy accent luminous so shared force-field canopies never render black (#541).
+    this.liveColors.accent.set(this.energyTint())
     this.applyColors()
   }
 
@@ -1050,7 +1058,7 @@ export abstract class Vehicle implements System {
       this.zorbShield=new ZorbShield(this.game.scene)
     }
     const cheap=levelNumber(graphicsLevel.value)===0||(!this.isLocal&&distance>ZORB_CHEAP_DISTANCE)
-    if(!this.zorbShield.update(dt,this.zorb,this.object,this.colors.accent,cheap)){
+    if(!this.zorbShield.update(dt,this.zorb,this.object,this.energyTint(),cheap)){
       this.zorbShield.dispose();this.zorbShield=null
     }
   }

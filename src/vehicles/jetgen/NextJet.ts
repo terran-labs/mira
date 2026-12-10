@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Builder, COLLAR, GROUND_Y, PETAL, type Leg, type Mat } from './shapes'
 import type { JetDesign } from './shipped'
 import { setRole } from '../skins/showroom'
+import { pickEnergyTint } from '../effects/energyTint'
 
 import { mergeStatic } from '../skins/mergeStatic'
 
@@ -402,7 +403,8 @@ export class NextJet {
   }
 
   setColors(paint: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
-    this.paint.color.set(paint); this.accent.color.set(accent); this.canopy.color.set(accent); this.glow.color.set(accent)
+    const energy = pickEnergyTint(accent, [paint])
+    this.paint.color.set(paint); this.accent.color.set(accent); this.canopy.color.set(energy); this.glow.color.set(energy)
   }
 
   dispose(): void {

@@ -21,6 +21,7 @@ import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { TRACK_LUGS, applyShowroom, setRole, wrapTrackScroll, type Decorate } from '../skins/showroom'
+import { pickEnergyTint } from '../effects/energyTint'
 
 export type Section = [z: number, width: number, keel: number, belt: number, roofWidth: number, roof: number]
 export interface ExpeditionSpec {
@@ -741,8 +742,8 @@ export class ExpeditionTank {
   constructor(readonly hull: TankHull, color: T.ColorRepresentation, accent: T.ColorRepresentation) {
     this.object.name = 'Exploration tank'
     this.mats = surfaces(color, accent, hull.trackWidth)
-    // Shared canopy shading reads the same live accent as the packed paint sources.
-    this.object.userData.vehicleColors = { body: this.mats.by.paint.color, accent: this.mats.by.accent.color }
+    // Shared canopy shading reads the non-black luminous canopy tint (#541).
+    this.object.userData.vehicleColors = { body: this.mats.by.paint.color, accent: this.mats.canopy.color }
     const near = this.build(0)
     this.eye = near.root.userData.eye as [number, number, number]
     this.pose()
@@ -846,8 +847,9 @@ export class ExpeditionTank {
   }
 
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation) {
-    this.mats.by.paint.color.set(body); this.mats.by.accent.color.set(accent); this.mats.by.accent.emissive.set(accent)
-    this.mats.canopy.color.set(accent)
+    const energy = pickEnergyTint(accent, [body])
+    this.mats.by.paint.color.set(body); this.mats.by.accent.color.set(accent); this.mats.by.accent.emissive.set(energy)
+    this.mats.canopy.color.set(energy)
   }
   /** Tail lamps brighten under braking; `headlights` false turns headlamps off. */
   setLights(braking: boolean, headlights = true, night = 1, headLevel = night) {
