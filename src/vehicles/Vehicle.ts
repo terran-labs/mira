@@ -364,8 +364,9 @@ export abstract class Vehicle implements System {
     this.object.userData.vehicleColors=this.liveColors
     // How the grass reads this vehicle (src/world/terrain/groundcover.ts): what it is and
     // how it touches the ground. A function, so a userData copy (JSON) leaves it out.
-    const touch={kind:'',zorbRadius:0,grounded:0}
-    this.object.userData.vehicleTouch=()=>{touch.kind=this.kind;touch.zorbRadius=this.zorb.active?this.zorb.radius:0;touch.grounded=this.wheelsGrounded;return touch}
+    // `wheels` is every wheel or pod the vehicle reports (getWaterWheels), so each presses its own patch (issue 533).
+    const touch:{kind:string,zorbRadius:number,grounded:number,wheels:readonly WaterWheel[]}={kind:'',zorbRadius:0,grounded:0,wheels:[]}
+    this.object.userData.vehicleTouch=()=>{touch.kind=this.kind;touch.zorbRadius=this.zorb.active?this.zorb.radius:0;touch.grounded=this.wheelsGrounded;touch.wheels=this.getWaterWheels();return touch}
     this.currPos.copy(position)
     this.prevPos.copy(position)
     this.currQuat.copy(q)

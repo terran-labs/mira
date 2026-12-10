@@ -97,6 +97,8 @@ export class SeaWake {
   }
   /** The height the plants over a world point were last pushed at. */
   touchAt(x: number, z: number): number { return this.touchY[this.cell(x, z)] }
+  /** Half the height of what last pushed the plants over a world point: with `touchAt`, where its keel is (keelBend.ts). */
+  spanAt(x: number, z: number): number { return this.span[this.cell(x, z)] }
 
   private wake(i: number): void {
     if (this.activePos[i] !== -1) return

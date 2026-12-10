@@ -61,6 +61,7 @@ import { terrainFloraHue, terrainFloraSeed, terrainFlowers, terrainGroundCover, 
 import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, type Footprint } from './swish'
+import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
 import { fireflyGlades, hoverJumpGrassRadius, vegContactShade, wildflowers } from '../../../shared/previewParams'
@@ -345,7 +346,11 @@ const FOOTPRINTS: Record<string, { halfLength: number; halfWidth: number }> = {
   tank: { halfLength: 2.9, halfWidth: 1.75 },
 }
 /** What a vehicle tells the grass about itself (Vehicle.ts sets userData.vehicleTouch). */
-interface VehicleTouch { kind: string; zorbRadius: number; grounded: number }
+interface VehicleTouch {
+  kind: string; zorbRadius: number; grounded: number
+  /** Every wheel or track pod, in the body's frame (Vehicle.getWaterWheels), where the vehicle reports them (issue 533). */
+  wheels?: readonly PrintWheel[]
+}
 
 /** A rotation of linear RGB about the grey axis by `degrees`: hue changes, brightness and greys do not. */
 export function hueMatrix(degrees: number, out = new THREE.Matrix3()): THREE.Matrix3 {
@@ -2640,6 +2645,12 @@ export class GroundCover implements System {
         if (d2 > 8100) continue
         // Whatever rolls on the ground (wheels, treads, a Zorb) leaves a track; see swish.ts.
         const touch = (o.userData.vehicleTouch as (() => VehicleTouch) | undefined)?.()
+        // Each wheel or pod presses its own patch, laid along the travel (issue 533). A vehicle with
+        // wheels never flutters the grass from its middle; one with none (a jet, a hovercraft) does.
+        if (touch && touch.zorbRadius <= 0 && touch.wheels && touch.wheels.length > 0 && coverWheelPrints.value > 0) {
+          prints += this.wheelPrints(o, touch.wheels, prints, d2, dt)
+          continue
+        }
         // Only sample terrain height when clearance is actually needed (airborne wheeled/zorb prints within track range, or wash vehicles).
         const isTracked = touch ? (touch.zorbRadius > 0 || FOOTPRINTS[touch.kind] !== undefined) : false
         const needsClearance = !isTracked || (d2 <= swishFootprintReachSq && (touch!.zorbRadius > 0 || touch!.grounded <= 0))
@@ -2793,6 +2804,33 @@ export class GroundCover implements System {
     }
     p.x = x; p.z = z; p.px = px; p.pz = pz; p.fx = fx; p.fz = fz; p.halfLength = halfLength; p.halfWidth = halfWidth; p.w = w
     return 'printed'
+  }
+
+  private readonly trails = new WeakMap<THREE.Object3D, WheelTrail>()
+
+  /** Write a footprint for each of a vehicle's wheels that is down into `prints[at]` onward; how many. */
+  private wheelPrints(o: THREE.Object3D, wheels: readonly PrintWheel[], at: number, d2: number, dt: number): number {
+    const x = o.position.x, z = o.position.z
+    let was = this.last.get(o)
+    if (!was) { was = { x, z, vx: 0, vz: 0 }; this.last.set(o, was) }
+    const dmx = x - was.x, dmz = z - was.z, maxMove = 2 + 80 * dt
+    if (dt > 0 && dmx * dmx + dmz * dmz < maxMove * maxMove) {
+      const blend = -Math.expm1(-dt * (1 / 0.14))
+      was.vx += (dmx / dt - was.vx) * blend
+      was.vz += (dmz / dt - was.vz) * blend
+    } else was.vx = was.vz = 0
+    was.x = x; was.z = z
+    const trail = wheelTrail(wheels.length, this.trails.get(o))
+    this.trails.set(o, trail)
+    if (d2 > GroundCover.SWISH_FOOTPRINT_REACH_SQ) { trail.fill(NaN); return 0 }
+    // The way it is going on the ground; its heading while it barely moves.
+    const q = o.quaternion, speedSq = was.vx * was.vx + was.vz * was.vz
+    let tx = -2 * (q.x * q.z + q.w * q.y), tz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+    if (speedSq > 0.36) { const inv = 1 / Math.sqrt(speedSq); tx = was.vx * inv; tz = was.vz * inv } else {
+      const n = Math.hypot(tx, tz)
+      if (n > 1e-6) { tx /= n; tz /= n } else { tx = 0; tz = -1 }
+    }
+    return wheelFootprints(o.position, q, wheels, this.heightAtBound, tx, tz, trail, this.prints, at, coverTrackTurn.value)
   }
 
   /** How bent the grass is in a ground vehicle's track at a point, 0..1, and the way it was pushed. For tests and the lab. */
