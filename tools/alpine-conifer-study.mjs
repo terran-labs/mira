@@ -105,9 +105,12 @@ try {
       const world = 'alpine.373048~terrain.massifStyle=1,terrain.alpineGranite=1,terrain.alpineIceLine=1,terrain.alpineValleyPilot=1'
         + `,terrain.alpineTreeStudy=${density}`
       await page.goto(`http://127.0.0.1:${app.server.address().port}/?world=${world}&autoplay=1&vehicle=omega&gfx=${level}&daydream=0`)
-      await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick > 100,
-        null, { timeout: 150000 })
-      const setup = await page.evaluate(() => {
+      await page.waitForFunction(() => {
+        const mira = window.mira
+        return mira?.shell.playing && !mira.shell.transitioning && mira.game.tick > 100
+          && !mira.materialize?.isMaterializing(mira.player) && !mira.player.body.isKinematic()
+      }, null, { timeout: 150000 })
+      const setup = await page.evaluate(async () => {
         const { camera, game, params, player, terrain } = window.mira
         game.quality.setAuto(false)
         params.set('sun.dayLength', 0)
@@ -117,7 +120,9 @@ try {
         for (const id of ['weather.cloudCoverage', 'weather.cloudShadows', 'weather.storminess', 'weather.fogBanks', 'post.clouds']) {
           if (params.get(id)) params.set(id, 0)
         }
+        for (let frame = 0; frame < 60; frame++) await new Promise(requestAnimationFrame)
         const at = game.camera.position.clone().set(186, 25, 92.8)
+        terrain.moveCollider(at.x, at.z)
         player.teleport(at, 0)
         camera.setCinematicPose(at.clone().set(180, 27, 87), at.clone().set(213, 25, 123), 60)
         return { trees: terrain.data.trees.length / 5, backend: game.backend, firstFrameMs: game.performance.firstFrameMs }
