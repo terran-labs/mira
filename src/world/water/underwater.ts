@@ -208,6 +208,34 @@ fn causticPatternF16(proj : vec2<f32>, sunDisp : vec2<f32>, tNow : f32) -> vec3<
 }
 `)
 
+const applyCausticF16 = wgslFn(`
+fn applyCausticF16(
+  pXZ : vec2<f32>, dpx : vec3<f32>, dpy : vec3<f32>,
+  below : f32, distSq : f32, here : f32,
+  causticDepth : vec2<f32>, causticGain : f32,
+  sunShift : vec2<f32>, sunDisp : vec2<f32>, tNow : f32
+) -> vec3<f32> {
+  let depthTop = mix(causticDepth.x, causticDepth.y, here);
+  var near = f16(exp(below * -0.07)) * f16(smoothstep(0.05, depthTop, below)) * (1.0h - f16(smoothstep(${CAUSTIC_FADE_FROM.toFixed(1)}, ${CAUSTIC_FADE_TO.toFixed(1)}, below)));
+  if (distSq > 1600.0) {
+    near *= 1.0h - f16(smoothstep(40.0, 160.0, sqrt(distSq)));
+  }
+  let nearGain = near * f16(causticGain);
+  if (nearGain <= 0.002h) { return vec3<f32>(1.0); }
+  let flatN = cross(dpx, dpy);
+  let nLen2 = max(dot(flatN, flatN), 1e-10);
+  let ny2 = flatN.y * flatN.y;
+  if (ny2 <= nLen2 * 0.0144) { return vec3<f32>(1.0); }
+  var upFace : f16 = 1.0h;
+  if (ny2 < nLen2 * 0.3025) {
+    upFace = f16(smoothstep(0.12, 0.55, abs(flatN.y) * inverseSqrt(nLen2)));
+  }
+  let proj = pXZ - sunShift * below;
+  let delta = causticPatternF16(proj, sunDisp, tNow);
+  return delta * f32(nearGain * upFace) + vec3<f32>(1.0);
+}
+`, [causticPatternF16 as N])
+
 const callCausticPattern = (proj: N, sunDisp: N, tNow: N): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
     enableF16(builder)
@@ -472,6 +500,14 @@ export class Underwater {
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level and past 160 m.
           // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
           If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)), () => {
+            if (useShaderF16(builder)) {
+              enableF16(builder)
+              lit.mulAssign(applyCausticF16({
+                pXZ: p.xz, dpx, dpy, below, distSq, here,
+                causticDepth, causticGain, sunShift: causticSunShift, sunDisp: causticSunDisp, tNow: time,
+              }) as N)
+              return
+            }
             // The focus is lost with depth (waterEffectsMath.ts causticDepthFade): exactly none by CAUSTIC_FADE_TO.
             const depthTop = mix(causticDepth.x, causticDepth.y, here)
             const near = exp(below.mul(-0.07))
@@ -721,7 +757,7 @@ export class Underwater {
           })
           const mediumColor = vec3(water).toVar()
           if (includeLava) If(lava.greaterThan(0.001), () => {
-            const molten = lavaMediumFn(cameraPosition, view, tint, lit, kept, time).toVar()
+            const molten = callLavaMedium(cameraPosition, view, tint, lit, kept, time).toVar()
             mediumColor.assign(lava.greaterThanEqual(0.999).select(molten, mix(water, molten, lava)))
           })
           whole.assign(here.greaterThanEqual(0.999).select(vec4(mediumColor, plain.a), mix(vec4(airRgb, plain.a), vec4(mediumColor, plain.a), here)))
