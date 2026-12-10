@@ -1,31 +1,54 @@
 /**
- * The Omega's sculpted meshes (issue 451): one texture-free GLB per build in
- * public/models/vehicles/omega-*.glb, drawn in the browser in place of the box build of
- * omegaBody.ts, which stays as the headless fallback (and what shows until a file arrives).
+ * The Omega's sculpted Class-A continuous manifold meshes (issue 451): one shared texture-free
+ * base GLB (`omega-base.glb`) plus lightweight config-delta GLBs (`omega-delta-{offroad,tracks,6x6}.glb`)
+ * under public/models/vehicles/, drawn in the browser in place of the box build of omegaBody.ts,
+ * which stays as the headless fallback (and what shows until a file arrives).
  *
  * The files are baked in the game's frame (+X right, +Y up, -Z forward, origin 0.95 m above
  * the ground, OMEGA.groundY) with every node at the top level, unrotated:
- *   omega-body        the close build, one mesh a material
- *   omega-drop-glass  door and tailgate windows, swung upright and lowered DROP_GLASS m when the roof is off
- *   omega-roof        the four Sky Panels and the front spine, which slide back under the rear roof
- *   omega-steering    wheel and column, turning about STEERING_PIVOT along STEERING_AXIS
- *   omega-wheel       one wheel, axle along X, its hub face toward -X (a left-hand wheel)
- *   omega-pod         tracks only: one pod (not drawn yet; omegaWheels.ts keeps its belt)
- *   omega-lod1/lod2   the whole truck on plain wheels, for the two distant detail levels
+ *   omega-body             the config's watertight Class-A exterior shell, roof frame, flares & trim
+ *   omega-shared-front     shared lightbar, grille, skid, cowl, mirrors, pillars & welded cabin tub
+ *   omega-shared-rear      shared tail lamps, D-pillars, tailgate trim, spare cover & hitch (shifted +1.30 m Z on 6x6)
+ *   omega-drop-glass-side  door windows, swung upright and lowered DROP_GLASS m when the roof is off
+ *   omega-drop-glass-back  tailgate window (shifted +1.30 m Z on 6x6)
+ *   omega-roof             the four Sky Panels, which slide back under the solid rear roof
+ *   omega-steering         wheel and column, turning about STEERING_PIVOT along STEERING_AXIS
+ *   omega-wheel            one wheel, axle along X, its hub face toward -X (a left-hand wheel)
+ *   omega-lod1/lod2        the whole truck on plain wheels, for the two distant detail levels
  * Materials arrive by name and are swapped for the body's own showroom materials
  * (OmegaBody.glbMaterial), so nothing from the file but its shape is used.
  */
 import * as T from 'three/webgpu'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 
-/** The build number's file (allowlisted by tools/runtime-assets-check.mjs's vehicle model pattern). */
-export const OMEGA_GLBS: Readonly<Record<number, string>> = {
-  0: '/models/vehicles/omega-stock.glb',
-  1: '/models/vehicles/omega-offroad.glb',
-  2: '/models/vehicles/omega-tracks.glb',
-  3: '/models/vehicles/omega-6x6.glb',
+/** Shared base file carrying interior cabin, lamps, mirrors, Sky Panels, glass, steering, road wheel & Standard body. */
+export const OMEGA_BASE_GLB = '/models/vehicles/omega-base.glb'
+
+/** Optional per-build config-delta GLB composed on top of `OMEGA_BASE_GLB` (Standard lives inside base). */
+export const OMEGA_DELTA_GLBS: Readonly<Record<number, string | null>> = {
+  0: null,
+  1: '/models/vehicles/omega-delta-offroad.glb',
+  2: '/models/vehicles/omega-delta-tracks.glb',
+  3: '/models/vehicles/omega-delta-6x6.glb',
 }
-export function omegaGlbUrl(build: number): string { return OMEGA_GLBS[build] ?? OMEGA_GLBS[0] }
+
+/** Primary file per build (allowlisted by tools/runtime-assets-check.mjs's vehicle model pattern). */
+export const OMEGA_GLBS: Readonly<Record<number, string>> = {
+  0: OMEGA_BASE_GLB,
+  1: '/models/vehicles/omega-delta-offroad.glb',
+  2: '/models/vehicles/omega-delta-tracks.glb',
+  3: '/models/vehicles/omega-delta-6x6.glb',
+}
+
+/** Rear hardware shift (+Z in game frame) applied to `omega-shared-rear` and `omega-drop-glass-back` on 6x6 Leviathan. */
+export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
+
+export function omegaGlbUrl(build: number): string { return OMEGA_GLBS[build] ?? OMEGA_BASE_GLB }
+export function omegaDeltaGlbUrl(build: number): string | null { return OMEGA_DELTA_GLBS[build] ?? null }
+export function omegaGlbUrls(build: number): readonly string[] {
+  const delta = omegaDeltaGlbUrl(build)
+  return delta ? [OMEGA_BASE_GLB, delta] : [OMEGA_BASE_GLB]
+}
 
 /** Every material name the files use; OmegaBody maps each one. */
 export const OMEGA_GLB_MATERIALS = [
@@ -52,19 +75,49 @@ export function loadOmegaGlb(url: string): Promise<GLTF> {
 }
 
 export interface OmegaGlbNodes {
-  body: T.Object3D; dropGlass: T.Object3D; roof: T.Object3D; steering: T.Object3D
-  wheel: T.Object3D; pod?: T.Object3D; lod1: T.Object3D; lod2: T.Object3D
+  body: T.Object3D
+  sharedFront?: T.Object3D
+  sharedRear?: T.Object3D
+  dropGlass?: T.Object3D
+  dropGlassSide?: T.Object3D
+  dropGlassBack?: T.Object3D
+  roof: T.Object3D
+  steering: T.Object3D
+  wheel: T.Object3D
+  pod?: T.Object3D
+  lod1: T.Object3D
+  lod2: T.Object3D
 }
-/** The named nodes of a parsed file; throws when one the game needs is missing. */
-export function omegaGlbNodes(scene: T.Object3D): OmegaGlbNodes {
-  const get = (name: string) => {
-    const node = scene.getObjectByName(name)
+/**
+ * Resolve named nodes from `baseScene` composed with an optional config `deltaScene`.
+ * Throws when any required node is missing so the caller can keep the fallback build whole.
+ */
+export function omegaGlbNodes(baseScene: T.Object3D, deltaScene?: T.Object3D | null): OmegaGlbNodes {
+  const get = (root: T.Object3D, name: string) => {
+    const node = root.getObjectByName(name)
     if (!node) throw new Error(`Omega mesh has no ${name}`)
     return node
   }
+  const pick = (name: string) => deltaScene?.getObjectByName(name) ?? get(baseScene, name)
+  const dropGlass = baseScene.getObjectByName('omega-drop-glass') ?? undefined
+  const dropGlassSide = baseScene.getObjectByName('omega-drop-glass-side') ?? undefined
+  const dropGlassBack = baseScene.getObjectByName('omega-drop-glass-back') ?? undefined
+  if (!dropGlass && (!dropGlassSide || !dropGlassBack)) {
+    throw new Error('Omega mesh has no omega-drop-glass or omega-drop-glass-side/back')
+  }
   return {
-    body: get('omega-body'), dropGlass: get('omega-drop-glass'), roof: get('omega-roof'), steering: get('omega-steering'),
-    wheel: get('omega-wheel'), pod: scene.getObjectByName('omega-pod') ?? undefined, lod1: get('omega-lod1'), lod2: get('omega-lod2'),
+    body: pick('omega-body'),
+    sharedFront: baseScene.getObjectByName('omega-shared-front') ?? undefined,
+    sharedRear: baseScene.getObjectByName('omega-shared-rear') ?? undefined,
+    dropGlass,
+    dropGlassSide,
+    dropGlassBack,
+    roof: get(baseScene, 'omega-roof'),
+    steering: get(baseScene, 'omega-steering'),
+    wheel: pick('omega-wheel'),
+    pod: deltaScene?.getObjectByName('omega-pod') ?? baseScene.getObjectByName('omega-pod') ?? undefined,
+    lod1: pick('omega-lod1'),
+    lod2: pick('omega-lod2'),
   }
 }
 
@@ -72,7 +125,7 @@ export function omegaGlbNodes(scene: T.Object3D): OmegaGlbNodes {
  * A copy of `node`'s meshes in `parent`'s frame (the file's scene), each on the material `map`
  * gives its name. Geometry is cloned, so the shared parsed file is never changed.
  */
-export function bakeGlbNode(node: T.Object3D, map: (name: string) => T.Material, name: string): T.Group {
+export function bakeGlbNode(node: T.Object3D, map: (name: string) => T.Material, name: string, offsetZ = 0): T.Group {
   const group = new T.Group()
   group.name = name
   node.updateWorldMatrix(true, true)
@@ -83,6 +136,7 @@ export function bakeGlbNode(node: T.Object3D, map: (name: string) => T.Material,
     const source = Array.isArray(o.material) ? o.material[0] : o.material
     const geometry = o.geometry.clone()
     geometry.applyMatrix4(local.multiplyMatrices(inverse, o.matrixWorld))
+    if (offsetZ !== 0) geometry.translate(0, 0, offsetZ)
     const mesh = new T.Mesh(geometry, map(source?.name ?? ''))
     mesh.name = `${name}:${source?.name ?? ''}`
     group.add(mesh)
@@ -203,9 +257,37 @@ export function splitByTriangle(group: T.Object3D, count: number, classify: (x: 
       buckets[Math.max(0, Math.min(count - 1, k))].push(a, b, c)
     }
     for (let k = 0; k < count; k++) {
-      if (buckets[k].length === 0) continue
-      const part = g.clone()
-      part.setIndex(buckets[k])
+      const idx = buckets[k]
+      if (idx.length === 0) continue
+      // Compact referenced vertices per bucket so Box3 / boundingSphere reflect ONLY this piece's triangles.
+      const remap = new Map<number, number>()
+      const kept: number[] = []
+      const newIndex: number[] = new Array(idx.length)
+      for (let i = 0; i < idx.length; i++) {
+        const old = idx[i]
+        let mapped = remap.get(old)
+        if (mapped === undefined) {
+          mapped = kept.length
+          remap.set(old, mapped)
+          kept.push(old)
+        }
+        newIndex[i] = mapped
+      }
+      const part = new T.BufferGeometry()
+      for (const [attrName, attr] of Object.entries(g.attributes)) {
+        const itemSize = attr.itemSize
+        const src = attr.array
+        const Ctor = src.constructor as new (len: number) => typeof src
+        const dst = new Ctor(kept.length * itemSize)
+        for (let i = 0; i < kept.length; i++) {
+          const sOff = kept[i] * itemSize, dOff = i * itemSize
+          for (let c = 0; c < itemSize; c++) dst[dOff + c] = src[sOff + c]
+        }
+        part.setAttribute(attrName, new T.BufferAttribute(dst, itemSize, attr.normalized))
+      }
+      part.setIndex(newIndex)
+      part.computeBoundingBox()
+      part.computeBoundingSphere()
       const m = new T.Mesh(part, mesh.material)
       m.name = `${mesh.name}#${k}`
       m.castShadow = mesh.castShadow; m.receiveShadow = mesh.receiveShadow

@@ -623,10 +623,20 @@ const scaleField = (cell: N, invCell: N, relief: N, posFwSq: N, activeMask: N | 
   return { height: etch.x.mul(span).mul(relief).mul(depth).mul(fade), lit, fade, rough: on.mul(float(1).sub(fade)).mul(UNRESOLVED_ROUGHNESS) }
 }
 
-const tyreHeightFn = Fn(([p, nGeomX, fpSq]: [N, N, N]) => {
+/**
+ * Procedural all-terrain tyre tread & sidewall relief strength (0 disables bump tread for pure
+ * sculpted 3D lug geometry so 3D lugs and shader bump never double-stack; 1 enables unified
+ * procedural tread + sidewall relief across the fleet).
+ */
+export const tyreBumpScale = uniform(1.0).setGroup(renderGroup)
+export function setTyreBumpScale(scale: number): void {
+  tyreBumpScale.value = Math.max(0, Math.min(2, Number.isFinite(scale) ? scale : 1))
+}
+
+const tyreHeightFn = Fn(([p, nGeomX, fpSq, bumpScale]: [N, N, N, N]) => {
   const out = float(0).toVar()
   const fade = float(0).toVar()
-  If(fpSq.lessThan(.36), () => {
+  If(bumpScale.greaterThan(0.001).and(fpSq.lessThan(.36)), () => {
     If(fpSq.greaterThan(.0225), () => { fade.assign(invHermite(fpSq.sqrt(), .15, 1 / .45)) }).Else(() => { fade.assign(1) })
   })
   If(fade.greaterThan(0.001), () => {
@@ -636,36 +646,48 @@ const tyreHeightFn = Fn(([p, nGeomX, fpSq]: [N, N, N]) => {
     const angle = atan(p.y, p.z).toVar()
     const anx = abs(nGeomX).toVar()
     const sidewall = float(0).toVar()
-    If(anx.greaterThan(.5), () => {
-      If(anx.lessThan(.85), () => { sidewall.assign(hermite(anx, .5, 1 / .35)) }).Else(() => { sidewall.assign(1) })
+    If(anx.greaterThan(.48), () => {
+      If(anx.lessThan(.84), () => { sidewall.assign(hermite(anx, .48, 1 / .36)) }).Else(() => { sidewall.assign(1) })
     })
     const tread = float(0).toVar()
     const ribs = float(0).toVar()
-    // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
+    // Unified all-terrain tread blocks: dual circumferential channels, staggered interlocking
+    // crown & aggressive shoulder blocks, plus subtle traction sipes (skipped on pure sidewalls).
     If(sidewall.lessThan(0.999), () => {
       const ax = abs(p.x).mul(invRSafe).toVar()
-      If(ax.greaterThan(.02), () => {
-        const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5)).toVar()
-        If(lug.greaterThan(.1), () => {
-          const lugH = float(1).toVar()
-          If(lug.lessThan(.2), () => { lugH.assign(hermite(lug, .1, 10)) })
-          const axH = float(1).toVar()
-          If(ax.lessThan(.07), () => { axH.assign(hermite(ax, .02, 20)) })
-          tread.assign(lugH.mul(axH))
-        })
+      const sideSign = select(p.x.greaterThanEqual(0), float(1), float(-1))
+      // Stagger left/right halves by half a pitch and separate outer shoulder blocks from center ribs.
+      const isShoulder = ax.greaterThan(0.22)
+      const pitchMul = select(isShoulder, float(20 / (Math.PI * 2)), float(26 / (Math.PI * 2)))
+      const phase = angle.mul(pitchMul).add(ax.mul(select(isShoulder, float(0.85), float(1.45)))).add(sideSign.mul(0.25))
+      const lug = abs(fract(phase).sub(.5)).toVar()
+      // Two crisp circumferential water-evacuation grooves (center & mid-shoulder).
+      const gCenter = hermite(ax, 0.018, 28)
+      const gMid = float(1).sub(hermite(abs(ax.sub(0.205)), 0.016, 45).oneMinus())
+      const grooveMask = gCenter.mul(gMid).toVar()
+      If(lug.greaterThan(.09).and(grooveMask.greaterThan(0.01)), () => {
+        const lugH = float(1).toVar()
+        If(lug.lessThan(.19), () => { lugH.assign(hermite(lug, .09, 10)) })
+        // Micro transverse siping across each lug crown for crisp close-up rubber texture.
+        const sipe = float(1).sub(float(0.14).mul(hermite(abs(fract(phase.mul(2)).sub(0.5)), 0.05, 16).oneMinus()))
+        tread.assign(lugH.mul(grooveMask).mul(sipe).mul(select(isShoulder, float(1.18), float(0.95))))
       })
     })
+    // Sidewall: clean smooth rubber with subtle molded bead ring and curved upper-shoulder buttress lugs (no sunburst stripes).
     If(sidewall.greaterThan(0.001), () => {
-      ribs.assign(sin(angle.mul(96)).mul(.5).add(.5).mul(.25))
+      const shoulderBand = invHermite(anx, 0.64, 1 / 0.28)
+      const buttress = hermite(abs(fract(angle.mul(20 / (Math.PI * 2))).sub(0.5)), 0.14, 6).mul(shoulderBand).mul(0.62)
+      const beadRing = sin(radius.mul(52)).mul(.5).add(.5).mul(.055)
+      ribs.assign(max(buttress, beadRing))
     })
-    out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
+    out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.042)).mul(fade).mul(bumpScale))
   })
   return out
-}, { p: 'vec3', nGeomX: 'float', fpSq: 'float', return: 'float' })
+}, { p: 'vec3', nGeomX: 'float', fpSq: 'float', bumpScale: 'float', return: 'float' })
 
 const tyreHeightF16 = wgslFn(`
-fn tyreHeightF16(p : vec3<f32>, nGeomX : f32, fpSq : f32) -> f32 {
-  if (fpSq >= 0.36) { return 0.0; }
+fn tyreHeightF16(p : vec3<f32>, nGeomX : f32, fpSq : f32, bumpScale : f32) -> f32 {
+  if (bumpScale <= 0.001 || fpSq >= 0.36) { return 0.0; }
   var fade : f16 = 1.0h;
   if (fpSq > 0.0225) {
     let t = clamp(f16((sqrt(fpSq) - 0.15) * (1.0 / 0.45)), 0.0h, 1.0h);
@@ -678,9 +700,9 @@ fn tyreHeightF16(p : vec3<f32>, nGeomX : f32, fpSq : f32) -> f32 {
   let angle = atan2(p.y, p.z);
   let anx = abs(f16(nGeomX));
   var sidewall : f16 = 0.0h;
-  if (anx > 0.5h) {
-    if (anx < 0.85h) {
-      let s = clamp((anx - 0.5h) * 2.8571429h, 0.0h, 1.0h);
+  if (anx > 0.48h) {
+    if (anx < 0.84h) {
+      let s = clamp((anx - 0.48h) * 2.7777778h, 0.0h, 1.0h);
       sidewall = s * s * (3.0h - s * 2.0h);
     } else {
       sidewall = 1.0h;
@@ -690,37 +712,47 @@ fn tyreHeightF16(p : vec3<f32>, nGeomX : f32, fpSq : f32) -> f32 {
   var ribs : f16 = 0.0h;
   if (sidewall < 0.999h) {
     let axF = abs(p.x) * invRSafe;
-    if (axF > 0.02) {
-      let lug = abs(f16(fract(angle * 4.1380285 + axF * 1.6)) - 0.5h);
-      if (lug > 0.1h) {
-        var lugH : f16 = 1.0h;
-        if (lug < 0.2h) {
-          let u = clamp((lug - 0.1h) * 10.0h, 0.0h, 1.0h);
-          lugH = u * u * (3.0h - u * 2.0h);
-        }
-        var axH : f16 = 1.0h;
-        let ax = f16(axF);
-        if (ax < 0.07h) {
-          let u = clamp((ax - 0.02h) * 20.0h, 0.0h, 1.0h);
-          axH = u * u * (3.0h - u * 2.0h);
-        }
-        tread = lugH * axH;
+    let isSh = axF > 0.22;
+    let pitchMul = select(4.1380285, 3.1830989, isSh);
+    let skew = select(1.45, 0.85, isSh);
+    let sideSign = select(-0.25, 0.25, p.x >= 0.0);
+    let phase = angle * pitchMul + axF * skew + sideSign;
+    let lug = abs(f16(fract(phase)) - 0.5h);
+    let gCu = clamp(f16((axF - 0.018) * 28.0), 0.0h, 1.0h);
+    let gC = gCu * gCu * (3.0h - gCu * 2.0h);
+    let gMu = clamp(f16((abs(axF - 0.205) - 0.016) * 45.0), 0.0h, 1.0h);
+    let gM = gMu * gMu * (3.0h - gMu * 2.0h);
+    let grooveMask = gC * gM;
+    if (lug > 0.09h && grooveMask > 0.01h) {
+      var lugH : f16 = 1.0h;
+      if (lug < 0.19h) {
+        let u = clamp((lug - 0.09h) * 10.0h, 0.0h, 1.0h);
+        lugH = u * u * (3.0h - u * 2.0h);
       }
+      let spU = clamp((abs(f16(fract(phase * 2.0)) - 0.5h) - 0.05h) * 16.0h, 0.0h, 1.0h);
+      let sipe = 1.0h - 0.14h * (1.0h - spU * spU * (3.0h - spU * 2.0h));
+      let gain = select(0.95h, 1.18h, isSh);
+      tread = lugH * grooveMask * sipe * gain;
     }
   }
   if (sidewall > 0.001h) {
-    ribs = (f16(sin(angle * 96.0)) * 0.5h + 0.5h) * 0.25h;
+    let shU = clamp((anx - 0.64h) * 3.5714286h, 0.0h, 1.0h);
+    let shBand = 1.0h - shU * shU * (3.0h - shU * 2.0h);
+    let bL = clamp((abs(f16(fract(angle * 3.1830989)) - 0.5h) - 0.14h) * 6.0h, 0.0h, 1.0h);
+    let buttress = bL * bL * (3.0h - bL * 2.0h) * shBand * 0.62h;
+    let beadRing = (f16(sin(f32(radius) * 52.0)) * 0.5h + 0.5h) * 0.055h;
+    ribs = max(buttress, beadRing);
   }
-  return f32(mix(tread, ribs, sidewall) * radius * 0.035h * fade);
+  return f32(mix(tread, ribs, sidewall) * radius * 0.042h * fade) * bumpScale;
 }
 `)
 
 const evalTyreHeight = (p: N, nGeomX: N, fpSq: N): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
     enableF16(builder)
-    return tyreHeightF16({ p, nGeomX, fpSq })
+    return tyreHeightF16({ p, nGeomX, fpSq, bumpScale: tyreBumpScale })
   }
-  return tyreHeightFn(p, nGeomX, fpSq)
+  return tyreHeightFn(p, nGeomX, fpSq, tyreBumpScale)
 })()
 
 /**

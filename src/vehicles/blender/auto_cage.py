@@ -298,7 +298,7 @@ class AutoCage:
             thickness=lip_width,
             depth=-groove_depth * 0.25,
             use_boundary=True,
-            use_even_offset=True,
+            use_even_offset=False,
             use_relative_offset=False,
             use_interpolate=True,
         )
@@ -309,7 +309,7 @@ class AutoCage:
             thickness=seam_width,
             depth=-groove_depth * 0.75,
             use_boundary=True,
-            use_even_offset=True,
+            use_even_offset=False,
             use_relative_offset=False,
             use_interpolate=True,
         )
@@ -325,7 +325,7 @@ class AutoCage:
             thickness=lip_width,
             depth=groove_depth,
             use_boundary=True,
-            use_even_offset=True,
+            use_even_offset=False,
             use_relative_offset=False,
             use_interpolate=True,
         )
@@ -486,6 +486,8 @@ class AutoCage:
         bmesh.ops.reverse_faces(self.bm, faces=dup_faces)
         bmesh.ops.remove_doubles(self.bm, verts=list(self.bm.verts), dist=merge_dist)
         bmesh.ops.recalc_face_normals(self.bm, faces=list(self.bm.faces))
+        if not any(len(e.link_faces) == 1 for e in self.bm.edges) and self.bm.calc_volume(signed=True) < 0.0:
+            bmesh.ops.reverse_faces(self.bm, faces=list(self.bm.faces))
 
     def crease_edges_where(self, predicate: Callable[[bmesh.types.BMEdge], bool], crease: float = 0.75) -> int:
         """Tag styling crease lines matching `predicate` for crisp SubD reflections."""
@@ -516,6 +518,8 @@ class AutoCage:
         if loose:
             bmesh.ops.delete(self.bm, geom=loose, context="VERTS")
         bmesh.ops.recalc_face_normals(self.bm, faces=list(self.bm.faces))
+        if not any(len(e.link_faces) == 1 for e in self.bm.edges) and self.bm.calc_volume(signed=True) < 0.0:
+            bmesh.ops.reverse_faces(self.bm, faces=list(self.bm.faces))
 
         mesh = bpy.data.meshes.new(self.name)
         self.bm.to_mesh(mesh)

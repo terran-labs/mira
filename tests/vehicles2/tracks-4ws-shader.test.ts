@@ -23,7 +23,7 @@ import { CYBER_CRAB } from '../../src/vehicles/accessories'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA } from '../../src/vehicles/omega/omegaBody'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
-import { OMEGA_GLBS } from '../../src/vehicles/omega/omegaGlb'
+import { OMEGA_BASE_GLB, OMEGA_DELTA_GLBS } from '../../src/vehicles/omega/omegaGlb'
 import { POD_RADIUS } from '../../src/vehicles/omega/omegaWheels'
 import { harness } from './harness'
 
@@ -86,9 +86,10 @@ describe('Procedural 3D Kevlar chevron track tread shader', () => {
 
 describe('Shared GLB track pod mounting across Cyber and Omega', () => {
   it('mounts cyber-wheel-track.glb at exact 1.65 m chamfer-a length and ground contact on BOTH Cyber and Omega with matched left/right scroll', async () => {
-    const [cyberBody, omegaBody, trackPod] = await Promise.all([
+    const [cyberBody, omegaBase, omegaTracksDelta, trackPod] = await Promise.all([
       parseGlb(cyberBodyGlbUrl(CYBER_CONFIG.tracks)),
-      parseGlb(OMEGA_GLBS[2]),
+      parseGlb(OMEGA_BASE_GLB),
+      parseGlb(OMEGA_DELTA_GLBS[2]!),
       parseGlb(SHARED_TRACK_POD_GLB),
     ])
 
@@ -118,7 +119,7 @@ describe('Shared GLB track pod mounting across Cyber and Omega', () => {
     const h = harness()
     const omega = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, 2)
     expect(omega.gear.hasGlbPods).toBe(false) // Headless fallback intact before mountSculpted
-    omega.mountSculpted(omegaBody.scene, trackPod.scene)
+    omega.mountSculpted(omegaBase.scene, trackPod.scene, omegaTracksDelta.scene)
     expect(omega.gear.hasGlbPods).toBe(true)
     expect(omega.gear.meshes).toHaveLength(0)
 
