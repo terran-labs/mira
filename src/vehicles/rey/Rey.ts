@@ -711,10 +711,13 @@ export class Rey extends Vehicle {
    */
   private updateWaterWheelContract(horizSpeed: number): void {
     if (this.boardActive) {
-      this.waterWheels[0].x = -0.18; this.waterWheels[0].y = -0.78; this.waterWheels[0].z = -0.58
-      this.waterWheels[0].radius = 0.22; this.waterWheels[0].width = 0.44; this.waterWheels[0].rimSpeed = horizSpeed
-      this.waterWheels[1].x = 0.18; this.waterWheels[1].y = -0.78; this.waterWheels[1].z = 0.62
-      this.waterWheels[1].radius = 0.24; this.waterWheels[1].width = 0.48; this.waterWheels[1].rimSpeed = horizSpeed * 1.15
+      // Seat the hoverboard's maglev waterline contact right at the surface (REY_REST_HEIGHT + reyHoverHeight below origin)
+      // so carving across water throws crisp generic V-wakes and rooster-tail spray (#498, #459).
+      const contactY = -(REY_REST_HEIGHT + reyHoverHeight.value) + 0.16
+      this.waterWheels[0].x = -0.18; this.waterWheels[0].y = contactY; this.waterWheels[0].z = -0.58
+      this.waterWheels[0].radius = 0.28; this.waterWheels[0].width = 0.52; this.waterWheels[0].rimSpeed = horizSpeed * 1.35
+      this.waterWheels[1].x = 0.18; this.waterWheels[1].y = contactY; this.waterWheels[1].z = 0.62
+      this.waterWheels[1].radius = 0.30; this.waterWheels[1].width = 0.56; this.waterWheels[1].rimSpeed = horizSpeed * 1.55
     } else {
       this.waterWheels[0].x = -0.14; this.waterWheels[0].y = -0.74; this.waterWheels[0].z = 0
       this.waterWheels[0].radius = 0.18; this.waterWheels[0].width = 0.18; this.waterWheels[0].rimSpeed = horizSpeed
