@@ -129,10 +129,10 @@ function release(root: THREE.Object3D): void {
 
 interface WingLookState {
   readonly accentColor: THREE.Color
-  scanOpen: number
+  readonly scanOpen: { value: number }
 }
 
-const DEFAULT_WING_LOOK: WingLookState = { accentColor: new THREE.Color(0x49e6ff), scanOpen: 1 }
+const DEFAULT_WING_LOOK: WingLookState = { accentColor: new THREE.Color(0x49e6ff), scanOpen: { value: 1 } }
 
 /** Pooled buggy wing material pairs keyed by `(contact, outlineKey)` so all buggies share 2 pipelines instead of 2 per buggy. */
 const sharedWingMaterialPool = new Map<string, { energy: THREE.MeshBasicNodeMaterial; tint: THREE.MeshBasicNodeMaterial }>()
@@ -148,7 +148,7 @@ function getSharedWingMaterials(
   const p = attribute<'vec2'>('wingPlan', 'vec2')
   const readLook = (object: THREE.Object3D | null | undefined) =>
     (object?.userData?.wingLook as WingLookState | undefined) ?? DEFAULT_WING_LOOK
-  const scanOpen = uniform(1).onObjectUpdate(({ object }) => readLook(object).scanOpen)
+  const scanOpen = uniform(1).onObjectUpdate(({ object }) => readLook(object).scanOpen.value)
   const energyColor = uniform(DEFAULT_WING_LOOK.accentColor).onObjectUpdate(({ object }) => readLook(object).accentColor)
   const hermite = (x: THREE.Node<'float'>, e0: number, invSpanArg: number): THREE.Node<'float'> => {
     const t = clamp(e0 === 0 ? x.mul(invSpanArg) : x.sub(e0).mul(invSpanArg), 0, 1).toVar()
@@ -411,7 +411,8 @@ export class MiraBuggySkin implements BuggySkin {
   private accentColor = new THREE.Color(0x49e6ff)
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = []
   private readonly accentMaterials: THREE.MeshStandardMaterial[] = []
-  private readonly wingLook: WingLookState = { accentColor: this.accentColor, scanOpen: 1 }
+  private readonly scanOpen = { value: 1 }
+  private readonly wingLook: WingLookState = { accentColor: this.accentColor, scanOpen: this.scanOpen }
   private readonly wingFieldState: ForceFieldState = createForceFieldState()
   private readonly wheels = Array.from({length: 4}, () => new THREE.Group())
   /** Wheel scale from setTyreScale: width along the axle (x), radius in y and z. */
@@ -934,7 +935,7 @@ export class MiraBuggySkin implements BuggySkin {
 
   /** Current visible wing tip, in skin-local coordinates, at the active detail level. */
   getWingTip(side: -1 | 1, out: THREE.Vector3): boolean {
-    if (this.wingInput[0] <= 0 || this.wingLook.scanOpen < .999 || !this.object.visible) return false
+    if (this.wingInput[0] <= 0 || this.scanOpen.value < .999 || !this.object.visible) return false
     let found = false
     for (const tips of this.wingTips) {
       if (tips.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
@@ -988,7 +989,7 @@ export class MiraBuggySkin implements BuggySkin {
       this.wingInput[0] = openAmount; this.wingInput[1] = steer; this.wingInput[2] = pitch
       return
     }
-    this.wingLook.scanOpen = scan ? openAmount : 1
+    this.scanOpen.value = scan ? openAmount : 1
     this.wingInput[0] = openAmount; this.wingInput[1] = steer; this.wingInput[2] = pitch
     const clamped = THREE.MathUtils.clamp(openAmount, 0, 1)
     for (let i = 0; i < this.distantBodies.length; i++) this.distantBodies[i].userData.setWings(clamped, scan)

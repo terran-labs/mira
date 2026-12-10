@@ -134,7 +134,8 @@ function packedGraph(sources: readonly Standard[]): PackedGraph {
  * palette reads its colour at each draw. The geometry gains a `surfaceId` of zeros once.
  */
 export function silhouetteMaterial(mesh: T.Mesh, paint: Standard): StandardNode {
-  const material = sharedPaletteMaterial(paint.side)
+  const material = paletteMaterial(paint)
+  material.userData.sharedShowroom = true
   paletteGeometry(mesh)
   mesh.material = material
   mesh.receiveShadow = true
@@ -160,6 +161,23 @@ export function sharedPaletteMaterial(side: T.Side): StandardNode {
     if (graph.decorated) material.userData.nightReadable = material.userData.lavaGlow = true
     sharedPalettePool.set(side, material)
   }
+  return material
+}
+
+/** A material the palette draws with `paint` as its one surface (used by silhouettes that expose `.color`). */
+function paletteMaterial(paint: Standard): StandardNode {
+  const graph = packedPaletteGraph(), material = new T.MeshStandardNodeMaterial()
+  material.colorNode = graph.colorNode
+  material.roughnessNode = graph.roughnessNode
+  material.metalnessNode = graph.metalnessNode
+  material.emissiveNode = graph.emissiveNode
+  // Not drawn (the palette reads `paint`), but whoever asks the material gets the paint's numbers.
+  material.color = paint.color
+  material.roughness = paint.roughness
+  material.metalness = paint.metalness
+  material.emissive = paint.emissive
+  material.emissiveIntensity = paint.emissiveIntensity
+  material.userData.paletteDrawn = true
   return material
 }
 
