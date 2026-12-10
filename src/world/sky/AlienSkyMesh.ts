@@ -38,7 +38,7 @@ import { params } from '../../../shared/params'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
-import { auroraLight, createAuroraUniforms } from './aurora'
+import { AURORA_MIN_LEVEL, auroraLight, createAuroraUniforms, skyAuroraStyle } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, atmoLive } from './planetaryAtmo'
 import { MARS_WISP, marsWispAlpha, marsWispPatch, MARS_GLOW_CLEAR_INNER, MARS_GLOW_CLEAR_OUTER, MARS_WISP_MAX_GAIN, MARS_WISP_OPACITY, MARS_WISP_SUN_INNER, MARS_WISP_SUN_OUTER, SUN_DISC_COS } from './marsSky'
 import { MARS_WIND } from '../terrain/marsRegolith'
@@ -1135,6 +1135,7 @@ export class AlienSkyMesh extends Mesh {
     const buildSkyColorNode = (
       sunLookMode: number,
       includeIono: boolean,
+      domeAuroraMask: number,
       includeLimbShafts: boolean,
       includeMarsCirrus: boolean,
       useViewLut: boolean,
@@ -1539,17 +1540,22 @@ export class AlienSkyMesh extends Mesh {
             ionoAuroraNode(direction, this.iono, this.auroraColorA as N, this.auroraColorB as N, auroraFront, auroraBack)
             texColor.addAssign(auroraBack.mul(Fex.mul(0.7).add(0.3)))
           })
-        } else {
-          If(auroraStyle.greaterThan(0.5).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
-            texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate()).mul(Fex.mul(0.7).add(0.3)))
-          })
-          If(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
-            const aGate = this.aurora.gate as N
-            If(aGate.greaterThan(0.001), () => {
-              const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
-              texColor.addAssign(legacyAurora(direction, this.auroraColorA as N, this.auroraColorB as N, curtainTime).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
+        } else if (domeAuroraMask !== 0) {
+          const quietMask = domeAuroraMask >> 1
+          if (quietMask !== 0) {
+            If(auroraStyle.greaterThan(0.5).and((this.aurora.gate as N).greaterThan(0.001)).and(skyY.greaterThan(0.01)), () => {
+              texColor.addAssign(auroraLight(direction, this.aurora, this.auroraColorA as N, this.auroraColorB as N, noise, sunDir.negate(), quietMask).mul(Fex.mul(0.7).add(0.3)))
             })
-          })
+          }
+          if ((domeAuroraMask & 1) !== 0) {
+            If(auroraStyle.lessThan(0.5).and(auroraStr.mul(auroraFreq).greaterThan(0.0)).and(skyY.greaterThan(0.04)).and(direction.y.lessThan(0.82)), () => {
+              const aGate = this.aurora.gate as N
+              If(aGate.greaterThan(0.001), () => {
+                const curtainTime = select((this.curtainClock as N).lessThan(0), time, this.curtainClock as N)
+                texColor.addAssign(legacyAurora(direction, this.auroraColorA as N, this.auroraColorB as N, curtainTime).mul(auroraStr).mul(aGate).mul(0.28).mul(Fex.mul(0.7).add(0.3)))
+              })
+            })
+          }
         }
 
         // Procedural rare deep-sky comet (fuzzy icy coma and sunlit ion tail); kinematics uniform per frame.
@@ -1791,9 +1797,20 @@ export class AlienSkyMesh extends Mesh {
 
     const skyColorCache = new Map<number, N>()
     const wantSkyFlags = () => {
-      const leanMobile = resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 2
+      const level = Math.round(qualityLevel.value)
+      const leanMobile = resolvedQualityProfile() === 'mobile' && level <= 2
       const sunLookMode = Math.max(0, Math.min(4, Math.round(skySunLook.value)))
       const includeIono = !leanMobile && skyIonosphereAurora.value > 0 && skyIonoLayers.value >= 1
+      let domeAuroraMask = 0
+      if (!includeIono) {
+        const wanted = Math.max(0, Math.min(4, Math.round(skyAuroraStyle.value)))
+        const look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+        if (wanted === 0 || (look !== 2 && look !== 4)) {
+          domeAuroraMask = 1 // legacy curtains only; quiet treatments never activate on non-cold worlds
+        } else if (level >= AURORA_MIN_LEVEL) {
+          domeAuroraMask = wanted === 4 ? 6 : (1 << wanted)
+        }
+      }
       const useViewLut = skyViewLut.value > 0
       const includePreethamFallback = !leanMobile || skyPlanetaryAtmo.value <= 0
       const includeLegacyStars = !leanMobile || skyOrbitalStars.value <= 0
@@ -1801,6 +1818,7 @@ export class AlienSkyMesh extends Mesh {
       return {
         sunLookMode,
         includeIono,
+        domeAuroraMask,
         includeLimbShafts: !leanMobile && !useViewLut && skyLimbShafts.value > 0,
         includeMarsCirrus: this.marsCirrus.value.x > 0.001,
         useViewLut,
@@ -1818,12 +1836,13 @@ export class AlienSkyMesh extends Mesh {
       | (f.includeLegacyStars ? 32 : 0)
       | (f.includeTexturedPlanets ? 64 : 0)
       | (f.sunLookMode << 7)
+      | (f.domeAuroraMask << 10)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
       if (!cached) {
         cached = buildSkyColorNode(
-          f.sunLookMode, f.includeIono, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
+          f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
         )
         skyColorCache.set(key, cached)
@@ -1859,6 +1878,8 @@ export class AlienSkyMesh extends Mesh {
         || id === skySunLook.def.id
         || id === skyIonosphereAurora.def.id
         || id === skyIonoLayers.def.id
+        || id === skyAuroraStyle.def.id
+        || id === 'terrain.look'
         || id === skyViewLut.def.id
         || id === skyPlanetaryAtmo.def.id
         || id === skyOrbitalStars.def.id

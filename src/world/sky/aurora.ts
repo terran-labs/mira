@@ -135,7 +135,7 @@ type N = any
  * `noise` is the sky's own gradient noise (about -1..1); `moonDir` is the unit direction of
  * the moon; `low` and `high` are the world's two aurora colours.
  */
-export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, noise: (p: N) => N, moonDir: N): N {
+export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, noise: (p: N) => N, moonDir: N, styleMask = 7): N {
   return Fn(() => {
     const hermite = (x: N, lo: number, invSpan: number): N => smoothstep(lo, lo + 1 / invSpan, x)
     const t = u.clock as N
@@ -145,7 +145,7 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
     const offset = vec2((u.seed as N).mul(37.0), (u.seed as N).mul(-23.0)).toVar() as N
     const light = vec3(0.0).toVar() as N
 
-    If((u.style as N).lessThan(1.5), () => {
+    const emitStyle1 = () => {
       // 1. A low arc. Band falls below 0.001 outside y in (-0.5, 1.28) and across the anti-pole hemisphere.
       If(y.greaterThan(-0.5).and(y.lessThan(1.28)), () => {
       const flat = normalize(direction.xz.add(vec2(1e-5, 0))).toVar() as N
@@ -193,7 +193,9 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
         })
       })
       })
-    }).ElseIf((u.style as N).lessThan(2.5), () => {
+    }
+
+    const emitStyle2 = () => {
       // 2. Tall curtains. hem = 0.12 + w1 * 0.04 >= 0.08, so rise == 0 below y = 0.08.
       If(y.greaterThan(0.08), () => {
         const p = direction.xz.mul(float(1.0).div(y.add(0.2))).add(offset)
@@ -234,7 +236,9 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
           })
         })
       })
-    }).Else(() => {
+    }
+
+    const emitStyle3 = () => {
       // 3. A diffuse glow: gas turning over on itself, with no edge anywhere.
       If(y.greaterThan(0.03).and(y.lessThan(0.95)), () => {
         // Rise [0.03, 0.22] and fall [0.35, 0.95] are disjoint; middle [0.22, 0.35] skips both Hermites.
@@ -269,7 +273,24 @@ export function auroraLight(direction: N, u: AuroraUniforms, low: N, high: N, no
           })
         })
       })
-    })
+    }
+
+    const has1 = (styleMask & 1) !== 0
+    const has2 = (styleMask & 2) !== 0
+    const has3 = (styleMask & 4) !== 0
+    if (has1 && !has2 && !has3) {
+      emitStyle1()
+    } else if (!has1 && has2 && !has3) {
+      emitStyle2()
+    } else if (!has1 && !has2 && has3) {
+      emitStyle3()
+    } else if (has1 && has2 && !has3) {
+      If((u.style as N).lessThan(1.5), emitStyle1).Else(emitStyle2)
+    } else {
+      If((u.style as N).lessThan(1.5), emitStyle1)
+        .ElseIf((u.style as N).lessThan(2.5), emitStyle2)
+        .Else(emitStyle3)
+    }
     // Washed out close to the moon. Skip moon Hermite on ~98% of sky pixels outside the moon cone (dot <= 0.9).
     const out = vec3(0.0).toVar() as N
     If(light.x.add(light.y).add(light.z).greaterThan(1e-4), () => {
