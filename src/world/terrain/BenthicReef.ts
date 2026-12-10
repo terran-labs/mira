@@ -40,7 +40,9 @@ import { worldSeaKind } from './settings'
 import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, type BenthicLayout } from './benthic'
 import { BED, REEF_KIND, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 import { chassisGap } from './sceneryContact'
+import { shaftContact, type ShaftForce } from './seaShaft'
 import { seaWake, wakeNode } from './seaWake'
+import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
 import { crystalTranslucency, scenerySpringPhysics, waterPlantWake } from '../../../shared/previewParams'
 import { defineParam } from '../../../shared/params'
 
@@ -72,6 +74,12 @@ export const reefSway = defineParam({ id: 'water.reefSway', label: 'Soft reef: h
 export const reefAnemoneSupple = defineParam({ id: 'water.reefAnemoneSupple', label: 'Soft reef: anemone suppleness', group: 'Water', scope: 'client', default: 1, min: 0, max: 1.5, step: 0.05 })
 export const reefFanSupple = defineParam({ id: 'water.reefFanSupple', label: 'Soft reef: sea fan suppleness', group: 'Water', scope: 'client', default: 0.7, min: 0, max: 1.5, step: 0.05 })
 export const reefStaghornSupple = defineParam({ id: 'water.reefStaghornSupple', label: 'Soft reef: staghorn suppleness', group: 'Water', scope: 'client', default: 0.3, min: 0, max: 1.5, step: 0.05 })
+/**
+ * Preview (issue 533): soft reef growth pushes back on a vehicle in it like a spring, softer up
+ * the form, and slows it (seaShaft.ts `shaftContact`, which never lifts, holds or speeds one up).
+ * 0 is the reef as shipped: a drag alone (water.reefBrushDrag).
+ */
+export const reefSpring = defineParam({ id: 'water.reefSpring', label: 'Soft reef: springs back against a vehicle (preview)', group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05 })
 export const reefBrushDrag = defineParam({ id: 'water.reefBrushDrag', label: 'Soft reef: drag on a vehicle brushing through', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
 /** How supple a soft kind is: 1 bends like an anemone's arms, 0 not at all. */
@@ -147,7 +155,20 @@ function reefFlexNode(flex: N): N {
         const size = off.length().toVar()
         If(size.greaterThan(most), () => { off.mulAssign(most.div(max(size, 1e-4))) })
         // Swung, not sheared: what leans over also sinks a little, as a rod bending does.
-        const drop = off.dot(off).div(max(above, 0.3).mul(2)).min(above.mul(0.5))
+        const drop = off.dot(off).div(max(above, 0.3).mul(2)).min(above.mul(0.5)).toVar()
+        // Under a hull the form bows to its keel instead of standing through it (issue 533,
+        // keelBend.ts): an anemone's arms or a fan lie down beneath a truck and rise behind it.
+        If(keelUniform.x.greaterThan(0.001).and(wake.xy.dot(wake.xy).mul(reach.mul(reach)).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
+          const asideNow = off.length().toVar()
+          const standing = above.sub(drop).toVar()
+          const bow = keelBowNode(vec4(wake.xy.mul(reach), wake.z, wake.w), foot.y, above, asideNow, standing).toVar()
+          If(bow.y.lessThan(standing.sub(1e-4)), () => {
+            const dir = vec2(wake.xy.normalize()).toVar()
+            If(asideNow.greaterThan(1e-4), () => { dir.assign(off.div(asideNow)) })
+            off.assign(dir.mul(bow.x))
+            drop.assign(above.sub(bow.y))
+          })
+        })
         p.assign(vec3(p.x.add(off.x), p.y.sub(drop), p.z.add(off.y)))
       })
     })
@@ -622,6 +643,7 @@ export class BenthicReef implements System {
   private readonly softReach = new Map<number, number>()
   private readonly probe = { x: 0, y: 0, z: 0 }
   private readonly dragImpulse = { x: 0, y: 0, z: 0 }
+  private readonly springForce: ShaftForce = { x: 0, y: 0, z: 0 }
   private readonly group = new THREE.Group()
   // Rock, mineral, polyp reef formations, seabed cobbles, and hydrothermal chimneys share one
   // unified opaque shader (`createOpaqueStoneMaterial`), saving ~280 KB of fragment shaders and pipelines.
@@ -1082,6 +1104,8 @@ export class BenthicReef implements System {
     const ix0 = Math.floor((p.x - R + half) / cell), ix1 = Math.floor((p.x + R + half) / cell)
     const iz0 = Math.floor((p.z - R + half) / cell), iz1 = Math.floor((p.z + R + half) / cell)
     let share = 0
+    const spring = Math.max(0, Math.min(2, reefSpring.value))
+    const v0 = spring > 0 ? body.linvel() : null, mass = spring > 0 ? body.mass() : 0
     for (let iz = iz0; iz <= iz1; iz++) {
       const row = (((iz % PATCHES) + PATCHES) % PATCHES) * PATCHES
       for (let ix = ix0; ix <= ix1; ix++) {
@@ -1102,6 +1126,16 @@ export class BenthicReef implements System {
           if (!(gap < f.reach)) continue
           const depth = Math.min(1, (f.reach - Math.max(0, gap)) / f.reach)
           const up = f.height > 0 ? (pr.y - f.y) / f.height : 0
+          if (v0) {
+            // A spring out of the form at the height it is pressed, and a drag (issue 533).
+            const force = shaftContact('softReef', up, f.reach - gap, f.reach, dx, dz, v0.x, v0.y, v0.z, dt, spring * strength * f.firm, this.springForce)
+            if (force.x !== 0 || force.y !== 0 || force.z !== 0) {
+              const imp = this.dragImpulse
+              imp.x = force.x * mass; imp.y = force.y * mass; imp.z = force.z * mass
+              if (Number.isFinite(imp.x + imp.y + imp.z)) body.applyImpulse(imp, true)
+            }
+            continue
+          }
           share += depth * (1 - 0.6 * up) * f.firm
         }
       }

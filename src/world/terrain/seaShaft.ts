@@ -25,7 +25,7 @@
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { chassisGap } from './sceneryContact'
 
-export type ShaftKind = 'kelp' | 'seaweed' | 'lantern'
+export type ShaftKind = 'kelp' | 'seaweed' | 'lantern' | 'softReef'
 
 /** A plant's shaft: its root on the bed, how tall it stands, how wide it is at unit scale. */
 export interface SeaShaft {
@@ -46,6 +46,9 @@ export const SHAFT_KINDS: Readonly<Record<ShaftKind, { spring: number; springTop
   kelp: { spring: 9, springTop: 1.6, drag: 1.1, dragTop: 0.45, reach: 0.3, reachTop: 0.62 },
   seaweed: { spring: 4, springTop: 0.8, drag: 0.8, dragTop: 0.3, reach: 0.34, reachTop: 0.5 },
   lantern: { spring: 5, springTop: 1.2, drag: 0.6, dragTop: 0.3, reach: 0.26, reachTop: 0.36 },
+  // The soft reef (anemone crowns, sea fans, staghorn; issue 533): its reach is the form's own,
+  // measured by the reef (BenthicReef.ts), so the shares here are of a unit reach.
+  softReef: { spring: 6, springTop: 1.4, drag: 0.9, dragTop: 0.35, reach: 1, reachTop: 1 },
 }
 /** The most a shaft changes a vehicle's velocity by its spring, metres a second each second, at full strength. */
 export const SHAFT_PUSH_MOST = 3

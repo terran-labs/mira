@@ -19,3 +19,14 @@ export const bank = subParam('bank', 'Sub maximum bank (deg)', 42, 10, 70, 1)
  */
 export const breachArc = subParam('breachArc', 'Sub breach: follow the arc (0 off)', 1, 0, 2, .05)
 export const breachPitch = subParam('breachPitch', 'Sub breach: steepest pitch (deg)', 55, 15, 80, 1)
+
+/**
+ * On a light world, how much of the hovercraft's drive keeps its Earth strength (issue 523: on the Moon it was
+ * comically slow, its duct scaled down with gravity to a sixth). 0 scales the duct's thrust and brakes, its air and
+ * coast drag and its sideways grip with gravity, as the first craft did; 1 keeps them as on Earth. Declared here,
+ * where the room can read it, for its beta default (src/vehicles/Hovercraft.ts hoverDriveScale uses it).
+ */
+export const hoverLowGravityDrive = defineParam<number>({
+  id: 'hover.lowGravityDrive', label: 'Drive kept on light worlds', group: 'Hovercraft', scope: 'world',
+  default: 0, betaDefault: 0.75, min: 0, max: 1, step: 0.05,
+})

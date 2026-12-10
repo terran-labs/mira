@@ -17,6 +17,7 @@ import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
 import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterShaftContact } from '../../../shared/previewParams'
 import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts, hullOf } from './seaShaft'
 import { seaWake, wakeNode, type WakeMover } from './seaWake'
+import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, clamp, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, normalize, positionLocal, positionView, renderGroup,
@@ -2112,7 +2113,8 @@ export class SeabedLife implements System {
      */
     const leanAway = (foot: N, height: N, mask?: N): N => Fn(() => {
       // x, y: the lean. z: the world height the plant was pushed at, for the shaft's curve.
-      const out = vec3(0, 0, foot.y).toVar()
+      // w: half the pusher's height, for the keel a tall plant bows under (keelBend.ts).
+      const out = vec4(0, 0, foot.y, 0).toVar()
       const read = () => {
         const wake: N = wakeNode(vec2(foot.x, foot.z)).toVar()
         If(wake.xy.dot(wake.xy).greaterThan(1e-6), () => {
@@ -2120,7 +2122,7 @@ export class SeabedLife implements System {
           const dy = wake.z.sub(foot.y.add(height.mul(0.5))).abs().toVar()
           const maxVert = height.mul(0.65).add(4.0).add(wake.w).toVar()
           const vT = clamp(maxVert.sub(dy).div(height.mul(0.33).add(4.0)), 0, 1).toVar()
-          out.assign(vec3(wake.xy.mul(vT.mul(vT).mul(float(3).sub(vT.mul(2)))), wake.z))
+          out.assign(vec4(wake.xy.mul(vT.mul(vT).mul(float(3).sub(vT.mul(2)))), wake.z, wake.w))
         })
       }
       if (mask) If(mask.greaterThan(0.001), read); else read()
@@ -2323,6 +2325,18 @@ export class SeabedLife implements System {
           const dropShipped = min(fOrig.w.mul(0.16), asideSq.div(fOrig.w.mul(2.4).add(0.8)))
           const dropY = mix(dropShipped, arm.sub(max(arm.mul(arm).sub(aside.mul(aside)), 0).sqrt()), plantWakeU)
           out.assign(vec3(totX, dropY, totZ))
+          // Under a hull a tall plant bows to its keel instead of standing through it (issue 533, keelBend.ts).
+          If(keelUniform.x.greaterThan(0.001).and(pushed.xy.dot(pushed.xy).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
+            const asideNow = vec2(totX, totZ).length().toVar()
+            const standing = arm.sub(dropY).toVar()
+            const bow = keelBowNode(pushed, fOrig.y, arm, asideNow, standing).toVar()
+            If(bow.y.lessThan(standing.sub(1e-4)), () => {
+              const dir: N = vec2(pushed.xy.normalize()).toVar()
+              If(asideNow.greaterThan(1e-4), () => { dir.assign(vec2(totX, totZ).div(asideNow)) })
+              const bx: N = bow.x, by: N = bow.y
+              out.assign(vec3(dir.x.mul(bx), arm.sub(by), dir.y.mul(bx)))
+            })
+          })
         })
         return out
       })().toVar()
