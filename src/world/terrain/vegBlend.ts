@@ -287,6 +287,8 @@ export class PuddleField {
    * out of it): only the squares that differ from this copy are written, not the 64 KB map.
    */
   private readonly sent = new Uint8Array(PUDDLE_N * PUDDLE_N)
+  private readonly drawnTiles = new Uint8Array(PUDDLE_TILES * PUDDLE_TILES)
+  private readonly gpuTiles = new Uint8Array(PUDDLE_TILES * PUDDLE_TILES)
   private rowWrites = false
   /** A pass ended since the last `upload` (the squares to write are found then). */
   private unsent = false
@@ -298,6 +300,15 @@ export class PuddleField {
   private readonly dest = { texture: null as unknown as GPUTexture, origin: { x: 0, y: 0 } }
   private readonly layout = { offset: 0, bytesPerRow: PUDDLE_TILE }
   private readonly size = { width: PUDDLE_TILE, height: PUDDLE_TILE }
+  private uploadQueue: { writeTexture(dest: GPUTexelCopyTextureInfo, data: BufferSource, layout: GPUTexelCopyBufferLayout, size: GPUExtent3DDict): void } | null = null
+  private readonly boundWriteSquare = (tx: number, ty: number, across: number, down: number, packed: Uint8Array<ArrayBuffer>): void => {
+    this.dest.origin.x = tx * PUDDLE_TILE
+    this.dest.origin.y = ty * PUDDLE_TILE
+    this.layout.bytesPerRow = across * PUDDLE_TILE
+    this.size.width = across * PUDDLE_TILE
+    this.size.height = down * PUDDLE_TILE
+    this.uploadQueue!.writeTexture(this.dest, packed, this.layout, this.size)
+  }
 
   constructor() {
     const t = this.texture
@@ -312,7 +323,10 @@ export class PuddleField {
 
   /** Start a pass centred on (x, z). */
   begin(x: number, z: number): void {
-    if (this.drew) this.data.fill(0)
+    if (this.drew) {
+      this.data.fill(0)
+      this.drawnTiles.fill(0)
+    }
     this.cx = x; this.cz = z
     this.pending = false
   }
@@ -332,6 +346,7 @@ export class PuddleField {
     const j0 = Math.floor((z - radius) * INV_PUDDLE_CELL), j1 = Math.floor((z + radius) * INV_PUDDLE_CELL)
     const txStart = (i0 + 0.5) * PUDDLE_CELL - x
     let tz = (j0 + 0.5) * PUDDLE_CELL - z
+    let wrote = false
     for (let j = j0; j <= j1; j++, tz += PUDDLE_CELL) {
       const tz2 = tz * tz
       if (tz2 >= radiusSq) continue
@@ -345,7 +360,32 @@ export class PuddleField {
         if (v <= 0) continue
         const at = row + (i & PUDDLE_MASK)
         // The deepest shade wins: two plants side by side do not blacken the ground between them.
-        if (v > data[at]) { data[at] = v; this.pending = true }
+        if (v > data[at]) { data[at] = v; wrote = true }
+      }
+    }
+    if (wrote) {
+      this.pending = true
+      const dt = this.drawnTiles
+      const tx0 = (i0 & PUDDLE_MASK) >> 5, tx1 = (i1 & PUDDLE_MASK) >> 5
+      const ty0 = (j0 & PUDDLE_MASK) >> 5, ty1 = (j1 & PUDDLE_MASK) >> 5
+      if (i1 - i0 < PUDDLE_TILE && j1 - j0 < PUDDLE_TILE) {
+        dt[ty0 * PUDDLE_TILES + tx0] = 1
+        if (tx1 !== tx0) dt[ty0 * PUDDLE_TILES + tx1] = 1
+        if (ty1 !== ty0) {
+          dt[ty1 * PUDDLE_TILES + tx0] = 1
+          if (tx1 !== tx0) dt[ty1 * PUDDLE_TILES + tx1] = 1
+        }
+      } else {
+        const tyEnd = Math.min(j1, j0 + PUDDLE_N - 1)
+        const txEnd = Math.min(i1, i0 + PUDDLE_N - 1)
+        for (let j = j0; j <= tyEnd; j += PUDDLE_TILE) {
+          const tRow = ((j & PUDDLE_MASK) >> 5) * PUDDLE_TILES
+          for (let i = i0; i <= txEnd; i += PUDDLE_TILE) dt[tRow + ((i & PUDDLE_MASK) >> 5)] = 1
+          dt[tRow + tx1] = 1
+        }
+        const tRowLast = ty1 * PUDDLE_TILES
+        for (let i = i0; i <= txEnd; i += PUDDLE_TILE) dt[tRowLast + ((i & PUDDLE_MASK) >> 5)] = 1
+        dt[tRowLast + tx1] = 1
       }
     }
   }
@@ -369,6 +409,7 @@ export class PuddleField {
   takeChangedSquares(write: (tileX: number, tileY: number, across: number, down: number, packed: Uint8Array<ArrayBuffer>) => void): void {
     // Compared and copied four texels at a time: a square's row is eight words.
     const data = this.data32, sent = this.sent32, packed32 = this.scratch32, dirty = this.dirty
+    const drawnTiles = this.drawnTiles, gpuTiles = this.gpuTiles
     const T = PUDDLE_TILE, W = PUDDLE_TILE >> 2, ROW = PUDDLE_N >> 2
     dirty.fill(0)
     let any = false
@@ -376,12 +417,18 @@ export class PuddleField {
       const top = ty * T * ROW
       const rowBase = ty * PUDDLE_TILES
       for (let tx = 0; tx < PUDDLE_TILES; tx++) {
+        const idx = rowBase + tx
+        // Skip empty tiles untouched in both the current pass and what the GPU holds.
+        if (!drawnTiles[idx] && !gpuTiles[idx]) continue
         scan: for (let y = 0, row = top + tx * W; y < T; y++, row += ROW) {
-          for (let k = row, end = row + W; k < end; k++) if (data[k] !== sent[k]) { dirty[rowBase + tx] = 1; any = true; break scan }
+          for (let k = row, end = row + W; k < end; k++) if (data[k] !== sent[k]) { dirty[idx] = 1; any = true; break scan }
         }
       }
     }
-    if (!any) return
+    if (!any) {
+      gpuTiles.set(drawnTiles)
+      return
+    }
     for (let ty = 0; ty < PUDDLE_TILES; ty++) {
       const rowBase = ty * PUDDLE_TILES
       for (let tx = 0; tx < PUDDLE_TILES;) {
@@ -412,6 +459,7 @@ export class PuddleField {
         tx += across
       }
     }
+    gpuTiles.set(drawnTiles)
   }
 
   /**
@@ -428,19 +476,15 @@ export class PuddleField {
       // Until now three has sent the whole map (this frame's flag included): that is what it holds.
       this.rowWrites = true
       this.sent.set(this.data)
+      this.gpuTiles.set(this.drawnTiles)
       return
     }
     if (!this.unsent) return
     this.unsent = false
-    const queue = backend.device.queue, dest = this.dest, layout = this.layout, size = this.size
-    dest.texture = gpu
-    this.takeChangedSquares((tx, ty, across, down, packed) => {
-      dest.origin.x = tx * PUDDLE_TILE; dest.origin.y = ty * PUDDLE_TILE
-      layout.bytesPerRow = across * PUDDLE_TILE
-      size.width = across * PUDDLE_TILE
-      size.height = down * PUDDLE_TILE
-      queue.writeTexture(dest, packed, layout, size)
-    })
+    this.dest.texture = gpu
+    this.uploadQueue = backend.device.queue
+    this.takeChangedSquares(this.boundWriteSquare)
+    this.uploadQueue = null
   }
 
   /** How deep the shade is from now on: 0 switches every reader off. */
