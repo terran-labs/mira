@@ -202,10 +202,13 @@ export class GlassPost {
     if (finished) disposables.push(finished)
     const original = finished ? finished.sample(uv()) : out
     const toneMapRgb = (raw: N) => renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
+    // Reuse `color.rgb` (already sampled at uv() by PostChain's HDR stage) instead of issuing
+    // a second full-res HDR textureSample at uv().
+    const baseSceneRgb = color.rgb
     const sample = (at: N) => {
       if (finished) return finished.sample(at).rgb
       const display = (coord: N) => toneMapRgb(color.sample(coord).rgb)
-      return original.rgb.add(display(at).sub(display(uv())))
+      return original.rgb.add(display(at).sub(toneMapRgb(baseSceneRgb)))
     }
     // Under trial: generate lower levels of the source already used by the
     // composite, and sample those for frost without another full-size target.
@@ -237,7 +240,14 @@ export class GlassPost {
             : source.sample(coord).level(0).rgb
           return finished ? raw : toneMapRgb(raw)
         }
-        const correction = finished ? vec3(0) : original.rgb.sub(toneMapRgb(color.sample(uv()).rgb)).toVar()
+        // In flatMode, blurred() is called strictly inside composeFlatGlass's per-surface
+        // coverage hit branch: avoid .toVar() here so Three.js does not hoist a second ACES +
+        // linear-to-sRGB conversion above the loop onto the 80-85% open driving viewport.
+        const correction = finished
+          ? vec3(0)
+          : flatMode
+            ? original.rgb.sub(toneMapRgb(baseSceneRgb))
+            : original.rgb.sub(toneMapRgb(baseSceneRgb)).toVar()
         if (!useMips && (flatMode || !glass.clearMaterial)) {
           blur = createGlassGaussian(blurSample, glass.viewport, this.frost, {
             bounds: glass.bounds, boxes: glass.boxes, surfaceCount: glass.surfaceCount,
