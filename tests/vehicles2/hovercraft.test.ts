@@ -27,16 +27,23 @@ const finite = (v: Hovercraft) => { const p = v.body.translation(), w = v.body.a
 
 describe('hovercraft lateral thrust', () => {
   it.each([
-    ['left from rest', ['KeyQ'], -1, 0],
-    ['right from rest', ['KeyE'], 1, 0],
-    ['forward-left', ['KeyW', 'KeyQ'], -1, 1],
-    ['reverse-right', ['KeyS', 'KeyE'], 1, -1],
-    ['opposed keys', ['KeyQ', 'KeyE'], 0, 0],
-  ] as const)('%s keeps a separate, hold-to-move lateral axis', (_, keys, side, drive) => {
+    ['left from rest', ['KeyQ'], -1, 0, 'hull'],
+    ['right from rest', ['KeyE'], 1, 0, 'hull'],
+    ['forward-left', ['KeyW', 'KeyQ'], -1, 1, 'hull'],
+    ['reverse-right', ['KeyS', 'KeyE'], 1, -1, 'hull'],
+    ['opposed keys', ['KeyQ', 'KeyE'], 0, 0, 'hull'],
+    ['left with active mouse look', ['KeyQ'], 0, -1, 'view'],
+    ['right with active mouse look', ['KeyE'], 0, 1, 'view'],
+    ['yawed view without mouse activity', ['KeyE'], 1, 0, 'inactive'],
+    ['vertical mouse view', ['KeyE'], 1, 0, 'vertical'],
+  ] as const)('%s keeps a separate, hold-to-move lateral axis', (_, keys, side, drive, view) => {
     const h = harness()
     const target = new EventTarget()
     const input = new Input(target as Window)
-    Object.assign(h.game, { input })
+    const camera = new T.PerspectiveCamera()
+    camera.rotation.set(view === 'vertical' ? Math.PI / 2 : 0, Math.PI / 2, 0, 'YXZ')
+    camera.userData.mouseLookActive = view === 'view' || view === 'vertical'
+    Object.assign(h.game, { input, camera })
     const vehicle = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 2, 0))
     const step = (frames: number) => {
       for (let i = 0; i < frames; i++) { input.poll(); h.step(vehicle) }

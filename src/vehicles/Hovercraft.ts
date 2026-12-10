@@ -331,6 +331,7 @@ export class Hovercraft extends Vehicle {
   private readonly down=new THREE.Vector3()
   private readonly forward=new THREE.Vector3()
   private readonly right=new THREE.Vector3()
+  private readonly viewRight=new THREE.Vector3()
   private readonly point=new THREE.Vector3()
   private readonly v=new THREE.Vector3()
   private readonly w=new THREE.Vector3()
@@ -728,14 +729,26 @@ export class Hovercraft extends Vehicle {
     // Side thrust acts through the centre of mass alongside the duct and steering.
     // Power fades as the craft approaches normal reverse speed sideways.
     const strafe = this.isLocal && !this.object.userData.autopilot ? this.game.input.hoverStrafeAxis : 0
+    const camera = this.game.camera
+    let strafeRight = right
+    if (strafe && camera?.userData.mouseLookActive === true) {
+      const q = camera.quaternion
+      const x = 1 - 2 * (q.x * q.x + q.y * q.y)
+      const z = -2 * (q.x * q.z + q.w * q.y)
+      const lengthSq = x * x + z * z
+      // Horizontal right is undefined when the view points straight up or down.
+      if (Number.isFinite(lengthSq) && lengthSq > .0025) strafeRight = this.viewRight.set(x, 0, z).multiplyScalar(1 / Math.sqrt(lengthSq))
+    }
+    const strafeSlip = strafeRight === right ? slip : v.dot(strafeRight)
     if (strafe) {
-      const authority = THREE.MathUtils.clamp(1 - slip * strafe / hoverReverseSpeed.value, 0, 1)
+      const authority = THREE.MathUtils.clamp(1 - strafeSlip * strafe / hoverReverseSpeed.value, 0, 1)
       const force = strafe * hoverStrafeThrust.value * driveScale * authority
-      sumFx += right.x * force; sumFy += right.y * force; sumFz += right.z * force
+      sumFx += strafeRight.x * force; sumFy += strafeRight.y * force; sumFz += strafeRight.z * force
     }
     if(total>0&&hoverGrip.value>0){
       const gripCap=hoverGripLimit.value*total*(1+driveExtra)
-      const grip=THREE.MathUtils.clamp(-slip*mass*hoverGrip.value,-gripCap,gripCap)
+      // While mouse strafing, use the same grip along the selected thrust axis.
+      const grip=THREE.MathUtils.clamp(-strafeSlip*mass*hoverGrip.value,-gripCap,gripCap)
       let brakeSteer=0
       if(this.input.brakes && !creeping){
         const ax=Math.abs(this.input.x)
@@ -743,7 +756,7 @@ export class Hovercraft extends Vehicle {
         else if(ax>.05){const u=(ax-.05)*(1/.95);brakeSteer=u*u*(3-2*u)}
       }
       const gScale=grip*THREE.MathUtils.lerp(1,hoverBrakeGripScale.value,brakeSteer)
-      sumFx+=right.x*gScale;sumFy+=right.y*gScale;sumFz+=right.z*gScale
+      sumFx+=strafeRight.x*gScale;sumFy+=strafeRight.y*gScale;sumFz+=strafeRight.z*gScale
     }
     // Air drag, quadratic, at the centre of pressure: on the hull's axis through the centre of
     // mass and behind it by the fin arm, so it turns the nose into the airflow like a dart's fins

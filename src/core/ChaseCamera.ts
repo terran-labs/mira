@@ -399,6 +399,8 @@ function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number
 
 /** Seconds ChaseCamera holds manual scenic orbit/zoom during Daydream before gently resuming director shots. */
 export const DAYDREAM_ORBIT_HOLD_SECONDS = 11
+/** Keep view-relative controls steady over the pauses between small mouse corrections. */
+const MOUSE_LOOK_CONTROL_SECONDS = .4
 
 export class ChaseCamera implements System {
   target: THREE.Object3D | null = null
@@ -464,6 +466,7 @@ export class ChaseCamera implements System {
   private speed = 0
   private elapsed = 0
   private lastManual = -Infinity
+  private lastMouseLook = -Infinity
   private dragging = false
   private scopeHeld = false
   private hiddenTarget: THREE.Object3D | null = null
@@ -526,6 +529,7 @@ export class ChaseCamera implements System {
     }) as EventListener)
     listen(window, 'pointermove', ((event: PointerEvent) => {
       if ((!this.dragging && document.pointerLockElement !== game.canvas) || this.game.input.suspended) return
+      if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) this.lastMouseLook = this.elapsed
       this.look(event.movementX, event.movementY)
     }) as EventListener)
     // Touch aiming (src/ui/TouchControls.ts): finger travel in CSS px, treated as mouse travel.
@@ -847,6 +851,10 @@ export class ChaseCamera implements System {
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
     this.follow(dt)
+    const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
+      Math.round(camMode.value) < 3 && !this.game.input.suspended && !this.game.input.typing
+    if (!drivingView) this.lastMouseLook = -Infinity
+    camera.userData.mouseLookActive = drivingView && this.elapsed - this.lastMouseLook < MOUSE_LOOK_CONTROL_SECONDS
     // Read the blend again: following can end one (a new shot) or begin one (the director
     // handing back), and a blend begun this frame must shape this frame too, or the view
     // would show the bare chase pose for one frame before easing toward it.
