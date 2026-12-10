@@ -25,8 +25,9 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, diffuseColor, float, isolate, materialEnvIntensity, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, texture, uniform, vec2, vec3,
+  Fn, If, diffuseColor, float, isolate, materialEnvIntensity, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, texture, uniform, vec2, vec3, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -135,6 +136,17 @@ export function syncVegBlend(): boolean {
   return on
 }
 
+const rootMixF16 = wgslFn(`
+fn rootMixF16(own : f32, power : f32) -> f32 {
+  let u = 1.0h - clamp(f16(own), 0.0h, 1.0h);
+  if (u <= 0.001h) { return 1.0; }
+  if (abs(power - ${ROOT_SHARPNESS.toFixed(1)}) < 0.001) {
+    return f32(1.0h - u * u * u);
+  }
+  return 1.0 - pow(f32(u), power);
+}
+`)
+
 const rootMixFn = Fn(([own]: [N]) => {
   const out = float(1).toVar()
   const u = float(1).sub(own.clamp()).toVar()
@@ -151,7 +163,31 @@ const rootMixFn = Fn(([own]: [N]) => {
 })
 
 /** `rootMix` in a shader. */
-export const rootMixNode = (own: N): N => rootMixFn(own)
+export const rootMixNode = (own: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return rootMixF16({ own, power: blendU.y })
+  }
+  return rootMixFn(own)
+})()
+
+const clumpShadeF16 = wgslFn(`
+fn clumpShadeF16(height : f32, density : f32, contactStrength : f32) -> f32 {
+  if (height <= 0.0001 || height >= ${CLUMP_SHADE_TOP.toFixed(4)} || density <= 0.001 || contactStrength <= 0.001) {
+    return 1.0;
+  }
+  let h = f16(height);
+  var bump : f16 = 0.0h;
+  if (h < ${CLUMP_SHADE_AT.toFixed(4)}h) {
+    let t = clamp(h * ${(1 / CLUMP_SHADE_AT).toFixed(4)}h, 0.0h, 1.0h);
+    bump = t * t * (3.0h - t * 2.0h);
+  } else {
+    let t = clamp((${CLUMP_SHADE_TOP.toFixed(4)}h - h) * ${(1 / (CLUMP_SHADE_TOP - CLUMP_SHADE_AT)).toFixed(4)}h, 0.0h, 1.0h);
+    bump = t * t * (3.0h - t * 2.0h);
+  }
+  return f32(1.0h - min(f16(density) * f16(contactStrength) * ${CLUMP_SHADE.toFixed(4)}h, 0.9h) * bump);
+}
+`)
 
 const clumpShadeFn = Fn(([height, density]: [N, N]) => {
   const out = float(1).toVar()
@@ -170,7 +206,13 @@ const clumpShadeFn = Fn(([height, density]: [N, N]) => {
 })
 
 /** `clumpShade` in a shader: `density` already carries how near the camera the growth is. */
-export const clumpShadeNode = (height: N, density: N): N => clumpShadeFn(height, density)
+export const clumpShadeNode = (height: N, density: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return clumpShadeF16({ height, density, contactStrength: blendU.z })
+  }
+  return clumpShadeFn(height, density)
+})()
 
 const seatDropFn = Fn(([offX, offZ, n]: [N, N, N]) => {
   const out = float(0).toVar()
@@ -441,9 +483,56 @@ type DirectInput = any
 const WRAP_INV_PI = 0.55 / Math.PI
 const THROUGH_TINT_INV_PI = vec3(1.12 * 0.9 / Math.PI, 1.0 * 0.9 / Math.PI, 0.5 * 0.9 / Math.PI)
 
+const tipDirectF16 = wgslFn(`
+fn tipDirectF16(
+  tip : f32, backStrength : f32, nView : vec3<f32>, lightDir : vec3<f32>,
+  lightCol : vec3<f32>, diffRgb : vec3<f32>, viewDir : vec3<f32>
+) -> vec3<f32> {
+  if (backStrength <= 0.001 || (lightCol.r + lightCol.g + lightCol.b) <= 1e-5) { return vec3<f32>(0.0); }
+  let w = f16(tip) * f16(backStrength);
+  if (w <= 0.001h) { return vec3<f32>(0.0); }
+  let ld = vec3<f16>(lightDir);
+  let nl = dot(vec3<f16>(nView), ld);
+  let wrap = clamp((nl + ${TIP_WRAP.toFixed(4)}h) * ${(1 / (1 + TIP_WRAP)).toFixed(6)}h, 0.0h, 1.0h) - clamp(nl, 0.0h, 1.0h);
+  let behind = clamp(-dot(ld, vec3<f16>(viewDir)), 0.0h, 1.0h);
+  let through = behind * behind * behind;
+  let tint = vec3<f16>(wrap * ${WRAP_INV_PI.toFixed(6)}h) + vec3<f16>(${(1.12 * 0.9 / Math.PI).toFixed(6)}h, ${(1.0 * 0.9 / Math.PI).toFixed(6)}h, ${(0.5 * 0.9 / Math.PI).toFixed(6)}h) * through;
+  return vec3<f32>(vec3<f16>(lightCol) * vec3<f16>(diffRgb) * w * tint);
+}
+`)
+
+const mattePlantDirectF16 = wgslFn(`
+fn mattePlantDirectF16(
+  tip : f32, backStrength : f32, nView : vec3<f32>, lightDir : vec3<f32>,
+  lightCol : vec3<f32>, diffRgb : vec3<f32>, viewDir : vec3<f32>
+) -> vec3<f32> {
+  if ((lightCol.r + lightCol.g + lightCol.b) <= 1e-5) { return vec3<f32>(0.0); }
+  let ld = vec3<f16>(lightDir);
+  let nl = dot(vec3<f16>(nView), ld);
+  var sum = vec3<f16>(clamp(nl, 0.0h, 1.0h) * ${(1 / Math.PI).toFixed(6)}h);
+  if (backStrength > 0.001) {
+    let w = f16(tip) * f16(backStrength);
+    if (w > 0.001h) {
+      let wrap = clamp((nl + ${TIP_WRAP.toFixed(4)}h) * ${(1 / (1 + TIP_WRAP)).toFixed(6)}h, 0.0h, 1.0h) - clamp(nl, 0.0h, 1.0h);
+      let behind = clamp(-dot(ld, vec3<f16>(viewDir)), 0.0h, 1.0h);
+      let through = behind * behind * behind;
+      sum += (vec3<f16>(wrap * ${WRAP_INV_PI.toFixed(6)}h) + vec3<f16>(${(1.12 * 0.9 / Math.PI).toFixed(6)}h, ${(1.0 * 0.9 / Math.PI).toFixed(6)}h, ${(0.5 * 0.9 / Math.PI).toFixed(6)}h) * through) * w;
+    }
+  }
+  return vec3<f32>(vec3<f16>(lightCol) * vec3<f16>(diffRgb) * sum);
+}
+`)
+
 /** A tip's extra share of a direct light (see PlantLighting), added to the diffuse light. */
 function tipDirect(tip: N, lightDirection: N, lightColor: N): N {
-  return Fn(() => {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return tipDirectF16({
+        tip, backStrength: blendU.w, nView: normalView, lightDir: lightDirection,
+        lightCol: lightColor, diffRgb: diffuseColor.rgb, viewDir: positionViewDirection,
+      })
+    }
     const out = vec3(0).toVar()
     // Uniform guard skips per-light tip backlight math across the whole warp when disabled.
     If(blendU.w.greaterThan(0.001), () => {
@@ -488,8 +577,16 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
 export class MattePlantLighting extends THREE.LightingModel {
   constructor(private readonly tip: N) { super() }
 
-  override direct(input: DirectInput): void {
+  override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
     const { lightDirection, lightColor, reflectedLight } = input
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      reflectedLight.directDiffuse.addAssign(mattePlantDirectF16({
+        tip: this.tip, backStrength: blendU.w, nView: normalView, lightDir: lightDirection,
+        lightCol: lightColor, diffRgb: diffuseColor.rgb, viewDir: positionViewDirection,
+      }))
+      return
+    }
     const lambert = normalView.dot(lightDirection).clamp().mul(lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI)
     reflectedLight.directDiffuse.addAssign(lambert.add(tipDirect(this.tip, lightDirection, lightColor)))
   }
