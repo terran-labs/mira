@@ -608,6 +608,71 @@ fn terrainShoreWetF16(col: vec3<f32>, shoreWet: f32) -> vec3<f32> {
 }
 `)
 
+const terrainBasaltShoreMacroF16 = wgslFn(`
+fn terrainBasaltShoreMacroF16(
+  baseCIn: vec3<f32>, rmIn: f32, slopeIn: f32, bigIn: f32, midIn: f32, gritIn: f32, uBlendIn: f32,
+  dyIn: f32, blendLoIn: f32, blendHiIn: f32, isRockOnly: f32,
+  darkRockA: vec3<f32>, darkRockB: vec3<f32>, shoreCol: vec3<f32>,
+  richOn: f32, m1In: f32, m2In: f32, uMacroIn: f32
+) -> vec4<f32> {
+  var c = vec3<f16>(baseCIn);
+  var amt: f16 = 0.0h;
+  let big = f16(bigIn);
+  let mid = f16(midIn);
+  let uBlend = f16(uBlendIn);
+  let rm = f16(rmIn);
+  if (rm > 0.0001h) {
+    let basalt = mix(vec3<f16>(darkRockA), vec3<f16>(darkRockB), smoothstep(-0.8h, 0.8h, big * 0.7h + mid * 0.3h));
+    let basaltEdge = rm + (big * 0.4h + mid * 0.3h) * uBlend * (rm * (1.0h - rm) * 4.0h);
+    let clamped = clamp(basaltEdge * (0.5h + smoothstep(0.03h, 0.2h, f16(slopeIn)) * 0.4h), 0.0h, 1.0h);
+    c = mix(c, basalt, clamped);
+    amt = clamped;
+  }
+  if (isRockOnly > 0.5) {
+    if (dyIn < 5.0) {
+      let dy = f16(max(dyIn, -16.0));
+      c = mix(c, vec3<f16>(shoreCol), (1.0h - smoothstep(0.0h, 5.0h, dy)) * 0.4h);
+    }
+  } else {
+    let strandF = dyIn + (bigIn * 3.5 + midIn * 1.6 + gritIn * 0.5) * uBlendIn;
+    if (strandF < blendHiIn) {
+      let strand = f16(clamp(strandF, -64.0, 64.0));
+      c = mix(c, vec3<f16>(shoreCol), (1.0h - smoothstep(f16(blendLoIn), f16(blendHiIn), strand)) * 0.9h);
+    }
+  }
+  if (richOn > 0.5) {
+    let uM = f16(uMacroIn);
+    let warm = f16(m2In) * 0.07h * uM;
+    c = c * (f16(m1In) * 0.1h * uM + 1.0h) * vec3<f16>(1.0h + warm, 1.0h, 1.0h - warm);
+  }
+  return vec4<f32>(vec3<f32>(c), f32(amt));
+}
+`)
+
+const terrainGeologyBedColorF16 = wgslFn(`
+fn terrainGeologyBedColorF16(
+  outIn: vec3<f32>, rockDark: vec3<f32>, rockLight: vec3<f32>, midIn: f32, cliffIn: f32,
+  bedX: f32, bedY: f32, bedZ: f32, markIn: vec4<f32>, geoRockIn: vec4<f32>, shareIn: f32
+) -> vec3<f32> {
+  let out = vec3<f16>(outIn);
+  let seen = f16(bedY);
+  let mark = vec4<f16>(markIn);
+  let geoRock = vec4<f16>(geoRockIn);
+  let through = f16(fract(bedX));
+  let edge = min(through, 1.0h - through);
+  let ribRock = mix(vec3<f16>(rockDark), vec3<f16>(rockLight), f16(midIn) * 0.3h + 0.45h);
+  let stone = mix(out, ribRock, max(f16(bedZ) - f16(cliffIn), 0.0h) * seen);
+  let eT = clamp(edge * f16(1.0 / 0.3), 0.0h, 1.0h);
+  let foot = mix(1.0h, eT * eT * (3.0h - 2.0h * eT) * 0.24h + 0.76h, seen);
+  let light = (1.0h + (mark.x - 0.5h) * geoRock.y * seen) * (1.0h - mark.z * geoRock.z * seen) * foot;
+  let castV = mark.y * geoRock.w * seen;
+  let lit = stone * light * vec3<f16>(1.0h + castV, 1.0h, 1.0h - castV * 1.2h);
+  let lum = dot(stone, vec3<f16>(0.3h, 0.55h, 0.15h));
+  let pale = mix(stone, vec3<f16>(lum), 0.6h) * vec3<f16>(1.5h, 1.46h, 1.3h);
+  return vec3<f32>(mix(out, mix(lit, pale, mark.w * seen), f16(shareIn)));
+}
+`)
+
 const steadyHighlightF16 = wgslFn(`
 fn steadyHighlightF16(r: f32, nx: vec3<f32>, ny: vec3<f32>, sharpMask: f32, farOn: f32) -> f32 {
   if (farOn <= 0.5 || r >= 0.999) { return r; }
@@ -891,40 +956,40 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
 
     // Mask-guard dark basalt rock blending (present on volcanic, crater, and cavern terrains).
+    // Basalt mask, shore strand blend, and rich macro warmth/luminance: fused in hardware f16 on shader-f16 WebGPU.
     const preBasalt = col
-    const basaltRes = Fn(() => {
+    const basaltShoreMacro = (Fn((_: unknown[], builder: GroundNode) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        const rockOnlyArg = rockOnly === true ? float(1) : isDynamicRock ? (rockOnly as GroundNode) : float(0)
+        return terrainBasaltShoreMacroF16({
+          baseCIn: preBasalt, rmIn: rockMask, slopeIn: slope, bigIn: big, midIn: mid, gritIn: grit, uBlendIn: uBlend,
+          dyIn: at.y.sub(sea), blendLoIn: uBlendParams.z, blendHiIn: uBlendHi.y, isRockOnly: rockOnlyArg,
+          darkRockA: pal.darkRockA, darkRockB: pal.darkRockB, shoreCol: pal.shore,
+          richOn: float(rich ? 1 : 0), m1In: rich ? slow.y : float(0), m2In: rich ? slow.z : float(0), uMacroIn: uMacro,
+        })
+      }
       const baseC = vec3(preBasalt).toVar()
       const c = vec3(baseC).toVar()
       const amt = float(0).toVar()
       const rm = rockMask.toVar()
       If(rm.greaterThan(0.0001), () => {
         const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
-        // The basalt mask is one value per 4 m vertex: break its border up where it is neither 0 nor 1.
         const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
         const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1).toVar()
         c.assign(mix(baseC, basalt, clamped))
         amt.assign(clamped)
       })
-      return vec4(c, amt)
-    })().toVar()
-    col = basaltRes.xyz
-    const rockAmount = basaltRes.w
-
-    // Shore to inland ground: a taller band whose top edge drifts by metres, so the beach ends in
-    // tongues and patches of strand, not along one height. Guard mix on inland terrain.
-    const preShore = col
-    col = Fn(() => {
-      const out = vec3(preShore).toVar()
       const rockShore = () => {
         const dy = at.y.sub(sea).toVar()
         If(dy.lessThan(5.0), () => {
-          out.assign(mix(out, pal.shore, float(1).sub(smoothstep(0, 5, dy)).mul(0.4)))
+          c.assign(mix(c, pal.shore, float(1).sub(smoothstep(0, 5, dy)).mul(0.4)))
         })
       }
       const groundShore = () => {
         const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
         If(strand.lessThan(uBlendHi.y), () => {
-          out.assign(mix(out, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
+          c.assign(mix(c, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
         })
       }
       if (rockOnly === true) {
@@ -934,14 +999,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       } else {
         groundShore()
       }
-      return out
-    })()
+      if (rich) {
+        const warm = slow.z.mul(0.07).mul(uMacro).toVar()
+        c.assign(c.mul(slow.y.mul(0.1).mul(uMacro).add(1)).mul(vec3(float(1).add(warm), 1, float(1).sub(warm))))
+      }
+      return vec4(c, amt)
+    })() as GroundNode).toVar()
+    col = basaltShoreMacro.xyz
+    const rockAmount = basaltShoreMacro.w
 
     if (rich) {
-      const m1 = slow.y
-      const m2 = slow.z
-      const warm = m2.mul(0.07).mul(uMacro).toVar()
-      col = col.mul(m1.mul(0.1).mul(uMacro).add(1)).mul(vec3(float(1).add(warm), 1, float(1).sub(warm)))
       // Uniform-guard accent streak and shore-margin math when the active biome has no accent colour.
       const preAccent = col
       col = Fn(() => {
@@ -1940,19 +2007,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
         const share = float(curGeo.share).toVar()
         If(share.greaterThan(0.002), () => {
-          const seen = curGeo.bed.y, mark = gMark
-          const through = curGeo.bed.x.fract(), edge = min(through, float(1).sub(through))
-          // Where a rib breaks through soil it is rock; then every bed takes its tone, its cast and its dust.
-          const ribRock = mix(pal.rockDark, pal.rockLight, mid.mul(0.3).add(0.45))
-          const stone: GroundNode = mix(out, ribRock, curGeo.bed.z.sub(cliff).max(0).mul(seen)).toVar()
-          // The foot of a bed and an overhang hold no light; nor does a parting.
-          const foot: GroundNode = mix(float(1), hermite(edge, 0, 1 / 0.3).mul(0.24).add(0.76), seen)
-          const light: GroundNode = float(1).add(mark.x.sub(0.5).mul(geologyRock.y).mul(seen)).mul(float(1).sub(mark.z.mul(geologyRock.z).mul(seen))).mul(foot)
-          const cast: GroundNode = mark.y.mul(geologyRock.w).mul(seen)
-          const lit = stone.mul(light).mul(vec3(float(1).add(cast), 1, float(1).sub(cast.mul(1.2))))
-          const lum = stone.dot(vec3(0.3, 0.55, 0.15))
-          const pale = mix(stone, vec3(lum), 0.6).mul(vec3(1.5, 1.46, 1.3))
-          out.assign(mix(out, mix(lit, pale, mark.w.mul(seen)), share))
+          out.assign(Fn((_: unknown[], builder: GroundNode) => {
+            if (useShaderF16(builder)) {
+              enableF16(builder)
+              return terrainGeologyBedColorF16({
+                outIn: out, rockDark: pal.rockDark, rockLight: pal.rockLight, midIn: mid, cliffIn: cliff,
+                bedX: curGeo.bed.x, bedY: curGeo.bed.y, bedZ: curGeo.bed.z, markIn: gMark, geoRockIn: geologyRock, shareIn: share,
+              })
+            }
+            const seen = curGeo.bed.y, mark = gMark
+            const through = curGeo.bed.x.fract(), edge = min(through, float(1).sub(through))
+            // Where a rib breaks through soil it is rock; then every bed takes its tone, its cast and its dust.
+            const ribRock = mix(pal.rockDark, pal.rockLight, mid.mul(0.3).add(0.45))
+            const stone: GroundNode = mix(out, ribRock, curGeo.bed.z.sub(cliff).max(0).mul(seen)).toVar()
+            // The foot of a bed and an overhang hold no light; nor does a parting.
+            const foot: GroundNode = mix(float(1), hermite(edge, 0, 1 / 0.3).mul(0.24).add(0.76), seen)
+            const light: GroundNode = float(1).add(mark.x.sub(0.5).mul(geologyRock.y).mul(seen)).mul(float(1).sub(mark.z.mul(geologyRock.z).mul(seen))).mul(foot)
+            const cast: GroundNode = mark.y.mul(geologyRock.w).mul(seen)
+            const lit = stone.mul(light).mul(vec3(float(1).add(cast), 1, float(1).sub(cast.mul(1.2))))
+            const lum = stone.dot(vec3(0.3, 0.55, 0.15))
+            const pale = mix(stone, vec3(lum), 0.6).mul(vec3(1.5, 1.46, 1.3))
+            return mix(out, mix(lit, pale, mark.w.mul(seen)), share)
+          })())
         })
       }
       if (withMars) {
