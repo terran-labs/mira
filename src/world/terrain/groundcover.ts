@@ -671,14 +671,18 @@ export class MergedCover {
     this.centre[i * 2] = cx; this.centre[i * 2 + 1] = cz
     const O = batch.originArr, Q = batch.paramArr, T = batch.tintArr, G = batch.groundArr
     const keyOf = this.sortKey, counts = this.counts, ks = i * (KEYS + 1), kl = i * KEYS
+    const keyLow = this.keyLow, keyHigh = this.keyHigh
     counts.fill(0)
-    this.keyLow.fill(Infinity, kl, kl + KEYS); this.keyHigh.fill(-Infinity, kl, kl + KEYS)
+    keyLow.fill(Infinity, kl, kl + KEYS); keyHigh.fill(-Infinity, kl, kl + KEYS)
+    const nearDiscSq = NEAR_DISC * NEAR_DISC
+    const invSectorRad = SECTORS / (2 * Math.PI)
     let far = 0
     for (let k = 0; k < count; k++) {
-      const dx = O[k * 3] - cx, dz = O[k * 3 + 2] - cz, r2 = dx * dx + dz * dz, y = O[k * 3 + 1]
+      const k3 = k * 3
+      const dx = O[k3] - cx, dz = O[k3 + 2] - cz, r2 = dx * dx + dz * dz, y = O[k3 + 1]
       let key = 0
-      if (r2 >= NEAR_DISC * NEAR_DISC) {
-        key = 1 + Math.floor((Math.atan2(dz, dx) + Math.PI) * (SECTORS / (2 * Math.PI)))
+      if (r2 >= nearDiscSq) {
+        key = 1 + Math.floor((Math.atan2(dz, dx) + Math.PI) * invSectorRad)
         if (key > SECTORS) key = SECTORS
         if (r2 > far) far = r2
       }
@@ -686,8 +690,9 @@ export class MergedCover {
       if (!(y === y) || !(r2 === r2)) key = 0
       keyOf[k] = key
       counts[key]++
-      if (y < this.keyLow[kl + key]) this.keyLow[kl + key] = y
-      if (y > this.keyHigh[kl + key]) this.keyHigh[kl + key] = y
+      const idx = kl + key
+      if (y < keyLow[idx]) keyLow[idx] = y
+      if (y > keyHigh[idx]) keyHigh[idx] = y
     }
     this.farR[i] = Math.sqrt(far)
     let run = 0
@@ -1126,9 +1131,10 @@ class Layer {
     // left out as too far away may have come into reach, and a camera faster than the
     // budget (a low jet) never finishes a lap but still sees what has been replanted.
     const movedDx = camX - this.drawnX, movedDz = camZ - this.drawnZ
-    const step = this.hasFar ? this.margin * 0.5 : this.margin
-    // A layer with a far shape rewrites twice as often, so plants change shape close to
-    // their own distance and not a block late.
+    // Keep wide-block layers (wildflowers, 12.8 m margin) stepping every 6.4 m for LOD swaps,
+    // while aligning dense grass (6.4 m margin, 9.6 m randomized LOD transition band) with its
+    // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
+    const step = this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) return false
     const changed = this.dirty
     this.dirty = false
