@@ -790,25 +790,6 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     })
     return out
   })
-  if (river && o.confluence) {
-    shadeFn.setLayout({
-      name: 'lavaShade',
-      type: 'vec3',
-      inputs: [
-        { name: 'metres', type: 'vec2' },
-        { name: 'dir', type: 'vec2' },
-        { name: 'offset', type: 'vec2' },
-        { name: 'shoreDepthArg', type: 'float' },
-        { name: 'coolArg', type: 'float' },
-        { name: 'farFadeArg', type: 'float' },
-        { name: 'distSqArg', type: 'float' },
-        { name: 'bArg', type: 'float' },
-        { name: 'hullRimArg', type: 'float' },
-        { name: 'hullCoreArg', type: 'float' },
-        { name: 'crackBandArg', type: 'float' },
-      ],
-    })
-  }
   const shade = (metres: Node<'vec2'>, dir: Node<'vec2'>, offset: Node<'vec2'>, depthVal: Node<'float'>, coolVal: Node<'float'>, bVal: Node<'float'>, rimVal: Node<'float'>, coreVal: Node<'float'>, bandVal: Node<'float'>): Node<'vec3'> =>
     shadeFn(metres, dir, offset, depthVal, coolVal, farFade, distSq, bVal, rimVal, coreVal, bandVal) as unknown as Node<'vec3'>
 
