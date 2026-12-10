@@ -1,6 +1,6 @@
 import {
   AlwaysDepth, DepthTexture, HalfFloatType, Node, NodeMaterial, NodeUpdateType,
-  QuadMesh, RendererUtils, RenderTarget, Vector2, Vector3,
+  QuadMesh, RendererUtils, RenderTarget, Vector2, Vector3, Vector4, WebGPUCoordinateSystem,
 } from 'three/webgpu'
 import {
   Fn, If, abs, clamp, dot, float, fract, frameId, getScreenPositionFromClip, getViewPosition,
@@ -108,6 +108,8 @@ export class CloudTemporal extends Node {
   /** The deck's base and top heights, and 1 / the drawn planet's radius (0 flat). */
   private readonly slab: N = uniform(new Vector3())
   private readonly invSize = uniform(new Vector2(1, 1))
+  /** Columns 2 and 3 (z, w rows) of projInv for fast 2-FMA linear depth without mat4 * vec4. */
+  private readonly depthProj = uniform(new Vector4(0, 0, -1, 1))
   private readonly history: N
   private readonly historyDepth: N
   private state = {}
@@ -119,6 +121,7 @@ export class CloudTemporal extends Node {
     super('vec4')
     for (const rt of this.targets) {
       rt.texture.type = HalfFloatType
+      rt.texture.generateMipmaps = false
       rt.depthTexture = new DepthTexture(1, 1)
     }
     this.history = texture(this.targets[0].texture)
@@ -150,6 +153,8 @@ export class CloudTemporal extends Node {
     ;(this.slab.value as Vector3).set(base, base + thick, curveFactor())
     this.valid.value = Number(this.initialized)
     this.weight.value = postCloudTemporalBlend.value
+    const pe = (this.camera.projInv.value as { elements: ArrayLike<number> }).elements
+    ;(this.depthProj.value as Vector4).set(pe[10], pe[11], pe[14], pe[15])
     this.history.value = previous.texture
     this.historyDepth.value = previous.depthTexture
     this.state = RendererUtils.resetRendererState(renderer, this.state as never)
@@ -165,6 +170,12 @@ export class CloudTemporal extends Node {
   setup(builder: N): N {
     this.current.build(builder)
     this.depth.build(builder)
+    const webgpuDepth = builder.renderer.coordinateSystem === WebGPUCoordinateSystem || builder.renderer.reversedDepthBuffer === true
+    const linearDepth = (rawDepth: N): N => {
+      const cz = webgpuDepth ? rawDepth : rawDepth.mul(2).sub(1)
+      const dp = this.depthProj
+      return clamp(dp.x.mul(cz).add(dp.z).negate().div(dp.y.mul(cz).add(dp.w)), 0, depthRange)
+    }
     const p = uv()
     const centerRawD = this.depth.sample(p).level(0).r.toVar()
     const view: N = getViewPosition(p, centerRawD, this.camera.projInv)
@@ -221,7 +232,7 @@ export class CloudTemporal extends Node {
               const tapSky = tapD.greaterThanEqual(0.99995).toVar()
               const accept = centerSky.and(tapSky).toVar()
               If(centerSky.not().and(tapSky.not()), () => {
-                const tapLin = clamp(getViewPosition(tapUv, tapD, this.camera.projInv).z.negate(), 0, depthRange)
+                const tapLin = linearDepth(tapD)
                 accept.assign(abs(tapLin.sub(centerLin)).lessThan(slopeTol))
               })
               If(accept, () => {
