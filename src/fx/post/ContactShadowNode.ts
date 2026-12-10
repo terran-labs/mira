@@ -23,9 +23,9 @@
  */
 import { Node, NodeMaterial, NodeUpdateType, QuadMesh, RedFormat, RenderTarget, RendererUtils, UnsignedByteType, Vector2, type Camera, type DirectionalLight, type NodeBuilder } from 'three/webgpu'
 import {
-  Break, Fn, If, Loop, clamp, dot, float, floor, getScreenPosition, getViewPosition, int, interleavedGradientNoise, isBackgroundDepth,
+  Break, Fn, If, Loop, clamp, dot, float, floor, getScreenPositionFromClip, getViewPosition, int, interleavedGradientNoise, isBackgroundDepth,
   ivec2, lightPosition, lightTargetPosition, max, min, mix, passTexture, perspectiveDepthToViewZ, projectionDepth, reference, screenCoordinate,
-  smoothstep, textureSize, uniform, uv, vec2,
+  smoothstep, textureSize, uniform, uv, vec2, vec4,
 } from 'three/tsl'
 import { CONTACT } from './contactShadowModel'
 
@@ -193,44 +193,67 @@ export class ContactShadowNode extends Node {
       const centre: N = ivec2(clamp(floor(uvNode.mul(size)), vec2(0), maxTexel) as N).toConst()
       const depth = rawAt(centre).toVar()
       const shade = float(1).toVar()
+      const dbg = this.diagnostic
+      const runMarch = (p: N, dist: N, n: N, l: N, weight: N) => {
+        const start = p.add(n.mul(max(float(CONTACT.minNormalOffset), this.normalBias.mul(dist)))).toVar()
+        const noise = interleavedGradientNoise(screenCoordinate.xy.add(this.frame.mul(CONTACT.frameStep)))
+        const jitter = mix(float(0.5), noise, this.temporal).toVar()
+        const stepLength = this.rayLength.div(this.steps).toVar()
+        const stepVec = l.mul(stepLength).toVar()
+        // Projection is linear in clip space: hoist both mat4 multiplies out of the 12-step march loop.
+        const firstQ = start.add(stepVec.mul(jitter)).toVar()
+        const clipPos = this.projection.mul(vec4(firstQ, 1)).toVar()
+        const clipStep = this.projection.mul(vec4(stepVec, 0)).toVar()
+        const rayDist = firstQ.z.negate().toVar()
+        const stepRayDist = stepVec.z.negate().toVar()
+        Loop(int(this.steps), () => {
+          If(rayDist.lessThanEqual(near), () => { Break() })
+          const su = getScreenPositionFromClip(clipPos).toVar()
+          If(su.x.lessThan(0).or(su.x.greaterThan(1)).or(su.y.lessThan(0)).or(su.y.greaterThan(1)), () => { Break() })
+          const thick = this.thickness.add(rayDist.mul(CONTACT.thicknessGrowth)).toVar()
+          const delta = rayDist.sub(sceneDistance(su)).toVar()
+          If(delta.greaterThan(rayDist.mul(CONTACT.depthBias)).and(delta.lessThan(thick)), () => {
+            const edge = smooth(float(0), float(CONTACT.edge), min(su.x, su.x.oneMinus()))
+              .mul(smooth(float(0), float(CONTACT.edge), min(su.y, su.y.oneMinus())))
+            shade.assign(dbg === CONTACT_DEBUG.hit ? float(0) : float(1).sub(weight.mul(edge)))
+            Break()
+          })
+          clipPos.addAssign(clipStep)
+          rayDist.addAssign(stepRayDist)
+        })
+      }
       If(isBackgroundDepth(depth).not(), () => {
-        const p: N = getViewPosition(uvNode, depth, this.projectionInverse).toVar()
-        const dist = p.z.negate().toVar()
-        const n = this.normalNode.load(centre).rgb.normalize().toVar()
-        const l = this.viewMatrix.transformDirection(lightPosition(this.light).sub(lightTargetPosition(this.light))).toVar()
-        const facing = smooth(float(CONTACT.facingStart), float(CONTACT.facingEnd), dot(n, l))
-        const fade = float(1).sub(smooth(this.far.mul(CONTACT.fadeStartShare), this.far, dist))
-        const weight = facing.mul(fade).mul(this.strength).toVar()
-        const dbg = this.diagnostic
-        if (dbg === CONTACT_DEBUG.constant) shade.assign(0.5)
-        if (dbg === CONTACT_DEBUG.facing) shade.assign(dot(n, l).clamp(0, 1))
-        if (dbg === CONTACT_DEBUG.normalY) shade.assign(n.y.mul(0.5).add(0.5))
-        if (dbg === CONTACT_DEBUG.weight) shade.assign(float(1).sub(weight))
-        if (dbg === CONTACT_DEBUG.distance) shade.assign(dist.div(this.far).clamp(0, 1))
-        // The raw hit view marches every surface facing the sun, whatever its weight; the other
-        // views do not march at all.
-        const marches = dbg === 0 || dbg === CONTACT_DEBUG.hit
-        if (marches) If(dbg === CONTACT_DEBUG.hit ? dot(n, l).greaterThan(0) : weight.greaterThan(0.001), () => {
-          const start = p.add(n.mul(max(float(CONTACT.minNormalOffset), this.normalBias.mul(dist)))).toVar()
-          const noise = interleavedGradientNoise(screenCoordinate.xy.add(this.frame.mul(CONTACT.frameStep)))
-          const jitter = mix(float(0.5), noise, this.temporal).toVar()
-          const stepLength = this.rayLength.div(this.steps).toVar()
-          Loop(int(this.steps), ({ i }: N) => {
-            const q = start.add(l.mul(float(i).add(jitter).mul(stepLength))).toVar()
-            const rayDist = q.z.negate().toVar()
-            If(rayDist.lessThanEqual(near), () => { Break() })
-            const su = getScreenPosition(q, this.projection).toVar()
-            If(su.x.lessThan(0).or(su.x.greaterThan(1)).or(su.y.lessThan(0)).or(su.y.greaterThan(1)), () => { Break() })
-            const thick = this.thickness.add(rayDist.mul(CONTACT.thicknessGrowth)).toVar()
-            const delta = rayDist.sub(sceneDistance(su)).toVar()
-            If(delta.greaterThan(rayDist.mul(CONTACT.depthBias)).and(delta.lessThan(thick)), () => {
-              const edge = smooth(float(0), float(CONTACT.edge), min(su.x, su.x.oneMinus()))
-                .mul(smooth(float(0), float(CONTACT.edge), min(su.y, su.y.oneMinus())))
-              shade.assign(dbg === CONTACT_DEBUG.hit ? float(0) : float(1).sub(weight.mul(edge)))
-              Break()
+        const dist = distOf(depth).toVar()
+        if (dbg === 0) {
+          // Reject distant pixels beyond contactFar (70-85% of screen) before loading normalNode
+          // or reconstructing view-space position with projectionInverse.
+          If(dist.lessThan(this.far), () => {
+            const n = this.normalNode.load(centre).rgb.normalize().toVar()
+            const l = this.viewMatrix.transformDirection(lightPosition(this.light).sub(lightTargetPosition(this.light))).toVar()
+            const facing = smooth(float(CONTACT.facingStart), float(CONTACT.facingEnd), dot(n, l))
+            const fade = float(1).sub(smooth(this.far.mul(CONTACT.fadeStartShare), this.far, dist))
+            const weight = facing.mul(fade).mul(this.strength).toVar()
+            If(weight.greaterThan(0.001), () => {
+              const p: N = getViewPosition(uvNode, depth, this.projectionInverse).toVar()
+              runMarch(p, dist, n, l, weight)
             })
           })
-        })
+        } else {
+          const p: N = getViewPosition(uvNode, depth, this.projectionInverse).toVar()
+          const n = this.normalNode.load(centre).rgb.normalize().toVar()
+          const l = this.viewMatrix.transformDirection(lightPosition(this.light).sub(lightTargetPosition(this.light))).toVar()
+          const facing = smooth(float(CONTACT.facingStart), float(CONTACT.facingEnd), dot(n, l))
+          const fade = float(1).sub(smooth(this.far.mul(CONTACT.fadeStartShare), this.far, dist))
+          const weight = facing.mul(fade).mul(this.strength).toVar()
+          if (dbg === CONTACT_DEBUG.constant) shade.assign(0.5)
+          if (dbg === CONTACT_DEBUG.facing) shade.assign(dot(n, l).clamp(0, 1))
+          if (dbg === CONTACT_DEBUG.normalY) shade.assign(n.y.mul(0.5).add(0.5))
+          if (dbg === CONTACT_DEBUG.weight) shade.assign(float(1).sub(weight))
+          if (dbg === CONTACT_DEBUG.distance) shade.assign(dist.div(this.far).clamp(0, 1))
+          if (dbg === CONTACT_DEBUG.hit) {
+            If(dot(n, l).greaterThan(0), () => { runMarch(p, dist, n, l, weight) })
+          }
+        }
       })
       return shade
     })()
