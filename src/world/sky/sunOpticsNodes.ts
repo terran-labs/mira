@@ -5,7 +5,8 @@
  * its strength is above zero and the pixel is near enough to it to be lit: the ring is tested on
  * the cosine (17 to 32 degrees), the band and the sundogs on the height (within 0.03 of the sun's).
  */
-import { Fn, If, abs, acos, clamp, dot, exp, inverseSqrt, max, smoothstep, vec3 } from 'three/tsl'
+import { Fn, If, abs, acos, clamp, dot, exp, inverseSqrt, max, smoothstep, vec3, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { HALO_EDGE, HALO_RADIUS, HALO_TINT, SUNDOG_EDGE, SUNDOG_TINT } from './sunOptics'
 
 type N = any // TSL node
@@ -49,9 +50,49 @@ const iceHaloFn = Fn(([ray, sun, cosTheta, halo, band, dogs, dogAngle]: [N, N, N
   return out
 }, { ray: 'vec3', sun: 'vec3', cosTheta: 'float', halo: 'float', band: 'float', dogs: 'float', dogAngle: 'float', return: 'vec3' })
 
+const h16 = (x: number) => `${x.toFixed(6)}h`
+
+const iceHaloSkyF16 = wgslFn(`
+fn iceHaloSkyF16(
+  ray : vec3<f32>, sun : vec3<f32>, cosTheta : f32,
+  halo : f32, band : f32, dogs : f32, dogAngle : f32
+) -> vec3<f32> {
+  var out : vec3<f16> = vec3<f16>(0.0h);
+  if (cosTheta < ${COS_INNER.toFixed(6)} && cosTheta > ${COS_OUTER.toFixed(6)}) {
+    let deg = f16((acos(cosTheta) - ${HALO_RADIUS.toFixed(6)}) * ${(1 / DEG).toFixed(6)});
+    let e = vec3<f16>(deg) - vec3<f16>(${h16(HALO_EDGE[0])}, ${h16(HALO_EDGE[1])}, ${h16(HALO_EDGE[2])});
+    out = smoothstep(vec3<f16>(-0.45h), vec3<f16>(0.1h), e) * exp(max(e, vec3<f16>(0.0h)) * -0.55h) * vec3<f16>(${h16(HALO_TINT[0])}, ${h16(HALO_TINT[1])}, ${h16(HALO_TINT[2])}) * f16(halo * ${RING_GAIN.toFixed(6)});
+  }
+  let dy = ray.y - sun.y;
+  if ((band > 0.0005 || dogs > 0.0005) && abs(dy) < ${BAND_DY_GUARD.toFixed(6)}) {
+    let level = dy * inverseSqrt(max(1.0 - sun.y * sun.y, 0.04));
+    let across = dot(ray.xz, sun.xz) * inverseSqrt(max(dot(ray.xz, ray.xz) * dot(sun.xz, sun.xz), 1e-8));
+    let az = acos(clamp(across, -1.0, 1.0));
+    let reach = f16(exp(az * -1.2) * 0.65 + 0.35);
+    let line = f16(exp(max(level * level * ${(-1 / (BAND_HALF * BAND_HALF)).toFixed(6)}, -16.0)));
+    out += vec3<f16>(1.0h, 0.99h, 0.97h) * (line * reach * f16(band * ${BAND_GAIN.toFixed(6)}));
+    if (dogs > 0.0005) {
+      let off = vec3<f16>(f16((az - dogAngle) * ${(1 / DEG).toFixed(6)})) - vec3<f16>(${h16(SUNDOG_EDGE[0])}, ${h16(SUNDOG_EDGE[1])}, ${h16(SUNDOG_EDGE[2])});
+      let posOff = max(off, vec3<f16>(0.0h));
+      let head = smoothstep(vec3<f16>(-0.75h), vec3<f16>(0.18h), off) * exp(max(posOff * -0.52h, vec3<f16>(-16.0h)));
+      let tail = smoothstep(vec3<f16>(-0.3h), vec3<f16>(0.9h), off) * exp(max(posOff * -0.22h, vec3<f16>(-16.0h))) * 0.42h;
+      let tall = f16(exp(max(level * level * ${(-1 / (DOG_HALF * DOG_HALF)).toFixed(6)}, -16.0)));
+      out += (head + tail) * vec3<f16>(${h16(SUNDOG_TINT[0])}, ${h16(SUNDOG_TINT[1])}, ${h16(SUNDOG_TINT[2])}) * (tall * f16(dogs * ${DOG_GAIN.toFixed(6)}));
+    }
+  }
+  return vec3<f32>(out);
+}
+`)
+
 /** Ice optics toward `ray` (unit, world) with the sun toward `sun`; strengths from sunOptics. */
 export function iceHaloSky(ray: N, sun: N, cosTheta: N, halo: N, band: N, dogs: N, dogAngle: N): N {
-  return iceHaloFn(ray, sun, cosTheta, halo, band, dogs, dogAngle)
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return iceHaloSkyF16({ ray, sun, cosTheta, halo, band, dogs, dogAngle }) as N
+    }
+    return iceHaloFn(ray, sun, cosTheta, halo, band, dogs, dogAngle)
+  })()
 }
 
 /** For the tests: the ring's angular window, radians. */
