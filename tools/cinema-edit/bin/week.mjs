@@ -8,6 +8,7 @@
 //   --music-dry-run      for the elevenlabs source: write the exact request to music/ and stop
 //   --plan-only          stop after printing the plans
 //   --stills-only        render the look's reference stills and stop
+//   --qc-only            measure the existing outputs again; render nothing
 //   --keep-work          keep segment intermediates (they are large) after a good run
 //   --jobs N             segments rendered at once (default 3)
 //
@@ -24,7 +25,7 @@ import { normaliseEdit, planCut, describePlan } from '../lib/plan.mjs'
 import { prepareMusic } from '../lib/music.mjs'
 import { loadLook, ensureLut, renderStills } from '../lib/look.mjs'
 import { renderSegment, joinSegments, segmentFile, BT709 } from '../lib/render.mjs'
-import { mix } from '../lib/audio.mjs'
+import { mix, measure } from '../lib/audio.mjs'
 import { deliver, qcFile } from '../lib/exports.mjs'
 import { ffmpeg } from '../lib/ff.mjs'
 
@@ -101,43 +102,59 @@ if (flag('plan-only')) process.exit(0)
 // Render, mix, deliver and check each cut.
 const exportPresets = JSON.parse(readFileSync(join(TOOL, 'presets/export.json'), 'utf8'))
 const spec = exportPresets.spec
+const qcFileOut = join(paths.out, 'qc.json')
+const previous = existsSync(qcFileOut) ? JSON.parse(readFileSync(qcFileOut, 'utf8')) : null
 const qc = { week, dates: rangeText(week), generatedAt: new Date().toISOString(), draft, look: { version: look.version, lut: lut.name, lutSha256_12: lut.sha, stills: stills.dir, overridden: look.overridden }, music: { source: music.source, archive: music.archive, duration: music.duration, tracker: analysis.tracker, bpm: analysis.bpm }, cuts: {}, timings, pass: true }
 mkdirSync(join(paths.out, 'archive'), { recursive: true })
+// Results for cuts not run this time (e.g. --only teaser) are kept from the last report of the same kind.
+if (previous && previous.draft === draft) for (const [name, r] of Object.entries(previous.cuts ?? {})) if (!plans[name]) qc.cuts[name] = { ...r, fromEarlierRun: previous.generatedAt }
+const writeQc = () => {
+  qc.pass = Object.values(qc.cuts).every(c => c.pass)
+  qc.totalSeconds = +((Date.now() - started) / 1000).toFixed(1)
+  writeFileSync(qcFileOut, JSON.stringify(qc, null, 2))
+}
+const qcOnly = flag('qc-only')
 
 for (const plan of Object.values(plans)) {
   const name = plan.cut
   const t0 = Date.now()
-  console.log(`\n${name}: rendering ${plan.segments.length} segments at ${plan.format.width}x${plan.format.height}p${plan.format.fps}`)
-  const files = await timed(`${name} segments`, () => pool(plan.segments, jobs, (seg, k) =>
-    renderSegment(seg, plan, seg.card ? null : clipInfo.get(name === 'teaser' && seg.shot.verticalPath ? seg.shot.verticalPath : seg.shot.clipPath), look, lut, segmentFile(paths.work, plan, k), { gameAudio: edit.gameAudio?.enabled })))
-  const picture = join(paths.work, `${name}-picture.mov`)
-  await timed(`${name} join`, () => joinSegments(plan, files, picture))
   const mixWav = join(paths.work, `${name}-mix.wav`)
-  const mixed = await timed(`${name} mix`, () => mix(plan, music.wav, picture, mixWav, { gameAudio: edit.gameAudio }))
-  console.log(`  mix: ${mixed.measured.I} LUFS, ${mixed.measured.TP} dBTP (${mixed.normalization})`)
-  // Archive master: graded, no titles, no grain, final mix. For a year-end re-cut.
   const master = join(paths.out, 'archive', `${name}-master-notitles-${plan.format.width}x${plan.format.height}p${plan.format.fps}.mov`)
-  await timed(`${name} master`, () => ffmpeg(['-i', picture, '-i', mixWav, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'pcm_s24le', ...BT709, master], { label: 'archive master' }))
-  // Deliveries.
   let presets = exportPresets[name]
   if (draft) presets = presets.filter(p => p.id === 'review-proxy' || (p.kind === 'poster')).map(p => (p.kind === 'poster' ? { ...p, from: 'review-proxy', file: p.file.replace(/\.jpg$/, '-draft.jpg') } : p))
-  const delivered = await timed(`${name} exports`, () => deliver(plan, presets, master, mixWav, copy, look, paths))
+  let files = [], picture = null, mixed, delivered
+  if (qcOnly) {
+    console.log(`\n${name}: checking existing outputs`)
+    mixed = existsSync(mixWav) ? { file: mixWav, measured: await measure(mixWav) } : null
+    delivered = Object.fromEntries(presets.map(p => [p.id, { file: join(paths.out, p.file), preset: p, at: Math.min(plan.duration - 0.1, plan.titleAt + 1.2) }]))
+  } else {
+    console.log(`\n${name}: rendering ${plan.segments.length} segments at ${plan.format.width}x${plan.format.height}p${plan.format.fps}`)
+    files = await timed(`${name} segments`, () => pool(plan.segments, jobs, (seg, k) =>
+      renderSegment(seg, plan, seg.card ? null : clipInfo.get(name === 'teaser' && seg.shot.verticalPath ? seg.shot.verticalPath : seg.shot.clipPath), look, lut, segmentFile(paths.work, plan, k), { gameAudio: edit.gameAudio?.enabled })))
+    picture = join(paths.work, `${name}-picture.mov`)
+    await timed(`${name} join`, () => joinSegments(plan, files, picture))
+    mixed = await timed(`${name} mix`, () => mix(plan, music.wav, picture, mixWav, { gameAudio: edit.gameAudio }))
+    console.log(`  mix: ${mixed.measured.I} LUFS, ${mixed.measured.TP} dBTP (${mixed.normalization})`)
+    // Archive master: graded, no titles, no grain, final mix. For a year-end re-cut.
+    await timed(`${name} master`, () => ffmpeg(['-i', picture, '-i', mixWav, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'pcm_s24le', ...BT709, master], { label: 'archive master' }))
+    delivered = await timed(`${name} exports`, () => deliver(plan, presets, master, mixWav, copy, look, paths))
+  }
   // QC.
   const durationRange = spec.duration[name]
   const results = []
   results.push({ id: 'archive-master', ...(await qcFile(master, plan, spec, { width: plan.format.width, height: plan.format.height, fps: plan.format.fps, durationRange, bt709: true, audio: true, blackSilence: false })) })
   for (const [id, d] of Object.entries(delivered)) {
+    if (!existsSync(d.file)) { results.push({ id, file: d.file, pass: false, checks: [{ name: 'exists', pass: false, value: 'missing' }] }); continue }
     if (d.preset.kind === 'poster') { const info = await probe(d.file); results.push({ id, file: d.file, pass: !!info.video, checks: [{ name: 'poster frame', pass: !!info.video, value: `${info.video?.width}x${info.video?.height} at ${d.at.toFixed(2)} s` }] }); continue }
     results.push({ id, encodeSeconds: d.seconds, ...(await qcFile(d.file, plan, spec, { width: d.preset.width, height: d.preset.height, fps: d.preset.fps, durationRange, bt709: true, audio: true, blackSilence: true })) })
   }
   const pass = results.every(r => r.pass)
-  qc.pass &&= pass
   qc.cuts[name] = { pass, renderSeconds: +((Date.now() - t0) / 1000).toFixed(1), plan: { duration: plan.duration, musicIn: plan.musicIn, bpm: plan.bpm, titleAt: plan.titleAt, hit: plan.hit, cardStart: plan.cardStart, segments: plan.segments.length, warnings: plan.warnings }, mix: mixed, outputs: results }
   for (const r of results) console.log(`  ${r.pass ? 'pass' : 'FAIL'} ${r.id}${r.pass ? '' : ': ' + r.checks.filter(c => !c.pass).map(c => `${c.name} ${JSON.stringify(c.value)} (want ${JSON.stringify(c.want)})`).join('; ')}`)
-  if (pass && !flag('keep-work')) { for (const f of files) { rmSync(f, { force: true }); rmSync(`${f}.key`, { force: true }) } rmSync(picture, { force: true }) }
+  writeQc()
+  if (pass && !qcOnly && !flag('keep-work')) { for (const f of files) { rmSync(f, { force: true }); rmSync(`${f}.key`, { force: true }) } rmSync(picture, { force: true }) }
 }
 
-qc.totalSeconds = +((Date.now() - started) / 1000).toFixed(1)
-writeFileSync(join(paths.out, 'qc.json'), JSON.stringify(qc, null, 2))
+writeQc()
 console.log(`\n${qc.pass ? 'PASS' : 'FAIL'}: ${join(paths.out, 'qc.json')} (${qc.totalSeconds} s)`)
 process.exit(qc.pass ? 0 : 1)

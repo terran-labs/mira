@@ -2,7 +2,10 @@
 // aspect, graded with the show look and written as a ProRes 422 HQ intermediate at the cut's size and
 // frame rate; then the segments are joined with hard cuts, dissolves (xfade fade) and dips to black
 // (xfade fadeblack) into one picture with the game sound alongside. No slides, no pushes.
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { FFPROBE } from './paths.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync, renameSync, statSync } from 'node:fs'
 import { ffmpeg, sec } from './ff.mjs'
@@ -10,6 +13,7 @@ import { gradeGraph } from './look.mjs'
 
 export const PRORES = ['-c:v', 'prores_ks', '-profile:v', '3', '-vendor', 'apl0', '-pix_fmt', 'yuv422p10le']
 export const BT709 = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
+const execFileP = promisify(execFile)
 const AUDIO_OUT = ['-c:a', 'pcm_s24le', '-ar', '48000', '-ac', '2']
 
 /** Filter text that reframes [in] (iw x ih) to W x H, given the shot's crop centre (from, to) over L seconds. */
@@ -47,7 +51,7 @@ export async function renderSegment(seg, plan, clip, look, lut, file, { gameAudi
     graph = [
       `[0:v]setpts=(PTS-STARTPTS)/${seg.speed},${interp},${reframe(clip, W, H, seg.shot.crop, L)},setsar=1,format=gbrp16le[r]`,
       gradeGraph('r', 'gr', look, lut, W, H),
-      `[gr]tpad=stop_mode=clone:stop_duration=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le[v]`,
+      `[gr]tpad=stop_mode=clone:stop_duration=1${seg.start === 0 && plan.fadeIn > 0 ? `,fade=t=in:d=${sec(plan.fadeIn)}` : ''},scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le[v]`,
     ].join(';')
   }
   const useGame = gameAudio && !seg.card && clip.hasAudio && seg.speed === 1
@@ -67,28 +71,56 @@ export async function renderSegment(seg, plan, clip, look, lut, file, { gameAudi
   return file
 }
 
-/** Join rendered segments into one picture with its game sound. Writes ProRes 422 HQ + PCM to `file`. */
+/**
+ * Join rendered segments into one picture with its game sound. Writes ProRes 422 HQ + PCM to `file`.
+ *
+ * ProRes is intra-frame, so shot bodies are joined by stream copy (the concat demuxer, cut on exact
+ * frames) and only each transition's overlap is re-encoded: a dissolve or dip of N frames becomes a
+ * small file of N frames. The game sound is joined separately by an audio-only filter graph.
+ */
 export async function joinSegments(plan, files, file) {
-  const inputs = files.flatMap(f => ['-i', f])
-  const parts = []
   const fps = plan.format.fps
-  plan.segments.forEach((_, k) => parts.push(`[${k}:v]setpts=PTS-STARTPTS,fps=${fps},settb=AVTB[v${k}];[${k}:a]asetpts=PTS-STARTPTS[a${k}]`))
-  let v = 'v0', a = 'a0'
-  for (let k = 1; k < plan.segments.length; k++) {
-    const s = plan.segments[k]
-    const t = s.transitionIn
-    if (t.type === 'cut' || t.duration <= 0) {
-      parts.push(`[${v}][${a}][v${k}][a${k}]concat=n=2:v=1:a=1[jv${k}][ja${k}]`)
-    } else {
-      const offset = s.start - s.headPad
-      parts.push(`[${v}][v${k}]xfade=transition=${t.type === 'dip' ? 'fadeblack' : 'fade'}:duration=${sec(t.duration)}:offset=${sec(offset)}[jv${k}]`)
-      parts.push(`[${a}][a${k}]acrossfade=d=${sec(t.duration)}:c1=tri:c2=tri[ja${k}]`)
+  const segs = plan.segments
+  const frames = t => Math.round(t * fps)
+  // Overlap with the previous segment (in) and the next (out), in frames.
+  const ovIn = k => (k > 0 && segs[k].transitionIn.type !== 'cut' ? frames(segs[k].headPad + segs[k - 1].tailPad) : 0)
+  const ovOut = k => (k + 1 < segs.length ? ovIn(k + 1) : 0)
+  const dir = dirname(file)
+  const list = []
+  for (let k = 0; k < segs.length; k++) {
+    if (ovIn(k) > 0) {
+      const n = ovIn(k), t = segs[k].transitionIn.type
+      const tFile = join(dir, `${plan.cut}-trans-${String(k).padStart(3, '0')}.mov`)
+      const tailFrom = (segs[k - 1].frames - n) / fps
+      await ffmpeg(['-ss', sec(tailFrom), '-i', files[k - 1], '-i', files[k], '-filter_complex',
+        `[0:v]trim=end_frame=${n},setpts=PTS-STARTPTS,settb=AVTB[a];[1:v]trim=end_frame=${n},setpts=PTS-STARTPTS,settb=AVTB[b];[a][b]xfade=transition=${t === 'dip' ? 'fadeblack' : 'fade'}:duration=${sec(n / fps)}:offset=0,format=yuv422p10le[v]`,
+        '-map', '[v]', '-frames:v', String(n), '-r', String(fps), ...PRORES, ...BT709, tFile], { label: `transition ${k}` })
+      list.push(`file '${tFile}'`)
     }
-    v = `jv${k}`; a = `ja${k}`
+    const a = ovIn(k), b = segs[k].frames - ovOut(k)
+    if (b <= a) throw new Error(`${plan.cut}: segment ${k} is shorter than its transitions`)
+    // Every frame is a keyframe, so the in point seeks to the frame at or before it: a quarter frame
+    // after frame a lands on a. Frames from a quarter frame before b on are dropped. The explicit
+    // duration keeps the next file's timestamps exact.
+    list.push(`file '${files[k]}'`, `inpoint ${sec((a + 0.25) / fps)}`, `outpoint ${sec((b - 0.25) / fps)}`, `duration ${sec((b - a) / fps)}`)
   }
-  const fadeIn = plan.fadeIn > 0 ? `,fade=t=in:d=${sec(plan.fadeIn)}` : ''
-  parts.push(`[${v}]trim=duration=${sec(plan.duration)}${fadeIn}[vout];[${a}]atrim=duration=${sec(plan.duration)}[aout]`)
-  await ffmpeg([...inputs, '-filter_complex', parts.join(';'), '-map', '[vout]', '-map', '[aout]', '-frames:v', String(Math.round(plan.duration * fps)), '-r', String(fps), ...PRORES, ...BT709, ...AUDIO_OUT, file], { label: `join ${plan.cut}`, timeoutS: 7200 })
+  const listFile = join(dir, `${plan.cut}-join.txt`)
+  writeFileSync(listFile, list.join('\n') + '\n')
+  // Game sound: the same cuts and crossfades, audio only.
+  const parts = segs.map((_, k) => `[${k}:a]asetpts=PTS-STARTPTS[a${k}]`)
+  let a = 'a0'
+  for (let k = 1; k < segs.length; k++) {
+    const n = ovIn(k)
+    parts.push(n > 0 ? `[${a}][a${k}]acrossfade=d=${sec(n / fps)}:c1=tri:c2=tri[ja${k}]` : `[${a}][a${k}]concat=n=2:v=0:a=1[ja${k}]`)
+    a = `ja${k}`
+  }
+  parts.push(`[${a}]atrim=duration=${sec(plan.duration)}[aout]`)
+  const game = join(dir, `${plan.cut}-game.wav`)
+  await ffmpeg([...files.flatMap(f => ['-vn', '-i', f]), '-filter_complex', parts.join(';'), '-map', '[aout]', ...AUDIO_OUT, game], { label: `join sound ${plan.cut}` })
+  await ffmpeg(['-f', 'concat', '-safe', '0', '-i', listFile, '-i', game, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', ...AUDIO_OUT, ...BT709, file], { label: `join ${plan.cut}`, timeoutS: 7200 })
+  const want = frames(plan.duration)
+  const { stdout } = await execFileP(FFPROBE, ['-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', file])
+  if (+stdout.trim() !== want) throw new Error(`${plan.cut}: joined picture has ${stdout.trim()} frames, the plan has ${want}`)
   return file
 }
 
