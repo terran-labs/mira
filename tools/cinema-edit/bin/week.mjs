@@ -134,7 +134,7 @@ for (const plan of Object.values(plans)) {
   qc.pass &&= pass
   qc.cuts[name] = { pass, renderSeconds: +((Date.now() - t0) / 1000).toFixed(1), plan: { duration: plan.duration, musicIn: plan.musicIn, bpm: plan.bpm, titleAt: plan.titleAt, hit: plan.hit, cardStart: plan.cardStart, segments: plan.segments.length, warnings: plan.warnings }, mix: mixed, outputs: results }
   for (const r of results) console.log(`  ${r.pass ? 'pass' : 'FAIL'} ${r.id}${r.pass ? '' : ': ' + r.checks.filter(c => !c.pass).map(c => `${c.name} ${JSON.stringify(c.value)} (want ${JSON.stringify(c.want)})`).join('; ')}`)
-  if (pass && !flag('keep-work')) { for (const f of files) rmSync(f, { force: true }); rmSync(picture, { force: true }) }
+  if (pass && !flag('keep-work')) { for (const f of files) { rmSync(f, { force: true }); rmSync(`${f}.key`, { force: true }) } rmSync(picture, { force: true }) }
 }
 
 qc.totalSeconds = +((Date.now() - started) / 1000).toFixed(1)

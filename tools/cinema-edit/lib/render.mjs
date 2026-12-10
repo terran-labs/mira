@@ -3,6 +3,8 @@
 // frame rate; then the segments are joined with hard cuts, dissolves (xfade fade) and dips to black
 // (xfade fadeblack) into one picture with the game sound alongside. No slides, no pushes.
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync, renameSync, statSync } from 'node:fs'
 import { ffmpeg, sec } from './ff.mjs'
 import { gradeGraph } from './look.mjs'
 
@@ -51,8 +53,17 @@ export async function renderSegment(seg, plan, clip, look, lut, file, { gameAudi
   const useGame = gameAudio && !seg.card && clip.hasAudio && seg.speed === 1
   if (useGame) graph += `;[0:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration=${sec(L)},afade=t=in:d=0.01,afade=t=out:st=${sec(Math.max(0, L - 0.01))}:d=0.01[a]`
   else { args.push('-f', 'lavfi', '-t', sec(L), '-i', 'anullsrc=r=48000:cl=stereo'); graph += `;[1:a]anull[a]` }
-  args.push('-filter_complex', graph, '-map', '[v]', '-map', '[a]', '-frames:v', String(seg.frames), '-r', String(fps), ...PRORES, ...BT709, ...AUDIO_OUT, '-t', sec(L), file)
-  await ffmpeg(args, { label: `segment ${seg.card ? 'end card' : seg.shot.id}` })
+  args.push('-filter_complex', graph, '-map', '[v]', '-map', '[a]', '-frames:v', String(seg.frames), '-r', String(fps), ...PRORES, ...BT709, ...AUDIO_OUT, '-t', sec(L))
+  // Resumable: a segment whose inputs are unchanged (same arguments, LUT content, clip size and date)
+  // is reused, so a run stopped part way picks up where it was.
+  const stat = clip ? statSync(clip.path) : null
+  const key = createHash('sha256').update(JSON.stringify([args, lut.sha, stat && [stat.size, stat.mtimeMs]])).digest('hex')
+  const keyFile = `${file}.key`
+  if (existsSync(file) && existsSync(keyFile) && readFileSync(keyFile, 'utf8') === key) return file
+  const part = `${file}.part`
+  await ffmpeg([...args, '-f', 'mov', part], { label: `segment ${seg.card ? 'end card' : seg.shot.id}` })
+  renameSync(part, file)
+  writeFileSync(keyFile, key)
   return file
 }
 
