@@ -310,10 +310,14 @@ export class WaterEffects implements System {
     this.underwater.update(dt,lensWash(this.lens),camKind,camSurface)
     syncWaterHalves(camPos.y)
     const camWaterSurface=camKind==='water'?camSurface:-Infinity
-    const shoals = reactiveFauna.value > 0 && camPos.y < camWaterSurface
-    const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli(dt, vehicles ?? activeVehicles, playerPos, playerVel) : EMPTY_STIMULI
-    shoalTraffic.vehicles = shoals ? stimuli : EMPTY_STIMULI
-    this.fauna.update(dt, stimuli, camKind==='water'?camSurface:NaN)
+    if (hasW) {
+      const shoals = reactiveFauna.value > 0 && camPos.y < camWaterSurface
+      const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli(dt, vehicles ?? activeVehicles, playerPos, playerVel) : EMPTY_STIMULI
+      shoalTraffic.vehicles = shoals ? stimuli : EMPTY_STIMULI
+      this.fauna.update(dt, stimuli, camKind==='water'?camSurface:NaN)
+    } else {
+      shoalTraffic.vehicles = EMPTY_STIMULI
+    }
     let splitView=false
     {
       // Skip 4 ocean-wave slope queries when the camera is well away from the liquid surface.
@@ -332,18 +336,22 @@ export class WaterEffects implements System {
       if(cover==='split'||cover==='under')this.motes.update(camKind,1,this.underwater.tintColour,camSurface)
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
-    this.motes.updatePlankton(game, camWaterSurface > camPos.y)
-    this.trailBubbles(dt,splitView,camWaterSurface,vehicles ?? activeVehicles,playerPos,playerVel)
-    this.thrusterBubbles(dt,splitView,camWaterSurface)
+    if (hasW) {
+      this.motes.updatePlankton(game, camWaterSurface > camPos.y)
+      this.trailBubbles(dt,splitView,camWaterSurface,vehicles ?? activeVehicles,playerPos,playerVel)
+      this.thrusterBubbles(dt,splitView,camWaterSurface)
+    }
     if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
     else this.sinkInLava(dt,activeVehicles)
-    if (thermalVents.value && (splitView || camPos.y < camWaterSurface)) this.bubbles.fissures(dt)
-    this.bubbles.update(dt,waterUnderwater.value,splitView,camWaterSurface)
+    if (hasW) {
+      if (thermalVents.value && (splitView || camPos.y < camWaterSurface)) this.bubbles.fissures(dt)
+      this.bubbles.update(dt,waterUnderwater.value,splitView,camWaterSurface)
+    }
     this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined,vehicles ?? activeVehicles)
     this.sortedFrame=this.game.frames
   }
   private sortedFrame=-1
-  prepareCoveredDraw(){this.ripples.prepareCovered();this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
+  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered();this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
   // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
   prepareWorldDraw(){this.spray.settleDrawn();this.lavaSpray.settleDrawn();if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
