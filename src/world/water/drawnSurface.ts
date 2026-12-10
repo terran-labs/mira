@@ -186,6 +186,8 @@ let bakedRev = -1
 let bakedCamX = NaN
 let bakedCamZ = NaN
 let bakedNear = NaN
+let bakedAspect = NaN
+let bakedFov = NaN
 let bakedDetail = false
 let bakedWaveVisual = NaN
 let bakedWindCos = NaN
@@ -213,15 +215,17 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   const camX = cam.position.x
   const camZ = cam.position.z
   const nearDist = Math.max(1e-4, cam.near ?? 0.5)
+  const aspect = cam.aspect || 1
+  const fov = cam.fov ?? 60
   const detail = waterDetail.value
   const waveVisual = waterWaveVisual.value
   if (fid === bakedFrame && t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
-    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear
+    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear && aspect === bakedAspect && fov === bakedFov
     && detail === bakedDetail && waveVisual === bakedWaveVisual) return
   const snap = currentSeaDetailSnapshot(t)
   const phase0 = snap.phases[0] ?? 0
   if (t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
-    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear
+    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear && aspect === bakedAspect && fov === bakedFov
     && detail === bakedDetail && waveVisual === bakedWaveVisual
     && snap.windCos === bakedWindCos && snap.windSin === bakedWindSin
     && snap.chopStrength === bakedChopStrength && snap.patchDepth === bakedPatchDepth
@@ -248,6 +252,8 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   bakedCamX = camX
   bakedCamZ = camZ
   bakedNear = nearDist
+  bakedAspect = aspect
+  bakedFov = fov
 
   const cell = Math.max(1e-4, seaState.cell)
   const invCell = 1 / cell
@@ -255,30 +261,24 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   const oz = Math.floor(camZ * invCell) - PATCH_HALF
   gridOriginVal.set(ox, oz)
 
-  const fov = cam.fov ?? 60
   if (fov !== lastPatchFov) {
     lastPatchFov = fov
     lastPatchTanHalf = Math.tan((fov * Math.PI) / 360)
   }
   const tanHalf = lastPatchTanHalf
-  const aspect = cam.aspect || 1
   const r = nearDist * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
   const bMinX = Math.max(0, Math.floor((camX - r) * invCell) - ox)
   const bMaxX = Math.min(PATCH_N - 1, Math.ceil((camX + r) * invCell) - ox)
   const bMinZ = Math.max(0, Math.floor((camZ - r) * invCell) - oz)
   const bMaxZ = Math.min(PATCH_N - 1, Math.ceil((camZ + r) * invCell) - oz)
-  // Include +1 corner beyond ceil so every clipmap triangle covering the near plane is populated,
-  // while skipping unused outer border vertices of the 9x9 patch (typically 3x3..4x4 active).
-  const endX = Math.min(PATCH_N - 1, bMaxX + 1)
-  const endZ = Math.min(PATCH_N - 1, bMaxZ + 1)
+  gridBoundsVal.set(bMinX, bMinZ, bMaxX, bMaxZ)
 
   let minH = Infinity
   let maxH = -Infinity
   const { level: seaLvl, shoal: shoalVal, compKx, compKz, compPhase, compAmp } = seaState
-  for (let gz = bMinZ; gz <= endZ; gz++) {
+  for (let gz = bMinZ; gz <= bMaxZ; gz++) {
     const vz = (oz + gz) * cell
-    const inZ = gz <= bMaxZ
-    for (let gx = bMinX; gx <= endX; gx++) {
+    for (let gx = bMinX; gx <= bMaxX; gx++) {
       const vx = (ox + gx) * cell
       let sum = 0
       if (shoalVal !== 0) {
@@ -287,7 +287,7 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
           if (a !== 0) sum += a * Math.sin(compKx[i] * vx + compKz[i] * vz + compPhase[i])
         }
       }
-      const h = seaLvl + sum * shoalVal + cpuDetailHeight(vx, vz, camX, camZ, cell, t, snap)
+      const h = seaLvl + (sum + cpuDetailHeight(vx, vz, camX, camZ, cell, t, snap)) * shoalVal
       const idx = gz * PATCH_N + gx
       const slot = packedVecs[idx >> 2]
       const lane = idx & 3
@@ -295,10 +295,8 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
       else if (lane === 1) slot.y = h
       else if (lane === 2) slot.z = h
       else slot.w = h
-      if (inZ && gx <= bMaxX) {
-        if (h < minH) minH = h
-        if (h > maxH) maxH = h
-      }
+      if (h < minH) minH = h
+      if (h > maxH) maxH = h
     }
   }
   if (!Number.isFinite(minH)) {
@@ -312,6 +310,8 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
 
 const gridPacked = uniformArray(packedVecs, 'vec4').setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame) })
 const gridOrigin = uniform(gridOriginVal).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return gridOriginVal })
+const gridBoundsVal = new THREE.Vector4()
+const gridBounds = uniform(gridBoundsVal).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return gridBoundsVal })
 /** Conservative world-Y interval of the drawn surface across the near plane, for fast fragment early-out. */
 const bandMin = uniform(-1e9).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return bandMinVal })
 const bandMax = uniform(1e9).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return bandMaxVal })
@@ -493,6 +493,21 @@ function sampleGrid(gx: N, gz: N): N {
   const slot = slotF.toInt()
   const lane = idx.sub(slotF.mul(4)).toInt()
   return (gridPacked.element(slot) as N).element(lane)
+}
+
+/**
+ * Give the sea mesh and lens the very same vertices around the cut. Keep the GPU wake slope
+ * in the lighting there and the full wake displacement on the rest of the sea. The triangles
+ * adjoining this patch interpolate naturally back to the usual vertex displacement.
+ */
+export function useLensSeaVertex(xz: N, cell: N, useHeight: (height: N) => void): void {
+  If(lensNearSea.greaterThan(0.5).and(planeOn.lessThan(0.5)).and(cell.mul(invBaseCell).sub(1).abs().lessThan(0.001)), () => {
+    const g = floor(xz.mul(invBaseCell).add(0.5)).sub(gridOrigin).toVar()
+    If(g.x.greaterThanEqual(gridBounds.x).and(g.y.greaterThanEqual(gridBounds.y))
+      .and(g.x.lessThanEqual(gridBounds.z)).and(g.y.lessThanEqual(gridBounds.w)), () => {
+      useHeight(sampleGrid(g.x, g.y))
+    })
+  })
 }
 
 /**

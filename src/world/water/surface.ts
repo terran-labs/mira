@@ -42,7 +42,7 @@ import { bentGrazing, curveFactor, curveInverseRadius, horizonMeltWidth } from '
 import { NO_BED, type WaterBed } from './bed'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
-import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
+import { mediumHere, seaUnderAtLensVar, undersideHaze, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn } from './refraction'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
@@ -970,7 +970,14 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const bedHere = sampleBedHeight(w)
       const shoal = shoalNode(baseY.sub(bedHere)).toVar()
       const lift = float(0).toVar()
-      If(shoal.greaterThan(0.0001), () => {
+      const lensVertex = float(0).toVar()
+      If(uIsSea, () => {
+        useLensSeaVertex(w, grid.cell, height => {
+          lift.assign(height.sub(baseY))
+          lensVertex.assign(1)
+        })
+      })
+      If(lensVertex.lessThan(0.5).and(shoal.greaterThan(0.0001)), () => {
         const sum = float(0).toVar()
         If(anySwell.greaterThan(0.0001), () => {
           Loop(WAVE_COUNT, ({ i }) => {
@@ -1755,12 +1762,16 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const k = -CLARITY_TENTH / Math.max(1e-4, waterClarity.value)
     return absorbRatesValue.set(rate(d.r) * k, rate(d.g) * k, rate(d.b) * k)
   })
-  const absorbExtra = Fn(() => {
+  const absorbExtra = Fn(([travel]: [N]) => {
     const out = vec3(1).toVar()
-    If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(path.max(0)))) })
+    If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(travel.max(0)))) })
     return out
-  })()
-  refractThrough(material, { x: sx, z: sz }, depth, absorbExtra, () => refractInGraph)
+  })
+  refractThrough(material, { x: sx, z: sz }, depth, {
+    bedPath: path,
+    absorb: travel => absorbExtra(travel),
+    opacity: travel => max(callWaterOpacity(grazingHere.abs(), float(0), travel, negInvClarity1, grazingHere).mul(shoreClear), foam.mul(0.9)).mul(riverFade),
+  }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
   // the near plane, the drawn edge of the water on the lens, as opaque green below bloom
   // threshold so ACES tone mapping, refraction and fog never wash it white or spread it.

@@ -2,7 +2,7 @@
  * The waterline invariant: where the lens is at the sea's surface, the line the game computes and
  * the edge where the drawn water stops agree within MAX_PX pixels across the screen.
  *
- *   tools/heavy.sh node tools/waterline-agreement.mjs <out> <checkout> [--webgl] [--sizes 1280x800,390x844]
+ *   tools/heavy.sh node tools/waterline-agreement.mjs <out> <checkout> [--webgl] [--wake] [--sizes 1280x800,390x844]
  *
  * For each sea (calm, waves), pose (level; pitched 15 degrees down; rolled 20 degrees) and ten lens
  * heights from +0.10 to -0.10 m about the physical surface, two frames with the waterline probe
@@ -23,6 +23,7 @@ const argv = process.argv.slice(2)
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d }
 const [out, dir] = argv
 const webgl = argv.includes('--webgl')
+const wake = argv.includes('--wake')
 const sizes = opt('--sizes', '1280x800,390x844').split(',').map((s) => { const [w, h] = s.split('x').map(Number); return { width: w, height: h } })
 const HEIGHTS = [0.1, 0.07, 0.05, 0.03, 0.01, -0.01, -0.03, -0.05, -0.07, -0.1]
 const POSES_ALL = { level: { pitch: 0, roll: 0 }, pitched: { pitch: -15, roll: 0 }, rolled: { pitch: -4, roll: 20 } }
@@ -48,7 +49,7 @@ for (const viewport of sizes) {
   page.on('pageerror', (e) => report.errors.push(e.message))
   await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=buggy&planet=alpine&seed=4&room=wla${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing, null, { timeout: 240000 })
-  await page.evaluate(() => {
+  await page.evaluate((wake) => {
     const s = window.mira
     s.params.set('bots.count', 0); s.params.set('sun.timeOfDay', 11); s.params.set('sun.dayLength', 0)
     const q = s.game.quality; q.setAuto?.(false); q.setLevel(3)
@@ -85,7 +86,24 @@ for (const viewport of sizes) {
     // The lens exactly where it is put: the lens rule (WaterEffects.applyLens) would hold it clear
     // of the surface or ease it across, so two frames would show the line in different places.
     const fx = s.game.systems?.find?.((x) => x.waterline)
-    if (fx) fx.applyLens = () => {}
+    if (fx) {
+      fx.applyLens = () => {}
+      if (wake) {
+        const update = fx.ripples.update.bind(fx.ripples)
+        let holdAtPass = Infinity
+        fx.ripples.update = (...args) => { if (fx.ripples.stats.passes < holdAtPass) update(...args) }
+        window.wlaWake = (on) => {
+          holdAtPass = Infinity
+          if (on) {
+            const { x, z } = window.wlaSpot
+            fx.ripples.resetField()
+            fx.ripples.disturb(x, z - 0.7, 3, 0.5)
+            holdAtPass = fx.ripples.stats.passes + 12
+          }
+        }
+        window.wlaWakeHeld = () => fx.ripples.stats.passes >= holdAtPass
+      }
+    }
     // The shaders' clock (three's NodeFrame time) runs on wall time even while the game is paused,
     // and the sea's visual detail moves with it: a few hundred milliseconds between two frames move
     // the line by tens of pixels at the near plane. Hold it while the two probe frames are drawn.
@@ -98,7 +116,7 @@ for (const viewport of sizes) {
     const clock = window.miraNet?.clock
     if (clock) { const now = clock.now.bind(clock); clock.now = () => window.wlaClock ?? now() }
     window.wlaFreeze = (on) => { window.wlaClock = on && clock ? clock.now() : null }
-  })
+  }, wake)
   await page.waitForTimeout(6000)
   // No post effects: set after quality level transition settles so async preset application cannot re-enable bloom.
   await page.evaluate(() => { window.mira.params.set('post.on', false); window.mira.params.set('post.bloom', 0) })
@@ -122,8 +140,9 @@ for (const viewport of sizes) {
       const hits = []
       for (let y = 1; y < c.height; y++) {
         const i = (y * c.width + x) * 4, j = ((y - 1) * c.width + x) * 4
-        if (kind === 'red') { const a = d[i] > 128 && d[i + 1] < 64, b = d[j] > 128 && d[j + 1] < 64; if (a !== b) hits.push(y) }
-        else if (d[i + 1] > 180 && d[i + 1] - Math.max(d[i], d[i + 2]) > 50) hits.push(y)
+        // Tone mapping sends the pure diagnostic colours towards orange and yellow-green.
+        if (kind === 'red') { const a = d[i] > 200 && d[i] - d[i + 1] > 80, b = d[j] > 200 && d[j] - d[j + 1] > 80; if (a !== b) hits.push(y) }
+        else if (d[i + 1] > 180 && d[i + 1] >= d[i] && d[i + 1] - d[i + 2] > 45) hits.push(y)
       }
       // The green band lies against the cut on the drawn side: its pixel nearest the line is the cut.
       rows.push(hits)
@@ -167,6 +186,10 @@ for (const viewport of sizes) {
           s.camera.setCinematicPose(new V(at.x, y, at.z), new V(lx, ly, lz), 60)
         }, { h, pose })
         await page.waitForTimeout(350)
+        if (wake) {
+          await page.evaluate(() => window.wlaWake(true))
+          await page.waitForFunction(() => window.wlaWakeHeld(), null, { timeout: 5000 })
+        }
         const shots = {}
         await page.evaluate(() => { window.wlaTime = window.wlaNodeFrame?.time ?? null; window.wlaFreeze(true) })
         for (const mode of [1, 2]) {
@@ -174,7 +197,7 @@ for (const viewport of sizes) {
           await step()
           shots[mode] = await page.screenshot()
         }
-        await page.evaluate(() => { window.__miraWaterlineProbe(0); window.wlaTime = null; window.wlaFreeze(false); window.mira.game.resume() })
+        await page.evaluate(() => { window.__miraWaterlineProbe(0); window.wlaTime = null; window.wlaFreeze(false); window.wlaWake?.(false); window.mira.game.resume() })
         const red = await analyse(shots[1], 'red'), green = await analyse(shots[2], 'green')
         const gaps = [], bands = []
         let skipped = 0
@@ -190,7 +213,9 @@ for (const viewport of sizes) {
           gaps.push(best)
         }
         gaps.sort((a, b) => a - b)
-        const at = (q) => (gaps.length ? gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * q))] : null)
+        // A subpixel strip or a few unrelated green pixels cannot establish a cut.
+        const measurable = gaps.length >= Math.ceil(red.width * 0.01)
+        const at = (q) => (measurable ? gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * q))] : null)
         const limitPx = MAX_PX * (phone ? 2 : 1)
         const name = `${report.backend}-${viewport.width}x${viewport.height}-${seaName}-${poseName}-${h >= 0 ? '+' : ''}${h.toFixed(2)}m`
         bands.sort((a, b) => a - b)
@@ -212,4 +237,4 @@ const measured = report.frames.filter((f) => f.p95 !== null)
 report.summary = { frames: report.frames.length, measured: measured.length, failed: report.frames.filter((f) => !f.pass).length, worstP95: Math.max(0, ...measured.map((f) => f.p95)) }
 await writeFile(`${out}/report-${report.backend}.json`, JSON.stringify(report, null, 1))
 console.log(JSON.stringify(report.summary), 'errors', report.errors.length)
-process.exit(report.summary.failed ? 1 : 0)
+process.exit(report.summary.failed || report.errors.length || (!shotList.length && !measured.length) ? 1 : 0)

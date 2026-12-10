@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, clamp, faceDirection, float,
-  getViewPosition, inverseSqrt, max, mix, positionView, renderGroup, screenUV, select, uniform, vec2, vec3, vec4,
+  getViewPosition, inverseSqrt, max, mix, positionView, renderGroup, screenUV, select, smoothstep, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
@@ -53,6 +53,7 @@ export const REFRACT_DEPTH = 3
 const REFRACT_SCALE = 0.25
 /** A sample point counts as under the water only this far (m) below the surface pixel. */
 const LEAK_MARGIN = 0.05
+const SHALLOW_VIEW_LIMIT = 25
 
 interface GateRenderer { getRenderTarget(): unknown; backend?: object }
 
@@ -82,14 +83,19 @@ const refractGate = (renderer: THREE.Renderer) => refractionOn(renderer as never
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
+interface WaterColumn {
+  bedPath: N
+  absorb: (path: N) => N
+  opacity: (path: N) => N
+}
+
 /**
  * Make `material` composite the scene behind it itself, refracted, when the gate is on.
  * `slope` is the surface's world slope (sx, sz), `depth` the water depth at this pixel in
  * metres. Wraps setupOutput, after the fog, so the water's own colour is fogged as before.
- * `absorb`, if given, is what the scene behind is multiplied by per channel when seen from above
- * (water.opticalLook, opticalLook.ts): exactly 1 with that off.
+ * `column` supplies the surface's opacity and wavelength absorption for a measured water path.
  */
-export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N }, depth: N, absorb?: N, shouldEmit?: () => boolean): void {
+export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N }, depth: N, column: WaterColumn, shouldEmit?: () => boolean): void {
   let lastRenderId = -1
   let lastRenderer: unknown = null
   let cachedOn = 0
@@ -133,6 +139,29 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
           useRefract.assign(select(inWater.greaterThan(0.001), float(1), float(0)))
         })
         If(useRefract.greaterThan(0.5), () => {
+          const path = float(column.bedPath).toVar()
+          const shallow = float(0).toVar()
+          // The terrain depth is only a fallback. A passing hull can be inches under the
+          // interface even when the bed beneath it is entirely lost to extinction.
+          If(fromAbove.and(positionView.dot(positionView).lessThan(SHALLOW_VIEW_LIMIT ** 2)), () => {
+            const straightDepth = sceneDepth.sample(screenUV).level(float(0)).r.toVar()
+            If(straightDepth.lessThan(0.9999), () => {
+              const hit = getViewPosition(screenUV, straightDepth, cameraProjectionMatrixInverse).toVar()
+              const travel = hit.sub(positionView).length().toVar()
+              If(hit.z.lessThan(positionView.z).and(travel.lessThan(path)).and(travel.lessThan(2)), () => {
+                const hitY = cameraWorldMatrix.mul(vec4(hit, 1)).y
+                const belowSurface = surfaceWorldY.sub(hitY)
+                // Avoid unmasking dry objects and blend back to the established bed optics
+                // with distance. The near-plane cut keeps its existing appearance.
+                shallow.assign(smoothstep(0, LEAK_MARGIN, belowSurface)
+                  .mul(float(1).sub(smoothstep(0.5, 2, travel)))
+                  .mul(smoothstep(0.5, 1, positionView.length()))
+                  .mul(float(1).sub(smoothstep(20, SHALLOW_VIEW_LIMIT, positionView.length()))))
+                path.assign(mix(path, travel, shallow))
+                res.a.assign(mix(res.a, column.opacity(travel), shallow))
+              })
+            })
+          })
           If(res.a.lessThan(0.998), () => {
             // Skip cameraViewMatrix multiply, inverseSqrt, and depth fetch when calm or shore depth yields zero offset.
             const slopeSq = slope.x.mul(slope.x).add(slope.z.mul(slope.z)).toVar()
@@ -152,7 +181,7 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
                 tilt.assign(viewSlopeXY.mul(inverseSqrt(max(slopeSq, 1e-12))))
               })
               const scale = select(fromAbove, aboveScale, underScale.mul(inWater)) as THREE.Node<'float'>
-              const offset = tilt.mul(scale.mul(deep).mul(invDistance)).toVar()
+              const offset = tilt.mul(scale.mul(deep).mul(invDistance).mul(float(1).sub(shallow))).toVar()
               // Skip full-res depth fetch and both 4x4 matrix multiplies on calm, shallow, or distant
               // water pixels whose screen-space refraction offset is sub-pixel (< 1e-4 UV).
               If(offset.dot(offset).greaterThan(1e-8), () => {
@@ -190,7 +219,7 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
             })
             const seen = colour.sample(sampleUv).level(float(0)).rgb
             // Colour lost with depth, red first (opticalLook.ts): from above only, and times exactly 1 with it off.
-            const behind = absorb ? seen.mul(select(fromAbove, absorb, vec3(1))) : seen
+            const behind = seen.mul(select(fromAbove, column.absorb(path), vec3(1)))
             // What blending did, done here with the bent sample instead, and drawn whole.
             res.assign(vec4(mix(behind, res.rgb, res.a), 1))
           }).Else(() => {
