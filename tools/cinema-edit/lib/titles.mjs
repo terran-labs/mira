@@ -21,6 +21,7 @@ const escXml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').repla
 function defs(u) {
   return `<defs>
 <filter id="sh" x="-30%" y="-60%" width="160%" height="220%"><feDropShadow dx="0" dy="${(2 * u).toFixed(1)}" stdDeviation="${(7 * u).toFixed(1)}" flood-color="#000" flood-opacity="0.55"/></filter>
+<filter id="shL" x="-30%" y="-80%" width="160%" height="260%"><feDropShadow dx="0" dy="${(1.5 * u).toFixed(1)}" stdDeviation="${(2.5 * u).toFixed(1)}" flood-color="#000" flood-opacity="0.7"/><feDropShadow dx="0" dy="${(2 * u).toFixed(1)}" stdDeviation="${(10 * u).toFixed(1)}" flood-color="#000" flood-opacity="0.6"/></filter>
 <radialGradient id="scrim"><stop offset="0" stop-color="#000" stop-opacity="0.42"/><stop offset="0.6" stop-color="#000" stop-opacity="0.18"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
 <linearGradient id="rule" x1="0" x2="1"><stop offset="0" stop-color="${COLORS.ink}" stop-opacity="0.85"/><stop offset="1" stop-color="${COLORS.ink}" stop-opacity="0"/></linearGradient>
 <linearGradient id="ruleC" x1="0" x2="1"><stop offset="0" stop-color="${COLORS.ink}" stop-opacity="0"/><stop offset="0.5" stop-color="${COLORS.ink}" stop-opacity="0.85"/><stop offset="1" stop-color="${COLORS.ink}" stop-opacity="0"/></linearGradient>
@@ -76,8 +77,9 @@ export function cardSvg(card, W, H, copy, scale = 1) {
     const size = portrait ? 64 * u : 0.06 * H
     const y = sa.y0 + size * 1.25
     anchor = [cx, y]
-    body += `<ellipse cx="${cx}" cy="${y - size * 0.35}" rx="${(sa.x1 - sa.x0) * 0.8}" ry="${size * 2.2}" fill="url(#scrim)" opacity="0.5"/>`
-    body += `<g filter="url(#sh)"><text x="${cx}" y="${y}" text-anchor="middle" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${size.toFixed(1)}" letter-spacing="${(size * 0.04).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text)}</text></g>`
+    // Over bright sky: a tight shadow for edge contrast, a wide one for body, and a soft scrim. No box.
+    body += `<ellipse cx="${cx}" cy="${y - size * 0.35}" rx="${(sa.x1 - sa.x0) * 0.8}" ry="${size * 2.2}" fill="url(#scrim)" opacity="0.85"/>`
+    body += `<g filter="url(#shL)"><text x="${cx}" y="${y}" text-anchor="middle" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${size.toFixed(1)}" letter-spacing="${(size * 0.04).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text)}</text></g>`
   } else if (card.kind === 'chapter') {
     // 16:9: large enough to read on a phone-sized player (about 33 px capitals at 960x540), on the
     // left title-safe edge with its baseline at 76% of the height, clear of a player's control bar,

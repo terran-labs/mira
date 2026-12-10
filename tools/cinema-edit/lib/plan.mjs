@@ -296,7 +296,9 @@ export function planManual(cut, clipDurations) {
       const from = q(s.start + s.headPad), to = q(s.end - s.tailPad)
       if (e.card === 'opening') titles.push({ kind: 'opening', start: from, end: to })
       if (e.card === 'chapter') titles.push({ kind: 'chapter', center: true, text: e.text, start: from, end: to })
-      if (e.card === 'end') titles.push({ kind: 'end', start: from, end: duration })
+      // textOutBefore: finish the end card's text this many seconds before the cut ends, so a loop
+      // returns from a clean frame.
+      if (e.card === 'end') titles.push({ kind: 'end', start: from, end: q(duration - (e.textOutBefore ?? 0)) })
       continue
     }
     if (e.chapter) titles.push({ kind: 'chapter', text: e.chapter, start: q(s.start + (e.chapterAt ?? 0.2)), end: q(s.start + (e.chapterAt ?? 0.2) + (e.chapterFor ?? Math.min(2.6, len - 0.5))) })
