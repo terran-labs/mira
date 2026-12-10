@@ -580,6 +580,18 @@ const heightAbove = Fn(([p]: [N]) => {
   return h
 })
 
+// Typed WGSL helper for post-pass callers (evalPostWaterSurface, screenMedium, screenSurfacePx)
+// so RenderPipeline emits one 9x9 clipmap lookup function instead of inlining 3 full copies.
+const postHeightAboveFn = Fn(([p]: [N]) => {
+  const h = float(0).toVar()
+  If(planeOn.greaterThan(0.5), () => {
+    h.assign(p.y.sub(planeAt.z.add(planeSlope.x.mul(p.x.sub(planeAt.x))).add(planeSlope.y.mul(p.z.sub(planeAt.y)))))
+  }).Else(() => {
+    h.assign(p.y.sub(drawnSeaHeight(vec2(p.x, p.z))))
+  })
+  return h
+}, { p: 'vec3', return: 'float' })
+
 /**
  * Height of this pixel's near-plane point above the surface at the lens, metres: negative where
  * the lens looks out from under it. Only meaningful while lensNearSea is 1.
@@ -668,7 +680,7 @@ export function screenSurfacePx(at: N, projInv: N, camWorld: N): N {
       const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
       const p = camWorld.mul(vec4(atNear, 1)).xyz.toVar()
       If(p.y.greaterThanEqual(bandMin).and(p.y.lessThanEqual(bandMax)), () => {
-        px.assign(heightAbove(p).mul(lensInvPixel))
+        px.assign(postHeightAboveFn(p).mul(lensInvPixel))
       })
     })
     return px
@@ -744,7 +756,15 @@ export function screenMedium(at: N, projInv: N, camWorld: N, wholeLens: N = lens
       const v = getViewPosition(at, float(0.5), projInv).toVar()
       const atNear = v.mul(postNearDistance.div(v.z.negate().max(1e-6)))
       const p = camWorld.mul(vec4(atNear, 1)).xyz.toVar()
-      out.assign(underAt(p, lensInvFeather2).mul(max(float(wholeLens), belowLine)))
+      const under = float(0).toVar()
+      If(p.y.lessThan(bandMin), () => {
+        under.assign(1)
+      }).Else(() => {
+        If(p.y.lessThan(bandMax), () => {
+          under.assign(float(1).sub(smoothstep(0, 1, postHeightAboveFn(p).mul(lensInvFeather2).add(0.5))))
+        })
+      })
+      out.assign(under.mul(max(float(wholeLens), belowLine)))
     })
     return out
   })()
@@ -767,7 +787,7 @@ export function evalPostWaterSurface(at: N, projInv: N, camWorld: N): N {
         out.x.assign(1)
       }).Else(() => {
         If(p.y.lessThan(bandMax), () => {
-          const h = heightAbove(p).toVar()
+          const h = postHeightAboveFn(p).toVar()
           out.x.assign(float(1).sub(smoothstep(0, 1, h.mul(lensInvFeather2).add(0.5))))
           out.y.assign(h.mul(lensInvPixel))
         })

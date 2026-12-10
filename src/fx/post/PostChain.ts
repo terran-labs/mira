@@ -1867,10 +1867,17 @@ export class PostChain {
       invDist: N
       dist: N
       ray: N
+      sampleDepth: (at: N) => N
       ensureDepth: () => void
       ensureView: () => void
       ensureRay: () => void
     }
+    const sampleDepthFn = Fn(([at]: [N]) => depth.sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
+    const viewInvDistFn = Fn(([at, d]: [N, N]) => {
+      const v = getViewPosition(at, d, u.projInv).toVar()
+      const sq = dot(v, v).max(1e-10).toVar()
+      return vec4(v, inverseSqrt(sq))
+    }, { at: 'vec2', d: 'float', return: 'vec4' })
     const hdrStages: Array<(inHdr: N, ctx: HdrPixelCtx) => N> = []
     // Share one vertex-hoisted 4-neighbor UV varying when FXAA-lite or RCAS runs at full resolution.
     const vNbrUv: N = (aaMode === 2 || sharpenOn)
@@ -1948,7 +1955,6 @@ export class PostChain {
         const cloud = vec4(0).toVar()
         // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          ctx.ensureDepth()
           const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx).toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           cloud.assign(layers.mul(vis))
@@ -1973,8 +1979,8 @@ export class PostChain {
               edge.assign(0.5)
               const t = u.invScreenSize
               far.assign(max(
-                max(depth.sample(p.add(vec2(t.x, 0))).level(float(0)).r, depth.sample(p.sub(vec2(t.x, 0))).level(float(0)).r),
-                max(depth.sample(p.add(vec2(0, t.y))).level(float(0)).r, depth.sample(p.sub(vec2(0, t.y))).level(float(0)).r),
+                max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
+                max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
               ))
             })
           })
@@ -2004,7 +2010,6 @@ export class PostChain {
         const result = vec3(inHdr).toVar()
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          ctx.ensureDepth()
           const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx).toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           const cloud = layers.mul(vis).toVar()
@@ -2031,8 +2036,8 @@ export class PostChain {
                 edge.assign(0.5)
                 const t = u.invScreenSize
                 far.assign(max(
-                  max(depth.sample(p.add(vec2(t.x, 0))).level(float(0)).r, depth.sample(p.sub(vec2(t.x, 0))).level(float(0)).r),
-                  max(depth.sample(p.add(vec2(0, t.y))).level(float(0)).r, depth.sample(p.sub(vec2(0, t.y))).level(float(0)).r),
+                  max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
+                  max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
                 ))
               })
               If(far.greaterThanEqual(0.99995), () => {
@@ -2718,7 +2723,7 @@ export class PostChain {
       const hasDepth = float(0).toVar()
       const ensureDepth = () => {
         If(hasDepth.lessThan(0.5), () => {
-          d0.assign(depth.sample(p).level(float(0)).r)
+          d0.assign(sampleDepthFn(p))
           hasDepth.assign(1)
         })
       }
@@ -2733,10 +2738,10 @@ export class PostChain {
         if (!needsSharedView) return
         If(hasView.lessThan(0.5), () => {
           ensureDepth()
-          view.assign(getViewPosition(p, d0, u.projInv))
-          const sq = dot(view, view).max(1e-10).toVar()
-          invDist.assign(inverseSqrt(sq))
-          dist.assign(sq.mul(invDist))
+          const vd = viewInvDistFn(p, d0).toVar()
+          view.assign(vd.xyz)
+          invDist.assign(vd.w)
+          dist.assign(dot(vd.xyz, vd.xyz).max(1e-10).mul(vd.w))
           hasView.assign(1)
         })
       }
@@ -2748,7 +2753,7 @@ export class PostChain {
           hasRay.assign(1)
         })
       }
-      const ctx: HdrPixelCtx = { p, pw, d0, vis, view, invDist, dist, ray, ensureDepth, ensureView, ensureRay }
+      const ctx: HdrPixelCtx = { p, pw, d0, vis, view, invDist, dist, ray, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
       let cur: N = composeOn ? base() : color.rgb
       for (const stage of hdrStages) cur = stage(cur, ctx)
       return cur
@@ -2780,7 +2785,7 @@ export class PostChain {
       }
       const cX = vec3(c3).toVar()
       if (sanctuaryOptics) If(u.xray.greaterThan(0), () => {
-        const edge = clamp(fwidth(lum).mul(6).add(fwidth(depth.r).mul(180)), 0, 1)
+        const edge = clamp(fwidth(lum).mul(6).add(fwidth(sampleDepthFn(p)).mul(180)), 0, 1)
         const film = mix(vec3(0.025, 0.008, 0.12), vec3(0.18, 0.48, 0.62), float(1).sub(lum))
         cX.assign(mix(c3, film.add(vec3(0.45, 0.95, 1).mul(edge)), u.xray))
       })

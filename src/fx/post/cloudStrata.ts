@@ -317,6 +317,8 @@ export interface CloudSharedView {
   readonly dist: N
   readonly invDist: N
   readonly ray: N
+  ensureDepth?(): void
+  sampleDepth?(at: N): N
   ensureView(): void
   ensureRay(): void
 }
