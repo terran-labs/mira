@@ -86,17 +86,18 @@ function omegaContactShape(extra: number): RAPIER.ColliderDesc {
   const front = -OMEGA.length / 2
   const rear = OMEGA.length / 2 + extra
   const roof = OMEGA.height + OMEGA.groundY - .06 + .035
+  // The side stays flat from sill to rail so the tyres only rock it upright when driven.
+  const side = half - .08
   const points: number[] = []
   for (const [width, y, first, last] of [
-    [half - .15, -.42, front + .15, rear - .15],
-    [half - .025, -.37, front + .55, rear - .55],
-    [half - .08, .38, front, rear],
+    [side, -.42, front, rear],
+    [side, roof - .115, front, rear],
     [half - .115, roof, front + 1.52, rear - .55],
   ]) {
     points.push(-width, y, first, width, y, first, -width, y, last, width, y, last)
   }
   return RAPIER.ColliderDesc.convexHull(new Float32Array(points)) ??
-    RAPIER.ColliderDesc.cuboid(half - .08, .7, (rear - front) / 2).setTranslation(0, .28, extra / 2)
+    RAPIER.ColliderDesc.cuboid(side, .7, (rear - front) / 2).setTranslation(0, .28, extra / 2)
 }
 
 const REAL_KG = 3930
