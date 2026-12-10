@@ -28,6 +28,8 @@ import { wrapDistance } from '../../shared/wrap'
 import { BOT_TRAITS, cleanBotKind, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
 import type { Personality } from './mind/personality'
 import { ChoreoHandle } from './choreoHandle'
+// Choreography's parameters on the registry from the start, to tune before any timeline plays.
+import './choreoParams'
 import { pathBotSource, setPathBotSource } from '../core/cameraPathShared'
 
 /** The arrival effect (src/vehicles/effects/Materialize.ts), as far as bots use it. */
