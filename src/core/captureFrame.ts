@@ -21,6 +21,8 @@
  * the same result.
  */
 
+import { realNow } from './clock'
+
 export interface CapturedFrame {
   width: number
   height: number
@@ -28,6 +30,8 @@ export interface CapturedFrame {
   samples: number
   /** RGBA, 8 bits a channel, sRGB, top row first, alpha 255. */
   pixels: Uint8Array
+  /** Wall milliseconds of the read: waiting for the GPU and the map, then copying the bytes out. */
+  timing: { mapMs: number; copyMs: number }
 }
 
 const ADD_WGSL = /* wgsl */`
@@ -143,9 +147,13 @@ class GpuGrabber {
     encoder.copyBufferToBuffer(this.bytes!, 0, this.readable!, 0, width * height * 4)
     d.queue.submit([encoder.finish()])
     // mapAsync resolves only once every submitted command before it, the frame's included, is done.
+    const t0 = realNow()
     await this.readable!.mapAsync(1 /* GPUMapMode.READ */)
-    try { return { width, height, samples, pixels: new Uint8Array(this.readable!.getMappedRange().slice(0)) } }
-    finally { this.readable!.unmap() }
+    const t1 = realNow()
+    try {
+      const pixels = new Uint8Array(this.readable!.getMappedRange().slice(0))
+      return { width, height, samples, pixels, timing: { mapMs: t1 - t0, copyMs: realNow() - t1 } }
+    } finally { this.readable!.unmap() }
   }
 
   dispose(): void {
@@ -204,14 +212,14 @@ class CanvasGrabber {
     if (samples === 1) {
       const pixels = this.first!; this.first = null
       for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255
-      return { width, height, samples, pixels }
+      return { width, height, samples, pixels, timing: { mapMs: 0, copyMs: 0 } }
     }
     const pixels = new Uint8Array(width * height * 4), s = this.sum!, k = 1 / samples
     for (let i = 0, j = 0; i < pixels.length; i += 4, j += 3) {
       pixels[i] = toSrgbByte(s[j] * k); pixels[i + 1] = toSrgbByte(s[j + 1] * k); pixels[i + 2] = toSrgbByte(s[j + 2] * k); pixels[i + 3] = 255
     }
     this.sum = null; this.first = null
-    return { width, height, samples, pixels }
+    return { width, height, samples, pixels, timing: { mapMs: 0, copyMs: 0 } }
   }
 
   dispose(): void { this.copy = null; this.context = null; this.sum = null; this.first = null; this.samples = 0 }

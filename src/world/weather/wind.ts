@@ -22,6 +22,7 @@ import { seaLevel } from '../seaLevel'
 import type { Terrain } from '../Terrain'
 import { addThermalWind, thermalColumns } from './thermals'
 import { thermalLift, thermals, STORMINESS_REFERENCE, atmosphereValue, gustiness, storminess, windDirection, windSpeed } from './params'
+import { roomSeconds } from '../../core/clock'
 
 /** Everything the field depends on, as plain numbers. */
 export interface WindFrame {
@@ -61,7 +62,7 @@ export const FULL_STRENGTH = 30
  * server), so wall time is already a close guess; the networking layer installs the synced
  * clock with `setWeatherClock(() => clock.now())`.
  */
-let clock: () => number = () => Date.now() / 1000
+let clock: () => number = roomSeconds
 
 export function setWeatherClock(now: () => number): void {
   clock = now

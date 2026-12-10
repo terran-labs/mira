@@ -47,8 +47,8 @@ import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/s
 import { PipelineCounter } from './performanceHistory'
 import { thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
-import { advanceCaptureClock, beginCaptureClock, capturing, endCaptureClock } from './clock'
-import { frameGrabber, type CapturedFrame, type FrameGrabber } from './captureFrame'
+import { advanceCaptureClock, beginCaptureClock, capturing, endCaptureClock, enterCaptureStep, leaveCaptureStep } from './clock'
+import type { CapturedFrame, FrameGrabber } from './captureFrame'
 
 /**
  * Phase-locked frame-rate pacer for `gfx.frameCap`.
@@ -199,6 +199,8 @@ const MAX_STEPS_PER_FRAME = 5
 export const CAPTURE_EPOCH_MS = Date.UTC(2026, 11, 9)
 /** Simulated seconds, and three's shader time, at a capture's first frame (Game.beginCapture). */
 const CAPTURE_START_S = 3600
+/** Seconds a capture's accumulator may fall short of a fixed step and still take it (rounding only). */
+const CAPTURE_STEP_SLACK = 1e-9
 /** World fixtures a capture leaves out of the picture by name: the spawn pads (MaterializationPad.ts). */
 const CAPTURE_MARKER_NAMES = ['materialization-pad'] as const
 const INV_FIXED_DT = 1 / FIXED_DT
@@ -294,7 +296,7 @@ export class Game {
     this.quality.onTerrain = terrain => {
       this.markTerrainBuilt()
       // A world rebuilt mid-climb: stop the covered climb before it draws a disposed scene.
-      terrain.onRegenerate?.(() => this.abortCoveredClimb())
+      terrain.onRegenerate?.(() => { this.abortCoveredClimb(); this.endCapture('the world was rebuilt') })
     }
   }
 
@@ -664,8 +666,9 @@ export class Game {
 
   /**
    * While a capture runs: the frame three's animation object asked for (it asks through a stand-in
-   * for requestAnimationFrame, so nothing runs until stepFrame), the frame grabber, and what the
-   * frame being stepped should do. Null in play, and then nothing below changes anything.
+   * for requestAnimationFrame, so nothing runs until stepFrame), the frame grabber, what the frame
+   * being stepped should do, and how the capture is ended from outside (a hidden page, a rebuilt
+   * world, a guard that fails). Null in play, and then nothing below changes anything.
    */
   private captureLoop: {
     queued: FrameRequestCallback | null
@@ -673,11 +676,21 @@ export class Game {
     grab: boolean
     jitter: readonly [number, number] | null
     drawn: boolean
+    /** Milliseconds this step covers: the frame time, exact, rather than a difference of clocks. */
+    dtMs: number
+    /** False for the second and later sub-frames of one recorded frame. */
+    frameStart: boolean
+    guard: (() => string | null) | null
+    unlisten: () => void
   } | null = null
+  /** Why the last capture ended, for the tool: 'ended' when endCapture was asked for. */
+  captureEnded: string | null = null
   /** Objects a capture leaves out of the picture: gameplay markers that registered (hideInCapture). */
   private readonly captureHidden = new Set<THREE.Object3D>()
   /** Whether a capture leaves gameplay markers out of the picture. On unless a scene wants them. */
   captureHidesMarkers = true
+  /** The frame grabber's module, loaded only when a capture begins (not in the first bundle). */
+  private grabberModule: typeof import('./captureFrame') | null = null
 
   /** True while a capture owns the loop (beginCapture to endCapture). */
   get capturing(): boolean { return this.captureLoop !== null }
@@ -698,17 +711,33 @@ export class Game {
 
   /**
    * Take the loop over for a capture. From here the game runs one frame per stepFrame and none
-   * otherwise; performance.now, Date.now and Math.random follow the capture's timeline (clock.ts),
-   * starting at `epochMs` (Unix milliseconds, fixed by the scene so two runs agree) with `seed`.
-   * Needs ?capture=1 in the address, and a started, visible game.
+   * otherwise; performance.now and, inside stepped frames, Math.random follow the capture's
+   * timeline (clock.ts): the room clock starts at `epochMs` (Unix milliseconds, fixed by the scene
+   * so two runs agree) and the random stream at `seed`. Needs ?capture=1 in the address, and a
+   * started, visible game. `guard` is asked before every frame: a reason it returns ends the
+   * capture (main.ts: someone else in the room). The capture also ends, giving the page its own
+   * clocks back, if a frame throws, the page is hidden or unloaded, or the world is rebuilt.
    */
-  beginCapture(options: { epochMs?: number; seed?: string | number } = {}): void {
+  async beginCapture(options: { epochMs?: number; seed?: string | number; guard?: () => string | null } = {}): Promise<void> {
     if (!flashSwitches.capture) throw new Error('Capture needs ?capture=1 in the address')
     if (this.captureLoop || capturing()) throw new Error('A capture is already running')
-    if (!this.started || this.paused) throw new Error('Capture needs a started game on a visible page')
+    if (!this.started || this.paused || document.hidden) throw new Error('Capture needs a started game on a visible page')
+    const refused = options.guard?.()
+    if (refused) throw new Error(`Capture refused: ${refused}`)
+    this.grabberModule ??= await import('./captureFrame')
+    if (this.captureLoop || capturing()) throw new Error('A capture is already running')
     const animation = this.animation()
     animation.stop()
-    const loop = this.captureLoop = { queued: null as FrameRequestCallback | null, grabber: null, grab: false, jitter: null, drawn: false }
+    const onHidden = () => { if (document.hidden) this.endCapture('the page was hidden') }
+    const onLeave = () => this.endCapture('the page was closed')
+    document.addEventListener('visibilitychange', onHidden)
+    addEventListener('pagehide', onLeave)
+    const loop = this.captureLoop = {
+      queued: null as FrameRequestCallback | null, grabber: null, grab: false, jitter: null, drawn: false, dtMs: 0, frameStart: true,
+      guard: options.guard ?? null,
+      unlisten: () => { document.removeEventListener('visibilitychange', onHidden); removeEventListener('pagehide', onLeave) },
+    }
+    this.captureEnded = null
     animation.setContext({
       requestAnimationFrame: (callback: FrameRequestCallback) => { loop.queued = callback; return 1 },
       cancelAnimationFrame: () => { loop.queued = null },
@@ -720,18 +749,23 @@ export class Game {
     // The counters the picture reads start where every run of a scene starts them, not where this
     // page's entry happened to leave them: simulated time (cooldowns, the single-player sea),
     // fixed steps and frames (every-nth-frame work), three's shader `time` and frame id (temporal
-    // passes alternate by it). Only ever forward, so a cooldown never waits on a time to come.
+    // passes alternate by it). Each goes to the next multiple of its start value, so it only ever
+    // moves forward and lands on the same number in any run shorter than the first multiple.
     // CAPTURE_START_S keeps 32-bit shader time fine-grained (a quarter millisecond at an hour).
-    const startS = Math.max(CAPTURE_START_S, Math.ceil(this.time / CAPTURE_START_S) * CAPTURE_START_S)
+    const next = (value: number, step: number) => Math.max(step, Math.ceil((value + 1) / step) * step)
+    const startS = next(this.time, CAPTURE_START_S)
     this.time = startS
-    this.tick = Math.round(startS / FIXED_DT)
-    this.frames = Math.round(startS * 60)
+    this.tick = next(this.tick, Math.round(CAPTURE_START_S / FIXED_DT))
+    this.frames = next(this.frames, CAPTURE_START_S * 60)
     const nodeFrame = (this.renderer as unknown as { _nodes?: { nodeFrame?: { time: number; lastTime?: number; frameId: number } } })._nodes?.nodeFrame
     if (nodeFrame) {
       nodeFrame.time = startS
       nodeFrame.lastTime = performance.now()
-      nodeFrame.frameId = Math.max(nodeFrame.frameId + 1, Math.round(startS * 60))
+      nodeFrame.frameId = next(nodeFrame.frameId, CAPTURE_START_S * 60)
     }
+    // No frame before this one counts: temporal anti-aliasing, cloud and fog histories and the
+    // previous camera start again from the capture's first frame.
+    this.postChain?.restartHistory?.()
   }
 
   /**
@@ -741,21 +775,32 @@ export class Game {
    *
    * `grab` adds the frame to the frame grabber in the same task as the draw (captureFrame reads
    * the average of everything added). `jitter` shifts the projection by that many device pixels
-   * for this draw only, for anti-aliasing across accumulated sub-frames. Returns whether the
-   * world was drawn (false behind the lobby or with a lost device).
+   * for this draw only, for anti-aliasing across accumulated sub-frames. `frameStart` false marks
+   * a later sub-frame of the same recorded frame: the game's frame count does not move for it.
+   * Returns whether the world was drawn (false behind the lobby or with a lost device). If the
+   * frame throws or the guard refuses, the capture ends before the error reaches the caller.
    */
-  stepFrame(dtMs: number, options: { grab?: boolean; jitter?: readonly [number, number] } = {}): boolean {
+  stepFrame(dtMs: number, options: { grab?: boolean; jitter?: readonly [number, number]; frameStart?: boolean } = {}): boolean {
     const loop = this.captureLoop
-    if (!loop) throw new Error('No capture is running (game.beginCapture)')
-    advanceCaptureClock(dtMs)
+    if (!loop) throw new Error(`No capture is running${this.captureEnded ? ` (it ended: ${this.captureEnded})` : ' (game.beginCapture)'}`)
+    const refused = loop.guard?.()
+    if (refused) { this.endCapture(refused); throw new Error(`Capture ended: ${refused}`) }
     loop.grab = options.grab === true; loop.jitter = options.jitter ?? null; loop.drawn = false
+    loop.frameStart = options.frameStart !== false
+    loop.dtMs = dtMs
+    enterCaptureStep()
     try {
+      advanceCaptureClock(dtMs)
       const update = loop.queued
       loop.queued = null
       // three's own frame: its info reset and node clock, then frame() (it queues the next one).
       if (update) update(performance.now())
       else this.animation().start()
+    } catch (error) {
+      this.endCapture(`a frame failed: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
     } finally {
+      leaveCaptureStep()
       loop.grab = false; loop.jitter = null
     }
     return loop.drawn
@@ -778,7 +823,7 @@ export class Game {
       if (this.postChain?.withoutGlass) this.postChain.withoutGlass(draw)
       else draw()
       loop.drawn = true
-      if (loop.grab) (loop.grabber ??= frameGrabber(this.canvas, (this.renderer.backend as { device?: GPUDevice }).device)).add()
+      if (loop.grab) (loop.grabber ??= this.grabberModule!.frameGrabber(this.canvas, (this.renderer.backend as { device?: GPUDevice }).device)).add()
     } finally {
       if (jitter) camera.clearViewOffset()
       for (let i = 0; i < hidden.length; i++) hidden[i].visible = true
@@ -792,35 +837,47 @@ export class Game {
    */
   async captureFrame(): Promise<CapturedFrame> {
     const loop = this.captureLoop
-    if (!loop) throw new Error('No capture is running (game.beginCapture)')
-    if (!loop.grabber?.samples) {
-      loop.grab = true
-      try {
-        runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-          // A draw outside three's frame: a new frame id, so per-frame passes run again.
-          const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { frameId: number } } })._nodes?.nodeFrame
-          if (clock) clock.frameId++
-          this.captureDraw(16)
-        })
-      } finally { loop.grab = false }
-      if (!loop.grabber?.samples) throw new Error('The frame could not be drawn (lost device?)')
+    if (!loop) throw new Error(`No capture is running${this.captureEnded ? ` (it ended: ${this.captureEnded})` : ' (game.beginCapture)'}`)
+    try {
+      if (!loop.grabber?.samples) {
+        loop.grab = true
+        enterCaptureStep()
+        try {
+          runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+            // A draw outside three's frame: a new frame id, so per-frame passes run again.
+            const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { frameId: number } } })._nodes?.nodeFrame
+            if (clock) clock.frameId++
+            this.captureDraw(16)
+          })
+        } finally { loop.grab = false; leaveCaptureStep() }
+        if (!loop.grabber?.samples) throw new Error('The frame could not be drawn (lost device?)')
+      }
+      return await loop.grabber.read()
+    } catch (error) {
+      this.endCapture(`reading a frame failed: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
     }
-    return loop.grabber.read()
   }
 
-  /** Give the loop back to the browser's frames and the page its own clocks. Safe to call twice. */
-  endCapture(): void {
+  /**
+   * Give the loop back to the browser's frames and the page its own clocks. Safe to call twice,
+   * and called by the capture itself on every way out (see beginCapture). `reason` is kept in
+   * captureEnded for whoever asks next.
+   */
+  endCapture(reason = 'ended'): void {
     const loop = this.captureLoop
     if (!loop) return
     this.captureLoop = null
-    loop.grabber?.dispose()
+    this.captureEnded = reason
+    loop.unlisten()
     endCaptureClock()
+    try { loop.grabber?.dispose() } catch { /* The clocks are back; nothing else to restore. */ }
     const animation = this.animation()
     animation.stop()
     animation.setContext(self)
     this.last = performance.now()
     this.accumulator = 0
-    animation.start()
+    if (!this.paused) animation.start()
   }
 
   /** Frames the loop has run since start, drawn or not. Stands still while paused. */
@@ -900,10 +957,12 @@ export class Game {
 
   private step(): void {
     const now = performance.now()
-    this.frames++
+    // A capture's later sub-frames are the same recorded frame: every-nth-frame work keeps its pace.
+    if (!this.captureLoop || this.captureLoop.frameStart) this.frames++
     longFrames.begin(now, this.frames, this.backend, this.quality.governor.level, this.vehicleKind())
     if (this.loopStart) { recordStartupPhase('game.start to first animation frame', this.loopStart); this.loopStart = 0 }
-    const frameMs = now - this.last
+    // A capture's frame time is the one it asked for, exactly, not a difference of two clocks.
+    const frameMs = this.captureLoop ? this.captureLoop.dtMs : now - this.last
     this.lastFrameMs = frameMs
     const frameDt = Math.min(0.25, frameMs * 0.001)
     this.last = now
@@ -915,7 +974,10 @@ export class Game {
     const physicsStart = performance.now()
     this.accumulator += frameDt
     let steps = 0
-    while (this.accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
+    // In a capture a step lands on the frame where the frame times say it is due: six frames of
+    // 1/60 s are five steps of 1/50 s, whatever the last bit of the floating-point sum says.
+    const due = this.captureLoop ? FIXED_DT - CAPTURE_STEP_SLACK : FIXED_DT
+    while (this.accumulator >= due && steps < MAX_STEPS_PER_FRAME) {
       if (longFrames.tracing) this.traceSystems(this.fixedSystems, 'fixedUpdate', FIXED_DT, 0, profile)
       else if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)
       else {
@@ -933,7 +995,7 @@ export class Game {
         const list = this.postPhysicsSystems
         for (let i = 0; i < list.length; i++) list[i].postPhysics!(FIXED_DT)
       }
-      this.accumulator -= FIXED_DT
+      this.accumulator = Math.max(0, this.accumulator - FIXED_DT)
       this.time += FIXED_DT
       this.tick++
       steps++
@@ -2078,6 +2140,7 @@ export class Game {
     readonly vehicleWarmContext?: object | null
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
+    restartHistory?(): void
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
     coveredVariantKey?(preset: AdjacentRenderPreset): string | undefined
     hasRenderPreset?(preset: AdjacentRenderPreset): boolean

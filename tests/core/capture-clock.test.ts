@@ -1,39 +1,48 @@
 import { describe, expect, it } from 'vitest'
-import { advanceCaptureClock, beginCaptureClock, captureRoomSeconds, capturing, endCaptureClock } from '../../src/core/clock'
+import {
+  CAPTURE_PERF_BASE_MS, advanceCaptureClock, beginCaptureClock, capturing, endCaptureClock, enterCaptureStep, leaveCaptureStep, roomSeconds,
+} from '../../src/core/clock'
 import { ServerClock } from '../../src/net/Clock'
 
-// Bugs caught: a capture (?capture=1, tools/cinema.mjs) that leaves the page on its stopped clock
-// or seeded random after it ends, so play afterwards freezes or repeats; two runs of a scene that
-// do not see the same time and random numbers, so their frames differ; a room clock sync landing
-// mid-shot that steps the day, wind and sea.
+// Bugs caught: a capture (?capture=1, tools/cinema.mjs) that leaves the page on its stopped clock or
+// seeded random after it ends, so play afterwards freezes or repeats; a capture that hands a seeded
+// number or a fixed date to work outside its frames (saves, messages, ids); two runs of a scene that
+// do not start from the same clock and random numbers, so their frames differ; a room clock sync
+// landing mid-shot that steps the day, wind and sea.
 describe('the capture clock', () => {
-  it('drives performance.now, Date.now and Math.random only while capturing', () => {
+  it('drives performance.now from a fixed start, leaves Date.now alone, and restores everything', () => {
     const now = performance.now, date = Date.now, random = Math.random
     beginCaptureClock({ epochMs: Date.UTC(2026, 11, 9), seed: 'scene' })
     try {
       expect(capturing()).toBe(true)
-      const p0 = performance.now()
-      expect(Date.now()).toBe(Date.UTC(2026, 11, 9))
+      expect(performance.now()).toBe(CAPTURE_PERF_BASE_MS)
+      expect(Date.now).toBe(date)
       advanceCaptureClock(1000 / 60)
-      expect(performance.now() - p0).toBeCloseTo(1000 / 60, 3)
-      expect(Date.now() - Date.UTC(2026, 11, 9)).toBeCloseTo(1000 / 60, 3)
-      expect(captureRoomSeconds()).toBeCloseTo(Date.UTC(2026, 11, 9) / 1000 + 1 / 60, 3)
+      expect(performance.now()).toBe(CAPTURE_PERF_BASE_MS + 1000 / 60)
+      expect(roomSeconds()).toBeCloseTo(Date.UTC(2026, 11, 9) / 1000 + 1 / 60, 3)
     } finally { endCaptureClock() }
     expect(capturing()).toBe(false)
     expect(performance.now).toBe(now)
-    expect(Date.now).toBe(date)
     expect(Math.random).toBe(random)
-    expect(Math.abs(Date.now() - date())).toBeLessThan(1000)
+    expect(Math.abs(roomSeconds() - Date.now() / 1000)).toBeLessThan(1)
   })
 
-  it('gives two runs with the same seed the same random numbers', () => {
+  it('gives stepped frames the same seeded numbers in every run, and nothing else', () => {
     const run = () => {
       beginCaptureClock({ epochMs: 0, seed: 'same' })
-      try { return [Math.random(), Math.random(), Math.random()] } finally { endCaptureClock() }
+      try {
+        const outside = Math.random()
+        enterCaptureStep()
+        const inside = [Math.random(), Math.random(), Math.random()]
+        leaveCaptureStep()
+        return { inside, outside }
+      } finally { endCaptureClock() }
     }
     const a = run(), b = run()
-    expect(a).toEqual(b)
-    for (const x of a) expect(x >= 0 && x < 1).toBe(true)
+    expect(a.inside).toEqual(b.inside)
+    for (const x of a.inside) expect(x >= 0 && x < 1).toBe(true)
+    // Outside a step the page's own random: (almost surely) not the seeded stream's first value.
+    expect(a.outside).not.toBe(a.inside[0])
   })
 
   it('keeps the room clock on the capture timeline through a sync', () => {

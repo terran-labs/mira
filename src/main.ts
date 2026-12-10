@@ -49,7 +49,7 @@ import { Game } from './core/Game'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, startNetworking } from './net'
-import { BOT_ID_BASE } from '../shared/protocol'
+import { BOT_ID_BASE, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
@@ -87,9 +87,6 @@ async function main(): Promise<void> {
   initializeFrozenResources(location.href)
   pwaInstall.init()
   restoreHeadlightPreferences()
-  // ?capture=1 (core/flashSwitches.ts): filming. Nothing on the page but the canvas, from the
-  // first frame (ui/interface-mode.css); the loop is handed over by game.beginCapture.
-  if (flashSwitches.capture) document.documentElement.classList.add('is-capture')
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
@@ -764,11 +761,25 @@ async function main(): Promise<void> {
   // and the lobby follow the same controller from their own modules.
   // `capture` is the filming handle (?capture=1, tools/cinema.mjs): begin, step one frame, read the
   // canvas's pixels, end. See Game.beginCapture.
+  // A capture runs this page on a clock of its own, far slower than the wall: other people in the
+  // room would see this player crawl. So it starts only off line or alone in its room (bots aside),
+  // and ends the moment anyone else is there.
+  const othersInRoom = (): number => {
+    const net = sessionNetwork
+    if (!net) return 0
+    let others = 0
+    for (const p of net.players.values()) if (!p.bot && !isBotId(p.id) && p.id !== net.id) others++
+    return others
+  }
   const capture = {
-    begin: (options?: Parameters<Game['beginCapture']>[0]) => game.beginCapture(options),
+    begin: (options?: { epochMs?: number; seed?: string | number }) => game.beginCapture({
+      ...options,
+      guard: () => { const n = othersInRoom(); return n ? `${n === 1 ? 'someone else is' : `${n} others are`} in this room` : null },
+    }),
     step: (dtMs: number, options?: Parameters<Game['stepFrame']>[1]) => game.stepFrame(dtMs, options),
     frame: () => game.captureFrame(),
     end: () => game.endCapture(),
+    get ended() { return game.captureEnded },
     hideInCapture: (object: Parameters<Game['hideInCapture']>[0]) => game.hideInCapture(object),
   }
   Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture } })
