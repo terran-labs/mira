@@ -418,6 +418,28 @@ export class SolarTonneau {
     return out
   }
 
+  /** Expose every solar vault, strut, slat, and panel mesh during covered warm-up (#408). */
+  drawCoveredParts(draw: () => void): void {
+    const prevObj = this.object.visible
+    const prevArr = this.array.visible
+    const prevLid = this.lid.visible
+    const prevStruts = this.struts?.visible ?? false
+    if (this.enabled) {
+      this.object.visible = true
+      this.array.visible = true
+      this.lid.visible = true
+      if (this.struts) this.struts.visible = true
+    }
+    try {
+      draw()
+    } finally {
+      this.object.visible = prevObj
+      this.array.visible = prevArr
+      this.lid.visible = prevLid
+      if (this.struts) this.struts.visible = prevStruts
+    }
+  }
+
   dispose(): void {
     for (const g of this.owned) g.dispose()
     this.object.removeFromParent()

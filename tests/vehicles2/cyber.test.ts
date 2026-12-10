@@ -511,6 +511,31 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     skin.dispose()
   })
 
+  it('exposes the Leviathan solar tonneau during covered warm draws on both Standard and Leviathan when enabled (#408)', () => {
+    const prev = params.get('cyber.solarArray')
+    params.set('cyber.solarArray', 1)
+    try {
+      const std = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
+      expect(std.solar.isEnabled).toBe(false)
+      let stdShown = false
+      std.drawCoveredParts(() => { stdShown = std.solar.isEnabled && std.solar.arrayShown })
+      expect(stdShown).toBe(true)
+      expect(std.solar.isEnabled).toBe(false)
+      std.dispose()
+
+      const levi = new CyberSkin(LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan)
+      expect(levi.solar.isEnabled).toBe(true)
+      expect(levi.solar.arrayShown).toBe(false)
+      let leviShown = false
+      levi.drawCoveredParts(() => { leviShown = levi.solar.arrayShown })
+      expect(leviShown).toBe(true)
+      expect(levi.solar.arrayShown).toBe(false)
+      levi.dispose()
+    } finally {
+      params.set('cyber.solarArray', prev)
+    }
+  })
+
   it('keeps Q/E off the throttle latch while ThrottleLatch still listens to R/F', () => {
     const target = new EventTarget() as unknown as Window
     const input = new Input(target)

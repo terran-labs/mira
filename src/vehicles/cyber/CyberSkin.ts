@@ -334,6 +334,9 @@ export class CyberSkin implements BuggySkin {
     const six = config === CYBER_CONFIG.leviathan
     this.solar = new SolarTonneau(coverFrame(six), shape.ground, { frame: this.rotor, cell: this.solarCell, tonneau: this.paint, liner: this.liner, strut: this.rotor })
     this.setSolarEnabled(six && cyberSolarArray.value >= 1)
+    // Keep the procedural solar tonneau hidden until attachGlbAssets() applies showroom materials,
+    // so swapping to Leviathan never renders unconverted raw MeshStandardMaterial frames (#408).
+    if (typeof window !== 'undefined') this.solar.object.visible = false
     this.object.add(this.solar.object)
 
     // Cold-gas thruster plumes (configs 0..2; omitted on 6x6 Leviathan).
@@ -545,6 +548,7 @@ export class CyberSkin implements BuggySkin {
     this.mountLinkages()
     this.applyTyreScales()
     this.applyShowroomSafe()
+    this.solar.object.visible = this.detail < 2
     this.registerDetail()
   }
 
@@ -610,8 +614,13 @@ export class CyberSkin implements BuggySkin {
    */
   private readonly glbTonneau: T.Mesh[] = []
   private setSolarEnabled(on: boolean): void {
+    const was = this.solar.isEnabled
     this.solar.setEnabled(on)
     for (const m of this.glbTonneau) m.visible = !on
+    if (on && !was && this.detach) {
+      this.detach()
+      this.applyShowroomSafe()
+    }
   }
 
   /** Fold the solar array out (true) or back (false), eased (SolarTonneau.update). */
@@ -792,9 +801,20 @@ export class CyberSkin implements BuggySkin {
     const prevLevel = this.lastThrustLevel
     const prevMode = this.lastThrustMode
     if (plume) plume.setLevels(1, 1.2, 1.2, 1.4, 0.9, 0.95)
+    // Config 0 is the only Cyber variant warmed during covered boot, so temporarily mount the
+    // procedural solar tonneau here too when enabled on this channel: swapping to Leviathan and
+    // unfolding the 3x3 canopy then compiles zero pipelines mid-play (#408).
+    const tempSolar = !this.solar.isEnabled && cyberSolarArray.value >= 1
+    let detachSolar: (() => void) | undefined
+    if (tempSolar) {
+      this.solar.setEnabled(true)
+      if (typeof window !== 'undefined') detachSolar = applySharedPlainShowroom(this.solar.object)
+    }
     try {
-      draw()
+      this.solar.drawCoveredParts(draw)
     } finally {
+      detachSolar?.()
+      if (tempSolar) this.solar.setEnabled(false)
       if (plume) {
         if (prevLevel <= 0) plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
         else this.setThrusters(prevLevel, prevMode, 0, 0, 0)

@@ -1274,7 +1274,7 @@ describe('Room with strangers', () => {
     expect(host.peer.all('join').filter(m => m.player.bot).map(m => m.player.id)).toEqual([BOT_ID_BASE, BOT_ID_BASE + 1, BOT_ID_BASE + 2])
 
     // 10th human arrives: highest bot (+2) leaves for existing peers before welcome; newcomer sees 10 humans + 2 bots.
-    const p10 = join('P10')
+    const p10 = join('P10', {}, { largeWelcome: true })
     expect(p10.peer.all('leave')).toEqual([])
     expect(host.peer.all('leave').map(m => m.id)).toEqual([BOT_ID_BASE + 2])
     expect(others[0].peer.all('leave').map(m => m.id)).toEqual([BOT_ID_BASE + 2])
@@ -1290,7 +1290,7 @@ describe('Room with strangers', () => {
     for (let i = 0; i < 2; i++) {
       room.receive(host.peer, state([i, 0, 0], [0, 0, 0], { bot: true, id: BOT_ID_BASE + i }))
     }
-    peers.push(join('P11'), join('P12'))
+    peers.push(join('P11', {}, { largeWelcome: true }), join('P12', {}, { largeWelcome: true }))
     expect(room.playerCount).toBe(12)
     expect(peers.at(-1)!.peer.last('welcome')!.players.filter(p => p.bot)).toEqual([])
     expect(host.peer.all('leave').map(m => m.id)).toEqual([BOT_ID_BASE + 1, BOT_ID_BASE])
