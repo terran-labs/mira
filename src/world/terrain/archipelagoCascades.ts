@@ -51,20 +51,22 @@ export const archipelagoCascadesPass: TerrainPass = {
     for (const { point, pool } of shelves) {
       points[point].y = pool.surface
       data.lava.pools.push(pool)
-      const reach = pool.radius + data.cell * 1.5
+      const rim = pool.radius + data.cell * 0.75
+      const reach = rim + data.cell * 1.5
+      const notch = Math.min(half, pool.radius * 0.6)
       const local = points.slice(point - 2, point + 4)
       visitNearPolyline(data, [pool, pool], false, reach, (i, d) => {
         const x = (i % data.resolution) * data.cell - data.size / 2
         const z = Math.floor(i / data.resolution) * data.cell - data.size / 2
         const channel = distanceToPolyline(local, false, x, z)
         const radial = d / pool.radius
-        const basin = pool.surface - 1.9 + 2.22 * radial * radial
-        const onBank = smoothstep(half, half + data.cell, channel)
+        const basin = pool.surface - 1.9 + 2.65 * radial * radial
+        const onBank = smoothstep(notch, notch + data.cell * 0.5, channel)
         const old = heights[i]
         // Build the shelf under the whole basin, including the low side of a steep slope.
         // Leave a shallow notch at the inlet and outlet instead of a circular weir.
-        const target = Math.min(basin, pool.surface - 0.3 + 0.62 * onBank)
-        heights[i] += (target - old) * (1 - smoothstep(pool.radius, reach, d)) * clear(i)
+        const target = Math.min(basin, pool.surface - 0.3 + 1.05 * onBank)
+        heights[i] += (target - old) * (1 - smoothstep(rim, reach, d)) * clear(i)
       })
       // Leave a wide wetted channel below the lip and across the receiving shelf.
       visitNearPolyline(data, local, false, half + 2 * data.cell, (i, d, segment, t) => {
@@ -72,10 +74,11 @@ export const archipelagoCascadesPass: TerrainPass = {
         const surface = a.y + (b.y - a.y) * t
         const x = (i % data.resolution) * data.cell - data.size / 2
         const z = Math.floor(i / data.resolution) * data.cell - data.size / 2
-        const inPool = Math.hypot(x - pool.x, z - pool.z) < pool.radius
-        const floor = Math.max(surface - RIVER_LAVA_DEPTH, inPool ? pool.surface - 1.9 : -Infinity)
+        const inShelf = Math.hypot(x - pool.x, z - pool.z) < rim
+        const shore = inShelf ? smoothstep(notch, notch + data.cell * 0.5, d) : 0
+        const floor = Math.max(surface - RIVER_LAVA_DEPTH, inShelf ? pool.surface - 1.9 : -Infinity)
         const blend = (1 - smoothstep(half + data.cell, half + 2 * data.cell, d)) * clear(i)
-        if (floor < heights[i]) heights[i] += (floor - heights[i]) * blend
+        if (floor < heights[i]) heights[i] += (floor - heights[i]) * blend * (1 - shore)
       })
     }
     river.drops = findDrops(points)

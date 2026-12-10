@@ -608,7 +608,10 @@ export class Volcanics implements System {
       if (lava.lake && aboveSea(lava.lake.surface)) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
       for (const p of lava.pools) {
         if (!aboveSea(p.surface)) continue
-        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
+        // The ribbon already carries water through both notches. Seat the disc's
+        // whole rim so the pool cannot show as a floating ledge between samples.
+        const poolLip = p.cascadeShelf ? () => true : lip
+        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, poolLip), still, true)
         this.hasStillMesh = true
       }
       for (const { source: p } of lava.rivers) {
@@ -646,7 +649,7 @@ export class Volcanics implements System {
           (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
           seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
         )
-        clearCascadeBed(ribbon)
+        if (!r.cascade) clearCascadeBed(ribbon)
         // Seated, a river is drawn after the still water it runs onto, every frame from every
         // side (they were sorted by distance, and whichever came second covered the other where
         // the water composites what is behind it). Still below everything drawn over the water.
