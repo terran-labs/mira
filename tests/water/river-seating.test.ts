@@ -41,6 +41,7 @@ function world(planet: string, seed: number, seated: number) {
 function ribbons(data: ReturnType<typeof generateTerrain>, ground: HeightSampler, sea: number, step: number) {
   const lava = data.lava, hot = data.settings.kind === 0, seated = !!data.settings.riverSeating
   const stillAt = receivingWater(lava, sea)
+  const blendAt = receivingWater(lava, sea, true)
   const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea)
   const lines = waterRiverLines(data, ground, sea)
   return lava.rivers.flatMap((r, ri) => {
@@ -48,13 +49,13 @@ function ribbons(data: ReturnType<typeof generateTerrain>, ground: HeightSampler
     if (hot) {
       if (!lines) return [{ r, ri, line: r.points, drawn: r.points, geometry: buildRiverSurface(ground, r.points, r.width + 1.5, () => 0, step) }]
       if (lines[ri].length < 2) return []
-      const drawn = confluenceLine(lines[ri], stillAt)
-      return [{ r, ri, line: lines[ri], drawn, geometry: buildRiverSurface(ground, drawn, r.width + 1.5, () => 0, step, { seat: seatLevel(r, stillAt), alongSurface: true }) }]
+      const drawn = confluenceLine(lines[ri], blendAt)
+      return [{ r, ri, line: lines[ri], drawn, geometry: buildRiverSurface(ground, drawn, r.width + 1.5, () => 0, step, { seat: seatLevel(r, blendAt), alongSurface: true }) }]
     }
     const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : stillAt, 9.81, 4, lines![ri])
     if (pieces.points.length < 2) return []
-    const drawn = seated ? confluenceLine(pieces.points, stillAt, receivingWater(lava, -Infinity)) : pieces.points
-    return [{ r, ri, line: lines![ri], drawn, geometry: buildRiverSurface(ground, drawn, r.width + 1.5, () => 1, step, seated ? { seat: seatLevel(r, stillAt) } : {}) }]
+    const drawn = seated ? confluenceLine(pieces.points, blendAt, receivingWater(lava, -Infinity, true)) : pieces.points
+    return [{ r, ri, line: lines![ri], drawn, geometry: buildRiverSurface(ground, drawn, r.width + 1.5, () => 1, step, seated ? { seat: seatLevel(r, blendAt) } : {}) }]
   })
 }
 
@@ -65,7 +66,7 @@ function ribbons(data: ReturnType<typeof generateTerrain>, ground: HeightSampler
  * furthest such a vertex lies outside the disc.
  */
 function worstHover(data: ReturnType<typeof generateTerrain>, ground: HeightSampler, sea: number, step: number) {
-  const stillAt = receivingWater(data.lava, sea)
+  const stillAt = receivingWater(data.lava, sea, true)
   let worst = -Infinity, vertices = 0, backwater = 0
   for (const { r, geometry } of ribbons(data, ground, sea, step)) {
     const pos = geometry.getAttribute('position')
@@ -123,7 +124,7 @@ describe('seated rivers lie in the ground', () => {
   // Bug: a vehicle floating on liquid that is not drawn, or sinking through liquid that is.
   it.each([['volcanic', 1], ['volcanic', 2], ['alpine', 4]] as const)('%s %i: physics floats things on the ribbon that is drawn, and nowhere above the ground by more than a river', (planet, seed) => {
     const { data, ground } = world(planet, seed, 1)
-    const lava = data.lava, lines = waterRiverLines(data, ground, 0)!, stillAt = receivingWater(lava, 0)
+    const lava = data.lava, lines = waterRiverLines(data, ground, 0)!, stillAt = receivingWater(lava, 0, true)
     let compared = 0
     for (const { r, ri, geometry } of ribbons(data, ground, 0, 2)) {
       const pos = geometry.getAttribute('position'), uv = geometry.getAttribute('uv'), edge = geometry.getAttribute('edge')
@@ -267,7 +268,7 @@ describe('confluence weights', () => {
   // Bug: the weights never reach the real rivers, so the seam stays.
   it.each([['volcanic', 1], ['alpine', 4]] as const)('%s %i: every river that reaches still liquid is settled where it does, in the ribbon that is drawn', (planet, seed) => {
     const { data, ground } = world(planet, seed, 1)
-    const stillAt = receivingWater(data.lava, 0)
+    const stillAt = receivingWater(data.lava, 0, true)
     const drawn = ribbons(data, ground, 0, 2)
     let mouths = 0, heads = 0
     for (const { r, line, geometry } of drawn) {
@@ -284,6 +285,7 @@ describe('confluence weights', () => {
       const last = line[line.length - 1]
       if (last.y <= stillAt(last.x, last.z) + 0.3) { mouths++; expect(top).toBe(1) }
       if (r.overflow) { heads++; expect(weights.getX(0)).toBe(1) }
+      if (r.source) expect(weights.getX(0)).toBe(1)
       // A river longer than two runs is free somewhere along it.
       let length = 0
       for (let i = 1; i < line.length; i++) length += Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z)

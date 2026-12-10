@@ -958,15 +958,12 @@ export class ProceduralTerrain implements Terrain {
       if (b.minZ - pad < minZ) minZ = b.minZ - pad
       if (b.maxZ + pad > maxZ) maxZ = b.maxZ + pad
     }
-    const caves = this.data.caves ?? []
-    for (let i = 0; i < caves.length; i++) {
-      const c = caves[i]
-      if (!(c.poolRadius > 0)) continue
-      any = true
-      if (c.poolX - c.poolRadius < minX) minX = c.poolX - c.poolRadius
-      if (c.poolX + c.poolRadius > maxX) maxX = c.poolX + c.poolRadius
-      if (c.poolZ - c.poolRadius < minZ) minZ = c.poolZ - c.poolRadius
-      if (c.poolZ + c.poolRadius > maxZ) maxZ = c.poolZ + c.poolRadius
+    for (const { source } of rivers) {
+      if (!source) continue
+      minX = Math.min(minX, source.x - source.radius)
+      maxX = Math.max(maxX, source.x + source.radius)
+      minZ = Math.min(minZ, source.z - source.radius)
+      maxZ = Math.max(maxZ, source.z + source.radius)
     }
     this.hasInland = any
     this.inlandMinX = minX; this.inlandMaxX = maxX
