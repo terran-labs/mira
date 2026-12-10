@@ -1,8 +1,9 @@
-# Previews of the Cyber's solar tonneau designs (issue 450): the shipped body and wheels with the leaves exactly as the
-# game generates them (solarTonneau.ts), exported to OBJ by a throwaway node script, folded and unfolded side by side.
+# Previews of the Leviathan's 3 x 3 book-fold solar array (issue 450): the shipped body and wheels with the pages exactly
+# as the game poses them (solarTonneau.ts), exported to OBJ per fold value by a throwaway node script.
 #
-#   blender -b --python src/vehicles/cyber/blender/solar_preview.py -- --objs <dir> --out <png> --design 1
-#           [--linkages <obj>] [--config standard] [--shot front34|wheel]
+#   blender -b --python src/vehicles/cyber/blender/solar_preview.py -- --objs <dir> --out <png> --config leviathan
+#           --stages 0,0.3,0.72,1      a 2 x 2 sheet, one render per fold value (solar-<t>.obj)
+#   ... --config baja --linkages <obj> --shot wheel   a close look at the running gear
 #
 # The OBJs are in Blender's frame (+X right, +Y forward, +Z up, the drawing's ground at z = 0), as cyber_build.py.
 import bpy, math, os, sys
@@ -15,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..', '..', '..')
 OBJS = arg('--objs', '/tmp/mira450-solar')
 OUT = arg('--out', '/tmp/mira450-solar.png')
-DESIGN = arg('--design', '1')
+STAGES = arg('--stages', '0,0.3,0.72,1').split(',')
 CONFIG = arg('--config', 'standard')
 SHOT = arg('--shot', 'front34')
 LINKAGES = arg('--linkages')
@@ -37,8 +38,8 @@ LOOK = {
     'CyberLiner': ((0.008, 0.008, 0.009), 0.9, 0.0), 'CyberTonneau': ((0.085, 0.088, 0.092), 0.55, 0.15), 'CyberAlloy': ((0.05, 0.05, 0.055), 0.34, 0.8),
     'CyberRotor': ((0.55, 0.57, 0.6), 0.26, 0.9), 'CyberTyre': ((0.015, 0.015, 0.015), 0.85, 0.0), 'CyberAccent': ((0.55, 0.05, 0.05), 0.35, 0.3),
 }
-SOLAR_CELL = mat('SolarCell', (0.008, 0.018, 0.05), 0.32, 0.15)
-SOLAR_FRAME = mat('SolarFrame', (0.62, 0.64, 0.67), 0.28, 0.95)
+SOLAR_CELL = mat('SolarCell', (0.006, 0.012, 0.035), 0.18, 0.3)
+SOLAR_FRAME = mat('SolarFrame', (0.78, 0.80, 0.83), 0.22, 1.0)
 LINK = {'cyber-arms': mat('LinkArm', (0.05, 0.05, 0.055), 0.34, 0.8), 'cyber-shocks': mat('LinkShock', (0.55, 0.57, 0.6), 0.26, 0.9),
         'cyber-springs': mat('LinkSpring', (0.55, 0.05, 0.05), 0.35, 0.3), 'cyber-shafts': mat('LinkShaft', (0.05, 0.05, 0.055), 0.34, 0.8)}
 
@@ -67,14 +68,15 @@ restyle(body)
 
 # Wheels at the hubs, as cyber_build.py's preview mounts them.
 kind = {'standard': 'aero', 'baja': 'baja'}.get(CONFIG, 'aero')
-radius = {'standard': 0.45, 'baja': 0.527}.get(CONFIG, 0.45); hub_z = {'standard': 0.45, 'baja': 0.31}.get(CONFIG, 0.45)
-hub_x = {'standard': 0.905, 'baja': 1.0007}.get(CONFIG, 0.905)
-half = {'aero': (0.152, 0.152), 'baja': (0.175, 0.21 * 1.085)}[kind]
+radius = {'standard': 0.45, 'baja': 0.527, 'leviathan': 0.54}.get(CONFIG, 0.45); hub_z = {'standard': 0.45, 'baja': 0.31, 'leviathan': 0.54}.get(CONFIG, 0.45)
+hub_x = {'standard': 0.905, 'baja': 1.0007, 'leviathan': 1.10}.get(CONFIG, 0.905)
+half = {'aero': (0.152, 0.185 if CONFIG == 'leviathan' else 0.152), 'baja': (0.175, 0.21 * 1.085)}[kind]
+AXLES = (2.061, -1.6325, -2.8325) if CONFIG == 'leviathan' else (1.924, -1.776)
 wheel = [o for o in import_glb(os.path.join(ROOT, 'public', 'models', 'vehicles', f'cyber-wheel-{kind}.glb')) if o.type == 'MESH']
 restyle(wheel)
 bpy.context.view_layer.update()
 for o in wheel: o.data.transform(o.matrix_world); o.parent = None; o.matrix_world = Matrix.Identity(4)
-for y in (1.924, -1.776):
+for y in AXLES:
     for side in (-1, 1):
         for o in wheel:
             c = o.copy(); c.data = o.data; bpy.context.scene.collection.objects.link(c)
@@ -105,7 +107,7 @@ ramp.color_ramp.elements[0].color = (0.34, 0.36, 0.40, 1); ramp.color_ramp.eleme
 nt.links.new(ramp.outputs['Color'], bg.inputs['Color'])
 bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, hub_z - radius - 0.002))
 floor = bpy.context.active_object; floor.data.materials.append(mat('Floor', (0.20, 0.19, 0.18), 0.9, 0.0))
-for nm, energy, rot in (('key', 3.6, (math.radians(50), 0, math.radians(-140))), ('fill', 1.2, (math.radians(65), 0, math.radians(60)))):
+for nm, energy, rot in (('key', 4.2, (math.radians(58), 0, math.radians(-150))), ('fill', 1.1, (math.radians(65), 0, math.radians(60)))):
     l = bpy.data.lights.new(nm, 'SUN'); l.energy = energy; l.angle = 0.3
     lo = bpy.data.objects.new(nm, l); scene.collection.objects.link(lo); lo.rotation_euler = rot
 cam = bpy.data.cameras.new('cam'); co = bpy.data.objects.new('cam', cam); scene.collection.objects.link(co); scene.camera = co
@@ -121,22 +123,29 @@ frames = []
 if SHOT == 'wheel':
     look((-2.6, 3.1, 0.55), (-0.85, 1.85, 0.45), 30)
     render(OUT); print('PREVIEW', OUT); sys.exit(0)
-# A high rear three-quarter: the deck and both wings in view, the cab beyond.
-for t in ('0', '1'):
-    made = import_obj(os.path.join(OBJS, f'solar-{DESIGN}-{t}.obj'), lambda n: SOLAR_CELL if n.startswith('cells') else SOLAR_FRAME)
-    look((5.8, -7.4, 5.6), (0, -0.6, 1.2), 34)
-    path = OUT.replace('.png', f'-{t}.png'); render(path); frames.append(path)
+# The sequence: flush and driving from high behind; the 1 x 3 row opening; the 3 x 3 blooming; the full canopy from
+# high ahead, over the cab. A low, raking key so the cells' sheen and the bright busbar lines read.
+VIEWS = [((7.2, -9.6, 6.4), (0, -1.6, 1.4), 32), ((8.6, -10.2, 7.6), (0, -1.6, 1.5), 28),
+         ((10.4, -13.2, 9.0), (0, -2.4, 1.4), 27), ((-8.2, 7.4, 6.6), (0, -1.9, 1.5), 24)]
+for i, t in enumerate(STAGES):
+    made = import_obj(os.path.join(OBJS, f'solar-{t}.obj'), lambda n: SOLAR_CELL if n.startswith('cells') else SOLAR_FRAME)
+    look(*VIEWS[min(i, len(VIEWS) - 1)])
+    path = OUT.replace('.png', f'-{i}.png'); render(path); frames.append(path)
     for o in made: bpy.data.objects.remove(o, do_unlink=True)
 
-# Folded | unfolded, side by side, with a thin divider.
+# A 2 x 2 sheet with thin white gutters, read left to right, top to bottom.
 import numpy as np
 imgs = [bpy.data.images.load(p) for p in frames]
 w, h = imgs[0].size
-out = np.ones((h, w * 2 + 8, 4), dtype=np.float32)
+g = 8; cols = 2; rows = (len(imgs) + 1) // 2
+out = np.ones((rows * h + (rows - 1) * g, cols * w + (cols - 1) * g, 4), dtype=np.float32)
 for i, im in enumerate(imgs):
     px = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)
-    out[:, i * (w + 8): i * (w + 8) + w] = px
-combo = bpy.data.images.new('combo', w * 2 + 8, h, alpha=True)
+    r, c = i // cols, i % cols
+    # Blender's pixel rows run bottom up: the first image goes in the top row.
+    y0 = (rows - 1 - r) * (h + g)
+    out[y0:y0 + h, c * (w + g): c * (w + g) + w] = px
+combo = bpy.data.images.new('combo', out.shape[1], out.shape[0], alpha=True)
 combo.pixels = out.ravel().tolist()
 combo.filepath_raw = OUT; combo.file_format = 'PNG'; combo.save()
 print('PREVIEW', OUT)

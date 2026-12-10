@@ -27,7 +27,7 @@ import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import type { CyberThrusterMode } from './Cyber'
 import { CyberLinkages } from './cyberLinkages'
-import { SolarTonneau, coverFrame, cyberSolarDesign } from './solarTonneau'
+import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
   SHARED_TRACK_POD_GLB, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
@@ -267,7 +267,7 @@ export class CyberSkin implements BuggySkin {
   private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x17191d, roughness: 0.90, metalness: 0.02, name: 'cyber-track' }), 'track')
 
   /** Photovoltaic cells: deep blue-black, glossy under their glass, and the bright aluminium frame between them. */
-  private readonly solarCell = setRole(new T.MeshStandardMaterial({ color: 0x0a1428, roughness: 0.32, metalness: 0.15, name: 'cyber-solar-cell' }), 'trim')
+  private readonly solarCell = setRole(new T.MeshStandardMaterial({ color: 0x070d1c, roughness: 0.22, metalness: 0.3, name: 'cyber-solar-cell' }), 'trim')
   /** Coilover springs: the accent colour, as the calipers. */
   private readonly springMat = this.accent
 
@@ -292,7 +292,7 @@ export class CyberSkin implements BuggySkin {
   private plume: JetPlume | null = null
   /** Wishbones, coilovers and half shafts (not on the track pods). */
   private linkages: CyberLinkages | null = null
-  /** The photovoltaic vault cover (cyber.solarDesign). */
+  /** The Leviathan's 3 x 3 book-fold photovoltaic tonneau (cyber.solarArray); unbuilt on the other configs. */
   readonly solar: SolarTonneau
   private lastThrustLevel = 0
   private lastThrustMode: CyberThrusterMode = 'off'
@@ -308,7 +308,7 @@ export class CyberSkin implements BuggySkin {
   private hasBodyColor = false
   private readonly unlistenWrap = params.onChange(id => {
     if (id === cyberWrapTint.def.id && this.hasBodyColor) this.applyStainlessWrap()
-    if (id === cyberSolarDesign.def.id) this.solar?.setDesign(cyberSolarDesign.value)
+    if (id === cyberSolarArray.def.id) this.solar?.setEnabled(this.config === CYBER_CONFIG.leviathan && cyberSolarArray.value >= 1)
     if (id === headlightDrl.def.id && this.lastHead !== null) {
       this.setLights(this.lastTail === 2, this.lastHead, Number.isFinite(this.lastHeadNight) ? this.lastHeadNight : 1)
     }
@@ -333,7 +333,7 @@ export class CyberSkin implements BuggySkin {
     this.object.add(this.body, this.lod1, this.lod2, this.wheelsGroup)
     const six = config === CYBER_CONFIG.leviathan
     this.solar = new SolarTonneau(coverFrame(six), shape.ground, { frame: this.rotor, cell: this.solarCell })
-    this.solar.setDesign(cyberSolarDesign.value)
+    this.solar.setEnabled(six && cyberSolarArray.value >= 1)
     this.object.add(this.solar.object)
 
     // Cold-gas thruster plumes (configs 0..2; omitted on 6x6 Leviathan).
@@ -627,6 +627,7 @@ export class CyberSkin implements BuggySkin {
       this.lod1.visible = next === 1
       this.lod2.visible = next === 2
       this.wheelsGroup.visible = next < 2
+      this.solar.object.visible = next < 2
     })
   }
 

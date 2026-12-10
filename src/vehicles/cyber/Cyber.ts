@@ -26,7 +26,7 @@ import {
 import { BAJA_WHEEL_OUTSET, CYBER_SHAPE, LEVIATHAN_SHAPE, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape } from './shape'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG } from '../trackPod'
 import { RAPIER } from '../../core/physics'
-import { coverFrame, cyberSolarDelay, cyberSolarDesign, solarReach } from './solarTonneau'
+import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
 import type { CyberSkin } from './CyberSkin'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 
@@ -476,50 +476,54 @@ export class Cyber extends MiraBuggy {
   private readonly sideDir = new THREE.Vector3()
 
   /**
-   * Whether the solar tonneau should be out: the truck has stood still on its wheels for
-   * cyber.solarDelay seconds, with no throttle, and both sides are clear for the wings' reach.
+   * Whether the Leviathan's solar array should be out: the truck has stood still on its wheels for
+   * cyber.solarDelay seconds, with no throttle, and both sides and the ground behind it are clear
+   * for the array's reach.
    * Speed is read from the drawn object's motion, so a remote truck folds the same way.
    */
   solarDeploy(dt: number): boolean {
-    const design = Math.round(cyberSolarDesign.value)
+    const on = this.config === CYBER_CONFIG.leviathan && cyberSolarArray.value >= 1
     const p = this.object.position
     const moved = Number.isNaN(this.lastPos.x) ? 0 : this.lastPos.distanceTo(p)
     this.lastPos.copy(p)
     const still = dt > 0 && moved / dt < 0.3 && this.wheelsGrounded > 0 && Math.abs(this.input.y) < 0.05 && !this.zorbed && !this.inLiquid && this.thrusterActive === 0
     this.parkedTime = still ? this.parkedTime + dt : 0
-    if (design < 1 || this.parkedTime < cyberSolarDelay.value) { this.sideCheckIn = 0; return false }
+    if (!on || this.parkedTime < cyberSolarDelay.value) { this.sideCheckIn = 0; return false }
     this.sideCheckIn -= dt
     if (this.sideCheckIn <= 0) {
       this.sideCheckIn = 0.25
-      this.sidesClear = this.checkSides(design)
+      this.sidesClear = this.checkSides()
     }
     return this.sidesClear
   }
 
   /**
-   * Room beside the bed for the wings: rays straight out to each side at the deck's height from
-   * three points along the cover, past the wing's reach plus 0.3 m, find nothing (another
-   * vehicle, a rock, a wall), and the ground under each wing tip is below it.
+   * Room for the array: rays straight out to each side at the deck's height from three points
+   * along the cover, and straight back from three points across the tailgate, each past the
+   * array's reach plus 0.3 m, find nothing (another vehicle, a rock, a wall), and the ground under
+   * each tip is below it. The fore pages ride over the cab, so need nothing ahead.
    */
-  private checkSides(design: number): boolean {
+  private checkSides(): boolean {
     const cover = coverFrame(this.config === CYBER_CONFIG.leviathan)
-    const reach = solarReach(design, cover) + 0.3
+    const span = solarReach(cover)
     const ground = this.config === CYBER_CONFIG.leviathan ? LEVIATHAN_SHAPE.ground : CYBER_SHAPE.ground
-    const world = this.game.world
     const q = this.object.quaternion
+    // One probe: a ray from a point on the body (its own frame) along a direction in that frame.
+    const clear = (x: number, y: number, z: number, dx: number, dz: number, reach: number): boolean => {
+      const o = this.sideTmp.set(x, y, z).applyQuaternion(q).add(this.object.position)
+      this.sideRay.origin = { x: o.x, y: o.y, z: o.z }
+      const d = this.sideDir.set(dx, 0, dz).applyQuaternion(q)
+      this.sideRay.dir = { x: d.x, y: d.y, z: d.z }
+      if (this.game.world?.castRay?.(this.sideRay, reach, true, undefined, undefined, undefined, this.body)) return false
+      return this.terrain.heightAt(o.x + d.x * reach, o.z + d.z * reach) <= o.y - 0.1
+    }
     for (const f of [0.15, 0.5, 0.85]) {
       const z = cover.z0 + (cover.z1 - cover.z0) * f
       const y = cover.y0 + (cover.y1 - cover.y0) * f - ground + 0.05
       const half = cover.half0 + (cover.half1 - cover.half0) * f
-      for (const side of [-1, 1]) {
-        const o = this.sideTmp.set(side * half, y, z).applyQuaternion(q).add(this.object.position)
-        this.sideRay.origin = { x: o.x, y: o.y, z: o.z }
-        const d = this.sideDir.set(side, 0, 0).applyQuaternion(q)
-        this.sideRay.dir = { x: d.x, y: d.y, z: d.z }
-        if (world?.castRay?.(this.sideRay, reach, true, undefined, undefined, undefined, this.body)) return false
-        const tipX = o.x + d.x * reach, tipZ = o.z + d.z * reach
-        if (this.terrain.heightAt(tipX, tipZ) > o.y - 0.1) return false
-      }
+      for (const side of [-1, 1]) if (!clear(side * half, y, z, side, 0, span.side + 0.3)) return false
+      // Behind the tailgate, across its width.
+      if (!clear((2 * f - 1) * cover.half1 * 0.8, cover.y1 - ground + 0.05, cover.z1, 0, 1, span.aft + 0.3)) return false
     }
     return true
   }

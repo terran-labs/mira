@@ -27,6 +27,7 @@ import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { ThrottleLatch } from '../../src/core/ThrottleLatch'
 import { BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, FENDER_MARGIN, LEVIATHAN_SHAPE, cyberArches } from '../../src/vehicles/cyber/shape'
 import { RAPIER } from '../../src/core/physics'
+import { coverFrame, pageSize } from '../../src/vehicles/cyber/solarTonneau'
 import { createVehicleSwapper } from '../../src/vehicles/swap'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { axlePair } from '../../src/vehicles/MiraBuggy'
@@ -611,55 +612,89 @@ describe('Cyber stance, landings and fenders', () => {
   })
 })
 
-describe('Cyber solar tonneau', () => {
-  /** A Standard truck with its skin attached (createVehicle builds none without a DOM). */
-  async function skinned() {
-    const t = truck()
-    const v = new Cyber(t.h.game, t.h.terrain, new THREE.Vector3(0, 1.8, 0), 0, () => new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, 0), 0)
+describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
+  /** A truck with its skin attached (createVehicle builds none without a DOM). */
+  async function skinned(cfg: number = CYBER_CONFIG.leviathan) {
+    const t = truck(cfg)
+    const layout = cfg === CYBER_CONFIG.leviathan ? LEVIATHAN_WHEELS : CYBER_WHEELS
+    const shape = cfg === CYBER_CONFIG.leviathan ? LEVIATHAN_SHAPE : CYBER_SHAPE
+    const v = new Cyber(t.h.game, t.h.terrain, new THREE.Vector3(0, 1.8, 0), 0, () => new CyberSkin(layout, shape, cfg), cfg)
     v.isLocal = true
     t.v.dispose()
     for (let i = 0; i < 20 && !(v as unknown as { currentSkin: unknown }).currentSkin; i++) await new Promise(r => setTimeout(r, 0))
     const skin = (v as unknown as { currentSkin: CyberSkin }).currentSkin
     expect(skin).toBeTruthy()
-    return { ...t, v, skin }
+    const run = (n: number) => { for (let i = 0; i < n; i++) { t.h.step(v, 1); v.update(1 / 60, 1) } }
+    return { ...t, v, skin, run }
   }
 
-  it('unfolds only after standing still with clear sides, and folds back when it drives', async () => {
-    params.set('cyber.solarDesign', 1)
-    const { h, v, input, skin } = await skinned()
-    const run = (n: number) => { for (let i = 0; i < n; i++) { h.step(v, 1); v.update(1 / 60, 1) } }
+  it('unfolds after standing still with room around it, and folds back when it drives', async () => {
+    params.set('cyber.solarArray', 1)
+    const { v, input, skin, run } = await skinned()
     run(60)
     expect(skin.solar.fold).toBe(0)
-    run(60 * 6)
+    run(60 * 8)
     expect(skin.solar.fold).toBe(1)
     input.state.y = 1
-    run(60 * 2)
+    run(60 * 3)
+    expect(skin.solar.fold).toBe(0)
+    expect(v.parkedTime).toBe(0)
+  })
+
+  it.each([
+    ['a wall 1 m off its right side', [2.4, 2, 2.5, 0.2, 3, 4]],
+    ['a wall 1 m behind its tailgate', [0, 2, 5.2, 4, 3, 0.2]],
+  ])('stays folded with %s', async (_l, [x, y, z, hx, hy, hz]) => {
+    params.set('cyber.solarArray', 1)
+    const { h, skin, run } = await skinned()
+    h.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z))
+    run(60 * 8)
     expect(skin.solar.fold).toBe(0)
   })
 
-  it('stays folded with something beside the truck', async () => {
-    params.set('cyber.solarDesign', 2)
-    const { h, v, skin } = await skinned()
-    // A wall 1 m off the right side.
-    h.world.createCollider(RAPIER.ColliderDesc.cuboid(0.2, 3, 4).setTranslation(2.1, 2, 1.5))
-    for (let i = 0; i < 60 * 8; i++) { h.step(v, 1); v.update(1 / 60, 1) }
-    expect(skin.solar.fold).toBe(0)
-  })
-
-  it.each([1, 2, 3])('design %i builds finite leaves that start on the cover and end out beside the truck', design => {
-    const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
-    skin.solar.setDesign(design)
-    const span = (t: number) => {
-      let max = 0
-      for (const leaf of skin.solar.exportLeaves(t)) for (let i = 0; i < leaf.positions.length; i += 3) {
-        expect(Number.isFinite(leaf.positions[i])).toBe(true)
-        max = Math.max(max, Math.abs(leaf.positions[i]))
-      }
-      return max
+  it('is built only on the Leviathan', () => {
+    params.set('cyber.solarArray', 1)
+    for (const [layout, shape, cfg] of [[CYBER_WHEELS, CYBER_SHAPE, 0], [CYBER_WHEELS, CYBER_SHAPE, 1], [CYBER_WHEELS, CYBER_SHAPE, 2]] as const) {
+      const skin = new CyberSkin(layout, shape, cfg)
+      expect(skin.solar.triangles()).toBe(0)
+      skin.dispose()
     }
-    expect(span(0)).toBeLessThan(1.05)
-    expect(span(1)).toBeGreaterThan(1.6)
-    expect(skin.solar.triangles()).toBeLessThan(3000)
+    const levi = new CyberSkin(LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan)
+    expect(levi.solar.triangles()).toBeGreaterThan(0)
+    expect(levi.solar.triangles()).toBeLessThan(8000)
+    levi.dispose()
+  })
+
+  it('folded lies flush on the deck; deployed is a 3 x 3 grid clear of the deck and the roof plane', () => {
+    params.set('cyber.solarArray', 1)
+    const skin = new CyberSkin(LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan)
+    const c = coverFrame(true), ground = LEVIATHAN_SHAPE.ground
+    const { w, l } = pageSize(c)
+    // The deck plane, carried on forward as the roof up to its peak and back past the tailgate.
+    const deck = (z: number) => c.y0 - ground + (c.y1 - c.y0) / (c.z1 - c.z0) * (z - c.z0)
+    const pages = (t: number) => skin.solar.exportPages(t).filter(p => p.cells)
+    // Folded: nothing more than one sheet above the deck, and nothing outside the cover.
+    for (const p of pages(0)) for (let i = 0; i < p.positions.length; i += 3) {
+      const [x, y, z] = [p.positions[i], p.positions[i + 1], p.positions[i + 2]]
+      expect(y - deck(z)).toBeLessThan(0.012)
+      expect(Math.abs(x)).toBeLessThanOrEqual(w / 2 + 1e-3)
+      expect(z).toBeGreaterThan(c.z0 - 1e-3)
+      expect(z).toBeLessThan(c.z1 + 1e-3)
+    }
+    // Deployed: nine pages, their centres a 3 x 3 grid a page apart, every point over the deck plane.
+    const centres = pages(1).map(p => {
+      let x = 0, z = 0
+      for (let i = 0; i < p.positions.length; i += 3) {
+        x += p.positions[i]; z += p.positions[i + 2]
+        expect(p.positions[i + 1] - deck(p.positions[i + 2])).toBeGreaterThan(0.05)
+      }
+      const n = p.positions.length / 3
+      return [x / n, z / n]
+    })
+    expect(centres).toHaveLength(9)
+    const xs = [...new Set(centres.map(([x]) => Math.round(x / w)))].sort(), zs = [...new Set(centres.map(([, z]) => Math.round((z - c.z0) / l * 0.999 - 0.5)))].sort()
+    expect(xs).toEqual([-1, 0, 1])
+    expect(zs).toEqual([-1, 0, 1])
     skin.dispose()
   })
 })
