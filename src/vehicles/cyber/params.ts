@@ -14,17 +14,18 @@ export const CYBER_CONFIG = {
 export type CyberConfigId = typeof CYBER_CONFIG[keyof typeof CYBER_CONFIG]
 
 /**
- * Height the 4x4 truck's origin rests at above the ground on its standard 35" (0.45 m) tyres with
- * its lifted off-road suspension stance (issue 450). Held in sync with physics by
- * tests/vehicles2/cyber.test.ts.
+ * Height the 4x4 truck's origin rests at above the ground on its standard 35" (0.45 m) tyres: its
+ * drawing's own ground (shape.ts CYBER_DRAWING_GROUND), so the tyres fill the arches as drawn
+ * (issue 450, 9 December 2026: it rode 16 cm above it, tall and top heavy). Held in sync with
+ * physics and the drawing by tests/vehicles2/cyber.test.ts.
  */
-export const CYBER_REST_HEIGHT = 0.77
+export const CYBER_REST_HEIGHT = 0.645
 
 /**
  * Height the 6x6 Leviathan's origin rests at above level ground on its standard 0.54 m tyres
  * with its lifted suspension stance. Held in sync with physics by tests/vehicles2/cyber.test.ts.
  */
-export const LEVIATHAN_REST_HEIGHT = 0.90
+export const LEVIATHAN_REST_HEIGHT = 0.76
 
 /**
  * Tyre size, as a multiple of the truck's standard tyre (0.45 m radius 35" Cyberbeast tyre on the
@@ -84,10 +85,25 @@ export const cyberThrusterRecharge = defineParam({
   default: 4.5, min: 0.5, max: 15, step: 0.25,
 })
 
-/** Thrust-vector steering authority (WASD / arrows) while firing cold-gas thrusters. */
+/** Attitude-thruster authority in the air: W/S pitch, Q/E roll, A/D yaw (1 = a crisp barrel roll in about 1.4 s). */
 export const cyberThrusterSteer = defineParam({
-  id: 'cyber.thrusterSteer', label: 'Cold-gas flight steering', group: 'Cyber', scope: 'world',
+  id: 'cyber.thrusterSteer', label: 'Cold-gas attitude authority', group: 'Cyber', scope: 'world',
   default: 1, min: 0, max: 2.5, step: 0.05,
+})
+
+/** Rear diffuser thrusters' forward push on the ground with W + Space (m/s^2). */
+export const cyberThrusterBoost = defineParam({
+  id: 'cyber.thrusterBoost', label: 'Cold-gas rear boost (m/s²)', group: 'Cyber', scope: 'world',
+  default: 14, min: 2, max: 40, step: 1,
+})
+
+/**
+ * Hardest the suspension hands back a heavy landing, as a share of the downward speed it landed
+ * with (Cyber.limitLandingRebound). 0.2 turns a 30 m/s impact into at most 6 m/s of rebound.
+ */
+export const cyberLandingRebound = defineParam({
+  id: 'cyber.landingRebound', label: 'Landing rebound share', group: 'Cyber', scope: 'world',
+  default: 0.2, min: 0, max: 1, step: 0.05,
 })
 
 /** Sealed stainless hull buoyancy over weight on water (> 1 floats cleanly at rest as a boat). */

@@ -50,11 +50,13 @@ MAT = {
     'CyberLiner': material('CyberLiner', (0.008, 0.008, 0.009), 0.9),
     'CyberTonneau': material('CyberTonneau', (0.035, 0.037, 0.040), 0.42, 0.55),
     'CyberAlloy': material('CyberAlloy', (0.05, 0.05, 0.055), 0.34, 0.8),
-    'CyberMirror': material('CyberMirror', (0.75, 0.78, 0.80), 0.05, 1.0),
     'CyberHeadLamp': material('CyberHeadLamp', (0.9, 0.95, 1.0), 0.2, 0.0, (0.9, 0.95, 1.0), 9.0),
     'CyberTailLamp': material('CyberTailLamp', (0.4, 0.01, 0.01), 0.25, 0.0, (1.0, 0.04, 0.02), 4.0),
     'CyberInterior': material('CyberInterior', (0.030, 0.031, 0.034), 0.7),
     'CyberSeat': material('CyberSeat', (0.030, 0.032, 0.036), 0.8),
+    # The driver's own seat back and headrest: the seat's look in its own slot, so the game can leave it out of the
+    # view from the seat (CyberSkin tags it hideInRide).
+    'CyberDriverSeat': material('CyberDriverSeat', (0.030, 0.032, 0.036), 0.8),
     'CyberInteriorLight': material('CyberInteriorLight', (0.52, 0.53, 0.54), 0.7),
     'CyberScreen': material('CyberScreen', (0.01, 0.012, 0.016), 0.1, 0.0, (0.25, 0.45, 0.7), 0.8),
 }
@@ -264,6 +266,15 @@ def roof_edge_z(y): return front_z(y) if y > PEAK_Y else deck_z(y)
 HULL_MATS = ['CyberSteel', 'CyberGlass', 'CyberTonneau']
 STEEL, GLASS, TONNEAU = 0, 1, 2
 
+def on_lower_side(p):
+    """`p` moved across (in x) onto the lower side's one plane: through the shoulder crease (the nose's and the tail's
+    corners) and the rocker's front foot. The rear rocker corners sat up to 16 mm proud of it, so the hull folded the
+    lower side into two triangles a degree apart and the stainless caught a diagonal shine along the fold (the owner,
+    9 December 2026). On the plane, the lower side is one flat panel from the crease to the rocker."""
+    a = Vector((SHOULDER_HALF, CORNER_Y, front_z(CORNER_Y))); b = Vector((SHOULDER_HALF, TAIL_Y, TAIL_Z)); c = Vector((ROCKER_HALF, FLOOR_FRONT[0], ROCKER_Z))
+    n = (b - a).cross(c - a).normalized(); q = Vector(p)
+    return (q.x - (q - a).dot(n) / n.x, q.y, q.z)
+
 def corners():
     """The body's corners on the right; the left are their mirror images."""
     face_top = lambda x: (x, NOSE_Y - FACE_V * x, front_z(NOSE_Y - FACE_V * x))
@@ -274,7 +285,7 @@ def corners():
     pts += top + [foot(p) for p in top]
     pts += [(x, y, CHIN_Z) for x, y in CHIN]
     pts += [(x, y, z) for y, z in (FLOOR_FRONT, FLOOR_REAR) for x in (0.0, SILL_HALF)]
-    pts += [(ROCKER_HALF, FLOOR_FRONT[0], ROCKER_Z), (ROCKER_HALF, FLOOR_REAR[0], ROCKER_Z), REAR_ROCKER]
+    pts += [(ROCKER_HALF, FLOOR_FRONT[0], ROCKER_Z), on_lower_side((ROCKER_HALF, FLOOR_REAR[0], ROCKER_Z)), on_lower_side(REAR_ROCKER)]
     pts += [(0.0, TAIL_FOOT_Y, TAIL_FOOT_Z), (TAIL_FOOT_HALF, TAIL_FOOT_Y, TAIL_FOOT_Z)]
     return pts
 
@@ -501,7 +512,7 @@ seal(body)
 for pane in glass: seal(pane)
 # Faces the glass cut left in the body are the openings' edges: dark, as the truck's frames are.
 parts = {'Body_Steel_0': [body], 'Body_Window_0': glass, 'Body_Cladding_0': [], 'Body_FrontLight_0': [], 'Body_RearLight_0': [],
-         'Body_Mirror_0': [], 'Body_Thruster_0': [], 'Body_Interior_0': [], 'Body_Seats_0': [], 'Body_Screen_0': [], 'Body_Trim_0': []}
+         'Body_Thruster_0': [], 'Body_Interior_0': [], 'Body_Seats_0': [], 'Body_DriverSeat_0': [], 'Body_Screen_0': [], 'Body_Trim_0': []}
 STD = []   # parts built in the standard truck's frame, carried to the build's size below
 
 # ---- lamps: one thin bar across the nose's top edge and one across the tail ---------------------------------------
@@ -700,46 +711,50 @@ for k, (x, yy) in enumerate(LIFT):
     ring = [Vector((x + 0.098 * math.cos(a), yy + 0.098 * math.sin(a), z)) for z in (PLATE_LO - 0.02, 0.46 * H) for a in [2 * math.pi * j / 24 for j in range(24)]]
     recess = hull_of(f'liftrecess{k}', ring, 'CyberLiner')
     combine(plate, recess, 'DIFFERENCE', True); combine(body, recess, 'DIFFERENCE')
-    parts['Body_Thruster_0'].append(bell_solid(f'lift{k}', mouth - down * (0.119 * kl_), down, 28, kr, kl_))
+    parts['Body_Thruster_0'].append(bell_solid(f'lift{k}', mouth - down * (0.119 * kl_), down, 24, kr, kl_))
     anchor(f'lift_nozzle_{k}', mouth, 'axis straight down: blender (0, 0, -1), game (0, -1, 0)')
 parts['Body_Cladding_0'].append(plate)
 print(f'CYBER belly: plate y {y0:+.3f} to {y1:+.3f}, underside z {PLATE_LO:.3f}; lift nozzles at ' + ', '.join(f'({x:+.2f}, {yy:+.2f})' for x, yy in LIFT))
 
-# ---- mirrors: triangular housings at the foot of the A pillar, tapering in to the door ----------------------------
-# In the standard frame, then carried. Seen from behind the housing is a wedge: tall at its outer end, a sliver
-# where it meets the door. Seen from the side it is a triangle with its point forward. The glass is its own slot.
-for side in (-1, 1):
-    s = side
-    inner = [(0.975, 1.700, 1.135), (0.975, 1.700, 1.175), (0.975, 1.760, 1.150)]
-    outer = [(1.205, 1.585, 1.095), (1.215, 1.585, 1.265), (1.215, 1.770, 1.150)]
-    pts = [Vector((s * x, y, z)) for x, y, z in inner + outer]
-    STD.append(('Body_Mirror_0', hull_of(f'mirror{side}', pts, 'CyberCladding')))
-    # The mirror's face: the housing's back, inset 12 mm all round, 3 mm proud.
-    back = [Vector((s * x, y, z)) for x, y, z in ((0.99, 1.692, 1.142), (0.99, 1.692, 1.168), (1.198, 1.592, 1.108), (1.206, 1.592, 1.252))]
-    face = [p + Vector((0, -0.004, 0)) for p in back] + [p + Vector((0, 0.004, 0)) for p in back]
-    STD.append(('Body_Mirror_0', hull_of(f'mirrorface{side}', face, 'CyberMirror')))
+# ---- no mirrors ----------------------------------------------------------------------------------------------------
+# The owner, 9 December 2026: no mirrors; this is Mars. The truck has cameras, and nothing stands off its doors.
 
 # ---- the cabin: plain surfaces in a few colours, for the view from the seat ----------------------------------------
+# Reworked 9 December 2026 (the owner: a giant gray box behind the driver, a gray plane through the windscreen, the
+# headrest in the view). The dash is a thin dark shelf low under the screen's foot, so from the raised eye (ANCHOR
+# driver_eye) the whole windscreen is clear over it; its light trim is a narrow lip at its back edge. The cab's back
+# wall is the cavity's own face (the old rear wall box stood 10 mm in front of it and flickered); a dark rear window
+# with a light frame is set into it, so the view back reads as glass into the vault, not a wall. The driver's seat
+# back and headrest are their own slot, left out of the view from the seat.
 def I(name, size, at, mat, turn=(0, 0, 0), part='Body_Interior_0'): STD.append((part, box(name, size, at, mat, turn)))
 I('floor', (1.80, 2.30, 0.04), (0, 0.30, 0.49), 'CyberInterior')
-STD.append(('Body_Trim_0', prism('dash', [(1.98, 1.130), (1.98, 1.175), (1.30, 1.090), (1.21, 1.075), (1.23, 1.058), (1.60, 1.080)], 'x', -0.90, 0.90, 'CyberInteriorLight')))
-I('dashblock', (0.90, 0.40, 0.26), (0, 1.44, 0.925), 'CyberInterior')
-I('dashstrip', (1.60, 0.012, 0.014), (0, 1.198, 1.045), 'CyberHeadLamp', part='Body_Interior_0')
-I('console', (0.30, 1.30, 0.24), (0, 0.62, 0.62), 'CyberInterior')
-I('rearwall', (1.80, 0.04, 0.60), (0, -0.97, 0.78), 'CyberInterior')
+STD.append(('Body_Interior_0', prism('dash', [(1.90, 1.100), (1.90, 1.128), (1.32, 1.062), (1.26, 1.050), (1.28, 1.030), (1.60, 1.045)], 'x', -0.88, 0.88, 'CyberInterior')))
+STD.append(('Body_Trim_0', prism('dashlip', [(1.32, 1.062), (1.26, 1.050), (1.262, 1.064), (1.322, 1.073)], 'x', -0.86, 0.86, 'CyberInteriorLight')))
+I('dashblock', (0.80, 0.36, 0.22), (0, 1.42, 0.90), 'CyberInterior')
+I('dashstrip', (1.50, 0.010, 0.010), (0, 1.262, 1.040), 'CyberHeadLamp', part='Body_Interior_0')
+I('console', (0.30, 1.30, 0.22), (0, 0.62, 0.61), 'CyberInterior')
+I('armrest', (0.26, 0.42, 0.05), (0, 0.42, 0.745), 'CyberSeat', part='Body_Seats_0')
+I('consolestrip', (0.008, 1.10, 0.008), (0.152, 0.66, 0.705), 'CyberScreen', part='Body_Screen_0')
+I('consolestripL', (0.008, 1.10, 0.008), (-0.152, 0.66, 0.705), 'CyberScreen', part='Body_Screen_0')
+# The rear window in the cab's back wall (the wall is the cavity's face at CAB_BACK).
+I('rearwindow', (1.10, 0.012, 0.30), (0, CAB_BACK + 0.012, 1.22), 'CyberLiner')
+for zz, h in ((1.37 + 0.012, 0.024), (1.07 - 0.012, 0.024)): I('rearframe', (1.14, 0.014, h), (0, CAB_BACK + 0.014, zz), 'CyberInteriorLight', part='Body_Trim_0')
+for xx in (-0.57, 0.57): I('rearframe', (0.024, 0.014, 0.33), (xx, CAB_BACK + 0.014, 1.22), 'CyberInteriorLight', part='Body_Trim_0')
 for side in (-1, 1):
     I(f'pillartrim{side}', (0.03, 0.10, 0.44), (side * 0.86, -0.075, 1.30), 'CyberInteriorLight', (0, side * 0.36, 0), 'Body_Trim_0')
     I(f'doorcard{side}', (0.03, 1.10, 0.40), (side * 0.90, 0.26, 0.83), 'CyberInterior')
     I(f'doortop{side}', (0.03, 1.60, 0.05), (side * 0.91, 0.30, 1.055), 'CyberInteriorLight', part='Body_Trim_0')
-I('screen', (0.46, 0.022, 0.27), (0, 1.185, 1.10), 'CyberScreen', (-0.22, 0, 0), 'Body_Screen_0')
+    I(f'doorglow{side}', (0.008, 1.00, 0.008), (side * 0.884, 0.26, 0.99), 'CyberScreen', part='Body_Screen_0')
+I('screen', (0.40, 0.020, 0.24), (0.02, 1.215, 1.12), 'CyberScreen', (-0.30, 0, 0), 'Body_Screen_0')
 # The yoke: a squared wheel, left-hand drive.
 for at, size in (((-0.42, 1.06, 1.005), (0.34, 0.03, 0.035)), ((-0.42, 1.06, 0.915), (0.24, 0.03, 0.03)), ((-0.575, 1.06, 0.96), (0.035, 0.03, 0.12)), ((-0.265, 1.06, 0.96), (0.035, 0.03, 0.12))):
     I('yoke', size, at, 'CyberInterior', (-0.35, 0, 0))
 I('column', (0.05, 0.22, 0.05), (-0.42, 1.17, 0.94), 'CyberInterior', (0.35, 0, 0))
 for x in (-0.42, 0.42):
     I(f'squab{x}', (0.50, 0.50, 0.13), (x, 0.54, 0.62), 'CyberSeat', part='Body_Seats_0')
-    I(f'back{x}', (0.48, 0.12, 0.62), (x, 0.25, 0.96), 'CyberSeat', (-0.16, 0, 0), 'Body_Seats_0')
-    I(f'rest{x}', (0.24, 0.09, 0.16), (x, 0.185, 1.33), 'CyberSeat', (-0.16, 0, 0), 'Body_Seats_0')
+    driver = x < 0
+    I(f'back{x}', (0.48, 0.12, 0.62), (x, 0.25, 0.96), 'CyberDriverSeat' if driver else 'CyberSeat', (-0.16, 0, 0), 'Body_DriverSeat_0' if driver else 'Body_Seats_0')
+    I(f'rest{x}', (0.24, 0.09, 0.16), (x, 0.185, 1.33), 'CyberDriverSeat' if driver else 'CyberSeat', (-0.16, 0, 0), 'Body_DriverSeat_0' if driver else 'Body_Seats_0')
 I('bench', (1.50, 0.48, 0.13), (0, -0.46, 0.62), 'CyberSeat', part='Body_Seats_0')
 I('benchback', (1.50, 0.12, 0.56), (0, -0.74, 0.93), 'CyberSeat', (-0.12, 0, 0), 'Body_Seats_0')
 for x in (-0.50, 0.0, 0.50): I(f'benchrest{x}', (0.24, 0.08, 0.14), (x, -0.785, 1.25), 'CyberSeat', (-0.12, 0, 0), 'Body_Seats_0')
@@ -749,7 +764,7 @@ tubs = well_cutters(0.035, 'tubcut')
 for name, o in STD:
     carried(o)
     lo = Vector([min(v.co[i] for v in o.data.vertices) for i in range(3)]); hi = Vector([max(v.co[i] for v in o.data.vertices) for i in range(3)])
-    if name not in ('Body_Mirror_0',):
+    if True:
         for t in tubs:
             tl = Vector([min(v.co[i] for v in t.data.vertices) for i in range(3)]); th = Vector([max(v.co[i] for v in t.data.vertices) for i in range(3)])
             if all(lo[i] < th[i] and hi[i] > tl[i] for i in range(3)): combine(o, t, 'DIFFERENCE', True)
@@ -795,8 +810,8 @@ tip = max(centre, key=lambda c: c.y); anchor('nose_tip', tip, 'foremost point of
 fb = max((v.co for v in front.data.vertices), key=lambda c: c.y); anchor('front_bumper_front', fb, 'foremost point of the front bumper')
 rb = BVHTree.FromObject(rear, bpy.context.evaluated_depsgraph_get()).ray_cast(Vector((0, Y_TAIL - 2.0, 0.62 * H)), Vector((0, 1, 0)))[0]
 anchor('rear_bumper_rear', rb, 'the rear bumper\'s face on the centreline, at its mid height')
-eye = Vector((-0.42 * W, carry_y(0.36), 1.28 * H))
-anchor('driver_eye', eye, 'left seat: 0.60 m above the cushion top, 0.11 m ahead of the seat back, 0.70 m behind the yoke, on the seat centreline')
+eye = Vector((-0.42 * W, carry_y(0.36), 1.40 * H))
+anchor('driver_eye', eye, 'left seat: 0.72 m above the cushion top (raised 0.12 m, 9 December 2026, to see over the dash), 0.11 m ahead of the seat back, on the seat centreline; Cyber.ts CYBER_EYE_Y')
 anchor_box('head_lamp_bar', parts['Body_FrontLight_0'][0]); anchor_box('tail_lamp_bar', parts['Body_RearLight_0'][0])
 for i, (y, _, _) in enumerate(B['axles']):
     for side in (-1, 1): anchor(f'hub_{i}_{"left" if side < 0 else "right"}', (side * HUB_X, y, HUB_Z), f'tyre radius {TYRE_R:.3f}' if 'pod' not in B else f'track pod hub, {TYRE_R:.3f} m above the ground at rest, steering {B["pod"]["steer"]:.0f} degrees each way')
@@ -833,7 +848,7 @@ if '--debug' in argv:
     for c in on:
         if abs(c.z - dplane(c.y)) > 5e-4: print('DBG off deck', tuple(round(q, 3) for q in c), round((c.z - dplane(c.y)) * 1000, 2))
 print(f'AUDIT deck {CONFIG}: {len(on)} vertices on it, furthest {max(abs(c.z - dplane(c.y)) for c in on) * 1000:.3f} mm from one plane; {len(above)} vertices above the plane')
-print(f'AUDIT {CONFIG}: {"FAILED" if failed else "passed"}; LOD0 {total} triangles; {hi[1] - lo[1]:.3f} m long, steel {bw:.3f} m wide, {hi[0] - lo[0]:.3f} m with mirrors, {hi[2]:.3f} m high; nose at +Y (the game\'s -Z)')
+print(f'AUDIT {CONFIG}: {"FAILED" if failed else "passed"}; LOD0 {total} triangles; {hi[1] - lo[1]:.3f} m long, steel {bw:.3f} m wide, {hi[0] - lo[0]:.3f} m overall, {hi[2]:.3f} m high; nose at +Y (the game\'s -Z)')
 if 'Body_Thruster_0' in objects:
     tv = [v.co for v in objects['Body_Thruster_0'].data.vertices]
     rv = [c for c in tv if c.y < REAR_FACE + 0.5]; lv = [c for c in tv if c.y >= REAR_FACE + 0.5]
@@ -870,7 +885,7 @@ def distant(level, target, names):
         c.parent = node; made.append(c)
     print(f'CYBER LOD{level}: {sum(tris(o) for o in made[1:])} triangles')
     return made
-exported += distant(1, 2400, ['Body_Steel_0', 'Body_Window_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0', 'Body_Mirror_0'])
+exported += distant(1, 2400, ['Body_Steel_0', 'Body_Window_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0'])
 exported += distant(2, 480, ['Body_Steel_0', 'Body_Window_0', 'Body_Cladding_0', 'Body_FrontLight_0', 'Body_RearLight_0'])
 bpy.ops.object.select_all(action='DESELECT')
 for o in exported: o.select_set(True)
@@ -961,7 +976,7 @@ if RENDER:
             lamp.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
     cabin = bpy.data.lights.new('cabin', 'POINT'); cabin.energy = 45; co2 = bpy.data.objects.new('cabin', cabin); COLLECTION.objects.link(co2); co2.location = (0, carry_y(0.6), 1.45 * H)
     cam = bpy.data.cameras.new('cam'); co = bpy.data.objects.new('cam', cam); COLLECTION.objects.link(co); scene.camera = co
-    SHOTS = arg('--shots', 'front34,rear34,side,front,rear,above,mirror,lightbar,bells,seat').split(',')
+    SHOTS = arg('--shots', 'front34,rear34,side,front,rear,above,flank,lightbar,bells,seat').split(',')
     def take(name, at, look, lens=40):
         if name not in SHOTS: return
         co.location = at; cam.lens = lens; cam.clip_start = 0.02
@@ -988,9 +1003,10 @@ if RENDER:
         take('under', (-1.2, mid - 0.6, -4.2), (0, mid, 0.4), 32)
         ground.hide_render = False
     take('above', (-3.0, mid + 2.2, 8.5 * k), (0, mid, 0.9), 40)
-    take('mirror', (-2.2 * k, carry_y(0.2), 1.45 * H), (-1.1 * k, carry_y(1.68), 1.17 * H), 45)
+    take('flank', (-5.2 * k, carry_y(-0.6), 0.95 * H), (0, carry_y(0.2), 0.80 * H), 38)
     take('lightbar', (-1.25 * k, hi[1] + 1.5, 1.20 * H), (-0.15, hi[1] - 0.15, 0.78 * H), 34)
     take('frontclose', (0, hi[1] + 3.2 * k, 1.75 * H), (0, mid + 0.8, 1.30 * H), 45)
     take('bells', (0.9, lo[1] - 1.5, 0.30 * H), (0, lo[1] + 0.2, 0.52 * H), 40)
-    take('seat', (-0.42 * k, carry_y(0.50), 1.30 * H), (-0.22 * k, carry_y(4.0), 1.04 * H), 17)
+    take('seat', (-0.42 * k, carry_y(0.36), 1.40 * H), (-0.22 * k, carry_y(4.0), 1.10 * H), 17)
+    take('seatback', (0.30 * k, carry_y(1.1), 1.30 * H), (0.0, carry_y(-1.5), 1.05 * H), 20)
 print('CYBER done')

@@ -168,7 +168,7 @@ describe('All-4-tracks steering (+/-15 deg counter-phase + 4-track diagonal crab
     expect((OMEGA.track + omegaTracks.outset) - sweptHalf).toBeGreaterThan(0.54)
   })
 
-  it('Cyber Tracks steers counter-phase <= 15 deg normally and walks diagonally on Space while keeping Q/E thrusters', () => {
+  it('Cyber Tracks steers counter-phase <= 15 deg normally and walks diagonally with Q / E held while Space stays on the thrusters', () => {
     const h = harness()
     const cyber = new Cyber(h.game, h.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, CYBER_CONFIG.tracks)
     cyber.isLocal = false
@@ -194,10 +194,10 @@ describe('All-4-tracks steering (+/-15 deg counter-phase + 4-track diagonal crab
     expect(steer[2]).toBeGreaterThan(0.18)
     for (let i = 0; i < 4; i++) expect(Math.abs(steer[i])).toBeLessThanOrEqual(MAX_RAD + 1e-4)
 
-    // 2. Space toggles 4-track diagonal crab walk: all 4 tracks turn in the SAME direction <= 15 deg and drive diagonally!
+    // 2. Q or E held: 4-track diagonal crab walk, all 4 tracks turn in the SAME direction <= 15 deg and drive diagonally!
     cyber.teleport(new THREE.Vector3(0, 1.2, 0), 0)
     cyber.input.brakes = false
-    cyber.input.special = true
+    cyber.input.w = 1
     cyber.input.x = 1
     cyber.input.y = 1
     h.step(cyber, 90)
@@ -212,8 +212,9 @@ describe('All-4-tracks steering (+/-15 deg counter-phase + 4-track diagonal crab
     expect(pos.z).toBeLessThan(-3)
     expect(Math.abs(pos.x)).toBeGreaterThan(0.5)
 
-    // 3. Q/E Cold-Gas Thrusters still fire cleanly on Cyber Tracks.
-    cyber.input.w = 1
+    // 3. Space cold-gas thrusters still fire cleanly on Cyber Tracks.
+    cyber.input.w = 0
+    cyber.input.special = true
     h.step(cyber, 10)
     expect(cyber.thrusterActive).toBeGreaterThan(0)
 
