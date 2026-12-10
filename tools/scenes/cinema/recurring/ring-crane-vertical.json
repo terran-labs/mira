@@ -1,0 +1,127 @@
+{
+  "name": "recurring-ring-crane-vertical",
+  "about": "THE RECURRING SHOT, vertical 9:16 variant. Filmed unchanged every week (README.md here). Same world, hour, route and camera path as ring-crane.json, framed for a tall frame.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "timeOfDay": 21.414,
+  "dayLength": 0,
+  "epoch": "2026-12-09T00:00:00Z",
+  "random": "recurring-ring-crane",
+  "resolution": "2160x3840",
+  "fps": 60,
+  "duration": 10,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": {
+    "subframes": 16,
+    "shutter": 180
+  },
+  "camera": {
+    "type": "free",
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 1.0
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": -441.9,
+          "z": -516.1,
+          "up": 46
+        },
+        "target": [
+          -509,
+          7,
+          -603
+        ],
+        "fov": 52,
+        "ease": "inOut"
+      },
+      {
+        "t": 10,
+        "position": {
+          "x": -471.2,
+          "z": -554.0,
+          "up": 16
+        },
+        "target": [
+          -511,
+          6,
+          -606
+        ],
+        "fov": 48
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 10,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -452,
+            -530
+          ],
+          "face": [
+            -463,
+            -543
+          ],
+          "speed": 12
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 12,
+        "points": [
+          [
+            -463,
+            -543
+          ],
+          [
+            -473,
+            -556
+          ],
+          [
+            -488,
+            -575
+          ],
+          [
+            -502,
+            -594
+          ],
+          [
+            -509,
+            -603
+          ],
+          [
+            -517,
+            -617
+          ],
+          [
+            -523,
+            -627
+          ]
+        ]
+      }
+    ]
+  }
+}
