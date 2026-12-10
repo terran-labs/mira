@@ -1,3 +1,4 @@
+import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { writeFile, mkdir } from 'node:fs/promises'
 import { loadavg } from 'node:os'
 import { chromium } from 'playwright-core'
@@ -6,6 +7,7 @@ import { serveStable } from './serve-stable.mjs'
 
 const [dir = '.', output = '/tmp/mira-conifer-study', platform = 'desktop'] = process.argv.slice(2)
 const phone = platform === 'phone-viewport'
+const contactOnly = process.env.MIRA_CONIFER_CONTACT_ONLY === '1'
 const level = phone ? 2 : 3
 const time = new Date('2026-12-10T19:38:00Z')
 await mkdir(output, { recursive: true })
@@ -24,8 +26,23 @@ async function driveContact(page, framePath) {
     const sampleFrames = async count => {
       for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame)
     }
-    // Pick a legible low limb beside reasonably level ground. Each candidate uses the
-    // actual instance transform that also positioned the spring collider.
+    // Use one conifer on a flat patch of the same world. Nearby trunks and ledges
+    // confounded the original drive through the grove.
+    const meadow = terrain.alpineValleyRoute().find(p => {
+      if (p.y > 29 || Math.hypot(p.x - 143, p.z - 44) > 130) return false
+      for (const radius of [4, 8, 12]) for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4
+        const x = p.x + radius * Math.cos(angle), z = p.z + radius * Math.sin(angle)
+        if (Math.abs(terrain.heightAt(x, z) - p.y) > 0.85 || terrain.liquidKindAt(x, z)) return false
+      }
+      return true
+    })
+    if (!meadow) return { status: 'no flat dry contact fixture' }
+    const originalTrees = terrain.data.trees
+    const studyTree = new Float32Array([meadow.x, terrain.heightAt(meadow.x, meadow.z), meadow.z, 1.14, 0])
+    terrain.data.trees = studyTree
+    terrain.trees.rebuild()
+    // Read the exact shared rendered and collider transforms after planting.
     for (const mesh of terrain.trees.coniferStudyLimbs) {
       for (let slot = 0; slot < mesh.count; slot++) {
         mesh.getMatrixAt(slot, matrix)
@@ -38,37 +55,27 @@ async function driveContact(page, framePath) {
         const base = terrain.heightAt(sight.x, sight.z)
         const center = terrain.heightAt(mid.x, mid.z)
         const twigGround = terrain.heightAt(twig.x, twig.z)
-        if (mid.y - center < 0.6 || mid.y - center > 1.75 || Math.abs(base - center) > 0.6
+        if (mid.y - center < 0.6 || mid.y - center > 2.25 || Math.abs(base - center) > 0.6
             || Math.abs(twigGround - center) > 0.95) continue
-        const d = Math.hypot(anchor.x - 186, anchor.z - 92.8)
-        candidates.push({ mesh, slot, anchor, mid, twig, cross, d })
+        candidates.push({ mesh, slot, anchor, mid, twig, cross })
       }
     }
-    const trees = terrain.data.trees
-    function approachIsClear(candidate) {
-      const { anchor, mid, twig, cross } = candidate
-      for (let i = 0; i < trees.length; i += 5) {
-        const x = trees[i], z = trees[i + 2]
-        if (Math.hypot(x - anchor.x, z - anchor.z) < 0.1) continue
-        for (const target of [anchor, mid, twig]) {
-          const dx = x - target.x, dz = z - target.z
-          const along = dx * cross.x + dz * cross.z
-          if (along > -5 && along < 10 && Math.abs(dx * cross.z - dz * cross.x) < 5) return false
-        }
-      }
-      return true
+    const first = candidates[0]
+    if (!first) {
+      terrain.data.trees = originalTrees
+      terrain.trees.rebuild()
+      return { status: 'no reachable lower limb on the flat fixture' }
     }
-    const first = candidates.sort((a, b) => a.d - b.d).find(approachIsClear)
-    if (!first) return { status: 'no low limb on level ground' }
     const { mesh, slot, anchor, mid, twig, cross } = first
     const rotate = new Q(), rest = new Q(), pos = new V(), size = new V()
     mesh.getMatrixAt(slot, matrix)
     matrix.decompose(pos, rest, size)
-    const run = async (name, target, fromDistance) => {
+    const run = async (name, target, fromDistance, measureBend = true) => {
       const start = target.clone().addScaledVector(cross, fromDistance)
       const heading = Math.atan2(start.x - target.x, start.z - target.z)
       start.y = terrain.heightAt(start.x, start.z) + 1.15
       camera.clearCinematicPose()
+      terrain.moveCollider(start.x, start.z)
       player.teleport(start, heading)
       await sampleFrames(55)
       const input = game.input.external
@@ -79,9 +86,11 @@ async function driveContact(page, framePath) {
         await new Promise(requestAnimationFrame)
         const p = player.body.translation()
         closest = Math.min(closest, Math.hypot(p.x - target.x, p.z - target.z))
-        mesh.getMatrixAt(slot, matrix)
-        matrix.decompose(pos, rotate, size)
-        peakBend = Math.max(peakBend, rotate.angleTo(rest))
+        if (measureBend) {
+          mesh.getMatrixAt(slot, matrix)
+          matrix.decompose(pos, rotate, size)
+          peakBend = Math.max(peakBend, rotate.angleTo(rest))
+        }
         const crossed = (p.x - target.x) * cross.x + (p.z - target.z) * cross.z < -3.2
         if (crossed) break
       }
@@ -93,12 +102,25 @@ async function driveContact(page, framePath) {
       leave.y = terrain.heightAt(leave.x, leave.z) + 1.15
       player.teleport(leave, heading)
       await sampleFrames(100)
-      mesh.getMatrixAt(slot, matrix)
-      matrix.decompose(pos, rotate, size)
+      if (measureBend) {
+        mesh.getMatrixAt(slot, matrix)
+        matrix.decompose(pos, rotate, size)
+      }
       input.brakes = false
-      return { name, target: target.toArray(), initial, finish, peakBend, recoveredBend: rotate.angleTo(rest), closest, forwardMetres }
+      return { name, target: target.toArray(), initial, finish, peakBend,
+        recoveredBend: measureBend ? rotate.angleTo(rest) : 0, closest, forwardMetres }
     }
-    return { status: 'sampled', trials: [await run('trunk', anchor, 7), await run('limb', mid, 7), await run('twig', twig, 7)] }
+    const trials = [await run('trunk', anchor, 7), await run('limb', mid, 7), await run('twig', twig, 7)]
+    terrain.data.trees = new Float32Array(0)
+    terrain.trees.rebuild()
+    trials.push(await run('bare trunk path', anchor, 7, false))
+    terrain.data.trees = studyTree
+    terrain.trees.rebuild()
+    const eye = mid.clone().addScaledVector(cross, 10)
+    eye.y = terrain.heightAt(eye.x, eye.z) + 3.8
+    camera.setCinematicPose(eye, anchor.clone().add(new V(0, 1.6, 0)), 52)
+    await sampleFrames(35)
+    return { status: 'sampled', fixture: Array.from(studyTree), trials }
   })
   await page.screenshot({ path: framePath, timeout: 45000 })
   return report
@@ -106,7 +128,7 @@ async function driveContact(page, framePath) {
 
 try {
   browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
-  for (const [run, density] of [0, 1, 2, 2, 1, 0].entries()) {
+  for (const [run, density] of (contactOnly ? [1] : [0, 1, 2, 2, 1, 0]).entries()) {
     const page = await browser.newPage(phone
       ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }
       : { viewport: { width: 1280, height: 800 } })
@@ -143,6 +165,13 @@ try {
         camera.setCinematicPose(at.clone().set(149, ground(149, 51) + 8, 51), at.clone().set(127, ground(127, 26) + 4.5, 26), 58)
         return { trees: terrain.data.trees.length / 5, backend: game.backend, firstFrameMs: game.performance.firstFrameMs }
       })
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Performance.enable')
+      const heapSize = async () => {
+        const { metrics } = await cdp.send('Performance.getMetrics')
+        return metrics.find(metric => metric.name === 'JSHeapUsedSize')?.value ?? null
+      }
+      const heapBefore = await heapSize()
       const sample = await page.evaluate(async () => {
         const { game } = window.mira
         const step = () => new Promise(requestAnimationFrame)
@@ -174,15 +203,17 @@ try {
         return { frames, gpu, canvas: [canvas.width, canvas.height], memoryBefore,
           memoryAfter: performance.memory?.usedJSHeapSize ?? null, graphicsMemory: renderer.info.memory }
       })
+      const heapAfter = await heapSize()
+      await cdp.detach()
       const stats = metric => {
         const data = sample.frames.map(frame => frame[metric])
         return { p50: quantile(data, 0.5), p95: quantile(data, 0.95), p99: quantile(data, 0.99) }
       }
-      const row = { platform, level, run, density, load, ...setup, ...sample, errors,
+      const row = { platform, level, run, density, load, ...setup, ...sample, heapBefore, heapAfter, errors,
         frame: stats('frameMs'), physics: stats('physicsMs'), calls: stats('drawCalls'),
         triangles: stats('triangles'), scale: stats('scale'), gpuP50: quantile(sample.gpu, 0.5), gpuP95: quantile(sample.gpu, 0.95) }
       await page.screenshot({ path: `${output}/${platform}-${run}-density-${density}.png`, timeout: 45000 })
-      if (run === 1 && process.env.MIRA_CONIFER_CONTACT === '1') {
+      if (contactOnly || (run === 1 && process.env.MIRA_CONIFER_CONTACT === '1')) {
         row.contact = await driveContact(page, `${output}/${platform}-contact.png`)
       }
       rows.push(row)
