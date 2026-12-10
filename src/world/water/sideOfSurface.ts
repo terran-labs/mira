@@ -303,7 +303,7 @@ export function attachWaterHalf(parent: THREE.Mesh, beyond: THREE.Mesh, baseOrde
   beyond.renderOrder = orderFor(baseOrder, true)
   beyond.frustumCulled = boundsRadius !== undefined ? parent.frustumCulled : false
   beyond.castShadow = false
-  beyond.receiveShadow = false
+  beyond.receiveShadow = parent.receiveShadow
   beyond.visible = hasWaterSplit()
   parent.add(beyond)
   const entry: TrackedHalf = { parent, beyond, boundsRadius, extent }

@@ -963,32 +963,81 @@ function kelpMorph(full: KelpBuild, plain: KelpBuild): KelpMorph {
 
 /** Floats per interleaved seabed flora vertex: position 3, normal 3, colour 3, surf 4, morph deltas 3, 3, 3. */
 const FLORA_STRIDE = 22
-const floraPacked = new WeakMap<IndexedBase, Float32Array>()
-/** Pack any seabed flora base shape (grass, kelp, seaweed, plume) into one shared interleaved array. */
-function floraVertices(shape: IndexedBase): Float32Array {
-  let data = floraPacked.get(shape)
-  if (data) return data
+interface FloraPacked {
+  readonly data: Float32Array
+  readonly index: Uint16Array | Uint32Array
+}
+const floraPacked = new WeakMap<IndexedBase, FloraPacked>()
+/**
+ * Pack any seabed flora base shape (grass, kelp, seaweed, plume) into a bit-exact deduplicated
+ * interleaved vertex buffer and shared index buffer. Cuts detail-kelp vertex invocations 4.74x
+ * (9,048 -> 1,910 vertices) with zero float32 attribute delta.
+ */
+function floraIndexed(shape: IndexedBase): FloraPacked {
+  const cached = floraPacked.get(shape)
+  if (cached) return cached
   const n = shape.pos.length / 3
   const surfStride = Math.round(shape.surf.length / Math.max(1, n))
+  const copySurf = Math.min(FLORA_SURF, surfStride)
   const morph = (shape as Partial<KelpForm>).morph
-  data = new Float32Array(n * FLORA_STRIDE)
+  const scratchF = new Float32Array(FLORA_STRIDE)
+  const scratchU = new Uint32Array(scratchF.buffer)
+  const outF = new Float32Array(n * FLORA_STRIDE)
+  const outU = new Uint32Array(outF.buffer)
+  const rawIndex = new Uint32Array(n)
+  // Open-addressed hash table over exact 22-word float32 bit patterns (no string allocations).
+  let cap = 16
+  while (cap < n * 2) cap <<= 1
+  const mask = cap - 1
+  const table = new Int32Array(cap).fill(-1)
+  let unique = 0
   for (let i = 0; i < n; i++) {
-    const o = i * FLORA_STRIDE
+    scratchF.fill(0)
+    const i3 = i * 3
     for (let j = 0; j < 3; j++) {
-      data[o + j] = shape.pos[i * 3 + j]
-      data[o + 3 + j] = shape.nor[i * 3 + j]
-      data[o + 6 + j] = shape.col[i * 3 + j]
+      scratchF[j] = shape.pos[i3 + j]
+      scratchF[3 + j] = shape.nor[i3 + j]
+      scratchF[6 + j] = shape.col[i3 + j]
       if (morph) {
-        data[o + 13 + j] = morph.pos[i * 3 + j]
-        data[o + 16 + j] = morph.nor[i * 3 + j]
-        data[o + 19 + j] = morph.col[i * 3 + j]
+        scratchF[13 + j] = morph.pos[i3 + j]
+        scratchF[16 + j] = morph.nor[i3 + j]
+        scratchF[19 + j] = morph.col[i3 + j]
       }
     }
-    const copySurf = Math.min(FLORA_SURF, surfStride)
-    for (let j = 0; j < copySurf; j++) data[o + 9 + j] = shape.surf[i * surfStride + j]
+    const iSurf = i * surfStride
+    for (let j = 0; j < copySurf; j++) scratchF[9 + j] = shape.surf[iSurf + j]
+    let h = 2166136261
+    for (let k = 0; k < FLORA_STRIDE; k++) {
+      // Canonicalize -0.0 to +0.0 so bit equality matches IEEE-754 value equality.
+      let w = scratchU[k]
+      if (w === 0x80000000) { w = 0; scratchU[k] = 0 }
+      h = Math.imul(h ^ w, 16777619)
+    }
+    let slot = h & mask
+    let found = -1
+    while (true) {
+      const cand = table[slot]
+      if (cand === -1) break
+      const base = cand * FLORA_STRIDE
+      let same = true
+      for (let k = 0; k < FLORA_STRIDE; k++) {
+        if (outU[base + k] !== scratchU[k]) { same = false; break }
+      }
+      if (same) { found = cand; break }
+      slot = (slot + 1) & mask
+    }
+    if (found === -1) {
+      found = unique++
+      table[slot] = found
+      outU.set(scratchU, found * FLORA_STRIDE)
+    }
+    rawIndex[i] = found
   }
-  floraPacked.set(shape, data)
-  return data
+  const data = outF.slice(0, unique * FLORA_STRIDE)
+  const index = unique <= 65535 ? new Uint16Array(rawIndex) : rawIndex
+  const packed: FloraPacked = { data, index }
+  floraPacked.set(shape, packed)
+  return packed
 }
 
 /** Kelp in its two forms, each with its way to the plain one. */
@@ -1668,6 +1717,35 @@ export function setFrondParting(matrix: THREE.Matrix3, vx: number, vz: number): 
 const wrapCoordOf = (v: number, size: number): number => (v >= -size * 0.5 && v < size * 0.5 ? v : v - Math.round(v / size) * size)
 const nearDelta = (d: number, size: number): number => d - Math.round(d / size) * size
 
+interface FloraSpeciesParams {
+  readonly params: THREE.Vector4
+  readonly glow: THREE.Vector4
+  readonly metalness: number
+}
+
+const FLORA_SPECIES = {
+  grass: {
+    params: new THREE.Vector4(1.45, 0.28, 1.8, 0.72),
+    glow: new THREE.Vector4(0, 0, 1, 0),
+    metalness: 0.02,
+  },
+  kelp: {
+    params: new THREE.Vector4(1.05, 0.14, 3.6, 0.62),
+    glow: new THREE.Vector4(5, 0, 0, 1),
+    metalness: 0.04,
+  },
+  seaweed: {
+    params: new THREE.Vector4(1.65, 0.22, 2.2, 0.56),
+    glow: new THREE.Vector4(4, 0, 0, 0),
+    metalness: 0.04,
+  },
+  lantern: {
+    params: new THREE.Vector4(1.42, 0.19, 2.8, 0.42),
+    glow: new THREE.Vector4(6, 1, 0, 0),
+    metalness: 0.04,
+  },
+} as const satisfies Record<string, FloraSpeciesParams>
+
 export class SeabedLife implements System {
   sites: ThermalVent[] = []
   private readonly chimneys: Chimneys
@@ -1911,11 +1989,18 @@ export class SeabedLife implements System {
    * together (`clear`), before a new world's are made: no patch is drawn from a buffer another
    * patch's disposal took away, and nothing is uploaded twice.
    */
-  private readonly floraBuffers = new Map<IndexedBase, THREE.InterleavedBuffer>()
-  private floraBuffer(shape: IndexedBase): THREE.InterleavedBuffer {
-    let buffer = this.floraBuffers.get(shape)
-    if (!buffer) { buffer = new THREE.InterleavedBuffer(floraVertices(shape), FLORA_STRIDE); this.floraBuffers.set(shape, buffer) }
-    return buffer
+  private readonly floraBuffers = new Map<IndexedBase, { buffer: THREE.InterleavedBuffer; index: THREE.BufferAttribute }>()
+  private floraBuffer(shape: IndexedBase): { buffer: THREE.InterleavedBuffer; index: THREE.BufferAttribute } {
+    let entry = this.floraBuffers.get(shape)
+    if (!entry) {
+      const packed = floraIndexed(shape)
+      entry = {
+        buffer: new THREE.InterleavedBuffer(packed.data, FLORA_STRIDE),
+        index: new THREE.BufferAttribute(packed.index, 1),
+      }
+      this.floraBuffers.set(shape, entry)
+    }
+    return entry
   }
   private readonly kelpBase = this.kelpForms.plain
   private readonly kelpDetailBase = this.kelpForms.full
@@ -1923,13 +2008,11 @@ export class SeabedLife implements System {
   private readonly lanternBase = buildLanternPlumeBase()
   private readonly fishBase = buildFishBase()
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
-  private readonly grassMat: THREE.MeshStandardNodeMaterial
-  private readonly kelpMat: THREE.MeshStandardNodeMaterial
+  /** Single shared material across grass, kelp, seaweed, and lantern plumes (species params read per mesh). */
+  private readonly floraMat: THREE.MeshStandardNodeMaterial
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private kelpFadeOpacity: any = null
   private kelpFadeActive = false
-  private readonly seaweedMat: THREE.MeshStandardNodeMaterial
-  private readonly lanternMat: THREE.MeshStandardNodeMaterial
   private readonly fishMat: THREE.MeshStandardNodeMaterial
   private readonly vehicleTravel = new THREE.Matrix3()
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
@@ -2122,23 +2205,18 @@ export class SeabedLife implements System {
     })()
 
     const GRASS_BAND = 0.14
-    const createFloraMaterial = (
-      swaySpeed: number,
-      swayAmp: number,
-      waveTravel: number,
-      roughness: number,
-      metalness: number,
-      speciesGlowU: N,
-      /** Kelp only: let a plant be drawn through a share of a screen pattern while it changes form. */
-      fades = false,
-    ) => {
+    const readSpecies = (object: THREE.Object3D | null | undefined) =>
+      (object?.userData?.floraSpecies as FloraSpeciesParams | undefined) ?? FLORA_SPECIES.kelp
+    const createFloraMaterial = () => {
       const mat = new THREE.MeshStandardNodeMaterial({
-        vertexColors: false, roughness, metalness, side: THREE.DoubleSide,
+        vertexColors: false, roughness: 0.62, metalness: 0.04, side: THREE.DoubleSide,
       })
-      // Unify all 4 seabed flora materials (grass, kelp, seaweed, plume) onto identical vertex and
-      // fragment WGSL and interleaved vertex buffer layout so renderPipelineCache compiles ONE
-      // GPURenderPipeline instead of three separate ~116 KB PowerVR pipelines.
-      const floraParamsU = uniform(new THREE.Vector4(swaySpeed, swayAmp, waveTravel, roughness))
+      // Share ONE material instance across all 4 seabed flora species (grass, kelp, seaweed, plume)
+      // with per-object species uniforms so Three.js runs NodeBuilder.build() and compiles ONE
+      // GPURenderPipeline instead of four separate ~63 KB shaders.
+      const floraParamsU = uniform(FLORA_SPECIES.kelp.params).onObjectUpdate(({ object }) => readSpecies(object).params)
+      const speciesGlowU = uniform(FLORA_SPECIES.kelp.glow).onObjectUpdate(({ object }) => readSpecies(object).glow)
+      const floraMetalnessU = uniform(FLORA_SPECIES.kelp.metalness).onObjectUpdate(({ object }) => readSpecies(object).metalness)
       const fOrig = attribute('floraOrigin', 'vec4') // x, y, z, height (scale for grass)
       const fSpin = attribute('floraSpin', 'vec4')   // yaw, phase, xzScale, share drawn while changing form (kelp)
       const fSurf = attribute('floraSurf', 'vec4')   // see FLORA_SURF (grass uses .x, .y)
@@ -2278,6 +2356,7 @@ export class SeabedLife implements System {
       const floraShare = bedShareNode(floraBed.w, FLORA_BAND).toVar()
       mat.colorNode = mix(floraOwn, floraBed.xyz, floraShare)
       mat.roughnessNode = mix(floraParamsU.w, float(BED_ROUGHNESS), floraShare)
+      mat.metalnessNode = floraMetalnessU
       // What the glow needs of the instance goes to the pixel as one varying of three floats.
       const wakeAt = vec3(fOrig.x, fOrig.y.add(fOrig.w.mul(float(0.5).mul(float(1).sub(grassF)))), fOrig.z)
       const swayCarry = mix(phase, phase.mul(2).add(fSurf.y.mul(2.3)), grassF)
@@ -2285,43 +2364,30 @@ export class SeabedLife implements System {
       const floraGlowCol = attribute('floraGlow', 'vec3').toVarying('vFloraGlowCol')
       const floraSurfV = fSurf.toVarying('vFloraSurf')
       mat.emissiveNode = buildFloraEmissive(floraGlowCol, floraSurfV, carried, speciesGlowU)
-      if (fades) {
-        // Keep alphaTest = 0 and opacityNode = null whenever water.kelpFade is off so GPUs
-        // keep full hardware Early-Z and kelp shares the unified flora GPURenderPipeline.
-        const share = fSpin.w.toVarying('vFloraFade')
-        this.kelpFadeOpacity = Fn(() => {
-          const out = float(1).toVar()
-          const s = share.toVar()
-          If(s.notEqual(0), () => {
-            const grain = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189)).toVar()
-            const plainKeeps = step(s, grain)
-            const fullKeeps = select(s.lessThan(0), float(1).sub(step(s.negate(), grain)), float(1))
-            out.assign(plainKeeps.mul(fullKeeps))
-          })
-          return out
-        })()
-        this.kelpFadeActive = waterKelpFade.value > 0 && waterKelpMorph.value <= 0
-        mat.opacityNode = this.kelpFadeActive ? this.kelpFadeOpacity : null
-        mat.alphaTest = this.kelpFadeActive ? 0.5 : 0
-      }
+      // Keep alphaTest = 0 and opacityNode = null whenever water.kelpFade is off so GPUs
+      // keep full hardware Early-Z. Non-kelp species have fSpin.w === 0 so kelpFadeOpacity
+      // returns 1 for them if kelpFade is enabled without morph.
+      const share = fSpin.w.toVarying('vFloraFade')
+      this.kelpFadeOpacity = Fn(() => {
+        const out = float(1).toVar()
+        const s = share.toVar()
+        If(s.notEqual(0), () => {
+          const grain = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189)).toVar()
+          const plainKeeps = step(s, grain)
+          const fullKeeps = select(s.lessThan(0), float(1).sub(step(s.negate(), grain)), float(1))
+          out.assign(plainKeeps.mul(fullKeeps))
+        })
+        return out
+      })()
+      this.kelpFadeActive = waterKelpFade.value > 0 && waterKelpMorph.value <= 0
+      mat.opacityNode = this.kelpFadeActive ? this.kelpFadeOpacity : null
+      mat.alphaTest = this.kelpFadeActive ? 0.5 : 0
       applyCurve(mat)
       return mat
     }
 
-    // Seagrass: tip-droplet bioluminescence and meadow wave sway.
-    const grassGlowU = uniform(new THREE.Vector4(0, 0, 1, 0))
-    this.grassMat = createFloraMaterial(1.45, 0.28, 1.8, 0.72, 0.02, grassGlowU)
-    // Kelp: a midrib with nodes, float pods that glint as the fronds swing, and distance morph.
-    const kelpNodeU = uniform(new THREE.Vector4(5, 0, 0, 1))
-    this.kelpMat = createFloraMaterial(1.05, 0.14, 3.6, 0.62, 0.04, kelpNodeU, true)
-    // Seaweed: a midrib up each whip and lace blade, spore nodules on the whips.
-    const seaweedGlowU = uniform(new THREE.Vector4(4, 0, 0, 0))
-    this.seaweedMat = createFloraMaterial(1.65, 0.22, 2.2, 0.56, 0.04, seaweedGlowU)
-    // Plumes: the pearls answer the pulse that climbs the stalk, one after another.
-    const lanternGlowU = uniform(new THREE.Vector4(6, 1, 0, 0))
-    this.lanternMat = createFloraMaterial(1.42, 0.19, 2.8, 0.42, 0.04, lanternGlowU)
-
-    this.grassMat.name = 'seabed-grass'; this.kelpMat.name = 'seabed-kelp'; this.seaweedMat.name = 'seabed-seaweed'; this.lanternMat.name = 'seabed-plume'
+    this.floraMat = createFloraMaterial()
+    this.floraMat.name = 'seabed-flora'
 
     // Fish. A school swims a loop that is its own shape: every fish follows it at the school's
     // pace, surging and easing a little in its own time, and faces exactly where it is going
@@ -2474,7 +2540,7 @@ export class SeabedLife implements System {
   }>(
     items: readonly T[],
     base: IndexedBase,
-    mat: THREE.MeshStandardNodeMaterial,
+    species: FloraSpeciesParams,
     name: string,
     xzScaleOf: (item: T) => number,
     patchIdx: (x: number, z: number) => number,
@@ -2519,7 +2585,7 @@ export class SeabedLife implements System {
         // Share one interleaved 22-float static vertex buffer per base shape across all 4 seabed
         // flora species (grass, kelp, seaweed, plume) so every patch uses the exact same vertex
         // buffer layout and shares one compiled GPURenderPipeline.
-        const buffer = this.floraBuffer(shape)
+        const { buffer, index } = this.floraBuffer(shape)
         const part = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(buffer, size, offset)
         geom.setAttribute('position', part(3, 0))
         geom.setAttribute('normal', part(3, 3))
@@ -2528,6 +2594,7 @@ export class SeabedLife implements System {
         geom.setAttribute('floraMorphPos', part(3, 13))
         geom.setAttribute('floraMorphNor', part(3, 16))
         geom.setAttribute('floraMorphCol', part(3, 19))
+        geom.setIndex(index)
         geom.instanceCount = count
         const oAttr = new THREE.InstancedBufferAttribute(plants.origins, 4)
         const sAttr = new THREE.InstancedBufferAttribute(plants.spins, 4)
@@ -2545,7 +2612,8 @@ export class SeabedLife implements System {
         geom.setAttribute('floraGlow', gAttr)
         geom.boundingBox = box
         geom.boundingSphere = sphere
-        const mesh = new THREE.Mesh(geom, mat)
+        const mesh = new THREE.Mesh(geom, this.floraMat)
+        mesh.userData.floraSpecies = species
         mesh.frustumCulled = true
         mesh.castShadow = false
         mesh.receiveShadow = true
@@ -2667,7 +2735,7 @@ export class SeabedLife implements System {
     // 2. Seagrass meadows (InstancedBufferGeometry sharing the unified flora interleaved layout)
     const grassBuckets: SeabedGrassItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (const g of layout.grass) grassBuckets[patchIdx(g.x, g.z)].push(g)
-    const grassBuf = this.floraBuffer(this.grassBase)
+    const { buffer: grassBuf, index: grassIdx } = this.floraBuffer(this.grassBase)
     for (const list of grassBuckets) {
       if (!list.length) continue
       const geom = new THREE.InstancedBufferGeometry()
@@ -2679,6 +2747,7 @@ export class SeabedLife implements System {
       geom.setAttribute('floraMorphPos', part(3, 13))
       geom.setAttribute('floraMorphNor', part(3, 16))
       geom.setAttribute('floraMorphCol', part(3, 19))
+      geom.setIndex(grassIdx)
       geom.instanceCount = list.length
 
       const origins = new Float32Array(list.length * 4)
@@ -2714,7 +2783,8 @@ export class SeabedLife implements System {
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       geom.boundingSphere = sphere
 
-      const mesh = new THREE.Mesh(geom, this.grassMat)
+      const mesh = new THREE.Mesh(geom, this.floraMat)
+      mesh.userData.floraSpecies = FLORA_SPECIES.grass
       mesh.frustumCulled = true
       mesh.castShadow = false
       mesh.receiveShadow = true
@@ -2742,9 +2812,9 @@ export class SeabedLife implements System {
       for (const plant of list) buckets[patchIdx(plant.x, plant.z)].push(plant)
       for (const bucket of buckets) bucket.forEach((plant, index) => shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.scaleXZ, kind, from: (index + 0.5) / bucket.length }))
     }
-    this.buildFloraPatches(layout.kelp, this.kelpBase, this.kelpMat, 'seabed-kelp', item => item.girth, patchIdx, 14, this.kelpDetailBase)
-    this.buildFloraPatches(layout.seaweed, this.seaweedBase, this.seaweedMat, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
-    this.buildFloraPatches(layout.lanterns, this.lanternBase, this.lanternMat, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
+    this.buildFloraPatches(layout.kelp, this.kelpBase, FLORA_SPECIES.kelp, 'seabed-kelp', item => item.girth, patchIdx, 14, this.kelpDetailBase)
+    this.buildFloraPatches(layout.seaweed, this.seaweedBase, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
+    this.buildFloraPatches(layout.lanterns, this.lanternBase, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
 
     // 4. Fish shoals (InstancedBufferGeometry per patch)
     const fishBuckets: SeabedFishItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
@@ -2949,9 +3019,9 @@ export class SeabedLife implements System {
     const wantKelpFade = !morphOn && kelpBand > 0
     if (wantKelpFade !== this.kelpFadeActive) {
       this.kelpFadeActive = wantKelpFade
-      this.kelpMat.opacityNode = wantKelpFade ? this.kelpFadeOpacity : null
-      this.kelpMat.alphaTest = wantKelpFade ? 0.5 : 0
-      this.kelpMat.needsUpdate = true
+      this.floraMat.opacityNode = wantKelpFade ? this.kelpFadeOpacity : null
+      this.floraMat.alphaTest = wantKelpFade ? 0.5 : 0
+      this.floraMat.needsUpdate = true
     }
     const hs = horizonState()
     const curved = hs.invR > 0
@@ -3297,10 +3367,7 @@ export class SeabedLife implements System {
     this.chimneys.dispose()
     this.cobbleGeo.dispose()
     this.cobbleMat.dispose()
-    this.grassMat.dispose()
-    this.kelpMat.dispose()
-    this.seaweedMat.dispose()
-    this.lanternMat.dispose()
+    this.floraMat.dispose()
     this.fishMat.dispose()
   }
 }

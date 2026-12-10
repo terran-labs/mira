@@ -81,3 +81,185 @@ export function predict(p: number, v: number, lag: number): number {
   const clamped = lag <= 0 ? 0 : lag >= 0.5 ? 0.5 : lag
   return p + v * clamped
 }
+
+export interface Vec3Like { x: number; y: number; z: number }
+export interface QuatLike { x: number; y: number; z: number; w: number }
+
+/**
+ * Outer surface point on a Zorb sphere facing `target` (#515): `center + dir(center -> target) * radius`.
+ * Falls back to `center` when the ball has zero radius or the target coincides with the centre.
+ */
+export function zorbShellPoint<T extends Vec3Like>(center: Vec3Like, target: Vec3Like, radius: number, out: T): T {
+  if (!(radius > 0)) {
+    out.x = center.x; out.y = center.y; out.z = center.z
+    return out
+  }
+  const dx = target.x - center.x
+  const dy = target.y - center.y
+  const dz = target.z - center.z
+  const lenSq = dx * dx + dy * dy + dz * dz
+  if (lenSq < 1e-8) {
+    out.x = center.x; out.y = center.y; out.z = center.z
+    return out
+  }
+  const scale = radius / Math.sqrt(lenSq)
+  out.x = center.x + dx * scale
+  out.y = center.y + dy * scale
+  out.z = center.z + dz * scale
+  return out
+}
+
+/** Per-tethered-Zorb smoothed horizontal acceleration state for maglev turn banking (#515). */
+export interface ZorbMaglevState {
+  prevVx: number
+  prevVy: number
+  prevVz: number
+  smoothAx: number
+  smoothAz: number
+  valid: boolean
+}
+
+export function createZorbMaglevState(): ZorbMaglevState {
+  return { prevVx: 0, prevVy: 0, prevVz: 0, smoothAx: 0, smoothAz: 0, valid: false }
+}
+
+export interface ZorbMaglevTuning {
+  /** Leveling spring stiffness (rad/s² per unit sin-tilt). */
+  kp: number
+  /** Tilt angular damping (1/s), critically damping pitch/roll wobble. */
+  kd: number
+  /** Share of lateral turn acceleration converted into coordinated banking tilt. */
+  bankGain: number
+  /** Maximum comfortable bank angle (radians), preventing nauseating roll. */
+  maxBankRad: number
+  /** Residual leveling share (0..1) while the Zorb skin rolls on a mountainside (contact = 1). */
+  groundScale: number
+}
+
+const MAGLEV_ACCEL_TAU = 0.28
+const MAGLEV_RAW_ACCEL_CAP = 25
+const MAGLEV_MAX_ALPHA = 14
+
+/**
+ * Smooth maglev-style leveling and centrifugal turn banking for a Zorbed vehicle on a tether (#515).
+ * Computes the angular velocity change `out` (rad/s) for one physics step:
+ * - Airborne (`contact === 0`): keeps the cabin comfortably level while banking naturally into turns.
+ * - On terrain (`contact > 0`): yields most authority to Zorb skin friction so it rolls naturally
+ *   up a mountainside, then glides back to level once clear.
+ */
+export function stepZorbMaglev(
+  q: QuatLike,
+  v: Vec3Like,
+  w: Vec3Like,
+  dt: number,
+  gravity: number,
+  contact: number,
+  state: ZorbMaglevState,
+  tuning: ZorbMaglevTuning,
+  out: Vec3Like,
+): boolean {
+  out.x = 0; out.y = 0; out.z = 0
+  if (!(dt > 0) || !(tuning.kp > 0)) return false
+
+  let rawAx = 0
+  let rawAz = 0
+  if (state.valid) {
+    rawAx = (v.x - state.prevVx) / dt
+    rawAz = (v.z - state.prevVz) / dt
+    const rawMagSq = rawAx * rawAx + rawAz * rawAz
+    if (rawMagSq > MAGLEV_RAW_ACCEL_CAP * MAGLEV_RAW_ACCEL_CAP) {
+      const s = MAGLEV_RAW_ACCEL_CAP / Math.sqrt(rawMagSq)
+      rawAx *= s; rawAz *= s
+    }
+  }
+  state.prevVx = v.x; state.prevVy = v.y; state.prevVz = v.z
+  state.valid = true
+
+  const alpha = 1 - Math.exp(-dt / MAGLEV_ACCEL_TAU)
+  state.smoothAx += (rawAx - state.smoothAx) * alpha
+  state.smoothAz += (rawAz - state.smoothAz) * alpha
+
+  // Separate lateral (centripetal turning) acceleration from longitudinal so forward winch pull
+  // never pitches the cabin nose-down while cornering banks smoothly into the turn.
+  const hSpeedSq = v.x * v.x + v.z * v.z
+  let fwdX: number
+  let fwdZ: number
+  if (hSpeedSq > 2.25) {
+    const invH = 1 / Math.sqrt(hSpeedSq)
+    fwdX = v.x * invH
+    fwdZ = v.z * invH
+  } else {
+    const fx = -2 * (q.x * q.z + q.w * q.y)
+    const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+    const fLenSq = fx * fx + fz * fz
+    if (fLenSq > 1e-6) {
+      const invF = 1 / Math.sqrt(fLenSq)
+      fwdX = fx * invF; fwdZ = fz * invF
+    } else {
+      fwdX = 0; fwdZ = -1
+    }
+  }
+  const lon = state.smoothAx * fwdX + state.smoothAz * fwdZ
+  const latX = state.smoothAx - lon * fwdX
+  const latZ = state.smoothAz - lon * fwdZ
+
+  const g = Math.max(1, gravity)
+  const bankGain = Math.max(0, tuning.bankGain)
+  let tiltX = latX * bankGain
+  let tiltZ = latZ * bankGain
+  const maxHoriz = g * Math.tan(Math.min(Math.PI * 0.35, Math.max(0, tuning.maxBankRad)))
+  const tiltSq = tiltX * tiltX + tiltZ * tiltZ
+  if (tiltSq > maxHoriz * maxHoriz && tiltSq > 1e-12) {
+    const s = maxHoriz / Math.sqrt(tiltSq)
+    tiltX *= s; tiltZ *= s
+  }
+  const invTarget = 1 / Math.sqrt(tiltX * tiltX + g * g + tiltZ * tiltZ)
+  const tux = tiltX * invTarget
+  const tuy = g * invTarget
+  const tuz = tiltZ * invTarget
+
+  // Vehicle local +Y axis in world space.
+  const upX = 2 * (q.x * q.y - q.w * q.z)
+  const upY = 1 - 2 * (q.x * q.x + q.z * q.z)
+  const upZ = 2 * (q.y * q.z + q.w * q.x)
+
+  // Shortest rotation axis from bodyUp toward targetUp.
+  let ex = upY * tuz - upZ * tuy
+  let ey = upZ * tux - upX * tuz
+  let ez = upX * tuy - upY * tux
+  const dotUp = upX * tux + upY * tuy + upZ * tuz
+  if (dotUp < 0) {
+    const eLenSq = ex * ex + ey * ey + ez * ez
+    if (eLenSq > 1e-6) {
+      const s = 1 / Math.sqrt(eLenSq)
+      ex *= s; ey *= s; ez *= s
+    } else {
+      // Exact 180-degree inversion: roll smoothly about the vehicle's right axis.
+      ex = 1 - 2 * (q.y * q.y + q.z * q.z)
+      ey = 2 * (q.x * q.y + q.w * q.z)
+      ez = 2 * (q.x * q.z - q.w * q.y)
+    }
+  }
+
+  const c = contact <= 0 ? 0 : contact >= 1 ? 1 : contact
+  const authority = 1 - c * (1 - Math.min(1, Math.max(0, tuning.groundScale)))
+  const wSpin = w.x * tux + w.y * tuy + w.z * tuz
+  const wTiltX = w.x - wSpin * tux
+  const wTiltY = w.y - wSpin * tuy
+  const wTiltZ = w.z - wSpin * tuz
+
+  const kp = tuning.kp * authority
+  const kd = tuning.kd * authority
+  let ax = ex * kp - wTiltX * kd
+  let ay = ey * kp - wTiltY * kd
+  let az = ez * kp - wTiltZ * kd
+  const aMagSq = ax * ax + ay * ay + az * az
+  if (aMagSq > MAGLEV_MAX_ALPHA * MAGLEV_MAX_ALPHA) {
+    const s = MAGLEV_MAX_ALPHA / Math.sqrt(aMagSq)
+    ax *= s; ay *= s; az *= s
+  }
+  out.x = ax * dt
+  out.y = ay * dt
+  out.z = az * dt
+  return Number.isFinite(out.x + out.y + out.z) && (out.x !== 0 || out.y !== 0 || out.z !== 0)
+}

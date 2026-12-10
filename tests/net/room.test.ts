@@ -520,7 +520,7 @@ describe('Room mixed bot fleets', () => {
 
   it('tells guests each bot\'s vehicle kind as the host announces it', () => {
     const host = join('Host')
-    const guest = join('Guest')
+    const guest = join('Guest', {}, { largeWelcome: true })
     // The kind comes before the bot's first state, so the bot is born as that vehicle.
     send(host.peer, { type: 'bot', id: BOT_ID_BASE + 1, kind: 'hovercraft' })
     room.receive(host.peer, botAt(0))
@@ -538,7 +538,7 @@ describe('Room mixed bot fleets', () => {
 
   it('takes bot kinds only from the host, and only real kinds for real bot ids', () => {
     const host = join('Host')
-    const guest = join('Guest')
+    const guest = join('Guest', {}, { largeWelcome: true })
     room.receive(host.peer, botAt(0))
     send(guest.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'tank' })
     send(host.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'starship' })
@@ -1254,7 +1254,7 @@ describe('Room with strangers', () => {
     for (let i = 0; i < MAX_ROOM_PLAYERS; i++) {
       room.receive(host.peer, state([i, 0, 0], [0, 0, 0], { bot: true, id: BOT_ID_BASE + i }))
     }
-    const guest = join('Guest')
+    const guest = join('Guest', {}, { largeWelcome: true })
     const roster = guest.peer.last('welcome')!.players
     const botIds = roster.filter(p => p.bot).map(p => p.id)
     // Two humans now occupy the room, so joining Guest trimmed one bot down to 10 (12 total).

@@ -236,10 +236,14 @@ describe('plants blended into the ground (#330)', () => {
       type Kelp = THREE.Mesh<THREE.InstancedBufferGeometry>
       const kelp: Kelp[] = []
       const rooted = new Set<THREE.MeshStandardNodeMaterial>()
+      const rootedSpecies = new Set<string>()
       scene.getObjectByName('seabed-life')!.traverse((o) => {
         if (o.name === 'seabed-kelp' || o.name === 'seabed-kelp-detail') kelp.push(o as Kelp)
         const m = (o as THREE.Mesh).material as THREE.MeshStandardNodeMaterial | undefined
-        if (m && /kelp|seaweed|grass|lantern/.test(o.name)) rooted.add(m)
+        if (m && /kelp|seaweed|grass|lantern/.test(o.name)) {
+          rooted.add(m)
+          rootedSpecies.add(o.name)
+        }
       })
       expect(kelp.length).toBeGreaterThan(8)
       // One buffer a kelp form for the whole sea, as before the blend.
@@ -250,8 +254,9 @@ describe('plants blended into the ground (#330)', () => {
         expect(Object.keys(m.geometry.attributes).sort()).toEqual(
           ['color', 'floraGlow', 'floraMorphCol', 'floraMorphNor', 'floraMorphPos', 'floraOrigin', 'floraSpin', 'floraSurf', 'floraTint', 'normal', 'position'])
       }
-      // Rooted plants stay opaque: the blend adds nothing to sort against the water.
-      expect(rooted.size).toBeGreaterThan(1)
+      // Rooted plants stay opaque and share one unified flora material across all seabed species.
+      expect(rootedSpecies.size).toBeGreaterThan(1)
+      expect(rooted.size).toBe(1)
       for (const m of rooted) {
         expect(m.transparent).toBe(false)
         expect(m.roughnessNode).toBeTruthy()

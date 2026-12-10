@@ -13,9 +13,9 @@ import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
-  uniform, vec2, vec3, vec4,
+  uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
@@ -571,6 +571,55 @@ export type GroundNode = any
 /** How much a full crevice darkens the ground's colour, and a full crest pales it (baked cavity, issue 428). */
 export const CREVICE_TINT = 0.16, CREST_WEAR = 0.05
 
+const terrainBaseBlendF16 = wgslFn(`
+fn terrainBaseBlendF16(
+  c: f32, huge: f32, big: f32, mid: f32, grit: f32, atY: f32, uScree: f32,
+  groundDark: vec3<f32>, groundLight: vec3<f32>, rockDark: vec3<f32>, rockLight: vec3<f32>
+) -> vec3<f32> {
+  let cf = f16(c);
+  var out = vec3<f16>(0.0h);
+  var soilCol = vec3<f16>(0.0h);
+  if (cf < 0.999h) {
+    let sT = smoothstep(-1.1h, 1.1h, f16(huge) * 0.9h + f16(big) * 0.45h + f16(mid) * 0.25h);
+    soilCol = mix(vec3<f16>(groundDark), vec3<f16>(groundLight), sT);
+    out = soilCol;
+  }
+  if (cf > 0.001h) {
+    let strata = f16(sin(atY * 0.3 + big * 7.0 + mid * 2.5)) * 0.5h + 0.5h;
+    let rock = mix(vec3<f16>(rockDark), vec3<f16>(rockLight), strata * 0.22h + f16(mid) * 0.45h + 0.35h);
+    let rockMix = select(mix(soilCol, rock, cf), rock, cf >= 0.999h);
+    out = rockMix;
+    let screeAmt = cf * (1.0h - cf) * 4.0h * f16(uScree) * 0.7h;
+    if (screeAmt > 0.001h) {
+      let stones = smoothstep(-0.6h, 0.7h, f16(grit) + f16(mid) * 0.6h);
+      let talus = mix(soilCol * 0.88h, rock * 1.1h, stones);
+      out = mix(rockMix, talus, screeAmt);
+    }
+  }
+  return vec3<f32>(out);
+}
+`)
+
+const terrainShoreWetF16 = wgslFn(`
+fn terrainShoreWetF16(col: vec3<f32>, shoreWet: f32) -> vec3<f32> {
+  let c = vec3<f16>(col);
+  let wet = pow(max(c, vec3<f16>(0.0h)), vec3<f16>(${WET_POWER.toFixed(5)}h)) * ${WET_GAIN.toFixed(5)}h;
+  return vec3<f32>(mix(c, wet, f16(shoreWet)));
+}
+`)
+
+const steadyHighlightF16 = wgslFn(`
+fn steadyHighlightF16(r: f32, nx: vec3<f32>, ny: vec3<f32>, sharpMask: f32, farOn: f32) -> f32 {
+  if (farOn <= 0.5 || r >= 0.999) { return r; }
+  let nxh = vec3<f16>(nx);
+  let nyh = vec3<f16>(ny);
+  let kernel = min((dot(nxh, nxh) + dot(nyh, nyh)) * ${SPECULAR_AA_GAIN.toFixed(5)}h, ${SPECULAR_AA_CAP.toFixed(5)}h) * f16(sharpMask);
+  let rh = f16(r);
+  let alpha = rh * rh;
+  return f32(min(sqrt(sqrt(alpha * alpha + kernel)), 1.0h));
+}
+`)
+
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
@@ -808,7 +857,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     } else {
       // Skip cliff strata sin(), rock mix, and scree talus on ~75% of terrain pixels (flat/gentle ground),
       // and skip soil blend when rockOnly is dynamically 1 (cave-rock interiors).
-      col = Fn(() => {
+      col = Fn((_: unknown[], builder: GroundNode) => {
+        if (useShaderF16(builder)) {
+          enableF16(builder)
+          return terrainBaseBlendF16({
+            c: cliff, huge, big, mid, grit, atY: at.y, uScree,
+            groundDark: pal.groundDark, groundLight: pal.groundLight,
+            rockDark: pal.rockDark, rockLight: pal.rockLight,
+          })
+        }
         const out = vec3(0).toVar()
         const c = cliff.toVar()
         const soilCol = vec3(0).toVar()
@@ -1941,7 +1998,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       If(shoreWet.greaterThan(0.001), () => {
-        out.assign(mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), shoreWet))
+        out.assign(Fn((_: unknown[], builder: GroundNode) => {
+          if (useShaderF16(builder)) {
+            enableF16(builder)
+            return terrainShoreWetF16({ col: out, shoreWet })
+          }
+          return mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), shoreWet)
+        })())
       })
       return out
     })()
@@ -2073,9 +2136,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * A glint (`sharp`) is meant to be a point and is left alone. With the preview off the
    * roughness passes through untouched.
    */
-  const steadyHighlight = (roughness: GroundNode, shadedNormal: GroundNode, sharp?: GroundNode): GroundNode => Fn(() => {
+  const steadyHighlight = (roughness: GroundNode, shadedNormal: GroundNode, sharp?: GroundNode): GroundNode => Fn((_: unknown[], builder: GroundNode) => {
     const n = shadedNormal.toVar()
     const nx = n.dFdx().toVar(), ny = n.dFdy().toVar()
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      const sharpMask = sharp ? float(1).sub(sharp.clamp(0, 1)) : float(1)
+      return steadyHighlightF16({ r: roughness, nx, ny, sharpMask, farOn: uFarRelief })
+    }
     let kernel: GroundNode = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_GAIN).min(SPECULAR_AA_CAP)
     if (sharp) kernel = kernel.mul(float(1).sub(sharp.clamp(0, 1)))
     const r = float(roughness).toVar()

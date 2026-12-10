@@ -69,6 +69,7 @@ function createSilhouetteGeometry(): THREE.BufferGeometry {
   for (let i = 0; i < builder.ringPanels.length; i++) parts.push(builder.ringPanels[i])
   const geometry = mergeGeometries(parts)
   for (let i = 0; i < parts.length; i++) parts[i].dispose()
+  geometry.deleteAttribute('uv')
   geometry.userData.stowedCount = stowedCount
   return geometry
 }

@@ -15,6 +15,7 @@ import { headlightLevel } from '../world/headlightDaylight'
  * Unity semantics (forces, drag, ForceMode, euler angles, handedness) live in unityBody.ts.
  */
 import * as THREE from 'three/webgpu'
+import { buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer } from '../../shared/params'
 import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
@@ -332,6 +333,8 @@ const DRIVE_FLOOR = 3
 const CREEP_ACCEL = 10
 /** Maximum per-axle steering angle (rad) during precision creep (48 deg; stays clear of 90 deg lock). */
 const CREEP_MAX_STEER = 48 * INV_DEG
+/** Soft angular rate ceiling (rad/s) for mid-air wheel-gyro pitch and roll control (#513). */
+const AIR_GYRO_MAX_RATE = 4.2
 /** Regen force allowed beyond its nominal deceleration, to cover slopes and bumps. */
 const REGEN_TORQUE_MARGIN = 1.25
 /** A contact point closer than this (m) is touching; further ones are only predicted. */
@@ -940,12 +943,25 @@ export class MiraBuggy extends Vehicle {
     const gripFade = buggyGripFade.value
     const fast = myVelocity / gripFade
     const crabbing = this.crabWalkActive
+    // While airborne with wings folded (and clear of water skipping or Cyber thrusters), unlock
+    // 4WS to full steering reach at all speeds (#513) so spinning wheels provide smooth gyroscopic
+    // roll and pitch authority for landings.
+    const onLiquidSurface = this.inLiquid || this.lavaDepth > 0 ||
+      this.liquidState.skipping > 0 || this.liquidState.skimT > 0 ||
+      this.liquidState.hullWet > 0 || this.liquidState.hull.mean > 0
+    const thrusterControlled = this.ownsQE && Math.abs(this.input.w) > 0.05
+    const airborne4ws = this.wheelsGrounded === 0 && !this.areWingsOpen && !this.shouldWingsBeOpen &&
+      !crabbing && !onLiquidSurface && !thrusterControlled
     if (smoothed.x === 0) {
       this.steerFront = this.steerRear = 0
     } else if (crabbing) {
       // 4-track diagonal crab walk: every corner steers in phase up to maxSteerDeg (e.g. +/-15 deg).
       const lim = (this.chassis.maxSteerDeg ?? 15) * INV_DEG
       this.steerFront = this.steerRear = -smoothed.x * lim
+    } else if (airborne4ws) {
+      const airMaxRad = Math.min(buggyAirMaxSteer.value, this.chassis.maxSteerDeg ?? 90) * INV_DEG
+      this.steerFront = -smoothed.x * airMaxRad
+      this.steerRear = smoothed.x * airMaxRad
     } else {
       let s = smoothed.x * (lerp(30, 25, vOverS) * INV_90)
       this.steerFront = -Math.atan2(s, 1 - Math.abs(s))
@@ -979,7 +995,8 @@ export class MiraBuggy extends Vehicle {
     if (nextGen) {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
       // Cap that sum so full lock asks for buggy.steerLimit times the grip the tyres have.
-      if (this.steerFront !== 0 || this.steerRear !== 0) {
+      // Skip speed-clamping while airborne so 4WS stays at max reach for mid-air attitude control (#513).
+      if (!airborne4ws && (this.steerFront !== 0 || this.steerRear !== 0)) {
         const v2 = Math.max(speedSq, 1)
         // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), loosening to
         // buggy.steerLimit by the fade speed so full lock at speed breaks into a drift.
@@ -1086,6 +1103,7 @@ export class MiraBuggy extends Vehicle {
     }
 
     // Motor, VB 280-285.
+    const prevMotorSpeed = this.motorSpeed
     if (this.chassis.topSpeed) {
       // Governed EV drivetrain (used by Cyber): mass-scaled low-end torque for brutal launch,
       // tapering smoothly to zero at the chassis's governed top speed. Buggy does not set topSpeed.
@@ -1242,6 +1260,9 @@ export class MiraBuggy extends Vehicle {
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
 
     if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, crabbing ? 0 : handbrakeEase)
+    if (grounded === 0 && !this.areWingsOpen && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled) {
+      this.applyAirborneGyro(dt, smoothed, prevMotorSpeed, wv)
+    }
     if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed)
     else if (nextGen) {
       // The tyres do the braking and the parking, so only the free rolling drag remains.
@@ -1326,6 +1347,56 @@ export class MiraBuggy extends Vehicle {
   protected get freeRoll(): boolean { return false }
   /** Subclass hook for vehicle-specific actuators (e.g. Cyber cold-gas thrusters, Omega crab-walk). */
   protected applyExtraForces(_dt: number, _kinematic: boolean): void {}
+
+  /**
+   * Mid-air wheel rotational inertia and 4WS gyroscopic attitude control (#513):
+   * - Throttle forward spins the wheels forward, pitching the nose UP by reaction torque.
+   * - Braking or reverse decelerates/reverses wheel spin, pitching the nose DOWN.
+   * - Steering with unlocked max-reach 4WS tilts the spinning wheel axes to roll and bank
+   *   left and right smoothly for clean landings.
+   */
+  private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, prevMotorSpeed: number, wv: THREE.Vector3): void {
+    const pitchGain = buggyAirGyroPitch.value
+    const rollGain = buggyAirGyroRoll.value
+    if (pitchGain <= 0 && rollGain <= 0) return
+    const ub = this.ub
+    const invRadius = 1 / Math.max(0.25, this.wheelRadius)
+    const pitchRate = wv.x * ub.r00 + wv.y * ub.r10 + wv.z * ub.r20
+    const rollRate = wv.x * ub.r02 + wv.y * ub.r12 + wv.z * ub.r22
+
+    // Pitch reaction torque (+pitchAccel = nose UP about local +X; Unity addRelativeTorqueAcceleration negates X).
+    let pitchAccel = 0
+    if (pitchGain > 0) {
+      const braking = this.brakes || this.handbrake
+      const pitchCmd = braking ? -1 : smoothed.y
+      const cosSteer = Math.cos(this.steerFront)
+      // Wheel spin-rate change gives an immediate inertia kick (especially braking spinning wheels).
+      const deltaOmega = THREE.MathUtils.clamp((this.motorSpeed - prevMotorSpeed) * invRadius, -30, 30)
+      const spinKick = THREE.MathUtils.clamp((deltaOmega / Math.max(dt, 1e-3)) * 0.014 * (pitchGain / 4.8), -pitchGain * 0.75, pitchGain * 0.75)
+      const rawPitch = pitchCmd * pitchGain * (0.65 + 0.35 * cosSteer) + spinKick
+      if (Math.abs(rawPitch) > 1e-4) {
+        const taper = pitchRate * rawPitch > 0 ? Math.max(0, 1 - Math.abs(pitchRate) / AIR_GYRO_MAX_RATE) : 1
+        pitchAccel = rawPitch * taper
+      }
+    }
+
+    // Steered-wheel gyroscopic roll torque (-rollAccel = roll RIGHT about local +Z, matching fly()).
+    let rollAccel = 0
+    if (rollGain > 0 && Math.abs(this.steerFront) > 1e-4) {
+      const wheelSpin = Math.abs(this.motorSpeed) * invRadius
+      // Spinning wheels amplify gyroscopic roll authority while low-speed jumps retain gentle leveling control.
+      const spinFactor = 0.5 + 0.5 * Math.min(1.5, wheelSpin / 35)
+      // Normalize by sin(45 deg) so full 4WS lock produces full rollGain and smaller chassis caps scale naturally.
+      const steerSinNorm = Math.sin(this.steerFront) * 1.4142135623730951
+      const rawRoll = steerSinNorm * rollGain * spinFactor
+      const taper = rollRate * rawRoll > 0 ? Math.max(0, 1 - Math.abs(rollRate) / AIR_GYRO_MAX_RATE) : 1
+      rollAccel = rawRoll * taper
+    }
+
+    if (pitchAccel !== 0 || rollAccel !== 0) {
+      ub.addRelativeTorqueAcceleration(-pitchAccel, 0, rollAccel, dt)
+    }
+  }
 
   /**
    * Ease the tyre size toward buggy.tyreSize at TYRE_GROW_RATE and move the hubs and rays with

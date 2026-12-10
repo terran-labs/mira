@@ -22,12 +22,18 @@ const CELLS = [8, 14, 22] as const
 /** Metres above the ground the glow lies, with a polygon offset, so the terrain does not cut it. */
 const LIFT = 0.6
 
+interface GlowState {
+  fade: number
+  litTint: T.Color
+}
+
+const DEFAULT_GLOW_TINT = new T.Color(0, 0, 0)
+
 interface Slot {
   mesh: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
   beyond: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
   detachHalf: () => void
-  fade: { value: number }
-  litTint: { value: T.Color }
+  state: GlowState
   baseTint: T.Color
   start: number
   seconds: number
@@ -36,6 +42,7 @@ interface Slot {
 
 export class GroundGlow {
   private slots: Slot[] = []
+  private material: T.MeshBasicNodeMaterial | null = null
   private cursor = 0
   private clock = 0
   private maxEnd = -Infinity
@@ -50,6 +57,35 @@ export class GroundGlow {
     this.reset()
     this.level = level
     const cells = CELLS[Math.max(0, Math.min(2, level))]
+    if (!this.material) {
+      const read = (object: T.Object3D | null | undefined) => object?.userData?.groundGlow as GlowState | undefined
+      const fade: N = uniform(0).onObjectUpdate(({ object }) => read(object)?.fade ?? 0)
+      const litTint: N = uniform(DEFAULT_GLOW_TINT).onObjectUpdate(({ object }) => read(object)?.litTint ?? DEFAULT_GLOW_TINT)
+      const material = new T.MeshBasicNodeMaterial({
+        name: 'firework ground glow',
+        transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+      })
+      // Skip 10-wave-sine waterHalfWeight, sqrt(), and pow(2.2) on faded slots, the 21.5% outer disc corners (r >= 1), and inactive water half.
+      const shape: N = Fn(() => {
+        const out = float(0).toVar()
+        const p: N = uv().mul(2).sub(1).toVar()
+        const rSq: N = p.dot(p).toVar()
+        If(fade.greaterThan(0.001).and(rSq.lessThan(1.0)), () => {
+          const w = waterHalfWeight(positionWorld, 'auto').toVar()
+          If(w.greaterThan(0.001), () => {
+            out.assign(float(1).sub(rSq.sqrt()).pow(2.2).mul(w))
+          })
+        })
+        return out
+      })().toVar()
+      const vGlowCol: N = litTint.mul(hotExposureNode()).toVarying('vFwGlowCol')
+      material.colorNode = vGlowCol.mul(shape)
+      material.opacityNode = shape.mul(fade)
+      material.fog = false
+      material.polygonOffset = true; material.polygonOffsetFactor = -2; material.polygonOffsetUnits = -2
+      this.material = material
+    }
+    const mat = this.material
     for (let i = 0; i < SLOTS; i++) {
       const geometry = new T.PlaneGeometry(2, 2, cells, cells)
       geometry.rotateX(-Math.PI / 2)
@@ -60,39 +96,15 @@ export class GroundGlow {
         existing.beyond.geometry = geometry
         continue
       }
-      const fade = uniform(0), litTint = uniform(new T.Color())
-      const makeMaterial = (half: 'near' | 'far' | 'auto') => {
-        const material = new T.MeshBasicNodeMaterial({
-          name: half === 'far' ? 'firework ground glow beyond water' : 'firework ground glow',
-          transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-        })
-        // Skip 10-wave-sine waterHalfWeight, sqrt(), and pow(2.2) on faded slots, the 21.5% outer disc corners (r >= 1), and inactive water half.
-        const shape: N = Fn(() => {
-          const out = float(0).toVar()
-          const p: N = uv().mul(2).sub(1).toVar()
-          const rSq: N = p.dot(p).toVar()
-          If(fade.greaterThan(0.001).and(rSq.lessThan(1.0)), () => {
-            const w = waterHalfWeight(positionWorld, half).toVar()
-            If(w.greaterThan(0.001), () => {
-              out.assign(float(1).sub(rSq.sqrt()).pow(2.2).mul(w))
-            })
-          })
-          return out
-        })().toVar()
-        const vGlowCol: N = (litTint as N).mul(hotExposureNode()).toVarying('vFwGlowCol')
-        material.colorNode = vGlowCol.mul(shape)
-        material.opacityNode = shape.mul(fade)
-        material.fog = false
-        material.polygonOffset = true; material.polygonOffsetFactor = -2; material.polygonOffsetUnits = -2
-        return material
-      }
-      const mat = makeMaterial('auto')
+      const state: GlowState = { fade: 0, litTint: new T.Color() }
       const mesh = new T.Mesh(geometry, mat)
+      mesh.userData.groundGlow = state
       mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 3
       const beyond = new T.Mesh(geometry, mat)
+      beyond.userData.groundGlow = state
       const detachHalf = attachWaterHalf(mesh, beyond, 3)
       this.game.scene.add(mesh)
-      this.slots.push({ mesh, beyond, detachHalf, fade, litTint, baseTint: new T.Color(), start: -Infinity, seconds: 1, invSeconds: 1 })
+      this.slots.push({ mesh, beyond, detachHalf, state, baseTint: new T.Color(), start: -Infinity, seconds: 1, invSeconds: 1 })
     }
   }
 
@@ -136,11 +148,11 @@ export class GroundGlow {
     }
     position.needsUpdate = true
     slot.baseTint.copy(color)
-    slot.litTint.value.setRGB(0, 0, 0)
+    slot.state.litTint.setRGB(0, 0, 0)
     slot.start = this.clock + delay; slot.seconds = seconds; slot.invSeconds = 1 / seconds
     const end = slot.start + seconds
     if (end > this.maxEnd) this.maxEnd = end
-    slot.fade.value = 0; slot.mesh.visible = false
+    slot.state.fade = 0; slot.mesh.visible = false
   }
 
   update(dt: number): void {
@@ -159,9 +171,9 @@ export class GroundGlow {
       const on = t >= 0 && t < 1
       s.mesh.visible = on
       const f = on ? (t === 0 ? 1 : (1 - t) ** 1.6) : 0
-      s.fade.value = f
+      s.state.fade = f
       if (on) {
-        s.litTint.value.setRGB(s.baseTint.r * f, s.baseTint.g * f, s.baseTint.b * f)
+        s.state.litTint.setRGB(s.baseTint.r * f, s.baseTint.g * f, s.baseTint.b * f)
         visible = true
       }
     }
@@ -186,7 +198,7 @@ export class GroundGlow {
     this.anyVisible = false
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i]
-      s.start = -Infinity; s.fade.value = 0; s.litTint.value.setRGB(0, 0, 0); s.mesh.visible = false
+      s.start = -Infinity; s.state.fade = 0; s.state.litTint.setRGB(0, 0, 0); s.mesh.visible = false
     }
   }
 
@@ -196,8 +208,10 @@ export class GroundGlow {
   dispose(): void {
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i]
-      s.detachHalf(); s.beyond.dispose(); s.beyond.material.dispose(); s.mesh.removeFromParent(); s.mesh.geometry.dispose(); s.mesh.material.dispose()
+      s.detachHalf(); s.mesh.removeFromParent(); s.mesh.geometry.dispose()
     }
+    this.material?.dispose()
+    this.material = null
     this.slots = []; this.level = -1
   }
 }
