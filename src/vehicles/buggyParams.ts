@@ -220,6 +220,15 @@ export const buggyHandbrakeGrip = defineParam({
   id: 'buggy.handbrakeGrip', label: 'Handbrake rear grip', group: 'Buggy', scope: 'world',
   default: 0.7, min: 0, max: 1.5, step: 0.05,
 })
+/**
+ * Rear-first service braking with front ABS steering control (#550): when braking without throttle,
+ * the rear axle carries full braking load first while the front axle prioritizes lateral steering
+ * and uses at most this share of its remaining friction circle for longitudinal braking.
+ */
+export const buggyFrontBrakeBias = defineParam({
+  id: 'buggy.frontBrakeBias', label: 'Front ABS brake share', group: 'Buggy', scope: 'world',
+  default: 0.7, min: 0, max: 1, step: 0.05,
+})
 /** Share of the slide-catching assists (counter-steer, fin, stability) the handbrake takes away while held. */
 export const buggyHandbrakeEase = defineParam({
   id: 'buggy.handbrakeEase', label: 'Handbrake eases assists', group: 'Buggy', scope: 'world',

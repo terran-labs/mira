@@ -46,6 +46,64 @@ export function frictionCircle(side: number, along: number, cap: number): number
   return asked > 0 && cap > 0 ? cap / asked : 0
 }
 
+export interface BrakeSteerOut {
+  /** Allowed lateral (steering) tyre force, force units. */
+  side: number
+  /** Allowed longitudinal (braking) tyre force, force units. */
+  along: number
+  /** Scale factor applied to lateral brush wind (0..1). */
+  sideKeep: number
+  /** Scale factor applied to longitudinal brush wind (0..1). */
+  alongKeep: number
+}
+
+/**
+ * ABS-bounded tyre friction circle with lateral priority (#550).
+ *
+ * Under locked four-wheel braking, longitudinal slip swamps lateral cornering slip so an isotropic
+ * `frictionCircle` devotes nearly 100% of grip to braking: locked fronts plow straight ahead, while
+ * locked rears with zero lateral reserve can snap into a spin.
+ *
+ * Here lateral force claims up to `maxSideShare * cap` first, and longitudinal braking uses at
+ * most `brakeShare` of the remaining friction circle (`sqrt(cap^2 - side^2)`). Pairing a higher
+ * `brakeShare` (1.0) on the rear axle with a lower `brakeShare` and higher `maxSideShare` on the
+ * front axle produces rear-first brake bias with preserved front steering control and calm
+ * anti-spin rear stability.
+ */
+export function lateralPriorityBrake(
+  side: number,
+  along: number,
+  cap: number,
+  brakeShare: number,
+  maxSideShare = 1,
+  out: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 },
+): BrakeSteerOut {
+  if (!(cap > 0)) {
+    out.side = 0; out.along = 0; out.sideKeep = 0; out.alongKeep = 0
+    return out
+  }
+  const sideLim = cap * Math.max(0, Math.min(1, Number.isFinite(maxSideShare) ? maxSideShare : 1))
+  const absSide = Math.abs(side)
+  let sideKeep = 1
+  if (absSide > sideLim) {
+    sideKeep = absSide > 0 ? sideLim / absSide : 0
+    side *= sideKeep
+  }
+  const share = Math.max(0, Math.min(1, Number.isFinite(brakeShare) ? brakeShare : 0))
+  const alongCap = Math.sqrt(Math.max(0, cap * cap - side * side)) * share
+  const absAlong = Math.abs(along)
+  let alongKeep = 1
+  if (absAlong > alongCap) {
+    alongKeep = absAlong > 0 ? alongCap / absAlong : 0
+    along *= alongKeep
+  }
+  out.side = side
+  out.along = along
+  out.sideKeep = sideKeep
+  out.alongKeep = alongKeep
+  return out
+}
+
 export interface MotorTune {
   /** Most pull one wheel gives, as a multiple of its share of the weight. */
   pull: number

@@ -44,15 +44,15 @@ import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../c
 import { RayCaster } from '../rayCast'
 import type { Terrain } from '../../world/Terrain'
 import {
-  omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
+  omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaFrontBrakeBias, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
   omegaHandbrakeStop, omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSteerFollow, omegaSuspensionLift,
   omegaTireScale, omegaTurnShare, omegaSteerFloor, omegaRearSteerFade, omegaFinCoeff, omegaAirGyro, omegaAirSteerReach,
   omegaGravityPreload, omegaSealLookahead, omegaRollAssist, omegaRollAssistCharge,
 } from '../../../shared/omegaParams'
 import { DEFAULT_SUSPENSION, droopLoad, springRates, suspensionLoad, tyreProbe, effectiveBumpY, type SpringRates, type TyreSample } from '../chassis/WheelSuspension'
 import {
-  DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airborneGyro, brushForce, frictionCircle, motorForce, rollAssist, shoulderCatch,
-  type AirGyroInput, type AirGyroOut, type RollAssistInput, type RollAssistState, type RollAssistTune, type ShoulderContact, type ShoulderOut,
+  DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airborneGyro, brushForce, frictionCircle, lateralPriorityBrake, motorForce, rollAssist, shoulderCatch,
+  type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type RollAssistInput, type RollAssistState, type RollAssistTune, type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
 import { steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
 import { finStability, reliefArm, type FinOut, type FinState, type FinTune } from '../chassis/ChassisStability'
@@ -146,6 +146,7 @@ const AIR_STEER: SteerOut = { front: 0, rear: 0, same: 0 }
 const LIMITS: SteerLimits = { steerAngle: 0, rearSteer: 0, crabAngle: 0, grip: 0, turnShare: 1.15, floorDeg: 0, rearFadeFrom: 14, rearFadeTo: 30, airReach: 0 }
 const RATES: SpringRates = { spring: 0, damper: 0 }
 const ARM = { x: 0, y: 0, z: 0 }
+const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 }
 const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0 }
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const ROLL_IN: RollAssistInput = { biting: false, engaged: false, into: 0, throttle: 0, upY: 1, rate: 0 }
@@ -739,10 +740,19 @@ export class Omega extends Vehicle {
       eff.slip = Math.abs(vS)
       const rearLoose = this.handbrake && !wheel.front
       const fullBrake = brakes && !this.handbrake && !this.creep
+      // Rear-first ABS service braking (#550): when a person brakes without throttle while moving,
+      // the rear axle brakes first (full remaining longitudinal traction) with anti-spin lateral
+      // stability, while the front axle reserves more lateral steering authority and rolls smoothly.
+      const serviceBrake = fullBrake && human && horizSpeed > HOLD_SPEED
+      const serviceBrakeFront = serviceBrake && wheel.front
+      const frontBrakeBias = omegaFrontBrakeBias.value
       // Visual belt/wheel motion: under forward throttle tracks NEVER roll backwards; under reverse
-      // throttle they NEVER roll forwards; under full brake/handbrake lock they visibly lock and skid.
+      // throttle they NEVER roll forwards; under rear handbrake or standstill brake they lock,
+      // while ABS-regulated service braking keeps fronts rolling and rears visibly biting harder.
       let beltSpeed = vF
-      if (fullBrake || rearLoose) beltSpeed = 0
+      if (serviceBrakeFront) beltSpeed = vF * (1 - 0.18 * frontBrakeBias)
+      else if (serviceBrake) beltSpeed = vF * 0.35
+      else if (fullBrake || rearLoose) beltSpeed = 0
       else if (rawThrottle > DEADZONE) beltSpeed = Math.max(vF, rawThrottle * 4)
       else if (rawThrottle < -DEADZONE) beltSpeed = Math.min(vF, rawThrottle * 4)
       // A pod rocks to lie along the ground and its belt runs with the driven traction; a wheel turns.
@@ -789,11 +799,22 @@ export class Omega extends Vehicle {
       // does not dump two-thirds of the truck's total lateral stability at once.
       const hbBase = n > 4 ? omegaHandbrakeGrip.value + (1 - omegaHandbrakeGrip.value) * (wheel.steerShare < 1 ? 0.5 : 0.35) : omegaHandbrakeGrip.value
       const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : grip
-      const keep = frictionCircle(side, along, wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support)
-      if (keep < 1) {
-        side *= keep; along *= keep
-        // A sliding tyre does not wind up further than it holds.
-        this.windS[i] *= keep; this.windF[i] *= keep
+      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
+      if (serviceBrake) {
+        const brakeShare = wheel.front ? frontBrakeBias : 1
+        const sideCap = wheel.front ? 0.72 : 0.58
+        lateralPriorityBrake(side, along, cap, brakeShare, sideCap, BRAKE_OUT)
+        side = BRAKE_OUT.side
+        along = BRAKE_OUT.along
+        this.windS[i] *= BRAKE_OUT.sideKeep
+        this.windF[i] *= BRAKE_OUT.alongKeep
+      } else {
+        const keep = frictionCircle(side, along, cap)
+        if (keep < 1) {
+          side *= keep; along *= keep
+          // A sliding tyre does not wind up further than it holds.
+          this.windS[i] *= keep; this.windF[i] *= keep
+        }
       }
       pushed += along
 
