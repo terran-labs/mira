@@ -138,3 +138,5 @@ export function currentSkyParams(): SkyParams {
   }
   return _sky
 }
+
+export const skyResumeSeconds = defineParam({ id: 'sky.resumeSeconds', label: 'Sky catch-up after pause (s)', group: 'Sky', scope: 'client', default: 1.2, min: 0.5, max: 4, step: 0.1 })

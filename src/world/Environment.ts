@@ -29,6 +29,7 @@ import {
 import * as P from './sky/skyParams'
 import { nightAmbient, starRadiance } from './sky/airlessLighting'
 import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/airlessFloorParams'
+import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver } from './sky/dayCycle'
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
@@ -134,6 +135,7 @@ export interface Environment extends System {
   readonly horizonColor: THREE.Color
   /** The hour on screen, 0 to 24: the room clock's hour (dayCycle.ts), eased across steps. */
   readonly hour: number
+  resumeVisualClock(): void
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
   readonly fogBanks: FogBanks
   /** The scene fog's layers (weather/fog.ts), for the pass that gives the sky the same banks (weather/unifiedFog.ts). */
@@ -436,7 +438,7 @@ function capRGB(c: RGB, max: number): RGB {
   return c
 }
 
-export function createEnvironment(game: Game, _terrain: Terrain): Environment {
+export function createEnvironment(game: Game, _terrain: Terrain, onVisualResuming?: (active: boolean) => void): Environment {
   const scene = game.scene
   const discPool = Array.from({ length: MAX_CELESTIAL_BODIES }, () => ({
     id: undefined as string | undefined, kind: undefined as CelestialKind | undefined,
@@ -681,6 +683,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
   // State ---------------------------------------------------------------------------------
   const unbindDay = bindDayClock()
+  const visualClock = new VisualDayClock()
   let hour = currentHour()
   const sun: Vec3 = [0, 1, 0]
   const sunDirection = new THREE.Vector3()
@@ -864,10 +867,14 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const update = (dt: number) => {
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
-    const now = dayNow()
+    const roomNow = dayNow()
+    const wasCatchingUp = visualClock.catchingUp
+    visualClock.update(roomNow, currentHour(roomNow), dt, P.skyResumeSeconds.value)
+    if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
+    const now = visualClock.now
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
-    hour = wrapHour(currentHour(now) + surfaceObserver.longitude * RAD_TO_HOURS)
+    hour = wrapHour(visualClock.hour + surfaceObserver.longitude * RAD_TO_HOURS)
     const celestial = lobbyCelestial.value > 0
     sky.celestialEnabled.value = Number(celestial)
     let brightest = 0
@@ -1627,6 +1634,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     },
     horizonColor,
     get hour() { return hour },
+    resumeVisualClock: () => visualClock.resume(),
     update,
     prepareClimb: () => { reflections.invalidate() },
     prepareWorldDraw: prepareReflections,
