@@ -171,9 +171,9 @@ export function seatLevel(river: { pool: { surface: number } }, stillAt: (x: num
  * Whether a river runs through (x, z), a little wider than its ribbon: where a lake's or pool's
  * rim is a river's mouth or outlet, not a lip (surface.ts buildStillSurface `lip`).
  */
-export function riverCrossing(lava: LavaFeatures, bankReach = 3): (x: number, z: number) => boolean {
+export function riverCrossing(lava: LavaFeatures): (x: number, z: number) => boolean {
   return (x, z) => lava.rivers.some((r) => {
-    const reach = r.width / 2 + bankReach, b = r.bounds
+    const reach = r.width / 2 + 3, b = r.bounds
     if (r.points.length < 2 || x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) return false
     return distanceToPolyline(r.points, false, x, z) < reach
   })
