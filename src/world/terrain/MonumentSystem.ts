@@ -31,6 +31,7 @@ import { landmarkAnswer } from '../../audio/params'
 import { freezeMatrix } from '../staticMatrix'
 import { conduitGlow, wakeFlare } from './bioGlow'
 import { PAD_DECK_RADIUS } from './roadConstants'
+import { useAdaptiveRoughEnvironment } from './vegBlend'
 
 export interface ArchitecturalSolidUniforms {
   /** 0 = monument/architecture, 1 = materialization pad deck, 2 = sunken structure. */
@@ -137,6 +138,7 @@ export function sharedArchitecturalSolidMaterial(scene: THREE.Scene): {
  */
 export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> } = {}): THREE.MeshStandardNodeMaterial {
   const solid = new THREE.MeshStandardNodeMaterial()
+  useAdaptiveRoughEnvironment(solid, 0.84)
   const archMode = opts.archMode ?? uniform(opts.mode ?? 0)
   const isPadOn = archMode.greaterThan(0.5).and(archMode.lessThan(1.5))
   const isSunkenOn = archMode.greaterThan(1.5)
