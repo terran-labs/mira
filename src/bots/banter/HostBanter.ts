@@ -27,6 +27,7 @@ import type { BotBrain, BotTerrain } from '../BotBrain'
 import { canDrive, followYou, topThrottle } from '../params'
 import { pointsOfInterest, type PointOfInterest } from '../nav'
 import { BanterDirector, type BanterBot, type BanterPlayer, type Directive } from './Director'
+import { shortName } from './voices'
 import { cloudCoverage } from '../../world/sky/skyParams'
 import { terrainLook } from '../../world/terrain/settings'
 import { HostRescue } from '../rescue/HostRescue'
@@ -144,8 +145,8 @@ export class HostBanter implements System {
     terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear() })
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
-      // A stop about play is answered once, by the play's own kind line; anything else, as before.
-      if (!line.bot && !line.system && this.director && this.net.isHost && !this.play?.hear(line.from, line.text)) this.director.hear(line.from, line.text)
+      // A stop about play is answered once, by the play's own kind line; campfire ghost story requests trigger campfire tales.
+      if (!line.bot && !line.system && this.director && this.net.isHost && !this.play?.hear(line.from, line.text) && !this.solarCampfire?.hear(line.from, line.text)) this.director.hear(line.from, line.text)
     })
   }
 
@@ -275,6 +276,9 @@ export class HostBanter implements System {
       rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
       distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; if (w) return wrapDistance(p.x, p.z, q.x, q.z, w); const dx = p.x - q.x, dz = p.z - q.z; return Math.sqrt(dx * dx + dz * dz) },
       sayEvent: (botId, key, ctx, exempt) => this.director?.sayEvent(botId, key, ctx, exempt) ?? false,
+      hour: () => this.hour,
+      botName: (botId) => shortName(net.displayName(botId)),
+      sayTemplate: (botId, template, ctx, exempt) => this.director?.sayTemplate(botId, template, ctx, exempt) ?? false,
     }, { seed: `${this.net.id}:${Date.now()}` })
     this.solarCampfire.update()
     if (this.thinkTime >= THINK) { this.thinkTime = 0; this.director.tick() }
