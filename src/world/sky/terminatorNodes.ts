@@ -14,9 +14,9 @@
  *  - The sky and the cloud shells are drawn in the picture's own space, where the sun's
  *    direction is the same everywhere: they need only `drawnSunHeight` and `placeLight`.
  */
-import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
+import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, positionWorld, renderGroup, select, sin,
+  Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec3, vec4,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
@@ -352,7 +352,38 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
       return out
     })()
-    return { lightDirection: direction, lightColor: shadowed ? colour.mul(self.shadowNode) : colour }
+    const dirVar = direction.toVar()
+    const mat = (builder as unknown as {
+      material?: {
+        setupLightingModel?: unknown
+        clearcoatNormalNode?: unknown
+        clearcoatNormalMap?: unknown
+        __miraSubsurface?: { grazing: boolean; active: N }
+      }
+    }).material
+    const sss = mat?.__miraSubsurface
+    const isStandardDirect = !sss
+      && (mat?.setupLightingModel === MeshStandardNodeMaterial.prototype.setupLightingModel
+        || mat?.setupLightingModel === MeshPhysicalNodeMaterial.prototype.setupLightingModel)
+      && !mat?.clearcoatNormalNode && !mat?.clearcoatNormalMap
+    const lightColor = shadowed && (isStandardDirect || sss)
+      ? Fn(() => {
+          const out = vec3(0).toVar()
+          const nl = dot(normalView, dirVar).toVar()
+          // Back-facing pixels (NdotL <= 0) multiply direct sun light by 0 in PhysicalLightingModel;
+          // skip CSM cascade projections + 5-tap Vogel PCF shadow lookups (and terminator LUT) there.
+          const needsLight = sss
+            ? (sss.grazing
+              ? nl.greaterThan(0).or(sss.active.greaterThan(0.5).and(nl.greaterThan(-0.6)))
+              : nl.greaterThan(0).or(sss.active.greaterThan(0.5)))
+            : nl.greaterThan(0)
+          If(needsLight, () => {
+            out.assign(colour.mul(self.shadowNode))
+          })
+          return out
+        })()
+      : (shadowed ? colour.mul(self.shadowNode) : colour)
+    return { lightDirection: dirVar, lightColor }
   }
 }
 ;(TerminatorSunLight as unknown as { registerNode(node: unknown): void }).registerNode(TerminatorSunLightNode)

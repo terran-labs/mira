@@ -254,7 +254,11 @@ class QualitySunShadow extends CSMShadowNode {
     return Fn(() => {
       const value = vec4(1).toVar()
       // Far round the planet a place is lit from another angle than the map was drawn along (sky/terminatorNodes.ts).
-      If(this.enabled, () => { value.assign(mix(vec4(1), sampled, shadowTrust(positionWorld))) })
+      // Evaluate shadowTrust first so pixels past the trust horizon skip all cascade lookups completely.
+      If(this.enabled, () => {
+        const trust = shadowTrust(positionWorld).toVar()
+        If(trust.greaterThan(0.001), () => { value.assign(mix(vec4(1), sampled, trust)) })
+      })
       // The lesser of the two, not their product: a shadow inside a shadow is not darker.
       if (this.land) value.assign(min(value, vec4(landSunlightHere)))
       return clouds ? value.mul(clouds) : value

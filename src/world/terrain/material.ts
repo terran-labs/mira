@@ -2106,6 +2106,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       useSubsurfaceLighting(material, base.snow.mul(float(1).sub(paved)).mul(SNOW_SHARE), SNOW_TINT, true)
     } else {
       material.setupLightingModel = THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
+      delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
   }
   material.customProgramCacheKey = () => (biomeSnow ? 'terrain-sss' : 'terrain')
