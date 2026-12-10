@@ -53,6 +53,7 @@ export class BotGear {
   private nextPester = 0
   /** Metres above the target's centre to aim at (see BotGearAction.aimUp). */
   private aimUp = 0
+  private slack = false
 
   constructor(private readonly game: Game, readonly id: number, readonly vehicle: Vehicle, private readonly hooks: BotGearHooks) {
     const common = {
@@ -83,6 +84,8 @@ export class BotGear {
     this.selected = action.gear
     this.target = action.target
     this.aimUp = action.aimUp ?? 0
+    this.slack = action.gear === 'bungee' && action.phase !== 'release' && Boolean(action.slack)
+    this.bungee.setSlack(this.slack)
     this.aim()
     this.control.fire = action.phase === 'press' || (action.phase === 'hold' && action.reel !== false)
     if (action.gear === 'bungee' && action.phase === 'release') this.bungee.letGo()
@@ -145,6 +148,8 @@ export class BotGear {
     this.control.fire = false
     this.selected = null
     this.target = null
+    this.slack = false
+    this.bungee.setSlack(false)
     this.bungee.cancel()
     this.yoink.cancel()
     this.red.cancel()
@@ -158,7 +163,9 @@ export class BotGear {
     this.control.fire = false
     this.selected = null
     this.target = null
+    this.slack = false
     this.nextPester = 0
+    this.bungee.setSlack(false)
     this.bungee.reset(); this.yoink.reset(); this.red.reset()
   }
 

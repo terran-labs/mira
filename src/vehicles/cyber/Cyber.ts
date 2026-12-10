@@ -454,6 +454,8 @@ export class Cyber extends MiraBuggy {
     this.airTime = 0
     this.impactSpeed = 0
     this.sinceImpact = Infinity
+    this.parkedTime = 0
+    this.solarDeploying = false
     this.setThrust('off', 0)
   }
 
@@ -462,11 +464,24 @@ export class Cyber extends MiraBuggy {
     if (this.zorbed || !this.hasThrusters) this.setThrust('off', 0)
     const skin = this.currentSkin as CyberSkin | null
     skin?.setThrusters?.(this.thrusterActive, this.thrusterMode, this.input.x, this.input.y, dt, this.terrain)
-    skin?.setSolar?.(this.solarDeploy(dt), dt)
+    const deploy = this.solarDeploy(dt)
+    this.solarDeploying = deploy
+    skin?.setSolar?.(deploy, dt)
   }
 
   /** Seconds the truck has stood still on its wheels (0 while moving), and where it was last frame. */
   parkedTime = 0
+  private solarDeploying = false
+
+  /** Current unfold progress of the Leviathan's 3x3 solar canopy, 0 stowed .. 1 deployed. */
+  get solarFold(): number {
+    return (this.currentSkin as CyberSkin | null)?.solarFold ?? (this.solarDeploying ? 1 : 0)
+  }
+
+  /** True while this Cyber Leviathan's solar canopy is actively deployed (past lift, wings opening). */
+  get solarActive(): boolean {
+    return this.config === CYBER_CONFIG.leviathan && this.solarDeploying && this.solarFold >= 0.35
+  }
   private readonly lastPos = new THREE.Vector3(NaN, 0, 0)
   private sideCheckIn = 0
   private sidesClear = false
