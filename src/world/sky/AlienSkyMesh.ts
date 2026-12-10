@@ -471,6 +471,67 @@ function legacyAurora(dir: N, colA: N, colB: N, curtainTime: N): N {
   })()
 }
 
+const flatCloudShadeF16 = wgslFn(`
+fn flatCloudShadeF16(
+  rawSunIn: vec3<f32>, gradeHereIn: f32, glowTintIn: vec3<f32>, skyAmbientIn: vec3<f32>,
+  cloudNoiseIn: f32, thresholdIn: f32, cloudMaskIn: f32, cosThetaIn: f32,
+  dayFactorIn: f32, nightGlowIn: f32, directionIn: vec3<f32>, moonDirIn: vec3<f32>,
+  starBrightnessIn: f32, moonStrengthIn: f32, cloudNightFillIn: vec3<f32>
+) -> vec3<f32> {
+  let rawSun = vec3<f16>(min(max(rawSunIn, vec3<f32>(0.0)), vec3<f32>(60000.0)));
+  let gradeHere = f16(gradeHereIn);
+  var sunColor = rawSun;
+  if (gradeHere > 0.001h) {
+    let sunCoolRaw = max(rawSun.y, rawSun.z) - rawSun.x;
+    if (sunCoolRaw > 0.0h) {
+      let sunLum = dot(rawSun, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
+      let sunHi = max(rawSun.x, max(rawSun.y, rawSun.z));
+      let scIn = sunCoolRaw / max(sunHi, 0.0001h);
+      var sunCool: f16 = 1.0h;
+      if (scIn < 0.25h) {
+        let t = clamp(scIn * 4.0h, 0.0h, 1.0h);
+        sunCool = t * t * (3.0h - 2.0h * t);
+      }
+      let gTint = vec3<f16>(min(max(glowTintIn, vec3<f32>(0.0)), vec3<f32>(60000.0)));
+      sunColor = mix(rawSun, gTint * sunLum, gradeHere * f16(${SUN_DESAT}) * sunCool);
+    }
+  }
+  let skyAmbient = vec3<f16>(min(max(skyAmbientIn, vec3<f32>(0.0)), vec3<f32>(60000.0)));
+  let depth = f16(max(0.0, cloudNoiseIn - thresholdIn));
+  let beer = exp(depth * -4.0h);
+  let powder = 1.0h - beer * beer;
+  let shade = mix(0.45h, 1.0h, clamp(beer * powder * 2.6h, 0.0h, 1.0h));
+  let cm = f16(cloudMaskIn);
+  let edge = cm * (1.0h - cm) * 4.0h;
+  var dayLight = sunColor * shade;
+  if (edge > 0.001h) {
+    let sd = max(1.49h - f16(cosThetaIn) * 1.4h, 0.05h);
+    let invS = inverseSqrt(sd);
+    let silver = clamp(invS * invS * invS * 0.51h, 0.0h, 3.0h);
+    dayLight = dayLight + sunColor * (silver * edge * 0.6h);
+  }
+  let dayFactor = f16(dayFactorIn);
+  let nightGlow = f16(nightGlowIn);
+  let dayCloud = (skyAmbient + dayLight) * max(dayFactor, 0.02h);
+  let nightWeight = min(nightGlow, 1.0h) * (1.0h - dayFactor);
+  var cloudColor = dayCloud;
+  if (nightWeight > 0.001h) {
+    var moonEdge: f16 = 0.0h;
+    if (edge > 0.001h) {
+      let moonCos = f16(dot(directionIn, moonDirIn));
+      let md = max(1.45h - moonCos * 1.35h, 0.05h);
+      let invM = inverseSqrt(md);
+      moonEdge = clamp(invM * invM * invM * 0.45h, 0.0h, 2.5h) * edge * 0.55h;
+    }
+    let moonLight = vec3<f16>(0.20h, 0.25h, 0.38h) * (max(f16(starBrightnessIn), nightGlow * 0.25h) * 0.65h * f16(moonStrengthIn));
+    let nFill = vec3<f16>(min(max(cloudNightFillIn, vec3<f32>(0.0)), vec3<f32>(60000.0)));
+    let nightCloud = skyAmbient * 0.75h + nFill * (shade * 0.5h + 0.5h) + moonLight * (f16(${FLAT_CLOUD_MOON}) * (shade * 0.6h + 0.25h + moonEdge));
+    cloudColor = mix(dayCloud, nightCloud, nightWeight);
+  }
+  return vec3<f32>(cloudColor);
+}
+`)
+
 const lowSunGradedFn = Fn(([b, g, tint]: [N, N, N]) => {
   const out = vec3(b).toVar()
   // When sunDir.y >= 0.45 (midday), grade == 0 and lowSunGraded is the exact identity function.
@@ -1428,53 +1489,64 @@ export class AlienSkyMesh extends Mesh {
               })
               // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
               const rawSun = sunEHere.mul(Fex).mul(0.22 * 0.04).toVar() as N
-              const sunColor = vec3(rawSun).toVar() as N
-              // When sunDir.y >= 0.45 (daytime), grade == 0 so sunColor === rawSun; skip dot/div/smoothstep.
-              If(gradeHere.greaterThan(0.001), () => {
-                const sunCoolRaw = max(rawSun.y, rawSun.z).sub(rawSun.x).toVar()
-                If(sunCoolRaw.greaterThan(0.0), () => {
-                  const sunLum = dot(rawSun, vec3(0.2126, 0.7152, 0.0722))
-                  const sunHi = max(rawSun.x, max(rawSun.y, rawSun.z))
-                  const scIn = sunCoolRaw.div(max(sunHi, 1e-9)).toVar()
-                  const sunCool = float(1.0).toVar()
-                  If(scIn.lessThan(0.25), () => { sunCool.assign(hermite(scIn, 0, 4)) })
-                  sunColor.assign(mix(rawSun, (this.glowTint as N).mul(sunLum), gradeHere.mul(SUN_DESAT).mul(sunCool)))
-                })
-              })
               const skyAmbient = graded.add(night).toVar()
-
-              const depth = max(0.0, cloudNoise.sub(threshold)).toVar() as N
-              const beer = exp(depth.mul(-4.0)).toVar() as N
-              const powder = sub(1.0, beer.mul(beer))
-              const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0)).toVar()
-              const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0).toVar()
-              // Skip inverseSqrt silver-lining phase on opaque cloud interiors where edge == 0.
-              const dayLight = sunColor.mul(shade).toVar()
-              If(edge.greaterThan(0.001), () => {
-                const sd = max(sub(1.49, cosTheta.mul(1.4)), 0.05)
-                const invSqrtSd = inverseSqrt(sd).toVar()
-                const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
-                dayLight.addAssign(sunColor.mul(silver).mul(edge).mul(0.6))
-              })
-              const dayCloud = skyAmbient.add(dayLight).mul(max(dayFactor, 0.02)).toVar()
-              const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
-              const cloudColor = vec3(dayCloud).toVar() as N
-              // Uniform guard skips moon silver-lining and night cloud lighting on daytime skies.
-              If(nightWeight.greaterThan(0.001), () => {
-                const moonEdge = float(0.0).toVar()
-                If(edge.greaterThan(0.001), () => {
-                  const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
-                  const moonCos = dot(direction, moonDir)
-                  const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
-                  const invSqrtMd = inverseSqrt(md).toVar()
-                  moonEdge.assign(invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5).mul(edge).mul(0.55))
+              const moonDir = mix(sunDir.negate(), this.moonDirection, this.celestialEnabled)
+              const cloudColor = (Fn((_: unknown[], builder: N) => {
+                if (useShaderF16(builder)) {
+                  enableF16(builder)
+                  return flatCloudShadeF16({
+                    rawSunIn: rawSun, gradeHereIn: gradeHere, glowTintIn: this.glowTint, skyAmbientIn: skyAmbient,
+                    cloudNoiseIn: cloudNoise, thresholdIn: threshold, cloudMaskIn: cloudMask, cosThetaIn: cosTheta,
+                    dayFactorIn: dayFactor, nightGlowIn: nightGlow, directionIn: direction, moonDirIn: moonDir,
+                    starBrightnessIn: this.starBrightness, moonStrengthIn: this.moonStrength, cloudNightFillIn: this.cloudNightFill,
+                  })
+                }
+                const sunColor = vec3(rawSun).toVar() as N
+                // When sunDir.y >= 0.45 (daytime), grade == 0 so sunColor === rawSun; skip dot/div/smoothstep.
+                If(gradeHere.greaterThan(0.001), () => {
+                  const sunCoolRaw = max(rawSun.y, rawSun.z).sub(rawSun.x).toVar()
+                  If(sunCoolRaw.greaterThan(0.0), () => {
+                    const sunLum = dot(rawSun, vec3(0.2126, 0.7152, 0.0722))
+                    const sunHi = max(rawSun.x, max(rawSun.y, rawSun.z))
+                    const scIn = sunCoolRaw.div(max(sunHi, 1e-9)).toVar()
+                    const sunCool = float(1.0).toVar()
+                    If(scIn.lessThan(0.25), () => { sunCool.assign(hermite(scIn, 0, 4)) })
+                    sunColor.assign(mix(rawSun, (this.glowTint as N).mul(sunLum), gradeHere.mul(SUN_DESAT).mul(sunCool)))
+                  })
                 })
-                const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength).toVar()
-                // The flat layer is lit at night as the volume is (issues 434 and 438): the night's own fill
-                // that lights the land, and more of the moon, so a level that draws no volume has no black clouds.
-                const nightCloud = skyAmbient.mul(0.75).add(this.cloudNightFill.mul(shade.mul(0.5).add(0.5))).add(moonLight.mul(FLAT_CLOUD_MOON).mul(shade.mul(0.6).add(0.25).add(moonEdge)))
-                cloudColor.assign(mix(dayCloud, nightCloud, nightWeight))
-              })
+                const depth = max(0.0, cloudNoise.sub(threshold)).toVar() as N
+                const beer = exp(depth.mul(-4.0)).toVar() as N
+                const powder = sub(1.0, beer.mul(beer))
+                const shade = mix(0.45, 1.0, beer.mul(powder).mul(2.6).clamp(0.0, 1.0)).toVar()
+                const edge = cloudMask.mul(sub(1.0, cloudMask)).mul(4.0).toVar()
+                // Skip inverseSqrt silver-lining phase on opaque cloud interiors where edge == 0.
+                const dayLight = sunColor.mul(shade).toVar()
+                If(edge.greaterThan(0.001), () => {
+                  const sd = max(sub(1.49, cosTheta.mul(1.4)), 0.05)
+                  const invSqrtSd = inverseSqrt(sd).toVar()
+                  const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
+                  dayLight.addAssign(sunColor.mul(silver).mul(edge).mul(0.6))
+                })
+                const dayCloud = skyAmbient.add(dayLight).mul(max(dayFactor, 0.02)).toVar()
+                const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
+                const cOut = vec3(dayCloud).toVar() as N
+                // Uniform guard skips moon silver-lining and night cloud lighting on daytime skies.
+                If(nightWeight.greaterThan(0.001), () => {
+                  const moonEdge = float(0.0).toVar()
+                  If(edge.greaterThan(0.001), () => {
+                    const moonCos = dot(direction, moonDir)
+                    const md = sub(1.45, moonCos.mul(1.35)).max(0.05)
+                    const invSqrtMd = inverseSqrt(md).toVar()
+                    moonEdge.assign(invSqrtMd.mul(invSqrtMd).mul(invSqrtMd).mul(0.45).clamp(0.0, 2.5).mul(edge).mul(0.55))
+                  })
+                  const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength).toVar()
+                  // The flat layer is lit at night as the volume is (issues 434 and 438): the night's own fill
+                  // that lights the land, and more of the moon, so a level that draws no volume has no black clouds.
+                  const nightCloud = skyAmbient.mul(0.75).add(this.cloudNightFill.mul(shade.mul(0.5).add(0.5))).add(moonLight.mul(FLAT_CLOUD_MOON).mul(shade.mul(0.6).add(0.25).add(moonEdge)))
+                  cOut.assign(mix(dayCloud, nightCloud, nightWeight))
+                })
+                return cOut
+              })() as N).toVar()
 
               texColor.subAssign(Fex.mul(0.004).add(sundiscColor).mul(alpha))
               // Algebraically mix(texColor, mix(texColor, cloudColor, Fex), alpha) == texColor + (cloudColor - texColor) * Fex * alpha.
