@@ -131,6 +131,8 @@ export class RoadField {
   readonly texture = new THREE.DataTexture(this.data, ROAD_TEX_N, ROAD_TEX_N, THREE.RGBAFormat, THREE.UnsignedByteType)
   private hasStyles = false
   private readonly bestD2 = new Float32Array(ROAD_TEX_N * ROAD_TEX_N)
+  private readonly bestTheta = new Float64Array(ROAD_TEX_N * ROAD_TEX_N)
+  private readonly touchedSlots = new Int32Array(ROAD_TEX_N * ROAD_TEX_N)
   private slices: RoadSlice[] = []
   private worldSize = 2048
   private ox = NaN
@@ -415,6 +417,9 @@ export class RoadField {
     const maxD2 = ROAD_FIELD_MAX_DIST * ROAD_FIELD_MAX_DIST
     const d = this.data
     const best = this.bestD2
+    const bestTheta = this.bestTheta
+    const touched = this.touchedSlots
+    let touchedCount = 0
     const spanX = ix1 - ix0 + 1
     if (spanX >= ROAD_TEX_N) {
       for (let iz = iz0; iz <= iz1; iz++) {
@@ -479,34 +484,54 @@ export class RoadField {
         const segInvLen2 = seg.invLen2
         const phase0 = seg.along0 * seg.phaseScale
         const phaseLen = seg.len * seg.phaseScale
-        const pxAxStart = (tx0 + 0.5) * ROAD_TEX_CELL - ax
         const dxInvLen2 = segDx * segInvLen2
         const dzInvLen2 = segDz * segInvLen2
         const tStep = ROAD_TEX_CELL * dxInvLen2
-        const tX0 = pxAxStart * dxInvLen2
+        // Tighten each row's X scan to the exact perpendicular capsule strip |segDz*pxAx - segDx*pzAz| <= R*len.
+        const useStrip = Math.abs(segDz) > 1e-4
+        const invDz = useStrip ? 1 / segDz : 0
+        const rowSlope = segDx * invDz
+        const rowHalf = useStrip ? Math.abs(ROAD_FIELD_MAX_DIST * seg.len * invDz) + ROAD_TEX_CELL : 0
 
         for (let iz = tz0; iz <= tz1; iz++) {
           const pzAz = (iz + 0.5) * ROAD_TEX_CELL - az
-          let tRaw = tX0 + pzAz * dzInvLen2
-          let pxAx = pxAxStart
+          let rx0 = tx0
+          let rx1 = tx1
+          if (useStrip) {
+            const cx = ax + pzAz * rowSlope
+            const c0 = Math.floor((cx - rowHalf) * INV_ROAD_TEX_CELL)
+            const c1 = Math.floor((cx + rowHalf) * INV_ROAD_TEX_CELL)
+            if (c0 > rx0) rx0 = c0
+            if (c1 < rx1) rx1 = c1
+            if (rx0 > rx1) continue
+          }
+          let pxAx = (rx0 + 0.5) * ROAD_TEX_CELL - ax
+          let tRaw = pxAx * dxInvLen2 + pzAz * dzInvLen2
           const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
-          for (let ix = tx0; ix <= tx1; ix++, pxAx += ROAD_TEX_CELL, tRaw += tStep) {
+          for (let ix = rx0; ix <= rx1; ix++, pxAx += ROAD_TEX_CELL, tRaw += tStep) {
             const t = tRaw < 0 ? 0 : tRaw > 1 ? 1 : tRaw
             const rx = segDx * t - pxAx
             const rz = segDz * t - pzAz
             const d2 = rx * rx + rz * rz
             const slot = row + (ix & ROAD_TEX_MASK)
-            if (d2 >= best[slot]) continue
+            const prev = best[slot]
+            if (d2 >= prev) continue
+            if (prev === maxD2) touched[touchedCount++] = slot
             best[slot] = d2
-            const dist = Math.sqrt(d2)
-            const theta = phase0 + t * phaseLen
-            const o = slot * 4
-            d[o] = (dist * invMaxDist255 + 0.5) | 0
-            d[o + 1] = (128.5 + 127 * Math.cos(theta)) | 0
-            d[o + 2] = (128.5 + 127 * Math.sin(theta)) | 0
+            bestTheta[slot] = phase0 + t * phaseLen
           }
         }
       }
+    }
+    // Evaluate sqrt, cos, and sin once per winning texel instead of once per overlapping segment.
+    for (let k = 0; k < touchedCount; k++) {
+      const slot = touched[k]
+      const dist = Math.sqrt(best[slot])
+      const theta = bestTheta[slot]
+      const o = slot * 4
+      d[o] = (dist * invMaxDist255 + 0.5) | 0
+      d[o + 1] = (128.5 + 127 * Math.cos(theta)) | 0
+      d[o + 2] = (128.5 + 127 * Math.sin(theta)) | 0
     }
   }
 
