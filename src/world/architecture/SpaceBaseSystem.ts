@@ -11,7 +11,7 @@
  * and yielded through `precompileMeshes()` / `precompileQualityMeshes()`.
  */
 import * as THREE from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { renderGroup, uniform } from 'three/tsl'
 import type { System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
 import { horizonState, markStaticCurveTree } from '../curve'
@@ -56,8 +56,8 @@ interface BaseEntry {
 
 export class SpaceBaseSystem implements System {
   private readonly group = new THREE.Group()
-  private readonly clock = uniform(0)
-  private readonly glassTint = uniform(new THREE.Color(0x72d8ff))
+  private readonly clock = uniform(0).setGroup(renderGroup)
+  private readonly glassTint = uniform(new THREE.Color(0x72d8ff)).setGroup(renderGroup)
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
@@ -325,6 +325,8 @@ export class SpaceBaseSystem implements System {
       }
       entry.root.visible = visible
       entry.solidMesh.castShadow = distSq <= entry.shDSq
+      // 0.3 m butterflies inside biosphere domes are sub-pixel beyond 260 m: skip their draw at range.
+      if (entry.butterflyMesh) entry.butterflyMesh.visible = distSq <= 260 * 260
     }
   }
 

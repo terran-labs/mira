@@ -34,6 +34,7 @@ import {
 } from 'three/tsl'
 import type { BiosphereDomeAnchor } from './meshBuilder'
 import { archRng, range } from './grammar'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 
 const _sampleFloatUniform = () => uniform(0)
 const _sampleColorUniform = () => uniform(new THREE.Color())
@@ -48,13 +49,14 @@ export function createSpaceBaseSolidMaterial(clock: UniformFloat): THREE.MeshSta
   const mat = new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide,
   })
+  mat.name = 'space-base-solid'
   const baseCol = attribute('color', 'vec3')
   const surfAttr = attribute('aSurface', 'vec4')
   const pulse = sin(clock.mul(1.45)).mul(surfAttr.w).add(1.0)
-  mat.colorNode = baseCol
-  mat.roughnessNode = clamp(surfAttr.x, 0.08, 0.96)
-  mat.metalnessNode = clamp(surfAttr.y, 0.0, 0.92)
-  mat.emissiveNode = baseCol.mul(surfAttr.z).mul(pulse)
+  mat.colorNode = skipInNormalsPrePass(baseCol, vec3(0.5))
+  mat.roughnessNode = skipInNormalsPrePass(clamp(surfAttr.x, 0.08, 0.96), float(0.5))
+  mat.metalnessNode = skipInNormalsPrePass(clamp(surfAttr.y, 0.0, 0.92), float(0.0))
+  mat.emissiveNode = skipInNormalsPrePass(baseCol.mul(surfAttr.z).mul(pulse), vec3(0.0))
   return mat
 }
 
@@ -69,6 +71,7 @@ export function createGeodesicGlassMaterial(glassTint: UniformColor): THREE.Mesh
     depthWrite: false,
     side: THREE.DoubleSide,
   })
+  mat.name = 'space-base-glass'
   const ndv = clamp(abs(dot(normalView.normalize(), positionViewDirection.normalize())), 0.0, 1.0)
   const fresnel = pow(float(1.0).sub(ndv), 2.4)
   mat.colorNode = mix(glassTint.mul(0.85), vec3(0.95, 0.99, 1.0), fresnel.mul(0.55))
@@ -91,6 +94,7 @@ export function createBiosphereMistMaterial(clock: UniformFloat): THREE.MeshBasi
     side: THREE.DoubleSide,
     blending: THREE.NormalBlending,
   })
+  mat.name = 'space-base-mist'
   const mistCoord = attribute('aMistCoord', 'vec4')
   const mistHue = attribute('aMistColor', 'vec3')
 
@@ -191,6 +195,8 @@ export function createBiosphereButterflyMaterial(clock: UniformFloat): THREE.Mes
     depthWrite: false,
     side: THREE.DoubleSide,
   })
+  mat.name = 'space-base-butterflies'
+  mat.forceSinglePass = true
 
   const orbitOrigin = attribute('aOrbitOrigin', 'vec4')
   const flightMotion = attribute('aFlightMotion', 'vec4')
