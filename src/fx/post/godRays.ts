@@ -103,23 +103,23 @@ export interface GodRayLook {
 }
 
 export const GOD_RAY_LOOKS: Readonly<Record<GodRayStyle, GodRayLook>> = {
-  // The lobby's sun on a planet: a round warm glow, long silky beams, gold.
+  // The lobby's sun on a planet: a round warm glow, bold smooth crepuscular shafts, gold.
   1: {
-    name: 'Lobby Golden Silk', beams: [0.75, 2.2], core: [2.0, 0.036], wide: [0.5, 0.3], mie: [0.25, 0.76], far: [0.3, 1],
-    tintHigh: [1.0, 0.92, 0.76], tintLow: [1.0, 0.68, 0.36], warm: [0.4, 0.9], lift: [0.5, 0.7], length: 0.72, falloff: 0.3,
-    shade: [0.2, 0.45], cap: 1.5, cloudPower: 1.5, spread: 0.03,
+    name: 'Lobby Golden Silk', beams: [0.85, 2.4], core: [2.0, 0.036], wide: [0.5, 0.3], mie: [0.25, 0.76], far: [0.3, 1],
+    tintHigh: [1.0, 0.92, 0.76], tintLow: [1.0, 0.68, 0.36], warm: [0.4, 0.9], lift: [0.5, 0.7], length: 0.78, falloff: 0.42,
+    shade: [0.24, 0.58], cap: 1.5, cloudPower: 1.5, spread: 0.032,
   },
-  // Light in air by the book: a smooth forward lobe, long soft beams.
+  // Light in air by the book: a smooth forward lobe, long bold atmospheric shafts.
   2: {
-    name: 'Cinematic Atmospheric Mie', beams: [0.6, 2.2], core: [1.4, 0.034], wide: [0.35, 0.36], mie: [0.6, 0.82], far: [0.35, 1],
-    tintHigh: [1.0, 0.96, 0.88], tintLow: [1.0, 0.76, 0.5], warm: [0.25, 0.7], lift: [0.6, 0.8], length: 0.85, falloff: 0.2,
-    shade: [0.25, 0.5], cap: 1.3, cloudPower: 1.8, spread: 0.045,
+    name: 'Cinematic Atmospheric Mie', beams: [0.72, 2.4], core: [1.4, 0.034], wide: [0.35, 0.36], mie: [0.6, 0.82], far: [0.35, 1],
+    tintHigh: [1.0, 0.96, 0.88], tintLow: [1.0, 0.76, 0.5], warm: [0.25, 0.7], lift: [0.6, 0.8], length: 0.88, falloff: 0.36,
+    shade: [0.28, 0.62], cap: 1.3, cloudPower: 1.8, spread: 0.045,
   },
-  // Sunset drama: the longest beams, deep amber, the darkest shade between them.
+  // Sunset drama: the longest architectural shafts, deep amber, bold crepuscular contrast.
   3: {
-    name: 'Dramatic Golden-Hour Crepuscular', beams: [0.9, 3.6], core: [2.0, 0.04], wide: [0.6, 0.34], mie: [0.4, 0.8], far: [0.35, 1],
-    tintHigh: [1.0, 0.88, 0.68], tintLow: [1.0, 0.56, 0.22], warm: [0.5, 1.0], lift: [0.6, 1.1], length: 0.95, falloff: 0.12,
-    shade: [0.3, 0.6], cap: 1.8, cloudPower: 2.2, spread: 0.03,
+    name: 'Dramatic Golden-Hour Crepuscular', beams: [1.0, 3.6], core: [2.0, 0.04], wide: [0.6, 0.34], mie: [0.4, 0.8], far: [0.35, 1],
+    tintHigh: [1.0, 0.88, 0.68], tintLow: [1.0, 0.56, 0.22], warm: [0.5, 1.0], lift: [0.6, 1.1], length: 0.95, falloff: 0.28,
+    shade: [0.34, 0.72], cap: 1.8, cloudPower: 2.2, spread: 0.032,
   },
 }
 
@@ -213,8 +213,12 @@ export const SHADE_REACH = 0.95
  */
 export const SHADE_CORE_COS = Math.cos(1.5 * Math.PI / 180)
 export const SHADE_IN_COS = Math.cos(4 * Math.PI / 180)
-export const SHADE_OUT_COS = Math.cos(20 * Math.PI / 180)
+export const SHADE_OUT_COS = Math.cos(24 * Math.PI / 180)
 export const SHADE_GONE_COS = Math.cos(45 * Math.PI / 180)
+/** Rational contrast knee on occluded light fraction: 0 -> 0 (open sky untouched), 1 -> 1, lifts partial ridge/cloud shadows (#494). */
+export const SHADE_CONTRAST_KNEE = 0.45
+/** Strength gain before clamping to 1 so moderate-air worlds (Alpine, Desert) show bold shafts behind ridges (#494). */
+export const SHADE_STRENGTH_GAIN = 1.65
 /** The cascade never reaches the sun itself: the last sample would sit on the disc for every pixel. */
 export const LENGTH_MAX = 0.98
 
@@ -316,7 +320,9 @@ export function godRayShadeCpu(reference: number, occluded: number, share: numbe
   const near = godRayShadeWindow(cosAngle)
   if (near === 0) return 1
   const taken = Math.min(1, missing / Math.max(reference, 1e-4))
-  return 1 - frame.shade * Math.min(1, frame.strength) * taken * near * Math.min(1, share)
+  // Smooth rational lift: strictly 0 when unblocked (taken=0), 1 when fully blocked, bold contrast for partial ridges/clouds (#494).
+  const shaped = (taken * (1 + SHADE_CONTRAST_KNEE)) / (taken + SHADE_CONTRAST_KNEE)
+  return 1 - frame.shade * Math.min(1, frame.strength * SHADE_STRENGTH_GAIN) * shaped * near * Math.min(1, share)
 }
 /**
  * The cascade's blur on the CPU, for the tests: the decayed mean of `values` taken from the pixel (index 0)
@@ -417,8 +423,9 @@ fn godRayShadeF16(col: vec3<f32>, blurred: vec4<f32>, share: f32, cosVal: f32, l
   if (missing > 0.0001h && sh > 0.0005h && cv > ${SHADE_GONE_COS.toFixed(5)}h && cv < ${SHADE_CORE_COS.toFixed(5)}h) {
     let near = smoothstep(${SHADE_GONE_COS.toFixed(5)}h, ${SHADE_OUT_COS.toFixed(5)}h, cv) * (1.0h - smoothstep(${SHADE_IN_COS.toFixed(5)}h, ${SHADE_CORE_COS.toFixed(5)}h, cv));
     let taken = min(missing / max(b, 0.0001h), 1.0h);
-    let depth = f16(light.y) * min(f16(light.x), 1.0h);
-    return col * f32(1.0h - depth * taken * near * sh);
+    let shaped = (taken * ${(1 + SHADE_CONTRAST_KNEE).toFixed(4)}h) / (taken + ${SHADE_CONTRAST_KNEE.toFixed(4)}h);
+    let depth = f16(light.y) * min(f16(light.x) * ${SHADE_STRENGTH_GAIN.toFixed(4)}h, 1.0h);
+    return col * f32(1.0h - depth * shaped * near * sh);
   }
   return col;
 }
@@ -535,12 +542,14 @@ export function godRayShade(colour: N, blurred: N, share: N, cosAngle: N, g: God
     const out = vec3(colour).toVar()
     const missing = blurred.b.sub(blurred.r).toVar()
     If(missing.greaterThan(1e-5).and(share.greaterThan(0.0005)).and(cosVal.greaterThan(SHADE_GONE_COS)).and(cosVal.lessThan(SHADE_CORE_COS)), () => {
-      // None on the disc and the core, whole from 4 to 20 degrees, gone by 45 (godRayShadeWindow).
+      // None on the disc and the core, whole from 3.5 to 24 degrees, gone by 45 (godRayShadeWindow).
       const near = smoothstep(SHADE_GONE_COS, SHADE_OUT_COS, cosVal).mul(float(1).sub(smoothstep(SHADE_IN_COS, SHADE_CORE_COS, cosVal)))
-      const taken = missing.div(max(blurred.b, 1e-4)).min(1)
-      // How much darker: the look's shade (g.light.y), as far as there are beams to cast (strength, g.light.x).
-      const depth = g.light.y.mul(g.light.x.min(1))
-      out.mulAssign(float(1).sub(depth.mul(taken).mul(near).mul(share)))
+      const taken = missing.div(max(blurred.b, 1e-4)).min(1).toVar()
+      // Smooth rational contrast curve: strictly 0 when unblocked, bold smooth shaft contrast behind ridges & clouds (#494).
+      const shaped = taken.mul(1 + SHADE_CONTRAST_KNEE).div(taken.add(SHADE_CONTRAST_KNEE))
+      // How much darker: the look's shade (g.light.y), scaled by atmosphere shaft strength (g.light.x).
+      const depth = g.light.y.mul(g.light.x.mul(SHADE_STRENGTH_GAIN).min(1))
+      out.mulAssign(float(1).sub(depth.mul(shaped).mul(near).mul(share)))
     })
     return out
   })()
