@@ -1,6 +1,6 @@
 import { currentTint, glassShaderSelected, onPaintedTint, presentLiquid, respectReducedTransparency } from '../../ui/glassMaterial'
 import * as THREE from 'three/webgpu'
-import { Fn, float, max, renderOutput, rtt, uniform, uv, vec3, vec4 } from 'three/tsl'
+import { float, max, renderOutput, rtt, uniform, uv, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { registerCoveredComposite } from '../../core/coveredPipelines'
 import { composeGlass } from '../../liquid-glass/compose'
@@ -24,19 +24,6 @@ const glassIndex = defineParam({ id: 'glass.index', label: 'Refractive index', g
 const glassDispersion = defineParam({ id: 'glass.dispersion', label: 'Blue to red index difference', group: 'Clear lens', scope: c, default: 0.025, min: 0, max: 0.12, step: 0.001 })
 
 /** Loaded only by the two glass trials. All programs are built under covered entry. */
-const toneMapRgbCache = new Map<string, N>()
-function getToneMapRgb(toneMap: THREE.ToneMapping, outputColorSpace: string): N {
-  const key = `${toneMap}|${outputColorSpace}`
-  let fn = toneMapRgbCache.get(key)
-  if (!fn) {
-    // Module-cached typed helper emits one ACES/sRGB tone-map function shared across horizontal
-    // glass blur taps and glass composites, and preserves shader deduplication across warmStepDown.
-    fn = Fn(([raw]: [N]) => renderOutput(vec4(raw, 1), toneMap, outputColorSpace).rgb, { raw: 'vec3', return: 'vec3' })
-    toneMapRgbCache.set(key, fn)
-  }
-  return fn
-}
-
 export class GlassPost {
   covered = false
   private pausedDraw?: () => void
@@ -214,7 +201,7 @@ export class GlassPost {
     const finished: N = this.mode === 'target' ? rtt(out, null, null, { type: THREE.HalfFloatType, depthBuffer: false }) : null
     if (finished) disposables.push(finished)
     const original = finished ? finished.sample(uv()) : out
-    const toneMapRgb = getToneMapRgb(toneMap, renderer.outputColorSpace)
+    const toneMapRgb = (raw: N) => renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
     const sample = (at: N) => {
       if (finished) return finished.sample(at).rgb
       const display = (coord: N) => toneMapRgb(color.sample(coord).rgb)

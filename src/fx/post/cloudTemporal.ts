@@ -177,7 +177,7 @@ export class CloudTemporal extends Node {
       return clamp(dp.x.mul(cz).add(dp.z).negate().div(dp.y.mul(cz).add(dp.w)), 0, depthRange)
     }
     const p = uv().toVar()
-    const sampleDepthFn = Fn(([at]: [N]) => this.depth.sample(at).level(0).r, { at: 'vec2', return: 'float' })
+    const sampleDepthFn = (at: N) => this.depth.sample(at).level(0).r
     const centerRawD = sampleDepthFn(p).toVar()
     const centerLin = linearDepth(centerRawD).toVar()
     this.material.depthNode = centerLin.mul(invDepthRange)

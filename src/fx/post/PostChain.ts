@@ -1872,12 +1872,13 @@ export class PostChain {
       ensureView: () => void
       ensureRay: () => void
     }
-    const sampleDepthFn = Fn(([at]: [N]) => depth.sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
-    const viewInvDistFn = Fn(([at, d]: [N, N]) => {
-      const v = getViewPosition(at, d, u.projInv).toVar()
+    const sampleDepthFn = (at: N) => depth.sample(at).level(float(0)).r
+    // Pure typed helper (zero captured uniforms) safe across multiple NodeBuilder instances.
+    const viewInvDistFn = Fn(([at, d, projInv]: [N, N, N]) => {
+      const v = getViewPosition(at, d, projInv).toVar()
       const sq = dot(v, v).max(1e-10).toVar()
       return vec4(v, inverseSqrt(sq))
-    }, { at: 'vec2', d: 'float', return: 'vec4' })
+    }, { at: 'vec2', d: 'float', projInv: 'mat4', return: 'vec4' })
     const hdrStages: Array<(inHdr: N, ctx: HdrPixelCtx) => N> = []
     // Share one vertex-hoisted 4-neighbor UV varying when FXAA-lite or RCAS runs at full resolution.
     const vNbrUv: N = (aaMode === 2 || sharpenOn)
@@ -2738,7 +2739,7 @@ export class PostChain {
         if (!needsSharedView) return
         If(hasView.lessThan(0.5), () => {
           ensureDepth()
-          const vd = viewInvDistFn(p, d0).toVar()
+          const vd = viewInvDistFn(p, d0, u.projInv).toVar()
           view.assign(vd.xyz)
           invDist.assign(vd.w)
           dist.assign(dot(vd.xyz, vd.xyz).max(1e-10).mul(vd.w))
