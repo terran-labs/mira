@@ -14,7 +14,7 @@ export function buildFernGeometry(near: boolean): THREE.BufferGeometry {
   const positions: number[] = []
   const indices: number[] = []
   const fronds = near ? 8 : 5
-  const pairs = near ? 9 : 5
+  const pairs = near ? 11 : 5
   for (let f = 0; f < fronds; f++) {
     const angle = f * Math.PI * 2 / fronds
     const dx = Math.cos(angle), dz = Math.sin(angle)
@@ -35,6 +35,19 @@ export function buildFernGeometry(near: boolean): THREE.BufferGeometry {
       const width = 0.52 * Math.sin(Math.PI * (0.12 + t * 0.87))
       for (const side of [-1, 1]) {
         const j = positions.length / 3
+        if (near) {
+          // A raised midrib and two rounded edges give the pinna a curved blade in close views.
+          point(t, side * width * 0.43, 0.11, 0.085)
+          point(t, 0, 0, 0)
+          point(t, side * width * 0.33, -0.04, 0.045)
+          point(t, side * width * 0.67, 0.02, 0.04)
+          point(t, side * width * 0.92, 0.11, 0.024)
+          point(t, side * width, 0.20 * (1 - t), 0.016)
+          point(t, side * width * 0.72, 0.22, 0.026)
+          point(t, side * width * 0.38, 0.19, 0.033)
+          for (let k = 1; k <= 7; k++) indices.push(j, j + k, j + (k === 7 ? 1 : k + 1))
+          continue
+        }
         point(t, 0, -0.05, 0)
         point(t, side * width * 0.45, 0.025, 0.07)
         point(t, side * width, 0.24 * (1 - t), 0.025)
