@@ -33,7 +33,7 @@ import {
 } from './params'
 import { LooseCord, type LooseKind } from './release'
 import {
-  cordGlow, cordPull, cordSag, createZorbMaglevState, predict, reducedMass, stepZorbMaglev, zorbShellPoint,
+  cordGlow, cordPull, cordSag, createZorbMaglevState, predict, reducedMass, reelSpeedAt, shortCordTuning, stepZorbMaglev, zorbShellPoint,
   type CordTuning, type ZorbMaglevState, type ZorbMaglevTuning,
 } from './rope'
 import { drapeCord, type CordSurface } from './drape'
@@ -427,6 +427,7 @@ export class Bungee implements System {
   private sinPiN = 0
   private sinPiTable = new Float32Array(0)
 
+  private readonly shortScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
   private tuning(): CordTuning {
     this.tuningScratch.omega = bungeeStiffness.value
     this.tuningScratch.zeta = bungeeDamping.value
@@ -756,7 +757,8 @@ export class Bungee implements System {
     // against a stuck load waits instead of storing an ever larger spring.
     const deepest = Math.max(bungeeMinLength.value, length - (t.maxAccel / (t.omega * t.omega)) * 1.1)
     let rest = c.rest
-    if (fire || (inHand && this.reel < 0)) rest = Math.max(deepest, rest - bungeeReelSpeed.value * dt)
+    // The winch slows over the last few metres of a short cord (issue 530), so it brings a vehicle up to its anchor gently.
+    if (fire || (inHand && this.reel < 0)) rest = Math.max(deepest, rest - reelSpeedAt(rest, bungeeReelSpeed.value, bungeeMinLength.value) * dt)
     if (inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
     if (this.wheel) {
       rest = this.wheel > 0 ? rest + this.wheel * WHEEL_STEP : Math.max(deepest, rest + this.wheel * WHEEL_STEP)
@@ -992,7 +994,8 @@ export class Bungee implements System {
     dir.multiplyScalar(1 / length)
     const rate = dir.x * (e.vb.x - e.va.x) + dir.y * (e.vb.y - e.va.y) + dir.z * (e.vb.z - e.va.z)
     const mu = reducedMass(e.ma, e.mb)
-    const f = cordPull(length, c.rest, rate, mu, this.tuning())
+    // A short cord (issue 530) is damped past critical and pulls more gently: no bounce against the anchor.
+    const f = cordPull(length, c.rest, rate, mu, shortCordTuning(c.rest, this.tuning(), this.shortScratch))
     c.pull = f
     c.mass = mu
     // Drawing only: the beads run the way the lighter end is dragged, toward the heavier

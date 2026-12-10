@@ -873,7 +873,7 @@ export class ZorbBall {
     if (this.hopCooldown > 0) this.hopCooldown = Math.max(0, this.hopCooldown - dt)
     if (!this.collider) { this.armed = false; this.hopPending = false; return }
     if (!this.on && this.armed && owner) {
-      // Space inside the ball closes it and opens the wings (Input.pressSpecial): keep them.
+      // A close that asked to keep the vehicle's Space mode on keeps it (nothing asks today: Space in the ball hops, issue 527).
       if (KEEP_SPECIAL_ON_EXIT.has(owner)) KEEP_SPECIAL_ON_EXIT.delete(owner)
       else { owner.special = false; input.special = false }
     }

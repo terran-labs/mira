@@ -549,7 +549,19 @@ export class TouchControls {
       if (isOmega) btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
       else btn.removeAttribute('aria-label')
     }
+    this.labelSpecial()
+  }
+  /** The Space button's label: the vehicle's own mode, or HOP for every vehicle inside the Zorb (issue 527). */
+  private labelSpecial(): void {
+    const kind = this.kind, isOmega = kind === 'omega'
     const special = this.specialButton
+    if (special && this.input.state.zorb) {
+      const label = special.querySelector('.glass-press-label') ?? special
+      label.textContent = 'HOP'
+      special.setAttribute('aria-label', 'Zorb pulse and hop')
+      special.hidden = false
+      return
+    }
     if (special) {
       // The Liquid Glass press gathers a button's text into one label (src/fx/post/GlassPress.ts): write into it when it is there.
       const subMode = this.hoverSubActive || this.hoverCanDive
@@ -607,7 +619,7 @@ export class TouchControls {
       this.lastCord = cord
       for (let i = 0; i < this.cordButtons.length; i++) this.cordButtons[i].hidden = !cord
     }
-    // Inside the Zorb the wings are stowed, so the button shows them off; pressing it closes the ball and opens them.
+    // Inside the Zorb the vehicle's Space mode is stowed, so the button shows it off; it is the ball's HOP (issue 527).
     const state = this.input.state
     const specialOn = (this.kind === 'hovercraft' ? this.hoverSubActive : state.special) && !state.zorb
     if (specialOn !== this.lastSpecialPressed) {
@@ -618,6 +630,7 @@ export class TouchControls {
     if (zorbOn !== this.lastZorbPressed) {
       this.lastZorbPressed = zorbOn
       pressed(this.zorbButton, zorbOn)
+      this.labelSpecial()
     }
   }
   private flipReady = false
