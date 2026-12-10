@@ -14,7 +14,7 @@
  *  - The sky and the cloud shells are drawn in the picture's own space, where the sun's
  *    direction is the same everywhere: they need only `drawnSunHeight` and `placeLight`.
  */
-import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
+import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
   Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec3, vec4,
@@ -323,6 +323,25 @@ const litWorld = (builder: NodeBuilder): N => ((builder.context as { positionWor
 export class TerminatorSunLight extends DirectionalLight {}
 class TerminatorSunLightNode extends DirectionalLightNode {
   static get type() { return 'TerminatorSunLightNode' }
+  private readonly viewDirVal = new Vector3(0, 1, 0)
+  private readonly tmpTarget = new Vector3()
+  private readonly viewDirNode: N
+  constructor(light: DirectionalLight | null = null) {
+    super(light as never)
+    // Pre-compute view-space unit light direction once per render pass on CPU instead of
+    // running a per-pixel mat4*vec4 + vec3 subtract + normalize() in every lit fragment shader.
+    this.viewDirNode = (uniform(this.viewDirVal) as N).setGroup(renderGroup).onRenderUpdate((frame: { camera?: { matrixWorldInverse?: Matrix4 } }) => {
+      const l = (this as unknown as { light: DirectionalLight | null }).light
+      if (!l) return this.viewDirVal
+      this.viewDirVal.setFromMatrixPosition(l.matrixWorld)
+      this.tmpTarget.setFromMatrixPosition(l.target.matrixWorld)
+      this.viewDirVal.sub(this.tmpTarget)
+      const inv = frame?.camera?.matrixWorldInverse
+      if (inv) this.viewDirVal.transformDirection(inv)
+      else if (this.viewDirVal.lengthSq() > 1e-12) this.viewDirVal.normalize()
+      return this.viewDirVal
+    })
+  }
   override setupDirect(builder?: NodeBuilder) {
     const base = (DirectionalLightNode.prototype.setupDirect as unknown as (this: unknown) => unknown).call(this) as { lightDirection: N; lightColor: N }
     const self = this as unknown as { colorNode: N; baseColorNode: N | null; shadowColorNode: N | null; shadowNode: N | null }
@@ -330,11 +349,13 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
     // A caller with its own shadow lookup (context.getShadow returning another node) keeps three's light as it stands.
-    if (!builder || (shadowed && (self.colorNode !== self.shadowColorNode || self.shadowNode === null))) return base
+    if (!builder || (shadowed && (self.colorNode !== self.shadowColorNode || self.shadowNode === null))) {
+      return { lightDirection: this.viewDirNode, lightColor: base.lightColor }
+    }
     const world = litWorld(builder)
     const { frame: termFrame, terms } = getSharedTerminator(builder, world)
     const direction = Fn(() => {
-      const out = vec3(base.lightDirection).toVar()
+      const out = vec3(this.viewDirNode).toVar()
       If(terminatorOn, () => {
         // Round the camera the colour is the camera's own light (lightAt mixes it in by `near`), so the
         // direction is the camera's too. Choosing sun or night by this place's softened height there set
@@ -403,6 +424,20 @@ class TerminatorSunLightNode extends DirectionalLightNode {
 export class TerminatorSkyLight extends HemisphereLight {}
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
+  private readonly dirVal = new Vector3(0, 1, 0)
+  constructor(light: HemisphereLight | null = null) {
+    super(light as never)
+    // Pre-normalize the hemisphere up axis once per render pass on CPU instead of calling
+    // normalize(lightPosition) on every lit pixel across all lit fragment shaders.
+    ;(this as unknown as { lightDirectionNode: N }).lightDirectionNode = (uniform(this.dirVal) as N).setGroup(renderGroup).onRenderUpdate(() => {
+      const l = (this as unknown as { light: HemisphereLight | null }).light
+      if (!l) return this.dirVal
+      this.dirVal.setFromMatrixPosition(l.matrixWorld)
+      if (this.dirVal.lengthSq() > 1e-12) this.dirVal.normalize()
+      else this.dirVal.set(0, 1, 0)
+      return this.dirVal
+    })
+  }
   override setup(builder: NodeBuilder) {
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
     const occlusion = (builder.context as { ambientOcclusion?: N }).ambientOcclusion
