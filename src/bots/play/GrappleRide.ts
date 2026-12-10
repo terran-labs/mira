@@ -181,6 +181,8 @@ export class GrappleRideDirector {
       goal.altitude = 38
       goal.special = true
       goal.keepWings = true
+      // The rider hangs off this jet on their cord: keep the clearance and pace of a tow (issue 525).
+      goal.tow = true
     } else {
       // High-speed carving skim, nudging inward from cliffs or finite-world edges.
       const wave = Math.sin(ride.elapsed * 1.1)
@@ -203,6 +205,7 @@ export class GrappleRideDirector {
       goal.altitude = undefined
       goal.special = false
       goal.keepWings = false
+      goal.tow = false
     }
 
     ride.pilot.drive(goal, input, dt)
