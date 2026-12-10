@@ -1756,7 +1756,10 @@ export class AlienSkyMesh extends Mesh {
             // On Mars (sky.marsRealism, marsSky.ts) the band is the same dust the march already draws: inside a low
             // sun's forward glow it steps aside, so the dust's blue glow shows instead of a warm wash over it.
             const glowClear = this.marsGlowClear as N
-            const clearHere = float(1.0).sub(glowClear.x.mul(smoothstep(glowClear.y, glowClear.z, cosTheta)))
+            const clearHere = float(1.0).toVar() as N
+            If(glowClear.x.greaterThan(0.001), () => {
+              clearHere.assign(float(1.0).sub(glowClear.x.mul(smoothstep(glowClear.y, glowClear.z, cosTheta))))
+            })
             texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir).mul(clearHere)))
           })
         })
