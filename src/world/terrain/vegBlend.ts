@@ -290,8 +290,8 @@ export class PuddleField {
   private rowWrites = false
   /** A pass ended since the last `upload` (the squares to write are found then). */
   private unsent = false
-  private readonly dirty = new Uint8Array(PUDDLE_TILES)
-  private readonly scratch: Uint8Array<ArrayBuffer> = new Uint8Array(PUDDLE_N * PUDDLE_TILE)
+  private readonly dirty = new Uint8Array(PUDDLE_TILES * PUDDLE_TILES)
+  private readonly scratch: Uint8Array<ArrayBuffer> = new Uint8Array(PUDDLE_N * PUDDLE_N)
   private readonly data32 = new Uint32Array(this.data.buffer)
   private readonly sent32 = new Uint32Array(this.sent.buffer)
   private readonly scratch32 = new Uint32Array(this.scratch.buffer)
@@ -362,33 +362,53 @@ export class PuddleField {
   }
 
   /**
-   * Hand each run of changed squares in a row of squares to `write` (first square across, square
-   * row, squares across) with the texels packed tightly in `packed` (row after row, `across *
-   * PUDDLE_TILE` bytes each), and count them as sent. Squares that equal what was sent are skipped.
+   * Hand each maximal 2D rectangle of changed squares to `write` (first square across, first
+   * square down, squares across, squares down) with the texels packed tightly in `packed`
+   * (`across * PUDDLE_TILE` bytes per row), and mark them as sent. Unchanged squares are skipped.
    */
-  takeChangedSquares(write: (tileX: number, tileY: number, across: number, packed: Uint8Array<ArrayBuffer>) => void): void {
+  takeChangedSquares(write: (tileX: number, tileY: number, across: number, down: number, packed: Uint8Array<ArrayBuffer>) => void): void {
     // Compared and copied four texels at a time: a square's row is eight words.
     const data = this.data32, sent = this.sent32, packed32 = this.scratch32, dirty = this.dirty
     const T = PUDDLE_TILE, W = PUDDLE_TILE >> 2, ROW = PUDDLE_N >> 2
+    dirty.fill(0)
+    let any = false
     for (let ty = 0; ty < PUDDLE_TILES; ty++) {
       const top = ty * T * ROW
-      dirty.fill(0)
-      let any = false
+      const rowBase = ty * PUDDLE_TILES
       for (let tx = 0; tx < PUDDLE_TILES; tx++) {
         scan: for (let y = 0, row = top + tx * W; y < T; y++, row += ROW) {
-          for (let k = row, end = row + W; k < end; k++) if (data[k] !== sent[k]) { dirty[tx] = 1; any = true; break scan }
+          for (let k = row, end = row + W; k < end; k++) if (data[k] !== sent[k]) { dirty[rowBase + tx] = 1; any = true; break scan }
         }
       }
-      if (!any) continue
+    }
+    if (!any) return
+    for (let ty = 0; ty < PUDDLE_TILES; ty++) {
+      const rowBase = ty * PUDDLE_TILES
       for (let tx = 0; tx < PUDDLE_TILES;) {
-        if (!dirty[tx]) { tx++; continue }
+        if (!dirty[rowBase + tx]) { tx++; continue }
         let across = 1
-        while (tx + across < PUDDLE_TILES && dirty[tx + across]) across++
+        while (tx + across < PUDDLE_TILES && dirty[rowBase + tx + across]) across++
+        let down = 1
+        while (ty + down < PUDDLE_TILES) {
+          const nextBase = (ty + down) * PUDDLE_TILES
+          let allDirty = true
+          for (let dx = 0; dx < across; dx++) {
+            if (!dirty[nextBase + tx + dx]) { allDirty = false; break }
+          }
+          if (!allDirty) break
+          down++
+        }
+        for (let dy = 0; dy < down; dy++) {
+          const b = (ty + dy) * PUDDLE_TILES
+          for (let dx = 0; dx < across; dx++) dirty[b + tx + dx] = 0
+        }
         const words = across * W
-        for (let y = 0, from = top + tx * W, to = 0; y < T; y++, from += ROW) {
+        const height = down * T
+        const top = ty * T * ROW
+        for (let y = 0, from = top + tx * W, to = 0; y < height; y++, from += ROW) {
           for (let k = 0; k < words; k++, to++) { const v = data[from + k]; packed32[to] = v; sent[from + k] = v }
         }
-        write(tx, ty, across, this.scratch.subarray(0, words * 4 * T))
+        write(tx, ty, across, down, this.scratch.subarray(0, words * 4 * height))
         tx += across
       }
     }
@@ -414,10 +434,11 @@ export class PuddleField {
     this.unsent = false
     const queue = backend.device.queue, dest = this.dest, layout = this.layout, size = this.size
     dest.texture = gpu
-    this.takeChangedSquares((tx, ty, across, packed) => {
+    this.takeChangedSquares((tx, ty, across, down, packed) => {
       dest.origin.x = tx * PUDDLE_TILE; dest.origin.y = ty * PUDDLE_TILE
       layout.bytesPerRow = across * PUDDLE_TILE
       size.width = across * PUDDLE_TILE
+      size.height = down * PUDDLE_TILE
       queue.writeTexture(dest, packed, layout, size)
     })
   }

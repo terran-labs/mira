@@ -2320,7 +2320,11 @@ export class GroundCover implements System {
   private coverGpuFull = true
   private coverSubWrites = false
   private coverLastGpuTex: unknown = null
-  private readonly coverStripScratch = new Uint8Array(SHADE_N * COVER_TILE)
+  private readonly coverStripScratch = new Uint8Array(SHADE_N * SHADE_N)
+  private readonly coverRectX = new Uint8Array(COVER_TILES * COVER_TILES)
+  private readonly coverRectY = new Uint8Array(COVER_TILES * COVER_TILES)
+  private readonly coverRectW = new Uint8Array(COVER_TILES * COVER_TILES)
+  private readonly coverRectH = new Uint8Array(COVER_TILES * COVER_TILES)
   private readonly coverDest = { texture: null as unknown, mipLevel: 0, origin: { x: 0, y: 0, z: 0 } }
   private readonly coverLayout = { offset: 0, bytesPerRow: SHADE_N, rowsPerImage: SHADE_N }
   private readonly coverSize = { width: SHADE_N, height: SHADE_N, depthOrArrayLayers: 1 }
@@ -2601,47 +2605,111 @@ export class GroundCover implements System {
     }
     const gpuDirty = this.coverGpuDirtyTiles
     const scratch = this.coverStripScratch
-    for (let level = 0; level <= 3 && level < mips.length; level++) {
+    // Coalesce adjacent dirty 16x16 tiles into maximal 2D rectangles (horizontal + vertical runs)
+    // so vertical scrolling strips upload in one writeTexture call per mip instead of 11.
+    const rX = this.coverRectX, rY = this.coverRectY, rW = this.coverRectW, rH = this.coverRectH
+    let rectCount = 0
+    let minTx = COVER_TILES, maxTx = -1, minTy = COVER_TILES, maxTy = -1
+    for (let ty = 0; ty < COVER_TILES; ty++) {
+      const rowBase = ty * COVER_TILES
+      let tx = 0
+      while (tx < COVER_TILES) {
+        if (!gpuDirty[rowBase + tx]) { tx++; continue }
+        const startTx = tx
+        while (tx < COVER_TILES && gpuDirty[rowBase + tx]) tx++
+        let endTy = ty + 1
+        while (endTy < COVER_TILES) {
+          const nextBase = endTy * COVER_TILES
+          let allDirty = true
+          for (let x = startTx; x < tx; x++) {
+            if (!gpuDirty[nextBase + x]) { allDirty = false; break }
+          }
+          if (!allDirty) break
+          endTy++
+        }
+        for (let y = ty; y < endTy; y++) {
+          const b = y * COVER_TILES
+          for (let x = startTx; x < tx; x++) gpuDirty[b + x] = 0
+        }
+        rX[rectCount] = startTx
+        rY[rectCount] = ty
+        rW[rectCount] = tx - startTx
+        rH[rectCount] = endTy - ty
+        rectCount++
+        if (startTx < minTx) minTx = startTx
+        if (tx - 1 > maxTx) maxTx = tx - 1
+        if (ty < minTy) minTy = ty
+        if (endTy - 1 > maxTy) maxTy = endTy - 1
+      }
+    }
+    this.coverGpuDirtyCount = 0
+    if (rectCount === 0) return
+
+    for (let level = 0; level <= 1 && level < mips.length; level++) {
       const mip = mips[level]
       const data = mip.data, mw = mip.width
       const tw = COVER_TILE >> level
       dest.mipLevel = level
-      layout.rowsPerImage = tw
-      size.height = tw
-      for (let ty = 0; ty < COVER_TILES; ty++) {
-        const rowBase = ty * COVER_TILES
-        const y0 = ty * tw
-        let tx = 0
-        while (tx < COVER_TILES) {
-          if (!gpuDirty[rowBase + tx]) { tx++; continue }
-          const startTx = tx
-          while (tx < COVER_TILES && gpuDirty[rowBase + tx]) tx++
-          const spanTiles = tx - startTx
-          const spanW = spanTiles * tw
-          dest.origin.x = startTx * tw
-          dest.origin.y = y0
-          size.width = spanW
-          if (spanTiles === COVER_TILES) {
-            layout.offset = y0 * mw
-            layout.bytesPerRow = mw
-            queue.writeTexture(dest, data, layout, size)
-          } else {
-            const x0 = startTx * tw
-            for (let r = 0; r < tw; r++) {
-              const srcOff = (y0 + r) * mw + x0
-              scratch.set(data.subarray(srcOff, srcOff + spanW), r * spanW)
-            }
-            layout.offset = 0
-            layout.bytesPerRow = spanW
-            queue.writeTexture(dest, scratch.subarray(0, spanW * tw), layout, size)
+      for (let i = 0; i < rectCount; i++) {
+        const startTx = rX[i], startTy = rY[i], spanTiles = rW[i], spanRows = rH[i]
+        const spanW = spanTiles * tw
+        const spanH = spanRows * tw
+        const y0 = startTy * tw
+        dest.origin.x = startTx * tw
+        dest.origin.y = y0
+        layout.rowsPerImage = spanH
+        size.width = spanW
+        size.height = spanH
+        if (spanTiles === COVER_TILES) {
+          layout.offset = y0 * mw
+          layout.bytesPerRow = mw
+          queue.writeTexture(dest, data, layout, size)
+        } else {
+          const x0 = startTx * tw
+          for (let r = 0; r < spanH; r++) {
+            const srcOff = (y0 + r) * mw + x0
+            scratch.set(data.subarray(srcOff, srcOff + spanW), r * spanW)
           }
+          layout.offset = 0
+          layout.bytesPerRow = spanW
+          queue.writeTexture(dest, scratch.subarray(0, spanW * spanH), layout, size)
         }
       }
     }
+    // Mip 2 (44x44): upload one single bounding rect covering all dirty tiles (<= 1.9 KB).
+    if (2 < mips.length) {
+      const mip = mips[2]
+      const data = mip.data, mw = mip.width
+      const tw = COVER_TILE >> 2
+      const spanTiles = maxTx - minTx + 1
+      const spanW = spanTiles * tw
+      const spanH = (maxTy - minTy + 1) * tw
+      const x0 = minTx * tw, y0 = minTy * tw
+      dest.mipLevel = 2
+      dest.origin.x = x0
+      dest.origin.y = y0
+      layout.rowsPerImage = spanH
+      size.width = spanW
+      size.height = spanH
+      if (spanTiles === COVER_TILES) {
+        layout.offset = y0 * mw
+        layout.bytesPerRow = mw
+        queue.writeTexture(dest, data, layout, size)
+      } else {
+        for (let r = 0; r < spanH; r++) {
+          const srcOff = (y0 + r) * mw + x0
+          scratch.set(data.subarray(srcOff, srcOff + spanW), r * spanW)
+        }
+        layout.offset = 0
+        layout.bytesPerRow = spanW
+        queue.writeTexture(dest, scratch.subarray(0, spanW * spanH), layout, size)
+      }
+    }
+    // Mips 3..7 (22x22 down to 1x1 = 635 bytes total): 1 whole-mip write each instead of tiny 2x2 tiles.
     dest.origin.x = 0
     dest.origin.y = 0
     layout.offset = 0
-    for (let level = 4; level < mips.length; level++) {
+    for (let level = 3; level < mips.length; level++) {
       const mip = mips[level]
       dest.mipLevel = level
       layout.bytesPerRow = mip.width
@@ -2650,8 +2718,6 @@ export class GroundCover implements System {
       size.height = mip.height
       queue.writeTexture(dest, mip.data, layout, size)
     }
-    gpuDirty.fill(0)
-    this.coverGpuDirtyCount = 0
   }
 
   private clearCover(): void {
