@@ -27,7 +27,7 @@ import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { ThrottleLatch } from '../../src/core/ThrottleLatch'
 import { BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, FENDER_MARGIN, LEVIATHAN_SHAPE, cyberArches } from '../../src/vehicles/cyber/shape'
 import { RAPIER } from '../../src/core/physics'
-import { coverFrame, pageSize } from '../../src/vehicles/cyber/solarTonneau'
+import { PAGE_FRONT, coverFrame, pageSize, solarPhases } from '../../src/vehicles/cyber/solarTonneau'
 import { createVehicleSwapper } from '../../src/vehicles/swap'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { axlePair } from '../../src/vehicles/MiraBuggy'
@@ -633,11 +633,15 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
     const { v, input, skin, run } = await skinned()
     run(60)
     expect(skin.solar.fold).toBe(0)
-    run(60 * 8)
+    expect(skin.solar.coverOpen).toBe(0)
+    run(60 * 10)
     expect(skin.solar.fold).toBe(1)
     input.state.y = 1
-    run(60 * 3)
+    run(60 * 4)
+    // Stowed and shut: the pages back in the vault, the cover rolled closed over them.
     expect(skin.solar.fold).toBe(0)
+    expect(skin.solar.coverOpen).toBe(0)
+    expect(skin.solar.arrayShown).toBe(false)
     expect(v.parkedTime).toBe(0)
   })
 
@@ -648,7 +652,7 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
     params.set('cyber.solarArray', 1)
     const { h, skin, run } = await skinned()
     h.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z))
-    run(60 * 8)
+    run(60 * 10)
     expect(skin.solar.fold).toBe(0)
   })
 
@@ -665,24 +669,67 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
     levi.dispose()
   })
 
-  it('folded lies flush on the deck; deployed is a 3 x 3 grid clear of the deck and the roof plane', () => {
+  /** The Leviathan's array, its deck plane in the body frame, and its parts at a fold value. */
+  function array() {
     params.set('cyber.solarArray', 1)
     const skin = new CyberSkin(LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan)
     const c = coverFrame(true), ground = LEVIATHAN_SHAPE.ground
-    const { w, l } = pageSize(c)
     // The deck plane, carried on forward as the roof up to its peak and back past the tailgate.
     const deck = (z: number) => c.y0 - ground + (c.y1 - c.y0) / (c.z1 - c.z0) * (z - c.z0)
-    const pages = (t: number) => skin.solar.exportPages(t).filter(p => p.cells)
-    // Folded: nothing more than one sheet above the deck, and nothing outside the cover.
-    for (const p of pages(0)) for (let i = 0; i < p.positions.length; i += 3) {
-      const [x, y, z] = [p.positions[i], p.positions[i + 1], p.positions[i + 2]]
-      expect(y - deck(z)).toBeLessThan(0.012)
-      expect(Math.abs(x)).toBeLessThanOrEqual(w / 2 + 1e-3)
-      expect(z).toBeGreaterThan(c.z0 - 1e-3)
-      expect(z).toBeLessThan(c.z1 + 1e-3)
+    const half = (z: number) => c.half0 + (c.half1 - c.half0) * Math.max(0, Math.min(1, (z - c.z0) / (c.z1 - c.z0)))
+    const parts = (t: number, part?: string) => skin.solar.exportParts(t).filter(p => !part || p.part === part)
+    const points = function* (list: ReturnType<typeof parts>) {
+      for (const p of list) for (let i = 0; i < p.positions.length; i += 3) yield [p.positions[i], p.positions[i + 1], p.positions[i + 2]] as const
     }
-    // Deployed: nine pages, their centres a 3 x 3 grid a page apart, every point over the deck plane.
-    const centres = pages(1).map(p => {
+    return { skin, c, deck, half, parts, points }
+  }
+
+  it('driving: the ribbed cover is closed over the whole vault and nothing under it is drawn', () => {
+    const { skin, c, parts, points } = array()
+    expect(skin.solar.coverOpen).toBe(0)
+    skin.solar.pose(0)
+    expect(skin.solar.arrayShown).toBe(false)
+    const drawn = parts(0)
+    expect(drawn.every(p => p.part === 'cover')).toBe(true)
+    // The slats and the housing lip reach from the cover's front edge to the tailgate.
+    let zMin = Infinity, zMax = -Infinity
+    for (const [, , z] of points(drawn)) { zMin = Math.min(zMin, z); zMax = Math.max(zMax, z) }
+    expect(zMin).toBeLessThan(c.z0 + 0.03)
+    expect(zMax).toBeGreaterThan(c.z1 - 0.03)
+    skin.dispose()
+  })
+
+  it('parked: the cover rolls up, then the stack lifts out on its struts, then 1 -> 3, then 3 -> 9, in that order', () => {
+    // Each phase finishes before the next begins (the two book pages overlap by design, the right
+    // starting once the left is past upright).
+    let last = { roll: 0, lift: 0, left: 0, right: 0, aft: 0, fore: 0 }
+    for (let t = 0; t <= 1.0001; t += 0.01) {
+      const ph = solarPhases(t)
+      if (ph.lift > 0) expect(ph.roll).toBe(1)
+      if (ph.left > 0) expect(ph.lift).toBe(1)
+      if (ph.right > 0) expect(ph.left).toBeGreaterThan(0.5)
+      if (ph.aft > 0) expect(ph.right).toBe(1)
+      if (ph.fore > 0) expect(ph.aft).toBeGreaterThan(0.5)
+      for (const k of Object.keys(ph) as (keyof typeof ph)[]) expect(ph[k]).toBeGreaterThanOrEqual(last[k])
+      last = ph
+    }
+    expect(Object.values(solarPhases(1)).every(v => v === 1)).toBe(true)
+
+    const { skin, c, deck, half, parts, points } = array()
+    const { w, l } = pageSize(c)
+    // Cover rolled away, stack not yet lifted: no slat left on the deck, every page down in the vault.
+    const rolled = parts(0.18)
+    expect(rolled.filter(p => p.part === 'cover')).toHaveLength(1)
+    for (const [x, y, z] of points(rolled.filter(p => p.part === 'cells'))) {
+      expect(y - deck(z)).toBeLessThan(-0.1)
+      expect(Math.abs(x)).toBeLessThanOrEqual(half(z) + 1e-3)
+    }
+    // Lifted, before the first page opens: the whole stack clear of the rails on its struts.
+    const lifted = parts(0.36)
+    expect(lifted.some(p => p.part === 'strut')).toBe(true)
+    for (const [, y, z] of points(lifted.filter(p => p.part === 'frame'))) expect(y - deck(z)).toBeGreaterThan(0.2)
+    // Deployed: nine pages, a 3 x 3 grid a page apart, every point over the deck plane (so over the roof's peak).
+    const centres = parts(1, 'cells').map(p => {
       let x = 0, z = 0
       for (let i = 0; i < p.positions.length; i += 3) {
         x += p.positions[i]; z += p.positions[i + 2]
@@ -692,7 +739,8 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
       return [x / n, z / n]
     })
     expect(centres).toHaveLength(9)
-    const xs = [...new Set(centres.map(([x]) => Math.round(x / w)))].sort(), zs = [...new Set(centres.map(([, z]) => Math.round((z - c.z0) / l * 0.999 - 0.5)))].sort()
+    const mid = c.z0 + 0.03 + PAGE_FRONT + l / 2
+    const xs = [...new Set(centres.map(([x]) => Math.round(x / w)))].sort(), zs = [...new Set(centres.map(([, z]) => Math.round((z - mid) / l)))].sort()
     expect(xs).toEqual([-1, 0, 1])
     expect(zs).toEqual([-1, 0, 1])
     skin.dispose()

@@ -40,6 +40,9 @@ LOOK = {
 }
 SOLAR_CELL = mat('SolarCell', (0.006, 0.012, 0.035), 0.18, 0.3)
 SOLAR_FRAME = mat('SolarFrame', (0.78, 0.80, 0.83), 0.22, 1.0)
+# The roll-up cover (ribbed by its slats), the vault's liner and the struts' polished steel.
+PART = {'cells': SOLAR_CELL, 'frame': SOLAR_FRAME, 'cover': mat('Cover', (0.075, 0.078, 0.082), 0.5, 0.2),
+        'vault': mat('Vault', (0.02, 0.02, 0.022), 0.85, 0.0), 'strut': mat('Strut', (0.85, 0.87, 0.9), 0.12, 1.0)}
 LINK = {'cyber-arms': mat('LinkArm', (0.05, 0.05, 0.055), 0.34, 0.8), 'cyber-shocks': mat('LinkShock', (0.55, 0.57, 0.6), 0.26, 0.9),
         'cyber-springs': mat('LinkSpring', (0.55, 0.05, 0.05), 0.35, 0.3), 'cyber-shafts': mat('LinkShaft', (0.05, 0.05, 0.055), 0.34, 0.8)}
 
@@ -65,6 +68,15 @@ for o in body:
     while p is not None and not p.name.startswith('LOD'): p = p.parent
     if (p is not None and p.name in ('LOD1', 'LOD2')) or o.name.startswith('LOD1') or o.name.startswith('LOD2'): o.hide_render = True
 restyle(body)
+# The game hides the GLB's own vault cover while the array is built (CyberSkin.glbTonneau): so does the preview.
+import bmesh
+for o in body:
+    if o.type != 'MESH' or o.hide_render: continue
+    idx = [i for i, slot in enumerate(o.material_slots) if slot.material and slot.material.name.startswith('CyberTonneau')]
+    if not idx: continue
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index in idx], context='FACES')
+    bm.to_mesh(o.data); bm.free()
 
 # Wheels at the hubs, as cyber_build.py's preview mounts them.
 kind = {'standard': 'aero', 'baja': 'baja'}.get(CONFIG, 'aero')
@@ -123,12 +135,12 @@ frames = []
 if SHOT == 'wheel':
     look((-2.6, 3.1, 0.55), (-0.85, 1.85, 0.45), 30)
     render(OUT); print('PREVIEW', OUT); sys.exit(0)
-# The sequence: flush and driving from high behind; the 1 x 3 row opening; the 3 x 3 blooming; the full canopy from
-# high ahead, over the cab. A low, raking key so the cells' sheen and the bright busbar lines read.
-VIEWS = [((7.2, -9.6, 6.4), (0, -1.6, 1.4), 32), ((8.6, -10.2, 7.6), (0, -1.6, 1.5), 28),
-         ((10.4, -13.2, 9.0), (0, -2.4, 1.4), 27), ((-8.2, 7.4, 6.6), (0, -1.9, 1.5), 24)]
+# The sequence: the cover half rolled, the stack in the vault; the stack lifted on its struts; the 1 x 3 row opening;
+# the full 3 x 3 canopy from high ahead, over the cab. A low, raking key so the cells' sheen and the bright busbar lines read.
+VIEWS = [((5.2, -8.6, 6.2), (0, -2.6, 1.3), 34), ((6.4, -9.4, 5.4), (0, -2.6, 1.6), 32),
+         ((8.6, -10.2, 7.6), (0, -1.8, 1.6), 28), ((-8.2, 7.4, 6.6), (0, -1.9, 1.5), 24)]
 for i, t in enumerate(STAGES):
-    made = import_obj(os.path.join(OBJS, f'solar-{t}.obj'), lambda n: SOLAR_CELL if n.startswith('cells') else SOLAR_FRAME)
+    made = import_obj(os.path.join(OBJS, f'solar-{t}.obj'), lambda n: PART.get(n.split('.')[0], SOLAR_FRAME))
     look(*VIEWS[min(i, len(VIEWS) - 1)])
     path = OUT.replace('.png', f'-{i}.png'); render(path); frames.append(path)
     for o in made: bpy.data.objects.remove(o, do_unlink=True)

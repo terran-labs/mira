@@ -308,7 +308,7 @@ export class CyberSkin implements BuggySkin {
   private hasBodyColor = false
   private readonly unlistenWrap = params.onChange(id => {
     if (id === cyberWrapTint.def.id && this.hasBodyColor) this.applyStainlessWrap()
-    if (id === cyberSolarArray.def.id) this.solar?.setEnabled(this.config === CYBER_CONFIG.leviathan && cyberSolarArray.value >= 1)
+    if (id === cyberSolarArray.def.id) this.setSolarEnabled(this.config === CYBER_CONFIG.leviathan && cyberSolarArray.value >= 1)
     if (id === headlightDrl.def.id && this.lastHead !== null) {
       this.setLights(this.lastTail === 2, this.lastHead, Number.isFinite(this.lastHeadNight) ? this.lastHeadNight : 1)
     }
@@ -332,8 +332,8 @@ export class CyberSkin implements BuggySkin {
     this.lod2.visible = false
     this.object.add(this.body, this.lod1, this.lod2, this.wheelsGroup)
     const six = config === CYBER_CONFIG.leviathan
-    this.solar = new SolarTonneau(coverFrame(six), shape.ground, { frame: this.rotor, cell: this.solarCell })
-    this.solar.setEnabled(six && cyberSolarArray.value >= 1)
+    this.solar = new SolarTonneau(coverFrame(six), shape.ground, { frame: this.rotor, cell: this.solarCell, tonneau: this.paint, liner: this.liner, strut: this.rotor })
+    this.setSolarEnabled(six && cyberSolarArray.value >= 1)
     this.object.add(this.solar.object)
 
     // Cold-gas thruster plumes (configs 0..2; omitted on 6x6 Leviathan).
@@ -406,6 +406,7 @@ export class CyberSkin implements BuggySkin {
     this.lod2.clear()
     this.wheelsGroup.clear()
     this.wheelHandles.length = 0
+    this.glbTonneau.length = 0
     this.linkages?.dispose()
     this.linkages = null
     this.hubCap.length = 0
@@ -450,6 +451,7 @@ export class CyberSkin implements BuggySkin {
         target.add(mesh)
       })
       mergeStatic(target, true)
+      if (!far) target.traverse(o => { if (o instanceof T.Mesh && o.material === this.paint) { this.glbTonneau.push(o); o.visible = !this.solar?.isEnabled } })
       // From the seat the glass is left out, so the view through the screen is clear and not seen through two
       // dark panes (seen in a browser, 8 December 2026). The ride camera hides what is tagged and keeps the
       // rest only on a vehicle not flagged as a whole cockpit; Cyber.ts lowers that flag.
@@ -600,6 +602,16 @@ export class CyberSkin implements BuggySkin {
       arm: this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
     })
     this.wheelsGroup.add(this.linkages.object)
+  }
+
+  /**
+   * The GLB's own vault cover on the near levels of detail: hidden while the solar array is built,
+   * whose ribbed roll-up cover takes its place (the far level keeps it; the array is not drawn there).
+   */
+  private readonly glbTonneau: T.Mesh[] = []
+  private setSolarEnabled(on: boolean): void {
+    this.solar.setEnabled(on)
+    for (const m of this.glbTonneau) m.visible = !on
   }
 
   /** Fold the solar array out (true) or back (false), eased (SolarTonneau.update). */

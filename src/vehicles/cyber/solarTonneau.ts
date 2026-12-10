@@ -1,21 +1,24 @@
 /**
- * The Leviathan's solar tonneau (issue 450): the 6x6's vault cover is a photovoltaic array that
- * opens like a map, one page into three and three into nine, once the truck has stood still with
- * room around it, and folds back the moment it drives (the owner's design, 9 December 2026).
+ * The Leviathan's solar tonneau (issue 450): a photovoltaic array stowed in the 6x6's vault that,
+ * once the truck has stood still with room around it, comes out and opens like a map, one page
+ * into three and three into nine, and goes back the moment it drives (the owner's design and
+ * choreography, 9 December 2026).
  *
- *   Folded (driving)  one bed-sized panel lying flush on the vault: the top sheet of a stack of nine
- *                     sunk into the vault, so nothing stands on the deck.
- *   Stage 1, 1 -> 3   the stack rises 10 cm clear of the deck; the left page opens like a book to the
- *                     left (-X), then the right page to the right (+X): a row of three.
- *   Stage 2, 3 -> 9   each column's aft page opens back past the tailgate, then its fore page forward
- *                     over the roof, tilted a little up to clear the peak: a 3 x 3 canopy.
- * Folding back runs the same path in reverse (9 -> 3 -> 1, flush).
+ *   Driving           the ribbed vault cover is closed, the nine-sheet stack stowed under it.
+ *   1  Roll up        the cover's slats run forward under the housing lip at the front of the bed,
+ *                     opening the vault onto the stack lying on its floor.
+ *   2  Lift           twin telescoping struts raise the stack out of the vault, clear of the rails
+ *                     and the roof's line.
+ *   3  1 -> 3         the left page opens like a book to the left, then the right to the right.
+ *   4  3 -> 9         each column's aft page opens back past the tailgate, then its fore page
+ *                     forward over the roof, tilted up to clear the peak: a 3 x 3 canopy.
+ * Driving runs it all back the other way: 9 -> 3 -> 1, down into the vault, the cover rolls shut.
  *
- * Generated, not modelled: nine copies of one leaf (one geometry, so every page has exactly the
- * same cell grid), drawn as two instanced meshes: the aluminium backing with its bevelled frame,
- * and the cells inset in it on both faces (a page folded face down still shows cells), the
- * backing's bright metal showing between the cells as fine busbar lines. Posed from one fold
- * value, 0 (stowed) .. 1 (deployed).
+ * Generated, not modelled: nine copies of one page (one geometry, so every page has exactly the
+ * same cell grid) as two instanced meshes, the aluminium backing with its bevelled frame and the
+ * cells inset in it on both faces, the backing's bright metal showing between them as busbars;
+ * the cover's slats as one instanced mesh, the vault's tub and the struts. All posed from one fold
+ * value, 0 (closed) .. 1 (deployed). The GLB's own tonneau is hidden while this one is built.
  *
  * The cover's frame: the deck plane from the roof glass's back edge to the tailgate
  * (cyber_build.py ROOF_END, TAIL_Y, deck_z, COVER_HALF), carried to the Leviathan's size.
@@ -38,7 +41,7 @@ export const cyberSolarDelay = defineParam({
 /** Seconds to unfold fully (folding back takes 40% of this). */
 export const cyberSolarUnfold = defineParam({
   id: 'cyber.solarUnfold', label: 'Solar unfold time (s)', group: 'Cyber', scope: 'client',
-  default: 4, min: 0.5, max: 12, step: 0.25,
+  default: 6, min: 0.5, max: 15, step: 0.25,
 })
 
 /** The vault cover in the body frame (+X right, +Y up over the drawing's ground, +Z rear). */
@@ -70,8 +73,18 @@ export function coverFrame(leviathan: boolean): CoverFrame { return leviathan ? 
  * length along the deck (z), metres.
  */
 export function pageSize(cover: CoverFrame): { w: number; l: number } {
-  return { w: 2 * cover.half0 - 0.02, l: Math.hypot(cover.z1 - cover.z0, cover.y1 - cover.y0) - 0.06 }
+  return { w: 2 * cover.half0 - 0.02, l: deckLength(cover) - HOUSING - 0.04 }
 }
+
+/** The cover's length along the deck. */
+export function deckLength(cover: CoverFrame): number { return Math.hypot(cover.z1 - cover.z0, cover.y1 - cover.y0) }
+
+/**
+ * Where the vault and the pages begin along the deck, from the array's origin (3 cm in from the
+ * cover's front edge): behind the housing lip, which covers the cover's first stretch, where the
+ * deck still lies over the cab's back wall.
+ */
+export const PAGE_FRONT = 0.15
 
 /** How far the deployed array reaches past the cover: each side (x) and behind the tailgate (z). */
 export function solarReach(cover: CoverFrame): { side: number; aft: number } {
@@ -87,8 +100,14 @@ const stage = (t: number, a: number, b: number) => smooth((t - a) / (b - a))
 const CELLS_X = 8, CELLS_Z = 10, GAP = 0.008, BORDER = 0.03, THICK = 0.005
 /** Pitch of the stack: a sheet folded about a hinge lands its own thickness past the hinge line, so two thicknesses and a hair. */
 const LAYER = 2 * THICK + 0.0015
-/** How far the stack rises off the deck before the first page opens. */
-const LIFT = 0.10
+/** How far the struts raise the stack's bottom page over the deck before the first page opens. */
+const LIFT = 0.28
+/** The vault's depth under the deck (its floor stays above the rear wheel wells' roof). */
+const VAULT_DEPTH = 0.26
+/** The housing lip at the front of the bed the cover rolls into: its length along the deck from the cover's front edge. */
+const HOUSING = 0.18
+/** Slats in the roll-up cover. */
+const SLATS = 24
 /** The fore pages' upward tilt, so their far end clears the roof's peak and the windscreen. */
 const FORE_TILT = 0.10
 
@@ -154,108 +173,206 @@ const STACK: Record<Column, Record<Page['part'], number>> = {
   R: { aft: 3, fore: 4, base: 5 },
   L: { aft: 6, fore: 7, base: 8 },
 }
-/** Sheets in the stack, less one: the top sheet lies flush with the deck when folded. */
-const TOP = 8
+
+/**
+ * The choreography at fold value t, each part 0..1 in turn: the cover rolls, the stack lifts, the
+ * left page opens then the right, the aft pages then the fore. Folding back runs it in reverse.
+ */
+export function solarPhases(t: number) {
+  return {
+    roll: stage(t, 0, 0.18),
+    lift: stage(t, 0.18, 0.36),
+    left: stage(t, 0.36, 0.54),
+    right: stage(t, 0.46, 0.64),
+    aft: stage(t, 0.66, 0.82),
+    fore: stage(t, 0.76, 0.94),
+  }
+}
+
+/** One quad, wound to face `inside` (a point the face looks toward). */
+function quadToward(out: number[], a: T.Vector3, b: T.Vector3, c: T.Vector3, d: T.Vector3, inside: T.Vector3): void {
+  const n = new T.Vector3().subVectors(b, a).cross(new T.Vector3().subVectors(c, a))
+  const centre = a.clone().add(b).add(c).add(d).multiplyScalar(0.25)
+  const v = n.dot(inside.clone().sub(centre)) >= 0 ? [a, b, c, a, c, d] : [a, c, b, a, d, c]
+  for (const p of v) out.push(p.x, p.y, p.z)
+}
 
 const rot = new T.Matrix4(), tr = new T.Matrix4()
 
 export class SolarTonneau {
   readonly object = new T.Group()
-  /** 0 stowed .. 1 deployed, as drawn. */
+  /** 0 closed .. 1 deployed, as drawn. */
   fold = 0
   private backing: T.InstancedMesh | null = null
   private cells: T.InstancedMesh | null = null
+  private slats: T.InstancedMesh | null = null
+  private struts: T.InstancedMesh | null = null
+  /** What only shows once the cover opens: the pages, the vault's tub and the struts. */
   private readonly array = new T.Group()
+  /** The cover and its housing lip: shown whenever the array is built. */
+  private readonly lid = new T.Group()
   private readonly m = new T.Matrix4()
   private readonly col = new T.Matrix4()
+  private readonly q = new T.Quaternion()
+  private readonly v = new T.Vector3()
+  private readonly s = new T.Vector3()
   private readonly owned: T.BufferGeometry[] = []
   private readonly w: number
   private readonly l: number
+  /** The cover's length along the deck. */
+  private readonly len: number
   private enabled = false
 
-  constructor(readonly cover: CoverFrame, ground: number, private readonly mats: { frame: T.Material; cell: T.Material }) {
+  constructor(readonly cover: CoverFrame, ground: number, private readonly mats: { frame: T.Material; cell: T.Material; tonneau: T.Material; liner: T.Material; strut: T.Material }) {
     this.object.name = 'cyber-solar-tonneau'
     const { w, l } = pageSize(cover)
-    this.w = w; this.l = l
-    // The array's frame: origin on the deck at the cover's front centre, +Z back along the deck.
+    this.w = w; this.l = l; this.len = deckLength(cover)
+    // The array's frame: origin on the deck at the cover's front centre (3 cm in), +Z back along the deck.
     this.object.position.set(0, cover.y0 - ground, cover.z0 + 0.03)
     this.object.rotation.x = Math.atan2(-(cover.y1 - cover.y0), cover.z1 - cover.z0)
-    this.object.add(this.array)
+    this.object.add(this.array, this.lid)
+  }
+
+  /** The cover's half width at `z` along the deck (it widens toward the tailgate). */
+  private halfAt(z: number): number {
+    const c = this.cover
+    return c.half0 + (c.half1 - c.half0) * Math.max(0, Math.min(1, (z + 0.03) / this.len))
   }
 
   /** Build the array (true) or remove it (false). */
   setEnabled(on: boolean): void {
     if (on === this.enabled) return
     this.enabled = on
-    this.array.clear()
+    this.array.clear(); this.lid.clear()
     for (const g of this.owned) g.dispose()
     this.owned.length = 0
-    this.backing = this.cells = null
+    this.backing = this.cells = this.slats = this.struts = null
     if (!on) return
     const back = pageGeometry(this.w, this.l, false), cell = pageGeometry(this.w, this.l, true)
     this.owned.push(back, cell)
     this.backing = new T.InstancedMesh(back, this.mats.frame, PAGES.length)
     this.cells = new T.InstancedMesh(cell, this.mats.cell, PAGES.length)
-    for (const m of [this.backing, this.cells]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false }
     this.backing.name = 'cyber-solar-frame'; this.cells.name = 'cyber-solar-cells'
-    this.array.add(this.backing, this.cells)
+    // The vault's tub, open at the top: its floor VAULT_DEPTH under the deck, walls on the cover's edges.
+    const front = PAGE_FRONT, rear = PAGE_FRONT + this.l + 0.01, d = -VAULT_DEPTH
+    const P = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
+    const hf = this.halfAt(front), hr = this.halfAt(rear)
+    const inside = P(0, d / 2, (front + rear) / 2), tub: number[] = []
+    quadToward(tub, P(-hf, d, front), P(hf, d, front), P(hr, d, rear), P(-hr, d, rear), P(0, 1, (front + rear) / 2))
+    quadToward(tub, P(-hf, d, front), P(-hr, d, rear), P(-hr, 0, rear), P(-hf, 0, front), inside)
+    quadToward(tub, P(hf, d, front), P(hr, d, rear), P(hr, 0, rear), P(hf, 0, front), inside)
+    quadToward(tub, P(-hf, d, front), P(hf, d, front), P(hf, 0, front), P(-hf, 0, front), inside)
+    quadToward(tub, P(-hr, d, rear), P(hr, d, rear), P(hr, 0, rear), P(-hr, 0, rear), inside)
+    const tubGeo = new T.BufferGeometry()
+    tubGeo.setAttribute('position', new T.Float32BufferAttribute(tub, 3))
+    tubGeo.computeVertexNormals()
+    const tubMesh = new T.Mesh(tubGeo, this.mats.liner)
+    tubMesh.name = 'cyber-solar-vault'
+    // Twin two-stage telescoping struts: an outer tube and an inner one each, instanced.
+    const cyl = new T.CylinderGeometry(1, 1, 1, 14, 1)
+    cyl.translate(0, 0.5, 0); cyl.deleteAttribute('uv')
+    this.struts = new T.InstancedMesh(cyl, this.mats.strut, 4)
+    this.struts.name = 'cyber-solar-struts'
+    // The cover's slats: one unit-wide slat, ribbed by the gaps between them, scaled to the cover's width.
+    const pitch = (this.len - 0.03 - PAGE_FRONT) / SLATS
+    const slat = new T.BoxGeometry(1, 0.012, pitch * 0.92)
+    slat.translate(0, 0.006, 0); slat.deleteAttribute('uv')
+    this.slats = new T.InstancedMesh(slat, this.mats.tonneau, SLATS)
+    this.slats.name = 'cyber-solar-cover'
+    // The housing lip the slats run under, across the front of the bed.
+    const lip = new T.BoxGeometry(1, 0.03, HOUSING + 0.01)
+    lip.translate(0, 0.015, (HOUSING + 0.01) / 2 - 0.03); lip.deleteAttribute('uv')
+    const lipMesh = new T.Mesh(lip, this.mats.tonneau)
+    lipMesh.scale.x = 2 * this.cover.half0 + 0.01
+    lipMesh.name = 'cyber-solar-housing'
+    this.owned.push(tubGeo, cyl, slat, lip)
+    for (const m of [this.backing, this.cells, this.struts, this.slats, tubMesh, lipMesh]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false }
+    this.array.add(tubMesh, this.struts, this.backing, this.cells)
+    this.lid.add(this.slats, lipMesh)
     this.pose(this.fold)
   }
 
   get isEnabled(): boolean { return this.enabled }
+  /** How far the cover has rolled open, 0 closed .. 1 open. */
+  get coverOpen(): number { return solarPhases(this.fold).roll }
+  /** Whether anything under the cover is drawn (the vault, the stack, the struts). */
+  get arrayShown(): boolean { return this.array.visible }
+
+  /** Where the stack's bottom page's top face stands over the deck (its floor when stowed, LIFT when raised). */
+  private baseY(t: number): number {
+    const lift = solarPhases(t).lift
+    return (-VAULT_DEPTH + THICK) * (1 - lift) + LIFT * lift
+  }
 
   /** Page `i`'s matrix in the array's frame at fold value t. */
   pageMatrix(i: number, t: number, out: T.Matrix4): T.Matrix4 {
     const { column, part } = PAGES[i]
     const w = this.w, l = this.l
-    // The stack rises out of the vault: folded, its top sheet lies flush on the deck.
-    const lift = stage(t, 0, 0.1)
-    const baseY = -TOP * LAYER * (1 - lift) + LIFT * lift
-    // Stage 1: the left page opens, then the right, each a half turn about its hinge on the
-    // centre page's side edge. Their sheets fall to the centre's level as they open.
-    const open = column === 'L' ? stage(t, 0.1, 0.34) : column === 'R' ? stage(t, 0.22, 0.46) : 1
+    const ph = solarPhases(t)
+    const baseY = this.baseY(t)
+    // 1 -> 3: the left page opens, then the right, each a half turn about its hinge on the centre
+    // page's side edge. Their sheets fall to the centre's level as they open.
+    const open = column === 'L' ? ph.left : column === 'R' ? ph.right : 1
     const flat = (layer: number, o: number) => layer * LAYER * (1 - o)
     const col = this.col
-    if (column === 'C') col.makeTranslation(-w / 2, baseY, 0)
+    if (column === 'C') col.makeTranslation(-w / 2, baseY, PAGE_FRONT)
     else {
       const side = column === 'R' ? 1 : -1
       // Folded (open 0) the page lies over the centre, face down; open, beside it, face up.
-      col.makeTranslation(side * w / 2, baseY + flat(STACK[column].base, open), 0)
+      col.makeTranslation(side * w / 2, baseY + flat(STACK[column].base, open), PAGE_FRONT)
         .multiply(rot.makeRotationZ(side * Math.PI * (1 - open)))
       // The page's own frame runs from its hinge outward: on the left, mirror it.
       if (side < 0) col.multiply(tr.makeTranslation(-w, 0, 0))
-      // Face down while folded: its local up is the stack's down, so its attached pages sit under it.
     }
     if (part === 'base') return out.copy(col)
-    // Stage 2: the aft pages open back about the column's rear edge, then the fore pages forward
-    // about its front edge, every column together.
-    // Folded, a page lies on its column's face, so many layers off it: above the centre column, and
-    // above the side columns too in their own frame (folded face down, their face is the stack's down).
+    // 3 -> 9: the aft pages open back about each column's rear edge, then the fore pages forward
+    // about its front edge. Folded, a page lies on its column's face, so many layers off it (on
+    // the side columns, folded face down, their face is the stack's down).
     const local = Math.abs(STACK[column][part] - STACK[column].base)
     if (part === 'aft') {
-      // A half turn about the rear edge, through upright (-pi: folded back over the column).
-      const a = stage(t, 0.5, 0.74)
-      return out.copy(col).multiply(tr.makeTranslation(0, flat(local, a), l)).multiply(rot.makeRotationX(-Math.PI * (1 - a)))
+      return out.copy(col).multiply(tr.makeTranslation(0, flat(local, ph.aft), l)).multiply(rot.makeRotationX(-Math.PI * (1 - ph.aft)))
     }
     // A half turn about the front edge, through upright, ending tilted up by FORE_TILT over the cab.
-    const f = stage(t, 0.64, 0.9)
-    return out.copy(col).multiply(tr.makeTranslation(0, flat(local, f), 0)).multiply(rot.makeRotationX(Math.PI * (1 - f) + FORE_TILT * f)).multiply(tr.makeTranslation(0, 0, -l))
+    return out.copy(col).multiply(tr.makeTranslation(0, flat(local, ph.fore), 0)).multiply(rot.makeRotationX(Math.PI * (1 - ph.fore) + FORE_TILT * ph.fore)).multiply(tr.makeTranslation(0, 0, -l))
   }
 
-  /** Pose every page at fold value t. */
+  /** Pose everything at fold value t. */
   pose(t: number): void {
     this.fold = t
-    if (!this.backing || !this.cells) return
+    if (!this.backing || !this.cells || !this.slats || !this.struts) return
+    const ph = solarPhases(t)
+    // Under the cover nothing is drawn until it starts to open.
+    this.array.visible = ph.roll > 0
     for (let i = 0; i < PAGES.length; i++) {
       this.pageMatrix(i, t, this.m)
       this.backing.setMatrixAt(i, this.m)
       this.cells.setMatrixAt(i, this.m)
     }
-    this.backing.instanceMatrix.needsUpdate = true
-    this.cells.instanceMatrix.needsUpdate = true
+    // The cover: every slat slides forward by the roll's share of the cover; one that passes the
+    // housing's back edge has gone under it (drawn at no size).
+    const front = PAGE_FRONT, rear = this.len - 0.03, pitch = (rear - front) / SLATS
+    for (let k = 0; k < SLATS; k++) {
+      const z = front + (k + 0.5) * pitch - ph.roll * (rear - front + pitch)
+      const hidden = z < front - pitch * 0.4
+      this.m.compose(this.v.set(0, 0, z), this.q.identity(), this.s.set(hidden ? 0 : 2 * this.halfAt(z) + 0.01, hidden ? 0 : 1, hidden ? 0 : 1))
+      this.slats.setMatrixAt(k, this.m)
+    }
+    // The struts: from the vault's floor to the bottom page, under its two quarter lines; each an
+    // outer tube carrying the lower half and a slimmer inner one the upper.
+    const top = this.baseY(t) - THICK, span = Math.max(0, top + VAULT_DEPTH)
+    let k = 0
+    for (const x of [-w4(this.w), w4(this.w)]) {
+      const z = PAGE_FRONT + this.l / 2
+      this.m.compose(this.v.set(x, -VAULT_DEPTH, z), this.q.identity(), this.s.set(0.04, Math.max(1e-4, span * 0.55), 0.04))
+      this.struts.setMatrixAt(k++, this.m)
+      this.m.compose(this.v.set(x, -VAULT_DEPTH + span * 0.5, z), this.q.identity(), this.s.set(0.026, Math.max(1e-4, span * 0.5), 0.026))
+      this.struts.setMatrixAt(k++, this.m)
+    }
+    this.struts.visible = span > 0.02
+    for (const mesh of [this.backing, this.cells, this.slats, this.struts]) mesh.instanceMatrix.needsUpdate = true
   }
 
-  /** Ease toward deployed while `deploy`, else back to stowed. */
+  /** Ease toward deployed while `deploy`, else back to closed. */
   update(deploy: boolean, dt: number): void {
     const target = deploy && this.enabled ? 1 : 0
     if (this.fold === target) return
@@ -263,25 +380,38 @@ export class SolarTonneau {
     this.pose(target ? Math.min(1, this.fold + rate * dt) : Math.max(0, this.fold - rate * dt))
   }
 
-  /** Triangles drawn (both instanced meshes, all nine pages). */
+  /** Triangles drawn (the pages, the cover, the vault and the struts). */
   triangles(): number {
-    if (!this.backing || !this.cells) return 0
-    const tri = (g: T.BufferGeometry) => g.attributes.position.count / 3
-    return (tri(this.backing.geometry) + tri(this.cells.geometry)) * PAGES.length
+    if (!this.backing || !this.cells || !this.slats || !this.struts) return 0
+    const tri = (g: T.BufferGeometry) => (g.index ? g.index.count : g.attributes.position.count) / 3
+    return (tri(this.backing.geometry) + tri(this.cells.geometry)) * PAGES.length + tri(this.slats.geometry) * SLATS + tri(this.struts.geometry) * 4 + 12 + 10
   }
 
-  /** Every page's world positions at fold t, in the body frame, for the Blender previews and tests. */
-  exportPages(t: number): { positions: Float32Array; cells: boolean }[] {
-    const out: { positions: Float32Array; cells: boolean }[] = []
-    if (!this.backing || !this.cells) return out
+  /** Every drawn part's positions at fold t, in the body frame, for the Blender previews and tests. */
+  exportParts(t: number): { positions: Float32Array; part: 'frame' | 'cells' | 'cover' | 'vault' | 'strut' }[] {
+    const out: { positions: Float32Array; part: 'frame' | 'cells' | 'cover' | 'vault' | 'strut' }[] = []
+    if (!this.backing || !this.cells || !this.slats || !this.struts) return out
     this.pose(t)
     this.object.updateMatrixWorld(true)
-    for (const [mesh, cells] of [[this.backing, false], [this.cells, true]] as const) {
-      for (let i = 0; i < PAGES.length; i++) {
+    const flat = (g: T.BufferGeometry) => (g.index ? g.toNonIndexed() : g.clone())
+    const instanced = (mesh: T.InstancedMesh, part: 'frame' | 'cells' | 'cover' | 'strut') => {
+      if (!mesh.visible || !mesh.parent?.visible) return
+      for (let i = 0; i < mesh.count; i++) {
         mesh.getMatrixAt(i, this.m)
-        this.m.premultiply(this.array.matrixWorld)
-        const g = mesh.geometry.clone().applyMatrix4(this.m)
-        out.push({ positions: g.attributes.position.array as Float32Array, cells })
+        if (Math.abs(this.m.determinant()) < 1e-12) continue
+        this.m.premultiply(mesh.matrixWorld)
+        const g = flat(mesh.geometry).applyMatrix4(this.m)
+        out.push({ positions: g.attributes.position.array as Float32Array, part })
+        g.dispose()
+      }
+    }
+    instanced(this.backing, 'frame'); instanced(this.cells, 'cells'); instanced(this.slats, 'cover'); instanced(this.struts, 'strut')
+    for (const group of [this.array, this.lid]) {
+      if (!group.visible) continue
+      for (const o of group.children) {
+        if (!(o instanceof T.Mesh) || o instanceof T.InstancedMesh) continue
+        const g = flat(o.geometry).applyMatrix4(o.matrixWorld)
+        out.push({ positions: g.attributes.position.array as Float32Array, part: o.name === 'cyber-solar-vault' ? 'vault' : 'cover' })
         g.dispose()
       }
     }
@@ -293,3 +423,6 @@ export class SolarTonneau {
     this.object.removeFromParent()
   }
 }
+
+/** The struts stand under the centre page's quarter lines. */
+const w4 = (w: number) => w / 4
