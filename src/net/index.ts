@@ -22,6 +22,7 @@ import {
   type ClientMessage,
   type DropReport,
   DEFAULT_COLORS,
+  DEFAULT_TRIM,
   MAX_NAME_LENGTH,
   type GameState,
   type HillZone,
@@ -171,6 +172,8 @@ export interface NetBots extends RaceBots {
 export interface PlayerColors {
   body: string
   accent: string
+  /** The third colour (issue 529). Absent means gloss black (DEFAULT_TRIM). */
+  trim?: string
 }
 
 /** The join status a full room leaves (onJoinStatus): the room refused us, nothing is wrong. */
@@ -306,7 +309,7 @@ void kindsCovered
 interface VehicleExtras {
   kind?: string
   config?: number
-  setColors?(body: string, accent: string): void
+  setColors?(body: string, accent: string, trim?: string): void
 }
 
 /** Seconds a bot holds its fire at someone who was just tagged or knocked (the Foreman's "a couple of seconds"). */
@@ -425,6 +428,8 @@ export class NetClient implements System {
   /** The local vehicle's configuration as announced (protocol.ts cleanVehicleConfig); 0 is the standard build. */
   private vcfg = 0
   private colors: [string, string]
+  /** Our trim colour (issue 529), sent beside the pair as `trim`. */
+  private trim: string
   private bots: NetBots | null
   private wasHost = false
   /** The shell's play state last frame: leaving play (Exit world) drops the gear. */
@@ -506,6 +511,7 @@ export class NetClient implements System {
     this.kind = cleanKind(announcedKind(ctx.kind)) ?? cleanKind((player as VehicleExtras).kind) ?? 'buggy'
     this.vcfg = cleanVehicleConfig((player as VehicleExtras).config)
     this.colors = [cleanColor(ctx.colors?.body) ?? DEFAULT_COLORS[0], cleanColor(ctx.colors?.accent) ?? DEFAULT_COLORS[1]]
+    this.trim = cleanColor(ctx.colors?.trim) ?? DEFAULT_TRIM
     this.bots = ctx.bots ?? null
     if (this.bots) this.bots.remote = true
     this.assignedRoom = this.loadAssignedSeat(this.ctx.room)
@@ -735,7 +741,7 @@ export class NetClient implements System {
       const deviceLabel = safe(() => deviceLabelSync(), undefined)
       this.send({
         type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: safe(() => playerName(), 'Explorer'), params: world,
-        kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, resume: safe(() => rejoinSecret(canonicalRoom(this.ctx.room)), undefined), page: PAGE_LOAD,
+        kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(canonicalRoom(this.ctx.room)), undefined), page: PAGE_LOAD,
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
         // quality and the entry campaign tag. An older room ignores them.
         ...safe(() => clientFacts(this.ctx.game.backend), { device: 'desktop', quality: 0 }),
@@ -1108,9 +1114,10 @@ export class NetClient implements System {
     if (kind) this.kind = kind
     if (p.colors) {
       this.colors = [cleanColor(p.colors.body) ?? this.colors[0], cleanColor(p.colors.accent) ?? this.colors[1]]
+      if (p.colors.trim !== undefined) this.trim = cleanColor(p.colors.trim) ?? this.trim
     }
-    // Always sent, 0 included, so the room clears a configuration left from before.
-    if (this.connected) this.send({ type: 'profile', kind: this.kind, vcfg: this.vcfg, colors: this.colors })
+    // Always sent, 0 and the default trim included, so the room clears what was left from before.
+    if (this.connected) this.send({ type: 'profile', kind: this.kind, vcfg: this.vcfg, colors: this.colors, trim: this.trim })
   }
 
   /**
@@ -1125,14 +1132,17 @@ export class NetClient implements System {
 
   /** Remote colours ease to a newly announced tint (src/vehicles/tints.ts), by player id. */
   private remoteTints?: Map<number, TintTransition>
-  private tintRemote(id: number, vehicle: VehicleExtras, colors: readonly [string, string]): void {
+  private tintRemote(id: number, vehicle: VehicleExtras, colors: readonly [string, string], trim = DEFAULT_TRIM): void {
     const target = { body: colors[0], accent: colors[1] }
+    // The trim changes at once: the body and accent ease as before, and each step keeps it.
+    const now = (vehicle as { colors?: TintPair & { trim?: string } }).colors
+    if (now && now.trim !== trim) vehicle.setColors?.(now.body, now.accent, trim)
     const tints = this.remoteTints ??= new Map()
     let tint = tints.get(id)
     if (!tint) {
       const shown = (vehicle as { colors?: TintPair }).colors
       // Nothing to ease from: paint at once.
-      if (!shown) { vehicle.setColors?.(target.body, target.accent); return }
+      if (!shown) { vehicle.setColors?.(target.body, target.accent, trim); return }
       tint = new TintTransition(shown); tints.set(id, tint)
     }
     tint.set(target)
@@ -2174,7 +2184,7 @@ export class NetClient implements System {
     vehicle.body.setRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] }, true)
     this.ctx.game.add(vehicle)
     const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
-    ;(vehicle as VehicleExtras).setColors?.(body, accent)
+    ;(vehicle as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
     const r = new RemotePlayer(info, vehicle)
     r.wrapSize = this.wrapSize
     r.groundAt = this.groundAt
@@ -2289,7 +2299,7 @@ export class NetClient implements System {
       for (const s of [...r.buffer.states].reverse()) next.buffer.push(s, s.t, netSendRate.value)
       this.remotes.set(info.id, next)
       const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
-      ;(v as VehicleExtras).setColors?.(body, accent)
+      ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
       // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
       if (this.arrivals?.replace(info.id, v)) return
       try {
@@ -2301,7 +2311,7 @@ export class NetClient implements System {
       return
     }
     // One profile per change; each client eases to it on its own, so a Randomize costs the room one message.
-    if (!isBotId(info.id)) this.tintRemote(info.id, extras, info.colors)
+    if (!isBotId(info.id)) this.tintRemote(info.id, extras, info.colors, info.trim ?? DEFAULT_TRIM)
   }
 
   /** True on the rebuild that brings a different world (see core/worldEntry.ts). */

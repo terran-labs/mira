@@ -133,7 +133,7 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
   const tintWrap = section.children.find(c => c.className === 'wi-tint')
   expect(tintWrap).toBeDefined()
   const swatches = tintWrap!.children.filter(c => c.className === 'wi-swatch')
-  expect(swatches.map(s => s.children[1]?.textContent)).toEqual(['Body', 'Accent'])
+  expect(swatches.map(s => s.children[1]?.textContent)).toEqual(['Body', 'Accent', 'Trim'])
   const actions = tintWrap!.children.find(c => c.className === 'wi-tint-actions')!
   expect(actions.children.map(c => c.className)).toEqual(['wi-randomize', 'wi-palette'])
   picker.children.find(button => button.dataset.segVehicle === 'jet')!.onclick()

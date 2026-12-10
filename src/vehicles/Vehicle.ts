@@ -21,6 +21,7 @@ import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava
  */
 import { reportRescue } from '../core/rescueLog'
 import { worldGravity } from '../../shared/params'
+import { DEFAULT_TRIM } from '../../shared/protocol'
 import * as THREE from 'three/webgpu'
 import { VehicleSurfaceResponse, vehicleWetBounce } from './wetBounce'
 import type { Game, System } from '../core/Game'
@@ -258,14 +259,19 @@ export abstract class Vehicle implements System {
    * front right, rear left, rear right.
    */
   getWheelEffects?(): readonly WheelEffect[]
-  /** Body and accent colours, kept here so networking can replicate them. */
-  readonly colors = { body: '#1768b4', accent: '#49e6ff' }
+  /** Body, accent and trim colours, kept here so networking can replicate them. */
+  readonly colors = { body: '#1768b4', accent: '#49e6ff', trim: DEFAULT_TRIM }
 
-  /** Tint the vehicle. Subclasses apply it to their visuals in `applyColors`. */
-  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
+  /**
+   * Tint the vehicle. Subclasses apply it to their visuals in `applyColors`. `trim` is the third
+   * colour (issue 529): trim, intakes and cockpit shells; left out, the vehicle keeps its own.
+   */
+  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     this.liveColors.body.set(body); this.liveColors.accent.set(accent)
+    if (trim !== undefined) this.liveColors.trim.set(trim)
     this.colors.body = `#${this.liveColors.body.getHexString()}`
     this.colors.accent = `#${this.liveColors.accent.getHexString()}`
+    this.colors.trim = `#${this.liveColors.trim.getHexString()}`
     this.applyColors()
   }
 
@@ -273,7 +279,7 @@ export abstract class Vehicle implements System {
    * The same colours as live Color objects, published on `object.userData.vehicleColors` so
    * shared shading (the force field canopy) can follow them without knowing the vehicle class.
    */
-  private readonly liveColors = { body: new THREE.Color(this.colors.body), accent: new THREE.Color(this.colors.accent) }
+  private readonly liveColors = { body: new THREE.Color(this.colors.body), accent: new THREE.Color(this.colors.accent), trim: new THREE.Color(this.colors.trim) }
 
   protected applyColors(): void {}
   private sanctuaryPainted = false

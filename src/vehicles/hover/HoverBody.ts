@@ -132,6 +132,8 @@ export class HoverBody {
     // Cockpit tub and rim: fully matte, so it takes no highlight (the owner, 4 December 2026, #213).
     const trim = setRole(new T.MeshStandardMaterial({ color: 0x161c22, roughness: 1, metalness: 0 }), 'trim')
     this.sources.push(canopy, chrome, frame, trim)
+    // The third colour (issue 529): the dark frame and the cockpit's tub and rim.
+    this.trimMats.push(frame, trim)
     const chine = morph ? setRole(this.accent.clone(), 'accent') : this.accent
     const wingTip = morph ? setRole(this.accent.clone(), 'accent') : this.accent
     if (morph) {
@@ -273,11 +275,14 @@ export class HoverBody {
     this.detach = applySharedPlainShowroom(this.object)
   }
 
-  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
+  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
     this.paint.color.set(body); this.accent.color.set(accent)
     this.glow.color.set(accent); this.glow.emissive.set(accent)
+    if (trim !== undefined) for (const m of this.trimMats) m.color.set(trim)
     this.colorSub()
   }
+  /** Materials the trim colour repaints (issue 529). */
+  private readonly trimMats: T.MeshStandardMaterial[] = []
 
   private colorSub(): void {
     const colors = this.subColors

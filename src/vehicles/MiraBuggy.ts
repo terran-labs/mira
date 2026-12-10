@@ -706,7 +706,7 @@ export class MiraBuggy extends Vehicle {
     this.skin = skin
     this.object.add(skin.object)
     skin.setTyreScale?.(this.tyreSize, tyreGeometry(this.tyreSize, this.chassis).widthScale)
-    skin.setColors(this.colors.body, this.colors.accent)
+    skin.setColors(this.colors.body, this.colors.accent, this.colors.trim)
     skin.ready.then(
       () => {
         if (this.skin !== skin || this.disposed) return
@@ -743,7 +743,7 @@ export class MiraBuggy extends Vehicle {
     this.fbBase[0]?.set(this.colors.body)
     this.fbAccent.set(this.colors.accent)
     this.shadeGhost(this.fbPulse)
-    this.skin?.setColors(this.colors.body, this.colors.accent)
+    this.skin?.setColors(this.colors.body, this.colors.accent, this.colors.trim)
   }
 
   /** VB 178-179. Only touches Rapier when the centre of mass moved. */

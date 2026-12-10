@@ -139,7 +139,7 @@ export class Tank extends Vehicle {
     const tank=new ExpeditionTank(hull,design.color,design.accent)
     tank.object.position.y=-GROUND;this.object.add(tank.object);this.generated=tank
     // Apply the shared player palette on first construction too, as Jet and Hovercraft do.
-    tank.setColors(this.colors.body,this.colors.accent)
+    tank.setColors(this.colors.body,this.colors.accent,this.colors.trim)
     this.ridePosition.position.set(tank.eye[0],tank.eye[1]-GROUND,tank.eye[2])
     // The cabin is modelled to be sat in, and the lamps are faces of the hull.
     this.object.userData.cockpit=true;this.object.userData.ownLamps=true
@@ -154,7 +154,7 @@ export class Tank extends Vehicle {
       if(cast!==this.castsShadows){this.castsShadows=cast;tank.setShadows(cast)}
     })
   }
-  protected override applyColors(){this.generated?.setColors(this.colors.body,this.colors.accent)}
+  protected override applyColors(){this.generated?.setColors(this.colors.body,this.colors.accent,this.colors.trim)}
   private setMass(){
     this.cg=tankCG.value
     // Vehicle.js 110 adds the default 1 kg Rigidbody; TankTrack.prefab adds six 40 kg bodies.

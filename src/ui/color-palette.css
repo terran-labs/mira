@@ -69,6 +69,8 @@ html .mira-shell.exploration-ui dialog.color-palette-dialog > .cp-body,
   height: 100%;
   display: block;
 }
+/* The third colour, Trim (issue 529): a narrower band at the swatch's end. */
+.cp-dual > span.cp-trim { flex: 0 0 26%; }
 .cp-live-row .cp-dual {
   width: 40px;
   height: 28px;

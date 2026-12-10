@@ -26,6 +26,7 @@ import {
 } from '../../src/ui/colorPaletteStore'
 import { ColorPaletteModal } from '../../src/ui/ColorPaletteModal'
 import { SIGNATURE_TINTS } from '../../src/vehicles/tints'
+import { DEFAULT_TRIM } from '../../shared/protocol'
 import { CARD_CLOSE } from '../../src/ui/cardClose'
 // @ts-expect-error untyped ESM helper in tools/lib
 import { bannedWords } from '../../tools/lib/public-words.mjs'
@@ -96,6 +97,8 @@ class FakeEl {
       bind('input[data-cp-tint="accent"]', 'INPUT')
       bind('.cp-preview-body', 'SPAN')
       bind('.cp-preview-accent', 'SPAN')
+      bind('input[data-cp-tint="trim"]', 'INPUT')
+      bind('.cp-preview-trim', 'SPAN')
       bind('.cp-label-input', 'INPUT')
       bind('.cp-status', 'P')
       bind('.cp-count', 'SPAN')
@@ -367,7 +370,7 @@ describe('ColorPaletteModal UX rules and interaction flow', () => {
     const items = dlg.querySelectorAll('.cp-item')
     const blueItem = items.find(el => el.dataset.body === '#0d3b99')!
     blueItem.querySelector('.cp-apply')!.dispatchEvent('click')
-    expect(onApplyPair).toHaveBeenCalledWith('#0d3b99', '#101214')
+    expect(onApplyPair).toHaveBeenCalledWith('#0d3b99', '#101214', undefined, DEFAULT_TRIM)
     expect(blueItem.classList.contains('is-active')).toBe(true)
 
     // Remove the Blue & Black entry

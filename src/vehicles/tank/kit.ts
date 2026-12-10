@@ -845,9 +845,11 @@ export class ExpeditionTank {
     if (arms) { arms[0].instanceMatrix.needsUpdate = true; arms[1].instanceMatrix.needsUpdate = true }
   }
 
-  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation) {
+  /** `trim` (issue 529): the dark frame and the trim (hatches, vents, the cockpit's shell). */
+  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation) {
     this.mats.by.paint.color.set(body); this.mats.by.accent.color.set(accent); this.mats.by.accent.emissive.set(accent)
     this.mats.canopy.color.set(accent)
+    if (trim !== undefined) { this.mats.by.frame.color.set(trim); this.mats.by.trim.color.set(trim) }
   }
   /** Tail lamps brighten under braking; `headlights` false turns headlamps off. */
   setLights(braking: boolean, headlights = true, night = 1, headLevel = night) {

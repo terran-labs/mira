@@ -64,7 +64,7 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   if (i.madeRoad) {
     if (i.roadDist < HALF_ROAD_WIDTH) return 'road'
   } else if (i.roadDist < 2.4) {
-    // The worn band is the two ruts at 1.3 m and the strip between and beside them.
+    // The worn band is the two ruts (ruts.ts, RUT_HALF_TRACK) and the strip between and beside them.
     return 'track'
   }
   // Submerged water beds (inland mountaintop lakes, pools, rivers and ocean beds alike):

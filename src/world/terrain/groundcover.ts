@@ -26,6 +26,7 @@
  * shade on the ground under a lone plant, and light through the tips. Off, the cover is drawn
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
+import { RUT_HALF_TRACK } from './ruts'
 import { longFrames } from '../../core/longFrames'
 import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
@@ -135,12 +136,13 @@ const SHORE_MARGIN = 1.8
 const ROAD_CLEAR = 7.5
 
 /**
- * Beside a worn track (two wheel ruts about 1.3 m either side of the centreline, worn
+ * Beside a worn track (two wheel ruts RUT_HALF_TRACK either side of the centreline, worn
  * ground fading out by 3.6 to 5 m): short grass on the crown between the ruts, bare ruts,
  * and growth thinning back in from TRACK_RUTS to TRACK_CLEAR.
  */
 const TRACK_CROWN = 0.6
-const TRACK_RUTS = 2.2
+/** Bare ground to 0.75 m past the ruts' line, as it was when they ran 1.3 m out (issue 531). */
+const TRACK_RUTS = RUT_HALF_TRACK + 0.75
 const TRACK_CLEAR = 4.5
 
 /** Whether this planet's roads are drawn as worn tracks: its palette, unless the shared slider overrides it. */

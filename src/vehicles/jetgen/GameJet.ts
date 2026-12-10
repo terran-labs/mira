@@ -65,6 +65,8 @@ export class GameJet {
   private readonly steering: [Eased, Eased, Eased] = [{ x: 0, v: 0 }, { x: 0, v: 0 }, { x: 0, v: 0 }]
   private body: THREE.ColorRepresentation = this.design.paint
   private accent: THREE.ColorRepresentation = this.design.accent
+  /** The trim colour (issue 529), once one is given; the models keep their own until then. */
+  private trim?: THREE.ColorRepresentation
   private detachDetail = () => {}
   private attached = false
   private portPushZero = false
@@ -121,7 +123,7 @@ export class GameJet {
 
   private adopt(jet: NextJet): void {
     jet.object.visible = false
-    jet.setColors(this.body, this.accent)
+    jet.setColors(this.body, this.accent, this.trim)
     this.object.add(jet.object)
     if (this.attached) jet.showroom()
   }
@@ -271,12 +273,13 @@ export class GameJet {
     }
   }
 
-  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
+  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     this.body = body; this.accent = accent
+    if (trim !== undefined) this.trim = trim
     this.plume.setColor(accent)
-    this.nearModel?.setColors(body, accent)
-    this.mediumModels[0]?.setColors(body, accent)
-    this.mediumModels[1]?.setColors(body, accent)
+    this.nearModel?.setColors(body, accent, this.trim)
+    this.mediumModels[0]?.setColors(body, accent, this.trim)
+    this.mediumModels[1]?.setColors(body, accent, this.trim)
     this.farPaint.color.set(body)
   }
 
