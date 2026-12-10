@@ -30,8 +30,8 @@ async function driveContact(page, framePath) {
       for (let slot = 0; slot < mesh.count; slot++) {
         mesh.getMatrixAt(slot, matrix)
         const anchor = new V(0, 0, 0).applyMatrix4(matrix)
-        const mid = new V(1.38, 0.16, 0).applyMatrix4(matrix)
-        const twig = new V(3, 0.4, 0.2).applyMatrix4(matrix)
+        const mid = new V(1.17, 0.18, 0).applyMatrix4(matrix)
+        const twig = new V(3.52, 0.45, 0.2).applyMatrix4(matrix)
         const axis = mid.clone().sub(anchor)
         const cross = new V(-axis.z, 0, axis.x).normalize()
         const sight = mid.clone().addScaledVector(cross, 8)
@@ -44,7 +44,21 @@ async function driveContact(page, framePath) {
         candidates.push({ mesh, slot, anchor, mid, twig, cross, d })
       }
     }
-    const first = candidates.sort((a, b) => a.d - b.d)[0]
+    const trees = terrain.data.trees
+    function approachIsClear(candidate) {
+      const { anchor, mid, twig, cross } = candidate
+      for (let i = 0; i < trees.length; i += 5) {
+        const x = trees[i], z = trees[i + 2]
+        if (Math.hypot(x - anchor.x, z - anchor.z) < 0.1) continue
+        for (const target of [anchor, mid, twig]) {
+          const dx = x - target.x, dz = z - target.z
+          const along = dx * cross.x + dz * cross.z
+          if (along > -5 && along < 10 && Math.abs(dx * cross.z - dz * cross.x) < 5) return false
+        }
+      }
+      return true
+    }
+    const first = candidates.sort((a, b) => a.d - b.d).find(approachIsClear)
     if (!first) return { status: 'no low limb on level ground' }
     const { mesh, slot, anchor, mid, twig, cross } = first
     const rotate = new Q(), rest = new Q(), pos = new V(), size = new V()
@@ -114,17 +128,19 @@ try {
         const { camera, game, params, player, terrain } = window.mira
         game.quality.setAuto(false)
         params.set('sun.dayLength', 0)
-        params.set('sun.timeOfDay', 7)
+        params.set('sun.spatialScale', 0)
+        params.set('sun.timeOfDay', 11.7)
         params.set('bots.count', 0)
         params.set('gfx.frameCap', 0)
         for (const id of ['weather.cloudCoverage', 'weather.cloudShadows', 'weather.storminess', 'weather.fogBanks', 'post.clouds']) {
           if (params.get(id)) params.set(id, 0)
         }
         for (let frame = 0; frame < 60; frame++) await new Promise(requestAnimationFrame)
-        const at = game.camera.position.clone().set(186, 25, 92.8)
+        const ground = (x, z) => terrain.heightAt(x, z)
+        const at = game.camera.position.clone().set(143, ground(143, 44) + 1.10, 44)
         terrain.moveCollider(at.x, at.z)
         player.teleport(at, 0)
-        camera.setCinematicPose(at.clone().set(180, 27, 87), at.clone().set(213, 25, 123), 60)
+        camera.setCinematicPose(at.clone().set(149, ground(149, 51) + 8, 51), at.clone().set(127, ground(127, 26) + 4.5, 26), 58)
         return { trees: terrain.data.trees.length / 5, backend: game.backend, firstFrameMs: game.performance.firstFrameMs }
       })
       const sample = await page.evaluate(async () => {

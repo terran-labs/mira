@@ -238,7 +238,7 @@ function studyConifer(form: AlpineConiferForm, far: boolean): THREE.BufferGeomet
 }
 
 const STUDY_LIMB_Y = 1.85
-const STUDY_LIMB_LENGTH = 2.15
+const STUDY_LIMB_LENGTH = 1.68
 const STUDY_LIMB_LIFT = 0.26
 const STUDY_LIMB_RADIUS = 0.105
 
@@ -246,10 +246,10 @@ function studyLimb(): THREE.BufferGeometry {
   const bark = C(0x493b31), leaf = C(0x315846), tip = C(0x63866b)
   const limb = new Builder()
     .tube(V(0, 0, 0), V(STUDY_LIMB_LENGTH, STUDY_LIMB_LIFT, 0), STUDY_LIMB_RADIUS, 0.06, 8, bark, bark)
-    .tube(V(STUDY_LIMB_LENGTH, STUDY_LIMB_LIFT, 0), V(3.12, 0.43, 0.20), 0.06, 0, 6, bark, tip)
+    .tube(V(STUDY_LIMB_LENGTH, STUDY_LIMB_LIFT, 0), V(3.58, 0.48, 0.20), 0.06, 0, 6, bark, tip)
   // Fine tips extend beyond the wood's contact capsule and pass freely around the vehicle.
   for (let j = 0; j < 8; j++) {
-    const x = 0.64 + j * 0.26, y = x * 0.12, side = j % 2 ? -1 : 1
+    const x = 0.64 + j * 0.36, y = x * 0.12, side = j % 2 ? -1 : 1
     limb.tube(V(x, y, 0), V(x + 0.6, y + 0.21, side * (0.48 + 0.15 * Math.sin(j))), 0.08, 0, 6, leaf, tip)
   }
   return limb.build()
