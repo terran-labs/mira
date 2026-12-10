@@ -87,6 +87,9 @@ async function main(): Promise<void> {
   initializeFrozenResources(location.href)
   pwaInstall.init()
   restoreHeadlightPreferences()
+  // ?capture=1 (core/flashSwitches.ts): filming. Nothing on the page but the canvas, from the
+  // first frame (ui/interface-mode.css); the loop is handed over by game.beginCapture.
+  if (flashSwitches.capture) document.documentElement.classList.add('is-capture')
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
@@ -759,7 +762,16 @@ async function main(): Promise<void> {
   // Handles for debugging and automated checks.
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio
   // and the lobby follow the same controller from their own modules.
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics } })
+  // `capture` is the filming handle (?capture=1, tools/cinema.mjs): begin, step one frame, read the
+  // canvas's pixels, end. See Game.beginCapture.
+  const capture = {
+    begin: (options?: Parameters<Game['beginCapture']>[0]) => game.beginCapture(options),
+    step: (dtMs: number, options?: Parameters<Game['stepFrame']>[1]) => game.stepFrame(dtMs, options),
+    frame: () => game.captureFrame(),
+    end: () => game.endCapture(),
+    hideInCapture: (object: Parameters<Game['hideInCapture']>[0]) => game.hideInCapture(object),
+  }
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
