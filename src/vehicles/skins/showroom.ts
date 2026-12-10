@@ -1138,7 +1138,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       }
     })
   }
-  const hasScale = sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
+  const useMergedPalette = merged && canUseMergedPalette(sources, roles, accent)
+  const hasScale = useMergedPalette || sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
   // Flakes and the colour flip are drawn on paint and accent only. A surface with neither (glass,
   // tyres, chrome) builds at tier 3 exactly the shader it builds at tier 2, without the flake code
   // it could never run: the same shader, so the same pixels to the bit, where code that is never
@@ -1156,9 +1157,11 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   let roughness: N
   let paletteMetalMask: N | null = null
   const hasMetallic = tier >= 2 && sources.some((s, i) => isMetallicPaint(s, roles[i]))
-  if (merged && canUseMergedPalette(sources, roles, accent)) {
+  if (useMergedPalette) {
     // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh (and eligible single-surface
-    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasScale, hasMetallic).
+    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasMetallic, flaky).
+    // Hex scales (sc.x == 0) are zero-cost runtime-guarded per slot, so flat noScales parts
+    // (Wheel_Caliper, Cyber/Omega bodies, wheel rotors) and scaled parts share one pipeline.
     material.userData.mergedPalette = true
     const MATS = MERGED_PALETTE_SLOTS / 4
     const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
@@ -1208,18 +1211,14 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     coat = ct.x
     coatRoughness = ct.y
     if (hasMetallic) paletteMetalMask = ct.w
-    if (hasScale) {
-      const sc: N = paletteSum(scMats.map(mat => uniform(mat).onObjectUpdate(() => mat)), w)
-      // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
-      const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
-      height = field.height
-      lit = field.lit
-      roughness = cr.w.add(field.rough)
-      heights.set('palette', height)
-      scales.set('palette', { height, lit, fade: float(1), rough: field.rough })
-    } else {
-      roughness = cr.w
-    }
+    const sc: N = paletteSum(scMats.map(mat => uniform(mat).onObjectUpdate(() => mat)), w)
+    // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
+    const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
+    height = field.height
+    lit = field.lit
+    roughness = cr.w.add(field.rough)
+    heights.set('palette', height)
+    scales.set('palette', { height, lit, fade: float(1), rough: field.rough })
   } else {
   sources.forEach((source, i) => {
     const role = roles[i], look = LOOK[role]
@@ -1804,7 +1803,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
   }
   const roles = sources.map(m => roleOf(m, meshName))
   if (merged && tier > 0 && canUseMergedPalette(sources, roles, accent)) {
-    let hasCoat = false, hasScale = false, hasMetallic = false
+    let hasCoat = false, hasMetallic = false
     for (let i = 0; i < sources.length; i++) {
       const m = sources[i], role = roles[i]
       const own = m instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
@@ -1812,12 +1811,11 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       void m.roughness; void m.metalness
       const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
       if (effCoat > 0) hasCoat = true
-      if (scaleCellOf(m, role) > 0) hasScale = true
       if (tier >= 2 && isMetallicPaint(m, role)) hasMetallic = true
     }
     const m = sources[0]
     return [
-      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's', hasScale ? 'sc' : 'flat', hasMetallic ? 'mp' : '',
+      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's', hasMetallic ? 'mp' : '',
       tier === 3 && roles.some(role => role === 'paint' || role === 'accent') ? 'fl' : '',
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
