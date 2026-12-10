@@ -140,6 +140,8 @@ export class ThermalPlumes implements System {
     this.bubbles.frustumCulled = false
     applyCurve(this.bubbles.material)
     registerAcrossWater(this.bubbles, 'above')
+    this.mesh.visible = false
+    this.bubbles.visible = false
     game.scene.add(this.mesh, this.bubbles)
     this.update(0)
   }
@@ -311,7 +313,12 @@ export class ThermalPlumes implements System {
     }
   }
 
-  precompileMeshes(): Iterable<THREE.Mesh> { return [this.mesh, this.bubbles] }
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (atmosphereValue() <= 0.05) return
+    const cols = thermalColumns(this.terrain, worldSeed.value)
+    if (cols.length > 0) yield this.mesh
+    if (cols.some(c => c.hotSpring)) yield this.bubbles
+  }
 
   dispose(): void {
     unregisterAcrossWater(this.bubbles)

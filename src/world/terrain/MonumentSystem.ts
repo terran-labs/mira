@@ -5,11 +5,11 @@
  * or bitmaps: one shared procedural stone/obsidian/inlay material across everything.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, atan, attribute, float, fract, length, max, mix, modelPosition, modelViewMatrix, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, atan, attribute, float, fract, length, max, mix, modelPosition, modelViewMatrix, normalWorld, positionGeometry, positionLocal, positionView, positionWorld, sin, uniform, uv, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import type { System } from '../../core/Game'
 // The stone's grain, mottling and streaks: half-precision simplex where the GPU has shader-f16, the
 // same MaterialX noise as before on WebGL 2 and on GPUs without it (core/shaderF16.ts).
-import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -32,6 +32,33 @@ import { freezeMatrix } from '../staticMatrix'
 import { conduitGlow, wakeFlare } from './bioGlow'
 import { PAD_DECK_RADIUS } from './roadConstants'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
+
+const monumentPadColRoughF16 = wgslFn(`
+fn monumentPadColRoughF16(inlayIn: f32, trimIn: f32, grainIn: f32, fxIn: vec3<f32>) -> vec4<f32> {
+  let inlay = f16(inlayIn);
+  let trim = f16(trimIn);
+  let grain = f16(grainIn);
+  let deck = mix(vec3<f16>(0.11h, 0.13h, 0.16h), vec3<f16>(0.22h, 0.25h, 0.29h), trim) * (grain + 1.0h);
+  let col = mix(deck, vec3<f16>(fxIn), inlay * 0.45h);
+  let rough = mix(0.76h, 0.28h, max(trim, inlay)) + grain * 0.5h;
+  return vec4<f32>(vec3<f32>(col), f32(rough));
+}
+`)
+
+const monumentStoneFinishF16 = wgslFn(`
+fn monumentStoneFinishF16(
+  vColIn: vec3<f32>, mottleIn: f32, streakIn: f32, depositIn: f32, detailIn: f32,
+  jointIn: f32, bandIn: f32, groundAoIn: f32, polishIn: f32
+) -> vec4<f32> {
+  let mottle = f16(mottleIn);
+  let detail = f16(detailIn);
+  let shade = (mottle + f16(streakIn) + f16(depositIn) * detail + 1.0h)
+    * (1.0h - f16(jointIn) * detail) * (1.0h - f16(bandIn) * detail) * f16(groundAoIn);
+  let col = vec3<f16>(vColIn) * shade;
+  let rough = mix(0.86h, 0.11h, f16(polishIn)) + mottle * 0.5h;
+  return vec4<f32>(vec3<f32>(col), f32(rough));
+}
+`)
 
 export interface ArchitecturalSolidUniforms {
   /** 0 = monument/architecture, 1 = materialization pad deck, 2 = sunken structure. */
@@ -262,17 +289,23 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
     return out
   })().toVar()
 
-  const monColRough = Fn(() => {
+  const monColRough = Fn((_: unknown[], builder: THREE.NodeBuilder) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     // Anchor auxData once at top-level before mode branches so colorNode, roughnessNode,
     // metalnessNode, and emissiveNode reuse one WGSL emission instead of duplicating auxData 6x.
     const auxAnchor = auxData.x.mul(0)
     const out = vec4(auxAnchor, auxAnchor, auxAnchor, 0.76).toVar()
     If(isPadOn, () => {
       const inlay = auxData.x, trimMask = auxData.y, grain = auxData.z
-      const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
-      const col = mix(deckColor, fxColor, inlay.mul(0.45))
-      const rough = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
-      out.assign(vec4(col, rough))
+      if (useF16) {
+        out.assign(monumentPadColRoughF16({ inlayIn: inlay, trimIn: trimMask, grainIn: grain, fxIn: fxColor }))
+      } else {
+        const deckColor = mix(vec3(0.11, 0.13, 0.16), vec3(0.22, 0.25, 0.29), trimMask).mul(grain.add(1))
+        const col = mix(deckColor, fxColor, inlay.mul(0.45))
+        const rough = mix(float(0.76), float(0.28), max(trimMask, inlay)).add(grain.mul(0.5))
+        out.assign(vec4(col, rough))
+      }
     }).ElseIf(isSunkenOn, () => {
       const growth = auxData.x, mottle = auxData.y
       const col = attribute('color', 'vec3').mul(mix(vec3(1, 1, 1), growthTint.mul(0.62), growth)).mul(mottle.add(1))
@@ -309,10 +342,17 @@ export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniform
       const deposit = float(0).toVar()
       const g = finish.w.mul(arch).mul(matt).mul(0.27).toVar()
       If(g.greaterThan(0.001), () => { deposit.assign(sin(cut.mul(2.7).add(mottle.mul(24))).mul(g)) })
-      const col = attribute('color', 'vec3').mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
-        .mul(float(1).sub(joint.mul(detail))).mul(float(1).sub(band.mul(detail))).mul(groundAO)
-      const rough = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
-      out.assign(vec4(col, rough))
+      if (useF16) {
+        out.assign(monumentStoneFinishF16({
+          vColIn: attribute('color', 'vec3'), mottleIn: mottle, streakIn: streak, depositIn: deposit,
+          detailIn: detail, jointIn: joint, bandIn: band, groundAoIn: groundAO, polishIn: polish,
+        }))
+      } else {
+        const col = attribute('color', 'vec3').mul(mottle.add(streak).add(deposit.mul(detail)).add(1))
+          .mul(float(1).sub(joint.mul(detail))).mul(float(1).sub(band.mul(detail))).mul(groundAO)
+        const rough = mix(float(0.86), float(0.11), polish).add(mottle.mul(0.5))
+        out.assign(vec4(col, rough))
+      }
     })
     return out
   })().toVar()

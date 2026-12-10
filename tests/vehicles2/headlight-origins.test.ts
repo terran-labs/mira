@@ -61,11 +61,11 @@ describe('each headlight beam leaves the lamp on the body', () => {
 })
 
 describe('real-time headlight defaults by quality level', () => {
-  it('enables player real-time headlights at High+ on desktop and Cinematic+ on mobile', () => {
+  it('enables player real-time headlights at Medium+ on desktop and Cinematic+ on mobile', () => {
     expect(headlightsEnabled.def.default).toBe(true)
     const at = (level: number, profile: 'desktop' | 'mobile') => presetCell('light.headlights', level as QualityLevel, profile)
-    for (const level of [0, 1, 2]) expect(at(level, 'desktop'), `desktop level ${level}`).toBe(false)
-    for (const level of [3, 4, 5]) expect(at(level, 'desktop'), `desktop level ${level}`).toBe(true)
+    for (const level of [0, 1]) expect(at(level, 'desktop'), `desktop level ${level}`).toBe(false)
+    for (const level of [2, 3, 4, 5]) expect(at(level, 'desktop'), `desktop level ${level}`).toBe(true)
     for (const level of [0, 1, 2, 3]) expect(at(level, 'mobile'), `mobile level ${level}`).toBe(false)
     for (const level of [4, 5]) expect(at(level, 'mobile'), `mobile level ${level}`).toBe(true)
   })

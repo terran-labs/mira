@@ -140,14 +140,20 @@ export function waterFogComposerOf(fogNode: unknown): WaterFogComposer | null {
 const MIRE_JADE_V = vec3(...MIRE_JADE)
 const MIRE_OLIVE_V = vec3(...MIRE_OLIVE)
 const MIRE_AMBER_V = vec3(...MIRE_AMBER)
-const mireBlendV = (t: number) => vec3(
+const mireBlendArr = (t: number): [number, number, number] => [
   MIRE_JADE[0] + (MIRE_AMBER[0] - MIRE_JADE[0]) * t,
   MIRE_JADE[1] + (MIRE_AMBER[1] - MIRE_JADE[1]) * t,
   MIRE_JADE[2] + (MIRE_AMBER[2] - MIRE_JADE[2]) * t,
-)
-const MIRE_BOUNCE_V = mireBlendV(0.5)
-const MIRE_MIST_V = mireBlendV(0.25)
-const MIRE_SHEEN_V = mireBlendV(0.35)
+]
+const mireBlendV = (t: number) => vec3(...mireBlendArr(t))
+const MIRE_BOUNCE_ARR = mireBlendArr(0.5)
+const MIRE_MIST_ARR = mireBlendArr(0.25)
+const MIRE_SHEEN_ARR = mireBlendArr(0.35)
+const MIRE_BOUNCE_V = vec3(...MIRE_BOUNCE_ARR)
+const MIRE_MIST_V = vec3(...MIRE_MIST_ARR)
+const MIRE_SHEEN_V = vec3(...MIRE_SHEEN_ARR)
+const fh = (x: number) => `${Number(x).toFixed(5)}h`
+const v3h = (c: readonly [number, number, number]) => `vec3<f16>(${fh(c[0])}, ${fh(c[1])}, ${fh(c[2])})`
 
 /**
  * Pure WGSL helper for focused underwater caustics (moves ~25 locals out of every shader's main()).
@@ -341,6 +347,129 @@ const mireWaterGlowFn = Fn(([camPos, view, waterDist, cLevel, kept, extinction, 
   })
   return glow
 }, { camPos: 'vec3', view: 'vec3', waterDist: 'float', cLevel: 'float', kept: 'float', extinction: 'float', emergesF: 'float', isSurf: 'float', tNow: 'float', return: 'vec3' })
+
+const mireBiofilmF16 = wgslFn(`
+fn mireBiofilmF16(p : vec3<f32>, up : f32, below : f32, tNow : f32) -> vec3<f32> {
+  if (up > 0.15) {
+    let a = f16(sin(p.x * 0.19 + sin(p.z * 0.13) * 1.7) * sin(p.z * 0.23 - sin(p.x * 0.11) * 1.3));
+    let fine = f16(sin(p.x * 0.71 + p.z * 0.37) * sin(p.z * 0.83 - p.x * 0.29));
+    let matIn = a * 0.72h + fine * 0.28h + 0.22h;
+    if (matIn > 0.08h) {
+      let mats = smoothstep(0.08h, 0.62h, matIn);
+      let breath = f16(sin(tNow * 0.17 + p.x * 0.043 + p.z * 0.031)) * 0.18h + 0.82h;
+      let warm = (f16(sin(p.x * 0.057 - p.z * 0.049)) * 0.5h + 0.5h) * 0.45h;
+      let upH = smoothstep(0.15h, 0.6h, f16(up));
+      return vec3<f32>(mix(${v3h(MIRE_JADE)}, ${v3h(MIRE_AMBER)}, warm) * (mats * breath * upH * ${fh(BIOFILM_LEVEL)}));
+    }
+    return vec3<f32>(0.0);
+  }
+  if (up < -0.15 && below > 4.0) {
+    let f = smoothstep(0.15h, 0.6h, f16(-up)) * smoothstep(4.0h, 22.0h, f16(min(below, 22.0))) * ${fh(BOUNCE_LEVEL)};
+    return vec3<f32>(${v3h(MIRE_BOUNCE_ARR)} * f);
+  }
+  return vec3<f32>(0.0);
+}
+`)
+
+const mireVentWispF16 = wgslFn(`
+fn mireVentWispF16(
+  vent : vec4<f32>, camPos : vec3<f32>, view : vec3<f32>, waterDist : f32,
+  flatView : vec2<f32>, invFlatSq : f32, thick : f32, extinction : f32, tNow : f32
+) -> f32 {
+  if (vent.w <= 0.5) { return 0.0; }
+  let along = clamp(dot(vent.xz - camPos.xz, flatView) * invFlatSq, 0.0, waterDist);
+  let at = camPos + view * along;
+  let height = at.y - vent.y;
+  if (height <= 0.0 || height >= ${VENT_HEIGHT.toFixed(1)}) { return 0.0; }
+  let rawOff = at.xz - vent.xz;
+  let radius = height * ${VENT_SPREAD} + ${VENT_RADIUS};
+  let swayAmp = height * 0.04 + 0.25;
+  let maxR = radius * 3.1 + swayAmp;
+  if (dot(rawOff, rawOff) >= maxR * maxR) { return 0.0; }
+  let sway = vec2<f32>(sin(height * 0.35 + tNow * 0.6 + vent.x), sin(height * 0.28 - tNow * 0.5 + vent.z)) * swayAmp;
+  let off = rawOff - sway;
+  let offSq = dot(off, off);
+  let rSq = radius * radius;
+  if (offSq >= rSq * 12.0) { return 0.0; }
+  let hFade = f16(smoothstep(0.0, 1.5, height) * (1.0 - smoothstep(${(VENT_HEIGHT * 0.45).toFixed(2)}, ${VENT_HEIGHT.toFixed(1)}, height)));
+  let wisp = f16(exp(-offSq / rSq)) * hFade;
+  return f32(wisp * f16(thick) * f16(exp(-along * extinction)) * ${fh(VENT_LEVEL)});
+}
+`)
+
+const ALGAL_BANDS_WGSL = ALGAL_BANDS.map(([at, half]) =>
+  `{ let d = (depth - ${at.toFixed(2)}) * ${(1 / half).toFixed(6)}; sum += exp(-(d * d)); }`,
+).join(' ')
+
+const mireWaterGlowF16 = wgslFn(`
+fn mireWaterGlowF16(
+  camPos : vec3<f32>, view : vec3<f32>, waterDist : f32, cLevel : f32,
+  kept : f32, extinction : f32, emergesF : f32, isSurf : f32, tNow : f32
+) -> vec3<f32> {
+  let medium = 1.0h - f16(clamp(kept, 0.0, 1.0));
+  let reach = min(waterDist, 34.0);
+  let mid = camPos + view * (reach * 0.5);
+  let murkPatch = f16(sin(mid.x * 0.07 + tNow * 0.05) * sin(mid.z * 0.09 - tNow * 0.04) * sin(mid.y * 0.11 + tNow * 0.03)) * 0.3h + 0.7h;
+  let camDepth = cLevel - camPos.y;
+  var bands : f16 = 0.0h;
+  for (var bi = 0; bi < 2; bi = bi + 1) {
+    let depth = camDepth - view.y * reach * select(0.8, 0.3, bi == 0);
+    if (depth > ${ALGAL_FROM.toFixed(1)} && depth < ${ALGAL_TO.toFixed(1)}) {
+      var sum = 0.0;
+      ${ALGAL_BANDS_WGSL}
+      let fLo = f16(smoothstep(${ALGAL_FROM.toFixed(1)}, ${(ALGAL_FROM + 4).toFixed(1)}, depth));
+      let fHi = 1.0h - f16(smoothstep(${(ALGAL_TO - 6).toFixed(1)}, ${ALGAL_TO.toFixed(1)}, depth));
+      bands += min(f16(sum), 1.0h) * fLo * fHi;
+    }
+  }
+  bands *= 0.5h;
+  var glow = (${v3h(MIRE_OLIVE)} * (murkPatch * ${fh(MURK_LEVEL)}) + ${v3h(MIRE_JADE)} * (bands * ${fh(BAND_LEVEL)})) * medium;
+  if (emergesF < 0.5) {
+    let endDepth = camDepth - view.y * waterDist;
+    if (endDepth > 8.0) {
+      let inMist = min(waterDist, ${MIST_HEIGHT.toFixed(2)} / max(abs(view.y), 0.12));
+      let amount = 1.0h - f16(exp(inMist * ${(-1 / (MIST_FALLOFF * 3)).toFixed(6)}));
+      let far = f16(exp(-(waterDist - inMist * 0.5) * extinction));
+      glow += ${v3h(MIRE_MIST_ARR)} * (amount * far * f16(smoothstep(8.0, 20.0, endDepth)) * ${fh(MIST_LEVEL)});
+    }
+  }
+  if (view.y > 0.02) {
+    let toSurface = max(camDepth, 0.0) / view.y;
+    if (isSurf > 0.5 || waterDist >= toSurface * 0.97) {
+      let at = camPos.xz + view.xz * toSurface;
+      let mottle = f16(sin(at.x * 0.21 + tNow * 0.08) * sin(at.y * 0.17 - tNow * 0.06)) * 0.4h
+        + f16(sin(at.x * 0.57 - at.y * 0.43 + tNow * 0.05)) * 0.15h + 0.55h;
+      let sFade = f16(exp(-min(toSurface, waterDist) * extinction)) * f16(smoothstep(0.02, 0.3, view.y));
+      glow += ${v3h(MIRE_SHEEN_ARR)} * (mottle * sFade * ${fh(UNDERSIDE_LEVEL)});
+    }
+  }
+  return vec3<f32>(glow);
+}
+`)
+
+const callMireBiofilm = (p: N, up: N, below: N, tNow: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return mireBiofilmF16({ p, up, below, tNow })
+  }
+  return mireBiofilmFn(p, up, below, tNow)
+})()
+
+const callMireVentWisp = (vent: N, camPos: N, view: N, waterDist: N, flatView: N, invFlatSq: N, thick: N, extinction: N, tNow: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return mireVentWispF16({ vent, camPos, view, waterDist, flatView, invFlatSq, thick, extinction, tNow })
+  }
+  return mireVentWispFn(vent, camPos, view, waterDist, flatView, invFlatSq, thick, extinction, tNow)
+})()
+
+const callMireWaterGlow = (camPos: N, view: N, waterDist: N, cLevel: N, kept: N, extinction: N, emergesF: N, isSurf: N, tNow: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return mireWaterGlowF16({ camPos, view, waterDist, cLevel, kept, extinction, emergesF, isSurf, tNow })
+  }
+  return mireWaterGlowFn(camPos, view, waterDist, cLevel, kept, extinction, emergesF, isSurf, tNow)
+})()
 
 /** Pure WGSL helper for submerged lava incandescent "glowing liquid furnace" medium (#477). */
 const lavaMediumFn = Fn(([camPos, view, tint, lit, kept, tNow]: [N, N, N, N, N, N]) => {
@@ -556,7 +685,7 @@ export class Underwater {
             // Which way the surface faces: the derivative normal, turned toward the lens.
             const toward = flat.dot(cameraPosition.sub(p))
             const up: N = flat.y.mul(inverseSqrt(max(flat.dot(flat), 1e-12))).mul(select(toward.lessThan(0), float(-1), float(1))).toVar()
-            const glow = mireBiofilmFn(p, up, below, time)
+            const glow = callMireBiofilm(p, up, below, time)
             lit.addAssign(glow.mul(mire.mul(smoothstep(1, 6, below)).mul(here)))
           })
         })
@@ -640,7 +769,7 @@ export class Underwater {
           // The Mire by night: the water's own light along the sight line.
           if (includeMire) If(mire.greaterThan(0.001), () => {
             const isSurf = float(waterSurfaceMaterials.has(builder.material) ? 1 : 0)
-            const glow = mireWaterGlowFn(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, isSurf, time).toVar()
+            const glow = callMireWaterGlow(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, isSurf, time).toVar()
             // Vents: wisps of glowing gas over the bed's fissures, the nearest few.
             // Uniform-guard inverseSqrt and the vent loop when no nearby Mire vent is active.
             let anyVent: N = mireGlowUniforms.vents[0].w
@@ -652,7 +781,7 @@ export class Underwater {
               const thick = invFlat.min(2.5).toVar()
               const ventSum: N = float(0).toVar()
               for (const vent of mireGlowUniforms.vents) {
-                ventSum.addAssign(mireVentWispFn(vent, cameraPosition, view, waterDist, flat, invFlatSq, thick, extinction, time))
+                ventSum.addAssign(callMireVentWisp(vent, cameraPosition, view, waterDist, flat, invFlatSq, thick, extinction, time))
               }
               glow.addAssign(mireVentCol.mul(ventSum))
             })
@@ -743,7 +872,7 @@ export class Underwater {
             const residual = kept.mul(smoothstep(0, 0.1, kept))
             water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
             if (includeMire) If(mire.greaterThan(0.001), () => {
-              const glow = mireWaterGlowFn(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, float(1), time).toVar()
+              const glow = callMireWaterGlow(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, float(1), time).toVar()
               let anyVent: N = mireGlowUniforms.vents[0].w
               for (let vi = 1; vi < mireGlowUniforms.vents.length; vi++) anyVent = anyVent.add(mireGlowUniforms.vents[vi].w)
               If(anyVent.greaterThan(0.5), () => {
@@ -753,7 +882,7 @@ export class Underwater {
                 const thick = invFlat.min(2.5).toVar()
                 const ventSum: N = float(0).toVar()
                 for (const vent of mireGlowUniforms.vents) {
-                  ventSum.addAssign(mireVentWispFn(vent, cameraPosition, view, waterDist, flat, invFlatSq, thick, extinction, time))
+                  ventSum.addAssign(callMireVentWisp(vent, cameraPosition, view, waterDist, flat, invFlatSq, thick, extinction, time))
                 }
                 glow.addAssign(mireVentCol.mul(ventSum))
               })

@@ -6,7 +6,8 @@
  * Both families of sheets ride in one vec2 through the whole march.
  */
 import { Vector4, type Node } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, inverseSqrt, max, min, mix, select, sign, sin, smoothstep, sqrt, step, uniform, vec2, vec3 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, atan, clamp, cos, dot, exp, float, floor, inverseSqrt, max, min, mix, select, sign, sin, smoothstep, sqrt, step, uniform, vec2, vec3, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { atmoU } from './atmoNodes'
 import {
   IONO_CURVED_REACH, IONO_FLAT_STEP, IONO_HEM, IONO_HIGH_FROM, IONO_HIGH_GAIN, IONO_HIGH_TO, IONO_LAYER_LIMIT, IONO_PIECES, IONO_POLE_REACH, IONO_RAY_FADE_FROM, IONO_RAY_FADE_TO,
@@ -155,6 +156,38 @@ const ionoCurvedMomentsFn: N = Fn(([u0, slope, curve, width, invWidth]: [N, N, N
     { name: 'pWidth', type: 'float' }, { name: 'pInvW', type: 'float' },
   ],
 })
+
+const ionoWeightF16 = wgslFn(`
+fn ionoWeightF16(xIn: f32, fadeIn: f32, poleSideIn: f32, towardIn: f32, rhoIn: f32, waveAXIn: f32, waveBXIn: f32) -> vec2<f32> {
+  if (xIn <= 1e-6 || xIn >= ${1 - 1e-6}) { return vec2<f32>(0.0); }
+  let x = f16(xIn);
+  var edgeW: f16 = 1.0h;
+  if (x < ${IONO_HEM.toFixed(5)}h) {
+    edgeW = smoothstep(0.0h, ${IONO_HEM.toFixed(5)}h, x);
+  } else if (x > ${IONO_TOP_FADE.toFixed(5)}h) {
+    edgeW = 1.0h - smoothstep(${IONO_TOP_FADE.toFixed(5)}h, 1.0h, x);
+  }
+  let profile = edgeW * exp(-x * f16(fadeIn));
+  if (profile <= 1e-5h) { return vec2<f32>(0.0); }
+  var sideFactor: f16 = 1.0h;
+  if (poleSideIn > 0.001) {
+    let polarProj = f16(towardIn * rhoIn / (rhoIn + ${IONO_POLE_REACH.toFixed(2)}));
+    let side = smoothstep(-0.55h, 0.75h, polarProj) * 0.88h + 0.12h;
+    sideFactor = mix(1.0h, side, f16(poleSideIn));
+  }
+  let swell = 1.0h - (f16(waveBXIn) * 0.3h - f16(waveAXIn) * 0.2h + 0.5h) * ${IONO_SWELL.toFixed(5)}h;
+  let lit = profile * sideFactor * swell;
+  var upper: f16 = 0.0h;
+  if (x > ${IONO_HIGH_FROM.toFixed(5)}h) {
+    if (x < ${IONO_HIGH_TO.toFixed(5)}h) {
+      upper = smoothstep(${IONO_HIGH_FROM.toFixed(5)}h, ${IONO_HIGH_TO.toFixed(5)}h, x);
+    } else {
+      upper = 1.0h;
+    }
+  }
+  return vec2<f32>(f32(lit * (1.0h - upper)), f32(lit * upper * ${IONO_HIGH_GAIN.toFixed(5)}h));
+}
+`)
 
 /** Copy a state to the uniforms. `on` false leaves the shell undrawn (layers 0). */
 export function writeIonoUniforms(u: IonoUniforms, s: IonoState, on: boolean): void {
@@ -441,31 +474,41 @@ export function ionoAuroraNode(direction: N, u: IonoUniforms, low: N, high: N, f
           along.assign(alongOrigin.add(alongRate.mul(rho)).add(vec2(waveB.x.mul(3.0), waveA.x.mul(3.0))))
         })
         // Skip profile exp, pole-side division/Hermite, swell, and upper Hermite on zero-weight shell boundaries (x=0, x=1).
-        const weight = vec2(0.0).toVar() as N
-        If(x.greaterThan(1e-6).and(x.lessThan(1.0 - 1e-6)), () => {
-          // IONO_HEM (0.04) and IONO_TOP_FADE (0.7) are disjoint: skip both edge Hermites across the middle 66% of the shell.
-          const edgeW = float(1.0).toVar() as N
-          If(x.lessThan(IONO_HEM), () => { edgeW.assign(hermite(x, 0, 1 / IONO_HEM)) })
-            .ElseIf(x.greaterThan(IONO_TOP_FADE), () => { edgeW.assign(invHermite(x, 1, 1 / (1 - IONO_TOP_FADE))) })
-          const profile = edgeW.mul(exp(x.mul(fade).negate())).toVar() as N
-          If(profile.greaterThan(1e-6), () => {
-            // Uniform-guard pole-side bias so non-polar planets skip the per-layer division and Hermite ramp.
-            const sideFactor = float(1.0).toVar() as N
-            If(poleSide.greaterThan(0.001), () => {
-              const side = hermite(toward.mul(rho).div(rho.add(IONO_POLE_REACH)), -0.55, 1 / 1.3).mul(0.88).add(0.12)
-              sideFactor.assign(mix(1.0, side, poleSide))
+        const weight = (Fn((_: unknown[], builder: N) => {
+          if (useShaderF16(builder)) {
+            enableF16(builder)
+            return ionoWeightF16({
+              xIn: x, fadeIn: fade, poleSideIn: poleSide, towardIn: toward, rhoIn: rho,
+              waveAXIn: waveA.x, waveBXIn: waveB.x,
             })
-            // The light swells and sinks along a sheet, slowly.
-            const swell = float(1.0).sub(waveB.x.mul(0.3).sub(waveA.x.mul(0.2)).add(0.5).mul(IONO_SWELL))
-            const lit = profile.mul(sideFactor).mul(swell).toVar() as N
-            const upper = float(0.0).toVar() as N
-            If(x.greaterThan(IONO_HIGH_FROM), () => {
-              If(x.lessThan(IONO_HIGH_TO), () => { upper.assign(hermite(x, IONO_HIGH_FROM, 1 / (IONO_HIGH_TO - IONO_HIGH_FROM))) })
-                .Else(() => { upper.assign(1.0) })
+          }
+          const wOut = vec2(0.0).toVar() as N
+          If(x.greaterThan(1e-6).and(x.lessThan(1.0 - 1e-6)), () => {
+            // IONO_HEM (0.04) and IONO_TOP_FADE (0.7) are disjoint: skip both edge Hermites across the middle 66% of the shell.
+            const edgeW = float(1.0).toVar() as N
+            If(x.lessThan(IONO_HEM), () => { edgeW.assign(hermite(x, 0, 1 / IONO_HEM)) })
+              .ElseIf(x.greaterThan(IONO_TOP_FADE), () => { edgeW.assign(invHermite(x, 1, 1 / (1 - IONO_TOP_FADE))) })
+            const profile = edgeW.mul(exp(x.mul(fade).negate())).toVar() as N
+            If(profile.greaterThan(1e-6), () => {
+              // Uniform-guard pole-side bias so non-polar planets skip the per-layer division and Hermite ramp.
+              const sideFactor = float(1.0).toVar() as N
+              If(poleSide.greaterThan(0.001), () => {
+                const side = hermite(toward.mul(rho).div(rho.add(IONO_POLE_REACH)), -0.55, 1 / 1.3).mul(0.88).add(0.12)
+                sideFactor.assign(mix(1.0, side, poleSide))
+              })
+              // The light swells and sinks along a sheet, slowly.
+              const swell = float(1.0).sub(waveB.x.mul(0.3).sub(waveA.x.mul(0.2)).add(0.5).mul(IONO_SWELL))
+              const lit = profile.mul(sideFactor).mul(swell).toVar() as N
+              const upper = float(0.0).toVar() as N
+              If(x.greaterThan(IONO_HIGH_FROM), () => {
+                If(x.lessThan(IONO_HIGH_TO), () => { upper.assign(hermite(x, IONO_HIGH_FROM, 1 / (IONO_HIGH_TO - IONO_HIGH_FROM))) })
+                  .Else(() => { upper.assign(1.0) })
+              })
+              wOut.assign(vec2(lit.mul(float(1.0).sub(upper)), lit.mul(upper).mul(IONO_HIGH_GAIN)))
             })
-            weight.assign(vec2(lit.mul(float(1.0).sub(upper)), lit.mul(upper).mul(IONO_HIGH_GAIN)))
           })
-        })
+          return wOut
+        })()).toVar() as N
 
         If(open.greaterThan(0.5).and(wPrev.x.add(wPrev.y).add(weight.x).add(weight.y).greaterThan(1e-7)), () => {
           // In pieces along the smooth curve through the step's ends and their slopes; the light on its own curve.

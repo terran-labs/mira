@@ -27,7 +27,6 @@ import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
-import { twilightUniforms } from '../skins/twilightPaintPreset'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
@@ -183,7 +182,9 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
     // fog-bank texture fetch, pow(2.6), and 2x normalize across the entire cone batch.
     const hasHeightHaze = (haze.hazeD as N).greaterThan(0.0001).toVar()
     const hasBankHaze = (haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001).toVar()
-    const hasAirHaze = hasHeightHaze.or(hasBankHaze).or((twilightUniforms.clearAirConeDust as N).greaterThan(0.00005))
+    // Minimum clear-air atmospheric dust floor for headlight volumetric cones in dry air (#549 Option B).
+    const CLEAR_AIR_CONE_DUST = 0.00105
+    const hasAirHaze = float(1).greaterThan(0)
     const waterDensity = water.x.mul(wetScatter).mul(.006).toVar() as N
     const hasMedium = hasAirHaze.or(waterDensity.greaterThan(.0001))
     const activeHalf = hasMedium.and(isFar.lessThan(0.5).or(cameraInWaterNode.lessThan(0.999)))
@@ -279,7 +280,7 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
                   const bm = m.toVar()
                   bank.assign(bm.r.mul(haze.bankWeights.x).add(bm.g.mul(haze.bankWeights.y)))
                 })
-                const density = max(max(height.add(bank), twilightUniforms.clearAirConeDust as N), waterDensity).toVar()
+                const density = max(max(height.add(bank), float(CLEAR_AIR_CONE_DUST)), waterDensity).toVar()
                 If(density.greaterThan(0.0001), () => {
                   const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
                   out.assign(max(vCone.xyz.mul(glow).mul(shapeWeight).mul(kept).mul(halfWeight), vec3(0)))

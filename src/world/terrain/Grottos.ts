@@ -45,9 +45,9 @@ import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
-  time, uniform, vec2, vec3, vec4,
+  time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { fastNoise3 } from '../../core/shaderF16'
+import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { defineParam } from '../../../shared/params'
 import type { System } from '../../core/Game'
@@ -283,6 +283,52 @@ interface Stand {
   horizBase: number
 }
 
+const grottoPaintF16 = wgslFn(`
+fn grottoPaintF16(
+  zoneIn: f32, markedIn: f32, mottleIn: f32, fibreIn: f32, streakIn: f32, onRimIn: f32, nightVisIn: f32,
+  stemIn: vec3<f32>, gillIn: vec3<f32>, rimIn: vec3<f32>, capIn: vec3<f32>, markIn: vec3<f32>
+) -> vec3<f32> {
+  let z = f16(zoneIn);
+  var base = vec3<f16>(0.0h);
+  if (z < 0.9h) {
+    base = mix(vec3<f16>(stemIn), vec3<f16>(gillIn), clamp(z * ${(1 / 0.65).toFixed(5)}h, 0.0h, 1.0h) * 0.3h);
+  } else if (z < 3.0h) {
+    base = mix(vec3<f16>(gillIn), vec3<f16>(rimIn), clamp((z - 1.0h) * 0.5h, 0.0h, 1.0h));
+  } else if (z < 3.8h) {
+    base = mix(vec3<f16>(rimIn), vec3<f16>(capIn), (z - 3.0h) * 1.25h);
+  } else {
+    base = mix(vec3<f16>(capIn), vec3<f16>(rimIn), clamp((z - 3.8h) * ${(1 / 1.2).toFixed(5)}h, 0.0h, 1.0h) * 0.3h);
+  }
+  let paint = mix(base, vec3<f16>(markIn), f16(markedIn));
+  let rim = f16(onRimIn);
+  let shade = f16(mottleIn) + f16(fibreIn) + f16(streakIn) + rim * 0.1h;
+  return vec3<f32>(paint * shade * (1.0h - rim * f16(nightVisIn) * 0.72h));
+}
+`)
+
+const grottoGillTermF16 = wgslFn(`
+fn grottoGillTermF16(outIn: f32, wavyIn: f32) -> f32 {
+  let o = f16(outIn);
+  let fine = 1.0h - abs(f16(sin(wavyIn * ${(Math.PI * GILLS).toFixed(5)})));
+  var pat = fine;
+  if (o > 0.45h) {
+    var forkW: f16 = 1.0h;
+    if (o < 0.75h) { forkW = smoothstep(0.45h, 0.75h, o); }
+    let forked = 1.0h - abs(f16(sin(wavyIn * ${(Math.PI * GILLS * 2).toFixed(5)} + 0.9)));
+    pat = mix(fine, max(fine, forked * 0.85h), forkW);
+  }
+  var gills: f16 = 0.0h;
+  if (pat > 0.3h) {
+    if (pat < 0.95h) { gills = smoothstep(0.3h, 0.95h, pat); }
+    else { gills = 1.0h; }
+  }
+  let pool = pow(max(1.0h - o, 0.0h), 1.7h);
+  var gillFade: f16 = 1.0h;
+  if (o > 0.78h) { gillFade = 1.0h - smoothstep(0.78h, 1.0h, o); }
+  return f32(pool * 0.42h + gills * 0.16h * (1.0h - o * 0.6h) * gillFade);
+}
+`)
+
 export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
@@ -460,7 +506,18 @@ export class Grottos implements System {
     const streak = domeDetail.y
     // After dark the lip is shaded down: it is the palest paint on the mushroom, and under the
     // night's raised exposure it read as a lit band.
-    this.material.colorNode = skipInNormalsPrePass(paint.mul(mottle.add(fibre).add(streak).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72))), vec3(0.5))
+    const grottoColor = Fn((_: unknown[], builder: THREE.NodeBuilder) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return grottoPaintF16({
+          zoneIn: zone, markedIn: marked, mottleIn: mottle, fibreIn: fibre, streakIn: streak,
+          onRimIn: onRim, nightVisIn: nightVisNode, stemIn: stemC, gillIn: gillC, rimIn: rimC,
+          capIn: capC, markIn: markC,
+        })
+      }
+      return paint.mul(mottle.add(fibre).add(streak).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72)))
+    })() as THREE.Node<'vec3'>
+    this.material.colorNode = skipInNormalsPrePass(grottoColor, vec3(0.5))
 
     // The light after dark: embers under ash, not a sign. The whole underside glows faintly,
     // pooled round the stalk and fading to the rim; the gills are a low ripple in it, fine,
@@ -481,7 +538,9 @@ export class Grottos implements System {
       })
       return res
     })().toVarying('vGrottoEmber')
-    this.material.emissiveNode = skipInNormalsPrePass(Fn(() => {
+    this.material.emissiveNode = skipInNormalsPrePass(Fn((_: unknown[], builder: THREE.NodeBuilder) => {
+      const useF16 = useShaderF16(builder)
+      if (useF16) enableF16(builder)
       const res = vec3(0, 0, 0).toVar()
       If(nightScaleV.greaterThan(0.001), () => {
         const gillLight = float(0).toVar()
@@ -502,24 +561,28 @@ export class Grottos implements System {
               // The waviness is a field over the cap's own plane, a pixel at a time.
               const turns = atan(bio.w, bio.y.add(1e-5)).mul(1 / (Math.PI * 2))
               const wavy = turns.add(fastNoise3(vec3(bio.y.mul(0.8), bio.w.mul(0.8), 3.1)).mul(0.006)).toVar()
-              const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
-              const pattern = float(fine).toVar()
-              // Skip forkW Hermite and forked-gill sin() across the inner 45% of every mushroom cap.
-              If(out.greaterThan(0.45), () => {
-                const forkW = float(1).toVar()
-                If(out.lessThan(0.75), () => { forkW.assign(hermite(out, 0.45, 1 / 0.3)) })
-                const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
-                pattern.assign(mix(fine, max(fine, forked.mul(0.85)), forkW))
-              })
-              const gills = float(0).toVar()
-              If(pattern.greaterThan(0.3), () => {
-                If(pattern.lessThan(0.95), () => { gills.assign(hermite(pattern, 0.3, 1 / 0.65)) })
-                  .Else(() => { gills.assign(1) })
-              })
-              const pool = float(1).sub(out).pow(1.7)
-              const gillFade = float(1).toVar()
-              If(out.greaterThan(0.78), () => { gillFade.assign(fall(0.78, 1.0, out)) })
-              gillTerm.assign(pool.mul(0.42).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(gillFade)))
+              if (useF16) {
+                gillTerm.assign(grottoGillTermF16({ outIn: out, wavyIn: wavy }))
+              } else {
+                const fine = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS)))).toVar()
+                const pattern = float(fine).toVar()
+                // Skip forkW Hermite and forked-gill sin() across the inner 45% of every mushroom cap.
+                If(out.greaterThan(0.45), () => {
+                  const forkW = float(1).toVar()
+                  If(out.lessThan(0.75), () => { forkW.assign(hermite(out, 0.45, 1 / 0.3)) })
+                  const forked = float(1).sub(abs(sin(wavy.mul(Math.PI * GILLS * 2).add(0.9))))
+                  pattern.assign(mix(fine, max(fine, forked.mul(0.85)), forkW))
+                })
+                const gills = float(0).toVar()
+                If(pattern.greaterThan(0.3), () => {
+                  If(pattern.lessThan(0.95), () => { gills.assign(hermite(pattern, 0.3, 1 / 0.65)) })
+                    .Else(() => { gills.assign(1) })
+                })
+                const pool = float(1).sub(out).pow(1.7)
+                const gillFade = float(1).toVar()
+                If(out.greaterThan(0.78), () => { gillFade.assign(fall(0.78, 1.0, out)) })
+                gillTerm.assign(pool.mul(0.42).add(gills.mul(0.16).mul(float(1).sub(out.mul(0.6))).mul(gillFade)))
+              }
             })
             gillLight.assign(u.mul(float(0.06).add(gillTerm)).mul(vGrottoEmber.w))
           })

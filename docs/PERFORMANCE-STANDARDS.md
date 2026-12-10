@@ -112,7 +112,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0.65 | 1 |
 | `terrain.cliffGeologyDetail` | 0 | 0 | 1 | 2 | 2 | 2 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
-| `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
+| `gfx.vehicleShading` | 0 | 0 | 2 | 2 | 3 | 3 |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
 | `lava.particleBudget` | 240 | 960 | 960 | 1600 | 2400 | 4800 |
 | `thunder.chargeDetail` | 0.35 | 0.5 | 0.7 | 0.85 | 1 | 1 |

@@ -193,6 +193,104 @@ fn edgeAaF16(cMIn: vec3<f32>, cNIn: vec3<f32>, cSIn: vec3<f32>, cWIn: vec3<f32>,
 }
 `)
 
+// Reworked & classic lens flare pattern in hardware f16 (runs on full-res screen pixels whenever sun is visible).
+const flarePatternReworkF16 = wgslFn(`
+fn flarePatternReworkF16(pIn: vec2<f32>, sunUvIn: vec2<f32>, aspectIn: f32) -> vec3<f32> {
+  let aspect2 = vec2<f16>(f16(aspectIn), 1.0h);
+  let view = (vec2<f16>(pIn) - vec2<f16>(0.5h)) * aspect2;
+  let sunView = (vec2<f16>(sunUvIn) - vec2<f16>(0.5h)) * aspect2;
+  let toSun = view - sunView;
+  let ay = abs(toSun.y);
+  let dA = view - sunView * 0.45h; let dA2 = dot(dA, dA);
+  let dB = view + sunView * 0.25h; let dB2 = dot(dB, dB);
+  let dC = view + sunView * 0.8h;  let dC2 = dot(dC, dC);
+  let inStreak = ay < 0.3h;
+  let inA = dA2 < 0.0025h;
+  let inB = dB2 < 0.000484h;
+  let inC = dC2 > 0.002025h && dC2 < 0.0081h;
+  if (!inStreak && !inA && !inB && !inC) { return vec3<f32>(0.0); }
+  var pat = vec3<f16>(0.0h);
+  if (inStreak) {
+    let ax = abs(toSun.x);
+    let soft = exp(ay * -24.0h + ax * -3.6h) * 0.05h + exp(ay * -70.0h + ax * -6.0h) * 0.05h;
+    pat += vec3<f16>(1.0h, 0.84h, 0.6h) * soft;
+  }
+  if (inA) {
+    var gA: f16 = 1.0h;
+    if (dA2 > 0.001225h) { gA = 1.0h - smoothstep(0.035h, 0.05h, sqrt(dA2)); }
+    pat += vec3<f16>(0.4h, 0.7h, 1.0h) * (gA * 0.154h);
+  }
+  if (inB) {
+    var gB: f16 = 1.0h;
+    if (dB2 > 0.000144h) { gB = 1.0h - smoothstep(0.012h, 0.022h, sqrt(dB2)); }
+    pat += vec3<f16>(1.0h, 0.6h, 0.3h) * (gB * 0.264h);
+  }
+  if (inC) {
+    let ringD = sqrt(dC2);
+    var gC: f16 = 0.0h;
+    if (ringD < 0.07h) { gC = smoothstep(0.045h, 0.07h, ringD); }
+    else { gC = 1.0h - smoothstep(0.07h, 0.09h, ringD); }
+    pat += vec3<f16>(0.6h, 1.0h, 0.8h) * (gC * 0.044h);
+  }
+  return vec3<f32>(pat);
+}
+`)
+
+const flarePatternClassicF16 = wgslFn(`
+fn flarePatternClassicF16(pIn: vec2<f32>, sunUvIn: vec2<f32>, aspectIn: f32) -> vec3<f32> {
+  let aspect2 = vec2<f16>(f16(aspectIn), 1.0h);
+  let view = (vec2<f16>(pIn) - vec2<f16>(0.5h)) * aspect2;
+  let sunView = (vec2<f16>(sunUvIn) - vec2<f16>(0.5h)) * aspect2;
+  let toSun = view - sunView;
+  let ay = abs(toSun.y);
+  let dA = view - sunView * 0.45h; let dA2 = dot(dA, dA);
+  let dB = view + sunView * 0.25h; let dB2 = dot(dB, dB);
+  let dC = view + sunView * 0.8h;  let dC2 = dot(dC, dC);
+  let inStreak = ay < 0.11h;
+  let inA = dA2 < 0.0025h;
+  let inB = dB2 < 0.000484h;
+  let inC = dC2 > 0.002025h && dC2 < 0.0081h;
+  if (!inStreak && !inA && !inB && !inC) { return vec3<f32>(0.0); }
+  var pat = vec3<f16>(0.0h);
+  if (inStreak) {
+    let streak = exp(ay * -140.0h + abs(toSun.x) * -2.4h);
+    pat += vec3<f16>(0.75h, 0.88h, 1.0h) * (streak * 0.35h);
+  }
+  if (inA) {
+    var gA: f16 = 1.0h;
+    if (dA2 > 0.001225h) { gA = 1.0h - smoothstep(0.035h, 0.05h, sqrt(dA2)); }
+    pat += vec3<f16>(0.4h, 0.7h, 1.0h) * (gA * 0.154h);
+  }
+  if (inB) {
+    var gB: f16 = 1.0h;
+    if (dB2 > 0.000144h) { gB = 1.0h - smoothstep(0.012h, 0.022h, sqrt(dB2)); }
+    pat += vec3<f16>(1.0h, 0.6h, 0.3h) * (gB * 0.264h);
+  }
+  if (inC) {
+    let ringD = sqrt(dC2);
+    var gC: f16 = 0.0h;
+    if (ringD < 0.07h) { gC = smoothstep(0.045h, 0.07h, ringD); }
+    else { gC = 1.0h - smoothstep(0.07h, 0.09h, ringD); }
+    pat += vec3<f16>(0.6h, 1.0h, 0.8h) * (gC * 0.044h);
+  }
+  return vec3<f32>(pat);
+}
+`)
+
+const heatShimmerHotF16 = wgslFn(`
+fn heatShimmerHotF16(belowIn: vec3<f32>) -> f32 {
+  if (belowIn.r <= 0.6 || belowIn.r * 0.75 - belowIn.b <= 0.00025) { return 0.0; }
+  let br = f16(min(belowIn.r, 64.0));
+  let bb = f16(clamp(belowIn.b, 0.0, 64.0));
+  var redHot: f16 = 1.0h;
+  if (br < 2.2h) { redHot = smoothstep(0.6h, 2.2h, br); }
+  let oFrac = (br - bb) / (br + 0.001h);
+  var orange: f16 = 1.0h;
+  if (oFrac < 0.6h) { orange = smoothstep(0.25h, 0.6h, oFrac); }
+  return f32(redHot * orange);
+}
+`)
+
 /**
  * The waterline film's blur: (offset as a share of water.meniscusBlur, weight) for the centre tap
  * and each mirrored pair, a 5 tap Gaussian whose weights sum to 1.
@@ -978,10 +1076,13 @@ export class PostChain {
       }
       if (!reworkShaftsActive) u.shafts.value = 0
     }
-    updateFocusPass(built.maskTex, sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0)
-    updateFocusPass(built.sunSeenTex, sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0)
-    updateFocusPass(built.raysTex, sunLit && reworkShaftsActive ? 1 : 0)
-    updateFocusPass(built.raysFirstTex, sunLit && reworkShaftsActive ? 1 : 0)
+    // Keep shaft passes active during covered entry and quality veils so entering or switching
+    // quality at night / away from the sun compiles them behind the veil instead of hitching mid-play.
+    const warmShafts = this.covered ? 1 : 0
+    updateFocusPass(built.maskTex, warmShafts || (sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0))
+    updateFocusPass(built.sunSeenTex, warmShafts || (sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0))
+    updateFocusPass(built.raysTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
+    updateFocusPass(built.raysFirstTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
     // The active and manually pinned levels prepare through ordinary covered draws.
     // Only neighbouring presets necessarily pass through renderCovered.
@@ -1865,27 +1966,37 @@ export class PostChain {
     // camera motion blur smears it. A vehicle touching or going into a liquid never blurs or
     // tints the frame: only the camera itself crossing a surface changes the picture, and that
     // is the scene fog's job (src/world/water/underwater.ts), not a screen effect.
-    const base = Fn(() => {
+    const base = Fn((_: unknown[], builder: N) => {
       const p = uv().toVar()
       // Heat shimmer: air above glowing lava bends. Look a little below this pixel on screen
       // (uv grows downward); if that is lava-hot (bright and orange, so white headlights do
       // not count), wobble where this pixel reads from. One extra tap; strength follows heat.
       If(u.heat.greaterThan(0.001), () => {
         const below = color.sample(p.add(vec2(0, 0.025))).rgb.mul(u.exposure).toVar()
-        // Skip redHot Hermite, orange division, and three full-res sines on the ~95% of volcanic pixels not above orange lava.
-        If(below.r.greaterThan(0.6).and(below.r.mul(0.75).sub(below.b).greaterThan(0.00025)), () => {
-          const redHot = float(1).toVar()
-          If(below.r.lessThan(2.2), () => { redHot.assign(hermite(below.r, 0.6, 1 / 1.6)) })
-          const oFrac = below.r.sub(below.b).div(below.r.add(0.001)).toVar()
-          const orange = float(1).toVar()
-          If(oFrac.lessThan(0.6), () => { orange.assign(hermite(oFrac, 0.25, 1 / 0.35)) })
-          const hot = redHot.mul(orange).toVar()
+        if (useShaderF16(builder)) {
+          enableF16(builder)
+          const hot = (heatShimmerHotF16({ belowIn: below }) as N).toVar()
           If(hot.greaterThan(0.001), () => {
             const t = u.time
             const wob = vec2(sin(p.y.mul(170).add(t.mul(7.3))).add(sin(p.y.mul(97).sub(t.mul(4.1))).mul(0.6)), sin(p.x.mul(130).add(t.mul(5.7))))
             p.addAssign(wob.mul(hot).mul(u.heat).mul(0.0011))
           })
-        })
+        } else {
+          // Skip redHot Hermite, orange division, and three full-res sines on the ~95% of volcanic pixels not above orange lava.
+          If(below.r.greaterThan(0.6).and(below.r.mul(0.75).sub(below.b).greaterThan(0.00025)), () => {
+            const redHot = float(1).toVar()
+            If(below.r.lessThan(2.2), () => { redHot.assign(hermite(below.r, 0.6, 1 / 1.6)) })
+            const oFrac = below.r.sub(below.b).div(below.r.add(0.001)).toVar()
+            const orange = float(1).toVar()
+            If(oFrac.lessThan(0.6), () => { orange.assign(hermite(oFrac, 0.25, 1 / 0.35)) })
+            const hot = redHot.mul(orange).toVar()
+            If(hot.greaterThan(0.001), () => {
+              const t = u.time
+              const wob = vec2(sin(p.y.mul(170).add(t.mul(7.3))).add(sin(p.y.mul(97).sub(t.mul(4.1))).mul(0.6)), sin(p.x.mul(130).add(t.mul(5.7))))
+              p.addAssign(wob.mul(hot).mul(u.heat).mul(0.0011))
+            })
+          })
+        }
       })
       const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax }) : color.sample(p).rgb).toVar()
       return c
@@ -2711,52 +2822,64 @@ export class PostChain {
 
           if (flareOn) {
             If(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)).and(seenSun.greaterThan(0.001)), () => {
-              const p = uv().toVar()
-              const aspect2 = vec2(u.aspect, 1)
-              const view = p.sub(0.5).mul(aspect2).toVar()
-              const sunView = u.sunUv.sub(0.5).mul(aspect2).toVar()
-              const toSun = view.sub(sunView).toVar()
-              // Anamorphic streak is < 2e-7 outside |toSun.y| < 0.11; ghosts live in tiny discs.
-              const dA = view.sub(sunView.mul(0.45)).toVar(), dA2 = dot(dA, dA).toVar()
-              const dB = view.add(sunView.mul(0.25)).toVar(), dB2 = dot(dB, dB).toVar()
-              const dC = view.add(sunView.mul(0.8)).toVar(), dC2 = dot(dC, dC).toVar()
-              // Reworked: a wide soft warm glow along the lens's axis in place of the thin blue streak.
-              const ay = abs(toSun.y).toVar()
-              const inStreak = ay.lessThan(shaftRework ? 0.3 : 0.11).toVar()
-              const inA = dA2.lessThan(0.05 * 0.05).toVar()
-              const inB = dB2.lessThan(0.022 * 0.022).toVar()
-              const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
-              // Skip 2x exp(), 3x sqrt(), screenMedium(), and exposure divide on ~85% of screen pixels.
-              If(inStreak.or(inA).or(inB).or(inC), () => {
-                const sunLight = min(sunSample.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seenSun)
+              const evalFlarePattern = Fn((_: unknown[], builder: N) => {
+                if (useShaderF16(builder)) {
+                  enableF16(builder)
+                  return (shaftRework ? flarePatternReworkF16 : flarePatternClassicF16)({
+                    pIn: uv(), sunUvIn: u.sunUv, aspectIn: u.aspect,
+                  })
+                }
+                const p = uv().toVar()
+                const aspect2 = vec2(u.aspect, 1)
+                const view = p.sub(0.5).mul(aspect2).toVar()
+                const sunView = u.sunUv.sub(0.5).mul(aspect2).toVar()
+                const toSun = view.sub(sunView).toVar()
+                // Anamorphic streak is < 2e-7 outside |toSun.y| < 0.11; ghosts live in tiny discs.
+                const dA = view.sub(sunView.mul(0.45)).toVar(), dA2 = dot(dA, dA).toVar()
+                const dB = view.add(sunView.mul(0.25)).toVar(), dB2 = dot(dB, dB).toVar()
+                const dC = view.add(sunView.mul(0.8)).toVar(), dC2 = dot(dC, dC).toVar()
+                // Reworked: a wide soft warm glow along the lens's axis in place of the thin blue streak.
+                const ay = abs(toSun.y).toVar()
+                const inStreak = ay.lessThan(shaftRework ? 0.3 : 0.11).toVar()
+                const inA = dA2.lessThan(0.05 * 0.05).toVar()
+                const inB = dB2.lessThan(0.022 * 0.022).toVar()
+                const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
                 const flarePattern = vec3(0).toVar()
-                if (shaftRework) If(inStreak, () => {
-                  // No line: two soft layers, the tighter one still tens of pixels tall, both gone within a third of the frame's width.
-                  const ax = abs(toSun.x).toVar()
-                  const soft = exp(ay.mul(-24).add(ax.mul(-3.6))).mul(0.05).add(exp(ay.mul(-70).add(ax.mul(-6))).mul(0.05))
-                  flarePattern.addAssign(vec3(1.0, 0.84, 0.6).mul(soft))
+                // Skip 2x exp(), 3x sqrt(), screenMedium(), and exposure divide on ~85% of screen pixels.
+                If(inStreak.or(inA).or(inB).or(inC), () => {
+                  if (shaftRework) If(inStreak, () => {
+                    // No line: two soft layers, the tighter one still tens of pixels tall, both gone within a third of the frame's width.
+                    const ax = abs(toSun.x).toVar()
+                    const soft = exp(ay.mul(-24).add(ax.mul(-3.6))).mul(0.05).add(exp(ay.mul(-70).add(ax.mul(-6))).mul(0.05))
+                    flarePattern.addAssign(vec3(1.0, 0.84, 0.6).mul(soft))
+                  })
+                  else If(inStreak, () => {
+                    const streak = exp(ay.mul(-140).add(abs(toSun.x).mul(-2.4)))
+                    flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
+                  })
+                  If(inA, () => {
+                    const gA = float(1).toVar()
+                    If(dA2.greaterThan(0.035 * 0.035), () => { gA.assign(invHermite(dA2.sqrt(), 0.035, 1 / 0.015)) })
+                    flarePattern.addAssign(vec3(0.4, 0.7, 1.0).mul(gA).mul(0.07 * 2.2))
+                  })
+                  If(inB, () => {
+                    const gB = float(1).toVar()
+                    If(dB2.greaterThan(0.012 * 0.012), () => { gB.assign(invHermite(dB2.sqrt(), 0.012, 100)) })
+                    flarePattern.addAssign(vec3(1.0, 0.6, 0.3).mul(gB).mul(0.12 * 2.2))
+                  })
+                  If(inC, () => {
+                    const ringD = dC2.sqrt().toVar()
+                    const gC = float(0).toVar()
+                    If(ringD.lessThan(0.07), () => { gC.assign(hermite(ringD, 0.045, 40)) })
+                      .Else(() => { gC.assign(invHermite(ringD, 0.07, 50)) })
+                    flarePattern.addAssign(vec3(0.6, 1.0, 0.8).mul(gC).mul(0.02 * 2.2))
+                  })
                 })
-                else If(inStreak, () => {
-                  const streak = exp(ay.mul(-140).add(abs(toSun.x).mul(-2.4)))
-                  flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
-                })
-                If(inA, () => {
-                  const gA = float(1).toVar()
-                  If(dA2.greaterThan(0.035 * 0.035), () => { gA.assign(invHermite(dA2.sqrt(), 0.035, 1 / 0.015)) })
-                  flarePattern.addAssign(vec3(0.4, 0.7, 1.0).mul(gA).mul(0.07 * 2.2))
-                })
-                If(inB, () => {
-                  const gB = float(1).toVar()
-                  If(dB2.greaterThan(0.012 * 0.012), () => { gB.assign(invHermite(dB2.sqrt(), 0.012, 100)) })
-                  flarePattern.addAssign(vec3(1.0, 0.6, 0.3).mul(gB).mul(0.12 * 2.2))
-                })
-                If(inC, () => {
-                  const ringD = dC2.sqrt().toVar()
-                  const gC = float(0).toVar()
-                  If(ringD.lessThan(0.07), () => { gC.assign(hermite(ringD, 0.045, 40)) })
-                    .Else(() => { gC.assign(invHermite(ringD, 0.07, 50)) })
-                  flarePattern.addAssign(vec3(0.6, 1.0, 0.8).mul(gC).mul(0.02 * 2.2))
-                })
+                return flarePattern
+              })()
+              const flarePattern = (evalFlarePattern as N).toVar()
+              If(dot(flarePattern, vec3(1)).greaterThan(0), () => {
+                const sunLight = min(sunSample.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seenSun)
                 // A sun seen from under the line throws no flare; above it, as in air.
                 const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
                 out.addAssign(sunLight.mul(flarePattern).mul(u.flare).mul(u.sunVis).mul(sunInAir).mul(u.invExposure))

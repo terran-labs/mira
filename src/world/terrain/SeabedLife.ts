@@ -2890,7 +2890,7 @@ export class SeabedLife implements System {
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    yield this.chimneys.mesh
+    if (this.sites.length > 0) yield this.chimneys.mesh
     const seen = new Set<string>()
     for (const entry of this.patches) {
       if (seen.has(entry.mesh.name)) continue

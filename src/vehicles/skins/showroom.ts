@@ -42,7 +42,7 @@ import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
-import { twilightPaintState, twilightUniforms } from './twilightPaintPreset'
+import { showroomLights } from './showroomLights'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
@@ -79,12 +79,18 @@ export const paintMetallic = defineParam({
   id: 'paint.metallicClearcoat', label: 'Metallic clear coat paint (Omega)', group: 'Vehicle paint', scope: 'client',
   default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
-/** The metallic base's own roughness and metalness, under the coat: a broad, soft sheen. */
-const METALLIC_BASE = { roughness: .42, metalness: .82 }
+/** The metallic base's own roughness and metalness, under the coat (#549/#551 Option B). */
+const METALLIC_BASE = { roughness: .28, metalness: .64 }
 /** The coat over it: near a mirror. */
 const METALLIC_COAT_ROUGHNESS = .025
-/** How far the colour deepens at grazing angles (0 none). */
-const METALLIC_FLOP = .5
+/** How far the colour deepens at grazing angles (0 none; calibrated for dusk readability). */
+const METALLIC_FLOP = .24
+/** Sky-reflection envMap multiplier for metallic-clearcoat paint (#549/#551 Option B). */
+const METALLIC_ENV_GAIN = 1.55
+/** Procedural metallic flake sparkle, subtle iridescent pearl shift, and twilight sky-rim defaults (#551 Option B). */
+const METALLIC_SPARKLE_GAIN = 1.75
+const METALLIC_PEARL_SHIFT = 0.24
+const TWILIGHT_RIM_GAIN = 0.18
 /** A paint source drawn as multi-layer metallic: tagged by its vehicle (applySharedPlainShowroom's `metallicPaint`) and switched on. */
 function isMetallicPaint(s: Standard, role: SurfaceRole): boolean {
   return role === 'paint' && s.userData.metallicPaint === true && paintMetallic.value >= 1
@@ -1212,10 +1218,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         const m = i >> 2, o = (i & 3) << 2
         const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
         cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
-        cre[o + 3] = metal ? twilightPaintState.metalRoughness : (md.own ? s.roughness : lk.roughness)
+        cre[o + 3] = metal ? METALLIC_BASE.roughness : (md.own ? s.roughness : lk.roughness)
         const ei = s.emissiveIntensity
         eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
-        eme[o + 3] = metal ? twilightPaintState.metalMetalness : (md.own ? s.metalness : lk.metalness)
+        eme[o + 3] = metal ? METALLIC_BASE.metalness : (md.own ? s.metalness : lk.metalness)
         cte[o] = metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
         cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
         cte[o + 2] = md.flake; cte[o + 3] = metal ? 1 : 0
@@ -1387,16 +1393,20 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     material.userData.hasMetallicPaint = true
     const m = metalMask.toVar()
     if (!paletteMetalMask) {
-      roughness = mix(roughness, twilightUniforms.metalRoughness, m)
-      metalness = mix(metalness, twilightUniforms.metalMetalness, m)
+      roughness = mix(roughness, METALLIC_BASE.roughness, m)
+      metalness = mix(metalness, METALLIC_BASE.metalness, m)
       coat = mix(coat, 1, m)
       coatRoughness = mix(coatRoughness, METALLIC_COAT_ROUGHNESS, m)
     }
-    color = Fn(([base, k]: [N, N]) => {
+    color = Fn(([base, k]: [N, N], builder: N) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return metallicFlopF16({ baseIn: base, kIn: k, ndotvIn: dot(normalView, positionViewDirection) })
+      }
       const out = vec3(base).toVar()
       If(k.greaterThan(0.001), () => {
         const g = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0).toVar()
-        const flop = g.mul(g.sqrt()).mul(twilightUniforms.metalFlop).mul(k)
+        const flop = g.mul(g.sqrt()).mul(METALLIC_FLOP).mul(k)
         // Face: a touch brighter head on; flop: the colour squared (deeper, more saturated).
         const face = base.mul(float(1.06))
         out.assign(mix(face, base.mul(base).mul(1.35).min(base), flop))
@@ -1438,10 +1448,15 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.
+    // Skip redundant tier-3 colour-flip darkening on metallic-clearcoat paint (#549/#551 Option B).
     const flipAmt = metalMask
-      ? flip.mul(flakesOn).mul(float(1).sub(metalMask.mul(twilightUniforms.skipMetallicFlip)))
+      ? flip.mul(flakesOn).mul(float(1).sub(metalMask))
       : flip.mul(flakesOn)
-    color = Fn(([baseColor, f]: [N, N]) => {
+    color = Fn(([baseColor, f]: [N, N], builder: N) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return paintFlipF16({ baseIn: baseColor, fIn: f, ndotvIn: dot(normalView, positionViewDirection) })
+      }
       const out = vec3(baseColor).toVar()
       If(f.greaterThan(0.001), () => {
         const gBase = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0).toVar()
@@ -1451,92 +1466,83 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       return out
     })(color, flipAmt)
   }
-  // Procedural aluminum & mica micro-flake specular glints + optional twilight sky-rim catch
-  // on metallic-clearcoat paint from tier >= 2 (High+). Zero extra textures or draw calls;
-  // exact no-op at baseline where sparkleGain == 0 and rimGain == 0.
+  // Procedural aluminum & mica micro-flake specular glints + subtle twilight sky-rim catch
+  // on metallic-clearcoat paint from tier >= 2 (Medium+/High+). Zero extra textures or draw calls (#549/#551 Option B).
   let metallicSparkle: N | null = null
   if (metalMask) {
     const mMask = metalMask.toVar()
-    const sparkleGain = twilightUniforms.metalSparkleGain
-    const pearlShift = twilightUniforms.metalPearlShift
-    const rimGain = twilightUniforms.twilightRimGain
     metallicSparkle = Fn(([baseCol, m]: [N, N]) => {
       const out = vec3(0).toVar()
-      const anyActive = sparkleGain.add(rimGain).greaterThan(0.001)
-      If(m.greaterThan(0.001).and(anyActive), () => {
+      If(m.greaterThan(0.001), () => {
         const nW = normalize(normalWorld).toVar()
         const vW = normalize(cameraPosition.sub(positionWorld)).toVar()
         const ndotv = abs(dot(nW, vW)).toVar()
-        If(sparkleGain.greaterThan(0.001), () => {
-          const sunD = normalize(twilightUniforms.sunDir).toVar()
-          const ndotl = dot(nW, sunD).toVar()
-          const sunlit = smoothstep(float(-0.04), float(0.24), ndotl).toVar()
-          const hSun = normalize(sunD.add(vW)).toVar()
-          const hSky = normalize(vec3(0, 1, 0).add(vW)).toVar()
-          // Primary aluminum platelets (~1.7 mm fine lattice in vehicle local space), MIP-safe across close-up..chase range.
-          const fp1 = posFwSq!.mul(580 * 580).toVar()
-          const f1Fade = float(1).toVar()
-          If(fp1.greaterThan(1.44), () => {
-            If(fp1.lessThan(14.44), () => {
-              f1Fade.assign(invHermite(fp1.sqrt(), 1.2, 1 / 2.6))
-            }).Else(() => {
-              f1Fade.assign(0)
-            })
+        const sunD = normalize(showroomLights.sunDir).toVar()
+        const ndotl = dot(nW, sunD).toVar()
+        const sunlit = smoothstep(float(-0.04), float(0.24), ndotl).toVar()
+        const hSun = normalize(sunD.add(vW)).toVar()
+        const hSky = normalize(vec3(0, 1, 0).add(vW)).toVar()
+        // Primary aluminum platelets (~1.7 mm fine lattice in vehicle local space), MIP-safe across close-up..chase range.
+        const fp1 = posFwSq!.mul(580 * 580).toVar()
+        const f1Fade = float(1).toVar()
+        If(fp1.greaterThan(1.44), () => {
+          If(fp1.lessThan(14.44), () => {
+            f1Fade.assign(invHermite(fp1.sqrt(), 1.2, 1 / 2.6))
+          }).Else(() => {
+            f1Fade.assign(0)
           })
-          // Fine micro-mica layer (~0.95 mm lattice) for jewel-like macro metallic sparkle depth.
-          const fp2 = posFwSq!.mul(1040 * 1040).toVar()
-          const f2Fade = float(1).toVar()
-          If(fp2.greaterThan(0.81), () => {
-            If(fp2.lessThan(9.0), () => {
-              f2Fade.assign(invHermite(fp2.sqrt(), 0.9, 1 / 2.1))
-            }).Else(() => {
-              f2Fade.assign(0)
-            })
-          })
-          const glintSun = float(0).toVar()
-          const glintSky = float(0).toVar()
-          const pearlMix = float(0.5).toVar()
-          If(f1Fade.greaterThan(0.001), () => {
-            const c1 = floor(positionLocal.mul(580))
-            const r1 = hash3(c1).toVar()
-            const tilt1 = r1.sub(0.5).mul(0.62)
-            const n1 = normalize(nW.add(tilt1)).toVar()
-            const var1 = float(0.22).add(fract(r1.x.mul(17.3).add(r1.y.mul(31.7)).add(r1.z.mul(13.1))).mul(0.78))
-            const d1Sun = max(dot(n1, hSun), float(0))
-            const d1Sky = max(dot(n1, hSky), float(0))
-            glintSun.addAssign(pow(d1Sun, float(120)).mul(var1).mul(f1Fade).mul(1.75))
-            glintSky.addAssign(pow(d1Sky, float(38)).mul(var1).mul(f1Fade).mul(0.32))
-            pearlMix.assign(r1.z)
-          })
-          If(f2Fade.greaterThan(0.001), () => {
-            const c2 = floor(positionLocal.mul(1040).add(vec3(19.7, 43.1, 7.3)))
-            const r2 = hash3(c2).toVar()
-            const tilt2 = r2.sub(0.5).mul(0.50)
-            const n2 = normalize(nW.add(tilt2)).toVar()
-            const var2 = float(0.20).add(fract(r2.x.mul(23.1).add(r2.y.mul(11.9)).add(r2.z.mul(29.3))).mul(0.80))
-            const d2Sun = max(dot(n2, hSun), float(0))
-            const d2Sky = max(dot(n2, hSky), float(0))
-            glintSun.addAssign(pow(d2Sun, float(76)).mul(var2).mul(f2Fade).mul(1.10))
-            glintSky.addAssign(pow(d2Sky, float(26)).mul(var2).mul(f2Fade).mul(0.22))
-            pearlMix.assign(mix(pearlMix, r2.y, 0.45))
-          })
-          // Smooth metallic sheen retained beyond platelet resolution (chase camera distance).
-          const farSheen = float(1).sub(f1Fade).mul(0.20)
-          const broadSun = pow(max(dot(nW, hSun), float(0)), float(28)).mul(farSheen)
-          const lumBase = max(max(baseCol.x, baseCol.y), max(baseCol.z, float(0.05)))
-          const brightHue = baseCol.div(lumBase).mul(0.38).add(0.62)
-          const pearlHue = mix(vec3(0.64, 0.98, 1.22), vec3(1.18, 0.80, 1.24), pearlMix)
-          const flakeTint = mix(brightHue, pearlHue, clamp(pearlShift, 0, 1))
-          const directSparkle = glintSun.add(broadSun).mul(sunlit).mul(twilightUniforms.sunColor)
-          const skySparkle = glintSky.mul(twilightUniforms.skyRimColor.mul(1.6))
-          out.addAssign(flakeTint.mul(directSparkle.add(skySparkle)).mul(sparkleGain).mul(m))
         })
-        If(rimGain.greaterThan(0.001), () => {
-          const fres = pow(clamp(float(1).sub(ndotv), 0, 1), float(2.8))
-          const upper = smoothstep(float(-0.22), float(0.45), nW.y)
-          const rimTint = baseCol.mul(0.62).add(0.38)
-          out.addAssign(rimTint.mul(twilightUniforms.skyRimColor).mul(fres).mul(upper).mul(rimGain).mul(1.9).mul(m))
+        // Fine micro-mica layer (~0.95 mm lattice) for jewel-like macro metallic sparkle depth.
+        const fp2 = posFwSq!.mul(1040 * 1040).toVar()
+        const f2Fade = float(1).toVar()
+        If(fp2.greaterThan(0.81), () => {
+          If(fp2.lessThan(9.0), () => {
+            f2Fade.assign(invHermite(fp2.sqrt(), 0.9, 1 / 2.1))
+          }).Else(() => {
+            f2Fade.assign(0)
+          })
         })
+        const glintSun = float(0).toVar()
+        const glintSky = float(0).toVar()
+        const pearlMix = float(0.5).toVar()
+        If(f1Fade.greaterThan(0.001), () => {
+          const c1 = floor(positionLocal.mul(580))
+          const r1 = hash3(c1).toVar()
+          const tilt1 = r1.sub(0.5).mul(0.62)
+          const n1 = normalize(nW.add(tilt1)).toVar()
+          const var1 = float(0.22).add(fract(r1.x.mul(17.3).add(r1.y.mul(31.7)).add(r1.z.mul(13.1))).mul(0.78))
+          const d1Sun = max(dot(n1, hSun), float(0))
+          const d1Sky = max(dot(n1, hSky), float(0))
+          glintSun.addAssign(pow(d1Sun, float(120)).mul(var1).mul(f1Fade).mul(1.75))
+          glintSky.addAssign(pow(d1Sky, float(38)).mul(var1).mul(f1Fade).mul(0.32))
+          pearlMix.assign(r1.z)
+        })
+        If(f2Fade.greaterThan(0.001), () => {
+          const c2 = floor(positionLocal.mul(1040).add(vec3(19.7, 43.1, 7.3)))
+          const r2 = hash3(c2).toVar()
+          const tilt2 = r2.sub(0.5).mul(0.50)
+          const n2 = normalize(nW.add(tilt2)).toVar()
+          const var2 = float(0.20).add(fract(r2.x.mul(23.1).add(r2.y.mul(11.9)).add(r2.z.mul(29.3))).mul(0.80))
+          const d2Sun = max(dot(n2, hSun), float(0))
+          const d2Sky = max(dot(n2, hSky), float(0))
+          glintSun.addAssign(pow(d2Sun, float(76)).mul(var2).mul(f2Fade).mul(1.10))
+          glintSky.addAssign(pow(d2Sky, float(26)).mul(var2).mul(f2Fade).mul(0.22))
+          pearlMix.assign(mix(pearlMix, r2.y, 0.45))
+        })
+        // Smooth metallic sheen retained beyond platelet resolution (chase camera distance).
+        const farSheen = float(1).sub(f1Fade).mul(0.20)
+        const broadSun = pow(max(dot(nW, hSun), float(0)), float(28)).mul(farSheen)
+        const lumBase = max(max(baseCol.x, baseCol.y), max(baseCol.z, float(0.05)))
+        const brightHue = baseCol.div(lumBase).mul(0.38).add(0.62)
+        const pearlHue = mix(vec3(0.64, 0.98, 1.22), vec3(1.18, 0.80, 1.24), pearlMix)
+        const flakeTint = mix(brightHue, pearlHue, float(METALLIC_PEARL_SHIFT))
+        const directSparkle = glintSun.add(broadSun).mul(sunlit).mul(showroomLights.sunColor)
+        const skySparkle = glintSky.mul(showroomLights.skyRimColor.mul(1.6))
+        out.addAssign(flakeTint.mul(directSparkle.add(skySparkle)).mul(METALLIC_SPARKLE_GAIN).mul(m))
+        const fres = pow(clamp(float(1).sub(ndotv), 0, 1), float(2.8))
+        const upper = smoothstep(float(-0.22), float(0.45), nW.y)
+        const rimTint = baseCol.mul(0.62).add(0.38)
+        out.addAssign(rimTint.mul(showroomLights.skyRimColor).mul(fres).mul(upper).mul(TWILIGHT_RIM_GAIN * 1.9).mul(m))
       })
       return out
     })(color, mMask)
@@ -1653,6 +1659,29 @@ const canopyHeightRange = uniform(new T.Vector2(0, 1)).onObjectUpdate(({ object 
 const canopyRangeScratch = new T.Vector2()
 /** How much of the scene behind it the brightest parts of the canopy hold back. */
 const CANOPY_COVER = .55
+
+const metallicFlopF16 = wgslFn(`
+fn metallicFlopF16(baseIn: vec3<f32>, kIn: f32, ndotvIn: f32) -> vec3<f32> {
+  if (kIn <= 0.001) { return baseIn; }
+  let base = vec3<f16>(baseIn);
+  let g = max(1.0h - abs(f16(ndotvIn)), 0.0h);
+  let flop = g * sqrt(g) * ${METALLIC_FLOP.toFixed(5)}h * f16(kIn);
+  let face = base * 1.06h;
+  let deep = min(base * base * 1.35h, base);
+  return vec3<f32>(mix(face, deep, flop));
+}
+`)
+
+const paintFlipF16 = wgslFn(`
+fn paintFlipF16(baseIn: vec3<f32>, fIn: f32, ndotvIn: f32) -> vec3<f32> {
+  if (fIn <= 0.001) { return baseIn; }
+  let base = vec3<f16>(baseIn);
+  let g = max(1.0h - abs(f16(ndotvIn)), 0.0h);
+  let grazing = g * g * sqrt(g);
+  let shifted = base.zxy * 0.35h + base * 0.45h;
+  return vec3<f32>(mix(base, shifted, grazing * 0.6h * f16(fIn)));
+}
+`)
 
 const canopyStrengthF16 = wgslFn(`
 fn canopyStrengthF16(
@@ -2056,7 +2085,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   // Warming state (see the note beside WARM_FRAMES); declared here because `use` must know of the proxies.
   let warm: Warm | null = null, warmedTier = -1, warmedLevel = -1, lastWarmTier = -1, lastWarmLevel = -1, level = -1
   let warmQuality = effectiveQuality(), warmRevision = coveredRevision
-  let lastBoundTier = -1, lastBoundEnv: T.Texture | null | undefined = undefined, lastBoundGloss = Number.NaN, lastBoundCanopy: boolean | null = null, lastBoundTwilightRev = -1
+  let lastBoundTier = -1, lastBoundEnv: T.Texture | null | undefined = undefined, lastBoundGloss = Number.NaN, lastBoundCanopy: boolean | null = null
   /** The scene this model is in, or null for a model that is not in one (a viewer mid-build). */
   const sceneOf = (): T.Scene | null => {
     const p = root.parent
@@ -2249,7 +2278,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         std.needsUpdate = true
       }
       // The live sky map is captured for a subdued scene fill (0.15); paint reflects it at its own strength.
-      std.envMapIntensity = paintGloss.value * (std.userData.glass ? 1.3 : std.userData.hasMetallicPaint ? twilightPaintState.metalEnvGain : 1)
+      std.envMapIntensity = paintGloss.value * (std.userData.glass ? 1.3 : std.userData.hasMetallicPaint ? METALLIC_ENV_GAIN : 1)
     }
   }
   const bindLook = (tier: ShadingTier, scene: T.Scene | null): void => {
@@ -2398,14 +2427,12 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     const env = scene ? scene.environment : null
     const gloss = paintGloss.value
     const canopyOn = paintCanopy.value
-    const twilightRev = twilightPaintState.revision
     // Skip per-frame bindLook/bindSky loops & RegExp roleOf scans when tier, envMap, gloss & canopy are unchanged.
-    if (tier === lastBoundTier && env === lastBoundEnv && gloss === lastBoundGloss && canopyOn === lastBoundCanopy && twilightRev === lastBoundTwilightRev) return
+    if (tier === lastBoundTier && env === lastBoundEnv && gloss === lastBoundGloss && canopyOn === lastBoundCanopy) return
     lastBoundTier = tier
     lastBoundEnv = env
     lastBoundGloss = gloss
     lastBoundCanopy = canopyOn
-    lastBoundTwilightRev = twilightRev
     bindLook(tier, scene)
   }
   const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm() })

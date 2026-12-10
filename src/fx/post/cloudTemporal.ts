@@ -5,8 +5,9 @@ import {
 import {
   Fn, If, Loop, abs, clamp, dot, float, fract, frameId, getScreenPositionFromClip, getViewPosition,
   interleavedGradientNoise, inverseSqrt, max, min, mix, passTexture, screenCoordinate,
-  select, smoothstep, texture, uniform, uv, vec2, vec4,
+  select, smoothstep, texture, uniform, uv, vec2, vec4, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
@@ -93,6 +94,25 @@ export function clipCloudHistory(history: N, mean: N, secondMoment: N): N {
   const sigma = max(secondMoment.sub(mean.mul(mean)), 0).sqrt().toVar()
   return clamp(history, mean.sub(sigma), mean.add(sigma))
 }
+
+// Cancellation-free f32 neighborhood variance + hardware f16 history clamp & near-cloud temporal blend.
+const cloudTemporalResolveF16 = wgslFn(`
+fn cloudTemporalResolveF16(
+  nowIn: vec4<f32>, sumIn: vec4<f32>, sqIn: vec4<f32>, countIn: f32,
+  histIn: vec4<f32>, nearIn: f32, weightIn: f32
+) -> vec4<f32> {
+  let invCount = 1.0 / countIn;
+  let mean32 = sumIn * invCount;
+  let var32 = max(sqIn * invCount - mean32 * mean32, vec4<f32>(0.0));
+  let sigma = vec4<f16>(sqrt(var32));
+  let mean = vec4<f16>(mean32);
+  let hist = clamp(vec4<f16>(histIn), mean - sigma, mean + sigma);
+  let near = f16(nearIn);
+  let spatial = mix(vec4<f16>(nowIn), mean, near * ${CLOUD_NEAR_SMOOTH.toFixed(4)}h);
+  let alpha = f16(weightIn) * (1.0h - near * ${(1 - CLOUD_NEAR_KEEP).toFixed(4)}h);
+  return vec4<f32>(mix(spatial, hist, alpha));
+}
+`)
 
 export class CloudTemporal extends Node {
   static get type(): string { return 'CloudTemporal' }
@@ -181,7 +201,9 @@ export class CloudTemporal extends Node {
     // outer .toVar() statements attach to the caller's RenderPipeline flow and leak dead full-res
     // depth textureLoad + linearDepth work onto every screen pixel of the composite pass.
     this.material.depthNode = linearDepth(sampleDepthFn(uv())).mul(invDepthRange)
-    this.material.fragmentNode = Fn(() => {
+    this.material.fragmentNode = Fn((_: unknown[], fragBuilder: N) => {
+      const useF16 = useShaderF16(fragBuilder)
+      if (useF16) enableF16(fragBuilder)
       const p = uv().toVar()
       const now = this.current.sample(p).level(0).toVar()
       const result = now.toVar()
@@ -256,10 +278,18 @@ export class CloudTemporal extends Node {
               })
               // When the depth-compatible neighborhood is completely empty, mean == 0 and sigma == 0.
               If(max(sum.a, max(sum.r, max(sum.g, sum.b))).greaterThan(0.0001), () => {
-                const invCount = float(1).div(count).toVar()
-                const mean = sum.mul(invCount).toVar()
-                const history = clipCloudHistory(this.history.sample(prevUv).level(0), mean, squares.mul(invCount))
-                result.assign(mix(mix(now, mean, near.mul(CLOUD_NEAR_SMOOTH)), history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
+                const histSample = this.history.sample(prevUv).level(0)
+                if (useF16) {
+                  result.assign(cloudTemporalResolveF16({
+                    nowIn: now, sumIn: sum, sqIn: squares, countIn: count,
+                    histIn: histSample, nearIn: near, weightIn: this.weight,
+                  }))
+                } else {
+                  const invCount = float(1).div(count).toVar()
+                  const mean = sum.mul(invCount).toVar()
+                  const history = clipCloudHistory(histSample, mean, squares.mul(invCount))
+                  result.assign(mix(mix(now, mean, near.mul(CLOUD_NEAR_SMOOTH)), history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
+                }
               })
             })
           })

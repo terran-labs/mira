@@ -1,5 +1,5 @@
 import { daylightToHeadlights } from './headlightDaylight'
-import { updateShowroomLightUniforms } from '../vehicles/skins/twilightPaintPreset'
+import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *

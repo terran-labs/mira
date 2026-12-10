@@ -521,7 +521,7 @@ export class CyberSkin implements BuggySkin {
         wg.rotateZ(Math.PI / 2)
         wg.translate(w.side * this.shape.hub.x, hubY, -this.shape.hub.z * w.axle)
         this.owned.push(wg)
-        const wm = new T.Mesh(wg, this.tyre)
+        const wm = new T.Mesh(wg, this.liner)
         wm.name = 'LOD_Wheel'
         wm.castShadow = !far
         wm.receiveShadow = true
@@ -627,8 +627,8 @@ export class CyberSkin implements BuggySkin {
   /** Fast synchronous headless fallback for Node tests (uses identical showroom roles & automotive glass). */
   private buildFallback(): void {
     const d0 = buildFallbackBody(this.shape, this.layout, 'cyber-lod0', false, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
-    const d1 = buildFallbackBody(this.shape, this.layout, 'cyber-lod1', true, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
-    const d2 = buildFallbackBody(this.shape, this.layout, 'cyber-lod2', true, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
+    const d1 = buildFallbackBody(this.shape, this.layout, 'cyber-lod1', true, this.steel, this.frame, this.canopy, this.head, this.tail, this.liner)
+    const d2 = buildFallbackBody(this.shape, this.layout, 'cyber-lod2', true, this.steel, this.frame, this.canopy, this.head, this.tail, this.liner)
     markReducedShowroomDetail(d1.group)
     markReducedShowroomDetail(d2.group)
     this.body.position.copy(d0.group.position)

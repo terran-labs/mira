@@ -1,8 +1,10 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, clamp, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { longFrames } from '../../core/longFrames'
-import { twilightUniforms } from '../../vehicles/skins/twilightPaintPreset'
 import type { AlienSkyMesh } from './AlienSkyMesh'
+
+/** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B). */
+const IBL_GROUND_BOUNCE_GAIN = 1.35
 
 const SIZE = 64
 const LAST_LOD = 3 // The roughest level is still an 8 px cubemap, as in Three's PMREM.
@@ -65,7 +67,6 @@ function skyFilter(
   groundBounce: ReturnType<typeof uniform<'vec3'>>,
 ) {
   const radiance = cubeTexture(source)
-  const bounceGain = twilightUniforms.iblGroundBounceGain
   const material = new THREE.NodeMaterial()
   material.name = 'Sky reflection GGX filter'
   material.side = THREE.BackSide
@@ -76,10 +77,9 @@ function skyFilter(
     const color = vec3(0).toVar()
     const sampleEnv = (dir: any, lod: any) => {
       const skyCol = radiance.sample(dir).level(lod).rgb
-      const active = clamp(bounceGain, 0, 1)
       const groundMask = float(1).sub(smoothstep(float(-0.22), float(0.16), dir.y))
-      const bounced = max(skyCol, groundBounce.mul(bounceGain))
-      return mix(skyCol, bounced, groundMask.mul(active))
+      const bounced = max(skyCol, groundBounce.mul(IBL_GROUND_BOUNCE_GAIN))
+      return mix(skyCol, bounced, groundMask)
     }
     If(sharp.greaterThan(0), () => {
       color.assign(sampleEnv(n, float(0)))

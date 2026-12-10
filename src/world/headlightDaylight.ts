@@ -1,5 +1,10 @@
 import type { Color, Scene } from 'three/webgpu'
-import { twilightPaintState } from '../vehicles/skins/twilightPaintPreset'
+
+/** Twilight auto-on thresholds (#549 Option B): lamps ramp in smoothly across golden hour / dusk. */
+const SUN_FULL = 0.068
+const SUN_START = 0.215
+const GROUND_FULL = 0.09
+const GROUND_START = 0.25
 
 function luminance(color: Color): number {
   return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
@@ -8,11 +13,10 @@ function luminance(color: Color): number {
 /** Exposed irradiance on level ground. The horizon guard makes twilight sky glow
  * unable to hold the lamps off after the sun sets, including on airless worlds. */
 export function daylightToHeadlights(sunY: number, direct: Color, ambient: Color, exposure: number): number {
-  const { sunFull, sunStart, groundFull, groundStart } = twilightPaintState
-  if (sunY <= sunFull) return 1
-  const sunTerm = (sunY - sunFull) / Math.max(1e-5, sunStart - sunFull)
+  if (sunY <= SUN_FULL) return 1
+  const sunTerm = (sunY - SUN_FULL) / (SUN_START - SUN_FULL)
   const ground = (luminance(direct) * sunY + luminance(ambient)) * exposure
-  const groundTerm = (ground - groundFull) / Math.max(1e-5, groundStart - groundFull)
+  const groundTerm = (ground - GROUND_FULL) / (GROUND_START - GROUND_FULL)
   if (groundTerm <= 0) return 1
   const minTerm = groundTerm < sunTerm ? groundTerm : sunTerm
   if (minTerm >= 1) return 0

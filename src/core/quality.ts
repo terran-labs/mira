@@ -2,7 +2,7 @@ import { longFrames } from './longFrames'
 /** Local rendering quality. World parameters and physics resolution are never changed here. */
 import { flashPostTier, flashSwitches, gateSunShadows, pinnedValue } from './flashSwitches'
 import { midPassCopyProven } from './midPassCopy'
-import { onThermal, thermalStatus } from './thermal'
+import { androidGameMode, onThermal, thermalStatus, type AndroidGameMode } from './thermal'
 import { deviceClassSync, type DeviceClass } from './device'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
 import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, params, sanitize, terrainLodRadius, terrainLodMaxStep, type ParamValue } from '../../shared/params'
@@ -84,7 +84,7 @@ export interface LevelBudget {
 export const LEVELS: readonly LevelBudget[] = [
   { name: 'Minimal', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 240, bots: 2, drawDistance: 700, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
   { name: 'Low', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'base' },
-  { name: 'Medium', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 1, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'Medium', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 2, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1600, bots: 6, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'Cinematic', pixelRatio: 1.5, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: 8, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
   { name: 'Ultra', pixelRatio: 2, targetFps: 60, shadows: 3, shading: 3, particles: 4800, bots: MAX_WORLD_BOTS, drawDistance: 3000, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
@@ -148,7 +148,7 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
  */
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
-  'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
+  'gfx.vehicleShading': [0, 0, 2, 2, 3, 3],
   // Other vehicles in full detail within this many metres (src/vehicles/skins/mergeStatic.ts):
   // weak levels keep 30, capable ones see full detail further out. Higher levels set by measurement.
   'vehicle.detailNear': [30, 30, 45, 70, 90, 110],
@@ -196,10 +196,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.fogBanks': [0, 1, 2, 2, 2, 2],
   // Headlight cones in mist (src/vehicles/effects/cones.ts): off at Minimal.
   'light.headlightCones': [0, D, D, D, D, D],
-  // Player's real-time headlight SpotLights (src/vehicles/effects/headlights.ts): off at Minimal,
-  // Low and Medium on desktop, and off through High on mobile (MOBILE_PRESET_OVERRIDES), with both
-  // SpotLights detached from the scene when off so ~65 lit shaders skip compiling and running them.
-  'light.headlights': [false, false, false, true, true, true],
+  // Player's real-time headlight SpotLights (src/vehicles/effects/headlights.ts): off at Minimal
+  // and Low on desktop, enabled from Medium upward (#549), and off through High on mobile
+  // (MOBILE_PRESET_OVERRIDES), with both SpotLights detached from the scene when off so ~65 lit
+  // shaders skip compiling and running them.
+  'light.headlights': [false, false, true, true, true, true],
   // Other vehicles' headlights on the ground (src/vehicles/effects/pools.ts): only at Cinematic and
   // Ultra.
   'light.groundPools': [0, 0, 0, 0, D, D],
@@ -869,6 +870,7 @@ export class QualityGovernor {
   frameCap = 0
   /** Highest automatic render scale, a pixel ratio (gfx.maxPixelRatio). */
   maxRatio: number
+  private gameMode: AndroidGameMode = 'standard'
   private terrainAuto: boolean
   private taauAuto: boolean
   /** Changes made by the governor itself, for diagnostics and oscillation tests. */
@@ -1023,7 +1025,19 @@ export class QualityGovernor {
     this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
     return this.change('thermal')
   }
-  get targetMs() { return Math.max(1000 / LEVELS[this.level].targetFps, this.paceMs) }
+  get targetMs() {
+    // Performance mode keeps the 60 Hz goal on the low rungs, subject to the display and player cap.
+    const fps = this.auto && this.gameMode === 'performance' ? LEVELS[2].targetFps : LEVELS[this.level].targetFps
+    return Math.max(1000 / fps, this.paceMs)
+  }
+  setGameMode(mode: AndroidGameMode) {
+    if (mode === this.gameMode) return false
+    this.gameMode = mode
+    if (this.auto && mode === 'battery') this.rung = Math.max(this.rung, this.startRung())
+    this.pendingLevel = null
+    this.clearEvidence()
+    return true
+  }
   /** Frame intervals that only inform the display rate, such as idle frames during loading. */
   noteInterval(frameMs: number) {
     if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 1000) return
@@ -1160,6 +1174,8 @@ export class QualityGovernor {
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   private climbTarget() {
+    // Battery mode can restore shed quality, but spends no extra power climbing above the preset.
+    if (this.gameMode === 'battery' && this.rung <= this.startRung()) return null
     if (this.rung > 0) {
       const next = this.ladder[this.rung - 1]
       if (this.thermallyWarm) {
@@ -1411,7 +1427,14 @@ export class QualityController implements QualitySource {
   private disposed = false
   private displayFrame: number | null = null
   private environment: (() => PerformanceEnvironment) | null = null
-  private readonly onVisibility = () => { this.history.resetEvidence(); this.publishPerformance() }
+  private readonly onGameMode = () => {
+    if (this.governor.setGameMode(androidGameMode())) this.apply('governor')
+  }
+  private readonly onVisibility = () => {
+    if (!document.hidden) this.onGameMode()
+    this.history.resetEvidence()
+    this.publishPerformance()
+  }
   private readonly onKey = (event: KeyboardEvent) => {
     if (event.code !== 'F3' || event.repeat) return
     event.preventDefault(); this.toggleDiagnostics()
@@ -1736,10 +1759,12 @@ export class QualityController implements QualitySource {
       // ?frameCap=30 (core/flashSwitches.ts) is a cap like any other to the governor: capped frames are not a slow device.
       frameCap: flashSwitches.frameCap30 ? 30 : frameCapHz(), maxRatio: Number(maxPixelRatio.value),
     })
+    this.governor.setGameMode(androidGameMode())
     reportLoading('device', 0.05)
     this.probeDisplay()
     window.addEventListener('keydown', this.onKey)
     document.addEventListener('visibilitychange', this.onVisibility)
+    window.addEventListener('mira:gamemode', this.onGameMode)
     this.unsubscribe = params.onChange((id, value, source) => {
       if(params.get(id)?.def.scope==='world'){this.history.resetEvidence();this.publishPerformance()}
       if (this.writing) return
@@ -2044,6 +2069,7 @@ export class QualityController implements QualitySource {
     this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
     if(typeof window!=='undefined')window.removeEventListener('keydown',this.onKey)
     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',this.onVisibility)
+    if(typeof window!=='undefined')window.removeEventListener('mira:gamemode',this.onGameMode)
     if(this.displayFrame!==null&&typeof cancelAnimationFrame!=='undefined')cancelAnimationFrame(this.displayFrame)
     this.hud?.remove()
   }
