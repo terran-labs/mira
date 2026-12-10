@@ -1861,6 +1861,7 @@ export class PostChain {
       invDist: N
       dist: N
       ray: N
+      ensureDepth: () => void
       ensureView: () => void
       ensureRay: () => void
     }
@@ -1941,6 +1942,7 @@ export class PostChain {
         const cloud = vec4(0).toVar()
         // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
+          ctx.ensureDepth()
           const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx).toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           cloud.assign(layers.mul(vis))
@@ -1949,6 +1951,7 @@ export class PostChain {
         const weights = skyBanks.openBank!.input.weights
         If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
           const p = ctx.p
+          ctx.ensureDepth()
           const d0 = ctx.d0
           const cloudNeed = cloud.a.greaterThan(0.003).and(d0.lessThan(0.99995)).toVar()
           const far = float(d0).toVar()
@@ -1995,6 +1998,7 @@ export class PostChain {
         const result = vec3(inHdr).toVar()
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
+          ctx.ensureDepth()
           const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx).toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           const cloud = layers.mul(vis).toVar()
@@ -2014,6 +2018,7 @@ export class PostChain {
             ctx.ensureRay()
             const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
             If(openSkyAboveSea.greaterThan(0.005), () => {
+              ctx.ensureDepth()
               const far = ctx.d0.toVar()
               const edge = float(1).toVar()
               if (tier !== 'base') If(far.lessThan(0.99995), () => {
@@ -2502,6 +2507,7 @@ export class PostChain {
           const seenSun = sunSample.r
           If(u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005)), () => {
             const at = ctx.p
+            ctx.ensureDepth()
             const d = ctx.d0
             const solid = float(1).sub(step(0.99995, d)).toVar()
             // The open ocean past the seabed's horizon is at the far plane too, and is not sky: without
@@ -2699,7 +2705,14 @@ export class PostChain {
     const hdr: N = Fn(() => {
       const p = uv().toVar()
       const pw = evalPostWaterSurface(p, u.projInv, u.camWorld).toVar()
-      const d0 = depth.sample(p).level(float(0)).r.toVar()
+      const d0 = float(1).toVar()
+      const hasDepth = float(0).toVar()
+      const ensureDepth = () => {
+        If(hasDepth.lessThan(0.5), () => {
+          d0.assign(depth.sample(p).level(float(0)).r)
+          hasDepth.assign(1)
+        })
+      }
       const vis = needsSharedVis ? float(1).sub(postWaterMedium(pw, wholeLens)).toVar() : float(1)
       const view = needsSharedView ? vec3(0).toVar() : vec3(0)
       const invDist = needsSharedView ? float(1).toVar() : float(1)
@@ -2710,6 +2723,7 @@ export class PostChain {
       const ensureView = () => {
         if (!needsSharedView) return
         If(hasView.lessThan(0.5), () => {
+          ensureDepth()
           view.assign(getViewPosition(p, d0, u.projInv))
           const sq = dot(view, view).max(1e-10).toVar()
           invDist.assign(inverseSqrt(sq))
@@ -2725,7 +2739,7 @@ export class PostChain {
           hasRay.assign(1)
         })
       }
-      const ctx: HdrPixelCtx = { p, pw, d0, vis, view, invDist, dist, ray, ensureView, ensureRay }
+      const ctx: HdrPixelCtx = { p, pw, d0, vis, view, invDist, dist, ray, ensureDepth, ensureView, ensureRay }
       let cur: N = composeOn ? base() : color.rgb
       for (const stage of hdrStages) cur = stage(cur, ctx)
       return cur
