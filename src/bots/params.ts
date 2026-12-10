@@ -122,3 +122,5 @@ export const rampClimbLoss = number('rampClimbLoss', 'Bot ramp climb speed allow
 /** Periodic multi-bot cavern hangouts (#516). */
 export const botsCavernHangout = defineParam({ id: 'bots.cavernHangout', label: 'Bots gather inside caverns', group: 'Bots', scope: 'world', default: true })
 export const botsCavernInterval = number('cavernInterval', 'Seconds between bot cavern hangouts', 150, 20, 600, 5)
+/** Whether bots gather in a campfire circle and plug in when a Cyber Leviathan deploys its solar array. */
+export const botsSolarCampfire = defineParam({ id: 'bots.solarCampfire', label: 'Bots gather around solar Leviathan', group: 'Bots', scope: 'world', default: true })

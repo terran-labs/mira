@@ -21,6 +21,8 @@ export interface BotGearAction {
   aimUp?: number
   /** Bungee 'hold' only: false keeps the cord attached without reeling in (a towed vehicle). */
   reel?: boolean
+  /** Bungee 'hold' only: true keeps enough slack so the tether exerts zero pull (solar campfire charging). */
+  slack?: boolean
 }
 export interface BotGearHooks {
   available(vehicle: Vehicle): readonly BotGearOption[]

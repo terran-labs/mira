@@ -347,6 +347,7 @@ export class Bungee implements System {
   private padWas = { release: false }
   private sentAt = -Infinity
   private sentRest = 0
+  private keepSlack = false
   /** Reel held from a button (see setReel): -1 reels in, 1 lets out, 0 does neither. */
   reel: -1 | 0 | 1 = 0
   /** Counts for automated checks. */
@@ -424,6 +425,11 @@ export class Bungee implements System {
    */
   setReel(direction: -1 | 0 | 1): void {
     this.reel = direction
+  }
+
+  /** Hold attached vehicle cords with gentle positive slack (zero pull, e.g. solar campfire charging). */
+  setSlack(on: boolean): void {
+    this.keepSlack = on
   }
 
   private readonly tuningScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
@@ -521,6 +527,7 @@ export class Bungee implements System {
   /** Drop the cord and clear the input edge when a controller is interrupted. */
   cancel(): void {
     this.letGo()
+    this.keepSlack = false
     this.fireWas = false; this.trigger.clear(); this.waiting = false
     this.lastPress = -Infinity
     this.wheel = 0
@@ -538,6 +545,7 @@ export class Bungee implements System {
     for (const id of [...this.cords.keys()]) this.remove(id)
     this.dropLoose()
     if (had) this.hooks.send?.({ s: 'off' })
+    this.keepSlack = false
     this.fireWas = false; this.trigger.clear(); this.waiting = false
     this.lastPress = -Infinity
     this.readyAt = 0
@@ -766,6 +774,7 @@ export class Bungee implements System {
     let rest = c.rest
     // The winch slows over the last few metres of a short cord (issue 530), so it brings a vehicle up to its anchor gently.
     if (fire || (inHand && this.reel < 0)) rest = Math.max(deepest, rest - reelSpeedAt(rest, bungeeReelSpeed.value, bungeeMinLength.value) * dt)
+    if (this.keepSlack && !fire) rest = Math.max(rest, length + 0.25)
     if (inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
     if (this.wheel) {
       rest = this.wheel > 0 ? rest + this.wheel * WHEEL_STEP : Math.max(deepest, rest + this.wheel * WHEEL_STEP)
@@ -838,7 +847,9 @@ export class Bungee implements System {
     if (victim !== null && !bungeeVehicles.value) { this.letGo('released'); return }
     c.hook = null
     const anchorFrom = this.ownerEnd(owner, this.ctrlCom, victim !== null, h.pos)
-    const span = this.span(c, anchorFrom, victim, h.pos)
+    const span = this.keepSlack && victim !== null
+      ? this.span(c, anchorFrom, victim) + 0.25
+      : this.span(c, anchorFrom, victim, h.pos)
     c.to = victim
     c.at = victim === null ? this.canonical3(h.pos) : null
     c.floraHandle = undefined
@@ -1013,8 +1024,8 @@ export class Bungee implements System {
       other.onWakeboardTow(e.a.x, e.a.y, e.a.z, e.va.x, e.va.y, e.va.z, f, true)
     }
     // Drawing only: the beads run the way the lighter end is dragged, toward the heavier
-    // end. A ground anchor is the heaviest of all, so they run to it.
-    c.flow = e.ma <= e.mb ? 1 : -1
+    // end. A ground anchor is the heaviest of all, so they run to it. Slack charging cords flow from target to owner.
+    c.flow = this.keepSlack && c.to !== null ? -1 : (e.ma <= e.mb ? 1 : -1)
     if (f <= 0) return
     const j = f * dt
     if (ownsA) {

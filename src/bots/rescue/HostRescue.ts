@@ -36,7 +36,7 @@ import type { BotGearHooks } from '../gear'
 import { createPilot } from '../pilot'
 import type { Navigator } from '../pilot/types'
 import { VOICES, voiceFor } from '../banter/voices'
-import { bungeeAllowed } from '../../weapons/bungee/params'
+import { bungeeAllowed, bungeeVehicles } from '../../weapons/bungee/params'
 import { TowRescue, type StuckKind, type TowGear, type TowPhase } from './TowRescue'
 import { MAX_RESCUERS, MishapSchedule, botMishaps, chooseRescuers, pullDirection, rescueAfter, rescuePatience, stuckKind, torn, type Candidate } from './rules'
 
@@ -555,14 +555,23 @@ export class HostRescue {
     return this.gearFor(id, v)
   }
 
+  /** Exposed for solar campfire gatherings, requiring both grapple and vehicle catching to be allowed. */
+  campfireGear(id: number): TowGear | null {
+    const v = this.vehicle(id)
+    if (!v || !v.body.isValid() || !bungeeAllowed.value || !bungeeVehicles.value) return null
+    return this.gearFor(id, v)
+  }
+
   /** The grapple through the bots' gear hooks: the same gear, limits and network as a player's. */
   private gearFor(id: number, v: Vehicle): TowGear {
     const hooks = this.net.botGearHooks
-    const act = (target: Vehicle, phase: 'press' | 'hold' | 'release', reel = true) => hooks.act(v, { gear: 'bungee', target, phase, aimUp: 0.9, reel })
+    const act = (target: Vehicle, phase: 'press' | 'hold' | 'release', reel = true, slack = false) =>
+      hooks.act(v, { gear: 'bungee', target, phase, aimUp: 0.9, reel, slack })
     return {
       fire: (t) => act(t, 'press'),
       reel: (t) => act(t, 'hold'),
       hold: (t) => act(t, 'hold', false),
+      slack: (t) => act(t, 'hold', false, true),
       release: (t) => act(t, 'release'),
       attachedTo: (t) => { const c = this.net.botCord(id); return !!c && !c.flying && c.to !== null && this.net.vehicleOf(c.to) === t },
       flying: () => Boolean(this.net.botCord(id)?.flying),
