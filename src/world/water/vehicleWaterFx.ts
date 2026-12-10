@@ -87,10 +87,10 @@ export class VehicleLiquidFx {
   constructor(private readonly terrain:LiquidFxTerrain,private readonly sink:LiquidFxSink){}
   /**
    * What the liquid effects have done since the game began, for tests and the capture (issue 498):
-   * entry splashes fired, tyre strikes splashed, and drops flung off tyres, in all and per wheel of
-   * the vehicle last sprayed.
+   * entry splashes fired, tyre strikes splashed, drops flung off tyres, and underwater bubbles
+   * emitted (issue 522), in all and per wheel of the vehicle last sprayed.
    */
-  readonly stats={entrySplashes:0,wheelStrikes:0,tyreDrops:0,tyreDropsByWheel:new Float64Array(MAX_WATER_WHEELS)}
+  readonly stats={entrySplashes:0,wheelStrikes:0,tyreDrops:0,tyreDropsByWheel:new Float64Array(MAX_WATER_WHEELS),bubbles:0,bubblesByWheel:new Float64Array(MAX_WATER_WHEELS)}
   /** This frame's wheels of the vehicle being worked, in the world image nearest the camera. */
   private readonly wheelX=new Float64Array(MAX_WATER_WHEELS);private readonly wheelY=new Float64Array(MAX_WATER_WHEELS);private readonly wheelZ=new Float64Array(MAX_WATER_WHEELS)
   private readonly wheelR=new Float64Array(MAX_WATER_WHEELS);private readonly wheelW=new Float64Array(MAX_WATER_WHEELS);private readonly wheelRim=new Float64Array(MAX_WATER_WHEELS);private readonly wheelSide=new Float64Array(MAX_WATER_WHEELS)
@@ -279,6 +279,102 @@ export class VehicleLiquidFx {
           const wisp=this.tyreRandom()<.35
           this.sink.tyreDrop(at,lin.x*.55+side.x*sideSign*out+u.x*up,lin.y*.55+side.y*sideSign*out+u.y*up,lin.z*.55+side.z*sideSign*out+u.z*up,wisp?(.18+.16*this.tyreRandom())*rootK:(.03+.04*this.tyreRandom())*rootK,wisp)
         }
+      }
+    }
+  }
+  private readonly bubbleCarry=new WeakMap<object,{wheels:Float64Array;hull:number;flank:number}>()
+  /**
+   * Generic underwater bubble streams for any submerged vehicle (#522): driven purely by the
+   * vehicle's wheel contract (`getWaterWheels`), tyre footprint, hull beam, mass and speed
+   * (zero vehicle-kind gates). Emits lively wheel plumes behind spinning submerged tyres, hull
+   * wake bubbles along the exterior flanks/rear, and air-pocket bursts on water entry.
+   */
+  vehicleBubbles(
+    v:Vehicle,
+    dt:number,
+    wheelCount:number,
+    surface:number,
+    pos:{x:number;y:number;z:number},
+    vel:{x:number;y:number;z:number},
+    crossing:number,
+    emit:(x:number,y:number,z:number,count:number,spread:number,radiusScale:number)=>void,
+  ):void{
+    const stepDt=Math.max(0,Math.min(.1,dt))
+    if(stepDt<=0&&crossing<=0)return
+    let state=this.bubbleCarry.get(v.body)
+    if(!state){state={wheels:new Float64Array(MAX_WATER_WHEELS),hull:0,flank:1};this.bubbleCarry.set(v.body,state)}
+    const byWheel=this.stats.bubblesByWheel
+    for(let i=0;i<wheelCount;i++)byWheel[i]=0
+    const speed=Math.sqrt(vel.x*vel.x+vel.y*vel.y+vel.z*vel.z)
+    const massLoad=Math.min(2.4,Math.max(.75,Math.pow(Math.max(10,v.mass)/30,.42)))
+    const beam=v.zorbed&&v.zorb.radius>0?v.zorb.radius:this.halfBeam(v)
+    // Ensure basis vectors are populated even for wheel-less vehicles (jets, hovercraft, zorbs).
+    let f=this.basisF,u=this.basisU,side=this.basisS
+    if(wheelCount===0){
+      const r=v.body.rotation(),qx=r.x,qy=r.y,qz=r.z,qw=r.w
+      const xx=qx*qx,yy=qy*qy,zz=qz*qz,xy=qx*qy,xz=qx*qz,yz=qy*qz,wxq=qw*qx,wyq=qw*qy,wzq=qw*qz
+      f=this.basisF.set(-2*(xz+wyq),-2*(yz-wxq),-(1-2*(xx+yy)))
+      u=this.basisU.set(2*(xy-wzq),1-2*(xx+zz),2*(yz+wxq))
+      side=this.basisS.set(1-2*(yy+zz),2*(xy+wzq),2*(xz-wyq))
+    }
+    const forward=vel.x*f.x+vel.y*f.y+vel.z*f.z
+    const fwdSign=forward<-.25?-1:1
+    // 1. Wheel churn bubble streams behind every submerged wheel or track pod.
+    for(let i=0;i<wheelCount;i++){
+      const R=this.wheelR[i],W=this.wheelW[i]
+      const wy=this.wheelY[i]
+      const subDepth=THREE.MathUtils.clamp((surface-(wy-R))/(2*R),0,1)
+      if(subDepth<=.08){state.wheels[i]=0;continue}
+      const footprint=tyreFootprint(R,W)
+      const rim=Math.abs(this.wheelRim[i])
+      const churn=Math.max(speed,rim*1.15)
+      if(churn<.3&&subDepth<.6)continue
+      const rate=subDepth*footprint*Math.pow(massLoad,.6)*(.65+Math.min(18,churn)*1.65)
+      state.wheels[i]+=rate*stepDt
+      const n=Math.min(10,Math.floor(state.wheels[i]))
+      if(n<=0)continue
+      state.wheels[i]-=n
+      const sideSign=this.wheelSide[i]
+      const dir=Math.sign(this.wheelRim[i])||fwdSign
+      const bx=this.wheelX[i]-f.x*(R*.65*dir)+side.x*(sideSign*W*.42)+u.x*(R*.22)
+      const by=wy-f.y*(R*.65*dir)+side.y*(sideSign*W*.42)+u.y*(R*.22)
+      const bz=this.wheelZ[i]-f.z*(R*.65*dir)+side.z*(sideSign*W*.42)+u.z*(R*.22)
+      const rScale=Math.min(1.85,.95+Math.sqrt(footprint)*.45)
+      emit(bx,by,bz,n,.35+R*.5,rScale)
+      byWheel[i]+=n
+      this.stats.bubbles+=n
+    }
+    // 2. Entry air-pocket burst and exterior hull wake bubbles (never spawned at cabin centre).
+    const hullSub=surface-pos.y
+    if(crossing>0&&hullSub>-.4){
+      const burst=Math.min(16,Math.round(3+massLoad*(2.5+Math.min(10,crossing)*.75)))
+      const rScale=Math.min(2.0,1.0+massLoad*.45)
+      const perSide=Math.max(1,Math.ceil(burst*.5))
+      const aft=Math.max(.9,beam*.65)
+      for(const s of [-1,1]){
+        const bx=pos.x+side.x*(s*beam*.85)-f.x*aft
+        const by=Math.min(surface-.15,pos.y-.15)
+        const bz=pos.z+side.z*(s*beam*.85)-f.z*aft
+        emit(bx,by,bz,perSide,Math.max(.7,beam*.75),rScale)
+        this.stats.bubbles+=perSide
+      }
+    }
+    if(hullSub>.12){
+      const paceRate=speed>.45?(1.8+Math.min(20,speed)*1.55):.65
+      const depthGain=THREE.MathUtils.clamp(hullSub/.8,.35,1)
+      state.hull+=paceRate*massLoad*depthGain*stepDt
+      const n=Math.min(12,Math.floor(state.hull))
+      if(n>0){
+        state.hull-=n
+        state.flank=-state.flank
+        const aft=Math.max(1.25,beam*.92)*fwdSign
+        const lat=state.flank*beam*.72
+        const bx=pos.x-f.x*aft+side.x*lat
+        const by=Math.min(surface-.12,pos.y-.1)
+        const bz=pos.z-f.z*aft+side.z*lat
+        const rScale=Math.min(1.9,1.0+massLoad*.42)
+        emit(bx,by,bz,n,Math.max(.8,beam*.85),rScale)
+        this.stats.bubbles+=n
       }
     }
   }

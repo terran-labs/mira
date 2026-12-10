@@ -42,13 +42,13 @@ describe('wet shores', () => {
       // Wet at the waterline, whatever the noise.
       expect(shoreWetness(0, noise)).toBe(1)
       expect(shoreWetness(0.1, noise)).toBe(1)
-      // Dry from the band's top up: a metre above the sea and everywhere inland.
-      for (const h of [WET_REACH, 1, 2, 30, 400]) expect(shoreWetness(h, noise)).toBe(0)
+      // Dry from the band's top up: past WET_REACH and everywhere inland.
+      for (const h of [WET_REACH, 2, 30, 400]) expect(shoreWetness(h, noise)).toBe(0)
       // The bed under the water is the water's to draw.
       for (const h of [WET_UNDER_GONE, -1, -20]) expect(shoreWetness(h, noise)).toBe(0)
       // Drier with every step up the beach.
       let last = 1
-      for (let h = 0; h <= 1; h += 0.02) { const w = shoreWetness(h, noise); expect(w).toBeLessThanOrEqual(last + 1e-12); expect(w).toBeGreaterThanOrEqual(0); last = w }
+      for (let h = 0; h <= WET_REACH; h += 0.02) { const w = shoreWetness(h, noise); expect(w).toBeLessThanOrEqual(last + 1e-12); expect(w).toBeGreaterThanOrEqual(0); last = w }
     }
     // The top edge is ragged: where the noise is low the band is shorter.
     expect(shoreWetness(WET_REACH_LEAST, -1)).toBe(0)

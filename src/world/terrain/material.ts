@@ -39,7 +39,7 @@ import {
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
 import { daylightAt } from '../sky/terminatorNodes'
-import { SNOW_SHARE, SNOW_TINT, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
+import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
@@ -973,16 +973,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const mid = terrainMid
   const big = terrainMidSlow.x
   const aboveSea = p.y.sub(sea)
-  // Wet shores (issue 429, surfaceLook.ts): how wet this ground is, 0 away from a water sea's edge
-  // and wherever the preview is off, the sea is lava or it is frozen. The band's ragged top is the
-  // ground's own mid noise: nothing new is sampled.
+  // Wet shores (issue 429, #524, surfaceLook.ts): gradual, multi-scale noise-broken feathering
+  // from saturated shore into dry land (0 away from a water sea's edge or on lava/frozen seas).
   const wetOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (wetShoresActive(wetShoresSetting(), glow.value > 0.5, waterSeaFrozen.value === true) ? 1 : 0))
   const shoreWet: GroundNode = Fn(() => {
     const out = float(0).toVar()
     const h = aboveSea.toVar()
     If(wetOn.greaterThan(0.5).and(h.lessThan(WET_REACH)).and(h.greaterThan(WET_UNDER_GONE)), () => {
-      const top = mid.mul(0.5).add(0.5).clamp().mul(WET_REACH - WET_REACH_LEAST).add(WET_REACH_LEAST).toVar()
-      out.assign(invHermite(h, top, float(1).div(top.mul(1 - WET_FULL_SHARE))).mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE))))
+      const fine = mx_noise_float(p.mul(0.38))
+      const shoreNoise = big.mul(0.35).add(mid.mul(0.4)).add(fine.mul(0.25))
+      const top = shoreNoise.mul(0.5).add(0.5).clamp().mul(WET_REACH - WET_REACH_LEAST).add(WET_REACH_LEAST).toVar()
+      const upper = invHermite(h, top, float(1).div(top.mul(1 - WET_FULL_SHARE))).max(0)
+      out.assign(pow(upper, float(WET_FEATHER)).mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE))))
     })
     return out
   })().toVar()

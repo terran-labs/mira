@@ -1,8 +1,9 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,renderGroup,sin,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,positionWorld,renderGroup,sin,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {applyFireBlend,particleSeed,unlitShadeNode,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
+import {cutCockpit,outsideCockpit} from '../../world/water/vehicleCutout'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
 import { markRange } from '../../fx/updateRanges'
 import { vertexStageOnly } from './vertexStage'
@@ -187,7 +188,10 @@ export class ParticleBatch {
         return out
       })().toVar()
       const drawn = partVal.w.greaterThan(0.001).toVar()
-      const visibleSize = size.mul(drawn.select(float(1), float(0))).toVar()
+      // Exclude dust/silt plumes from closed vehicle cabins (#534): collapse centres inside the
+      // active CockpitVolume in vertex stage and clip any overlapping billboard pixels in fragment.
+      const keepCab = !additive && !fire ? outsideCockpit(positionNode, float(0.08)) : float(1)
+      const visibleSize = size.mul(drawn.select(keepCab, float(0))).toVar()
       const vPart = partVal.toVarying('vPart')
       // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
       // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
@@ -236,7 +240,8 @@ export class ParticleBatch {
         m.colorNode=vPart.xyz.mul(looked.xyz)
         m.opacityNode=looked.w
       }else{
-        m.colorNode=vPart.xyz.mul(looked.xyz)
+        const tinted=vPart.xyz.mul(looked.xyz)
+        m.colorNode=!additive?cutCockpit(tinted,positionWorld):tinted
         m.opacityNode=looked.w
       }
       cache.set(count, m)

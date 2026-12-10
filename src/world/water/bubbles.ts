@@ -1,6 +1,7 @@
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
+import { cutCockpit, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, float, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, float, positionWorld, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { graphicsLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 
@@ -15,11 +16,14 @@ export function bubbleGlint(depth:number,vent=false):number {
   if(vent)return .78
   return depth>14?0:Math.exp(-Math.max(0,depth)*(1/1.5))
 }
-export interface Bubble { vent?:boolean; x:number; y:number; z:number; radius:number; age:number; life:number; speed:number; phase:number; drift:number; top?:number; vx?:number; vy?:number; vz?:number; ax?:number; ay?:number; az?:number; jetTime?:number }
+export interface Bubble { vent?:boolean; vehicle?:boolean; x:number; y:number; z:number; radius:number; age:number; life:number; speed:number; phase:number; drift:number; top?:number; vx?:number; vy?:number; vz?:number; ax?:number; ay?:number; az?:number; jetTime?:number }
 type Water = Pick<Terrain, 'heightAt'|'liquidHeightAt'|'liquidKindAt'>
-// A trail of bubbles off a moving vehicle needs a few dozen live at once to read as a stream.
-const capacities=[24,80,160]
+// A lively stream of bubbles off big submerged vehicles (and multiple vehicles underwater)
+// needs generous headroom at medium/high quality (#522), while ambient bubbles stay sparse.
+const capacities=[24,112,240]
+const ambientCapacities=[16,40,64]
 export const bubbleCapacity = (tier:number) => capacities[Math.max(0,Math.min(2,Math.round(tier)))]
+export const bubbleAmbientCapacity = (tier:number) => ambientCapacities[Math.max(0,Math.min(2,Math.round(tier)))]
 /** The batch is sized once for the largest tier; a tier change only changes how many are live. */
 export const bubbleBatchCapacity = capacities[2]
 /** Small bubbles rise slower: roughly terminal velocity for millimetre to centimetre bubbles. */
@@ -41,11 +45,14 @@ export class BubbleField {
   private cachedDrag=1
   private last={x:Infinity,y:Infinity,z:Infinity}
   private random(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed*(1/4294967296)}
+  /** Optional spatial exclusion predicate (e.g. active CockpitVolume cutout, #534). */
+  exclude?:(x:number,y:number,z:number,radius:number)=>boolean
   private alloc(x:number,y:number,z:number,radius:number,life:number,speed:number,phase:number,drift:number,top?:number):Bubble{
     const b=this.pool.pop()
     if(b){
       b.x=x;b.y=y;b.z=z;b.radius=radius;b.age=0;b.life=life;b.speed=speed;b.phase=phase;b.drift=drift;b.top=top
       b.vent=false
+      b.vehicle=false
       b.vx=b.vy=b.vz=b.ax=b.ay=b.az=b.jetTime=undefined
       return b
     }
@@ -56,18 +63,22 @@ export class BubbleField {
     this.particles.length=0;this.carry=0;this.last.x=this.last.y=this.last.z=Infinity
   }
   /** Spawn up to `count` bubbles round a point (a submerged, moving vehicle), within capacity. */
-  emit(x:number,y:number,z:number,count:number,spread:number,water:Water,capacity:number,vent=false){
+  emit(x:number,y:number,z:number,count:number,spread:number,water:Water,capacity:number,vent=false,radiusScale=1,vehicle=false){
+    const rScale=Number.isFinite(radiusScale)&&radiusScale>0?radiusScale:1
     for(let i=0;i<count&&this.particles.length<capacity;i++){
-      const px=x+(this.random()-.5)*spread,pz=z+(this.random()-.5)*spread,py=y+(this.random()-.5)*spread*.5,radius=.012+this.random()*this.random()*.05
+      const px=x+(this.random()-.5)*spread,pz=z+(this.random()-.5)*spread,py=y+(this.random()-.5)*spread*.5,radius=(.012+this.random()*this.random()*.05)*rScale
+      if(this.exclude?.(px,py,pz,radius))continue
       if(water.liquidKindAt?.(px,pz)!=='water')continue
       const top=water.liquidHeightAt?.(px,pz)??-Infinity
       if(py-radius<=water.heightAt(px,pz)||py+radius>=top)continue
-      const bubble=this.alloc(px,py,pz,radius,2+this.random()*3,bubbleRiseSpeed(radius),this.random()*Math.PI*2,.04+this.random()*.08,top)
+      const bubble=this.alloc(px,py,pz,radius,2.2+this.random()*3.2,bubbleRiseSpeed(radius),this.random()*Math.PI*2,.04+this.random()*.08,top)
       if (vent) {
         bubble.vent=true
         bubble.speed=1.05+0.65*this.random()
         bubble.life=4+3*this.random()
         bubble.radius*=1.8
+      } else if (vehicle) {
+        bubble.vehicle=true
       }
       this.particles.push(bubble)
     }
@@ -76,15 +87,17 @@ export class BubbleField {
   emitJet(x:number,y:number,z:number,dx:number,dy:number,dz:number,power:number,spread:number,water:Water,capacity:number){
     if(this.particles.length>=capacity)return
     const px=x+(this.random()-.5)*spread,pz=z+(this.random()-.5)*spread,py=y+(this.random()-.5)*spread*.5,radius=.012+this.random()*this.random()*.05
+    if(this.exclude?.(px,py,pz,radius))return
     if(water.liquidKindAt?.(px,pz)!=='water')return
     const top=water.liquidHeightAt?.(px,pz)??-Infinity
     if(py-radius<=water.heightAt(px,pz)||py+radius>=top)return
     const v0=.55,acc=5.5+3.5*Math.min(2,Math.max(0,power))
     const b=this.alloc(px,py,pz,radius,2+this.random()*3,bubbleRiseSpeed(radius),this.random()*Math.PI*2,.04+this.random()*.08,top)
+    b.vehicle=true
     b.vx=dx*v0;b.vy=dy*v0;b.vz=dz*v0;b.ax=dx*acc;b.ay=dy*acc;b.az=dz*acc;b.jetTime=.55
     this.particles.push(b)
   }
-  step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false,knownSurface?:number){
+  step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false,knownSurface?:number,ambientCapacity=capacity){
     if(!enabled){if(this.particles.length)this.clear();return}
     let surface:number
     if(knownSurface!==undefined){
@@ -102,7 +115,8 @@ export class BubbleField {
     let drag=-1
     const stepIdx=++this.stepCount
     const particles=this.particles
-    let used=0
+    const ambCap=Math.min(capacity,ambientCapacity)
+    let used=0,ambUsed=0
     for(let i=0;i<particles.length;i++){
       const p=particles[i]
       // Rise with a helical wobble: real bubbles of this size zigzag as they climb.
@@ -130,7 +144,9 @@ export class BubbleField {
       const wobble=dt*3*p.drift
       p.x+=Math.cos(w)*wobble;p.z+=Math.sin(w)*wobble
       const ex=p.x-eye.x,ey=p.y-eye.y,ez=p.z-eye.z
-      if(ex*ex+ey*ey+ez*ez>(p.vent ? 3600 : 144)){this.pool.push(p);continue}
+      const maxDistSq=p.vent ? 3600 : p.vehicle ? 784 : 144
+      if(ex*ex+ey*ey+ez*ez>maxDistSq){this.pool.push(p);continue}
+      if(this.exclude?.(p.x,p.y,p.z,p.radius)){this.pool.push(p);continue}
       // Refresh wave surface every step within 3.5 m of the surface (or when dt === 0),
       // and stagger deep-bubble refreshes 1-in-16 frames to cut CPU wave/Perlin lookups by ~94%.
       const needSurface=p.top===undefined||dt===0||p.y+p.radius>=p.top-3.5||((stepIdx+i)&15)===0
@@ -140,21 +156,24 @@ export class BubbleField {
         if(p.y+p.radius>=top){this.pool.push(p);continue}
         p.top=top
       }
-      if(used<capacity)particles[used++]=p
+      const isAmbient=!p.vehicle&&!p.vent
+      if(used<capacity&&(!isAmbient||ambUsed<ambCap)){particles[used++]=p;if(isAmbient)ambUsed++}
       else this.pool.push(p)
     }
     particles.length=used
     // Ambient bubbles are sparse: most of the budget is for trails behind moving vehicles.
-    this.carry+=dt*capacity*(1/12)
+    this.carry+=dt*ambCap*(1/4.5)
     while(this.carry>=1){
       this.carry--
-      if(particles.length>=capacity)continue
+      if(particles.length>=capacity||ambUsed>=ambCap)continue
       const x=eye.x+(this.random()-.5)*12,z=eye.z+(this.random()-.5)*12
       const y=eye.y-.3-this.random()*3,radius=.01+this.random()*this.random()*.035
+      if(this.exclude?.(x,y,z,radius))continue
       if(water.liquidKindAt?.(x,z)!=='water')continue
       const top=water.liquidHeightAt?.(x,z)??-Infinity
       if(y-radius<=water.heightAt(x,z)||y+radius>=top)continue
       particles.push(this.alloc(x,y,z,radius,3+this.random()*3,bubbleRiseSpeed(radius),this.random()*Math.PI*2,.03+this.random()*.06,top))
+      ambUsed++
     }
   }
 }
@@ -175,6 +194,7 @@ export class UnderwaterBubbles {
   private warmed = false
   constructor(private scene:T.Scene,private terrain:Water & Pick<Terrain,"onRegenerate"|"thermalVentSites"|"size"|"wrapSize">,private camera:T.Camera){
     this.unsubscribe=terrain.onRegenerate?.(()=>this.clear())
+    this.field.exclude=isInsideActiveCockpit
     live=this
     const plane=new T.PlaneGeometry(1,1),g=new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry);plane.dispose()
     this.posAttr=new T.InstancedBufferAttribute(new Float32Array(this.capacity*3),3).setUsage(T.StreamDrawUsage)
@@ -231,9 +251,12 @@ export class UnderwaterBubbles {
       return out
     })().toVar()
     const material=new T.SpriteNodeMaterial({transparent:true,depthWrite:false})
-    material.positionNode=attribute('bubblePosition','vec3')
-    material.scaleNode=vec2(look.x,look.x)
-    material.colorNode=shade.xyz
+    const bubblePos=attribute('bubblePosition','vec3')
+    material.positionNode=bubblePos
+    // Collapse any bubble whose centre/radius overlaps the active closed CockpitVolume (#534).
+    const bubbleScale=look.x.mul(outsideCockpit(bubblePos,look.x.mul(0.5)))
+    material.scaleNode=vec2(bubbleScale,bubbleScale)
+    material.colorNode=cutCockpit(shade.xyz,positionWorld)
     material.opacityNode=shade.w
     this.mesh=new T.Mesh(g,material);this.mesh.name='underwater-bubbles';this.mesh.frustumCulled=false
     this.mesh.onBeforeRender=()=>{this.warmed=true}
@@ -252,7 +275,12 @@ export class UnderwaterBubbles {
     const rate=Math.min(1,speed*.125)*capacity*.9
     this.trailCarry+=rate*Math.max(0,Math.min(.1,dt))
     const n=Math.floor(this.trailCarry);this.trailCarry-=n
-    if(n>0)this.field.emit(x,y,z,n,1.4,this.terrain,capacity)
+    if(n>0)this.field.emit(x,y,z,n,1.4,this.terrain,capacity,false,1.25,true)
+  }
+  /** Emit vehicle-driven underwater bubbles (wheels, hull wake, entry bursts, #522). */
+  vehicleBurst(x:number,y:number,z:number,count:number,spread:number,radiusScale=1.25){
+    if(count<=0)return
+    this.field.emit(x,y,z,count,spread,this.terrain,bubbleCapacity(graphicsLevel.value),false,radiusScale,true)
   }
   private ventPulse=0
   private ventCarry=0
@@ -309,7 +337,8 @@ export class UnderwaterBubbles {
       return
     }
     const capacity=bubbleCapacity(graphicsLevel.value)
-    this.field.step(dt,this.camera.position,this.terrain,capacity,enabled,split,knownSurface)
+    syncCutout()
+    this.field.step(dt,this.camera.position,this.terrain,capacity,enabled,split,knownSurface,bubbleAmbientCapacity(graphicsLevel.value))
     const pos=this.posAttr,look=this.lookAttr
     const n=Math.min(this.capacity,this.field.particles.length)
     if(n===0&&g.instanceCount===0){if(this.warmed)this.mesh.visible=false;return}

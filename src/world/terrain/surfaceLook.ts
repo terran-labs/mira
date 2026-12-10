@@ -29,21 +29,24 @@ const ease = (lo: number, hi: number, x: number) => { const t = clamp01((x - lo)
 // Wet shores -------------------------------------------------------------------------------------
 
 /** The highest the wet band reaches above the sea, metres, and the least, where the ground's noise is lowest. */
-export const WET_REACH = 0.9, WET_REACH_LEAST = 0.4
+export const WET_REACH = 1.65, WET_REACH_LEAST = 0.55
 /** The share of the band, from the water up, that is fully wet. */
-export const WET_FULL_SHARE = 0.35
+export const WET_FULL_SHARE = 0.19
+/** Concave feathering exponent for the upper dry-out tail so shorelines blend organically (#524). */
+export const WET_FEATHER = 1.65
 /** Below this depth the bed is under water, and the water's own look takes over: the band fades out from WET_UNDER_FROM down to WET_UNDER_GONE. */
 export const WET_UNDER_FROM = -0.1, WET_UNDER_GONE = -0.5
 /** Wet ground's colour: each channel to this power, times this. Darker and more saturated, never grey. */
-export const WET_POWER = 1.45, WET_GAIN = 0.62
+export const WET_POWER = 1.28, WET_GAIN = 0.72
 /** Wet ground's roughness, by the ground's noise: a sheen, not a mirror. */
-export const WET_ROUGHNESS: readonly [number, number] = [0.12, 0.22]
+export const WET_ROUGHNESS: readonly [number, number] = [0.14, 0.26]
 
 /** How wet the ground is `height` metres above the sea where the ground's noise is `noise` (-1 to 1): 0 dry to 1 wet. */
 export function shoreWetness(height: number, noise: number): number {
   if (!Number.isFinite(height + noise)) return 0
   const top = WET_REACH_LEAST + (WET_REACH - WET_REACH_LEAST) * clamp01(noise * 0.5 + 0.5)
-  return (1 - ease(top * WET_FULL_SHARE, top, height)) * ease(WET_UNDER_GONE, WET_UNDER_FROM, height)
+  const upper = 1 - ease(top * WET_FULL_SHARE, top, height)
+  return Math.pow(upper, WET_FEATHER) * ease(WET_UNDER_GONE, WET_UNDER_FROM, height)
 }
 /** One channel of the ground's colour at a wetness. */
 export function wetColour(channel: number, wet: number): number {
