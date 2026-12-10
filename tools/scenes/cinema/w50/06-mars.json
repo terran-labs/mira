@@ -1,0 +1,104 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-06-mars",
+  "about": "Mars (renamed from Ares IV, 9 December): a lone buggy crosses rippled dunes below a low, blue-edged sun, kicking up iron-oxide dust; seen from a dune top 70 m away. 9:16 crop centre: frame centre (the buggy is held there).",
+  "world": {
+    "planet": "ares",
+    "seed": 7,
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 15.68,
+  "duration": 11,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 132,
+          "z": 122,
+          "up": 14
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ],
+        "fov": 32
+      },
+      {
+        "t": 11,
+        "position": {
+          "x": 128,
+          "z": 114,
+          "up": 15
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ],
+        "fov": 30
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 11,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            66,
+            190
+          ],
+          "face": [
+            66,
+            40
+          ],
+          "speed": 12
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 14,
+        "points": [
+          [
+            66,
+            150
+          ],
+          [
+            64,
+            110
+          ],
+          [
+            62,
+            70
+          ],
+          [
+            60,
+            20
+          ],
+          [
+            58,
+            -30
+          ]
+        ]
+      }
+    ]
+  }
+}

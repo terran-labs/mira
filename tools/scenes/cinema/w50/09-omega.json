@@ -1,0 +1,85 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-09-omega",
+  "about": "Omega (open to every player, 9 December) charges down the beach into the sea and throws its weight-scaled splash crown (9 December), seen from the sand beside its line. 9:16 crop centre: about 55% across, on the truck.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "omega",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 16.79,
+  "duration": 3.5,
+  "input": [
+    {
+      "at": 0,
+      "code": "KeyW",
+      "down": true
+    }
+  ],
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "safety": {
+      "liquid": true,
+      "ground": true,
+      "clearance": 1.0
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": -14,
+          "z": 20,
+          "up": 1.6
+        },
+        "aim": [
+          -2,
+          1.5,
+          2
+        ],
+        "fov": 38
+      },
+      {
+        "t": 3.5,
+        "position": {
+          "x": -14.5,
+          "z": 21,
+          "up": 1.8
+        },
+        "aim": [
+          -4,
+          2.0,
+          4
+        ],
+        "fov": 34
+      }
+    ]
+  },
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 1,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            4,
+            2
+          ],
+          "heading": 180,
+          "up": 1.0,
+          "speed": 15
+        }
+      }
+    ]
+  }
+}

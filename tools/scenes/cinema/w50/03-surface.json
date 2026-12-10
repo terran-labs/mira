@@ -1,0 +1,86 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-03-surface",
+  "about": "Through the surface: a crane up from the kelp bed (2 December) through the water's surface (half-submerged views split cleanly at the waterline, 9 December) to open sky over the island. Liquid safety off. 9:16 crop centre: frame centre.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 18.38,
+  "duration": 10,
+  "camera": {
+    "type": "free",
+    "safety": {
+      "ground": true,
+      "liquid": false,
+      "clearance": 0.8
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -172,
+          -8,
+          74
+        ],
+        "target": [
+          -170,
+          -8,
+          40
+        ],
+        "fov": 46
+      },
+      {
+        "t": 3,
+        "position": [
+          -168,
+          -2.5,
+          72
+        ],
+        "target": [
+          -160,
+          1,
+          25
+        ],
+        "ease": "inOut"
+      },
+      {
+        "t": 5,
+        "position": [
+          -165,
+          1.6,
+          76
+        ],
+        "target": [
+          -150,
+          4,
+          10
+        ]
+      },
+      {
+        "t": 10,
+        "position": [
+          -160,
+          20,
+          96
+        ],
+        "target": [
+          -70,
+          50,
+          -400
+        ],
+        "fov": 44
+      }
+    ]
+  }
+}

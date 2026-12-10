@@ -1,0 +1,228 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-11-rim-run",
+  "about": "Rim run, redone: four buggies come round the crater rim past the lake, crest the top of the summit road and pour down toward a low camera, backlit by a low sun with dust in the air. 9:16 crop centre: frame centre (the lead buggy).",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 16.01,
+  "duration": 9,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "landmark": "road",
+          "along": -46,
+          "right": 5.5,
+          "up": 0.8
+        },
+        "aim": [
+          0,
+          0.8,
+          0
+        ],
+        "fov": 32
+      },
+      {
+        "t": 9,
+        "position": {
+          "landmark": "road",
+          "along": -50,
+          "right": 6.5,
+          "up": 1.1
+        },
+        "aim": [
+          0,
+          0.6,
+          0
+        ],
+        "fov": 42
+      }
+    ]
+  },
+  "bots": {
+    "bots": 4,
+    "kinds": [
+      "buggy",
+      "buggy",
+      "buggy",
+      "buggy"
+    ],
+    "end": 9,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "place": [
+          {
+            "at": {
+              "landmark": "road",
+              "road": "rim",
+              "along": 8,
+              "right": -2
+            },
+            "face": {
+              "landmark": "road",
+              "road": "rim",
+              "along": 0,
+              "right": -2
+            },
+            "speed": 10
+          },
+          {
+            "at": {
+              "landmark": "road",
+              "road": "rim",
+              "along": 14,
+              "right": 2
+            },
+            "face": {
+              "landmark": "road",
+              "road": "rim",
+              "along": 2,
+              "right": 2
+            },
+            "speed": 10
+          },
+          {
+            "at": {
+              "landmark": "road",
+              "road": "rim",
+              "along": 20,
+              "right": -2
+            },
+            "face": {
+              "landmark": "road",
+              "road": "rim",
+              "along": 8,
+              "right": -2
+            },
+            "speed": 10
+          },
+          {
+            "at": {
+              "landmark": "road",
+              "road": "rim",
+              "along": 26,
+              "right": 2
+            },
+            "face": {
+              "landmark": "road",
+              "road": "rim",
+              "along": 14,
+              "right": 2
+            },
+            "speed": 10
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 13,
+        "points": [
+          {
+            "landmark": "road",
+            "along": -6,
+            "right": -2
+          },
+          {
+            "landmark": "road",
+            "along": -24,
+            "right": -2.5
+          },
+          {
+            "landmark": "road",
+            "along": -44,
+            "right": -2.5
+          },
+          {
+            "landmark": "road",
+            "along": -70,
+            "right": -2.5
+          },
+          {
+            "landmark": "road",
+            "along": -100,
+            "right": -2.5
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 13,
+        "points": [
+          {
+            "landmark": "road",
+            "along": -4,
+            "right": 2
+          },
+          {
+            "landmark": "road",
+            "along": -22,
+            "right": 2.5
+          },
+          {
+            "landmark": "road",
+            "along": -42,
+            "right": 2.5
+          },
+          {
+            "landmark": "road",
+            "along": -68,
+            "right": 2.5
+          },
+          {
+            "landmark": "road",
+            "along": -98,
+            "right": 2.5
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 2,
+        "do": "formation",
+        "leader": 0,
+        "offset": [
+          0,
+          0,
+          11
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 3,
+        "do": "formation",
+        "leader": 1,
+        "offset": [
+          0,
+          0,
+          11
+        ]
+      }
+    ]
+  }
+}

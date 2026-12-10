@@ -1,0 +1,143 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-10b-jets",
+  "about": "A vee of three jets skims the sea at 22 m straight at a low camera and banks past it, backlit by a low sun; jets hover on small flames and turn sharper since 6 December. 9:16 crop centre: frame centre (the leader).",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 16.43,
+  "duration": 7,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "safety": {
+      "liquid": true,
+      "ground": true,
+      "clearance": 1.5
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          110,
+          20,
+          282
+        ],
+        "aim": [
+          0,
+          0,
+          0
+        ],
+        "fov": 28
+      },
+      {
+        "t": 7,
+        "position": [
+          118,
+          21,
+          284
+        ],
+        "aim": [
+          0,
+          0,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  },
+  "bots": {
+    "bots": 3,
+    "kinds": [
+      "jet",
+      "jet",
+      "jet"
+    ],
+    "end": 7,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2
+        ],
+        "place": [
+          {
+            "at": [
+              -120,
+              22,
+              256
+            ],
+            "heading": -90,
+            "speed": 44
+          },
+          {
+            "at": [
+              -134,
+              22,
+              270
+            ],
+            "heading": -90,
+            "speed": 44
+          },
+          {
+            "at": [
+              -134,
+              22,
+              242
+            ],
+            "heading": -90,
+            "speed": 44
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 44,
+        "altitude": 30,
+        "points": [
+          [
+            0,
+            22,
+            256
+          ],
+          [
+            200,
+            22,
+            256
+          ],
+          [
+            450,
+            28,
+            256
+          ]
+        ]
+      },
+      {
+        "t": 0,
+        "bot": [
+          1,
+          2
+        ],
+        "do": "formation",
+        "leader": 0,
+        "shape": "vee",
+        "spacing": 14
+      }
+    ]
+  }
+}

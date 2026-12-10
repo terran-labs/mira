@@ -1,0 +1,146 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-10a-ramps",
+  "about": "Monolith ramps (2 December) and bots that take them in pairs (3 December): two buggies side by side launch off the ramp pair and over its spire, seen from the side in low sun. 9:16 crop centre: on the lead buggy, which the camera holds at centre.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 18.31,
+  "duration": 8,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -92,
+          24,
+          -672
+        ],
+        "aim": [
+          0,
+          1,
+          -1
+        ],
+        "fov": 38
+      },
+      {
+        "t": 8,
+        "position": [
+          -142,
+          26,
+          -670
+        ],
+        "aim": [
+          0,
+          1,
+          0
+        ],
+        "fov": 42
+      }
+    ]
+  },
+  "bots": {
+    "bots": 2,
+    "kinds": [
+      "buggy",
+      "buggy"
+    ],
+    "end": 8,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1
+        ],
+        "place": [
+          {
+            "at": [
+              -8,
+              -731.3000000000001
+            ],
+            "heading": 90,
+            "speed": 26
+          },
+          {
+            "at": [
+              -8,
+              -726.9
+            ],
+            "heading": 90,
+            "speed": 26
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 32,
+        "points": [
+          [
+            -30,
+            -731.3000000000001
+          ],
+          [
+            -90,
+            -731.3000000000001
+          ],
+          [
+            -150,
+            -731.3000000000001
+          ],
+          [
+            -210,
+            -731.3000000000001
+          ],
+          [
+            -260,
+            -731.3000000000001
+          ]
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 32,
+        "points": [
+          [
+            -30,
+            -726.9
+          ],
+          [
+            -90,
+            -726.9
+          ],
+          [
+            -150,
+            -726.9
+          ],
+          [
+            -210,
+            -726.9
+          ],
+          [
+            -260,
+            -726.9
+          ]
+        ]
+      }
+    ]
+  }
+}
