@@ -717,8 +717,7 @@ fn terrainShoreWetEvalF16(hIn: f32, bigIn: f32, midIn: f32, fineIn: f32) -> f32 
   let h = f16(hIn);
   let shoreNoise = f16(bigIn) * 0.35h + f16(midIn) * 0.4h + f16(fineIn) * 0.25h;
   let top = clamp(shoreNoise * 0.5h + 0.5h, 0.0h, 1.0h) * ${(WET_REACH - WET_REACH_LEAST).toFixed(5)}h + ${WET_REACH_LEAST.toFixed(5)}h;
-  let u = clamp((h - top) / (top * ${(1 - WET_FULL_SHARE).toFixed(5)}h), 0.0h, 1.0h);
-  let upper = 1.0h - u * u * (3.0h - 2.0h * u);
+  let upper = 1.0h - smoothstep(top * ${WET_FULL_SHARE.toFixed(5)}h, top, h);
   if (upper <= 0.0h) { return 0.0; }
   let under = smoothstep(${WET_UNDER_GONE.toFixed(5)}h, ${WET_UNDER_FROM.toFixed(5)}h, h);
   return f32(pow(upper, ${WET_FEATHER.toFixed(5)}h) * under);
@@ -1219,7 +1218,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       } else {
         const shoreNoise = big.mul(0.35).add(mid.mul(0.4)).add(fine.mul(0.25))
         const top = shoreNoise.mul(0.5).add(0.5).clamp().mul(WET_REACH - WET_REACH_LEAST).add(WET_REACH_LEAST).toVar()
-        const upper = invHermite(h, top, float(1).div(top.mul(1 - WET_FULL_SHARE))).max(0)
+        // The dry cap is the end of the ramp. Start fading above the fully wet strip.
+        const upper = float(1).sub(smoothstep(top.mul(WET_FULL_SHARE), top, h))
         out.assign(pow(upper, float(WET_FEATHER)).mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE))))
       }
     })
