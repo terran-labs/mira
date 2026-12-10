@@ -48,6 +48,7 @@ import { SUN_LOOK_FULL_COS, SUN_LOOK_GONE_COS } from './sunLookReach'
 import { spaceSunU, atmoMarchNode, atmoOn, atmoTransmittanceNode, atmoU, cloudShellNode, type AtmoRayVars } from './atmoNodes'
 import { SkyViewLut } from './SkyViewLut'
 import { galacticSkyNode } from './galacticSky'
+import { milkyWayLook } from './milkyWayParams'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
@@ -119,8 +120,104 @@ const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) =
   return vec2(uTile, vTile)
 }, { direction: 'vec3', disk: 'vec4', spin: 'float', slotIdx: 'float', return: 'vec2' })
 
+/** Hardware f16 celestial disc + globe shading (dpdx/dpdy in uniform control flow, sphere intersection f32, palettes/lighting f16). */
+const celestialBodyDiscF16 = wgslFn(`
+fn celestialBodyDiscF16(
+  curCol : vec3<f32>, direction : vec3<f32>, disk : vec4<f32>, color : vec4<f32>,
+  light : vec3<f32>, phase : f32, Fex : vec3<f32>, bg : vec3<f32>,
+  flags : vec4<f32>, vis : f32, bodyMeta : vec4<f32>, texSample : vec4<f32>
+) -> vec3<f32> {
+  let along = dot(direction, disk.xyz);
+  let tanSq = max(0.0, 1.0 - along * along);
+  let dist = sqrt(tanSq);
+  let aa = max(abs(dpdx(dist)) + abs(dpdy(dist)), 0.00001);
+  if (flags.x <= 0.5 || along <= 0.0 || dist >= disk.w + aa) {
+    return curCol;
+  }
+  let openAmt = flags.y;
+  let shine = flags.w;
+  let limb = f16(1.0 - smoothstep(disk.w - aa, disk.w + aa, dist));
+  let hit = along - sqrt(max(disk.w * disk.w - tanSq, 0.0));
+  let n = (direction * hit - disk.xyz) / disk.w;
+  var albedo : vec3<f16> = vec3<f16>(0.0h);
+  var nightEmissive : f16 = 0.0h;
+  if (bodyMeta.y >= 0.0) {
+    albedo = vec3<f16>(texSample.rgb);
+    nightEmissive = f16(texSample.a);
+  } else {
+    let cSpin = cos(bodyMeta.x);
+    let sSpin = sin(bodyMeta.x);
+    let nr = vec3<f32>(n.x * cSpin - n.z * sSpin, n.y, n.x * sSpin + n.z * cSpin);
+    let p1 = nr * 4.2;
+    let coarse = f16(dot(sin(p1), cos(p1.yzx + vec3<f32>(0.7, 2.5, 1.3))));
+    let p2 = nr.zxy * 12.7 + f32(coarse) * 0.7;
+    let fine = f16(dot(sin(p2), cos(p2.yzx + vec3<f32>(0.7, 2.5, 1.3))));
+    let terrain = coarse + fine * 0.34h;
+    let cw = f16(color.w);
+    if (cw < 0.001h) {
+      albedo = mix(vec3<f16>(0.38h, 0.40h, 0.43h), vec3<f16>(0.80h, 0.79h, 0.76h), smoothstep(-0.8h, 0.44h, terrain)) * (fine * 0.06h + 1.0h);
+    } else {
+      let style = bodyMeta.z;
+      var globe : vec3<f16> = vec3<f16>(0.0h);
+      if (style > 0.5 && style < 1.5) {
+        let pine = mix(vec3<f16>(0.07h, 0.16h, 0.11h), vec3<f16>(0.24h, 0.30h, 0.24h), smoothstep(-0.05h, 0.50h, terrain));
+        let alpineSnow = smoothstep(0.12h, 0.54h, terrain + fine * 0.35h);
+        let alpineLand = mix(pine, vec3<f16>(0.88h, 0.92h, 0.96h), alpineSnow);
+        let baseAlpine = mix(vec3<f16>(0.025h, 0.09h, 0.22h), alpineLand, smoothstep(-0.18h, 0.06h, terrain));
+        let polarCap = smoothstep(0.56h, 0.80h, f16(abs(n.y)) + coarse * 0.08h);
+        globe = mix(baseAlpine, vec3<f16>(0.92h, 0.95h, 0.99h), polarCap);
+      } else if (style > 1.5 && style < 2.5) {
+        let lagoon = mix(vec3<f16>(0.02h, 0.24h, 0.42h), vec3<f16>(0.12h, 0.72h, 0.68h), smoothstep(-0.55h, 0.0h, terrain));
+        let island = mix(vec3<f16>(0.82h, 0.76h, 0.54h), vec3<f16>(0.18h, 0.54h, 0.22h), smoothstep(0.06h, 0.32h, terrain));
+        let baseArch = mix(lagoon, island, smoothstep(-0.02h, 0.14h, terrain));
+        let wisps = smoothstep(0.68h, 1.40h, fine + f16(sin(nr.y * 19.0 + f32(coarse))) * 0.58h);
+        globe = mix(baseArch, vec3<f16>(0.95h, 0.97h, 1.0h), wisps * 0.55h);
+      } else if (style > 2.5 && style < 3.5) {
+        let crust = mix(vec3<f16>(0.04h, 0.03h, 0.05h), vec3<f16>(color.rgb) * 0.55h, smoothstep(-0.2h, 0.4h, terrain));
+        let seam = (1.0h - smoothstep(0.0h, 0.14h, abs(terrain))) * smoothstep(-0.2h, 0.4h, fine);
+        globe = mix(crust, vec3<f16>(1.0h, 0.36h, 0.08h), seam * 0.85h);
+        nightEmissive = seam;
+      } else {
+        let land = mix(vec3<f16>(color.rgb), vec3<f16>(0.23h, 0.48h, 0.28h), 0.55h);
+        let seaLand = mix(vec3<f16>(0.035h, 0.17h, 0.34h), land, smoothstep(-0.10h, 0.12h, terrain));
+        let clouds = smoothstep(0.58h, 1.42h, fine + f16(sin(nr.y * 19.0 + f32(coarse))) * 0.58h);
+        globe = mix(seaLand, vec3<f16>(0.90h, 0.93h, 1.0h), clouds * 0.85h);
+      }
+      if (cw > 0.999h) {
+        albedo = globe;
+      } else {
+        let lunar = mix(vec3<f16>(0.38h, 0.40h, 0.43h), vec3<f16>(0.80h, 0.79h, 0.76h), smoothstep(-0.8h, 0.44h, terrain)) * (fine * 0.06h + 1.0h);
+        albedo = mix(lunar, globe, cw);
+      }
+    }
+  }
+  let ndotl = f16(dot(n, light));
+  let lit = max(ndotl, 0.0h);
+  let rimF = 1.0h - clamp(f16(dot(n, -direction)), 0.0h, 1.0h);
+  let atmoWeight = clamp(f16(color.w), 0.0h, 1.0h);
+  let rim = rimF * rimF * rimF * lit * atmoWeight;
+  let termDelta = (ndotl + 0.02h) * f16(1.0 / 0.14);
+  let termBand = exp(-min(termDelta * termDelta, 16.0h)) * atmoWeight;
+  let twilightScatter = vec3<f16>(0.52h, 0.22h, 0.09h) * (termBand * 0.45h);
+  let nightSide = 1.0h - smoothstep(-0.16h, 0.16h, ndotl);
+  let lavaGlow = vec3<f16>(1.15h, 0.36h, 0.08h) * (nightEmissive * f16(bodyMeta.w) * nightSide * 0.65h);
+  var fill : vec3<f16> = vec3<f16>(0.025h);
+  if (shine > 0.0) {
+    let unlit = 1.0h - clamp(f16(phase), 0.0h, 1.0h);
+    let bounce = (clamp(f16(-dot(n, disk.xyz)), 0.0h, 1.0h) * 0.86h + 0.14h) * (unlit * unlit);
+    let w = clamp(f16(shine), 0.0h, 1.0h) * (1.0h - smoothstep(0.0h, 0.2h, lit));
+    fill = mix(vec3<f16>(0.03h), vec3<f16>(0.035h, 0.061h, 0.099h) * bounce + 0.008h, w);
+  }
+  let surface = albedo * (lit * 0.97h + fill) + vec3<f16>(0.23h, 0.52h, 0.86h) * rim + twilightScatter + lavaGlow;
+  let bgH = vec3<f16>(clamp(bg, vec3<f32>(0.0), vec3<f32>(65000.0)));
+  let throughAir = mix(bgH, surface, clamp(vec3<f16>(Fex) * f16(vis), vec3<f16>(0.0h), vec3<f16>(1.0h)));
+  let curH = vec3<f16>(clamp(curCol, vec3<f32>(0.0), vec3<f32>(65000.0)));
+  return vec3<f32>(curH + (throughAir - curH) * (limb * f16(openAmt)));
+}
+`)
+
 /** Pure leaf WGSL helper for celestial body disc + surface shading (shared across all MAX_CELESTIAL_BODIES slots). */
-const celestialBodyDiscFn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample]: [N, N, N, N, N, N, N, N, N, N, N, N]) => {
+const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample]: [N, N, N, N, N, N, N, N, N, N, N, N]) => {
   const out = vec3(curCol).toVar()
   const skyNeedOn = flags.x.greaterThan(0.5)
   const openAmt = flags.y
@@ -215,6 +312,16 @@ const celestialBodyDiscFn = Fn(([curCol, direction, disk, color, light, phase, F
   curCol: 'vec3', direction: 'vec3', disk: 'vec4', color: 'vec4', light: 'vec3',
   phase: 'float', Fex: 'vec3', bg: 'vec3', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', return: 'vec3',
 })
+
+const callCelestialBodyDisc = (
+  curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, flags: N, vis: N, bodyMeta: N, texSample: N,
+): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample }) as N
+  }
+  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample)
+})()
 
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
 export interface SkyCloudInputs {
@@ -884,6 +991,9 @@ export class AlienSkyMesh extends Mesh {
   readonly underwaterTint = uniform(this.underwaterColor).setGroup(renderGroup).onRenderUpdate(() => this.underwaterColor)
   private readonly underwaterMix = uniform(0).setGroup(renderGroup).onRenderUpdate(frame =>
     frame.camera === this.underwaterCamera ? this.underwaterAmount : 0)
+  /** Latch water/lava support if Underwater enters an inland lake/lava pool on a dry preset. */
+  private latchedLiquidMode = 0
+  ensureLiquidMedia: (needWater: boolean, needLava: boolean) => void = () => {}
 
   readonly orbitMap = new DataTexture(new Uint8Array(64 * 64 * 4), 64, 64)
   private readonly orbitTile = uniform(new Vector3())
@@ -1142,6 +1252,8 @@ export class AlienSkyMesh extends Mesh {
       includePreethamFallback: boolean,
       includeLegacyStars: boolean,
       includeTexturedPlanets: boolean,
+      milkyWayLookMode: 0 | 1,
+      skyLiquidMode: 0 | 1 | 2,
     ) => Fn(() => {
       // The disc's edge: as shipped, or two thirds the size on Mars (marsSky.sunDiscShape).
       const sunAngularDiameterCos = (this.sunDisc as N).x
@@ -1149,8 +1261,14 @@ export class AlienSkyMesh extends Mesh {
       const direction = normalize((positionWorld as N).sub(cameraPosition)).toVar() as N
       // Underwater outside Snell's window (medium >= 0.999 and direction.y <= 0.45), transmission is
       // identically 0 so the final pixel is pure water scatter: skip sky scattering, clouds, and haze.
-      const medium = (mediumHere(this.underwaterMix) as N).toVar()
-      const skyNeed = medium.lessThan(0.999).or(direction.y.greaterThan(0.45)).toVar()
+      // On dry worlds (skyLiquidMode === 0) prune mediumHere and underwater shafts completely;
+      // on lava-only worlds (skyLiquidMode === 1) omit the 9x9 sea clipmap patch grid and water shafts.
+      const medium = skyLiquidMode > 0
+        ? (mediumHere(this.underwaterMix, undefined, skyLiquidMode === 2) as N).toVar()
+        : float(0)
+      const skyNeed = skyLiquidMode > 0
+        ? medium.lessThan(0.999).or(direction.y.greaterThan(0.45)).toVar()
+        : float(1).greaterThan(0)
       const cosTheta = float(0.0).toVar() as N
       const grade = float(0.0).toVar() as N
       const graded = vec3(0.0).toVar() as N
@@ -1443,7 +1561,7 @@ export class AlienSkyMesh extends Mesh {
             const radiance = galacticSkyNode({ skyDir, pixelAngle: sqrt(pixelSq).div(STAR_CELLS), gain,
               starSize: this.starSize, radius: this.starCellRadius, twinkle: this.starTwinkle,
               clarity: this.spaceClarity, orbitalStars: this.orbitalStars, milkyWay: this.milkyWay,
-              boost: this.orbitalStarBoost, exposure: this.starExposure })
+              boost: this.orbitalStarBoost, exposure: this.starExposure, milkyWayLookMode })
             texColor.addAssign(radiance.mul(Fex))
           })
         })
@@ -1513,9 +1631,9 @@ export class AlienSkyMesh extends Mesh {
                   texSample.assign(texture(planetAtlas!, atlasUv).level(float(0)))
                 })
               })
-              texColor.assign(celestialBodyDiscFn(texColor, direction, disk, slot.color as N, slot.light as N, slot.phase, Fex, bodyBg, bodyFlags, bodyVis, meta, texSample))
+              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, slot.color as N, slot.light as N, slot.phase, Fex, bodyBg, bodyFlags, bodyVis, meta, texSample))
             } else {
-              texColor.assign(celestialBodyDiscFn(texColor, direction, disk, slot.color as N, slot.light as N, slot.phase, Fex, bodyBg, bodyFlags, bodyVis, meta, zeroTexSample))
+              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, slot.color as N, slot.light as N, slot.phase, Fex, bodyBg, bodyFlags, bodyVis, meta, zeroTexSample))
             }
           })
         }
@@ -1772,6 +1890,7 @@ export class AlienSkyMesh extends Mesh {
       // so the sky below the waterline on the lens takes the water's colour and above it does not.
       // Guard underwater path/transmission/scatter behind medium > 0 so dry-air sky pixels skip exp().
       const baseOut = max(texColor, vec3(0.0)).toVar()
+      if (skyLiquidMode === 0) return vec4(baseOut, 1.0)
       const outColor = vec3(baseOut).toVar() as N
       If(medium.greaterThan(0.001), () => {
         const level = this.underwaterShaftState.x
@@ -1789,7 +1908,7 @@ export class AlienSkyMesh extends Mesh {
           })
         })
         const shafts = float(0).toVar()
-        If(this.underwaterShaftState.y.greaterThan(0), () => {
+        if (skyLiquidMode === 2) If(this.underwaterShaftState.y.greaterThan(0), () => {
           shafts.assign(underwaterShafts(direction, pathToAir, level, sunDir, this.underwaterShaftState.y))
         })
         const water = scatteredWater(this.underwaterTint, shafts)
@@ -1818,6 +1937,16 @@ export class AlienSkyMesh extends Mesh {
       const includePreethamFallback = !leanMobile || skyPlanetaryAtmo.value <= 0
       const includeLegacyStars = !leanMobile || skyOrbitalStars.value <= 0
       const includeTexturedPlanets = skyTexturedPlanetsActive()
+      const milkyWayLookMode: 0 | 1 = Math.round(milkyWayLook.value) >= 1 ? 1 : 0
+      const dry = Number(params.get('terrain.dry')?.value ?? 0) > 0
+      const seaKind = Number(params.get('world.seaKind')?.value ?? 1)
+      const terrainKind = Number(params.get('terrain.kind')?.value ?? 1)
+      const seaFrozen = params.get('world.seaFrozen')?.value === true
+      const hasWater = !dry && seaKind === 1 && !seaFrozen
+      const hasLava = !dry && (seaKind === 0 || terrainKind === 0)
+      const baseLiquidMode = hasWater ? 2 : hasLava ? 1 : 0
+      if (baseLiquidMode > this.latchedLiquidMode) this.latchedLiquidMode = baseLiquidMode
+      const skyLiquidMode = (leanMobile ? this.latchedLiquidMode : 2) as 0 | 1 | 2
       return {
         sunLookMode,
         includeIono,
@@ -1828,6 +1957,8 @@ export class AlienSkyMesh extends Mesh {
         includePreethamFallback,
         includeLegacyStars,
         includeTexturedPlanets,
+        milkyWayLookMode,
+        skyLiquidMode,
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -1840,6 +1971,8 @@ export class AlienSkyMesh extends Mesh {
       | (f.includeTexturedPlanets ? 64 : 0)
       | (f.sunLookMode << 7)
       | (f.domeAuroraMask << 10)
+      | (f.milkyWayLookMode << 14)
+      | (f.skyLiquidMode << 15)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
@@ -1847,6 +1980,7 @@ export class AlienSkyMesh extends Mesh {
         cached = buildSkyColorNode(
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
+          f.milkyWayLookMode, f.skyLiquidMode,
         )
         skyColorCache.set(key, cached)
       }
@@ -1864,6 +1998,12 @@ export class AlienSkyMesh extends Mesh {
       material.needsUpdate = true
     }
     this.syncShaderFeatures = syncSkyTier
+    this.ensureLiquidMedia = (needWater: boolean, needLava: boolean) => {
+      const want = needWater ? 2 : needLava ? 1 : 0
+      if (want <= this.latchedLiquidMode) return
+      this.latchedLiquidMode = want
+      syncSkyTier()
+    }
     this.updateViewLut = (renderer: WebGPURenderer) => {
       if (!skyFlags.useViewLut) return
       ensureViewLut().update(renderer)
@@ -1883,10 +2023,15 @@ export class AlienSkyMesh extends Mesh {
         || id === skyIonoLayers.def.id
         || id === skyAuroraStyle.def.id
         || id === 'terrain.look'
+        || id === 'terrain.dry'
+        || id === 'terrain.kind'
+        || id === 'world.seaKind'
+        || id === 'world.seaFrozen'
         || id === skyViewLut.def.id
         || id === skyPlanetaryAtmo.def.id
         || id === skyOrbitalStars.def.id
         || id === skyTexturedPlanets.def.id
+        || id === milkyWayLook.def.id
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)

@@ -80,7 +80,7 @@ const medium: CameraMedium = { kind: null, depth: 0, amount: 0 }
 export function cameraMedium(): Readonly<CameraMedium> { return medium }
 
 /** Narrow seam on AlienSkyMesh: see src/world/sky/AlienSkyMesh.ts. */
-interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterExtinction?: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 } }
+interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterExtinction?: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 }; ensureLiquidMedia?: (needWater: boolean, needLava: boolean) => void }
 interface LightState {
   light: T.Light
   before: number
@@ -612,11 +612,16 @@ export class Underwater {
       const finalRes = vec4(airRes).toVar()
       If(here.greaterThan(0.001), () => {
         // Beyond the surface, the sky and the peaks share the same overhead window.
-        const window = float(1).toVar()
-        if (includeWater) If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
-          window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
-        })
-        const kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
+        let kept: N
+        if (includeWater) {
+          const window = float(1).toVar()
+          If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
+            window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
+          })
+          kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
+        } else {
+          kept = exp(waterDist.mul(extinction).negate()).toVar()
+        }
         const water = vec3(0).toVar()
         // Skip shafts and water scatter when fully submerged in lava (lava >= 0.999) or on lava-only worlds.
         if (includeWater) If(lava.lessThan(0.999), () => {
@@ -954,6 +959,7 @@ export class Underwater {
     const wantLava = (!dry && this.seaKindParam !== undefined && seaKind === 0) || kind === 'lava' || this.lava.value > 0
     const wantMire = !dry && this.look === MIRE_LOOK && waterMireNightGlow.value > 0
     this.ensureMediaInGraph(wantWater, wantLava, wantMire)
+    sky?.ensureLiquidMedia?.(wantWater, wantLava)
     const inWater = this.lava.value === 0 && (wet || split || nearSea) && kind === 'water'
     const glow = mireGlowStrength({ setting: waterMireNightGlow.value, look: this.look, sunY, kind: inWater ? 'water' : null })
     mireGlowUniforms.strength.value = glow
