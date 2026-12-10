@@ -46,7 +46,8 @@
  */
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
-import { Fn, If, clamp, float, mix, positionWorld, renderGroup, texture, uniform } from 'three/tsl'
+import { Fn, If, clamp, float, mix, positionWorld, renderGroup, texture, uniform, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import { curveFactor } from '../curve'
@@ -161,12 +162,46 @@ export function terrainShadeCeiling(map: N, uv: N): N {
 
 /** The land shadow's strength now, 0 when off: a uniform for a shader to skip the lookup with. */
 export const landShadowNow: N = landAmount
+const landShadeF16 = wgslFn(`
+fn landShadeF16(
+  cell : vec4<f32>, blendIn : f32, height : f32,
+  soft : f32, invSoft : f32, invSpan : f32
+) -> f32 {
+  let b = f16(blendIn);
+  let cellEdge = mix(f16(cell.g), f16(cell.a), b);
+  let e = clamp((cellEdge * f16(invSpan) - ${LAND_EDGE_FROM.toFixed(4)}h) * ${LAND_EDGE_INV_SPAN.toFixed(4)}h, 0.0h, 1.0h);
+  if (e <= 0.001h) {
+    return 0.0;
+  }
+  var edge : f16 = 1.0h;
+  if (e < 1.0h) {
+    edge = e * e * (3.0h - e * 2.0h);
+  }
+  let cellTop = mix(cell.r, cell.b, blendIn);
+  let u = f16(clamp((cellTop + soft - height) * invSoft, 0.0, 1.0));
+  var under : f16 = 1.0h;
+  if (u < 1.0h) {
+    under = u * u * (3.0h - u * 2.0h);
+  }
+  return f32(edge * under);
+}
+`)
+
 /**
  * Share of the sun reaching a point of the flat world (positionWorld; curve.ts bends only what
  * is projected): 1 in sunlight, 1 - strength deep in a land shadow. One texture read.
  */
 export function landSunlight(world: N): N {
-  return float(1).sub(landAmount.mul(landShadeOf(landCellNow(landMap.sample(world.xz.mul(landInvSize).add(0.5)).level(float(0))), world.y)))
+  const sample = landMap.sample(world.xz.mul(landInvSize).add(0.5)).level(float(0))
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return float(1).sub(landAmount.mul(landShadeF16({
+        cell: sample, blendIn: landBlend, height: world.y, soft: landSoft, invSoft: landInvSoft, invSpan: landInvSpan,
+      })))
+    }
+    return float(1).sub(landAmount.mul(landShadeOf(landCellNow(sample), world.y)))
+  })()
 }
 const landShadeFn = Fn(([cellTop, cellEdge, height, soft, invSoft, invSpan]: [N, N, N, N, N, N]) => {
   const out = float(0).toVar()
@@ -193,11 +228,20 @@ const landShadeOf = (now: N, height: N): N => landShadeFn(now.x, now.y, height, 
 // The same lookup at the surface being drawn, as one node: the sun's shadow and the sky's light
 // both read it, and a shader that uses both reads the texture once. Guarded behind landAmount /
 // landSky so night frames and presets without land shadows skip the texture read completely.
-export const landShadeHere = Fn(() => {
+export const landShadeHere = Fn((_: unknown[], builder: N) => {
+  const useF16 = useShaderF16(builder)
+  if (useF16) enableF16(builder)
   const shade = float(0).toVar()
   If(landAmount.greaterThan(0.001).or(landSky.greaterThan(0.001)), () => {
-    const cell = landCellNow(landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))).toVar()
-    shade.assign(landShadeOf(cell, positionWorld.y))
+    const raw = landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))
+    if (useF16) {
+      shade.assign(landShadeF16({
+        cell: raw, blendIn: landBlend, height: positionWorld.y, soft: landSoft, invSoft: landInvSoft, invSpan: landInvSpan,
+      }))
+    } else {
+      const cell = landCellNow(raw).toVar()
+      shade.assign(landShadeOf(cell, positionWorld.y))
+    }
   })
   return shade
 })().toVar()
