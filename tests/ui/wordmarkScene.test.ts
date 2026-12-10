@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { MARK_PLANE_FEATHER, logoDamping, logoLag, logoPlaneFade, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight, planeWipeAtHeight, poseView, surfacePoint, wordmarkCurvature, WordmarkRig } from '../../src/ui/brand/wordmarkScene'
+import {
+  MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_FEATHER,
+  logoDamping, logoLag, logoPlaneFade, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
+  planeDissolveAtHeight, planeHeightAbove, planeWipeAtHeight, poseView, raisePlacement, surfacePoint,
+  wordmarkCurvature, wordmarkPlaneCrossingY, wordmarkRise, wordmarkVisibleAbovePlane, WordmarkRig,
+} from '../../src/ui/brand/wordmarkScene'
+import { BYTE_RANGE, FIELD_BOUNDS, FIELD_PAD, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../../src/ui/brand/wordmarkField'
 
 describe('wordmark in space', () => {
   // Bugs caught: the name pinned at a hard edge and snapping across when a turn reverses (the
@@ -153,6 +159,75 @@ describe('wordmark in space', () => {
       params.set('lobby.logo.curvature', prev, 'preset')
     }
   })
+  it('tracks the exact projected galactic plane crossing 1:1 across camera pitch sweeps (#548)', () => {
+    const screen = { x: 0, y: 0.5, unit: 0.3 }, system = 10, tan = 0.62
+    const restView = poseView({ yaw: 0.6, pitch: 0.35, reach: 22, target: [0, 0, 0] }, tan)
+    const raw = placeWordmark(7, restView, screen, system)
+    const markSize = Math.hypot(...raw.up)
+    const rise = (0.5 + MARK_PLANE_FEATHER - wordmarkRise.def.default) * markSize
+    const placed = raisePlacement(raw, rise)
+
+    // While the camera is at or above the galactic plane (pitch >= 0), 100% of the logo sits above
+    // the projected galactic plane and 0% of the letters dissolve (no premature holo-fade!).
+    for (const deg of [30, 15, 5, 2, 0.5, 0]) {
+      const view = poseView({ yaw: 0.6, pitch: deg * Math.PI / 180, reach: 22, target: [0, 0, 0] }, tan)
+      const bottomPt = surfacePoint(placed, 0, -0.5)
+      const topPt = surfacePoint(placed, 0, 0.5)
+      expect(planeHeightAbove(bottomPt, view, placed.up, 0), `pitch ${deg} deg`).toBeGreaterThanOrEqual(MARK_PLANE_DISSOLVE_TOP - 1e-6)
+      expect(planeDissolveAtHeight(planeHeightAbove(bottomPt, view, placed.up, 0), 0.1), `pitch ${deg} deg bottom`).toBe(1)
+      expect(planeDissolveAtHeight(planeHeightAbove(topPt, view, placed.up, 0), 0.1), `pitch ${deg} deg top`).toBe(1)
+      expect(wordmarkVisibleAbovePlane(placed, view, 0)).toBe(true)
+    }
+
+    // As camera pitch drops below 0, the dissolve frontier moves up the logo 1:1 with the exact
+    // projected galactic plane line (never racing ahead of the logo dropping below the plane).
+    let prevCrossY = -Infinity
+    let sawMidCross = false
+    for (let deg = -1; deg >= -16; deg -= 1) {
+      const view = poseView({ yaw: 0.6, pitch: deg * Math.PI / 180, reach: 22, target: [0, 0, 0] }, tan)
+      const crossY = wordmarkPlaneCrossingY(placed, view, 0)
+      expect(crossY).toBeGreaterThan(prevCrossY)
+      prevCrossY = crossY
+
+      // Verify the projected screen height of the point at wordmark-y = crossY is identically 0 (on the galactic plane line).
+      const ptAtCross = surfacePoint(placed, 0, crossY)
+      const dx = ptAtCross[0] - view.eye[0], dy = ptAtCross[1] - view.eye[1], dz = ptAtCross[2] - view.eye[2]
+      const screenZ = dx * view.forward[0] + dy * view.forward[1] + dz * view.forward[2]
+      const screenY = (dx * view.up[0] + dy * view.up[1] + dz * view.up[2]) / (screenZ * view.tan)
+      expect(screenY, `pitch ${deg} deg`).toBeCloseTo(0, 6)
+
+      // Pixels strictly above the crossing point stay 100% solid; pixels strictly below the dissolve band reach 0.
+      if (crossY > -0.35 && crossY < 0.35) {
+        sawMidCross = true
+        const above = planeHeightAbove(surfacePoint(placed, 0, crossY + 0.05), view, placed.up, 0)
+        const below = planeHeightAbove(surfacePoint(placed, 0, crossY + MARK_PLANE_DISSOLVE_CLEAR - 0.02), view, placed.up, 0)
+        expect(above).toBeCloseTo(0.05, 6)
+        expect(planeDissolveAtHeight(above, 0.0)).toBe(1)
+        expect(planeDissolveAtHeight(above, 1.0)).toBe(1)
+        expect(planeDissolveAtHeight(below, 0.0)).toBe(0)
+        expect(planeDissolveAtHeight(below, 1.0)).toBe(0)
+        expect(wordmarkVisibleAbovePlane(placed, view, 0)).toBe(true)
+      }
+    }
+    expect(sawMidCross).toBe(true)
+
+    // Once the top of the star (+0.5) drops completely below the dissolve cutoff, the mark is hidden.
+    const farBelow = poseView({ yaw: 0.6, pitch: -20 * Math.PI / 180, reach: 22, target: [0, 0, 0] }, tan)
+    expect(wordmarkVisibleAbovePlane(placed, farBelow, 0)).toBe(false)
+    expect(planeDissolveAtHeight(planeHeightAbove(surfacePoint(placed, 0, 0.5), farBelow, placed.up, 0))).toBe(0)
+    expect(MARK_PLANE_DISSOLVE_BOT).toBeLessThan(0)
+  })
+
+  it('keeps wordmark halo fade strictly inside the SDF field bounds with generous margin (#548)', () => {
+    // Bug caught: a tight FIELD_PAD or BYTE_RANGE clips the warm glow underneath the MIRA underline
+    // into a hard horizontal cutoff line.
+    expect(FIELD_PAD).toBeGreaterThanOrEqual(MARK_HALO_REACH + 0.05)
+    expect(BYTE_RANGE).toBeGreaterThanOrEqual(FIELD_PAD)
+    expect(MARK_HALO_FADE_SPAN).toBeGreaterThanOrEqual(0.15)
+    // Underline bottom sits at y = -0.5; the SDF rectangle must reach at least MARK_HALO_REACH + 0.05 below it.
+    expect(-0.5 - FIELD_BOUNDS[1]).toBeGreaterThanOrEqual(MARK_HALO_REACH + 0.05)
+  })
+
   it('drives the holographic dissolve right as the letters cross the galactic plane', () => {
     const halfBand = logoPlaneFade.value
     expect(logoPlaneFade.def.default).toBeLessThanOrEqual(0.03)

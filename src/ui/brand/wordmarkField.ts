@@ -17,8 +17,12 @@
 import { ASPECT, wordmarkContours, type Contour } from './wordmarkMesh'
 import { recordStartupPhase } from '../../core/diagnostics'
 
-/** Room round the box the field covers, in wordmark units: for antialiasing, rims and the in-space halo. */
-export const FIELD_PAD = 0.3
+/** Room round the box the field covers, in wordmark units: for antialiasing, rims and the in-space halo (#548). */
+export const FIELD_PAD = 0.42
+/** Outer distance (wordmark units) where the in-space wordmark halo finishes fading to zero, strictly inside FIELD_PAD. */
+export const MARK_HALO_REACH = 0.35
+/** Distance span (wordmark units) over which the in-space wordmark halo feathers smoothly to zero. */
+export const MARK_HALO_FADE_SPAN = 0.20
 /** The field's rectangle in wordmark units: min x, min y, width, height. */
 export const FIELD_BOUNDS = [-ASPECT / 2 - FIELD_PAD, -0.5 - FIELD_PAD, ASPECT + FIELD_PAD * 2, 1 + FIELD_PAD * 2] as const
 /**
@@ -27,7 +31,7 @@ export const FIELD_BOUNDS = [-ASPECT / 2 - FIELD_PAD, -0.5 - FIELD_PAD, ASPECT +
  * steps are finest at the outline (about a tenth of a screen pixel there) and coarse only far
  * out, where the halo fades: the 8-bit field draws the in-scene name as well as the float one.
  */
-const BYTE_RANGE = 0.32
+export const BYTE_RANGE = 0.44
 /** Texels per wordmark unit, the least and the most baked. */
 const MIN_DENSITY = 192, MAX_DENSITY = 640
 /** Texels per screen pixel the field is baked at, at least. */

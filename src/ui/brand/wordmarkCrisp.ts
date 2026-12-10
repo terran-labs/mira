@@ -14,7 +14,7 @@ import { linkProgram } from '../galaxy/programWarm'
 
 export interface CssBox { x: number; y: number; width: number; height: number }
 
-const PAD_CSS = 6
+const PAD_CSS = 8
 const SNAP_CSS = 8
 
 export interface CrispSubRect {
