@@ -193,7 +193,7 @@ const landShadeOf = (now: N, height: N): N => landShadeFn(now.x, now.y, height, 
 // The same lookup at the surface being drawn, as one node: the sun's shadow and the sky's light
 // both read it, and a shader that uses both reads the texture once. Guarded behind landAmount /
 // landSky so night frames and presets without land shadows skip the texture read completely.
-const landShadeHere = Fn(() => {
+export const landShadeHere = Fn(() => {
   const shade = float(0).toVar()
   If(landAmount.greaterThan(0.001).or(landSky.greaterThan(0.001)), () => {
     const cell = landCellNow(landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))).toVar()

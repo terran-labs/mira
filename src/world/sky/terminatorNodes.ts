@@ -21,6 +21,7 @@ import {
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
+import { landShadeHere } from '../weather/terrainShade'
 
 type N = any // TSL node
 
@@ -366,9 +367,14 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       && (mat?.setupLightingModel === MeshStandardNodeMaterial.prototype.setupLightingModel
         || mat?.setupLightingModel === MeshPhysicalNodeMaterial.prototype.setupLightingModel)
       && !mat?.clearcoatNormalNode && !mat?.clearcoatNormalMap
+    const hasLandShade = Boolean((self.shadowNode as { land?: boolean } | null)?.land)
     const lightColor = shadowed && (isStandardDirect || sss)
       ? Fn(() => {
-          const out = vec3(0).toVar()
+          // Anchor landShadeHere once at top-level before the back-facing branch whenever land shadows
+          // are in the graph: TerminatorSkyLight also reads landShadeHere outside this If, so anchoring
+          // it here prevents Three.js from emitting the landMap texture fetch and landShadeFn twice
+          // on every front-facing pixel across all lit shaders.
+          const out = (hasLandShade ? vec3(landShadeHere.mul(0)) : vec3(0)).toVar()
           const nl = dot(normalView, dirVar).toVar()
           // Back-facing pixels (NdotL <= 0) multiply direct sun light by 0 in PhysicalLightingModel;
           // skip CSM cascade projections + 5-tap Vogel PCF shadow lookups (and terminator LUT) there.

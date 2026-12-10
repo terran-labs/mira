@@ -5,7 +5,7 @@
  * opaque PBR material evaluates both full GGX + Fresnel + diffuse BRDFs on every pixel every frame.
  */
 import * as THREE from 'three/webgpu'
-import { If } from 'three/tsl'
+import { If, vec3 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DirectInput = any
@@ -19,9 +19,20 @@ export function installLightingSkip(): void {
     direct(input: DirectInput, builder: THREE.NodeBuilder): void
   }
   const origDirect = proto.direct
-  proto.direct = function patchedDirect(input: DirectInput, builder: THREE.NodeBuilder): void {
-    if (input?.lightNode?.light?.isSpotLight === true) {
+  proto.direct = function patchedDirect(this: DirectInput, input: DirectInput, builder: THREE.NodeBuilder): void {
+    const light = input?.lightNode?.light
+    const isSpot = light?.isSpotLight === true
+    const isDir = light?.isDirectionalLight === true
+    if (isSpot || isDir) {
       const lc = input.lightColor
+      if (isDir && input.reflectedLight) {
+        // Initialize direct accumulators at top-level before the guard so WebGL 2 GLSL
+        // never reads uninitialized locals when the first light (sun/moon) is skipped.
+        input.reflectedLight.directDiffuse.addAssign(vec3(0))
+        input.reflectedLight.directSpecular.addAssign(vec3(0))
+        if (this.clearcoat && this.clearcoatSpecularDirect) this.clearcoatSpecularDirect.addAssign(vec3(0))
+        if (this.sheen && this.sheenSpecularDirect) this.sheenSpecularDirect.addAssign(vec3(0))
+      }
       If(lc.r.add(lc.g).add(lc.b).greaterThan(1e-5), () => {
         origDirect.call(this, input, builder)
       })
