@@ -3255,6 +3255,8 @@ export class Shell implements System {
     measure()
     type WorldPlaces = Parameters<NonNullable<GalaxyOptions['onLayout']>>[0]
     let basePlaces: WorldPlaces = [], chosenWorld: string | undefined
+    const chipStrength = new WeakMap<HTMLButtonElement, string>()
+    const chipScale = new WeakMap<HTMLButtonElement, string>()
     const layoutGalaxyCaptions = (
       basePlaces: WorldPlaces,
       chosen: string | undefined,
@@ -3267,11 +3269,20 @@ export class Shell implements System {
         return base && chips.has(id) ? [{ ...base, ...twin, id, depth: base.depth + 1e-3 }] : []
       })] : basePlaces
       projected = places
-      this.savedMoons?.layout(basePlaces, { width: innerWidth, top: this.brandBottom ?? 220, bottom: this.linksTop ?? innerHeight - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
+      // Snapshot viewport dimensions once before any DOM style/class writes so computeAt never
+      // triggers repeated Blink viewport/style checks mid-frame.
+      const viewW = innerWidth, viewH = innerHeight
+      this.savedMoons?.layout(basePlaces, { width: viewW, top: this.brandBottom ?? 220, bottom: this.linksTop ?? viewH - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
       if (!space) return
-      const current = currentPlanet().id, short = Math.min(innerWidth, innerHeight)
+      const current = currentPlanet().id, short = Math.min(viewW, viewH)
       // Quieter with distance, a step brighter for the world in play (v26.11.2504's strength).
-      const depths = places.filter(p => p.visible).map(p => p.depth), near = Math.min(...depths), far = Math.max(...depths)
+      let near = Infinity, far = -Infinity
+      for (let i = 0; i < places.length; i++) {
+        const p = places[i]
+        if (!p.visible) continue
+        if (p.depth < near) near = p.depth
+        if (p.depth > far) far = p.depth
+      }
       const sun = this.galaxy?.sunScreen
       const candidates = []
       const visible = new Set<string>()
@@ -3299,10 +3310,10 @@ export class Shell implements System {
         if (!place.visible || (chosen && place.id !== chosen) || place.labelled === false) continue
         const depth = far > near ? (place.depth - near) / (far - near) : 0
         const strength = (1 - 0.25 * depth + (place.id === current ? 0.2 : 0)).toFixed(2)
-        if (chip.style.getPropertyValue('--caption-strength') !== strength) chip.style.setProperty('--caption-strength', strength)
+        if (chipStrength.get(chip) !== strength) { chipStrength.set(chip, strength); chip.style.setProperty('--caption-strength', strength) }
         const scale = captionScale(place.radius, short)
         const cssScale = scale.toFixed(2)
-        if (chip.style.getPropertyValue('--caption-scale') !== cssScale) chip.style.setProperty('--caption-scale', cssScale)
+        if (chipScale.get(chip) !== cssScale) { chipScale.set(chip, cssScale); chip.style.setProperty('--caption-scale', cssScale) }
         const row = rows.get(place.id)!
         const name = this.chipSize.get(row.name), biome = this.chipSize.get(row.biome)
         if (!name?.width || !name.height || !biome?.width || !biome.height) continue
@@ -3320,8 +3331,8 @@ export class Shell implements System {
       const placedChips: { chip: HTMLButtonElement; placement: CaptionOption; glide: { x: number; y: number }; x: number; y: number; box: ScreenBox }[] = []
       const computeAt = (placement: CaptionOption, gx: number, gy: number) => {
         const halfWidth = (placement.box.right - placement.box.left) / 2, boxHeight = placement.box.bottom - placement.box.top
-        const x = clampTo((placement.box.left + placement.box.right) / 2 + gx, CAPTION_INSET + halfWidth, innerWidth - CAPTION_INSET - halfWidth)
-        const y = clampTo(placement.box.top + gy, CAPTION_INSET, innerHeight - CAPTION_INSET - boxHeight)
+        const x = clampTo((placement.box.left + placement.box.right) / 2 + gx, CAPTION_INSET + halfWidth, viewW - CAPTION_INSET - halfWidth)
+        const y = clampTo(placement.box.top + gy, CAPTION_INSET, viewH - CAPTION_INSET - boxHeight)
         return { x, y, box: { left: x - halfWidth, right: x + halfWidth, top: y, bottom: y + boxHeight } }
       }
       for (const [id, chip] of chips) {
@@ -3363,7 +3374,7 @@ export class Shell implements System {
         if (chip.tabIndex !== tabIndex) chip.tabIndex = tabIndex
         if (!placement) continue
         // Never over a nearer globe or the sun, the rework's rule: a held or gliding name that would be goes straight to its place.
-        const own = places.find(p => p.id === id)
+        const own = byId.get(id)
         const clear = (box: ScreenBox) => !own || captionClearance(box, own, places, sun) >= 0
         const anchor = computeAt(placement, 0, 0)
         const snap = captionNeedsSnap(returning, this.chipDrawn.get(chip), anchor, short)
