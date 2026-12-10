@@ -669,6 +669,13 @@ export const GOVERNOR = {
   thermalHoldAt: 2,
   /** Status at which the governor drops a level before frame times show it: severe. Each further step drops another. */
   thermalDropAt: 3,
+  /**
+   * Forecast thermal headroom (Android PowerManager.getThermalHeadroom(10), 1.0 = throttling starts)
+   * at which automatic boosts and level climbs pause before clocks collapse.
+   */
+  thermalHeadroomHoldAt: 0.9,
+  /** Forecast thermal headroom at which a boosted mobile rung gently eases back one step toward base. */
+  thermalHeadroomEaseAt: 1.0,
   /** Statistics window. One second gives resolution a two-window reaction. */
   windowMs: 1000,
   /** Frames ignored after any change, so a resize or compile hitch is not counted as evidence. */
@@ -944,6 +951,28 @@ export class QualityGovernor {
   thermal = 0
   /** Level drops taken on thermal evidence this session, for diagnostics and tests. */
   thermalDrops = 0
+  /** Latest host thermal headroom forecast (0..1+, NaN when unavailable). */
+  thermalHeadroom = Number.NaN
+  /** Whether host thermal status or predictive headroom currently holds climbs and boosts. */
+  private get thermallyWarm(): boolean {
+    return this.thermal >= GOVERNOR.thermalHoldAt
+      || (Number.isFinite(this.thermalHeadroom) && this.thermalHeadroom >= GOVERNOR.thermalHeadroomHoldAt)
+  }
+  /**
+   * Predictive thermal forecast from Android's PowerManager (1.0 = throttling imminent in 10 s).
+   * Holds climbs/boosts once >= thermalHeadroomHoldAt, and if currently boosted above the level's
+   * base rung when >= thermalHeadroomEaseAt, gently eases back one rung before clocks collapse.
+   */
+  noteThermalHeadroom(headroom: number): GovernorChange | null {
+    this.thermalHeadroom = Number.isFinite(headroom) && headroom >= 0 ? headroom : Number.NaN
+    if (!this.auto || !Number.isFinite(this.thermalHeadroom)) return null
+    if (this.thermalHeadroom < GOVERNOR.thermalHeadroomEaseAt || this.settle > 0) return null
+    const baseRung = this.startRung()
+    if (this.rung >= baseRung) return null
+    this.probe = null; this.changes++; this.calibrating = false
+    this.rung = Math.min(baseRung, this.rung + 1)
+    return this.change('thermal')
+  }
   /**
    * The host reported a thermal status. At thermalHoldAt and above no level climb is taken,
    * whatever the frame times say: the clocks are already capped and a climb only heats the
@@ -1133,10 +1162,10 @@ export class QualityGovernor {
   private climbTarget() {
     if (this.rung > 0) {
       const next = this.ladder[this.rung - 1]
-      if (this.thermal >= GOVERNOR.thermalHoldAt) {
+      if (this.thermallyWarm) {
         if ((next.terrainRadius ?? 0) > (this.settings.terrainRadius ?? 0)) return null
-        // Thermal-safe mobile boost: once warm (thermalHoldAt), a phone may still recover
-        // shed rungs back to 1.0 / base TAAU scale, but never boosts above 1.0 or base TAAU.
+        // Thermal-safe mobile boost: once warm (thermalHoldAt or predictive headroom >= 0.90), a phone may still
+        // recover shed rungs back to 1.0 / base TAAU scale, but never boosts above 1.0 or base TAAU.
         if (this.mobile) {
           const base = this.ladder[this.startRung()]
           if (next.pixelRatio > 1 && next.pixelRatio > this.settings.pixelRatio) return null
@@ -1145,7 +1174,7 @@ export class QualityGovernor {
       }
       return { level: this.level, rung: this.rung - 1, timing: this.timingOf(this.settings.kind) }
     }
-    if (this.levelPinned || this.level >= this.ceiling || this.thermal >= GOVERNOR.thermalHoldAt) return null
+    if (this.levelPinned || this.level >= this.ceiling || this.thermallyWarm) return null
     const level = (this.level + 1) as QualityLevel
     if ((this.abandons.get(level) ?? 0) >= GOVERNOR.climbAbandonLimit) return null
     // The next level is entered at the resolution and post budget drawn now: the axis is the same for every level.
@@ -1991,7 +2020,12 @@ export class QualityController implements QualitySource {
     const sq=this.sampleQuality, s=g.settings
     sq.kind=s.kind;sq.pixelRatio=s.pixelRatio;sq.vehicleShading=s.vehicleShading;sq.particles=s.particles;sq.shadows=s.shadows;sq.post=s.post
     sq.level=g.level;sq.rung=g.rung;sq.rungs=g.ladder.length;sq.auto=g.auto;sq.targetFps=Math.round(1000/g.targetMs)
-    if(this.history.sample(metrics,eligible,sq,this.readBots)||counted||botChanges!==this.botChangesSeen)this.publishPerformance()
+    const sampled = this.history.sample(metrics,eligible,sq,this.readBots)
+    if (sampled && !this.loading && !flashSwitches.freeze && thermalGuard.value && this.history.latestThermalHeadroom !== null) {
+      const thChange = this.governor.noteThermalHeadroom(this.history.latestThermalHeadroom)
+      if (thChange) { this.lastReason = thChange.reason; this.apply('governor') }
+    }
+    if(sampled||counted||botChanges!==this.botChangesSeen)this.publishPerformance()
     this.botChangesSeen=botChanges
     // Ease toward the rung's budget: full while effects are not faded (or none are active).
     const wanted = this.targetPostBudget
