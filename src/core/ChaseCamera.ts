@@ -5,6 +5,8 @@ import type { Terrain } from '../world/Terrain'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Game, System } from './Game'
 import { CameraDirector } from './CameraDirector'
+import { CameraPathPlayer, parseCameraPath, type CameraPathSpec, type CameraPose } from './CameraPath'
+import { FIXED_DT } from './physics'
 import { curveOffset, curveRadius, curveParam } from '../world/curve'
 import { rigidCurve } from '../../shared/previewParams'
 
@@ -693,8 +695,65 @@ export class ChaseCamera implements System {
    */
   private blend: { from: THREE.Vector3; turn: THREE.Quaternion; fov: number; time: number; length: number; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null } | null = null
 
+  /**
+   * A scripted camera path for a filmed shot (src/core/CameraPath.ts, issue 535). While one
+   * plays, the camera takes its pose exactly each frame, with no easing and no director, and
+   * outranks every cinematic pose. Its clock is simulation time (Game.time blended by the
+   * render alpha), so a capture rendered slower than real time lands every frame where the
+   * path says. Throws a TypeError naming the field when the path is malformed.
+   * `at` is the simulation time of the path's start: by default the time now, the same start
+   * `bots.choreo.play` takes when both are called together.
+   */
+  playPath(spec: CameraPathSpec, options: { at?: number } = {}): { duration: number; shots: number } {
+    const parsed = parseCameraPath(spec, this.terrain)
+    const at = options.at ?? this.game.time ?? 0
+    if (!Number.isFinite(at)) throw new TypeError('playPath: options.at must be a finite simulation time')
+    if (this.directed) this.yieldDirector(false)
+    this.directed = false
+    this.cinematic = null; this.blend = null
+    this.path = new CameraPathPlayer(parsed, at)
+    return { duration: parsed.duration, shots: parsed.shots.length }
+  }
+  /** Stop a scripted path and go back to following the vehicle, easing over `blendSeconds` (0 cuts). */
+  stopPath(blendSeconds = 0): void {
+    if (!this.path) return
+    this.path = null
+    this.clearCinematicPose(blendSeconds)
+  }
+  /** True while a scripted path owns the camera (including holding its last pose). */
+  get pathActive(): boolean { return this.path !== null }
+  /** Seconds into the playing path at the last frame, or NaN. */
+  pathTime = Number.NaN
+  private path: CameraPathPlayer | null = null
+  private readonly pathPose: CameraPose = { position: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, roll: 0 }
+  /** Apply the scripted path's pose for this frame. False when the path has ended and handed back. */
+  private applyPath(alpha: number): boolean {
+    const path = this.path!
+    // The vehicles are drawn between their last two physics states at `alpha`: the time on
+    // screen is one step behind Game.time, plus the blend. Sample the path at that time.
+    const blend = Number.isFinite(alpha) ? clamp(alpha, 0, 1) : 1
+    const time = Math.max(0, (this.game.time ?? 0) - (1 - blend) * FIXED_DT - path.start)
+    if (time > path.path.duration && path.path.end === 'release') { this.stopPath(0); this.pathTime = Number.NaN; return false }
+    this.pathTime = time
+    const pose = this.pathPose
+    const player = this.vehicle && this.vehicle.body.isValid() ? this.vehicle : null
+    if (!path.sample(Math.min(time, path.path.duration), { terrain: this.terrain, player, alpha: blend }, pose)) return true // subject gone: hold the last pose
+    const camera = this.game.camera
+    this.restoreVisibility()
+    camera.userData.firstPerson = false
+    camera.position.copy(pose.position)
+    // A far subject is drawn round the curve of the planet (as the cinematic pose aims).
+    curveOffset(pose.target.x, pose.target.y, pose.target.z, this.bend)
+    camera.up.set(0, 1, 0)
+    camera.lookAt(this.lookAt.set(pose.target.x + this.bend.x, pose.target.y + this.bend.y, pose.target.z + this.bend.z))
+    if (pose.roll) camera.rotateZ(pose.roll * Math.PI / 180)
+    if (camera.fov !== pose.fov) { camera.fov = pose.fov; camera.updateProjectionMatrix() }
+    return true
+  }
+
   /** Follow the target across the seam of a wrapping world: move everything by a whole tile. */
   shift(dx: number, dz: number): void {
+    this.path?.shift(dx, dz)
     this.previousPosition.x += dx; this.previousPosition.z += dz
     this.pivot.x += dx; this.pivot.z += dz
     this.desired.x += dx; this.desired.z += dz
@@ -711,7 +770,9 @@ export class ChaseCamera implements System {
     this.director.shift(dx, dz)
   }
 
-  update(dt: number): void {
+  update(dt: number, alpha = 1): void {
+    // A scripted path (issue 535) owns the camera outright while it plays.
+    if (this.path && this.applyPath(alpha)) return
     const camera = this.game.camera, before = this.blend
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
