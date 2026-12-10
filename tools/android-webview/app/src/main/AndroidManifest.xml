@@ -16,5 +16,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name="cc.mira.app.ShotClipboardProvider" android:authorities="${applicationId}.shot-clipboard"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

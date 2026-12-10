@@ -143,7 +143,7 @@ import { PlayerPanel, type PlayerPanelActions } from './players/PlayerPanel'
 import { BanishedList, type Banish } from './players/BanishedList'
 import './players/shareLocation'
 import { shareLocation } from './players/shareLocation'
-import { DRIVE_KEYS, copyShotPromiseToClipboard, deliverShot, encodeShot, pausedKeyAction, shareShot, shotFileName, shouldTriggerBugshotKey, shouldTriggerPauseKey } from './screenshot'
+import { DRIVE_KEYS, deliverShotFromGesture, encodeShot, pausedKeyAction, shareShot, shotDeliveryMessage, shotFileName, shouldTriggerBugshotKey, shouldTriggerPauseKey } from './screenshot'
 import { drawShotWatermark } from './shotWatermark'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
@@ -2462,20 +2462,24 @@ export class Shell implements System {
     try {
       // A picture already made, waiting for the tap Safari asked for: share it now, in this tap.
       const ready = this.shotReadyKind === kind ? this.shotReady : null; this.shotReady = null
-      const result = ready ? { outcome: await shareShot(ready), file: ready } : await (async () => {
+      const result = ready
+        ? { outcome: await shareShot(ready.file), file: ready.file, copied: ready.copied }
+        : await deliverShotFromGesture((async () => {
         // The device's full resolution, whatever Auto resolution chose for play (Game.snapshot).
         if (kind === "ultrashot") {
           say('Preparing Ultrashot…', false)
           await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
           if (!this.userPaused) return null
         }
-        const blob = kind === "bugshot" ? await this.captureBugshot() : await this.captureShot(kind === "ultrashot")
-        return blob ? deliverShot(blob, shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : currentWorldName(), currentPlanet().label, new Date()), this.touch.available) : null
-      })()
+        return kind === "bugshot" ? this.captureBugshot() : this.captureShot(kind === "ultrashot")
+      })(), shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : currentWorldName(), currentPlanet().label, new Date()), this.touch.available)
       if (!result) { say('The view could not be captured', false); return }
-      if (result.outcome === 'blocked' && result.file) { this.shotReadyKind = kind; this.shotReady = result.file; waiting = true; say('Ready. Tap again to share', false); return }
-      if (result.outcome === 'failed') { say('The picture could not be saved', false); return }
-      if (result.outcome !== 'cancelled') say(result.outcome === 'shared' ? 'Shared' : 'Saved', true)
+      if (result.outcome === 'blocked' && result.file) {
+        this.shotReadyKind = kind
+        this.shotReady = { file: result.file, copied: result.copied }
+        waiting = true
+      }
+      say(shotDeliveryMessage(result.outcome, result.copied), result.outcome === 'saved')
     } catch { say('The view could not be captured', false) } finally {
       for (const control of buttons) control.disabled = false
       this.shooting = false
@@ -2483,31 +2487,26 @@ export class Shell implements System {
       if (!waiting) this.shotTimer = setTimeout(() => say('', false), 2200)
     }
   }
-  private copyBugshotToClipboard(): void {
+  private deliverBugshot(): void {
     if (this.shooting) return
     this.shooting = true
-    const blobPromise = this.captureBugshot().catch(() => null)
-    // Start clipboard write synchronously in the keydown gesture so Safari/WebKit accepts it.
-    const copiedPromise = copyShotPromiseToClipboard(blobPromise)
+    const ready = this.shotReadyKind === 'bugshot' ? this.shotReady : null
+    if (ready) this.shotReady = null
+    const delivery = ready
+      ? shareShot(ready.file).then(outcome => ({ outcome, copied: ready.copied, file: ready.file }))
+      : deliverShotFromGesture(this.captureBugshot(), shotFileName('bugshot-' + (build ?? 'dev'), currentPlanet().label, new Date()), this.touch.available)
     void (async () => {
       try {
-        const [blob, copied] = await Promise.all([blobPromise, copiedPromise])
-        if (!blob) {
+        const result = await delivery
+        if (!result) {
           this.showShotFeedback('The view could not be captured.')
           return
         }
-        if (copied) {
-          this.showShotFeedback('Bugshot copied to clipboard.')
-          return
+        if (result.outcome === 'blocked' && result.file) {
+          this.shotReadyKind = 'bugshot'
+          this.shotReady = { file: result.file, copied: result.copied }
         }
-        const fallback = await deliverShot(
-          blob,
-          shotFileName('bugshot-' + (build ?? 'dev'), currentPlanet().label, new Date()),
-          this.touch.available,
-        )
-        if (fallback.outcome === 'shared') this.showShotFeedback('Bugshot shared.')
-        else if (fallback.outcome === 'saved') this.showShotFeedback('Bugshot saved.')
-        else if (fallback.outcome === 'failed') this.showShotFeedback('The picture could not be saved.')
+        this.showShotFeedback(shotDeliveryMessage(result.outcome, result.copied))
       } catch {
         this.showShotFeedback('The view could not be captured.')
       } finally {
@@ -2562,7 +2561,7 @@ export class Shell implements System {
   private async captureShot(ultra = false): Promise<Blob | null> { const frame = ultra ? await this.game.ultrashot() : this.game.snapshot({ full: true }); return frame ? encodeShot(frame, drawShotWatermark) : null }
   /** A picture made but refused by the share sheet for want of a fresh tap: the next tap shares it. Dropped on resume. */
   private shotReadyKind: ShotKind = "shot"
-  private shotReady: File | null = null
+  private shotReady: { file: File; copied: boolean } | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
   private keydown(event: KeyboardEvent): void {
     if (this.creationOpen) return
@@ -2651,7 +2650,7 @@ export class Shell implements System {
     })) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      this.copyBugshotToClipboard()
+      this.deliverBugshot()
       return
     }
     if (shouldTriggerPauseKey({

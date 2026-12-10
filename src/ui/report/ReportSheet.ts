@@ -14,7 +14,7 @@
  */
 import './report-sheet.css'
 import { withDeadline } from '../../core/renderOptions'
-import { copyShotToClipboard, deliverShot, downloadShot, hasNativeExternalOpen, openExternalUrl, saveShotNatively } from '../screenshot'
+import { copyShotToClipboard, deliverShotFromGesture, downloadShot, hasNativeExternalOpen, openExternalUrl, saveShotNatively, shareShot, shotDeliveryMessage } from '../screenshot'
 import { DISCORD_BUG_CHANNEL, DISCORD_INVITE } from './links'
 import { VEHICLE_GLYPHS } from '../VehicleChoice'
 import { discordMessage, displayVehicles, githubIssueUrl, sanitizeReport, type ReportSecrets } from './reportText'
@@ -69,7 +69,9 @@ export class ReportSheet {
   private readonly thumbEl: HTMLImageElement
   private blob: Blob | null = null
   private thumbUrl = ''
-  private saved = false
+  private fileOutcome: 'saved' | 'download-requested' | null = null
+  private sharing: { file: File; copied: boolean } | null = null
+  private saving = false
   private posting = false
   private report = ''
   private opener?: HTMLElement
@@ -110,7 +112,7 @@ export class ReportSheet {
     if (this.isOpen) return
     const generation = ++this.generation
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-    this.release(); this.saved = false; this.posting = false; this.whatEl.value = ''; this.say('')
+    this.release(); this.fileOutcome = null; this.posting = false; this.whatEl.value = ''; this.say('')
     this.report = displayVehicles(sanitizeReport(this.sources.report() ?? 'Diagnostics were not ready.', this.sources.secrets()), VEHICLE_NAMES)
     const touch = this.sources.touch()
     this.howEl.textContent = touch
@@ -147,23 +149,32 @@ export class ReportSheet {
   private release(): void {
     if (this.thumbUrl) URL.revokeObjectURL(this.thumbUrl)
     this.thumbUrl = ''; this.blob = null
+    this.sharing = null; this.saving = false
     this.thumbEl.removeAttribute('src')
   }
 
   private input() { return { sentence: this.whatEl.value, report: this.report, host: location.hostname } }
   private render(): void { this.textEl.textContent = discordMessage(this.input()) }
 
-  /** The share sheet on a touch screen (the Screenshot button's deliverShot), a download elsewhere. */
+  /** Use the same save and image clipboard paths as the ordinary Screenshot button. */
   private async savePicture(): Promise<void> {
     if (!this.blob) { this.say('There is no picture to save.'); return }
-    const name = this.sources.fileName()
+    if (this.saving || this.posting) return
+    this.saving = true
     const generation = this.generation
-    const { outcome } = await deliverShot(this.blob, name, this.sources.touch())
-    if (generation !== this.generation || !this.isOpen) return
-    if (outcome === 'saved') { this.saved = true; this.say('Picture saved.') }
-    else if (outcome === 'shared') this.say('Picture shared.')
-    else if (outcome === 'failed') this.say('The picture could not be saved. Try Save picture again.')
-    else if (outcome === 'blocked') this.say('Tap Save picture again to share it.')
+    const ready = this.sharing
+    this.sharing = null
+    try {
+      const result = ready
+        ? { outcome: await shareShot(ready.file), ...ready }
+        : await deliverShotFromGesture(Promise.resolve(this.blob), this.sources.fileName(), this.sources.touch())
+      if (!result || generation !== this.generation || !this.isOpen) return
+      if (result.outcome === 'saved' || result.outcome === 'download-requested') this.fileOutcome = result.outcome
+      if (result.outcome === 'blocked' && result.file) this.sharing = { file: result.file, copied: result.copied }
+      this.say(shotDeliveryMessage(result.outcome, result.copied))
+    } finally {
+      if (generation === this.generation) this.saving = false
+    }
   }
 
   private async copyMessage(): Promise<boolean> {
@@ -172,7 +183,7 @@ export class ReportSheet {
   }
 
   private async post(destination: 'GitHub' | 'Discord'): Promise<void> {
-    if (!this.isOpen || this.posting) return
+    if (!this.isOpen || this.posting || this.saving) return
     if (this.element.classList.contains('is-capturing')) { this.say('Capturing the picture. Tap again when it is ready.'); return }
     this.posting = true
     const generation = this.generation
@@ -187,13 +198,13 @@ export class ReportSheet {
       let copied = false
       const clipboard = copy.then(ok => { copied = ok })
       let saving: Promise<void> | undefined
-      if (blob && !this.saved) {
+      if (blob && !this.fileOutcome) {
         const name = this.sources.fileName()
         if (native) {
-          saving = saveShotNatively(blob, name).then(ok => { if (ok && current()) this.saved = true })
+          saving = saveShotNatively(blob, name).then(ok => { if (ok && current()) this.fileOutcome = 'saved' })
         } else if (!this.sources.touch()) {
           downloadShot(blob, name)
-          this.saved = true
+          this.fileOutcome = 'download-requested'
         }
       }
       // Android may background the WebView when it launches the browser. Elsewhere open
@@ -207,7 +218,8 @@ export class ReportSheet {
       if (github) {
         if (!blob) this.say('Check the issue, then Submit.')
         else if (copied) this.say('Picture copied. Paste it into the issue, then Submit.')
-        else if (this.saved) this.say('Attach or drag the saved picture into the issue, then Submit.')
+        else if (this.fileOutcome === 'saved') this.say('Attach or drag the saved picture into the issue, then Submit.')
+        else if (this.fileOutcome === 'download-requested') this.say('Attach the picture from Downloads when it finishes, then Submit.')
         else this.say('Save the picture, then attach it to the issue.')
       } else if (copied) {
         this.say(`Message copied. Paste it in ${where}${blob ? ' and attach the picture' : ''}.`)

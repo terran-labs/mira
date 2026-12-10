@@ -88,14 +88,13 @@ describe('#490 KeyB instant Bugshot to clipboard', () => {
     expect(await copyShotPromiseToClipboard(Promise.resolve(new Blob(['ok'], { type: 'image/png' })))).toBe(false)
   })
 
-  it('wires KeyB in Shell.keydown with clipboard copy, fallback delivery, and inspector-visible shot toast', () => {
+  it('wires KeyB to the same combined delivery as pause actions and keeps the visible feedback', () => {
     const shell = readFileSync(new URL('../../src/ui/Shell.ts', import.meta.url), 'utf8')
     const css = readFileSync(new URL('../../src/ui/exploration.css', import.meta.url), 'utf8')
     expect(shell).toContain('shouldTriggerBugshotKey(')
-    expect(shell).toContain('this.copyBugshotToClipboard()')
-    expect(shell).toContain('copyShotPromiseToClipboard(blobPromise)')
-    expect(shell).toContain("'Bugshot copied to clipboard.'")
-    expect(shell).toContain('deliverShot(')
+    expect(shell).toContain('this.deliverBugshot()')
+    expect(shell).toContain('deliverShotFromGesture(this.captureBugshot()')
+    expect(shell).toContain('shotDeliveryMessage(')
     expect(css).toContain('.mira-shell.exploration-ui.has-inspector .shell-toast:not(.is-shot-toast) { opacity: 0; }')
   })
 })
