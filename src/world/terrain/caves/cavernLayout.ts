@@ -258,9 +258,21 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
       const floor = floorAt(c, local.s)
       const ring = c.outletPilot ? before
         : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
-      const target = floor + (ring - floor) * smoothstep(floorMargin, pitEdge, d)
+      // Under the lip, let the fine cavern skin own the walls. Otherwise the
+      // coarse terrain triangles can rise through it as pointed snow wedges.
+      const lip = c.outletPilot ? smoothstep(-4, -1, local.s) * (1 - smoothstep(6, 13, local.s)) : 0
+      const target = floor + (ring - floor) * smoothstep(floorMargin + 2.8 * lip, pitEdge + 1.5 * lip, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.
       if (target < before) data.heights[i] = target
+      if (c.outletPilot) {
+        // Follow the surveyed dry bank on the right into the bore. The outer
+        // shoulder eases onto the existing cliff while the fall retains its bed.
+        const approach = smoothstep(-5, -1.5, local.s) * (1 - smoothstep(3, 8, local.s))
+        const bank = smoothstep(4, 5.5, local.t) * (1 - smoothstep(7.5, 10, local.t))
+        const shoulder = floor + 0.12 * (local.t - 4) - 0.17 * Math.max(0, 1 - local.s)
+        const delta = shoulder - data.heights[i]
+        data.heights[i] += Math.min(delta, 1.2) * bank * approach
+      }
       // Dark, damp rock underfoot once inside the portal.
       const dark = 0.9 * smoothstep(4, -1, d) * smoothstep(c.portal - 4, c.portal + 6, local.s)
       if (dark > data.volcanic[i]) data.volcanic[i] = dark

@@ -121,7 +121,8 @@ export function floorAt(c: CavernPlacement, s: number): number {
 
 /** Tunnel half-width at `s`: flared a quarter wider at the mouth. */
 function tunnelHalfAt(c: CavernPlacement, s: number): number {
-  return c.tunnelHalf * (1 + 0.25 * smoothstep(10, -4, s))
+  const bankClearance = c.outletPilot ? 1.25 * smoothstep(-5, -1, s) * (1 - smoothstep(2, 8, s)) : 0
+  return c.tunnelHalf * (1 + 0.25 * smoothstep(10, -4, s)) + bankClearance
 }
 
 /**
