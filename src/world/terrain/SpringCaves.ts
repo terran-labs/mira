@@ -7,7 +7,8 @@
  * snow caps match the surrounding mountain seamlessly without rebuilding shaders on quality changes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, normalGeometry, positionView, positionWorld, select, sin, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, normalGeometry, positionLocal, positionView, positionWorld, select, sin, smoothstep as nodeEase, uniform, vec2, vec3 } from 'three/tsl'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -27,6 +28,7 @@ import {
 import { buildSpringHood } from './caves/hoodVolume'
 import { type CaveRock, caveRockGeometry } from './caves/rockMaterial'
 import { freezeMatrix } from '../staticMatrix'
+import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 
 interface PlacedCollider {
   collider: RAPIER.Collider
@@ -38,6 +40,7 @@ interface PlacedCollider {
 interface CaveEntry {
   placement: SpringCavePlacement
   mesh: THREE.Mesh
+  fountain?: THREE.Mesh
   colliders: PlacedCollider[]
   colTileX: number
   colTileZ: number
@@ -238,7 +241,7 @@ export function buildCaveHoodGeometry(
       }
 
       const glowMag = (0.5 + 0.5 * (1 - sinA * 0.65)) * glowScale
-      const glowVal = cave.hot ? glowMag : -0.58 * glowMag
+      const glowVal = cave.hot ? glowMag : -0.16 * glowMag * (1 - smoothstep(0.3, 0.72, rt)) * (1 - sinA)
       innerRow.push(makeNode(ix, iy, iz, inR, inG, inB, depthAO, glowVal, innerTerrain.vol))
 
       // Outer hillside rock hood vertices with compact portal shoulders buried into the slope
@@ -389,6 +392,8 @@ export class SpringCaves implements System {
   private readonly material: THREE.MeshStandardNodeMaterial
   private readonly lavaGlow = uniform(1)
   private readonly clock = uniform(0)
+  private fountainGeometry?: THREE.BufferGeometry
+  private fountainMaterial?: THREE.MeshBasicNodeMaterial
   private readonly entries: CaveEntry[] = []
   private drawDistance = 1600
   private enabled: boolean = Boolean(worldSpringCaves.value)
@@ -486,6 +491,11 @@ export class SpringCaves implements System {
   private clear(): void {
     for (const entry of this.entries) {
       this.group.remove(entry.mesh)
+      if (entry.fountain) {
+        unregisterAcrossWater(entry.fountain)
+        this.group.remove(entry.fountain)
+        retire(entry.fountain)
+      }
       entry.mesh.geometry.dispose()
       retire(entry.mesh)
       for (const c of entry.colliders) {
@@ -493,6 +503,38 @@ export class SpringCaves implements System {
       }
     }
     this.entries.length = 0
+  }
+
+  private addFountain(c: SpringCavePlacement): THREE.Mesh | undefined {
+    if (c.hot) return undefined
+    if (!this.fountainGeometry || !this.fountainMaterial) {
+      const jet = new THREE.LatheGeometry([new THREE.Vector2(0.13, 0.02), new THREE.Vector2(0.085, 0.47), new THREE.Vector2(0.025, 0.85), new THREE.Vector2(0, 0.98)], 9)
+      const ripple = new THREE.CircleGeometry(1.45, 24).rotateX(-Math.PI / 2)
+      this.fountainGeometry = mergeGeometries([jet, ripple])!
+      jet.dispose()
+      ripple.dispose()
+      const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
+      m.name = 'spring-jet-and-ripples'
+      m.forceSinglePass = true
+      m.colorNode = vec3(0.47, 0.71, 0.73)
+      const p = positionLocal
+      const radius = p.xz.length()
+      const wave = radius.mul(3).sub(this.clock.mul(1.5)).fract().sub(0.5).abs()
+      const ring = float(1).sub(nodeEase(0.02, 0.12, wave)).mul(float(1).sub(nodeEase(0.32, 1.45, radius))).mul(0.33)
+      const jetFade = float(1).sub(nodeEase(0.25, 0.98, p.y))
+      const flow = sin(p.y.mul(18).sub(this.clock.mul(13))).mul(0.12).add(0.32)
+      m.opacityNode = select(p.y.greaterThan(0.01), jetFade.mul(flow), ring)
+      applyCurve(m)
+      this.fountainMaterial = m
+    }
+    const mesh = new THREE.Mesh(this.fountainGeometry, this.fountainMaterial)
+    mesh.name = 'spring-fountain'
+    mesh.position.set(c.poolX, c.surfaceY + 0.035, c.poolZ)
+    freezeMatrix(mesh)
+    markStaticCurveTree(mesh)
+    registerAcrossWater(mesh, 'above')
+    this.group.add(mesh)
+    return mesh
   }
 
   rebuild(): void {
@@ -578,6 +620,7 @@ export class SpringCaves implements System {
       this.entries.push({
         placement: c,
         mesh,
+        fountain: this.addFountain(c),
         colliders,
         colTileX: c.x,
         colTileZ: c.z,
@@ -615,7 +658,7 @@ export class SpringCaves implements System {
     const collider = this.world.createCollider(desc)
     collider.setEnabled(this.enabled)
     const shD = 1040 + c.clearRadius
-    this.entries.push({ placement: c, mesh, colliders: [{ collider, ox: 0, oy: -c.y, oz: 0 }], colTileX: c.x, colTileZ: c.z, baseY: 0, topAngle: 0, topAngleInvR: -1, horizBase: 0, shDSq: shD * shD })
+    this.entries.push({ placement: c, mesh, fountain: this.addFountain(c), colliders: [{ collider, ox: 0, oy: -c.y, oz: 0 }], colTileX: c.x, colTileZ: c.z, baseY: 0, topAngle: 0, topAngleInvR: -1, horizBase: 0, shDSq: shD * shD })
   }
 
   private syncEnabled(): boolean {
@@ -695,6 +738,10 @@ export class SpringCaves implements System {
       if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== entry.baseY) {
         entry.mesh.position.set(wx, entry.baseY, wz)
         entry.mesh.updateMatrix()
+        if (entry.fountain) {
+          entry.fountain.position.set(wx + c.poolX - c.x, c.surfaceY + 0.035, wz + c.poolZ - c.z)
+          entry.fountain.updateMatrix()
+        }
       }
       const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
       const maxD = drawDist + c.clearRadius
@@ -716,13 +763,17 @@ export class SpringCaves implements System {
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       entry.mesh.visible = visible
+      if (entry.fountain) entry.fountain.visible = visible && distSq < 120 * 120
       // A welded hood always casts: switching it on at a distance built its shadow pipeline in play.
       entry.mesh.castShadow = entry.baseY === 0 || distSq <= entry.shDSq
     }
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    for (const entry of this.entries) yield entry.mesh
+    for (const entry of this.entries) {
+      yield entry.mesh
+      if (entry.fountain) yield entry.fountain
+    }
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -741,6 +792,8 @@ export class SpringCaves implements System {
   dispose(): void {
     this.clear()
     this.material.dispose()
+    this.fountainGeometry?.dispose()
+    this.fountainMaterial?.dispose()
     this.scene.remove(this.group)
   }
 }

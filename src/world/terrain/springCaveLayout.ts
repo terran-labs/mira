@@ -12,9 +12,9 @@
  */
 import { defineParam } from '../../../shared/params'
 import { type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS } from './generate'
-import { RIVER_LAVA_DEPTH } from './lava'
+import { findDrops, RIVER_LAVA_DEPTH, type LavaRiver } from './lava'
 import { perlin, rng, smoothstep, subSeed } from './noise'
-import { distanceToPolyline, normalize2 } from './raster'
+import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
@@ -45,12 +45,12 @@ export const MIN_SPRING_CAVE_CHAMBER_RADIUS = 8.0
 export const MIN_SPRING_CAVE_POOL_RADIUS = 5.2
 
 export interface SpringCavePlacement {
-  /** Spring origin (matches river.points[0] xz) in canonical tile metres. */
+  /** Mouth where the underground spring joins the original downhill channel, in canonical tile metres. */
   x: number
   /** Carved cave & spring pool floor elevation (`surfaceY - RIVER_LAVA_DEPTH`) in metres. */
   y: number
   z: number
-  /** Liquid surface elevation at `river.points[0]` (and across the hidden interior spring pool). */
+  /** Liquid surface elevation across the source pool and its outlet at the cave mouth. */
   surfaceY: number
   /** Liquid surface elevation near the front overhang lip (`+depthFront`). */
   frontSurfaceY: number
@@ -138,6 +138,60 @@ function sampleSurfaceAlongRiver(pts: readonly { x: number; y: number; z: number
   return Math.min(pts[0].y, pts[pts.length - 1].y)
 }
 
+function connectSpring(data: TerrainData, river: LavaRiver, carved: ReadonlyMap<number, number>, cave?: SpringCavePlacement): void {
+  const mouth = river.points[0]
+  const next = river.points[1]
+  const [dx, dz] = normalize2(next.x - mouth.x, next.z - mouth.z)
+  const radius = cave?.poolRadius ?? Math.max(river.width * 0.8, data.cell * 2)
+  const source = {
+    x: cave?.poolX ?? mouth.x - dx * radius * 0.7,
+    z: cave?.poolZ ?? mouth.z - dz * radius * 0.7,
+    radius,
+    surface: mouth.y,
+  }
+  river.source = source
+  const head = { x: source.x, z: source.z, y: source.surface }
+  const inside = { x: head.x + (mouth.x - head.x) * 0.25, z: head.z + (mouth.z - head.z) * 0.25, y: head.y }
+  river.points.unshift(head, inside)
+  const bounds = river.bounds
+  bounds.minX = Math.min(bounds.minX, head.x)
+  bounds.maxX = Math.max(bounds.maxX, head.x)
+  bounds.minZ = Math.min(bounds.minZ, head.z)
+  bounds.maxZ = Math.max(bounds.maxZ, head.z)
+  river.drops = findDrops(river.points)
+
+  const heights = data.heights
+  const channelHalf = river.width * 0.5
+  const bed = source.surface - RIVER_LAVA_DEPTH
+  const [outX, outZ] = normalize2(mouth.x - head.x, mouth.z - head.z)
+  // Leave the bank shallow at the water's edge and smooth into the surrounding slope.
+  const shore = radius + data.cell * 2
+  visitNearPolyline(data, [head, head], false, shore, (i, d) => {
+    const basin = bed + (source.surface + 0.22 - bed) * (d / radius) ** 2
+    const blend = 1 - smoothstep(radius, shore, d)
+    const x = (i % data.resolution) * data.cell - data.size * 0.5 - head.x
+    const z = Math.floor(i / data.resolution) * data.cell - data.size * 0.5 - head.z
+    const along = x * outX + z * outZ
+    const across = Math.abs(x * outZ - z * outX)
+    const outlet = along > 0 ? 1 - smoothstep(channelHalf, channelHalf + data.cell, across) : 0
+    // Barely crest the water around the basin. Leave the downstream throat submerged.
+    const bank = (1 - outlet) * smoothstep(radius * 0.52, radius, d)
+    const old = heights[i]
+    if (basin < old) heights[i] += (basin - old) * blend
+    else {
+      const original = cave ? carved.get(i) ?? old : Infinity
+      heights[i] += Math.max(0, Math.min(basin, source.surface + 0.22, original) - old) * blend * bank
+    }
+  })
+  // Include support cells on each side so interpolation cannot leave a sill at the join.
+  const shoulder = channelHalf + data.cell
+  const outletStart = { x: head.x + outX * radius * 0.45, z: head.z + outZ * radius * 0.45 }
+  visitNearPolyline(data, [outletStart, mouth], false, shoulder + data.cell, (i, d) => {
+    const blend = 1 - smoothstep(shoulder, shoulder + data.cell, d)
+    if (bed < heights[i]) heights[i] += (bed - heights[i]) * blend
+  })
+}
+
 export const springCavesPass: TerrainPass = {
   name: 'springCaves',
   run(data: TerrainData): void {
@@ -152,6 +206,8 @@ export const springCavesPass: TerrainPass = {
     const roadClear = ROAD_FLAT_HALF + ROAD_SHOULDER + 3
     const spawnClear = SPAWN_BLEND_RADIUS + 18
     const caves: SpringCavePlacement[] = []
+    const cavesByRiver = new Map<LavaRiver, SpringCavePlacement>()
+    const carved = new Map<number, number>()
 
     for (let ri = 0; ri < data.lava.rivers.length && caves.length < MAX_SPRING_CAVES; ri++) {
       const r = data.lava.rivers[ri]
@@ -260,6 +316,7 @@ export const springCavesPass: TerrainPass = {
         hot,
         seed: caveSeed,
       })
+      cavesByRiver.set(r, caves[caves.length - 1])
     }
 
     // Carve the continuous recessed tunnel floor and circular secret chamber floor into data.heights.
@@ -319,7 +376,10 @@ export const springCavesPass: TerrainPass = {
 
           // Only carve downward to `c.y` (`surfaceY - RIVER_LAVA_DEPTH`) so stream drape and vehicle safety never break.
           const target = h[i] + (c.y - h[i]) * mask
-          if (target < h[i]) h[i] = target
+          if (target < h[i]) {
+            if (!carved.has(i)) carved.set(i, h[i])
+            h[i] = target
+          }
 
           const dark = 0.72 * mask
           if (dark > volcanic[i]) volcanic[i] = dark
@@ -327,6 +387,9 @@ export const springCavesPass: TerrainPass = {
       }
     }
 
+    for (const river of data.lava.rivers) {
+      if (!river.overflow && river.points.length > 1) connectSpring(data, river, carved, cavesByRiver.get(river))
+    }
     data.caves = caves
   },
 }

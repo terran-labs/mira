@@ -91,8 +91,9 @@ export function drapeRiver(
 const DRAPE_STEP = 1.25
 
 /** The water a river's mouth runs into: the lake, a pool or the sea, -Infinity where there is none. */
-export function receivingWater(lava: LavaFeatures, sea: number): (x: number, z: number) => number {
-  const count = (lava.lake ? 1 : 0) + lava.pools.length
+export function receivingWater(lava: LavaFeatures, sea: number, includeSources = false): (x: number, z: number) => number {
+  const pools = includeSources ? [...lava.pools, ...lava.rivers.flatMap(r => r.source ? [r.source] : [])] : lava.pools
+  const count = (lava.lake ? 1 : 0) + pools.length
   const bx = new Float64Array(count)
   const bz = new Float64Array(count)
   const br2 = new Float64Array(count)
@@ -101,8 +102,8 @@ export function receivingWater(lava: LavaFeatures, sea: number): (x: number, z: 
   if (lava.lake) {
     bx[o] = lava.lake.x; bz[o] = lava.lake.z; br2[o] = lava.lake.radius * lava.lake.radius; bsurf[o] = lava.lake.surface; o++
   }
-  for (let i = 0; i < lava.pools.length; i++) {
-    const b = lava.pools[i]
+  for (let i = 0; i < pools.length; i++) {
+    const b = pools[i]
     bx[o] = b.x; bz[o] = b.z; br2[o] = b.radius * b.radius; bsurf[o] = b.surface; o++
   }
   return (x, z) => {
@@ -134,10 +135,11 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
   if (known) return known.rivers
   const waterAt = receivingWater(lava, sea)
   const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea)
+  const standAt = seated ? receivingWater(lava, sea, true) : waterAt
   const rivers = lava.rivers.map((r) => {
     if (r.points.length < 2) return []
     const arriveAt = r.overflow ? poolAndSea : waterAt
-    return seated ? drapeRiver(ground, r.points, arriveAt, r.pool.surface, waterAt) : drapeRiver(ground, r.points, arriveAt)
+    return seated ? drapeRiver(ground, r.points, arriveAt, r.pool.surface, standAt) : drapeRiver(ground, r.points, arriveAt)
   })
   kept.unshift({ sea, ground, seated, rivers })
   kept.length = Math.min(kept.length, DRAPES_KEPT)

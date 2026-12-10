@@ -40,6 +40,19 @@ const VOXEL = 1.0
 
 interface HoodSample { value: number; skin: number; vault: number }
 
+function archLean(c: SpringCavePlacement): number {
+  const fraction = (c.seed & 255) / 255
+  return (fraction < 0.5 ? -1 : 1) * (0.09 + Math.abs(fraction - 0.5) * 0.24)
+}
+
+function archHeight(c: SpringCavePlacement, lx: number, lean: number): number {
+  return c.archHeight * (1 + lean * Math.max(-1, Math.min(1, lx / c.halfWidth)))
+}
+
+function browReach(c: SpringCavePlacement, lx: number, lean: number): number {
+  return c.depthFront + 1.4 + lean * lx
+}
+
 /**
  * Signed distance to the combined hollow cavity (drive-in entrance tunnel + vaulted interior
  * spring chamber) in the cave's local frame: negative inside open air, positive in rock.
@@ -51,7 +64,8 @@ export function springCaveVaultSdf(c: SpringCavePlacement, lx: number, lz: numbe
   const half = c.halfWidth * (0.94 + 0.1 * smoothstep(0, c.depthFront, lz))
   let tunnelVault: number
   if (y >= 0) {
-    const ey = y / c.archHeight
+    const crown = archHeight(c, lx, archLean(c))
+    const ey = y / crown
     tunnelVault = (Math.sqrt(across2 / (half * half) + ey * ey) - 1) * Math.min(half, c.archHeight)
   } else {
     // Below the floor the walls run straight down so a hood on a steep bank stands on solid buttresses.
@@ -59,7 +73,8 @@ export function springCaveVaultSdf(c: SpringCavePlacement, lx: number, lz: numbe
   }
 
   const cdz = lz - rear
-  const cr2 = lx * lx + cdz * cdz
+  const chamberX = lx - archLean(c) * cdz
+  const cr2 = chamberX * chamberX + cdz * cdz
   const cRad = c.chamberRadius
   const cH = c.chamberHeight
   let chamberVault: number
@@ -87,7 +102,7 @@ function hoodField(c: SpringCavePlacement, lx: number, lz: number, y: number, hi
   const roofT = Math.max(3.6, c.roofThick)
   const wallT = Math.max(3.0, c.wallThick * 0.65)
   const thick = wallT + (roofT - wallT) * up
-  let shell = smoothMin(thick - vault, c.depthFront + 1.4 - lz, 1.0)
+  let shell = smoothMin(thick - vault, browReach(c, lx, archLean(c)) - lz, 1.0)
   const back = lz + c.depthBack + c.wallThick + 4.0
   if (back < shell) shell = back
   // Sunk well under the ground before the meshed box ends, so the hood never ends at a cut.
@@ -123,7 +138,7 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
 
   const field = new Float32Array(nx * ny * nz)
   const sample: HoodSample = { value: 0, skin: 0, vault: 0 }
-  const invArchH = 1 / c.archHeight
+  const lean = archLean(c)
   const invChamberH = 1 / c.chamberHeight
   const invDomeH = 1 / domeH
   const wallBase = Math.max(3.0, c.wallThick * 0.65)
@@ -144,13 +159,14 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
     const archScale = Math.min(half, c.archHeight)
     const cdz = lz - rear
     const cdz2 = cdz * cdz
-    const frontCap = c.depthFront + 1.4 - lz
     const back = lz + c.depthBack + c.wallThick + 4.0
     const edgeZ = lz - z0
     const lz14 = lz * 0.14 - 3, lz55 = lz * 0.55
     const kBase = k * sliceStride
     for (let i = 0; i < nx; i++) {
       const lx = x0 + i * VOXEL
+      const invArchH = 1 / archHeight(c, lx, lean)
+      const frontCap = browReach(c, lx, lean) - lz
       const hill = sampler.heightAt(worldX(lx, lz), worldZ(lx, lz)) - c.y
       const edgeX = lx - x0 < x1 - lx ? lx - x0 : x1 - lx
       const edge = edgeX < edgeZ ? edgeX : edgeZ
@@ -158,7 +174,8 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
       const across2 = lx * lx + behind2
       const acrossNorm2 = across2 * invHalf2
       const tunnelBelow = Math.sqrt(across2) - half
-      const cr2 = lx * lx + cdz2
+      const chamberX = lx - lean * cdz
+      const cr2 = chamberX * chamberX + cdz2
       const crNorm2 = cr2 * invCRad2
       const chamberBelow = Math.sqrt(cr2) - cRad
       const vaultBelow = smoothMin(tunnelBelow, chamberBelow, 2.0)
@@ -239,8 +256,10 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
     if (c.hot) {
       glow[v] = inner * (0.95 - 0.48 * heightFrac) * (0.45 + 0.55 * Math.max(depth, inPoolGrotto))
     } else {
-      // Negative glow selects bioluminescent aqua-cyan spring bounce in caveRock / SpringCaves shaders.
-      glow[v] = -inner * (0.62 - 0.28 * heightFrac) * (0.18 + 0.82 * Math.max(depth * 0.45, inPoolGrotto))
+      // Keep reflected spring light on the low rock around the pool, away from the mouth and roof.
+      const nearWater = 1 - smoothstep(1.4, 5.5, Math.abs(y - (c.surfaceY - c.y)))
+      const reach = 1 - smoothstep(c.poolRadius * 0.8, c.poolRadius + 5, chamberDist)
+      glow[v] = -0.21 * inner * depth * nearWater * reach
     }
   }
 

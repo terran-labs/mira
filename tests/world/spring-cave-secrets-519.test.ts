@@ -120,14 +120,21 @@ describe('secret caves & hidden interior springs behind every mountainside arch 
           ).toBe(true)
         }
 
-        // 4. Water spring caves carry negative bioluminescent glow; lava caves carry positive magma glow.
+        // 4. Water springs light rock near the pool and leave the outer rock and roof dark.
         let minGlow = Infinity, maxGlow = -Infinity
         for (let i = 0; i < hood.glow.length; i++) {
           if (hood.glow[i] < minGlow) minGlow = hood.glow[i]
           if (hood.glow[i] > maxGlow) maxGlow = hood.glow[i]
+          if (!c.hot && hood.glow[i] < 0) {
+            const y = hood.positions[i * 3 + 1]
+            const x = hood.positions[i * 3] + c.x
+            const z = hood.positions[i * 3 + 2] + c.z
+            expect(Math.abs(y - c.surfaceY)).toBeLessThan(5.5)
+            expect(Math.hypot(x - c.poolX, z - c.poolZ)).toBeLessThan(c.poolRadius + 5)
+          }
         }
         if (c.hot) expect(maxGlow).toBeGreaterThan(0.2)
-        else expect(minGlow).toBeLessThan(-0.15)
+        else expect(minGlow).toBeLessThan(0)
       }
     }
     expect(checkedCaves).toBeGreaterThanOrEqual(8)

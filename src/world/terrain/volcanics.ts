@@ -611,20 +611,21 @@ export class Volcanics implements System {
         add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
         this.hasStillMesh = true
       }
-      for (const c of data.caves ?? []) {
-        if (c.poolRadius > 0) {
-          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing, lip), still, true)
+      for (const { source: p } of lava.rivers) {
+        if (p && aboveSea(p.surface)) {
+          add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
           this.hasStillMesh = true
         }
       }
       const waterAt = receivingWater(lava, seaLevel)
+      const blendAt = receivingWater(lava, seaLevel, true)
       const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
       // The lake and inland pools above sea level alone: what a river's mouth is carried on over (confluenceLine).
       const bodyAt = receivingWater({
         lake: lava.lake && aboveSea(lava.lake.surface) ? lava.lake : null,
         rivers: lava.rivers,
         pools: lava.pools.filter((p) => aboveSea(p.surface)),
-      }, -Infinity)
+      }, -Infinity, true)
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
@@ -636,13 +637,13 @@ export class Volcanics implements System {
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
         // Seated: the mouth runs on over the water it reaches and thins away there, and the
         // lake is still water for an overflow river's head (it is only draped past it).
-        const rawLine = seated ? confluenceLine(pieces.points, waterAt, bodyAt) : pieces.points
+        const rawLine = seated ? confluenceLine(pieces.points, blendAt, bodyAt) : pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
         const ribbon = buildRiverSurface(
           ground, riverLine, r.width + 1.5,
           (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
-          seated ? { seat: seatLevel(r, waterAt), minY: seaLevel } : { minY: seaLevel },
+          seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
         )
         clearCascadeBed(ribbon)
         // Seated, a river is drawn after the still water it runs onto, every frame from every
@@ -672,9 +673,9 @@ export class Volcanics implements System {
       add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
       this.hasStillMesh = true
     }
-    for (const c of data.caves ?? []) {
-      if (c.poolRadius > 0) {
-        add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+    for (const { source: p } of lava.rivers) {
+      if (p && aboveHotSea(p.surface)) {
+        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
         this.hasStillMesh = true
       }
     }
@@ -684,7 +685,7 @@ export class Volcanics implements System {
     // cells are carved down to the lowest point of the channel crossing them, and tens of
     // metres above the bowl of the pool it ends in.
     const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
-    const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea)
+    const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea, true)
     // The banks' field: every river as it is drawn, and the lake and pools.
     const strips: BankStrip[] = []
     const discs: BankDisc[] = lava.pools.map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface }))
