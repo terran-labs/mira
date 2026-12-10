@@ -34,6 +34,8 @@ describe('hovercraft lateral thrust', () => {
     ['opposed keys', ['KeyQ', 'KeyE'], 0, 0, 'hull'],
     ['left with active mouse look', ['KeyQ'], 0, -1, 'view'],
     ['right with active mouse look', ['KeyE'], 0, 1, 'view'],
+    ['forward-left with active mouse look', ['KeyW', 'KeyQ'], -1, 1, 'angled'],
+    ['reverse-right with active mouse look', ['KeyS', 'KeyE'], 1, -1, 'angled'],
     ['yawed view without mouse activity', ['KeyE'], 1, 0, 'inactive'],
     ['vertical mouse view', ['KeyE'], 1, 0, 'vertical'],
   ] as const)('%s keeps a separate, hold-to-move lateral axis', (_, keys, side, drive, view) => {
@@ -41,8 +43,8 @@ describe('hovercraft lateral thrust', () => {
     const target = new EventTarget()
     const input = new Input(target as Window)
     const camera = new T.PerspectiveCamera()
-    camera.rotation.set(view === 'vertical' ? Math.PI / 2 : 0, Math.PI / 2, 0, 'YXZ')
-    camera.userData.mouseLookActive = view === 'view' || view === 'vertical'
+    camera.rotation.set(view === 'vertical' ? Math.PI / 2 : 0, view === 'angled' ? Math.PI / 6 : Math.PI / 2, 0, 'YXZ')
+    camera.userData.mouseLookActive = view === 'view' || view === 'angled' || view === 'vertical'
     Object.assign(h.game, { input, camera })
     const vehicle = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 2, 0))
     const step = (frames: number) => {
@@ -62,10 +64,38 @@ describe('hovercraft lateral thrust', () => {
       else expect(velocity.z).toBeCloseTo(0)
       for (const code of keys) key(code, false)
       step(60)
-      if (side) expect(Math.abs(vehicle.body.linvel().x)).toBeLessThan(Math.abs(velocity.x))
+      if (keys.length === 1) {
+        const released = vehicle.body.linvel()
+        expect(Math.hypot(released.x, released.z)).toBeLessThan(Math.hypot(velocity.x, velocity.z))
+      }
       expect(input.hoverStrafeAxis).toBe(0)
       expect(vehicle.throttleLatchState).toBeNull()
     } finally { vehicle.dispose(); h.world.free() }
+  })
+
+  it('damps fore/aft drift only during mouse strafe', () => {
+    const drive = (mouseLookActive: boolean) => {
+      const h = harness()
+      const target = new EventTarget()
+      const input = new Input(target as Window)
+      const camera = new T.PerspectiveCamera()
+      camera.userData.mouseLookActive = mouseLookActive
+      Object.assign(h.game, { input, camera })
+      const vehicle = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 2, 0))
+      try {
+        hoverStrafeThrust.value = hoverStrafeThrust.def.betaDefault!
+        input.hoverStrafeEnabled = true
+        h.step(vehicle, 60)
+        vehicle.body.setLinvel({ x: 0, y: 0, z: -4 }, true)
+        target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyE' }))
+        input.poll()
+        h.step(vehicle, 50)
+        const { x, z } = vehicle.body.linvel()
+        expect(x).toBeGreaterThan(0)
+        return Math.abs(z)
+      } finally { vehicle.dispose(); h.world.free() }
+    }
+    expect(drive(true)).toBeLessThan(drive(false))
   })
 })
 

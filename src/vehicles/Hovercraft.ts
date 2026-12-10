@@ -757,6 +757,14 @@ export class Hovercraft extends Vehicle {
       }
       const gScale=grip*THREE.MathUtils.lerp(1,hoverBrakeGripScale.value,brakeSteer)
       sumFx+=strafeRight.x*gScale;sumFy+=strafeRight.y*gScale;sumFz+=strafeRight.z*gScale
+      if (strafeRight !== right && this.input.y === 0 && !this.input.brakes) {
+        // Use the unused pad grip to settle fore/aft drift while strafing off throttle.
+        const drift = v.x * strafeRight.z - v.z * strafeRight.x
+        const remainingGrip = Math.sqrt(Math.max(0, gripCap * gripCap - grip * grip))
+        const correction = THREE.MathUtils.clamp(-drift * mass * hoverGrip.value, -remainingGrip, remainingGrip)
+        sumFx += strafeRight.z * correction
+        sumFz -= strafeRight.x * correction
+      }
     }
     // Air drag, quadratic, at the centre of pressure: on the hull's axis through the centre of
     // mass and behind it by the fin arm, so it turns the nose into the airflow like a dart's fins
