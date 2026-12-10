@@ -91,6 +91,10 @@ In the dark, disturbed water behind the hull scatters cyan and violet pinpoints.
 carry hollow, fluted mineral chimneys and fine silver bubbles. After a breach, cool beads and
 a thin draining sheet catch the light at the lens edges while the centre clears.
 
+The reef's three-stack mineral chimney is solid at every placed size with `water.chimneyContact`
+on (10 December 2026, `#566`). Its contact surface follows the flared walls and side cups,
+leaving the mouths and water between the stacks open.
+
 A vehicle skimming across water leaves successive V-shaped waves spreading behind the hull.
 The owner chose the full wake and approved the existing splash when a vehicle breaks the
 surface (6 December 2026, #372).

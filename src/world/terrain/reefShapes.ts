@@ -111,6 +111,8 @@ export interface SolidMesh {
   indexParts: Uint32Array
   /** Convex point sets (x, y, z triples) that wrap the solid for the physics. */
   hulls: Float32Array[]
+  /** Reduced fixed mesh for the mineral chimney's separate hollow stacks. */
+  chimneyContact?: { vertices: Float32Array; indices: Uint32Array }
   brushStems?: { base: V3; top: V3; radius: number }[]
   /** Highest point, metres. */
   top: number
@@ -154,6 +156,8 @@ export class SolidBuilder {
   private readonly parts: number[] = []
   private readonly indexParts: number[] = []
   readonly hulls: Float32Array[] = []
+  private chimneyVertices: number[] = []
+  private chimneyIndices: number[] = []
   readonly brushStems: { base: V3; top: V3; radius: number }[] = []
   private top = -Infinity
   /** The points of the last loft as it was drawn, ring by ring, `seg` to a ring. */
@@ -198,6 +202,26 @@ export class SolidBuilder {
     const out: V3[] = []
     for (let k = 0; k < count; k++) out.push(add(mid, mul(sub(row[Math.min(seg - 1, Math.round((k / count) * seg))], mid), scale)))
     return out
+  }
+
+  /** Join selected rows from the last loft, keeping the wall, rim and throat in the same shell. */
+  chimneyStackContact(rows: readonly number[]): void {
+    const seg = this.skinSeg
+    const vertices = this.chimneyVertices, indices = this.chimneyIndices
+    const start = vertices.length / 3
+    for (const row of rows) for (let k = 0; k < seg; k++) vertices.push(...this.skin[row * seg + k])
+    for (let i = 0; i < rows.length - 1; i++) {
+      const lo = start + i * seg, hi = lo + seg
+      for (let k = 0; k < seg; k++) {
+        const next = (k + 1) % seg
+        indices.push(lo + k, lo + next, hi + next, lo + k, hi + next, hi + k)
+      }
+    }
+    // Close the buried foot and the bottom of the throat, leaving the mouth open.
+    for (let k = 1; k < seg - 1; k++) {
+      const end = start + (rows.length - 1) * seg
+      indices.push(start, start + k + 1, start + k, end, end + k, end + k + 1)
+    }
   }
 
   private vert(p: V3, n: V3, c: RGB, glow: number, gloss: number, along: number, around: number, organ: number, style: number): number {
@@ -449,6 +473,9 @@ export class SolidBuilder {
       parts: new Uint32Array(this.parts),
       indexParts: new Uint32Array(this.indexParts),
       hulls: this.hulls,
+      chimneyContact: this.chimneyVertices.length ? {
+        vertices: new Float32Array(this.chimneyVertices), indices: new Uint32Array(this.chimneyIndices),
+      } : undefined,
       brushStems: this.brushStems,
       top: this.top,
     }
@@ -1528,6 +1555,11 @@ function hydroChimney(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
       },
       bio: { style: 1 },
     })
+    const contactRows = profile.map((_, i) => i * STEPS)
+    // Keep an extra sample either side of the broad lower collar, where wheeled vehicles hit.
+    contactRows.splice(2, 0, 1.5 * STEPS)
+    contactRows.splice(4, 0, 2.5 * STEPS)
+    b.chimneyStackContact(contactRows)
     const nPts = isMain ? 8 : 6
     b.hull([...b.skinPoints(0, nPts, 1.04), ...b.skinPoints(2 * STEPS, nPts, 1.06), ...b.skinPoints(4 * STEPS, nPts, 1.06)])
     b.hull([...b.skinPoints(4 * STEPS, nPts, 1.06), ...b.skinPoints(6 * STEPS, nPts, 1.06), ...b.skinPoints(lip, nPts, 1.04)])
