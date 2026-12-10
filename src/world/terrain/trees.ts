@@ -411,6 +411,8 @@ export class Trees implements System {
   /** Plants currently planted. */
   count = 0
 
+  get hasStudyLimbContact(): boolean { return this.coniferStudyLimbs.size > 0 }
+
   constructor(private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera, private readonly world: RAPIER.World) {
     // Canopies glow with the sun behind them (issue 430, surfaceLook.ts). A vertex is foliage by how
     // much greener than red it is, so bark and charred wood stay opaque. Nothing with terrain.subsurfaceLook off.

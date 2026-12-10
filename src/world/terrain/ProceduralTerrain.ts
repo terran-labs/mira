@@ -442,8 +442,10 @@ export class ProceduralTerrain implements Terrain {
     this.caverns.syncColliders(px, pz)
     this.grottos.syncColliders(px, pz)
     this.marsRocks.syncColliders(px, pz)
-    if (scenerySpringPhysics.value > 0) {
+    if (scenerySpringPhysics.value > 0 || this.trees.hasStudyLimbContact) {
       this.trees.interact(f.player.body, dt, otherBodies)
+    }
+    if (scenerySpringPhysics.value > 0) {
       this.grottos.interact(f.player.body, dt, otherBodies)
       this.seabed.interact(f.player.body, dt)
       this.benthic.interact(f.player.body, dt)
