@@ -16,6 +16,7 @@
 import * as T from 'three/webgpu'
 import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial, disposeCraft, triangleCount } from '../omega/craftKit'
+import { mergeStatic } from '../skins/mergeStatic'
 import { pickReyEnergyHex } from './params'
 
 export interface ReyPoseInput {
@@ -96,11 +97,13 @@ export class ReyRig {
     this.object.name = 'rey-rig'
 
     // Materials matching GeckoDriver aesthetic, tintable by player's shared Body + Accent pair.
-    this.suitMat = craftMaterial('paint', GECKO_COLOURS.suit, { roughness: 0.36, metalness: 0.18 })
-    this.limbMat = craftMaterial('paint', 0xc9bba3, { roughness: 0.68, metalness: 0.08 })
-    this.tunicMat = craftMaterial('paint', GECKO_COLOURS.cape, { roughness: 0.82, doubleSided: true })
-    this.skinMat = craftMaterial('accent', GECKO_COLOURS.skin, { roughness: 0.52, metalness: 0.04 })
-    this.bellyMat = craftMaterial('accent', GECKO_COLOURS.belly, { roughness: 0.58, metalness: 0.02 })
+    // Match GeckoDriver's 'trim' role so single-mesh bones (tunic, tail) share Mid suspension showroom 2
+    // instead of compiling standalone unmerged showroom shaders.
+    this.suitMat = craftMaterial('trim', GECKO_COLOURS.suit, { roughness: 0.36, metalness: 0.18 })
+    this.limbMat = craftMaterial('trim', 0xc9bba3, { roughness: 0.68, metalness: 0.08 })
+    this.tunicMat = craftMaterial('trim', GECKO_COLOURS.cape, { roughness: 0.82, doubleSided: true })
+    this.skinMat = craftMaterial('trim', GECKO_COLOURS.skin, { roughness: 0.52, metalness: 0.04 })
+    this.bellyMat = craftMaterial('trim', GECKO_COLOURS.belly, { roughness: 0.58, metalness: 0.02 })
     const seamMat = craftMaterial('trim', GECKO_COLOURS.seam, { roughness: 0.3, metalness: 0.78 })
     this.bootMat = craftMaterial('trim', 0x3b4450, { roughness: 0.45, metalness: 0.42 })
     const bootMat = this.bootMat
@@ -315,6 +318,9 @@ export class ReyRig {
         o.receiveShadow = true
       }
     })
+    // Merge static primitives per articulated bone (like GeckoDriver) to cut ~50 draw calls down to ~14
+    // and share the existing merged showroom shader program instead of compiling unmerged variants.
+    mergeStatic(this.object)
   }
 
   private buildLeg(side: -1 | 1, bootMat: T.MeshStandardMaterial): LimbRig {

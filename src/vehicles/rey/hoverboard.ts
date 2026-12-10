@@ -20,6 +20,7 @@ import {
   abs, float, mix, pow, sin, smoothstep, uniform, uv, vec3,
 } from 'three/tsl'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
+import { fadeGlowWithWater } from '../../world/water/glowSight'
 
 /** Build a smooth twin-tip snowboard deck BufferGeometry with gently kicked nose & tail. */
 function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, segW = 8): T.BufferGeometry {
@@ -108,12 +109,16 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
     .mul(float(1.5).add(cushion.mul(1.4)))
 
   const deckMaterial = new T.MeshBasicNodeMaterial()
+  deckMaterial.name = 'rey-hoverboard-deck'
   deckMaterial.colorNode = deckColor
   deckMaterial.opacityNode = deckBody.mul(deploy).clamp(0, 0.94)
   deckMaterial.transparent = true
   deckMaterial.depthWrite = false
+  deckMaterial.fog = false
   deckMaterial.blending = T.AdditiveBlending
   deckMaterial.side = T.DoubleSide
+  deckMaterial.forceSinglePass = true
+  fadeGlowWithWater(deckMaterial, 'additive')
 
   // Continuous unbroken travelling maglev glow wave underneath the entire board length.
   const waveSpeed = float(7.5).add(speed.mul(0.45)).add(cushion.mul(9.0))
@@ -127,12 +132,16 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
     .mul(float(2.0).add(cushion.mul(2.2)))
 
   const waveMaterial = new T.MeshBasicNodeMaterial()
+  waveMaterial.name = 'rey-hoverboard-wave'
   waveMaterial.colorNode = waveColor
   waveMaterial.opacityNode = maglevStrength.mul(deploy).clamp(0, 0.96)
   waveMaterial.transparent = true
   waveMaterial.depthWrite = false
+  waveMaterial.fog = false
   waveMaterial.blending = T.AdditiveBlending
   waveMaterial.side = T.DoubleSide
+  waveMaterial.forceSinglePass = true
+  fadeGlowWithWater(waveMaterial, 'additive')
 
   return { deckMaterial, waveMaterial, time, deploy, speed, cushion, carve, tint }
 }

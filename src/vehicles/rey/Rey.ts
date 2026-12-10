@@ -27,6 +27,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import { Vehicle, activeVehicles, createWaterWheels, type WaterWheel } from '../Vehicle'
 import { RayCaster } from '../rayCast'
+import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { EnergyHoverboard } from './hoverboard'
 import {
   REY_REST_HEIGHT,
@@ -82,6 +83,7 @@ export class Rey extends Vehicle {
   private readonly collider: RAPIER.Collider
   private readonly ray = new RayCaster()
   private readonly waterWheels: WaterWheel[] = createWaterWheels(2)
+  private detachShowroom?: () => void
 
   // Live state for animation, wakeboarding, gliding, shield & tests
   private boardActive = false
@@ -185,11 +187,15 @@ export class Rey extends Vehicle {
     this.body.setAngularDamping(2.0)
 
     this.rig = new ReyRig()
+    this.object.add(this.rig.object)
+    // Apply shared showroom on the vehicle root (`this.object`) so `heatOwner(this.object)` matches
+    // and Rey shares the existing heated showroom & plain-palette shaders instead of compiling a copy.
+    if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
     this.hoverboard = new EnergyHoverboard(this.energyHex)
     this.shieldVisual = new PersonalShieldVisual(this.energyHex)
 
     this.rig.boardAnchor.add(this.hoverboard.object)
-    this.object.add(this.rig.object, this.shieldVisual.mesh)
+    this.object.add(this.shieldVisual.mesh)
 
     this.ridePosition.position.set(0, 0.74, -0.14)
     this.object.add(this.ridePosition)
@@ -759,6 +765,8 @@ export class Rey extends Vehicle {
   }
 
   override dispose(): void {
+    this.detachShowroom?.()
+    this.detachShowroom = undefined
     this.ray.dispose()
     this.hoverboard.dispose()
     this.shieldVisual.dispose()

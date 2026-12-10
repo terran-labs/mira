@@ -29,6 +29,7 @@ import {
   pow, sin, smoothstep, uniform, vec3,
 } from 'three/tsl'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
+import { fadeGlowWithWater } from '../../world/water/glowSight'
 
 export interface ShieldParams {
   readonly threshold: number
@@ -176,12 +177,16 @@ export function createPersonalShieldMaterial(initialTint: T.ColorRepresentation 
   const colorNode = hotCore.mul(float(1.8).add(flare.mul(1.6)))
 
   const material = new T.MeshBasicNodeMaterial()
+  material.name = 'rey-personal-shield'
   material.colorNode = colorNode
   material.opacityNode = alpha
   material.transparent = true
   material.depthWrite = false
+  material.fog = false
   material.blending = T.AdditiveBlending
   material.side = T.DoubleSide
+  material.forceSinglePass = true
+  fadeGlowWithWater(material, 'additive')
 
   return { material, flare, time, hitDir, tint, wallMode }
 }
