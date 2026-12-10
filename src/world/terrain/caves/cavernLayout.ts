@@ -260,8 +260,9 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
         : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
       // Under the lip, let the fine cavern skin own the walls. Otherwise the
       // coarse terrain triangles can rise through it as pointed snow wedges.
-      const lip = c.outletPilot ? smoothstep(-4, -1, local.s) * (1 - smoothstep(10, 16, local.s)) : 0
-      const target = floor + (ring - floor) * smoothstep(floorMargin + 2.8 * lip, pitEdge + 1.5 * lip, d)
+      const wallClearance = c.outletPilot
+        ? smoothstep(-4, -1, local.s) * (1 - smoothstep(c.length + c.chamberLong - 4, c.length + c.chamberLong + 2, local.s)) : 0
+      const target = floor + (ring - floor) * smoothstep(floorMargin + 2.8 * wallClearance, pitEdge + 1.5 * wallClearance, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.
       if (target < before) data.heights[i] = target
       if (c.outletPilot) {
