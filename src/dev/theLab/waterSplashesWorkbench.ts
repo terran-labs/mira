@@ -15,6 +15,7 @@ import { paletteFor } from '../../world/terrain/palettes'
 import { WATER_RENDER_ORDER } from '../../world/terrain/volcanics'
 import { terrainLook } from '../../world/terrain/settings'
 import { AlienSkyMesh } from '../../world/sky/AlienSkyMesh'
+import { SkyEnvironmentMap } from '../../world/sky/SkyEnvironmentMap'
 import { currentSkyParams } from '../../world/sky/skyParams'
 import { betaM, betaR, sunDirection, sunE } from '../../world/sky/skyMath'
 import { createWaterSurface } from '../../world/water/surface'
@@ -129,10 +130,10 @@ export async function mountWaterSplashes(
   signal.removeEventListener('abort', disposeEarly)
   canvas.dataset.backend = renderer.backend.constructor.name
   renderer.toneMapping = T.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.05
+  renderer.toneMappingExposure = 0.48
 
   const scene = new T.Scene()
-  const camera = new T.PerspectiveCamera(40, 1, 0.25, 4000)
+  const camera = new T.PerspectiveCamera(40, 1, 0.25, 16000)
   const orbit = new OrbitControls(camera, canvas)
   orbit.enableDamping = true
   orbit.dampingFactor = 0.08
@@ -142,18 +143,18 @@ export async function mountWaterSplashes(
   orbit.maxDistance = 60
 
   const resetCamera = () => {
-    camera.position.set(13.5, 5.8, 15.5)
+    camera.position.set(13.5, 5.4, 15.5)
     orbit.target.set(0, 1.8, -0.5)
     orbit.update()
   }
   resetCamera()
 
-  // Sunlit sky + lighting matching live daytime Archipelago/Alpine water lighting.
+  // Sunlit sky + PMREM sky reflections matching live daytime Archipelago/Alpine water lighting.
   const sky = new AlienSkyMesh()
-  sky.scale.setScalar(2600)
-  const key = new T.DirectionalLight(0xfff4e0, 2.8)
-  const fill = new T.HemisphereLight(0x8bc9ff, 0x2a5468, 1.15)
-  const sunDir = new T.Vector3(...sunDirection(13.5, 32, 20))
+  sky.scale.setScalar(10000)
+  const key = new T.DirectionalLight(0xfff4e0, 2.2)
+  const fill = new T.HemisphereLight(0x8bc9ff, 0x2a5468, 0.95)
+  const sunDir = new T.Vector3(...sunDirection(14.5, 32, 20))
   key.position.copy(sunDir).multiplyScalar(120)
   const skyParams = currentSkyParams()
   sky.betaR.value.fromArray(betaR(skyParams))
@@ -161,8 +162,14 @@ export async function mountWaterSplashes(
   sky.mieDirectionalG.value = skyParams.mieDirectionalG
   sky.sunDirection.value.copy(sunDir)
   sky.sunE.value = sunE(sunDir.y)
-  scene.fog = new T.FogExp2(0x9bc8e4, 0.0018)
+  sky.twilightColor.value.set(0, 0, 0)
+  sky.nightColor.value.set(0, 0, 0)
+  sky.starBrightness.value = 0
+  sky.starFieldGain.value = 0
+  scene.fog = new T.FogExp2(0x9bc8e4, 0.00022)
   scene.add(sky, key, fill)
+  const reflections = new SkyEnvironmentMap(scene, renderer, sky)
+  reflections.update(0, 2)
 
   // Real game water surface + real GPU ripple field (pixel-identical to live ocean water).
   const prevTerrainLook = terrainLook.value
@@ -172,7 +179,8 @@ export async function mountWaterSplashes(
   rippleField.configure(0)
 
   const water = createWaterSurface('still')
-  const oceanGeom = new T.PlaneGeometry(180, 180, 96, 96).rotateX(-Math.PI / 2)
+  water.setEnvironment(scene.environment)
+  const oceanGeom = new T.CircleGeometry(2400, 96).rotateX(-Math.PI / 2)
   // Supply deep seabed `groundHeight` attribute so water renders full turquoise-to-deep clarity.
   const vCount = oceanGeom.getAttribute('position').count
   oceanGeom.setAttribute('groundHeight', new T.BufferAttribute(new Float32Array(vCount).fill(-18), 1))
@@ -186,7 +194,7 @@ export async function mountWaterSplashes(
     params.set(terrainLook.def.id, lookIdx)
     const pal = paletteFor(lookIdx)
     water.setColours(pal.seaShallow, pal.seaDeep)
-    water.setSun(sunDir, new T.Color(0xfff4e0).multiplyScalar(2.6))
+    water.setSun(sunDir, new T.Color(0xfff4e0).multiplyScalar(1.8))
   }
   applyBiomeWater(initialBiome)
 
@@ -325,6 +333,7 @@ export async function mountWaterSplashes(
     controller.dispose()
     oceanGeom.dispose()
     water.material.dispose()
+    reflections.dispose()
     sky.geometry.dispose()
     if (Array.isArray(sky.material)) sky.material.forEach(m => m.dispose())
     else sky.material.dispose()
