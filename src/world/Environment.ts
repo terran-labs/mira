@@ -1506,9 +1506,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       hz.camAerialDensity.value = aer > 0 ? aer * cachedAerExp : 0
       hz.curvedK.value = h.height * invR * EIGHT_INV_PI
       hz.aerialCurvedK.value = aerialH * invR * EIGHT_INV_PI
-      // The uniform fog thins with the air too, as it does on the land (fog.ts).
-      const camAirForFog = planetary ? (game.camera.position.y >= ATMO_MIN_ALTITUDE ? camAirAtAltitude : airAt(game.camera.position.y, atmo.shape)) : 1
-      hz.uniformDensity.value = fogState.density * air * camAirForFog
+      // The uniform fog thins with the air too, as it does on the land (fog.ts): reconcile
+      // sky horizon uniformDensity altitude falloff with the whole-shell aerial scale so
+      // sky and distant terrain stay locked from sea level through 300 m+ flight (#556).
+      const camAboveAtmo = Math.max(0, game.camera.position.y - h.sea)
+      const camShellAir = planetary ? Math.exp(-camAboveAtmo / Math.max(atmo.shape.height * 0.55, 180)) * (1 - smoothstep(atmo.shape.height * 0.72, atmo.shape.height * 1.05, game.camera.position.y)) : 1
+      hz.uniformDensity.value = fogState.density * air * Math.max(camAirAtAltitude, camShellAir * 0.7)
       hz.camAbove.value = camAbove
       hz.invR.value = invR
       ;(hz.toward.value as THREE.Vector3).copy(fogState.toward)

@@ -135,6 +135,8 @@ export function landSunlightAt(edge: number, clearance: number, ground: number, 
 // sea, the sun's shadow node and anything else can ask without being handed an Environment.
 const blank = new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType)
 blank.name = 'Terrain shade stand-in'
+blank.minFilter = blank.magFilter = THREE.LinearFilter
+blank.wrapS = blank.wrapT = THREE.RepeatWrapping
 blank.needsUpdate = true
 const published = { amount: 0, sky: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
 let activeUpload: ((renderer: unknown) => boolean) | null = null
@@ -691,11 +693,16 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       let mx = -1e9
       for (let i = 0; i < count; i++) {
         let h = ground[i] + clear[i]
-        if (h > mx) mx = h
         if (h > 65504) h = 65504
         else if (h < -65504) h = -65504
         else if (!(h === h)) h = 0
         topBuf[i] = h
+      }
+      // Smooth the combined ground + clearance ceiling once so raw 8 m heightmap ridges cannot
+      // project blocky texel edges into limb shafts (#556).
+      blurPass(topBuf, cells, scratch)
+      for (let i = 0; i < count; i++) {
+        if (topBuf[i] > mx) mx = topBuf[i]
       }
       for (let i = 0, o = 0; i < count; i++, o += 4) {
         staged[o] = data[o + 2]

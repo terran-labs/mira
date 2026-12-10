@@ -7,8 +7,8 @@
  * an object-group uniform stayed frozen at its first upload in r187. With the gate off
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
-import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RepeatWrapping, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
+import { Break, Fn, If, Loop, abs, atan, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pow, renderGroup, screenCoordinate, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 import { terrainShadeCeiling } from '../weather/terrainShade'
@@ -163,9 +163,13 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
 export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0 }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
+blankHalf.minFilter = blankHalf.magFilter = LinearFilter
+blankHalf.wrapS = blankHalf.wrapT = RepeatWrapping
 blankHalf.needsUpdate = true
 const blankByte = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat)
 blankByte.name = 'Limb shaft weather stand-in'
+blankByte.minFilter = blankByte.magFilter = LinearFilter
+blankByte.wrapS = blankByte.wrapT = RepeatWrapping
 blankByte.needsUpdate = true
 const shadeNode: N = texture(blankHalf)
 const weatherNode: N = texture(blankByte)
@@ -344,6 +348,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const shaftInvSunY = includeLimbShafts ? float(1.0).div(max(sunDir.y, 0.03)).toVar() as N : null
       const shaftDirR = includeLimbShafts ? select(dirFlat.greaterThan(1e-5), direction.xz.mul(R.div(max(dirFlat, 1e-5))), vec2(0.0)).toVar() as N : null
       const shaftActiveTop = includeLimbShafts ? select(shaftCloudOn, max(shaftLandLimit, shade2U.z), shaftLandLimit).min(shade2U.x).toVar() as N : null
+      // Subtle per-pixel sub-step IGN offset for limb-shaft taps so coarse march steps cannot lock into sky bands (#556).
+      const shaftJitter = includeLimbShafts ? ds.mul(interleavedGradientNoise(screenCoordinate.xy).sub(0.5).mul(0.65)).toVar() as N : null
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       const t = t0.add(ds.mul(0.5)).toVar() as N
@@ -372,10 +378,13 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
           const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
           // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
           // Omitted at compile time when sky.limbShafts is off (Minimal/Low/Medium) so 2 texture reads and atan() leave the loop.
-          if (includeLimbShafts) If(shaftOn.and(stepSun.greaterThan(1e-4)).and(h.lessThan(shaftActiveTop)), () => {
-            const py = rc.add(direction.y.mul(t)).toVar() as N
-            If(py.greaterThan(1.0), () => {
-              const ang = atan(dirFlat.mul(t).div(py)).toVar() as N
+          // Near-camera distance ramp (120..320 m) stops close march steps from projecting coarse 8 m heightmap texels onto overhead sky (#556).
+          if (includeLimbShafts) If(shaftOn.and(stepSun.greaterThan(1e-4)).and(h.lessThan(shaftActiveTop)).and(t.greaterThan(120.0)), () => {
+            const tShaft = max(t0, t.add(shaftJitter)).toVar() as N
+            const shaftDistFade = smoothstep(float(120.0), float(320.0), tShaft).toVar() as N
+            const py = rc.add(direction.y.mul(tShaft)).toVar() as N
+            If(py.greaterThan(1.0).and(shaftDistFade.greaterThan(0.001)), () => {
+              const ang = atan(dirFlat.mul(tShaft).div(py)).toVar() as N
               const xz = vec2(shadeU.z.add(shaftDirR.x.mul(ang)), shadeU.w.add(shaftDirR.y.mul(ang))).toVar() as N
               const lit = float(1.0).toVar() as N
               If(h.lessThan(shaftLandLimit), () => {
@@ -387,7 +396,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
                 const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
                 lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
               })
-              stepSun.mulAssign(mix(float(1.0), lit, shadeU.x))
+              stepSun.mulAssign(mix(float(1.0), lit, shadeU.x.mul(shaftDistFade)))
             })
           })
           If(stepSun.greaterThan(1e-4), () => {

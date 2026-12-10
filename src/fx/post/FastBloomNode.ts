@@ -110,27 +110,37 @@ fn bloomDownF16(cIn: vec3<f32>, d0In: vec3<f32>, d1In: vec3<f32>, d2In: vec3<f32
 }
 `)
 
+// 9-tap Jimenez tent upsample ([1 2 1; 2 4 2; 1 2 1] / 16) eliminates the hollow 2x2 dot / block
+// splitting of a 4-corner-only Kawase upsample around bright sun halos and lamps (#556).
 const bloomUpF16 = wgslFn(`
 fn bloomUpF16(
-  baseIn: vec3<f32>, s0In: vec3<f32>, s1In: vec3<f32>, s2In: vec3<f32>, s3In: vec3<f32>, wIn: vec2<f32>
+  baseIn: vec3<f32>, cIn: vec3<f32>,
+  e0In: vec3<f32>, e1In: vec3<f32>, e2In: vec3<f32>, e3In: vec3<f32>,
+  s0In: vec3<f32>, s1In: vec3<f32>, s2In: vec3<f32>, s3In: vec3<f32>, wIn: vec2<f32>
 ) -> vec4<f32> {
   let wx = f16(wIn.x);
   let wy = f16(wIn.y);
-  let sum = vec3<f16>(baseIn) * wx + vec3<f16>(s0In) * wy + vec3<f16>(s1In) * wy + vec3<f16>(s2In) * wy + vec3<f16>(s3In) * wy;
+  let tent = vec3<f16>(cIn) * 0.25h
+    + (vec3<f16>(e0In) + vec3<f16>(e1In) + vec3<f16>(e2In) + vec3<f16>(e3In)) * 0.125h
+    + (vec3<f16>(s0In) + vec3<f16>(s1In) + vec3<f16>(s2In) + vec3<f16>(s3In)) * 0.0625h;
+  let sum = vec3<f16>(baseIn) * wx + tent * wy;
   return vec4<f32>(vec3<f32>(sum), 1.0);
 }
 `)
 
 const bloomUpFinalF16 = wgslFn(`
 fn bloomUpFinalF16(
-  b0In: vec3<f32>, b1In: vec3<f32>, b2In: vec3<f32>, b3In: vec3<f32>,
+  b0In: vec3<f32>, b1In: vec3<f32>, b2In: vec3<f32>, b3In: vec3<f32>, cIn: vec3<f32>,
+  e0In: vec3<f32>, e1In: vec3<f32>, e2In: vec3<f32>, e3In: vec3<f32>,
   s0In: vec3<f32>, s1In: vec3<f32>, s2In: vec3<f32>, s3In: vec3<f32>, wIn: vec2<f32>
 ) -> vec3<f32> {
   let wx = f16(wIn.x);
   let wy = f16(wIn.y);
-  let baseSum = vec3<f16>(b0In) * wx + vec3<f16>(b1In) * wx + vec3<f16>(b2In) * wx + vec3<f16>(b3In) * wx;
-  let lowSum = vec3<f16>(s0In) * wy + vec3<f16>(s1In) * wy + vec3<f16>(s2In) * wy + vec3<f16>(s3In) * wy;
-  return vec3<f32>(baseSum + lowSum);
+  let baseSum = (vec3<f16>(b0In) + vec3<f16>(b1In) + vec3<f16>(b2In) + vec3<f16>(b3In)) * wx;
+  let tent = vec3<f16>(cIn) * 0.25h
+    + (vec3<f16>(e0In) + vec3<f16>(e1In) + vec3<f16>(e2In) + vec3<f16>(e3In)) * 0.125h
+    + (vec3<f16>(s0In) + vec3<f16>(s1In) + vec3<f16>(s2In) + vec3<f16>(s3In)) * 0.0625h;
+  return vec3<f32>(baseSum + tent * wy);
 }
 `)
 
@@ -346,7 +356,6 @@ export class FastBloomNode extends Node {
     this._lastMaxBase = this._maxBaseSize
     const safeSrcW = Math.max(1, width)
     const safeSrcH = Math.max(1, height)
-    this._srcInvSize.value.set(1 / safeSrcW, 1 / safeSrcH)
     let w = Math.max(1, Math.floor(width * this._resolutionScale))
     let h = Math.max(1, Math.floor(height * this._resolutionScale))
     if (this._maxBaseSize > 0) {
@@ -357,6 +366,10 @@ export class FastBloomNode extends Node {
         h = Math.max(1, Math.floor(h * k))
       }
     }
+    // Scale Pass 1 prefilter footprint when maxBaseSize caps downTargets[0] below 0.25x (#556).
+    const srcStepX = Math.max(1, (safeSrcW / w) * 0.25)
+    const srcStepY = Math.max(1, (safeSrcH / h) * 0.25)
+    this._srcInvSize.value.set(srcStepX / safeSrcW, srcStepY / safeSrcH)
     // On mobile phones (0.25x scale -> base <= 440 px, e.g. 346x156), keep a lean 3-level
     // Dual-Kawase pyramid (skipping tiny d3/d4/u2/u3 passes) while widening the top tent radius.
     const activeMips = this._resolutionScale <= 0.25 && w <= 440 && h <= 440 ? 3 : BLOOM_MIPS
@@ -377,7 +390,7 @@ export class FastBloomNode extends Node {
       }
       if (i > 0) this._downInvSizes[i - 1].value.set(1 / Math.max(1, w * 2), 1 / Math.max(1, h * 2))
       if (i > 0) {
-        const tent = activeMips === 3 && i === 2 ? 1.15 : 0.78
+        const tent = activeMips === 3 && i === 2 ? 1.15 : 0.85
         this._upInvSizes[i - 1].value.set(tent / w, tent / h)
       }
       w = Math.max(1, Math.floor(w / 2))
@@ -412,10 +425,10 @@ export class FastBloomNode extends Node {
       this._lastRad = rad
       this._lastStr = str
       this._lastAna = ana
-      // Energy-conserving pyramid blend weights across the 5-mip Dual-Kawase tent upsample chain.
+      // Energy-conserving pyramid blend weights across the 5-mip 9-tap Jimenez tent upsample chain.
       const w = Math.min(0.86, Math.max(0.35, rad * 0.45 + 0.48))
-      this._upWeights.value.set(1 - w, w * 0.25)
-      this._finalWeights.value.set((1 - w) * str * 0.25, w * str * 0.25)
+      this._upWeights.value.set(1 - w, w)
+      this._finalWeights.value.set((1 - w) * str * 0.25, w * str)
       this._anamorphicGain.value = this._activeMips >= BLOOM_MIPS && ana > 1e-4 ? ana * str * 0.42 : 0
     }
     const smooth = Math.max(1e-4, Number(this.smoothWidth.value ?? 0.01))
@@ -621,8 +634,13 @@ export class FastBloomNode extends Node {
       const vBase: N = isFinal
         ? vec4(bLo.x, bLo.y, bHi.x, bHi.y).toVarying('vBloomUB0')
         : p0.toVarying('vBloomUB')
-      const vCenter: N = isFinal ? p0.toVarying('vBloomAna') : null
+      const vCenter: N = p0.toVarying('vBloomUC')
       const upFn = Fn((_: unknown[], b: N) => {
+        const c = lowerTex.sample(vCenter).level(float(0)).rgb
+        const e0 = lowerTex.sample(vec2(vLower.x, vCenter.y)).level(float(0)).rgb
+        const e1 = lowerTex.sample(vec2(vLower.z, vCenter.y)).level(float(0)).rgb
+        const e2 = lowerTex.sample(vec2(vCenter.x, vLower.y)).level(float(0)).rgb
+        const e3 = lowerTex.sample(vec2(vCenter.x, vLower.w)).level(float(0)).rgb
         const s0 = lowerTex.sample(vLower.xy).level(float(0)).rgb
         const s1 = lowerTex.sample(vec2(vLower.z, vLower.y)).level(float(0)).rgb
         const s2 = lowerTex.sample(vec2(vLower.x, vLower.w)).level(float(0)).rgb
@@ -635,11 +653,15 @@ export class FastBloomNode extends Node {
           let out: N
           if (useShaderF16(b)) {
             enableF16(b)
-            out = (bloomUpFinalF16({ b0In: b0, b1In: b1, b2In: b2, b3In: b3, s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: finalWeights }) as N).toVar()
+            out = (bloomUpFinalF16({
+              b0In: b0, b1In: b1, b2In: b2, b3In: b3, cIn: c,
+              e0In: e0, e1In: e1, e2In: e2, e3In: e3,
+              s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: finalWeights,
+            }) as N).toVar()
           } else {
-            const lowerSum = s0.add(s1).add(s2).add(s3)
+            const tent = c.mul(0.25).add(e0.add(e1).add(e2).add(e3).mul(0.125)).add(s0.add(s1).add(s2).add(s3).mul(0.0625))
             const baseSum = b0.add(b1).add(b2).add(b3)
-            out = baseSum.mul(finalWeights.x).add(lowerSum.mul(finalWeights.y)).toVar()
+            out = baseSum.mul(finalWeights.x).add(tent.mul(finalWeights.y)).toVar()
           }
           // Uniform branch: 0 extra texture fetches on Medium/High/mobile or when post.bloomAnamorphic == 0.
           If(anamorphicGain.greaterThan(0.001), () => {
@@ -663,10 +685,14 @@ export class FastBloomNode extends Node {
         const baseSample = baseTex.sample(vBase).level(float(0)).rgb
         if (useShaderF16(b)) {
           enableF16(b)
-          return bloomUpF16({ baseIn: baseSample, s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: upWeights })
+          return bloomUpF16({
+            baseIn: baseSample, cIn: c,
+            e0In: e0, e1In: e1, e2In: e2, e3In: e3,
+            s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: upWeights,
+          })
         }
-        const lowerSum = s0.add(s1).add(s2).add(s3)
-        return vec4(baseSample.mul(upWeights.x).add(lowerSum.mul(upWeights.y)), 1)
+        const tent = c.mul(0.25).add(e0.add(e1).add(e2).add(e3).mul(0.125)).add(s0.add(s1).add(s2).add(s3).mul(0.0625))
+        return vec4(baseSample.mul(upWeights.x).add(tent.mul(upWeights.y)), 1)
       })
       const mat = new NodeMaterial()
       if (sharedContext) mat.contextNode = sharedContext

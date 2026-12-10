@@ -181,7 +181,9 @@ export function aerialPerspective(air: AerialAir, height: number, chord: number,
   const g2 = air.g * air.g, mDen = Math.max(1e-6, 1 - 2 * air.g * cosTheta + g2)
   const mPhase = ONE_OVER_FOURPI * (1 - g2) / (mDen * Math.sqrt(mDen)) * (cosTheta > AERIAL_LIT_FROM ? Math.min(1, Math.max(0, lit)) : 1)
   const dR = unitR * 0.5, dM = unitM * 0.5
-  const deepIn = totR * air.share
+  // Blend geometric Rayleigh column with aerialRayleigh share so Desert (share = 0.5) smoothly
+  // activates dusk warmth and horizon paling without triggering full 2.4x sky-limb gain mid-range (#556).
+  const deepIn = totR * (0.35 + 0.65 * air.share)
   const warm = Math.min(1, deepIn / ATMO_DUSK_COLUMN)
   const dT = Math.min(1, Math.max(0, (deepIn - 1) / (ATMO_DEEP_COLUMN - 1))), deep = dT * dT * (3 - 2 * dT)
   let grey = 0
@@ -190,8 +192,12 @@ export function aerialPerspective(air: AerialAir, height: number, chord: number,
     const atA = (tR * rPhase * eA * dR + tM * mPhase * mA * dM) * Math.exp(-(tR * (cAR + air.sunColR * eA) + tM * (cAM + air.sunColM * mA)))
     const atB = (tR * rPhase * eB * dR + tM * mPhase * mB * dM) * Math.exp(-(tR * (cBR + air.sunColR * eB) + tM * (cBM + air.sunColM * mB)))
     const v = Math.max(0, atA + atB)
-    out.light[i] = v * Math.sqrt(v) * air.sunScale * (1 + air.warm[i] * warm)
-    out.through[i] = Math.exp(-(tR * totR + tM * totM))
+    const through = Math.exp(-(tR * totR + tM * totM))
+    // Restore Beer-Lambert proportionality on partial chords while clamping denominator at 0.28
+    // so small-tau channels never overshoot the horizon sky's own equilibrium luminance (#556).
+    const eqScale = Math.sqrt(Math.min(v / Math.max(1 - through, 0.28), 1.8))
+    out.light[i] = v * eqScale * air.sunScale * (1 + air.warm[i] * warm)
+    out.through[i] = through
   }
   grey = out.light[0] * 0.2126 + out.light[1] * 0.7152 + out.light[2] * 0.0722
   const gain = 1 + (ATMO_DEEP_GAIN - 1) * deep, pale = air.pale * deep
@@ -289,8 +295,9 @@ const aerialLightFn = Fn(([pts, through, cosTheta, litVal, place, shape, sun, gr
   const atA = srcR.mul(eA).add(srcM.mul(mA)).mul(exp(tauR.mul(cAR.add(sun.x.mul(eA))).add(tauM.mul(cAM.add(sun.y.mul(mA)))).negate()))
   const atB = srcR.mul(eB).add(srcM.mul(mB)).mul(exp(tauR.mul(cBR.add(sun.x.mul(eB))).add(tauM.mul(cBM.add(sun.y.mul(mB)))).negate()))
   const raw = max(atA.add(atB), vec3(0.0)).toVar() as N
-  const deepIn = totR.mul(grade.y).toVar() as N
-  const scattered = raw.mul(sqrt(raw)).mul(sun.w).mul(vec3(1.0).add(warm.mul(min(deepIn.mul(1 / ATMO_DUSK_COLUMN), 1.0)))).toVar() as N
+  const deepIn = totR.mul(grade.y.mul(0.65).add(0.35)).toVar() as N
+  const eqScale = sqrt(min(raw.div(max(vec3(1.0).sub(through), vec3(0.28))), vec3(1.8)))
+  const scattered = raw.mul(eqScale).mul(sun.w).mul(vec3(1.0).add(warm.mul(min(deepIn.mul(1 / ATMO_DUSK_COLUMN), 1.0)))).toVar() as N
   const deep = smoothstep(1.0, ATMO_DEEP_COLUMN, deepIn).toVar() as N
   const grey = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
   const graded = scattered.add(vec3(grey).sub(scattered).mul(grade.x.mul(deep))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0))
@@ -349,8 +356,9 @@ fn aerialLightF16(
   let atA = (srcR * eA + srcM * mA) * exp(max(-(tR * (cAR + sunX * eA) + tM * (cAM + sunY * mA)), vec3<f16>(-20.0h)));
   let atB = (srcR * eB + srcM * mB) * exp(max(-(tR * (cBR + sunX * eB) + tM * (cBM + sunY * mB)), vec3<f16>(-20.0h)));
   let raw = max(atA + atB, vec3<f16>(0.0h));
-  let deepIn = totR * f16(grade.y);
-  let scattered = raw * sqrt(raw) * f16(sun.w) * (vec3<f16>(1.0h) + vec3<f16>(warm) * min(deepIn * ${ (1 / ATMO_DUSK_COLUMN).toFixed(6) }h, 1.0h));
+  let deepIn = totR * (f16(grade.y) * 0.65h + 0.35h);
+  let eqScale = sqrt(min(raw / max(vec3<f16>(1.0h) - vec3<f16>(through), vec3<f16>(0.28h)), vec3<f16>(1.8h)));
+  let scattered = raw * eqScale * f16(sun.w) * (vec3<f16>(1.0h) + vec3<f16>(warm) * min(deepIn * ${ (1 / ATMO_DUSK_COLUMN).toFixed(6) }h, 1.0h));
   let deep = smoothstep(1.0h, ${ ATMO_DEEP_COLUMN.toFixed(3) }h, deepIn);
   let grey = dot(scattered, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
   let graded = (scattered + (vec3<f16>(grey) - scattered) * (f16(grade.x) * deep)) * (deep * ${ (ATMO_DEEP_GAIN - 1).toFixed(4) }h + 1.0h);

@@ -909,12 +909,17 @@ export function cloudVolumeStrata(
   const cirrusField = Fn(([g]: N[]) => {
     const out = float(0).toVar()
     const ev = evolve.toVar()
-    const patch = layerNoise(g, cirrusPatch, cirrusPatch, invCirrusPatch, invCirrusPatch, ev.mul(0.05).add(3.1))
+    // Periodic 2-axis domain meander (integer cycles per tile) breaks up Cartesian lattice rows overhead (#556).
+    const gm = vec2(
+      g.x.add(sin(g.y.mul(Math.PI * 4)).mul(0.032)),
+      g.y.add(sin(g.x.mul(Math.PI * 6)).mul(0.032)),
+    ).toVar()
+    const patch = layerNoise(gm, cirrusPatch, cirrusPatch, invCirrusPatch, invCirrusPatch, ev.mul(0.05).add(3.1))
     const patchScale = patch.mul(1.4).add(0.25).toVar()
     // Exact upper bound: streak*0.62 + fibre*0.38 <= 1, so skip warp/streak/fibre where patchScale <= 0.5.
     If(patchScale.greaterThan(0.5), () => {
-      const warp = layerNoise(g, warpCells, warpCells, invWarpCells, invWarpCells, 7.7).sub(0.5)
-      const bent = vec2(g.x, g.y.add(warp.mul(1.3).mul(invCirrusAcross))).toVar()
+      const warp = layerNoise(gm, warpCells, warpCells, invWarpCells, invWarpCells, 7.7).sub(0.5).toVar()
+      const bent = vec2(gm.x.add(warp.mul(0.45).mul(invCirrusLong)), gm.y.add(warp.mul(1.3).mul(invCirrusAcross))).toVar()
       const streak = layerNoise(bent, cirrusLong, cirrusAcross, invCirrusLong, invCirrusAcross, ev.mul(0.1).add(1.3)).toVar()
       // Exact upper bound: fibre <= 1, so skip fibre noise where streak*0.62 + 0.38 cannot clear 0.5.
       If(streak.mul(0.62).add(0.38).mul(patchScale).greaterThan(0.5), () => {
@@ -930,24 +935,29 @@ export function cloudVolumeStrata(
   const midField = Fn(([g]: N[]) => {
     const out = float(0).toVar()
     const ev = evolve.toVar()
-    const patch = layerNoise(g, midPatch, midPatch, invMidPatch, invMidPatch, ev.mul(0.05).add(11.3)).toVar()
+    // Periodic 2-axis meander breaks up unwarped Cartesian mid-deck lattice alignment (#556).
+    const gm = vec2(
+      g.x.add(sin(g.y.mul(Math.PI * 4)).mul(0.032)),
+      g.y.add(sin(g.x.mul(Math.PI * 6)).mul(0.032)),
+    ).toVar()
+    const patch = layerNoise(gm, midPatch, midPatch, invMidPatch, invMidPatch, ev.mul(0.05).add(11.3)).toVar()
     const ripScale = patch.mul(1.2).add(0.4).toVar()
     const hasLens = lens.greaterThan(0.001).toVar()
     const hasRip = float(1).sub(lens).greaterThan(0.001).and(ripScale.greaterThan(0.58)).toVar()
     If(hasLens.or(hasRip), () => {
-      const warp = layerNoise(g, warpCells, warpCells, invWarpCells, invWarpCells, 9.1).sub(0.5)
-      const bent = vec2(g.x.add(warp.mul(invMidAcross)), g.y)
+      const warp = layerNoise(gm, warpCells, warpCells, invWarpCells, invWarpCells, 9.1).sub(0.5).toVar()
+      const bent = vec2(gm.x.add(warp.mul(invMidAcross)), gm.y.add(warp.mul(0.45).mul(invMidLong)))
       const rows = layerNoise(bent, midAcross, midLong, invMidAcross, invMidLong, 2.7).toVar()
       const rippled = float(0).toVar()
       // Exact upper bound: lumps <= 1, so skip lumps noise where rows*0.55 + 0.45 cannot clear 0.58.
       If(hasRip.and(rows.mul(0.55).add(0.45).mul(ripScale).greaterThan(0.58)), () => {
-        const lumps = layerNoise(g, midLumps, midLumps, invMidLumps, invMidLumps, ev.mul(0.1).add(6.1))
+        const lumps = layerNoise(gm, midLumps, midLumps, invMidLumps, invMidLumps, ev.mul(0.1).add(6.1))
         rippled.assign(hermite(rows.mul(0.55).add(lumps.mul(0.45)).mul(ripScale), 0.58, 1 / 0.28))
       })
       const lensShape = float(0).toVar()
       If(hasLens, () => {
         // A lens is smooth inside and soft at its rim, drawn out along x, with a trace of the rows in it.
-        lensShape.assign(hermite(layerNoise(g, lensLong, lensAcross, invLensLong, invLensAcross, 4.4).mul(patch.mul(0.5).add(0.75)), 0.62, 1 / 0.18).mul(rows.mul(0.2).add(0.8)))
+        lensShape.assign(hermite(layerNoise(gm, lensLong, lensAcross, invLensLong, invLensAcross, 4.4).mul(patch.mul(0.5).add(0.75)), 0.62, 1 / 0.18).mul(rows.mul(0.2).add(0.8)))
       })
       out.assign(mix(rippled, lensShape, lens))
     })
