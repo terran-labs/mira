@@ -34,7 +34,7 @@ it('reveals the frame for capture controls without showing the minimap until res
     await page.locator('.mira-shell').evaluate(el => el.classList.remove('is-paused'))
     expect(await opacity()).toBe('1')
     expect(await display()).toBe('block')
-    await page.locator('.shell-minimap').evaluate(el => { el.hidden = true })
+    await page.locator('.shell-minimap').evaluate(el => el.setAttribute('hidden', ''))
     await page.locator('.mira-shell').evaluate(el => el.classList.add('is-paused'))
     expect(await display()).toBe('none')
     await page.locator('.mira-shell').evaluate(el => el.classList.remove('is-paused'))
