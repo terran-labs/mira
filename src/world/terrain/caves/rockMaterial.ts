@@ -95,8 +95,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     const g = glow.mul(lavaGlow).toVar()
-    If(g.greaterThan(0.001), () => {
-      out.assign(vec3(1.25, 0.28, 0.03).mul(g).mul(sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)))
+    const mag = g.abs().toVar()
+    If(mag.greaterThan(0.001), () => {
+      // Positive glow: warm magma cavern bounce; negative glow: cool bioluminescent water spring bounce (#519).
+      const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
+      const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
+      out.assign(tint.mul(mag).mul(pulse))
     })
     return out
   })(), vec3(0))

@@ -1,10 +1,11 @@
 /**
- * Seed-driven mountain spring cave layout and recessed heightfield alcove pass.
+ * Seed-driven mountain spring cave layout and recessed heightfield chamber pass (#132, #519).
  *
  * Places rocky cavern mouths over selected non-overflow mountain spring origins (`data.lava.rivers`)
- * and carves a U-shaped recessed floor alcove into `data.heights` down to the stream bed so
- * `HeightSampler.heightAt`, Rapier HeightField physics, `Vehicle.localSafety()`, and `ChaseCamera`
- * clearance all work natively inside the entrance.
+ * and carves a full drive-in tunnel and vaulted secret interior chamber with a hidden glowing
+ * spring pool into `data.heights` down to the stream bed so `HeightSampler.heightAt`, Rapier
+ * HeightField physics, `Vehicle.localSafety()`, and `ChaseCamera` clearance all work natively
+ * inside every entrance and chamber (with full clearance for Omega Leviathan).
  *
  * Pure TypeScript with zero Three.js or Rapier imports so generation matches identically across
  * Web Workers, headless tests, and the server.
@@ -28,7 +29,7 @@ export const worldSpringCaves = defineParam({
 
 export const worldSpringCaveGlow = defineParam({
   id: 'world.springCaveGlow',
-  label: 'Lava cave inner glow',
+  label: 'Spring cave inner glow',
   group: 'World',
   scope: 'world',
   default: 1,
@@ -37,13 +38,19 @@ export const worldSpringCaveGlow = defineParam({
   step: 0.1,
 })
 
+/** Minimum entrance clearance (m) so Omega Leviathan (~2.8 m wide, ~3.1 m tall, 6.3 m long) drives in easily. */
+export const MIN_SPRING_CAVE_HALF_WIDTH = 5.4
+export const MIN_SPRING_CAVE_ARCH_HEIGHT = 6.0
+export const MIN_SPRING_CAVE_CHAMBER_RADIUS = 8.0
+export const MIN_SPRING_CAVE_POOL_RADIUS = 5.2
+
 export interface SpringCavePlacement {
   /** Spring origin (matches river.points[0] xz) in canonical tile metres. */
   x: number
-  /** Carved cave floor elevation (`surfaceY - RIVER_LAVA_DEPTH`) in metres. */
+  /** Carved cave & spring pool floor elevation (`surfaceY - RIVER_LAVA_DEPTH`) in metres. */
   y: number
   z: number
-  /** Liquid surface elevation at `river.points[0]`. */
+  /** Liquid surface elevation at `river.points[0]` (and across the hidden interior spring pool). */
   surfaceY: number
   /** Liquid surface elevation near the front overhang lip (`+depthFront`). */
   frontSurfaceY: number
@@ -54,10 +61,22 @@ export interface SpringCavePlacement {
   halfWidth: number
   /** Inner arch crown height above `y` (m). */
   archHeight: number
-  /** Alcove depth behind `p0` into the mountainside (m). */
+  /** Total cave interior depth behind `p0` to the rear chamber wall (m). */
   depthBack: number
   /** Overhanging brow length downstream over the emerging stream (m). */
   depthFront: number
+  /** Distance behind `p0` to the center of the secret domed chamber & spring pool (m). */
+  poolCenterBack: number
+  /** Canonical world X of the interior spring pool center. */
+  poolX: number
+  /** Canonical world Z of the interior spring pool center. */
+  poolZ: number
+  /** Plan radius of the domed secret interior chamber (m). */
+  chamberRadius: number
+  /** Dome crown height of the secret interior chamber above `y` (m). */
+  chamberHeight: number
+  /** Radius of the hidden interior glowing spring pool (m). */
+  poolRadius: number
   /** Rock side buttress thickness (m). */
   wallThick: number
   /** Rock roof thickness at crown (m). */
@@ -75,6 +94,30 @@ const MAX_SPRING_CAVES = 6
 /** Seeded 3D Perlin noise used for faceted cave rock displacement. */
 export function caveReliefNoise(x: number, y: number, z: number, seed: number): number {
   return perlin(x + y * 0.43, z - y * 0.37, seed)
+}
+
+/**
+ * Liquid surface height inside any hidden spring cave interior pool at canonical `(x, z)`,
+ * returning `fallback` outside all interior pools.
+ */
+export function springCavePoolSurfaceAt(
+  caves: readonly SpringCavePlacement[] | undefined,
+  x: number,
+  z: number,
+  fallback: number,
+): number {
+  if (!caves || caves.length === 0) return fallback
+  let y = fallback
+  for (let i = 0; i < caves.length; i++) {
+    const c = caves[i]
+    if (!(c.poolRadius > 0) || c.surfaceY <= y) continue
+    const dx = x - c.poolX
+    const dz = z - c.poolZ
+    if (dx * dx + dz * dz < c.poolRadius * c.poolRadius) {
+      y = c.surfaceY
+    }
+  }
+  return y
 }
 
 /** Sample liquid surface height at downstream travel distance `dist` along `pts`. */
@@ -119,19 +162,22 @@ export const springCavesPass: TerrainPass = {
       const caveSeed = subSeed(data.seed, 55 + ri * 7)
       const next = rng(caveSeed)
 
-      const halfWidth = 5.3 + next() * 0.7
-      const archHeight = 5.8 + next() * 1.1
-      const depthBack = 6.8 + next() * 1.6
-      const depthFront = 2.6 + next() * 1.2
-      const wallThick = 4.2 + next() * 1.2
-      const roofThick = 2.4 + next() * 1.0
+      // Generous arch & interior secret chamber sized comfortably for Omega Leviathan.
+      const halfWidth = 5.6 + next() * 0.8
+      const archHeight = 6.2 + next() * 1.1
+      let poolCenterBack = 13.5 + next() * 3.5
+      let chamberRadius = 9.5 + next() * 2.2
+      const chamberHeight = Math.max(archHeight + 2.2, 8.8 + next() * 1.8)
+      const depthFront = 3.0 + next() * 1.2
+      const wallThick = 4.4 + next() * 1.2
+      const roofThick = 3.6 + next() * 1.0
 
       const floorY = p0.y - RIVER_LAVA_DEPTH
       const backGround = s.heightAt(p0.x - dirX * 14, p0.z - dirZ * 14)
       const frontGround = s.heightAt(p0.x + dirX * 12, p0.z + dirZ * 12)
       if (backGround - floorY < 2.0 || backGround - frontGround < 2.5) continue
 
-      if (half - Math.max(Math.abs(p0.x), Math.abs(p0.z)) < 48) continue
+      if (half - Math.max(Math.abs(p0.x), Math.abs(p0.z)) < 56) continue
       if (lake) {
         const ldx = p0.x - lake.x, ldz = p0.z - lake.z, lr = lake.radius + 22
         if (ldx * ldx + ldz * ldz < lr * lr) continue
@@ -145,27 +191,41 @@ export const springCavesPass: TerrainPass = {
       }
       if (nearSpawn) continue
 
-      const backX = p0.x - dirX * (depthBack + 4)
-      const backZ = p0.z - dirZ * (depthBack + 4)
       const sideX = dirZ * (halfWidth + wallThick * 0.5)
       const sideZ = -dirX * (halfWidth + wallThick * 0.5)
       const s1x = p0.x + sideX, s1z = p0.z + sideZ
       const s2x = p0.x - sideX, s2z = p0.z - sideZ
-      let roadOk = true
       const roads = data.roads
-      for (let rdi = 0; rdi < roads.length; rdi++) {
-        const road = roads[rdi]
-        if (
-          distanceToPolyline(road.points, road.closed, p0.x, p0.z) < roadClear ||
-          distanceToPolyline(road.points, road.closed, backX, backZ) < roadClear ||
-          distanceToPolyline(road.points, road.closed, s1x, s1z) < roadClear ||
-          distanceToPolyline(road.points, road.closed, s2x, s2z) < roadClear
-        ) {
-          roadOk = false
-          break
+      const pointClearOfRoads = (qx: number, qz: number, pad: number): boolean => {
+        for (let rdi = 0; rdi < roads.length; rdi++) {
+          const road = roads[rdi]
+          if (distanceToPolyline(road.points, road.closed, qx, qz) < pad) return false
         }
+        return true
       }
-      if (!roadOk) continue
+      const mouthBackX = p0.x - dirX * 11
+      const mouthBackZ = p0.z - dirZ * 11
+      if (
+        !pointClearOfRoads(p0.x, p0.z, roadClear) ||
+        !pointClearOfRoads(mouthBackX, mouthBackZ, roadClear) ||
+        !pointClearOfRoads(s1x, s1z, roadClear) ||
+        !pointClearOfRoads(s2x, s2z, roadClear)
+      ) {
+        continue
+      }
+
+      // If a hillside road runs near the back of a deep chamber, step down to a compact
+      // (still Omega Leviathan-sized) chamber rather than dropping the spring cave.
+      let poolX = p0.x - dirX * poolCenterBack
+      let poolZ = p0.z - dirZ * poolCenterBack
+      if (!pointClearOfRoads(poolX, poolZ, roadClear + chamberRadius * 0.45)) {
+        poolCenterBack = 11.2
+        chamberRadius = 8.4
+        poolX = p0.x - dirX * poolCenterBack
+        poolZ = p0.z - dirZ * poolCenterBack
+      }
+      const depthBack = poolCenterBack + chamberRadius
+      const poolRadius = Math.max(MIN_SPRING_CAVE_POOL_RADIUS, Math.min(chamberRadius * 0.72, 6.2 + next() * 1.6))
 
       let nearCave = false
       for (let ci = 0; ci < caves.length; ci++) {
@@ -175,7 +235,7 @@ export const springCavesPass: TerrainPass = {
       if (nearCave) continue
 
       const frontSurfaceY = sampleSurfaceAlongRiver(r.points, depthFront)
-      const clearRadius = Math.max(halfWidth + wallThick + 3, Math.max(depthBack, depthFront) + 4)
+      const clearRadius = Math.max(chamberRadius + wallThick + 4, Math.max(depthBack, depthFront) + 4)
       caves.push({
         x: p0.x,
         y: floorY,
@@ -188,6 +248,12 @@ export const springCavesPass: TerrainPass = {
         archHeight,
         depthBack,
         depthFront,
+        poolCenterBack,
+        poolX,
+        poolZ,
+        chamberRadius,
+        chamberHeight,
+        poolRadius,
         wallThick,
         roofThick,
         clearRadius,
@@ -196,28 +262,31 @@ export const springCavesPass: TerrainPass = {
       })
     }
 
-    // Carve a recessed U-shaped floor alcove into data.heights for each accepted cave.
+    // Carve the continuous recessed tunnel floor and circular secret chamber floor into data.heights.
     const n = data.resolution
     const cell = data.cell
     const h = data.heights
     const guardLo = ROAD_FLAT_HALF + ROAD_SHOULDER + 2
     const guardHi = ROAD_FLAT_HALF + ROAD_SHOULDER + 10
+    const roadDist = data.roadDist
+    const volcanic = data.volcanic
+
     for (const c of caves) {
-      const reach = Math.max(c.depthBack, c.depthFront) + c.halfWidth + c.wallThick + 8
+      const reach = Math.max(c.depthBack + 6, c.depthFront + 6, c.chamberRadius + c.wallThick + 8)
       const minIx = Math.max(0, Math.floor((c.x - reach + half) / cell))
       const maxIx = Math.min(n - 1, Math.ceil((c.x + reach + half) / cell))
       const minIz = Math.max(0, Math.floor((c.z - reach + half) / cell))
       const maxIz = Math.min(n - 1, Math.ceil((c.z + reach + half) / cell))
-      const minLz = -(c.depthBack + 4.5)
+      const minLz = -(c.depthBack + 5.5)
       const maxLz = c.depthFront + 2.5
-      const maxLx = c.halfWidth + 5.5
+      const maxLx = Math.max(c.halfWidth, c.chamberRadius) + 5.5
       const latLo = c.halfWidth + 4.5
-      const latHi = c.halfWidth * 0.72
-      const rearLo = -(c.depthBack + 4.0)
-      const rearHi = -(c.depthBack - 1.2)
+      const latHi = c.halfWidth * 0.78
+      const tunnelRearLo = -(c.poolCenterBack + 3.5)
+      const tunnelRearHi = -(c.poolCenterBack - 1.5)
       const frontLo = c.depthFront + 2.2
-      const roadDist = data.roadDist
-      const volcanic = data.volcanic
+      const chamberOuter = c.chamberRadius + 4.5
+      const chamberInner = c.chamberRadius * 0.86
 
       for (let iz = minIz; iz <= maxIz; iz++) {
         const z = -half + iz * cell
@@ -233,17 +302,26 @@ export const springCavesPass: TerrainPass = {
 
           const i = row + ix
           const lat = smoothstep(latLo, latHi, absLx)
-          const rear = smoothstep(rearLo, rearHi, lz)
+          const rear = smoothstep(tunnelRearLo, tunnelRearHi, lz)
           const front = smoothstep(frontLo, 0.8, lz)
+          const tunnelMask = lat * rear * front
+
+          const cdz = lz + c.poolCenterBack
+          const chamberDist = Math.sqrt(lx * lx + cdz * cdz)
+          const chamberMask = smoothstep(chamberOuter, chamberInner, chamberDist)
+
+          const rawMask = tunnelMask > chamberMask ? tunnelMask : chamberMask
+          if (rawMask <= 0) continue
+
           const roadGuard = smoothstep(guardLo, guardHi, roadDist[i])
-          const mask = lat * rear * front * roadGuard
+          const mask = rawMask * roadGuard
           if (mask <= 0) continue
 
           // Only carve downward to `c.y` (`surfaceY - RIVER_LAVA_DEPTH`) so stream drape and vehicle safety never break.
           const target = h[i] + (c.y - h[i]) * mask
           if (target < h[i]) h[i] = target
 
-          const dark = 0.65 * mask
+          const dark = 0.72 * mask
           if (dark > volcanic[i]) volcanic[i] = dark
         }
       }

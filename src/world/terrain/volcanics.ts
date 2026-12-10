@@ -603,6 +603,12 @@ export class Volcanics implements System {
       const still = this.newStill.material
       if (lava.lake) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
       for (const p of lava.pools) { add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
+      for (const c of data.caves ?? []) {
+        if (c.poolRadius > 0) {
+          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing, lip), still, true)
+          this.hasStillMesh = true
+        }
+      }
       // Receiving water for a river's mouth: the lake, a pool or the sea, never a river.
       const seaLevel = data.settings.dry ? -Infinity : this.builtSea
       const waterAt = receivingWater(lava, seaLevel)
@@ -646,6 +652,12 @@ export class Volcanics implements System {
     // Lava lakes and pools use the same rings as water, so they can carry a slow swell too.
     if (lava.lake) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5); this.hasStillMesh = true }
     for (const p of lava.pools) { add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5); this.hasStillMesh = true }
+    for (const c of data.caves ?? []) {
+      if (c.poolRadius > 0) {
+        add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+        this.hasStillMesh = true
+      }
+    }
     // Seated, a lava river lies on the bed physics floats things on (ProceduralTerrain
     // .waterRivers, one line for both): thick lava hugs the slope all the way down, where water
     // would leap off a lip. Its planned line stood metres above a steep flank, whose 4 m ground

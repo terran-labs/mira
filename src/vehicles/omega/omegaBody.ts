@@ -55,11 +55,23 @@ export const OMEGA_WORD = 'OMEGA'
 export interface OmegaLodWheels { radius: number; width: number; hubX: number; hubY: number; pods?: boolean }
 export interface OmegaOptions { is6x6?: boolean; paint?: number; wheels?: OmegaLodWheels }
 /**
- * Headlamp and tail lamp light, as the body draws it. HEAD_DRL (~13.5) clears the HDR bloom
- * threshold (3.0 at 0.3 daylight exposure) so headlights and the OMEGA lightbar bloom cleanly
- * in daylight too, rising to HEAD_GLOW at dusk/night while hotExposureNode keeps night balanced.
+ * Headlamp, tail lamp, and roof clearance marker light (#537).
+ * HEAD_DRL (~13.5) clears the HDR bloom threshold in daylight; TAIL_IDLE (8.5) and AMBER_MARKER
+ * (6.5) cast tasteful ruby/amber halos at dusk, night, and dark underwater depths through the
+ * chroma-aware soft knee; TAIL_BRAKE (18.0) flares noticeably brighter and wider when braking.
  */
-const HEAD_DRL = 13.5, HEAD_GLOW = 16.5, TAIL_IDLE = 0.7, TAIL_BRAKE = 2.6
+export const OMEGA_LAMP_EMISSIVE = {
+  headDrl: 13.5,
+  headGlow: 16.5,
+  tailIdle: 8.5,
+  tailBrake: 18.0,
+  amberMarker: 6.5,
+} as const
+const HEAD_DRL = OMEGA_LAMP_EMISSIVE.headDrl
+const HEAD_GLOW = OMEGA_LAMP_EMISSIVE.headGlow
+const TAIL_IDLE = OMEGA_LAMP_EMISSIVE.tailIdle
+const TAIL_BRAKE = OMEGA_LAMP_EMISSIVE.tailBrake
+const AMBER_MARKER = OMEGA_LAMP_EMISSIVE.amberMarker
 
 /** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6 (synced to omega-*.glb v4). */
 export function omegaAxles(is6x6 = false): number[] {
@@ -354,7 +366,7 @@ export class OmegaBody {
       const bronze = craftMaterial('frame', 0x8a6644, { roughness: 0.4, metalness: 0.8 }); bronze.name = 'bronze'
       const screen = craftMaterial('lamp', 0x07141d, { glow: 0x2f8fc8, glowStrength: 0.38 }); screen.name = 'screen'
       const wheel = craftMaterial('frame', 0x2a2b2e, { roughness: 0.42, metalness: 0.7 }); wheel.name = 'wheel'
-      const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: 0.85 }); amber.name = 'amber'
+      const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: AMBER_MARKER }); amber.name = 'amber'
       // A door mirror's face: bright, reflective metal.
       const mirror = craftMaterial('frame', 0xc8d0d8, { roughness: 0.05, metalness: 1 }); mirror.name = 'mirror'
       this.palette = {
@@ -478,15 +490,21 @@ export class OmegaBody {
   }
 
   /**
-   * The lamps. Tail lamps glow at night and brighten under braking; headlamps and the lit
-   * letters stay lit as always-on HDR DRLs in daylight (above the bloom threshold), brighten
-   * further with `headLevel` at dusk/night, and turn dark when `headlights` is false (Zorb).
+   * The lamps. Tail lamps and roof clearance markers glow at dusk, night, and dark underwater
+   * depths (`Math.max(night, headLevel)`) and flare strongly under braking; headlamps and the lit
+   * letters stay lit as always-on HDR DRLs in daylight, brighten further with `headLevel`, and
+   * turn dark when `headlights` is false (Zorb).
    */
   setLights(braking: boolean, headlights = true, night = 1, headLevel = night): void {
     const drl = HEAD_DRL * Math.max(0, headlightDrl.value)
     const k = headlights ? drl + (HEAD_GLOW - drl) * headLevel : 0
     this.head.emissive.setHex(OMEGA_COLOURS.lamp).multiplyScalar(k)
-    this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(braking ? TAIL_BRAKE : TAIL_IDLE * night)
+    const dark = Math.max(night, headLevel)
+    const tailScale = braking ? TAIL_BRAKE : headlights ? TAIL_IDLE * (0.25 + 0.75 * dark) : 0
+    this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(tailScale)
+    if (this.palette?.amber) {
+      this.palette.amber.emissive.setHex(0xff7808).multiplyScalar(headlights ? AMBER_MARKER * (0.3 + 0.7 * dark) : 0)
+    }
   }
 
   /** A wheel: a tyre with a squared shoulder, a dark rim and a steel hub. `flat` lays it against the gate. */
