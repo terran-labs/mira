@@ -105,6 +105,64 @@ const SHADOW_GAIN = 2.5
  * with `shader-f16`. Runs exp(), 2x sqrt(), powder sugar, and 3-octave vec3 lighting in native
  * f16 (2x ALU throughput, half register pressure) and returns vec4(directLight, ambientScale).
  */
+const cloudAtlasColumnF16 = wgslFn(`
+fn cloudAtlasColumnF16(
+  weather : vec4<f32>, hIn : f32, usualKind : f32, weatherAmount : f32, spread : f32,
+  coverBase : f32, coverScale : f32, liftScale : f32, anvilScale : f32, moistScale : f32, blurHalf : f32
+) -> vec4<f32> {
+  let wv = vec4<f16>(weather);
+  let h = f16(hIn);
+  let kind = mix(f16(usualKind), wv.g, f16(weatherAmount));
+  let k2 = kind * 2.0h;
+  let cumulusShare = clamp(k2, 0.0h, 1.0h);
+  let tower = clamp(k2 - 1.0h, 0.0h, 1.0h);
+  let sheet = 1.0h - cumulusShare;
+  let top0 = min(1.0h, mix(f16(${KIND_TOP.sheet}), f16(${KIND_TOP.cumulus}), cumulusShare)
+    + tower * f16(${KIND_TOP.tower - KIND_TOP.cumulus})
+    + wv.b * f16(moistScale));
+  let sp = f16(spread);
+  let shift = sp * ((cumulusShare - tower) * (1.0h - wv.b) * f16(${BASE_LIFT}) - sheet * (wv.b * 0.6h + 0.4h) * f16(${BASE_DIP}));
+  let rise = sp * tower * f16(${TOWER_RISE});
+  let hb = h - shift;
+  let top = top0 + rise;
+  if (hb <= 0.0h || hb >= top) { return vec4<f32>(-1.0, hIn, 0.0, f32(kind)); }
+  let w = hb / top;
+  let t0 = clamp(hb * 12.5h, 0.0h, 1.0h);
+  let t1 = clamp((w - 0.35h) * ${(1 / 0.65).toFixed(6)}h, 0.0h, 1.0h);
+  let profile = (t0 * t0 * (3.0h - t0 * 2.0h)) * (1.0h - t1 * t1 * (3.0h - t1 * 2.0h));
+  let ts = clamp((hb - rise - f16(${SHELF_FROM})) * ${(1 / SHELF_SPAN).toFixed(6)}h, 0.0h, 1.0h);
+  let shelf = ts * ts * (3.0h - ts * 2.0h);
+  let local = clamp(f16(coverBase) + wv.r * f16(coverScale) + wv.a * f16(liftScale) + shelf * kind * f16(anvilScale), 0.0h, f16(${COVER_MOST}));
+  if (profile * local <= 0.004h) { return vec4<f32>(-1.0, f32(w), f32(hb), f32(kind)); }
+  let need = 1.0h - local * f16(${COVER_FILL}) + (1.0h - profile) * f16(${PROFILE_CUT}) - f16(blurHalf);
+  if (need >= f16(${1 + CREASE_CUT * 0.5})) { return vec4<f32>(-1.0, f32(w), f32(hb), f32(kind)); }
+  return vec4<f32>(f32(need), f32(w), f32(hb), f32(kind));
+}
+`)
+
+const cloudAtlasShapeF16 = wgslFn(`
+fn cloudAtlasShapeF16(shape : vec4<f32>, needIn : f32, wIn : f32, blur15 : f32) -> f32 {
+  let sh = vec4<f16>(shape);
+  let need = f16(needIn);
+  if (sh.r + f16(${CREASE_CUT * 0.5}) <= need) { return 0.0; }
+  let cells3 = dot(sh.gba, vec3<f16>(0.625h, 0.25h, 0.125h));
+  let body = sh.r - (1.0h - cells3) * f16(${CREASE_CUT}) + f16(${CREASE_CUT * 0.5});
+  if (body <= need) { return 0.0; }
+  let edge = f16(wIn) * 0.03h + 0.025h + f16(blur15);
+  let t = clamp((body - need) / max(edge, 1e-4h), 0.0h, 1.0h);
+  return f32(t * t * (3.0h - t * 2.0h));
+}
+`)
+
+const cloudAtlasDetailF16 = wgslFn(`
+fn cloudAtlasDetailF16(wisps : vec3<f32>, denseIn : f32, hbIn : f32, detailWeightIn : f32) -> f32 {
+  let fine = dot(vec3<f16>(wisps), vec3<f16>(0.625h, 0.25h, 0.125h));
+  let eaten = mix(fine, 1.0h - fine, clamp(f16(hbIn) * 4.0h, 0.0h, 1.0h)) * f16(detailWeightIn);
+  let d = f16(denseIn);
+  return f32(clamp((d - eaten * (1.0h - d)) / (1.0h - eaten * 0.6h), 0.0h, 1.0h));
+}
+`)
+
 const cloudAtlasDirectF16 = wgslFn(`
 fn cloudAtlasDirectF16(
   tauIn: f32, rhoIn: f32, lowerIn: f32, powderIn: f32,
@@ -647,7 +705,7 @@ export function cloudVolumeStrata(
    * is cut by that, and the detail noise eats the edge that is left. A shadow tap (`coarse`)
    * stops at the shape: one weather read and one shape read.
    */
-  const makeSampleDensityAtlas = (coarse: boolean) => Fn(([point, blur]: N[]) => {
+  const makeSampleDensityAtlas = (coarse: boolean) => Fn(([point, blur]: N[], builder: N) => {
     const radial = point.sub(centre).toVar()
     const invDist = float(1).toVar()
     const xz2 = float(0).toVar()
@@ -665,6 +723,8 @@ export function cloudVolumeStrata(
     const result = float(0).toVar()
     // Height within this cloud, 0 its base and 1 its own top: what its light is graded by.
     const within = float(h).toVar()
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     If(h.greaterThan(slabLow).and(h.lessThan(slabHigh)), () => {
       const horizontal = point.xz.toVar()
       If(invR.greaterThan(0), () => {
@@ -683,54 +743,38 @@ export function cloudVolumeStrata(
       // The map is fixed to the ground, centred on the origin as the terrain is.
       const place01 = horizontal.mul(invTileSize).toVar()
       const weather = weatherNode.sample(place01.add(0.5)).level(float(0)).toVar()
-      const kind = mix(usualKind, weather.g, weatherAmount).toVar()
-      const k2 = kind.mul(2).toVar()
-      const cumulusShare = clamp(k2, 0, 1).toVar(), tower = clamp(k2.sub(1), 0, 1).toVar()
-      const sheet = float(1).sub(cumulusShare)
-      const top0 = min(1, mix(float(KIND_TOP.sheet), float(KIND_TOP.cumulus), cumulusShare)
-        .add(tower.mul(KIND_TOP.tower - KIND_TOP.cumulus))
-        .add(weather.b.mul(atlasMoistScale))).toVar()
-      // This column's own base and top (cloudColumns.ts columnSpan): a sheet dips into moist air, cumulus
-      // floats higher where it is dry, a tower rises over the deck. All 0 with post.cloudBaseSpread at 0.
-      const shift = spread.mul(cumulusShare.sub(tower).mul(float(1).sub(weather.b)).mul(BASE_LIFT).sub(sheet.mul(weather.b.mul(0.6).add(0.4)).mul(BASE_DIP))).toVar()
-      const rise = spread.mul(tower).mul(TOWER_RISE).toVar()
-      const hb = h.sub(shift).toVar()
-      const top = top0.add(rise).toVar()
-      // Steps under this column's base or above its top have no cloud: skip the profile, cover and 3D shape sample.
-      If(hb.greaterThan(0).and(hb.lessThan(top)), () => {
-        const w = hb.div(top).toVar()
-        within.assign(w)
-        // Heaped cloud rounds off toward its top; a flat sheet keeps its body: roundness is the planet's.
-        const profile = hermite(hb, 0, 12.5).mul(invHermite(w, 0.35, 1 / 0.65)).toVar()
-        const local = clamp(
-          atlasCoverBase.add(weather.r.mul(atlasCoverScale))
-            .add(weather.a.mul(atlasLiftScale))
-            // A tower's shelf spreads near its own top, which rides up with the tower.
-            .add(hermite(hb.sub(rise), SHELF_FROM, 1 / SHELF_SPAN).mul(kind).mul(atlasAnvilScale)),
-          0, COVER_MOST).toVar()
-        If(profile.mul(local).greaterThan(0.004), () => {
-          // Higher in its profile a column needs more: heads round off, and a tower's is the tallest.
-          const baseNeed = float(1).sub(local.mul(COVER_FILL)).add(float(1).sub(profile).mul(PROFILE_CUT))
-          const need = (coarse ? baseNeed : baseNeed.sub(blur.mul(0.5))).toVar()
-          // The noise is the same size up as across, so a head is a ball; the wind carries it, and it
-          // turns over slowly as it goes.
-          // From orbit the noise's tiles lined up in a grid. Three things move them (cloudColumns.ts
-          // noiseOffset, all 0 with post.cloudBreakup at 0): a slow warp one wave to the world, so the grid's
-          // rows meander and the field still wraps; the weather's own pattern; and a lean with the wind as
-          // a column rises. Each is far gentler than a head is wide, so close cloud keeps its shape.
-          const moved = vec2(0, 0).toVar()
-          If(warp.greaterThan(0.0001), () => {
-            const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
-            moved.addAssign(vec2(sin(turn.x), sin(turn.y)).mul(warp))
+      const sampleAfterColumn = (need: N, w: N, hb: N, kind: N, sheet: N, tower: N) => {
+        const moved = vec2(0, 0).toVar()
+        If(warp.greaterThan(0.0001), () => {
+          const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
+          moved.addAssign(vec2(sin(turn.x), sin(turn.y)).mul(warp))
+        })
+        If(breakup.greaterThan(0.0001), () => {
+          moved.addAssign(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
+        })
+        const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved)
+        // A sheet's noise is flatter than a head's and a tower's taller: each kind has its own proportions.
+        const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
+        const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
+        const shape = shapeNode.sample(place).level(float(0)).toVar()
+        if (useF16) {
+          const dense = (cloudAtlasShapeF16({
+            shape, needIn: need, wIn: w, blur15: coarse ? float(0) : blur.mul(1.5),
+          }) as N).toVar()
+          If(dense.greaterThan(0), () => {
+            if (coarse) {
+              result.assign(dense.mul(density))
+            } else {
+              const detailWeight = detailAmount.mul(float(1).sub(clamp(blur.mul(5), 0, 1))).toVar()
+              const kept = dense.toVar()
+              If(detailWeight.greaterThan(0.001), () => {
+                const wisps = detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0)).rgb
+                kept.assign(cloudAtlasDetailF16({ wisps, denseIn: dense, hbIn: hb, detailWeightIn: detailWeight }))
+              })
+              result.assign(kept.mul(density).mul(hb.min(1).mul(0.6).add(0.7)))
+            }
           })
-          If(breakup.greaterThan(0.0001), () => {
-            moved.addAssign(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
-          })
-          const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved)
-          // A sheet's noise is flatter than a head's and a tower's taller: each kind has its own proportions.
-          const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
-          const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
-          const shape = shapeNode.sample(place).level(float(0)).toVar()
+        } else {
           If(shape.r.add(CREASE_CUT * 0.5).greaterThan(need), () => {
             const cells3 = dot(shape.gba, OCTAVE_WEIGHTS)
             // The base shape with creases cut into it by the cell noise.
@@ -755,8 +799,60 @@ export function cloudVolumeStrata(
               }
             })
           })
+        }
+      }
+      if (useF16) {
+        const col = (cloudAtlasColumnF16({
+          weather, hIn: h, usualKind, weatherAmount, spread,
+          coverBase: atlasCoverBase, coverScale: atlasCoverScale,
+          liftScale: atlasLiftScale, anvilScale: atlasAnvilScale, moistScale: atlasMoistScale,
+          blurHalf: coarse ? float(0) : blur.mul(0.5),
+        }) as N).toVar()
+        within.assign(col.y)
+        If(col.x.greaterThanEqual(0), () => {
+          const kind = col.w
+          const k2 = kind.mul(2)
+          const sheet = float(1).sub(clamp(k2, 0, 1))
+          const tower = clamp(k2.sub(1), 0, 1)
+          sampleAfterColumn(col.x, col.y, col.z, kind, sheet, tower)
         })
-      })
+      } else {
+        const kind = mix(usualKind, weather.g, weatherAmount).toVar()
+        const k2 = kind.mul(2).toVar()
+        const cumulusShare = clamp(k2, 0, 1).toVar(), tower = clamp(k2.sub(1), 0, 1).toVar()
+        const sheet = float(1).sub(cumulusShare)
+        const top0 = min(1, mix(float(KIND_TOP.sheet), float(KIND_TOP.cumulus), cumulusShare)
+          .add(tower.mul(KIND_TOP.tower - KIND_TOP.cumulus))
+          .add(weather.b.mul(atlasMoistScale))).toVar()
+        // This column's own base and top (cloudColumns.ts columnSpan): a sheet dips into moist air, cumulus
+        // floats higher where it is dry, a tower rises over the deck. All 0 with post.cloudBaseSpread at 0.
+        const shift = spread.mul(cumulusShare.sub(tower).mul(float(1).sub(weather.b)).mul(BASE_LIFT).sub(sheet.mul(weather.b.mul(0.6).add(0.4)).mul(BASE_DIP))).toVar()
+        const rise = spread.mul(tower).mul(TOWER_RISE).toVar()
+        const hb = h.sub(shift).toVar()
+        const top = top0.add(rise).toVar()
+        // Steps under this column's base or above its top have no cloud: skip the profile, cover and 3D shape sample.
+        If(hb.greaterThan(0).and(hb.lessThan(top)), () => {
+          const w = hb.div(top).toVar()
+          within.assign(w)
+          // Heaped cloud rounds off toward its top; a flat sheet keeps its body: roundness is the planet's.
+          const profile = hermite(hb, 0, 12.5).mul(invHermite(w, 0.35, 1 / 0.65)).toVar()
+          const local = clamp(
+            atlasCoverBase.add(weather.r.mul(atlasCoverScale))
+              .add(weather.a.mul(atlasLiftScale))
+              // A tower's shelf spreads near its own top, which rides up with the tower.
+              .add(hermite(hb.sub(rise), SHELF_FROM, 1 / SHELF_SPAN).mul(kind).mul(atlasAnvilScale)),
+            0, COVER_MOST).toVar()
+          If(profile.mul(local).greaterThan(0.004), () => {
+            // Higher in its profile a column needs more: heads round off, and a tower's is the tallest.
+            const baseNeed = float(1).sub(local.mul(COVER_FILL)).add(float(1).sub(profile).mul(PROFILE_CUT))
+            const need = (coarse ? baseNeed : baseNeed.sub(blur.mul(0.5))).toVar()
+            // Exact upper bound: rgba8unorm shape.r <= 1.0, so shape.r + CREASE_CUT * 0.5 <= 1.3.
+            If(need.lessThan(1 + CREASE_CUT * 0.5), () => {
+              sampleAfterColumn(need, w, hb, kind, sheet, tower)
+            })
+          })
+        })
+      }
     })
     return vec2(result, within)
   })
