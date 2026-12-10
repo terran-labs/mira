@@ -30,6 +30,13 @@ it('feeds pools along the cascade without ending the river at its first shelf', 
       const bed = ground.heightAt(shelf.x, shelf.z)
       expect(lavaSurfaceAt(data.lava, shelf.x, shelf.z, 0, lines, bed)).toBeGreaterThan(bed)
       expect(shelf.radius * 2).toBeGreaterThan(river.width)
+      // A raised shelf should never block its own outlet down the middle.
+      for (let j = 1; j < river.points.length; j++) {
+        const a = river.points[j - 1], b = river.points[j]
+        if (b.y >= shelf.surface || Math.hypot(b.x - shelf.x, b.z - shelf.z) >= shelf.radius) continue
+        const x = (a.x + b.x) * 0.5, z = (a.z + b.z) * 0.5
+        expect(lavaSurfaceAt(data.lava, x, z, 0, lines, ground.heightAt(x, z)), `seed ${seed} shelf outlet`).toBeGreaterThan(ground.heightAt(x, z))
+      }
     }
     const sites = fernSites(ground).flat()
     expect(sites.length, `seed ${seed}`).toBeGreaterThan(0)
