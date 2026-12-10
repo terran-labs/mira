@@ -87,6 +87,18 @@ export const materializeBeamDown=defineParam({
   default:1,min:0,max:1,step:1,
 })
 
+/** Brightness multiplier for the Prismatic White-Ice Grid materialization X-ray hologram. */
+export const materializeXrayGlow=defineParam({
+  id:'materialize.xrayGlow',label:'Materialize: X-ray hologram brightness',group:'Vehicle looks',scope:'client',
+  default:1,min:.25,max:2.5,step:.05,
+})
+
+/** 3D lattice grid intensity for the Prismatic White-Ice Grid materialization X-ray hologram. */
+export const materializeXrayGrid=defineParam({
+  id:'materialize.xrayGrid',label:'Materialize: X-ray lattice grid intensity',group:'Vehicle looks',scope:'client',
+  default:1,min:0,max:2,step:.05,
+})
+
 /**
  * Pass 1 progress (0 to 1) for sweeping the X-ray hologram into existence (#538).
  * Returns 1 immediately when `scanInShare <= 0` (single-pass mode).

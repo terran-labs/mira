@@ -13,8 +13,9 @@
  *    on release a bright ring that runs outward, the shock of the let-go.
  *  - Beam. A tall soft column of light, faint while gathering and flashing on release, so the
  *    arrival reads from far away.
- *  - Silhouette. The vehicle's own meshes, drawn again in light: a glowing solid that resolves
- *    into the real vehicle from the bottom up during the hold, edged by a bright scan line.
+ *  - Silhouette. The vehicle's own meshes, drawn again as a Prismatic White-Ice Grid hologram:
+ *    a translucent ice-blue core with a drifting 3D world-space lattice and bright Fresnel edge
+ *    that resolves into the real vehicle from the bottom up during the hold, edged by crisp scan lines.
  *  - The player's colours throughout: body colour in the cloud's depth, accent at its glow.
  *
  * Normal blending with HDR colour rather than additive: additive light washes out to nothing
@@ -25,12 +26,12 @@
  */
 import * as T from 'three/webgpu'
 import type {Terrain} from '../../world/Terrain'
-import {Fn,If,abs,clamp,dot,exp,float,mix,normalView,positionLocal,positionViewDirection,positionWorld,renderGroup,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,abs,clamp,dot,exp,float,fract,mix,normalView,normalViewGeometry,positionLocal,positionViewDirection,positionWorld,renderGroup,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import {hotExposureNode} from '../skins/hotExposure'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
-import { materializeBeamDown, materializeScanIn, materializeXray, solidifyProgress, xrayScanInProgress } from './materializeParams'
+import { materializeBeamDown, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
@@ -76,6 +77,8 @@ const sharedDaylight: N = uniform(1).setGroup(renderGroup).onRenderUpdate(frame 
  * does not read against a bright sky; at night it glows.
  */
 const daylight = (): N => sharedDaylight
+const sharedXrayGlow: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Number(materializeXrayGlow.value))
+const sharedXrayGrid: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Number(materializeXrayGrid.value))
 
 /** Smoothstep easing, 0 to 1. */
 const ease = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t) }
@@ -373,8 +376,9 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 }
 
 function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false})
+  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide})
   m.fog = false
+  m.lights = false
   const y = positionWorld.y
   // Above the scan line the vehicle is still light; below, it has resolved. Reduced motion
   // cross-fades the whole body instead of sweeping it.
@@ -384,27 +388,28 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     u.motion.sub(.25).mul(1 / .75).clamp(0, 1),
     relBase,
     lineScale,
-    u.strength.mul(hotExposureNode()),
+    u.strength.mul(hotExposureNode()).mul(sharedXrayGlow),
   ).toVarying('vArrGhost')
   const ghostOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const rel = vGhost.y.toVar()
     If(u.strength.greaterThan(0.001).and(rel.greaterThan(0.001).or(vGhost.z.greaterThan(0.001))), () => {
+      const resolveMask = float(0).toVar()
       const unresolved = float(0).toVar()
-      const rim = float(0).toVar()
+      const edge = float(0).toVar()
       const xrayMask = float(1).toVar()
       const xrayLine = float(0).toVar()
       const xrayDir = u.xrayFront.y.toVar()
       If(vGhost.x.greaterThan(0.001).and(abs(xrayDir).greaterThan(0.5)), () => {
         // Pass 1 vertical X-ray beam-down (dir > 0: visible above xrayFront.x) or rise (dir < 0: visible below).
         const behind = y.sub(u.xrayFront.x).mul(xrayDir).toVar()
-        const m = float(0).toVar()
+        const mk = float(0).toVar()
         If(behind.greaterThan(-0.07), () => {
-          If(behind.lessThan(0.07), () => { m.assign(hermite(behind, -0.07, 1 / 0.14)) }).Else(() => { m.assign(1) })
+          If(behind.lessThan(0.07), () => { mk.assign(hermite(behind, -0.07, 1 / 0.14)) }).Else(() => { mk.assign(1) })
         })
-        xrayMask.assign(m)
+        xrayMask.assign(mk)
         If(vGhost.z.greaterThan(0.001), () => {
-          const dyX = behind.mul(1 / 0.075).toVar()
+          const dyX = behind.mul(1 / 0.085).toVar()
           If(dyX.abs().lessThan(4.0), () => {
             xrayLine.assign(exp(dyX.mul(dyX).negate()).mul(vGhost.z))
           })
@@ -419,9 +424,11 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
             If(y.lessThan(u.front.add(.06)), () => { sweep.assign(hermite(y, sLo, 1 / .12)) }).Else(() => { sweep.assign(1) })
           })
         })
-        unresolved.assign(mix(still, sweep, vGhost.x).mul(rel).mul(xrayMask))
-        const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))).toVar()
-        rim.assign(rBase.mul(rBase).mul(rel.mul(rel)).mul(xrayMask))
+        resolveMask.assign(mix(still, sweep, vGhost.x))
+        unresolved.assign(resolveMask.mul(rel).mul(xrayMask))
+        // Use normalViewGeometry with abs(dot(...)) so DoubleSide back and front passes compile one shared shader.
+        const rBase = float(1).sub(abs(dot(normalViewGeometry, positionViewDirection))).clamp(0.0001, 1).toVar()
+        edge.assign(rBase.pow(1.55).mul(xrayMask))
       })
       // Guard Pass 2 weld scan-line Gaussian exp() to +/-0.22 m around u.front (~95% of silhouette skips exp()).
       const line = float(0).toVar()
@@ -431,10 +438,29 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
           line.assign(exp(dy.mul(dy).negate()).mul(vGhost.z).mul(xrayMask))
         })
       })
-      const scanRingCol = mix(u.accent, vec3(0.75, 0.94, 1), 0.45).mul(xrayLine.mul(2.0))
-      const weldCol = mix(u.accent, vec3(1, 1, 1), 0.78).mul(line.mul(2.6))
-      out.xyz.assign(u.accent.mul(unresolved.mul(.85).add(rim.mul(.95))).add(scanRingCol).add(weldCol).mul(vGhost.w))
-      out.w.assign(clamp(unresolved.mul(.88).add(line).add(xrayLine.mul(.95)).add(rim.mul(.5)), 0, 1).mul(clamp(u.strength, 0, 1)))
+      const bodyCol = vec3(0, 0, 0).toVar()
+      const gridAlpha = float(0).toVar()
+      If(unresolved.greaterThan(0.001), () => {
+        const gx = fract(positionWorld.x.mul(3.8)).sub(0.5).abs()
+        const gy = fract(y.mul(5.2).sub(time.mul(u.motion).mul(0.45))).sub(0.5).abs()
+        const gz = fract(positionWorld.z.mul(3.8)).sub(0.5).abs()
+        const gridMask = clamp(
+          float(1).sub(gx.mul(16)).max(0)
+            .add(float(1).sub(gy.mul(14)).max(0))
+            .add(float(1).sub(gz.mul(16)).max(0)),
+          0,
+          1,
+        ).mul(sharedXrayGrid).toVar()
+        const iceFill = vec3(0.24, 0.72, 1.0).mul(1.7).mul(unresolved)
+        const latticeGlow = vec3(0.92, 0.99, 1.0).mul(3.1).mul(gridMask).mul(unresolved)
+        bodyCol.assign(iceFill.add(latticeGlow))
+        gridAlpha.assign(gridMask.clamp(0, 1.5).mul(0.42).mul(unresolved))
+      })
+      const rimFactor = mix(rel.mul(rel).mul(0.35), rel, resolveMask).toVar()
+      const rimCol = vec3(0.78, 0.97, 1.0).mul(3.4).mul(edge).mul(rimFactor)
+      const scanBright = vec3(0.88, 0.99, 1.0).mul(xrayLine.mul(4.2).add(line.mul(4.0)))
+      out.xyz.assign(bodyCol.add(rimCol).add(scanBright).mul(vGhost.w))
+      out.w.assign(clamp(unresolved.mul(0.20).add(gridAlpha).add(edge.mul(0.88).mul(rimFactor)).add(xrayLine).add(line), 0, 1).mul(clamp(u.strength, 0, 1)))
     })
     return out
   })().toVar()
