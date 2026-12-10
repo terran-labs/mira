@@ -1041,6 +1041,27 @@ function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMet
   surfaceMetaCache.set(list, meta)
   return meta
 }
+let sharedZeroSurfaceIds = new Float32Array(4096)
+/** Attach a shared zero `surfaceId` attribute so single-surface showroom meshes draw with slot 0 of the merged palette. */
+function ensureZeroSurfaceId(geometry: T.BufferGeometry): void {
+  if (geometry.hasAttribute('surfaceId')) return
+  const pos = geometry.getAttribute('position')
+  if (!pos || pos.count <= 0) return
+  if (pos.count > sharedZeroSurfaceIds.length) sharedZeroSurfaceIds = new Float32Array(pos.count)
+  geometry.setAttribute('surfaceId', new T.BufferAttribute(sharedZeroSurfaceIds.subarray(0, pos.count), 1))
+}
+
+function canUseSinglePalette(
+  source: Standard, role: SurfaceRole, mesh: T.Mesh, own: N | null, accent: T.Color | null, instanced: boolean,
+): boolean {
+  if (instanced || mesh instanceof T.InstancedMesh) return false
+  if (own && !standardEmission.has(own)) return false
+  if (source.transparent || source.flatShading) return false
+  if (role === 'canopy' || role === 'glass' || role === 'glow' || role === 'tyre' || role === 'track') return false
+  if (role === 'paint' && source.userData.accentMask === true && accent) return false
+  return Boolean(mesh.geometry?.getAttribute('position'))
+}
+
 function canUseMergedPalette(sources: readonly Standard[], roles: readonly SurfaceRole[], accent: T.Color | null): boolean {
   if (sources.length > MERGED_PALETTE_SLOTS) return false
   for (let i = 0; i < sources.length; i++) {
@@ -1112,8 +1133,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   let roughness: N
   if (merged && canUseMergedPalette(sources, roles, accent)) {
-    // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh shares one shader
-    // and one WebGPU pipeline per (tier, physical, hasScale) instead of one per surface layout.
+    // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh (and eligible single-surface
+    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasScale).
+    material.userData.mergedPalette = true
     const MATS = MERGED_PALETTE_SLOTS / 4
     const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
     const emMats = Array.from({ length: MATS }, () => new T.Matrix4())
@@ -1840,14 +1862,15 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     let set = tiers[tier]
     if (set) for (const e of entries) e.mesh.material = set.get(e.mesh)!
     else {
-      // Keyed by source, and apart for meshes that scroll a track per instance (see `scrolls`).
-      const cache = new Map<T.Material, T.Material>(), instancedCache = new Map<T.Material, T.Material>()
+      // Keyed by source, and apart for meshes that scroll a track per instance (see `scrolls`)
+      // or single-surface opaque meshes pooled into the merged 16-slot showroom palette.
+      const cache = new Map<T.Material, T.Material>(), instancedCache = new Map<T.Material, T.Material>(), paletteCache = new Map<T.Material, T.Material>()
       // A set holds each shared material once, however many of its meshes wear it (see drop).
       const taken = new Set<T.Material>()
       const sky = tier > 0 ? sceneOf()?.environment ?? null : null
       try {
       for (const e of entries) {
-        const instanced = scrolls(e.mesh, e.source), shared = instanced ? instancedCache : cache
+        const instanced = scrolls(e.mesh, e.source)
         const own = authored.get(e.source) ?? null
         const tagged = statorEmissions.get(e.source)
         const stator = tagged?.authored === own ? tagged : undefined
@@ -1857,19 +1880,23 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         // across both merged bodies (<= PALETTE_SLOTS) and unmerged plain parts so they share one
         // NodeBuilder build across the entire fleet.
         const packedSource = mergedSurfaces.get(e.source)
+        const singlePalette = !packedSource && tier > 0 && !stator && canUseSinglePalette(e.source, roleOf(e.source, e.mesh.name), e.mesh, own, accent, instanced)
+        if (singlePalette) ensureZeroSurfaceId(e.mesh.geometry)
+        const shared = instanced ? instancedCache : singlePalette ? paletteCache : cache
         const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
         const poolPlain = stator || (sharePlainPacked && !delegatedToSharedPalette && Boolean(packedSource) && standardEmission.has(own))
         let variant = tier === 0 && !poolPlain ? e.source : shared.get(e.source)
         if (!variant) {
           const packed = mergedSurfaces.get(e.source), sources = packed ?? [e.source]
+          const useMerged = Boolean(packed) || singlePalette
           const program = tier === 0 ? 0 : programTier(tier as 1 | 2 | 3)
-          const key = signature(sources, Boolean(packed), program, e.mesh.name, own, accent, instanced, decorate, heated, stator)
+          const key = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator)
           const found = key === null ? undefined : pool.get(key)
           if (found) { variant = found.material; if (!taken.has(variant)) { taken.add(variant); found.users++; showroomShare.users++; showroomShare.reused++ } }
           else {
             variant = tier === 0
               ? plainPacked(e.source, sources, stator)
-              : build(sources, Boolean(packed), program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator)
+              : build(sources, useMerged, program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator)
             // Split at the waterline per pixel (issue 507): before it is first drawn or warmed.
             if (splitParts.has(e.mesh)) weighWaterHalf(variant)
             // Only initialize new showroom materials. Parked users must preserve a live sky binding.
@@ -1885,7 +1912,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       if (owner) for (const { mesh, source } of entries) {
         const surfaces = mergedSurfaces.get(source) ?? [source]
         const drawn = mesh.material as T.Material
-        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true, mesh)
+        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true || drawn.userData.mergedPalette === true, mesh)
       }
       // Last, over the decorated and wet graphs: each new showroom material, once (leanInNormalsPrePass).
       if (tier > 0) for (const { mesh } of entries) leanInNormalsPrePass(mesh.material as T.Material)
