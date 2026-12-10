@@ -177,3 +177,76 @@ export function shoulderCatch(c: ShoulderContact, tune: ShoulderTune = DEFAULT_S
   out.drive = Math.min(Math.abs(t) * motor.pull * c.share * c.g, Math.max(0, c.grip) * out.normal)
   return out
 }
+
+export interface RollAssistTune {
+  /** Angular acceleration toward upright at full charge, rad/s^2 (0 off). */
+  strength: number
+  /** Seconds of revving and digging in to reach full charge. */
+  chargeTime: number
+  /** Seconds a charge takes to drain once the driver lets go. */
+  drainTime: number
+  /** The rocking: how many pushes a second, and how deep each dips (0 steady, 1 to nothing between pushes). */
+  pulseHz: number
+  pulseDepth: number
+  /** The assist fades out as the body's up axis rises from `fadeFrom` to `fadeTo`, leaving gravity and the wheels to finish. */
+  fadeFrom: number
+  fadeTo: number
+  /** The roll speed toward upright past which it stops pushing, rad/s: it climbs, it does not throw the truck over. */
+  maxRate: number
+}
+export const DEFAULT_ROLL_ASSIST: Readonly<RollAssistTune> = {
+  strength: 0, chargeTime: 1.2, drainTime: 0.5, pulseHz: 1.6, pulseDepth: 0.45, fadeFrom: 0.55, fadeTo: 0.85, maxRate: 1.5,
+}
+
+export interface RollAssistState {
+  /** 0 to 1: how far the driver has revved and dug in. */
+  charge: number
+  /** Seconds since the charge started building, for the rocking. */
+  t: number
+}
+
+export interface RollAssistInput {
+  /** True while a tyre's shoulder is biting the ground this step (shoulderCatch). */
+  biting: boolean
+  /** True while the body is still well off its wheels and on dry ground (the caller's gates). */
+  engaged: boolean
+  /** How hard the driver steers into the side the truck lies on (0 to 1) and how hard they rev (0 to 1). */
+  into: number
+  throttle: number
+  /** The body's up axis's world height: 1 upright, 0 on its side. */
+  upY: number
+  /** How fast the body is already rolling toward upright, rad/s. */
+  rate: number
+}
+
+/**
+ * The roll assist the owner chose (9 December 2026) to lay over the shoulder catch: tyres alone cannot roll
+ * a truck lying on flat ground back onto its wheels (every contact is on the floor side of the edge it must
+ * tip over), so steering into the ground and revving while a shoulder bites builds a charge over
+ * `chargeTime`, and the charge turns the body toward upright in pulses, a rocking that grows until the truck
+ * goes over its wheels. Off the moment the driver lets go (the charge drains), and fading out as it comes up.
+ * Returns the angular acceleration toward upright, rad/s^2, never negative. Updates `state`.
+ */
+export function rollAssist(state: RollAssistState, input: RollAssistInput, dt: number, tune: RollAssistTune = DEFAULT_ROLL_ASSIST): number {
+  if (!(dt > 0)) return 0
+  const into = Math.max(0, Math.min(1, Number.isFinite(input.into) ? input.into : 0))
+  const rev = Math.max(0, Math.min(1, Math.abs(Number.isFinite(input.throttle) ? input.throttle : 0)))
+  const upY = Number.isFinite(input.upY) ? input.upY : 1
+  const asking = input.engaged && into > 0 && rev > 0
+  if (asking && (input.biting || state.charge > 0)) {
+    // Digging in charges it; once it is rocking, the push carries on while the driver keeps asking.
+    if (input.biting) state.charge = Math.min(1, state.charge + dt / Math.max(1e-3, tune.chargeTime) * into * rev)
+    state.t += dt
+  } else {
+    state.charge = Math.max(0, state.charge - dt / Math.max(1e-3, tune.drainTime))
+    if (state.charge === 0) state.t = 0
+  }
+  if (!(tune.strength > 0) || state.charge <= 0 || !asking) return 0
+  const c = state.charge * state.charge * (3 - 2 * state.charge)
+  const pulse = 1 - tune.pulseDepth * (0.5 - 0.5 * Math.cos(2 * Math.PI * tune.pulseHz * state.t))
+  const u = Math.max(0, Math.min(1, (upY - tune.fadeFrom) / Math.max(1e-3, tune.fadeTo - tune.fadeFrom)))
+  const fade = 1 - u * u * (3 - 2 * u)
+  const rate = Number.isFinite(input.rate) ? input.rate : 0
+  const room = Math.max(0, 1 - rate / Math.max(1e-3, tune.maxRate))
+  return tune.strength * c * pulse * fade * into * rev * room
+}

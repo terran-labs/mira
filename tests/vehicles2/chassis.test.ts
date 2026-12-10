@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_SUSPENSION, effectiveBumpY, equivalentDistance, fenderHubCap, nearestContact, springRates, suspensionLoad, tyreProbe,
 } from '../../src/vehicles/chassis/WheelSuspension'
-import { DEFAULT_SHOULDER, airborneGyro, brushForce, frictionCircle, motorForce, shoulderCatch, torqueSplit } from '../../src/vehicles/chassis/BrushDrivetrain'
+import { DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airborneGyro, rollAssist, brushForce, frictionCircle, motorForce, shoulderCatch, torqueSplit } from '../../src/vehicles/chassis/BrushDrivetrain'
 import { LEGACY_TURN_SHARE, gripAuthorityAt, steerRig, wheelYaw, type SteerLimits } from '../../src/vehicles/chassis/SteeringRig'
 import { DEFAULT_THRUSTERS, ThrusterPack } from '../../src/vehicles/chassis/ThrusterPack'
 import { finStability, finYawDecay, reliefArm } from '../../src/vehicles/chassis/ChassisStability'
@@ -131,6 +131,33 @@ describe('the shoulder catch', () => {
     expect(at(0.05, 0, 0).drive).toBe(0)
     expect(at(0.05, 0, 1, 0).drive).toBe(0)
     expect(Object.values(at(NaN, NaN, NaN)).every(Number.isFinite)).toBe(true)
+  })
+})
+
+describe('the roll assist', () => {
+  const tune = { ...DEFAULT_ROLL_ASSIST, strength: 18 }
+  const input = (over: Partial<Parameters<typeof rollAssist>[1]> = {}) => ({ biting: true, engaged: true, into: 1, throttle: 1, upY: 0, rate: 0, ...over })
+  it('builds over its charge time while the driver steers in and revs with a shoulder biting, and gives nothing otherwise', () => {
+    // Bugs caught: an assist that snaps the truck up at once, acts with no input, or keeps pushing after the driver lets go.
+    const state = { charge: 0, t: 0 }
+    expect(rollAssist(state, input(), 1 / 60, tune)).toBeLessThan(tune.strength * 0.05)
+    for (let k = 0; k < 60 * tune.chargeTime; k++) rollAssist(state, input(), 1 / 60, tune)
+    expect(state.charge).toBeCloseTo(1, 6)
+    expect(rollAssist(state, input(), 1 / 60, tune)).toBeGreaterThan(0)
+    for (const off of [{ into: 0 }, { throttle: 0 }, { engaged: false }]) expect(rollAssist({ charge: 1, t: 0 }, input(off), 1 / 60, tune)).toBe(0)
+    expect(rollAssist({ charge: 0, t: 0 }, input({ biting: false }), 1 / 60, tune)).toBe(0)
+    // Let go: it drains.
+    for (let k = 0; k < 60; k++) rollAssist(state, input({ throttle: 0 }), 1 / 60, tune)
+    expect(state.charge).toBe(0)
+  })
+  it('stops pushing at its roll speed and as the truck comes upright, and is never negative or non-finite', () => {
+    expect(rollAssist({ charge: 1, t: 0 }, input({ rate: tune.maxRate }), 1 / 60, tune)).toBe(0)
+    expect(rollAssist({ charge: 1, t: 0 }, input({ upY: tune.fadeTo }), 1 / 60, tune)).toBe(0)
+    for (const bad of [NaN, Infinity, -5]) {
+      const a = rollAssist({ charge: 1, t: 0 }, input({ upY: bad, rate: bad, throttle: bad, into: bad }), 1 / 60, tune)
+      expect(Number.isFinite(a) && a >= 0).toBe(true)
+    }
+    expect(rollAssist({ charge: 1, t: 0 }, input(), 1 / 60, { ...tune, strength: 0 })).toBe(0)
   })
 })
 

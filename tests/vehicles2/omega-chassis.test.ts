@@ -210,6 +210,42 @@ describe('the Omega on its side', () => {
     v.dispose()
   })
 
+  it.each(ROAD.flatMap(([name, config]) => [[name, config, 1], [name, config, -1]] as const))('%s on either side (%s, %i) with the beta roll assist: steered into the dirt and revved, it rocks back onto its wheels', (_name, config, side) => {
+    // The owner's choice (9 December 2026): steering into the ground and revving rights the truck, earned over a second or two.
+    betaOmega()
+    const t = truck(config, { y: 1.5 })
+    ;(t.v as unknown as { uprightRescue: () => boolean }).uprightRescue = () => false
+    t.v.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * Math.PI / 2), true)
+    t.h.step(t.v, 150)
+    expect(t.up()).toBeLessThan(0.2)
+    // Lying on its left side (side 1), steering into the ground is steering left.
+    Object.assign(t.input.state, { y: 1, x: -side })
+    let upright = -1
+    for (let k = 0; k < 240; k++) { t.h.step(t.v, 1); if (upright < 0 && t.up() > 0.85) upright = k }
+    // Not a snap: it takes digging in first. And it stays on its wheels once there.
+    expect(upright).toBeGreaterThan(30)
+    expect(upright).toBeGreaterThan(-1)
+    t.h.step(t.v, 60)
+    expect(t.up()).toBeGreaterThan(0.85)
+    t.v.dispose()
+  })
+
+  it('with the beta roll assist and no input it lies still; underwater the assist does nothing', () => {
+    betaOmega()
+    const still = onSide(0), a = pose(still.v)
+    still.h.step(still.v, 180)
+    expect(Math.hypot(pose(still.v).x - a.x, pose(still.v).z - a.z)).toBeLessThan(0.05)
+    expect(still.up()).toBeLessThan(0.2)
+    still.v.dispose()
+    const flooded = { liquidHeightAt: () => 3, liquidKindAt: () => 'water' as const }
+    const wet = onSide(0, h => Object.assign(h.terrain, flooded))
+    Object.assign(wet.input.state, { y: 1, x: -1 })
+    let charge = 0
+    for (let k = 0; k < 180; k++) { wet.h.step(wet.v, 1); charge = Math.max(charge, wet.v.rollCharge) }
+    expect(charge).toBe(0)
+    wet.v.dispose()
+  })
+
   it('in water the shoulders leave the truck to the water', () => {
     // Bug caught: a contact force acting on a truck the liquid should be moving (AGENTS.md: nothing but the liquid's physics).
     const flooded = { liquidHeightAt: () => 3, liquidKindAt: () => 'water' as const }

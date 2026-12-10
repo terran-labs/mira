@@ -66,3 +66,11 @@ export const omegaAirSteerReach = omega('airSteerReach', 'Airborne full steering
 export const omegaGravityPreload = omega('gravityPreload', 'Suspension follows gravity', 0, 0, 1, 0.05, 1)
 /** Seconds ahead the truck looks along its path for water or lava, to roll the windows up and close the roof in time (0 off). */
 export const omegaSealLookahead = omega('sealLookahead', 'Close windows before water, seconds ahead', 0, 0, 4, 0.1, 1.8)
+/**
+ * On its side, steering into the ground and revving while a tyre's shoulder bites rocks the truck back onto its
+ * wheels (chassis rollAssist): the push toward upright at full charge, rad/s^2 (0 off). The owner's choice,
+ * 9 December 2026: tyre contact alone cannot right a truck lying on flat ground.
+ */
+export const omegaRollAssist = omega('rollAssist', 'Side roll assist, rad/s^2', 0, 0, 30, 0.5, 18)
+/** Seconds of revving and digging in on its side before the roll assist is at full strength. */
+export const omegaRollAssistCharge = omega('rollAssistCharge', 'Side roll assist build-up, seconds', 1.2, 0.2, 4, 0.1)

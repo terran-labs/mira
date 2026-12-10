@@ -47,12 +47,12 @@ import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
   omegaHandbrakeStop, omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSteerFollow, omegaSuspensionLift,
   omegaTireScale, omegaTurnShare, omegaSteerFloor, omegaRearSteerFade, omegaFinCoeff, omegaAirGyro, omegaAirSteerReach,
-  omegaGravityPreload, omegaSealLookahead,
+  omegaGravityPreload, omegaSealLookahead, omegaRollAssist, omegaRollAssistCharge,
 } from '../../../shared/omegaParams'
 import { DEFAULT_SUSPENSION, droopLoad, springRates, suspensionLoad, tyreProbe, effectiveBumpY, type SpringRates, type TyreSample } from '../chassis/WheelSuspension'
 import {
-  DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_SHOULDER, airborneGyro, brushForce, frictionCircle, motorForce, shoulderCatch,
-  type AirGyroInput, type AirGyroOut, type ShoulderContact, type ShoulderOut,
+  DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airborneGyro, brushForce, frictionCircle, motorForce, rollAssist, shoulderCatch,
+  type AirGyroInput, type AirGyroOut, type RollAssistInput, type RollAssistState, type RollAssistTune, type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
 import { steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
 import { finStability, reliefArm, type FinOut, type FinState, type FinTune } from '../chassis/ChassisStability'
@@ -147,6 +147,10 @@ const RATES: SpringRates = { spring: 0, damper: 0 }
 const ARM = { x: 0, y: 0, z: 0 }
 const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0 }
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
+const ROLL_IN: RollAssistInput = { biting: false, engaged: false, into: 0, throttle: 0, upY: 1, rate: 0 }
+const ROLL_TUNE: RollAssistTune = { ...DEFAULT_ROLL_ASSIST }
+/** On a side, not its roof: the body's right axis this far from level. */
+const ROLL_SIDE = 0.3
 const SHOULDER_IN: ShoulderContact = { depth: 0, vN: 0, throttle: 0, share: 0, g: 9.81, grip: 1 }
 const SHOULDER_OUT: ShoulderOut = { normal: 0, drive: 0 }
 const LINK: LinkWheel = { x: 0, y: 0, z: 0, restY: 0 }
@@ -229,6 +233,9 @@ export class Omega extends Vehicle {
   /** The shoulders' drive this step, force units: how hard the tyres bite while the truck is on its side. */
   shoulderBite = 0
   private shoulderEase = 0
+  /** The roll assist's charge, 0 to 1 (chassis rollAssist), for the engine note and tests. */
+  rollCharge = 0
+  private readonly rollState: RollAssistState = { charge: 0, t: 0 }
   /** True while the truck is about to go under and is closing up ahead of it (omega.sealLookahead). */
   sealAhead = false
   private steerInput = 0
@@ -874,6 +881,30 @@ export class Omega extends Vehicle {
         this.shoulderBite += bite.drive
       }
     }
+    // The roll assist over it (chassis rollAssist; the owner's choice, 9 December 2026): steering into the side the
+    // truck lies on and revving while a shoulder bites builds a charge, and the charge rocks the body toward upright
+    // until it goes over its wheels. Off on letting go, off in water or lava, fading out as the truck comes up.
+    const sideDown = Math.abs(r10) > ROLL_SIDE ? Math.sign(r10) : 0
+    ROLL_IN.biting = this.shoulderBite > 0
+    ROLL_IN.engaged = human && !inLiquid && !pods && sideDown !== 0 && r11 < ROLL_TUNE.fadeTo
+    ROLL_IN.into = Math.max(0, Math.min(1, -this.steerInput * sideDown))
+    ROLL_IN.throttle = Math.abs(rawThrottle) > DEADZONE ? rawThrottle : 0
+    ROLL_IN.upY = r11
+    {
+      const axX = -r21, axZ = r01, axLen = Math.hypot(axX, axZ)
+      ROLL_IN.rate = axLen > 1e-4 ? (avx * axX + avz * axZ) / axLen : 0
+    }
+    ROLL_TUNE.strength = omegaRollAssist.value; ROLL_TUNE.chargeTime = omegaRollAssistCharge.value
+    const rollAccel = rollAssist(this.rollState, ROLL_IN, dt, ROLL_TUNE)
+    if (rollAccel > 0) {
+      // About the axis that turns the body's up toward the world's: (up x Y), normalised.
+      const axX = -r21, axZ = r01, axLen = Math.hypot(axX, axZ)
+      if (axLen > 1e-4) {
+        const k = rollAccel * this.inertia.z / axLen
+        tx += axX * k; tz += axZ * k
+      }
+    }
+    this.rollCharge = this.rollState.charge
     // High-speed drift stability (issue 473, chassis finStability): tail-fin restoring force and a
     // yaw-rate damper, eased while the handbrake is held so slides initiate crisply and settle
     // straight back down when released. The fin's strength is on the registry (omega.finCoeff).
@@ -894,7 +925,8 @@ export class Omega extends Vehicle {
     }
     // In the air the wheels' motors turn the body the other way (#513, chassis airborneGyro):
     // throttle lifts the nose, the brake drops it, steering spinning fronts rolls it a little.
-    if (grounded === 0 && omegaAirGyro.value > 0) {
+    // Not while lying in the dirt working its way upright (the shoulders and the roll assist have it): that is not flight.
+    if (grounded === 0 && omegaAirGyro.value > 0 && this.shoulderEase === 0 && this.rollState.charge === 0) {
       GYRO_IN.throttle = rawThrottle !== 0 ? rawThrottle : throttle
       GYRO_IN.brakes = brakes
       GYRO_IN.steerRate = (this.steer[0] - this.lastSteer[0]) / dt
@@ -950,6 +982,7 @@ export class Omega extends Vehicle {
     this.followPast = 0
     this.airReach = 0
     this.sealAhead = false
+    this.rollState.charge = 0; this.rollState.t = 0; this.rollCharge = 0
     this.windS.fill(0); this.windF.fill(0)
     this.steerInput = this.crabInput = this.throttle = 0
     this.tyre = this.build.tyre * omegaTireScale.value
