@@ -173,6 +173,32 @@ timeline early; `choreo.active` and `choreo.time` report on it.
 Every place in a timeline, landmarks included, is resolved when `play` is called: a world
 without the named road or summit fails there, and the timeline already playing carries on.
 
+## Jet height (`clearance`, `floor`, `fixedAltitude`)
+
+Left alone, the jet pilot keeps at least 14 m over the highest ground it scans ahead and to
+either side, so near a volcano a formation is lifted into the cloud deck and over badlands it
+cannot fly low at all. A `waypoints` or `formation` cue can set the height itself. Only jets
+read it, only while that cue runs: when the cue ends the pilot's own margin returns, and no
+bot in ordinary play ever has one.
+
+| Field | With | What the jet does |
+|---|---|---|
+| `clearance` | `waypoints`, `formation` | flies this many metres over the surface, ground or water, instead of the pilot's 14 m or more. At least 2. |
+| `floor` | `clearance` | `"ahead"` (the default): measured from the highest ground the pilot scans ahead and to either side. `"below"`: from the surface directly beneath only, with no scan ahead, no climb over a crest and no turn round a ridge, so a jet can skim a ridge line or a coast. |
+| `fixedAltitude` | `waypoints` | holds this world height in metres where a point gives none, with only the surface beneath as a floor (3 m over it). |
+
+```json
+{ "t": 0, "bot": 0, "do": "waypoints", "speed": 45, "points": [[100, -300], [100, 300]], "fixedAltitude": 60 }
+{ "t": 0, "bot": [1, 2], "do": "formation", "leader": 0, "shape": "vee", "clearance": 6, "floor": "below" }
+```
+
+A formation follows its leader's height, so `fixedAltitude` goes on the leader's `waypoints`, and
+the followers take a `clearance` low enough to stay with it. A `waypoints` route flown at set
+heights (`fixedAltitude`, or points with their own height under a `clearance`) is walked every 8 m
+before anything moves, and refused, naming the cue and the place, where it would pass less than
+2 m over the ground or water. A route flown relative to the surface needs no check. With
+`floor: "below"` nothing looks ahead: a cliff in the jet's path is the scene's to avoid.
+
 ## Known limits
 
 - On a round world, `follow` and `orbit` offsets are not bent round the planet's curve; only the
