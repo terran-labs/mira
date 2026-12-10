@@ -1336,7 +1336,7 @@ export class ProceduralTerrain implements Terrain {
     // Forest out to the level's draw distance: 700 m on the weakest phones.
     this.trees.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.monument.setDrawDistance(Math.min(1800, quality.drawDistance))
-    this.spaceBases.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.spaceBases.setRenderQuality(quality)
     this.spawnPad.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.benthic.setDrawDistance(quality.drawDistance)
     this.seabed.setDrawDistance(quality.drawDistance)

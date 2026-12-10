@@ -25,6 +25,7 @@ import {
   type SpaceBasePlan,
   archRng,
   buildArcRampPoints,
+  buildLandingArcRampPoints,
   buildStraightRampPoints,
   range,
   rangeInt,
@@ -219,20 +220,21 @@ function buildCelestialOnionCitadel(seed: number, palette: ArchPalette): SpaceBa
   const upperY = range(next, 8.2, 9.4)
   const rampStartA = baseYaw + chirality * 0.62
   const rampEndA = rampStartA + chirality * Math.PI * 0.68
-  const deckA = rampEndA + chirality * 0.16
+  const deckA = rampEndA + chirality * 0.26
   const deckDist = plazaR + 9.5
+  const citadelRampPts = buildArcRampPoints({
+    cx: 0, cz: 0,
+    rStart: plazaR + 14.0,
+    rEnd: deckDist,
+    yStart: 0.2,
+    yEnd: upperY,
+    aStart: rampStartA,
+    aEnd: rampEndA,
+    steps: 18,
+  })
   primitives.push({
     kind: 'ramp',
-    points: buildArcRampPoints({
-      cx: 0, cz: 0,
-      rStart: plazaR + 13.5,
-      rEnd: deckDist,
-      yStart: 0.2,
-      yEnd: upperY,
-      aStart: rampStartA,
-      aEnd: rampEndA,
-      steps: 18,
-    }),
+    points: citadelRampPts,
     halfWidth: 4.8,
     thickness: 1.0,
     curbHeight: 0.4,
@@ -242,14 +244,16 @@ function buildCelestialOnionCitadel(seed: number, palette: ArchPalette): SpaceBa
   })
   const tx = Math.cos(deckA) * deckDist
   const tz = Math.sin(deckA) * deckDist
+  const rampTip = citadelRampPts[citadelRampPts.length - 1]
+  const citadelEntryAngle = Math.atan2(rampTip[2] - tz, rampTip[0] - tx)
   primitives.push({
     kind: 'deck',
     x: tx, y: upperY, z: tz,
     radius: 11.5, sides: 12, thickness: 1.1, columns: 5, glowRim: true,
     guardRails: true,
     railOpenings: [
-      { angle: rampEndA + Math.PI, halfArc: 0.55 },
-      { angle: deckA, halfArc: 0.42 },
+      { angle: citadelEntryAngle, halfArc: 0.62 },
+      { angle: deckA, halfArc: 0.48 },
     ],
   })
   // Companion pearlescent ribbed onion cupola crowning the elevated lookout balcony
@@ -458,24 +462,25 @@ function buildOasisColonnadeBridge(seed: number, palette: ArchPalette): SpaceBas
     })
   }
 
-  // Twin sweeping curved approach ramps climbing smoothly from desert ground onto both elevated sanctuaries
+  // Twin sweeping curved approach ramps climbing smoothly outside each elevated sanctuary before landing flush
   for (const side of [-1, 1]) {
     const cx = side < 0 ? lx : rx
     const cz = side < 0 ? lz : rz
     const deckR = side < 0 ? deckLeftR : deckRightR
-    const startA = yaw + (side < 0 ? Math.PI * 1.18 : -Math.PI * 0.18)
-    const endA = yaw + (side < 0 ? Math.PI * 0.55 : -Math.PI * 0.45)
+    const endA = yaw + (side < 0 ? Math.PI * 0.52 : -Math.PI * 0.48)
+    const startA = endA + Math.PI * 0.88
     primitives.push({
       kind: 'ramp',
-      points: buildArcRampPoints({
+      points: buildLandingArcRampPoints({
         cx, cz,
         rStart: deckR + 15.0,
-        rEnd: deckR - 1.5,
+        rClear: deckR + 5.4,
+        rLand: deckR - 0.8,
         yStart: 0.2,
         yEnd: bridgeY,
         aStart: startA,
         aEnd: endA,
-        steps: 16,
+        steps: 18,
       }),
       halfWidth: 4.7,
       thickness: 0.95,
@@ -599,9 +604,9 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
     sides: 24, thickness: 1.1, columns: 8, glowRim: true,
     guardRails: true,
     railOpenings: [
-      { angle: bioA0, halfArc: 0.28 },
-      { angle: bioA1, halfArc: 0.28 },
-      { angle: rampEndA, halfArc: 0.28 },
+      { angle: bioA0, halfArc: 0.30 },
+      { angle: bioA1, halfArc: 0.30 },
+      { angle: rampEndA - chirality * 0.06, halfArc: 0.38 },
     ],
   })
 
@@ -678,19 +683,20 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
     })
   }
 
-  // Sweeping spiraling sandstone-and-gold ramp climbing up onto the elevated star-ring terrace
-  const rampStartA = rampEndA - chirality * Math.PI * 0.62
+  // Sweeping spiraling sandstone-and-gold ramp climbing outside the star-ring before landing flush at upperY (#552)
+  const rampStartA = rampEndA - chirality * Math.PI * 0.72
   primitives.push({
     kind: 'ramp',
-    points: buildArcRampPoints({
+    points: buildLandingArcRampPoints({
       cx: 0, cz: 0,
-      rStart: upperOuterR + 13.5,
-      rEnd: (upperOuterR + upperInnerR) * 0.5,
+      rStart: upperOuterR + 14.5,
+      rClear: upperOuterR + 5.5,
+      rLand: upperOuterR - 0.8,
       yStart: 0.18,
       yEnd: upperY,
       aStart: rampStartA,
       aEnd: rampEndA,
-      steps: 18,
+      steps: 20,
     }),
     halfWidth: 4.7,
     thickness: 0.95,
