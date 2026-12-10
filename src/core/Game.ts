@@ -197,6 +197,8 @@ const MAX_STEPS_PER_FRAME = 5
  * instant, so two runs of a scene agree on everything that reads the date. 9 December 2026, 00:00 UTC.
  */
 export const CAPTURE_EPOCH_MS = Date.UTC(2026, 11, 9)
+/** Simulated seconds, and three's shader time, at a capture's first frame (Game.beginCapture). */
+const CAPTURE_START_S = 3600
 /** World fixtures a capture leaves out of the picture by name: the spawn pads (MaterializationPad.ts). */
 const CAPTURE_MARKER_NAMES = ['materialization-pad'] as const
 const INV_FIXED_DT = 1 / FIXED_DT
@@ -715,6 +717,21 @@ export class Game {
     // A clean frame clock: no fraction of a physics step left over, no update or draw time owed.
     this.last = performance.now()
     this.accumulator = 0; this.updateDt = 0; this.renderDt = 0
+    // The counters the picture reads start where every run of a scene starts them, not where this
+    // page's entry happened to leave them: simulated time (cooldowns, the single-player sea),
+    // fixed steps and frames (every-nth-frame work), three's shader `time` and frame id (temporal
+    // passes alternate by it). Only ever forward, so a cooldown never waits on a time to come.
+    // CAPTURE_START_S keeps 32-bit shader time fine-grained (a quarter millisecond at an hour).
+    const startS = Math.max(CAPTURE_START_S, Math.ceil(this.time / CAPTURE_START_S) * CAPTURE_START_S)
+    this.time = startS
+    this.tick = Math.round(startS / FIXED_DT)
+    this.frames = Math.round(startS * 60)
+    const nodeFrame = (this.renderer as unknown as { _nodes?: { nodeFrame?: { time: number; lastTime?: number; frameId: number } } })._nodes?.nodeFrame
+    if (nodeFrame) {
+      nodeFrame.time = startS
+      nodeFrame.lastTime = performance.now()
+      nodeFrame.frameId = Math.max(nodeFrame.frameId + 1, Math.round(startS * 60))
+    }
   }
 
   /**
