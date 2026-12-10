@@ -28,6 +28,7 @@ import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, typ
 import type { CyberThrusterMode } from './Cyber'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
+import { trimTint } from '../skins/trimTint'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
   SHARED_TRACK_POD_GLB, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
@@ -743,13 +744,27 @@ export class CyberSkin implements BuggySkin {
     this.paint.color.copy(RAW_TONNEAU).lerp(this.lastBodyColor, t * 0.65)
   }
 
-  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
+  /**
+   * `trim` (issue 529): the black cladding (arch trims, bumpers, sills, belly) takes it whole; the
+   * cabin, a detailed cockpit, takes only a faint tint of its hue (trimTint.ts).
+   */
+  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
     this.lastBodyColor.set(body)
     this.hasBodyColor = true
     this.applyStainlessWrap()
     this.accent.color.set(accent)
     this.springMat.color.set(accent)
+    if (trim !== undefined) {
+      const c = this.trimColour.set(trim)
+      this.frame.color.copy(c)
+      for (const [m, base] of this.cabinBase) trimTint(m.color, base, c)
+    }
   }
+  private readonly trimColour = new T.Color()
+  /** The cabin's own colours, which the trim only tints. */
+  private readonly cabinBase = new Map<T.MeshStandardMaterial, T.Color>([
+    [this.trim, this.trim.color.clone()], [this.seat, this.seat.color.clone()], [this.trimLight, this.trimLight.color.clone()],
+  ])
 
   setLights(braking: boolean, headlights = false, night = 1): void {
     const drlParam = Math.max(0, headlightDrl.value)

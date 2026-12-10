@@ -7,6 +7,7 @@ import type { Terrain } from '../world/Terrain'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../core/physics'
 import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverBrakeTurnBank, hoverTurnBank } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
+import { hoverLowGravityDrive } from '../../shared/hoverSubParams'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle } from './Vehicle'
 import { GameHover } from './hover/GameHover'
@@ -162,6 +163,22 @@ export const HOVER_PRESETS = definePresets('Hovercraft', [
  */
 export function gravityScale(gravityY: number): number {
   return Math.max(.01, -gravityY) / 9.81
+}
+
+/**
+ * On a light world (issue 523: on the Moon the jet flies nicely and the hovercraft was comically
+ * slow, its duct scaled down with gravity to a sixth), how much of the drive keeps its Earth
+ * strength: the duct's thrust, its brakes, the air drag that sets the top speed against it, the
+ * coast drag and the sideways grip. 0 scales them all with gravity, as the first craft did; 1
+ * keeps them as on Earth. Only the gravity-scaled share pushes at the duct, so the craft pitches
+ * as it always has; the rest acts at the centre of mass (no somersault: see gravityScale).
+ */
+export { hoverLowGravityDrive }
+
+/** The drive's scale on a world whose gravity is `scale` times Earth's: between `scale` and 1 by hover.lowGravityDrive; heavier worlds keep `scale`. */
+export function hoverDriveScale(scale: number, keep = hoverLowGravityDrive.value): number {
+  if (!(scale < 1)) return scale
+  return scale + (1 - scale) * Math.max(0, Math.min(1, keep))
 }
 
 /** Air drag coefficient, newtons per (m/s)^2: full thrust balances it at the top speed. */
@@ -521,6 +538,8 @@ export class Hovercraft extends Vehicle {
     const v=this.v.copy(this.stepPreReady ? this.liquidState.preV : b.linvel())
     const w=this.w.copy(this.stepPreReady ? this.liquidState.preW : b.angvel())
     const g=Math.max(.01,-this.game.world.gravity.y),scale=g*(1/9.81)
+    // The drive's scale (hover.lowGravityDrive): at or above `scale`; what it adds over `scale` acts at the centre of mass.
+    const driveScale=hoverDriveScale(scale),driveExtra=driveScale/scale-1
     if (g !== this.lastGravity) { this.lastGravity = g; this.cachedRootScale = Math.sqrt(scale) }
     const rootScale = this.cachedRootScale
     let pressedSpecial = this.input.special !== this.lastSpecial
@@ -707,7 +726,8 @@ export class Hovercraft extends Vehicle {
     // front pads (thrust lowers the nose), and at 87 m/s that turned the craft into a spin.
     const slip=v.dot(right)
     if(total>0&&hoverGrip.value>0){
-      const grip=THREE.MathUtils.clamp(-slip*mass*hoverGrip.value,-hoverGripLimit.value*total,hoverGripLimit.value*total)
+      const gripCap=hoverGripLimit.value*total*(1+driveExtra)
+      const grip=THREE.MathUtils.clamp(-slip*mass*hoverGrip.value,-gripCap,gripCap)
       let brakeSteer=0
       if(this.input.brakes && !creeping){
         const ax=Math.abs(this.input.x)
@@ -737,6 +757,8 @@ export class Hovercraft extends Vehicle {
       const drx=dpx-com.x,dry=dpy-com.y,drz=dpz-com.z
       sumFx+=dfx;sumFy+=dfy;sumFz+=dfz
       sumTx+=dry*dfz-drz*dfy;sumTy+=drz*dfx-drx*dfz;sumTz+=drx*dfy-dry*dfx
+      // The light world's extra drag (matching its extra thrust, so the top speed holds) at the centre of mass.
+      if(driveExtra>0){sumFx+=dfx*driveExtra;sumFy+=dfy*driveExtra;sumFz+=dfz*driveExtra}
     }
     // Gentle horizontal eddy/skirt drag when coasting off-throttle with active pad cushion.
     const throttle=THREE.MathUtils.clamp(this.input.y,0,1)
@@ -745,7 +767,7 @@ export class Hovercraft extends Vehicle {
       const hsSq=v.x*v.x+v.z*v.z
       if(hsSq>1e-8){
         const hs=Math.sqrt(hsSq)
-        const decel=hoverCoastDecel(hs,scale)*(1-drive)
+        const decel=hoverCoastDecel(hs,driveScale)*(1-drive)
         if(decel>0){const k=-mass*decel/hs;sumFx+=v.x*k;sumFz+=v.z*k}
       }
     }
@@ -777,6 +799,8 @@ export class Hovercraft extends Vehicle {
       const trx=ductX-com.x,try_=ductY-com.y,trz=ductZ-com.z
       sumFx+=tfx;sumFy+=tfy;sumFz+=tfz
       sumTx+=try_*tfz-trz*tfy;sumTy+=trz*tfx-trx*tfz;sumTz+=trx*tfy-try_*tfx
+      // The light world's extra thrust or braking (hover.lowGravityDrive) at the centre of mass: it pitches nothing.
+      if(driveExtra>0){sumFx+=tfx*driveExtra;sumFy+=tfy*driveExtra;sumFz+=tfz*driveExtra}
     }
     if(sumFx!==0||sumFy!==0||sumFz!==0)this.writer.addForce(this.f.set(sumFx,sumFy,sumFz))
     // Rudders in the duct's stream turn the hull about its own up axis toward the asked yaw rate.
@@ -930,7 +954,7 @@ export class Hovercraft extends Vehicle {
 
   protected override applyColors():void {
     // The base constructor tints before the body exists.
-    this.study?.setColors(this.colors.body,this.colors.accent)
+    this.study?.setColors(this.colors.body,this.colors.accent,this.colors.trim)
   }
   private startJumpFeedback(): void {
     if (this.zorb.followsRemotePose) {

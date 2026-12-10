@@ -1,5 +1,5 @@
 import { headlightLevel } from '../../world/headlightDaylight'
-import { underwaterReachScale, wingScan } from '../../../shared/previewParams'
+import { rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
@@ -18,13 +18,13 @@ import {activeFogBanks} from '../../world/weather/fogBanks'
 /** The beam's colour (the spot lights', effects/index.ts). */
 const CONE_COLOUR=new T.Color(1,.9965517,.875)
 import * as T from 'three/webgpu'
-import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
+import { addCurvePivots, applyCurve, curveFactor, writeCurvePivot } from '../../world/curve'
 import type {Game,System} from '../../core/Game'
 import {qualityBudget,graphicsLevel} from '../../core/quality'
 import type {Terrain} from '../../world/Terrain'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
-import {RibbonBatch} from './RibbonBatch'
+import {RibbonBatch,trailAnchor,trailWidthAt} from './RibbonBatch'
 import {dustSprite,fireBodyValue,glowSprite,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
@@ -1072,6 +1072,8 @@ class VehicleEffects {
     }
     this.trailing=(this.buggy&&v.wingsOpen&&(!wingScan.value||v.getWingTip(1,tip)))||(v.kind==='jet'&&v.input.special&&speed>(this.trailing?TRAIL_STOP:TRAIL_START))
     if(this.trailing){
+      // The drawn planet's 1 / R while vehicles are bent rigidly (world/curve.ts), else 0.
+      const trailInvR=rigidCurve.value?curveFactor():0
       this.trailStrength=trailFadeIn.value>0?Math.min(1,this.trailStrength+dt/trailFadeIn.value):1
       const lay=this.trailTimer>=TRAIL_INTERVAL/rateScale
       if(lay)this.trailTimer=0
@@ -1085,7 +1087,9 @@ class VehicleEffects {
           if(!v.getWingTip(i?1:-1,tip)){this.hasTip[i]=false;this.tipQuad[i]=-1;continue}
           this.point(tip.x,tip.y,tip.z,tip)
         }else{const t=MK2_FITTINGS.wingTips[i];this.point(t.x,t.y,t.z,tip)}
-        if(this.hasTip[i])this.tipQuad[i]=w.trails.trail(prev,this.tipBorn[i],this.tipAlpha[i],tip,alpha,TRAIL_WIDTH,TRAIL_LIFE,trailColor,this.tipQuad[i])
+        // Laid where the bent ribbon meets the rigidly drawn wingtip at any height (issue 528).
+        trailAnchor(p,tip,trailInvR)
+        if(this.hasTip[i])this.tipQuad[i]=w.trails.trail(prev,this.tipBorn[i],this.tipAlpha[i],tip,alpha,trailWidthAt(TRAIL_WIDTH,tip.y,trailInvR),TRAIL_LIFE,trailColor,this.tipQuad[i])
         if(lay||!this.hasTip[i]){prev.copy(tip);this.tipBorn[i]=w.clock;this.tipAlpha[i]=alpha;this.tipQuad[i]=-1;this.hasTip[i]=true}
       }
     }else this.stopTrails()

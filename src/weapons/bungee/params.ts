@@ -17,10 +17,13 @@ export const bungeeLength = defineParam({
   default: 300, min: 10, max: 300, step: 1,
 })
 
-/** Shortest a cord reels in to, so two vehicles on one cord stay apart. */
+/**
+ * Shortest a cord reels in to, so two vehicles on one cord stay apart. Beta winches right up to an anchor (issue 530):
+ * 1 m, with the cord damped past critical and the winch slowing over its last metres (rope.ts shortCordTuning).
+ */
 export const bungeeMinLength = defineParam({
   id: 'bungee.minLength', label: 'Shortest cord', group, scope: 'world',
-  default: 4, min: 1, max: 30, step: 0.5,
+  default: 4, betaDefault: 1, min: 1, max: 30, step: 0.5,
 })
 
 export const bungeeHookSpeed = defineParam({

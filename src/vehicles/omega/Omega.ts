@@ -341,7 +341,7 @@ export class Omega extends Vehicle {
     this.object.userData.ownLamps = true
     // Neptune Blue until whoever spawns it gives it its player's paint.
     this.setColors(OMEGA_COLOURS.paint, this.colors.accent)
-    if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
+    if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object, { metallicPaint: true })
     // Other players' trucks step down with distance; a player's own is always the close build.
     this.detachDetail = registerVehicleDetail(this.craft.object, (distance, remote) => {
       const next = detailLevel(distance, remote, this.level)
@@ -403,7 +403,7 @@ export class Omega extends Vehicle {
         )
       }
     } finally {
-      if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
+      if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object, { metallicPaint: true })
       this.applyColors()
       this.craft.setLevel(this.level)
       this.gear.object.visible = this.level === 0
@@ -418,7 +418,7 @@ export class Omega extends Vehicle {
   waitForCoveredBody(): Promise<boolean> { return this.sculpting.then(ok => ok && !this.gone) }
 
   protected override bodyMass(): number { return this.massUnits }
-  protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent) }
+  protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent, this.colors.trim) }
 
   /** A wheel's radius now; for a track pod, from its hub down to the bottom of its belt. */
   get wheelRadius(): number { return (this.build.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * this.tyre }

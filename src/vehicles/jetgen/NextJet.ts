@@ -401,8 +401,10 @@ export class NextJet {
     if (this.glowMesh.userData.glow !== g) this.glowMesh.userData.glow = g
   }
 
-  setColors(paint: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
+  /** `trim` (issue 529): the intakes, nozzle walls and gear skids, and the cockpit's tub and rim. */
+  setColors(paint: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     this.paint.color.set(paint); this.accent.color.set(accent); this.canopy.color.set(accent); this.glow.color.set(accent)
+    if (trim !== undefined) for (const key of ['dark', 'trim'] as const) (this.materials[key] as THREE.MeshStandardMaterial).color.set(trim)
   }
 
   dispose(): void {

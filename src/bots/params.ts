@@ -85,6 +85,13 @@ export const botsGrappleRide = defineParam({ id: 'bots.grappleRide', label: 'Bot
 
 /** Preferred cruise speed when bot jets open their wings for forward flight, m/s. */
 export const jetCruiseSpeed = number('jetCruiseSpeed', 'Bot jet cruise speed (m/s)', 44, 24, 90, 2)
+/**
+ * Least height bot jets keep above the ground along their path ahead, m (issue 525). They slow,
+ * stop short and climb rather than fly into a slope they cannot yet clear.
+ */
+export const jetTerrainClearance = number('jetTerrainClearance', 'Bot jet terrain clearance (m)', 8, 3, 40, 1)
+/** Extra clearance a bot jet keeps while it tows a grappled vehicle, which hangs below it, m. */
+export const jetTowClearance = number('jetTowClearance', 'Bot jet extra clearance when towing (m)', 18, 0, 60, 1)
 /** Distance within which bot jets join wingtip formation alongside a flying player jet, m. */
 export const jetFormationDist = number('jetFormationDist', 'Bot jet formation range (m)', 260, 0, 600, 10)
 
