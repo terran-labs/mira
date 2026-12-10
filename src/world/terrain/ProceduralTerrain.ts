@@ -259,6 +259,7 @@ export class ProceduralTerrain implements Terrain {
           const daylight = Math.max(0, Math.min(1, this.sunDirScratch.y * 5))
           this.look.setSun(this.sunDirScratch, daylight)
           this.clip?.look.setSun(this.sunDirScratch, daylight)
+          this.spaceBases?.setDaylight(daylight)
         }
       }
     }

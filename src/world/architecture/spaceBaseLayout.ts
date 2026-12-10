@@ -14,14 +14,14 @@ import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
 import { HeightSampler } from '../terrain/sampler'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from './archetypes'
-import type { BaseArchetypeId } from './grammar'
+import type { SpaceBaseArchetypeId } from './grammar'
 
 export interface SpaceBasePlacement {
   readonly x: number
   readonly y: number
   readonly z: number
   readonly yaw: number
-  readonly archetype: BaseArchetypeId
+  readonly archetype: SpaceBaseArchetypeId
   readonly look: number
   readonly seed: number
   readonly footprintRadius: number
@@ -86,8 +86,9 @@ function footprintMetrics(
   x: number,
   z: number,
   radius: number,
+  outerRadius: number,
   wet: boolean,
-): { minH: number; maxH: number; meanH: number; relief: number; dryOk: boolean } {
+): { minH: number; maxH: number; meanH: number; relief: number; outerRise: number; dryOk: boolean } {
   const centerH = s.heightAt(x, z)
   let minH = centerH
   let maxH = centerH
@@ -103,11 +104,21 @@ function footprintMetrics(
       count++
     }
   }
+  const meanH = sumH / count
+  let outerMaxH = maxH
+  if (outerRadius > radius) {
+    const rr = outerRadius * 0.88
+    for (let k = 0; k < 12; k++) {
+      const h = s.heightAt(x + RING_COS[k] * rr, z + RING_SIN[k] * rr)
+      if (h > outerMaxH) outerMaxH = h
+    }
+  }
   return {
     minH,
     maxH,
-    meanH: sumH / count,
+    meanH,
     relief: maxH - minH,
+    outerRise: outerMaxH - meanH,
     dryOk: !wet || minH >= 0.8,
   }
 }
@@ -195,14 +206,14 @@ export const spaceBasesPass: TerrainPass = {
     const placed: SpaceBasePlacement[] = []
 
     const tiers = [
-      { minY: 3.5, minNy: 0.90, maxRelief: 14, roadPad: 22, liqPad: 22, archPad: 22 },
-      { minY: 2.2, minNy: 0.82, maxRelief: 22, roadPad: 16, liqPad: 14, archPad: 14 },
-      { minY: 1.5, minNy: 0.72, maxRelief: 32, roadPad: 10, liqPad: 10, archPad: 10 },
+      { minY: 3.5, minNy: 0.90, maxRelief: 14, maxOuterRise: 9, roadPad: 22, liqPad: 22, archPad: 22 },
+      { minY: 2.2, minNy: 0.82, maxRelief: 22, maxOuterRise: 16, roadPad: 16, liqPad: 14, archPad: 14 },
+      { minY: 1.5, minNy: 0.72, maxRelief: 32, maxOuterRise: 30, roadPad: 10, liqPad: 10, archPad: 10 },
     ] as const
 
     for (let slot = 0; slot < targetCount; slot++) {
       const stationSeed = (subSeed(data.seed, 317 + slot * 43) ^ ((look + 1) * 0x27d4eb2d)) >>> 0
-      const archetype = selectSpaceBaseArchetype(look, slot, baseSeed)
+      const archetype = selectSpaceBaseArchetype(look, slot, baseSeed, data.seed)
       const plan = generateWorldSpaceBase(archetype, look, stationSeed)
       const footprintRadius = plan.footprintRadius
       const plinthRadius = Math.min(36, Math.max(24, footprintRadius * 0.52))
@@ -269,8 +280,8 @@ export const spaceBasesPass: TerrainPass = {
           }
           if (structHit) continue
 
-          const fm = footprintMetrics(s, cx, cz, plinthRadius, !dry)
-          if (!fm.dryOk || fm.relief > tier.maxRelief) continue
+          const fm = footprintMetrics(s, cx, cz, plinthRadius, footprintRadius, !dry)
+          if (!fm.dryOk || fm.relief > tier.maxRelief || fm.outerRise > tier.maxOuterRise) continue
 
           // Reward discoverable scenic sites: slot 0 within comfortable drive from spawn, slot 1 further out.
           const d0 = pad0 ? Math.hypot(wrapDelta(cx, pad0.x, size), wrapDelta(cz, pad0.z, size)) : 400

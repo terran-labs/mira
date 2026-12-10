@@ -57,6 +57,7 @@ interface BaseEntry {
 export class SpaceBaseSystem implements System {
   private readonly group = new THREE.Group()
   private readonly clock = uniform(0).setGroup(renderGroup)
+  private readonly glowGain = uniform(0.85).setGroup(renderGroup)
   private readonly glassTint = uniform(new THREE.Color(0x72d8ff)).setGroup(renderGroup)
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
@@ -83,8 +84,8 @@ export class SpaceBaseSystem implements System {
     private readonly camera?: THREE.Camera,
   ) {
     this.group.name = 'space-bases'
-    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock)
-    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint)
+    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain)
+    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
     this.scene.add(this.group)
@@ -93,6 +94,15 @@ export class SpaceBaseSystem implements System {
 
   setDrawDistance(distance: number): void {
     this.drawDistance = Math.max(400, distance)
+  }
+
+  /**
+   * Adapt sanctuary lantern, spire, and blossom emissive strength smoothly to world daylight
+   * (`0` night/twilight -> rich warm `1.45` glow, `1` bright desert noon -> tasteful `0.62`).
+   */
+  setDaylight(daylight: number): void {
+    const d = Math.max(0, Math.min(1, Number.isFinite(daylight) ? daylight : 0.5))
+    this.glowGain.value = 1.45 - d * 0.83
   }
 
   /** Total draw calls emitted by currently active space bases. */
@@ -152,6 +162,7 @@ export class SpaceBaseSystem implements System {
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]
       const plan = generateWorldSpaceBase(p.archetype, p.look, p.seed)
+      if (i === 0) this.glassTint.value.set(plan.palette.glass)
       const built = buildSpaceBaseGeometry(plan)
 
       const root = new THREE.Group()

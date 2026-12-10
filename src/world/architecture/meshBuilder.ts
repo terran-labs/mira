@@ -20,6 +20,11 @@ import {
   type BiosphereSpec,
   type DeckSpec,
   type DomeSpec,
+  type GirihRosetteSpec,
+  type MinaretSpireSpec,
+  type OasisPoolSpec,
+  type OgeeArchSpec,
+  type OnionDomeSpec,
   type OverpassSpec,
   type PlinthSkirtSpec,
   type RampSpec,
@@ -899,6 +904,477 @@ function emitSweepingArch(m: MeshCollector, a: SweepingArchSpec): void {
   }
 }
 
+/** Smooth cubic Hermite segment evaluation for classical Arabian Nights bulbous onion dome curves. */
+function hermite1D(p0: number, m0: number, p1: number, m1: number, u: number): number {
+  const u2 = u * u, u3 = u2 * u
+  return (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * m1
+}
+
+/**
+ * Evaluate classical Persian/Mughal bulbous onion dome radius factor at normalized height `t` in [0, 1].
+ * Swells cleanly beyond base drum radius (`swell` ~ 1.18) around t=0.28, passes through a graceful
+ * reverse-curve inflection around t=0.64, and sweeps upward into a crisp pointed lotus tip at t=1.
+ */
+export function onionDomeProfile(t: number, swell = 1.18): number {
+  const clamped = Math.max(0, Math.min(1, t))
+  if (clamped <= 0.28) {
+    const u = clamped / 0.28
+    return hermite1D(0.93, 0.42, swell, 0.0, u)
+  }
+  if (clamped <= 0.64) {
+    const u = (clamped - 0.28) / 0.36
+    return hermite1D(swell, 0.0, 0.56, -0.74, u)
+  }
+  const u = (clamped - 0.64) / 0.36
+  return Math.max(0, hermite1D(0.56, -0.74, 0.0, -0.14, u))
+}
+
+/**
+ * Emit a procedural 8-fold or 12-fold Islamic `girih` geometric star filigree rosette (#546).
+ */
+function emitGirihRosette(m: MeshCollector, g: GirihRosetteSpec): void {
+  const { x, y, z, radius, points, orientation, yaw = 0, glowCenter = true } = g
+  const cosY = Math.cos(yaw), sinY = Math.sin(yaw)
+  const pt = (lx: number, ly: number, lz: number): V3 => {
+    if (orientation === 'horizontal') {
+      return [x + lx * cosY + lz * sinY, y + ly, z - lx * sinY + lz * cosY]
+    }
+    // Vertical wall relief: lx right, ly up, lz outward normal thickness
+    return [x + lx * cosY + lz * sinY, y + ly, z - lx * sinY + lz * cosY]
+  }
+  const toLocal = (u: number, v: number, depth: number): V3 =>
+    orientation === 'horizontal' ? pt(u, depth, v) : pt(u, v, depth)
+
+  const n = points
+  const innerR = radius * 0.34
+  const midR = radius * 0.68
+  const outerR = radius * 0.94
+  const rimR = radius
+  const relief = Math.max(0.08, radius * 0.07)
+
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI * 2
+    const aMid = ((i + 0.5) / n) * Math.PI * 2
+    const a1 = ((i + 1) / n) * Math.PI * 2
+    const c0 = Math.cos(a0), s0 = Math.sin(a0)
+    const cm = Math.cos(aMid), sm = Math.sin(aMid)
+    const c1 = Math.cos(a1), s1 = Math.sin(a1)
+
+    // Interlaced star-petal kites radiating around the center
+    const center = toLocal(0, 0, relief * 1.45)
+    const pIn0 = toLocal(c0 * innerR, s0 * innerR, relief * 0.85)
+    const pIn1 = toLocal(c1 * innerR, s1 * innerR, relief * 0.85)
+    const pMid = toLocal(cm * midR, sm * midR, relief * 1.25)
+    const pOut = toLocal(c0 * outerR, s0 * outerR, relief * 1.15)
+    const pRim0 = toLocal(c0 * rimR, s0 * rimR, relief * 0.55)
+    const pRimM = toLocal(cm * rimR, sm * rimR, relief * 0.55)
+    const pRim1 = toLocal(c1 * rimR, s1 * rimR, relief * 0.55)
+
+    // Glowing inner star jewel core
+    m.addTri(glowCenter ? 'glow' : 'accent', center, pIn0, pIn1, false)
+    // Raised golden kite ridges + deep turquoise/lapis recessed filigree pockets
+    m.addTri('accent', pIn0, pMid, pIn1, false)
+    m.addTri('trim', pIn0, pOut, pMid, false)
+    m.addTri('trim', pMid, pOut, pRimM, false)
+    m.addQuad('accent', pRim0, pRimM, pRim1, pMid, false)
+  }
+}
+
+/**
+ * Emit a classical ribbed Arabian Nights bulbous onion dome with fenestrated clerestory drum,
+ * sculpted vertical ribs, upturned lotus cap, golden alam finial, and optional drive-through portals (#546).
+ */
+function emitOnionDome(m: MeshCollector, d: OnionDomeSpec): void {
+  const {
+    x, y, z, radius, domeHeight, drumHeight, ribs,
+    swell = 1.18, finialHeight = radius * 0.52,
+    domeRole = 'shell', ribRole = 'accent',
+    portalHalfWidth = 0, portalHeight = 0, portalAxes = 4,
+    glowClerestory = true,
+  } = d
+
+  const drumSides = Math.max(12, ribs)
+  const yDrumTop = y + drumHeight
+
+  // 1. Fenestrated octagonal/polygonal drum supporting the onion dome (with optional drive-through portals).
+  const inPortal = (ax: number, az: number): boolean => {
+    if (portalHalfWidth <= 0 || portalHeight <= 0) return false
+    const onZ = Math.abs(ax) < portalHalfWidth && Math.abs(az) > radius * 0.45
+    const onX = portalAxes === 4 && Math.abs(az) < portalHalfWidth && Math.abs(ax) > radius * 0.45
+    return onZ || onX
+  }
+
+  for (let i = 0; i < drumSides; i++) {
+    const a0 = (i / drumSides) * Math.PI * 2
+    const a1 = ((i + 1) / drumSides) * Math.PI * 2
+    const aMid = (a0 + a1) * 0.5
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1)
+    const mx = Math.cos(aMid) * radius, mz = Math.sin(aMid) * radius
+    const portalHere = inPortal(mx, mz)
+    const wallStartY = portalHere ? Math.min(yDrumTop - 0.8, y + portalHeight) : y - 0.5
+    const rOut = radius
+    const rIn = radius * 0.88
+
+    if (yDrumTop - wallStartY > 0.25) {
+      const oB0: V3 = [x + c0 * rOut, wallStartY, z + s0 * rOut]
+      const oB1: V3 = [x + c1 * rOut, wallStartY, z + s1 * rOut]
+      const oT0: V3 = [x + c0 * rOut, yDrumTop, z + s0 * rOut]
+      const oT1: V3 = [x + c1 * rOut, yDrumTop, z + s1 * rOut]
+      m.addQuad('shell', oB0, oT0, oT1, oB1, true)
+      const iB0: V3 = [x + c0 * rIn, wallStartY, z + s0 * rIn]
+      const iB1: V3 = [x + c1 * rIn, wallStartY, z + s1 * rIn]
+      const iT0: V3 = [x + c0 * rIn, yDrumTop, z + s0 * rIn]
+      const iT1: V3 = [x + c1 * rIn, yDrumTop, z + s1 * rIn]
+      m.addQuad('shell', iB1, iT1, iT0, iB0, true)
+      if (portalHere) {
+        // Pointed arch lintel soffit over the drive-through portal
+        m.addQuad('accent', oB0, oB1, iB1, iB0, true)
+      }
+    }
+
+    // Glowing clerestory lancet window alcoves encircling the upper drum collar
+    if (glowClerestory && drumHeight >= 3.2) {
+      const winBot = yDrumTop - Math.min(2.6, drumHeight * 0.46)
+      const winTop = yDrumTop - 0.55
+      const wa0 = a0 + (a1 - a0) * 0.24
+      const wa1 = a0 + (a1 - a0) * 0.76
+      const wr = radius + 0.08
+      const wb0: V3 = [x + Math.cos(wa0) * wr, winBot, z + Math.sin(wa0) * wr]
+      const wb1: V3 = [x + Math.cos(wa1) * wr, winBot, z + Math.sin(wa1) * wr]
+      const wt0: V3 = [x + Math.cos(wa0) * wr, winTop - 0.35, z + Math.sin(wa0) * wr]
+      const wt1: V3 = [x + Math.cos(wa1) * wr, winTop - 0.35, z + Math.sin(wa1) * wr]
+      const wPeak: V3 = [x + Math.cos(aMid) * (wr + 0.04), winTop, z + Math.sin(aMid) * (wr + 0.04)]
+      m.addQuad('glow', wb0, wt0, wt1, wb1, false)
+      m.addTri('glow', wt0, wPeak, wt1, false)
+    }
+  }
+
+  // Carved golden drum cornice + glowing turquoise/amber collar ring below the bulbous swell
+  m.addTorusRing('accent', x, yDrumTop - 0.12, z, radius + 0.22, 0.28, drumSides, 6)
+  m.addTorusRing('glow', x, yDrumTop + 0.14, z, radius * 0.96, 0.15, drumSides, 5)
+
+  // 2. Sculpted ribbed bulbous onion dome body (C1 double-curved profile).
+  const latSteps = 16
+  const lonSteps = Math.max(16, ribs * 2)
+  const ribAmp = radius * 0.048
+
+  for (let il = 0; il < latSteps; il++) {
+    const t0 = il / latSteps
+    const t1 = (il + 1) / latSteps
+    const p0 = onionDomeProfile(t0, swell)
+    const p1 = onionDomeProfile(t1, swell)
+    const y0 = yDrumTop + t0 * domeHeight
+    const y1 = yDrumTop + t1 * domeHeight
+    // Fade rib flute relief smoothly at the drum neck and pointed apex
+    const flute0 = Math.sin(t0 * Math.PI)
+    const flute1 = Math.sin(t1 * Math.PI)
+
+    for (let j = 0; j < lonSteps; j++) {
+      const a0 = (j / lonSteps) * Math.PI * 2
+      const a1 = ((j + 1) / lonSteps) * Math.PI * 2
+      const isRib0 = j % 2 === 0
+      const isRib1 = (j + 1) % 2 === 0
+      const r00 = radius * p0 + (isRib0 ? ribAmp * flute0 : 0)
+      const r10 = radius * p0 + (isRib1 ? ribAmp * flute0 : 0)
+      const r01 = radius * p1 + (isRib0 ? ribAmp * flute1 : 0)
+      const r11 = radius * p1 + (isRib1 ? ribAmp * flute1 : 0)
+
+      const v00: V3 = [x + Math.cos(a0) * r00, y0, z + Math.sin(a0) * r00]
+      const v10: V3 = [x + Math.cos(a1) * r10, y0, z + Math.sin(a1) * r10]
+      const v01: V3 = [x + Math.cos(a0) * r01, y1, z + Math.sin(a0) * r01]
+      const v11: V3 = [x + Math.cos(a1) * r11, y1, z + Math.sin(a1) * r11]
+
+      // Sculptural alternating ceramic & gilded rib relief along each lobe
+      const role: ArchMaterialRole = il === latSteps - 1
+        ? 'accent'
+        : isRib0 && (j % 4 === 0)
+          ? ribRole
+          : domeRole
+      if (il < latSteps - 1) {
+        m.addQuad(role, v00, v01, v11, v10, il < 10)
+      } else {
+        const apex: V3 = [x, yDrumTop + domeHeight, z]
+        m.addTri('accent', v00, apex, v10, false)
+      }
+
+      // Raised slender metallic/golden rib spine along every major flute crest
+      if (isRib0 && j % 2 === 0 && il < latSteps - 1) {
+        const lift = Math.max(0.06, radius * 0.011)
+        const s0: V3 = [x + Math.cos(a0) * (r00 + lift), y0, z + Math.sin(a0) * (r00 + lift)]
+        const s1: V3 = [x + Math.cos(a0) * (r01 + lift), y1, z + Math.sin(a0) * (r01 + lift)]
+        m.addBeam(ribRole, s0, s1, Math.max(0.055, radius * 0.0085), false)
+      }
+    }
+  }
+
+  // 3. Upturned golden lotus crown & traditional Islamic graduated-orb `alam` finial spire + sci-fi halo.
+  const apexY = yDrumTop + domeHeight
+  const fh = Math.max(2.6, finialHeight)
+  m.addCylinder('accent', x, apexY - 0.3, z, radius * 0.14, radius * 0.04, 0.85, 10, false)
+  m.addCylinder('accent', x, apexY + 0.3, z, 0.22, 0.05, fh, 8, false)
+  // Graduated burnished-gold orbs ascending the finial
+  for (const [frac, orbR] of [[0.22, 0.56], [0.46, 0.42], [0.68, 0.28]] as const) {
+    const oy = apexY + fh * frac
+    m.addCylinder('accent', x, oy - orbR * 0.6, z, orbR * 0.55, orbR, orbR * 0.6, 10, false)
+    m.addCylinder('accent', x, oy, z, orbR, orbR * 0.4, orbR * 0.65, 10, false)
+  }
+  // Luminous futuristic crescent/beacon halo ring crowning the finial
+  m.addTorusRing('glow', x, apexY + fh * 0.82, z, Math.max(0.7, radius * 0.09), 0.11, 14, 5)
+  m.addCylinder('glow', x, apexY + fh * 0.84, z, 0.16, 0.02, fh * 0.22, 8, false)
+}
+
+/**
+ * Emit a monumental pointed ogee / horseshoe drive-through arch with rectangular pishtaq frame,
+ * recessed turquoise spandrels, procedural girih star rosettes, and suspended twilight lantern (#546).
+ */
+function emitOgeeArch(m: MeshCollector, a: OgeeArchSpec): void {
+  const { x, y, z, yaw, halfSpan, height, depth, frameWidth, pishtaq = true, lantern = true, horseshoe = false } = a
+  const cosY = Math.cos(yaw), sinY = Math.sin(yaw)
+  const pt = (lx: number, ly: number, lz: number): V3 => [
+    x + lx * cosY + lz * sinY, y + ly, z - lx * sinY + lz * cosY,
+  ]
+
+  const halfD = depth * 0.5
+  const outerHalfW = halfSpan + frameWidth
+  const topY = height + (pishtaq ? frameWidth * 1.05 : frameWidth * 0.55)
+  const springY = height * 0.50
+
+  // Sample half-profile of the pointed ogee curve from springline (u=0) to pointed crown (u=1)
+  const curveSteps = 12
+  const archHalf = (u: number): [number, number] => {
+    // Smooth double-S ogee: bows gently outward near springline if horseshoe, inflects at u=0.58, sharp pointed tip at u=1
+    const baseArcX = Math.cos(u * Math.PI * 0.5) * halfSpan
+    const ogeePinch = Math.sin(u * Math.PI) * (u > 0.52 ? -0.14 * halfSpan * ((u - 0.52) / 0.48) : (horseshoe ? 0.07 * halfSpan : 0.02 * halfSpan))
+    const rx = Math.max(0, baseArcX + ogeePinch)
+    const ry = springY + (height - springY) * (Math.sin(u * Math.PI * 0.5) * 0.72 + u * 0.28)
+    return [rx, ry]
+  }
+
+  // Side jamb piers from y = -1.5 m (seated into plinth) up to springline
+  for (const side of [-1, 1]) {
+    const pierCenterX = side * (halfSpan + frameWidth * 0.5)
+    const [px, py, pz] = pt(pierCenterX, (springY - 1.5) * 0.5, 0)
+    m.addBox('shell', px, py, pz, frameWidth * 0.5, (springY + 1.5) * 0.5, halfD, yaw, true)
+    // Decorative slender golden colonnettes framing the portal jambs
+    for (const faceZ of [-1, 1]) {
+      const [cx, , cz] = pt(side * (halfSpan + 0.18), 0, faceZ * (halfD + 0.12))
+      m.addCylinder('accent', cx, y, cz, 0.22, 0.20, springY, 8, false)
+    }
+  }
+
+  // Pointed ogee arch vault & spandrel wall faces on both sides
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < curveSteps; i++) {
+      const u0 = i / curveSteps, u1 = (i + 1) / curveSteps
+      const [x0, y0] = archHalf(u0)
+      const [x1, y1] = archHalf(u1)
+      const ix0 = side * x0, ix1 = side * x1
+      const ox0 = pishtaq ? side * outerHalfW : side * (x0 + frameWidth * 0.85)
+      const ox1 = pishtaq ? side * outerHalfW : side * (x1 + frameWidth * 0.85)
+      const oy0 = pishtaq ? topY : y0 + frameWidth * 0.75
+      const oy1 = pishtaq ? topY : y1 + frameWidth * 0.75
+
+      // Intrados (underside vault soffit of the pointed arch, collidable!)
+      if (side === 1) {
+        m.addQuad('shell', pt(ix0, y0, -halfD), pt(ix0, y0, halfD), pt(ix1, y1, halfD), pt(ix1, y1, -halfD), true)
+      } else {
+        m.addQuad('shell', pt(ix0, y0, halfD), pt(ix0, y0, -halfD), pt(ix1, y1, -halfD), pt(ix1, y1, halfD), true)
+      }
+
+      // Recessed turquoise/lapis ceramic spandrel front & back walls (solid vertical fill to topY!)
+      const spandrelRole: ArchMaterialRole = pishtaq ? 'trim' : 'shell'
+      const fz = halfD * 0.88
+      const sx0 = pishtaq ? ix0 : ox0
+      const sx1 = pishtaq ? ix1 : ox1
+      if (side === 1) {
+        m.addQuad(spandrelRole, pt(ix0, y0, fz), pt(sx0, oy0, fz), pt(sx1, oy1, fz), pt(ix1, y1, fz), false)
+        m.addQuad(spandrelRole, pt(sx0, oy0, -fz), pt(ix0, y0, -fz), pt(ix1, y1, -fz), pt(sx1, oy1, -fz), false)
+      } else {
+        m.addQuad(spandrelRole, pt(sx0, oy0, fz), pt(ix0, y0, fz), pt(ix1, y1, fz), pt(sx1, oy1, fz), false)
+        m.addQuad(spandrelRole, pt(ix0, y0, -fz), pt(sx0, oy0, -fz), pt(sx1, oy1, -fz), pt(ix1, y1, -fz), false)
+      }
+
+      // Glowing golden ogee arch trim molding outlining the pointed curve on both facades
+      for (const faceZ of [-1, 1]) {
+        m.addBeam('accent', pt(ix0, y0, faceZ * (halfD + 0.04)), pt(ix1, y1, faceZ * (halfD + 0.04)), 0.14, false)
+        m.addBeam('glow', pt(ix0, y0, faceZ * (halfD - 0.12)), pt(ix1, y1, faceZ * (halfD - 0.12)), 0.06, false)
+      }
+    }
+    // Fill side spandrel cheeks between halfSpan and outerHalfW cleanly up to topY
+    if (pishtaq) {
+      const fz = halfD * 0.88
+      const innerX = side * halfSpan
+      const outerX = side * outerHalfW
+      if (side === 1) {
+        m.addQuad('trim', pt(innerX, springY, fz), pt(outerX, springY, fz), pt(outerX, topY, fz), pt(innerX, topY, fz), false)
+        m.addQuad('trim', pt(outerX, springY, -fz), pt(innerX, springY, -fz), pt(innerX, topY, -fz), pt(outerX, topY, -fz), false)
+      } else {
+        m.addQuad('trim', pt(outerX, springY, fz), pt(innerX, springY, fz), pt(innerX, topY, fz), pt(outerX, topY, fz), false)
+        m.addQuad('trim', pt(innerX, springY, -fz), pt(outerX, springY, -fz), pt(outerX, topY, -fz), pt(innerX, topY, -fz), false)
+      }
+    }
+  }
+
+  // Monumental pishtaq top cornice, outer side pilasters, and inlaid girih spandrel medallions
+  if (pishtaq) {
+    const [tx, ty, tz] = pt(0, topY + 0.45, 0)
+    m.addBox('shell', tx, ty, tz, outerHalfW + 0.55, 0.55, halfD + 0.25, yaw, true)
+    const [gx, gy, gz] = pt(0, topY + 1.05, 0)
+    m.addBox('accent', gx, gy, gz, outerHalfW + 0.72, 0.18, halfD + 0.34, yaw, false)
+    for (const side of [-1, 1]) {
+      const [px, py, pz] = pt(side * (outerHalfW - 0.35), (topY + springY) * 0.5, 0)
+      m.addBox('shell', px, py, pz, 0.45, (topY - springY) * 0.5, halfD + 0.12, yaw, true)
+      // Inlaid 8-fold girih geometric star rosettes on front & rear spandrel cheeks
+      const rosR = Math.min(frameWidth * 0.62, (topY - springY) * 0.28)
+      if (rosR >= 0.7) {
+        for (const faceZ of [-1, 1]) {
+          const [rx, ry, rz] = pt(side * (halfSpan + frameWidth * 0.18), height - rosR * 0.45, faceZ * (halfD * 0.92))
+          emitGirihRosette(m, {
+            kind: 'girih-rosette',
+            x: rx, y: ry, z: rz,
+            radius: rosR,
+            points: 8,
+            orientation: 'vertical',
+            yaw: yaw + (faceZ < 0 ? Math.PI : 0),
+            glowCenter: true,
+          })
+        }
+      }
+    }
+  }
+
+  // Suspended glowing Arabian Nights geometric twilight lantern hanging cleanly from pointed crown
+  if (lantern && height >= 6.0) {
+    const [lx, , lz] = pt(0, 0, 0)
+    const chainTop = y + height - 0.1
+    const lanternY = y + height - 1.35
+    m.addBeam('accent', [lx, chainTop, lz], [lx, lanternY + 0.45, lz], 0.04, false)
+    m.addCylinder('accent', lx, lanternY + 0.35, lz, 0.38, 0.06, 0.35, 6, false)
+    m.addCylinder('glow', lx, lanternY - 0.28, lz, 0.30, 0.34, 0.64, 6, false)
+    m.addCylinder('accent', lx, lanternY - 0.58, lz, 0.05, 0.30, 0.30, 6, false)
+  }
+}
+
+/**
+ * Emit a slender fluted futuristic Arabian Nights minaret sky-spire with cantilevered
+ * muqarnas balconies, open lantern pavilion, miniature ribbed onion cupola & glowing beacon rings (#546).
+ */
+function emitMinaret(m: MeshCollector, s: MinaretSpireSpec): void {
+  const { x, y, z, baseRadius, height, flutes, balconies, haloRings, finialHeight = height * 0.16 } = s
+
+  // Grounded octagonal alabaster plinth base anchored into terrain
+  const plinthH = Math.min(6.0, height * 0.14)
+  m.addCylinder('shell', x, y - 5.5, z, baseRadius * 1.48, baseRadius * 1.28, plinthH + 5.5, 8, true)
+  m.addTorusRing('accent', x, y + plinthH, z, baseRadius * 1.30, 0.22, 8, 5)
+
+  // Slender fluted shaft ascending from plinth to lantern pavilion
+  const shaftStart = y + plinthH
+  const pavilionH = Math.max(4.2, height * 0.11)
+  const shaftH = height - plinthH - pavilionH
+  const topR = baseRadius * 0.58
+  const sides = Math.max(10, flutes)
+  const shaftSegs = 6
+  for (let seg = 0; seg < shaftSegs; seg++) {
+    const t0 = seg / shaftSegs, t1 = (seg + 1) / shaftSegs
+    const y0 = shaftStart + t0 * shaftH, y1 = shaftStart + t1 * shaftH
+    const r0 = baseRadius + (topR - baseRadius) * t0
+    const r1 = baseRadius + (topR - baseRadius) * t1
+    for (let i = 0; i < sides; i++) {
+      const a0 = (i / sides) * Math.PI * 2
+      const a1 = ((i + 1) / sides) * Math.PI * 2
+      const f0 = i % 2 === 0 ? 1.04 : 0.96
+      const f1 = (i + 1) % 2 === 0 ? 1.04 : 0.96
+      const b0: V3 = [x + Math.cos(a0) * r0 * f0, y0, z + Math.sin(a0) * r0 * f0]
+      const b1: V3 = [x + Math.cos(a1) * r0 * f1, y0, z + Math.sin(a1) * r0 * f1]
+      const u0: V3 = [x + Math.cos(a0) * r1 * f0, y1, z + Math.sin(a0) * r1 * f0]
+      const u1: V3 = [x + Math.cos(a1) * r1 * f1, y1, z + Math.sin(a1) * r1 * f1]
+      m.addQuad(i % 4 === 0 ? 'trim' : 'shell', b0, u0, u1, b1, seg < 2)
+    }
+  }
+
+  // Cantilevered muqarnas-corbeled balconies with carved gold parapets and warm twilight glow bands
+  for (let b = 0; b < balconies; b++) {
+    const frac = 0.44 + (b / Math.max(1, balconies)) * 0.46
+    const by = shaftStart + shaftH * frac
+    const sr = baseRadius + (topR - baseRadius) * frac
+    const balcR = sr * 1.62
+    m.addCylinder('trim', x, by - 1.15, z, sr * 1.02, balcR, 1.15, 10, false)
+    m.addTorusRing('glow', x, by - 0.15, z, balcR + 0.08, 0.14, 12, 5)
+    m.addCylinder('accent', x, by, z, balcR, balcR * 1.02, 0.95, 10, false)
+  }
+
+  // Open-columned upper lantern pavilion housing a glowing starlight beacon core
+  const pavY = shaftStart + shaftH
+  const pavR = topR * 1.28
+  m.addCylinder('accent', x, pavY - 0.35, z, pavR * 1.15, pavR * 1.15, 0.35, 8, false)
+  const cols = 8
+  for (let i = 0; i < cols; i++) {
+    const a = (i / cols) * Math.PI * 2
+    m.addCylinder('shell', x + Math.cos(a) * (pavR * 0.88), pavY, z + Math.sin(a) * (pavR * 0.88), 0.15, 0.13, pavilionH, 6, false)
+  }
+  m.addCylinder('glow', x, pavY + 0.35, z, pavR * 0.48, pavR * 0.42, pavilionH - 0.7, 10, false)
+
+  // Miniature ribbed onion cupola + slender golden finial crowning the minaret
+  emitOnionDome(m, {
+    kind: 'onion-dome',
+    x, y: pavY + pavilionH, z,
+    radius: pavR * 1.02,
+    domeHeight: pavR * 2.1,
+    drumHeight: 0.75,
+    ribs: 12,
+    swell: 1.20,
+    finialHeight,
+    domeRole: 'trim',
+    ribRole: 'accent',
+    glowClerestory: false,
+  })
+
+  // Playful floating sci-fi luminous halo rings encircling the upper minaret
+  for (let h = 0; h < haloRings; h++) {
+    const hf = 0.58 + (h / Math.max(1, haloRings)) * 0.38
+    const hr = (baseRadius + (topR - baseRadius) * hf) * 1.95
+    m.addTorusRing('glow', x, shaftStart + shaftH * hf, z, hr, 0.14, 16, 5)
+  }
+}
+
+/**
+ * Emit a reflective geometric octagonal/dodecagonal desert oasis court basin (#546).
+ */
+function emitOasisPool(m: MeshCollector, p: OasisPoolSpec): void {
+  const { x, y, z, radius, sides, fountain = true } = p
+  const yFloor = y - 0.12
+  const yWater = y + 0.16
+  const yRim = y + 0.44
+  for (let i = 0; i < sides; i++) {
+    const a0 = (i / sides) * Math.PI * 2
+    const a1 = ((i + 1) / sides) * Math.PI * 2
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1)
+    const rIn = radius * 0.90
+    const rOut = radius
+    // Stepped alabaster & gold coping rim around pool perimeter
+    const inB0: V3 = [x + c0 * rIn, yFloor, z + s0 * rIn]
+    const inB1: V3 = [x + c1 * rIn, yFloor, z + s1 * rIn]
+    const inT0: V3 = [x + c0 * rIn, yRim, z + s0 * rIn]
+    const inT1: V3 = [x + c1 * rIn, yRim, z + s1 * rIn]
+    const outT0: V3 = [x + c0 * rOut, yRim, z + s0 * rOut]
+    const outT1: V3 = [x + c1 * rOut, yRim, z + s1 * rOut]
+    const outB0: V3 = [x + c0 * (rOut + 0.45), y - 0.25, z + s0 * (rOut + 0.45)]
+    const outB1: V3 = [x + c1 * (rOut + 0.45), y - 0.25, z + s1 * (rOut + 0.45)]
+    m.addQuad('accent', inT0, outT0, outT1, inT1, true)
+    m.addQuad('shell', outB0, outT0, outT1, outB1, true)
+    m.addQuad('trim', inB0, inT0, inT1, inB1, false)
+    // Submerged turquoise mosaic bed + crystal reflective water sheet
+    m.addTri('trim', [x, yFloor, z], inB1, inB0, true)
+    m.addTri('glass', [x, yWater, z], [x + c1 * rIn, yWater, z + s1 * rIn], [x + c0 * rIn, yWater, z + s0 * rIn], false)
+  }
+  m.addTorusRing('glow', x, yWater + 0.04, z, radius * 0.88, 0.08, sides, 5)
+  if (fountain) {
+    m.addCylinder('shell', x, yFloor, z, radius * 0.20, radius * 0.14, 0.95, 8, true)
+    m.addCylinder('accent', x, yFloor + 0.95, z, radius * 0.24, radius * 0.18, 0.28, 8, false)
+    m.addCylinder('glow', x, yFloor + 1.15, z, 0.35, 0.08, 1.85, 8, false)
+  }
+}
+
 /** Build all visual meshes, biosphere anchors, and collider triangles from a `SpaceBasePlan`. */
 export function buildSpaceBaseGeometry(plan: SpaceBasePlan): BuiltSpaceBase {
   const m = new MeshCollector()
@@ -913,6 +1389,11 @@ export function buildSpaceBaseGeometry(plan: SpaceBasePlan): BuiltSpaceBase {
       case 'dome': emitDome(m, prim); break
       case 'spire': emitSpire(m, prim); break
       case 'arch': emitSweepingArch(m, prim); break
+      case 'onion-dome': emitOnionDome(m, prim); break
+      case 'ogee-arch': emitOgeeArch(m, prim); break
+      case 'minaret': emitMinaret(m, prim); break
+      case 'girih-rosette': emitGirihRosette(m, prim); break
+      case 'oasis-pool': emitOasisPool(m, prim); break
     }
   }
   return m.finish(plan)
