@@ -1277,6 +1277,8 @@ interface ShieldData {
   /** Its look, a `zorb.morph` value 1 to 3, and `zorb.morphDetail`. */
   morphStyle?: number
   morphDetail?: number
+  /** 1 for Minimal or distant (>120 m) shields that skip plasma noise; 0 for full plasma marble. */
+  cheap?: number
 }
 const shieldData = (object: THREE.Object3D | null | undefined): ShieldData | undefined =>
   object?.userData.zorbShield as ShieldData | undefined
@@ -1304,13 +1306,25 @@ const facingRamp = Fn(() => {
   return out
 })
 
-function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
+function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
   const tint = uniform(new THREE.Color()).onObjectUpdate(({ object }) => shieldData(object)?.tint)
   const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
   const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
   const contactDir = uniform(new THREE.Vector3(0, -1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.contactDir)
   const tether = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.tether ?? 0)
   const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
+  const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
+  // The domain warp has spatial frequency 1.92 on a 64x32 unit sphere (~34 triangles per
+  // wavelength), so evaluating it per vertex halves fragment 3D Perlin noise cost (3 vs 6).
+  // Minimal and distant (>120 m) shields set cheap=1 and skip the warp in the vertex stage too.
+  const vWarp = Fn(() => {
+    const out = vec3(0).toVar()
+    If(isCheap.lessThan(0.5), () => {
+      const vP = positionLocal.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0))
+      out.assign(mx_noise_vec3(vP.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05)))))
+    })
+    return out
+  })().toVarying('vZorbWarp')
   // Guard waterHalfWeight, plasma fBM, and ramp behind alpha > 0 so transparent shields skip
   // the 10-sine wave split check and non-visible water halves skip 6x 3D Perlin noise.
   const shieldEval = Fn(() => {
@@ -1342,18 +1356,14 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.Me
             tetherPatch.assign(core.mul(0.55).add(ringGlow.mul(0.95)).mul(tether))
           })
         })
-        const ramp = facingRamp()
-        if (cheap) {
+        const ramp = facingRamp().toVar()
+        If(isCheap.greaterThan(0.5), () => {
           // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
           out.assign(vec2(ramp.mul(0.45).add(patch.mul(0.35)).add(tetherPatch.mul(0.55)).mul(alpha), wHalf))
-        } else {
+        }).Else(() => {
           // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
           // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
           // drifts slowly, so the pattern swirls rather than just sliding.
-          // The domain warp has spatial frequency 1.92 on a 64x32 unit sphere (~34 triangles per
-          // wavelength), so evaluating it per vertex halves fragment 3D Perlin noise cost (3 vs 6).
-          const vP = positionLocal.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0))
-          const vWarp = mx_noise_vec3(vP.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05)))).toVarying('vZorbWarp')
           const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
           const n = fastFractal3(p.add(vWarp.mul(1.3)), 3, 2, 0.5).toVar()
           const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
@@ -1363,7 +1373,7 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.Me
           // Where the ball meets the ground or an Energy Grapple tether, the ridges brighten into an energy field.
           const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(0.9).add(0.55)))
           out.assign(vec2(marble.mul(ramp).add(totalPatch).mul(alpha), wHalf))
-        }
+        })
       })
     })
     return out
@@ -1388,7 +1398,7 @@ function shieldMaterial(cheap: boolean, half: 'near' | 'far' | 'auto'): THREE.Me
   const vZorbColor = tint.mul(SHIELD_GAIN).mul(hotExposureNode()).toVarying('vZorbCol')
   material.colorNode = vZorbColor.mul(strength).mul(w)
   material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(w)
-  material.name = (cheap ? 'zorb-shield-cheap' : 'zorb-shield') + (half === 'far' ? '-beyond-water' : '')
+  material.name = 'zorb-shield' + (half === 'far' ? '-beyond-water' : '')
   // Unfogged (premultiplied): dims with the water as the ball inside does (issue 501).
   fadeGlowWithWater(material, 'premultiplied')
   return material
@@ -1612,23 +1622,18 @@ function morphMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMateri
 
 let shared: {
   morph: THREE.MeshBasicNodeMaterial
-  morphBeyond: THREE.MeshBasicNodeMaterial
   full: THREE.MeshBasicNodeMaterial
-  fullBeyond: THREE.MeshBasicNodeMaterial
-  cheap: THREE.MeshBasicNodeMaterial
-  cheapBeyond: THREE.MeshBasicNodeMaterial
   geometry: THREE.SphereGeometry
   users: number
 } | null = null
 
 function acquireShared() {
   shared ??= {
-    // One material each for both water halves: which half a draw is comes from its mesh
-    // (waterHalfWeight 'auto', set by attachWaterHalf), so the far halves build nothing of their own.
-    ...(() => {
-      const morph = morphMaterial('auto'), full = shieldMaterial(false, 'auto'), cheap = shieldMaterial(true, 'auto')
-      return { morph, morphBeyond: morph, full, fullBeyond: full, cheap, cheapBeyond: cheap }
-    })(),
+    // One material each for both water halves and both full/cheap modes: which half a draw is
+    // comes from its mesh (waterHalfWeight 'auto'), and cheap vs full is a per-object uniform,
+    // so far halves and distant/Minimal shields build no extra shaders or pipelines.
+    morph: morphMaterial('auto'),
+    full: shieldMaterial('auto'),
     geometry: new THREE.SphereGeometry(1, 64, 32),
     users: 0,
   }
@@ -1638,7 +1643,7 @@ function acquireShared() {
 
 function releaseShared(): void {
   if (!shared || --shared.users > 0) return
-  shared.morph.dispose(); shared.full.dispose(); shared.cheap.dispose(); shared.geometry.dispose()
+  shared.morph.dispose(); shared.full.dispose(); shared.geometry.dispose()
   shared = null
 }
 
@@ -1651,11 +1656,8 @@ export function warmZorbShields(game: Game): System {
   const prepare = (index?: number): THREE.Mesh[] => {
     if (!materials) return []
     const { geometry } = materials
-    // The morph shell is drawn at every graphics level, and `zorb.morph` can be switched in
-    // play, so its one pipeline (all three looks) is always warmed.
-    const variants = levelNumber(graphicsLevel.value) === 0
-      ? [materials.cheap, materials.cheapBeyond, materials.morph, materials.morphBeyond]
-      : [materials.cheap, materials.cheapBeyond, materials.full, materials.fullBeyond, materials.morph, materials.morphBeyond]
+    // One shield pipeline (full/cheap + both water halves) and one morph pipeline (all 3 styles + both halves).
+    const variants = [materials.full, materials.morph]
     const forward = game.camera.getWorldDirection(tmpV)
     const selected = index === undefined ? variants : variants.slice(index, index + 1)
     return selected.map((material, offset) => {
@@ -1667,7 +1669,7 @@ export function warmZorbShields(game: Game): System {
       mesh.renderOrder = 2
       mesh.frustumCulled = false
       mesh.visible = false
-      mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), tether: 0, tetherDir: new THREE.Vector3(0, 1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1 }
+      mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), tether: 0, tetherDir: new THREE.Vector3(0, 1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1, cheap: 0 }
       game.camera.getWorldPosition(mesh.position).addScaledVector(forward, 8 + i * 3)
       if (!mesh.parent) game.scene.add(mesh)
       return mesh
@@ -1686,7 +1688,7 @@ export function warmZorbShields(game: Game): System {
       return prepare()
     },
     async warmCovered(warm) {
-      const variants = levelNumber(graphicsLevel.value) === 0 ? 4 : 6
+      const variants = 2
       for (let i = 0; i < variants; i++) {
         const key = `zorb:${variants}:${i}`
         if (warm.prepared?.(key)) continue
@@ -1738,6 +1740,8 @@ export class ZorbShield implements ShieldData {
   readonly contactDir = new THREE.Vector3(0, -1, 0)
   tether = 0
   readonly tetherDir = new THREE.Vector3(0, 1, 0)
+  /** Current cheap-mode flag (1 for Minimal or distant remote shields, 0 for full plasma marble). */
+  cheap = 0
   /** A hop's swell, as a fraction of the radius, easing back to 0. */
   swell = 0
   /** The springy lock's wobble, as a fraction of the radius, and its rate: a damped spring set ringing at the lock. */
@@ -1758,7 +1762,7 @@ export class ZorbShield implements ShieldData {
     this.mesh.receiveShadow = false
     this.mesh.renderOrder = 2
     this.mesh.userData.zorbShield = this
-    this.beyond = new THREE.Mesh(this.materials.geometry, this.materials.fullBeyond)
+    this.beyond = new THREE.Mesh(this.materials.geometry, this.materials.full)
     this.beyond.userData.zorbShield = this
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, 8)
     this.morph = new THREE.Mesh(this.materials.geometry, this.materials.morph)
@@ -1768,7 +1772,7 @@ export class ZorbShield implements ShieldData {
     this.morph.renderOrder = 2
     this.morph.visible = false
     this.morph.userData.zorbShield = this
-    this.morphBeyond = new THREE.Mesh(this.materials.geometry, this.materials.morphBeyond)
+    this.morphBeyond = new THREE.Mesh(this.materials.geometry, this.materials.morph)
     this.morphBeyond.userData.zorbShield = this
     this.detachMorphHalf = attachWaterHalf(this.morph, this.morphBeyond, 2, 8)
     this.mesh.add(this.morph)
@@ -1883,10 +1887,7 @@ export class ZorbShield implements ShieldData {
       this.lastAccent = accent
       this.tint.set(accent)
     }
-    const wantMat = cheap ? this.materials.cheap : this.materials.full
-    if (this.mesh.material !== wantMat) this.mesh.material = wantMat
-    const wantBeyond = cheap ? this.materials.cheapBeyond : this.materials.fullBeyond
-    if (this.beyond.material !== wantBeyond) this.beyond.material = wantBeyond
+    this.cheap = cheap ? 1 : 0
     // The shield mesh keeps world rotation identity, so its child takes the vehicle's whole.
     const morphVisible = fast && this.light > 0.01
     this.morph.visible = morphVisible
