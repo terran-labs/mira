@@ -6,6 +6,7 @@
  */
 import { interfaceMode } from './inspector/params'
 import { params } from '../../shared/params'
+import { flashSwitches } from '../core/flashSwitches'
 import './interface-mode.css'
 
 /** The key that cycles Full, Driving and Hidden. Free in Input.ts and every Shell shortcut. */
@@ -45,8 +46,10 @@ export class InterfaceVeil {
     this.bare = bare
     document.body.classList.toggle('is-bare-interface', bare)
     clearTimeout(this.timer)
-    this.hint.hidden = !bare
-    if (bare) this.timer = setTimeout(this.hideHint, HIDDEN_HINT_MS)
+    // ?capture=1 is filming: the hint would be in the picture.
+    const hint = bare && !flashSwitches.capture
+    this.hint.hidden = !hint
+    if (hint) this.timer = setTimeout(this.hideHint, HIDDEN_HINT_MS)
   }
 
   dispose(): void { clearTimeout(this.timer); document.body.classList.remove('is-bare-interface'); this.hint.remove() }
