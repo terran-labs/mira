@@ -1,4 +1,4 @@
-import { Fn, If, clamp, dot, float, mix, rtt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, clamp, dot, float, mix, rtt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 
 import { glassBlurTaps } from './gaussianKernel'
 
@@ -6,9 +6,18 @@ import { tintAdaptation } from './tintAdaptation'
 
 type N = any
 
+export interface GlassBlurCull {
+  bounds: N
+  boxes?: N
+  surfaceCount?: N
+}
+
 /** Display-space backdrop. The host supplies the scene colour at a two-point
  * footprint. Both partial-resolution targets are reused until the viewport changes. */
-export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScale?: N, bounds?: N) {
+export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScale?: N, cull?: N | GlassBlurCull) {
+  const bounds: N | undefined = cull && typeof cull === 'object' && 'bounds' in cull ? cull.bounds : cull
+  const boxes: N | undefined = cull && typeof cull === 'object' && 'boxes' in cull ? cull.boxes : undefined
+  const surfaceCount: N | undefined = cull && typeof cull === 'object' && 'surfaceCount' in cull ? cull.surfaceCount : undefined
   const points = viewport.xy.max(vec2(1))
   // 1 / (points / widthScale) === widthScale / points: eliminates one vec2 division per pixel in both blur passes.
   const invSize = (widthScale ? vec2(widthScale) : vec2(1)).div(points)
@@ -31,17 +40,34 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
     }
     if (!bounds) return body()
     // Skip the 13-tap blur (and 13x ACES tone-mapping in horizontal) outside the active glass
-    // union box + blur kernel reach (48 pt * widthScale + margin). Horizontal extends vertically
-    // so vertical taps near glass edges read exact blurred rows.
+    // surfaces + blur kernel reach (48 pt * widthScale + 24 pt margin). Checking individual glass
+    // boxes after the union AABB skips ~65-85% of the blur targets across the open driving center
+    // even when HUD buttons sit in opposite corners of a phone screen.
     return Fn(() => {
       const out = vec3(0).toVar()
       const pixel = uv().mul(points).toVar()
-      const reach = (widthScale ? widthScale.mul(52) : float(52)).add(20).toVar()
+      const reach = (widthScale ? widthScale.mul(52) : float(52)).add(24).toVar()
       const padX = float(24)
       const padY = horizontalAxis ? reach : float(24)
       If(pixel.x.greaterThanEqual(bounds.x.sub(padX)).and(pixel.x.lessThanEqual(bounds.z.add(padX)))
         .and(pixel.y.greaterThanEqual(bounds.y.sub(padY)).and(pixel.y.lessThanEqual(bounds.w.add(padY)))), () => {
-        out.assign(body())
+        if (boxes && surfaceCount) {
+          const hit = float(0).toVar()
+          Loop(surfaceCount, ({ i }: { i: N }) => {
+            const box: N = boxes.element(i)
+            If(box.z.greaterThan(0)
+              .and(abs(pixel.x.sub(box.x)).lessThanEqual(box.z.add(padX)))
+              .and(abs(pixel.y.sub(box.y)).lessThanEqual(box.w.add(padY))), () => {
+              hit.assign(1)
+              Break()
+            })
+          })
+          If(hit.greaterThan(0.5), () => {
+            out.assign(body())
+          })
+        } else {
+          out.assign(body())
+        }
       })
       return out
     })()

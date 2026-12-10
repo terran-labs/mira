@@ -1,6 +1,6 @@
 import { currentTint, glassShaderSelected, onPaintedTint, presentLiquid, respectReducedTransparency } from '../../ui/glassMaterial'
 import * as THREE from 'three/webgpu'
-import { float, max, renderOutput, rtt, uniform, uv, vec3, vec4 } from 'three/tsl'
+import { Fn, float, max, renderOutput, rtt, uniform, uv, vec3, vec4 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { registerCoveredComposite } from '../../core/coveredPipelines'
 import { composeGlass } from '../../liquid-glass/compose'
@@ -201,9 +201,12 @@ export class GlassPost {
     const finished: N = this.mode === 'target' ? rtt(out, null, null, { type: THREE.HalfFloatType, depthBuffer: false }) : null
     if (finished) disposables.push(finished)
     const original = finished ? finished.sample(uv()) : out
+    // Typed helper emits one ACES/sRGB tone-map function instead of inlining 13 copies across
+    // the horizontal glass blur taps and repeated display samples in the glass composite.
+    const toneMapRgb = Fn(([raw]: [N]) => renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb, { raw: 'vec3', return: 'vec3' })
     const sample = (at: N) => {
       if (finished) return finished.sample(at).rgb
-      const display = (coord: N) => renderOutput(vec4(color.sample(coord).rgb, 1), toneMap, renderer.outputColorSpace).rgb
+      const display = (coord: N) => toneMapRgb(color.sample(coord).rgb)
       return original.rgb.add(display(at).sub(display(uv())))
     }
     // Under trial: generate lower levels of the source already used by the
@@ -228,17 +231,19 @@ export class GlassPost {
           const raw = useMips
             ? source.sample(coord).level(max(footprint.mul(this.sourcePerPoint), 1).log2()).rgb
             : source.sample(coord).level(0).rgb
-          return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
+          return finished ? raw : toneMapRgb(raw)
         }
         const blurSample = (coord: N) => {
           const raw = useMips
             ? source.sample(coord).level(this.blurMipLevel).rgb
             : source.sample(coord).level(0).rgb
-          return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
+          return finished ? raw : toneMapRgb(raw)
         }
-        const correction = finished ? vec3(0) : original.rgb.sub(renderOutput(vec4(color.sample(uv()).rgb, 1), toneMap, renderer.outputColorSpace).rgb).toVar()
+        const correction = finished ? vec3(0) : original.rgb.sub(toneMapRgb(color.sample(uv()).rgb)).toVar()
         if (!useMips && (flatMode || !glass.clearMaterial)) {
-          blur = createGlassGaussian(blurSample, glass.viewport, this.frost, glass.bounds)
+          blur = createGlassGaussian(blurSample, glass.viewport, this.frost, {
+            bounds: glass.bounds, boxes: glass.boxes, surfaceCount: glass.surfaceCount,
+          })
           // Pre-size blur targets to the live viewport before covered warm-up so they do not
           // compile once at 1x1 during renderPlain and rebuild at quarter-res on the first frame.
           const initW = glass.viewport.value.x || (typeof window !== 'undefined' ? window.innerWidth : 0)
