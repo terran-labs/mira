@@ -646,7 +646,7 @@ export class Volcanics implements System {
           (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
           seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
         )
-        if (!r.cascade) clearCascadeBed(ribbon)
+        clearCascadeBed(ribbon)
         // Seated, a river is drawn after the still water it runs onto, every frame from every
         // side (they were sorted by distance, and whichever came second covered the other where
         // the water composites what is behind it). Still below everything drawn over the water.
