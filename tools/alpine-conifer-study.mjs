@@ -15,6 +15,52 @@ const app = await serveStable({ dir, port: 0, channel: 'beta' })
 let browser
 const rows = []
 
+async function captureForms(page, output) {
+  const poses = await page.evaluate(() => {
+    const { terrain, game } = window.mira
+    const M = game.camera.matrix.constructor, V = game.camera.position.constructor
+    const matrix = new M()
+    const seen = []
+    for (const [form, detail] of terrain.trees.coniferStudyGeometries) {
+      let best
+      for (const [mesh, pair] of terrain.trees.coniferStudyLods) {
+        if (pair !== detail) continue
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, matrix)
+          const root = new V().setFromMatrixPosition(matrix)
+          for (const [dx, dz] of [[12, 12], [12, -12], [-12, 12], [-12, -12]]) {
+            const ex = root.x + dx, ez = root.z + dz
+            const ground = terrain.renderHeightAt(ex, ez)
+            const ey = Math.max(ground + 3.3, root.y + 3.5)
+            const look = new V(root.x, root.y + 3.6, root.z)
+            let blocked = 0
+            for (let k = 1; k < 12; k++) {
+              const t = k / 12
+              const y = ey + (look.y - ey) * t
+              const h = terrain.renderHeightAt(ex + (look.x - ex) * t, ez + (look.z - ez) * t)
+              blocked = Math.max(blocked, h - y)
+            }
+            const score = 25 * blocked + Math.abs(ground - root.y)
+            if (!best || score < best.score) best = { form, eye: [ex, ey, ez], look: look.toArray(), score }
+          }
+        }
+      }
+      if (best) seen.push(best)
+    }
+    return seen
+  })
+  for (const { form, eye, look } of poses) {
+    await page.evaluate(async ({ eye, look }) => {
+      const { camera, game } = window.mira
+      const V = game.camera.position.constructor
+      camera.setCinematicPose(new V(...eye), new V(...look), 50)
+      for (let frame = 0; frame < 45; frame++) await new Promise(requestAnimationFrame)
+    }, { eye, look })
+    await page.screenshot({ path: `${output}/${form}.png`, timeout: 45000 })
+  }
+  return poses
+}
+
 async function driveContact(page, framePath) {
   const report = await page.evaluate(async () => {
     const { game, player, terrain, camera } = window.mira
@@ -128,7 +174,7 @@ async function driveContact(page, framePath) {
 
 try {
   browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
-  for (const [run, density] of (contactOnly ? [1] : [0, 1, 2, 2, 1, 0]).entries()) {
+  for (const [run, density] of (contactOnly ? [2] : [0, 1, 2, 2, 1, 0]).entries()) {
     const page = await browser.newPage(phone
       ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }
       : { viewport: { width: 1280, height: 800 } })
@@ -213,6 +259,7 @@ try {
         frame: stats('frameMs'), physics: stats('physicsMs'), calls: stats('drawCalls'),
         triangles: stats('triangles'), scale: stats('scale'), gpuP50: quantile(sample.gpu, 0.5), gpuP95: quantile(sample.gpu, 0.95) }
       await page.screenshot({ path: `${output}/${platform}-${run}-density-${density}.png`, timeout: 45000 })
+      if (contactOnly) row.forms = await captureForms(page, output)
       if (contactOnly || (run === 1 && process.env.MIRA_CONIFER_CONTACT === '1')) {
         row.contact = await driveContact(page, `${output}/${platform}-contact.png`)
       }
