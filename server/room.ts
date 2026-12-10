@@ -21,6 +21,7 @@ import '../shared/previewParams'
 import '../shared/omegaParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
+import '../src/vehicles/rey/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize } from '../shared/params'
 import {
@@ -1260,7 +1261,7 @@ export class Room {
     const info: PlayerInfo = {
       id, name: this.uniqueName(this.allowedName(cleanName(msg.name, id), id, role)), slot, score: 0,
       ...(role ? { role } : {}),
-      kind: cleanKind(msg.kind) ?? 'buggy',
+      kind: this.allowedKind(cleanKind(msg.kind), role) ?? 'buggy',
       ...vcfgOf(msg.vcfg),
       colors: cleanColors(msg.colors) ?? [...DEFAULT_COLORS],
       // The trim colour only when chosen (issue 529): absent is gloss black, for every client.
@@ -1446,7 +1447,7 @@ export class Room {
   private onBotKind(sender: Player, id: unknown, kind: unknown): void {
     if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
     const clean = cleanKind(kind)
-    if (!clean || this.botKinds.get(id) === clean) return
+    if (!clean || clean === 'rey' || this.botKinds.get(id) === clean) return
     this.botKinds.set(id, clean)
     const effective = this.botKindOverrides.get(id) ?? clean
     const bot = this.bots.get(id)
@@ -1564,7 +1565,7 @@ export class Room {
   }
 
   private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown): void {
-    const k = kind === undefined ? player.info.kind : cleanKind(kind)
+    const k = kind === undefined ? player.info.kind : this.allowedKind(cleanKind(kind), player.info.role)
     // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
     const config = vcfg === undefined ? (k === player.info.kind ? player.info.vcfg ?? 0 : 0) : cleanVehicleConfig(vcfg)
     const c = colors === undefined ? player.info.colors : cleanColors(colors)
@@ -2407,6 +2408,13 @@ export class Room {
     // Counts only, never the key.
     if (this.keyFailures.fail(this.now())) logEvent('creator_key_flood', { room: this.tag })
     return undefined
+  }
+
+  /** Admin-only kinds (Rey, #459) are accepted only from authenticated creators. */
+  private allowedKind(kind: WireVehicleKind | null, role: PlayerInfo['role']): WireVehicleKind | null {
+    if (!kind) return null
+    if (kind === 'rey' && role !== 'creator') return null
+    return kind
   }
 
   private nameAllowed(name: string, role: PlayerInfo['role']): boolean {

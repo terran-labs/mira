@@ -1,0 +1,314 @@
+/**
+ * Rey (#459): playable Space Gecko on foot & on his glowing energy hoverboard (admin-only).
+ *
+ * Covers:
+ *  - strict admin-only gating (client switcher, ?vehicle=rey, and Room server validation);
+ *  - on-foot walk/run/strafe/jump & shared Body/Accent colour mapping + non-black energy tint;
+ *  - energy hoverboard glide, carving bank, ollie pop, and generic water contract;
+ *  - flagship Hovercraft wakeboarding (carving stability + physical V-shaped stern wake crest);
+ *  - velocity-scaled Dune personal energy shield (invisible when slow, scales with closing speed,
+ *    deflects speeding vehicles, incoming plasma/laser bolts, and cushions high-speed cliff walls);
+ *  - precipice squirrel-suit gliding + automatic hoverboard maglev landing cushion from a 45 m drop;
+ *  - WGSL + GLSL `shaderScopeErrors` compile verification and `registerAcrossWater` draw-order checks.
+ */
+import { createHash } from 'node:crypto'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { params } from '../../shared/params'
+import { newTrucks } from '../../shared/previewParams'
+import { encodeState, decodeState, cleanKind } from '../../shared/protocol'
+import { Room, type Peer } from '../../server/room'
+import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
+import { isVehicleSelectable, resolveInitialVehicleKind, setCreatorSession } from '../../src/vehicles/available'
+import { PLAY_VEHICLES, playVehicles } from '../../src/ui/VehicleChoice'
+import { Rey } from '../../src/vehicles/rey/Rey'
+import { REY_DEFAULT_ENERGY, REY_REST_HEIGHT, pickReyEnergyHex } from '../../src/vehicles/rey/params'
+import { evaluateShieldIntercept, shieldReachForSpeed } from '../../src/vehicles/rey/shield'
+import { computeMaglevLandingCushion, computePrecipiceGlide, sampleCraftWake } from '../../src/vehicles/rey/wakeboarding'
+import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+
+afterEach(() => {
+  setCreatorSession(null)
+  for (const p of params.all()) params.set(p.def.id, p.def.default)
+})
+
+function spawnRey(y = 2) {
+  const h = harness()
+  const rey = createVehicle(h.game, h.terrain, 'rey', new THREE.Vector3(0, y, 0), 0) as Rey
+  rey.isLocal = false
+  return { h, rey, done() { rey.dispose(); h.world.free() } }
+}
+
+function fakePeer() {
+  const sent: Array<Record<string, unknown>> = []
+  const peer: Peer = {
+    send(data) {
+      if (typeof data === 'string') sent.push(JSON.parse(data) as Record<string, unknown>)
+    },
+    close() {},
+  }
+  return { peer, sent }
+}
+
+describe('Rey (#459) admin-only gating & registration', () => {
+  it('gates Rey strictly to admins in client pickers, URL resolution, and server Room', () => {
+    expect(VEHICLE_KINDS.some(v => v.kind === 'rey')).toBe(true)
+    expect(cleanKind('rey')).toBe('rey')
+    // Never leaks into public PLAY_VEHICLES (used by bots and non-preview pools).
+    expect(PLAY_VEHICLES.some(v => v.id === 'rey')).toBe(false)
+
+    params.set(newTrucks.def.id, 1)
+    setCreatorSession(false)
+    expect(isVehicleSelectable('rey')).toBe(false)
+    expect(playVehicles().some(v => v.id === 'rey')).toBe(false)
+    expect(resolveInitialVehicleKind('rey', 'rey')).toBe('buggy')
+
+    setCreatorSession(true)
+    expect(isVehicleSelectable('rey')).toBe(true)
+    expect(playVehicles().some(v => v.id === 'rey' && v.label === 'Rey')).toBe(true)
+    expect(resolveInitialVehicleKind('rey', null)).toBe('rey')
+
+    // Server Room rejects non-creator claiming 'rey', accepts authenticated creator.
+    const secret = 'test_creator_key_for_rey_459_valid_32chars'
+    const hash = createHash('sha256').update(secret).digest('hex')
+    const room = new Room('test-rey', { creatorKeySha256: hash, now: () => 1000 })
+
+    const guest = fakePeer()
+    room.connect(guest.peer)
+    room.receive(guest.peer, JSON.stringify({ type: 'hello', v: 2, name: 'Guest', kind: 'rey', colors: ['#ffffff', '#ff9900'] }))
+    const guestWelcome = guest.sent.find(m => m.type === 'welcome') as { players: Array<{ name: string; kind: string }> }
+    expect(guestWelcome.players[0].kind).toBe('buggy')
+    // Profile switch attempt to 'rey' by non-creator is ignored.
+    room.receive(guest.peer, JSON.stringify({ type: 'profile', kind: 'rey' }))
+    expect(guest.sent.some(m => m.type === 'profile' && (m.player as { kind: string }).kind === 'rey')).toBe(false)
+
+    const admin = fakePeer()
+    room.connect(admin.peer)
+    room.receive(admin.peer, JSON.stringify({ type: 'hello', v: 2, name: 'Admin', kind: 'rey', creator: secret, colors: ['#e9dcc4', '#f2982c'] }))
+    const adminWelcome = admin.sent.find(m => m.type === 'welcome') as { players: Array<{ name: string; kind: string }> }
+    const adminEntry = adminWelcome.players.find(p => p.name === 'Admin')
+    expect(adminEntry?.kind).toBe('rey')
+  })
+
+  it('survives a network state round-trip cleanly with hoverboard toggle intact', () => {
+    const { h, rey, done } = spawnRey(2)
+    try {
+      h.step(rey, 60)
+      rey.input.special = true
+      rey.input.y = 0.8
+      h.step(rey, 15)
+      const st = rey.getState()
+      const wire = encodeState({ id: 7, t: 12.5, ...st, paused: false })
+      const decoded = decodeState(wire)
+      expect(decoded).not.toBeNull()
+      expect(decoded!.input.special).toBe(true)
+      expect(decoded!.p.every(Number.isFinite)).toBe(true)
+    } finally {
+      done()
+    }
+  })
+})
+
+describe('Rey (#459) on-foot, hoverboard, colours & Hovercraft wakeboarding', () => {
+  it('stands upright at REY_REST_HEIGHT, walks, strafes, jumps, and resolves non-black energy tint', () => {
+    const { h, rey, done } = spawnRey(2)
+    try {
+      h.step(rey, 180)
+      const restY = rey.body.translation().y
+      expect(Math.abs(restY - REY_REST_HEIGHT)).toBeLessThan(0.05)
+
+      // Walk/run forward
+      const z0 = rey.body.translation().z
+      rey.input.y = 1
+      h.step(rey, 60)
+      expect(rey.body.translation().z).toBeLessThan(z0 - 4)
+
+      // Strafe right (input.w = 1)
+      rey.input.y = 0
+      rey.input.w = 1
+      const x0 = rey.body.translation().x
+      h.step(rey, 45)
+      expect(rey.body.translation().x).toBeGreaterThan(x0 + 2)
+
+      // Jump on rising edge of brakes
+      rey.input.w = 0
+      const yBeforeJump = rey.body.translation().y
+      rey.input.brakes = true
+      h.step(rey, 12)
+      expect(rey.body.translation().y).toBeGreaterThan(yBeforeJump + 0.6)
+
+      // Colour sharing + non-black energy tint fallback
+      expect(pickReyEnergyHex('#060708', ['#1f4b8e'])).toBe('#1f4b8e')
+      expect(pickReyEnergyHex('#050505', ['#08090a'])).toBe(REY_DEFAULT_ENERGY)
+      rey.setColors('#040506', '#050607')
+      expect(rey.hoverboard.bundle.tint.value.getHexString()).toBe(new THREE.Color(REY_DEFAULT_ENERGY).getHexString())
+    } finally {
+      done()
+    }
+  })
+
+  it('glides on energy hoverboard without flat-ground engine, exposes water wheels/cushion, and wakeboards behind a Hovercraft', () => {
+    const { h, rey, done } = spawnRey(2.2)
+    try {
+      h.terrain.liquidKindAt = () => 'water'
+      h.terrain.liquidHeightAt = () => 1.0
+      rey.input.special = true
+      h.step(rey, 40)
+      expect(rey.isHoverboarding).toBe(true)
+      expect(rey.liquidAir()).toBe('cushion')
+      expect(rey.getWaterWheels().length).toBe(2)
+
+      // Hovercraft wake crest math produces real elevation + ramp boost on the V-crest behind a moving craft
+      const wake = sampleCraftWake(5.5, 12, 6, -16, 0, 0, 0, -18)
+      expect(wake.inWake).toBe(true)
+      expect(wake.height).toBeGreaterThan(0.15)
+      expect(wake.rampBoost).toBeGreaterThan(0.1)
+
+      // Simulate active Hovercraft tow + carving across the wake
+      rey.body.setTranslation({ x: 3.5, y: 2.0, z: 12 }, true)
+      rey.body.setLinvel({ x: 0, y: 0, z: -16 }, true)
+      rey.input.x = 1 // carve right across the wake
+      for (let i = 0; i < 45; i++) {
+        rey.onWakeboardTow(0, 1.8, 0 - i * 0.36, 0, 0, -18, 220, true)
+        h.step(rey, 1)
+      }
+      expect(rey.isWakeboarding).toBe(true)
+      const v = rey.body.linvel()
+      expect(v.x).toBeGreaterThan(1.5) // cleanly carved right across wake
+      const r = rey.body.rotation()
+      const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
+      expect(upY).toBeGreaterThan(0.75) // stays poised & upright while carving
+      expect([v.x, v.y, v.z].every(Number.isFinite)).toBe(true)
+    } finally {
+      done()
+    }
+  })
+})
+
+describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + maglev landing', () => {
+  it('stays invisible at slow speeds and scales interception distance with closing velocity', () => {
+    const base = 0.95, gain = 0.26, thresh = 4.5
+    expect(shieldReachForSpeed(2.0, base, gain, thresh)).toBe(0)
+    expect(shieldReachForSpeed(4.5, base, gain, thresh)).toBe(0)
+    const reachSlow = shieldReachForSpeed(10, base, gain, thresh)
+    const reachFast = shieldReachForSpeed(35, base, gain, thresh)
+    expect(reachFast).toBeGreaterThan(reachSlow * 2)
+
+    const slowResp = evaluateShieldIntercept(0, 0, -1.5, 0, 0, 2.0, 0.5, { threshold: thresh, baseRange: base, velGain: gain, deflect: 1.2 })
+    expect(slowResp.active).toBe(false)
+    const fastResp = evaluateShieldIntercept(0, 0, -5.0, 0, 0, 30.0, 1.5, { threshold: thresh, baseRange: base, velGain: gain, deflect: 1.2 })
+    expect(fastResp.active).toBe(true)
+    expect(fastResp.deflectSpeed).toBeGreaterThan(10)
+  })
+
+  it('deflects speeding vehicles, reflects fast plasma/laser bolts, and cushions high-speed cliff wall impacts', () => {
+    const { h, rey, done } = spawnRey(2)
+    try {
+      h.step(rey, 60)
+      // At rest, shield is invisible
+      rey.update(0.02, 1)
+      expect(rey.shieldIntensity).toBe(0)
+      expect(rey.shieldVisual.mesh.visible).toBe(false)
+
+      // 1) Fast incoming laser/plasma bolt is reflected safely away with shield flare
+      const boltPos = new THREE.Vector3(0, 1.1, -1.2)
+      const boltVel = new THREE.Vector3(0, 0, 90)
+      const intercept = rey.interceptProjectile(boltPos, boltVel, false)
+      expect(intercept.deflected).toBe(true)
+      expect(intercept.newVel[2]).toBeLessThan(0) // reflected back away from Rey!
+      expect(rey.shieldIntensity).toBeGreaterThan(0.5)
+
+      // 2) Speeding vehicle hurtling toward Rey gets deflected away smoothly
+      const buggy = createVehicle(h.game, h.terrain, 'buggy', new THREE.Vector3(0, 1.1, -5.5), 0)
+      buggy.isLocal = false
+      buggy.body.setLinvel({ x: 0, y: 0, z: 32 }, true)
+      const zVelBefore = buggy.body.linvel().z
+      h.step(rey, 6)
+      expect(buggy.body.linvel().z).toBeLessThan(zVelBefore - 5)
+      buggy.dispose()
+
+      // 3) High-speed hoverboard approach into a solid cliff wall cushions with glowing wall-edge flare
+      const wall = h.world.createCollider(
+        RAPIER.ColliderDesc.cuboid(12, 8, 1)
+          .setTranslation(0, 6, -10)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+      )
+      rey.body.setTranslation({ x: 0, y: 1.6, z: -5.5 }, true)
+      rey.body.setLinvel({ x: 0, y: 0, z: -26 }, true)
+      rey.input.special = true
+      h.step(rey, 8)
+      const vAfterWall = rey.body.linvel()
+      expect(Math.abs(vAfterWall.z)).toBeLessThan(20)
+      expect(rey.shieldIntensity).toBeGreaterThan(0.3)
+      h.world.removeCollider(wall, false)
+    } finally {
+      done()
+    }
+  })
+
+  it('glides gently off a 45 m precipice and auto-deploys hoverboard maglev cushion for a silky landing', () => {
+    const glide = computePrecipiceGlide(30, -14, 1, true, 9.81, 0.9, 4.2)
+    expect(glide.gliding).toBe(true)
+    expect(glide.liftAccel).toBeGreaterThan(8)
+
+    const cushion = computeMaglevLandingCushion(3.5, -18, 9.81, 1.45)
+    expect(cushion.active).toBe(true)
+    expect(cushion.upwardAccel).toBeGreaterThan(20)
+
+    // Full headless Rapier 45 m cliff drop starting on foot (input.special = false)
+    const { h, rey, done } = spawnRey(45)
+    try {
+      rey.input.special = false
+      rey.input.y = 1
+      let sawGlide = false
+      let sawAutoMaglev = false
+      let touchdownVy = 0
+      for (let i = 0; i < 420; i++) {
+        h.step(rey, 1)
+        if (rey.isGliding) sawGlide = true
+        if (rey.landingCushionFlare > 0.15 && rey.isHoverboarding) sawAutoMaglev = true
+        if (rey.landedThisStep) {
+          touchdownVy = rey.landingImpact
+          break
+        }
+      }
+      expect(sawGlide).toBe(true)
+      expect(sawAutoMaglev).toBe(true)
+      expect(touchdownVy).toBeLessThan(5.5)
+      const p = rey.body.translation()
+      expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
+    } finally {
+      done()
+    }
+  })
+})
+
+describe('Rey (#459) TSL shaders & WATER_RENDER_ORDER compliance', () => {
+  it('compiles shield & hoverboard TSL materials cleanly on WGSL and GLSL and tracks across-water draw order', () => {
+    const { rey, done } = spawnRey(2)
+    try {
+      const tracked = trackedAcrossWater()
+      expect(tracked.has(rey.shieldVisual.mesh)).toBe(true)
+      expect(tracked.has(rey.hoverboard.deckMesh)).toBe(true)
+      expect(tracked.has(rey.hoverboard.waveMesh)).toBe(true)
+
+      for (const mesh of [rey.shieldVisual.mesh, rey.hoverboard.deckMesh, rey.hoverboard.waveMesh]) {
+        const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
+        expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `${mesh.name} WGSL`).toEqual([])
+        const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
+        expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${mesh.name} GLSL`).toEqual([])
+      }
+    } finally {
+      done()
+    }
+    const trackedAfter = trackedAcrossWater()
+    expect(trackedAfter.has(rey.shieldVisual.mesh)).toBe(false)
+    expect(trackedAfter.has(rey.hoverboard.deckMesh)).toBe(false)
+    expect(trackedAfter.has(rey.hoverboard.waveMesh)).toBe(false)
+  })
+})

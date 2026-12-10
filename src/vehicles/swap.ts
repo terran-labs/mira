@@ -137,7 +137,7 @@ export function createVehicleSwapper(
   let detach = attachEffects(slot.current)
   let disposed = false
   // Read when the swapper is made, after the channel's defaults: a preview kind is warmed only where it is offered.
-  const kinds = (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'buggy'] as const).filter(isVehicleAvailable)
+  const kinds = (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleAvailable)
   const warmStats = { pending: true, current: null as string | null, get active() { return slot.current } }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null

@@ -18,6 +18,8 @@ const BODY: Record<VehicleKind, readonly number[]> = {
   cyber: [-1.46, -.81, -2.86, 1.46, .97, 2.86],
   // From vehicles/omega/omegaBody.ts (OMEGA): 2.2 m wide, 2 m tall above groundY -0.95, 5 m long.
   omega: [-1.3, -.95, -2.55, 1.3, 1.05, 2.55],
+  // Rey: standing Space Gecko (~1.84 m tall) + twin-tip hoverboard (~1.74 m long) (#459).
+  rey: [-0.45, -0.92, -0.88, 0.45, 0.92, 0.88],
 }
 /** Slack around the measured body, for suspension travel and interpolation. */
 const MARGIN = .3
@@ -43,6 +45,7 @@ const BODY_BOX: Record<VehicleKind, readonly [number, number, number, number, nu
   jet: makeBox(BODY.jet),
   cyber: makeBox(BODY.cyber),
   omega: makeBox(BODY.omega),
+  rey: makeBox(BODY.rey),
 }
 
 function isTopLevelObject(object: Pick<Object3D, 'getWorldPosition'>): boolean {
