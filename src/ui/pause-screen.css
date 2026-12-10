@@ -1,10 +1,5 @@
-/* The pause screen (the owner, 19 November 2026): "When we're paused, you should fade out all
-   UX other than the minimap so it looks absolutely gorgeous next to the welcome button."
-   Paused (.is-paused on the shell): every piece of interface fades out but the minimap, the
-   veil that resumes, and the row of three buttons (Exit world, Welcome, Screenshot). No
-   separate dialog is needed. Pause shares the Leave veil. After a moment
-   with nothing moving (.is-whisper, Shell.whisper) the words and their shade fade too.
-   Buttons are the shared glass (.liquid-glass, shell.css); this file sets place and state. */
+/* Pause keeps the resume veil and its actions above a clear game frame. When the player is
+   idle (.is-whisper, Shell.whisper), the lettering and shade fade. Buttons use shared glass. */
 
 /* ---- Everything else steps out. Opacity and visibility only: nothing is laid out again. ---- */
 /* The ~ rule covers the body children created after the shell (touch controls, name tags, daydream pill). */
@@ -14,6 +9,8 @@
   opacity: 0 !important; visibility: hidden; pointer-events: none;
   transition: opacity .35s ease-out, visibility 0s linear .35s !important;
 }
+/* The minimap's driving state still owns its visibility when pause ends. */
+.mira-shell.is-paused > .shell-minimap { display: none; }
 
 /* ---- The veil: still the whole screen and still one click to resume, now clear glass. ---- */
 /* It is a button holding focus while paused, so general button styling (a border, a focus
@@ -97,38 +94,42 @@ html:root .mira-shell.is-paused .pause-actions [data-shot-preview] {
 /* "Leave this world?" is the only text while it asks: PAUSED steps out from behind it. */
 :root .mira-shell.is-exit-asking .pause-veil > * { opacity: 0; }
 
-/* ---- Exit world, Welcome, Screenshot: one row at the bottom centre, above the veil. It lives in
-   the bottom-centre stack (bottom-stack.css), which places it; the rules here are its look. ---- */
+/* The bottom stack keeps notices above the fixed position of the pause actions. */
+html:root .mira-shell.mira-shell.is-paused > .bottom-stack.bottom-stack { bottom: var(--edge-bottom); }
 .mira-shell .pause-actions {
-  position: fixed; z-index: 61; left: 50%; bottom: var(--edge-bottom, max(24px, env(safe-area-inset-bottom))); translate: -50% 0;
-  display: flex; gap: 12px; max-width: calc(100vw - 2 * var(--edge, 16px)); animation: pause-actions-in .3s cubic-bezier(.2,.8,.2,1) both;
+  display: grid; gap: 12px; justify-items: center;
+  max-width: calc(100vw - var(--edge-left, 16px) - var(--edge-right, 16px));
 }
 .mira-shell .pause-actions[hidden] { display: none; }
-@keyframes pause-actions-in { from { opacity: 0; } }
+.mira-shell .pause-captures { display: grid; gap: 8px; justify-items: center; width: 100%; }
+.mira-shell .pause-utility { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 html .mira-shell .pause-actions button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; box-sizing: border-box;
   min-width: 0; min-height: 46px; height: 46px; padding: 0 20px; margin: 0;
   font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap;
 }
+html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 .mira-shell .pause-actions .pause-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.mira-shell .pause-actions .pause-short { display: none; }
 /* No keyboard to press S on a touch screen. */
 .mira-shell.has-touch .pause-actions kbd { display: none; }
 .mira-shell .pause-actions kbd { margin-left: 6px; }
 .mira-shell .pause-actions button:focus-visible { outline: 2px solid var(--s3-accent); outline-offset: 4px; }
 /* Saved: the camera becomes a tick for a moment. */
 .mira-shell .pause-actions .pause-shot.is-saved .pause-icon { stroke: var(--s3-accent-2, currentColor); }
-/* The status line ("Saved", or what went wrong) and the keys hint sit just above the row. */
+/* Status and the key hint share a reserved slot above the captures so neither moves a button. */
+.mira-shell .pause-capture-status {
+  order: -1; display: grid; grid-template-rows: 32px; place-items: center; text-align: center;
+}
 .mira-shell .pause-actions :is(.pause-shot-hint, .pause-shot-keys) {
-  position: absolute; bottom: calc(100% + 10px); right: 0; padding: 5px 12px; border-radius: 999px;
-  background: rgb(2 8 14 / .55); color: var(--s3-ink, #eee); font: 400 12px/1.2 'Barlow', sans-serif; letter-spacing: .04em; text-transform: none; white-space: nowrap; pointer-events: none;
+  grid-area: 1 / 1; padding: 2px 12px; border-radius: 999px;
+  background: rgb(2 8 14 / .55); color: var(--s3-ink, #eee); font: 400 12px/1.2 'Barlow', sans-serif; letter-spacing: .04em; text-transform: none; pointer-events: none;
 }
 .mira-shell .pause-actions .pause-shot-hint[hidden] { display: none; }
 /* The keys hint, on hover or keyboard focus, where there is a keyboard to press S on. A span of
    its own, so the glass class keeps both of the button's pseudo-elements. */
 .mira-shell .pause-actions .pause-shot-keys { opacity: 0; transition: opacity .15s ease; }
-@media (hover: hover) { .mira-shell .pause-actions .pause-shot:is(:hover, :focus-visible) ~ .pause-shot-keys { opacity: 1; } }
-.mira-shell .pause-actions .pause-shot:focus-visible ~ .pause-shot-keys { opacity: 1; }
+@media (hover: hover) { .mira-shell .pause-shot:hover ~ .pause-capture-status .pause-shot-keys { opacity: 1; } }
+.mira-shell .pause-shot:focus-visible ~ .pause-capture-status .pause-shot-keys { opacity: 1; }
 .mira-shell .pause-actions:has(.pause-shot-hint:not([hidden])) .pause-shot-keys,
 .mira-shell.has-touch .pause-actions .pause-shot-keys { display: none; }
 
@@ -143,42 +144,24 @@ html .mira-shell .pause-actions button {
 /* "Leave this world?" asked from the pause screen stands above the veil and its buttons. */
 .mira-shell.is-paused .exit-confirm { z-index: 62; }
 
-/* Mid-size desktops (1361-1560 px, e.g. 1440x900): keep all seven full labels while trimming
-   padding, gap and tracking so Exit world stays clear of the bottom-left minimap. */
-@media (max-width: 1560px) {
-  .mira-shell .pause-actions { gap: 8px; }
-  html .mira-shell .pause-actions button { padding: 0 13px; gap: 7px; font-size: 11.5px; letter-spacing: .1em; }
-  .mira-shell .pause-actions kbd { margin-left: 3px; }
+/* Short viewports centre the pause message in the space above the controls and build notice. */
+@media (max-height: 720px), (max-width: 520px) {
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: max(24px, calc(280px + var(--edge-bottom, 24px))); }
 }
-
-/* Phones: one row in portrait, icons with short words. (The stack that holds it stands above the
-   minimap: bottom-stack.css.) */
-@media (max-width: 1360px), (max-height: 520px) {
-  .mira-shell .pause-actions { gap: 8px; }
-  html .mira-shell .pause-actions button { height: 44px; min-height: 44px; padding: 0 14px; gap: 7px; font-size: 11px; letter-spacing: .1em; }
-  .mira-shell .pause-actions .pause-long { display: none; }
-  .mira-shell .pause-actions .pause-short { display: inline; }
-}
-/* Report a bug, Bugshot, and Daydream become compact square icon buttons on compact/phone widths
-   so all seven actions stay clear of the minimap in landscape (tests/ui/bottom-stack.mjs). */
-@media (max-width: 1360px), (max-height: 520px) {
-  html .mira-shell .pause-actions :is(.pause-daydream, .pause-bugshot, .pause-report) { width: 44px; min-width: 44px; padding: 0; }
-  .mira-shell .pause-actions :is(.pause-daydream, .pause-bugshot, .pause-report) .pause-long { display: none; }
-}
-/* Portrait phones (390 px): wrap cleanly into two centred rows above the minimap so nothing clips. */
 @media (max-width: 520px) {
-  .mira-shell .pause-actions { flex-wrap: wrap; justify-content: center; }
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(330px + var(--edge-bottom, 24px)); }
+  .mira-shell .pause-actions { gap: 8px; }
+  .mira-shell .pause-utility { gap: 4px; }
+  html .mira-shell .pause-actions button {
+    height: 44px; min-height: 44px; padding-inline: 8px; gap: 5px; font-size: 11px; letter-spacing: .04em;
+  }
+  html .mira-shell .pause-utility :is(.pause-daydream, .pause-report) { width: 44px; padding: 0; }
+  .mira-shell .pause-utility .pause-long { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .mira-shell.is-paused .pause-veil { transition: none; }
-  .mira-shell .pause-actions { animation: none; }
   .mira-shell .pause-veil > *,
   html:root .mira-shell .pause-veil :is(strong, .pause-drag-hint),
   .mira-shell .pause-actions .pause-shot-keys { transition: none; }
-}
-
-@media (max-width: 1360px), (max-height: 520px) {
-  .mira-shell .pause-actions { gap: 4px; }
-  html .mira-shell .pause-actions button { padding-inline: 7px; gap: 4px; letter-spacing: 0; }
 }
