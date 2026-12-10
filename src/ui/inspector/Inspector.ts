@@ -786,8 +786,12 @@ export class Inspector {
     const title = part.titles[group] ?? group
     return [...fold.querySelectorAll<HTMLDetailsElement>(':scope > details.wi-subgroup')].find(d => d.dataset.group === title) ?? fold
   }
-  /** Rebuild now, for an extra card whose owned properties changed. */
-  rebuild(): void { this.dirty = false; this.build() }
+  /** Rebuild now when open, or mark dirty so a closed inspector defers DOM construction until first open. */
+  rebuild(): void {
+    if (!this.shown) { this.dirty = true; return }
+    this.dirty = false
+    this.build()
+  }
   /** Open one card (leaving the others as they are), easing as a header click does. */
   revealCard(id: string): void {
     this.ensureBuilt()
