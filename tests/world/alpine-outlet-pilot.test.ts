@@ -20,6 +20,10 @@ it('cuts one covered, wet and passable outlet into the surveyed Alpine face', ()
   expect(cave).toBeDefined()
   if (!cave) return
   const ground = new HeightSampler(data)
+  // The former excavation ring lowered this existing road shoulder outside the bore.
+  const shoulder = { x: 179.926, z: -188.826 }
+  expect(ground.heightAt(shoulder.x, shoulder.z)).toBeCloseTo(
+    groundBefore(cave, data.cell, data.size / 2, shoulder.x, shoulder.z), 2)
   const volume = buildCavernVolume(data, cave)
   expect(volume.collider.indices.length).toBeGreaterThan(0)
   const physics = createWorld(9.81)

@@ -242,6 +242,10 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   c.ground = { ix0, iz0, nx, nz, heights, volcanic }
 
   const local = { s: 0, t: 0 }
+  // Keep the original banks close to the pilot bore. A wide excavated ring leaves
+  // a suspended strip of restored hillside when viewed from the fall.
+  const floorMargin = c.outletPilot ? 1 : FLOOR_MARGIN
+  const pitEdge = c.outletPilot ? 6 : PIT_EDGE
   for (let iz = iz0; iz <= iz1; iz++) {
     for (let ix = ix0; ix <= ix1; ix++) {
       toLocal(c, -half + ix * cell, -half + iz * cell, local)
@@ -252,8 +256,9 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
       const floor = floorAt(c, local.s)
-      const ring = before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
-      const target = floor + (ring - floor) * smoothstep(FLOOR_MARGIN, PIT_EDGE, d)
+      const ring = c.outletPilot ? before
+        : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
+      const target = floor + (ring - floor) * smoothstep(floorMargin, pitEdge, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.
       if (target < before) data.heights[i] = target
       // Dark, damp rock underfoot once inside the portal.

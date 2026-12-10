@@ -239,7 +239,13 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
       nX *= invL; nY *= invL; nZ *= invL
     }
     // Where the rock is the hill it is put exactly on the hill: the heightfield's own surface.
-    if (hillSkin > 0.999) y = ground - (coveredAt(world.x, world.z) ? UNDERLAP : 0)
+    if (hillSkin > 0.999) {
+      const skinY = ground - (coveredAt(world.x, world.z) ? UNDERLAP : 0)
+      // The sampled cliff can change by several metres across one voxel. Keep
+      // steep pilot skin vertices near their field intersections at the throat.
+      const delta = skinY - y
+      y += c.outletPilot ? Math.max(-voxel, Math.min(voxel, delta)) : delta
+    }
     vPos[v3] = world.x - c.centreX; vPos[v3 + 1] = y; vPos[v3 + 2] = world.z - c.centreZ
     vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
     vVol[v] = samplePatch(g, g.volcanic, cell, half, world.x, world.z, false)
