@@ -120,7 +120,7 @@ const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) =
 }, { direction: 'vec3', disk: 'vec4', spin: 'float', slotIdx: 'float', return: 'vec2' })
 
 /** Pure leaf WGSL helper for celestial body disc + surface shading (shared across all MAX_CELESTIAL_BODIES slots). */
-const celestialBodyDiscFn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, meta, texSample]: [N, N, N, N, N, N, N, N, N, N, N, N]) => {
+const celestialBodyDiscFn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample]: [N, N, N, N, N, N, N, N, N, N, N, N]) => {
   const out = vec3(curCol).toVar()
   const skyNeedOn = flags.x.greaterThan(0.5)
   const openAmt = flags.y
@@ -137,14 +137,14 @@ const celestialBodyDiscFn = Fn(([curCol, direction, disk, color, light, phase, F
     const albedo = vec3(0).toVar()
     const nightEmissive = float(0).toVar()
     // Textured High+ planet atlas (#545): real procedural world map rotating around polar axis.
-    If(meta.y.greaterThanEqual(0), () => {
+    If(bodyMeta.y.greaterThanEqual(0), () => {
       albedo.assign(texSample.rgb)
       nightEmissive.assign(texSample.a)
     }).Else(() => {
       // Fast analytic globe fallback (Minimal/Low/Medium and moonlets/trojans), with differentiated
       // Alpine (snow caps & cold indigo sea) vs Archipelago (vivid turquoise lagoons) vs Obsidian.
-      const cSpin = cos(meta.x).toVar()
-      const sSpin = sin(meta.x).toVar()
+      const cSpin = cos(bodyMeta.x).toVar()
+      const sSpin = sin(bodyMeta.x).toVar()
       const nr = vec3(n.x.mul(cSpin).sub(n.z.mul(sSpin)), n.y, n.x.mul(sSpin).add(n.z.mul(cSpin))).toVar()
       const field = (p: N) => { const pv = vec3(p).toVar(); return dot(sin(pv), cos(vec3(pv.yzx).add(vec3(0.7, 2.5, 1.3)))) }
       const coarse = field(nr.mul(4.2)).toVar()
@@ -153,7 +153,7 @@ const celestialBodyDiscFn = Fn(([curCol, direction, disk, color, light, phase, F
       If(color.w.lessThan(0.001), () => {
         albedo.assign(mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1)))
       }).Else(() => {
-        const style = meta.z.toVar()
+        const style = bodyMeta.z.toVar()
         const globe = vec3(0).toVar()
         If(style.greaterThan(0.5).and(style.lessThan(1.5)), () => {
           // Alpine: prominent white polar ice caps, snow-capped ridges, deep slate-pine & cold indigo sea.
@@ -202,7 +202,7 @@ const celestialBodyDiscFn = Fn(([curCol, direction, disk, color, light, phase, F
     const twilightScatter = vec3(0.52, 0.22, 0.09).mul(termBand.mul(0.45))
     // Subtle night-side lava seam self-emission on Obsidian / Volcanic dark hemispheres (#545).
     const nightSide = invHermite(ndotl, -0.16, 1 / 0.32)
-    const lavaGlow = vec3(1.15, 0.36, 0.08).mul(nightEmissive.mul(meta.w).mul(nightSide).mul(0.65))
+    const lavaGlow = vec3(1.15, 0.36, 0.08).mul(nightEmissive.mul(bodyMeta.w).mul(nightSide).mul(0.65))
     const fill = vec3(0.025).toVar()
     If(shine.greaterThan(0), () => { fill.assign(earthshineNode(n, disk.xyz, phase, shine, lit)) })
     const surface = albedo.mul(lit.mul(0.97).add(fill)).add(vec3(0.23, 0.52, 0.86).mul(rim)).add(twilightScatter).add(lavaGlow)
@@ -213,7 +213,7 @@ const celestialBodyDiscFn = Fn(([curCol, direction, disk, color, light, phase, F
   return out
 }, {
   curCol: 'vec3', direction: 'vec3', disk: 'vec4', color: 'vec4', light: 'vec3',
-  phase: 'float', Fex: 'vec3', bg: 'vec3', flags: 'vec4', vis: 'float', meta: 'vec4', texSample: 'vec4', return: 'vec3',
+  phase: 'float', Fex: 'vec3', bg: 'vec3', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', return: 'vec3',
 })
 
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */

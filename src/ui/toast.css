@@ -3,16 +3,20 @@
    with zero slide animations so nothing already on screen jumps, and honours desktop/phone
    safe areas and prefers-reduced-motion. */
 
-.mira-shell > .shell-toast.toast-stack {
+.mira-shell > .shell-toast.toast-stack,
+.mira-shell.is-playing > .shell-toast.toast-stack,
+.mira-shell.exploration-ui:is([data-glass], *) > .shell-toast.toast-stack {
   position: fixed;
   z-index: 50;
   left: 50%;
   top: var(--edge-top, max(20px, env(safe-area-inset-top)));
+  bottom: auto;
   transform: translateX(-50%);
   width: auto;
   max-width: min(90vw, 440px);
   padding: 0;
   margin: 0;
+  border-radius: 0;
   background: none;
   border: 0;
   box-shadow: none;
@@ -21,6 +25,12 @@
   align-items: center;
   gap: 5px;
   pointer-events: none;
+  text-align: center;
+}
+
+/* Desktop right-rail inspector stays clear of top-center toasts, so action toasts stay visible (#540). */
+.mira-shell.exploration-ui.has-inspector:not(.has-touch) > .shell-toast.toast-stack {
+  opacity: 1;
 }
 
 .mira-shell > .shell-toast.toast-stack[hidden] {

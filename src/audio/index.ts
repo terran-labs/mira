@@ -231,7 +231,7 @@ export class GameAudio implements System {
     // A hidden tab stops rendering frames: smoothly fade the whole master mix down over ~0.9 s
     // before suspending the clock, and fade back in cleanly when returning (#543).
     document.addEventListener('visibilitychange', this.onVisibility)
-    window.addEventListener('pagehide', this.onPageHide)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onPageHide)
     // Build the mix while the page is still loading, so the first tap has nothing to wait for.
     // If the visitor already tapped during the loading view, or the browser lets this site play
     // without one, start now instead of waiting for another gesture.
@@ -1309,7 +1309,7 @@ export class GameAudio implements System {
   }
   dispose(): void {
     this.loadingListeners.clear()
-    this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility); window.removeEventListener('pagehide', this.onPageHide)
+    this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
     cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.bgTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
     this.dropGraph()
     this.local=undefined;this.terrain=undefined;this.vehicleSource=()=>[]

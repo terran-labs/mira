@@ -379,12 +379,13 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     // Trees.
     const tree = bilerp(ov.trees, ovN, ogi, ofx, ofz)
     if (tree > 0) mixInto(col, C.tree, clamp01(tree * 1.4) * 0.75)
-    // Snow, ragged at its lower edge and thinner on steep faces. On Alpine, broaden snow-capped
-    // mountain chains so Alpine reads unmistakably snowy from orbit next to Archipelago (#545).
-    const effectiveSnowLine = isAlpine ? snowLine * 0.62 : snowLine
+    // Snow, ragged at its lower edge and thinner on steep faces. On Alpine (below full-summit snowLine),
+    // broaden snow-capped mountain chains so Alpine reads unmistakably snowy from orbit next to Archipelago (#545).
+    const alpineBroaden = isAlpine && settings.snowLine < 1
+    const effectiveSnowLine = alpineBroaden ? snowLine * 0.62 : snowLine
     if (h + v2 * 40 > effectiveSnowLine) {
-      const snowAmt = smooth(effectiveSnowLine, effectiveSnowLine + (isAlpine ? 36 : 50), h + v2 * 40) * smooth(isAlpine ? 0.62 : 0.5, 0.2, slope)
-      mixInto(col, C.snow, isAlpine ? clamp01(snowAmt * 1.15) : snowAmt)
+      const snowAmt = smooth(effectiveSnowLine, effectiveSnowLine + (alpineBroaden ? 36 : 50), h + v2 * 40) * smooth(alpineBroaden ? 0.62 : 0.5, 0.2, slope)
+      mixInto(col, C.snow, alpineBroaden ? clamp01(snowAmt * 1.15) : snowAmt)
     }
     // Roads, barely: from space a track is a thread, and a ring road must not make a target.
     const road = bilerp(data.roadDist, n, gi, fx, fz)

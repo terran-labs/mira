@@ -127,9 +127,9 @@ import { headlightsEnabled } from '../vehicles/effects/headlights'
 import { carryOverVehicleConfig } from './vehicleLoadoutCarryover'
 import { ToastStack, cameraModeToastText, headlightsToastText, vehicleSwitchToastText, type ToastOptions } from './ToastStack'
 import './shell.css'
-import './toast.css'
 import './exploration.css'
 import './theme-halo.css'
+import './toast.css'
 import './hud-column.css'
 import './glass.css'
 import './phone-panels.css'
@@ -1437,7 +1437,7 @@ export class Shell implements System {
             const lookupId = canonical === 'buggy' ? 'buggy-syn3h' : canonical
             const label = playVehicles().find(vehicle => vehicle.id === lookupId)?.label ?? canonical
             const cfgName = this.activeVehicleConfig ? vehicleConfigs(canonical).find(c => c.id === this.activeVehicleConfig)?.name : undefined
-            this.toast(vehicleSwitchToastText(label, cfgName), { key: 'vehicle', durationMs: 2600 })
+            this.toast?.(vehicleSwitchToastText(label, cfgName), { key: 'vehicle', durationMs: 2600 })
           }
           this.audio.cue('click')
           return
@@ -1446,7 +1446,8 @@ export class Shell implements System {
     }
     try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ }
     const forget = () => { try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ } }
-    window.addEventListener('pagehide', forget); document.addEventListener('visibilitychange', forget)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', forget)
+    document.addEventListener('visibilitychange', forget)
     const room = this.sessionNet()?.room ?? this.room
     const address = this.lobbyAddress ?? new LobbyAddress(location, history)
     const url = address.vehicleReloadURL(room, currentPlanet().id)
@@ -2643,6 +2644,7 @@ export class Shell implements System {
     }
   }
   private toast(text: string, options?: ToastOptions): void {
+    if (!this.toastStack) return
     // A bot named in the toast carries its mark, as everywhere else (playerMarks.ts).
     this.toastStack.show(text, { ...options, nodes: markedText(text, this.roster()) })
   }
