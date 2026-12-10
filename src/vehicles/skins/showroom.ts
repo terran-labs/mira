@@ -1390,7 +1390,11 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       coat = mix(coat, 1, m)
       coatRoughness = mix(coatRoughness, METALLIC_COAT_ROUGHNESS, m)
     }
-    color = Fn(([base, k]: [N, N]) => {
+    color = Fn(([base, k]: [N, N], builder: N) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return metallicFlopF16({ baseIn: base, kIn: k, ndotvIn: dot(normalView, positionViewDirection) })
+      }
       const out = vec3(base).toVar()
       If(k.greaterThan(0.001), () => {
         const g = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0).toVar()
@@ -1436,7 +1440,11 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.
-    color = Fn(([baseColor, f]: [N, N]) => {
+    color = Fn(([baseColor, f]: [N, N], builder: N) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return paintFlipF16({ baseIn: baseColor, fIn: f, ndotvIn: dot(normalView, positionViewDirection) })
+      }
       const out = vec3(baseColor).toVar()
       If(f.greaterThan(0.001), () => {
         const gBase = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0).toVar()
@@ -1557,6 +1565,29 @@ const canopyHeightRange = uniform(new T.Vector2(0, 1)).onObjectUpdate(({ object 
 const canopyRangeScratch = new T.Vector2()
 /** How much of the scene behind it the brightest parts of the canopy hold back. */
 const CANOPY_COVER = .55
+
+const metallicFlopF16 = wgslFn(`
+fn metallicFlopF16(baseIn: vec3<f32>, kIn: f32, ndotvIn: f32) -> vec3<f32> {
+  if (kIn <= 0.001) { return baseIn; }
+  let base = vec3<f16>(baseIn);
+  let g = max(1.0h - abs(f16(ndotvIn)), 0.0h);
+  let flop = g * sqrt(g) * ${METALLIC_FLOP.toFixed(5)}h * f16(kIn);
+  let face = base * 1.06h;
+  let deep = min(base * base * 1.35h, base);
+  return vec3<f32>(mix(face, deep, flop));
+}
+`)
+
+const paintFlipF16 = wgslFn(`
+fn paintFlipF16(baseIn: vec3<f32>, fIn: f32, ndotvIn: f32) -> vec3<f32> {
+  if (fIn <= 0.001) { return baseIn; }
+  let base = vec3<f16>(baseIn);
+  let g = max(1.0h - abs(f16(ndotvIn)), 0.0h);
+  let grazing = g * g * sqrt(g);
+  let shifted = base.zxy * 0.35h + base * 0.45h;
+  return vec3<f32>(mix(base, shifted, grazing * 0.6h * f16(fIn)));
+}
+`)
 
 const canopyStrengthF16 = wgslFn(`
 fn canopyStrengthF16(
