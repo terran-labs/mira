@@ -5,7 +5,7 @@ import { smoothBuggyWheel, distantBuggyBody, distantBuggyArm } from './buggyGeom
 import {hotExposureNode} from './hotExposure'
 
 import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './showroom'
-import { forceField, type ForceField } from './forceField'
+import { createForceFieldState, forceField, hitForceFieldState, type ForceFieldState } from './forceField'
 import { graphicsLevel, levelNumber, resolvedQualityProfile } from '../../core/quality'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
@@ -122,9 +122,161 @@ export interface BuggyBodySource { build(detail: 0 | 1 | 2): { part: string; rol
 
 function release(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>()
-  root.traverse(o => { if (isMesh(o)) { geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m) } })
+  root.traverse(o => { if (isMesh(o)) { geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (!m.userData?.sharedWingMaterial) materials.add(m) } })
   geometries.forEach(g => g.dispose())
   materials.forEach(m => m.dispose())
+}
+
+interface WingLookState {
+  readonly accentColor: THREE.Color
+  scanOpen: number
+}
+
+const DEFAULT_WING_LOOK: WingLookState = { accentColor: new THREE.Color(0x49e6ff), scanOpen: 1 }
+
+/** Pooled buggy wing material pairs keyed by `(contact, outlineKey)` so all buggies share 2 pipelines instead of 2 per buggy. */
+const sharedWingMaterialPool = new Map<string, { energy: THREE.MeshBasicNodeMaterial; tint: THREE.MeshBasicNodeMaterial }>()
+
+function getSharedWingMaterials(
+  outlineSegs: readonly { ax: number; ay: number; dx: number; dy: number; nx: number; ny: number }[],
+  invSpan: number,
+  contact: boolean,
+): { energy: THREE.MeshBasicNodeMaterial; tint: THREE.MeshBasicNodeMaterial } {
+  const key = `${contact ? 1 : 0}:${invSpan.toFixed(4)}:${outlineSegs.map(s => `${s.ax.toFixed(3)},${s.ay.toFixed(3)},${s.dx.toFixed(3)},${s.dy.toFixed(3)}`).join(';')}`
+  const existing = sharedWingMaterialPool.get(key)
+  if (existing) return existing
+  const p = attribute<'vec2'>('wingPlan', 'vec2')
+  const readLook = (object: THREE.Object3D | null | undefined) =>
+    (object?.userData?.wingLook as WingLookState | undefined) ?? DEFAULT_WING_LOOK
+  const scanOpen = uniform(1).onObjectUpdate(({ object }) => readLook(object).scanOpen)
+  const energyColor = uniform(DEFAULT_WING_LOOK.accentColor).onObjectUpdate(({ object }) => readLook(object).accentColor)
+  const hermite = (x: THREE.Node<'float'>, e0: number, invSpanArg: number): THREE.Node<'float'> => {
+    const t = clamp(e0 === 0 ? x.mul(invSpanArg) : x.sub(e0).mul(invSpanArg), 0, 1).toVar()
+    return t.mul(t).mul(float(3).sub(t.mul(2)))
+  }
+  const invHermite = (x: THREE.Node<'float'>, e1: number, invSpanArg: number): THREE.Node<'float'> =>
+    float(1).sub(hermite(x, e1, invSpanArg))
+  const outlineRim = () => {
+    // Accumulate squared distance inside the loop; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
+    const pv = p.toVar()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let distSq: any = float(1e8)
+    for (let i = 0; i < outlineSegs.length; i++) {
+      const s = outlineSegs[i]
+      const ap = pv.sub(vec2(s.ax, s.ay))
+      const t = clamp(dot(ap, vec2(s.nx, s.ny)), 0, 1)
+      const d = ap.sub(vec2(s.dx, s.dy).mul(t))
+      distSq = min(distSq, dot(d, d))
+    }
+    const d2 = distSq.toVar()
+    const out = vec2(0, 0).toVar() // (edge, rim)
+    If(d2.lessThan(0.2025), () => {
+      const dist = d2.sqrt()
+      const edge = invHermite(dist, 0, 1 / .45)
+      const rim = float(0).toVar()
+      If(d2.lessThan(0.0064), () => { rim.assign(invHermite(dist, 0, 12.5)) })
+      out.assign(vec2(edge, rim))
+    })
+    return out
+  }
+  const field = forceField({ cell: WING_CELL, contact, perObject: true })
+  const vWingFlowPhase = p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3)).toVarying('vWingFlowPhase')
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const wingEnergyEval = Fn(([w, lat, ct]: [any, any, any]) => {
+    const out = vec3(0).toVar() // (energyGlow, scanHot, glowAlpha * w)
+    If(w.greaterThan(0.001), () => {
+      const er = outlineRim().toVar()
+      const edge = er.x
+      const rim = er.y
+      const fg = field.grazing.toVar()
+      const fresnel = fg.mul(fg).mul(fg.sqrt())
+      const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
+      const fb2 = fb.mul(fb).toVar()
+      const flow = fb2.mul(fb2).mul(fb2).toVar()
+      const absb = field.absorb
+      const lattice = lat.mul(flow.mul(.55).add(absb.mul(2.5)).add(.12))
+      const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
+      const cover = float(1).toVar()
+      const hotOut = float(0).toVar()
+      const afterOut = float(0).toVar()
+      If(scanOpen.lessThan(0.999), () => {
+        const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
+        const behind = scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble).toVar()
+        cover.assign(0)
+        If(behind.greaterThan(-.018), () => {
+          If(behind.lessThan(.018), () => { cover.assign(hermite(behind, -.018, 1 / .036)) }).Else(() => { cover.assign(1) })
+        })
+        If(behind.greaterThan(-0.035).and(behind.lessThan(0.24)), () => {
+          const fade = float(1).toVar()
+          If(scanOpen.greaterThan(.88), () => { fade.assign(invHermite(scanOpen, .88, 1 / .119)) })
+          const hot = float(0).toVar()
+          const bAbs = behind.abs().toVar()
+          If(bAbs.lessThan(.035), () => { hot.assign(invHermite(bAbs, 0, 1 / .035)) })
+          const fresh = float(0).toVar()
+          If(behind.lessThan(.09), () => {
+            If(behind.greaterThan(0), () => { fresh.assign(invHermite(behind, 0, 1 / .09)) }).Else(() => { fresh.assign(1) })
+          })
+          const trail = float(1).toVar()
+          If(behind.greaterThan(0), () => { trail.assign(invHermite(behind, 0, 1 / .24)) })
+          hotOut.assign(hot.mul(fade))
+          afterOut.assign(fresh.mul(.5).add(lat.mul(trail)).mul(fade))
+        })
+      })
+      const eg = glow.add(hotOut).add(afterOut).toVar()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const alpha: any = clamp(eg, 0, 1).mul(cover).mul(w)
+      out.assign(vec3(eg, hotOut, alpha))
+    })
+    return out
+  })
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const wingTintAlpha = Fn(([w, ct]: [any, any]) => {
+    const out = float(0).toVar()
+    If(w.greaterThan(0.001), () => {
+      const er = outlineRim().toVar()
+      const edge = er.x
+      const rim = er.y
+      const fg = field.grazing.toVar()
+      const fresnel = fg.mul(fg).mul(fg.sqrt())
+      const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
+      const fb2 = fb.mul(fb).toVar()
+      const flow = fb2.mul(fb2).mul(fb2)
+      const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
+      const cover = float(1).toVar()
+      If(scanOpen.lessThan(0.999), () => {
+        const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
+        const behind = scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble)
+        cover.assign(hermite(behind, -.018, 1 / .036))
+      })
+      out.assign(ta.mul(cover).mul(w))
+    })
+    return out
+  })
+  const wingExp = hotExposureNode()
+  const wingEnergyCol = energyColor.mul(wingExp)
+  const wingTintCol = energyColor.mul(.55).mul(wingExp)
+  const energy = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
+  energy.name = 'buggy-wing-energy'
+  energy.fog = false
+  energy.forceSinglePass = true
+  const res = wingEnergyEval(waterHalfWeight(positionWorld, 'auto'), field.lattice, field.contact).toVar()
+  energy.colorNode = wingEnergyCol.mul(res.x).add(wingExp.mul(res.y))
+  energy.opacityNode = res.z
+  fadeGlowWithWater(energy, 'additive')
+  energy.userData.sharedWingMaterial = true
+
+  const tint = new THREE.MeshBasicNodeMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false })
+  tint.name = 'buggy-wing-tint'
+  tint.fog = false
+  tint.forceSinglePass = true
+  tint.colorNode = wingTintCol
+  tint.opacityNode = wingTintAlpha(waterHalfWeight(positionWorld, 'auto'), field.contact)
+  fadeGlowWithWater(tint, 'alpha')
+  tint.userData.sharedWingMaterial = true
+
+  const pair = { energy, tint }
+  sharedWingMaterialPool.set(key, pair)
+  return pair
 }
 
 /** Mira VhiclBuggy.cs 112-128: scale during deployment, then flex the original vertices. */
@@ -259,8 +411,8 @@ export class MiraBuggySkin implements BuggySkin {
   private accentColor = new THREE.Color(0x49e6ff)
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = []
   private readonly accentMaterials: THREE.MeshStandardMaterial[] = []
-  private readonly scanOpen = uniform(1)
-  private readonly energyColor = uniform(this.accentColor)
+  private readonly wingLook: WingLookState = { accentColor: this.accentColor, scanOpen: 1 }
+  private readonly wingFieldState: ForceFieldState = createForceFieldState()
   private readonly wheels = Array.from({length: 4}, () => new THREE.Group())
   /** Wheel scale from setTyreScale: width along the axle (x), radius in y and z. */
   private readonly tyreScale = new THREE.Vector3(1, 1, 1)
@@ -268,8 +420,6 @@ export class MiraBuggySkin implements BuggySkin {
   private wingInput = [0, 0, 0]
   private readonly wingTips: WingTipAnchors[] = []
   private readonly tipPoint = new THREE.Vector3()
-  /** The wings' force field (see forceField.ts), once built. */
-  private wingField?: ForceField
   private wingMesh?: THREE.Mesh
   private readonly detachWaterHalves: (() => void)[] = []
 
@@ -394,7 +544,6 @@ export class MiraBuggySkin implements BuggySkin {
       for (let i = 0; i < pos.count; i++) { plan[i * 2] = Math.abs(pos.getX(i)); plan[i * 2 + 1] = pos.getZ(i) }
       o.geometry.setAttribute('wingPlan', new THREE.BufferAttribute(plan, 2))
     }
-    const p = attribute<'vec2'>('wingPlan', 'vec2')
     const outlineSegs: { ax: number; ay: number; dx: number; dy: number; nx: number; ny: number }[] = []
     for (let i = 0; i < outline.length; i++) {
       const a = outline[i], b = outline[(i + 1) % outline.length]
@@ -404,153 +553,21 @@ export class MiraBuggySkin implements BuggySkin {
       const invLenSq = 1 / Math.max(1e-6, dx * dx + dy * dy)
       outlineSegs.push({ ax: a.x, ay: a.y, dx, dy, nx: dx * invLenSq, ny: dy * invLenSq })
     }
-    const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => {
-      const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
-      return t.mul(t).mul(float(3).sub(t.mul(2)))
-    }
-    const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
-      float(1).sub(hermite(x, e1, invSpan))
-    const outlineRim = () => {
-      // Accumulate squared distance inside the loop; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
-      const pv = p.toVar()
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let distSq: any = float(1e8)
-      for (let i = 0; i < outlineSegs.length; i++) {
-        const s = outlineSegs[i]
-        const ap = pv.sub(vec2(s.ax, s.ay))
-        const t = clamp(dot(ap, vec2(s.nx, s.ny)), 0, 1)
-        const d = ap.sub(vec2(s.dx, s.dy).mul(t))
-        distSq = min(distSq, dot(d, d))
-      }
-      const d2 = distSq.toVar()
-      const out = vec2(0, 0).toVar() // (edge, rim)
-      If(d2.lessThan(0.2025), () => {
-        const dist = d2.sqrt()
-        const edge = invHermite(dist, 0, 1 / .45)
-        const rim = float(0).toVar()
-        If(d2.lessThan(0.0064), () => { rim.assign(invHermite(dist, 0, 12.5)) })
-        out.assign(vec2(edge, rim))
-      })
-      return out
-    }
-    // The shared force field parts: off-angle opacity, the canopy's lattice at wing scale, a
-    // glow where a wing meets the ground, another vehicle or its own hull, and the flash and
-    // ring of an absorbed blow. The contact glow reads the frame's depth, so it is for the
-    // higher graphics tiers; the level is read once, when the skin builds.
-    const field = this.wingField = forceField({ cell: WING_CELL, contact: levelNumber(graphicsLevel.value) >= 2 })
-    // Additive light washes out to white over a sunlit desert, so a normally blended tint layer
-    // underneath keeps the accent hue readable at noon; at night the additive glow dominates.
-    // Both layers split per fragment across the water surface so waves never flip whole wing meshes.
     const invSpan = 1 / Math.max(0.001, ...outline.map(point => point.x))
-    const vWingFlowPhase = p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3)).toVarying('vWingFlowPhase')
-    // Keep field.lattice (fwidth) and field.contact (depth texture) as explicit Fn args outside the
-    // waterHalfWeight branch for WGSL uniformity, while guarding the outline loop, flow, fresnel,
-    // scan, and absorb ALU on the inactive water-half pass (w == 0).
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const wingEnergyEval = Fn(([w, lat, ct]: [any, any, any]) => {
-      const out = vec3(0).toVar() // (energyGlow, scanHot, glowAlpha * w)
-      If(w.greaterThan(0.001), () => {
-        const er = outlineRim().toVar()
-        const edge = er.x
-        const rim = er.y
-        const fg = field.grazing.toVar()
-        const fresnel = fg.mul(fg).mul(fg.sqrt())
-        const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
-        const fb2 = fb.mul(fb).toVar()
-        const flow = fb2.mul(fb2).mul(fb2).toVar()
-        const absb = field.absorb
-        const lattice = lat.mul(flow.mul(.55).add(absb.mul(2.5)).add(.12))
-        const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
-        const cover = float(1).toVar()
-        const hotOut = float(0).toVar()
-        const afterOut = float(0).toVar()
-        If(this.scanOpen.lessThan(0.999), () => {
-          const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
-          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble).toVar()
-          cover.assign(0)
-          If(behind.greaterThan(-.018), () => {
-            If(behind.lessThan(.018), () => { cover.assign(hermite(behind, -.018, 1 / .036)) }).Else(() => { cover.assign(1) })
-          })
-          If(behind.greaterThan(-0.035).and(behind.lessThan(0.24)), () => {
-            const fade = float(1).toVar()
-            If(this.scanOpen.greaterThan(.88), () => { fade.assign(invHermite(this.scanOpen, .88, 1 / .119)) })
-            const hot = float(0).toVar()
-            const bAbs = behind.abs().toVar()
-            If(bAbs.lessThan(.035), () => { hot.assign(invHermite(bAbs, 0, 1 / .035)) })
-            const fresh = float(0).toVar()
-            If(behind.lessThan(.09), () => {
-              If(behind.greaterThan(0), () => { fresh.assign(invHermite(behind, 0, 1 / .09)) }).Else(() => { fresh.assign(1) })
-            })
-            const trail = float(1).toVar()
-            If(behind.greaterThan(0), () => { trail.assign(invHermite(behind, 0, 1 / .24)) })
-            hotOut.assign(hot.mul(fade))
-            afterOut.assign(fresh.mul(.5).add(lat.mul(trail)).mul(fade))
-          })
-        })
-        const eg = glow.add(hotOut).add(afterOut).toVar()
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const alpha: any = clamp(eg, 0, 1).mul(cover).mul(w)
-        out.assign(vec3(eg, hotOut, alpha))
-      })
-      return out
-    })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const wingTintAlpha = Fn(([w, ct]: [any, any]) => {
-      const out = float(0).toVar()
-      If(w.greaterThan(0.001), () => {
-        const er = outlineRim().toVar()
-        const edge = er.x
-        const rim = er.y
-        const fg = field.grazing.toVar()
-        const fresnel = fg.mul(fg).mul(fg.sqrt())
-        const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
-        const fb2 = fb.mul(fb).toVar()
-        const flow = fb2.mul(fb2).mul(fb2)
-        const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
-        const cover = float(1).toVar()
-        If(this.scanOpen.lessThan(0.999), () => {
-          const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
-          const behind = this.scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble)
-          cover.assign(hermite(behind, -.018, 1 / .036))
-        })
-        out.assign(ta.mul(cover).mul(w))
-      })
-      return out
-    })
-    // Uniform-only exposure/color terms stay as uniform expressions rather than burning 7 varying floats.
-    const wingExp = hotExposureNode()
-    const wingEnergyCol = this.energyColor.mul(wingExp)
-    const wingTintCol = this.energyColor.mul(.55).mul(wingExp)
-    // One material each for both water halves: which half a draw is comes from its mesh (waterHalfWeight 'auto').
-    const wingEnergy = () => {
-      const m = new THREE.MeshBasicNodeMaterial({transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false})
-      m.fog = false
-      m.forceSinglePass = true
-      const res = wingEnergyEval(waterHalfWeight(positionWorld, 'auto'), field.lattice, field.contact).toVar()
-      m.colorNode = wingEnergyCol.mul(res.x).add(wingExp.mul(res.y))
-      m.opacityNode = res.z
-      // Unfogged: dims with the water as the body does (issue 501).
-      return fadeGlowWithWater(m, 'additive')
-    }
-    const wingTint = () => {
-      const m = new THREE.MeshBasicNodeMaterial({transparent: true, side: THREE.DoubleSide, depthWrite: false})
-      m.fog = false
-      m.forceSinglePass = true
-      m.colorNode = wingTintCol
-      m.opacityNode = wingTintAlpha(waterHalfWeight(positionWorld, 'auto'), field.contact)
-      return fadeGlowWithWater(m, 'alpha')
-    }
-    const energy = wingEnergy(), energyBeyond = energy
-    const tint = wingTint(), tintBeyond = tint
+    const { energy, tint } = getSharedWingMaterials(outlineSegs, invSpan, levelNumber(graphicsLevel.value) >= 2)
     for (const o of meshes) {
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose()
       o.material = energy; o.castShadow = false; o.receiveShadow = false; o.renderOrder = 0
-      const oBeyond = new THREE.Mesh(o.geometry, energyBeyond)
+      o.userData.wingLook = this.wingLook; o.userData.forceFieldState = this.wingFieldState
+      const oBeyond = new THREE.Mesh(o.geometry, energy)
+      oBeyond.userData.wingLook = this.wingLook; oBeyond.userData.forceFieldState = this.wingFieldState
       this.detachWaterHalves.push(attachWaterHalf(o, oBeyond, 0, 6))
       const under = new THREE.Mesh(o.geometry, tint)
       under.castShadow = false; under.receiveShadow = false; under.renderOrder = -1
+      under.userData.wingLook = this.wingLook; under.userData.forceFieldState = this.wingFieldState
       o.add(under)
-      const underBeyond = new THREE.Mesh(o.geometry, tintBeyond)
+      const underBeyond = new THREE.Mesh(o.geometry, tint)
+      underBeyond.userData.wingLook = this.wingLook; underBeyond.userData.forceFieldState = this.wingFieldState
       this.detachWaterHalves.push(attachWaterHalf(under, underBeyond, -1, 6))
       this.coveredWingMeshes.push(o, oBeyond, under, underBeyond)
       this.wings.push({mesh: o, base: new Float32Array(o.geometry.attributes.position.array)})
@@ -824,8 +841,8 @@ export class MiraBuggySkin implements BuggySkin {
   }
 
   fieldHit(worldPoint: THREE.Vector3, strength: number): void {
-    if (!this.wingField || !this.wingMesh?.visible) return
-    this.wingField.hit(this.wingMesh.worldToLocal(scratch.point.copy(worldPoint)), strength)
+    if (!this.wingMesh?.visible) return
+    hitForceFieldState(this.wingFieldState, this.wingMesh.worldToLocal(scratch.point.copy(worldPoint)), strength)
   }
 
   private lastBraking: boolean | null = null
@@ -917,7 +934,7 @@ export class MiraBuggySkin implements BuggySkin {
 
   /** Current visible wing tip, in skin-local coordinates, at the active detail level. */
   getWingTip(side: -1 | 1, out: THREE.Vector3): boolean {
-    if (this.wingInput[0] <= 0 || this.scanOpen.value < .999 || !this.object.visible) return false
+    if (this.wingInput[0] <= 0 || this.wingLook.scanOpen < .999 || !this.object.visible) return false
     let found = false
     for (const tips of this.wingTips) {
       if (tips.get(side, this.object, this.tipPoint) && (!found || side * this.tipPoint.x > side * out.x)) {
@@ -971,7 +988,7 @@ export class MiraBuggySkin implements BuggySkin {
       this.wingInput[0] = openAmount; this.wingInput[1] = steer; this.wingInput[2] = pitch
       return
     }
-    this.scanOpen.value = scan ? openAmount : 1
+    this.wingLook.scanOpen = scan ? openAmount : 1
     this.wingInput[0] = openAmount; this.wingInput[1] = steer; this.wingInput[2] = pitch
     const clamped = THREE.MathUtils.clamp(openAmount, 0, 1)
     for (let i = 0; i < this.distantBodies.length; i++) this.distantBodies[i].userData.setWings(clamped, scan)

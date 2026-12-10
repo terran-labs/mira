@@ -69,11 +69,59 @@ const clock = uniform(0).setGroup(renderGroup).onRenderUpdate((frame) => {
   return (lastClockValue = fieldNow())
 })
 
+export interface ForceFieldState {
+  readonly impacts: readonly [T.Vector4, T.Vector4, T.Vector4, T.Vector4]
+  readonly strengths: T.Vector4
+  activeUntil: number
+  next: number
+}
+
+const DEFAULT_FIELD_STATE: ForceFieldState = {
+  impacts: [
+    new T.Vector4(0, 0, 0, -1e3),
+    new T.Vector4(0, 0, 0, -1e3),
+    new T.Vector4(0, 0, 0, -1e3),
+    new T.Vector4(0, 0, 0, -1e3),
+  ],
+  strengths: new T.Vector4(0, 0, 0, 0),
+  activeUntil: -1e3,
+  next: 0,
+}
+
+export function createForceFieldState(): ForceFieldState {
+  return {
+    impacts: [
+      new T.Vector4(0, 0, 0, -1e3),
+      new T.Vector4(0, 0, 0, -1e3),
+      new T.Vector4(0, 0, 0, -1e3),
+      new T.Vector4(0, 0, 0, -1e3),
+    ],
+    strengths: new T.Vector4(0, 0, 0, 0),
+    activeUntil: -1e3,
+    next: 0,
+  }
+}
+
+export function hitForceFieldState(state: ForceFieldState, point: T.Vector3, strength: number): void {
+  const now = fieldNow()
+  const s = Math.min(1.5, Math.max(0, strength))
+  const idx = state.next
+  state.impacts[idx].set(point.x, point.y, point.z, now)
+  if (idx === 0) state.strengths.x = s
+  else if (idx === 1) state.strengths.y = s
+  else if (idx === 2) state.strengths.z = s
+  else state.strengths.w = s
+  if (s > 0.001) state.activeUntil = Math.max(state.activeUntil, now + 3.0)
+  state.next = (idx + 1) & 3
+}
+
 export interface ForceFieldOptions {
   /** Size of one lattice cell in metres; omit for no lattice. */
   cell?: number
   /** Glow where the field meets solid things. Reads the frame's depth: tier 2 and up. */
   contact?: boolean
+  /** Read per-vehicle impact state from `object.userData.forceFieldState` so all vehicles share one material. */
+  perObject?: boolean
 }
 
 export interface ForceField {
@@ -155,17 +203,30 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
   }
 
   // Each impact: xyz the point, w when it happened; strength alongside. Far past, so idle.
-  const impacts = Array.from({ length: ABSORB_SLOTS }, () => new T.Vector4(0, 0, 0, -1e3))
-  const strengths = Array.from({ length: ABSORB_SLOTS }, () => 0)
-  const impactNodes = uniformArray(impacts), strengthNodes = uniformArray(strengths)
-  const activeUntil = uniform(-1e3)
+  const perObject = Boolean(options.perObject)
+  const readState = (object: T.Object3D | null | undefined) =>
+    (object?.userData?.forceFieldState as ForceFieldState | undefined) ?? DEFAULT_FIELD_STATE
+  const impacts = perObject ? null : Array.from({ length: ABSORB_SLOTS }, () => new T.Vector4(0, 0, 0, -1e3))
+  const strengths = perObject ? null : Array.from({ length: ABSORB_SLOTS }, () => 0)
+  const impactNodes = perObject
+    ? [0, 1, 2, 3].map(i => uniform(DEFAULT_FIELD_STATE.impacts[i]).onObjectUpdate(({ object }) => readState(object).impacts[i]))
+    : uniformArray(impacts!)
+  const strengthVecU = perObject
+    ? uniform(DEFAULT_FIELD_STATE.strengths).onObjectUpdate(({ object }) => readState(object).strengths)
+    : null
+  const strengthNodes = perObject ? null : uniformArray(strengths!)
+  const activeUntil = perObject
+    ? uniform(-1e3).onObjectUpdate(({ object }) => readState(object).activeUntil)
+    : uniform(-1e3)
+  const strengthComps = ['x', 'y', 'z', 'w'] as const
   // Single uniform gate skips all 4 impact-slot reads and branches when the field is idle (99%+ of frames).
   const absorb: N = Fn(() => {
     const sum = float(0).toVar()
     If(clock.lessThan(activeUntil), () => {
       for (let i = 0; i < ABSORB_SLOTS; i++) {
-        const strength: N = strengthNodes.element(i)
-        const impact: N = impactNodes.element(i), age: N = clock.sub(impact.w).toVar()
+        const strength: N = perObject ? (strengthVecU as N)[strengthComps[i]] : (strengthNodes as N).element(i)
+        const impact: N = perObject ? (impactNodes as N[])[i] : (impactNodes as N).element(i)
+        const age: N = clock.sub(impact.w).toVar()
         If(strength.greaterThan(0.001).and(age.greaterThanEqual(0)).and(age.lessThan(3.0)), () => {
           const dImpact: N = positionLocal.sub(impact.xyz)
           const reachSq: N = dot(dImpact, dImpact).toVar()
@@ -197,10 +258,11 @@ export function forceField(options: ForceFieldOptions = {}): ForceField {
   return {
     grazing, lattice, contact, absorb,
     hit(point, strength) {
+      if (perObject) return
       const now = fieldNow()
       const s = Math.min(1.5, Math.max(0, strength))
-      impacts[next].set(point.x, point.y, point.z, now)
-      strengths[next] = s
+      impacts![next].set(point.x, point.y, point.z, now)
+      strengths![next] = s
       if (s > 0.001) activeUntil.value = Math.max(activeUntil.value, now + 3.0)
       next = (next + 1) & 3
     },
