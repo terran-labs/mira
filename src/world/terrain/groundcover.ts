@@ -2306,9 +2306,9 @@ export class GroundCover implements System {
     t.mipmaps = this.coverMips as any
     t.needsUpdate = true
     look?.setCoverShade((at: GroundNode, col: GroundNode) => {
-      // Five taps spread over about three cells: the shade follows the density of the
-      // growth, not each tuft, so it reads as a damp, shaded meadow floor, not as spots.
-      // Guard all 5 texture fetches behind distance so terrain beyond the cover reach skips them.
+      // One hardware trilinear mip read over the CPU-mipmapped 176x176 coverage texture
+      // (matching coverMaterial's level(1.5) root lookup): eliminates 4 extra texture fetches
+      // per foreground terrain pixel while keeping the same ~3-cell soft meadow floor shade.
       return Fn(() => {
         const baseCol = vec3(col).toVar()
         const out = vec3(baseCol).toVar()
@@ -2322,8 +2322,8 @@ export class GroundCover implements System {
           If(d2.lessThan(maxR.mul(maxR)), () => {
             const halfReach = shadeReach.mul(0.5).toVar()
             const near = float(1).toVar()
-            const mip = float(0).toVar()
-            // Foreground terrain within min(20 m, halfReach) has near === 1 and mip === 0: skip sqrt() and both Hermites.
+            const mip = float(1.5).toVar()
+            // Foreground terrain within min(20 m, halfReach) has near === 1 and mip === 1.5: skip sqrt() and both Hermites.
             If(d2.greaterThan(400).or(d2.greaterThan(halfReach.mul(halfReach))), () => {
               const dist = d2.sqrt().toVar()
               If(dist.greaterThan(halfReach), () => {
@@ -2331,19 +2331,14 @@ export class GroundCover implements System {
               })
               If(dist.greaterThan(20), () => {
                 If(dist.lessThan(65), () => {
-                  mip.assign(hermite(dist, 20, 1 / 45).mul(1.5))
+                  mip.assign(hermite(dist, 20, 1 / 45).add(1.5))
                 }).Else(() => {
-                  mip.assign(1.5)
+                  mip.assign(2.5)
                 })
               })
             })
-            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING)).toVar()
-            const o = 1.6 / SHADE_N
-            const d = texture(t, uv).level(mip).r
-              .add(texture(t, uv.add(vec2(o, o))).level(mip).r)
-              .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
-              .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
-              .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2).toVar()
+            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING))
+            const d = texture(t, uv).level(mip).r.toVar()
             // Bare ground/roads/rocks (d <= 0.1) have zero cover shade: skip Hermite, mix, and vec3 multiply.
             If(d.greaterThan(0.1), () => {
               const shadeW = float(1).toVar()
