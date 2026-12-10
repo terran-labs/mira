@@ -1,0 +1,183 @@
+# Cinema scene fragments
+
+Scripted shots for capture mode (issue 535). Each file is one shot: the world it is filmed in,
+its length, a camera path and a bot timeline. The capture tool (`tools/cinema.mjs`) passes the
+two parts to the game, in the same step so they share a start time:
+
+```js
+window.mira.bots.choreo.play(scene.bots)   // src/bots/choreo.ts
+window.mira.camera.playPath(scene.camera)  // src/core/CameraPath.ts
+```
+
+Both run on simulation time (`Game.time`), never wall time, so a shot rendered at one frame a
+second is the same shot as one played at 60. Both throw a `TypeError` naming the bad field
+before anything moves. `world.params` are parameter registry values to set before filming
+(the time of day here). No rendered media belongs in this folder.
+
+| File | World | Shot |
+|---|---|---|
+| `rim-run.json` | volcanic, seed 7 | Four buggies climb the last of the summit road and crest the caldera rim toward a low camera on the rim road. |
+| `formation-pass.json` | archipelago, seed 7 | Three jets in a vee run along the main island's north coast at about 36 m, past a camera 120 m out to sea, with the shore hills behind them. |
+
+Both were checked in headed Chrome on 9 December 2026 against `cinema/camera-choreo`.
+
+How low a jet can fly is the jet pilot's choice, not the timeline's: it holds at least 14 m
+(or half its `altitude`) over the highest ground or water it scans up to about 270 m ahead
+and 45 degrees to either side, and climbs over anything higher. A low pass therefore needs an
+open line: over open sea it is the water's surface, so jets hold about 22 m (measured on
+archipelago 7); 150 m off a coast whose land reaches 18 m they hold about 36 m. On badlands
+seed 7 every 640 by 400 m strip holds a mesa of at least 166 m, so its jets fly at about 200 m.
+
+## Sun and sky
+
+A scene sets the sun through `world.params`. Three settings decide what the camera sees:
+
+- `sun.dayLength`: `0` stops the clock. Anything else moves the hour with the room's clock, which
+  is wall time, so a capture would drift. Always set `0` for a shot.
+- `sun.timeOfDay`: the hour at x = 0. The hour on screen is local: it is
+  `sun.timeOfDay + 24 * x / size * sun.spatialScale`, wrapped to 0 to 24, at the camera's x
+  (`size` is the world's tile, 2048 m on these worlds; `sun.spatialScale` is 1 by default). A
+  camera at x = 465 sees the sun 5.4 hours later than one at x = 0. To film at local hour H,
+  set `sun.timeOfDay` to `H - 24 * x / size` for the camera's x. Setting it moves
+  `sun.dayEpoch` with it; never set the epoch by hand.
+- Latitude comes from z (`-sun.tilt * sin(2 pi z / size)`), so the sun is lower toward the
+  world's north and south edges.
+
+What the sky looks like at a given sun height is the world's own. Measured on 9 December 2026
+at the scenes' cameras (the sun's height is the sky's `sunDirection.y`, 1 overhead, 0 on the
+horizon):
+
+| World | Local hour | Sun height | Sky |
+|---|---|---|---|
+| volcanic 7, rim camera | about 12 | 0.996 | brown, stars visible |
+| volcanic 7, rim camera | about 15 | 0.70 | brown, stars visible, ground lit, cast shadows |
+| volcanic 7, rim camera | about 18.3 | -0.24 | night |
+| archipelago 7, sea camera | about 14.5 | 0.78 to 0.83 | blue, clouds |
+
+So stars on volcanic are its sky, not night: check the sun's height, not the stars. Sunset
+there comes before local 18.3. The first renders of both scenes set `sun.timeOfDay` 15.5
+without accounting for the camera's x: the rim camera stood at local about 16.6, and the
+badlands camera at x 196 to 262, local 18.4 to 18.9. Badlands' own sunset hour was not measured.
+
+The two scenes set `sun.dayLength` 0 and: rim run `sun.timeOfDay` 13.95 (about 15:00 local at
+its camera, x about 90), formation pass 15.7 (about 14:30 local at its camera, x about -100).
+
+## Places
+
+Anywhere a place is asked for: `[x, y, z]`, `[x, z]` (on the surface, ground or liquid,
+whichever is higher), `{ "x", "z", "up" }` (metres above the surface) or a landmark:
+
+```json
+{ "landmark": "road", "road": "volcano", "along": -40, "right": 2.5, "up": 1 }
+```
+
+| Landmark | Where |
+|---|---|
+| `origin` | (0, 0) |
+| `summit` | the main volcano's caldera centre (`Terrain.summit`) |
+| `rim` | the caldera rim at `bearing` |
+| `landing` | where the summit road arrives on the rim |
+| `spawn` | spawn pad `index` |
+| `road` | `along` metres along the first road of kind `road` (default `volcano`); negative counts from its far end, so `-1` is the top of the summit road and `0` its foot |
+
+`bearing` is degrees in the heading convention (0 faces -Z, 90 faces -X). `out` moves along
+the bearing (from the rim, for `rim`), `right` across it, `up` lifts off the surface, `y` sets
+an absolute height. On a `road` the bearing is the road's direction of travel at that point.
+Landmarks are resolved once, when the path or timeline starts.
+
+## Camera path (`camera`)
+
+```json
+{
+  "shots": [
+    { "at": 0, "type": "track", "subject": 0, "frame": "world",
+      "keys": [ { "t": 0, "position": [10, 5, 0], "aim": [0, 1, 0], "fov": 40, "roll": 0, "ease": "inOut" } ] }
+  ],
+  "duration": 10,
+  "end": "hold",
+  "safety": { "ground": true, "liquid": true, "clearance": 0.6 },
+  "fov": 50
+}
+```
+
+One shot may be written at the top level instead of in `shots` (`type`, `subject`, `keys`...).
+Shots cut in hard at `at` seconds. Key times `t` are seconds from the start of their shot.
+
+| Type | Needs | The lens | Looks at |
+|---|---|---|---|
+| `free` | `position`, `target` keys | `position` | `target` |
+| `follow` | `subject`, `offset` keys | subject + `offset` ([right, up, back] in `frame`) | subject + `aim` |
+| `orbit` | `center` or `subject`, `radius` keys | centre + `radius` at bearing `angle`, `height` up | centre + `aim`, or `target` |
+| `track` | `subject`, `position` keys | `position` (fixed with one key, moving with more) | subject + `aim` |
+
+- `subject`: `"player"`, a bot index, or `{ "bot": n }`. `frame` for `offset` and `aim`:
+  `heading` (the subject's yaw only; the default for `follow`), `vehicle` (its full
+  orientation) or `world` (the default otherwise).
+- Position-like keys (`position`, `target`, `offset`, `aim`) run through a Catmull-Rom spline at
+  even pace; `fov` (degrees, vertical), `roll` (degrees, positive banks left), `radius`, `height`
+  and `angle` ease in and out of each key. A key's `ease` (`linear`, `in`, `out`, `inOut`) sets
+  the timing of the segment that leaves it.
+- `end`: `hold` keeps the last pose until `camera.stopPath(blendSeconds)`; `release` hands back to
+  the chase camera when `duration` is up.
+- `safety`: `true` (default), `false`, or per surface. Ground safety keeps the lens `clearance`
+  above the ground (`camera.pathClearance`, 0.6 m, when not given). Turn `liquid` off to film
+  under water or to crane up through the surface.
+- `playPath(path, { at })` takes the start's simulation time (default now) and returns
+  `{ duration, shots }`. `camera.pathActive` and `camera.pathTime` report on it.
+
+## Bot timeline (`bots`)
+
+```json
+{
+  "bots": 3,
+  "kinds": ["jet", "jet", "jet"],
+  "player": false,
+  "end": 9,
+  "cues": [
+    { "t": 0, "bot": [0, 1, 2], "place": [ { "at": [0, 200, 0], "heading": -45, "speed": 45 } ] },
+    { "t": 0, "bot": 0, "do": "waypoints", "speed": 45, "points": [[100, 200, -100]], "until": 9 },
+    { "t": 0, "bot": [1, 2], "do": "formation", "leader": 0, "shape": "vee", "spacing": 14 }
+  ]
+}
+```
+
+- `bots`: capture mode. Exactly this many bots, whatever the graphics level or measured frame
+  cost, simulated on this client even when networking says another client hosts them, and all
+  present at once with no arrival cloud, so every bot is in the first frame. It writes no shared
+  or saved setting. `play` refuses it with an error unless this client is offline or alone in
+  its room, and it ends by itself if anyone joins. It stays on after the timeline ends;
+  `bots.choreo.release()` gives the fleet back to the room, with the line-up it had before.
+- `kinds`: the vehicle each bot index is built as. With `bots` they are undone on release;
+  without it they are ordinary bot kind overrides and stay.
+- A cue fires in the first physics step at or after its `t`. `bot` is an index, a list, `"all"`,
+  or `"player"`, which may only be placed and only when the timeline says `"player": true`.
+- `kind` swaps that bot's vehicle. `place` puts it at `at`, facing `heading` (degrees) or `face`
+  (a place), `up` metres above the surface when `at` has no height (default 1.2), moving at
+  `speed` along its heading or at `velocity` [x, y, z]. With several bots, give one place each.
+- `do`, until `until` (seconds from the timeline's start; default its end):
+
+| `do` | Fields | What the bot does |
+|---|---|---|
+| `waypoints` | `points`, `speed`, `loop`, `altitude` | drives or flies through the places in order, then stops at the last (or loops). Jets hold each point's height when it gives one, else `altitude` above the surface (default 40) |
+| `formation` | `leader`, `shape` (`vee`, `line`, `echelon`, `column`), `slot`, `spacing`, `side`, or `offset` | holds a slot behind the leader: [right, up, back] metres in the leader's heading frame. Jets fly it through the jet pilot's formation flight |
+| `follow`, `chase`, `avoid` | `target` | the brain's own directives |
+| `goto` | `at`, `radius` | drives there and stays |
+| `stay` | | brakes where it is |
+| `free` | | back to its own mind now |
+
+When the timeline ends, every bot it directed goes back to its own mind. A directed bot is not
+hopped back to a pad for being slow or far from home; a broken state (below the world, a
+non-finite pose) is still recovered. `play` returns `{ end, cues, bots }`; `stop()` ends the
+timeline early; `choreo.active` and `choreo.time` report on it.
+
+Every place in a timeline, landmarks included, is resolved when `play` is called: a world
+without the named road or summit fails there, and the timeline already playing carries on.
+
+## Known limits
+
+- On a round world, `follow` and `orbit` offsets are not bent round the planet's curve; only the
+  look target is, as with the existing cinematic pose. Flat worlds are unaffected.
+- The jet pilot's terrain floor (above) sets how low a jet can fly.
+
+Formation spacing, catch-up and waypoint reach are on the parameter registry
+(`bots.choreo.spacing`, `bots.choreo.catchUp`, `bots.choreo.reach`).
