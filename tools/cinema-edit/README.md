@@ -84,6 +84,40 @@ cuts:
   teaser: { duration: 15, shots: [jet, { id: dive, crop: 0.6 }] }   # also: hitAt (default 5.5 s)
 ```
 
+## Cutting by hand on the music
+
+When beat snapping is not what you want (a score whose tempo drifts, or a cut that must land a
+particular image on a particular hit), give a cut a `timeline` instead of `shots`. Each entry starts at
+a music time (`at`, seconds into the track) or right after the one before; `in` is the source time
+shown at the cut. Week 50 (`$MIRA_CINEMA_DIR/weeks/2026-W50/shots.yaml`) is the worked example.
+
+```yaml
+cuts:
+  long:
+    musicIn: 236.80          # the music time where the cut starts
+    until: 300.50            # where it ends
+    musicFadeIn: 2.5
+    musicFadeOut: 2.0
+    posterAt: 40.86          # timeline seconds of the poster frame
+    copy: { weekLabel: "This week in Mira", dateText: "Week 50 · 2 to 9 December 2026", endLine: "...", endSmall: "..." }
+    timeline:
+      - { shot: cold-open, in: 1.5, at: 236.80 }
+      - { card: opening, at: 243.80 }                                   # title on black
+      - { shot: cave, in: 0.4, at: 247.15, transition: dip, chapter: "New ground", lower: "Hillside caves" }
+      - { card: chapter, text: "Make a splash", at: 264.25, transition: dip }   # chapter on a black hold
+      - { card: end, at: 294.00, transition: dip }
+  teaser:
+    texts: [{ text: "New this week in Mira", start: 1.0, end: 9.0 }]    # burned-in line
+    timeline:
+      - { card: end, at: 287.66, background: { clip: masters/....mov, at: 0.5, blur: 0.015, dim: 0.5 } }
+```
+
+Shots may carry a grade trim applied before the look, to match cuts within a chapter:
+`trim: { exposure: -0.35, warmth: -0.025, tint: 0, saturation: 1.1 }`. The plan refuses a timeline
+whose transitions need footage a clip does not have. The `mira` music source writes
+`<track>.wav.arc.json` beside the render: the score's section (theme, still, build, climb, release,
+afterglow) for every second, to find the rise, the peak and a resolved ending.
+
 ## What it does, in order
 
 1. **Music** to `music/track.wav` (48 kHz, 24-bit) and its archive.
@@ -148,6 +182,9 @@ average 50 to 120), for the placeholder week: a 130.8 s long cut of 25 segments 
 |---|---|
 | 25 graded segments, three at a time | about 44 min |
 | Join, old single filter graph (now replaced) | about 42 min |
+
+Week 50, 10 December 2026, same machine at load 15 to 48: the 63.7 s long cut rendered in 1127 s
+(segments 798 s, join by copy 47 s, exports 195 s) and the 15 s teaser in 258 s; 1389 s in all.
 | YouTube HEVC 60 Mbps encode with grain and titles | 570 s |
 | Review proxy | 268 s |
 
