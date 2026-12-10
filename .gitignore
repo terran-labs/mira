@@ -16,3 +16,8 @@ __pycache__/
 # Local Worker secrets for wrangler dev (room voice keys); never committed.
 .dev.vars
 .dev.vars.*
+
+# tools/cinema-edit local environments and caches (media lives in MIRA_CINEMA_DIR)
+tools/cinema-edit/.venv/
+tools/cinema-edit/.cache/
+tools/cinema-edit/node_modules/

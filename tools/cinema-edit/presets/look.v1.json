@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "name": "Mira show look v1",
+  "notes": "Nearly neutral. The game already tone maps with AgX and has its own vignette and grain, so every stage is restrained and has a strength; 0 switches a stage off. Change a number here and bump the version (copy to look.v2.json) so earlier weeks stay reproducible.",
+  "lut": {
+    "strength": 1,
+    "size": 33,
+    "contrast": 0.06,
+    "pivot": 0.42,
+    "blackLift": 0.008,
+    "highlightRolloff": 0.9,
+    "saturation": 0.97,
+    "warmth": 0.006,
+    "tint": 0,
+    "shadowTint": [
+      -0.006,
+      0.002,
+      0.01
+    ],
+    "highlightTint": [
+      0.004,
+      0.0015,
+      -0.003
+    ]
+  },
+  "halation": {
+    "strength": 0.32,
+    "threshold": 0.78,
+    "radius": 0.005,
+    "tint": [
+      1,
+      0.4,
+      0.2
+    ]
+  },
+  "bloom": {
+    "strength": 0.08,
+    "threshold": 0.85,
+    "radius": 0.02
+  },
+  "vignette": {
+    "strength": 0.11
+  },
+  "grain": {
+    "strength": 0.35
+  }
+}

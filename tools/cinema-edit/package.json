@@ -1,0 +1,20 @@
+{
+  "name": "mira-cinema-edit",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Weekly Mira video edit: conform, beat sync, grade, titles, loudness and export. Media lives in MIRA_CINEMA_DIR, never in the repository.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup": "npm install && node bin/setup-python.mjs",
+    "week": "node bin/week.mjs",
+    "placeholder": "node bin/placeholder.mjs",
+    "stills": "node bin/week.mjs --stills-only",
+    "test": "node --test lib/"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "wawoff2": "^2.0.1",
+    "yaml": "^2.6.0"
+  }
+}

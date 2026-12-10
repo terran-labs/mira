@@ -1,0 +1,145 @@
+# Mira weekly edit
+
+Turns a week's captured clips and one music track into two finished videos with the same look every
+week: a 15 second 9:16 teaser (1080x1920 and 2160x3840) and a two to three minute 16:9 piece
+(3840x2160 at 60 fps). Scripted and unattended: one command from the edit description to the exports
+and a QC report. Issue #535, branch 3.
+
+This folder has its own `package.json`, so the game's dependencies and bundle do not change. Nothing
+rendered goes into the repository: clips, music, working files and exports all live under
+`MIRA_CINEMA_DIR` (default `~/Movies/MiraWeekly`).
+
+## Setup, once
+
+```sh
+cd tools/cinema-edit
+npm run setup        # npm packages here, plus a Python 3.13 venv in .venv (librosa, Beat This!, torch)
+```
+
+Needs ffmpeg at `/opt/homebrew/bin/ffmpeg` (or `MIRA_FFMPEG`) and, for the `mira` music source, the
+game's own `node_modules` at the repository root and Google Chrome. The first beat analysis downloads
+the Beat This! checkpoint (about 78 MB) into `.cache/torch`.
+
+## Each week
+
+1. **Clips.** The capture tool writes ProRes 422 HQ clips (3840x2160 or 2160x3840, BT.709 limited
+   range). Put them in `weeks/<ISO week>/clips/` or point the shot list at them.
+2. **Music.** Pick a source in `shots.yaml`:
+   - `file`: drop a WAV or MP3 into `weeks/<week>/music/` (a hand-made track arrives this way).
+   - `mira`: the game's own score, rendered offline from `src/audio/score` (the placeholder and the
+     raw sawtooth option).
+   - `elevenlabs`: an instrumental from Eleven Music, generated from `music/brief.json`
+     (`{ "template": "upbeat-edm.v1", ...overrides }`). Templates per lane are in `briefs/`: upbeat
+     EDM (default), melodic euphoric trance, ethereal Japanese-style lo-fi, raw Soviet-era sawtooth
+     synth. Describe styles by their traits; never name an artist, song or label (the service's music
+     terms forbid it). The key is read at run time from the macOS Keychain
+     (`security add-generic-password -s mira-elevenlabs -a mira -w`) or `ELEVENLABS_API_KEY`, and is
+     never printed or stored. `--music-dry-run` writes the exact request to `music/` without sending it.
+3. **Edit description.** Write `weeks/<week>/shots.yaml` (see below), and optionally `titles.json`.
+4. **Run.** On the shared machine, as one heavy job:
+   ```sh
+   MIRA_HEAVY_TIMEOUT_S=5400 /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/cinema-edit/bin/week.mjs 2026-W50
+   ```
+   Add `--draft` first for a quarter-size, 30 fps pass in minutes; `--plan-only` to see the cuts.
+5. **Check.** Watch `out/*-review-*.mp4`, read `out/qc.json` (the run fails if any preset is out of
+   spec), and look at `out/look-v<N>-<hash>-contact.png` to compare the look with earlier weeks.
+
+## The week folder
+
+```
+$MIRA_CINEMA_DIR/
+  look/                          generated LUTs (mira-look-v1.cube) and reference stills per look version
+  look/reference/*.png           optional: your own reference frames, added to every contact sheet
+  weeks/2026-W50/
+    shots.yaml                   the edit description (or shots.json)
+    titles.json                  optional copy: { "weekLabel", "dateText", "endLine", "url" }
+    clips/                       the week's clips
+    music/                       dropped tracks, brief.json, track.wav (the prepared track)
+    music/archive/<date>-<source>-<hash>/   per track: original audio, track.wav, stems, brief,
+                                 request, response metadata and date, kept for an album later
+    work/                        plans, analysis, title PNGs, intermediates (safe to delete)
+    out/                         exports, archive/ masters without titles, qc.json
+```
+
+## The edit description
+
+```yaml
+version: 1
+music: { source: mira, mira: { scene: "Flat out", seed: 50, seconds: 170 }, tracker: beat_this }
+gameAudio: { enabled: true, gainDb: -12, duck: 0.6 }     # duck 0..1: how far the music dips under game sound
+look: { version: 1 }                                      # per-stage overrides: { grain: { strength: 0.2 } }
+shots:
+  - id: dive
+    clip: clips/dive.mov
+    in: 0.5            # seconds into the clip (out: optional)
+    speed: 0.5         # slow motion; interpolate: blend for frame blending instead of repeats
+    transition: cut    # into this shot: cut, dissolve or dip (to black). No slides.
+    crop: 0.5          # 9:16 crop centre across the 16:9 frame, 0 left to 1 right; [0.3, 0.6] pans
+    vertical: clips/dive-vertical.mov   # a native 9:16 capture, used by the teaser instead of a crop
+    chapter: Into the deep             # two to four words, long cut only
+    lower: Lagoon dive                 # lower third; lowerSub adds a second line
+    note: free text for the editor
+cuts:
+  long:   { duration: 150, shots: [dive, jet, ...] }     # also: endCard, coldOpen, titleSeconds, minShot
+  teaser: { duration: 15, shots: [jet, { id: dive, crop: 0.6 }] }   # also: hitAt (default 5.5 s)
+```
+
+## What it does, in order
+
+1. **Music** to `music/track.wav` (48 kHz, 24-bit) and its archive.
+2. **Beat analysis** (`py/beats.py`): Beat This! (CPJKU, ISMIR 2024) for beats and downbeats, librosa
+   for sections, per-beat energy and hits (downbeats where the next bar jumps in loudness). Set
+   `music.tracker: librosa` to skip torch; it is also the fallback.
+3. **Plan** (`lib/plan.mjs`): the long cut starts on a downbeat and ends on the downbeat nearest its
+   length; the teaser is placed so the track's biggest hit lands `hitAt` seconds in. The opening title
+   lands on the biggest hit (after a cold open, in the first 40% of the long cut) with a cut forced on
+   it. Each shot asks for its share of the time left, longer in quiet passages and shorter as the
+   energy builds, and snaps to the nearest downbeat its footage can reach. `work/<cut>-plan.json`.
+4. **Conform and grade** (`lib/render.mjs`, `lib/look.mjs`): each segment is cut, speed changed,
+   reframed (16:9 to 9:16 by a crop centre, or the native vertical clip), graded and written as ProRes
+   422 HQ; then joined with cuts, dissolves and dips.
+5. **The look** (`presets/look.v1.json`): a generated 33-point `.cube` LUT applied with tetrahedral
+   interpolation (contrast about a pivot, soft highlight roll-off, a little split toning, warmth and
+   saturation), warm halation, wide bloom and a subtle vignette, each with a strength (0 is off). The
+   game already tone maps with AgX and adds its own vignette and grain, so it starts nearly neutral.
+   Grain is added per delivery after scaling. Fixed reference stills (ramps, colour swatches, a
+   highlight test, plus anything in `look/reference/`) are rendered through the look every run.
+   To change the look, copy it to `look.v2.json`, change it, and set `look: { version: 2 }`.
+6. **Mix** (`lib/audio.mjs`): the music window with a fade over the end card, game sound with the
+   music ducked under it, two-pass loudness to -14 LUFS integrated and a -1.5 dBTP ceiling at 48 kHz.
+7. **Archive master**: `out/archive/<cut>-master-notitles-*.mov`, ProRes 422 HQ, graded, final mix,
+   no titles or grain, for re-cutting a year-end film.
+8. **Titles** (`lib/titles.mjs`): the opening card (wordmark, week number, date range), chapter cards,
+   lower thirds and the end card with `mira.cc`, drawn as SVG from the game's wordmark path
+   (`src/ui/brand/wordmarkPath.ts`), Barlow and Barlow Condensed (`public/fonts`, SIL OFL) and the
+   interface's ink, rendered to transparent PNGs at each delivery's size and faded in and out by
+   ffmpeg. Each card is measured and kept inside the 9:16 safe area (clear of the top 210 px, bottom
+   320 px and right 120 px at 1080x1920) and a 6% margin at 16:9.
+9. **Exports** (`presets/export.json`): YouTube 3840x2160p60 HEVC 10-bit at 60 Mbps, vertical
+   1080x1920p60 H.264 and 2160x3840p60 HEVC, review proxies, poster frames. All tagged BT.709.
+10. **QC** (`out/qc.json`): per output, resolution, frame rate, duration, BT.709 tags, sample rate,
+    integrated loudness, true peak, and black or silent stretches outside the planned fade in and end
+    card. Any miss fails the run with a non-zero exit.
+
+## Choices
+
+- **Titles: SVG rendered by resvg, laid over by ffmpeg.** This machine's ffmpeg (Homebrew 9.0.2) is
+  built without libass, drawtext and subtitles, and installing another ffmpeg system-wide is out of
+  bounds, so "ffmpeg with libass" is not available. Remotion was weighed: it is free for individuals
+  and companies of up to three people (its licence, `remotion.dev/docs/license`), but brings React, a
+  bundler and its own Chromium for what are four still cards with fades. SVG from code keeps the cards
+  exact to the brand, renders in milliseconds, and needs nothing but npm packages in this folder. If
+  animated motion graphics are wanted later, Remotion is the step up.
+- **Beat tracking: Beat This! with librosa.** Both install today on Python 3.13 (numba has no 3.15
+  wheel yet). Beat This! tracks beats and downbeats on real music far better than librosa's
+  dynamic-programming tracker, which has no downbeats at all. librosa supplies sections and energy and
+  is the fallback.
+- **Mira's score as placeholder.** It glides between 60 and 100 BPM by design, so no tracker finds a
+  rigid grid in it. A steady track (any EDM brief, most dropped tracks) gives cleaner cuts.
+
+## Tests
+
+`node --test tools/cinema-edit/cinema-edit.test.mjs` (part of the root `npm run test:tools`): the plan
+tiles the timeline frame-exactly, the title lands on the hit, edit errors are all listed, every
+Eleven Music request stays inside the documented limits and is instrumental, private text is refused
+before sending, and multipart replies decode byte for byte.

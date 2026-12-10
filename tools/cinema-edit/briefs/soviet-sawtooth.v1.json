@@ -1,0 +1,24 @@
+{
+  "template": "soviet-sawtooth.v1",
+  "lane": "soviet-sawtooth",
+  "label": "Raw Soviet-era sawtooth synth",
+  "tempo": 118,
+  "key": "E minor",
+  "traits": ["raw analog sawtooth synthesizer music in the style of 1980s Eastern Bloc electronic records", "monophonic sawtooth bass sequences", "detuned brassy sawtooth leads", "simple drum machine", "space-age optimism", "slightly lo-fi analog recording"],
+  "instruments": ["monophonic analog synthesizer", "sawtooth lead", "analog drum machine", "spring reverb", "string machine"],
+  "mood": ["heroic", "retro-futurist", "driving"],
+  "avoid": ["vocals", "singing", "spoken word", "lyrics", "modern EDM drops"],
+  "structure": [
+    { "name": "intro", "bars": 8, "styles": ["sequenced bass alone"] },
+    { "name": "build", "bars": 8, "styles": ["drum machine enters", "string machine swell"] },
+    { "name": "drop", "bars": 16, "styles": ["main sawtooth melody", "full arrangement"] },
+    { "name": "breakdown", "bars": 8, "styles": ["bass and spring reverb only"] },
+    { "name": "drop", "bars": 16, "styles": ["melody an octave up", "biggest energy"] },
+    { "name": "outro", "bars": 8, "styles": ["sequence slows into a final chord"] }
+  ],
+  "model": "music_v2_5",
+  "mode": "plan",
+  "outputFormat": "mp3_48000_192",
+  "stems": false,
+  "seed": null
+}

@@ -1,0 +1,12 @@
+# Beat and section analysis for tools/cinema-edit. Installed into tools/cinema-edit/.venv by
+# `npm run setup` (bin/setup-python.mjs), never system-wide. Python 3.13: numba has no 3.15 wheel.
+librosa==1.0.1
+soundfile==0.14.0
+numpy==2.5.5
+# Beat This! (CPJKU, ISMIR 2024): beats and downbeats. Optional: without it beats.py falls back to
+# librosa. Its checkpoint (about 78 MB) is fetched once into TORCH_HOME (tools/cinema-edit/.cache).
+torch==2.15.0
+torchaudio==2.11.1
+einops==0.8.2
+rotary-embedding-torch==0.9.2
+beat_this @ https://github.com/CPJKU/beat_this/archive/b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c.zip

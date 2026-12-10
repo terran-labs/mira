@@ -1,0 +1,216 @@
+// Turns an edit description, a cut and the music analysis into a frame-exact timeline.
+//
+// Rules, in order:
+// 1. The music window: the long cut starts on the first downbeat at or after `musicIn` and ends on
+//    the downbeat nearest its target length. The teaser is exactly its length and is placed so the
+//    track's biggest hit lands `hitAt` seconds in.
+// 2. The title lands on the biggest hit: for the long cut, the strongest hit in the first 40% of the
+//    window after a cold open; for the teaser, the hit the window was placed around. A cut is forced
+//    onto that hit.
+// 3. Shot lengths follow the music: each shot wants (time left / shots left), stretched in quiet
+//    passages and shortened as the energy builds, then snaps to the nearest downbeat it can reach
+//    (to a beat when no downbeat fits the shot's footage).
+// 4. Transitions sit centred on their cut: a dissolve or a dip borrows half its length from each side.
+// 5. The last `endCard` seconds are a black card with the wordmark and the play link.
+import { resolveMedia } from './paths.mjs'
+
+export const FORMATS = {
+  long: { width: 3840, height: 2160, fps: 60, aspect: '16:9' },
+  teaser: { width: 2160, height: 3840, fps: 60, aspect: '9:16' },
+}
+
+const DEFAULTS = {
+  long: { duration: 150, endCard: 5, coldOpen: 6, titleSeconds: 4.5, fadeIn: 0.6, minShot: 1.2, chapters: true, lowerThirds: true },
+  teaser: { duration: 15, endCard: 2.5, hitAt: 5.5, titleSeconds: 2.6, fadeIn: 0, minShot: 0.7, chapters: false, lowerThirds: false },
+}
+
+export const TRANSITIONS = ['cut', 'dissolve', 'dip']
+
+/** Validate and normalise an edit description. Throws with every problem listed. */
+export function normaliseEdit(edit, weekRoot) {
+  const errors = []
+  if (!edit || typeof edit !== 'object') throw new Error('Edit description is empty')
+  const shots = new Map()
+  for (const [n, s] of (edit.shots ?? []).entries()) {
+    const where = `shots[${n}]${s?.id ? ` (${s.id})` : ''}`
+    if (!s?.id) errors.push(`${where}: needs an id`)
+    if (!s?.clip) errors.push(`${where}: needs a clip`)
+    if (shots.has(s.id)) errors.push(`${where}: duplicate id`)
+    const shot = { speed: 1, transition: 'cut', crop: 0.5, ...s }
+    if (!(shot.speed > 0)) errors.push(`${where}: speed must be above 0`)
+    if (!TRANSITIONS.includes(shot.transition)) errors.push(`${where}: transition "${shot.transition}" must be one of ${TRANSITIONS.join(', ')}`)
+    if (shot.in != null && shot.out != null && !(shot.out > shot.in)) errors.push(`${where}: out must be after in`)
+    if (shot.chapter && shot.chapter.trim().split(/\s+/).length > 4) errors.push(`${where}: chapter cards are two to four words ("${shot.chapter}")`)
+    const crop = Array.isArray(shot.crop) ? shot.crop : [shot.crop, shot.crop]
+    if (crop.some(c => !(c >= 0 && c <= 1))) errors.push(`${where}: crop centre must be 0..1 or [from, to]`)
+    shot.crop = crop
+    shot.clipPath = s?.clip && resolveMedia(s.clip, weekRoot)
+    shot.verticalPath = s?.vertical && resolveMedia(s.vertical, weekRoot)
+    shots.set(s?.id, shot)
+  }
+  const cuts = {}
+  for (const name of ['long', 'teaser']) {
+    const c = edit.cuts?.[name]
+    if (!c) continue
+    const order = (c.shots ?? []).map(entry => {
+      const ref = typeof entry === 'string' ? { id: entry } : entry
+      const base = shots.get(ref.id)
+      if (!base) { errors.push(`cuts.${name}: unknown shot "${ref.id}"`); return null }
+      const merged = { ...base, ...ref }
+      if (ref.crop != null) merged.crop = Array.isArray(ref.crop) ? ref.crop : [ref.crop, ref.crop]
+      return merged
+    }).filter(Boolean)
+    if (!order.length) errors.push(`cuts.${name}: no shots`)
+    cuts[name] = { ...DEFAULTS[name], ...c, shots: order, name, format: { ...FORMATS[name], ...(c.format ?? {}) } }
+  }
+  if (!Object.keys(cuts).length) errors.push('cuts: needs a long and/or a teaser cut')
+  if (errors.length) throw new Error(`Edit description has ${errors.length} problem(s):\n  ${errors.join('\n  ')}`)
+  return { ...edit, shots, cuts }
+}
+
+const nearest = (list, t) => list.reduce((best, x) => Math.abs(x - t) < Math.abs(best - t) ? x : best, list[0])
+
+/**
+ * Build the timeline for one cut.
+ * @param cut       normalised cut (from normaliseEdit)
+ * @param analysis  beats.py output
+ * @param clipDurations Map clipPath -> seconds, for shots without an out point
+ */
+export function planCut(cut, analysis, clipDurations, { musicIn = 0 } = {}) {
+  const { fps } = cut.format
+  const q = t => Math.round(t * fps) / fps
+  const beatLen = 60 / analysis.bpm
+  const barLen = beatLen * 4
+  const warnings = []
+
+  // 1. Window.
+  let start, duration, hit
+  const hits = analysis.hits ?? []
+  if (cut.name === 'teaser') {
+    duration = cut.duration
+    const lead = cut.hitAt
+    const fits = hits.filter(h => h.t - lead >= 0 && h.t - lead + duration <= analysis.duration)
+    hit = fits[0]?.t ?? null
+    start = hit != null ? hit - lead : Math.max(0, Math.min(musicIn, analysis.duration - duration))
+    if (hit == null) warnings.push('teaser: no hit fits the window; title placed at hitAt without a hit')
+  } else {
+    start = analysis.downbeats.find(d => d >= musicIn - 1e-3) ?? musicIn
+    const wantEnd = start + cut.duration
+    const ends = analysis.downbeats.filter(d => d > start + cut.duration * 0.6)
+    const end = wantEnd >= analysis.duration ? analysis.duration : (ends.length ? nearest(ends, wantEnd) : Math.min(wantEnd, analysis.duration))
+    duration = end - start
+    const lo = start + cut.coldOpen, hi = start + duration * 0.4
+    hit = hits.find(h => h.t >= lo && h.t <= hi)?.t ?? null
+    if (hit == null) warnings.push('long: no hit in the first 40%; title placed after the cold open')
+  }
+  start = q(start); duration = q(duration)
+  const rel = t => q(t - start)
+  const titleAt = hit != null ? rel(hit) : q(cut.name === 'teaser' ? cut.hitAt : cut.coldOpen)
+
+  const downbeats = analysis.downbeats.map(rel).filter(t => t > 0 && t < duration)
+  const beats = analysis.beats.map(rel).filter(t => t > 0 && t < duration)
+  const energyAt = t => {
+    const abs = t + start
+    let i = analysis.beats.findIndex(b => b > abs) - 1
+    if (i < 0) i = abs < analysis.beats[0] ? 0 : analysis.beats.length - 1
+    return analysis.energy[Math.max(0, Math.min(i, analysis.energy.length - 1))] ?? 0.5
+  }
+
+  // End card begins on the downbeat nearest its target length.
+  const cardWant = duration - cut.endCard
+  const cardCandidates = downbeats.filter(d => d > duration * 0.5 && d < duration - 1)
+  const cardStart = q(cut.name === 'teaser' || !cardCandidates.length ? cardWant : nearest(cardCandidates, cardWant))
+  const fill = cardStart
+
+  // 2-4. Shots.
+  const transLen = type => type === 'cut' ? 0 : q(Math.min(type === 'dip' ? 0.8 : 0.6, Math.max(beatLen, 0.3)))
+  const segments = []
+  let t = 0, i = 0, loops = 0
+  const shots = cut.shots
+  while (t < fill - 1e-6) {
+    if (i >= shots.length) {
+      if (loops++ > 3) throw new Error(`${cut.name}: shots cannot fill ${fill.toFixed(1)} s`)
+      warnings.push(`${cut.name}: ran out of shots at ${t.toFixed(2)} s; reusing the list from the start`)
+      i = 0
+    }
+    const shot = shots[i]
+    const clipLen = clipDurations.get(shot.clipPath) ?? 0
+    const srcIn = shot.in ?? 0
+    const srcOut = Math.min(shot.out ?? clipLen, clipLen || Infinity)
+    const tIn = segments.length ? transLen(shot.transition) : 0
+    const nextTrans = i + 1 < shots.length ? transLen(shots[i + 1].transition) : transLen('dip')
+    // Seconds of timeline this shot can cover, keeping footage for half of each transition.
+    const avail = (srcOut - srcIn) / shot.speed - tIn / 2 - nextTrans / 2
+    if (avail < cut.minShot) { warnings.push(`${shot.id}: only ${avail.toFixed(2)} s of usable footage; skipped`); i++; continue }
+    const left = fill - t, shotsLeft = shots.length - i
+    const e = energyAt(t)
+    let want = (left / shotsLeft) * (1.45 - 0.85 * e)
+    want = Math.max(cut.minShot, Math.min(want, avail))
+    const lo = t + cut.minShot, hiT = t + avail, target = t + want
+    let end
+    if (shotsLeft === 1 || left <= avail && left - want < cut.minShot) end = left <= avail ? fill : null
+    if (end == null) {
+      let pool = downbeats.filter(d => d >= lo && d <= hiT)
+      if (!pool.length) pool = beats.filter(d => d >= lo && d <= hiT)
+      end = pool.length ? nearest(pool, target) : q(Math.min(hiT, fill))
+      if (!pool.length) warnings.push(`${shot.id}: no beat within its footage; cut off the beat at ${end.toFixed(2)} s`)
+      // Force a cut onto the title hit when it falls inside this shot's reach.
+      if (titleAt > lo && titleAt <= hiT && titleAt < end + barLen * 0.75 && titleAt > t + 1e-6) end = titleAt
+      if (fill - end < cut.minShot) end = fill - end <= hiT - end ? fill : end
+    }
+    end = q(Math.min(end, fill))
+    if (end <= t) { i++; continue }
+    segments.push({ shot, start: q(t), end, srcIn, speed: shot.speed, transitionIn: { type: segments.length ? shot.transition : 'cut', duration: tIn } })
+    t = end; i++
+  }
+  const used = new Set(segments.map(s => s.shot.id))
+  const unused = shots.filter(s => !used.has(s.id)).map(s => s.id)
+  if (unused.length) warnings.push(`${cut.name}: not used (music ran out first): ${unused.join(', ')}`)
+
+  // End card: a black segment; the last shot dips into it.
+  const cardTrans = transLen('dip')
+  segments.push({ card: true, start: cardStart, end: duration, transitionIn: { type: 'dip', duration: cardTrans } })
+
+  // Pads: each segment renders half of each adjacent transition beyond its cut points.
+  segments.forEach((s, k) => {
+    s.headPad = q(s.transitionIn.duration / 2)
+    s.tailPad = k + 1 < segments.length ? q(segments[k + 1].transitionIn.duration / 2) : 0
+    s.renderStart = q(s.start - s.headPad)
+    s.renderLength = q(s.end - s.start + s.headPad + s.tailPad)
+    s.frames = Math.round(s.renderLength * fps)
+    // Footage starts at the shot's in point; the cut itself lands headPad seconds into it.
+    if (!s.card) s.srcStart = s.srcIn
+  })
+
+  // Titles.
+  const titles = []
+  const titleEnd = q(Math.min(titleAt + cut.titleSeconds, cardStart - 0.2))
+  titles.push({ kind: 'opening', start: titleAt, end: titleEnd })
+  for (const s of segments) {
+    if (s.card) continue
+    const len = s.end - s.start
+    const clear = (a, b) => b <= titleAt - 0.2 || a >= titleEnd + 0.2
+    if (cut.chapters && s.shot.chapter && len >= 1.6) {
+      const a = q(s.start + 0.15), b = q(s.start + Math.min(len - 0.2, 2.8))
+      if (clear(a, b)) titles.push({ kind: 'chapter', text: s.shot.chapter, start: a, end: b })
+    }
+    if (cut.lowerThirds && s.shot.lower && len >= 2.2) {
+      const a = q(s.start + 0.4), b = q(s.start + Math.min(len - 0.3, 3.6))
+      if (clear(a, b) && !titles.some(x => x.kind === 'chapter' && x.start < b && x.end > a)) titles.push({ kind: 'lower', text: s.shot.lower, sub: s.shot.lowerSub, start: a, end: b })
+    }
+  }
+  titles.push({ kind: 'end', start: q(cardStart + cardTrans / 2), end: duration })
+
+  return {
+    cut: cut.name, format: cut.format, musicIn: start, duration, bpm: analysis.bpm, beatLen, barLen,
+    titleAt, hit: hit != null ? hit : null, cardStart, segments, titles, warnings, fadeIn: cut.fadeIn,
+  }
+}
+
+/** A readable summary of a plan, for the log and work/<cut>-plan.json. */
+export function describePlan(plan) {
+  const lines = [`${plan.cut}: ${plan.duration.toFixed(2)} s from music ${plan.musicIn.toFixed(2)} s, ${plan.bpm.toFixed(1)} BPM, title at ${plan.titleAt.toFixed(2)} s, end card at ${plan.cardStart.toFixed(2)} s`]
+  for (const s of plan.segments) lines.push(`  ${s.start.toFixed(2).padStart(7)} to ${s.end.toFixed(2).padStart(7)}  ${s.card ? '[end card]' : s.shot.id}${s.transitionIn.type !== 'cut' ? ` (${s.transitionIn.type} ${s.transitionIn.duration.toFixed(2)} s)` : ''}${s.speed && s.speed !== 1 ? ` x${s.speed}` : ''}`)
+  for (const w of plan.warnings) lines.push(`  warning: ${w}`)
+  return lines.join('\n')
+}

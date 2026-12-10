@@ -1,0 +1,25 @@
+{
+  "template": "upbeat-edm.v1",
+  "lane": "upbeat-edm",
+  "label": "Upbeat EDM (default lane)",
+  "tempo": 124,
+  "key": "F minor",
+  "traits": ["upbeat electronic dance music", "four-on-the-floor kick", "bright sidechained synth chords", "crisp claps and open hi-hats", "rising filter sweeps into each drop", "clean modern mix with deep sub bass"],
+  "instruments": ["analog-style poly synth", "plucked lead synth", "sub bass", "electronic drum kit", "white-noise risers"],
+  "mood": ["optimistic", "adventurous", "propulsive"],
+  "avoid": ["vocals", "singing", "spoken word", "lyrics", "vocal chops"],
+  "structure": [
+    { "name": "intro", "bars": 8, "styles": ["filtered drums", "sparse pads"] },
+    { "name": "build", "bars": 8, "styles": ["snare roll", "rising pitch", "filter opening"] },
+    { "name": "drop", "bars": 16, "styles": ["full energy", "punchy kick", "wide chords"] },
+    { "name": "breakdown", "bars": 8, "styles": ["no kick", "airy pads", "melody alone"] },
+    { "name": "build", "bars": 8, "styles": ["snare roll", "rising noise sweep"] },
+    { "name": "drop", "bars": 16, "styles": ["biggest energy", "lead doubled an octave up"] },
+    { "name": "outro", "bars": 8, "styles": ["elements drop out", "clean ending on the downbeat"] }
+  ],
+  "model": "music_v2_5",
+  "mode": "plan",
+  "outputFormat": "mp3_48000_192",
+  "stems": false,
+  "seed": null
+}
