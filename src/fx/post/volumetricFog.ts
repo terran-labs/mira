@@ -45,7 +45,7 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
 import {
   Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, renderGroup, rtt, screenCoordinate,
-  smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4,
+  select, smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
 import { lightHandover, nightAmount } from '../../world/sky/skyMath'
@@ -243,17 +243,20 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
           const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1)).toVar()
           const fx1 = fraction.x.oneMinus().toVar(), fy1 = fraction.y.oneMinus().toVar()
           const sum = vec4(0).toVar(), weights = float(0).toVar()
-          const taps: [N, N, N, N][] = [
-            [tap00, d00, fx1, fy1],
-            [tap10, d10, fraction.x, fy1],
-            [tap01, d01, fx1, fraction.y],
-            [tap11, d11, fraction.x, fraction.y],
-          ]
-          for (const [tap, td, wx, wy] of taps) {
+          // Roll all 4 bilateral taps into one Loop body (matching sampleCompositeCloud) instead of
+          // inlining 4 full copies of getViewPosition + dot + sqrt into PostChain's full-res shader.
+          Loop(4, ({ i }) => {
+            const i0 = i.equal(0)
+            const i1 = i.equal(1)
+            const i2 = i.equal(2)
+            const tap = select(i0, tap00, select(i1, tap10, select(i2, tap01, tap11))).toVar()
+            const td = select(i0, d00, select(i1, d10, select(i2, d01, d11))).toVar()
+            const wx = select(i0.or(i2), fx1, fraction.x)
+            const wy = select(i0.or(i1), fy1, fraction.y)
             const alike = float(1).div(within(tap, td).sub(here).abs().mul(scale).add(0.02))
             const weight = wx.mul(wy).add(0.001).mul(alike).toVar()
             sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
-          }
+          })
           out.assign(sum.mul(float(1).div(weights.max(1e-6))).mul(visibility))
         })
       })

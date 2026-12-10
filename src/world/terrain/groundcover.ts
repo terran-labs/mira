@@ -671,14 +671,18 @@ export class MergedCover {
     this.centre[i * 2] = cx; this.centre[i * 2 + 1] = cz
     const O = batch.originArr, Q = batch.paramArr, T = batch.tintArr, G = batch.groundArr
     const keyOf = this.sortKey, counts = this.counts, ks = i * (KEYS + 1), kl = i * KEYS
+    const keyLow = this.keyLow, keyHigh = this.keyHigh
     counts.fill(0)
-    this.keyLow.fill(Infinity, kl, kl + KEYS); this.keyHigh.fill(-Infinity, kl, kl + KEYS)
+    keyLow.fill(Infinity, kl, kl + KEYS); keyHigh.fill(-Infinity, kl, kl + KEYS)
+    const nearDiscSq = NEAR_DISC * NEAR_DISC
+    const invSectorRad = SECTORS / (2 * Math.PI)
     let far = 0
     for (let k = 0; k < count; k++) {
-      const dx = O[k * 3] - cx, dz = O[k * 3 + 2] - cz, r2 = dx * dx + dz * dz, y = O[k * 3 + 1]
+      const k3 = k * 3
+      const dx = O[k3] - cx, dz = O[k3 + 2] - cz, r2 = dx * dx + dz * dz, y = O[k3 + 1]
       let key = 0
-      if (r2 >= NEAR_DISC * NEAR_DISC) {
-        key = 1 + Math.floor((Math.atan2(dz, dx) + Math.PI) * (SECTORS / (2 * Math.PI)))
+      if (r2 >= nearDiscSq) {
+        key = 1 + Math.floor((Math.atan2(dz, dx) + Math.PI) * invSectorRad)
         if (key > SECTORS) key = SECTORS
         if (r2 > far) far = r2
       }
@@ -686,8 +690,9 @@ export class MergedCover {
       if (!(y === y) || !(r2 === r2)) key = 0
       keyOf[k] = key
       counts[key]++
-      if (y < this.keyLow[kl + key]) this.keyLow[kl + key] = y
-      if (y > this.keyHigh[kl + key]) this.keyHigh[kl + key] = y
+      const idx = kl + key
+      if (y < keyLow[idx]) keyLow[idx] = y
+      if (y > keyHigh[idx]) keyHigh[idx] = y
     }
     this.farR[i] = Math.sqrt(far)
     let run = 0
@@ -902,6 +907,11 @@ class Layer {
   private readonly clumpPeriod: number
   private readonly clumpSeed: number
   private readonly usesClump: boolean
+  private readonly usesPatch: boolean
+  private readonly usesRegion: boolean
+  private readonly usesFlow: boolean
+  private readonly maxRoll22: number
+  private readonly maxHeight: number
   /** The main grass (it shades the ground), night life, or the flowers and other small plants. */
   readonly kind: 'grass' | 'motes' | 'plants'
   private emptyBound = false
@@ -962,7 +972,12 @@ class Layer {
     this.halfN = spec.n * 0.5
     this.clumpPeriod = Math.round(data.size / CLUMP)
     this.clumpSeed = (data.seed * 7 + 5) | 0
-    this.usesClump = !spec.motes
+    this.usesClump = spec.clumps ?? !spec.motes
+    this.usesPatch = spec.patch ?? true
+    this.usesRegion = spec.region ?? true
+    this.usesFlow = spec.flow ?? true
+    this.maxRoll22 = spec.maxRoll22 ?? 1
+    this.maxHeight = spec.maxHeight ?? Infinity
     this.forestOcc = forestOccupancy(data)
     if (data.arches && data.arches.length) {
       for (const a of data.arches) {
@@ -1116,9 +1131,10 @@ class Layer {
     // left out as too far away may have come into reach, and a camera faster than the
     // budget (a low jet) never finishes a lap but still sees what has been replanted.
     const movedDx = camX - this.drawnX, movedDz = camZ - this.drawnZ
-    const step = this.hasFar ? this.margin * 0.5 : this.margin
-    // A layer with a far shape rewrites twice as often, so plants change shape close to
-    // their own distance and not a block late.
+    // Keep wide-block layers (wildflowers, 12.8 m margin) stepping every 6.4 m for LOD swaps,
+    // while aligning dense grass (6.4 m margin, 9.6 m randomized LOD transition band) with its
+    // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
+    const step = this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) return false
     const changed = this.dirty
     this.dirty = false
@@ -1612,11 +1628,12 @@ class Layer {
     const data = this.sampler.data
     const { spacing } = this.spec
     const h = phash2(cx, cz, this.seed, cells)
+    if (this.maxRoll22 < 1 && unit(h, 22) > this.maxRoll22) return false
     const x = (cx + 0.1 + 0.8 * unit(h, 0)) * spacing
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
-    // Combined height + normal lookup rejects underwater, shore, and steep cliff cells immediately.
+    // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    if (y < sea + SHORE_MARGIN || UP.y < 0.84) return false
+    if (y < sea + SHORE_MARGIN || y > this.maxHeight || UP.y < 0.84) return false
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
@@ -1722,10 +1739,10 @@ class Layer {
     g.x = x; g.z = z; g.y = y
     g.treeLine = treeLine
     g.rock = data.volcanic[gi]
-    g.patch = 0.5 + 0.5 * pperlin(x * this.pcInv, z * this.pcInv, this.seed + 9, this.pc, this.pc)
-    g.region = 0.5 + 0.5 * pperlin(x * this.rcInv, z * this.rcInv, 4242, this.rc, this.rc)
-    g.flow = this.flowAtNear(wx, wz, y - sea)
-    // Grass, wildflowers, and lupins read clumpD/clump/outX/outZ; skip 9x phash2 + sqrt on motes.
+    g.patch = this.usesPatch ? 0.5 + 0.5 * pperlin(x * this.pcInv, z * this.pcInv, this.seed + 9, this.pc, this.pc) : 0
+    g.region = this.usesRegion ? 0.5 + 0.5 * pperlin(x * this.rcInv, z * this.rcInv, 4242, this.rc, this.rc) : 0
+    g.flow = this.usesFlow ? this.flowAtNear(wx, wz, y - sea) : 0
+    // Only layers that use clump fields pay for the 9-point Voronoi search + sqrt.
     if (this.usesClump) clumpAt(g, x, z, this.clumpPeriod, this.clumpSeed)
     if (this.spec.pockets) {
       g.pocket = 0.5 + 0.5 * pperlin(x * this.kcInv, z * this.kcInv, this.seed + 21, this.kc, this.kc)

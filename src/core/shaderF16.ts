@@ -320,3 +320,29 @@ export function fastGalacticNoise3(p: N, fallback: (v: N) => N): THREE.Node<'flo
     return fallback(p)
   })() as unknown as THREE.Node<'float'>
 }
+
+/**
+ * Hardware f16 ACESFilmic tone mapping + sRGB OETF (matching Three.js r187 to < 0.56 of an 8-bit
+ * LSB across [0, 50] HDR inputs). Clamps exposed linear input to 200.0 before `m * m` in the
+ * RRT/ODT rational fit so bright sun/specular pixels never overflow IEEE 754 half precision.
+ */
+export const acesToSrgbF16 = wgslFn(`
+fn acesToSrgbF16(rawIn: vec3<f32>, exposure: f32) -> vec3<f32> {
+  let c = vec3<f16>(clamp(rawIn * (exposure * (1.0 / 0.6)), vec3<f32>(0.0), vec3<f32>(200.0)));
+  let m = vec3<f16>(
+    dot(c, vec3<f16>(0.59719h, 0.35458h, 0.04823h)),
+    dot(c, vec3<f16>(0.07600h, 0.90834h, 0.01566h)),
+    dot(c, vec3<f16>(0.02840h, 0.13383h, 0.83777h))
+  );
+  let a = m * (m + 0.0245786h) - 0.000090537h;
+  let b = m * (m * 0.983729h + 0.4329510h) + 0.238081h;
+  let r = a / b;
+  let lin = clamp(vec3<f16>(
+    dot(r, vec3<f16>(1.60475h, -0.53108h, -0.07367h)),
+    dot(r, vec3<f16>(-0.10208h, 1.10813h, -0.00605h)),
+    dot(r, vec3<f16>(-0.00327h, -0.07276h, 1.07602h))
+  ), vec3<f16>(0.0h), vec3<f16>(1.0h));
+  let srgb = select(pow(lin, vec3<f16>(0.41666h)) * 1.055h - 0.055h, lin * 12.92h, lin <= vec3<f16>(0.0031308h));
+  return vec3<f32>(srgb);
+}
+`)

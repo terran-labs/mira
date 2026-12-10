@@ -109,6 +109,18 @@ export interface LayerSpec {
   share?: number
   /** `grow` reads `Ground.pocket`. */
   pockets?: boolean
+  /** `grow` reads `Ground.clumpD` / `clump` / `outX` / `outZ`. Defaults to `!motes`. */
+  clumps?: boolean
+  /** `grow` reads `Ground.patch`. Defaults to `true`. */
+  patch?: boolean
+  /** `grow` reads `Ground.region`. Defaults to `true`. */
+  region?: boolean
+  /** `grow` reads `Ground.flow`. Defaults to `true`. */
+  flow?: boolean
+  /** Early-reject threshold on `unit(h, 22)`: cells above this never grow. */
+  maxRoll22?: number
+  /** Early-reject elevation ceiling: cells above this never grow. */
+  maxHeight?: number
 }
 
 export interface Flora {
@@ -308,14 +320,25 @@ export function gladeIntensity(c: Ground, floor = 0): number {
 const PETAL_DEEP = C(0xb8b8b8)
 const PETAL_PALE = C(0xffffff)
 
-function nightLife(chance: (c: Ground) => number, colours: number[], ember = false, glades?: { floor: number }): LayerSpec {
+function nightLife(
+  chance: (c: Ground) => number,
+  colours: number[],
+  ember = false,
+  glades?: { floor: number },
+  needs?: { patch?: boolean; region?: boolean; maxHeight?: number },
+): LayerSpec {
   const floor = glades?.floor ?? 0
   const commonCount = colours.length - 1
   const rareColour = colours[commonCount]
+  const clusteredOn = !!glades && fireflyGlades.value > 0
   return {
     // The pocket noise is asked for only while the swarms are on: as shipped the layer reads none.
     // The ground cover builds its layers again when the setting changes (GroundCover.update).
-    n: 80, spacing: 1.6, motes: true, geometry: motes(), pockets: !!glades && fireflyGlades.value > 0,
+    n: 80, spacing: 1.6, motes: true, geometry: motes(), pockets: clusteredOn,
+    clumps: false,
+    patch: clusteredOn ? true : (needs?.patch ?? true),
+    region: clusteredOn ? true : (needs?.region ?? true),
+    maxHeight: needs?.maxHeight,
     grow(c, h, out) {
       const roll = unit(h, 22)
       const clustered = glades && fireflyGlades.value > 0
@@ -1115,12 +1138,13 @@ export function growWildflowers(c: Ground, h: number, out: Plant, kinds: readonl
 }
 
 /** A layer of wildflowers on the flowers' grid. `thin` is the layer's share at a cell, 0..1. */
-function wildflowerLayer(kinds: FlowerKind[], thin: (c: Ground) => number): LayerSpec {
+function wildflowerLayer(kinds: FlowerKind[], thin: (c: Ground) => number, maxHeight?: number): LayerSpec {
   const shapes = kinds.map((k) => k.shape)
   return {
     // No kind fills more than three cells in ten of the grid: a pocket is a share of the
     // ground and every kind a share of the pocket (tests/world/wildflowers.test.ts).
     n: 80, spacing: 1.6, geometry: shapes[0].geometry, far: shapes[0].far, shapes, share: 0.3, pockets: true,
+    maxRoll22: 0.956, maxHeight,
     grow(c, h, out) { growWildflowers(c, h, out, kinds, thin(c)) },
   }
 }
@@ -1226,7 +1250,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     {
       // Meadow grass in clumps: tall and lush in some regions, short turf in others, with
       // sun-dried gold patches and bare earth showing between clumps.
-      n: 176, spacing: 0.8, shade: true, ...grass(7, 0.42, 0x2a5418, 0xa6d060, { width: 0.03 }),
+      n: 176, spacing: 0.8, shade: true, maxHeight: treeLine, ...grass(7, 0.42, 0x2a5418, 0xa6d060, { width: 0.03 }),
       grow(c, h, out) {
         if (c.y > treeLine) return
         const thin = c.y > treeLine60 ? 0.5 * smooth(treeLine60, treeLine, c.y) : 0
@@ -1245,7 +1269,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     {
       // Seed-head grasses standing above the turf where the grass is tall.
-      n: 80, spacing: 1.6, ...seedGrasses(4, 0.62, 0x8a8a4a, 0xd8d0a0),
+      n: 80, spacing: 1.6, clumps: false, flow: false, maxRoll22: 0.55, maxHeight: treeLine85, ...seedGrasses(4, 0.62, 0x8a8a4a, 0xd8d0a0),
       grow(c, h, out) {
         if (c.y > treeLine85) return
         const roll = unit(h, 22)
@@ -1257,9 +1281,9 @@ function alpineLayers(treeLine: number): LayerSpec[] {
         setTint(out, unit(h, 4) < 0.5 ? 0xe8dcb0 : 0xc8a078, 0.15, h)
       },
     },
-    wild ? wildflowerLayer(alpineWildflowers(treeLine), (c) => (c.y > treeLine ? 0 : c.y <= treeLine70 ? 1 : 1 - 0.8 * smooth(treeLine70, treeLine, c.y))) : {
+    wild ? wildflowerLayer(alpineWildflowers(treeLine), (c) => (c.y > treeLine ? 0 : c.y <= treeLine70 ? 1 : 1 - 0.8 * smooth(treeLine70, treeLine, c.y)), treeLine) : {
       // Daisies in drifts, each drift mostly one colour.
-      n: 80, spacing: 1.6, ...daisies(0.42, 9, 0.11, 0x3a6a26, 0xf0b828),
+      n: 80, spacing: 1.6, clumps: false, region: false, flow: false, maxHeight: treeLine, ...daisies(0.42, 9, 0.11, 0x3a6a26, 0xf0b828),
       grow(c, h, out) {
         if (c.y > treeLine) return
         const band = Math.floor(c.patch * 9)
@@ -1272,7 +1296,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
-      n: 56, spacing: 1.6, geometry: cushion(), pockets: wild,
+      n: 56, spacing: 1.6, geometry: cushion(), pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
       grow(c, h, out) {
         if (c.y > treeLine115) return
         const roll = unit(h, 22)
@@ -1288,7 +1312,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     {
       // Lupins: tall spikes in stands where the grass is tall, thickest by the water.
-      n: 64, spacing: 3.2, geometry: lupin(),
+      n: 64, spacing: 3.2, geometry: lupin(), clumps: wild, maxRoll22: wild ? 0.95 : 0.8, maxHeight: treeLine80,
       grow(c, h, out) {
         if (c.y > treeLine80) return
         const roll = unit(h, 22)
@@ -1318,7 +1342,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     {
       // Stones, scattered and in small fields, more of them toward the heights.
-      n: 48, spacing: 3.2, geometry: stone(),
+      n: 48, spacing: 3.2, geometry: stone(), clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
         if (roll > 0.64) return
@@ -1331,7 +1355,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     // Fireflies along the rivers and pools, below the tree line.
     // Across the open meadow, thicker toward water. Only a share is lit at any moment.
-    nightLife((c) => (c.y > treeLine ? 0 : 0.15 + (c.flow > 0.3 ? 0.2 * smooth(0.3, 1, c.flow) : 0)), [0xffe08a, 0xfff0b0, 0xc8ff8a], false, { floor: 0 }),
+    nightLife((c) => (c.y > treeLine ? 0 : 0.15 + (c.flow > 0.3 ? 0.2 * smooth(0.3, 1, c.flow) : 0)), [0xffe08a, 0xfff0b0, 0xc8ff8a], false, { floor: 0 }, { patch: false, region: false, maxHeight: treeLine }),
   ]
 }
 
@@ -1339,7 +1363,7 @@ function desertLayers(): LayerSpec[] {
   return [
     {
       // Dry grass in clumps with bare sand between, greener by the water.
-      n: 176, spacing: 0.8, shade: true, ...grass(7, 0.5, 0x8a6a2a, 0xf0dc9a),
+      n: 176, spacing: 0.8, shade: true, region: false, ...grass(7, 0.5, 0x8a6a2a, 0xf0dc9a),
       grow(c, h, out) {
         if (c.rock > 0.5) return
         const roll = unit(h, 2)
@@ -1353,7 +1377,7 @@ function desertLayers(): LayerSpec[] {
     },
     {
       // Foxtail seed heads standing out of the bigger clumps.
-      n: 80, spacing: 1.6, ...seedGrasses(5, 0.55, 0xa08048, 0xf4e6b8, 0.2),
+      n: 80, spacing: 1.6, clumps: false, region: false, flow: false, maxRoll22: 0.4, ...seedGrasses(5, 0.55, 0xa08048, 0xf4e6b8, 0.2),
       grow(c, h, out) {
         if (c.rock > 0.5) return
         const roll = unit(h, 22)
@@ -1364,7 +1388,7 @@ function desertLayers(): LayerSpec[] {
     },
     {
       // Succulent rosettes, alone or in little colonies on firmer, rockier ground.
-      n: 80, spacing: 1.6, geometry: rosette(),
+      n: 80, spacing: 1.6, geometry: rosette(), clumps: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.15 * c.rock
@@ -1375,7 +1399,7 @@ function desertLayers(): LayerSpec[] {
       },
     },
     {
-      n: 80, spacing: 1.6, ...daisies(0.3, 7, 0.1, 0x7a7a3a, 0x5a2a10),
+      n: 80, spacing: 1.6, clumps: false, maxRoll22: 0.22, ...daisies(0.3, 7, 0.1, 0x7a7a3a, 0x5a2a10),
       grow(c, h, out) {
         if (c.rock > 0.5) return
         const roll = unit(h, 22)
@@ -1387,7 +1411,7 @@ function desertLayers(): LayerSpec[] {
     },
     {
       // Pebbles on the stony ground.
-      n: 48, spacing: 3.2, geometry: stone(),
+      n: 48, spacing: 3.2, geometry: stone(), clumps: false, region: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.4 * c.rock
@@ -1414,7 +1438,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
   return [
     {
       // Dark blades with ember tips, in clumps, curling over. Thickest near the lava.
-      n: 176, spacing: 0.8, shade: true, ...grass(6, 0.5, 0x1a0e10, 0xd0402a, { glow: 0.45, curl: 0.25, width: 0.036 }),
+      n: 176, spacing: 0.8, shade: true, region: false, ...grass(6, 0.5, 0x1a0e10, 0xd0402a, { glow: 0.45, curl: 0.25, width: 0.036 }),
       grow(c, h, out) {
         if (c.rock > 0.85 && c.flow < 0.3) return
         const roll = unit(h, 2)
@@ -1431,7 +1455,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
     },
     {
       // Anemones, in groves that share a colour, densest along the lava.
-      n: 48, spacing: 3.2, geometry: anemone(),
+      n: 48, spacing: 3.2, geometry: anemone(), clumps: false,
       grow(c, h, out) {
         // Bare rock grows nothing, unless lava runs close by and feeds it.
         if (c.rock > 0.9 && c.flow < 0.3) return
@@ -1445,7 +1469,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
     },
     {
       // Tube clumps, where the anemones are not, and in rings round the pools.
-      n: 64, spacing: 3.2, geometry: tubes(),
+      n: 64, spacing: 3.2, geometry: tubes(), clumps: false,
       grow(c, h, out) {
         // Bare rock grows nothing, unless lava runs close by and feeds it.
         if (c.rock > 0.9 && c.flow < 0.3) return
@@ -1459,7 +1483,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
     },
     // Spores rising off the growth, thickest along the lava, in the plants' own colours.
     // Embers off the hot ground, not fireflies: half as many as the spores they replace.
-    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.5 * (0.03 + 0.35 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...palette, CYAN], true),
+    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.5 * (0.03 + 0.35 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...palette, CYAN], true, undefined, { region: false }),
   ]
 }
 
@@ -1470,7 +1494,7 @@ function archipelagoLayers(): LayerSpec[] {
   return [
     {
       // Short lush turf in clumps, greenest inland, sparse and salt-bleached at the shore.
-      n: 176, spacing: 0.8, shade: true, ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034 }),
+      n: 176, spacing: 0.8, shade: true, patch: false, ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034 }),
       grow(c, h, out) {
         const k = clumped(c, h, out, 2.4)
         if (!k) return
@@ -1482,7 +1506,7 @@ function archipelagoLayers(): LayerSpec[] {
     },
     {
       // Sea oats: pale seed heads leaning in the wind, in a band along the shore.
-      n: 80, spacing: 1.6, ...seedGrasses(5, 0.7, 0x9a9a5a, 0xf0e2b0, 0.2),
+      n: 80, spacing: 1.6, clumps: false, patch: false, region: false, maxRoll22: 0.63, ...seedGrasses(5, 0.7, 0x9a9a5a, 0xf0e2b0, 0.2),
       grow(c, h, out) {
         const roll = unit(h, 22)
         if (roll > 0.63) return
@@ -1493,7 +1517,7 @@ function archipelagoLayers(): LayerSpec[] {
     },
     wildflowers.value > 0 ? wildflowerLayer(isleWildflowers(), (c) => (c.flow <= 0.6 ? 1 : 1 - 0.75 * smooth(0.6, 1, c.flow))) : {
       // Tropical blooms in drifts.
-      n: 80, spacing: 1.6, ...daisies(0.32, 6, 0.12, 0x2e6a1c, 0xffd23a),
+      n: 80, spacing: 1.6, clumps: false, region: false, flow: false, ...daisies(0.32, 6, 0.12, 0x2e6a1c, 0xffd23a),
       grow(c, h, out) {
         const band = Math.floor(c.patch * 9)
         if (unit(h, 22) > (band % 2 === 1 ? 0.6 : 0.05)) return
@@ -1503,7 +1527,7 @@ function archipelagoLayers(): LayerSpec[] {
     },
     // A few fireflies inland, away from the salt.
     // Sea-green, with a rare gold one: the Alpine meadows keep gold for themselves.
-    nightLife((c) => (0.03 + 0.14 * smooth(0.45, 0.75, c.region)) * (1 - c.flow), [0x8affd8, 0xb0fff0, 0xffe08a], false, { floor: 0 }),
+    nightLife((c) => (0.03 + 0.14 * smooth(0.45, 0.75, c.region)) * (1 - c.flow), [0x8affd8, 0xb0fff0, 0xffe08a], false, { floor: 0 }, { patch: false }),
   ]
 }
 
@@ -1511,7 +1535,7 @@ function swampLayers(): LayerSpec[] {
   return [
     {
       // Low olive sedge in clumps over the mud.
-      n: 176, spacing: 0.8, shade: true, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
+      n: 176, spacing: 0.8, shade: true, region: false, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
       grow(c, h, out) {
         const roll = unit(h, 2)
         if (roll > 0.6 + 0.4 * c.flow && roll > 0.6 + 0.4 * smooth(0.4, 0.7, c.patch)) return
@@ -1524,7 +1548,7 @@ function swampLayers(): LayerSpec[] {
     },
     {
       // Reed beds, thickest along the water.
-      n: 80, spacing: 1.6, geometry: reeds(),
+      n: 80, spacing: 1.6, geometry: reeds(), clumps: false, region: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.06 + (c.flow > 0.2 ? 0.85 * smooth(0.2, 0.8, c.flow) : 0)
@@ -1536,7 +1560,7 @@ function swampLayers(): LayerSpec[] {
     },
     {
       // Glowcaps in the damp hollows: teal, now and then a sickly green.
-      n: 80, spacing: 1.6, geometry: glowcaps(),
+      n: 80, spacing: 1.6, geometry: glowcaps(), clumps: false, region: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const damp = 0.5 * (0.5 + 0.5 * c.flow)
@@ -1547,7 +1571,7 @@ function swampLayers(): LayerSpec[] {
       },
     },
     // Fireflies over the wet ground: sickly green, now and then teal like the glowcaps.
-    nightLife((c) => 0.05 + 0.3 * c.flow + 0.12 * smooth(0.5, 0.25, c.patch), [0xb8ff4a, 0x9aff4a, 0xd8ff7a, 0x2ae8c8], false, { floor: 0.12 }),
+    nightLife((c) => 0.05 + 0.3 * c.flow + 0.12 * smooth(0.5, 0.25, c.patch), [0xb8ff4a, 0x9aff4a, 0xd8ff7a, 0x2ae8c8], false, { floor: 0.12 }, { region: false }),
   ]
 }
 
