@@ -251,10 +251,14 @@ export class SkyViewLut {
       const prev = this.lastState
       for (let i = 0; i < STATE_FLOATS; i++) {
         if (s[i] === prev[i]) continue
-        // Sub-10 cm camera altitude micro-sway (suspension settle) and sub-1e-5 sun jitter
-        // are far below HalfFloat LUT precision; skip redundant renders while parked or panning.
-        if ((i === 2 || i === 6) && Math.abs(s[i] - prev[i]) <= 0.1) continue
-        if ((i === 14 || i === 15 || i === 16 || i === 24) && Math.abs(s[i] - prev[i]) <= 1e-5) continue
+        const diff = Math.abs(s[i] - prev[i])
+        // Sub-texel continuous driving drift: 0.5 m (or 0.5%) altitude change is <0.07% of atmosphere height,
+        // 0.002 sun-dir change is ~0.11 deg (1/16th of a 192-wide azimuth texel), and 0.15% scale/tint delta
+        // is below display perception. Immediate re-render still fires on time-of-day jumps or rapid climbs.
+        if ((i === 2 || i === 6) && diff <= Math.max(0.5, Math.abs(prev[i]) * 0.005)) continue
+        if (i === 4 && diff <= Math.max(1e-4, Math.abs(prev[4]) * 0.0015)) continue
+        if ((i === 14 || i === 15 || i === 16 || i === 24) && diff <= 0.002) continue
+        if (i >= 18 && i <= 23 && diff <= 0.0015) continue
         same = false
         break
       }
