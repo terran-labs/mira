@@ -23,6 +23,7 @@ import {
   dot,
   float,
   mix,
+  normalLocal,
   normalView,
   positionLocal,
   positionViewDirection,
@@ -43,27 +44,37 @@ export type UniformColor = ReturnType<typeof _sampleColorUniform>
 /**
  * Shared opaque PBR + breathing emissive material for space base architecture & biosphere flora.
  * Reads vertex `color` and `aSurface = vec4(roughness, metalness, emissiveBoost, glowPulse)`.
+ * Optional `emissiveScale` adapts warm lantern / spire glow smoothly from noon to twilight/night
+ * without blowing out bright desert noon highlights.
  */
-export function createSpaceBaseSolidMaterial(clock: UniformFloat): THREE.MeshStandardNodeMaterial {
+export function createSpaceBaseSolidMaterial(
+  clock: UniformFloat,
+  emissiveScale?: UniformFloat,
+): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide,
   })
   const baseCol = attribute('color', 'vec3')
   const surfAttr = attribute('aSurface', 'vec4')
   const pulse = sin(clock.mul(1.45)).mul(surfAttr.w).add(1.0)
+  const gain = emissiveScale ?? float(1.0)
   mat.colorNode = baseCol
   mat.roughnessNode = clamp(surfAttr.x, 0.08, 0.96)
   mat.metalnessNode = clamp(surfAttr.y, 0.0, 0.92)
-  mat.emissiveNode = baseCol.mul(surfAttr.z).mul(pulse)
+  mat.emissiveNode = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
   return mat
 }
 
 /**
- * Shared faceted Buckminster Fuller geodesic glass material:
+ * Shared faceted Buckminster Fuller geodesic glass & reflective oasis basin water material:
  * crystal clear near face-on (so interior ferns, succulents, mist, and butterflies shine through)
- * with a crisp architectural Fresnel highlight along glancing angles.
+ * with a crisp architectural Fresnel highlight and gentle procedural water shimmer on horizontal
+ * oasis pool surfaces (`normalLocal.y > 0.85`).
  */
-export function createGeodesicGlassMaterial(glassTint: UniformColor): THREE.MeshStandardNodeMaterial {
+export function createGeodesicGlassMaterial(
+  glassTint: UniformColor,
+  clock?: UniformFloat,
+): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,
     depthWrite: false,
@@ -71,11 +82,21 @@ export function createGeodesicGlassMaterial(glassTint: UniformColor): THREE.Mesh
   })
   const ndv = clamp(abs(dot(normalView.normalize(), positionViewDirection.normalize())), 0.0, 1.0)
   const fresnel = pow(float(1.0).sub(ndv), 2.4)
-  mat.colorNode = mix(glassTint.mul(0.85), vec3(0.95, 0.99, 1.0), fresnel.mul(0.55))
-  mat.roughnessNode = float(0.12)
+  const poolMask = smoothstep(0.82, 0.96, abs(normalLocal.y))
+  const tNow = clock ?? float(0.0)
+  const waveA = sin(positionLocal.x.mul(1.35).add(positionLocal.z.mul(0.95)).add(tNow.mul(1.6)))
+  const waveB = cos(positionLocal.x.mul(0.85).sub(positionLocal.z.mul(1.45)).sub(tNow.mul(1.25)))
+  const poolShimmer = waveA.mul(waveB).mul(0.5).add(0.5).mul(poolMask)
+
+  mat.colorNode = mix(
+    glassTint.mul(0.85),
+    vec3(0.95, 0.99, 1.0),
+    clamp(fresnel.mul(0.55).add(poolShimmer.mul(0.32)), 0.0, 1.0),
+  )
+  mat.roughnessNode = mix(float(0.12), float(0.06), poolMask)
   mat.metalnessNode = float(0.18)
-  mat.emissiveNode = glassTint.mul(fresnel.mul(0.65).add(0.10))
-  mat.opacityNode = clamp(fresnel.mul(0.46).add(0.14), 0.12, 0.64)
+  mat.emissiveNode = glassTint.mul(fresnel.mul(0.65).add(0.10).add(poolShimmer.mul(0.38)))
+  mat.opacityNode = clamp(fresnel.mul(0.46).add(0.14).add(poolMask.mul(0.32)), 0.12, 0.78)
   return mat
 }
 

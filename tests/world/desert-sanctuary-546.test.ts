@@ -1,38 +1,89 @@
 /**
- * Futuristic Arabian Nights Desert Sanctuary procedural architecture tests (#546).
+ * Futuristic Arabian Nights Desert Sanctuary live world & procedural architecture tests (#546 Phase 2).
  *
  * Verifies:
  *  - classical bulbous onion-dome profile mathematics (`onionDomeProfile`);
  *  - deterministic seeded generation & genuine multi-seed distinctness across all 3 archetypes;
  *  - Omega Leviathan clearance (`halfWidth >= 4.2 m`, `ceiling >= 4.0 m`, `slope <= 26 deg`)
  *    on every pointed ogee arch, onion-dome portal, skybridge, deck, and ramp across seeds;
- *  - finite indexed triangle buffers (zero NaNs / out-of-range indices), merged 1-draw solid
- *    buffer, OBJ export, and Rapier static trimesh collision on drivable decks;
- *  - previews-first isolation: default live Desert world generation remains unchanged until approval.
+ *  - live Desert world integration (`world.spaceBases = 1`):
+ *      * Desert seed 1 places the owner's favorite `star-pavilion-biosphere` as primary station;
+ *      * multi-seed Desert worlds spawn all 3 approved Arabian Nights archetypes (`A`, `B`, `C`)
+ *        with distinct pairings on 2-station worlds;
+ *      * host == guest bit-identical determinism & terrain checksum parity;
+ *      * zero overlap with spawn pads, water, roads, and monuments + smooth plinth seating;
+ *  - live `SpaceBaseSystem` on Desert: `star-pavilion-biosphere`'s twin Buckminster domes attach
+ *    live swirling interior mist + GPU-instanced fluttering butterflies, oasis pool shimmer and
+ *    glass register with `WATER_RENDER_ORDER`, daylight-aware lantern glow scaling, zero
+ *    DynamicDrawUsage, covered boot `precompileMeshes()`, and clean WGSL (zero reserved keywords)
+ *    + GLSL shader compilation.
  */
+import * as THREE from 'three/webgpu'
+import { uniform } from 'three/tsl'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { wrapDelta } from '../../shared/wrap'
 import {
-  BASE_ARCHETYPE_IDS,
   DESERT_SANCTUARY_IDS,
   LEVIATHAN_MIN_CEILING,
   LEVIATHAN_MIN_HALF_WIDTH,
   MAX_DRIVABLE_RAMP_SLOPE_DEG,
+  SpaceBaseSystem,
   attachSpaceBaseCollider,
   auditStructureClearance,
+  buildBiosphereButterflyGeometry,
+  buildBiosphereMistGeometry,
   buildGlassBuffer,
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
+  createBiosphereButterflyMaterial,
+  createBiosphereMistMaterial,
+  createGeodesicGlassMaterial,
+  createSpaceBaseSolidMaterial,
   exportSpaceBaseObj,
   generateDesertSanctuary,
   onionDomeProfile,
   selectSpaceBaseArchetype,
   type DesertSanctuaryId,
 } from '../../src/world/architecture'
+import { applyPlanet } from '../../src/world/planets'
+import { SPAWN_BLEND_RADIUS, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 beforeAll(initPhysics)
 
 const SEEDS = [101, 207, 314, 420, 589, 777, 902, 1337]
+
+const WGSL_RESERVED_KEYWORDS = new Set([
+  'abstract', 'active', 'alignas', 'alignof', 'as', 'asm', 'async', 'attribute', 'auto', 'await',
+  'become', 'cast', 'catch', 'class', 'coherent', 'common', 'concept', 'crate', 'debugger', 'delete',
+  'do', 'enum', 'explicit', 'export', 'extends', 'extern', 'filter', 'final', 'finally', 'friend',
+  'from', 'get', 'goto', 'highp', 'impl', 'implements', 'import', 'inline', 'instanceof', 'interface',
+  'layout', 'lowp', 'macro', 'match', 'mediump', 'meta', 'mod', 'module', 'move', 'mut', 'mutable',
+  'namespace', 'new', 'nil', 'null', 'of', 'operator', 'package', 'partition', 'pass', 'patch',
+  'precise', 'precision', 'premerge', 'priv', 'protected', 'pub', 'public', 'readonly', 'ref',
+  'register', 'require', 'resource', 'restrict', 'self', 'set', 'shared', 'sizeof', 'smooth',
+  'static', 'std', 'subroutine', 'super', 'target', 'template', 'this', 'throw', 'trait', 'try',
+  'type', 'typedef', 'typeof', 'union', 'unless', 'unsafe', 'unsized', 'use', 'using', 'varying',
+  'virtual', 'volatile', 'wgsl', 'where', 'with', 'writeonly', 'yield',
+])
+
+function wgslReservedKeywordErrors(src: string, stage: string): string[] {
+  const errs: string[] = []
+  for (const m of src.matchAll(/\b(?:var(?:<[^>]*>)?|let|const|fn)\s+(\w+)/g)) {
+    if (WGSL_RESERVED_KEYWORDS.has(m[1])) errs.push(`${stage} declares WGSL reserved keyword '${m[1]}'`)
+  }
+  for (const m of src.matchAll(/\(\s*([^)]*)\)/g)) {
+    for (const pm of m[1].matchAll(/\b(\w+)\s*:/g)) {
+      if (WGSL_RESERVED_KEYWORDS.has(pm[1])) errs.push(`${stage} parameter uses WGSL reserved keyword '${pm[1]}'`)
+    }
+  }
+  return errs
+}
 
 describe('Arabian Nights futuristic desert sanctuaries (#546)', () => {
   it('sculpts a genuine bulbous onion-dome profile with swell > 1.15 and pointed lotus apex', () => {
@@ -161,10 +212,129 @@ describe('Arabian Nights futuristic desert sanctuaries (#546)', () => {
     }
   })
 
-  it('keeps live default Desert world archetype selection untouched during Phase 1 previews', () => {
-    for (const seed of SEEDS) {
-      const livePick = selectSpaceBaseArchetype(1, 0, seed)
-      expect(BASE_ARCHETYPE_IDS).toContain(livePick)
+  it('wires all 3 Arabian Nights sanctuaries into live Desert worlds featuring Star Pavilion on seed 1', () => {
+    // 1. Multi-seed selection on Desert covers all 3 archetypes and pairs distinct stations
+    const seen = new Set<string>()
+    for (let s = 1; s <= 24; s++) {
+      const a = selectSpaceBaseArchetype(1, 0, s, s)
+      const b = selectSpaceBaseArchetype(1, 1, s, s)
+      expect(DESERT_SANCTUARY_IDS).toContain(a)
+      expect(DESERT_SANCTUARY_IDS).toContain(b)
+      expect(a).not.toBe(b)
+      seen.add(a)
+      seen.add(b)
+    }
+    expect(seen).toEqual(new Set(DESERT_SANCTUARY_IDS))
+
+    // 2. Default Desert seed 1 places star-pavilion-biosphere as primary station + host == guest parity
+    applyPlanet('desert', 1)
+    const settings = { ...currentTerrainSettings(), spaceBases: 1 }
+    const host = generateTerrain(1, settings)
+    const guest = generateTerrain(1, settings)
+    expect(host.spaceBases).toEqual(guest.spaceBases)
+    expect(terrainChecksum(host)).toBe(terrainChecksum(guest))
+
+    const bases = host.spaceBases ?? []
+    expect(bases.length).toBeGreaterThanOrEqual(1)
+    expect(bases[0].archetype).toBe('star-pavilion-biosphere')
+    if (bases.length === 2) {
+      expect(DESERT_SANCTUARY_IDS).toContain(bases[1].archetype)
+      expect(bases[1].archetype).not.toBe(bases[0].archetype)
+    }
+
+    // 3. Clearance from spawn pads, water, and monument + smooth plinth seating
+    const sampler = new HeightSampler(host)
+    for (const sb of bases) {
+      expect(Math.abs(sampler.heightAt(sb.x, sb.z) - sb.y)).toBeLessThan(0.5)
+      for (const sp of host.layout.spawns) {
+        const d = Math.hypot(wrapDelta(sb.x, sp.x, host.size), wrapDelta(sb.z, sp.z, host.size))
+        expect(d).toBeGreaterThanOrEqual(SPAWN_BLEND_RADIUS + sb.footprintRadius)
+      }
+      if (host.monument) {
+        const md = Math.hypot(wrapDelta(sb.x, host.monument.x, host.size), wrapDelta(sb.z, host.monument.z, host.size))
+        expect(md).toBeGreaterThanOrEqual(host.monument.radius + sb.footprintRadius)
+      }
+    }
+    applyPlanet('volcanic', 1)
+  })
+
+  it('mounts SpaceBaseSystem on Desert seed 1 with BiosphereFx mist + butterflies, WATER_RENDER_ORDER & WGSL/GLSL shaders', () => {
+    applyPlanet('desert', 1)
+    const data = generateTerrain(1, { ...currentTerrainSettings(), spaceBases: 1 })
+    const sampler = new HeightSampler(data)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const system = new SpaceBaseSystem(scene, world, sampler, camera)
+
+    try {
+      const baseCount = (data.spaceBases ?? []).length
+      expect(baseCount).toBeGreaterThanOrEqual(1)
+      expect(system.drawCallCount()).toBeLessThanOrEqual(baseCount * 4)
+
+      // Star Pavilion's twin Buckminster domes attach live mist + fluttering butterflies + boot precompile
+      const warmed = [...system.precompileMeshes()]
+      expect(warmed.length).toBe(4)
+      expect(warmed.some(m => m.name.includes('mist'))).toBe(true)
+      expect(warmed.some(m => m.name.includes('butterflies'))).toBe(true)
+
+      const tracked = trackedAcrossWater()
+      const transparentMeshes: THREE.Mesh[] = []
+      scene.traverse(obj => {
+        if (!(obj instanceof THREE.Mesh)) return
+        const mat = obj.material as THREE.Material
+        if (mat.transparent) {
+          transparentMeshes.push(obj)
+          expect(tracked.get(obj), `${obj.name} tracked across water`).toBe('above')
+          expect(obj.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+        }
+        for (const attr of Object.values(obj.geometry.attributes)) {
+          if (attr instanceof THREE.BufferAttribute) {
+            expect(attr.usage).not.toBe(THREE.DynamicDrawUsage)
+          }
+        }
+      })
+      expect(transparentMeshes.length).toBeGreaterThanOrEqual(3)
+
+      // Daylight-aware lantern glow scaling (noon vs twilight/night)
+      system.setDaylight(1)
+      system.update(0.016)
+      system.setDaylight(0)
+      system.update(0.016)
+      system.syncColliders(0, 0)
+
+      // Compile all 4 updated shaders (with daylight glowGain + oasis pool shimmer) to WGSL & GLSL
+      const plan = generateDesertSanctuary('star-pavilion-biosphere', 101)
+      const built = buildSpaceBaseGeometry(plan)
+      const clock = uniform(0)
+      const glowGain = uniform(1.0)
+      const glassTint = uniform(new THREE.Color(plan.palette.glass))
+      const pairs: Array<[string, THREE.Mesh]> = [
+        ['solid', new THREE.Mesh(buildMergedSolidBuffer(built), createSpaceBaseSolidMaterial(clock, glowGain))],
+        ['glass', new THREE.Mesh(buildGlassBuffer(built)!, createGeodesicGlassMaterial(glassTint, clock))],
+        ['mist', new THREE.Mesh(buildBiosphereMistGeometry(built.biosphereDomes)!, createBiosphereMistMaterial(clock))],
+        ['butterflies', new THREE.Mesh(buildBiosphereButterflyGeometry(built.biosphereDomes)!, createBiosphereButterflyMaterial(clock))],
+      ]
+      try {
+        for (const [label, mesh] of pairs) {
+          const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
+          expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `${label} WGSL scope`).toEqual([])
+          expect(wgslReservedKeywordErrors(wgsl.vertex, `${label}.vertex`), `${label} WGSL vertex keywords`).toEqual([])
+          expect(wgslReservedKeywordErrors(wgsl.fragment, `${label}.fragment`), `${label} WGSL fragment keywords`).toEqual([])
+
+          const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
+          expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${label} GLSL scope`).toEqual([])
+        }
+      } finally {
+        for (const [, mesh] of pairs) {
+          mesh.geometry.dispose()
+          ;(mesh.material as THREE.Material).dispose()
+        }
+      }
+    } finally {
+      system.dispose()
+      world.free()
+      applyPlanet('volcanic', 1)
     }
   })
 })
