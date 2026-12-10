@@ -82,6 +82,13 @@ function state(p: [number, number, number], v: [number, number, number] = [0, 0,
 
 const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg))
 
+const paddedWorld = () => Object.fromEntries(Array.from({ length: MAX_EXTRA_ROOM_PARAMS }, (_, i) =>
+  [`world.setting.${i}.${'x'.repeat(43)}`, i + 0.25]))
+
+function arrivalRoster(peer: FakePeer) {
+  return [...peer.last('welcome')!.players, ...peer.all('profile').map(message => message.player)]
+}
+
 beforeEach(() => {
   clock = 100_000
   room = new Room('test', { now: () => clock })
@@ -89,8 +96,7 @@ beforeEach(() => {
 
 describe('Room', () => {
   it('admits the last player to a full roster with a complete world snapshot', () => {
-    const settings = Object.fromEntries(Array.from({ length: MAX_EXTRA_ROOM_PARAMS }, (_, i) =>
-      [`world.setting.${i}.${'x'.repeat(43)}`, i + 0.25]))
+    const settings = paddedWorld()
     const host = join('Host', settings, { largeWelcome: true })
     for (let i = 0; i < MAX_ROOM_PLAYERS - 1; i++) {
       room.receive(host.peer, state([i, 0, 0], [0, 0, 0], { bot: true, id: BOT_ID_BASE + i }))
@@ -446,17 +452,20 @@ describe('Room identity', () => {
 describe('Room bots', () => {
   const botState = (n: number, p: [number, number, number]) => state(p, [0, 0, 0], { id: BOT_ID_BASE + n, bot: true })
 
-  it('relays bot states only from the host and announces new bots', () => {
-    const host = join('Host')
+  it.each([['inline', true], ['split', false]] as const)('relays host bots and reconstructs the late arrival on the %s welcome path', (_mode, inline) => {
+    const host = join('Host', inline ? {} : paddedWorld(), { largeWelcome: true })
     const b = join('B')
     room.receive(b.peer, botState(0, [1, 0, 0]))
     expect(host.peer.bin.length).toBe(0)
     room.receive(host.peer, botState(0, [1, 0, 0]))
-    expect(b.peer.last('join')!.player).toMatchObject({ id: BOT_ID_BASE, bot: true })
+    const announced = b.peer.last('join')!.player
+    expect(announced).toMatchObject({ id: BOT_ID_BASE, bot: true })
     const got = decodeState(b.peer.bin.at(-1)!)!
     expect(got).toMatchObject({ id: BOT_ID_BASE, bot: true })
-    // A late joiner learns about the bot.
-    expect(join('Late').peer.last('welcome')!.players.some((p) => p.bot)).toBe(true)
+    const late = join('Late', {}, { largeWelcome: inline, sparseWorld: inline }).peer
+    expect(late.last('welcome')!.players.some(player => player.id === BOT_ID_BASE)).toBe(inline)
+    expect(arrivalRoster(late).filter(player => player.bot)).toEqual([announced])
+    expect(late.bin.map(packet => decodeState(packet)).filter(state => state?.id === BOT_ID_BASE)).toEqual([got])
   })
 
   it('counts rams and laser hits against bots, judged by the host', () => {
@@ -1329,8 +1338,8 @@ describe('Room with strangers', () => {
   })
 
   it('tells players with the same name apart', () => {
-    const names = ['Sam', 'sam', 'Sam', 'Sam 2'].map((n) => join(n).peer.last('welcome')!)
-    const list = names.at(-1)!.players.map((p) => p.name)
+    for (const name of ['Sam', 'sam', 'Sam']) join(name)
+    const list = arrivalRoster(join('Sam 2').peer).sort((a, b) => a.id - b.id).map(player => player.name)
     expect(list).toEqual(['Sam', 'sam 2', 'Sam 3', 'Sam 2 2'])
     // The number fits inside the name limit.
     const long = 'x'.repeat(24)
