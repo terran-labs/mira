@@ -25,6 +25,7 @@ const DEFAULTS = {
 }
 
 export const TRANSITIONS = ['cut', 'dissolve', 'dip']
+export const CARDS = ['black', 'opening', 'chapter', 'end']
 
 /** Validate and normalise an edit description. Throws with every problem listed. */
 export function normaliseEdit(edit, weekRoot) {
@@ -52,6 +53,27 @@ export function normaliseEdit(edit, weekRoot) {
   for (const name of ['long', 'teaser']) {
     const c = edit.cuts?.[name]
     if (!c) continue
+    if (c.timeline) {
+      // A hand-cut timeline: every entry is a shot or a card, placed at a music time or given a length.
+      const timeline = c.timeline.map((e, k) => {
+        const where = `cuts.${name}.timeline[${k}]`
+        if (!e.shot && !e.card) errors.push(`${where}: needs a shot or a card (black, opening, chapter, end)`)
+        if (e.card && !CARDS.includes(e.card)) errors.push(`${where}: card "${e.card}" must be one of ${CARDS.join(', ')}`)
+        if (e.transition && !TRANSITIONS.includes(e.transition)) errors.push(`${where}: transition "${e.transition}" must be one of ${TRANSITIONS.join(', ')}`)
+        if (e.at == null && e.length == null && k === c.timeline.length - 1 && c.until == null) errors.push(`${where}: the last entry needs a length (or the cut an until)`)
+        if (e.card === 'chapter' && !e.text) errors.push(`${where}: a chapter card needs text`)
+        for (const t of [e.chapter, e.card === 'chapter' ? e.text : null].filter(Boolean)) if (t.trim().split(/\s+/).length > 4) errors.push(`${where}: chapter cards are two to four words ("${t}")`)
+        if (!e.shot) return { ...e }
+        const base = shots.get(e.shot)
+        if (!base) { errors.push(`${where}: unknown shot "${e.shot}"`); return null }
+        const merged = { ...base, ...e, id: base.id }
+        if (e.crop != null) merged.crop = Array.isArray(e.crop) ? e.crop : [e.crop, e.crop]
+        return merged
+      }).filter(Boolean)
+      if (c.musicIn == null) errors.push(`cuts.${name}: a timeline needs musicIn (the music time where the cut starts)`)
+      cuts[name] = { ...DEFAULTS[name], ...c, timeline, shots: timeline.filter(e => e.clipPath), name, manual: true, format: { ...FORMATS[name], ...(c.format ?? {}) } }
+      continue
+    }
     const order = (c.shots ?? []).map(entry => {
       const ref = typeof entry === 'string' ? { id: entry } : entry
       const base = shots.get(ref.id)
@@ -210,8 +232,86 @@ export function planCut(cut, analysis, clipDurations, { musicIn = 0 } = {}) {
 
 /** A readable summary of a plan, for the log and work/<cut>-plan.json. */
 export function describePlan(plan) {
-  const lines = [`${plan.cut}: ${plan.duration.toFixed(2)} s from music ${plan.musicIn.toFixed(2)} s, ${plan.bpm.toFixed(1)} BPM, title at ${plan.titleAt.toFixed(2)} s, end card at ${plan.cardStart.toFixed(2)} s`]
-  for (const s of plan.segments) lines.push(`  ${s.start.toFixed(2).padStart(7)} to ${s.end.toFixed(2).padStart(7)}  ${s.card ? '[end card]' : s.shot.id}${s.transitionIn.type !== 'cut' ? ` (${s.transitionIn.type} ${s.transitionIn.duration.toFixed(2)} s)` : ''}${s.speed && s.speed !== 1 ? ` x${s.speed}` : ''}`)
+  const lines = [`${plan.cut}: ${plan.duration.toFixed(2)} s from music ${plan.musicIn.toFixed(2)} s, ${plan.manual ? 'cut by hand' : `${plan.bpm.toFixed(1)} BPM`}, title at ${plan.titleAt.toFixed(2)} s, end card at ${plan.cardStart.toFixed(2)} s`]
+  for (const s of plan.segments) lines.push(`  ${s.start.toFixed(2).padStart(7)} to ${s.end.toFixed(2).padStart(7)}  ${s.card ? `[${s.cardKind ?? 'end'} card${s.entry?.text ? `: ${s.entry.text}` : ''}]` : `${s.shot.id} from ${s.srcIn.toFixed(2)}`}${s.transitionIn.type !== 'cut' ? ` (${s.transitionIn.type} ${s.transitionIn.duration.toFixed(2)} s)` : ''}${s.speed && s.speed !== 1 ? ` x${s.speed}` : ''}`)
   for (const w of plan.warnings) lines.push(`  warning: ${w}`)
   return lines.join('\n')
+}
+
+/**
+ * Build a hand-cut timeline. Each entry starts at a music time (`at`, seconds into the track) or right
+ * after the one before, and lasts until the next entry (or its own `length`). A shot entry's `in` is the
+ * source time shown at its cut; a dissolve or dip borrows half its length of footage from either side,
+ * and the plan fails if a clip does not have it. Cards are black frames carrying the opening title, a
+ * chapter card or the end card (which may sit on a still from a clip instead of black).
+ */
+export function planManual(cut, clipDurations) {
+  const { fps } = cut.format
+  const q = t => Math.round(t * fps) / fps
+  const entries = cut.timeline
+  const starts = []
+  for (let k = 0; k < entries.length; k++) {
+    const e = entries[k]
+    if (e.at != null) starts[k] = q(e.at - cut.musicIn)
+    else if (k === 0) starts[k] = 0
+    else starts[k] = null
+  }
+  const ends = []
+  for (let k = 0; k < entries.length; k++) {
+    if (starts[k] == null) starts[k] = ends[k - 1]
+    const next = entries[k + 1]
+    if (next?.at != null) ends[k] = q(next.at - cut.musicIn)
+    else if (entries[k].length != null) ends[k] = q(starts[k] + entries[k].length)
+    else if (k === entries.length - 1 && cut.until != null) ends[k] = q(cut.until - cut.musicIn)
+    else throw new Error(`${cut.name}: timeline[${k}] has no end (give it a length, or the next entry an at)`)
+    if (!(ends[k] > starts[k])) throw new Error(`${cut.name}: timeline[${k}] ends before it starts (${starts[k]} to ${ends[k]})`)
+  }
+  if (starts[0] !== 0) throw new Error(`${cut.name}: the first entry must start at musicIn`)
+  const transLen = e => (!e.transition || e.transition === 'cut') ? 0 : q(e.transitionLength ?? (e.transition === 'dip' ? 0.8 : 0.6))
+  const segments = entries.map((e, k) => ({
+    ...(e.card ? { card: true, cardKind: e.card, background: e.background } : { shot: e, speed: e.speed ?? 1, srcIn: e.in ?? 0 }),
+    entry: e, start: starts[k], end: ends[k],
+    transitionIn: { type: k === 0 ? 'cut' : (e.transition ?? 'cut'), duration: k === 0 ? 0 : transLen(e) },
+  }))
+  const problems = []
+  segments.forEach((s, k) => {
+    s.headPad = q(s.transitionIn.duration / 2)
+    s.tailPad = k + 1 < segments.length ? q(segments[k + 1].transitionIn.duration / 2) : 0
+    s.renderStart = q(s.start - s.headPad)
+    s.renderLength = q(s.end - s.start + s.headPad + s.tailPad)
+    s.frames = Math.round(s.renderLength * fps)
+    if (s.card) return
+    s.srcStart = s.srcIn - s.headPad * s.speed
+    const need = s.srcIn + (s.end - s.start + s.tailPad) * s.speed
+    const have = clipDurations.get(s.shot.clipPath) ?? 0
+    if (s.srcStart < -1e-6) problems.push(`${s.shot.id}: needs ${(-s.srcStart).toFixed(2)} s of footage before in ${s.srcIn} for its ${s.transitionIn.type}`)
+    if (need > have + 1e-3) problems.push(`${s.shot.id}: needs footage to ${need.toFixed(2)} s, the clip has ${have.toFixed(2)} s`)
+  })
+  if (problems.length) throw new Error(`${cut.name}: not enough footage:\n  ${problems.join('\n  ')}`)
+  const titles = []
+  const duration = ends.at(-1)
+  for (const s of segments) {
+    const e = s.entry, len = s.end - s.start
+    if (s.card) {
+      const from = q(s.start + s.headPad), to = q(s.end - s.tailPad)
+      if (e.card === 'opening') titles.push({ kind: 'opening', start: from, end: to })
+      if (e.card === 'chapter') titles.push({ kind: 'chapter', center: true, text: e.text, start: from, end: to })
+      if (e.card === 'end') titles.push({ kind: 'end', start: from, end: duration })
+      continue
+    }
+    if (e.chapter) titles.push({ kind: 'chapter', text: e.chapter, start: q(s.start + (e.chapterAt ?? 0.2)), end: q(s.start + (e.chapterAt ?? 0.2) + (e.chapterFor ?? Math.min(2.6, len - 0.5))) })
+    if (e.lower) {
+      const at = e.lowerAt ?? (e.chapter ? (e.chapterAt ?? 0.2) + (e.chapterFor ?? 2.6) + 0.3 : 0.7)
+      const lenFor = e.lowerFor ?? Math.min(2.5, len - at - 0.25)
+      if (lenFor >= 1.2) titles.push({ kind: 'lower', text: e.lower, sub: e.lowerSub, start: q(s.start + at), end: q(s.start + at + lenFor) })
+    }
+  }
+  for (const t of cut.texts ?? []) titles.push({ kind: 'line', text: t.text, start: q(t.start), end: q(t.end) })
+  const opening = titles.find(t => t.kind === 'opening')
+  const endCard = segments.find(s => s.cardKind === 'end')
+  return {
+    cut: cut.name, format: cut.format, musicIn: cut.musicIn, duration, bpm: 0, beatLen: 0, barLen: 0, manual: true,
+    titleAt: opening?.start ?? 0, hit: cut.peakAt ?? null, cardStart: endCard ? endCard.start : duration, segments, titles, warnings: [],
+    fadeIn: cut.fadeIn ?? 0, musicFadeIn: cut.musicFadeIn, musicFadeOut: cut.musicFadeOut, posterAt: cut.posterAt, copy: cut.copy,
+  }
 }

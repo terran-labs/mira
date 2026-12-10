@@ -28,8 +28,9 @@ export async function measure(file, { stream = '0:a:0' } = {}) {
  */
 export async function mix(plan, music, picture, out, { gameAudio = null } = {}) {
   const D = plan.duration
-  const fadeOut = plan.cut === 'teaser' ? 1.2 : Math.max(2, Math.min(4, (D - plan.cardStart) * 0.8))
-  const musicChain = `[0:a]atrim=start=${sec(plan.musicIn)}:duration=${sec(D)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=0.03,afade=t=out:st=${sec(D - fadeOut)}:d=${sec(fadeOut)}`
+  const fadeOut = plan.musicFadeOut ?? (plan.cut === 'teaser' ? 1.2 : Math.max(2, Math.min(4, (D - plan.cardStart) * 0.8)))
+  const fadeIn = plan.musicFadeIn ?? 0.03
+  const musicChain = `[0:a]atrim=start=${sec(plan.musicIn)}:duration=${sec(D)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=${sec(fadeIn)}:curve=qsin,afade=t=out:st=${sec(D - fadeOut)}:d=${sec(fadeOut)}:curve=qsin`
   let graph
   if (gameAudio?.enabled) {
     const g = gameAudio.gainDb ?? -8
@@ -43,13 +44,24 @@ export async function mix(plan, music, picture, out, { gameAudio = null } = {}) 
   }
   const inputs = ['-i', music, '-i', picture]
   const target = `I=${TARGET.I}:TP=${TARGET.TP}:LRA=${TARGET.LRA}`
-  const p1 = await ffmpeg([...inputs, '-filter_complex', `${graph};[mx]loudnorm=${target}:print_format=json[o]`, '-map', '[o]', '-f', 'null', '-'], { label: `loudness pass 1 ${plan.cut}` })
-  const m = parseLoudnorm(p1)
+  const measureGraph = async (pre, label) => parseLoudnorm(await ffmpeg([...inputs, '-filter_complex', `${graph};[mx]${pre}loudnorm=${target}:print_format=json[o]`, '-map', '[o]', '-f', 'null', '-'], { label }))
+  let m = await measureGraph('', `loudness pass 1 ${plan.cut}`)
+  const pass1 = { I: +m.input_i, TP: +m.input_tp, LRA: +m.input_lra }
+  // loudnorm only stays linear (one gain for the whole piece) when that gain keeps the true peak under
+  // the ceiling. When it would not, limit the peaks first, 4x oversampled, to exactly what the gain
+  // allows, and measure again: the music keeps its dynamics and no gain rides on it.
+  let pre = ''
+  const gain = TARGET.I - pass1.I
+  if (pass1.TP + gain > TARGET.TP - 0.3) {
+    const ceilingDb = TARGET.TP - 0.6 - gain
+    pre = `aresample=192000,alimiter=limit=${Math.pow(10, ceilingDb / 20).toFixed(5)}:attack=1:release=80:level=false,aresample=48000,`
+    m = await measureGraph(pre, `loudness pass 1b ${plan.cut}`)
+  }
   const measured = `measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}`
   const p2 = await ffmpeg([...inputs, '-filter_complex',
-    `${graph};[mx]loudnorm=${target}:${measured}:linear=true:print_format=json,aresample=192000,alimiter=limit=${Math.pow(10, -1.8 / 20).toFixed(4)}:attack=1:release=60:level=false,aresample=48000[o]`,
+    `${graph};[mx]${pre}loudnorm=${target}:${measured}:linear=true:print_format=json,aresample=192000,alimiter=limit=${Math.pow(10, -1.8 / 20).toFixed(4)}:attack=1:release=60:level=false,aresample=48000[o]`,
     '-map', '[o]', '-c:a', 'pcm_s24le', '-ar', '48000', '-t', sec(D), out], { label: `loudness pass 2 ${plan.cut}` })
   const applied = parseLoudnorm(p2)
   const result = await measure(out)
-  return { file: out, pass1: { I: +m.input_i, TP: +m.input_tp, LRA: +m.input_lra }, normalization: applied.normalization_type, measured: result }
+  return { file: out, pass1, peakLimitedFirst: !!pre, normalization: applied.normalization_type, measured: result }
 }

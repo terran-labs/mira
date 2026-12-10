@@ -21,7 +21,9 @@ import { promisify } from 'node:util'
 import YAML from 'yaml'
 import { isoWeek, weekPaths, ensureDirs, rangeText, weekRange, PYTHON, TOOL } from '../lib/paths.mjs'
 import { probe, pool } from '../lib/ff.mjs'
-import { normaliseEdit, planCut, describePlan } from '../lib/plan.mjs'
+import { normaliseEdit, planCut, planManual, describePlan } from '../lib/plan.mjs'
+import { contactSheet, timecode } from '../lib/contact.mjs'
+import { resolveMedia } from '../lib/paths.mjs'
 import { prepareMusic } from '../lib/music.mjs'
 import { loadLook, ensureLut, renderStills } from '../lib/look.mjs'
 import { renderSegment, joinSegments, segmentFile, BT709 } from '../lib/render.mjs'
@@ -92,7 +94,13 @@ console.log(`beats: ${analysis.tracker}, ${analysis.bpm.toFixed(1)} BPM, ${analy
 const plans = {}
 for (const cut of Object.values(edit.cuts)) {
   if (cut.duration > analysis.duration) console.log(`warning: ${cut.name} wants ${cut.duration} s but the track is ${analysis.duration.toFixed(1)} s`)
-  const plan = planCut(cut, analysis, durations, { musicIn: edit.music?.in ?? 0 })
+  const plan = cut.manual ? planManual(cut, durations) : planCut(cut, analysis, durations, { musicIn: edit.music?.in ?? 0 })
+  // A card on a still from a clip (e.g. an end card that echoes the first shot).
+  for (const seg of plan.segments) if (seg.background) {
+    const path = resolveMedia(seg.background.clip, paths.root)
+    const info = await probe(path)
+    seg.background = { ...seg.background, path, info: { width: info.video.width, height: info.video.height } }
+  }
   plans[cut.name] = plan
   writeFileSync(join(paths.work, `${cut.name}-plan.json`), JSON.stringify(plan, (k, v) => (k === 'shot' ? v.id : v), 2))
   console.log(describePlan(plan))
@@ -137,16 +145,30 @@ for (const plan of Object.values(plans)) {
     console.log(`  mix: ${mixed.measured.I} LUFS, ${mixed.measured.TP} dBTP (${mixed.normalization})`)
     // Archive master: graded, no titles, no grain, final mix. For a year-end re-cut.
     await timed(`${name} master`, () => ffmpeg(['-i', picture, '-i', mixWav, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'pcm_s24le', ...BT709, master], { label: 'archive master' }))
-    delivered = await timed(`${name} exports`, () => deliver(plan, presets, master, mixWav, copy, look, paths))
+    delivered = await timed(`${name} exports`, () => deliver(plan, presets, master, mixWav, { ...copy, ...(plan.copy ?? {}) }, look, paths))
   }
   // QC.
-  const durationRange = spec.duration[name]
+  // A hand cut must come out exactly as planned; an automatic one within the preset range.
+  const durationRange = plan.manual ? [plan.duration - 0.02, plan.duration + 0.02] : spec.duration[name]
   const results = []
   results.push({ id: 'archive-master', ...(await qcFile(master, plan, spec, { width: plan.format.width, height: plan.format.height, fps: plan.format.fps, durationRange, bt709: true, audio: true, blackSilence: false })) })
   for (const [id, d] of Object.entries(delivered)) {
     if (!existsSync(d.file)) { results.push({ id, file: d.file, pass: false, checks: [{ name: 'exists', pass: false, value: 'missing' }] }); continue }
     if (d.preset.kind === 'poster') { const info = await probe(d.file); results.push({ id, file: d.file, pass: !!info.video, checks: [{ name: 'poster frame', pass: !!info.video, value: `${info.video?.width}x${info.video?.height} at ${d.at.toFixed(2)} s` }] }); continue }
     results.push({ id, encodeSeconds: d.seconds, ...(await qcFile(d.file, plan, spec, { width: d.preset.width, height: d.preset.height, fps: d.preset.fps, durationRange, bt709: true, audio: true, blackSilence: true })) })
+  }
+  // Contact sheet: one frame per shot and per card, in order, with timecodes, from the main delivery.
+  const main = Object.values(delivered).find(d => d.preset.kind !== 'poster' && d.preset.width >= 1000)?.file ?? Object.values(delivered).find(d => d.preset.kind !== 'poster')?.file
+  if (main && existsSync(main)) {
+    const cells = plan.segments.map((s, k) => {
+      const mid = s.card ? s.start + (s.end - s.start) * 0.6 : s.start + (s.end - s.start) * 0.5
+      const what = s.card ? `${s.cardKind ?? 'end'} card${s.entry?.text ? `: ${s.entry.text}` : ''}` : `${s.shot.id}${s.shot.lower ? ` · ${s.shot.lower}` : ''}`
+      return { file: main, t: mid, label: `${String(k + 1).padStart(2, '0')}  ${timecode(s.start)} to ${timecode(s.end)}`, sub: `${what}${s.card ? '' : `  (source ${s.srcIn.toFixed(2)} s${s.speed !== 1 ? `, x${s.speed}` : ''})`}${s.transitionIn.type !== 'cut' ? `  ${s.transitionIn.type} in` : ''}` }
+    })
+    const portrait = plan.format.height > plan.format.width
+    const sheet = join(paths.out, `${name}-contact-sheet.png`)
+    await contactSheet(cells, sheet, portrait ? { tileW: 270, aspect: 9 / 16, columns: 5, title: `${week} ${name}, ${plan.duration.toFixed(2)} s` } : { tileW: 480, aspect: 16 / 9, columns: 4, title: `${week} ${name}, ${plan.duration.toFixed(2)} s` })
+    console.log(`  contact sheet: ${sheet}`)
   }
   const pass = results.every(r => r.pass)
   qc.cuts[name] = { pass, timings: Object.fromEntries(Object.entries(timings).filter(([k]) => k.startsWith(`${name} `))), renderSeconds: +((Date.now() - t0) / 1000).toFixed(1), plan: { duration: plan.duration, musicIn: plan.musicIn, bpm: plan.bpm, titleAt: plan.titleAt, hit: plan.hit, cardStart: plan.cardStart, segments: plan.segments.length, warnings: plan.warnings }, mix: mixed, outputs: results }

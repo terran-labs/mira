@@ -33,6 +33,20 @@ function reframe(src, W, H, crop, L) {
 }
 
 /**
+ * A per-shot grade trim, applied before the show look so shots within a chapter match:
+ * { exposure: stops, warmth: -0.1..0.1 (red up, blue down), tint: green up, saturation: 1 = unchanged }.
+ * One colour matrix (saturation about BT.709 luma, then channel gains). Empty when there is no trim.
+ */
+export function trimFilter(trim) {
+  if (!trim) return ''
+  const g = 2 ** (trim.exposure ?? 0), w = trim.warmth ?? 0, t = trim.tint ?? 0, sat = trim.saturation ?? 1
+  const L = [0.2126, 0.7152, 0.0722]
+  const gains = [g * (1 + w), g * (1 + t), g * (1 - w)]
+  const row = (i, ch) => ['r', 'g', 'b'].map((c, j) => `${ch}${c}=${(gains[i] * (L[j] * (1 - sat) + (i === j ? sat : 0))).toFixed(5)}`).join(':')
+  return `,colorchannelmixer=${row(0, 'r')}:${row(1, 'g')}:${row(2, 'b')}`
+}
+
+/**
  * Render one segment to `file`. `clip` is { path, width, height, hasAudio } (null for the end card).
  * Returns the file path.
  */
@@ -41,7 +55,16 @@ export async function renderSegment(seg, plan, clip, look, lut, file, { gameAudi
   const L = seg.renderLength
   const args = []
   let graph
-  if (seg.card) {
+  if (seg.card && seg.background) {
+    // A card on a still from a clip: graded like the shots, then blurred and dimmed so the titles read.
+    const b = seg.background
+    args.push('-ss', sec(b.at ?? 0), '-i', b.path)
+    graph = [
+      `[0:v]trim=end_frame=1,${reframe(b.info, W, H, [b.crop ?? 0.5, b.crop ?? 0.5], L)},setsar=1,format=gbrp16le[r]`,
+      gradeGraph('r', 'gr', look, lut, W, H),
+      `[gr]gblur=sigma=${Math.round((b.blur ?? 0.02) * W)}:steps=3,colorchannelmixer=rr=${b.dim ?? 0.45}:gg=${b.dim ?? 0.45}:bb=${b.dim ?? 0.45},loop=loop=${seg.frames + 2}:size=1:start=0,setpts=N/(${fps}*TB),scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le[v]`,
+    ].join(';')
+  } else if (seg.card) {
     args.push('-f', 'lavfi', '-i', `color=c=black:s=${W}x${H}:r=${fps}:d=${sec(L + 1)}`)
     graph = `[0:v]format=yuv422p10le,setsar=1[v]`
   } else {
@@ -49,7 +72,7 @@ export async function renderSegment(seg, plan, clip, look, lut, file, { gameAudi
     args.push('-ss', sec(seg.srcStart), '-t', sec(need), '-i', clip.path)
     const interp = seg.shot.interpolate === 'blend' && seg.speed < 1 ? `framerate=fps=${fps}` : `fps=${fps}`
     graph = [
-      `[0:v]setpts=(PTS-STARTPTS)/${seg.speed},${interp},${reframe(clip, W, H, seg.shot.crop, L)},setsar=1,format=gbrp16le[r]`,
+      `[0:v]setpts=(PTS-STARTPTS)/${seg.speed},${interp},${reframe(clip, W, H, seg.shot.crop, L)},setsar=1,format=gbrp16le${trimFilter(seg.shot.trim)}[r]`,
       gradeGraph('r', 'gr', look, lut, W, H),
       `[gr]tpad=stop_mode=clone:stop_duration=1${seg.start === 0 && plan.fadeIn > 0 ? `,fade=t=in:d=${sec(plan.fadeIn)}` : ''},scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le[v]`,
     ].join(';')

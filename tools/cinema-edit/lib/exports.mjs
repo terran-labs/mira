@@ -55,7 +55,7 @@ export async function deliver(plan, presets, master, mixWav, copy, look, dirs) {
   for (const p of presets.filter(p => p.kind === 'poster')) {
     const src = done[p.from]?.file
     if (!src) continue
-    const at = Math.min(plan.duration - 0.1, plan.titleAt + 1.2)
+    const at = Math.min(plan.duration - 0.1, plan.posterAt ?? plan.titleAt + 1.2)
     const file = join(dirs.out, p.file)
     await ffmpeg(['-ss', sec(at), '-i', src, '-frames:v', '1', '-q:v', '2', '-update', '1', file], { label: 'poster' })
     done[p.id] = { file, preset: p, at }
@@ -81,7 +81,9 @@ async function blackAndSilence(file, plan, spec, hasAudio) {
   while ((m = re.exec(err))) silences.push([+m[1], +m[2]])
   const tail = err.match(/silence_start:\s*(-?[\d.]+)(?![\s\S]*silence_end)/)
   if (tail) silences.push([+tail[1], plan.duration])
-  const allowedBlack = ([a, b]) => b <= plan.fadeIn + 0.3 || a >= plan.cardStart - 0.6
+  // Planned black: the fade in, the end card and any black card (title or chapter hold) with its dips.
+  const cards = plan.segments.filter(s => s.card)
+  const allowedBlack = ([a, b]) => b <= plan.fadeIn + 0.3 || a >= plan.cardStart - 0.6 || cards.some(s => a >= s.start - s.headPad - 0.1 && b <= s.end + s.tailPad + 0.1)
   const allowedSilence = ([a, b]) => b <= 0.5 || a >= plan.duration - 2
   return {
     black: blacks, unexpectedBlack: blacks.filter(x => !allowedBlack(x)),

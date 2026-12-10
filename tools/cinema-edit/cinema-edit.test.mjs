@@ -5,7 +5,7 @@
 // paths); a test that needs resvg, ffmpeg, the venv or media belongs in another file outside that glob.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { normaliseEdit, planCut } from './lib/plan.mjs'
+import { normaliseEdit, planCut, planManual } from './lib/plan.mjs'
 import { buildRequest, fitStructure, parseMultipart, loadBrief, SECTION_MS, MAX_TRACK_MS } from './lib/elevenlabs.mjs'
 import { isoWeek, rangeText } from './lib/paths.mjs'
 
@@ -100,4 +100,39 @@ test('ISO weeks and their date text', () => {
   assert.equal(isoWeek(new Date(2026, 11, 9)), '2026-W50')
   assert.equal(rangeText('2026-W50'), '7 to 13 December 2026')
   assert.equal(rangeText('2026-W53'), '28 December 2026 to 3 January 2027')
+})
+
+// A hand-cut timeline placed on music times, as week 50 was cut.
+function manualEdit(overrides = {}) {
+  return normaliseEdit({
+    shots: [{ id: 'a', clip: 'clips/a.mov' }, { id: 'b', clip: 'clips/b.mov' }, { id: 'c', clip: 'clips/c.mov' }],
+    cuts: { long: { musicIn: 100, until: 120, timeline: [
+      { shot: 'a', in: 1, at: 100 },
+      { card: 'opening', at: 104 },
+      { shot: 'b', in: 0.5, at: 107, transition: 'dip', transitionLength: 0.8, chapter: 'New ground', lower: 'A label' },
+      { card: 'chapter', text: 'Other worlds', at: 112, transition: 'dip', transitionLength: 0.6 },
+      { shot: 'c', in: 0.3, at: 113.5, transition: 'dissolve', transitionLength: 0.6, ...overrides },
+      { card: 'end', at: 117, transition: 'dip' },
+    ] } },
+  }, '/tmp/week')
+}
+const tenSeconds = e => new Map([...e.shots.values()].map(s => [s.clipPath, 10]))
+
+test('a hand cut tiles the timeline and puts every cut where its music time says', () => {
+  const e = manualEdit()
+  const plan = planManual(e.cuts.long, tenSeconds(e))
+  assert.equal(plan.duration, 20)
+  assert.deepEqual(plan.segments.map(s => s.start), [0, 4, 7, 12, 13.5, 17])
+  for (let k = 1; k < plan.segments.length; k++) assert.equal(plan.segments[k].start, plan.segments[k - 1].end)
+  // A dissolve borrows half its length of footage before the in point.
+  const c = plan.segments[4]
+  assert.ok(Math.abs(c.srcStart - (0.3 - 0.3)) < 1e-9)
+  assert.deepEqual(plan.titles.map(t => t.kind).sort(), ['chapter', 'chapter', 'end', 'lower', 'opening'])
+})
+
+test('a hand cut that needs more footage than a clip has is refused', () => {
+  const e = manualEdit({ in: 0.1 })
+  assert.throws(() => planManual(e.cuts.long, tenSeconds(e)), /needs 0.20 s of footage before in 0.1/)
+  const short = new Map([...e.shots.values()].map(s => [s.clipPath, 3]))
+  assert.throws(() => planManual(manualEdit().cuts.long, short), /not enough footage/)
 })

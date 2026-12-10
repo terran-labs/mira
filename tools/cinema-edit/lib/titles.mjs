@@ -23,6 +23,7 @@ function defs(u) {
 <filter id="sh" x="-30%" y="-60%" width="160%" height="220%"><feDropShadow dx="0" dy="${(2 * u).toFixed(1)}" stdDeviation="${(7 * u).toFixed(1)}" flood-color="#000" flood-opacity="0.55"/></filter>
 <radialGradient id="scrim"><stop offset="0" stop-color="#000" stop-opacity="0.42"/><stop offset="0.6" stop-color="#000" stop-opacity="0.18"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
 <linearGradient id="rule" x1="0" x2="1"><stop offset="0" stop-color="${COLORS.ink}" stop-opacity="0.85"/><stop offset="1" stop-color="${COLORS.ink}" stop-opacity="0"/></linearGradient>
+<linearGradient id="ruleC" x1="0" x2="1"><stop offset="0" stop-color="${COLORS.ink}" stop-opacity="0"/><stop offset="0.5" stop-color="${COLORS.ink}" stop-opacity="0.85"/><stop offset="1" stop-color="${COLORS.ink}" stop-opacity="0"/></linearGradient>
 </defs>`
 }
 
@@ -48,15 +49,35 @@ export function cardSvg(card, W, H, copy, scale = 1) {
     body += card.kind === 'opening' ? `<ellipse cx="${cx}" cy="${cy + wmH * 0.35}" rx="${scrimRx}" ry="${scrimRy}" fill="url(#scrim)"/>` : ''
     body += `<g filter="url(#sh)">${wordmarkAt(cx, cy - wmH * 0.15, wmW)}`
     const y1 = cy + wmH * 0.62 + big * 0.9
+    const CONDENSED = 'Barlow Condensed SemiBold, Barlow Condensed'
     if (card.kind === 'opening') {
-      body += `<text x="${cx}" y="${y1}" text-anchor="middle" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${big.toFixed(1)}" letter-spacing="${(big * 0.32).toFixed(1)}" fill="${COLORS.ink}">${escXml(copy.weekLabel.toUpperCase())}</text>`
+      // Line one in condensed capitals (wide tracking when short), line two the week and dates.
+      const label = copy.weekLabel
+      const track = label.length > 10 ? 0.16 : 0.32
+      body += `<text x="${cx}" y="${y1}" text-anchor="middle" font-family="${CONDENSED}" font-weight="600" font-size="${big.toFixed(1)}" letter-spacing="${(big * track).toFixed(1)}" fill="${COLORS.ink}">${escXml(label.toUpperCase())}</text>`
       body += `<text x="${cx}" y="${y1 + big * 1.05}" text-anchor="middle" font-family="Barlow" font-weight="400" font-size="${(big * 0.62).toFixed(1)}" letter-spacing="${(big * 0.04).toFixed(1)}" fill="${COLORS.dim}">${escXml(copy.dateText)}</text>`
     } else {
-      if (copy.endLine) body += `<text x="${cx}" y="${y1}" text-anchor="middle" font-family="Barlow" font-weight="400" font-size="${(big * 0.62).toFixed(1)}" letter-spacing="${(big * 0.04).toFixed(1)}" fill="${COLORS.dim}">${escXml(copy.endLine)}</text>`
-      const yUrl = copy.endLine ? y1 + big * 1.25 : y1
-      body += `<text x="${cx}" y="${yUrl}" text-anchor="middle" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${(big * 1.05).toFixed(1)}" letter-spacing="${(big * 0.12).toFixed(1)}" fill="${COLORS.ink}">${escXml(copy.url)}</text>`
+      // The play link first, then the invitation, then an optional small line.
+      body += `<text x="${cx}" y="${y1}" text-anchor="middle" font-family="${CONDENSED}" font-weight="600" font-size="${(big * 1.05).toFixed(1)}" letter-spacing="${(big * 0.12).toFixed(1)}" fill="${COLORS.ink}">${escXml(copy.url)}</text>`
+      let y = y1
+      if (copy.endLine) { y += big * 1.05; body += `<text x="${cx}" y="${y}" text-anchor="middle" font-family="Barlow" font-weight="400" font-size="${(big * 0.62).toFixed(1)}" letter-spacing="${(big * 0.04).toFixed(1)}" fill="${COLORS.dim}">${escXml(copy.endLine)}</text>` }
+      if (copy.endSmall) { y += big * 1.0; body += `<text x="${cx}" y="${y}" text-anchor="middle" font-family="Barlow" font-weight="400" font-size="${(big * 0.42).toFixed(1)}" letter-spacing="${(big * 0.05).toFixed(1)}" fill="${COLORS.soft}">${escXml(copy.endSmall)}</text>` }
     }
     body += '</g>'
+  } else if (card.kind === 'chapter' && card.center) {
+    // On a black hold between chapters: centred, a little larger, with the same hairline above.
+    const size = portrait ? 84 * u : 0.1 * H
+    const y = (sa.y0 + sa.y1) / 2 + size * 0.35
+    anchor = [cx, y]
+    body += `<g filter="url(#sh)"><rect x="${cx - size * 1.6}" y="${y - size * 1.25}" width="${size * 3.2}" height="${Math.max(2, 2 * u)}" fill="url(#ruleC)"/>`
+    body += `<text x="${cx}" y="${y}" text-anchor="middle" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${size.toFixed(1)}" letter-spacing="${(size * 0.12).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text.toUpperCase())}</text></g>`
+  } else if (card.kind === 'line') {
+    // A burned-in line for social cuts, high in the safe area over a soft scrim.
+    const size = portrait ? 64 * u : 0.06 * H
+    const y = sa.y0 + size * 1.25
+    anchor = [cx, y]
+    body += `<ellipse cx="${cx}" cy="${y - size * 0.35}" rx="${(sa.x1 - sa.x0) * 0.8}" ry="${size * 2.2}" fill="url(#scrim)" opacity="0.5"/>`
+    body += `<g filter="url(#sh)"><text x="${cx}" y="${y}" text-anchor="middle" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${size.toFixed(1)}" letter-spacing="${(size * 0.04).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text)}</text></g>`
   } else if (card.kind === 'chapter') {
     // 16:9: large enough to read on a phone-sized player (about 33 px capitals at 960x540), on the
     // left title-safe edge with its baseline at 76% of the height, clear of a player's control bar,
@@ -68,9 +89,12 @@ export function cardSvg(card, W, H, copy, scale = 1) {
     body += `<g filter="url(#sh)"><rect x="${x}" y="${y - size * 1.2}" width="${size * 3.2}" height="${Math.max(2, 2 * u)}" fill="url(#rule)"/>`
     body += `<text x="${x - size * 0.04}" y="${y}" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${size.toFixed(1)}" letter-spacing="${(size * (portrait ? 0.16 : 0.12)).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text.toUpperCase())}</text></g>`
   } else if (card.kind === 'lower') {
-    const size = portrait ? 44 * u : 0.03 * H
-    const x = sa.x0, y = portrait ? sa.y1 - 60 * u - (card.sub ? size * 1.3 : 0) : H * 0.86 - (card.sub ? size * 1.3 : 0)
+    // 16:9: about 26 px at 960x540, so it reads on a phone-sized player.
+    const size = portrait ? 48 * u : 0.048 * H
+    const x = sa.x0, y = portrait ? sa.y1 - 60 * u - (card.sub ? size * 1.3 : 0) : H * 0.87 - (card.sub ? size * 1.3 : 0)
     anchor = [x, y]
+    // The same faint scrim as the chapter card, so a label holds over bright water or sky.
+    body += `<ellipse cx="${x + size * 4}" cy="${y - size * 0.2 + (card.sub ? size * 0.6 : 0)}" rx="${size * 8}" ry="${size * (card.sub ? 2.6 : 2.0)}" fill="url(#scrim)" opacity="0.75"/>`
     body += `<g filter="url(#sh)"><rect x="${x}" y="${y - size * 1.35}" width="${size * 3}" height="${Math.max(1.5, 1.6 * u)}" fill="url(#rule)"/>`
     body += `<text x="${x}" y="${y}" font-family="Barlow" font-weight="500" font-size="${size.toFixed(1)}" letter-spacing="${(size * 0.03).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text)}</text>`
     if (card.sub) body += `<text x="${x}" y="${y + size * 1.3}" font-family="Barlow" font-weight="400" font-size="${(size * 0.78).toFixed(1)}" letter-spacing="${(size * 0.03).toFixed(1)}" fill="${COLORS.soft}">${escXml(card.sub)}</text>`
@@ -106,7 +130,8 @@ export async function renderCard(card, W, H, copy, file) {
     box = inkBox(img.pixels, W, H)
     if (!box) throw new Error(`Title ${card.kind} rendered empty (fonts missing?)`)
     const over = Math.max((sa.x0 - box.x0), (box.x1 - sa.x1), (sa.y0 - box.y0), (box.y1 - sa.y1))
-    if (over <= 0) break
+    // A glyph's optical overhang (the foot of an A) may cross by a pixel or two; that is not a breach.
+    if (over <= Math.max(2, W * 0.002)) break
     const fit = Math.min((sa.x1 - sa.x0) / (box.x1 - box.x0 + 1), (sa.y1 - sa.y0) / (box.y1 - box.y0 + 1), 1)
     scale *= Math.min(fit, 0.97) * 0.98
     if (attempt === 3) throw new Error(`Title ${card.kind} "${card.text ?? ''}" does not fit the safe area at ${W}x${H}`)
@@ -122,7 +147,7 @@ export async function renderPlanTitles(plan, W, H, copy, dir) {
   for (const [k, card] of plan.titles.entries()) {
     const file = join(dir, `${String(k).padStart(2, '0')}-${card.kind}.png`)
     const r = await renderCard(card, W, H, copy, file)
-    const fade = card.kind === 'end' ? 0.5 : card.kind === 'opening' ? 0.4 : 0.3
+    const fade = card.fade ?? (card.kind === 'end' ? 0.5 : card.kind === 'opening' ? 0.4 : 0.3)
     out.push({ ...card, ...r, fade })
   }
   return out

@@ -94,15 +94,18 @@ export async function renderMiraScore({ scene = 'Flat out', seed = 50, seconds =
     const page = await browser.newPage()
     await page.goto(`http://127.0.0.1:${port}/score.html`, { timeout: 120000 })
     page.setDefaultTimeout(600000)
-    const b64 = await page.evaluate(async ({ scene, seed, seconds }) => {
+    const r = await page.evaluate(async ({ scene, seed, seconds }) => {
       const { renderScene, wav } = await import('/src/audio/score/demo.ts')
       const r = await renderScene(scene, seconds, seed, 48000)
       const bytes = new Uint8Array(wav(r.left, r.right, r.rate))
       let text = ''
       for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
-      return btoa(text)
+      // The arc's section for each second (theme, still, build, climb, release, afterglow) and the
+      // loudness envelope: an editor uses them to choose the stretch with a clear rise and a resolved end.
+      return { b64: btoa(text), roles: Array.from(r.roles ?? []), envelope: Array.from(r.envelope ?? []), tempo: r.tempo }
     }, { scene, seed, seconds })
-    writeFileSync(file, Buffer.from(b64, 'base64'))
+    writeFileSync(file, Buffer.from(r.b64, 'base64'))
+    writeFileSync(`${file}.arc.json`, JSON.stringify({ scene, seed, seconds, finalTempo: r.tempo, roles: r.roles, envelope: r.envelope }))
   } finally {
     if (browser) await browser.close().catch(() => {})
     stop()
