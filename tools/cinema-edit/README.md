@@ -97,7 +97,9 @@ cuts:
    energy builds, and snaps to the nearest downbeat its footage can reach. `work/<cut>-plan.json`.
 4. **Conform and grade** (`lib/render.mjs`, `lib/look.mjs`): each segment is cut, speed changed,
    reframed (16:9 to 9:16 by a crop centre, or the native vertical clip), graded and written as ProRes
-   422 HQ; then joined with cuts, dissolves and dips.
+   422 HQ; then joined with cuts, dissolves and dips. ProRes is intra-frame, so shot bodies are
+   joined by stream copy and only each transition's overlap is re-encoded; the joined frame count is
+   checked against the plan. Unchanged segments are reused, so a stopped run resumes.
 5. **The look** (`presets/look.v1.json`): a generated 33-point `.cube` LUT applied with tetrahedral
    interpolation (contrast about a pivot, soft highlight roll-off, a little split toning, warmth and
    saturation), warm halation, wide bloom and a subtle vignette, each with a strength (0 is off). The
@@ -136,6 +138,23 @@ cuts:
   is the fallback.
 - **Mira's score as placeholder.** It glides between 60 and 100 BPM by design, so no tracker finds a
   rigid grid in it. A steady track (any EDM brief, most dropped tracks) gives cleaner cuts.
+
+## Render time
+
+Measured 9 December 2026 on the shared Apple M2 Max (64 GB) under heavy load from other jobs (load
+average 50 to 120), for the placeholder week: a 130.8 s long cut of 25 segments and a 15 s teaser.
+
+| Stage, long cut at 3840x2160p60 | Time |
+|---|---|
+| 25 graded segments, three at a time | about 44 min |
+| Join, old single filter graph (now replaced) | about 42 min |
+| YouTube HEVC 60 Mbps encode with grain and titles | 570 s |
+| Review proxy | 268 s |
+
+The join that replaced the single graph copies shot bodies: on the quarter-size draft it took 12.5 s
+for the long cut. On an idle machine expect every stage to be several times faster. Disk: about
+1.7 Gb/s of ProRes 422 HQ at 4K60, so the 130.8 s archive master is 25 GB, and the segments take as
+much again until a good run deletes them.
 
 ## Tests
 
