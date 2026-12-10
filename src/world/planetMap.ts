@@ -197,12 +197,14 @@ function landShareOf(data: TerrainData, seaLevel: number): number {
  * latitude down (row 0 at the north pole). Deterministic for the same inputs.
  * Overrides come from the sanitized parameter snapshot; this painter does not mutate it.
  */
-export function paintPlanetMap(recipeId: string, seed: number, width = 1024, height = 512, overrides: PlanetRecipe['values'] = {}): PlanetMap {
+export function paintPlanetMap(recipeId: string, seed: number, width = 1024, height = 512, overrides: PlanetRecipe['values'] = {}, resolution = MAP_RESOLUTION): PlanetMap {
   const base = planetById(recipeId) ?? PLANETS[0]
   const recipe = { ...base, values: { ...base.values, ...overrides } }
   const settings = settingsForRecipe(recipe)
-  const data = generateTerrain(seed, settings, { resolution: MAP_RESOLUTION })
+  const data = generateTerrain(seed, settings, { resolution })
   const kind = settings.kind
+  const isAlpine = settings.look === 2
+  const isArchipelago = settings.look === 3
   const pal = paletteFor(settings.look)
   const lavaSea = recipe.values['world.seaKind'] === 0
   // A frozen sea is ice from space too: floes and blue cracks, and dry to the lobby's glints.
@@ -259,7 +261,13 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     } else {
       const v = valueNoise(N, nx * 18, ny * 18, nz * 18)
       col[0] = C.deep[0]; col[1] = C.deep[1]; col[2] = C.deep[2]
-      mixInto(col, C.shallow, clamp01(shore * 0.85 + (v - 0.5) * 0.12))
+      // Differentiate Archipelago (vivid tropical turquoise reef lagoons) vs Alpine (cold deep-indigo seas, #545).
+      const shallowMix = isArchipelago
+        ? clamp01(0.24 + shore * 0.76 + (v - 0.5) * 0.16)
+        : isAlpine
+          ? clamp01(shore * 0.42 + (v - 0.5) * 0.08)
+          : clamp01(shore * 0.85 + (v - 0.5) * 0.12)
+      mixInto(col, C.shallow, shallowMix)
       mixInto(col, C.foam, smooth(0.9, 1, shore) * 0.8)
     }
   }
@@ -371,8 +379,14 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     // Trees.
     const tree = bilerp(ov.trees, ovN, ogi, ofx, ofz)
     if (tree > 0) mixInto(col, C.tree, clamp01(tree * 1.4) * 0.75)
-    // Snow, ragged at its lower edge and thinner on steep faces.
-    if (h + v2 * 40 > snowLine) mixInto(col, C.snow, smooth(snowLine, snowLine + 50, h + v2 * 40) * smooth(0.5, 0.2, slope))
+    // Snow, ragged at its lower edge and thinner on steep faces. On Alpine (below full-summit snowLine),
+    // broaden snow-capped mountain chains so Alpine reads unmistakably snowy from orbit next to Archipelago (#545).
+    const alpineBroaden = isAlpine && settings.snowLine < 1
+    const effectiveSnowLine = alpineBroaden ? snowLine * 0.62 : snowLine
+    if (h + v2 * 40 > effectiveSnowLine) {
+      const snowAmt = smooth(effectiveSnowLine, effectiveSnowLine + (alpineBroaden ? 36 : 50), h + v2 * 40) * smooth(alpineBroaden ? 0.62 : 0.5, 0.2, slope)
+      mixInto(col, C.snow, alpineBroaden ? clamp01(snowAmt * 1.15) : snowAmt)
+    }
     // Roads, barely: from space a track is a thread, and a ring road must not make a target.
     const road = bilerp(data.roadDist, n, gi, fx, fz)
     if (road < 9) mixInto(col, C.road, smooth(9, 4, road) * 0.07)
@@ -423,6 +437,12 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     const coast = v - shareCut
     if (coast < 0) { liquid(lavaSea, smooth(-0.08, 0, coast), nx, ny, nz); return seaWet }
     farGround(nx, ny, nz)
+    // On Alpine, paint crisp snow-capped mountain ranges across outer landmasses too (#545).
+    if (isAlpine && coast > 0.03) {
+      const ridge = 1 - Math.abs(valueNoise(N, nx * 12 + 21.4, ny * 12, nz * 12) * 2 - 1)
+      const alpineSnow = smooth(0.03, 0.14, coast) * smooth(0.38, 0.76, ridge)
+      mixInto(col, C.snow, clamp01(alpineSnow * 0.95))
+    }
     mixInto(col, C.shore, smooth(0.02, 0, coast) * 0.8)
     return 0
   }
@@ -455,8 +475,14 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     const cosLat = Math.cos(lat), sinLat = Math.sin(lat)
     // Toward the poles the tile's rows give way to the noise: by 70 degrees it is all noise.
     const away = smooth(0.8, 0.94, Math.abs(sinLat))
-    // Polar caps: frost on a water world (thicker on a snowy one), dark crust on a lava sea.
-    const polar = smooth(0.93, 0.985, Math.abs(sinLat))
+    // Polar caps: Alpine carries prominent snow/ice caps from ~40 deg latitude so it stands apart
+    // from tropical Archipelago (zero polar ice); other water worlds keep subtle caps (#545).
+    const absLat = Math.abs(sinLat)
+    const polar = isAlpine
+      ? smooth(0.62, 0.86, absLat)
+      : isArchipelago
+        ? 0
+        : smooth(0.93, 0.985, absLat)
     const wz = wrap(-lat * perRadian)
     let gz = (wz + half) * invCell
     gz = gz < 0 ? 0 : gz > maxIdx ? maxIdx : gz
@@ -499,7 +525,15 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       }
       if (polar > 0 && ny < 0.96) {
         if (lavaSea && wet > 0.5) mixInto(col, C.crust, polar * 0.7)
-        else if (!lavaSea && !dry) { const pAmt = polar * (snowy ? 0.9 : 0.35); mixInto(col, C.snow, pAmt); wet *= 1 - pAmt }
+        else if (!lavaSea && !dry) {
+          let pAmt = polar * (snowy ? 0.9 : 0.35)
+          if (isAlpine) {
+            const capEdge = valueNoise(N, nx * 8 + 13.1, ny * 8, nz * 8)
+            pAmt = smooth(0.62, 0.84, absLat + (capEdge - 0.5) * 0.14) * 0.96
+          }
+          mixInto(col, C.snow, pAmt)
+          wet *= 1 - pAmt
+        }
       }
       // Project the real caldera and its ridges onto a tangent plane at the pole.
       if (polarBlend > 0) {

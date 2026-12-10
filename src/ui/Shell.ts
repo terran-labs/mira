@@ -123,9 +123,13 @@ import { lobbyPlanetCards, skyPlanetTooltips } from '../../shared/previewParams'
 import { isVehicleAvailable } from '../vehicles/available'
 import { zorbSpeed } from '../vehicles/zorb'
 import { arrivalLeadDue, materializeArrivalLead } from '../vehicles/effects/materializeParams'
+import { headlightsEnabled } from '../vehicles/effects/headlights'
+import { carryOverVehicleConfig } from './vehicleLoadoutCarryover'
+import { ToastStack, cameraModeToastText, headlightsToastText, vehicleSwitchToastText, type ToastOptions } from './ToastStack'
 import './shell.css'
 import './exploration.css'
 import './theme-halo.css'
+import './toast.css'
 import './hud-column.css'
 import './glass.css'
 import './phone-panels.css'
@@ -370,7 +374,11 @@ export class Shell implements System {
   private helpInput?: AbortController
   private activeVehicleKind: VehicleKind = this.choice.vehicleKind
   private activeVehicleConfig = vehicleConfigFor(this.choice, this.choice.vehicleKind)
-  private toastTimer?: ReturnType<typeof setTimeout>
+  private readonly toastStack: ToastStack
+  private toastParamUnsub?: () => void
+  private lastCamModeToast = Math.round(camMode.value)
+  private lastHeadlightsToast = Boolean(headlightsEnabled.value)
+  private readonly vehicleToastState = { vehicle: null as Vehicle | null, wings: false, zorbed: false, hover: false, roofOpen: false }
   readonly touch: TouchControls
   private readonly lobbySettings: LobbySettings
   /** The presentation-mode switch field; its input is the switch. */
@@ -470,6 +478,25 @@ export class Shell implements System {
     this.speed = this.element.querySelector('.shell-speed strong')!
     this.forwardHold = this.element.querySelector('.buggy-forward-hold')!
     this.panels = new SlidingPanels(this.element.querySelector('.lobby-panels')!)
+    const shellMsgEl = this.element.querySelector<HTMLElement>('.shell-message')!
+    this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
+    // Unified gameplay action toasts for camera mode (C) and headlights toggles (#540).
+    this.toastParamUnsub = params.onChange((id, _value, source) => {
+      if (!this.started || this.transitioning || source === 'preset') return
+      if (id === camMode.def.id) {
+        const mode = Math.round(camMode.value)
+        if (mode !== this.lastCamModeToast) {
+          this.lastCamModeToast = mode
+          this.toast(cameraModeToastText(mode), { key: 'camera', durationMs: 2600 })
+        }
+      } else if (id === headlightsEnabled.def.id) {
+        const on = Boolean(headlightsEnabled.value)
+        if (on !== this.lastHeadlightsToast) {
+          this.lastHeadlightsToast = on
+          this.toast(headlightsToastText(on), { key: 'headlights', durationMs: 2200 })
+        }
+      }
+    })
     // The lobby's Multiplayer panel, which drew this board, is gone (the in-play board is the
     // Players card's). The board stays, detached, for its join and leave messages.
     this.board = new Scoreboard(document.createElement('div'), text => {this.toast(text);if(/joined/i.test(text))audio.cue('join');else if(/left/i.test(text))audio.cue('leave');else if(/tagged| is it/i.test(text))audio.cue('tag')})
@@ -1377,8 +1404,12 @@ export class Shell implements System {
   private switchVehicle(kind: VehicleKind, requestedConfig?: number): void {
     const family = (name: string): string => name === 'jet' || name === 'hovercraft' || ((name === 'tank' || name === 'cyber' || name === 'omega') && isVehicleAvailable(name)) ? name : 'buggy'
     const canonical = family(kind) as VehicleKind
-    const config = resolveVehicleConfig(canonical, requestedConfig ?? vehicleConfigFor(this.choice, kind))
     const sameKind = kind === this.activeVehicleKind || (kind === 'buggy-syn3h' && this.activeVehicleKind === 'buggy')
+    const savedTarget = vehicleConfigFor(this.choice, kind)
+    // Preserve matching loadout/config names when switching vehicles (e.g. Cyber Leviathan -> Omega Leviathan, #544).
+    const config = requestedConfig !== undefined
+      ? resolveVehicleConfig(canonical, requestedConfig)
+      : carryOverVehicleConfig(this.activeVehicleKind, this.activeVehicleConfig, canonical, savedTarget)
     if (sameKind && config === this.activeVehicleConfig) return
     const nextConfigs = { ...(this.choice.vehicleConfigs ?? {}) }
     if (config > 0) nextConfigs[kind] = config; else delete nextConfigs[kind]
@@ -1402,6 +1433,12 @@ export class Shell implements System {
             this.vehicleSwitcherTintSync?.()
           }
           if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
+          if (this.started && !this.transitioning) {
+            const lookupId = canonical === 'buggy' ? 'buggy-syn3h' : canonical
+            const label = playVehicles().find(vehicle => vehicle.id === lookupId)?.label ?? canonical
+            const cfgName = this.activeVehicleConfig ? vehicleConfigs(canonical).find(c => c.id === this.activeVehicleConfig)?.name : undefined
+            this.toast?.(vehicleSwitchToastText(label, cfgName), { key: 'vehicle', durationMs: 2600 })
+          }
           this.audio.cue('click')
           return
         }
@@ -1409,7 +1446,8 @@ export class Shell implements System {
     }
     try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ }
     const forget = () => { try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ } }
-    window.addEventListener('pagehide', forget); document.addEventListener('visibilitychange', forget)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', forget)
+    document.addEventListener('visibilitychange', forget)
     const room = this.sessionNet()?.room ?? this.room
     const address = this.lobbyAddress ?? new LobbyAddress(location, history)
     const url = address.vehicleReloadURL(room, currentPlanet().id)
@@ -2605,18 +2643,10 @@ export class Shell implements System {
       else if (!event.shiftKey && (document.activeElement === last || !targets.includes(document.activeElement as HTMLElement))) { event.preventDefault(); first?.focus() }
     }
   }
-  private toast(text: string, options?: { urgent?: boolean }): void {
-    const element = this.element.querySelector<HTMLElement>('.shell-toast')!
+  private toast(text: string, options?: ToastOptions): void {
+    if (!this.toastStack) return
     // A bot named in the toast carries its mark, as everywhere else (playerMarks.ts).
-    element.replaceChildren(...markedText(text, this.roster())); element.hidden = false
-    element.classList.toggle('is-shot-toast', Boolean(options?.urgent))
-    clearTimeout(this.toastTimer)
-    this.element.querySelector('.shell-message')!.textContent = text
-    this.toastTimer = setTimeout(() => {
-      element.hidden = true
-      element.classList.remove('is-shot-toast')
-      this.element.querySelector('.shell-message')!.textContent = ''
-    }, 4500)
+    this.toastStack.show(text, { ...options, nodes: markedText(text, this.roster()) })
   }
   private async copyInvite(): Promise<void> {
     const url = new URL(this.lobbyAddress?.inviteURL(this.room, encodeWorld()) ?? inviteUrl(location.origin, this.room, encodeWorld()))
@@ -3900,7 +3930,41 @@ export class Shell implements System {
   }
   private hasSeveralGear = false
   /** The vehicle being driven, read by the accessory controls each frame. */
-  setDrivenVehicle(vehicle: Vehicle | null): void { this.drivenVehicle = vehicle }
+  setDrivenVehicle(vehicle: Vehicle | null): void {
+    this.drivenVehicle = vehicle
+    const st = this.vehicleToastState
+    if (!vehicle) { st.vehicle = null; return }
+    const v = vehicle as Vehicle & { hoverMode?: boolean; roofOpen?: number }
+    const wings = Boolean(v.wingsOpen)
+    const zorbed = Boolean(v.zorbed)
+    const hover = v.kind === 'jet' ? !v.input.special : Boolean(v.hoverMode)
+    const roofOpen = typeof v.roofOpen === 'number' ? v.roofOpen > 0.5 : false
+    if (st.vehicle !== vehicle) {
+      st.vehicle = vehicle
+      st.wings = wings; st.zorbed = zorbed; st.hover = hover; st.roofOpen = roofOpen
+      return
+    }
+    if (!this.started || this.transitioning) {
+      st.wings = wings; st.zorbed = zorbed; st.hover = hover; st.roofOpen = roofOpen
+      return
+    }
+    if (wings !== st.wings) {
+      st.wings = wings
+      this.toast(wings ? 'Wings deployed' : 'Wings folded', { key: 'wings', durationMs: 2200 })
+    }
+    if (zorbed !== st.zorbed) {
+      st.zorbed = zorbed
+      this.toast(zorbed ? 'Zorb engaged' : 'Zorb disengaged', { key: 'zorb', durationMs: 2200 })
+    }
+    if (v.kind === 'jet' && hover !== st.hover && !zorbed) {
+      st.hover = hover
+      this.toast(hover ? 'Hover mode' : 'Flight mode', { key: 'flight-mode', durationMs: 2200 })
+    }
+    if (typeof v.roofOpen === 'number' && roofOpen !== st.roofOpen) {
+      st.roofOpen = roofOpen
+      this.toast(roofOpen ? 'Roof open' : 'Roof closed', { key: 'roof', durationMs: 2200 })
+    }
+  }
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.pilotingHints.reset()
     this.helpStateCache.init = false
@@ -4589,7 +4653,9 @@ export class Shell implements System {
     this.sessionChatUnsubscribe?.()
     this.skyTooltip?.dispose()
     this.colorPalette?.dispose(); this.colorPalette = null
-    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.toastTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.toastParamUnsub?.(); this.toastParamUnsub = undefined
+    this.toastStack.dispose()
+    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }

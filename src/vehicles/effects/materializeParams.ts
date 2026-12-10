@@ -4,14 +4,10 @@
  * move, so they are shared by the room; the look is personal.
  */
 import {defineParam} from '../../../shared/params'
+export {materializeHold} from './materializeHoldParam'
 
 // The arrival cloud is how a vehicle looks to everyone: world settings, in the Game card's Vehicle
 // looks group (22 November 2026). Each player's quality level still sets its particle budget.
-
-export const materializeHold=defineParam({
-  id:'materialize.hold',label:'Materialize hold (seconds)',group:'Vehicle looks',scope:'world',
-  default:1,min:0,max:3,step:.05,
-})
 
 export const materializeHover=defineParam({
   id:'materialize.hover',label:'Materialize hover height (m)',group:'Vehicle looks',scope:'world',
@@ -73,6 +69,48 @@ export const materializeXray=defineParam({
   id:'materialize.xrayShare',label:'Materialize: share of the hold spent as light (X-ray)',group:'Vehicle looks',scope:'world',
   default:.5,min:0,max:.85,step:.05,
 })
+
+/**
+ * Share of the materialization hold spent sweeping the X-ray hologram into existence during
+ * Pass 1 before the suspended X-ray beat and bottom-to-top solidification scan (#538).
+ * 0 keeps the single-pass shipped look; 0.45 in beta gives a 0-45% beam-down, 45-55% hold beat,
+ * and 55-100% bottom-to-top solidification sweep.
+ */
+export const materializeScanIn=defineParam({
+  id:'materialize.scanInShare',label:'Materialize: X-ray scan-in share',group:'Vehicle looks',scope:'client',
+  default:0,betaDefault:.45,min:0,max:.5,step:.05,
+})
+
+/** Direction of the Pass 1 X-ray scan-in: 1 beams down top-to-bottom, 0 scans bottom-to-top (#538). */
+export const materializeBeamDown=defineParam({
+  id:'materialize.beamDown',label:'Materialize: top-to-bottom beam-down',group:'Vehicle looks',scope:'client',
+  default:1,min:0,max:1,step:1,
+})
+
+/**
+ * Pass 1 progress (0 to 1) for sweeping the X-ray hologram into existence (#538).
+ * Returns 1 immediately when `scanInShare <= 0` (single-pass mode).
+ */
+export function xrayScanInProgress(progress:number,scanInShare:number):number {
+  const p=Math.min(1,Math.max(0,Number.isFinite(progress)?progress:1))
+  const s=Math.min(.5,Math.max(0,Number.isFinite(scanInShare)?scanInShare:0))
+  if(s<=0)return 1
+  return Math.min(1,p/s)
+}
+
+/**
+ * Pass 2 solidification scan progress (0 under tires, 1 over roof) (#538).
+ * When two-pass `scanInShare > 0` is active, leaves a brief 10% suspended X-ray beat after Pass 1
+ * (e.g. 0-45% X-ray scan-in, 45-55% suspended X-ray beat, 55-100% bottom-to-top solidification).
+ * When `scanInShare <= 0`, matches `scanProgress(progress, xray)` identically.
+ */
+export function solidifyProgress(progress:number,xray:number,scanInShare:number):number {
+  const s=Math.min(.5,Math.max(0,Number.isFinite(scanInShare)?scanInShare:0))
+  if(s<=0)return scanProgress(progress,xray)
+  const x=Math.min(.9,Math.max(0,Number.isFinite(xray)?xray:0))
+  const solidStart=Math.min(.9,Math.max(x,s+.1))
+  return scanProgress(progress,solidStart)
+}
 
 /**
  * How far the scan line has climbed (0 under the vehicle, 1 over it) at a share `progress` of

@@ -95,6 +95,39 @@ const LOBBY_LIFT = 2.5
  */
 const ARRIVAL_FADE = 3
 const ARRIVAL_SCORE_FADE = 6
+/** Smooth logarithmic fade-out on tab background/pause and smooth fade-in on return (#543). */
+export const AUDIO_BG_FADE_OUT = 0.9
+export const AUDIO_BG_FADE_IN = 0.5
+/** Time-constant divisor so `setTargetAtTime(0, now, seconds / 5)` reaches < -43 dB by `seconds`. */
+export const AUDIO_FADE_TAU_DIVISOR = 5
+/** Small non-zero floor for smooth fade-in ramps from silence. */
+export const AUDIO_FADE_FLOOR = 0.0001
+
+/** Schedule a smooth logarithmic (exponential) master gain fade-out without clicking (#543). */
+export function scheduleMasterFadeOut(gain: AudioParam, now: number, seconds: number): void {
+  holdGain(gain, now)
+  if (seconds <= 0) {
+    gain.setValueAtTime(0, now)
+    return
+  }
+  const tau = Math.max(0.02, seconds / AUDIO_FADE_TAU_DIVISOR)
+  gain.setTargetAtTime(0, now, tau)
+}
+
+/** Schedule a smooth logarithmic (exponential) master gain fade-in back to `target` (#543). */
+export function scheduleMasterFadeIn(gain: AudioParam, now: number, target: number, seconds: number): void {
+  const safeTarget = Number.isFinite(target) && target > 0 ? target : 0
+  if (seconds <= 0 || safeTarget <= 0) {
+    gain.cancelScheduledValues(now)
+    gain.setValueAtTime(safeTarget, now)
+    return
+  }
+  const current = Number.isFinite(gain.value) && gain.value > AUDIO_FADE_FLOOR ? gain.value : 0
+  gain.cancelScheduledValues(now)
+  gain.setValueAtTime(current, now)
+  const tau = Math.max(0.02, seconds / 4)
+  gain.setTargetAtTime(safeTarget, now, tau)
+}
 /** One frame: the opening starts on the frame after the veil lifts, so its sound waits that long. */
 const BANG_FRAME = 1 / 60
 /** Match the terrain classifier, including snow and roads within a world. */
@@ -195,9 +228,10 @@ export class GameAudio implements System {
       if (id.startsWith('audio.')) { this.syncMix(); this.declareSession() }
       if (id === worldSeed.def.id || id === scoreSeed.def.id) this.score?.setSeed(scoreSeed.value || worldSeed.value)
     })
-    // A hidden tab stops rendering frames, so nothing would schedule notes while the pads held
-    // their last chord. Fade the score out until the tab is back.
+    // A hidden tab stops rendering frames: smoothly fade the whole master mix down over ~0.9 s
+    // before suspending the clock, and fade back in cleanly when returning (#543).
     document.addEventListener('visibilitychange', this.onVisibility)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onPageHide)
     // Build the mix while the page is still loading, so the first tap has nothing to wait for.
     // If the visitor already tapped during the loading view, or the browser lets this site play
     // without one, start now instead of waiting for another gesture.
@@ -211,11 +245,56 @@ export class GameAudio implements System {
     if (context && context.state !== 'running') void context.resume().catch(() => {})
     if (!this.context) void this.unlock().catch(error => this.errors.push(String(error)))
   }
+  private backgrounded = false
+  private bgTimer?: ReturnType<typeof setTimeout>
+  private readonly onPageHide = () => {
+    this.fadeToBackground()
+  }
+  private fadeToBackground(): void {
+    if (this.disposed || this.backgrounded) return
+    this.backgrounded = true
+    this.score?.synth.setLevel(0, AUDIO_BG_FADE_OUT)
+    clearTimeout(this.bgTimer)
+    const context = this.context
+    if (!context || !this.master || this.paused || this.silenced) return
+    const now = context.currentTime
+    scheduleMasterFadeOut(this.master.gain, now, AUDIO_BG_FADE_OUT)
+    // Defer resetting active voices and suspending the context until the logarithmic fade reaches silence.
+    this.bgTimer = setTimeout(() => {
+      if (!this.backgrounded || this.disposed) return
+      this.crashes.reset()
+      this.sweepScrapes(true, false)
+      void context.suspend().catch(() => {})
+    }, AUDIO_BG_FADE_OUT * 1000 + 80)
+  }
+  private returnFromBackground(): void {
+    if (this.disposed) return
+    const wasBackgrounded = this.backgrounded
+    this.backgrounded = false
+    clearTimeout(this.bgTimer)
+    this.score?.synth.setLevel(1, AUDIO_BG_FADE_IN)
+    const context = this.context
+    if (!context || !this.master || this.paused || this.silenced) return
+    const rise = () => {
+      if (this.paused || this.backgrounded || this.disposed || !this.master) return
+      const target = muted.value ? 0 : masterVolume.value
+      scheduleMasterFadeIn(this.master.gain, context.currentTime, target, AUDIO_BG_FADE_IN)
+    }
+    if (context.state === 'running') {
+      if (wasBackgrounded) rise()
+      return
+    }
+    const ran = () => {
+      if (context.state !== 'running') return
+      context.removeEventListener('statechange', ran)
+      rise()
+    }
+    context.addEventListener('statechange', ran)
+    void context.resume().catch(() => {})
+  }
   private readonly onVisibility = () => {
-    this.score?.synth.setLevel(document.hidden ? 0 : 1, 0.6)
-    // Back from the background with the clock stopped by the browser (an iOS interruption, a
-    // phone call): start it again if the game is not paused. A browser may still want a tap.
-    if (!document.hidden && !this.paused && !this.silenced && this.context && this.context.state !== 'running') void this.context.resume().catch(() => {})
+    if (document.hidden) this.fadeToBackground()
+    else this.returnFromBackground()
   }
   /** True until sound has started: the browser is waiting for a first tap or key press. */
   get waitingForGesture(): boolean { return !this.context && !this.disposed }
@@ -487,34 +566,45 @@ export class GameAudio implements System {
   private scoreTimer?: ReturnType<typeof setTimeout>
   get isPaused(): boolean { return this.paused }
   /**
-   * The game is paused (a second Escape, or the tab went to the background): fade the whole
-   * mix to silence, then stop the audio clock, which also stops the score's worklets from
-   * using any processor time. Everything sounds through the one master gain, so nothing leaks.
+   * The game is paused (a second Escape, or the tab went to the background): smoothly fade the
+   * whole mix to silence with a logarithmic curve, then stop the audio clock so worklets use
+   * no processor time (#543). Active voices glide down with the master bus instead of cutting off.
    */
-  pause(seconds = 0.5): void {
+  pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
-    this.crashes.reset(); this.sweepScrapes(true, seconds <= 0.35)
-    const context = this.context
-    if (!context || !this.master) return
-    const now = context.currentTime
-    holdGain(this.master.gain, now)
-    this.master.gain.linearRampToValueAtTime(0, now + seconds)
+    clearTimeout(this.bgTimer)
     clearTimeout(this.pauseTimer)
-    this.pauseTimer = setTimeout(() => { if (this.paused && !this.disposed) void context.suspend() }, seconds * 1000 + 60)
+    const context = this.context
+    if (!context || !this.master) {
+      this.crashes.reset(); this.sweepScrapes(true, true)
+      return
+    }
+    const now = context.currentTime
+    scheduleMasterFadeOut(this.master.gain, now, seconds)
+    if (seconds <= 0) {
+      this.crashes.reset(); this.sweepScrapes(true, true)
+      void context.suspend().catch(() => {})
+      return
+    }
+    this.pauseTimer = setTimeout(() => {
+      if (!this.paused || this.disposed) return
+      this.crashes.reset(); this.sweepScrapes(true, false)
+      void context.suspend().catch(() => {})
+    }, seconds * 1000 + 80)
   }
-  /** Back from a pause: start the clock, then bring the mix up from silence. */
-  resume(seconds = 0.3): void {
+  /** Back from a pause: start the clock, then smoothly bring the mix up from silence (#543). */
+  resume(seconds = AUDIO_BG_FADE_IN): void {
     if (!this.paused || this.disposed) return
     this.paused = false; clearTimeout(this.pauseTimer)
     const context = this.context
     if (!context || !this.master) return
     if (this.silenced) { this.hushed = true; return }
     const rise = () => {
-      if (this.paused || this.disposed || !this.master) return
+      if (this.paused || this.backgrounded || this.disposed || !this.master) return
       const now = context.currentTime
       this.master.gain.cancelScheduledValues(now); this.master.gain.setValueAtTime(0, now)
-      this.master.gain.linearRampToValueAtTime(muted.value ? 0 : masterVolume.value, now + seconds)
+      scheduleMasterFadeIn(this.master.gain, now, muted.value ? 0 : masterVolume.value, seconds)
     }
     if (context.state === 'running') { rise(); return }
     // Back from the background, iOS may refuse to restart the clock without a tap. The next tap
@@ -557,8 +647,8 @@ export class GameAudio implements System {
   private syncMix(): void {
     if (!this.context) return
     const now = this.context.currentTime
-    // A pause owns the master gain until it ends; the other buses can still follow their sliders.
-    if (!this.paused) {
+    // A pause or background fade owns the master gain until it ends; other buses follow their sliders.
+    if (!this.paused && !this.backgrounded) {
       holdGain(this.master!.gain, now)
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
@@ -1219,8 +1309,8 @@ export class GameAudio implements System {
   }
   dispose(): void {
     this.loadingListeners.clear()
-    this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility)
-    cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
+    this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
+    cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.bgTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
     this.dropGraph()
     this.local=undefined;this.terrain=undefined;this.vehicleSource=()=>[]
     void this.context?.close(); void this.pending?.close(); this.pending = undefined

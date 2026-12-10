@@ -34,12 +34,13 @@ it('keeps surface lighting out of the unlit sky fragment in both beauty passes',
     const plain = fragment()
     material.contextNode = skyContext
     const samples = (shader: string) => new Set(Array.from(shader.matchAll(/\btexture(?:Sample\w*|Load)\(\s*(\w+)/g), m => m[1]))
-    expect(samples(plain).size).toBeLessThanOrEqual(4)
+    // 5 textures max: sky LUTs/cloud atlas + the single shared SkyPlanetAtlas texture (#545).
+    expect(samples(plain).size).toBeLessThanOrEqual(5)
     expect(plain).toContain('output.m1 =')
     for (const lighting of [builtinAOContext(sample.r), sceneGIContext(sample.a, sample.rgb)]) {
       renderer.contextNode = lighting
       const litPass = fragment()
-      expect(samples(litPass).size).toBeLessThanOrEqual(4)
+      expect(samples(litPass).size).toBeLessThanOrEqual(5)
       expect(litPass).not.toContain('AmbientOcclusion')
       expect(litPass === plain).toBe(true)
     }

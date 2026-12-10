@@ -30,7 +30,7 @@ import { fastFractal3 } from './fastFractal'
 import {hotExposureNode} from '../skins/hotExposure'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
-import { materializeXray, scanProgress } from './materializeParams'
+import { materializeBeamDown, materializeScanIn, materializeXray, solidifyProgress, xrayScanInProgress } from './materializeParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
@@ -91,8 +91,10 @@ interface Uniforms {
   body: N
   /** 1, or a quarter for reduced motion. */
   motion: N
-  /** Silhouette scan line height (world y). */
+  /** Silhouette Pass 2 solidification scan line height (world y). */
   front: N
+  /** Silhouette Pass 1 X-ray scan-in: x = scan plane world y, y = direction (+1 beam-down, -1 rise, 0 inactive, #538). */
+  xrayFront: N
   /** 0 close up to 1 from about 60 m: how much the beam uses its long-range daytime look. */
   far: N
   flashStrength: N
@@ -104,6 +106,7 @@ interface ArrivalState {
   strength: number
   motion: number
   front: number
+  xrayFront: T.Vector2
   far: number
   flashStrength: number
   accent: T.Color
@@ -112,6 +115,7 @@ interface ArrivalState {
 
 const DEFAULT_ACCENT = new T.Color(.5, .85, 1)
 const DEFAULT_BODY = new T.Color(.2, .4, .8)
+const DEFAULT_XRAY_FRONT = new T.Vector2(0, 0)
 
 function flashMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({transparent: true, blending: T.AdditiveBlending, depthWrite: false})
@@ -151,6 +155,7 @@ export class ArrivalMaterials {
       strength: uniform(1).onObjectUpdate(({ object }) => read(object)?.strength ?? 1),
       motion: uniform(1).onObjectUpdate(({ object }) => read(object)?.motion ?? 1),
       front: uniform(0).onObjectUpdate(({ object }) => read(object)?.front ?? 0),
+      xrayFront: uniform(DEFAULT_XRAY_FRONT).onObjectUpdate(({ object }) => read(object)?.xrayFront ?? DEFAULT_XRAY_FRONT),
       far: uniform(0).onObjectUpdate(({ object }) => read(object)?.far ?? 0),
       flashStrength: uniform(0).onObjectUpdate(({ object }) => read(object)?.flashStrength ?? 0),
       accent: uniform(DEFAULT_ACCENT).onObjectUpdate(({ object }) => read(object)?.accent ?? DEFAULT_ACCENT),
@@ -387,7 +392,25 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     If(u.strength.greaterThan(0.001).and(rel.greaterThan(0.001).or(vGhost.z.greaterThan(0.001))), () => {
       const unresolved = float(0).toVar()
       const rim = float(0).toVar()
-      If(rel.greaterThan(0.001), () => {
+      const xrayMask = float(1).toVar()
+      const xrayLine = float(0).toVar()
+      const xrayDir = u.xrayFront.y.toVar()
+      If(vGhost.x.greaterThan(0.001).and(abs(xrayDir).greaterThan(0.5)), () => {
+        // Pass 1 vertical X-ray beam-down (dir > 0: visible above xrayFront.x) or rise (dir < 0: visible below).
+        const behind = y.sub(u.xrayFront.x).mul(xrayDir).toVar()
+        const m = float(0).toVar()
+        If(behind.greaterThan(-0.07), () => {
+          If(behind.lessThan(0.07), () => { m.assign(hermite(behind, -0.07, 1 / 0.14)) }).Else(() => { m.assign(1) })
+        })
+        xrayMask.assign(m)
+        If(vGhost.z.greaterThan(0.001), () => {
+          const dyX = behind.mul(1 / 0.075).toVar()
+          If(dyX.abs().lessThan(4.0), () => {
+            xrayLine.assign(exp(dyX.mul(dyX).negate()).mul(vGhost.z))
+          })
+        })
+      })
+      If(rel.greaterThan(0.001).and(xrayMask.greaterThan(0.001)), () => {
         const still = float(1).sub(u.progress)
         const sweep = float(0).toVar()
         If(vGhost.x.greaterThan(0.001), () => {
@@ -396,20 +419,22 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
             If(y.lessThan(u.front.add(.06)), () => { sweep.assign(hermite(y, sLo, 1 / .12)) }).Else(() => { sweep.assign(1) })
           })
         })
-        unresolved.assign(mix(still, sweep, vGhost.x).mul(rel))
+        unresolved.assign(mix(still, sweep, vGhost.x).mul(rel).mul(xrayMask))
         const rBase = float(1).sub(abs(dot(normalView, positionViewDirection))).toVar()
-        rim.assign(rBase.mul(rBase).mul(rel.mul(rel)))
+        rim.assign(rBase.mul(rBase).mul(rel.mul(rel)).mul(xrayMask))
       })
-      // Guard scan-line Gaussian exp() to +/-0.24 m around u.front (~95% of silhouette skips exp()).
+      // Guard Pass 2 weld scan-line Gaussian exp() to +/-0.22 m around u.front (~95% of silhouette skips exp()).
       const line = float(0).toVar()
-      If(vGhost.z.greaterThan(0.001), () => {
-        const dy = y.sub(u.front).mul(1 / .06).toVar()
+      If(vGhost.z.greaterThan(0.001).and(xrayMask.greaterThan(0.001)), () => {
+        const dy = y.sub(u.front).mul(1 / .055).toVar()
         If(dy.abs().lessThan(4.0), () => {
-          line.assign(exp(dy.mul(dy).negate()).mul(vGhost.z))
+          line.assign(exp(dy.mul(dy).negate()).mul(vGhost.z).mul(xrayMask))
         })
       })
-      out.xyz.assign(u.accent.mul(unresolved.mul(.85).add(rim.mul(.9))).add(vec3(1, 1, 1).mul(line.mul(2))).mul(vGhost.w))
-      out.w.assign(clamp(unresolved.mul(.88).add(line).add(rim.mul(.5)), 0, 1).mul(clamp(u.strength, 0, 1)))
+      const scanRingCol = mix(u.accent, vec3(0.75, 0.94, 1), 0.45).mul(xrayLine.mul(2.0))
+      const weldCol = mix(u.accent, vec3(1, 1, 1), 0.78).mul(line.mul(2.6))
+      out.xyz.assign(u.accent.mul(unresolved.mul(.85).add(rim.mul(.95))).add(scanRingCol).add(weldCol).mul(vGhost.w))
+      out.w.assign(clamp(unresolved.mul(.88).add(line).add(xrayLine.mul(.95)).add(rim.mul(.5)), 0, 1).mul(clamp(u.strength, 0, 1)))
     })
     return out
   })().toVar()
@@ -457,7 +482,7 @@ export class ArrivalLook {
     this.materials = shared ?? new ArrivalMaterials()
     this.ownsMaterials = !shared
     this.state = {
-      progress: 0, release: 0, strength: 1, motion: 1, front: 0, far: 0, flashStrength: 0,
+      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, flashStrength: 0,
       accent: new T.Color(.5, .85, 1), body: new T.Color(.2, .4, .8),
     }
     // One octave and one noise layer below the full level (Medium and below, and every touch device).
@@ -559,6 +584,7 @@ export class ArrivalLook {
     this.releaseAge = this.cancelAge = -1
     this.state.release = 0
     this.state.progress = 0
+    this.state.xrayFront.set(0, 0)
     this.state.motion = reducedMotion ? .25 : 1
     this.state.accent.set(vehicle.colors.accent)
     this.state.body.set(vehicle.colors.body)
@@ -589,7 +615,8 @@ export class ArrivalLook {
     }
     this.state.strength = strength
     const p = this.state.progress, r = this.state.release
-    if (this.gatheringBeforeScan && (p >= .2 || this.releaseAge >= 0)) {
+    const scanInShare = this.departing ? 0 : Number(materializeScanIn.value)
+    if (this.gatheringBeforeScan && (p >= (scanInShare > 0 ? .01 : .2) || this.releaseAge >= 0)) {
       for (const ghost of this.ghosts) ghost.visible = true
       this.gatheringBeforeScan = false
     }
@@ -614,10 +641,29 @@ export class ArrivalLook {
     const distant = this.state.far
     const beamW = (.45 + .15 * distant) * size * far
     this.beam.scale.set(beamW, (40 + 20 * distant) * size * sqrtFar, beamW)
-    // The scan line climbs from just under the vehicle to just over it during the hold.
+    // Pass 1 (0..scanInShare): vertical X-ray beam-down scan-in; Beat: complete X-ray suspended;
+    // Pass 2 (solidStart..1): hotter bottom-to-top solidification scan revealing the solid vehicle (#538).
     const bottom = this.centre.y + this.low - .2
-    // The vehicle stays wholly light for the X-ray share of the hold first (materialize.xrayShare, issue 423).
-    this.state.front = bottom + (this.high - this.low + .4) * ease(scanProgress(p, materializeXray.value))
+    const span = this.high - this.low + .4
+    const top = bottom + span
+    if (scanInShare > 0 && r === 0 && this.state.motion > .5) {
+      const p1 = xrayScanInProgress(p, scanInShare)
+      if (p1 < 1) {
+        const beamDown = Number(materializeBeamDown.value) > .5
+        const t1 = ease(p1)
+        this.state.xrayFront.set(beamDown ? top - span * t1 : bottom + span * t1, beamDown ? 1 : -1)
+      } else {
+        this.state.xrayFront.set(0, 0)
+      }
+    } else {
+      this.state.xrayFront.set(0, 0)
+    }
+    this.state.front = bottom + span * ease(solidifyProgress(p, materializeXray.value, scanInShare))
+  }
+
+  /** Current scan-front diagnostics for tests (#538). */
+  get scanState(): { front: number; xrayFront: number; xrayDir: number; low: number; high: number } {
+    return { front: this.state.front, xrayFront: this.state.xrayFront.x, xrayDir: this.state.xrayFront.y, low: this.low, high: this.high }
   }
 
   /** Align the patch edges and diagonals with the visible terrain triangles, including coarser LODs. */

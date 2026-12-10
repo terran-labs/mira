@@ -15,8 +15,9 @@
  * same.
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
+import { cutCockpit, isInsideActiveCockpit, outsideCockpit } from './vehicleCutout'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, float, fract, inverseSqrt, mix, renderGroup, select, sin, smoothstep, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, float, fract, inverseSqrt, mix, positionWorld, renderGroup, select, sin, smoothstep, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { qualityBudget } from '../../core/quality'
 import { planktonWake } from '../../../shared/previewParams'
 import { samplePlanktonSources, type PlanktonSource } from '../../vehicles/effects'
@@ -32,6 +33,12 @@ export const MOTE_CAPACITY = 480
 export const VEIL_MOTES = 3
 /** Motes for a level's particle budget: a tenth of it, at most the batch. */
 export const motesFor = (particles: number) => Math.max(0, Math.min(MOTE_CAPACITY, Math.floor(particles * 0.1)))
+/** Margin around the active CockpitVolume within which ambient motes are culled (#534). */
+export const MOTE_COCKPIT_MARGIN = 0.08
+/** CPU parity helper: whether a mote at `(wx, wy, wz)` is excluded by the active cockpit cutout (#534). */
+export function moteExcludedByCockpit(wx: number, wy: number, wz: number, margin = MOTE_COCKPIT_MARGIN): boolean {
+  return isInsideActiveCockpit(wx, wy, wz, margin)
+}
 
 export class Motes {
   readonly mesh: T.Mesh<T.InstancedBufferGeometry, T.SpriteNodeMaterial>
@@ -158,7 +165,7 @@ export class Motes {
             twinkle.assign(mix(twinkle, veilTwinkle, veil))
             level.assign(mix(level, float(0.8), veil))
           })
-          out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(level))
+          out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(level).mul(outsideCockpit(displaced, float(MOTE_COCKPIT_MARGIN))))
         })
       })
       return out
@@ -230,7 +237,7 @@ export class Motes {
       })
       return out
     })()
-    material.colorNode = vMote.xyz
+    material.colorNode = cutCockpit(vMote.xyz, positionWorld)
     material.opacityNode = discAlpha
     this.mesh = new T.Mesh(g, material)
     this.mesh.name = 'liquid-motes'

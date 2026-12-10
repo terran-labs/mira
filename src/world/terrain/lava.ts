@@ -692,6 +692,9 @@ export const lavaPass: TerrainPass = {
       })
     }
     data.lava = { lake, rivers, pools }
+    // Ensure every inland lake and pool above sea level sits inside a containing terrain basin
+    // rim outside genuine river channels, preventing open-air vertical water walls (#521).
+    containBasins(data)
     // Record where roads now run under water, so drivers and bots know a ford from a river.
     if (fording) {
       const after = new HeightSampler(data)
@@ -710,6 +713,91 @@ export const lavaPass: TerrainPass = {
       }
     }
   },
+}
+
+/**
+ * Enforce natural basin rim containment around every inland lake and pool above sea level (#521).
+ * Anywhere a lake or pool perimeter (outside a genuine river inlet/outlet channel or road bed)
+ * sits lower than its water surface, smoothly raise the natural earthen rim bank so no still water
+ * cell protrudes above surrounding rim terrain into open air as a vertical wall.
+ */
+function containBasins(data: TerrainData): void {
+  const { lake, rivers, pools } = data.lava
+  const bodies: { x: number; z: number; radius: number; surface: number; floor?: number }[] = []
+  if (lake) bodies.push(lake)
+  for (const p of pools) bodies.push(p)
+  if (!bodies.length) return
+
+  const h = data.heights
+  const n = data.resolution
+  const cell = data.cell
+  const half = data.size * 0.5
+  const roadDist = data.roadDist
+
+  for (const b of bodies) {
+    // Pools at or below ocean level sit under the sea; no berm needed on the seabed.
+    if (b.surface <= 0.05) continue
+
+    const crestInner = Math.max(b.radius * 0.5, b.radius - Math.max(4.5, cell * 1.15))
+    const innerFade = Math.max(b.radius * 0.32, crestInner - Math.max(8, cell * 2.1))
+    const crestOuter = b.radius + Math.max(5.5, cell * 1.5)
+    const outerFade = crestOuter + Math.min(26, Math.max(14, b.radius * 0.38))
+
+    const nearRivers = rivers.filter((r) => {
+      if (r.points.length < 2) return false
+      const rb = r.bounds
+      const pad = outerFade + r.width + 8
+      return !(b.x + pad < rb.minX || b.x - pad > rb.maxX || b.z + pad < rb.minZ || b.z - pad > rb.maxZ)
+    })
+
+    const ix0 = Math.max(0, Math.floor((b.x - outerFade + half) / cell))
+    const ix1 = Math.min(n - 1, Math.ceil((b.x + outerFade + half) / cell))
+    const iz0 = Math.max(0, Math.floor((b.z - outerFade + half) / cell))
+    const iz1 = Math.min(n - 1, Math.ceil((b.z + outerFade + half) / cell))
+
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const z = -half + iz * cell
+      const dz = z - b.z
+      const row = iz * n
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const x = -half + ix * cell
+        const dx = x - b.x
+        const d = Math.hypot(dx, dz)
+        if (d <= innerFade || d >= outerFade) continue
+
+        let rw: number
+        if (d < crestInner) rw = smoothstep(innerFade, crestInner, d)
+        else if (d <= crestOuter) rw = 1
+        else rw = smoothstep(outerFade, crestOuter, d)
+        if (rw <= 0) continue
+
+        const i = row + ix
+        // Keep roads level and untouched.
+        const roadW = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, roadDist[i])
+        if (roadW <= 0) continue
+
+        // Keep genuine river inflow/outflow channels clear while banking their outer walls right
+        // up to the channel edges (within riverCrossing reach `width / 2 + 3`).
+        let riverW = 1
+        for (let ri = 0; ri < nearRivers.length; ri++) {
+          const r = nearRivers[ri]
+          const dr = distanceToPolyline(r.points, false, x, z)
+          const channelHalf = Math.max(2.9, r.width * 0.5 - 0.1)
+          if (dr <= channelHalf) { riverW = 0; break }
+          const w = smoothstep(channelHalf, channelHalf + 1.8, dr)
+          if (w < riverW) riverW = w
+        }
+        if (riverW <= 0) continue
+
+        const w = rw * roadW * riverW
+        const ang = Math.atan2(dz, dx)
+        const rimTop = b.surface + 1.15 + 0.35 * (0.5 + 0.5 * Math.sin(3 * ang + b.x * 0.07) * Math.cos(5 * ang - b.z * 0.07))
+        if (rimTop > h[i]) {
+          h[i] += (rimTop - h[i]) * w
+        }
+      }
+    }
+  }
 }
 
 export const ventsPass: TerrainPass = {

@@ -1884,6 +1884,8 @@ export function buildRiverSurface(
     seat?: (x: number, z: number) => number
     /** Measure uv along the surface, not its plan: a pattern keeps its scale down a steep face. */
     alongSurface?: boolean
+    /** Floor elevation (ocean seaLevel): no river vertex or bank skirt drops below this (#518). */
+    minY?: number
   } = {},
 ): THREE.BufferGeometry {
   // Columns across, as offsets from the centre line: about `step` apart, one on the centre line,
@@ -1983,6 +1985,7 @@ export function buildRiverSurface(
     const colSpeed = speedAt(slope) * mouthBlend
     const colChurn = churns[i] * mouthBlend
     const seatFn = options.seat
+    const floorY = options.minY ?? -Infinity
     // A centre sample keeps bank heights from making the entire channel look like foam.
     for (let ci = 0; ci < cols; ci++) {
       const offset = across[ci]
@@ -1999,9 +2002,12 @@ export function buildRiverSurface(
       // ground it has, never level in the air beside its channel.
       const held = seatFn ? Math.min(p.y, Math.max(g + RIVER_DRAPE_DEPTH, seatY)) : p.y
       // (The skirt too stays on still liquid it lies in: it does not dive to a lake's bed.)
+      let vy = skirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, seatY)) : held
+      // Never draw a river ribbon or bank skirt submerged below ocean sea level (#518).
+      if (vy < floorY) vy = floorY
       const v3 = vi * 3, v2 = vi * 2
       positions[v3] = x
-      positions[v3 + 1] = skirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, seatY)) : held
+      positions[v3 + 1] = vy
       positions[v3 + 2] = z
       uvs[v2] = offset
       uvs[v2 + 1] = distance

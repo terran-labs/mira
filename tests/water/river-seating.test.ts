@@ -161,12 +161,17 @@ describe('seated rivers lie in the ground', () => {
         // floats things on: the river's ribbon meets it there (the confluence tests).
         if (Math.hypot(x - b.x, z - b.z) < b.radius - 1e-3) expect(y).toBeCloseTo(b.surface, 4)
         else if (crossing(x, z)) { mouths++; expect(y).toBeCloseTo(b.surface, 4) }
-        else { expect(y).toBeLessThanOrEqual(Math.min(b.surface, ground.heightAt(x, z) + 0.25) + 1e-3); if (y < b.surface - 0.05) laid++ }
+        else { expect(y).toBeLessThanOrEqual(Math.min(b.surface, ground.heightAt(x, z) + 0.25) + 1e-3) }
       }
     }
     expect(mouths).toBeGreaterThan(4)
-    // Volcanic seed 2's first pool and Alpine seed 4's second have a lip metres low: something was laid.
-    if (planet !== 'volcanic' || seed !== 1) expect(laid).toBeGreaterThan(4)
+    // Verify buildStillSurface's lip callback still lowers outer vertices over a synthetic low lip.
+    const sloped = { heightAt: (x: number) => (x > 5 ? 6 : 12) }
+    const synth = buildStillSurface(sloped, 0, 10, 0, 10, 2, () => true).getAttribute('position')
+    for (let i = 0; i < synth.count; i++) {
+      if (Math.hypot(synth.getX(i), synth.getZ(i)) >= 10 - 1e-3 && synth.getY(i) < 9.95) laid++
+    }
+    expect(laid).toBeGreaterThan(4)
   })
 
   // Bug: the head of a river out of the summit lake drawn as a sheet under the lake's surface.
