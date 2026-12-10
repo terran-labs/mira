@@ -21,10 +21,10 @@ before anything moves. `world.params` are parameter registry values to set befor
 
 Both were checked in headed Chrome on 9 December 2026 against `cinema/camera-choreo`.
 
-How low a jet can fly is the jet pilot's choice, not the timeline's: it holds at least 14 m
+Left to itself, the jet pilot sets how low a jet flies (a cue can set it instead: Jet height, below): it holds at least 14 m
 (or half its `altitude`) over the highest ground or water it scans up to about 270 m ahead
 and 45 degrees to either side, and climbs over anything higher. A low pass therefore needs an
-open line: over open sea it is the water's surface, so jets hold about 22 m (measured on
+open line, or a cue's `clearance`: over open sea the floor is the water's surface, so jets hold about 22 m (measured on
 archipelago 7); 150 m off a coast whose land reaches 18 m they hold about 36 m. On badlands
 seed 7 every 640 by 400 m strip holds a mesa of at least 166 m, so its jets fly at about 200 m.
 
@@ -203,7 +203,7 @@ before anything moves, and refused, naming the cue and the place, where it would
 
 - On a round world, `follow` and `orbit` offsets are not bent round the planet's curve; only the
   look target is, as with the existing cinematic pose. Flat worlds are unaffected.
-- The jet pilot's terrain floor (above) sets how low a jet can fly.
+- Left to itself the jet pilot holds 14 m or more over the highest ground it scans; a cue's `clearance`, `floor` and `fixedAltitude` set a jet's height instead (Jet height, above).
 
 Formation spacing, catch-up and waypoint reach are on the parameter registry
 (`bots.choreo.spacing`, `bots.choreo.catchUp`, `bots.choreo.reach`).

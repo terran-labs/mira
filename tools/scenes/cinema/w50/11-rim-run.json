@@ -17,7 +17,7 @@
     }
   },
   "timeOfDay": 16.01,
-  "duration": 5.5,
+  "duration": 4.5,
   "camera": {
     "type": "track",
     "subject": 0,
@@ -38,7 +38,7 @@
         "fov": 30
       },
       {
-        "t": 5.5,
+        "t": 4.5,
         "position": {
           "landmark": "road",
           "along": -48,
@@ -62,7 +62,7 @@
       "buggy",
       "buggy"
     ],
-    "end": 5.5,
+    "end": 4.5,
     "cues": [
       {
         "t": 0,
@@ -76,12 +76,12 @@
           {
             "at": {
               "landmark": "road",
-              "along": -4,
+              "along": -12,
               "right": -2
             },
             "face": {
               "landmark": "road",
-              "along": -20,
+              "along": -28,
               "right": -2
             },
             "speed": 12
@@ -89,44 +89,41 @@
           {
             "at": {
               "landmark": "road",
-              "along": 1,
+              "along": -9,
               "right": 2
+            },
+            "face": {
+              "landmark": "road",
+              "along": -24,
+              "right": 2
+            },
+            "speed": 12
+          },
+          {
+            "at": {
+              "landmark": "road",
+              "along": -1,
+              "right": -2
             },
             "face": {
               "landmark": "road",
               "along": -14,
-              "right": 2
+              "right": -2
             },
             "speed": 12
           },
           {
             "at": {
               "landmark": "road",
-              "road": "rim",
-              "along": 5,
-              "right": -2
-            },
-            "face": {
-              "landmark": "road",
-              "along": -6,
-              "right": -2
-            },
-            "speed": 11
-          },
-          {
-            "at": {
-              "landmark": "road",
-              "road": "rim",
-              "along": 10,
+              "along": 3,
               "right": 2
             },
             "face": {
               "landmark": "road",
-              "road": "rim",
-              "along": -1,
+              "along": -10,
               "right": 2
             },
-            "speed": 11
+            "speed": 12
           }
         ]
       },
