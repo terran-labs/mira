@@ -1,0 +1,206 @@
+/**
+ * Unified floating toast messaging stack (#540), styled consistently with the floating chat strip:
+ * shared smoked-glass chrome, fade-in/out only (zero slide animations or layout jumps), keyed
+ * in-place replacement (e.g. tapping C updates the active 'camera' toast instead of flooding),
+ * and full desktop/phone safe-area compatibility.
+ */
+
+export interface ToastOptions {
+  /** Stable replacement key (e.g. 'camera', 'headlights', 'vehicle'); updates existing item in place. */
+  key?: string
+  /** Auto-dismiss delay in milliseconds. Defaults to 4000 (or 2600 for keyed action toasts). */
+  durationMs?: number
+  /** High-priority notice styling (tags, hits, warnings). */
+  urgent?: boolean
+  /** Pre-rendered inline DOM nodes (e.g. bot/player marks from markedText). Falls back to plain text. */
+  nodes?: readonly Node[]
+}
+
+interface ToastEntry {
+  id: number
+  key: string | null
+  element: HTMLElement
+  content: HTMLElement
+  text: string
+  urgent: boolean
+  dismissTimer?: ReturnType<typeof setTimeout>
+  removeTimer?: ReturnType<typeof setTimeout>
+  leaving: boolean
+}
+
+const DEFAULT_DURATION_MS = 4500
+const KEYED_DEFAULT_DURATION_MS = 2800
+const LEAVE_FADE_MS = 320
+const MAX_VISIBLE_TOASTS = 3
+
+const CAMERA_MODE_LABELS: readonly string[] = ['Chase', 'Cockpit', 'Orbit', 'Stationary', 'Roam']
+
+/** Human-readable toast text for a camera mode switch (`C` key or settings). */
+export function cameraModeToastText(mode: number): string {
+  const index = Math.round(mode)
+  const label = CAMERA_MODE_LABELS[index] ?? 'Chase'
+  return `Switched camera to ${label}`
+}
+
+/** Human-readable toast text for a headlights toggle. */
+export function headlightsToastText(enabled: boolean): string {
+  return enabled ? 'Headlights on' : 'Headlights off'
+}
+
+/** Human-readable toast text for switching vehicle or loadout configuration. */
+export function vehicleSwitchToastText(vehicleLabel: string, configName?: string): string {
+  const cleanLabel = vehicleLabel.trim()
+  const cleanConfig = configName?.trim()
+  if (cleanConfig && cleanConfig.toLowerCase() !== 'standard' && cleanConfig.toLowerCase() !== 'stock') {
+    return `Switched to ${cleanLabel} · ${cleanConfig}`
+  }
+  return `Switched to ${cleanLabel}`
+}
+
+export class ToastStack {
+  private readonly entries: ToastEntry[] = []
+  private nextId = 1
+  private disposed = false
+
+  constructor(
+    readonly container: HTMLElement,
+    private readonly onLatestText?: (text: string) => void,
+    private readonly maxVisible = MAX_VISIBLE_TOASTS,
+  ) {
+    this.container.classList.add('toast-stack')
+    this.container.hidden = true
+  }
+
+  /** Number of active (non-leaving) toasts currently displayed. */
+  get count(): number {
+    let n = 0
+    for (const entry of this.entries) if (!entry.leaving) n++
+    return n
+  }
+
+  /** Active toast texts in display order (oldest to newest), for tests and diagnostics. */
+  activeTexts(): string[] {
+    return this.entries.filter((e) => !e.leaving).map((e) => e.text)
+  }
+
+  /** Active toast keys currently on screen. */
+  activeKeys(): string[] {
+    return this.entries.filter((e) => !e.leaving && e.key !== null).map((e) => e.key!)
+  }
+
+  /**
+   * Show a toast message. When `options.key` matches an active toast, updates that toast in place
+   * and resets its dismiss timer without reordering or jumping any other items on screen.
+   */
+  show(text: string, options: ToastOptions = {}): number {
+    if (this.disposed) return -1
+    const clean = text.trim()
+    if (!clean) return -1
+
+    const key = options.key ?? null
+    const urgent = Boolean(options.urgent)
+    const durationMs = Math.max(
+      400,
+      options.durationMs ?? (key ? KEYED_DEFAULT_DURATION_MS : DEFAULT_DURATION_MS),
+    )
+
+    if (key !== null) {
+      const existing = this.entries.find((e) => e.key === key && !e.leaving)
+      if (existing) {
+        this.applyContent(existing, clean, options.nodes, urgent)
+        this.armDismiss(existing, durationMs)
+        this.syncContainer()
+        this.onLatestText?.(clean)
+        return existing.id
+      }
+    }
+
+    const item = document.createElement('div')
+    item.className = 'toast-line'
+    if (key) item.dataset.toastKey = key
+    const content = document.createElement('span')
+    content.className = 'toast-content'
+    item.append(content)
+
+    const entry: ToastEntry = {
+      id: this.nextId++,
+      key,
+      element: item,
+      content,
+      text: clean,
+      urgent,
+      leaving: false,
+    }
+    this.applyContent(entry, clean, options.nodes, urgent)
+    this.entries.push(entry)
+    this.container.append(item)
+    this.armDismiss(entry, durationMs)
+
+    // Cap visible stack size by fading out the oldest active entry.
+    while (this.count > this.maxVisible) {
+      const oldest = this.entries.find((e) => !e.leaving)
+      if (!oldest) break
+      this.dismissEntry(oldest)
+    }
+
+    this.syncContainer()
+    this.onLatestText?.(clean)
+    return entry.id
+  }
+
+  /** Dismiss a specific keyed toast immediately if present. */
+  dismissKey(key: string): void {
+    const entry = this.entries.find((e) => e.key === key && !e.leaving)
+    if (entry) this.dismissEntry(entry)
+  }
+
+  /** Remove all toasts immediately. */
+  clear(): void {
+    for (const entry of this.entries) {
+      clearTimeout(entry.dismissTimer)
+      clearTimeout(entry.removeTimer)
+      entry.element.remove()
+    }
+    this.entries.length = 0
+    this.syncContainer()
+    this.onLatestText?.('')
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.clear()
+  }
+
+  private applyContent(entry: ToastEntry, text: string, nodes: readonly Node[] | undefined, urgent: boolean): void {
+    entry.text = text
+    entry.urgent = urgent
+    if (nodes && nodes.length > 0) entry.content.replaceChildren(...nodes)
+    else entry.content.textContent = text
+    entry.element.classList.toggle('is-urgent', urgent)
+  }
+
+  private armDismiss(entry: ToastEntry, durationMs: number): void {
+    clearTimeout(entry.dismissTimer)
+    entry.dismissTimer = setTimeout(() => this.dismissEntry(entry), durationMs)
+  }
+
+  private dismissEntry(entry: ToastEntry): void {
+    if (entry.leaving) return
+    entry.leaving = true
+    clearTimeout(entry.dismissTimer)
+    entry.element.classList.add('is-leaving')
+    entry.removeTimer = setTimeout(() => {
+      const idx = this.entries.indexOf(entry)
+      if (idx >= 0) this.entries.splice(idx, 1)
+      entry.element.remove()
+      this.syncContainer()
+      if (this.entries.length === 0) this.onLatestText?.('')
+    }, LEAVE_FADE_MS)
+  }
+
+  private syncContainer(): void {
+    const hasItems = this.entries.length > 0
+    this.container.hidden = !hasItems
+    this.container.classList.toggle('is-shot-toast', this.entries.some((e) => !e.leaving && e.urgent))
+  }
+}

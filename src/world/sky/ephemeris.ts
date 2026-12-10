@@ -100,7 +100,7 @@ function projectAt(
   const observer = model.paths[index]
   const spin = spinForSolarHour(position, hour)
   const scale = celestialScale.value
-  const out: { id: string | undefined; direction: Vec3; radius: number; orbitalRadius: number; parent: boolean; kind?: CelestialKind; light: Vec3; phase: number; color: number }[] = []
+  const out: { id: string | undefined; direction: Vec3; radius: number; orbitalRadius: number; parent: boolean; kind?: CelestialKind; light: Vec3; phase: number; color: number; spin?: number }[] = []
   const wide = skyNeighbourWorlds.value > 0
   const related = (wide ? model.proximate : undefined)?.[index] ?? model.neighbors?.[index]
   const count = related ? related.length : model.paths.length
@@ -126,7 +126,11 @@ function projectAt(
     const radius = own ? orbitalRadius * scale * (parent ? PARENT_MAGNIFICATION : 1) : Math.min(most, Math.max(least, orbitalRadius * scale * NEIGHBOUR_MAGNIFICATION))
     const light = sunDirection(planetSolarHour(at, spin), latitude, azimuth, undefined, solarDeclination(at))
     const phase = (1 - (direction[0] * light[0] + direction[1] * light[1] + direction[2] * light[2])) * 0.5
-    out.push({ id: model.bodies[i].id, direction, radius, orbitalRadius, parent, kind, light, phase, color: model.bodies[i].color })
+    const bodyId = model.bodies[i].id
+    const bodyBase = bodyId ? bodyId.split('~')[0] : 'moon'
+    const bodyDay = Math.max(30, planetDayLength(bodyBase))
+    const bodySpin = ((time % bodyDay) / bodyDay) * Math.PI * 2 + hash01(bodyBase, 53) * Math.PI * 2
+    out.push({ id: bodyId, direction, radius, orbitalRadius, parent, kind, light, phase, color: model.bodies[i].color, spin: bodySpin })
   }
   // Its Trojan companions: on its own orbit a sixth of a turn ahead and behind, so each stands
   // 60 degrees from the Sun in its sky, lit from the side. They are where the lobby draws them.
@@ -143,7 +147,7 @@ function projectAt(
     const radius = TROJAN_RADIUS[trojan.lead > 0 ? 0 : 1] * scale / celestialScale.def.default
     const light = sunDirection(planetSolarHour(at, spin), latitude, azimuth, undefined, solarDeclination(at))
     const phase = (1 - (direction[0] * light[0] + direction[1] * light[1] + direction[2] * light[2])) * 0.5
-    out.push({ id: `${model.bodies[index].id}:trojan${trojan.lead > 0 ? 'L4' : 'L5'}`, direction, radius, orbitalRadius: Math.asin(Math.min(1, trojan.radius / centerDistance)), parent: false, kind: 'trojan', light, phase, color: 0x9a938b })
+    out.push({ id: `${model.bodies[index].id}:trojan${trojan.lead > 0 ? 'L4' : 'L5'}`, direction, radius, orbitalRadius: Math.asin(Math.min(1, trojan.radius / centerDistance)), parent: false, kind: 'trojan', light, phase, color: 0x9a938b, spin: (time * 0.015) % (Math.PI * 2) })
   }
   // Small moons for a world with none in the lobby (and that is not a moon itself): they circle
   // it in the lobby's own space, so their place and their phase follow the same sun as everything else.
@@ -169,7 +173,7 @@ function projectAt(
       const radius = MOONLET_RADIUS[k % MOONLET_RADIUS.length] * (0.85 + 0.3 * hash01(base, 41 + k)) * scale / celestialScale.def.default
       const light = sunDirection(planetSolarHour(at, spin), latitude, azimuth, undefined, solarDeclination(at))
       const phase = (1 - (direction[0] * light[0] + direction[1] * light[1] + direction[2] * light[2])) * 0.5
-      out.push({ id: `${id}:moonlet${k + 1}`, direction, radius, orbitalRadius: radius / scale, parent: false, kind: 'moonlet', light, phase, color: 0xa9a7a2 })
+      out.push({ id: `${id}:moonlet${k + 1}`, direction, radius, orbitalRadius: radius / scale, parent: false, kind: 'moonlet', light, phase, color: 0xa9a7a2, spin: turn })
     }
   }
   return out
