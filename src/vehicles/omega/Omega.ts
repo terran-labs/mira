@@ -76,6 +76,29 @@ import { SHARED_TRACK_POD_GLB } from '../trackPod'
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
 export const OMEGA_MASS = 118
+/**
+ * The chassis contact envelope follows the floor, rocker rails, belt and roof rails.
+ * Its narrow roof ends at the cab, so the empty space above the hood and cargo bay
+ * cannot hold the body flat against a ledge.
+ */
+function omegaContactShape(extra: number): RAPIER.ColliderDesc {
+  const half = OMEGA.width / 2
+  const front = -OMEGA.length / 2
+  const rear = OMEGA.length / 2 + extra
+  const roof = OMEGA.height + OMEGA.groundY - .06 + .035
+  const points: number[] = []
+  for (const [width, y, first, last] of [
+    [half - .15, -.42, front + .15, rear - .15],
+    [half - .025, -.37, front + .55, rear - .55],
+    [half - .08, .38, front, rear],
+    [half - .115, roof, front + 1.52, rear - .55],
+  ]) {
+    points.push(-width, y, first, width, y, first, -width, y, last, width, y, last)
+  }
+  return RAPIER.ColliderDesc.convexHull(new Float32Array(points)) ??
+    RAPIER.ColliderDesc.cuboid(half - .08, .7, (rear - front) / 2).setTranslation(0, .28, extra / 2)
+}
+
 const REAL_KG = 3930
 /** Hub height in the body's frame at rest on standard tyres: the body's ground line plus a wheel radius. */
 const HUB_Y = OMEGA.groundY + OMEGA.wheelRadius
@@ -285,13 +308,14 @@ export class Omega extends Vehicle {
     this.tyre = build.tyre * omegaTireScale.value
     this.lift = build.lift + omegaSuspensionLift.value
 
-    // One box for the body, from the sills to the roof. The wheels are rays, so the box never rests on the ground.
+    // The contact hull has no mass. Wheel rays and the battery's mass model are separate.
     const extra = build.is6x6 ? OMEGA.stretch : 0
     this.chassis = game.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(OMEGA.width / 2 - 0.08, 0.7, OMEGA.length / 2 + extra / 2)
-        .setTranslation(0, 0.28, extra / 2)
+      omegaContactShape(extra)
         .setDensity(0)
-        .setFriction(0.5)
+        // Let smooth materials keep their lower friction when the chassis rests on them.
+        .setFriction(1)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setRestitution(0.15)
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
