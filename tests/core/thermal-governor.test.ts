@@ -92,3 +92,35 @@ describe('predictive thermal headroom (Android PowerManager.getThermalHeadroom)'
     expect(g.climbWaitMs()).not.toBeNull()
   })
 })
+
+describe('Android Game Mode', () => {
+  it('lets battery mode recover shed quality but holds surplus boosts and automatic level climbs', () => {
+    const g = new QualityGovernor({ level: 2, devicePixelRatio: 2, maxRatio: 1.5 })
+    const base = g.startRung()
+    g.rung = 0
+    expect(g.boosted).toBe(true)
+    g.setGameMode('battery')
+    expect(g.rung).toBe(base)
+    expect(g.climbWaitMs()).toBeNull()
+    g.rung = base + 1
+    expect(g.climbWaitMs()).not.toBeNull()
+    g.rung = base
+    g.setGameMode('standard')
+    expect(g.climbWaitMs()).not.toBeNull()
+  })
+
+  it('honors the player cap and thermal holds when performance mode targets faster frames', () => {
+    const g = at(1, true)
+    const normal = g.targetMs
+    g.setGameMode('performance')
+    expect(g.targetMs).toBeLessThan(normal)
+    g.setFrameCap(1000 / normal)
+    expect(g.targetMs).toBe(normal)
+    g.noteThermal(GOVERNOR.thermalHoldAt)
+    expect(g.climbWaitMs()).toBeNull()
+    expect(g.level).toBe(1)
+    g.setFrameCap(0)
+    g.setAuto(false)
+    expect(g.targetMs).toBe(normal)
+  })
+})

@@ -4,6 +4,8 @@ Mira (`cc.mira.app`) opens https://mira.cc/. Mira Beta (`cc.mira.beta`) opens ht
 
 The hardware-accelerated fullscreen WebView uses the installed Android System WebView for WebGL, WebGPU and audio. It requests the display's fastest mode and exposes thermal readings to the game's governor. Back follows page history and then exits. External web links and popup windows hand off to the system browser via `ACTION_VIEW` (and `MiraNative.openExternal`), HTML file inputs open Android's file picker through `onShowFileChooser`, and screenshots save directly into `Pictures/Mira` via `MediaStore` (`MiraNative.saveImage`).
 
+On Android 12 and newer, a supported performance hint session reports the host UI thread’s measured input, animation, layout and draw time against the window frame deadline. Android schedules Chromium renderer and GPU work separately. Battery Game Mode lets automatic quality recover to its preset and holds further climbs. Performance Game Mode gives the lower presets the same frame-time target as Medium, subject to the player’s frame cap and display rate.
+
 ## Local build
 
 Install Node, JDK 21 and Android SDK platform 37. Set `ANDROID_HOME` to the SDK directory. From the repository root run:

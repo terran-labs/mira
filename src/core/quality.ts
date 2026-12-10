@@ -2,7 +2,7 @@ import { longFrames } from './longFrames'
 /** Local rendering quality. World parameters and physics resolution are never changed here. */
 import { flashPostTier, flashSwitches, gateSunShadows, pinnedValue } from './flashSwitches'
 import { midPassCopyProven } from './midPassCopy'
-import { onThermal, thermalStatus } from './thermal'
+import { androidGameMode, onThermal, thermalStatus, type AndroidGameMode } from './thermal'
 import { deviceClassSync, type DeviceClass } from './device'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
 import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, params, sanitize, terrainLodRadius, terrainLodMaxStep, type ParamValue } from '../../shared/params'
@@ -869,6 +869,7 @@ export class QualityGovernor {
   frameCap = 0
   /** Highest automatic render scale, a pixel ratio (gfx.maxPixelRatio). */
   maxRatio: number
+  private gameMode: AndroidGameMode = 'standard'
   private terrainAuto: boolean
   private taauAuto: boolean
   /** Changes made by the governor itself, for diagnostics and oscillation tests. */
@@ -1023,7 +1024,19 @@ export class QualityGovernor {
     this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
     return this.change('thermal')
   }
-  get targetMs() { return Math.max(1000 / LEVELS[this.level].targetFps, this.paceMs) }
+  get targetMs() {
+    // Performance mode keeps the 60 Hz goal on the low rungs, subject to the display and player cap.
+    const fps = this.auto && this.gameMode === 'performance' ? LEVELS[2].targetFps : LEVELS[this.level].targetFps
+    return Math.max(1000 / fps, this.paceMs)
+  }
+  setGameMode(mode: AndroidGameMode) {
+    if (mode === this.gameMode) return false
+    this.gameMode = mode
+    if (this.auto && mode === 'battery') this.rung = Math.max(this.rung, this.startRung())
+    this.pendingLevel = null
+    this.clearEvidence()
+    return true
+  }
   /** Frame intervals that only inform the display rate, such as idle frames during loading. */
   noteInterval(frameMs: number) {
     if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 1000) return
@@ -1160,6 +1173,8 @@ export class QualityGovernor {
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   private climbTarget() {
+    // Battery mode can restore shed quality, but spends no extra power climbing above the preset.
+    if (this.gameMode === 'battery' && this.rung <= this.startRung()) return null
     if (this.rung > 0) {
       const next = this.ladder[this.rung - 1]
       if (this.thermallyWarm) {
@@ -1411,7 +1426,14 @@ export class QualityController implements QualitySource {
   private disposed = false
   private displayFrame: number | null = null
   private environment: (() => PerformanceEnvironment) | null = null
-  private readonly onVisibility = () => { this.history.resetEvidence(); this.publishPerformance() }
+  private readonly onGameMode = () => {
+    if (this.governor.setGameMode(androidGameMode())) this.apply('governor')
+  }
+  private readonly onVisibility = () => {
+    if (!document.hidden) this.onGameMode()
+    this.history.resetEvidence()
+    this.publishPerformance()
+  }
   private readonly onKey = (event: KeyboardEvent) => {
     if (event.code !== 'F3' || event.repeat) return
     event.preventDefault(); this.toggleDiagnostics()
@@ -1736,10 +1758,12 @@ export class QualityController implements QualitySource {
       // ?frameCap=30 (core/flashSwitches.ts) is a cap like any other to the governor: capped frames are not a slow device.
       frameCap: flashSwitches.frameCap30 ? 30 : frameCapHz(), maxRatio: Number(maxPixelRatio.value),
     })
+    this.governor.setGameMode(androidGameMode())
     reportLoading('device', 0.05)
     this.probeDisplay()
     window.addEventListener('keydown', this.onKey)
     document.addEventListener('visibilitychange', this.onVisibility)
+    window.addEventListener('mira:gamemode', this.onGameMode)
     this.unsubscribe = params.onChange((id, value, source) => {
       if(params.get(id)?.def.scope==='world'){this.history.resetEvidence();this.publishPerformance()}
       if (this.writing) return
@@ -2044,6 +2068,7 @@ export class QualityController implements QualitySource {
     this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
     if(typeof window!=='undefined')window.removeEventListener('keydown',this.onKey)
     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',this.onVisibility)
+    if(typeof window!=='undefined')window.removeEventListener('mira:gamemode',this.onGameMode)
     if(this.displayFrame!==null&&typeof cancelAnimationFrame!=='undefined')cancelAnimationFrame(this.displayFrame)
     this.hud?.remove()
   }
