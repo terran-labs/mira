@@ -43,7 +43,7 @@ import { chassisGap } from './sceneryContact'
 import { shaftContact, type ShaftForce } from './seaShaft'
 import { seaWake, wakeNode } from './seaWake'
 import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
-import { crystalTranslucency, scenerySpringPhysics, waterPlantWake } from '../../../shared/previewParams'
+import { crystalTranslucency, scenerySpringPhysics, waterChimneyContact, waterPlantWake } from '../../../shared/previewParams'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { defineParam } from '../../../shared/params'
 
@@ -707,6 +707,7 @@ export class BenthicReef implements System {
   private built = false
   private builtSea = NaN
   private builtSeaKind = -1
+  private chimneyContact = false
   private activeQuality = -1
   private drawDistance = 260
   private requestedDrawDistance = 260
@@ -867,6 +868,7 @@ export class BenthicReef implements System {
     this.clear()
     this.brushEnabled = scenerySpringPhysics.value > 0
     this.translucent = crystalTranslucency.value > 0
+    this.chimneyContact = waterChimneyContact.value > 0
     this.softReach.clear()
     const data = this.sampler.data
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
@@ -998,13 +1000,15 @@ export class BenthicReef implements System {
       }
     })
 
-    // Solid formations: each of the shape's convex wraps, scaled and turned as the instance is
-    // drawn. An arch gets one wrap per stretch of its curve, so the way through stays open.
+    // Solid formations share the draw transform. Chimney walls use a shell so their
+    // mouths and gaps remain open. Other formations keep their separate convex wraps.
     let scaledBuf = new Float32Array(256)
     for (const c of layout.colliders) {
       const half = c.yaw / 2
       const rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
-      const hulls = this.shapeFor(c.kind).hulls
+      const shape = this.shapeFor(c.kind)
+      const shell = this.chimneyContact ? shape.chimneyContact : undefined
+      const hulls = shell ? [shell.vertices] : shape.hulls
       for (const hull of hulls) {
         const len = hull.length
         if (len > scaledBuf.length) scaledBuf = new Float32Array(len)
@@ -1013,7 +1017,10 @@ export class BenthicReef implements System {
           scaledBuf[k + 1] = hull[k + 1] * c.scale
           scaledBuf[k + 2] = hull[k + 2] * c.girth
         }
-        const desc = RAPIER.ColliderDesc.convexHull(len === scaledBuf.length ? scaledBuf : scaledBuf.subarray(0, len))
+        const vertices = scaledBuf.subarray(0, len)
+        const desc = shell
+          ? RAPIER.ColliderDesc.trimesh(vertices, shell.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+          : RAPIER.ColliderDesc.convexHull(vertices)
         if (!desc) continue
         desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
           .setFriction(0.6)
@@ -1200,6 +1207,7 @@ export class BenthicReef implements System {
     if (!this.rebuilding && (
       !this.built || this.brushEnabled !== (scenerySpringPhysics.value > 0) ||
       this.translucent !== (crystalTranslucency.value > 0) ||
+      this.chimneyContact !== (waterChimneyContact.value > 0) ||
       kind !== this.builtSeaKind ||
       (!Object.is(sea, this.builtSea) && seaSettled())
     )) {
