@@ -10,6 +10,7 @@ async function mount() {
   const main = document.querySelector('main')!
   const close = document.querySelector<HTMLButtonElement>('.card-close')!
   function navigate(href: string) {
+    if (portal) parent.postMessage({ type: 'mira-lab-audio', active: false }, location.origin)
     document.body.inert = true
     const pending = disposeLabDocument(document)
     const go = () => portal ? location.replace(href) : location.assign(href)
@@ -17,8 +18,10 @@ async function mount() {
     else go()
   }
   const finish = () => {
-    if (portal) parent.postMessage({ type: 'mira-lab-close' }, location.origin)
-    else navigate('/')
+    if (portal) {
+      parent.postMessage({ type: 'mira-lab-audio', active: false }, location.origin)
+      parent.postMessage({ type: 'mira-lab-close' }, location.origin)
+    } else navigate('/')
   }
   trackFocusModality(signal)
   mountScrollBoundaryFades(document.body, signal)
@@ -34,6 +37,7 @@ async function mount() {
     section = category === 'FX' ? 'Effects' : category
   }
   if (!section && (query.has('planet') || query.has('volcano') || query.has('style'))) section = 'Planets'
+  if (!section && (query.has('world') || query.has('variation') || query.has('state'))) section = 'Audio'
   section ??= 'In This Build'
   const nav = document.querySelector('nav')!
   for (const name of sections) {
@@ -60,6 +64,12 @@ async function mount() {
     const { mountPlanet } = await import('./planetWorkbench')
     if (signal.aborted) return
     await mountPlanet(panel, query, signal)
+  } else if (section === 'Audio') {
+    const panel = document.querySelector<HTMLElement>('#audio-panel')!
+    panel.hidden = false
+    const { mountAudio } = await import('./audioWorkbench')
+    if (signal.aborted) return
+    await mountAudio(panel, query, signal, portal)
   } else if (section === 'Vehicles') {
     const panel = document.querySelector<HTMLElement>('#showroom')!
     panel.hidden = false

@@ -3785,11 +3785,12 @@ export class Shell implements System {
       if (!entry) origin.searchParams.delete('forge')
       const sun = galaxy?.sunScreen
       const disc = sun && sun.radius > 0 ? sun : { x: innerWidth / 2, y: innerHeight / 2, radius: 8 }
-      const url = await visitCreationVoid(disc, output, origin, signal, () => { if (galaxy) galaxy.enabled = false })
+      const url = await visitCreationVoid(disc, output, origin, signal, () => { if (galaxy) galaxy.enabled = false }, active => this.audio.setLabAudioDuck(active))
       if (url && !signal.aborted) location.assign(url.href)
     } catch {
       if (!signal.aborted) this.say('The Forge could not open. Try the Sun again.')
     } finally {
+      this.audio.setLabAudioDuck(false)
       this.creationOpen = false
       if (!signal.aborted && this.menuVisible) {
         this.overlay.inert = false

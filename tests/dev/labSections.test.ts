@@ -1,12 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { sections } from '../../src/dev/theLab/routes'
 
-const views = vi.hoisted(() => ({ planet: vi.fn(), collection: vi.fn() }))
+const views = vi.hoisted(() => ({ planet: vi.fn(), audio: vi.fn(), collection: vi.fn() }))
 vi.mock('../../src/dev/theLab/lifetime', () => ({ labLifetime: () => new AbortController().signal, disposeLabFrame: vi.fn() }))
 vi.mock('../../src/ui/scrollBoundaryFade', () => ({ mountScrollBoundaryFades: vi.fn() }))
 vi.mock('../../src/ui/cardClose', () => ({ CARD_CLOSE: '', trackFocusModality: vi.fn() }))
 vi.mock('../../src/dev/theLab/showcaseView', () => ({ mountShowcase: vi.fn() }))
 vi.mock('../../src/dev/theLab/planetWorkbench', () => ({ mountPlanet: views.planet }))
+vi.mock('../../src/dev/theLab/audioWorkbench', () => ({ mountAudio: views.audio }))
 vi.mock('../../src/dev/theLab/page', () => ({ mountCollection: views.collection }))
 
 class Element extends EventTarget {
@@ -54,9 +55,14 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
     const current = get('nav').children.filter((link) => link.attributes.has('aria-current'))
     expect(current.map((link) => link.textContent)).toEqual([section])
     const panel =
-      section === 'Vehicles' ? '#showroom' : section === 'Planets' ? '#planet-panel' : section === 'In This Build' ? '#showcase' : '#collection'
+      section === 'Vehicles' ? '#showroom'
+        : section === 'Planets' ? '#planet-panel'
+          : section === 'Audio' ? '#audio-panel'
+            : section === 'In This Build' ? '#showcase'
+              : '#collection'
     expect(get(panel).hidden).toBe(false)
     if (section === 'Planets') expect(views.planet).toHaveBeenCalledOnce()
+    else if (section === 'Audio') expect(views.audio).toHaveBeenCalledOnce()
     else if (section === 'Vehicles') expect(get(panel).children[0].src).toContain('/vehicle-lab.html?')
     else if (section !== 'In This Build') expect(views.collection).toHaveBeenCalledWith(section === 'Effects' ? 'FX' : section, expect.any(AbortSignal))
     expect(get('nav').children.map((link) => new URL(link.href, url).searchParams.get('section'))).toEqual(

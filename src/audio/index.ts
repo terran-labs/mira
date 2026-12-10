@@ -11,7 +11,9 @@ import { touchdownFall } from '../world/water/spraySim'
 import * as THREE from 'three/webgpu'
 import type { System } from '../core/Game'
 import { params, worldGravity, worldSeed } from '../../shared/params'
+import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
+import { BiomeAmbience } from './BiomeAmbience'
 import { synthCue, type Cue, type CueOptions } from './Cues'
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
@@ -48,7 +50,8 @@ import type { SurfaceKind } from '../world/terrain/surface'
 import { synthHoverJump } from './VehicleCues'
 import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
-import { Score, scoreConvoy, scoreReportLine, scoreSeed, scoreTerrain, type MatchMood } from './score/Score'
+import { Score, biomeSoundscapes, lobbyStyle, scoreConvoy, scoreReportLine, scoreSeed, scoreTerrain, type MatchMood } from './score/Score'
+import { readSavedVariations, setSavedVariationIndex } from './score/soundscapes'
 import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
@@ -154,6 +157,7 @@ export class GameAudio implements System {
   private worldBus?: GainNode
   private remoteBus?: GainNode
   private ambience?: UnderwaterAmbience
+  private biomeAmbience?: BiomeAmbience
   private world?: WorldAudio
   private weatherWind?: WeatherWind
   /** The landmark's chord (landmarkVoice.ts). */
@@ -211,8 +215,9 @@ export class GameAudio implements System {
   private worldExtras?: { waterfall: number; archDraft: number }
   private heardScratch?: {
     playing: boolean; speed: number; throttle: number; airborne: boolean; clearance: number; altitude: number
-    submerged: number; lava: number; convoy: ConvoyVoice[]; relief: number[] | undefined; wind: number; air?: number
+    submerged: number; lava: number; convoy: ConvoyVoice[]; relief: number[] | undefined; wind: number; air?: number; biome?: RecipeId
   }
+  private labDucked = false
   private nearestScratch?: Vehicle[]
   private nearestSeen?: Set<Vehicle>
 
@@ -224,7 +229,10 @@ export class GameAudio implements System {
     // is refused and the touch lifting is accepted, so each gesture must try again, not only the first.
     this.stopGestures = onGesture(this.onGesture)
     this.declareSession()
+    const savedLobby = readSavedVariations().lobby
+    if (savedLobby !== undefined) params.set(lobbyStyle.def.id, savedLobby)
     this.unsubscribe = params.onChange((id) => {
+      if (id === lobbyStyle.def.id) setSavedVariationIndex('lobby', lobbyStyle.value)
       if (id.startsWith('audio.')) { this.syncMix(); this.declareSession() }
       if (id === worldSeed.def.id || id === scoreSeed.def.id) this.score?.setSeed(scoreSeed.value || worldSeed.value)
     })
@@ -440,6 +448,7 @@ export class GameAudio implements System {
     await breathe(); if (this.disposed || this.pending !== context) return
     this.engine = new Engine(context, this.worldOut)
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
+    this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
     this.weatherWind = new WeatherWind(context, this.worldOut)
     this.landmark = new LandmarkVoice(context, this.worldOut)
     this.unlockCost.voices = lap()
@@ -457,7 +466,7 @@ export class GameAudio implements System {
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
-    this.remote.clear();this.events.clear();this.world?.dispose();this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
     for(const bus of [this.master,this.worldOut,this.music,this.effects,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
@@ -644,6 +653,13 @@ export class GameAudio implements System {
   }
   /** Whether the last mix was set for play or for the lobby. */
   private mixedFor = false
+  /** Duck parent lobby music while the Audio Solar Lab is auditioning inside The Forge. */
+  setLabAudioDuck(ducked: boolean): void {
+    if (this.labDucked === ducked) return
+    this.labDucked = ducked
+    this.syncMix()
+    this.score?.synth.setLevel(ducked ? 0 : 1, ducked ? 0.2 : 0.5)
+  }
   private syncMix(): void {
     if (!this.context) return
     const now = this.context.currentTime
@@ -653,7 +669,7 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     holdGain(this.music!.gain, now)
-    this.music!.gain.setTargetAtTime(musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
+    this.music!.gain.setTargetAtTime((musicMuted.value || this.labDucked) ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
     this.mixedFor = this.enabled
     this.syncHush(); this.syncScore()
     this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)
@@ -936,7 +952,7 @@ export class GameAudio implements System {
   }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
-  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size}}
+  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size}}
   private localVel?: { x: number; y: number; z: number }
   private remoteVel?: { x: number; y: number; z: number }
   private eventsTicked = false
@@ -1280,12 +1296,16 @@ export class GameAudio implements System {
     }
     if(this.senseFrame++%10===0)this.sense(now,localAlive?this.localVel:undefined)
     const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density)
+    const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
+    const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
+    this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)
     // `convoy` and `relief` are optional inputs the score reads only when its toggles are on.
     const heard=this.heardScratch??(this.heardScratch={playing:false,speed:0,throttle:0,airborne:false,clearance:0,altitude:0,submerged:0,lava:0,convoy:this.convoy,relief:undefined,wind:0})
     heard.playing=this.enabled;heard.speed=m.speed;heard.throttle=m.throttle;heard.airborne=m.airborne
     heard.clearance=m.clearance??0;heard.altitude=m.altitude??0;heard.submerged=submerged
     heard.lava=this.lavaNear;heard.convoy=this.convoy;heard.relief=this.relief;heard.wind=submerged>0?0:wind
     heard.air=transmission
+    heard.biome=biome
     this.score?.update(heard,now)
     const submergeDepth = this.score?.mood.depth ?? 0
     if (!(Math.abs(submergeDepth - this.lastSubmergeDepth) <= 1e-4)) {

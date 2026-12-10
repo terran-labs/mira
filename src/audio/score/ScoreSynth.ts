@@ -21,6 +21,7 @@
  * that drift against each other, a theremin, a male choir, tape echo and a very long hall.
  */
 import { midiHz, seeded, unit, type Levels, type Step } from './Composer'
+import type { SoundscapeProfile } from './soundscapes'
 import { IdlePlug, TimedPlug } from '../Engine'
 import { kRate } from '../kRate'
 import { AirLevel } from '../airLevel'
@@ -87,7 +88,20 @@ export const DESCENT_OPEN_HZ = 20000, DESCENT_CLOSED_HZ = 160, DESCENT_Q = [0.7,
 export const LAYERS = ['pad', 'drone', 'choir', 'organ', 'sequencer', 'pluck', 'strings', 'bass', 'drums', 'theremin', 'brass', 'bells', 'shimmer', 'air', 'tags', 'weather'] as const
 export type Layer = (typeof LAYERS)[number]
 /** Where the composition is in its arc, as the synthesiser needs it. Both 0..1. */
-export interface Arc { tension: number; release: number; /** 0..1, how far forward the theremin may come (arc.ts). Left out, as before. */ lead?: number; /** The lobby's mix (Score.ts lobby* parameters); left out in play. */ lobby?: LobbyMix }
+export interface Arc {
+  tension: number
+  release: number
+  /** 0..1, how far forward the theremin may come (arc.ts). Left out, as before. */
+  lead?: number
+  /** The lobby's mix (Score.ts lobby* parameters); left out in play. */
+  lobby?: LobbyMix
+  /** Active soundscape profile shaping pads, choir, drone, halo, shimmer, and hall. */
+  profile?: SoundscapeProfile | null
+  /** Optional 0..1 warmth override from the Audio Lab (0.5 = profile default, 1 = warmest). */
+  warmth?: number
+  /** Optional 0..1 shimmer override from the Audio Lab. */
+  shimmer?: number
+}
 /** The lobby's mix: glass tones, shimmer, hall send and pads, and how much of the old plucked string, bell and beeps. */
 export interface LobbyMix { glass: number; shimmer: number; hall: number; pad: number; pluck: number }
 
@@ -302,12 +316,13 @@ export class ScoreSynth {
       this.padOscs.push(group)
     }
     // A very slow sweep keeps a held chord from sounding frozen.
-    const sweep = osc('sine', 0.05); sweep.connect(gain(260, this.padFilter.frequency)); kRate(this.padFilter.frequency)
+    const sweep = osc('sine', 0.05); sweep.connect(gain(260, this.padFilter.frequency)); kRate(this.padFilter.frequency, this.padFilter.Q)
 
     this.droneGain = gain(0, this.pump)
     // Two subs a few cents apart beat against each other, a slow throb under everything.
     const sub = osc('sine', 55), beat = osc('sine', 55), fifth = osc('triangle', 110)
     beat.detune.value = 9
+    kRate(beat.detune)
     sub.connect(gain(0.2, this.droneGain)); beat.connect(gain(0.2, this.droneGain)); fifth.connect(gain(0.1, this.droneGain)); this.drone.push(sub, beat, fifth)
 
     // Choir: saws through three formants, with vibrato, in a men's register.
@@ -564,12 +579,14 @@ export class ScoreSynth {
     this.out.gain.setTargetAtTime(level, now, seconds / 3)
   }
 
-  private readonly lvlTargets = new Float64Array(36).fill(NaN)
+  private readonly lvlTargets = new Float64Array(42).fill(NaN)
   private riseBusTau = NaN
   private choirMen?: AudioParam
   private choirWomen?: AudioParam
   private choirOpen?: AudioParam
   private hallDecay?: AudioParam
+  private hallDamping?: AudioParam
+  private activeProfile: SoundscapeProfile | null | undefined
 
   private glide(slot: number, param: AudioParam, value: number, now: number, tau = 0.5, eps = 1e-4): void {
     const prev = this.lvlTargets[slot]
@@ -589,9 +606,17 @@ export class ScoreSynth {
     this.brightness = bright; this.drums = level.drums
     this.glide(0, this.swell.gain, 0.72 + 0.1 * arc.tension + 0.33 * arc.release, now, 0.3)
     const lobby = this.lobby = arc.lobby
-    this.glide(1, this.padBus.gain, level.pad * 0.9 * trim.pad * (lobby?.pad ?? 1), now)
-    this.glide(2, this.padFilter.frequency, 320 + bright * Math.sqrt(bright) * 4200, now, 0.5, 0.5)
-    this.glide(3, this.droneGain.gain, level.drone * 0.4 * trim.drone * (lobby?.pad ?? 1), now)
+    const p = this.activeProfile = arc.profile
+    const trims = p?.layerTrims
+    const pTrim = (layer: Layer) => trim[layer] * (trims?.[layer] ?? 1)
+    const warmth = arc.warmth !== undefined ? unit(arc.warmth) : 0.5
+    const warmthCutoff = 1.4 - warmth * 0.65
+    const warmthQ = Math.max(0.55, 1.35 - warmth * 0.7)
+    this.glide(1, this.padBus.gain, level.pad * 0.9 * pTrim('pad') * (lobby?.pad ?? 1), now)
+    this.glide(2, this.padFilter.frequency, 320 + bright * Math.sqrt(bright) * 4200 * (p?.padCutoffScale ?? 1) * warmthCutoff, now, 0.5, 0.5)
+    this.glide(33, this.padFilter.Q, Math.max(0.5, (p?.padQ ?? 2.2) * warmthQ), now, 0.5, 0.01)
+    this.glide(3, this.droneGain.gain, level.drone * 0.4 * pTrim('drone') * (lobby?.pad ?? 1) * (p?.droneMix ?? 1), now)
+    this.glide(34, this.drone[1].detune, p?.droneDetune ?? 9, now, 0.6, 0.05)
     // The low choir is always near; the release brings it and the high choir fully forward.
     // The men are always near; the women are held back for a release or for high open air, so
     // their entry means something. The mouths open as the music climbs. The oscillator choirs
@@ -609,7 +634,10 @@ export class ScoreSynth {
     this.glide(5, this.brassPan.pan, side1, now, 0.3)
     this.glide(6, this.organPan.pan, side2, now, 0.3)
     this.glide(7, this.bellPan.pan, side2, now, 0.3)
-    const men = unit(Math.max(level.choir, arc.release * 0.9, 0.2)) * trim.choir, women = unit(Math.max(arc.release, (level.choir - 0.5) * 2)) * trim.choir * carried1
+    const choirFloor = p ? p.choirFloor : (lobby ? 0 : 0.2)
+    const lobbyChoirCap = lobby && p && p.choirFloor === 0 ? 0 : 1
+    const men = unit(Math.max(level.choir * lobbyChoirCap, arc.release * 0.9 * lobbyChoirCap, choirFloor)) * pTrim('choir')
+    const women = unit(Math.max(arc.release, (level.choir - 0.5) * 2)) * pTrim('choir') * carried1 * lobbyChoirCap
     const choirTarget = this.choir ? 0 : men * 0.5
     const highChoirTarget = this.choir ? 0 : women * 0.45
     this.choirPlug.step(choirTarget, now)
@@ -624,16 +652,20 @@ export class ScoreSynth {
       if (pWomen) this.glide(11, pWomen, women, now, 0.6)
       if (pOpen) this.glide(12, pOpen, unit(0.15 + 0.6 * arc.tension + 0.25 * level.choir), now, 1)
     }
-    this.glide(13, this.shimmerOut.gain, (lobby ? lobby.shimmer : unit(0.15 + 0.5 * arc.tension + 0.35 * level.choir + 0.3 * arc.release) * 0.7) * trim.shimmer, now, 1.5)
-    this.glide(14, this.stringBus.gain, 0.55 * trim.strings * carried0, now)
-    this.glide(15, this.tagBus.gain, 0.5 * trim.tags, now)
-    this.glide(16, this.weatherBus.gain, 0.5 * trim.weather, now)
+    const worldShimmer = arc.shimmer !== undefined
+      ? unit(arc.shimmer) * (0.45 + 0.35 * arc.tension + 0.35 * level.choir + 0.3 * arc.release)
+      : unit(0.15 + 0.5 * arc.tension + 0.35 * level.choir + 0.3 * arc.release) * 0.7 * (p ? p.shimmerGain / 0.35 : 1)
+    this.glide(13, this.shimmerOut.gain, (lobby ? lobby.shimmer : worldShimmer) * pTrim('shimmer'), now, 1.5)
+    this.glide(14, this.stringBus.gain, 0.55 * pTrim('strings') * carried0, now)
+    this.glide(15, this.tagBus.gain, 0.5 * pTrim('tags'), now)
+    this.glide(16, this.weatherBus.gain, 0.5 * pTrim('weather'), now)
     this.climb(arc, now)
-    const organTarget = unit(Math.max(arc.release, level.choir * 0.5)) * 0.5 * trim.organ * carried2
-    const haloBase = unit(arc.tension * 0.7 + level.choir * 0.4) * 0.12 * trim.pad
-    const haloTarget = lobby ? Math.max(haloBase, 0.055 * lobby.pad * trim.pad) : haloBase
-    const arpTarget = level.arp * 0.6 * trim.sequencer
-    const bassTarget = level.bass * 0.5 * trim.bass
+    const organTarget = unit(Math.max(arc.release, level.choir * 0.5)) * 0.5 * pTrim('organ') * carried2
+    const haloBase = unit(arc.tension * 0.7 + level.choir * 0.4) * 0.12 * pTrim('pad')
+    const haloFloor = p ? p.haloFloor : (lobby ? 0 : 0)
+    const haloTarget = lobby ? (haloFloor > 0 ? Math.max(haloBase, haloFloor * lobby.pad * trim.pad) : 0) : haloBase
+    const arpTarget = level.arp * 0.6 * pTrim('sequencer')
+    const bassTarget = level.bass * 0.5 * pTrim('bass')
     this.organPlug.step(organTarget, now)
     this.haloPlug.step(haloTarget, now)
     this.arpPlug.step(arpTarget, now)
@@ -645,26 +677,30 @@ export class ScoreSynth {
     this.glide(21, this.bassDrive.gain, 0.5 + level.drive * 3.5, now)
     this.glide(22, this.bassTrim.gain, 1.5 - level.drive * 0.75, now)
     // The climb's drum roll and the release's heartbeat sound however calm the play is.
-    this.glide(23, this.drumBus.gain, Math.max(level.drums, arc.tension > 0.5 ? 0.6 : 0, arc.release * 0.7) * 0.8 * trim.drums, now)
+    this.glide(23, this.drumBus.gain, Math.max(level.drums, arc.tension > 0.5 ? 0.6 : 0, arc.release * 0.7) * 0.8 * pTrim('drums'), now)
     // The lead's bus. `arc.lead` (time of day, the lobby) scales it; when it may sing at all it
     // keeps a floor, so a night theme over a moving mix is distant rather than lost.
-    const leadTarget = Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2 * trim.theremin * unit(arc.lead ?? 1)
-    const airTarget = level.air * 0.1 * trim.air * scoreAirShare(this.air, this.wind)
+    const leadTarget = Math.max(level.lead * 0.6, arc.lead === undefined ? 0 : 0.6, arc.release) * 0.2 * pTrim('theremin') * unit(arc.lead ?? 1)
+    const airTarget = level.air * 0.1 * pTrim('air') * (p ? p.airGain : 1) * scoreAirShare(this.air, this.wind)
     this.leadPlug.step(leadTarget, now)
     this.airPlug.step(airTarget, now)
     this.glide(24, this.leadBus.gain, leadTarget, now, 1)
     this.airLevel.update(this.airBus.gain, airTarget, now, this.air < 1 ? .15 : 2, this.air === 0)
-    this.glide(26, this.pluckBus.gain, 0.5 * trim.pluck * (lobby ? lobby.pluck : 1), now)
-    this.glide(27, this.glassBus.gain, 0.5 * trim.pluck * (lobby?.glass ?? 1), now, 1)
-    this.glide(28, this.brassBus.gain, 0.45 * trim.brass * carried1, now)
-    this.glide(29, this.bellBus.gain, 0.6 * trim.bells * carried2, now)
+    this.glide(26, this.pluckBus.gain, 0.5 * pTrim('pluck') * (lobby ? lobby.pluck : 1), now)
+    this.glide(27, this.glassBus.gain, 0.5 * trim.pluck * (lobby ? lobby.glass : (p ? p.glassGain : 1)), now, 1)
+    this.glide(28, this.brassBus.gain, 0.45 * pTrim('brass') * carried1, now)
+    this.glide(29, this.bellBus.gain, 0.6 * pTrim('bells') * (p && !lobby ? p.bellGain / 0.5 : 1) * carried2, now)
     // Under water the hall grows, as if the sound had nowhere to go.
     const dUnit = unit(depth)
-    this.glide(30, this.reverbSend.gain, reverb * (0.8 + 0.5 * dUnit) * (lobby?.hall ?? 1), now)
+    const worldHallMul = p && !lobby ? p.hallSend : 1
+    this.glide(30, this.reverbSend.gain, reverb * (0.8 + 0.5 * dUnit) * (lobby ? lobby.hall : worldHallMul), now)
     // The algorithmic hall can do what a recorded impulse cannot: its tail lengthens at a release and under water.
     if (this.hall) {
       const pDecay = this.hallDecay ??= this.hall.parameters.get('decay')
-      if (pDecay) this.glide(31, pDecay, (this.lite ? 4 : 5.5) * (1 + 0.6 * arc.release + 0.5 * dUnit + (lobby ? 0.35 : 0)), now, 0.5, 1e-3)
+      const pDamp = this.hallDamping ??= this.hall.parameters.get('damping')
+      const decayScale = p ? p.hallDecayScale : (lobby ? 1.35 : 1)
+      if (pDecay) this.glide(31, pDecay, (this.lite ? 4 : 5.5) * (decayScale + 0.6 * arc.release + 0.5 * dUnit), now, 0.5, 1e-3)
+      if (pDamp) this.glide(35, pDamp, p ? p.hallDamping : 0.45, now, 0.5, 1e-3)
     }
     if (this.braamUntil >= 0 && now > this.braamUntil) { this.braamVca.disconnect(); this.braamUntil = -1 }
     this.drumPlug.step(now); this.drumVerbPlug.step(now)
@@ -717,7 +753,8 @@ export class ScoreSynth {
       this.leadVca.gain.setTargetAtTime(step.lead.velocity, t, 0.16)
       this.leadVca.gain.setTargetAtTime(0, t + hold * 0.9, 0.3)
     }
-    // In the lobby the plucked string, the bell and the beeps only sound as far as lobbyPluck asks (0 by default).
+    // In the lobby the plucked string, the bell and the beeps only sound when lobbyPluck or a harp profile asks.
+    const p = this.activeProfile
     const old = this.lobby ? this.lobby.pluck : 1
     if (step.pluck && old > 0) this.pluck?.port.postMessage({ t, hz: midiHz(step.pluck.midi), velocity: step.pluck.velocity, sustain: 1.5 + duration * step.pluck.steps })
     if (step.glass) this.glass(midiHz(step.glass.midi), t, step.glass.velocity, duration * step.glass.steps)
@@ -733,14 +770,15 @@ export class ScoreSynth {
       this.brassVca.gain.setTargetAtTime(0.5 * v, t, 0.07); this.brassVca.gain.setTargetAtTime(0, t + hold * 0.92, 0.2)
       this.brassWaver.gain.setValueAtTime(0, t); this.brassWaver.gain.linearRampToValueAtTime(13, t + 1)
     }
-    if (step.bell && old > 0) {
+    const bellAllowed = this.lobby ? (p ? Math.max(old, p.bellGain) : old) : 1
+    if (step.bell && bellAllowed > 0) {
       const hz = midiHz(step.bell.midi)
-      const bellGain = 0.45 * step.bell.velocity
+      const bellGain = 0.45 * step.bell.velocity * (this.lobby && p ? p.bellGain : 1)
       this.bellPlug.wake(t + 28)
       for (let i = 0; i < this.bellPartials.length; i++) {
-        const p = this.bellPartials[i]
-        p.osc.frequency.setValueAtTime(hz * p.ratio, t)
-        p.vca.gain.setTargetAtTime(p.level * bellGain, t, 0.002); p.vca.gain.setTargetAtTime(0, t + 0.01, p.ring * 0.45)
+        const part = this.bellPartials[i]
+        part.osc.frequency.setValueAtTime(hz * part.ratio, t)
+        part.vca.gain.setTargetAtTime(part.level * bellGain, t, 0.002); part.vca.gain.setTargetAtTime(0, t + 0.01, part.ring * 0.45)
       }
     }
     if (step.tag) {

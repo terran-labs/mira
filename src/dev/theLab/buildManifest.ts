@@ -173,6 +173,12 @@ export const buildManifest: readonly BuildFeature[] = [
     lookFor: ['Open Settings, then Performance: the slider’s number matches the sharpness you see.', 'Moving the slider changes sharpness at once, and it stays where you leave it.'],
     actions: [world('alpine', 412, 'buggy', DAY, 'Playtest, then Settings, Performance')],
   },
+  {
+    id: 'audio-soundscapes', title: 'Solar Audio Lab & Biome Soundscapes', issues: [505], status: 'Needs Sign-Off', category: 'Audio', print: 'orb',
+    working: 'The lobby music defaults to warm Lydian Solar Drift without chanting choir or eerie halo, and every biome now carries four creative variations testable live in the Solar Lab.',
+    lookFor: ['Switch between the four Lobby variations and confirm Solar Drift removes the eerie beta hum.', 'Test all ten world biomes across Flight, Laser Battle, Submerged, Lava, and Landmark states.'],
+    actions: [study('Audio', { world: 'lobby', variation: '0' }, 'Open Audio Lab')],
+  },
 ]
 
 /** A new private room accepts the card's world settings, even if the public planet is occupied. */
