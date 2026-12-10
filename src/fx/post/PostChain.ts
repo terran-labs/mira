@@ -140,6 +140,27 @@ fn vignetteMulF16(p: vec2<f32>, aspect: f32, vignette: f32) -> f32 {
 }
 `)
 
+// RCAS contrast-adaptive sharpen in hardware f16. Channels with mx >= 2.0 have clamp(2 - mx, 0, 1) == 0
+// so sharpening is a no-op there; bounding active channels to [0, 2] guarantees zero f16 HDR overflow.
+const rcasCombineF16 = wgslFn(`
+fn rcasCombineF16(cIn: vec3<f32>, nIn: vec3<f32>, sIn: vec3<f32>, wIn: vec3<f32>, eIn: vec3<f32>, sharpenIn: f32) -> vec3<f32> {
+  let mn32 = min(cIn, min(min(nIn, sIn), min(wIn, eIn)));
+  let mx32 = max(cIn, max(max(nIn, sIn), max(wIn, eIn)));
+  if (dot(mx32 - mn32, vec3<f32>(1.0)) <= 0.003 || all(mx32 >= vec3<f32>(2.0))) { return cIn; }
+  let c = vec3<f16>(min(cIn, vec3<f32>(2.0)));
+  let n = vec3<f16>(min(nIn, vec3<f32>(2.0)));
+  let s = vec3<f16>(min(sIn, vec3<f32>(2.0)));
+  let w = vec3<f16>(min(wIn, vec3<f32>(2.0)));
+  let e = vec3<f16>(min(eIn, vec3<f32>(2.0)));
+  let mn = vec3<f16>(min(mn32, vec3<f32>(2.0)));
+  let mx = vec3<f16>(min(mx32, vec3<f32>(2.0)));
+  let amp = sqrt(clamp(min(mn, vec3<f16>(2.0h) - mx) / max(mx, vec3<f16>(1e-4h)), vec3<f16>(0.0h), vec3<f16>(1.0h)));
+  let k = amp * (f16(sharpenIn) * -0.22h);
+  let sharp = vec3<f32>(max((c + (n + s + w + e) * k) / (vec3<f16>(1.0h) + k * 4.0h), vec3<f16>(0.0h)));
+  return select(cIn, sharp, mx32 < vec3<f32>(2.0));
+}
+`)
+
 /**
  * The waterline film's blur: (offset as a share of water.meniscusBlur, weight) for the centre tap
  * and each mirrored pair, a 5 tap Gaussian whose weights sum to 1.
@@ -1844,16 +1865,19 @@ export class PostChain {
       ensureRay: () => void
     }
     const hdrStages: Array<(inHdr: N, ctx: HdrPixelCtx) => N> = []
+    // Share one vertex-hoisted 4-neighbor UV varying when FXAA-lite or RCAS runs at full resolution.
+    const vNbrUv: N = (aaMode === 2 || sharpenOn)
+      ? vec4(uv().x.sub(u.invScreenSize.x), uv().x.add(u.invScreenSize.x), uv().y.sub(u.invScreenSize.y), uv().y.add(u.invScreenSize.y)).toVarying('vPostNbrUv')
+      : null
     if (aaMode === 2) {
       // Single-pass FXAA-lite edge smoothing (MSAA off, zero extra render target).
       const edgeAA = Fn(([cM]: [N]) => {
         const out = vec3(cM).toVar()
         const p = uv().toVar()
-        const texel = u.invScreenSize.toVar()
-        const cN = color.sample(p.add(vec2(0, texel.y.negate()))).level(float(0)).rgb.toVar()
-        const cS = color.sample(p.add(vec2(0, texel.y))).level(float(0)).rgb.toVar()
-        const cW = color.sample(p.add(vec2(texel.x.negate(), 0))).level(float(0)).rgb.toVar()
-        const cE = color.sample(p.add(vec2(texel.x, 0))).level(float(0)).rgb.toVar()
+        const cN = color.sample(vec2(p.x, vNbrUv.z)).level(float(0)).rgb.toVar()
+        const cS = color.sample(vec2(p.x, vNbrUv.w)).level(float(0)).rgb.toVar()
+        const cW = color.sample(vec2(vNbrUv.x, p.y)).level(float(0)).rgb.toVar()
+        const cE = color.sample(vec2(vNbrUv.y, p.y)).level(float(0)).rgb.toVar()
         const luma = (v: N) => dot(v, vec3(0.299, 0.587, 0.114))
         const lM = luma(cM).toVar(), lN = luma(cN).toVar(), lS = luma(cS).toVar(), lW = luma(cW).toVar(), lE = luma(cE).toVar()
         const lMin = min(lM, min(min(lN, lS), min(lW, lE)))
@@ -1879,24 +1903,28 @@ export class PostChain {
     if (sharpenOn) {
       // Inline 5-tap Contrast-Adaptive Sharpening (RCAS, zero extra render pass).
       // Guard on live u.sharpen so setting sharpening to 0 skips all 4 full-res neighbor taps.
-      const rcas = Fn(([c]: [N]) => {
+      const rcas = Fn(([c]: [N], b: N) => {
         const out = vec3(c).toVar()
         If(u.sharpen.greaterThan(0.001), () => {
           const p = uv().toVar()
-          const texel = u.invScreenSize.toVar()
-          const n = color.sample(p.add(vec2(0, texel.y.negate()))).level(float(0)).rgb.toVar()
-          const s = color.sample(p.add(vec2(0, texel.y))).level(float(0)).rgb.toVar()
-          const w = color.sample(p.add(vec2(texel.x.negate(), 0))).level(float(0)).rgb.toVar()
-          const e = color.sample(p.add(vec2(texel.x, 0))).level(float(0)).rgb.toVar()
-          const mn = min(c, min(min(n, s), min(w, e))).toVar()
-          const mx = max(c, max(max(n, s), max(w, e))).toVar()
-          // Flat sky/water/road neighborhoods have zero contrast to sharpen: skip vec3 div + sqrt + div.
-          If(dot(mx.sub(mn) as N, vec3(1)).greaterThan(0.003), () => {
-            // Adaptive weight suppresses ringing on high-contrast specular edges.
-            const amp = clamp(min(mn, vec3(2).sub(mx)).div(max(mx, vec3(1e-4))), vec3(0), vec3(1)).sqrt()
-            const k = amp.mul(u.sharpen.mul(-0.22)).toVar()
-            out.assign(max(c.add(n.add(s).add(w).add(e).mul(k)).div(vec3(1).add(k.mul(4))), vec3(0)))
-          })
+          const n = color.sample(vec2(p.x, vNbrUv.z)).level(float(0)).rgb.toVar()
+          const s = color.sample(vec2(p.x, vNbrUv.w)).level(float(0)).rgb.toVar()
+          const w = color.sample(vec2(vNbrUv.x, p.y)).level(float(0)).rgb.toVar()
+          const e = color.sample(vec2(vNbrUv.y, p.y)).level(float(0)).rgb.toVar()
+          if (useShaderF16(b)) {
+            enableF16(b)
+            out.assign(rcasCombineF16({ cIn: c, nIn: n, sIn: s, wIn: w, eIn: e, sharpenIn: u.sharpen }))
+          } else {
+            const mn = min(c, min(min(n, s), min(w, e))).toVar()
+            const mx = max(c, max(max(n, s), max(w, e))).toVar()
+            // Flat sky/water/road neighborhoods have zero contrast to sharpen: skip vec3 div + sqrt + div.
+            If(dot(mx.sub(mn) as N, vec3(1)).greaterThan(0.003), () => {
+              // Adaptive weight suppresses ringing on high-contrast specular edges.
+              const amp = clamp(min(mn, vec3(2).sub(mx)).div(max(mx, vec3(1e-4))), vec3(0), vec3(1)).sqrt()
+              const k = amp.mul(u.sharpen.mul(-0.22)).toVar()
+              out.assign(max(c.add(n.add(s).add(w).add(e).mul(k)).div(vec3(1).add(k.mul(4))), vec3(0)))
+            })
+          }
         })
         return out
       })
