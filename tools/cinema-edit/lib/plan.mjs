@@ -150,7 +150,8 @@ export function planCut(cut, analysis, clipDurations, { musicIn = 0 } = {}) {
     let end
     if (shotsLeft === 1 || left <= avail && left - want < cut.minShot) end = left <= avail ? fill : null
     if (end == null) {
-      let pool = downbeats.filter(d => d >= lo && d <= hiT)
+      // Downbeats when the shot wants a bar or more; any beat for shorter shots (teasers, fast builds).
+      let pool = want >= barLen * 0.9 ? downbeats.filter(d => d >= lo && d <= hiT) : []
       if (!pool.length) pool = beats.filter(d => d >= lo && d <= hiT)
       end = pool.length ? nearest(pool, target) : q(Math.min(hiT, fill))
       if (!pool.length) warnings.push(`${shot.id}: no beat within its footage; cut off the beat at ${end.toFixed(2)} s`)

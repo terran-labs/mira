@@ -61,7 +61,7 @@ export async function joinSegments(plan, files, file) {
   const inputs = files.flatMap(f => ['-i', f])
   const parts = []
   const fps = plan.format.fps
-  plan.segments.forEach((_, k) => parts.push(`[${k}:v]settb=AVTB,setpts=PTS-STARTPTS,fps=${fps}[v${k}];[${k}:a]asetpts=PTS-STARTPTS[a${k}]`))
+  plan.segments.forEach((_, k) => parts.push(`[${k}:v]setpts=PTS-STARTPTS,fps=${fps},settb=AVTB[v${k}];[${k}:a]asetpts=PTS-STARTPTS[a${k}]`))
   let v = 'v0', a = 'a0'
   for (let k = 1; k < plan.segments.length; k++) {
     const s = plan.segments[k]

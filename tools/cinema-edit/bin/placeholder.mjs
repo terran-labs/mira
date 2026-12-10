@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A sample week to develop and prove the edit against, until the capture tool writes real clips.
 //
-//   node tools/cinema-edit/bin/placeholder.mjs [2026-W50] [--from <dir with clip-*.mp4>] [--synthetic]
+//   node tools/cinema-edit/bin/placeholder.mjs [2026-W50] [--from <dir with clip-*.mp4>] [--exclude <text>] [--synthetic]
 //
 // Converts showcase clips (tools/showcase.mjs writes captures/<version>/clip-*.mp4) into what the capture
 // tool will write: ProRes 422 HQ, 3840x2160 at 60 fps, BT.709 limited range, plus one native 2160x3840
@@ -27,7 +27,9 @@ for (const root of roots) {
   const dirs = readdirSync(root).filter(d => !d.startsWith('.')).map(d => join(root, d)).concat([root])
   for (const d of dirs) if (existsSync(d)) for (const f of readdirSync(d)) if (/^clip-.*\.mp4$/.test(f)) found.push(join(d, f))
 }
-const unique = [...new Map(found.map(f => [`${basename(join(f, '..'))}-${basename(f)}`, f])).entries()]
+// --exclude <text> (repeatable) drops source clips whose path contains it, e.g. a capture from before a rebrand.
+const excludes = argv.flatMap((a, i) => (a === '--exclude' ? [argv[i + 1]] : []))
+const unique = [...new Map(found.filter(f => !excludes.some(x => f.includes(x))).map(f => [`${basename(join(f, '..'))}-${basename(f)}`, f])).entries()]
 const synthetic = argv.includes('--synthetic') || unique.length === 0
 console.log(synthetic ? 'No showcase clips found; generating synthetic clips.' : `Converting ${unique.length} showcase clips to ProRes 422 HQ 3840x2160p60.`)
 
