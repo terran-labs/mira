@@ -113,11 +113,12 @@ describe('Omega (#451) shared registration and preview gating', () => {
     expect(canonicalVehicleKind('omega')).toBe('omega')
     expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('omega')
     expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
-    // Authenticated admin/creator + preview on: sees all 5 vehicles (Buggy, Jet, Hovercraft, Cyber, Omega).
+    // Authenticated admin/creator + preview on: sees all 6 vehicles (Buggy, Jet, Hovercraft, Cyber, Omega, Rey).
     setCreatorSession(true)
     expect(isVehicleSelectable('omega')).toBe(true)
     expect(isVehicleSelectable('cyber')).toBe(true)
-    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'cyber', 'omega'])
+    expect(isVehicleSelectable('rey')).toBe(true)
+    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'cyber', 'omega', 'rey'])
     const chosen = sanitizeVehicleChoice({ vehicleKind: 'omega' })
     expect(chosen.vehicleKind).toBe('omega')
     expect(vehicleConfigFor(chosen, 'omega')).toBe(0)

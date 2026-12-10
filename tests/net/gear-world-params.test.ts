@@ -30,7 +30,7 @@ const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg)
 function join(name: string): { peer: FakePeer; id: number } {
   const peer = new FakePeer()
   room.connect(peer)
-  send(peer, { type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {} })
+  send(peer, { type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, largeWelcome: true })
   return { peer, id: peer.last('welcome')!.id }
 }
 beforeEach(() => { room = new Room('gear', { now: () => 100_000 }) })
