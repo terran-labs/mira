@@ -10,6 +10,8 @@ Last reviewed: 2026-12-04. This is a living document (`AGENTS.md`, Living docume
 
 Give the central mountain a silhouette and a road suited to its biome. On volcanic worlds, break the caldera wall so lava can reach the sea. Alpine climbs should reveal the saddle between unequal peaks. Mesa roads should follow the gorge and its rim. Leave broad faces untouched by the road. Owner direction, 5 December 2026, issue #318.
 
+Keep Alpine's visible banded rhythm from the valley to the summit. Broad, curved exfoliation sheets and the shadows beneath stepped ledges should read against a lighter, varied granite matrix. Fracture joints interrupt the sheets. Preserve legible relief in shade and shelf snow above the snow line. Owner direction, 10 December 2026, issue #572.
+
 On every screen, the loading point opens into the sun at the center of the lobby. At rest, center the Mira wordmark vertically between the top safe area and the top of the outer orbit. Owner direction, 5 December 2026, issue #321.
 
 Entering the lobby Sun takes the player through soft plasma and a golden-white corona into The Forge. Keep the stage warm and alabaster, with a faint ground reflection beneath each specimen. Reduced motion uses a brief crossfade. Owner direction, 6 December 2026, issues #394 and #395. The owner named this space The Forge on 7 December 2026 (#418).

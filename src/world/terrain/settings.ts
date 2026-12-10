@@ -3,7 +3,7 @@
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
-import { planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldSpaceBases } from '../../../shared/previewParams'
+import { alpineGranite, planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldSpaceBases } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -161,6 +161,8 @@ export const LOOK_ALPINE = 2
 export interface TerrainSettings {
   planetRouteStyles: number
   massifStyle: number
+  /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
+  alpineGranite?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -208,6 +210,7 @@ export interface TerrainSettings {
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   planetRouteStyles,
   massifStyle,
+  alpineGranite,
   macroShapes,
   riverSeating,
   caves: terrainCaves,
@@ -256,6 +259,7 @@ export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,
     massifStyle: massifStyle.def.default,
+    alpineGranite: alpineGranite.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     caves: terrainCaves.def.default,
@@ -289,6 +293,7 @@ export function currentTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.value,
     massifStyle: massifStyle.value,
+    alpineGranite: alpineGranite.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     caves: terrainCaves.value,
