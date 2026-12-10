@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.GameManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
@@ -18,6 +20,7 @@ import android.os.PerformanceHintManager
 import android.os.Process
 import android.os.PowerManager
 import android.provider.MediaStore
+import java.io.File
 import android.util.Base64
 import android.util.Log
 import android.view.FrameMetrics
@@ -142,8 +145,17 @@ class MainActivity : Activity() {
                     }
                     "saveImage" -> reportWorker.execute {
                         val args = args() ?: return@execute
-                        val saved = savePngToPictures(args.optString(1), args.optString(2))
+                        val saved = decodePng(args.optString(1))?.let { savePngToMedia(it, args.optString(2)) } ?: false
                         main.post { reply(args.optLong(0), saved) }
+                    }
+                    "copyImage" -> reportWorker.execute {
+                        val args = args() ?: return@execute
+                        val image = decodePng(args.optString(1))?.let { stageClipboardPng(it) }
+                        main.post {
+                            val copied = image != null && reportPort === port && copyPng(image)
+                            if (!copied) image?.delete()
+                            reply(args.optLong(0), copied)
+                        }
                     }
                 }
             }
@@ -182,15 +194,50 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun savePngToPictures(base64Png: String, rawName: String): Boolean {
+    private fun decodePng(base64Png: String): ByteArray? {
         val payload = base64Png.substringAfter(',', base64Png).trim()
-        if (payload.isEmpty() || payload.length > 36_000_000) return false
+        if (payload.isEmpty() || payload.length > 36_000_000) return null
         val bytes = try {
             Base64.decode(payload, Base64.DEFAULT)
         } catch (_: IllegalArgumentException) {
-            return false
+            return null
         }
-        if (bytes.size < PNG_SIGNATURE.size || PNG_SIGNATURE.indices.any { bytes[it] != PNG_SIGNATURE[it] }) return false
+        if (bytes.size < PNG_SIGNATURE.size || PNG_SIGNATURE.indices.any { bytes[it] != PNG_SIGNATURE[it] }) return null
+        return bytes
+    }
+
+    private fun stageClipboardPng(bytes: ByteArray): File? {
+        val directory = ShotClipboardProvider.directory(this)
+        val image = File(directory, "mira-${UUID.randomUUID()}.png")
+        return try {
+            directory.mkdirs()
+            image.writeBytes(bytes)
+            image
+        } catch (error: Exception) {
+            image.delete()
+            Log.w(TAG, "Failed to prepare screenshot clipboard image", error)
+            null
+        }
+    }
+
+    private fun copyPng(image: File): Boolean {
+        return try {
+            val clipboard = getSystemService(ClipboardManager::class.java) ?: return false
+            val uri = ShotClipboardProvider.uri(this, image)
+            clipboard.setPrimaryClip(ClipData.newUri(contentResolver, "Mira screenshot", uri))
+            reportWorker.execute {
+                // Keep recent clipboard history available without growing the cache indefinitely.
+                image.parentFile?.listFiles()?.filter { it != image }
+                    ?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+            }
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "Failed to copy screenshot", error)
+            false
+        }
+    }
+
+    private fun savePngToMedia(bytes: ByteArray, rawName: String): Boolean {
         val cleaned = rawName.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[^A-Za-z0-9._-]"), "-")
             .trim('-', '.')
@@ -202,16 +249,22 @@ class MainActivity : Activity() {
             cleaned
         }
         val safeName = "${baseName.take(180)}.png"
+        val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        return writePng(bytes, safeName, MediaStore.Images.Media.getContentUri(volume), Environment.DIRECTORY_PICTURES) ||
+            writePng(bytes, safeName, MediaStore.Downloads.getContentUri(volume), Environment.DIRECTORY_DOWNLOADS)
+    }
+
+    private fun writePng(bytes: ByteArray, name: String, collection: Uri, directory: String): Boolean {
         val resolver = contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Mira")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$directory/Mira")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         var row: Uri? = null
         return try {
-            row = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            row = resolver.insert(collection, values) ?: return false
             val stream = resolver.openOutputStream(row) ?: throw IllegalStateException("No output stream")
             stream.use { it.write(bytes) }
             values.clear()

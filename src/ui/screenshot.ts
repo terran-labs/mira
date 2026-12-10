@@ -119,7 +119,20 @@ export function encodeShot(frame: HTMLCanvasElement, mark?: ShotMark): Promise<B
   return new Promise(resolve => frame.toBlob(blob => resolve(blob), 'image/png'))
 }
 
-export type ShotOutcome = 'shared' | 'saved' | 'cancelled' | 'blocked' | 'failed'
+export type ShotOutcome = 'shared' | 'saved' | 'save-unconfirmed' | 'download-requested' | 'cancelled' | 'blocked' | 'failed'
+
+export function shotDeliveryMessage(outcome: ShotOutcome, copied: boolean): string {
+  const file: Record<ShotOutcome, string> = {
+    saved: 'Picture saved.',
+    'save-unconfirmed': 'The device did not confirm the save.',
+    'download-requested': 'Download requested.',
+    shared: 'Picture sent to sharing.',
+    cancelled: 'Sharing cancelled.',
+    blocked: 'Tap again to share the picture.',
+    failed: 'The picture could not be saved.',
+  }
+  return `${file[outcome]} ${copied ? 'Image copied to clipboard.' : 'Image could not be copied.'}`
+}
 
 /** The picture as a file the share sheet can take, or null where files cannot be shared. */
 export function shareableShot(blob: Blob, name: string): File | null {
@@ -143,11 +156,31 @@ export async function shareShot(file: File): Promise<ShotOutcome> {
 
 interface NativeShotBridge {
   saveImage?: (base64Png: string, fileName: string) => boolean | Promise<boolean>
+  copyImage?: (base64Png: string) => boolean | Promise<boolean>
   openExternal?: (url: string) => boolean | Promise<boolean>
+  version?: () => string
 }
 
-const nativeShotBridge = (): NativeShotBridge | undefined =>
-  typeof window === 'undefined' ? undefined : (window as Window & { MiraNative?: NativeShotBridge }).MiraNative
+function nativeShotBridge(): NativeShotBridge | undefined {
+  if (typeof window === 'undefined') return undefined
+  const app = window as Window & { MiraNative?: NativeShotBridge; MiraNativeCapture?: NativeShotBridge }
+  return app.MiraNativeCapture ?? app.MiraNative
+}
+
+/** WebView exposes telemetry before its origin-bound image port is connected. */
+function imageBridgeReady(): Promise<NativeShotBridge | undefined> {
+  const bridge = nativeShotBridge()
+  if (!bridge?.version || bridge.saveImage || bridge.copyImage) return Promise.resolve(bridge)
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer)
+      window.removeEventListener('mira-native-images-ready', finish)
+      resolve(nativeShotBridge())
+    }
+    const timer = setTimeout(finish, 1500)
+    window.addEventListener('mira-native-images-ready', finish, { once: true })
+  })
+}
 
 function blobToBase64(blob: Blob): Promise<string> {
   if (typeof FileReader !== 'undefined') {
@@ -174,14 +207,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 /** Copy the PNG image onto the system clipboard synchronously within the caller's gesture. */
 export function copyShotToClipboard(blob: Blob): Promise<boolean> {
-  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.write !== 'function' || typeof ClipboardItem === 'undefined') {
-    return Promise.resolve(false)
-  }
-  try {
-    return navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]).then(() => true, () => false)
-  } catch {
-    return Promise.resolve(false)
-  }
+  return writeShotClipboard(blob).then(copied => copied || copyShotNatively(blob))
 }
 
 /**
@@ -190,16 +216,18 @@ export function copyShotToClipboard(blob: Blob): Promise<boolean> {
  * toBlob resolves on a later turn.
  */
 export function copyShotPromiseToClipboard(blobPromise: Promise<Blob | null>): Promise<boolean> {
-  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.write !== 'function' || typeof ClipboardItem === 'undefined') {
-    return Promise.resolve(false)
-  }
   const pngPromise = blobPromise.then(blob => {
-    if (!blob) throw new Error('Bugshot capture returned no image')
+    if (!blob) throw new Error('Capture returned no image')
     return blob
   })
   void pngPromise.catch(() => {})
+  return writeShotClipboard(pngPromise).then(copied => copied || pngPromise.then(copyShotNatively, () => false))
+}
+
+function writeShotClipboard(png: Blob | Promise<Blob>): Promise<boolean> {
+  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.write !== 'function' || typeof ClipboardItem === 'undefined') return Promise.resolve(false)
   try {
-    return navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]).then(() => true, () => false)
+    return navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(() => true, () => false)
   } catch {
     return Promise.resolve(false)
   }
@@ -226,34 +254,74 @@ export async function openExternalUrl(url: string): Promise<boolean> {
 
 /** Save a screenshot PNG through the native shell bridge when running inside the Android app. */
 export async function saveShotNatively(blob: Blob, name: string): Promise<boolean> {
-  const bridge = nativeShotBridge()
-  // The Android bridge accepts 36 million base64 characters, or 27 million PNG bytes.
-  if (!bridge?.saveImage || !blob.size || blob.size > 27_000_000) return false
-  const result = await withDeadline(blobToBase64(blob).then(bytes => bridge.saveImage!(bytes, name)), 10000)
+  return await requestNativeSave(blob, name) === 'saved'
+}
+
+async function requestNativeSave(blob: Blob, name: string): Promise<'saved' | 'save-unconfirmed' | 'failed'> {
+  const bridge = await imageBridgeReady()
+  if (!bridge?.saveImage || !nativeShotSizeAccepted(blob)) return 'failed'
+  const result = await withDeadline(nativeShotData(blob).then(bytes => bridge.saveImage!(bytes, name)), 15000)
+  if (!result.ok) return result.reason === 'timeout' ? 'save-unconfirmed' : 'failed'
+  return result.value === true ? 'saved' : 'failed'
+}
+
+async function copyShotNatively(blob: Blob): Promise<boolean> {
+  const bridge = await imageBridgeReady()
+  if (!bridge?.copyImage || !nativeShotSizeAccepted(blob)) return false
+  const result = await withDeadline(nativeShotData(blob).then(bytes => bridge.copyImage!(bytes)), 15000)
   return result.ok && result.value === true
 }
 
-/** Save the picture as a download. */
+// The origin-bound Android port accepts 36 million base64 characters.
+const nativeShotSizeAccepted = (blob: Blob): boolean => blob.size > 0 && blob.size <= 27_000_000
+const nativeShotPayloads = new WeakMap<Blob, Promise<string>>()
+function nativeShotData(blob: Blob): Promise<string> {
+  const existing = nativeShotPayloads.get(blob)
+  if (existing) return existing
+  const payload = blobToBase64(blob).finally(() => nativeShotPayloads.delete(blob))
+  nativeShotPayloads.set(blob, payload)
+  return payload
+}
+
+/** Ask the browser to download the PNG. The page cannot observe file completion. */
 export function downloadShot(blob: Blob, name: string): ShotOutcome {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a'); link.href = url; link.download = name; link.style.display = 'none'
   document.body.append(link); link.click(); link.remove()
   // The download has its own copy once started; give the browser a moment before letting go.
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
-  return 'saved'
+  return 'download-requested'
 }
 
 /**
- * Hand the picture to the player: the share sheet on touch screens where the browser can share
- * files (a download is awkward on a phone), the native Android gallery bridge when inside the app,
- * otherwise a download. A dismissed sheet is cancelled, not an error. A sheet the browser refused
- * for lack of a fresh tap is 'blocked'.
+ * Save through the native bridge or request a browser download. Touch Web Share can hand
+ * the file to a system destination where appropriate, including after a native failure.
  */
 export async function deliverShot(blob: Blob, name: string, preferShare: boolean): Promise<{ outcome: ShotOutcome; file: File | null }> {
+  const native = nativeShotBridge()
+  if (native) {
+    const outcome = await requestNativeSave(blob, name)
+    if (outcome !== 'failed') return { outcome, file: null }
+  }
+
+  // Android Chrome and installed web apps can download directly. The packaged WebView
+  // needs its native bridge for blob files and should never claim an anchor saved one.
+  const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent ?? ''
+  const android = /\bAndroid\b/.test(agent)
+  const canDownload = !native && !(android && /;\s*wv\)/i.test(agent))
+  if (canDownload && (!preferShare || android)) {
+    try { return { outcome: downloadShot(blob, name), file: null } } catch { /* Try sharing below. */ }
+  }
   const file = preferShare ? shareableShot(blob, name) : null
   if (file) return { outcome: await shareShot(file), file }
-  if (nativeShotBridge()) {
-    return { outcome: await saveShotNatively(blob, name) ? 'saved' : 'failed', file: null }
-  }
-  return { outcome: downloadShot(blob, name), file: null }
+  if (!canDownload || !preferShare || android) return { outcome: 'failed', file: null }
+  try { return { outcome: downloadShot(blob, name), file: null } } catch { return { outcome: 'failed', file: null } }
+}
+
+/** Start the clipboard write in the input handler while the same PNG is still being made. */
+export async function deliverShotFromGesture(blob: Promise<Blob | null>, name: string, preferShare: boolean) {
+  const copy = copyShotPromiseToClipboard(blob)
+  const delivery = blob.then(png => png ? deliverShot(png, name, preferShare) : null)
+  const [result, copied] = await Promise.all([delivery, copy])
+  return result ? { ...result, copied } : null
 }
