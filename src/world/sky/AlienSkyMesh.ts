@@ -24,7 +24,7 @@ import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three
 import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
-import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyTexturedPlanetsActive } from './skyPlanetAtlas'
+import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
   Fn, If, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4, wgslFn,
@@ -32,7 +32,7 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
-import { skyAuroraConfluence, skyIonosphereAurora, skyLimbShafts, skySunLook } from '../../../shared/previewParams'
+import { skyAuroraConfluence, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { skyIonoLayers, skyViewLut } from './skyParams'
 import { params } from '../../../shared/params'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
@@ -1138,6 +1138,9 @@ export class AlienSkyMesh extends Mesh {
       includeLimbShafts: boolean,
       includeMarsCirrus: boolean,
       useViewLut: boolean,
+      includePreethamFallback: boolean,
+      includeLegacyStars: boolean,
+      includeTexturedPlanets: boolean,
     ) => Fn(() => {
       // The disc's edge: as shipped, or two thirds the size on Mars (marsSky.sunDiscShape).
       const sunAngularDiameterCos = (this.sunDisc as N).x
@@ -1168,8 +1171,8 @@ export class AlienSkyMesh extends Mesh {
       If(skyNeed, () => {
         cosTheta.assign(dot(direction, sunDir))
         grade.assign(sunTerms.x)
-        const cheapRayLight = vec3(0.0).toVar() as N
-        If(atmoOn, () => {
+        const cheapRayLight = includePreethamFallback ? vec3(0.0).toVar() as N : null
+        const atmoBranch = () => {
           if (useViewLut) {
             const lut = ensureViewLut()
             const rc = atmoU.derived.y as N
@@ -1191,14 +1194,19 @@ export class AlienSkyMesh extends Mesh {
             graded.assign(gradePlanetarySky(ray, grade, this.glowTint as N, this.duskTint as N))
             Fex.assign(ray.through)
           }
-        }).Else(() => {
-          const scatter = skyScatter(direction, this, false, cosTheta, grade)
-          graded.assign(scatter.graded)
-          Fex.assign(scatter.Fex)
-          If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
-            cheapRayLight.assign(rayLight(scatter, this.rays.share, this.rays.fill))
+        }
+        if (includePreethamFallback) {
+          If(atmoOn, atmoBranch).Else(() => {
+            const scatter = skyScatter(direction, this, false, cosTheta, grade)
+            graded.assign(scatter.graded)
+            Fex.assign(scatter.Fex)
+            If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
+              cheapRayLight!.assign(rayLight(scatter, this.rays.share, this.rays.fill))
+            })
           })
-        })
+        } else {
+          If(atmoOn, atmoBranch)
+        }
 
         // Guard sun-disc radiance math to the tiny solar cone (<0.01% of sky pixels).
         // Above the air the disc has a hard edge (sky.spaceSun, issue 387): with no air to blur it the sun is a cut circle.
@@ -1365,16 +1373,23 @@ export class AlienSkyMesh extends Mesh {
         // RAY_DARK of the light it carries: gaps read as shade between rays, never as a hole.
         If(raysStrength.greaterThan(0.0).and(skyY.greaterThan(-0.02)), () => {
           const swing = burstSwing(direction, this.rays.burst, 2).mul(raysStrength).max(-RAY_DARK)
-          const moved = vec3(0.0).toVar() as N
-          If(atmoOn, () => {
-            // The shell's sky has its forward glow in it already: the rays move a share of the sky's light near the sun.
+          if (includePreethamFallback) {
+            const moved = vec3(0.0).toVar() as N
+            If(atmoOn, () => {
+              // The shell's sky has its forward glow in it already: the rays move a share of the sky's light near the sun.
+              const nearC = max(cosTheta, 0.0).toVar()
+              const near2 = nearC.mul(nearC).toVar()
+              moved.assign(graded.mul((this.rays.share as N).mul(min(near2.mul(near2).add(this.rays.fill), 1.0))))
+            }).Else(() => {
+              moved.assign(cheapRayLight!)
+            })
+            texColor.addAssign(moved.mul(swing))
+          } else {
             const nearC = max(cosTheta, 0.0).toVar()
             const near2 = nearC.mul(nearC).toVar()
-            moved.assign(graded.mul((this.rays.share as N).mul(min(near2.mul(near2).add(this.rays.fill), 1.0))))
-          }).Else(() => {
-            moved.assign(cheapRayLight)
-          })
-          texColor.addAssign(moved.mul(swing))
+            const moved = graded.mul((this.rays.share as N).mul(min(near2.mul(near2).add(this.rays.fill), 1.0)))
+            texColor.addAssign(moved.mul(swing))
+          }
         })
       })
 
@@ -1431,7 +1446,7 @@ export class AlienSkyMesh extends Mesh {
             texColor.addAssign(radiance.mul(Fex))
           })
         })
-        If(legacyField.and(skyNeed).and(starsHere.greaterThan(0.0)).and(starsClear.greaterThan(0.5)), () => {
+        if (includeLegacyStars) If(legacyField.and(skyNeed).and(starsHere.greaterThan(0.0)).and(starsClear.greaterThan(0.5)), () => {
           const cell = floor(sp)
           const h = hash3(cell).toVar()
           // 93% of star cells are empty (present == 0): skip pixelSq.sqrt(), offset sqrt, smoothstep, and sin() twinkle on them.
@@ -1475,7 +1490,8 @@ export class AlienSkyMesh extends Mesh {
         const bodyHorizon: N = select(atmoOn, atmoU.light.z, float(0)).toVar()
         const bodyAureole: N = select(skyNeed.and(openSky).and(optics.w.greaterThan(0)), opticalAir.mul(optics.w), float(0)).toVar()
         const bodyFlags: N = (vec4 as N)(select(skyNeed, float(1), float(0)), open, bodyHorizon, bodyAureole).toVar()
-        const planetAtlas = this.skyPlanetAtlas.texture
+        const planetAtlas = includeTexturedPlanets ? this.skyPlanetAtlas.texture : null
+        const zeroTexSample = vec4(0, 0, 0, 0)
         for (const slot of this.bodies) {
           const disk = slot.disk as N
           const meta = slot.meta as N
@@ -1484,18 +1500,22 @@ export class AlienSkyMesh extends Mesh {
             If(bodyAureole.greaterThan(0).and(disk.y.add(bodyHorizon).greaterThan(0)), () => {
               texColor.addAssign(lunarAureoleNode(direction, disk.xyz, disk.w, slot.phase, bodyAureole).mul(Fex))
             })
-            const texSample = vec4(0, 0, 0, 0).toVar()
-            // Sample the 4x2 procedural planet atlas ONLY on High+ hit pixels with explicit mip 0 (WGSL uniformity safe).
-            If(meta.y.greaterThanEqual(0).and(skyNeed), () => {
-              const alongHit = dot(direction, disk.xyz).toVar()
-              const tanSqHit = max(0.0, float(1.0).sub(alongHit.mul(alongHit)))
-              const distHit = sqrt(tanSqHit)
-              If(alongHit.greaterThan(0).and(distHit.lessThan(disk.w.add(0.002))), () => {
-                const atlasUv = celestialAtlasUvFn(direction, disk, meta.x, meta.y)
-                texSample.assign(texture(planetAtlas, atlasUv).level(float(0)))
+            if (includeTexturedPlanets) {
+              const texSample = vec4(0, 0, 0, 0).toVar()
+              // Sample the 4x2 procedural planet atlas ONLY on High+ hit pixels with explicit mip 0 (WGSL uniformity safe).
+              If(meta.y.greaterThanEqual(0).and(skyNeed), () => {
+                const alongHit = dot(direction, disk.xyz).toVar()
+                const tanSqHit = max(0.0, float(1.0).sub(alongHit.mul(alongHit)))
+                const distHit = sqrt(tanSqHit)
+                If(alongHit.greaterThan(0).and(distHit.lessThan(disk.w.add(0.002))), () => {
+                  const atlasUv = celestialAtlasUvFn(direction, disk, meta.x, meta.y)
+                  texSample.assign(texture(planetAtlas!, atlasUv).level(float(0)))
+                })
               })
-            })
-            texColor.assign(celestialBodyDiscFn(texColor, direction, disk, slot.color as N, slot.light as N, slot.phase, Fex, bodyBg, bodyFlags, bodyVis, meta, texSample))
+              texColor.assign(celestialBodyDiscFn(texColor, direction, disk, slot.color as N, slot.light as N, slot.phase, Fex, bodyBg, bodyFlags, bodyVis, meta, texSample))
+            } else {
+              texColor.assign(celestialBodyDiscFn(texColor, direction, disk, slot.color as N, slot.light as N, slot.phase, Fex, bodyBg, bodyFlags, bodyVis, meta, zeroTexSample))
+            }
           })
         }
       })
@@ -1775,12 +1795,18 @@ export class AlienSkyMesh extends Mesh {
       const sunLookMode = Math.max(0, Math.min(4, Math.round(skySunLook.value)))
       const includeIono = !leanMobile && skyIonosphereAurora.value > 0 && skyIonoLayers.value >= 1
       const useViewLut = skyViewLut.value > 0
+      const includePreethamFallback = !leanMobile || skyPlanetaryAtmo.value <= 0
+      const includeLegacyStars = !leanMobile || skyOrbitalStars.value <= 0
+      const includeTexturedPlanets = skyTexturedPlanetsActive()
       return {
         sunLookMode,
         includeIono,
         includeLimbShafts: !leanMobile && !useViewLut && skyLimbShafts.value > 0,
         includeMarsCirrus: this.marsCirrus.value.x > 0.001,
         useViewLut,
+        includePreethamFallback,
+        includeLegacyStars,
+        includeTexturedPlanets,
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -1788,12 +1814,18 @@ export class AlienSkyMesh extends Mesh {
       | (f.includeLimbShafts ? 2 : 0)
       | (f.includeMarsCirrus ? 4 : 0)
       | (f.useViewLut ? 8 : 0)
-      | (f.sunLookMode << 4)
+      | (f.includePreethamFallback ? 16 : 0)
+      | (f.includeLegacyStars ? 32 : 0)
+      | (f.includeTexturedPlanets ? 64 : 0)
+      | (f.sunLookMode << 7)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
       if (!cached) {
-        cached = buildSkyColorNode(f.sunLookMode, f.includeIono, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut)
+        cached = buildSkyColorNode(
+          f.sunLookMode, f.includeIono, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
+          f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
+        )
         skyColorCache.set(key, cached)
       }
       return cached
@@ -1828,6 +1860,9 @@ export class AlienSkyMesh extends Mesh {
         || id === skyIonosphereAurora.def.id
         || id === skyIonoLayers.def.id
         || id === skyViewLut.def.id
+        || id === skyPlanetaryAtmo.def.id
+        || id === skyOrbitalStars.def.id
+        || id === skyTexturedPlanets.def.id
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
