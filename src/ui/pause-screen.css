@@ -25,10 +25,10 @@ html:root .mira-shell.exploration-ui .pause-veil.is-fading {
   -webkit-backdrop-filter: var(--dialog-blur); backdrop-filter: var(--dialog-blur);
 }
 .mira-shell .pause-veil > * { transition: opacity .6s ease; }
-.mira-shell.is-whisper .pause-veil > * { opacity: 0; }
+.mira-shell.is-whisper:not(.is-pause-dragging) .pause-veil > * { opacity: 0; }
 
 /* Fade the whole veil, including its lettering, while keeping its click-to-resume area. */
-.mira-shell.is-paused .pause-veil { opacity: var(--pause-veil-opacity, 1); transition: opacity .14s ease-out; touch-action: none; }
+.mira-shell.is-paused .pause-veil { opacity: var(--pause-veil-opacity, 1); transition: opacity .14s ease-out, background-color .14s ease-out, backdrop-filter .14s ease-out, -webkit-backdrop-filter .14s ease-out; touch-action: none; }
 .mira-shell .pause-veil.is-fading {
   animation: none;
   opacity: 0;
@@ -48,8 +48,26 @@ html:root .mira-shell.exploration-ui .pause-veil.is-fading {
   pointer-events: none;
 }
 .mira-shell .resume-status:empty { opacity: 0; }
-.mira-shell.is-paused.is-pause-framing { --pause-veil-opacity: 0; }
-.mira-shell.is-paused.is-pause-framing .pause-veil { cursor: grabbing; }
+.mira-shell.is-paused.is-pause-framing:not(.is-pause-dragging) { --pause-veil-opacity: 0; }
+html:root .mira-shell.exploration-ui.is-paused.is-pause-dragging .pause-veil:not(.is-fading) {
+  opacity: 1;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  cursor: grabbing;
+}
+
+/* Both hints reserve space in the same grid cell so the title stays put on narrow screens. */
+.mira-shell .pause-hints { display: grid; justify-items: center; }
+.mira-shell .pause-hints > span { grid-area: 1 / 1; }
+.mira-shell .pause-drag-hint,
+.mira-shell.is-pause-dragging .pause-how:not(.pause-drag-hint) { visibility: hidden; }
+.mira-shell.is-pause-dragging .pause-drag-hint { visibility: visible; text-transform: none; letter-spacing: .06em; }
+html:root .mira-shell .pause-veil strong,
+html:root .mira-shell .pause-veil .pause-drag-hint { transition: opacity .6s ease, text-shadow .14s ease-out; }
+html:root .mira-shell.is-pause-dragging .pause-veil :is(strong, .pause-drag-hint) {
+  text-shadow: 0 1px 3px #000, 0 0 12px #000, 0 0 24px rgb(0 0 0 / .85);
+}
 .mira-shell.is-paused:has([data-shot-preview]:focus-visible) { --pause-veil-opacity: 0; }
 @media (hover: hover) {
   .mira-shell.is-paused:has([data-shot-preview]:hover) { --pause-veil-opacity: 0; }
@@ -155,7 +173,9 @@ html .mira-shell .pause-actions button {
 @media (prefers-reduced-motion: reduce) {
   .mira-shell.is-paused .pause-veil { transition: none; }
   .mira-shell .pause-actions { animation: none; }
-  .mira-shell .pause-veil::before, .mira-shell .pause-veil > *, .mira-shell .pause-actions .pause-shot-keys { transition: none; }
+  .mira-shell .pause-veil > *,
+  html:root .mira-shell .pause-veil :is(strong, .pause-drag-hint),
+  .mira-shell .pause-actions .pause-shot-keys { transition: none; }
 }
 
 @media (max-width: 1360px), (max-height: 520px) {
