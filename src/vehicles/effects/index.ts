@@ -1,4 +1,5 @@
 import { headlightLevel } from '../../world/headlightDaylight'
+import { twilightPaintState } from '../skins/twilightPaintPreset'
 import { rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
@@ -903,7 +904,7 @@ class VehicleEffects {
           }
         }
       }
-      this.headlightRig.beamIntensity=intensity*headlightBrightness.value
+      this.headlightRig.beamIntensity=intensity*headlightBrightness.value*twilightPaintState.headlightSpotGain
     }
     const far=p.distanceToSquared(w.game.camera.position)>drawDistSq
     // Share one liquidKindAt + liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks;

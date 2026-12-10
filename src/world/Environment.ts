@@ -1,4 +1,5 @@
 import { daylightToHeadlights } from './headlightDaylight'
+import { updateShowroomLightUniforms } from '../vehicles/skins/twilightPaintPreset'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *
@@ -1328,6 +1329,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // both at their defaults leave this exactly as before.
     // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
     applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y)
+    reflections.setGroundBounce(hemi.groundColor)
+    updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night))
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
     hemi.intensity = 1

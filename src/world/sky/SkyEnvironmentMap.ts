@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, cubeTexture, float, positionWorldDirection, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, clamp, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { longFrames } from '../../core/longFrames'
+import { twilightUniforms } from '../../vehicles/skins/twilightPaintPreset'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 
 const SIZE = 64
@@ -61,8 +62,10 @@ function skyFilter(
   taps: ReturnType<typeof uniformArray<'vec4'>>,
   sharp: ReturnType<typeof uniform<'float'>>,
   invWeight: ReturnType<typeof uniform<'float'>>,
+  groundBounce: ReturnType<typeof uniform<'vec3'>>,
 ) {
   const radiance = cubeTexture(source)
+  const bounceGain = twilightUniforms.iblGroundBounceGain
   const material = new THREE.NodeMaterial()
   material.name = 'Sky reflection GGX filter'
   material.side = THREE.BackSide
@@ -71,8 +74,15 @@ function skyFilter(
   material.fragmentNode = Fn(() => {
     const n = positionWorldDirection.normalize().toVar()
     const color = vec3(0).toVar()
+    const sampleEnv = (dir: any, lod: any) => {
+      const skyCol = radiance.sample(dir).level(lod).rgb
+      const active = clamp(bounceGain, 0, 1)
+      const groundMask = float(1).sub(smoothstep(float(-0.22), float(0.16), dir.y))
+      const bounced = max(skyCol, groundBounce.mul(bounceGain))
+      return mix(skyCol, bounced, groundMask.mul(active))
+    }
     If(sharp.greaterThan(0), () => {
-      color.assign(radiance.sample(n).level(float(0)).rgb)
+      color.assign(sampleEnv(n, float(0)))
     }).Else(() => {
       const up = n.z.abs().lessThan(0.999).select(vec3(0, 0, 1), vec3(1, 0, 0))
       const t = up.cross(n).normalize().toVar()
@@ -80,7 +90,7 @@ function skyFilter(
       Loop(SAMPLES, ({ i }) => {
         const s = taps.element(i)
         const direction = t.mul(s.x).add(b.mul(s.y)).add(n.mul(s.z))
-        color.addAssign(radiance.sample(direction).level(s.w).rgb.mul(s.z))
+        color.addAssign(sampleEnv(direction, s.w).mul(s.z))
       })
       color.mulAssign(invWeight)
     })
@@ -107,7 +117,8 @@ export class SkyEnvironmentMap {
   private readonly taps = uniformArray<'vec4'>(this.kernels[0], 'vec4')
   private readonly sharp = uniform(1)
   private readonly invWeight = uniform(this.kernelInvWeights[0])
-  private readonly filter = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 5), skyFilter(this.source.texture, this.taps, this.sharp, this.invWeight))
+  private readonly groundBounce = uniform(new THREE.Vector3())
+  private readonly filter = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 5), skyFilter(this.source.texture, this.taps, this.sharp, this.invWeight, this.groundBounce))
   private readonly capturedSun = new THREE.Vector3()
   private readonly previous: THREE.Texture | null
   private readonly previousIntensity: number
@@ -136,6 +147,9 @@ export class SkyEnvironmentMap {
   }
 
   invalidate() { this.dirty = true }
+  setGroundBounce(color: THREE.Color) {
+    ;(this.groundBounce.value as THREE.Vector3).set(color.r, color.g, color.b)
+  }
   get ready() { return this.stats.captures > 0 }
 
   update(dt: number, quality: number) {
