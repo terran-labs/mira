@@ -329,38 +329,43 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       const clarityVec = new THREE.Vector4()
       const clarityParams = uniform(clarityVec).setGroup(renderGroup).onRenderUpdate(() => {
         const cl = waterClarity.value
-        return clarityVec.set(cl, cl * 3, cl * 1.2, (1 / 1.6) / Math.max(cl, 1e-4))
+        return clarityVec.set(cl, cl * 2.8, cl * 1.2, (1 / 1.6) / Math.max(cl, 1e-4))
       })
       const R = curveRadius
       const sinA = grz.max(1e-3).toVar()
       const chord = sinA.mul(2).mul(R)
       const reachLimit = chord.mul(0.95).min(clarityParams.y).toVar()
-      const camXZ = vec2(cameraPosition.x, cameraPosition.z).toVar()
-      const flat = vec2(positionWorld.x, positionWorld.z).sub(camXZ).toVar()
-      const flatSq = max(flat.dot(flat), 1e-8).toVar(), invFlat = inverseSqrt(flatSq).toVar(), d = flatSq.mul(invFlat), dirR = flat.mul(invFlat).mul(R).toVar()
-      // The entry as drawn, the camera at (0, camera height) over its own ground point, the centre at (0, -R).
-      const t0 = d.mul(invR).min(Math.PI).toVar(), r0 = R.add(sy).toVar()
-      const ex = r0.mul(sin(t0)).toVar(), ey = r0.mul(cos(t0)).sub(R).toVar()
-      const ray = vec2(ex, ey.sub(cameraPosition.y)).toVar(), v = ray.mul(inverseSqrt(max(dot(ray, ray), 1e-12))).toVar()
-      const best = float(0).toVar()
       const u = max(dep, 0.05).div(sinA).toVar()
-      const done = float(0).toVar()
-      const clarity12 = clarityParams.z, invClaritySpan = clarityParams.w
-      // Early-break as soon as the sight line hits the bed (best >= 0.999) or reaches reachLimit
-      // once, skipping redundant repeated bedMap fetches and atan2/sqrt on shallow coastal water.
-      Loop(8, () => {
-        If(best.greaterThan(0.999).or(done.greaterThan(0.5)), () => { Break() })
-        const s = min(u, reachLimit).toVar()
-        If(u.greaterThanEqual(reachLimit), () => { done.assign(1) })
-        const px = ex.add(v.x.mul(s)).toVar(), pyR = ey.add(v.y.mul(s)).add(R).toVar()
-        const rho = vec2(px, pyR).length(), t = px.atan(pyR)
-        const ground = camXZ.add(dirR.mul(t))
-        const hit = hermite(bedAt(ground).sub(rho.sub(R)), 0, 1 / SIGHT_LINE_MARGIN)
-        // Far shores across open water exceed water clarity, so they cannot clear foreground opacity.
-        const withinClarity = invHermite(s, clarity12, invClaritySpan)
-        const cand = hit.mul(withinClarity).toVar()
-        If(cand.greaterThan(best), () => { best.assign(cand) })
-        u.mulAssign(2)
+      const best = float(0).toVar()
+      // invHermite(s, 1.2*cl, 1/(1.6*cl)) is identically 0 for s >= 2.8*cl: skip sin/cos,
+      // inverseSqrt, and the entire 8-tap bedMap raymarch whenever the first step already clears clarity.
+      If(min(u, reachLimit).lessThan(clarityParams.y), () => {
+        const camXZ = vec2(cameraPosition.x, cameraPosition.z).toVar()
+        const flat = vec2(positionWorld.x, positionWorld.z).sub(camXZ).toVar()
+        const flatSq = max(flat.dot(flat), 1e-8).toVar(), invFlat = inverseSqrt(flatSq).toVar(), d = flatSq.mul(invFlat), dirR = flat.mul(invFlat).mul(R).toVar()
+        // The entry as drawn, the camera at (0, camera height) over its own ground point, the centre at (0, -R).
+        const t0 = d.mul(invR).min(Math.PI).toVar(), r0 = R.add(sy).toVar()
+        const ex = r0.mul(sin(t0)).toVar(), ey = r0.mul(cos(t0)).sub(R).toVar()
+        const ray = vec2(ex, ey.sub(cameraPosition.y)).toVar(), v = ray.mul(inverseSqrt(max(dot(ray, ray), 1e-12))).toVar()
+        const done = float(0).toVar()
+        const clarity12 = clarityParams.z, invClaritySpan = clarityParams.w
+        // Early-break as soon as the sight line hits the bed (best >= 0.999), reaches reachLimit
+        // once, or crosses 2.8*cl where withinClarity == 0, skipping redundant bedMap fetches and atan2/sqrt.
+        Loop(8, () => {
+          If(best.greaterThan(0.999).or(done.greaterThan(0.5)), () => { Break() })
+          const s = min(u, reachLimit).toVar()
+          If(s.greaterThanEqual(clarityParams.y), () => { Break() })
+          If(u.greaterThanEqual(reachLimit), () => { done.assign(1) })
+          const px = ex.add(v.x.mul(s)).toVar(), pyR = ey.add(v.y.mul(s)).add(R).toVar()
+          const rho = vec2(px, pyR).length(), t = px.atan(pyR)
+          const ground = camXZ.add(dirR.mul(t))
+          const hit = hermite(bedAt(ground).sub(rho.sub(R)), 0, 1 / SIGHT_LINE_MARGIN)
+          // Far shores across open water exceed water clarity, so they cannot clear foreground opacity.
+          const withinClarity = invHermite(s, clarity12, invClaritySpan)
+          const cand = hit.mul(withinClarity).toVar()
+          If(cand.greaterThan(best), () => { best.assign(cand) })
+          u.mulAssign(2)
+        })
       })
       out.assign(best)
     })
