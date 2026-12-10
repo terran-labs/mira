@@ -840,7 +840,7 @@ export class Game {
    * the average of every frame stepFrame grabbed since the last call, or, if none was, the view
    * as it stands drawn once now (nothing steps). Waits for the GPU to finish before reading.
    */
-  async captureFrame(): Promise<CapturedFrame> {
+  async captureFrame(format: 'rgba' | 'rgb' = 'rgba'): Promise<CapturedFrame> {
     const loop = this.captureLoop
     if (!loop) throw new Error(`No capture is running${this.captureEnded ? ` (it ended: ${this.captureEnded})` : ' (game.beginCapture)'}`)
     try {
@@ -857,7 +857,7 @@ export class Game {
         } finally { loop.grab = false; leaveCaptureStep() }
         if (!loop.grabber?.samples) throw new Error('The frame could not be drawn (lost device?)')
       }
-      return await loop.grabber.read()
+      return await loop.grabber.read(format)
     } catch (error) {
       this.endCapture(`reading a frame failed: ${error instanceof Error ? error.message : String(error)}`)
       throw error

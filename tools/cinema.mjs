@@ -23,6 +23,7 @@
  *   --subframes N   sub-frames a frame for motion blur (overrides the scene)
  *   --frames N  record only the first N frames
  *   --compare   a previous run's .json: report whether this run's hashed frames match it
+ *   --trace N   log every bot's drawn and physics position at each sub-frame of recorded frame N
  *
  * How a frame is made. Chrome runs headed on the real GPU (a software adapter is refused). The
  * game opens with ?capture=1, enters its world and settles on the browser's own clock: shaders
@@ -74,7 +75,7 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
@@ -115,17 +116,17 @@ const log = (text) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1).padS
 // --- the frame sink: pixels in from the page over a WebSocket, straight on to ffmpeg -------------
 let ffmpegDone = null, ffmpegError = ''
 const hashes = {}
-/** Lowest alpha and pixels under 1 in the hashed frames: whether any part of the picture is see-through. */
-const alpha = { min: 255, under: 0, pixels: 0 }
 let received = 0
 const QUEUE_FRAMES = 3
 /** Sink timings, summed: ffmpeg taking a frame (write to its callback), and when it began and ended. */
 const sinkStats = { encodeMs: 0, firstWriteAt: 0, lastDoneAt: 0 }
 let backlog = 0
 const held = []
-const frameBytes = scene.width * scene.height * 4
+// Three bytes a pixel: the page packs RGB on the GPU (Game.captureFrame('rgb')), a quarter fewer
+// bytes over the socket than RGBA, and the socket is the slowest part of a 4K frame.
+const frameBytes = scene.width * scene.height * 3
 function startFfmpeg() {
-  ffmpeg = spawn(FFMPEG, encoderArgs({ width: scene.width, height: scene.height, fps: scene.fps, output, encoder }), { stdio: ['pipe', 'ignore', 'pipe'] })
+  ffmpeg = spawn(FFMPEG, encoderArgs({ width: scene.width, height: scene.height, fps: scene.fps, output, encoder, input: 'rgb24' }), { stdio: ['pipe', 'ignore', 'pipe'] })
   ffmpeg.stderr.on('data', (d) => { ffmpegError += d })
   // A closed pipe (ffmpeg gone) is reported through ffmpegDone with ffmpeg's own words, not thrown here.
   ffmpeg.stdin.on('error', (e) => { ffmpegError += `\nstdin: ${e.message}` })
@@ -138,8 +139,6 @@ function onFrame(socket, frame) {
   if (ffmpeg.exitCode !== null) { socket.send(`error ffmpeg has exited: ${ffmpegError.trim().slice(0, 300)}`); return }
   if (hashAt.has(index)) {
     hashes[index] = createHash('sha256').update(frame).digest('hex')
-    for (let i = 3; i < frame.length; i += 4) { const a = frame[i]; if (a < 255) { alpha.under++; if (a < alpha.min) alpha.min = a } }
-    alpha.pixels += frame.length / 4
   }
   received++
   // Handed to ffmpeg at once; answered at once while at most QUEUE_FRAMES wait for the encoder,
@@ -223,17 +222,30 @@ async function beginShot({ scene, steps }) {
     s.player.teleport(new V(at.x, ground + (at.clearance ?? 1.2), at.z), at.heading ?? 0)
   }
   const frameMs = steps.reduce((sum, st) => sum + st.dtMs, 0)
-  let drawn = 0, fresh = 0
+  // The camera path and the bot timeline are started now but timed from the first recorded frame,
+  // both at the same simulation time: until then the camera holds its first pose (a path sampled
+  // before its start is at its first key) and no cue has fired. So the preroll draws from where the
+  // shot opens, and the terrain, ground cover and shaders there are built before frame 0.
+  const hooks = [], at = s.game.time + scene.prerollFrames * frameMs / 1000
+  if (scene.camera && typeof s.camera?.playPath === 'function') { s.camera.playPath(scene.camera, { at }); hooks.push('camera.playPath') }
+  // The timeline one physics step earlier: a cue fires in the first step at or after its time, so its
+  // t 0 places are in the world when frame 0 is drawn (without this the camera of frame 0 aimed at
+  // bots not yet placed). Every cue is 20 ms early, which no shot can show.
+  if (scene.bots && typeof s.bots?.choreo?.play === 'function') { s.bots.choreo.play(scene.bots, { at: at - 0.02 }); hooks.push('bots.choreo.play') }
+  // A fixed number of preroll steps, so every run steps alike; after each, the wall clock waits (no
+  // stepping) for terrain the camera asked for and shaders being built, so neither arrives mid-shot.
+  const wall = window.__cinemaWall
+  const busy = () => (s.game.performance.pipelinesFresh ?? 0) > 0 || s.terrain.ready === false || (s.terrain.preparing?.size ?? 0) > 0
+  let drawn = 0, fresh = 0, waitedMs = 0
   for (let i = 0; i < scene.prerollFrames; i++) {
     if (c.step(frameMs)) drawn++
     fresh += s.game.performance.pipelinesFresh ?? 0
+    const start = wall()
+    while (busy() && wall() - start < 10000) await new Promise((ok) => setTimeout(ok, 20))
+    waitedMs += wall() - start
   }
-  // The shot's own timeline starts at its first recorded frame: both parts at the same simulation time.
-  const hooks = [], at = s.game.time
-  if (scene.camera && typeof s.camera?.playPath === 'function') { s.camera.playPath(scene.camera, { at }); hooks.push('camera.playPath') }
-  if (scene.bots && typeof s.bots?.choreo?.play === 'function') { s.bots.choreo.play(scene.bots, { at }); hooks.push('bots.choreo.play') }
   window.__cinema = { inputs: scene.input.slice(), shotMs: 0 }
-  return { drawn, fresh, hooks, canvas: [s.game.canvas.width, s.game.canvas.height] }
+  return { drawn, fresh, waitedMs: Math.round(waitedMs), hooks, canvas: [s.game.canvas.width, s.game.canvas.height] }
 }
 
 /**
@@ -242,7 +254,7 @@ async function beginShot({ scene, steps }) {
  * in flight). Progress goes out as console lines the tool reads; the tool can stop it with
  * __cinema.abort.
  */
-async function recordShot({ frames, steps, sink, every }) {
+async function recordShot({ frames, steps, sink, every, trace }) {
   const s = window.mira, c = s.capture, cin = window.__cinema
   // The page's own clock is the capture's; the wall clock was kept for timing before the game ran.
   const wall = window.__cinemaWall
@@ -274,12 +286,16 @@ async function recordShot({ frames, steps, sink, every }) {
           window.dispatchEvent(new KeyboardEvent(e.down ? 'keydown' : 'keyup', { code: e.code, bubbles: true }))
         }
         if (!c.step(st.dtMs, { grab: true, jitter: st.jitter, frameStart: k === 0 })) throw new Error(`frame ${index}: the world was not drawn`)
+        if (index === trace) {
+          const r = (v) => [v.x, v.y, v.z].map((n) => n.toFixed(3)).join(' ')
+          console.log(`cinema:trace frame ${index} sub ${k} tick ${s.game.tick} ` + s.bots.vehicles.map((b, i) => `bot${i} drawn ${r(b.object.position)} body ${r(b.body.translation())}`).join(' | '))
+        }
         cin.shotMs += st.dtMs
       }
       const b = wall()
       if (device) await device.queue.onSubmittedWorkDone()
       const g = wall()
-      const frame = await c.frame()
+      const frame = await c.frame('rgb')
       const d = wall()
       if (frame.width !== s.game.canvas.width || frame.height !== s.game.canvas.height) throw new Error(`frame ${index} came back ${frame.width} x ${frame.height}`)
       if (sending) await sending
@@ -375,7 +391,7 @@ try {
   const shot = await within(page.evaluate(beginShot, { scene, steps }), 600000, 'Beginning the shot')
   record.hooks = shot.hooks
   record.prerollPipelines = shot.fresh
-  log(`capture began; ${scene.prerollFrames} preroll frames in ${((Date.now() - prerollStart) / 1000).toFixed(1)} s (${shot.fresh} pipelines built in them)${shot.hooks.length ? `; started ${shot.hooks.join(', ')}` : ''}`)
+  log(`capture began; ${scene.prerollFrames} preroll frames in ${((Date.now() - prerollStart) / 1000).toFixed(1)} s (${shot.fresh} pipelines built in them, ${shot.waitedMs} ms waited for terrain and shaders)${shot.hooks.length ? `; started ${shot.hooks.join(', ')}` : ''}`)
 
   startFfmpeg()
   const recordStart = Date.now()
@@ -383,12 +399,12 @@ try {
     const p = JSON.parse(text), spent = (Date.now() - recordStart) / 1000, each = spent / p.done
     log(`frame ${p.done}/${scene.frames}: ${(each * 1000).toFixed(0)} ms a frame (${breakdown(p, p.done)}), about ${Math.round(each * (scene.frames - p.done))} s to go; load ${load()}`)
   }
-  page.on('console', (m) => { const t = m.text(); if (t.startsWith('cinema:progress ')) progress(t.slice(16)) })
+  page.on('console', (m) => { const t = m.text(); if (t.startsWith('cinema:progress ')) progress(t.slice(16)); else if (t.startsWith('cinema:trace ')) log(t.slice(7)) })
   // A WebGPU error mid-shot means a frame may be stale: stop the recording rather than keep it.
   const watch = setInterval(() => { if (errors.gpu.length) page.evaluate((m) => { window.__cinema.abort = m }, `WebGPU error while recording: ${errors.gpu[0]}`).catch(() => {}) }, 1000)
   let shotResult
   // Generous: a minute for each sub-frame of each frame, and ten more, on the most loaded machine.
-  try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
+  try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: options.trace === undefined ? -1 : Number(options.trace) }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
   finally { clearInterval(watch) }
   if (errors.gpu.length) throw new Error(`${errors.gpu.length} WebGPU errors while recording, first: ${errors.gpu[0]}`)
   if (received !== scene.frames) throw new Error(`the sink received ${received} of ${scene.frames} frames`)
@@ -399,7 +415,6 @@ try {
   record.phaseMsPerFrame = Object.fromEntries(Object.entries(shotResult.phases).map(([k, v]) => [k, Math.round(v / scene.frames * 10) / 10]))
   record.encoder = { name: encoder, msPerFrame: Math.round(sinkStats.encodeMs / scene.frames * 10) / 10,
     fps: Math.round(scene.frames / Math.max(1e-3, (sinkStats.lastDoneAt - sinkStats.firstWriteAt) / 1000) * 10) / 10 }
-  record.alpha = { min: alpha.min, shareUnder1: alpha.pixels ? alpha.under / alpha.pixels : 0 }
   record.loadAtEnd = load()
   record.captureEnded = await page.evaluate(() => { window.mira.capture.end(); return window.mira.capture.ended ?? null })
   record.bytes = (await stat(output)).size
@@ -408,7 +423,7 @@ try {
   record.totalSeconds = Math.round((Date.now() - t0) / 100) / 10
   await writeFile(join(outDir, `${baseName}.json`), JSON.stringify(record, null, 2) + '\n')
   log(`where a frame's time went (ms): ${breakdown(shotResult.phases, scene.frames)}`)
-  log(`ffmpeg (${encoder}) took a frame in ${record.encoder.msPerFrame} ms on average, ${record.encoder.fps} frames a second over the shot; alpha: lowest ${alpha.min}, ${(record.alpha.shareUnder1 * 100).toFixed(3)} % of hashed pixels under 1`)
+  log(`ffmpeg (${encoder}) took a frame in ${record.encoder.msPerFrame} ms on average, ${record.encoder.fps} frames a second over the shot`)
   log(`done: ${output}, ${(record.bytes / 2 ** 20).toFixed(1)} MiB; recording ${record.recordSeconds} s (${record.msPerFrame} ms a frame), total ${record.totalSeconds} s; load average ${record.loadAtStart} at start, ${record.loadAtEnd} at end`)
   for (const [i, h] of Object.entries(hashes)) log(`frame ${i} sha256 ${h.slice(0, 16)}`)
   if (typeof options.compare === 'string') {

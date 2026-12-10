@@ -780,7 +780,7 @@ async function main(): Promise<void> {
       guard: () => { const n = othersInRoom(); return n ? `${n === 1 ? 'someone else is' : `${n} others are`} in this room` : null },
     }),
     step: (dtMs: number, options?: Parameters<Game['stepFrame']>[1]) => game.stepFrame(dtMs, options),
-    frame: () => game.captureFrame(),
+    frame: (format?: 'rgba' | 'rgb') => game.captureFrame(format),
     end: () => game.endCapture(),
     get ended() { return game.captureEnded },
     hideInCapture: (object: Parameters<Game['hideInCapture']>[0]) => game.hideInCapture(object),

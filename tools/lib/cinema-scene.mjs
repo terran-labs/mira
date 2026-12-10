@@ -176,13 +176,13 @@ export const ENCODERS = {
   h264_videotoolbox: { ext: 'mp4', pixFmt: 'nv12', args: ['-c:v', 'h264_videotoolbox', '-b:v', '30M'] },
 }
 
-/** ffmpeg arguments: raw RGBA frames on stdin to `encoder`, BT.709 limited range, tagged. */
-export function encoderArgs({ width, height, fps, output, encoder = 'prores_ks' }) {
+/** ffmpeg arguments: raw frames on stdin (`input` rgb24 or rgba) to `encoder`, BT.709 limited range, tagged. */
+export function encoderArgs({ width, height, fps, output, encoder = 'prores_ks', input = 'rgba' }) {
   const e = ENCODERS[encoder]
   if (!e) throw new Error(`Unknown encoder ${encoder}; one of ${Object.keys(ENCODERS).join(', ')}`)
   return [
     '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-    '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-framerate', String(fps), '-i', 'pipe:0',
+    '-f', 'rawvideo', '-pix_fmt', input, '-s', `${width}x${height}`, '-framerate', String(fps), '-i', 'pipe:0',
     // The frames carry their own colour description, which this ffmpeg prefers to the options below:
     // setparams writes it, and the options write the same into the stream.
     '-vf', `scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=${e.pixFmt},`

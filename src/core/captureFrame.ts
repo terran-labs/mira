@@ -23,12 +23,16 @@
 
 import { realNow } from './clock'
 
+export type FrameFormat = 'rgba' | 'rgb'
+
 export interface CapturedFrame {
   width: number
   height: number
   /** Sub-frames averaged into this frame. */
   samples: number
-  /** RGBA, 8 bits a channel, sRGB, top row first; alpha is the canvas's (255 on WebGL 2). */
+  /** How `pixels` is laid out: 'rgba' (alpha the canvas's, 255 on WebGL 2) or 'rgb', a quarter smaller. */
+  format: FrameFormat
+  /** 8 bits a channel, sRGB, top row first, tightly packed in `format`. */
   pixels: Uint8Array
   /** Wall milliseconds of the read: waiting for the GPU and the map, then copying the bytes out. */
   timing: { mapMs: number; copyMs: number }
@@ -66,6 +70,21 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   // Alpha is the canvas's own, averaged: the colour is what the canvas holds (premultiplied, as
   // shown over the page's black), and alpha says whether any of it was see-through.
   bytes[i] = pack4x8unorm(vec4<f32>(c, clamp(sum[i].a * u.scale, 0.0, 1.0)));
+}
+// Four pixels to three words: RGB with no alpha, a quarter fewer bytes to carry (tools/cinema.mjs).
+@compute @workgroup_size(64)
+fn packRgb(@builtin(global_invocation_id) id: vec3<u32>) {
+  let g = id.x;
+  if (g >= (u.width * u.height) / 4u) { return; }
+  var b: array<u32, 12>;
+  for (var k = 0u; k < 4u; k++) {
+    let c = toSrgb(clamp(sum[g * 4u + k].rgb * u.scale, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let v = vec3<u32>(c * 255.0 + 0.5);
+    b[k * 3u] = v.x; b[k * 3u + 1u] = v.y; b[k * 3u + 2u] = v.z;
+  }
+  bytes[g * 3u] = b[0] | (b[1] << 8u) | (b[2] << 16u) | (b[3] << 24u);
+  bytes[g * 3u + 1u] = b[4] | (b[5] << 8u) | (b[6] << 16u) | (b[7] << 24u);
+  bytes[g * 3u + 2u] = b[8] | (b[9] << 8u) | (b[10] << 16u) | (b[11] << 24u);
 }`
 
 /** GPUBufferUsage and GPUTextureUsage, as numbers, so this module loads where WebGPU does not exist. */
@@ -86,6 +105,8 @@ class GpuGrabber {
   private finishPipeline: GPUComputePipeline | null = null
   private addGroup: GPUBindGroup | null = null
   private finishGroup: GPUBindGroup | null = null
+  private rgbPipeline: GPUComputePipeline | null = null
+  private rgbGroup: GPUBindGroup | null = null
   samples = 0
 
   constructor(private readonly device: GPUDevice, private readonly canvas: HTMLCanvasElement) {}
@@ -113,10 +134,14 @@ class GpuGrabber {
     this.finishUniform = d.createBuffer({ label: 'capture finish', size: 16, usage: B.UNIFORM | B.COPY_DST })
     d.queue.writeBuffer(this.sizeUniform, 0, new Uint32Array([width, height, 0, 0]))
     this.addPipeline ??= d.createComputePipeline({ label: 'capture add', layout: 'auto', compute: { module: d.createShaderModule({ code: ADD_WGSL }), entryPoint: 'main' } })
-    this.finishPipeline ??= d.createComputePipeline({ label: 'capture finish', layout: 'auto', compute: { module: d.createShaderModule({ code: FINISH_WGSL }), entryPoint: 'main' } })
+    const finish = d.createShaderModule({ code: FINISH_WGSL })
+    this.finishPipeline ??= d.createComputePipeline({ label: 'capture finish', layout: 'auto', compute: { module: finish, entryPoint: 'main' } })
+    this.rgbPipeline ??= d.createComputePipeline({ label: 'capture finish rgb', layout: 'auto', compute: { module: finish, entryPoint: 'packRgb' } })
     this.addGroup = d.createBindGroup({ layout: this.addPipeline.getBindGroupLayout(0), entries: [
       { binding: 0, resource: this.frame.createView() }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.sizeUniform } }] })
     this.finishGroup = d.createBindGroup({ layout: this.finishPipeline.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: this.sum } }, { binding: 1, resource: { buffer: this.bytes } }, { binding: 2, resource: { buffer: this.finishUniform } }] })
+    this.rgbGroup = d.createBindGroup({ layout: this.rgbPipeline.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: this.sum } }, { binding: 1, resource: { buffer: this.bytes } }, { binding: 2, resource: { buffer: this.finishUniform } }] })
     this.samples = 0
   }
@@ -135,27 +160,35 @@ class GpuGrabber {
     this.samples++
   }
 
-  async read(): Promise<CapturedFrame> {
+  async read(format: FrameFormat = 'rgba'): Promise<CapturedFrame> {
     if (!this.samples) throw new Error('Nothing has been added to read')
     const samples = this.samples, width = this.width, height = this.height
+    // Four pixels to three words: an RGB frame needs a pixel count divisible by 4 (any even size).
+    const rgb = format === 'rgb' && (width * height) % 4 === 0
+    const length = width * height * (rgb ? 3 : 4)
     this.samples = 0
     const d = this.device
     const scale = new Float32Array([0, 0, 1 / samples, 0]); new Uint32Array(scale.buffer).set([width, height], 0)
     d.queue.writeBuffer(this.finishUniform!, 0, scale)
     const encoder = d.createCommandEncoder({ label: 'capture finish' })
     const pass = encoder.beginComputePass()
-    pass.setPipeline(this.finishPipeline!); pass.setBindGroup(0, this.finishGroup!)
-    pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8))
+    if (rgb) {
+      pass.setPipeline(this.rgbPipeline!); pass.setBindGroup(0, this.rgbGroup!)
+      pass.dispatchWorkgroups(Math.ceil(width * height / 4 / 64))
+    } else {
+      pass.setPipeline(this.finishPipeline!); pass.setBindGroup(0, this.finishGroup!)
+      pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8))
+    }
     pass.end()
-    encoder.copyBufferToBuffer(this.bytes!, 0, this.readable!, 0, width * height * 4)
+    encoder.copyBufferToBuffer(this.bytes!, 0, this.readable!, 0, length)
     d.queue.submit([encoder.finish()])
     // mapAsync resolves only once every submitted command before it, the frame's included, is done.
     const t0 = realNow()
     await this.readable!.mapAsync(1 /* GPUMapMode.READ */)
     const t1 = realNow()
     try {
-      const pixels = new Uint8Array(this.readable!.getMappedRange().slice(0))
-      return { width, height, samples, pixels, timing: { mapMs: t1 - t0, copyMs: realNow() - t1 } }
+      const pixels = new Uint8Array(this.readable!.getMappedRange(0, length).slice(0))
+      return { width, height, samples, format: rgb ? 'rgb' : 'rgba', pixels, timing: { mapMs: t1 - t0, copyMs: realNow() - t1 } }
     } finally { this.readable!.unmap() }
   }
 
@@ -163,7 +196,7 @@ class GpuGrabber {
     for (const b of [this.sum, this.bytes, this.readable, this.sizeUniform, this.finishUniform]) b?.destroy()
     this.frame?.destroy()
     this.frame = this.sum = this.bytes = this.readable = this.sizeUniform = this.finishUniform = null
-    this.addGroup = this.finishGroup = null
+    this.addGroup = this.finishGroup = this.rgbGroup = null
     this.width = this.height = 0; this.format = ''; this.samples = 0
   }
 }
@@ -208,21 +241,29 @@ class CanvasGrabber {
     this.samples++
   }
 
-  async read(): Promise<CapturedFrame> {
+  async read(format: FrameFormat = 'rgba'): Promise<CapturedFrame> {
+    const frame = await this.readRgba()
+    if (format !== 'rgb') return frame
+    const rgba = frame.pixels, pixels = new Uint8Array(frame.width * frame.height * 3)
+    for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) { pixels[j] = rgba[i]; pixels[j + 1] = rgba[i + 1]; pixels[j + 2] = rgba[i + 2] }
+    return { ...frame, format: 'rgb', pixels }
+  }
+
+  private async readRgba(): Promise<CapturedFrame> {
     if (!this.samples) throw new Error('Nothing has been added to read')
     const samples = this.samples, width = this.width, height = this.height
     this.samples = 0
     if (samples === 1) {
       const pixels = this.first!; this.first = null
       for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255
-      return { width, height, samples, pixels, timing: { mapMs: 0, copyMs: 0 } }
+      return { width, height, samples, format: 'rgba', pixels, timing: { mapMs: 0, copyMs: 0 } }
     }
     const pixels = new Uint8Array(width * height * 4), s = this.sum!, k = 1 / samples
     for (let i = 0, j = 0; i < pixels.length; i += 4, j += 3) {
       pixels[i] = toSrgbByte(s[j] * k); pixels[i + 1] = toSrgbByte(s[j + 1] * k); pixels[i + 2] = toSrgbByte(s[j + 2] * k); pixels[i + 3] = 255
     }
     this.sum = null; this.first = null
-    return { width, height, samples, pixels, timing: { mapMs: 0, copyMs: 0 } }
+    return { width, height, samples, format: 'rgba', pixels, timing: { mapMs: 0, copyMs: 0 } }
   }
 
   dispose(): void { this.copy = null; this.context = null; this.sum = null; this.first = null; this.samples = 0 }
@@ -234,7 +275,7 @@ export interface FrameGrabber {
   /** Add the frame just drawn; call in the same task as the draw. */
   add(): void
   /** The average of what was added, and a fresh start. */
-  read(): Promise<CapturedFrame>
+  read(format?: FrameFormat): Promise<CapturedFrame>
   dispose(): void
 }
 
