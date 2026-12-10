@@ -825,7 +825,9 @@ export const ventsPass: TerrainPass = {
     const caves = data.caves ?? []
     for (const r of rivers) {
       const src = r.points[0]
-      const cave = caves.find((c) => Math.hypot(c.x - src.x, c.z - src.z) < 1)
+      const cave = caves.find(c => r.source
+        ? Math.hypot(c.poolX - r.source.x, c.poolZ - r.source.z) < 1
+        : Math.hypot(c.x - src.x, c.z - src.z) < 1)
       if (cave) {
         vents.push({
           x: cave.x + cave.dirX * (cave.depthFront * 0.55),

@@ -90,6 +90,7 @@ export interface SpringCavePlacement {
 }
 
 const MAX_SPRING_CAVES = 6
+const ROAD_SHOULDER_EDGE = ROAD_FLAT_HALF + ROAD_SHOULDER
 
 /** Seeded 3D Perlin noise used for faceted cave rock displacement. */
 export function caveReliefNoise(x: number, y: number, z: number, seed: number): number {
@@ -149,10 +150,15 @@ function connectSpring(data: TerrainData, river: LavaRiver, carved: ReadonlyMap<
     radius,
     surface: mouth.y,
   }
+  if (!cave && data.roads.some(r => distanceToPolyline(r.points, r.closed, source.x, source.z) < ROAD_SHOULDER_EDGE + radius)) {
+    source.x = mouth.x
+    source.z = mouth.z
+  }
   river.source = source
   const head = { x: source.x, z: source.z, y: source.surface }
   const inside = { x: head.x + (mouth.x - head.x) * 0.25, z: head.z + (mouth.z - head.z) * 0.25, y: head.y }
-  river.points.unshift(head, inside)
+  const hasConnector = head.x !== mouth.x || head.z !== mouth.z
+  if (hasConnector) river.points.unshift(head, inside)
   const bounds = river.bounds
   bounds.minX = Math.min(bounds.minX, head.x)
   bounds.maxX = Math.max(bounds.maxX, head.x)
@@ -164,11 +170,13 @@ function connectSpring(data: TerrainData, river: LavaRiver, carved: ReadonlyMap<
   const channelHalf = river.width * 0.5
   const bed = source.surface - RIVER_LAVA_DEPTH
   const [outX, outZ] = normalize2(mouth.x - head.x, mouth.z - head.z)
+  const roadEdge = ROAD_SHOULDER_EDGE + data.cell * 2
+  const clearOfShoulder = (i: number) => smoothstep(roadEdge, roadEdge + data.cell, data.roadDist[i])
   // Leave the bank shallow at the water's edge and smooth into the surrounding slope.
   const shore = radius + data.cell * 2
   visitNearPolyline(data, [head, head], false, shore, (i, d) => {
     const basin = bed + (source.surface + 0.22 - bed) * (d / radius) ** 2
-    const blend = 1 - smoothstep(radius, shore, d)
+    const blend = (1 - smoothstep(radius, shore, d)) * clearOfShoulder(i)
     const x = (i % data.resolution) * data.cell - data.size * 0.5 - head.x
     const z = Math.floor(i / data.resolution) * data.cell - data.size * 0.5 - head.z
     const along = x * outX + z * outZ
@@ -183,11 +191,12 @@ function connectSpring(data: TerrainData, river: LavaRiver, carved: ReadonlyMap<
       heights[i] += Math.max(0, Math.min(basin, source.surface + 0.22, original) - old) * blend * bank
     }
   })
+  if (!hasConnector) return
   // Include support cells on each side so interpolation cannot leave a sill at the join.
   const shoulder = channelHalf + data.cell
   const outletStart = { x: head.x + outX * radius * 0.45, z: head.z + outZ * radius * 0.45 }
   visitNearPolyline(data, [outletStart, mouth], false, shoulder + data.cell, (i, d) => {
-    const blend = 1 - smoothstep(shoulder, shoulder + data.cell, d)
+    const blend = (1 - smoothstep(shoulder, shoulder + data.cell, d)) * clearOfShoulder(i)
     if (bed < heights[i]) heights[i] += (bed - heights[i]) * blend
   })
 }
@@ -280,8 +289,15 @@ export const springCavesPass: TerrainPass = {
         poolX = p0.x - dirX * poolCenterBack
         poolZ = p0.z - dirZ * poolCenterBack
       }
-      const depthBack = poolCenterBack + chamberRadius
       const poolRadius = Math.max(MIN_SPRING_CAVE_POOL_RADIUS, Math.min(chamberRadius * 0.72, 6.2 + next() * 1.6))
+      // A compact chamber can shift toward its mouth, but its wet footprint must not touch a road shoulder.
+      while (!pointClearOfRoads(poolX, poolZ, ROAD_SHOULDER_EDGE + poolRadius + 0.25) && poolCenterBack > 10) {
+        poolCenterBack = Math.max(10, poolCenterBack - 0.5)
+        poolX = p0.x - dirX * poolCenterBack
+        poolZ = p0.z - dirZ * poolCenterBack
+      }
+      if (!pointClearOfRoads(poolX, poolZ, ROAD_SHOULDER_EDGE + poolRadius)) continue
+      const depthBack = poolCenterBack + chamberRadius
 
       let nearCave = false
       for (let ci = 0; ci < caves.length; ci++) {

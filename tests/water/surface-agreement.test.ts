@@ -70,7 +70,7 @@ describe('water rivers: physics floats on the river that is drawn', () => {
         const pieces = riverPieces(ground, r.points, r.width, waterAt, 9.81, 4, lines[ri])
         if (pieces.points.length < 2) return
         // This river alone, so a confluence or the lake it runs into does not count against it.
-        const alone = { lake: null, pools: [], rivers: [r] }
+        const alone = { lake: null, pools: [], rivers: [{ ...r, source: undefined }] }
         // Across the width too, at a coarse and a fine mesh (quality sets the spacing): the water
         // inside the river is level, as physics has it. On a bend a vertex's nearest stretch of
         // centre line can be the next one, so it may differ by the river's own fall across its
@@ -182,6 +182,7 @@ describe('physics is the water that is drawn, wherever it is sampled', () => {
     for (const [planet, seed] of WORLDS) for (const step of [3, 1]) {
       const { data, ground } = world(planet, seed)
       const lava = data.lava, lines = drapedRivers(lava, ground, 0), waterAt = receivingWater(lava, 0)
+      const stillBodies = [...(lava.lake ? [lava.lake] : []), ...lava.pools, ...lava.rivers.flatMap(r => r.source ? [r.source] : [])]
       // Everything volcanics.ts draws for water rivers, lakes and pools, but the fall sheets.
       const meshes: THREE.BufferGeometry[] = []
       lava.rivers.forEach((r, ri) => {
@@ -189,14 +190,14 @@ describe('physics is the water that is drawn, wherever it is sampled', () => {
         const pieces = riverPieces(ground, r.points, r.width, waterAt, 9.81, 4, lines[ri])
         if (pieces.points.length >= 2) meshes.push(buildRiverSurface(ground, pieces.points, r.width + 1.5, () => 1, step))
       })
-      for (const b of lava.lake ? [lava.lake, ...lava.pools] : lava.pools) meshes.push(buildStillSurface(ground, b.x, b.surface, b.z, b.radius, step))
+      for (const b of stillBodies) meshes.push(buildStillSurface(ground, b.x, b.surface, b.z, b.radius, step))
       // Points down every river, on its line and either side, and round every lake and pool.
       const points: [number, number][] = []
       for (const r of lava.rivers) for (let i = 0; i + 1 < r.points.length; i += 2) {
         const a = r.points[i], c = r.points[i + 1], l = Math.hypot(c.x - a.x, c.z - a.z) || 1, nx = -(c.z - a.z) / l, nz = (c.x - a.x) / l
         for (const f of [0, -0.45, 0.45]) points.push([a.x + nx * r.width * f, a.z + nz * r.width * f])
       }
-      for (const b of lava.lake ? [lava.lake, ...lava.pools] : lava.pools) for (let k = 0; k < 12; k++) points.push([b.x + Math.cos(k) * b.radius * 0.6, b.z + Math.sin(k) * b.radius * 0.6])
+      for (const b of stillBodies) for (let k = 0; k < 12; k++) points.push([b.x + Math.cos(k) * b.radius * 0.6, b.z + Math.sin(k) * b.radius * 0.6])
       let compared = 0, agree = 0
       for (const [x, z] of points) {
         const physics = lavaSurfaceAt(lava, x, z, -Infinity, lines), drawn = drawnAt(meshes, x, z)
