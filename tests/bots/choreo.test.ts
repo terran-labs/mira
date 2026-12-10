@@ -54,7 +54,7 @@ function timeline(pad: { position: Vector3; heading: number }): ChoreoTimeline {
   return {
     bots: 4,
     kinds: ['buggy', 'buggy', 'jet', 'jet'],
-    end: 9,
+    end: 4,
     cues: [
       { t: 0, bot: [0, 1, 2, 3], place: [
         { at: at(12, -3), heading: bearing, speed: 6 },
@@ -62,13 +62,13 @@ function timeline(pad: { position: Vector3; heading: number }): ChoreoTimeline {
         { at: at(0, 0, 70), heading: bearing, speed: 40 },
         { at: at(-14, 14, 70), heading: bearing, speed: 40 },
       ] },
-      { t: 0, bot: 0, do: 'waypoints', speed: 10, points: [at(30, -3), at(60, 0), at(90, 3)], until: 6 },
-      { t: 0, bot: 1, do: 'formation', leader: 0, shape: 'echelon', spacing: 8, until: 6 },
+      { t: 0, bot: 0, do: 'waypoints', speed: 10, points: [at(30, -3), at(60, 0), at(90, 3)], until: 2.5 },
+      { t: 0, bot: 1, do: 'formation', leader: 0, shape: 'echelon', spacing: 8, until: 2.5 },
       { t: 0, bot: 2, do: 'waypoints', speed: 40, points: [at(200, 0, 70), at(500, 0, 70)] },
       { t: 0, bot: 3, do: 'formation', leader: 2, shape: 'vee', slot: 1, spacing: 14 },
-      { t: 6, bot: 0, do: 'stay', until: 8 },
-      { t: 6, bot: 1, do: 'goto', at: at(20), radius: 4, until: 8.5 },
-      { t: 8, bot: 0, do: 'free' },
+      { t: 2.5, bot: 0, do: 'stay', until: 3.5 },
+      { t: 2.5, bot: 1, do: 'goto', at: at(20), radius: 4, until: 3.8 },
+      { t: 3.5, bot: 0, do: 'free' },
     ],
   }
 }
@@ -82,11 +82,16 @@ describe('bot choreography', () => {
       // Networking says another client simulates the bots: a capture with no room host.
       manager.remote = true
       expect(manager.vehicles.length).toBe(0)
+      const keepBefore = params.get('bots.keepCount')?.value
       const started = manager.choreo.play(timeline(pad))
       expect(manager.remote, 'capture simulates the bots here').toBe(false)
       expect(started.bots, 'every bot present at frame 0, unpaced').toBe(4)
       expect(manager.vehicles.map(v => v.kind)).toEqual(['buggy', 'buggy', 'jet', 'jet'])
-      for (let i = 0; i < Math.ceil(9.5 / FIXED_DT); i++) {
+      // A world without the landmark a place names fails in play, before anything moves: the
+      // timeline already playing carries on untouched.
+      expect(() => manager.choreo.play({ cues: [{ t: 0, bot: 0, place: { at: { landmark: 'road', road: 'no-such-road' } } }] })).toThrow(TypeError)
+      expect(manager.choreo.active).toBe(true)
+      for (let i = 0; i < Math.ceil(4.3 / FIXED_DT); i++) {
         step()
         expect(manager.vehicles.length, 'the count holds through the shot').toBe(4)
         for (const bot of manager.vehicles) {
@@ -99,6 +104,7 @@ describe('bot choreography', () => {
         expect(brain.directive, 'back under its own mind').toBeNull()
         expect(brain.holdRecovery).toBe(false)
       }
+      expect(params.get('bots.keepCount')?.value, 'capture writes no shared setting').toBe(keepBefore)
       manager.choreo.release()
       expect(manager.remote, 'the room hosts the bots again').toBe(true)
       expect(manager.vehicles.length).toBe(0)
@@ -110,10 +116,28 @@ describe('bot choreography', () => {
       const { game, manager, step, pad } = scene()
       try {
         manager.choreo.play(timeline(pad))
-        for (let i = 0; i < Math.ceil(4 / FIXED_DT); i++) step()
+        for (let i = 0; i < Math.ceil(2 / FIXED_DT); i++) step()
         return manager.vehicles.map(v => { const p = v.body.translation(); return [p.x, p.y, p.z] })
       } finally { game.remove(manager) }
     }
     expect(run()).toEqual(run())
   }, 120_000)
+
+  it('refuses a shared room, ends when someone joins, and gives back the line-up it changed', () => {
+    const { game, manager, pad } = scene()
+    try {
+      manager.setPlayerCount(2)
+      expect(() => manager.choreo.play(timeline(pad))).toThrow(/alone in its room/)
+      expect(manager.capturing).toBe(false)
+      manager.setPlayerCount(1)
+      manager.choreo.play(timeline(pad))
+      expect(manager.vehicles.map(v => v.kind)).toEqual(['buggy', 'buggy', 'jet', 'jet'])
+      // Someone joins: capture ends and the room's own count and line-up return.
+      manager.setPlayerCount(2)
+      expect(manager.capturing).toBe(false)
+      expect(manager.choreo.active).toBe(false)
+      // The room's fleet here is all buggies (bots.fleet 0); the pacer sends the extra bots away in its own time.
+      expect(manager.vehicles.every(v => v.kind === 'buggy'), 'the line-up it changed is given back').toBe(true)
+    } finally { game.remove(manager) }
+  }, 60_000)
 })

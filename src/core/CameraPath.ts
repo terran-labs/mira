@@ -110,7 +110,11 @@ function fail(where: string, what: string): never { throw new TypeError(`${where
 export function resolvePoint(spec: PointSpec, terrain: LandmarkTerrain, where = 'point'): Vec3 {
   if (Array.isArray(spec)) {
     if (spec.length === 3 && spec.every(finite)) return [spec[0], spec[1], spec[2]]
-    if (spec.length === 2 && spec.every(finite)) return [spec[0], surfaceAt(terrain, spec[0], spec[1]), spec[1]]
+    if (spec.length === 2 && spec.every(finite)) {
+      const y = surfaceAt(terrain, spec[0], spec[1])
+      if (!finite(y)) fail(where, 'no finite surface height there')
+      return [spec[0], y, spec[1]]
+    }
     fail(where, 'expected [x, y, z] or [x, z] of finite numbers')
   }
   if (!spec || typeof spec !== 'object') fail(where, 'expected an array or a landmark object')
@@ -146,7 +150,9 @@ export function resolvePoint(spec: PointSpec, terrain: LandmarkTerrain, where = 
     }
     case 'spawn': {
       if (!terrain.spawnPoint) fail(where, 'this world has no spawn pads')
-      const p = terrain.spawnPoint(Math.max(0, Math.floor(spec.index ?? 0))).position
+      const index = spec.index ?? 0
+      if (!Number.isInteger(index) || index < 0) fail(where, 'a spawn "index" must be a whole number, 0 or more')
+      const p = terrain.spawnPoint(index).position
       x = p.x; z = p.z
       break
     }
@@ -157,7 +163,11 @@ export function resolvePoint(spec: PointSpec, terrain: LandmarkTerrain, where = 
   // Right of a heading h is forward(h - 90 degrees): (cos h, -sin h).
   x += f.x * out + Math.cos(bearing) * right
   z += f.z * out - Math.sin(bearing) * right
+  for (const [name, v] of [['bearing', spec.bearing], ['out', spec.out], ['right', spec.right], ['up', spec.up], ['y', spec.y], ['along', spec.along]] as const) {
+    if (v !== undefined && !finite(v)) fail(where, `"${name}" must be a finite number`)
+  }
   const y = finite(spec.y) ? spec.y : surfaceAt(terrain, x, z) + (finite(spec.up) ? spec.up : 0)
+  if (!finite(x) || !finite(y) || !finite(z)) fail(where, 'did not resolve to a finite place in this world')
   return [x, y, z]
 }
 

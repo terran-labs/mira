@@ -5,7 +5,8 @@
     "planet": "volcanic",
     "seed": 7,
     "params": {
-      "sun.timeOfDay": 15.5
+      "sun.dayLength": 0,
+      "sun.timeOfDay": 11
     }
   },
   "duration": 10,

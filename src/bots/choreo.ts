@@ -105,9 +105,8 @@ export interface ChoreoHost {
   readonly brainList: readonly BotBrain[]
   readonly localPlayer: Vehicle
   setBotKind(index: number, kind: string): boolean
-  /** The kind bot `index` is built as from now on, swapping it if it exists. */
-  presetBotKind?(index: number, kind: string): void
-  setCapture(options: { count: number } | null): void
+  /** Capture mode, with the line-up to build; null leaves it and restores the line-up. Throws when it may not start. */
+  setCapture(options: { count: number; kinds?: readonly (string | null | undefined)[] } | null): void
   /** Let go of an arrival hold on this vehicle before it is placed. */
   cancelArrival?(vehicle: Vehicle): void
 }
@@ -159,10 +158,16 @@ export class BotChoreographer {
    */
   play(timeline: ChoreoTimeline, options: { at?: number } = {}): { end: number; cues: number; bots: number } {
     const cues = validate(timeline)
+    if (options.at !== undefined && !finite(options.at)) fail('play options.at', 'a finite simulation time')
+    // Every place, landmarks included, is resolved now: a world without one fails here, before anything moves.
+    const resolved = resolveAll(cues, this.host.terrain)
     if (this.timeline) this.finish()
-    // Kinds first, so a capture builds each bot as the right vehicle instead of swapping it after.
-    timeline.kinds?.forEach((kind, i) => { if (kind) { if (this.host.presetBotKind) this.host.presetBotKind(i, kind); else this.host.setBotKind(i, kind) } })
-    if (timeline.bots !== undefined) { this.host.setCapture({ count: timeline.bots }); this.captured = true }
+    this.resolved = resolved
+    if (timeline.bots !== undefined) {
+      // Kinds go with capture, so each bot is built as the right vehicle and the line-up is restored on release.
+      this.host.setCapture({ count: timeline.bots, kinds: timeline.kinds })
+      this.captured = true
+    } else timeline.kinds?.forEach((kind, i) => { if (kind) this.host.setBotKind(i, kind) })
     const t = this.host.game.time
     this.start = options.at ?? (typeof t === 'number' && Number.isFinite(t) ? t : (this.ownClock = 0))
     this.timeline = timeline
@@ -233,13 +238,22 @@ export class BotChoreographer {
     })
   }
 
+  /** Every place in the playing timeline, resolved in `play` (resolveAll). */
+  private resolved = new Map<PointSpec, Vec3>()
+  /** A place resolved when the timeline started; a copy, so callers may adjust it. */
+  private point(spec: PointSpec): Vec3 {
+    const p = this.resolved.get(spec)
+    if (!p) throw new Error('choreography: a place was not resolved when the timeline started')
+    return [p[0], p[1], p[2]]
+  }
+
   private place(vehicle: Vehicle, place: ChoreoPlace): void {
-    const at = resolvePoint(place.at, this.host.terrain, 'place.at')
+    const at = this.point(place.at)
     const explicitY = (Array.isArray(place.at) && place.at.length === 3) || (!Array.isArray(place.at) && (finite(place.at.y) || finite(place.at.up)))
     if (!explicitY) at[1] += place.up ?? 1.2
     let heading = finite(place.heading) ? place.heading * Math.PI / 180 : 0
     if (place.face) {
-      const f = resolvePoint(place.face, this.host.terrain, 'place.face')
+      const f = this.point(place.face)
       const dx = f[0] - at[0], dz = f[2] - at[2]
       if (dx * dx + dz * dz > 1e-6) heading = Math.atan2(-dx, -dz)
     }
@@ -269,7 +283,7 @@ export class BotChoreographer {
       case 'free': this.own(index, brain, null); return
       case 'stay': this.own(index, brain, { kind: 'stay', until: brainUntil }); return
       case 'goto': {
-        const p = resolvePoint(cue.at!, this.host.terrain, 'goto.at')
+        const p = this.point(cue.at!)
         this.own(index, brain, { kind: 'goto', x: p[0], y: p[1], z: p[2], radius: cue.radius ?? 4, until: brainUntil })
         return
       }
@@ -282,7 +296,7 @@ export class BotChoreographer {
       case 'waypoints': {
         const pilot = brain.mind?.pilot
         if (!pilot) return
-        this.own(index, brain, { kind: 'control', step: waypointStep(vehicle, pilot, cue, this.host.terrain, until, () => this.now()) })
+        this.own(index, brain, { kind: 'control', step: waypointStep(vehicle, pilot, cue, (spec) => this.point(spec), until, () => this.now()) })
         return
       }
       case 'formation': {
@@ -305,9 +319,9 @@ function clearGoal(goal: DriveGoal): void {
 }
 
 /** Drive through a list of places at a speed; after the last, stop there (or go round again with `loop`). */
-function waypointStep(vehicle: Vehicle, pilot: Pilot, cue: ChoreoCue, terrain: LandmarkTerrain, until: number, now: () => number): (dt: number, input: InputState) => boolean {
-  const points = cue.points!.map((spec, i) => {
-    const p = resolvePoint(spec, terrain, `points[${i}]`)
+function waypointStep(vehicle: Vehicle, pilot: Pilot, cue: ChoreoCue, point: (spec: PointSpec) => Vec3, until: number, now: () => number): (dt: number, input: InputState) => boolean {
+  const points = cue.points!.map((spec) => {
+    const p = point(spec)
     const hasY = (Array.isArray(spec) && spec.length === 3) || (!Array.isArray(spec) && (finite(spec.y) || finite(spec.up)))
     return { x: p[0], y: p[1], z: p[2], hasY }
   })
@@ -388,6 +402,20 @@ function formationStep(vehicle: Vehicle, leader: Vehicle, pilot: Pilot, offset: 
     pilot.drive(goal, input, dt)
     return true
   }
+}
+
+/** Resolve every place in the cues against this world. Throws a TypeError naming the first that cannot be. */
+function resolveAll(cues: readonly ChoreoCue[], terrain: LandmarkTerrain): Map<PointSpec, Vec3> {
+  const out = new Map<PointSpec, Vec3>()
+  const add = (spec: PointSpec | undefined, where: string) => { if (spec !== undefined && !out.has(spec)) out.set(spec, resolvePoint(spec, terrain, where)) }
+  cues.forEach((c, i) => {
+    const where = `timeline cue at t=${c.t} (${i} in firing order)`
+    const places = c.place === undefined ? [] : Array.isArray(c.place) ? c.place : [c.place]
+    places.forEach((p, j) => { add(p.at, `${where} place[${j}].at`); add(p.face, `${where} place[${j}].face`) })
+    add(c.at, `${where} at`)
+    c.points?.forEach((p, j) => add(p, `${where} points[${j}]`))
+  })
+  return out
 }
 
 /** Check a whole timeline before anything moves. Returns its cues in firing order. */

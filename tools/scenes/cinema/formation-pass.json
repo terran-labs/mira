@@ -1,11 +1,12 @@
 {
   "name": "formation pass",
-  "about": "Three jets in a vee cross the badlands at mesa-top height while the camera cranes up from the top of a mesa beside their line, meeting them as they pass, with the open plain behind.",
+  "about": "Three jets in a vee skim the sea at about 22 m past a camera riding just above the water, which cranes up as they pass, with the main island and its volcano behind them.",
   "world": {
-    "planet": "badlands",
+    "planet": "archipelago",
     "seed": 7,
     "params": {
-      "sun.timeOfDay": 15.5
+      "sun.dayLength": 0,
+      "sun.timeOfDay": 15.7
     }
   },
   "duration": 9,
@@ -16,8 +17,8 @@
       {
         "t": 0,
         "position": {
-          "x": 240.8,
-          "z": -150.6,
+          "x": -90,
+          "z": 312,
           "up": 3
         },
         "aim": [
@@ -25,29 +26,29 @@
           0,
           0
         ],
-        "fov": 40
+        "fov": 42
       },
       {
         "t": 5,
         "position": {
-          "x": 250.7,
-          "z": -146.4,
-          "up": 65
+          "x": -70,
+          "z": 306,
+          "up": 6
         }
       },
       {
         "t": 9,
         "position": {
-          "x": 262.0,
-          "z": -143.6,
-          "up": 108
+          "x": -50,
+          "z": 300,
+          "up": 16
         },
         "aim": [
           0,
           0,
           0
         ],
-        "fov": 30
+        "fov": 34
       }
     ]
   },
@@ -70,29 +71,29 @@
         "place": [
           {
             "at": [
-              86.7,
-              200,
-              105.3
+              -330,
+              22,
+              256
             ],
-            "heading": -45,
+            "heading": -90,
             "speed": 45
           },
           {
             "at": [
-              86.7,
-              200,
-              125.1
+              -344,
+              22,
+              270
             ],
-            "heading": -45,
+            "heading": -90,
             "speed": 45
           },
           {
             "at": [
-              66.9,
-              200,
-              105.3
+              -344,
+              22,
+              242
             ],
-            "heading": -45,
+            "heading": -90,
             "speed": 45
           }
         ]
@@ -102,26 +103,22 @@
         "bot": 0,
         "do": "waypoints",
         "speed": 45,
+        "altitude": 30,
         "points": [
           [
-            249.3,
-            200,
-            -57.3
+            -100,
+            22,
+            256
           ],
           [
-            426.1,
-            200,
-            -234.1
+            100,
+            22,
+            256
           ],
           [
-            602.8,
-            200,
-            -410.8
-          ],
-          [
-            815.0,
-            200,
-            -623.0
+            300,
+            26,
+            256
           ]
         ]
       },

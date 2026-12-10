@@ -89,9 +89,9 @@ export class BotManager implements System {
   /** Networking owns inputs and rescue decisions on non-host clients. */
   get remote() { return this.isRemote }
   set remote(value: boolean) { this.netRemote = value; this.applyRemote() }
+  /** As networking's setter always did, re-asserting remote clears again; capture mode keeps the bots local. */
   private applyRemote() {
     const value = this.netRemote && !this.capture
-    if (value === this.isRemote) return
     const was = this.isRemote
     this.isRemote = value
     if (value) { this.races.setHooks(null); this.clearBots() }
@@ -103,6 +103,12 @@ export class BotManager implements System {
   private playerCount = 1
   setPlayerCount(count: number): void {
     this.playerCount = Math.max(1, Math.floor(Number.isFinite(count) ? count : 1))
+    // Someone joined a room this client is filming in: its local bots would double the host's.
+    if (this.capture && this.playerCount > 1) {
+      console.warn('Capture mode ended: another player joined the room')
+      this.choreo.stop()
+      this.endCapture(true)
+    }
   }
   get roomBotCap(): number {
     return Math.max(0, MAX_WORLD_VEHICLES - this.playerCount)
@@ -114,27 +120,51 @@ export class BotManager implements System {
    * Capture mode for filmed shots (issue 535): exactly `count` bots whatever the quality level
    * or measured frame cost, simulated here even when there is no room host (networking's
    * `remote` is overridden), and all present at once with no arrival cloud, so every bot is in
-   * frame 0. `null` returns to the room's count, pacing and host. Ordinary play never sets it.
+   * frame 0. `kinds` is the line-up to build. Nothing shared or saved is written: the flag is
+   * this manager's own, and the vehicle kinds it changed are put back by `setCapture(null)`.
+   * Refused unless this client is offline or alone in its room, and ended if anyone joins.
+   * Ordinary play never sets it.
    */
-  private capture: { count: number; keepCount: boolean } | null = null
+  private capture: { count: number; savedKinds: Map<number, BotVehicleKind> } | null = null
   get capturing(): boolean { return this.capture !== null }
-  setCapture(options: { count: number } | null): void {
-    if (options) {
-      const count = Math.max(0, Math.floor(Number.isFinite(options.count) ? options.count : 0))
-      // The governor's bot hooks read keepCount (main.ts): with it on, it never sheds these bots for frame cost.
-      this.capture = { count, keepCount: this.capture?.keepCount ?? botsKeepCount.value }
-      params.set(botsKeepCount.def.id, true)
-      this.applyRemote()
-      // Every bot solid and free now: no arrival still holding one in its cloud, none leaving in its own.
-      for (const bot of this.bots) this.effect?.cancel(bot)
-      for (const [bot, brain] of [...this.leaving]) { this.effect?.cancel(bot); this.leaving.delete(bot); this.removeDeparting(bot, brain) }
-      this.fillNow()
-    } else if (this.capture) {
-      const keep = this.capture.keepCount
-      this.capture = null
-      params.set(botsKeepCount.def.id, keep)
-      this.applyRemote()
+  setCapture(options: { count: number; kinds?: readonly (string | null | undefined)[] } | null): void {
+    if (!options) { this.endCapture(true); return }
+    if (this.playerCount > 1) throw new Error(`Capture mode needs this client offline or alone in its room; ${this.playerCount} players are here`)
+    const count = Math.max(0, Math.floor(Number.isFinite(options.count) ? options.count : 0))
+    this.capture = { count, savedKinds: this.capture?.savedKinds ?? new Map(this.kindOverrides) }
+    // The governor may not shed these bots or count them as costly while filming.
+    this.pacer.captureHold = true
+    this.applyRemote()
+    options.kinds?.forEach((raw, index) => {
+      const kind = raw ? cleanBotKind(raw) : null
+      if (!kind) return
+      this.kindOverrides.set(index, kind)
+      if (index < this.bots.length) this.setBotKind(index, kind)
+    })
+    // Every bot solid and free now: no arrival still holding one in its cloud, none leaving in its own.
+    for (const bot of this.bots) this.effect?.cancel(bot)
+    for (const [bot, brain] of [...this.leaving]) { this.effect?.cancel(bot); this.leaving.delete(bot); this.removeDeparting(bot, brain) }
+    this.fillNow()
+  }
+  /** Leave capture mode: the room's host, count and pacing again, and the line-up as it was before. */
+  private endCapture(swapBack: boolean): void {
+    const capture = this.capture
+    if (!capture) return
+    this.capture = null
+    this.pacer.captureHold = false
+    this.applyRemote()
+    this.kindOverrides.clear()
+    for (const [index, kind] of capture.savedKinds) this.kindOverrides.set(index, kind)
+    if (swapBack && !this.remote) {
+      for (let i = 0; i < this.bots.length; i++) this.setBotKind(i, this.kindFor(i))
+      // setBotKind records each swap as an override; the saved line-up is the one to keep.
+      this.kindOverrides.clear()
+      for (const [index, kind] of capture.savedKinds) this.kindOverrides.set(index, kind)
     }
+  }
+  /** The vehicle bot `index` is built as: a moderator's override, else the fleet's. */
+  private kindFor(index: number): BotVehicleKind {
+    return this.kindOverrides.get(index) ?? (Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy')
   }
   /** Bring the fleet to `requested` at once, without pacing or arrival clouds. */
   private fillNow(): void {
@@ -203,6 +233,7 @@ export class BotManager implements System {
 
   /** Explain why fewer bots are targeted than requested on the Bots slider, or null if uncapped. */
   capReason(): { reason: 'quality' | 'room' | 'performance'; limit: number } | null {
+    if (this.capture) return null
     const asked = Math.max(0, Math.floor(botCount.value))
     const wanted = this.requested
     const pacerGoal = this.pacer.goal({ wanted, keep: botsKeepCount.value })
@@ -438,11 +469,6 @@ export class BotManager implements System {
   applyBotKindOverride(index: number, kind: BotVehicleKind): void {
     this.kindOverrides.set(index, kind)
     if (index >= 0 && index < this.bots.length && !this.remote) this.setBotKind(index, kind)
-  }
-  /** Build bot `index` as `rawKind` from now on (a scripted shot's line-up), swapping it if it exists. */
-  presetBotKind(index: number, rawKind: string): void {
-    const kind = cleanBotKind(rawKind)
-    if (kind && index >= 0) this.applyBotKindOverride(index, kind)
   }
   /** Replace bot `index` in place with a different vehicle while keeping slot, identity, and personality. */
   setBotKind(index: number, rawKind: string): boolean {
@@ -699,7 +725,7 @@ export class BotManager implements System {
   private build(index: number): { bot: Vehicle; place: { position: Vector3; heading: number; stacked?: boolean; spill?: { x: number; y: number; z: number } } } | null {
     const spanStart = longFrames.start()
     try {
-      const kind = this.kindOverrides.get(index) ?? (Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy')
+      const kind = this.kindFor(index)
       const place = this.spot(index, kind)
       if (!place) return null
       const start = performance.now()
@@ -847,6 +873,7 @@ export class BotManager implements System {
   dispose() {
     this.disposed = true
     this.choreo.stop()
+    this.endCapture(false)
     if (pathBotSource() === this.botSubjects) setPathBotSource(null)
     this.offWorld?.()
     this.offParams()
