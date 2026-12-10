@@ -10,6 +10,8 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false): string[] {
   if (kind === 'cyber') return ['W / S or arrows: drive · A / D: steer', 'Space: thrusters pop up · W + Space: boost', 'In the air: Space lifts · W / S pitch · Q / E roll · A / D yaw', 'Shift: brake · X: zorb ball · L or click: Plasma Tag']
   // The Omega truck has four-wheel crab steer (Q / E) and a removable 4-panel roof (Space).
   if (kind === 'omega') return ['W / S or arrows: drive · A / D: steer · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake', 'X: zorb ball · L or click: Plasma Tag']
+  // Rey: playable Space Gecko on foot and on his glowing energy hoverboard (#459, admin-only).
+  if (kind === 'rey') return ['W / S or arrows: walk & run · A / D: turn & carve · Q / E: strafe', 'Space: energy hoverboard · Shift or R: jump, ollie & precipice glide', 'Grapple a Hovercraft on your hoverboard to wakeboard across its wake', 'X: zorb ball · L or click: use gear']
   return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · Space: force field wings', 'With wings: W / S pitch · A / D roll', 'L or click: Plasma Tag · X: zorb ball']
 }
 /** Shown only while the host allows more than one kind of gear. Wording agreed with the Weapons lane. */
@@ -37,6 +39,7 @@ export function touchHelp(kind: VehicleKind, hoverSub = false): string {
   if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. MODE: switch to sub near water or back to hover. HOP: maglev jump. In sub mode, THR + climbs and THR − dives.'
   if (kind === 'cyber') return 'Left thumb: drive and steer. Hold THRUST: thrusters (with the stick forward, a boost; in the air, the stick pitches and yaws). BRAKE: slow down. ZORB: ride in a ball.'
   if (kind === 'omega') return 'Left thumb: drive and steer. CRAB L / CRAB R: diagonal crab steer. ROOF: take off or put back the 4-panel roof. BRAKE: slow down. ZORB: ride in a ball.'
+  if (kind === 'rey') return 'Left thumb: walk, run, or carve on your hoverboard. BOARD: toggle energy hoverboard. BRAKE: jump, ollie, or glide off cliffs. Grapple a Hovercraft to wakeboard.'
   return kind === 'jet' ? 'Hold THR + to lift off, THR − to come down. Left thumb: pitch and bank. MODE: hover or flight. BRAKE: slow down. ZORB: ride in a ball.' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn. HOP: maglev jump. BRAKE: slow down. ZORB: ride in a ball.' : 'Left thumb: drive and steer. WINGS: deploy wings. BRAKE: slow down. TAG: use your gear (Plasma Tag to start). ZORB: ride in a ball.'
 }
 /**
@@ -54,6 +57,7 @@ export function quickHelp(kind: VehicleKind, touch = false, gear = false): strin
   if (kind === 'hovercraft') return ['W / S: thrust and reverse · A / D: turn · Space: hop · Shift: brake', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'cyber') return ['WASD or arrows: drive · Space: thrusters · W + Space: boost', 'Shift: brake · L or click: Plasma Tag · X: zorb ball', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'omega') return ['WASD or arrows: drive · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake · X: zorb ball', MOUSE_LOOK, KEYS_LINE(gear)]
+  if (kind === 'rey') return ['WASD: walk & carve · Q / E: strafe · Space: energy hoverboard', 'Shift: jump, ollie & cliff glide · Grapple a Hovercraft to wakeboard', MOUSE_LOOK, KEYS_LINE(gear)]
   return ['WASD or arrows: drive · Shift: brake', 'Space: wings · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
 }
 /** Words a key name is made of: single keys, named keys and the joins between them. */

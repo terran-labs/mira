@@ -72,6 +72,13 @@ export interface BungeeVehicle {
   }
   /** Its paint (Vehicle.colors): a taut cord glows in its owner's colour. */
   readonly colors?: { readonly body: string; readonly accent: string }
+  /** Optional wakeboarding tow signal (Rey #459): called each step while tethered so hoverboard carving & wake ramps engage. */
+  onWakeboardTow?(
+    anchorX: number, anchorY: number, anchorZ: number,
+    towVx: number, towVy: number, towVz: number,
+    pullForce: number,
+    isVehicle: boolean,
+  ): void
 }
 
 export interface BungeeHooks {
@@ -995,6 +1002,13 @@ export class Bungee implements System {
     const f = cordPull(length, c.rest, rate, mu, this.tuning())
     c.pull = f
     c.mass = mu
+    // Notify wakeboarding craft (e.g. Rey on hoverboard behind a Hovercraft, #459) of live tow craft pose & velocity.
+    if (ownsA && owner.onWakeboardTow) {
+      owner.onWakeboardTow(e.b.x, e.b.y, e.b.z, e.vb.x, e.vb.y, e.vb.z, f, c.to !== null)
+    }
+    if (ownsB && other?.onWakeboardTow) {
+      other.onWakeboardTow(e.a.x, e.a.y, e.a.z, e.va.x, e.va.y, e.va.z, f, true)
+    }
     // Drawing only: the beads run the way the lighter end is dragged, toward the heavier
     // end. A ground anchor is the heaviest of all, so they run to it.
     c.flow = e.ma <= e.mb ? 1 : -1

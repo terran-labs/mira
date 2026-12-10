@@ -39,11 +39,12 @@ describe('#482: Omega public selectability, in-game Tracks removal, and Solar La
     expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('omega')
     expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
 
-    // Beta, authenticated admin: all 5 vehicles selectable in consistent order.
+    // Beta, authenticated admin: all 6 vehicles selectable (including admin-only Cyber and Rey) in consistent order.
     setCreatorSession(true)
     expect(isVehicleSelectable('omega')).toBe(true)
     expect(isVehicleSelectable('cyber')).toBe(true)
-    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'cyber', 'omega'])
+    expect(isVehicleSelectable('rey')).toBe(true)
+    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'cyber', 'omega', 'rey'])
 
     // Bots stay strictly on PLAY_VEHICLES.
     expect(PLAY_VEHICLES.map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft'])

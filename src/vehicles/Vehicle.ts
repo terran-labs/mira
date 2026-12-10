@@ -2,6 +2,7 @@ import { ThrottleLatch } from '../core/ThrottleLatch'
 import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
 import { CYBER_REST_HEIGHT } from './cyber/params'
+import { REY_REST_HEIGHT } from './rey/params'
 import { VehicleMatrixWalk } from './matrixWalk'
 import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
@@ -126,7 +127,10 @@ const FLIP_ANGVEL = { x: 0, y: 0, z: 0 }
  * centred 0.783 m under the origin). The hovercraft's is where its four repulsor pads balance
  * its weight with the default pad settings (Hovercraft.ts); it has no height setting of its own.
  */
-export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT, omega: 1.01 }
+export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT, omega: 1.01, rey: REY_REST_HEIGHT }
+
+/** Live vehicles currently in physics worlds, for velocity-scaled Dune personal shield proximity checks (#459). */
+export const activeVehicles = new Set<Vehicle>()
 
 /**
  * While true, every vehicle keeps its close look whatever the camera's distance. Leaving a world
@@ -383,6 +387,7 @@ export abstract class Vehicle implements System {
       }
     }
     game.scene.add(this.object)
+    activeVehicles.add(this)
   }
 
   /** The reasons this vehicle is hidden, as VehicleHidden bits; 0 when it is drawn. */
@@ -1160,10 +1165,12 @@ export abstract class Vehicle implements System {
     this.zorbShield = null
     this.zorb.remove()
     this.game.world.removeRigidBody(this.body)
+    activeVehicles.delete(this)
     this.detached = true
   }
 
   dispose(): void {
+    activeVehicles.delete(this)
     clearCockpit(this.body.handle)
     this.zorbShield?.dispose()
     this.zorbShield = null

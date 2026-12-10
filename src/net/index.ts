@@ -570,6 +570,10 @@ export class NetClient implements System {
         this.ctx.terrain.impulseFloraAt?.(at, { x: 0, y: -1, z: 0 }, 1.2)
       },
       isVehicleBody: (h) => [...this.remotes.values()].some((r) => r.vehicle.body.handle === h),
+      interceptShot: (victim, at, vel, red) => {
+        const v = this.vehicleOf(victim) as (Vehicle & { interceptProjectile?(at: THREE.Vector3, vel: THREE.Vector3, red: boolean): { deflected: boolean; newVel: [number, number, number]; normal: [number, number, number] } }) | undefined
+        return v?.interceptProjectile ? v.interceptProjectile(at, vel, red) : null
+      },
       onHit: (shooter, shot, victim, at, dir, red) => {
         if (materializing(this.vehicleOf(shooter)) || materializing(this.vehicleOf(victim))) return
         if (victim === this.id) this.stats.hitsTaken++

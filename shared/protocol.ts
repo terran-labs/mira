@@ -44,7 +44,7 @@ export const isBotId = (id: number) => id >= BOT_ID_BASE && id < BOT_ID_BASE + M
 export const MAX_PLAYER_ID = BOT_ID_BASE - 1
 
 /** Vehicle kinds a player may announce. Must match VehicleKind in src/vehicles/index.ts. */
-export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber', 'omega'] as const
+export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'] as const
 export type WireVehicleKind = (typeof VEHICLE_KINDS)[number]
 /** Player-selectable vehicle kinds usable by bots in a room. */
 export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet'] as const
