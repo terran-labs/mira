@@ -1,0 +1,113 @@
+{
+  "resolution": "3840x2160",
+  "fps": 60,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": {
+    "subframes": 16,
+    "shutter": 180
+  },
+  "name": "w50-02-kelp-master",
+  "about": "MASTER of 02-kelp-v4 (unchanged but for frame rate and sub-frames). The hovercraft as a submarine (5 December) dives into the kelp forest (2 December), which parts round its hull and sways back in its wake (8 December). 9:16 crop centre: frame centre (the hovercraft, followed from behind).",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "hovercraft",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0,
+      "hover.subMode": true
+    }
+  },
+  "timeOfDay": 17.99,
+  "duration": 6.5,
+  "input": [
+    {
+      "at": 0.1,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 0.3,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 0.4,
+      "code": "Space",
+      "down": false
+    },
+    {
+      "at": 0.6,
+      "code": "KeyQ",
+      "down": true
+    },
+    {
+      "at": 2.6,
+      "code": "KeyQ",
+      "down": false
+    }
+  ],
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "heading",
+    "safety": {
+      "ground": true,
+      "liquid": false,
+      "clearance": 0.6
+    },
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          2.5,
+          1.5,
+          9
+        ],
+        "aim": [
+          0,
+          0,
+          -8
+        ],
+        "fov": 46
+      },
+      {
+        "t": 6.5,
+        "offset": [
+          3,
+          0.6,
+          8
+        ],
+        "aim": [
+          0,
+          -0.5,
+          -8
+        ],
+        "fov": 44
+      }
+    ]
+  },
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -170,
+            0.4,
+            118
+          ],
+          "heading": 0,
+          "speed": 5
+        }
+      }
+    ]
+  }
+}

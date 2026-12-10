@@ -1,0 +1,93 @@
+{
+  "resolution": "2160x3840",
+  "fps": 60,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": {
+    "subframes": 16,
+    "shutter": 180
+  },
+  "name": "w50-04-night-vertical-master",
+  "about": "MASTER of 04-night-vertical.json (unchanged but for frame rate and sub-frames). Vertical 9:16 variant of 04-night for the teaser, framed natively. Night on Alpine: a slow push-in over wildflowers (5 December) toward a buggy with its chrome headlights lit (5 and 8 December), an aurora curtain arcing over the monolith and the ridge (2 and 6 December), falling stars on.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05
+    }
+  },
+  "timeOfDay": 2.22,
+  "duration": 10,
+  "camera": {
+    "type": "free",
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -442,
+          19.6,
+          -517
+        ],
+        "target": [
+          -404,
+          40,
+          -586
+        ],
+        "fov": 54
+      },
+      {
+        "t": 10,
+        "position": [
+          -430,
+          18.9,
+          -532
+        ],
+        "target": [
+          -406,
+          36,
+          -584
+        ],
+        "fov": 50
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 10,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -414,
+            -553
+          ],
+          "face": [
+            -380,
+            -545
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
+      }
+    ]
+  }
+}
