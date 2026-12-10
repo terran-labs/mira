@@ -93,7 +93,7 @@ console.log(`beats: ${analysis.tracker}, ${analysis.bpm.toFixed(1)} BPM, ${analy
 // Plans.
 const plans = {}
 for (const cut of Object.values(edit.cuts)) {
-  if (cut.duration > analysis.duration) console.log(`warning: ${cut.name} wants ${cut.duration} s but the track is ${analysis.duration.toFixed(1)} s`)
+  if (!cut.manual && cut.duration > analysis.duration) console.log(`warning: ${cut.name} wants ${cut.duration} s but the track is ${analysis.duration.toFixed(1)} s`)
   const plan = cut.manual ? planManual(cut, durations) : planCut(cut, analysis, durations, { musicIn: edit.music?.in ?? 0 })
   // A card on a still from a clip (e.g. an end card that echoes the first shot).
   for (const seg of plan.segments) if (seg.background) {

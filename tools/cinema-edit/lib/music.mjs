@@ -127,8 +127,11 @@ async function fromMira(music, paths, targetSeconds) {
 }
 
 // --- elevenlabs ---
-async function fromElevenLabs(music, paths, targetSeconds, { dryRun = false } = {}) {
+export async function fromElevenLabs(music, paths, targetSeconds, { dryRun = false } = {}) {
   const brief = eleven.loadBrief(music.brief ?? 'music/brief.json', paths.root)
+  // music.seed picks one generated candidate (bin/music.mjs): the identical request is found in the
+  // archive and reused, so choosing a candidate never calls the service again.
+  if (music.seed != null) brief.seed = music.seed
   const req = eleven.buildRequest(brief, brief.targetSeconds ?? targetSeconds)
   if (/^pcm_|^ulaw_|^alaw_/.test(brief.outputFormat)) throw new Error(`outputFormat ${brief.outputFormat}: the docs do not state its channels or sample format; use an mp3_ or opus_ format`)
   const requestDigest = sha(Buffer.from(JSON.stringify(req.body)))

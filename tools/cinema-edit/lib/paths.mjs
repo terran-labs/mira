@@ -1,5 +1,6 @@
 // Where things live. Code, presets and brand references are in the repository
-// (tools/cinema-edit/); every clip, track, working file and export is under MIRA_CINEMA_DIR.
+// (tools/cinema-edit/); every clip, track, working file and export is under MIRA_CINEMA_DIR, by
+// default the trunk's captures/weekly (inside the project, ignored by git).
 //
 //   $MIRA_CINEMA_DIR/
 //     look/                     generated show LUTs (mira-look-v<N>.cube) and reference stills per look version
@@ -10,8 +11,8 @@
 //       music/                  track.wav or a dropped WAV/MP3, brief.json, archive/
 //       work/                   intermediates (segments, analysis, title PNGs); safe to delete
 //       out/                    finished exports, archive masters and qc.json
-import { homedir } from 'node:os'
-import { dirname, join, resolve, isAbsolute } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { basename, dirname, join, resolve, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdirSync } from 'node:fs'
 
@@ -21,8 +22,22 @@ export const FFMPEG = process.env.MIRA_FFMPEG || '/opt/homebrew/bin/ffmpeg'
 export const FFPROBE = process.env.MIRA_FFPROBE || '/opt/homebrew/bin/ffprobe'
 export const PYTHON = join(TOOL, '.venv/bin/python')
 
+/**
+ * The main checkout (the trunk), found from git's common directory so a worktree resolves to the same
+ * place. Falls back to this checkout when git is unavailable.
+ */
+export function trunkDir() {
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: TOOL, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    return basename(common) === '.git' ? dirname(common) : REPO
+  } catch {
+    return REPO
+  }
+}
+
+/** All weekly media: MIRA_CINEMA_DIR, else <trunk>/captures/weekly (git-ignored by the captures/ rule). */
 export function cinemaDir() {
-  return resolve(process.env.MIRA_CINEMA_DIR || join(homedir(), 'Movies/MiraWeekly'))
+  return resolve(process.env.MIRA_CINEMA_DIR || join(trunkDir(), 'captures/weekly'))
 }
 
 /** ISO 8601 week of a date, as "2026-W50". */

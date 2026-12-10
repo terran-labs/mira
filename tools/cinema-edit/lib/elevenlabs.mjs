@@ -62,6 +62,13 @@ export function loadBrief(briefOrPath, weekRoot) {
 /** Fit the brief's sections to the edit: scale bar counts (in fours) so the track lasts about targetSeconds. */
 export function fitStructure(brief, targetSeconds) {
   const bar = (4 * 60) / brief.tempo
+  // exactBars: the brief's bar counts are the edit's, so section boundaries land where the cut needs
+  // them (a drop on a given frame). Only the per-section limit still applies.
+  if (brief.exactBars) {
+    const sections = brief.structure.map(s => ({ ...s, ms: Math.round(s.bars * bar * 1000) }))
+    for (const s of sections) if (s.ms < SECTION_MS[0] || s.ms > SECTION_MS[1]) throw new Error(`Section ${s.name}: ${s.ms} ms is outside the documented ${SECTION_MS[0]} to ${SECTION_MS[1]} ms`)
+    return sections
+  }
   const total = brief.structure.reduce((s, x) => s + x.bars, 0)
   const want = Math.min(targetSeconds, MAX_TRACK_MS / 1000) / bar
   const k = want / total
@@ -105,7 +112,7 @@ export function buildRequest(brief, targetSeconds) {
   const sections = fitStructure(brief, targetSeconds)
   const global = [...brief.traits, `${brief.tempo} BPM`, `${brief.key}`, ...brief.instruments, ...brief.mood.map(m => `${m} mood`), 'instrumental']
   const avoid = [...brief.avoid]
-  const texts = [...global, ...avoid, ...sections.flatMap(s => [s.name, ...(s.styles ?? [])])]
+  const texts = [...global, ...avoid, ...sections.flatMap(s => [s.name, ...(s.styles ?? []), ...(s.avoid ?? [])])]
   lintBrief(texts)
   let body
   if (brief.mode === 'prompt') {
@@ -122,7 +129,7 @@ export function buildRequest(brief, targetSeconds) {
       composition_plan: {
         positive_global_styles: global,
         negative_global_styles: avoid,
-        sections: sections.map(s => ({ section_name: cap(s.name), positive_local_styles: s.styles ?? [], negative_local_styles: [], duration_ms: s.ms, lines: [] })),
+        sections: sections.map(s => ({ section_name: cap(s.name), positive_local_styles: s.styles ?? [], negative_local_styles: s.avoid ?? [], duration_ms: s.ms, lines: [] })),
       },
       respect_sections_durations: true,
       model_id: 'music_v1',
@@ -130,7 +137,7 @@ export function buildRequest(brief, targetSeconds) {
   } else {
     body = {
       composition_plan: {
-        chunks: sections.map(s => ({ text: `[${cap(s.name)}]`, duration_ms: s.ms, positive_styles: [...global, ...(s.styles ?? [])], negative_styles: avoid })),
+        chunks: sections.map(s => ({ text: `[${cap(s.name)}]`, duration_ms: s.ms, positive_styles: [...global, ...(s.styles ?? [])], negative_styles: [...avoid, ...(s.avoid ?? [])] })),
       },
       model_id: brief.model,
     }
@@ -166,7 +173,7 @@ export function parseMultipart(buf, contentType) {
 }
 
 // Response headers worth keeping in the archive. Nothing that could carry a credential.
-const keepHeader = name => /^(content-type|date|request-id|x-request-id|song-id|x-song-id|x-character-count|history-item-id|x-region)$/i.test(name) || /^x-.*(id|model|region|credits?)$/i.test(name) && !/key|auth|token|cookie/i.test(name)
+const keepHeader = name => (/^(content-type|date|request-id|x-request-id|song-id|x-song-id|x-character-count|history-item-id|x-region)$/i.test(name) || /^x-.*(id|model|region|credits?|cost|characters?|count)$/i.test(name)) && !/key|auth|token|cookie/i.test(name)
 
 /** Compose a track. Returns { audio: Buffer, audioType, metadata, headers, status }. */
 export async function compose(req, { key, fetchImpl = fetch, timeoutMs = 600000 } = {}) {
@@ -191,6 +198,17 @@ export async function compose(req, { key, fetchImpl = fetch, timeoutMs = 600000 
   const audio = parts.find(p => /audio|octet-stream/i.test(p.headers['content-type'] ?? ''))
   if (!audio) throw new Error(`ElevenLabs reply had no audio part (parts: ${parts.map(p => p.headers['content-type']).join(', ')})`)
   return { audio: audio.body, audioType: audio.headers['content-type'], metadata: json ? JSON.parse(json.body.toString('utf8')) : null, headers, status: res.status }
+}
+
+/**
+ * Credits used and the plan, from GET /v1/user/subscription (documented account endpoint). Only these
+ * numbers are kept: no names, emails or ids.
+ */
+export async function subscriptionUsage(key, { fetchImpl = fetch } = {}) {
+  const res = await fetchImpl(`${API}/v1/user/subscription`, { headers: { 'xi-api-key': key }, signal: AbortSignal.timeout(30000) })
+  if (!res.ok) throw new Error(`ElevenLabs subscription returned ${res.status}`)
+  const j = await res.json()
+  return { tier: j.tier, status: j.status, characterCount: j.character_count, characterLimit: j.character_limit, nextReset: j.next_character_count_reset_unix }
 }
 
 /** Separate a track into stems. Returns the ZIP as a Buffer. */
