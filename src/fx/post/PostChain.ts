@@ -978,10 +978,13 @@ export class PostChain {
       }
       if (!reworkShaftsActive) u.shafts.value = 0
     }
-    updateFocusPass(built.maskTex, sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0)
-    updateFocusPass(built.sunSeenTex, sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0)
-    updateFocusPass(built.raysTex, sunLit && reworkShaftsActive ? 1 : 0)
-    updateFocusPass(built.raysFirstTex, sunLit && reworkShaftsActive ? 1 : 0)
+    // Keep shaft passes active during covered entry and quality veils so entering or switching
+    // quality at night / away from the sun compiles them behind the veil instead of hitching mid-play.
+    const warmShafts = this.covered ? 1 : 0
+    updateFocusPass(built.maskTex, warmShafts || (sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0))
+    updateFocusPass(built.sunSeenTex, warmShafts || (sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0))
+    updateFocusPass(built.raysTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
+    updateFocusPass(built.raysFirstTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
     // The active and manually pinned levels prepare through ordinary covered draws.
     // Only neighbouring presets necessarily pass through renderCovered.
