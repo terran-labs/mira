@@ -25,6 +25,7 @@ function placementSummary(world: TerrainData) {
 
 // Keep measurements across tests without retaining every planet's heightfield.
 const worlds = new Map<string, ReturnType<typeof placementSummary>>()
+let obsidianWorld: TerrainData | null = null
 
 function placementTerrain(seed: number, settings: ReturnType<typeof currentTerrainSettings>) {
   const key = JSON.stringify([seed, settings])
@@ -43,21 +44,39 @@ describe('seed-driven procedural biome monuments', () => {
       const settings17 = currentTerrainSettings()
       // The monument can add its own avenue after choosing a site clear of existing roads.
       let existingRoads: TerrainData['roads'] = []
+      let preHeights: Float32Array | null = null
+      let preRoadDist: Float32Array | null = null
       const data = generateTerrain(17, settings17, { passes: [
         shapePass, roadsPass, lavaPass,
-        { name: 'snapshot roads', run: world => { existingRoads = world.roads.slice() } },
+        {
+          name: 'snapshot pre-monument',
+          run: world => {
+            existingRoads = world.roads.slice()
+            preHeights = world.heights.slice()
+            preRoadDist = world.roadDist.slice()
+          },
+        },
         monumentPass,
       ] })
+      if (planet.id === 'obsidian') obsidianWorld = data
       const a = placementSummary(data)
       worlds.set(JSON.stringify([17, settings17]), a)
-      const c = placementTerrain(canonicalSeed(planet.id), settings17)
       const m = a.monument!
       expect(m).toBeTruthy()
       if (planet.id === "alpine") {
         expect(a).toEqual(placementSummary(generateTerrain(17, settings17)))
       }
-      const repeat = generateTerrain(17, settings17, { passes: placementPasses })
-      expect(m).toEqual(repeat.monument)
+      // Verify monumentPass determinism against the exact pre-monument state on every planet
+      // without rebuilding shapePass/roadsPass/lavaPass nine extra times.
+      const replay: TerrainData = {
+        ...data,
+        heights: preHeights!,
+        roadDist: preRoadDist!,
+        roads: existingRoads.slice(),
+        monument: null,
+      }
+      monumentPass.run(replay)
+      expect(m).toEqual(replay.monument)
       for (const road of existingRoads) {
         expect(distanceToPolyline(road.points, road.closed, m.x, m.z)).toBeGreaterThanOrEqual(22)
       }
@@ -67,11 +86,6 @@ describe('seed-driven procedural biome monuments', () => {
         const d = Math.hypot(wrapDelta(m.x, pad.x, a.size), wrapDelta(m.z, pad.z, a.size))
         expect(d).toBeGreaterThan(SPAWN_BLEND_RADIUS)
       }
-      // Changing the world seed generates a new landmark placement and seed variant.
-      expect(c.monument).toBeTruthy()
-      expect(
-        c.monument!.x !== m.x || c.monument!.z !== m.z || c.monument!.seed !== m.seed,
-      ).toBe(true)
     }
     applyPlanet('volcanic', 1)
   })
@@ -95,8 +109,10 @@ describe('seed-driven procedural biome monuments', () => {
   })
 
   it('produces a gentle bounded resonance force inside the monument aperture and zero far away', () => {
-    applyPlanet('obsidian', 11)
-    const d = generateTerrain(11, currentTerrainSettings(), { passes: placementPasses })
+    const d = obsidianWorld ?? (() => {
+      applyPlanet('obsidian', 17)
+      return generateTerrain(17, currentTerrainSettings(), { passes: placementPasses })
+    })()
     const m = d.monument!
     const out = { x: 0, y: 0, z: 0 }
     expect(monumentForceAt(d, 10, m.x, m.y + 2, m.z, out, 1)).toBe(true)
@@ -116,12 +132,22 @@ describe('seed-driven procedural biome monuments', () => {
   const SEEDS = [1, 12345, 0x9e3779b1, 4242424242, 77, 2026]
   const placed = (kind: number, seed: number) => ({ x: 0, y: 10, z: 0, dirX: 0, dirZ: 1, kind, radius: 15, scale: 1.1, seed })
   const slope = (x: number, z: number): number => 0.05 * x - 0.03 * z
+  const shapeCache = new Map<string, ReturnType<typeof buildMonumentShape>>()
+  const cachedShape = (kind: number, seed: number) => {
+    const key = `${kind}:${seed}`
+    let shape = shapeCache.get(key)
+    if (!shape) {
+      shape = buildMonumentShape(placed(kind, seed), -1, slope)
+      shapeCache.set(key, shape)
+    }
+    return shape
+  }
 
   it('gives the rings to drive through an opening for their glow, and no other design one (#225)', () => {
     // Bug this catches: a column of light rising through the middle of a ring.
     for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
       for (const seed of SEEDS) {
-        const shape = buildMonumentShape(placed(kind, seed), -1, slope), ap = shape.aperture
+        const shape = cachedShape(kind, seed), ap = shape.aperture
         const where = `design ${kind} seed ${seed}`
         expect(Boolean(ap), where).toBe(kind === 2 || kind === 7)
         if (!ap) continue
@@ -141,7 +167,7 @@ describe('seed-driven procedural biome monuments', () => {
     expect(MONUMENT_VARIANT_COUNT).toBe(RECIPE_IDS.length)
     for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
       for (const seed of SEEDS) {
-        const shape = buildMonumentShape(placed(kind, seed), -1, slope)
+        const shape = cachedShape(kind, seed)
         const p = shape.position, n = shape.normal, idx = shape.index
         const where = `design ${kind} seed ${seed}`
         expect(idx.length, where).toBeGreaterThan(300)
@@ -193,18 +219,17 @@ describe('seed-driven procedural biome monuments', () => {
     // Bugs this catches: a design that ignores the planet's seed (every world of a kind gets
     // the same landmark), and one that differs between two builds of one world, which would
     // put its colliders somewhere else for each player in a room.
-    const print = (kind: number, seed: number): string => {
-      const s = buildMonumentShape(placed(kind, seed), -1, slope)
+    const fingerprint = (s: ReturnType<typeof buildMonumentShape>): string => {
       let sum = 0
       for (let i = 0; i < s.position.length; i++) sum += s.position[i] * ((i % 7) + 1)
       const col = [...s.colliders, ...s.fitted].map(c => [...c.p, ...c.h, ...(c.q ?? []), ...(c.points ?? [])].map(v => v.toFixed(3)).join(',')).join(';')
       return `${s.position.length}|${sum.toFixed(1)}|${col}`
     }
     for (let kind = 0; kind < MONUMENT_VARIANT_COUNT; kind++) {
-      const prints = SEEDS.map(seed => print(kind, seed))
+      const prints = SEEDS.map(seed => fingerprint(cachedShape(kind, seed)))
       expect(new Set(prints).size, `design ${kind} varies with the seed`).toBe(SEEDS.length)
       expect(new Set(prints.map(x => x.split('|')[2])).size, `design ${kind} colliders vary with the seed`).toBe(SEEDS.length)
-      expect(print(kind, SEEDS[1]), `design ${kind} repeats`).toBe(prints[1])
+      expect(fingerprint(buildMonumentShape(placed(kind, SEEDS[1]), -1, slope)), `design ${kind} repeats`).toBe(prints[1])
     }
   })
 
@@ -231,6 +256,7 @@ describe('seed-driven procedural biome monuments', () => {
     for (const planet of PLANETS) {
       const checkSeeds = [17, canonicalSeed(planet.id)]
       const coords = new Set<string>()
+      const subSeeds = new Set<number>()
       for (const seed of checkSeeds) {
         applyPlanet(planet.id, seed)
         const d = placementTerrain(seed, currentTerrainSettings())
@@ -259,8 +285,10 @@ describe('seed-driven procedural biome monuments', () => {
         if (all8Clear) all8Passed++
         worldsChecked++
         coords.add(`${Math.round(m.x)},${Math.round(m.z)}`)
+        subSeeds.add(m.seed)
       }
       expect(coords.size, `${planet.id} places monuments in distinct locations across seeds`).toBe(checkSeeds.length)
+      expect(subSeeds.size, `${planet.id} produces distinct monument seed variants across seeds`).toBe(checkSeeds.length)
     }
     expect(all8Passed).toBeGreaterThanOrEqual(worldsChecked * 0.95)
     applyPlanet('volcanic', 1)

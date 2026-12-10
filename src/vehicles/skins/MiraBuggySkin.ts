@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
 import { headlightCones } from '../effects/cones'
+import { pickEnergyColor } from '../effects/energyTint'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -40,17 +41,16 @@ const STRUT_SPAN = .828
 const INV_STRUT_SPAN = 1 / STRUT_SPAN
 
 /**
- * Tail and brake lamps. Under three's ACES tone mapping pure red saturates at about 1.0 and
- * anything brighter only gains green, so the prefab's (2, 0, 0) and brake (5, 0, 0) render
- * orange to salmon (sRGB 255,92,46 and 255,172,101) where the original shows saturated red.
- * Same 2:5 ratio, scaled: 0.6 renders deep red, the brake's 1.5 a hotter red (255,64,33).
+ * Tail and brake lamps (#537). Calibrated for the chroma-aware soft-knee bloom overhaul so
+ * running tail lamps cast a tasteful ruby halo at dusk, night, and dark underwater depths
+ * while braking flares noticeably wider and brighter.
  */
-const TAIL_LAMP = .6
+const TAIL_LAMP = 6.5
 /** The headlight lenses' glow at the old full brightness (setting 1). */
 const HEAD_LAMP = new THREE.Color().setRGB(2.447059, 2.858824, 3)
 /** Size of one cell of the wings' lattice (m): twice the canopy's, for a surface seen from further off. */
 const WING_CELL = .24
-const BRAKE_LAMP = 1.5
+const BRAKE_LAMP = 15.5
 
 /** Small deterministic generator, so sparks do not differ between identical runs. */
 function mulberry32(seed: number): () => number {
@@ -409,10 +409,11 @@ export class MiraBuggySkin implements BuggySkin {
   })
   private bodyColor = new THREE.Color(0x1768b4)
   private accentColor = new THREE.Color(0x49e6ff)
+  private wingEnergyColor = new THREE.Color(0x49e6ff)
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = []
   private readonly accentMaterials: THREE.MeshStandardMaterial[] = []
   private readonly scanOpen = { value: 1 }
-  private readonly wingLook: WingLookState = { accentColor: this.accentColor, scanOpen: this.scanOpen }
+  private readonly wingLook: WingLookState = { accentColor: this.wingEnergyColor, scanOpen: this.scanOpen }
   private readonly wingFieldState: ForceFieldState = createForceFieldState()
   private readonly wheels = Array.from({length: 4}, () => new THREE.Group())
   /** Wheel scale from setTyreScale: width along the axle (x), radius in y and z. */
@@ -854,9 +855,10 @@ export class MiraBuggySkin implements BuggySkin {
 
   setLights(braking: boolean, headlights = true, night = 1, fade?: number): void {
     if (braking === this.lastBraking && headlights === this.headlightsOn && night === this.lampNight && fade === this.lampFade) return
-    if (braking !== this.lastBraking || night !== this.lampNight) {
+    if (braking !== this.lastBraking || night !== this.lampNight || fade !== this.lampFade || headlights !== this.headlightsOn) {
       this.lastBraking = braking
-      this.tailLamps?.setRGB(braking ? BRAKE_LAMP : TAIL_LAMP * night, 0, 0)
+      const dark = Math.max(night, fade ?? night)
+      this.tailLamps?.setRGB(braking ? BRAKE_LAMP : headlights ? TAIL_LAMP * (0.2 + 0.8 * dark) : 0, 0, 0)
     }
     if (headlights !== this.headlightsOn || night !== this.lampNight || fade !== this.lampFade) {
       this.lampFade = fade
@@ -1032,6 +1034,7 @@ export class MiraBuggySkin implements BuggySkin {
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     this.bodyColor.set(body); this.accentColor.set(accent)
     if (trim !== undefined) { this.trimColor.set(trim); this.hasTrim = true }
+    pickEnergyColor(accent, [body, trim], this.wingEnergyColor)
     this.bodyMaterials.forEach(m => m.color.copy(this.bodyColor))
     this.accentMaterials.forEach(m => m.color.copy(this.accentColor))
     if (this.hasTrim) this.trimMaterials.forEach(m => m.color.copy(this.trimColor))

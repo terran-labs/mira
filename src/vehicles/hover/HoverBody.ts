@@ -6,6 +6,7 @@ import type { Mat } from '../jetgen/shapes'
 import { mergeStatic, mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { applyShowroom, setRole } from '../skins/showroom'
 import { headlightDrl } from '../effects/headlights'
+import { pickEnergyTint } from '../effects/energyTint'
 
 
 import type { HoverBuild } from './kit'
@@ -105,10 +106,11 @@ export class HoverBody {
     const detailPaint = new T.MeshStandardMaterial({ color: design.paint, metalness: .8, roughness: .24 })
     this.paint = setRole(detailPaint, 'paint')
     this.accent = setRole(new T.MeshStandardMaterial({ color: design.accent, roughness: .4 }), 'accent')
-    this.glow = setRole(new T.MeshStandardMaterial({ color: design.accent, emissive: design.accent, emissiveIntensity: 2, transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending }), 'glow')
+    const energyTint = pickEnergyTint(design.accent, [design.paint])
+    this.glow = setRole(new T.MeshStandardMaterial({ color: energyTint, emissive: energyTint, emissiveIntensity: 2, transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending }), 'glow')
     this.glow.forceSinglePass = true
     this.sources.push(this.paint, this.accent, this.glow, this.head, this.tail)
-    this.object.userData.vehicleColors = { body: this.paint.color, accent: this.accent.color }
+    this.object.userData.vehicleColors = { body: this.paint.color, accent: this.glow.color }
     if (level === 2) {
       const key = `${spec.id}:${morph}`
       let far = game ? farCache.get(key) : undefined
@@ -275,9 +277,12 @@ export class HoverBody {
     this.detach = applySharedPlainShowroom(this.object)
   }
 
+  private readonly energyColor = new T.Color('#49e6ff')
+
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
     this.paint.color.set(body); this.accent.color.set(accent)
-    this.glow.color.set(accent); this.glow.emissive.set(accent)
+    this.energyColor.set(pickEnergyTint(accent, [body, trim]))
+    this.glow.color.copy(this.energyColor); this.glow.emissive.copy(this.energyColor)
     if (trim !== undefined) for (const m of this.trimMats) m.color.set(trim)
     this.colorSub()
   }
@@ -288,7 +293,7 @@ export class HoverBody {
     const colors = this.subColors
     if (!colors) return
     if (this.fold <= 0) {
-      colors.canopy.color.copy(this.accent.color)
+      colors.canopy.color.copy(this.energyColor)
       colors.canopy.opacity = .18
       colors.chine.color.copy(this.accent.color)
       colors.wingTip.color.copy(this.accent.color)
@@ -366,7 +371,8 @@ export class HoverBody {
       const sub = stage(this.fold, .55, 1)
       this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(fade === undefined ? Math.max(headStrength, 12 * sub) : headStrength)
     }
-    this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : (on ? .6 : .08) * night)
+    const dark = Math.max(night, level)
+    this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 14.5 : on ? 6.0 * (0.25 + 0.75 * dark) : 0.2)
   }
   triangles(): number {
     let n = 0

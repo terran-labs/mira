@@ -611,6 +611,12 @@ export class Volcanics implements System {
         add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
         this.hasStillMesh = true
       }
+      for (const c of data.caves ?? []) {
+        if (c.poolRadius > 0) {
+          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing, lip), still, true)
+          this.hasStillMesh = true
+        }
+      }
       const waterAt = receivingWater(lava, seaLevel)
       const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
       // The lake and inland pools above sea level alone: what a river's mouth is carried on over (confluenceLine).
@@ -665,6 +671,12 @@ export class Volcanics implements System {
       if (!aboveHotSea(p.surface)) continue
       add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
       this.hasStillMesh = true
+    }
+    for (const c of data.caves ?? []) {
+      if (c.poolRadius > 0) {
+        add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+        this.hasStillMesh = true
+      }
     }
     // Seated, a lava river lies on the bed physics floats things on (ProceduralTerrain
     // .waterRivers, one line for both): thick lava hugs the slope all the way down, where water

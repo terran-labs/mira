@@ -21,6 +21,7 @@ import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { TRACK_LUGS, applyShowroom, setRole, wrapTrackScroll, type Decorate } from '../skins/showroom'
+import { pickEnergyTint } from '../effects/energyTint'
 
 export type Section = [z: number, width: number, keel: number, belt: number, roofWidth: number, roof: number]
 export interface ExpeditionSpec {
@@ -53,8 +54,8 @@ export const v = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
 export const UP = v(0, 1, 0), DOWN = v(0, -1, 0), FORE = v(0, 0, -1), AFT = v(0, 0, 1)
 export const side = (s: number) => v(s, 0, 0)
 
-/** Tail lamp emission: running, and under braking. */
-const TAIL = { idle: .6, brake: 2.2 }
+/** Tail lamp emission: running, and under braking (#537). */
+const TAIL = { idle: 6.5, brake: 15.5 }
 
 // ---------------------------------------------------------------------------------------------
 // Geometry collector. Writes straight into flat arrays: a tank is several thousand faces, and
@@ -741,8 +742,8 @@ export class ExpeditionTank {
   constructor(readonly hull: TankHull, color: T.ColorRepresentation, accent: T.ColorRepresentation) {
     this.object.name = 'Exploration tank'
     this.mats = surfaces(color, accent, hull.trackWidth)
-    // Shared canopy shading reads the same live accent as the packed paint sources.
-    this.object.userData.vehicleColors = { body: this.mats.by.paint.color, accent: this.mats.by.accent.color }
+    // Shared canopy shading reads the non-black luminous canopy tint (#541).
+    this.object.userData.vehicleColors = { body: this.mats.by.paint.color, accent: this.mats.canopy.color }
     const near = this.build(0)
     this.eye = near.root.userData.eye as [number, number, number]
     this.pose()
@@ -847,13 +848,15 @@ export class ExpeditionTank {
 
   /** `trim` (issue 529): the dark frame and the trim (hatches, vents, the cockpit's shell). */
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation) {
-    this.mats.by.paint.color.set(body); this.mats.by.accent.color.set(accent); this.mats.by.accent.emissive.set(accent)
-    this.mats.canopy.color.set(accent)
+    const energy = pickEnergyTint(accent, [body, trim])
+    this.mats.by.paint.color.set(body); this.mats.by.accent.color.set(accent); this.mats.by.accent.emissive.set(energy)
+    this.mats.canopy.color.set(energy)
     if (trim !== undefined) { this.mats.by.frame.color.set(trim); this.mats.by.trim.color.set(trim) }
   }
   /** Tail lamps brighten under braking; `headlights` false turns headlamps off. */
   setLights(braking: boolean, headlights = true, night = 1, headLevel = night) {
-    this.mats.by.tail.emissive.setRGB(braking ? TAIL.brake : TAIL.idle * night, 0, 0)
+    const dark = Math.max(night, headLevel)
+    this.mats.by.tail.emissive.setRGB(braking ? TAIL.brake : headlights ? TAIL.idle * (0.2 + 0.8 * dark) : 0, 0, 0)
     const k = headlights ? headLevel : 0; this.mats.by.head.emissive.setRGB(2.447059 * k, 2.858824 * k, 3 * k)
   }
   setShadows(cast: boolean) {

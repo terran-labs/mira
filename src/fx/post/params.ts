@@ -37,6 +37,26 @@ export const postSharpen = defineParam({
 export const postBloom = defineParam<number>({ id: 'post.bloom', label: 'Glow strength', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
 export const postBloomThreshold = defineParam({ id: 'post.bloomThreshold', label: 'Glow threshold (on-screen brightness)', group: g, scope: c, default: 3, min: 0.5, max: 6, step: 0.05 })
 export const postBloomRadius = defineParam({ id: 'post.bloomRadius', label: 'Glow radius', group: g, scope: c, default: 0.4, min: 0, max: 1, step: 0.05 })
+/**
+ * Bloom overhaul (#537, phys_karis_anamorphic): chroma-aware soft-knee threshold and
+ * Cinematic/Ultra horizontal anamorphic optical streaks. Client uniforms: free to drag
+ * without rebuilding the post graph, previewed on by default in beta.
+ */
+export const postBloomChroma = defineParam({
+  id: 'post.bloomChroma',
+  label: 'Glow chroma weight (0 luminance, 1 peak channel)',
+  group: g, scope: c, default: 0, betaDefault: 0.72, min: 0, max: 1, step: 0.05,
+})
+export const postBloomKnee = defineParam({
+  id: 'post.bloomKnee',
+  label: 'Glow soft-knee width',
+  group: g, scope: c, default: 0.01, betaDefault: 1.35, min: 0.01, max: 3, step: 0.05,
+})
+export const postBloomAnamorphic = defineParam({
+  id: 'post.bloomAnamorphic',
+  label: 'Horizontal anamorphic optical streaks (Cinematic / Ultra)',
+  group: g, scope: c, default: 0, betaDefault: 0.35, min: 0, max: 1.5, step: 0.05,
+})
 
 /**
  * Sun ray strength. The rays are a burst of streaks round the sun, in the lobby sun's style

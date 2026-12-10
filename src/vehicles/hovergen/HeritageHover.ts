@@ -135,7 +135,7 @@ export class HeritageHover {
     const tailMode = braking ? 2 : on ? 1 : 0
     if (tailMode !== this.lastTailMode) {
       this.lastTailMode = tailMode
-      this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : on ? .6 : .04)
+      this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 14.5 : on ? 6.0 : .2)
     }
   }
   triangles(): number {
