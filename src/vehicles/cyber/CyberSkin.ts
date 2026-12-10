@@ -512,14 +512,34 @@ export class CyberSkin implements BuggySkin {
     }
     finalizeLod(this.body, false, false)
 
+    const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
+      const halfW = this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
+      const r = this.shape.wheelRadius
+      const hubY = this.restHubY()
+      for (const w of this.layout) {
+        const wg = new T.CylinderGeometry(r, r, halfW * 2, segments)
+        wg.rotateZ(Math.PI / 2)
+        wg.translate(w.side * this.shape.hub.x, hubY, -this.shape.hub.z * w.axle)
+        this.owned.push(wg)
+        const wm = new T.Mesh(wg, this.tyre)
+        wm.name = 'LOD_Wheel'
+        wm.castShadow = !far
+        wm.receiveShadow = true
+        target.add(wm)
+      }
+    }
+
     appendNode(bodySrc.getObjectByName('LOD1'), invBody, this.lod1, false)
+    appendPlainLodWheels(this.lod1, 8, false)
     finalizeLod(this.lod1, true, false)
     appendNode(bodySrc.getObjectByName('LOD2'), invBody, this.lod2, true)
+    appendPlainLodWheels(this.lod2, 6, true)
     finalizeLod(this.lod2, true, true)
 
     this.body.visible = this.detail === 0
     this.lod1.visible = this.detail === 1
     this.lod2.visible = this.detail === 2
+    this.wheelsGroup.visible = this.detail === 0
 
     // Mount 4 or 6 canonical wheel / track-pod corners from wheelScene.
     const wKind = cyberWheelKind(this.config)
@@ -607,7 +627,7 @@ export class CyberSkin implements BuggySkin {
   /** Fast synchronous headless fallback for Node tests (uses identical showroom roles & automotive glass). */
   private buildFallback(): void {
     const d0 = buildFallbackBody(this.shape, this.layout, 'cyber-lod0', false, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
-    const d1 = buildFallbackBody(this.shape, this.layout, 'cyber-lod1', false, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
+    const d1 = buildFallbackBody(this.shape, this.layout, 'cyber-lod1', true, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
     const d2 = buildFallbackBody(this.shape, this.layout, 'cyber-lod2', true, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
     markReducedShowroomDetail(d1.group)
     markReducedShowroomDetail(d2.group)
@@ -627,7 +647,7 @@ export class CyberSkin implements BuggySkin {
       const side = this.layout[i].side
       const built = this.config === CYBER_CONFIG.tracks
         ? buildTrackPod(this.shape.wheelRadius, this.shape.tyreHalfWidth, side, wMats)
-        : this.config === CYBER_CONFIG.knobby
+        : (this.config === CYBER_CONFIG.knobby || this.config === CYBER_CONFIG.leviathan)
           ? buildBajaWheel(this.shape.wheelRadius, this.shape.tyreHalfWidth, side, wMats)
           : buildAeroWheel(this.shape.wheelRadius, this.shape.tyreHalfWidth, side, wMats)
       built.root.name = `cyber-wheel-${i}`
@@ -699,7 +719,7 @@ export class CyberSkin implements BuggySkin {
       this.body.visible = next === 0
       this.lod1.visible = next === 1
       this.lod2.visible = next === 2
-      this.wheelsGroup.visible = next < 2
+      this.wheelsGroup.visible = next === 0
       this.solar.object.visible = next < 2
     })
   }
