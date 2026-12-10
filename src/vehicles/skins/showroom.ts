@@ -1075,7 +1075,8 @@ function ensureZeroSurfaceId(geometry: T.BufferGeometry): void {
 function canUseSinglePalette(
   source: Standard, role: SurfaceRole, mesh: T.Mesh, own: N | null, accent: T.Color | null, instanced: boolean,
 ): boolean {
-  if (instanced || mesh instanceof T.InstancedMesh) return false
+  if (instanced) return false
+  if ((mesh as Partial<T.InstancedMesh>).instanceColor) return false
   if (own && !standardEmission.has(own)) return false
   if (source.transparent || source.flatShading) return false
   if (role === 'canopy' || role === 'glass' || role === 'glow' || role === 'tyre' || role === 'track') return false
