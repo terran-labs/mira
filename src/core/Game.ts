@@ -963,8 +963,10 @@ export class Game {
 
   private step(): void {
     const now = performance.now()
-    // A capture's later sub-frames are the same recorded frame: every-nth-frame work keeps its pace.
-    if (!this.captureLoop || this.captureLoop.frameStart) this.frames++
+    // Every draw is a frame here, sub-frames of a capture included: the systems that read this count
+    // use it to know a new draw has begun (the lamp batch, headlight fades, the water spray's sort)
+    // and must refresh for each sub-frame, or they would stand still through a shutter interval.
+    this.frames++
     longFrames.begin(now, this.frames, this.backend, this.quality.governor.level, this.vehicleKind())
     if (this.loopStart) { recordStartupPhase('game.start to first animation frame', this.loopStart); this.loopStart = 0 }
     // A capture's frame time is the one it asked for, exactly, not a difference of two clocks.
