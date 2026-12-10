@@ -16,6 +16,8 @@
  * turns within two bars of a fight starting.
  */
 
+import type { SoundscapeProfile } from './soundscapes'
+
 export interface Mood {
   /** 0 is ambient drift, 1 is full drive. Fed by speed and combat. */
   intensity: number
@@ -28,8 +30,8 @@ export interface Mood {
 }
 
 export const MODE_NAMES = ['dorian', 'aeolian', 'harmonic', 'phrygian'] as const
-/** `major` is never chosen by darkness. It is where a release arrives. */
-export type ModeName = (typeof MODE_NAMES)[number] | 'major'
+/** `major` is never chosen by darkness. It is where a release arrives; `lydian` and `mixolydian` serve bright worlds and warm lobby variations. */
+export type ModeName = (typeof MODE_NAMES)[number] | 'major' | 'lydian' | 'mixolydian'
 export const MODES: Record<ModeName, readonly number[]> = {
   dorian: [0, 2, 3, 5, 7, 9, 10],
   aeolian: [0, 2, 3, 5, 7, 8, 10],
@@ -37,6 +39,8 @@ export const MODES: Record<ModeName, readonly number[]> = {
   harmonic: [0, 2, 3, 5, 7, 8, 11],
   phrygian: [0, 1, 3, 5, 7, 8, 10],
   major: [0, 2, 4, 5, 7, 9, 11],
+  lydian: [0, 2, 4, 6, 7, 9, 11],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10],
 }
 /** Chord roots as scale degrees. Each mode has a few progressions that show off its colour. */
 const PROGRESSIONS: Record<ModeName, readonly (readonly number[])[]> = {
@@ -47,6 +51,8 @@ const PROGRESSIONS: Record<ModeName, readonly (readonly number[])[]> = {
   phrygian: [[0, 1, 0, 6], [0, 1, 5, 0], [0, 6, 1, 0]],
   // I V vi IV and its rotations: the progression a thousand anthems are built on.
   major: [[0, 4, 5, 3], [3, 0, 4, 5], [0, 5, 3, 4]],
+  lydian: [[0, 1, 0, 4], [0, 4, 5, 1], [0, 1, 5, 4]],
+  mixolydian: [[0, 6, 3, 0], [0, 3, 6, 4], [0, 6, 0, 3]],
 }
 const ARPS: readonly (readonly number[])[] = [
   [0, 2, 1, 2, 3, 2, 1, 2, 0, 2, 1, 2, 4, 2, 3, 2],
@@ -155,12 +161,12 @@ export interface Levels {
 }
 
 /** Continuous layer levels for a mood. The synthesiser smooths toward these every frame. */
-export function levels(mood: Mood, out?: Levels): Levels {
+export function levels(mood: Mood, out?: Levels, tempoRange: readonly [number, number] = [60, 100]): Levels {
   const i = unit(mood.intensity), lift = unit(mood.lift), dark = unit(mood.darkness), triumph = unit(mood.triumph)
   const target: Levels = out ?? {
     bpm: 0, pad: 0, drone: 0, arp: 0, bass: 0, drums: 0, air: 0, lead: 0, choir: 0, brightness: 0, drive: 0,
   }
-  target.bpm = 60 + 40 * i
+  target.bpm = tempoRange[0] + (tempoRange[1] - tempoRange[0]) * i
   target.pad = 0.95 - 0.3 * i
   target.drone = 0.9 - 0.35 * smooth(0.4, 1, i)
   target.arp = smooth(0.1, 0.3, i)
@@ -201,6 +207,10 @@ export class Composer {
    */
   readonly theme: readonly (readonly ThemeNote[])[]
   private key: number
+  private readonly baseKey: number
+  private profile: SoundscapeProfile | null = null
+  private activeMode: ModeName | null = null
+  private profileDirty = false
   private index = 0
   private position = STEPS_PER_SECTION
   private modeIndex = -1
@@ -223,12 +233,24 @@ export class Composer {
 
   constructor(seed: number) {
     this.random = seeded(seed)
-    this.key = Math.floor(this.random() * 12)
+    this.key = this.baseKey = Math.floor(this.random() * 12)
     this.theme = this.writeTheme()
+  }
+  /** Bind a soundscape variation (or null for default engine behavior). Updates cleanly on the next step. */
+  setProfile(profile: SoundscapeProfile | null): void {
+    if ((profile?.id ?? null) === (this.profile?.id ?? null)) return
+    this.profile = profile
+    this.profileDirty = true
+    if (!profile) {
+      this.activeMode = null
+      this.key = this.baseKey
+    } else {
+      this.key = (this.baseKey + ((profile.seedSalt % 12) + 12) % 12) % 12
+    }
   }
   /** Pitch class of the home note. It lifts a minor third at every release. */
   get tonic(): number { return this.key }
-  get mode(): ModeName { return this.bright ? 'major' : MODE_NAMES[Math.max(0, this.modeIndex)] }
+  get mode(): ModeName { return this.activeMode ?? (this.bright ? 'major' : MODE_NAMES[Math.max(0, this.modeIndex)]) }
   get role(): Role { return ROLES[Math.max(0, this.cycle) % ROLES.length] }
   /** 0..1: rises through the build and the climb, then falls away after the release. Drives filters, halo and shimmer. */
   get tension(): number {
@@ -304,7 +326,18 @@ export class Composer {
     ]
   }
 
-  private newSection(modeIndex: number, role?: Role, arriving = true): void {
+  private profileModeFor(mood: Mood, role: Role, current: ModeName | null): ModeName {
+    const p = this.profile!
+    const dark = unit(mood.darkness), lift = unit(mood.lift)
+    if ((role === 'release' || role === 'afterglow') && dark < 0.65) {
+      return p.altitudeMode === 'lydian' ? 'lydian' : 'major'
+    }
+    if (dark >= 0.68 || (current === p.combatMode && dark > 0.58)) return p.combatMode
+    if (lift >= 0.55 || (current === p.altitudeMode && lift > 0.45 && dark < 0.52)) return p.altitudeMode
+    return p.calmMode
+  }
+
+  private newSection(modeIndex: number, role?: Role, arriving = true, mood?: Mood): void {
     this.modeIndex = modeIndex
     this.position = 0
     this.cycle = role === undefined ? this.cycle + 1 : this.cycle + 1 + ((ROLES.indexOf(role) - this.cycle - 1) % ROLES.length + ROLES.length) % ROLES.length
@@ -313,6 +346,11 @@ export class Composer {
     // from the other side. The next theme falls back into the minor of that new home.
     if (this.role === 'release' && arriving) this.key = (this.key + 3) % 12
     this.bright = (this.role === 'release' || this.role === 'afterglow') && modeIndex <= 1
+    if (this.profile && mood) {
+      this.activeMode = this.profileModeFor(mood, this.role, this.activeMode)
+    } else {
+      this.activeMode = null
+    }
     this.progression = this.pick(PROGRESSIONS[this.mode])
     // One arpeggio in four is a fresh random walk; the rest are shapes that are known to work.
     if (this.random() < 0.25) {
@@ -331,22 +369,49 @@ export class Composer {
 
   /** What plays on the next sixteenth. */
   step(mood: Mood): Step {
-    const i = unit(mood.intensity), level = levels(mood, this.stepLevels)
+    const p = this.profile
+    const i = unit(mood.intensity), level = levels(mood, this.stepLevels, p?.tempoRange)
     const out: Step = { index: this.index++ }
     let turnedDarker = false
+    const modeStep = MODE_NAMES.indexOf((p ? p.combatMode : 'phrygian') as (typeof MODE_NAMES)[number])
+    const fallbackIdx = modeStep >= 0 ? modeStep : 0
     if (this.jump) {
-      this.newSection(modeFor(mood.darkness, Math.max(0, this.modeIndex)), this.jump.role)
+      this.newSection(modeFor(mood.darkness, Math.max(0, this.modeIndex)), this.jump.role, true, mood)
       // A release that is called for directly still lands with its drop.
       if (this.jump.role === 'release') this.risen = true
       this.position = this.jump.at; this.jump = null
+      this.profileDirty = false
+    } else if (this.profileDirty) {
+      this.profileDirty = false
+      if (p) {
+        const targetMode = this.profileModeFor(mood, this.role, this.activeMode)
+        this.activeMode = targetMode
+        this.progression = this.pick(PROGRESSIONS[targetMode])
+      } else {
+        this.activeMode = null
+        this.progression = this.pick(PROGRESSIONS[this.mode])
+      }
+      this.position = 0
     } else if ((this.position & 31) === 0) {
-      const target = modeFor(mood.darkness, Math.max(0, this.modeIndex))
-      if (this.position >= STEPS_PER_SECTION) this.newSection(target, this.nextOpen())
-      else if (target !== this.modeIndex) {
-        // The mood changed mid-section: turn the harmony now, but stay where we are in the arc.
-        turnedDarker = this.modeIndex >= 0 && target > this.modeIndex
-        const at = this.position
-        this.cycle--; this.newSection(target, undefined, false); this.position = at
+      if (p) {
+        const prev = this.activeMode ?? p.calmMode
+        const targetMode = this.profileModeFor(mood, this.role, prev)
+        if (this.position >= STEPS_PER_SECTION) {
+          this.newSection(Math.max(0, fallbackIdx), this.nextOpen(), true, mood)
+        } else if (targetMode !== prev) {
+          turnedDarker = targetMode === 'phrygian' || (targetMode === 'harmonic' && prev !== 'phrygian')
+          this.activeMode = targetMode
+          this.progression = this.pick(PROGRESSIONS[targetMode])
+        }
+      } else {
+        const target = modeFor(mood.darkness, Math.max(0, this.modeIndex))
+        if (this.position >= STEPS_PER_SECTION) this.newSection(target, this.nextOpen())
+        else if (target !== this.modeIndex) {
+          // The mood changed mid-section: turn the harmony now, but stay where we are in the arc.
+          turnedDarker = this.modeIndex >= 0 && target > this.modeIndex
+          const at = this.position
+          this.cycle--; this.newSection(target, undefined, false); this.position = at
+        }
       }
     }
     const pos = this.position++, role = this.role
@@ -360,12 +425,13 @@ export class Composer {
     const breath = role === 'climb' && bar === 7 && s >= 8
     // A seventh, or a ninth in open air. Harmonic minor doubles the root instead: its sevenths grate.
     const mode = this.mode
-    const colour = mode === 'harmonic' ? 7 : mood.lift > 0.5 || this.bright ? 8 : 6
+    const brightColor = mode === 'lydian' || mode === 'major' || mode === 'mixolydian'
+    const colour = mode === 'harmonic' ? 7 : mood.lift > 0.5 || this.bright || (p && brightColor) ? 8 : 6
     const degPitch = this.pitch(degree)
-    // Every second chord arrives with its third suspended a step high and resolves a bar later.
-    const suspended = (chordIndex & 1) === 1
+    // Every second chord arrives with its third suspended a step high and resolves a bar later, unless open harmony is requested.
+    const suspended = (!p || p.useSuspensions) && (chordIndex & 1) === 1
 
-    if (inChord === 0) {
+    if (inChord === 0 || (p && pos === 0)) {
       out.chord = {
         mode, degree, root, tonic: this.key,
         pad: [fold(degPitch, 50), fold(this.pitch(degree + (suspended ? 3 : 2)), 50), fold(this.pitch(degree + 4), 50), fold(this.pitch(degree + colour), 50)],
@@ -387,17 +453,24 @@ export class Composer {
       out.arp = { midi, velocity: (s & 3) === 0 ? 1 : 0.7, steps: every }
       if ((s & 1) === 0) out.pluck = { midi: midi + 12, velocity: out.arp.velocity * 0.8, steps: 8 }
     } else if (level.arp === 0 && !breath) {
-      // Too calm for the sequencer (in practice, the lobby). A string picks out the chord, one
-      // note to a beat; the synth leaves it out in the lobby unless audio.score.lobbyPluck asks.
-      if ((s & 3) === 0) {
-        const base = fold(degPitch, 48) - degPitch
-        out.pluck = { midi: this.pitch(degree + ARP_TONES[line[s]]) + base, velocity: s === 0 ? 0.7 : 0.45, steps: 16 }
+      // Too calm for the sequencer (in practice, the lobby or slow wandering).
+      // A string picks out the chord on beats, or sparse delicate tones when lobbyPulse is enabled.
+      const pluckHit = p && p.lobbyPulse
+        ? (s === 0 || s === 8 || (p.voicing === 'crystalline' && (s === 6 || s === 12) && (bar & 1) === 0))
+        : ((s & 3) === 0)
+      if (pluckHit) {
+        const lowBase = p?.lobbyPulse ? 54 : 48
+        const base = fold(degPitch, lowBase) - degPitch
+        out.pluck = { midi: this.pitch(degree + ARP_TONES[line[s]]) + base, velocity: s === 0 ? 0.58 : 0.38, steps: p?.lobbyPulse ? 24 : 16 }
       }
-      // A high glass tone swells in on each chord's fifth, with a softer answering tone mid-chord.
-      // Driven from the position, not the random stream, so play's music is unchanged.
-      if (inChord === 0) out.glass = { midi: fold(this.pitch(degree + 4), 74), velocity: 0.55, steps: STEPS_PER_CHORD }
-      else if (inChord === 20 && suspended) out.glass = { midi: fold(this.pitch(degree + 2), 79), velocity: 0.4, steps: STEPS_PER_CHORD }
-      else if (inChord === 16 && !suspended) out.glass = { midi: fold(this.pitch(degree), 76), velocity: 0.34, steps: STEPS_PER_CHORD }
+      // Glass tones: warm-open / analogue-pulse voicings sit in a warmer middle-upper register so they chime smoothly.
+      const warmReg = p && (p.voicing === 'warm-open' || p.voicing === 'analogue-pulse' || p.voicing === 'sparse-horizon')
+      const g0 = warmReg ? 66 : 74
+      const g1 = warmReg ? 69 : 79
+      const g2 = warmReg ? 64 : 76
+      if (inChord === 0) out.glass = { midi: fold(this.pitch(degree + 4), g0), velocity: warmReg ? 0.44 : 0.55, steps: STEPS_PER_CHORD }
+      else if (inChord === 20 && suspended) out.glass = { midi: fold(this.pitch(degree + 2), g1), velocity: warmReg ? 0.34 : 0.4, steps: STEPS_PER_CHORD }
+      else if (inChord === 16 && !suspended) out.glass = { midi: fold(this.pitch(degree + (warmReg ? 4 : 0)), g2), velocity: warmReg ? 0.32 : 0.34, steps: STEPS_PER_CHORD }
     }
     if (pos === 0 && (role === 'release' || role === 'still')) out.bell = { midi: fold(this.pitch(0), 48), velocity: role === 'release' ? 1 : 0.45, steps: 32 }
 
@@ -462,7 +535,9 @@ export class Composer {
       if (drums && i >= 0.8 && oddBar && s === 14) out.openHat = 0.6
     }
     // Telemetry: four even beeps on the fifth of the key, far away, once per section.
-    if (i < 0.35 && chordIndex === 2 && inChord < 16 && (inChord & 3) === 0 && !rising) out.beep = fold(this.pitch(4), 79)
+    // Warm lobby tracks omit beeps so resting in the galaxy stays calm and musical.
+    const allowBeep = !p || p.ambienceGain > 0 || p.voicing === 'classic-beta'
+    if (allowBeep && i < 0.35 && chordIndex === 2 && inChord < 16 && (inChord & 3) === 0 && !rising) out.beep = fold(this.pitch(4), 79)
     // The swell into the release. It plays at any intensity: a quiet climb still needs to arrive somewhere.
     if (role === 'climb' && bar === 6 && s === 0) { out.riser = 24; this.risen = true }
     return out

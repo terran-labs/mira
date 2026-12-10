@@ -14,13 +14,14 @@ import { SUB_SCHEMES } from '../../src/dev/vehicleLab/hoverSub/rig'
 import { isParallelRoom } from '../../src/net/parallel'
 import { VEHICLE_KINDS } from '../../src/vehicles'
 import { currentPlanet, planetById } from '../../src/world/planets'
+import { SOUNDSCAPE_TARGETS } from '../../src/audio/score/soundscapes'
 
 const original = params.snapshot('world')
 afterEach(() => params.applySnapshot(original, 'preset'))
 
 describe('In This Build', () => {
-  it('has the eighteen cards, each its own, each written for someone about to judge it', () => {
-    expect(buildManifest).toHaveLength(18)
+  it('has the nineteen cards, each its own, each written for someone about to judge it', () => {
+    expect(buildManifest).toHaveLength(19)
     expect(new Set(buildManifest.map(f => f.id)).size).toBe(buildManifest.length)
     expect(new Set(buildManifest.map(f => f.title)).size).toBe(buildManifest.length)
     for (const f of buildManifest) {
@@ -54,6 +55,8 @@ describe('In This Build', () => {
       } else if (a.section === 'Vehicles') {
         expect(vehicleExhibits.some(exhibit => exhibit.id === a.query.vehicle), `${f.id}: ${a.query.vehicle}`).toBe(true)
         if (a.query.scheme) expect(SUB_SCHEMES.some(scheme => scheme.id === a.query.scheme), `${f.id}: ${a.query.scheme}`).toBe(true)
+      } else if (a.section === 'Audio') {
+        expect(SOUNDSCAPE_TARGETS).toContain(a.query.world ?? 'lobby')
       } else {
         const exhibit = exhibits.find(exhibit => exhibit.id === a.query.item)
         expect(exhibit?.category).toBe(a.section === 'Effects' ? 'FX' : a.section)
@@ -66,7 +69,7 @@ describe('In This Build', () => {
   })
 
   it('keeps every section of the Void reachable', () => {
-    expect([...sections]).toEqual(['In This Build', 'Planets', 'Vehicles', 'Vegetation', 'Creatures', 'Structures', 'Effects'])
+    expect([...sections]).toEqual(['In This Build', 'Planets', 'Vehicles', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects'])
     for (const category of ['Vegetation', 'Creatures', 'Structures', 'FX']) expect(exhibits.some(e => e.category === category), category).toBe(true)
     for (const id of ['hover-sub-morph', 'jet-headlights', 'buggy-headlights']) expect(vehicleExhibits.some(e => e.id === id), id).toBe(true)
   })

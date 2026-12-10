@@ -18,6 +18,15 @@ it('opens the actual workbench exhibits with their valid options', () => {
   for (const alias of ['volcanoes', 'planets']) expect(route('forge=' + alias)).toEqual({ section: 'planets', planet: 'volcanic', volcano: 'breached-caldera' })
   expect(route('forge=planets&planet=ice&volcano=rift-spine&hour=5')).toMatchObject({ planet: 'ice', volcano: 'rift-spine', hour: '5' })
   expect(route('forge=effects&lineup=0&item=waterfall&biome=alpine')).toMatchObject({ item: 'waterfall', lineup: '0', biome: 'alpine' })
+  for (const alias of ['audio', 'music', 'soundscapes']) expect(route('forge=' + alias)).toEqual({ section: 'audio' })
+  expect(route('forge=audio&world=mire&variation=2&state=battle&seed=42')).toEqual({
+    section: 'audio',
+    world: 'swamp',
+    variation: '2',
+    state: 'battle',
+    seed: '42',
+  })
+  expect(route('forge=audio&world=invalid&variation=99&state=nope')).toEqual({ section: 'audio' })
 })
 
 it('drops foreign and malformed options and leaves the playtest free of entry routing and private tokens', () => {

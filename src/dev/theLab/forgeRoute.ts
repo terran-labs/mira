@@ -1,4 +1,5 @@
 import { RECIPE_IDS } from '../../../shared/recipes'
+import { GAMEPLAY_STATES } from '../../audio/score/soundscapes'
 import { sections } from './routes'
 
 /** Translate the public entry into the existing workbench query. This module loads with the portal. */
@@ -10,6 +11,7 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
   const studies = ['jet-headlights', 'buggy-headlights', 'hover-sub-morph']
   const section = studies.includes(exhibit) ? 'vehicles'
     : slug === 'volcanoes' ? 'planets'
+    : slug === 'audio' || slug === 'music' || slug === 'soundscapes' ? 'audio'
     : exhibit === 'water-splashes' ? 'effects'
     : sections.find(name => name.toLowerCase() === slug)?.toLowerCase() ?? 'in this build'
   result.set('section', section)
@@ -37,6 +39,14 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
     number('seed', 1, 999998, true); number('hour', 0, 23.75)
     number('height', 0.4, 1.6); number('angle', -180, 180); number('sharpness', 0, 1)
     number('erosion', 0, 1); number('vents', 0, 12, true); number('depth', 0, 1)
+  } else if (section === 'audio') {
+    const rawWorld = query.get('world') === 'mire' ? 'swamp' : query.get('world')
+    if (rawWorld === 'lobby' || (rawWorld !== null && (RECIPE_IDS as readonly string[]).includes(rawWorld))) {
+      result.set('world', rawWorld)
+    }
+    choice('variation', ['0', '1', '2', '3'])
+    choice('state', GAMEPLAY_STATES.map(s => s.id))
+    number('seed', 1, 999998, true)
   } else if (section === 'vehicles') {
     if (studies.includes(exhibit)) result.set('vehicle', exhibit)
     else id('vehicle')
