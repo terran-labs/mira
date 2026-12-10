@@ -12,6 +12,8 @@ export const ballast = subParam('ballast', 'Sub ballast acceleration (g)', 1.15,
 export const pitch = subParam('pitch', 'Sub pitch ballast angle (deg)', 32, 10, 65, 1)
 export const yaw = subParam('yaw', 'Sub yaw rate (deg/s)', 82, 20, 160, 1)
 export const bank = subParam('bank', 'Sub bank ballast angle (deg)', 42, 10, 70, 1)
+export const planing = subParam('planing', 'Sub keel planing pressure', 1, 0, 5, .1)
+export const bowplaneLift = subParam('bowplaneLift', 'Sub bowplane normal force coefficient', 2, 0, 5, .1)
 export const heaveDrag = subParam('heaveDrag', 'Sub vertical water damping (per s)', .6, 0, 4, .1)
 
 /**

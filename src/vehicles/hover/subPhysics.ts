@@ -5,6 +5,7 @@ import type { RAPIER } from '../../core/physics'
 import type { InputState } from '../../core/Input'
 import { hoverHull } from './kit'
 import { LOWWING } from './lowwing'
+import { TORPEDO_BOWPLANE, TORPEDO_IMPELLER } from './Torpedo'
 import type { Terrain } from '../../world/Terrain'
 
 const DEG2RAD = MathUtils.DEG2RAD
@@ -131,6 +132,9 @@ const hullCells = profile.slice(1).flatMap((end, i) => {
   return [-halfWidth, halfWidth].map(x => ({ x, y, z, halfWidth, halfHeight, halfLength, volume }))
 })
 const hullVolume = hullCells.reduce((sum, cell) => sum + cell.volume, 0)
+const sides = [-1, 1] as const
+// Planform of one deployed bowplane, from its two trapezoidal span sections.
+const bowplaneArea = .34 * (.42 + .34) / 2 + .36 * (.34 + .19) / 2
 
 export class HoverSubPhysics {
   private readonly point = new Vector3()
@@ -140,12 +144,14 @@ export class HoverSubPhysics {
   private readonly torque = new Vector3()
   private readonly moment = new Vector3()
   private readonly total = new Vector3()
+  private readonly normal = new Vector3()
 
   apply(body: RAPIER.RigidBody, input: InputState, terrain: Terrain, position: RAPIER.Vector, gravity: number,
     mass: number, inertia: Vector3, forward: Vector3, right: Vector3, up: Vector3,
-    velocity: Vector3, spin: Vector3, duct: Vector3): void {
+    velocity: Vector3, spin: Vector3): void {
     const { point, arm, flow, force, torque, moment, total } = this
     const com = body.worldCom()
+    const density = mass / hullVolume
     const trim = MathUtils.clamp(input.z, -1, 1)
     const steer = MathUtils.clamp(input.x, -1, 1)
     const bank = MathUtils.clamp(-steer * .65 + input.w, -1, 1)
@@ -159,14 +165,16 @@ export class HoverSubPhysics {
     for (const cell of hullCells) {
       point.copy(position).addScaledVector(right, cell.x).addScaledVector(up, cell.y).addScaledVector(forward, -cell.z)
       const depth = waterSurface(terrain, point.x, point.z) - point.y
-      const span = Math.abs(right.y) * cell.halfWidth + Math.abs(up.y) * cell.halfHeight + Math.abs(forward.y) * cell.halfLength
+      const planformSpan = Math.abs(right.y) * cell.halfWidth + Math.abs(forward.y) * cell.halfLength
+      const span = planformSpan + Math.abs(up.y) * cell.halfHeight
       const immersed = MathUtils.clamp(.5 + depth / (2 * span), 0, 1)
       if (immersed === 0) continue
       // Centre of the immersed portion in the vertical projection of this cell.
       point.y -= span * (1 - immersed)
       arm.copy(point).sub(com)
+      const rise = terrain.liquidVerticalSpeedAt?.(point.x, point.z) ?? 0
       flow.crossVectors(spin, arm).add(velocity)
-      flow.y -= terrain.liquidVerticalSpeedAt?.(point.x, point.z) ?? 0
+      flow.y -= rise
       const along = flow.dot(forward)
       const share = immersed * cell.volume / hullVolume
       wet += share
@@ -181,17 +189,58 @@ export class HoverSubPhysics {
       force.multiplyScalar(wetMass)
       total.add(force)
       torque.add(moment.crossVectors(arm, force))
+
+      // An exposed keel can still intercept water even when little of its volume is
+      // immersed. Load the wetted planform only as the keel pushes into the local flow.
+      if (immersed < 1 && up.y > 0 && hover.planing.value > 0) {
+        const keelSpan = Math.max(.025, planformSpan)
+        const keelDepth = depth + up.y * cell.halfHeight
+        const keelWet = MathUtils.smoothstep(keelDepth, -keelSpan, keelSpan)
+        const area = 4 * cell.halfWidth * cell.halfLength * keelWet * (1 - immersed)
+        arm.copy(position).addScaledVector(right, cell.x).addScaledVector(up, cell.y - cell.halfHeight)
+          .addScaledVector(forward, -cell.z).sub(com)
+        flow.crossVectors(spin, arm).add(velocity)
+        flow.y -= rise
+        const pressure = .5 * density * Math.abs(flow.dot(forward)) * Math.max(0, -flow.dot(up))
+        force.copy(up).multiplyScalar(pressure * area * hover.planing.value * up.y)
+        total.add(force)
+        torque.add(moment.crossVectors(arm, force))
+      }
     }
 
     const throttle = input.brakes ? 0 : MathUtils.clamp(input.y, -.4, 1)
-    if (throttle !== 0) {
-      point.copy(position).addScaledVector(up, duct.y).addScaledVector(forward, -duct.z)
+    const impeller = TORPEDO_IMPELLER
+    const bowplane = TORPEDO_BOWPLANE
+    const angle = trim * bowplane.deflection
+    const normal = this.normal.copy(up).multiplyScalar(Math.cos(angle)).addScaledVector(forward, -Math.sin(angle))
+    for (const side of sides) {
+      // The bowplanes are short trapezoids. Sample near their quarter-chord, beyond the root.
+      point.copy(position).addScaledVector(right, side * (bowplane.x + .29))
+        .addScaledVector(up, bowplane.y).addScaledVector(forward, -bowplane.z - .12)
       const depth = waterSurface(terrain, point.x, point.z) - point.y
-      // Approximate the duct opening with the exhaust plume’s 24 cm vertical span.
-      const driveWet = MathUtils.smoothstep(depth, -.12, .12)
-      force.copy(forward).multiplyScalar(throttle * hover.thrust.value * mass * driveWet)
-      total.add(force)
-      torque.add(moment.crossVectors(arm.copy(point).sub(com), force))
+      const planeWet = MathUtils.smoothstep(depth, -.06, .06)
+      if (planeWet > 0 && trim !== 0) {
+        arm.copy(point).sub(com)
+        flow.crossVectors(spin, arm).add(velocity)
+        flow.y -= terrain.liquidVerticalSpeedAt?.(point.x, point.z) ?? 0
+        // Hull drag already carries the neutral normal load. Add the change in
+        // incidence from the deflection so the plane control does not double that drag.
+        const incidence = flow.dot(normal) - flow.dot(up)
+        const pressure = -.5 * density * bowplaneArea * flow.length() * incidence
+        force.copy(normal).multiplyScalar(pressure * hover.bowplaneLift.value * planeWet)
+        total.add(force)
+        torque.add(moment.crossVectors(arm, force))
+      }
+
+      if (throttle !== 0) {
+        point.copy(position).addScaledVector(right, side * impeller.x)
+          .addScaledVector(up, impeller.y).addScaledVector(forward, -impeller.z)
+        const depth = waterSurface(terrain, point.x, point.z) - point.y
+        const driveWet = MathUtils.smoothstep(depth, -impeller.radius, impeller.radius)
+        force.copy(forward).multiplyScalar(throttle * hover.thrust.value * mass * driveWet * .5)
+        total.add(force)
+        torque.add(moment.crossVectors(arm.copy(point).sub(com), force))
+      }
     }
 
     // Steering authority comes from immersed hull area. Suppress bank correction as

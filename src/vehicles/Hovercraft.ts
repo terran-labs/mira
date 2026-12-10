@@ -568,7 +568,7 @@ export class Hovercraft extends Vehicle {
         this.creep = false
         const water = wasSub ? surface : waterSurface(this.terrain, pos.x, pos.z)
         if (Number.isFinite(water)) {
-          this.subPhysics.apply(b, this.input, this.terrain, pos, g, mass, this.inertia, forward, right, up, v, w, this.duct)
+          this.subPhysics.apply(b, this.input, this.terrain, pos, g, mass, this.inertia, forward, right, up, v, w)
         }
         forces.fill(0)
         this.wheelsGrounded = 0

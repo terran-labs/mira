@@ -62,6 +62,8 @@ export const TORPEDO_AQUA = 0x35dcff
 const TORPEDO_COLOR = new THREE.Color(TORPEDO_AQUA)
 const TORPEDO_R = TORPEDO_COLOR.r, TORPEDO_G = TORPEDO_COLOR.g, TORPEDO_B = TORPEDO_COLOR.b
 const RAD = Math.PI / 180
+export const TORPEDO_IMPELLER = { x: .84, y: .29, z: 2, radius: .19 } as const
+export const TORPEDO_BOWPLANE = { x: .74, y: .215, z: -1.72, deflection: 8 * RAD } as const
 type Surface = 'paint' | 'edge' | 'drive' | 'chrome'
 type Piece = [THREE.BufferGeometry, Surface]
 type Pivot = [number, number, number]
@@ -126,7 +128,7 @@ function buildFittings(reduced: boolean) {
   ]
   const rings: Piece[] = [
     [combine([
-      ring(.19, .32, .035, -.16),
+      ring(TORPEDO_IMPELLER.radius, .32, .035, -.16),
       pod([[-.8, .03, .03, .03, 0, 2], [-.5, .055, .055, .055, 0, 2], [.04, .055, .055, .055, 0, 2], [.2, .01, .01, .01, 0, 2]], 6, 16),
       stator,
     ]), 'paint'],
@@ -172,8 +174,9 @@ export class Torpedo {
     const right = geometry.right
     this.lower = add('torpedo-fin-lower', geometry.lower, [0, .5, .5])
     this.upper = add('torpedo-fin-upper', geometry.upper, [0, .86, .5])
-    this.rings = [add('torpedo-thruster', geometry.rings, [.84, .29, 2]), add('torpedo-thruster', right.rings, [-.84, .29, 2])]
-    this.planes = [add('torpedo-bowplane', geometry.planes, [.74, .215, -1.72]), add('torpedo-bowplane', right.planes, [-.74, .215, -1.72])]
+    const impeller = TORPEDO_IMPELLER, plane = TORPEDO_BOWPLANE
+    this.rings = [add('torpedo-thruster', geometry.rings, [impeller.x, impeller.y, impeller.z]), add('torpedo-thruster', right.rings, [-impeller.x, impeller.y, impeller.z])]
+    this.planes = [add('torpedo-bowplane', geometry.planes, [plane.x, plane.y, plane.z]), add('torpedo-bowplane', right.planes, [-plane.x, plane.y, plane.z])]
     for (let side = 0; side < 2; side++) {
       const group = this.rings[side], shapes = side ? right : geometry
       // Mirrored, a turn about z runs the other way: the right rotors spin at the opposite rate.
@@ -203,11 +206,11 @@ export class Torpedo {
     for (let i = 0; i < this.rings.length; i++) {
       const ring = this.rings[i]
       ring.visible = slide > 0
-      ring.position.z = 2 - 1.05 * (1 - slide)
+      ring.position.z = TORPEDO_IMPELLER.z - 1.05 * (1 - slide)
     }
     const unfold = stage(fold, .4, .8)
     const planeY = lerp(-90, -10, unfold) * RAD
-    const planeX = trim * 8 * RAD * this.wet
+    const planeX = trim * TORPEDO_BOWPLANE.deflection * this.wet
     for (let i = 0; i < this.planes.length; i++) {
       const plane = this.planes[i]
       plane.visible = unfold > 0
