@@ -3,7 +3,7 @@
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
-import { alpineGranite, alpineIceLine, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldSpaceBases } from '../../../shared/previewParams'
+import { alpineGranite, alpineIceLine, alpineTreeStudy, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldSpaceBases } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -164,6 +164,7 @@ export interface TerrainSettings {
   /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
   alpineGranite?: number
   alpineValleyPilot?: number
+  alpineTreeStudy?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -215,6 +216,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   massifStyle,
   alpineGranite,
   alpineValleyPilot,
+  alpineTreeStudy,
   macroShapes,
   riverSeating,
   caves: terrainCaves,
@@ -266,6 +268,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     massifStyle: massifStyle.def.default,
     alpineGranite: alpineGranite.def.default,
     alpineValleyPilot: alpineValleyPilot.def.default,
+    alpineTreeStudy: alpineTreeStudy.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     caves: terrainCaves.def.default,
@@ -302,6 +305,7 @@ export function currentTerrainSettings(): TerrainSettings {
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,
     alpineValleyPilot: alpineValleyPilot.value,
+    alpineTreeStudy: alpineTreeStudy.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     caves: terrainCaves.value,

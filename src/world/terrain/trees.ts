@@ -1,4 +1,5 @@
 import { SpringFlora, instanceTilt, shrubShapes } from './springFlora'
+import { alpineConiferForm, alpineTreeStudyDensity, type AlpineConiferForm } from './alpineConifers'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 /**
  * Draws the flora the generator planted (`data.trees`) as instanced low polygon plants.
@@ -197,6 +198,72 @@ function conifer(): THREE.BufferGeometry {
     .build()
 }
 
+function studyConifer(form: AlpineConiferForm, far: boolean): THREE.BufferGeometry {
+  const bark = C(0x4a3e33), deep = C(0x1a3b30), green = C(0x40634a), tips = C(0x68846a)
+  const tree = rooted(SPECIES.conifer, bark)
+  const tiers = form === 'treeline' ? 5 : 7
+  const crownHeight = form === 'treeline' ? 6.8 : 11.3
+  const reach = form === 'treeline' ? 3.7 : 2.9
+  const sweep = form === 'sheltered' ? 0.12 : form === 'treeline' ? 1.7 : 2.4
+  for (let i = 0; i < tiers; i++) {
+    const fraction = i / tiers
+    const y = 2.8 + (crownHeight - 2.8) * fraction
+    const center = sweep * fraction * fraction
+    const width = reach * Math.pow(1 - fraction, 0.83)
+    const height = (crownHeight - 2.8) / tiers
+    tree.tube(V(center * 0.65, y + 0.16, 0), V(center + sweep * 0.1, y + height * 2.05, 0),
+      width * 0.63, width * 0.05, far ? 7 : 10, deep, green, i * 0.24)
+    const branches = far ? 3 : 6
+    for (let j = 0; j < branches; j++) {
+      const angle = j * (2 * Math.PI / branches) + i * 2.39
+      const dx = Math.cos(angle), dz = Math.sin(angle)
+      const length = width * (0.82 + dx * 0.21 * sweep)
+      const start = V(center, y + 0.28, 0)
+      const end = V(center + dx * length, y - width * 0.11, dz * length)
+      tree.tube(start, end, width * 0.22, 0, far ? 4 : 7, deep, tips, i * 0.3)
+      if (far) continue
+      for (let k = 1; k <= 3; k++) {
+        const t = k * 0.23
+        const bud = start.clone().lerp(end, t)
+        const span = width * (1 - t) * 0.4
+        for (const side of [-1, 1]) {
+          const tip = V(bud.x + (dx * 0.75 - dz * side) * span, bud.y + 0.2 + 0.12 * t,
+            bud.z + (dz * 0.75 + dx * side) * span)
+          tree.tube(bud, tip, width * 0.07 * (1 - t), 0, 4, green, tips)
+        }
+      }
+    }
+  }
+  return tree.build()
+}
+
+const STUDY_LIMB_Y = 1.85
+const STUDY_LIMB_LENGTH = 2.15
+const STUDY_LIMB_LIFT = 0.26
+const STUDY_LIMB_RADIUS = 0.105
+
+function studyLimb(): THREE.BufferGeometry {
+  const bark = C(0x493b31), leaf = C(0x315846), tip = C(0x63866b)
+  const limb = new Builder()
+    .tube(V(0, 0, 0), V(STUDY_LIMB_LENGTH, STUDY_LIMB_LIFT, 0), STUDY_LIMB_RADIUS, 0.06, 8, bark, bark)
+    .tube(V(STUDY_LIMB_LENGTH, STUDY_LIMB_LIFT, 0), V(3.12, 0.43, 0.20), 0.06, 0, 6, bark, tip)
+  // Fine tips extend beyond the wood's contact capsule and pass freely around the vehicle.
+  for (let j = 0; j < 8; j++) {
+    const x = 0.64 + j * 0.26, y = x * 0.12, side = j % 2 ? -1 : 1
+    limb.tube(V(x, y, 0), V(x + 0.6, y + 0.21, side * (0.48 + 0.15 * Math.sin(j))), 0.08, 0, 6, leaf, tip)
+  }
+  return limb.build()
+}
+
+function studyLimbContact(girth: number, heightScale: number): RAPIER.ColliderDesc[] {
+  const axis = V(STUDY_LIMB_LENGTH * girth, STUDY_LIMB_LIFT * heightScale, 0)
+  const length = axis.length()
+  const radius = STUDY_LIMB_RADIUS * girth * 0.87
+  const rotation = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), axis.clone().normalize())
+  return [RAPIER.ColliderDesc.capsule(Math.max(0, length * 0.5 - radius), radius)
+    .setTranslation(axis.x * 0.5, axis.y * 0.5, 0).setRotation(rotation)]
+}
+
 /** A rounder broadleaf tree about 8 m tall: a trunk and a lumpy crown. */
 function broadleaf(): THREE.BufferGeometry {
   const bark = C(0x5a4030), low = C(0x3d6b28), mid = C(0x5e8f34), high = C(0x7aa844)
@@ -292,6 +359,10 @@ const FOOT_SINK: Record<number, number> = {
 export class Trees implements System {
   private readonly group = new THREE.Group()
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
+  private readonly coniferStudyGeometries = new Map<AlpineConiferForm, { near: THREE.BufferGeometry; far: THREE.BufferGeometry }>()
+  private readonly coniferStudyLods = new Map<THREE.InstancedMesh, { near: THREE.BufferGeometry; far: THREE.BufferGeometry }>()
+  private readonly coniferStudyLimbs = new Set<THREE.InstancedMesh>()
+  private coniferLimbGeometry?: THREE.BufferGeometry
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })
   /** Crystals glow teal so they read against the lava at night. */
   private readonly glow = new THREE.MeshStandardNodeMaterial({
@@ -372,17 +443,45 @@ export class Trees implements System {
     return g
   }
 
+  private coniferStudyGeometry(form: AlpineConiferForm) {
+    let pair = this.coniferStudyGeometries.get(form)
+    if (!pair) {
+      pair = { near: studyConifer(form, false), far: studyConifer(form, true) }
+      this.coniferStudyGeometries.set(form, pair)
+    }
+    return pair
+  }
+
+  private addPatch(mesh: THREE.InstancedMesh, box: THREE.Box3): void {
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    mesh.boundingBox = box
+    mesh.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    mesh.matrixAutoUpdate = false
+    mesh.matrixWorldAutoUpdate = false
+    mesh.updateMatrix()
+    mesh.matrixWorld.copy(mesh.matrix)
+    this.patches.push(mesh)
+    this.group.add(mesh)
+  }
+
   rebuild(): void {
     this.clear()
     const data = this.sampler.data
-    if (scenerySpringPhysics.value) this.springs = new SpringFlora(this.world, data.size)
+    const study = alpineTreeStudyDensity(data) > 0
+    if (scenerySpringPhysics.value || study) this.springs = new SpringFlora(this.world, data.size)
     const trees = data.trees
     this.count = trees.length / TREE_STRIDE
     if (!this.count) return
     const half = data.size * 0.5
     const invCell = PATCHES / data.size
     // One bucket per patch per species, plus a spatial stem-only index for fast collider syncing.
-    const buckets: number[][] = Array.from({ length: PATCHES * PATCHES * SPECIES_COUNT }, () => [])
+    const forms: readonly AlpineConiferForm[] = ['sheltered', 'wind-shaped', 'treeline']
+    const slots = study ? forms.length : SPECIES_COUNT
+    const treeLine = data.layout.summitHeight * 0.3
+    const buckets: number[][] = Array.from({ length: PATCHES * PATCHES * slots }, () => [])
     const stemLists: number[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (let i = 0; i < this.count; i++) {
       const base = i * TREE_STRIDE
@@ -392,7 +491,8 @@ export class Trees implements System {
       const px = Math.min(PATCHES - 1, Math.max(0, Math.floor((x + half) * invCell)))
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px
-      buckets[pIdx * SPECIES_COUNT + sp].push(i)
+      const form = study ? forms.indexOf(alpineConiferForm(x, trees[base + 1], z, treeLine)) : sp
+      buckets[pIdx * slots + form].push(i)
       if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
@@ -406,9 +506,13 @@ export class Trees implements System {
     for (let b = 0; b < buckets.length; b++) {
       const list = buckets[b]
       if (!list.length) continue
-      const species = b % SPECIES_COUNT
+      const species = study ? SPECIES.conifer : b % slots
+      const lods = study ? this.coniferStudyGeometry(forms[b % slots]) : undefined
       const material = species === SPECIES.crystal ? this.glow : this.material
-      const mesh = new THREE.InstancedMesh(this.geometryFor(species), material, list.length)
+      const mesh = new THREE.InstancedMesh(lods?.near ?? this.geometryFor(species), material, list.length)
+      if (lods) this.coniferStudyLods.set(mesh, lods)
+      const limbs = study ? new THREE.InstancedMesh(this.coniferLimbGeometry ??= studyLimb(), material, list.length) : undefined
+      if (limbs) this.coniferStudyLimbs.add(limbs)
       const box = new THREE.Box3()
       const sink = FOOT_SINK[species] ?? 0.4
       for (let k = 0; k < list.length; k++) {
@@ -417,11 +521,20 @@ export class Trees implements System {
         const x = trees[base], y = trees[base + 1], z = trees[base + 2]
         const s = trees[base + 3]
         const h = hash2(i, 7, data.seed)
-        const halfYaw = (h & 255) * piOver255
+        const halfYaw = lods && forms[b % slots] !== 'sheltered'
+          ? 0.36 + 0.32 * ((h & 255) * inv255 - 0.5)
+          : (h & 255) * piOver255
         q.set(0, Math.sin(halfYaw), 0, Math.cos(halfYaw))
         const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) * inv255))
         m.compose(p.set(x, y - sink * s, z), q, sc.set(girth, s, girth))
         mesh.setMatrixAt(k, m)
+        if (limbs && this.springs) {
+          const limbY = p.y + STUDY_LIMB_Y * s
+          const rest = new THREE.Matrix4().compose(p.set(x, limbY, z), q, sc)
+          limbs.setMatrixAt(k, rest)
+          this.springs.register({ x, y: limbY, z, yaw: halfYaw * 2, radius: STUDY_LIMB_LENGTH * girth,
+            visible: () => true, draw: instanceTilt(limbs, k, rest), shapes: () => studyLimbContact(girth, s) })
+        }
         if (this.springs && treeContact(species, s, true) === 'spring') {
           const isBush = species === SPECIES.bush
           const height = (isBush ? 1.5 : 5.4) * s
@@ -432,21 +545,12 @@ export class Trees implements System {
         }
         const v = 0.78 + 0.4 * (((h >>> 16) & 255) * inv255)
         mesh.setColorAt(k, tint.setRGB(v, v * (0.95 + 0.1 * (((h >>> 24) & 255) * inv255)), v * 0.92))
+        limbs?.setColorAt(k, tint)
         box.expandByPoint(p.set(x, y, z))
       }
       box.expandByScalar(20)
-      mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-      mesh.boundingBox = box
-      mesh.boundingSphere = box.getBoundingSphere(new THREE.Sphere())
-      mesh.castShadow = false
-      mesh.receiveShadow = true
-      mesh.matrixAutoUpdate = false
-      mesh.matrixWorldAutoUpdate = false
-      mesh.updateMatrix()
-      mesh.matrixWorld.copy(mesh.matrix)
-      this.patches.push(mesh)
-      this.group.add(mesh)
+      this.addPatch(mesh, box)
+      if (limbs) this.addPatch(limbs, box)
     }
     const nPatches = this.patches.length
     this.patchCX = new Float64Array(nPatches)
@@ -663,6 +767,15 @@ export class Trees implements System {
       }
       const cx = scx + ox, cz = scz + oz
       const dx = cx - camX, dy = scy - camY, dz = cz - camZ
+      if (this.coniferStudyLods.size) {
+        const distance = Math.hypot(dx, dy, dz) - patchR[i]
+        if (this.coniferStudyLimbs.has(p) && distance > 105) {
+          p.visible = false
+          continue
+        }
+        const lods = this.coniferStudyLods.get(p)
+        if (lods) p.geometry = distance < (p.geometry === lods.near ? 135 : 115) ? lods.near : lods.far
+      }
       if (dx * dx + dy * dy + dz * dz >= maxD2s[i]) {
         p.visible = false
         continue
@@ -696,6 +809,8 @@ export class Trees implements System {
   private clear(): void {
     this.springs?.dispose()
     this.springs = undefined
+    this.coniferStudyLods.clear()
+    this.coniferStudyLimbs.clear()
     for (const p of this.patches) {
       this.group.remove(p)
       p.dispose()
@@ -722,6 +837,8 @@ export class Trees implements System {
     this.clear()
     this.scene.remove(this.group)
     for (const g of this.geometries.values()) g.dispose()
+    for (const { near, far } of this.coniferStudyGeometries.values()) { near.dispose(); far.dispose() }
+    this.coniferLimbGeometry?.dispose()
     this.geometries.clear()
     this.material.dispose()
     this.glow.dispose()

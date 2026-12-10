@@ -28,6 +28,7 @@ import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { alpineValleyActive } from './alpineValley'
+import { alpineConiferChance, alpineConiferForm, alpineTreeStudyDensity } from './alpineConifers'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
@@ -105,10 +106,11 @@ const CAVERN_PLANT_CLEAR = 17
 export const forestPass: TerrainPass = {
   name: 'forest',
   run(data) {
-    const cover = data.settings.treeCover
+    const studyDensity = alpineTreeStudyDensity(data)
+    const cover = studyDensity ? 1 : data.settings.treeCover
     // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn trees or land flora.
     const look = Math.round(data.settings.look)
-    if (alpineValleyActive(data) || !(cover > 0) || look === 7 || look === 9) { data.trees = new Float32Array(0); return }
+    if ((alpineValleyActive(data) && !studyDensity) || !(cover > 0) || look === 7 || look === 9) { data.trees = new Float32Array(0); return }
     const kind = data.settings.kind
     const occupancy = structuralOccupancy(data)
     const L = data.layout
@@ -212,7 +214,10 @@ export const forestPass: TerrainPass = {
         let species = -1
         let minNormal = 0.86
         let respectVolcanic = true
-        if (kind === KIND_ALPINE) {
+        if (studyDensity) {
+          if (roll >= alpineConiferChance(x, y, z, treeLine, studyDensity)) continue
+          species = SPECIES.conifer
+        } else if (kind === KIND_ALPINE) {
           // Woods and clearings, with stragglers thinning toward the edge of each wood.
           const yFactor = smoothstep(treeLine, treeLineLow, y)
           // chance is bounded by yFactor and 0.07 * (1 - chance) <= 0.07, so skip fbm when neither roll can pass.
@@ -282,7 +287,8 @@ export const forestPass: TerrainPass = {
         }
         if (!clear) continue
         if (species !== SPECIES.crystal && riverEdgeDistance(data, x, z, 6) < 4) continue
-        const scale = 0.6 + unit(h2)
+        const stunted = studyDensity && alpineConiferForm(x, y, z, treeLine) === 'treeline'
+        const scale = stunted ? 0.42 + 0.35 * unit(h2) : 0.6 + unit(h2)
         if (occupancy.overlaps(x, z, scale * SceneryCatalog.tree.radius, SceneryCatalog.tree.clearance)) continue
         out.push(x, y, z, scale, species)
         if (out.length >= MAX_TREES * TREE_STRIDE) break

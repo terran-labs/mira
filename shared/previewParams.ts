@@ -313,6 +313,11 @@ export const alpineValleyPilot = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
+export const alpineTreeStudy = defineParam<number>({
+  id: 'terrain.alpineTreeStudy', label: 'Alpine conifer study: 0 bare, 1 sparse, 2 dense',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
+})
+
 export const alpineIceLine = defineParam<number>({
   id: 'terrain.alpineIceLine', label: 'Freeze Alpine inland water above the snow line',
   group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
