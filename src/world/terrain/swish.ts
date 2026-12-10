@@ -107,6 +107,13 @@ export class SwishField {
   private readonly dest = { texture: null as unknown as GPUTexture, origin: { x: 0, y: 0 } }
   private readonly layout = { offset: 0, bytesPerRow: ROW_BYTES }
   private readonly size = { width: SWISH_N, height: 1 }
+  private uploadQueue: { writeTexture(dest: GPUTexelCopyTextureInfo, data: BufferSource, layout: GPUTexelCopyBufferLayout, size: GPUExtent3DDict): void } | null = null
+  private readonly boundWriteRows = (row: number, rows: number): void => {
+    this.dest.origin.y = row
+    this.layout.offset = row * ROW_BYTES
+    this.size.height = rows
+    this.uploadQueue!.writeTexture(this.dest, this.data, this.layout, this.size)
+  }
 
   constructor() {
     const t = this.texture
@@ -254,14 +261,11 @@ export class SwishField {
     if (!gpu) return
     // Until now every change flagged a full upload, which three makes for this frame's draws.
     this.rowWrites = true
-    const queue = backend.device.queue, data = this.data, dest = this.dest, layout = this.layout, size = this.size
-    dest.texture = gpu
-    this.takeDirtyRows((row, rows) => {
-      dest.origin.y = row
-      layout.offset = row * ROW_BYTES
-      size.height = rows
-      queue.writeTexture(dest, data, layout, size)
-    })
+    if (!this.anyDirty) return
+    this.dest.texture = gpu
+    this.uploadQueue = backend.device.queue
+    this.takeDirtyRows(this.boundWriteRows)
+    this.uploadQueue = null
   }
 
   /** Move the window so the camera is at its centre, clearing the rows and columns it takes on. */
