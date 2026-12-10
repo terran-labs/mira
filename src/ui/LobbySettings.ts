@@ -25,7 +25,7 @@ import { formatInt } from './formatNumber'
  */
 import { glassStyleChoice, LIQUID_TUNING_GROUPS } from './glassMaterial'
 import { MAX_NAME_LENGTH } from '../../shared/protocol'
-import { bindPortalHeading } from './creatorReveal'
+import { bindPortalHeading, openPortal } from './creatorReveal'
 import { ACCORDION_ARROW } from './accordionArrow'
 import { params, type LobbySettingsGroup } from '../../shared/params'
 import type { QualitySource } from '../core/quality'
@@ -120,6 +120,10 @@ export interface LobbySettingsOptions {
   cue?(): void
   /** Called as the card opens: the shell closes any lobby sheet. */
   opening?(): void
+  /** Called right before the Dimensional portal modal opens so open lobby UI closes cleanly. */
+  onPortalOpen?(): void
+  /** Called when the Dimensional portal modal closes. */
+  onPortalClose?(): void
   canReplayOpening?(): boolean
   replayOpening?(mode: number): void
   /**
@@ -320,7 +324,16 @@ export class LobbySettings {
     signal.addEventListener('abort', params.onChange(id => { if (id === introMode.def.id) syncReplay() }), { once: true })
     this.reducedMotion.addEventListener('change', syncReplay, { signal })
 
-    bindPortalHeading(head.querySelector('h2')!, signal)
+    const portalHeading = head.querySelector('h2')!
+    bindPortalHeading(portalHeading, signal, () => {
+      openPortal(portalHeading, signal, {
+        onBeforeOpen: () => {
+          this.close(false, true)
+          this.options.onPortalOpen?.()
+        },
+        onClose: () => this.options.onPortalClose?.(),
+      })
+    })
 
     this.gear.addEventListener('click', () => { if (this.shown) this.close(); else this.open() }, { signal })
     // Tap outside closes; that tap does nothing else (it does not also pick a planet).
@@ -334,15 +347,6 @@ export class LobbySettings {
     for (const type of ['pointerdown', 'click'] as const) window.addEventListener(type, outside, { capture: true, signal })
     window.addEventListener('keydown', event => {
       if (!this.shown) return
-      const portal = this.host.querySelector<HTMLDialogElement>('.creator-portal[open]')
-      if (portal) {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          event.stopImmediatePropagation()
-          portal.close()
-        }
-        return
-      }
       if (event.key === 'Escape') {
         const sheet = this.inspector.element.querySelector<HTMLElement>('.wi-sheet')
         if (sheet && !sheet.hidden) {
@@ -450,16 +454,17 @@ export class LobbySettings {
     this.closeBtn.focus({ preventScroll: true })
   }
 
-  /** `returnFocus` false: something else is taking over (a sheet opening) and owns focus. */
-  close(returnFocus = true): void {
+  /** `returnFocus` false: something else is taking over (a sheet or modal opening) and owns focus. */
+  close(returnFocus = true, immediate = false): void {
     if (!this.shown) return
     this.shown = false
+    this.closing?.cancel(); this.closing = undefined
     this.inspector.hideTooltip()
     // The button is back under the card at once; the card shrinks and fades into it.
     this.gear.setAttribute('aria-expanded', 'false'); this.gear.classList.remove('is-current', 'is-under-card'); this.dock.classList.remove('is-open')
     if (returnFocus) this.gear.focus({ preventScroll: true })
     const detach = () => { if (!this.shown) this.detach() }
-    if (this.reducedMotion.matches) { detach(); return }
+    if (immediate || this.reducedMotion.matches) { detach(); return }
     // fill 'forwards': the shader's clock finishes the animation itself, and without a fill the
     // card stood at full opacity again for the frame before it was detached (the owner, 23
     // November 2026: "something of a double bounce effect ... almost like it's flickering").

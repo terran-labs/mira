@@ -110,15 +110,6 @@ export class LobbySheet {
     // hears it; the shell's own shortcut handler stands down while a sheet is open.
     window.addEventListener('keydown', event => {
       if (!this.shown) return
-      const portal = this.element.querySelector<HTMLDialogElement>('.creator-portal[open]')
-      if (portal) {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          event.stopImmediatePropagation()
-          portal.close()
-        }
-        return
-      }
       if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); this.close(); return }
       if (event.key === 'Tab') {
         event.preventDefault(); event.stopImmediatePropagation()
