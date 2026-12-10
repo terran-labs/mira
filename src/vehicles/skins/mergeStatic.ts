@@ -14,6 +14,16 @@ export const mergedSurfaces=new WeakMap<T.Material,T.MeshStandardMaterial[]>()
  */
 export const standardEmission=new WeakSet<object>()
 
+/** Build the surfaceId-packed material used by mergeStatic over caller-owned source materials. */
+export function mergedMaterial(materials:T.MeshStandardMaterial[]):T.MeshStandardNodeMaterial {
+  const idx=attribute('surfaceId','float').round().toVar()
+  let color:Node<'vec3'>=vec3(0),emission:Node<'vec3'>=vec3(0),roughness:Node<'float'>=float(0),metalness:Node<'float'>=float(0)
+  materials.forEach((m,i)=>{const mask=idx.equal(i).select(1,0).toVar();color=color.add(uniform(m.color).mul(mask));emission=emission.add(uniform(m.emissive).mul(m.emissiveIntensity).mul(mask));roughness=roughness.add(mask.mul(m.roughness));metalness=metalness.add(mask.mul(m.metalness))})
+  const vColor=color.toVarying('vSurfColor'),vEmit=emission.toVarying('vSurfEmit'),vRM=vec2(roughness,metalness).toVarying('vSurfRM')
+  const material=new T.MeshStandardNodeMaterial();material.colorNode=vColor;material.emissiveNode=vEmit;material.roughnessNode=vRM.x;material.metalnessNode=vRM.y;mergedSurfaces.set(material,materials);standardEmission.add(vEmit)
+  return material
+}
+
 /** Merge only explicitly static leaves. Animated parents and mapped/physical materials stay intact. */
 export function mergeStatic(root:T.Object3D,flatten=false):void {
   root.updateWorldMatrix(true,true)
@@ -40,11 +50,7 @@ export function mergeStatic(root:T.Object3D,flatten=false):void {
   if(plain.length>1){
     const materials:T.MeshStandardMaterial[]=[],materialIndex=new Map<T.MeshStandardMaterial,number>()
     for(let i=0;i<plain.length;i++){const mat=plain[i].material;if(!materialIndex.has(mat)){materialIndex.set(mat,materials.length);materials.push(mat)}}
-    const idx=attribute('surfaceId','float').round().toVar()
-    let color:Node<'vec3'>=vec3(0),emission:Node<'vec3'>=vec3(0),roughness:Node<'float'>=float(0),metalness:Node<'float'>=float(0)
-    materials.forEach((m,i)=>{const mask=idx.equal(i).select(1,0).toVar();color=color.add(uniform(m.color).mul(mask));emission=emission.add(uniform(m.emissive).mul(m.emissiveIntensity).mul(mask));roughness=roughness.add(mask.mul(m.roughness));metalness=metalness.add(mask.mul(m.metalness))})
-    const vColor=color.toVarying('vSurfColor'),vEmit=emission.toVarying('vSurfEmit'),vRM=vec2(roughness,metalness).toVarying('vSurfRM')
-    const material=new T.MeshStandardNodeMaterial();material.colorNode=vColor;material.emissiveNode=vEmit;material.roughnessNode=vRM.x;material.metalnessNode=vRM.y;mergedSurfaces.set(material,materials);standardEmission.add(vEmit)
+    const material=mergedMaterial(materials)
     const parts=plain.map(p=>{const g=p.geometry;for(const name of Object.keys(g.attributes))if(name!=='position'&&name!=='normal'&&name!=='uv')g.deleteAttribute(name);if(!g.attributes.normal)g.computeVertexNormals();const count=g.attributes.position.count;if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(count*2),2));g.setAttribute('surfaceId',new T.BufferAttribute(new Float32Array(count).fill(materialIndex.get(p.material)!),1));return g})
     const geometry=mergeGeometries(parts);if(geometry){const mesh=new T.Mesh(geometry,material);mesh.name='Merged static surfaces';mesh.castShadow=plain.some(p=>p.source.castShadow);mesh.receiveShadow=plain.some(p=>p.source.receiveShadow);root.add(mesh);plain.forEach(p=>p.source.removeFromParent())}
     else material.dispose()
