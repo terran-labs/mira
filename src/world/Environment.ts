@@ -249,7 +249,7 @@ const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLaye
   const sum = float(0).toVar()
   const isArray = Boolean((depthTexture as unknown as { isArrayTexture?: boolean }).isArrayTexture)
   const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
-  const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend)
+  const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
   if (isWebGPU && !hasCompare && !isArray) {
     const mapSize = u.mapSize.toVar()
     const maxTexel = mapSize.sub(1).toVar()

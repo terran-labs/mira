@@ -124,7 +124,7 @@ export class FroxelSun {
     return Fn((_: unknown[], builder: N) => {
       const useF16 = useShaderF16(builder)
       if (useF16) enableF16(builder)
-      const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend)
+      const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
       const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
       const useDirectLoad = isWebGPU && !hasCompare
       // Haze and banks already colour the scene. Only directional illumination is added to them.
