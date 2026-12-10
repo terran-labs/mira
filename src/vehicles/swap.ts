@@ -46,7 +46,6 @@ export interface SwapPlacement {
 }
 
 const finite = (n: number) => (Number.isFinite(n) ? n : 0)
-const ZERO_VEC = { x: 0, y: 0, z: 0 }
 
 /**
  * The placement rule for a switch, the owner's of 16 November 2026: "switch at their current
@@ -108,6 +107,33 @@ export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrai
   }
 }
 
+export interface PlayerSwapPose extends SwapPose {
+  atRest: boolean
+}
+
+const hasMotion = ({ x, y, z }: SwapPose['linvel']): boolean => x !== 0 || y !== 0 || z !== 0
+
+/** Sample before cancelling a scan, releasing a Zorb, or parking the outgoing rig. */
+export function capturePlayerSwap(vehicle: Vehicle, world: Game['world'], held = false): PlayerSwapPose {
+  const body = vehicle.body
+  const position = { ...body.translation() }, rotation = { ...body.rotation() }
+  const linvel = { ...body.linvel() }, angvel = { ...body.angvel() }
+  // A zero-velocity frame at an unsupported jump apex is still a moving swap.
+  let supported = held || vehicle.wheelsGrounded > 0 || body.isSleeping()
+  if (!supported && !hasMotion(linvel) && !hasMotion(angvel)) {
+    for (let i = 0; i < body.numColliders() && !supported; i++) {
+      const collider = body.collider(i)
+      world.contactPairsWith(collider, other => {
+        if (other.parent() === body) return
+        world.contactPair(collider, other, manifold => {
+          if (manifold.numSolverContacts() > 0 && Math.abs(manifold.normal().y) > 0.25) supported = true
+        })
+      })
+    }
+  }
+  return { position, rotation, linvel, angvel, atRest: supported && !hasMotion(linvel) && !hasMotion(angvel) }
+}
+
 export interface VehicleSwapper {
   /**
    * Put the player in a `kind` vehicle (and optional `config`) where they are now. Returns the
@@ -115,7 +141,7 @@ export interface VehicleSwapper {
    * kind and configuration.
    */
   cached(kind: VehicleKind, config?: number): Vehicle | undefined
-  swap(kind: VehicleKind, config?: number): Vehicle
+  swap(kind: VehicleKind, config?: number, pose?: PlayerSwapPose): Vehicle
   /** Release cached vehicles and effects. The active vehicle stays with the game. */
   dispose(): void
 }
@@ -226,7 +252,7 @@ export function createVehicleSwapper(
 
   const swapper: VehicleSwapper = {
     cached: (kind, config = 0) => cache.get(cacheKey(kind, config)),
-    swap(kind, config = 0) {
+    swap(kind, config = 0, pose) {
       if (disposed) throw new Error('Vehicle swapper disposed')
       const previous = slot.current
       // Aliases and retired names all build the buggy: asking for one while driving it is no change.
@@ -237,20 +263,22 @@ export function createVehicleSwapper(
       const spanStart = longFrames.start()
       try {
         longFrames.event('vehicle.swap')
-        const body = previous.body
-        previous.zorb.releaseOpeningCarry()
-        // A held (kinematic) body reports no velocity of its own: it is carried, not moving.
-        const held = body.isKinematic()
-        const place = swapPlacement({
-          position: body.translation(), rotation: body.rotation(),
-          linvel: held ? ZERO_VEC : body.linvel(), angvel: held ? ZERO_VEC : body.angvel(),
-        }, baseKind, terrain, cfg)
-        const { position, heading } = place
-
-        const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, heading, cfg)
+        pose ??= capturePlayerSwap(previous, game.world)
+        // The regular placement rule still supplies the floor and heading for the resting scan.
+        const place = swapPlacement(pose, baseKind, terrain, cfg)
+        const position = place.position
+        if (!pose.atRest && Number.isFinite(pose.position.y)) position.y = pose.position.y
+        const { x, y, z, w } = pose.rotation
+        const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
+        const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
-        next.teleport(position, heading)
+        next.teleport(position, place.heading)
         next.setParked(false)
+        // Teleport resets the cached controller. Seed the exact pose and interpolation before
+        // handing the new rig to effects, camera and room listeners.
+        next.snapPose(position, rotation)
+        next.object.position.copy(position)
+        next.object.quaternion.copy(rotation)
         next.isLocal = previous.isLocal
         next.id = previous.id
         next.name = previous.name
@@ -262,8 +290,9 @@ export function createVehicleSwapper(
           const axis = previous.kind === 'jet' ? 'z' : 'y'
           next.input[axis] = game.input.state[axis]
         }
-        next.body.setLinvel(place.linvel, true)
-        next.body.setAngvel(place.angvel, true)
+        const linear = pose.linvel, angular = pose.angvel
+        next.body.setLinvel({ x: finite(linear.x), y: finite(linear.y), z: finite(linear.z) }, true)
+        next.body.setAngvel({ x: finite(angular.x), y: finite(angular.y), z: finite(angular.z) }, true)
         // The old vehicle's zorb ball goes with it; the zorb toggle is the player's and carries in
         // the input, so the new vehicle grows its own ball if the mode is still on.
         previous.zorb.remove()

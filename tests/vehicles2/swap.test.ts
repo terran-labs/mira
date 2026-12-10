@@ -6,7 +6,7 @@ import type {Game,System} from '../../src/core/Game'
 import type {Terrain} from '../../src/world/Terrain'
 import {createVehicle,isVehicleAvailable,type VehicleKind} from '../../src/vehicles'
 import {PlayerSlot} from '../../src/vehicles/PlayerSlot'
-import {SWAP_CLEARANCE,createVehicleSwapper} from '../../src/vehicles/swap'
+import {SWAP_CLEARANCE,capturePlayerSwap,createVehicleSwapper} from '../../src/vehicles/swap'
 import {REST_HEIGHT} from '../../src/vehicles/Vehicle'
 import type {Vehicle} from '../../src/vehicles/Vehicle'
 import {Materialize} from '../../src/vehicles/effects/Materialize'
@@ -45,7 +45,7 @@ function player(w:ReturnType<typeof world>,kind:VehicleKind='buggy'){
 const KINDS:VehicleKind[]=(['jet','hovercraft','tank','buggy'] as VehicleKind[]).filter(isVehicleAvailable)
 
 describe('swapping the player vehicle in place',()=>{
- it('drops the lift lent by an expanding Zorb before passing velocity to the next vehicle', ({onTestFinished}) => {
+ it('captures velocity before tearing down an expanding Zorb', ({onTestFinished}) => {
   const initial = params.get('zorb.constantOpening')!.value
   const initialLively = params.get('zorb.lively')!.value
   onTestFinished(() => {
@@ -65,8 +65,9 @@ describe('swapping the player vehicle in place',()=>{
    expect(old.zorb.radius).toBeGreaterThan(0)
    expect(old.zorb.radius).toBeLessThan(old.zorb.target)
    expect(old.body.linvel().y).toBeGreaterThan(2)
+   const velocity = old.body.linvel().y
    const next = swapper.swap('jet')
-   expect(next.body.linvel().y).toBeLessThan(1)
+   expect(next.body.linvel().y).toBeCloseTo(velocity, 5)
    expect(next.input.zorb).toBe(true)
   } finally { swapper.dispose(); w.physics.free() }
  })
@@ -83,18 +84,20 @@ describe('swapping the player vehicle in place',()=>{
    expect(sparks.geometry.instanceCount).toBeGreaterThan(0)
   } finally {buggy.dispose();w.physics.free()}
  })
- it('keeps the spot, heading, velocity, identity and controls, and sets the new vehicle level',()=>{
+ it('keeps the full pose, velocity, identity and controls',()=>{
   const w=world(),{slot,swapper}=player(w);w.step(60)
   const old=slot.current,p=old.body.translation()
   old.body.setLinvel({x:3,y:0,z:-9},true);old.input.y=1;old.input.zorb=false;old.wind.set(1,0,2)
-  // Rolled well over: the swap must not pass that on.
-  old.body.setRotation(new T.Quaternion().setFromEuler(new T.Euler(0,.8,2.4,'YXZ')),true)
+  const attitude = new T.Quaternion().setFromEuler(new T.Euler(0,.8,2.4,'YXZ'))
+  old.body.setRotation(attitude,true)
+  old.body.setAngvel({x:.25,y:-.5,z:.75},true)
   const next=swapper.swap('jet'),n=next.body.translation(),v=next.body.linvel(),r=next.body.rotation(),w3=next.body.angvel()
   expect(next).not.toBe(old);expect(slot.current).toBe(next);expect(next.kind).toBe('jet')
-  expect(n.x).toBeCloseTo(p.x,5);expect(n.z).toBeCloseTo(p.z,5);expect(n.y).toBeCloseTo(Math.max(p.y,REST_HEIGHT.jet+SWAP_CLEARANCE),5)
-  expect(v.x).toBeCloseTo(3,4);expect(v.z).toBeCloseTo(-9,4);expect(v.y).toBeGreaterThanOrEqual(0);expect(Math.hypot(w3.x,w3.z)).toBe(0)
-  const up=new T.Vector3(0,1,0).applyQuaternion(new T.Quaternion(r.x,r.y,r.z,r.w)),nose=new T.Vector3(0,0,-1).applyQuaternion(new T.Quaternion(r.x,r.y,r.z,r.w))
-  expect(up.y).toBeCloseTo(1,5);expect(Math.atan2(-nose.x,-nose.z)).toBeCloseTo(.8,5)
+  expect(n).toEqual(p)
+  expect([v.x,v.y,v.z]).toEqual([3,0,-9])
+  expect([w3.x,w3.y,w3.z]).toEqual([.25,-.5,.75])
+  expect(Math.abs(attitude.dot(new T.Quaternion().copy(r)))).toBeCloseTo(1,6)
+  expect(Math.abs(attitude.dot(next.object.quaternion))).toBeCloseTo(1,6)
   expect({id:next.id,name:next.name,slot:next.spawnSlot,colors:next.colors,throttle:next.input.y}).toEqual({id:'7',name:'Ada',slot:3,colors:{body:'#ff8800',accent:'#00ffaa',trim:'#0c0e11'},throttle:1})
   expect(next.wind.toArray()).toEqual([1,0,2])
   expect(old.body.isEnabled()).toBe(false)
@@ -127,11 +130,13 @@ describe('swapping the player vehicle in place',()=>{
   expect(swapper.swap('buggy')).toBe(before);expect(swapper.swap('buggy-syn3h')).toBe(before);expect(swapper.swap('buggy-classic')).toBe(before);expect(before.body.isValid()).toBe(true)
   w.physics.free()
  })
- it('never starts the new vehicle under the ground or the liquid surface',()=>{
+ it('lifts a resting switch clear of the ground or the lava surface',()=>{
   const w=world(),{slot,swapper}=player(w)
   slot.current.body.setTranslation({x:5,y:-4,z:5},true)
+  slot.current.wheelsGrounded=1
   expect(swapper.swap('jet').body.translation().y).toBeCloseTo(REST_HEIGHT.jet+SWAP_CLEARANCE,5)
   ;(w.terrain as {liquidHeightAt?:(x:number,z:number)=>number}).liquidHeightAt=()=>6
+  slot.current.wheelsGrounded=1
   expect(swapper.swap('hovercraft').body.translation().y).toBeCloseTo(6+REST_HEIGHT.hovercraft+SWAP_CLEARANCE,5)
   w.physics.free()
  })
@@ -203,16 +208,49 @@ describe('swapping the player vehicle in place',()=>{
   expect(materialize.isHeld(jet)).toBe(false)
   materialize.dispose();swapper.dispose();w.physics.free()
  })
- it('holds a slow vehicle switched in mid-air where it was, then lets it go with its speed',()=>{
+ it.each([
+  { label: 'a slow creep', linear: {x:.001,y:0,z:0}, angular: {x:0,y:0,z:0}, support: true },
+  { label: 'a pure spin', linear: {x:0,y:0,z:0}, angular: {x:.25,y:0,z:0}, support: true },
+  { label: 'an unsupported apex', linear: {x:0,y:0,z:0}, angular: {x:0,y:0,z:0}, support: false },
+ ])('keeps physics active for $label throughout the scan', ({linear, angular, support}) => {
   const w=world(),{slot,swapper}=player(w),materialize=w.game.add(new Materialize(w.game,w.terrain))
-  slot.current.body.setTranslation({x:0,y:40,z:0},true);slot.current.body.setLinvel({x:1,y:-.5,z:0},true)
-  const next=swapper.swap('tank'),v=next.body.linvel()
-  void materialize.begin(next,{carry:{linvel:{...v},angvel:{...next.body.angvel()}},holdSeconds:.5})
-  w.step(10)
-  expect(next.body.translation().y).toBeCloseTo(40,3);expect(materialize.isHeld(next)).toBe(true)
-  w.step(20)
+  const old=slot.current
+  old.body.setTranslation({x:0,y:40,z:0},true)
+  old.body.setLinvel(linear,true);old.body.setAngvel(angular,true)
+  old.wheelsGrounded=support?1:0
+  const pose=capturePlayerSwap(old,w.physics)
+  const next=swapper.swap('tank',0,pose)
+  void materialize.begin(next,{swap:pose.atRest?'resting':'moving',holdSeconds:.5})
+  expect(next.body.translation().y).toBe(40)
   expect(materialize.isHeld(next)).toBe(false)
-  expect(next.body.linvel().x).toBeGreaterThan(.5)
+  expect(next.object.userData.materializing).toBeUndefined()
+  w.step(10)
+  expect(next.body.translation().y).toBeLessThan(40)
+  const falling=next.body.linvel().y
+  w.step(20)
+  expect(materialize.isMaterializing(next)).toBe(false)
+  expect(next.body.linvel().y).toBeLessThan(falling)
+  materialize.dispose();swapper.dispose();w.physics.free()
+ })
+ it('retains the resting attitude through a lifted scan and release',()=>{
+  const w=world(),{slot,swapper}=player(w),materialize=w.game.add(new Materialize(w.game,w.terrain))
+  const old=slot.current
+  const attitude=new T.Quaternion().setFromEuler(new T.Euler(.2,.8,.3))
+  old.body.setRotation(attitude,true)
+  old.wheelsGrounded=1
+  const pose=capturePlayerSwap(old,w.physics)
+  expect(pose.atRest).toBe(true)
+  const next=swapper.swap('tank',0,pose)
+  void materialize.begin(next,{swap:'resting',hover:3,holdSeconds:.3})
+  const height=next.body.translation().y
+  expect(height).toBeGreaterThan(pose.position.y)
+  w.step(10)
+  expect(materialize.isHeld(next)).toBe(true)
+  expect(next.body.translation().y).toBe(height)
+  expect(Math.abs(attitude.dot(new T.Quaternion().copy(next.body.rotation())))).toBeCloseTo(1,6)
+  materialize.cancel(next)
+  expect(next.body.isDynamic()).toBe(true)
+  expect(Math.abs(attitude.dot(new T.Quaternion().copy(next.body.rotation())))).toBeCloseTo(1,6)
   materialize.dispose();swapper.dispose();w.physics.free()
  })
  // Issue 83: a swap must not stop a moving vehicle. Every kind, from and to, at speed in the air.
@@ -221,7 +259,7 @@ describe('swapping the player vehicle in place',()=>{
   slot.current.body.setTranslation({x:0,y:60,z:0},true);slot.current.body.setLinvel({x:30,y:-2,z:-10},true)
   const next=swapper.swap(kind),v=next.body.linvel()
   expect([v.x,v.y,v.z]).toEqual([30,-2,-10].map(n=>expect.closeTo(n,4)))
-  void materialize.begin(next,{carry:{linvel:{...v},angvel:{...next.body.angvel()}}})
+  void materialize.begin(next,{swap:'moving'})
   expect(materialize.isHeld(next)).toBe(false);expect(next.body.isKinematic()).toBe(false)
   expect(next.object.userData.materializing).toBeUndefined()
   const x0=next.body.translation().x
@@ -237,6 +275,9 @@ describe('swapping the player vehicle in place',()=>{
   const t=w.terrain as {liquidHeightAt?:(x:number,z:number)=>number;liquidKindAt?:(x:number,z:number)=>'water'|'lava'|null}
   t.liquidHeightAt=()=>8;t.liquidKindAt=()=>'water'
   w.step(30)
+  slot.current.body.setLinvel({x:0,y:0,z:0},true)
+  slot.current.body.setAngvel({x:0,y:0,z:0},true)
+  slot.current.wheelsGrounded=1
   const bedY=slot.current.body.translation().y,jet=swapper.swap('jet')
   expect(jet.body.translation().y).toBeCloseTo(Math.max(bedY,REST_HEIGHT.jet+SWAP_CLEARANCE),5)
   materialize.cancel(slot.current);void materialize.begin(jet,{carry:{linvel:{...jet.body.linvel()},angvel:{x:0,y:0,z:0}}})
@@ -244,6 +285,9 @@ describe('swapping the player vehicle in place',()=>{
   expect(jet.body.translation().y).toBeLessThan(8)
   materialize.cancel(jet)
   t.liquidKindAt=()=>'lava'
+  jet.body.setLinvel({x:0,y:0,z:0},true)
+  jet.body.setAngvel({x:0,y:0,z:0},true)
+  jet.wheelsGrounded=1
   expect(swapper.swap('tank').body.translation().y).toBeCloseTo(8+REST_HEIGHT.tank+SWAP_CLEARANCE,5)
   materialize.dispose();swapper.dispose();w.physics.free()
  })

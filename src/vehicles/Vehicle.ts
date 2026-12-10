@@ -1140,14 +1140,19 @@ export abstract class Vehicle implements System {
     this.liquidState.fastWingContact=false
     this.liquidState.wingLaunchSpeed=0
     tmpQuat.setFromAxisAngle(UP_AXIS, heading)
-    this.body.setTranslation(position, true)
-    this.body.setRotation(tmpQuat, true)
+    this.snapPose(position, tmpQuat)
     this.body.setLinvel(ZERO_VEC, true)
     this.body.setAngvel(ZERO_VEC, true)
+  }
+
+  /** Set the exact body and interpolation pose without changing its motion. */
+  snapPose(position: THREE.Vector3, rotation: THREE.Quaternion): void {
+    this.body.setTranslation(position, true)
+    this.body.setRotation(rotation, true)
     this.currPos.copy(position)
     this.prevPos.copy(position)
-    this.currQuat.copy(tmpQuat)
-    this.prevQuat.copy(tmpQuat)
+    this.currQuat.copy(rotation)
+    this.prevQuat.copy(rotation)
   }
 
   getState(): VehicleState {

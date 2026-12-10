@@ -61,7 +61,7 @@ import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, saveVehicleChoice, tintFor, type VehicleChoice } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
 import { PlayerSlot } from './vehicles/PlayerSlot'
-import { createVehicleSwapper } from './vehicles/swap'
+import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
 import { Materialize } from './vehicles/effects/Materialize'
 import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
@@ -348,7 +348,7 @@ async function main(): Promise<void> {
   shell.onStartDaydream = () => bots.daydream.engageNow()
   // The HUD bridge, hints and the engine voice follow the slot.
   slot.onChange(setPlayer)
-  // A vehicle arriving by a switch hangs in a small glowing cloud for a second, then drops.
+  // Arrivals and resting switches hold briefly. A moving switch scans as it drives.
   const materialize = game.add(new Materialize(game, terrain, { onCue: (cue, position, holdSeconds, vehicle) => audio.materialize(cue, position, vehicle, holdSeconds) }), 'Vehicle materialization')
   // Bots arrive one at a time once the player has entered a world (never before first entry,
   // while transitioning, or behind the initial lobby where nobody sees or shares that world).
@@ -487,17 +487,11 @@ async function main(): Promise<void> {
   const swapVehicle = (kind: VehicleKind, config = 0): Vehicle | null => {
     const previous = slot.current
     try {
-      // Cancel any active materialize hold before swap() reads the body's pose/velocity or parks it.
+      if (swapper.cached(kind, config) === previous) return previous
+      const pose = capturePlayerSwap(previous, game.world, materialize.isHeld(previous))
       materialize.cancel(previous)
-      const next = swapper.swap(kind, config)
-      // The new one arrives where the old one was, moving as it moved (swapPlacement in
-      // vehicles/swap.ts). Nearly still, the arrival holds it there in its cloud, then lets it
-      // go with that same velocity; faster than materialize.movingSpeed it is not held at all
-      // and carries straight on inside a cloud that travels with it (issue 83).
-      if (next !== previous) {
-        const linvel = next.body.linvel(), angvel = next.body.angvel()
-        void materialize.begin(next, { carry: { linvel: { ...linvel }, angvel: { ...angvel } } })
-      }
+      const next = swapper.swap(kind, config, pose)
+      if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
       return next
     } catch (error) {
       console.error('swapVehicle', error)
