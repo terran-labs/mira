@@ -15,6 +15,7 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { vertexColor } from 'three/tsl'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
+import { useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
@@ -345,6 +346,7 @@ export class Trees implements System {
     // (No shipped world grows trees on 8 December 2026: terrain.treeCover is 0 in every recipe. This is for when one does.)
     const leaf = vertexColor()
     useSubsurfaceLighting(this.material, leaf.g.sub(leaf.r).mul(CANOPY_GREEN).clamp().mul(CANOPY_SHARE), LEAF_TINT, false)
+    useRoughEnvironment(this.material)
     this.group.name = 'trees'
     this.material.name = 'trees'
     this.glow.name = 'tree-crystals'

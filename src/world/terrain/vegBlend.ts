@@ -652,6 +652,15 @@ function plantEnvironment(material: THREE.MeshStandardNodeMaterial, reflection: 
   } as THREE.MeshStandardNodeMaterial['setupEnvironment']
 }
 
+/**
+ * Single-sample prefiltered environment lookup for matte materials (roughness >= 0.85):
+ * reuses the irradiance cubemap sample for diffuse reflection, halving PMREM fetches and
+ * skipping world-space reflection transforms within 1/255 of the two-sample path.
+ */
+export function useRoughEnvironment(material: THREE.MeshStandardNodeMaterial): void {
+  plantEnvironment(material, true)
+}
+
 /** Give a plant material pure matte diffuse lighting (MattePlantLighting) for mobile GPUs. */
 export function useMattePlantLighting(material: THREE.MeshStandardNodeMaterial, tip: N): void {
   material.setupLightingModel = () => new MattePlantLighting(tip) as unknown as THREE.PhysicalLightingModel

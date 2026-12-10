@@ -116,6 +116,7 @@ export function createBiosphereMistMaterial(clock: UniformFloat): THREE.MeshBasi
     blending: THREE.NormalBlending,
   })
   mat.name = 'space-base-mist'
+  mat.forceSinglePass = true
   const mistCoord = attribute('aMistCoord', 'vec4')
   const mistHue = attribute('aMistColor', 'vec3')
 
