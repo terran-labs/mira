@@ -8,6 +8,7 @@ import { serveStable } from './serve-stable.mjs'
 const [dir = '.', output = '/tmp/mira-conifer-study', platform = 'desktop'] = process.argv.slice(2)
 const phone = platform === 'phone-viewport'
 const contactOnly = process.env.MIRA_CONIFER_CONTACT_ONLY === '1'
+const formsOnly = process.env.MIRA_CONIFER_FORMS_ONLY === '1'
 const level = phone ? 2 : 3
 const time = new Date('2026-12-10T19:38:00Z')
 await mkdir(output, { recursive: true })
@@ -49,14 +50,45 @@ async function captureForms(page, output) {
     }
     return seen
   })
-  for (const { form, eye, look } of poses) {
-    await page.evaluate(async ({ eye, look }) => {
-      const { camera, game } = window.mira
-      const V = game.camera.position.constructor
-      camera.setCinematicPose(new V(...eye), new V(...look), 50)
-      for (let frame = 0; frame < 45; frame++) await new Promise(requestAnimationFrame)
-    }, { eye, look })
-    await page.screenshot({ path: `${output}/${form}.png`, timeout: 45000 })
+  await page.evaluate(() => {
+    const { camera, game } = window.mira
+    const original = camera.update
+    const canvas = game.renderer.domElement
+    const hud = Array.from(document.body.querySelectorAll('*'))
+      .filter(element => element !== canvas && !element.contains(canvas))
+      .map(element => [element, element.style.visibility])
+    for (const [element] of hud) element.style.visibility = 'hidden'
+    camera.update = function (dt) {
+      original.call(this, dt)
+      const pose = window.coniferFormPose
+      if (!pose) return
+      const c = game.camera
+      c.position.set(...pose.eye)
+      c.up.set(0, 1, 0)
+      c.lookAt(...pose.look)
+      c.fov = 54
+      c.updateProjectionMatrix()
+      c.updateMatrixWorld()
+    }
+    window.restoreConiferFormCamera = () => {
+      for (const [element, visibility] of hud) element.style.visibility = visibility
+      camera.update = original
+      delete window.coniferFormPose
+      delete window.restoreConiferFormCamera
+    }
+  })
+  try {
+    for (const pose of poses) {
+      const actual = await page.evaluate(async pose => {
+        window.coniferFormPose = pose
+        for (let frame = 0; frame < 30; frame++) await new Promise(requestAnimationFrame)
+        return window.mira.game.camera.position.toArray()
+      }, pose)
+      pose.actual = actual
+      await page.screenshot({ path: `${output}/${pose.form}.png`, timeout: 45000 })
+    }
+  } finally {
+    await page.evaluate(() => window.restoreConiferFormCamera())
   }
   return poses
 }
@@ -174,7 +206,7 @@ async function driveContact(page, framePath) {
 
 try {
   browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
-  for (const [run, density] of (contactOnly ? [2] : [0, 1, 2, 2, 1, 0]).entries()) {
+  for (const [run, density] of (contactOnly || formsOnly ? [2] : [0, 1, 2, 2, 1, 0]).entries()) {
     const page = await browser.newPage(phone
       ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }
       : { viewport: { width: 1280, height: 800 } })
@@ -211,6 +243,12 @@ try {
         camera.setCinematicPose(at.clone().set(149, ground(149, 51) + 8, 51), at.clone().set(127, ground(127, 26) + 4.5, 26), 58)
         return { trees: terrain.data.trees.length / 5, backend: game.backend, firstFrameMs: game.performance.firstFrameMs }
       })
+      if (formsOnly) {
+        const forms = await captureForms(page, output)
+        await writeFile(`${output}/forms.json`, JSON.stringify({ ...setup, forms, errors }, null, 2))
+        console.log(JSON.stringify({ ...setup, forms, errors }))
+        continue
+      }
       const cdp = await page.context().newCDPSession(page)
       await cdp.send('Performance.enable')
       const heapSize = async () => {
