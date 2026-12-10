@@ -108,9 +108,7 @@ describe('where the grapple leaves from and is tied', () => {
     // Vehicle tows auto-attach to the rear tow-hitch receiver (towHitchWorld / drawnTowHitch); static/flora stay on the front nose.
     expect(bungee).toMatch(/return toVehicle \? towHitchWorld\(vehicle, out\) : noseWorld\(vehicle, out\)/)
     expect(bungee.match(/this\.hitchOwner\(owner, this\.drawA, (c|l)\.to !== null/g)?.length).toBeGreaterThanOrEqual(2)
-    // The far end stays on the other vehicle's centre of mass: a tow rescue pulls a body, not its bumper.
-    expect(bungee).toMatch(/this\.hitch\(other, b\)/)
-    expect(bungee).toMatch(/const b = bodyCom\(other\.body, this\.pullB\)/)
+
   })
   it('leaves the cockpit to the gear that fires from it', () => {
     // The cockpit muzzle is untouched, and the bot's other gear still aims from it.
@@ -213,7 +211,7 @@ describe('the winch\'s pull', () => {
     // In the ball the owner's end projects onto the outer Zorb shell facing the anchor (falling back to COM),
     // skips nose pointVelocity, and applies the pull at the outer shell point with maglev leveling.
     expect(bungee).toMatch(/zorbShellPoint\(out, toward, vehicle\.zorb\.radius, out\)/)
-    expect(bungee).toMatch(/if \(!owner\.zorbed\) pointVelocity\(/)
+    expect(bungee).toMatch(/if \(!shell && !jetTow\) pointVelocity\(/)
     expect(bungee).toMatch(/if \(owner\.zorbed\) owner\.body\.applyImpulseAtPoint\(this\.impulseScratch, e\.a, true\)/)
     // With no arm the winch turns nothing.
     const still = winch(200, 6, 0, false)
