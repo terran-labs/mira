@@ -232,49 +232,47 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   // Procedural organic splash evaluator shared by large wisps (`kind === 2`) and big water drops
   // (`big > 0.001`), switching live on `water.splashLook` (0 legacy, 1 droplet clusters, 2 breaking
   // foam curtains, 3 directional sheet arcs) with zero bitmap textures and zero snowflake symmetry (#520).
-  const evalOrganicSplash = (
-    radialIn: N,
-    aheadIn: N,
-    fallIn: N,
-    baseCoarse: N,
-    baseFine: N,
-    outCol: N,
-    outOp: N,
-  ) => {
-    const wispShadow = mix(tint, vec3(.70, .86, .96), .42)
+  // Built as a typed TSL Fn so wisp and big-drop branches call ONE shared WGSL helper instead of
+  // inlining 4 styles and 6 FBM calls twice (~22 KB WGSL + register pressure saved).
+  const evalOrganicSplashFn = Fn(([
+    radialIn, aheadIn, fallIn, baseCoarse, baseFine, qXIn, uvYIn, seedIn, ageIn, lookIn, tintIn,
+  ]: [N, N, N, N, N, N, N, N, N, N, N]) => {
+    const outCol = vec3(0).toVar()
+    const outOp = float(0).toVar()
+    const wispShadow = mix(tintIn, vec3(.70, .86, .96), .42)
     const brightWhite = vec3(1.18, 1.20, 1.22)
     const fallFade = float(1).toVar()
     If(fallIn.greaterThan(0.001), () => { fallFade.assign(float(1).sub(fallIn).max(1e-4).pow(.85)) })
-    const sOff = vec2(seed.mul(37.1), seed.mul(19.7))
-    const sOff2 = vec2(seed.mul(73.3), seed.mul(41.9))
+    const sOff = vec2(seedIn.mul(37.1), seedIn.mul(19.7))
+    const sOff2 = vec2(seedIn.mul(73.3), seedIn.mul(41.9))
 
-    If(splashLook.lessThan(0.5), () => {
+    If(lookIn.lessThan(0.5), () => {
       // Style 0: Legacy isotropic wisp (production fallback).
       const eIn = radialIn.add(baseCoarse.sub(.5).mul(.32)).toVar()
       If(eIn.lessThan(0.96), () => {
         const envelope = float(1).toVar()
         If(eIn.greaterThan(0.08), () => { envelope.assign(invHermite(eIn, 0.08, 1 / 0.88)) })
         const tex = baseCoarse.mul(.48).add(baseFine.mul(.58))
-        const cut = ageFrac.mul(.26).add(.26).toVar()
+        const cut = ageIn.mul(.26).add(.26).toVar()
         const lacy = hermite(tex.mul(envelope.max(1e-4).pow(.65)), cut.sub(.14), 1 / 0.36).toVar()
         If(lacy.greaterThan(0.001), () => {
           outOp.assign(lacy.mul(envelope).mul(fallFade).mul(.76))
-          outCol.assign(mix(wispShadow, vec3(1.16, 1.18, 1.2), hermite(lacy.mul(.55).add(uv().y.mul(.45)), 0.22, 1 / 0.6)))
+          outCol.assign(mix(wispShadow, vec3(1.16, 1.18, 1.2), hermite(lacy.mul(.55).add(uvYIn.mul(.45)), 0.22, 1 / 0.6)))
         })
       })
-    }).ElseIf(splashLook.lessThan(1.5), () => {
+    }).ElseIf(lookIn.lessThan(1.5), () => {
       // Style 1 (beta default): Organic droplet clusters & anisotropic ballistic spray ligaments.
       // Strong anisotropy along motion (`aheadIn`) + asymmetric domain-warped bead breakup kills
       // circular snowflake symmetry and reads as crisp whitewater spray beads + trailing mist.
-      const skewX = q.x.add(baseCoarse.sub(.5).mul(.36)).add(aheadIn.mul(seed.sub(.5).mul(.45))).toVar()
-      const anisoCoord = vec2(skewX.mul(3.4), aheadIn.mul(1.25).sub(ageFrac.mul(.45))).add(sOff)
-      const ligNoise = mx_fractal_noise_float(vec3(anisoCoord, ageFrac.mul(.45)), octaves, 2.1, .5).mul(.5).add(.5).toVar()
-      const beadCoord = vec2(skewX.mul(7.8).add(ligNoise.mul(1.2)), aheadIn.mul(3.6).sub(ageFrac.mul(.9))).add(sOff2)
-      const beadRaw = mx_fractal_noise_float(vec3(beadCoord, seed.mul(11.3)), octaves, 2.0, .5).toVar()
+      const skewX = qXIn.add(baseCoarse.sub(.5).mul(.36)).add(aheadIn.mul(seedIn.sub(.5).mul(.45))).toVar()
+      const anisoCoord = vec2(skewX.mul(3.4), aheadIn.mul(1.25).sub(ageIn.mul(.45))).add(sOff)
+      const ligNoise = mx_fractal_noise_float(vec3(anisoCoord, ageIn.mul(.45)), octaves, 2.1, .5).mul(.5).add(.5).toVar()
+      const beadCoord = vec2(skewX.mul(7.8).add(ligNoise.mul(1.2)), aheadIn.mul(3.6).sub(ageIn.mul(.9))).add(sOff2)
+      const beadRaw = mx_fractal_noise_float(vec3(beadCoord, seedIn.mul(11.3)), octaves, 2.0, .5).toVar()
       // Ridged / cellular bead peaks: isolated crisp droplets instead of connected snowflake arms.
       const beads = float(1).sub(beadRaw.abs().mul(1.85)).clamp(0, 1).pow(2.1).toVar()
-      const radialEnv = invHermite(radialIn.add(ligNoise.sub(.5).mul(.38)).add(ageFrac.mul(.14)), 0.05, 1 / 0.90).toVar()
-      const coreSpray = hermite(beads.mul(.68).add(ligNoise.mul(.44)).mul(radialEnv), ageFrac.mul(.24).add(.18), 1 / 0.34).toVar()
+      const radialEnv = invHermite(radialIn.add(ligNoise.sub(.5).mul(.38)).add(ageIn.mul(.14)), 0.05, 1 / 0.90).toVar()
+      const coreSpray = hermite(beads.mul(.68).add(ligNoise.mul(.44)).mul(radialEnv), ageIn.mul(.24).add(.18), 1 / 0.34).toVar()
       const mistUnder = radialEnv.mul(radialEnv).mul(ligNoise.mul(.5).add(.45)).mul(.28)
       const combinedOp = coreSpray.mul(.78).add(mistUnder).mul(fallFade).clamp(0, 0.92).toVar()
       If(combinedOp.greaterThan(0.001), () => {
@@ -283,46 +281,51 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         outCol.assign(foamCol)
         outOp.assign(combinedOp)
       })
-    }).ElseIf(splashLook.lessThan(2.5), () => {
+    }).ElseIf(lookIn.lessThan(2.5), () => {
       // Style 2: Layered breaking foam curtains (domain-warped crescent sheets with aqua depth).
-      const arcOffset = q.x.mul(q.x).mul(.32)
+      const arcOffset = qXIn.mul(qXIn).mul(.32)
       const curtainY = aheadIn.add(arcOffset).toVar()
-      const warpCoord = vec2(q.x.mul(2.1), curtainY.mul(1.6)).add(sOff)
-      const warpN = mx_fractal_noise_float(vec3(warpCoord, ageFrac.mul(.38)), octaves, 2.0, .5).toVar()
-      const billowCoord = vec2(q.x.mul(4.2).add(warpN.mul(.75)), curtainY.mul(3.0).sub(warpN.mul(.55))).add(sOff2)
-      const billow = mx_fractal_noise_float(vec3(billowCoord, ageFrac.mul(.6)), octaves, 2.0, .5).mul(.5).add(.5).toVar()
+      const warpCoord = vec2(qXIn.mul(2.1), curtainY.mul(1.6)).add(sOff)
+      const warpN = mx_fractal_noise_float(vec3(warpCoord, ageIn.mul(.38)), octaves, 2.0, .5).toVar()
+      const billowCoord = vec2(qXIn.mul(4.2).add(warpN.mul(.75)), curtainY.mul(3.0).sub(warpN.mul(.55))).add(sOff2)
+      const billow = mx_fractal_noise_float(vec3(billowCoord, ageIn.mul(.6)), octaves, 2.0, .5).mul(.5).add(.5).toVar()
       const frontLip = invHermite(curtainY.sub(.42).abs().add(warpN.mul(.18)), 0.06, 1 / 0.68).toVar()
-      const bodyMask = invHermite(radialIn.add(warpN.mul(.26)).add(ageFrac.mul(.16)), 0.04, 1 / 0.92).toVar()
+      const bodyMask = invHermite(radialIn.add(warpN.mul(.26)).add(ageIn.mul(.16)), 0.04, 1 / 0.92).toVar()
       const sheet = bodyMask.mul(billow.mul(.65).add(.35)).add(frontLip.mul(.32)).clamp(0, 1).toVar()
       // Natural erosion holes tearing open through the curtain as it ages.
-      const tear = hermite(sheet.mul(billow.mul(.5).add(.55)), ageFrac.mul(.30).add(.14), 1 / 0.38).toVar()
+      const tear = hermite(sheet.mul(billow.mul(.5).add(.55)), ageIn.mul(.30).add(.14), 1 / 0.38).toVar()
       const curtainOp = tear.mul(bodyMask).mul(fallFade).mul(.80).toVar()
       If(curtainOp.greaterThan(0.001), () => {
-        const deepWater = mix(tint, vec3(.52, .78, .88), .35)
+        const deepWater = mix(tintIn, vec3(.52, .78, .88), .35)
         const foamTop = hermite(curtainY.mul(.5).add(billow.mul(.55)).add(.25), 0.25, 1 / 0.58)
         outCol.assign(mix(deepWater, brightWhite, foamTop))
         outOp.assign(curtainOp)
       })
     }).Else(() => {
       // Style 3: Directional liquid sheet arcs & torn ribbons (swept parabolic water fan).
-      const arcCurve = aheadIn.add(q.x.mul(q.x).mul(.46)).toVar()
+      const arcCurve = aheadIn.add(qXIn.mul(qXIn).mul(.46)).toVar()
       const bandDist = arcCurve.sub(.22).abs().toVar()
-      const ribbonNoise = mx_fractal_noise_float(vec3(vec2(q.x.mul(3.2), arcCurve.mul(2.4)).add(sOff), ageFrac.mul(.4)), octaves, 2.0, .5).mul(.5).add(.5).toVar()
-      const fingerNoise = mx_fractal_noise_float(vec3(vec2(q.x.mul(8.5), aheadIn.mul(1.8).sub(ageFrac.mul(.8))).add(sOff2), seed.mul(7.7)), octaves, 2.0, .5).mul(.5).add(.5).toVar()
-      const arcMask = invHermite(bandDist.add(ribbonNoise.sub(.5).mul(.24)), 0.02, 1 / 0.52).mul(invHermite(q.x.abs(), 0.28, 1 / 0.70)).toVar()
+      const ribbonNoise = mx_fractal_noise_float(vec3(vec2(qXIn.mul(3.2), arcCurve.mul(2.4)).add(sOff), ageIn.mul(.4)), octaves, 2.0, .5).mul(.5).add(.5).toVar()
+      const fingerNoise = mx_fractal_noise_float(vec3(vec2(qXIn.mul(8.5), aheadIn.mul(1.8).sub(ageIn.mul(.8))).add(sOff2), seedIn.mul(7.7)), octaves, 2.0, .5).mul(.5).add(.5).toVar()
+      const arcMask = invHermite(bandDist.add(ribbonNoise.sub(.5).mul(.24)), 0.02, 1 / 0.52).mul(invHermite(qXIn.abs(), 0.28, 1 / 0.70)).toVar()
       // Trailing wind-sheared liquid fingers behind the parabolic leading arc.
       const behindMask = invHermite(arcCurve, -0.35, 1 / 0.65).mul(invHermite(radialIn, 0.12, 1 / 0.85)).toVar()
-      const fingers = hermite(fingerNoise.mul(behindMask), ageFrac.mul(.22).add(.26), 1 / 0.30).toVar()
-      const meniscus = invHermite(bandDist, 0.0, 1 / 0.16).mul(invHermite(q.x.abs(), 0.2, 1 / 0.72)).mul(ribbonNoise.mul(.4).add(.6)).toVar()
+      const fingers = hermite(fingerNoise.mul(behindMask), ageIn.mul(.22).add(.26), 1 / 0.30).toVar()
+      const meniscus = invHermite(bandDist, 0.0, 1 / 0.16).mul(invHermite(qXIn.abs(), 0.2, 1 / 0.72)).mul(ribbonNoise.mul(.4).add(.6)).toVar()
       const arcOp = arcMask.mul(.58).add(fingers.mul(.62)).add(meniscus.mul(.35)).mul(fallFade).clamp(0, 0.90).toVar()
       If(arcOp.greaterThan(0.001), () => {
-        const glassy = mix(tint, vec3(.78, .92, .99), .55)
+        const glassy = mix(tintIn, vec3(.78, .92, .99), .55)
         const rimLit = meniscus.max(fingers.mul(.75)).clamp(0, 1)
         outCol.assign(mix(glassy, brightWhite, rimLit))
         outOp.assign(arcOp)
       })
     })
-  }
+    return vec4(outCol, outOp)
+  }, {
+    radialIn: 'float', aheadIn: 'float', fallIn: 'float', baseCoarse: 'float', baseFine: 'float',
+    qXIn: 'float', uvYIn: 'float', seedIn: 'float', ageIn: 'float', lookIn: 'float', tintIn: 'vec3',
+    return: 'vec4',
+  })
 
   // Branch strictly by particle kind (mist / wisp / droplet) so each fragment runs only its own
   // noise octaves, pow() shaping, and colour formula instead of evaluating all three and selecting.
@@ -391,11 +394,9 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             If(splashLook.lessThan(0.5), () => {
               fine.assign(mx_fractal_noise_float(vec3(vRQ.mul(6.2).add(vec2(seed.mul(73.3), seed.mul(41.9))), ageFrac.mul(.55)), octaves, 2, .5).mul(.5).add(.5))
             })
-            const wispCol = vec3(0).toVar()
-            const wispOp = float(0).toVar()
-            evalOrganicSplash(radial, ahead, fall, coarse, fine, wispCol, wispOp)
-            If(wispOp.greaterThan(0.001), () => {
-              out.assign(vec4(wispCol, wispOp.mul(alpha)))
+            const wispRes = evalOrganicSplashFn(radial, ahead, fall, coarse, fine, q.x, uv().y, seed, ageFrac, splashLook, tint).toVar()
+            If(wispRes.w.greaterThan(0.001), () => {
+              out.assign(vec4(wispRes.xyz, wispRes.w.mul(alpha)))
             })
           })
         })
@@ -478,11 +479,9 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             const op = float(baseOp).toVar()
             const nearFactor = float(nearDrop).toVar()
             If(bigVis, () => {
-              const wispAlpha = float(0).toVar()
-              const wispLit = vec3(0).toVar()
-              evalOrganicSplash(radial, ahead, fall, coarse, fine, wispLit, wispAlpha)
-              col.assign(mix(baseCol, wispLit, big))
-              op.assign(mix(baseOp, wispAlpha, big))
+              const wispRes = evalOrganicSplashFn(radial, ahead, fall, coarse, fine, q.x, uv().y, seed, ageFrac, splashLook, tint).toVar()
+              col.assign(mix(baseCol, wispRes.xyz, big))
+              op.assign(mix(baseOp, wispRes.w, big))
               If(vDist.lessThan(7.5), () => {
                 nearFactor.assign(mix(nearDrop, hermite(vDist, 3.0, 1 / 4.5), big))
               })
