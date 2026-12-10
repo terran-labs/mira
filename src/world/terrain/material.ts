@@ -7,6 +7,7 @@
  *  - crisp sci-fi composite roads (zero painted stripes) and parallel wheel tracks (zero grid diamonds)
  *  - circular biome-matched textured staging surfaces around every materialization pad
  */
+import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
@@ -1099,7 +1100,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const r = float(0).toVar()
           If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
             const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
-            const rOff = d.sub(1.3).add(wobble).abs()
+            const rOff = d.sub(RUT_HALF_TRACK).add(wobble).abs()
             r.assign(invHermite(rOff, 0.12, 2).mul(fade))
           })
           const crown = invHermite(d, 0.2, 1 / 0.55)
@@ -1378,7 +1379,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             stoneShade.assign(stone.mul(cob.z.mul(3.7).fract().mul(0.5).add(0.5)))
           })
         })
-        const ruts = invHermite(d.sub(1.55).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45).mul(nearTex).mul(rutFade)
+        const ruts = invHermite(d.sub(RUT_HALF_TRACK).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45).mul(nearTex).mul(rutFade)
         out.assign(vec4(
           slab,
           stoneShade,
@@ -1427,7 +1428,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const verge = invHermite(d.add(m.mul(0.9)).add(f.mul(0.3)), edge + 0.1, 0.4).mul(float(1).sub(pat.z))
         out.assign(vec4(rough, snowOut, 0, verge))
       }).ElseIf(uLook.lessThan(2.5), () => {
-        const trough = invHermite(d.sub(1.65).abs(), 0.34, 1 / 0.32).mul(nearTex).mul(rutFade).toVar()
+        const trough = invHermite(d.sub(RUT_HALF_TRACK).abs(), 0.34, 1 / 0.32).mul(nearTex).mul(rutFade).toVar()
         const polished = hermite(pat.x, 0.7, 1 / 0.16)
         const panel = mix(float(0.62), float(0.3), polished).sub(damp.mul(0.12))
         const rough = mix(mix(mix(panel, float(0.72), trough), float(0.28), pat.w), float(0.9), pat.y)

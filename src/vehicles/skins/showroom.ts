@@ -27,7 +27,7 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
-  select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4,
+  renderGroup, select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
@@ -66,6 +66,27 @@ export const paintCoatTexture = defineParam({ id: 'paint.coatTexture', label: 'P
  * restore reflective glass; shading tier 0 uses a simple transparent tint.
  */
 export const paintCanopy = defineParam({ id: 'paint.forceFieldCanopy', label: 'Force field canopy', group: 'Vehicle paint', scope: 'client', default: true })
+
+/**
+ * Multi-layer metallic paint on the vehicles that ask for it (Omega, issue 532): a mirror-sharp
+ * clear coat over a broader metallic base, the colour deepening toward grazing angles (the flop
+ * of a real metallic), and at the top tier finer, stronger flakes under the coat. Procedural, in
+ * the same draw. In preview: on in beta, off in production until the owner signs it off.
+ */
+export const paintMetallic = defineParam({
+  id: 'paint.metallicClearcoat', label: 'Metallic clear coat paint (Omega)', group: 'Vehicle paint', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** The metallic base's own roughness and metalness, under the coat: a broad, soft sheen. */
+const METALLIC_BASE = { roughness: .42, metalness: .82 }
+/** The coat over it: near a mirror. */
+const METALLIC_COAT_ROUGHNESS = .025
+/** How far the colour deepens at grazing angles (0 none). */
+const METALLIC_FLOP = .5
+/** A paint source drawn as multi-layer metallic: tagged by its vehicle (applySharedPlainShowroom's `metallicPaint`) and switched on. */
+function isMetallicPaint(s: Standard, role: SurfaceRole): boolean {
+  return role === 'paint' && s.userData.metallicPaint === true && paintMetallic.value >= 1
+}
 export const paintGloss = defineParam({ id: 'paint.gloss', label: 'Sky reflection', group: 'Vehicle paint', scope: 'client', default: .42, min: 0, max: 1.5, step: .02 })
 const live = (param: { value: number; def: { id: string } }): N => {
   const node = uniform(param.value)
@@ -791,6 +812,8 @@ function canUseMergedPalette(sources: readonly Standard[], roles: readonly Surfa
   if (sources.length > MERGED_PALETTE_SLOTS) return false
   for (let i = 0; i < sources.length; i++) {
     const r = roles[i]
+    // Metallic paint masks its own layers per surface: the per-surface path, the same one draw.
+    if (isMetallicPaint(sources[i], r)) return false
     if (r === 'tyre' || r === 'track') return false
     if (r === 'paint' && sources[i].userData.accentMask === true && accent) return false
   }
@@ -1041,6 +1064,29 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     roughness = roughnessAdd ? baseRoughness.add(roughnessAdd) : baseRoughness
   }
   }
+  // Multi-layer metallic (paint.metallicClearcoat): from the clear coat tier up, the masked paint
+  // surfaces trade the etched lacquer's single response for a broad metallic base lobe under a
+  // mirror-sharp coat, and deepen toward grazing angles. Any player colour: the flop squares it,
+  // which darkens and saturates whatever hue it is.
+  const metalMask: N | null = tier >= 2 ? sources.reduce<N | null>((acc, src, i) => isMetallicPaint(src, roles[i]) ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null) : null
+  if (metalMask) {
+    const m = metalMask.toVar()
+    roughness = mix(roughness, METALLIC_BASE.roughness, m)
+    metalness = mix(metalness, METALLIC_BASE.metalness, m)
+    coat = mix(coat, 1, m)
+    coatRoughness = mix(coatRoughness, METALLIC_COAT_ROUGHNESS, m)
+    color = Fn(([base, k]: [N, N]) => {
+      const out = vec3(base).toVar()
+      If(k.greaterThan(0.001), () => {
+        const g = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0).toVar()
+        const flop = g.mul(g.sqrt()).mul(METALLIC_FLOP).mul(k)
+        // Face: a touch brighter head on; flop: the colour squared (deeper, more saturated).
+        const face = base.mul(float(1.06))
+        out.assign(mix(face, base.mul(base).mul(1.35).min(base), flop))
+      })
+      return out
+    })(color, m)
+  }
   if (heights.size) height = height.toVar()
   if (scales.size) lit = lit.toVar()
   // The relief's base normal. For an opaque part it is the geometry's normal times faceDirection,
@@ -1057,7 +1103,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Off (0) for a vehicle wearing these materials as tier 2: a remote vehicle, or any vehicle at
     // a tier 2 level once tier 3 has been asked for (programTier). Times 1 for tier 3 itself.
     const flakesOn: N = perObjectFloat(1, paint => paint.look?.flakes)
-    const flakeAmt = paintControls().flakes.mul(flake).mul(flakesOn)
+    // Metallic paint's flakes stand a little stronger, as the basecoat's aluminium does.
+    const flakeAmt = paintControls().flakes.mul(flake).mul(flakesOn).mul(metalMask ? float(1).add(metalMask.mul(.6)) : 1)
     normal = Fn(([base, amt]: [N, N]) => {
       const out = vec3(base).toVar()
       If(amt.greaterThan(0.001), () => {
@@ -1170,6 +1217,29 @@ const accentOf = (source: Standard, accent: T.Color | null): N => perObject(acce
 
 /** Strength of the canopy's own light, for our tone mapped frame. */
 const CANOPY_GAIN = 5
+
+/**
+ * From the driver's seat the canopy is clear (#213), so the cockpit can feel open air. A faint
+ * band of the field's light along its lower rim, where it meets the body, keeps the shield there
+ * without crossing the view (issue 526): this much of the outside's grazing rim light, 0 for none.
+ */
+export const canopyInsideRim = defineParam({
+  id: 'paint.canopyInsideRim', label: 'Cockpit canopy lower rim glow (from inside)', group: 'Vehicle paint', scope: 'client',
+  default: .35, min: 0, max: 1.5, step: .05,
+})
+/** Share of the canopy's height, from its lowest point, the inside rim glow fades over. */
+const INSIDE_RIM_BAND = .2
+const insideRimU = uniform(canopyInsideRim.def.default as number).setGroup(renderGroup).onRenderUpdate(() => canopyInsideRim.value)
+/** The canopy mesh's lowest point and 1 / its height, in its own frame, from its bounding box. */
+const canopyHeightRange = uniform(new T.Vector2(0, 1)).onObjectUpdate(({ object }) => {
+  const g = (object as T.Mesh | undefined)?.geometry
+  const v = canopyRangeScratch
+  if (!g) return v.set(0, 1)
+  if (!g.boundingBox) g.computeBoundingBox()
+  const b = g.boundingBox!
+  return v.set(b.min.y, 1 / Math.max(1e-3, b.max.y - b.min.y))
+})
+const canopyRangeScratch = new T.Vector2()
 /** How much of the scene behind it the brightest parts of the canopy hold back. */
 const CANOPY_COVER = .55
 
@@ -1199,6 +1269,15 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   const canopyTint: N = glowTint(accentOf(source, accent), .34).mul(CANOPY_GAIN)
   // faceDirection is 1 on the outside and -1 seen from within.
   const isOutside = faceDirection.greaterThan(0)
+  // From inside: only the lowest INSIDE_RIM_BAND of the canopy glows, brightest where it meets
+  // the body and where the view grazes it, so the band reads as the field's edge and nothing
+  // lies across the windscreen's middle (issue 526). No lattice, no sweep.
+  const insideRim = () => {
+    const up = positionLocal.y.sub(canopyHeightRange.x).mul(canopyHeightRange.y).toVar()
+    const band = invHermite(up, 0, 1 / INSIDE_RIM_BAND)
+    const graze = float(1).sub(clamp(abs(dot(normalView, positionViewDirection)), 0, 1))
+    return band.mul(graze.mul(.75).add(.25)).mul(insideRimU).mul(.6)
+  }
   let strength: N
   if (tier === 1) {
     strength = Fn(() => {
@@ -1208,7 +1287,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
         const rBase = float(1).sub(facing).toVar()
         const rim = rBase.mul(rBase).mul(rBase.sqrt())
         out.assign(rim.mul(1.1).add(.07))
-      })
+      }).Else(() => { out.assign(insideRim()) })
       return out
     })().toVar()
   } else {
@@ -1245,7 +1324,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
           })
         })
         out.assign(rim.mul(1.1).add(latticeBand).add(.06))
-      })
+      }).Else(() => { out.assign(insideRim()) })
       return out
     })().toVar()
   }
@@ -1409,12 +1488,12 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const lookKey = cell > 0 ? 'sc' : (role === 'tyre' || role === 'track' ? role : 'flat')
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
-        lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '',
+        lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
         role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
       ].join(':')
     }
     return [
-      role, m.userData.noScales === true ? 'nosc' : '', effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
+      role, m.userData.noScales === true ? 'nosc' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '', effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
       m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
     ].join(':')
   })
@@ -1845,8 +1924,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   }
   const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm() })
   const unsubscribe = params.onChange(id => {
-    if (id === paintCanopy.def.id) {
-      // The switch changes which material a canopy gets, so the built tiers are stale.
+    if (id === paintCanopy.def.id || id === paintMetallic.def.id) {
+      // The switch changes which material a canopy or metallic paint gets, so the built tiers are stale.
       use(0)
       lastBoundTier = -1
       endWarm('cancelled'); releaseKept(); warmedTier = -1; warmedLevel = -1

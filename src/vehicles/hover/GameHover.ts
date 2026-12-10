@@ -344,9 +344,9 @@ export class GameHover {
     this.subLevels?.forEach(h => h.fan?.reset())
   }
 
-  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
-    for (const h of this.levels) h.setColors(body, accent)
-    this.subLevels?.forEach(h => h.setColors(body, accent))
+  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
+    for (const h of this.levels) h.setColors(body, accent, trim)
+    this.subLevels?.forEach(h => h.setColors(body, accent, trim))
     this.plume.setColor(accent)
   }
 

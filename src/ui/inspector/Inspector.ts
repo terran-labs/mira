@@ -1,3 +1,4 @@
+import { DEFAULT_TRIM } from '../../../shared/protocol'
 import { formatInt } from '../formatNumber'
 import { CREATOR_KEY_EVENT } from '../../core/creatorKey'
 import { VEHICLE_ACCESS_EVENT } from '../../vehicles/available'
@@ -114,9 +115,9 @@ export interface InspectorOptions {
   /** A freshly generated name, for the dice beside the name. */
   rollName?(): string
   /** The player's vehicle colours as #rrggbb, as showing now (they ease when changed). */
-  colors?(): { body: string; accent: string }
+  colors?(): { body: string; accent: string; trim?: string }
   /** Called on every movement in the colour picker, so the vehicle can repaint as it is dragged. */
-  onColor?(key: 'body' | 'accent', value: string): void
+  onColor?(key: 'body' | 'accent' | 'trim', value: string): void
   /** Pick a new pleasing pair of colours, for the Randomize button. */
   onRandomizeColors?(): void
   /** Open the per-user Saved Color Palette modal. */
@@ -497,6 +498,7 @@ export class Inspector {
   private lastClockHour = NaN
   private lastColorBody = ''
   private lastColorAccent = ''
+  private lastColorTrim?: string
   private lastVehicleCurrent = ''
   private lastVehiclePending: string | null | undefined = undefined
   private lastVehicleNote: string | undefined = undefined
@@ -540,11 +542,12 @@ export class Inspector {
     }
     const colors = this.options.colors?.()
     // Written on a change only: this runs every frame while the panels are open.
-    if (colors && (colors.body !== this.lastColorBody || colors.accent !== this.lastColorAccent)) {
+    if (colors && (colors.body !== this.lastColorBody || colors.accent !== this.lastColorAccent || colors.trim !== this.lastColorTrim)) {
       this.lastColorBody = colors.body
       this.lastColorAccent = colors.accent
+      this.lastColorTrim = colors.trim
       for (const dots of this.live.colourDots) for (const dot of dots.children as HTMLCollectionOf<HTMLElement>) { const colour = colors[dot.dataset.colour as 'body' | 'accent']; if (dot.dataset.shown !== colour) { dot.dataset.shown = colour; dot.style.backgroundColor = colour } }
-      for (const input of this.tintInputs) { const value = colors[input.dataset.tint as 'body' | 'accent']; if (input.value !== value && document.activeElement !== input) input.value = value }
+      for (const input of this.tintInputs) { const key = input.dataset.tint as 'body' | 'accent' | 'trim'; const value = colors[key] ?? DEFAULT_TRIM; if (input.value !== value && document.activeElement !== input) input.value = value }
     }
   }
   private build(): void {

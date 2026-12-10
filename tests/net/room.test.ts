@@ -5,7 +5,7 @@ import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdenti
 import { planetById } from '../../src/world/planetRecipes'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params } from '../../shared/params'
-import { BOT_ID_BASE, DEFAULT_COLORS, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
+import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
 import { emptyInputLike } from './helpers'
 
@@ -388,6 +388,26 @@ describe('Room identity', () => {
     // An unknown kind is rejected; jet, hovercraft and tank are real kinds now.
     send(b.peer, { type: 'profile', kind: 'submarine' })
     expect(a.peer.all('profile').length).toBe(1)
+  })
+
+  it('carries the trim colour beside the pair, absent for gloss black and for older clients (issue 529)', () => {
+    // Bugs this catches: a chosen trim lost on the way to other players; an older client that never
+    // sends one, or junk, planting a trim; a third entry breaking the colour pair older rooms check.
+    const a = join('A', {}, { kind: 'buggy', colors: ['#112233', '#445566'], trim: '#AA00CC' })
+    const b = join('B', {}, { kind: 'buggy', colors: ['#112233', '#445566'] })
+    const c = join('C', {}, { kind: 'buggy', colors: ['#112233', '#445566'], trim: 'purple' })
+    const players = c.peer.last('welcome')!.players
+    expect(players[0]).toMatchObject({ colors: ['#112233', '#445566'], trim: '#aa00cc' })
+    expect(players[0].colors).toHaveLength(2)
+    expect(players[1].trim).toBeUndefined()
+    expect(players[2].trim).toBeUndefined()
+    // A profile sets it; one without `trim` (an older client) keeps it; the default clears it.
+    send(b.peer, { type: 'profile', colors: ['#112233', '#445566'], trim: '#00ff88' })
+    expect(a.peer.last('profile')!.player).toMatchObject({ id: b.id, trim: '#00ff88' })
+    send(b.peer, { type: 'profile', kind: 'jet' })
+    expect(a.peer.last('profile')!.player).toMatchObject({ id: b.id, kind: 'jet', trim: '#00ff88' })
+    send(b.peer, { type: 'profile', trim: DEFAULT_TRIM })
+    expect(a.peer.last('profile')!.player.trim).toBeUndefined()
   })
 
   it('keeps and relays a vehicle configuration, and treats anything but a small whole number as the standard build', () => {

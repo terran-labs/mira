@@ -49,6 +49,7 @@ import {
   STATE_BYTES,
   type WireState,
   cleanColor,
+  cleanTrim,
   cleanKind,
   cleanVehicleConfig,
   cleanBotKind,
@@ -620,7 +621,7 @@ export class Room {
         this.onDetonate(player, msg.shooter, msg.shot, msg.at, msg.cause, msg.victim)
         break
       case 'profile':
-        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play, msg.vcfg)
+        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play, msg.vcfg, msg.trim)
         if (typeof msg.shareLocation === 'boolean') this.onShareLocation(peer, player, msg.shareLocation)
         break
       case 'mute':
@@ -1055,6 +1056,7 @@ export class Room {
           ...withoutVcfg(entry.info), role: cleanRole(entry.info.role), score: this.scores[entry.info.id] ?? 0,
           ...vcfgOf(entry.info.vcfg),
           kind: cleanKind(entry.info.kind) ?? 'buggy', colors: cleanColors(entry.info.colors) ?? [...DEFAULT_COLORS],
+          trim: cleanTrim(entry.info.trim),
         })
         player.token = entry.token
         player.joinedAt = 0
@@ -1114,6 +1116,7 @@ export class Room {
       ...withoutVcfg(info), role: cleanRole(info.role), score: this.scores[info.id] ?? info.score ?? 0,
       ...vcfgOf(info.vcfg),
       kind: cleanKind(info.kind) ?? 'buggy', colors: cleanColors(info.colors) ?? [...DEFAULT_COLORS],
+      trim: cleanTrim(info.trim),
     }
     const player = this.newPlayer(full)
     // Not a new arrival: waking from hibernation must not make a parked room look active.
@@ -1259,6 +1262,8 @@ export class Room {
       kind: cleanKind(msg.kind) ?? 'buggy',
       ...vcfgOf(msg.vcfg),
       colors: cleanColors(msg.colors) ?? [...DEFAULT_COLORS],
+      // The trim colour only when chosen (issue 529): absent is gloss black, for every client.
+      ...(cleanTrim(msg.trim) ? { trim: cleanTrim(msg.trim) } : {}),
       // Only a deliberate no is carried: absent means the bots may play.
       ...(msg.play === false ? { play: false } : {}),
       ...deviceOf(msg),
@@ -1557,7 +1562,7 @@ export class Room {
     return bot
   }
 
-  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown): void {
+  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown): void {
     const k = kind === undefined ? player.info.kind : cleanKind(kind)
     // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
     const config = vcfg === undefined ? (k === player.info.kind ? player.info.vcfg ?? 0 : 0) : cleanVehicleConfig(vcfg)
@@ -1565,7 +1570,9 @@ export class Room {
     if (!k || !c) return
     const n = name === undefined ? player.info.name : this.rename(player, name)
     const mayPlay = play === undefined ? player.info.play !== false : play !== false
-    if (k === player.info.kind && config === (player.info.vcfg ?? 0) && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && n === player.info.name && mayPlay === (player.info.play !== false)) return
+    // A profile without `trim` (an older client) keeps the trim it has; one with it sets it, the default clearing it.
+    const t = trim === undefined ? player.info.trim : cleanTrim(trim)
+    if (k === player.info.kind && config === (player.info.vcfg ?? 0) && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && t === player.info.trim && n === player.info.name && mayPlay === (player.info.play !== false)) return
     if (k !== player.info.kind && player.session) {
       sessionKind(player.session, this.now(), k)
       player.sessionVersion = (player.sessionVersion ?? 0) + 1
@@ -1574,6 +1581,8 @@ export class Room {
     if (config) player.info.vcfg = config
     else delete player.info.vcfg
     player.info.colors = c
+    if (t) player.info.trim = t
+    else delete player.info.trim
     player.info.name = n
     if (mayPlay) delete player.info.play
     else player.info.play = false

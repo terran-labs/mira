@@ -851,7 +851,7 @@ export class Jet extends Vehicle {
   }
 
   protected override applyColors():void {
-    this.model?.setColors(this.colors.body, this.colors.accent)
+    this.model?.setColors(this.colors.body, this.colors.accent, this.colors.trim)
   }
   override teleport(position:THREE.Vector3,heading=0):void {super.teleport(position,heading);this.smoothed.set(0,0,0,0)}
   /** A fresh jet: gear as built and any altitude-hold release from an earlier arrival forgotten. */

@@ -312,7 +312,7 @@ export class MiraBuggySkin implements BuggySkin {
       else if (key === 'accent') { this.accentMaterials.push(m); setRole(m, 'accent') }
       else if (key === 'chrome') setRole(m, 'chrome')
       // Scoop interiors, socket wells: dark structural metal.
-      else if (key === 'frame') setRole(m, 'frame')
+      else if (key === 'frame') { setRole(m, 'frame'); this.trimMaterials.push(m) }
       // Emission from terra.buggy.prefab; values above 1 are deliberate (no bloom here, so they
       // survive tone mapping as a hot core). addNightReadability later scales emission by
       // hotExposureNode, as the effects lamps use hotExposureDim, so they do not bleach under the
@@ -322,7 +322,7 @@ export class MiraBuggySkin implements BuggySkin {
       else if (key === 'taillight') { setRole(m, 'lamp'); m.color.set(0x400000); m.emissive.setRGB(TAIL_LAMP, 0, 0); m.metalness = 0; this.tailLamps = m.emissive }
       // The cockpit tub (buggygen/parts/interior.ts): matte, so it takes no highlight and stays
       // quiet from the seat (the owner, 4 December 2026, #213). Trim keeps its own numbers.
-      else { setRole(m, 'trim'); m.roughness = 1; m.metalness = 0 }
+      else { setRole(m, 'trim'); m.roughness = 1; m.metalness = 0; if (key === 'trim') this.trimMaterials.push(m) }
       surfaces.set(key, m)
       return m
     }
@@ -560,7 +560,7 @@ export class MiraBuggySkin implements BuggySkin {
       this.wingTips.push(new WingTipAnchors(o))
     }
     this.object.add(wingGroup)
-    this.setColors(this.bodyColor, this.accentColor)
+    this.setColors(this.bodyColor, this.accentColor, this.hasTrim ? this.trimColor : undefined)
     this.setWings(this.wingInput[0], this.wingInput[1], this.wingInput[2])
     const shadows:THREE.Mesh[]=[];this.object.traverse(o=>{if(o instanceof THREE.Mesh&&o.castShadow)shadows.push(o)})
     let lastDetail: 0 | 1 | 2 = 0
@@ -1007,11 +1007,21 @@ export class MiraBuggySkin implements BuggySkin {
       mesh.geometry.computeBoundingSphere()
     }
   }
-  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
+  /**
+   * `trim` (issue 529): the third colour, inside the air scoops (frame) and on the cockpit tub, the
+   * buggy's own cockpit shell (trim). Kept for surfaces built after it is given.
+   */
+  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     this.bodyColor.set(body); this.accentColor.set(accent)
+    if (trim !== undefined) { this.trimColor.set(trim); this.hasTrim = true }
     this.bodyMaterials.forEach(m => m.color.copy(this.bodyColor))
     this.accentMaterials.forEach(m => m.color.copy(this.accentColor))
+    if (this.hasTrim) this.trimMaterials.forEach(m => m.color.copy(this.trimColor))
   }
+  /** The scoop interiors and the cockpit tub, which the trim colour repaints. */
+  private readonly trimMaterials: THREE.MeshStandardMaterial[] = []
+  private readonly trimColor = new THREE.Color()
+  private hasTrim = false
   dispose(): void {
     if (this.disposed) return
     this.disposed = true

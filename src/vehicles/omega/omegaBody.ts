@@ -24,6 +24,7 @@ import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import { STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlbNodes, omegaGlbRoofPose, type OmegaGlbMaterial } from './omegaGlb'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
+import { trimTint } from '../skins/trimTint'
 
 /** Neptune Blue, the Omega's own paint until a player chooses theirs; and the trim. */
 export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff2a1a } as const
@@ -362,6 +363,7 @@ export class OmegaBody {
         head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, wheel,
         trimlight, bronze, screen, mirror,
       }
+      this.applyTrim()
     }
     return (this.palette as Record<string, T.MeshStandardMaterial | undefined>)[name]
   }
@@ -471,10 +473,34 @@ export class OmegaBody {
     glb.drop.position.y = 0 - pose.drop
   }
 
-  /** The player's paint on the body, and their accent on the recovery hooks (on the sculpted meshes, the cladding). */
-  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
+  /**
+   * The player's paint on the body, their accent on the recovery hooks (on the sculpted meshes, the
+   * cladding), and their trim (issue 529) on everything drawn gloss black: the greenhouse and the
+   * top of the doors, the trim, and the spare's black outer rim. Inside, the trim's hue tints the
+   * cabin, seats and the lighter trim, much more faintly (trimTint.ts).
+   */
+  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
     this.paint.color.set(body)
     this.hook.color.set(accent)
+    if (trim !== undefined) { this.trimColour.set(trim); this.applyTrim() }
+  }
+
+  /** The trim colour last given (gloss black until then), and the interior's own colours it tints. */
+  private readonly trimColour = new T.Color(OMEGA_COLOURS.trim)
+  private readonly interiorBase = new Map<T.MeshStandardMaterial, T.Color>()
+  private applyTrim(): void {
+    const c = this.trimColour
+    this.trim.color.copy(c)
+    if (!this.palette) return
+    const p = this.palette as Record<string, T.MeshStandardMaterial | undefined>
+    p.gloss?.color.copy(c)
+    for (const key of ['cabin', 'seat', 'trimlight']) {
+      const m = p[key]
+      if (!m) continue
+      let base = this.interiorBase.get(m)
+      if (!base) { base = m.color.clone(); this.interiorBase.set(m, base) }
+      trimTint(m.color, base, c)
+    }
   }
 
   /**

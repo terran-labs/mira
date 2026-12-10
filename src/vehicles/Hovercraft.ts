@@ -930,7 +930,7 @@ export class Hovercraft extends Vehicle {
 
   protected override applyColors():void {
     // The base constructor tints before the body exists.
-    this.study?.setColors(this.colors.body,this.colors.accent)
+    this.study?.setColors(this.colors.body,this.colors.accent,this.colors.trim)
   }
   private startJumpFeedback(): void {
     if (this.zorb.followsRemotePose) {
