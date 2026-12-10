@@ -68,9 +68,16 @@ interface ParticleBatchState {
   readonly clock: { value: number }
   readonly opacity: { value: number }
   readonly spriteParam: number
+  /** Vertex-stage motion constants: (lift, drag, drag > 0 ? 1/drag : 0, wander). */
+  readonly motionA: T.Vector4
+  /** Vertex-stage shape constants: (streak, aspect). */
+  readonly motionB: T.Vector2
 }
 
-const DEFAULT_PARTICLE_BATCH_STATE: ParticleBatchState = { clock: { value: 0 }, opacity: { value: 1 }, spriteParam: 0 }
+const DEFAULT_PARTICLE_BATCH_STATE: ParticleBatchState = {
+  clock: { value: 0 }, opacity: { value: 1 }, spriteParam: 0,
+  motionA: new T.Vector4(0, 0, 0, 0), motionB: new T.Vector2(0, 1),
+}
 const spriteIds = new WeakMap<Sprite, number>()
 let nextSpriteId = 1
 function spriteId(sprite: Sprite): string {
@@ -93,15 +100,15 @@ function buildPooledParticleMaterial(
   additive: boolean,
   fog: boolean,
   count: number,
-  lift: number,
-  drag: number,
-  wander: number,
-  streak: number,
-  aspect: number,
+  hasStreak: boolean,
   fire: boolean,
 ): T.SpriteNodeMaterial {
   const clockNode = uniform(0).onObjectUpdate(({ object }) => readBatchState(object).clock.value)
   const opacityNode = uniform(1).onObjectUpdate(({ object }) => readBatchState(object).opacity.value)
+  const motionA = uniform(new T.Vector4(0, 0, 0, 0)).onObjectUpdate(({ object }) => readBatchState(object).motionA)
+  const motionB = uniform(new T.Vector2(0, 1)).onObjectUpdate(({ object }) => readBatchState(object).motionB)
+  const liftU = motionA.x, dragU = motionA.y, invDragU = motionA.z, wanderU = motionA.w
+  const streakU = motionB.x, aspectU = motionB.y
   const meta = (sprite as Sprite & { pooledSprite?: PooledSpriteMeta }).pooledSprite
   const activeSprite = meta
     ? meta.makeBase(uniform(0).onObjectUpdate(({ object }) => readBatchState(object).spriteParam))
@@ -115,35 +122,32 @@ function buildPooledParticleMaterial(
   const size = cfg.z.add(cfg.w.mul(t)).max(0).mul(aliveBool.select(1, 0)).toVar()
   // Motion is solved in closed form from the birth record, so nothing uploads after emission:
   // drag integrates to (1 - e^-kt) / k, lift is a constant acceleration, wander two slow sines.
-  const slowed = drag > 0
-    ? Fn(() => {
-      const r = float(1).toVar()
-      If(aliveBool, () => { r.assign(t.mul(-drag).exp()) })
-      return r
-    })().toVar()
-    : float(1)
+  const slowed = Fn(() => {
+    const r = float(1).toVar()
+    If(aliveBool.and(dragU.greaterThan(0)), () => { r.assign(t.mul(dragU.negate()).exp()) })
+    return r
+  })().toVar()
   const seedVert = Fn(() => {
     const s = vec2(0, 0).toVar()
     If(aliveBool, () => { s.assign(particleSeed(cfg.x, float(instanceIndex))) })
     return s
   })().toVar()
-  let positionNode: T.Node<'vec3'> = attribute('fxOrigin', 'vec3').add(birthVelocity.mul(drag > 0 ? float(1).sub(slowed).mul(1 / drag) : t))
-  if (lift) positionNode = positionNode.add(vec3(0, t.mul(t).mul(lift * .5), 0))
-  if (wander) {
-    const drift = Fn(() => {
-      const v = vec3(0, 0, 0).toVar()
-      If(aliveBool, () => {
-        v.assign(vec3(sin(t.mul(2.3).add(seedVert.x.mul(40))), 0, sin(t.mul(1.7).add(seedVert.y.mul(40)))).mul(t.mul(wander)))
-      })
-      return v
-    })()
-    positionNode = positionNode.add(drift)
-  }
-  positionNode = positionNode.toVar()
+  const travel = dragU.greaterThan(0).select(float(1).sub(slowed).mul(invDragU), t)
+  const positionNode: T.Node<'vec3'> = Fn(() => {
+    const pos = attribute('fxOrigin', 'vec3').add(birthVelocity.mul(travel)).toVar()
+    If(liftU.notEqual(0), () => {
+      pos.y.addAssign(t.mul(t).mul(liftU.mul(.5)))
+    })
+    If(aliveBool.and(wanderU.notEqual(0)), () => {
+      const drift = vec3(sin(t.mul(2.3).add(seedVert.x.mul(40))), 0, sin(t.mul(1.7).add(seedVert.y.mul(40)))).mul(t.mul(wanderU))
+      pos.addAssign(drift)
+    })
+    return pos
+  })().toVar()
   // On screen flight direction and speed, for sparks drawn as streaks along their path.
-  const flight = streak ? Fn(() => {
+  const flight = hasStreak ? Fn(() => {
     const v = vec2(0, 0).toVar()
-    If(aliveBool, () => { v.assign(cameraViewMatrix.mul(vec4(birthVelocity.mul(slowed).add(vec3(0, t.mul(lift), 0)), 0)).xy) })
+    If(aliveBool, () => { v.assign(cameraViewMatrix.mul(vec4(birthVelocity.mul(slowed).add(vec3(0, t.mul(liftU), 0)), 0)).xy) })
     return v
   })().toVar() : null
   const m = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: additive ? T.AdditiveBlending : T.NormalBlending })
@@ -194,7 +198,7 @@ function buildPooledParticleMaterial(
     If(drawn, () => { len.assign(flight.length()) })
     return len
   })() : null
-  m.scaleNode = vertexStageOnly(flightLen ? vec2(visibleSize, visibleSize.mul(float(aspect).add(flightLen.mul(streak)))) : vec2(visibleSize, visibleSize.mul(aspect)), vec2(0))
+  m.scaleNode = vertexStageOnly(flightLen ? vec2(visibleSize, visibleSize.mul(aspectU.add(flightLen.mul(streakU)))) : vec2(visibleSize, visibleSize.mul(aspectU)), vec2(0))
   // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
   if (flight) m.rotationNode = vertexStageOnly(Fn(() => {
     const rot = float(0).toVar()
@@ -284,12 +288,17 @@ export class ParticleBatch {
     const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false,fog=true}=motion
     this.lift=lift;this.drag=drag
     const meta = (sprite as Sprite & { pooledSprite?: PooledSpriteMeta }).pooledSprite
-    this.batchState = { clock: this.clock, opacity: this.opacity, spriteParam: meta?.param ?? 0 }
+    this.batchState = {
+      clock: this.clock, opacity: this.opacity, spriteParam: meta?.param ?? 0,
+      motionA: new T.Vector4(lift, drag, drag > 0 ? 1 / drag : 0, wander),
+      motionB: new T.Vector2(streak, aspect),
+    }
     const effectiveFog = fire ? false : fog
-    const baseKey = `${spriteId(sprite)}|${additive ? 1 : 0}|${effectiveFog ? 1 : 0}|${lift}|${drag}|${wander}|${streak}|${aspect}|${fire ? 1 : 0}`
+    const hasStreak = streak > 0
+    const baseKey = `${spriteId(sprite)}|${additive ? 1 : 0}|${effectiveFog ? 1 : 0}|${hasStreak ? 1 : 0}|${fire ? 1 : 0}`
     // One pooled material per (batch shape, noise octave count), so identical batches (e.g.
-    // EffectWorld.dust + ImpactFx.debris, green + red plasma) build one shader and pipeline while
-    // each octave level keeps its own compiled pipeline across Minimal/quality transitions.
+    // EffectWorld.dust + ImpactFx.debris, green + red plasma, embers + crustSparks) build one
+    // shader and pipeline while each octave level keeps its own compiled pipeline across transitions.
     const looks = new Map<number, T.SpriteNodeMaterial>()
     const lookKeys = new Map<number, string>()
     const makeLook = (count: number): T.SpriteNodeMaterial => {
@@ -298,7 +307,7 @@ export class ParticleBatch {
       const key = `${baseKey}|${count}`
       let entry = sharedParticleMaterials.get(key)
       if (!entry) {
-        entry = { material: buildPooledParticleMaterial(sprite, additive, effectiveFog, count, lift, drag, wander, streak, aspect, fire), refs: 0 }
+        entry = { material: buildPooledParticleMaterial(sprite, additive, effectiveFog, count, hasStreak, fire), refs: 0 }
         sharedParticleMaterials.set(key, entry)
       }
       entry.refs++
