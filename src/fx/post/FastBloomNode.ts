@@ -39,7 +39,52 @@ import {
   vec2,
   vec3,
   vec4,
+  wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
+
+const bloomBrightF16 = wgslFn(`
+fn bloomBrightF16(cIn: vec3<f32>, threshIn: f32, threshHighIn: f32, invSmoothIn: f32) -> vec4<f32> {
+  let c = vec3<f16>(min(max(cIn, vec3<f32>(0.0)), vec3<f32>(65000.0)));
+  let v = f32(dot(c, vec3<f16>(0.2126h, 0.7152h, 0.0722h)));
+  if (v <= threshIn) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+  if (v >= threshHighIn) { return vec4<f32>(vec3<f32>(c), 1.0); }
+  let t = f16((v - threshIn) * invSmoothIn);
+  return vec4<f32>(vec3<f32>(c * (t * t * (3.0h - t * 2.0h))), 1.0);
+}
+`)
+
+// Multiply each tap by its small weight before summing so even 65000-nit HDR pixels never overflow f16.
+const bloomDownF16 = wgslFn(`
+fn bloomDownF16(cIn: vec3<f32>, d0In: vec3<f32>, d1In: vec3<f32>, d2In: vec3<f32>, d3In: vec3<f32>) -> vec4<f32> {
+  let sum = vec3<f16>(cIn) * 0.5h + vec3<f16>(d0In) * 0.125h + vec3<f16>(d1In) * 0.125h + vec3<f16>(d2In) * 0.125h + vec3<f16>(d3In) * 0.125h;
+  return vec4<f32>(vec3<f32>(sum), 1.0);
+}
+`)
+
+const bloomUpF16 = wgslFn(`
+fn bloomUpF16(
+  baseIn: vec3<f32>, s0In: vec3<f32>, s1In: vec3<f32>, s2In: vec3<f32>, s3In: vec3<f32>, wIn: vec2<f32>
+) -> vec4<f32> {
+  let wx = f16(wIn.x);
+  let wy = f16(wIn.y);
+  let sum = vec3<f16>(baseIn) * wx + vec3<f16>(s0In) * wy + vec3<f16>(s1In) * wy + vec3<f16>(s2In) * wy + vec3<f16>(s3In) * wy;
+  return vec4<f32>(vec3<f32>(sum), 1.0);
+}
+`)
+
+const bloomUpFinalF16 = wgslFn(`
+fn bloomUpFinalF16(
+  b0In: vec3<f32>, b1In: vec3<f32>, b2In: vec3<f32>, b3In: vec3<f32>,
+  s0In: vec3<f32>, s1In: vec3<f32>, s2In: vec3<f32>, s3In: vec3<f32>, wIn: vec2<f32>
+) -> vec4<f32> {
+  let wx = f16(wIn.x);
+  let wy = f16(wIn.y);
+  let baseSum = vec3<f16>(b0In) * wx + vec3<f16>(b1In) * wx + vec3<f16>(b2In) * wx + vec3<f16>(b3In) * wx;
+  let lowSum = vec3<f16>(s0In) * wy + vec3<f16>(s1In) * wy + vec3<f16>(s2In) * wy + vec3<f16>(s3In) * wy;
+  return vec4<f32>(vec3<f32>(baseSum + lowSum), 1.0);
+}
+`)
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -271,7 +316,11 @@ export class FastBloomNode extends Node {
     // Pass 1: Luminance high-pass matching BloomNode's soft-knee threshold.
     // Clamp negative HDR noise once here so all 6 downstream convex Dual-Kawase passes stay non-negative without per-pass max().
     // Skip Hermite and vec3 scaling on dark pixels (v <= threshold) and bright pixels (v >= threshold + smoothWidth).
-    const brightFn = Fn(() => {
+    const brightFn = Fn((_: unknown[], b: N) => {
+      if (useShaderF16(b)) {
+        enableF16(b)
+        return bloomBrightF16({ cIn: this.inputNode.rgb, threshIn: this.threshold, threshHighIn: this._threshHigh, invSmoothIn: this._invSmooth })
+      }
       const out = vec3(0).toVar()
       const c = max(this.inputNode.rgb, vec3(0)).toVar()
       const v = luminance(c).toVar()
@@ -305,13 +354,17 @@ export class FastBloomNode extends Node {
       const pHi: N = p0.add(inv)
       const vUv: N = p0.toVarying('vBloomDC')
       const vBounds: N = vec4(pLo.x, pLo.y, pHi.x, pHi.y).toVarying('vBloomDB')
-      const downFn = Fn(() => {
-        const c = src.sample(vUv).level(float(0)).rgb.mul(0.5)
+      const downFn = Fn((_: unknown[], b: N) => {
+        const c = src.sample(vUv).level(float(0)).rgb
         const d0 = src.sample(vBounds.xy).level(float(0)).rgb
         const d1 = src.sample(vec2(vBounds.z, vBounds.y)).level(float(0)).rgb
         const d2 = src.sample(vec2(vBounds.x, vBounds.w)).level(float(0)).rgb
         const d3 = src.sample(vBounds.zw).level(float(0)).rgb
-        return vec4(c.add(d0.add(d1).add(d2).add(d3).mul(0.125)), 1)
+        if (useShaderF16(b)) {
+          enableF16(b)
+          return bloomDownF16({ cIn: c, d0In: d0, d1In: d1, d2In: d2, d3In: d3 })
+        }
+        return vec4(c.mul(0.5).add(d0.add(d1).add(d2).add(d3).mul(0.125)), 1)
       })
       const mat = new NodeMaterial()
       if (sharedContext) mat.contextNode = sharedContext
@@ -341,21 +394,30 @@ export class FastBloomNode extends Node {
       const vBase: N = isFinal
         ? vec4(bLo.x, bLo.y, bHi.x, bHi.y).toVarying('vBloomUB0')
         : p0.toVarying('vBloomUB')
-      const upFn = Fn(() => {
+      const upFn = Fn((_: unknown[], b: N) => {
         const s0 = lowerTex.sample(vLower.xy).level(float(0)).rgb
         const s1 = lowerTex.sample(vec2(vLower.z, vLower.y)).level(float(0)).rgb
         const s2 = lowerTex.sample(vec2(vLower.x, vLower.w)).level(float(0)).rgb
         const s3 = lowerTex.sample(vLower.zw).level(float(0)).rgb
-        const lowerSum = s0.add(s1).add(s2).add(s3)
         if (isFinal) {
           const b0 = baseTex.sample(vBase.xy).level(float(0)).rgb
           const b1 = baseTex.sample(vec2(vBase.z, vBase.y)).level(float(0)).rgb
           const b2 = baseTex.sample(vec2(vBase.x, vBase.w)).level(float(0)).rgb
           const b3 = baseTex.sample(vBase.zw).level(float(0)).rgb
+          if (useShaderF16(b)) {
+            enableF16(b)
+            return bloomUpFinalF16({ b0In: b0, b1In: b1, b2In: b2, b3In: b3, s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: finalWeights })
+          }
+          const lowerSum = s0.add(s1).add(s2).add(s3)
           const baseSum = b0.add(b1).add(b2).add(b3)
           return vec4(baseSum.mul(finalWeights.x).add(lowerSum.mul(finalWeights.y)), 1)
         }
         const baseSample = baseTex.sample(vBase).level(float(0)).rgb
+        if (useShaderF16(b)) {
+          enableF16(b)
+          return bloomUpF16({ baseIn: baseSample, s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: upWeights })
+        }
+        const lowerSum = s0.add(s1).add(s2).add(s3)
         return vec4(baseSample.mul(upWeights.x).add(lowerSum.mul(upWeights.y)), 1)
       })
       const mat = new NodeMaterial()
