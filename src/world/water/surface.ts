@@ -696,6 +696,60 @@ fn waterCrestLightF16(
 }
 `)
 
+const FOAM_LIN = new THREE.Color(FOAM)
+const waterBodyLiftedF16 = wgslFn(`
+fn waterBodyLiftedF16(
+  path : f32, isRiver : f32, settle : f32, opticalOn : f32,
+  shallowCol : vec3<f32>, deepCol : vec3<f32>, bodyRates : vec3<f32>,
+  crestN : f32, visual : f32, scatter : f32, foam : f32
+) -> vec3<f32> {
+  let p = f16(min(path, 60.0));
+  let t1 = clamp((p - 1.5h) * ${(1 / 7.5).toFixed(6)}h, 0.0h, 1.0h);
+  let h1 = t1 * t1 * (3.0h - t1 * 2.0h);
+  let t2 = clamp((p - 9.0h) * ${(1 / 21).toFixed(6)}h, 0.0h, 1.0h);
+  let h2 = t2 * t2 * (3.0h - t2 * 2.0h);
+  let lagoon = h1 * ${LAGOON_BAND.toFixed(4)}h + h2 * ${(1 - LAGOON_BAND).toFixed(4)}h;
+  var grade = lagoon;
+  if (isRiver > 0.5) {
+    let tr = clamp((p - 0.3h) * ${(1 / 8.7).toFixed(6)}h, 0.0h, 1.0h);
+    let hr = tr * tr * (3.0h - tr * 2.0h);
+    grade = mix(hr, lagoon, f16(settle));
+  }
+  let sh = vec3<f16>(shallowCol);
+  let dp = vec3<f16>(deepCol);
+  var body = dp;
+  if (grade < 0.999h) {
+    if (opticalOn > 0.5) {
+      let rem = clamp(1.0h - grade, 0.0h, 1.0h);
+      let keep = vec3<f16>(pow(vec3<f32>(f32(rem)), bodyRates));
+      body = dp + (sh - dp) * keep;
+    } else {
+      body = mix(sh, dp, grade);
+    }
+  }
+  let tc = clamp((f16(crestN) - 0.2h) * 1.25h, 0.0h, 1.0h);
+  let hc = tc * tc * (3.0h - tc * 2.0h);
+  let lifted = mix(body, sh * 1.15h, hc * 0.25h * min(f16(visual), 1.5h)) * f16(scatter);
+  let foamCol = vec3<f16>(${FOAM_LIN.r.toFixed(5)}h, ${FOAM_LIN.g.toFixed(5)}h, ${FOAM_LIN.b.toFixed(5)}h);
+  return vec3<f32>(mix(lifted, foamCol, f16(foam) * 0.9h));
+}
+`)
+
+const waterRoughnessF16 = wgslFn(`
+fn waterRoughnessF16(
+  nx : vec3<f32>, ny : vec3<f32>, wLo : f32, farBreak : f32,
+  seaWindStrength : f32, patchiness : f32, foam : f32, rx : f32, lost : f32
+) -> f32 {
+  let nxh = vec3<f16>(nx);
+  let nyh = vec3<f16>(ny);
+  let kernel = min((dot(nxh, nxh) + dot(nyh, nyh)) * ${(SPECULAR_AA_VARIANCE * 2).toFixed(4)}h, ${SPECULAR_AA_MAX.toFixed(4)}h);
+  let slick = f16(wLo) * min(f16(farBreak), 1.0h) * f16(seaWindStrength) * f16(patchiness) * ${SLICK_ROUGHNESS.toFixed(4)}h;
+  let base = max(0.05h + f16(foam) * 0.6h + abs(f16(rx)) * 0.03h + slick, 0.02h);
+  let a0 = f32(base) * f32(base);
+  return min(sqrt(sqrt(a0 * a0 + lost + f32(kernel))), 1.0);
+}
+`)
+
 export function createWaterSurface(mode: WaterMode): WaterSurface {
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
@@ -1432,7 +1486,17 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // that leaves the water without meeting the bed is whole as before (it meets the bed at once
   // where the water is shallow, so this never redraws the shoreline).
   const surfaceOpacity = max(max(baseOpacity, behindIsAbove), foam.mul(0.9)).mul(riverFade)
-  const above = mix(lifted, color(FOAM), foam.mul(0.9))
+  const above = Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return waterBodyLiftedF16({
+        path, isRiver: waterModeU.y, settle, opticalOn,
+        shallowCol: shallowColour, deepCol: deepColour, bodyRates,
+        crestN, visual, scatter, foam,
+      })
+    }
+    return mix(lifted, color(FOAM), foam.mul(0.9))
+  })() as N
 
   // Inside Snell's window, blend overhead refracted light smoothly into underwater haze with distance;
   // outside Snell's window, keep pure total internal reflection (opacity 1) so no unrefracted
@@ -1622,13 +1686,20 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // each wave is resolved (the Foreman, on the low-sun frames: "a scanline pattern"). The normal's
   // screen-space variance widens the highlight by exactly what one pixel spans, capped.
   const nx = dFdx(upNormal).toVar(), ny = dFdy(upNormal).toVar()
-  material.roughnessNode = Fn(() => {
+  material.roughnessNode = Fn((_: unknown[], builder: N) => {
     const out = float(1).toVar()
     If(faceDirection.greaterThan(0), () => {
-      const kernel = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_VARIANCE * 2).min(SPECULAR_AA_MAX)
-      // The widest band also moves the roughness a little: wind slicks and ruffled water, by the wind and its patchiness.
-      const slick = wLo.mul(farBreak.min(1)).mul(seaWindStrength).mul(patchiness).mul(SLICK_ROUGHNESS)
-      out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)).add(slick).max(0.02), lost.add(kernel)))
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        out.assign(waterRoughnessF16({
+          nx, ny, wLo, farBreak, seaWindStrength, patchiness, foam, rx, lost,
+        }))
+      } else {
+        const kernel = nx.dot(nx).add(ny.dot(ny)).mul(SPECULAR_AA_VARIANCE * 2).min(SPECULAR_AA_MAX)
+        // The widest band also moves the roughness a little: wind slicks and ruffled water, by the wind and its patchiness.
+        const slick = wLo.mul(farBreak.min(1)).mul(seaWindStrength).mul(patchiness).mul(SLICK_ROUGHNESS)
+        out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)).add(slick).max(0.02), lost.add(kernel)))
+      }
     })
     return out
   })()
