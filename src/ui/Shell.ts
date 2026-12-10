@@ -462,6 +462,7 @@ export class Shell implements System {
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
     <div class="pause-actions" role="group" aria-label="Paused" hidden><button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog" aria-label="Leave world">${pauseIcon(LEAVE_WORLD_ICON)}<span class="pause-word"><span class="pause-long">Exit world</span><span class="pause-short">Exit</span></span></button><button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span class="pause-word">Welcome</span></button><button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-word pause-long">Daydream</span></button><button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span class="pause-word"><span class="pause-long">Screenshot <kbd class="keycap">S</kbd></span><span class="pause-short">Photo</span></span></button><button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span class="pause-word"><span class="pause-long">Ultrashot</span><span class="pause-short">Ultra</span></span></button><button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics (B copies to clipboard)">${pauseIcon(BUGSHOT_ICON)}<span class="pause-word pause-long">Bugshot</span></button><button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-word pause-long">Report a bug</span></button><span class="pause-shot-hint" role="status" aria-live="polite" hidden></span><span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span></div>
     <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-how">Click to resume</span><small hidden>The world carries on without you.</small></button>
+    <div class="resume-status" role="status"></div>
     <aside class="spawn-help" role="status" hidden><strong>Controls</strong><div></div><small></small></aside>
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
     // Rewrite only the two guide disclosures, never invite or networking links.
@@ -2311,12 +2312,16 @@ export class Shell implements System {
   private readonly pauseGestures!: PauseGestureTracker
   private readonly pauseOrbit!: PauseOrbitController
   private userPaused = false
+  private pauseFade?: Animation
   /** True while Welcome, opened in play, is what paused the player (openAbout). */
   private aboutPaused = false
   setPauseControl(control: PauseControl): void {
     this.pauseUnsubscribe?.(); this.pauseControl = control
     this.pauseUnsubscribe = control.subscribe((paused, reason) => this.applyPause(paused, reason))
     if (control.paused) this.applyPause(true, control.reason)
+  }
+  setVisualResuming(active: boolean): void {
+    this.element.querySelector<HTMLElement>('.resume-status')!.textContent = active && this.playing ? 'Resuming' : ''
   }
   /** True when active gameplay can be frozen via 4+ finger tap or quick middle-click (#481). */
   private canPauseByGesture(): boolean {
@@ -2370,7 +2375,22 @@ export class Shell implements System {
     this.syncSessionRoster(true)
     if (!changed) return
     const veil = this.element.querySelector<HTMLButtonElement>('.pause-veil')!
-    veil.hidden = !user; this.element.classList.toggle('is-paused', user)
+    this.pauseFade?.cancel()
+    this.pauseFade = undefined
+    const opacity = !paused && !this.element.matches('.is-whisper, .is-exit-asking') && !matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? Number(getComputedStyle(veil).opacity) : 0
+    veil.classList.toggle('is-fading', opacity > 0)
+    veil.inert = !user
+    veil.hidden = !user && opacity === 0
+    if (opacity > 0) {
+      const fade = this.pauseFade = veil.animate([{ opacity }, { opacity: 0 }], { duration: 140, easing: 'ease-out' })
+      fade.onfinish = () => {
+        if (this.pauseFade !== fade) return
+        veil.hidden = true
+        this.pauseFade = undefined
+      }
+    }
+    this.element.classList.toggle('is-paused', user)
     if (user) this.element.classList.remove('is-daydream')
     // The sidebar's Pause shows play while paused, and resumes.
     const pause = this.element.querySelector<HTMLButtonElement>('.rail-pause')
@@ -4733,6 +4753,7 @@ export class Shell implements System {
   dispose(): void {
     this.padUnsub?.(); this.padUnsub = undefined
     this.sessionChatUnsubscribe?.()
+    this.pauseFade?.cancel()
     this.skyTooltip?.dispose()
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
