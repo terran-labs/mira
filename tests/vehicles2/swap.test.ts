@@ -209,7 +209,7 @@ describe('swapping the player vehicle in place',()=>{
   materialize.dispose();swapper.dispose();w.physics.free()
  })
  it.each([
-  { label: 'a slow creep', linear: {x:.001,y:0,z:0}, angular: {x:0,y:0,z:0}, support: true },
+  { label: 'a slow creep', linear: {x:.00001,y:0,z:0}, angular: {x:0,y:0,z:0}, support: true },
   { label: 'a pure spin', linear: {x:0,y:0,z:0}, angular: {x:.25,y:0,z:0}, support: true },
   { label: 'an unsupported apex', linear: {x:0,y:0,z:0}, angular: {x:0,y:0,z:0}, support: false },
  ])('keeps physics active for $label throughout the scan', ({linear, angular, support}) => {
@@ -238,8 +238,16 @@ describe('swapping the player vehicle in place',()=>{
   const attitude=new T.Quaternion().setFromEuler(new T.Euler(.2,.8,.3))
   old.body.setRotation(attitude,true)
   old.wheelsGrounded=1
+  // Match the ordinary grounded Buggy's awake suspension residue, with a stable recent pose.
+  old.body.setLinvel({x:.000002,y:.00009,z:.000002},true)
+  old.body.setAngvel({x:0,y:0,z:-.0000014},true)
+  expect(capturePlayerSwap(old,w.physics).atRest).toBe(false)
+  for(let i=0;i<8;i++)old.postPhysics(FIXED_DT)
   const pose=capturePlayerSwap(old,w.physics)
   expect(pose.atRest).toBe(true)
+  old.body.setLinvel({x:.00001,y:0,z:0},true)
+  expect(capturePlayerSwap(old,w.physics).atRest).toBe(false)
+  old.body.setLinvel(pose.linvel,true)
   const next=swapper.swap('tank',0,pose)
   void materialize.begin(next,{swap:'resting',hover:3,holdSeconds:.3})
   const height=next.body.translation().y

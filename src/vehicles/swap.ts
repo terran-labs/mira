@@ -118,9 +118,10 @@ export function capturePlayerSwap(vehicle: Vehicle, world: Game['world'], held =
   const body = vehicle.body
   const position = { ...body.translation() }, rotation = { ...body.rotation() }
   const linvel = { ...body.linvel() }, angvel = { ...body.angvel() }
+  const moving = hasMotion(linvel) || hasMotion(angvel)
   // A zero-velocity frame at an unsupported jump apex is still a moving swap.
   let supported = held || vehicle.wheelsGrounded > 0 || body.isSleeping()
-  if (!supported && !hasMotion(linvel) && !hasMotion(angvel)) {
+  if (!supported && !moving) {
     for (let i = 0; i < body.numColliders() && !supported; i++) {
       const collider = body.collider(i)
       world.contactPairsWith(collider, other => {
@@ -131,7 +132,12 @@ export function capturePlayerSwap(vehicle: Vehicle, world: Game['world'], held =
       })
     }
   }
-  return { position, rotation, linvel, angvel, atRest: supported && !hasMotion(linvel) && !hasMotion(angvel) }
+  // Ignore measured suspension residue only after a supported, idle rig has stayed in the
+  // same pose for several physics steps. Keep the measured velocities for every moving swap.
+  const suspensionResidue = Math.abs(linvel.x) <= 5e-6 && Math.abs(linvel.z) <= 5e-6 && Math.abs(linvel.y) <= 2e-4
+    && Math.abs(angvel.x) <= 5e-6 && Math.abs(angvel.y) <= 5e-6 && Math.abs(angvel.z) <= 5e-6
+  const atRest = supported && (!moving || (suspensionResidue && vehicle.hasSettledSwapPose(position, rotation)))
+  return { position, rotation, linvel, angvel, atRest }
 }
 
 export interface VehicleSwapper {
