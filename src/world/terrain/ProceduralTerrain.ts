@@ -569,6 +569,14 @@ export class ProceduralTerrain implements Terrain {
     // Same rule as the material's applyRoadStyle: 1 forces made roads, 2 forces tracks.
     q.madeRoad = style === 1 || (style === 0 && paletteFor(look).track === 0)
     q.padDist = padDistSq < Infinity ? Math.sqrt(padDistSq) : Infinity
+    // Pass local liquid water depth so submerged inland lakebeds and riverbeds classify as
+    // soft sediment rather than alpine snow or rock (#517).
+    if (this.liquidKindAt(x, z) === 'water') {
+      const liqY = this.liquidHeightAt(x, z)
+      q.waterDepth = Number.isFinite(liqY) && liqY > height ? liqY - height : 0
+    } else {
+      q.waterDepth = 0
+    }
     return classifySurface(q)
   }
 

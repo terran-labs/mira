@@ -68,10 +68,20 @@ export function drapeRiver(
       if (lo > .02) out.push({ x: prev.x + stepDx * lo, y: prev.y, z: prev.z + stepDz * lo })
     }
     out.push({ x: p.x, y, z: p.z })
-    // Once the river reaches still water it has arrived: stop one point inside.
+    // Once the river reaches still water it has arrived: stop right at the waterline
+    // so no ribbon extends underwater below ocean sea level (#518).
     const receiving = waterAt(p.x, p.z)
     if (out.length > 1 && y <= receiving + .05) {
-      out[out.length - 1].y = receiving
+      if (prev && prev.y > receiving + .05 && y < receiving - .05) {
+        const t = (prev.y - receiving) / (prev.y - y)
+        out[out.length - 1] = {
+          x: prev.x + (p.x - prev.x) * t,
+          y: receiving,
+          z: prev.z + (p.z - prev.z) * t,
+        }
+      } else {
+        out[out.length - 1].y = receiving
+      }
       break
     }
   }
@@ -251,6 +261,47 @@ export function confluenceLine(points: readonly Point[], stillAt: (x: number, z:
 }
 
 const REACH_STEP = 1.5
+
+/**
+ * Clip a river polyline at `minY` (ocean `seaLevel`) so delta mouths never render a second
+ * water surface submerged beneath the ocean (#518). Segments crossing `minY` terminate at the
+ * interpolated crossing point; a river wholly at or below `minY` returns an empty list.
+ */
+export function clipRiverAboveLevel<T extends Point>(points: readonly T[], minY: number): T[] {
+  if (!Number.isFinite(minY)) return points.slice()
+  if (points.length < 2) return []
+  const out: T[] = []
+  let maxAbove = -Infinity
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]
+    if (p.y >= minY) {
+      if (out.length === 0 && i > 0 && points[i - 1].y < minY) {
+        const prev = points[i - 1]
+        const t = (minY - prev.y) / (p.y - prev.y)
+        out.push(lerpRiverPoint(prev, p, t, minY))
+      }
+      out.push(p)
+      if (p.y > maxAbove) maxAbove = p.y
+    } else if (out.length > 0) {
+      const prev = out[out.length - 1]
+      if (prev.y > minY) {
+        const t = (prev.y - minY) / (prev.y - p.y)
+        out.push(lerpRiverPoint(prev, p, t, minY))
+      }
+      break
+    }
+  }
+  return out.length >= 2 && maxAbove > minY + 0.02 ? out : []
+}
+
+function lerpRiverPoint<T extends Point>(a: T, b: T, t: number, y: number): T {
+  const out = { ...a, x: a.x + (b.x - a.x) * t, y, z: a.z + (b.z - a.z) * t } as T & { blend?: number; fade?: number }
+  const ab = a as Point & { blend?: number; fade?: number }
+  const bb = b as Point & { blend?: number; fade?: number }
+  if (typeof ab.blend === 'number' && typeof bb.blend === 'number') out.blend = ab.blend + (bb.blend - ab.blend) * t
+  if (typeof ab.fade === 'number' && typeof bb.fade === 'number') out.fade = ab.fade + (bb.fade - ab.fade) * t
+  return out
+}
 
 export interface RiverPieces {
   /** The draped centre line for the ribbon. */
