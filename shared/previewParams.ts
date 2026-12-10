@@ -303,6 +303,11 @@ export const massifStyle = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 4, step: 1,
 })
 
+export const alpineIceLine = defineParam<number>({
+  id: 'terrain.alpineIceLine', label: 'Freeze Alpine inland water above the snow line',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 /**
  * Issue 289. Rivers, lava and water, lie in the ground under them and run into the lake, pool or
  * sea they reach without a seam. On: a lava river is draped onto its carved bed like a water river

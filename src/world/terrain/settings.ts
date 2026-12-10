@@ -3,7 +3,7 @@
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
-import { planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldSpaceBases } from '../../../shared/previewParams'
+import { alpineIceLine, planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldSpaceBases } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -183,6 +183,8 @@ export interface TerrainSettings {
   look: number
   /** Snow starts at this fraction of the summit height; 2 or more means none. */
   snowLine: number
+  /** 1: Alpine inland water freezes where its surface reaches the snow line. */
+  alpineIceLine?: number
   /** 1: no lake, rivers, pools or vents. */
   dry: number
   /** 0..1 density and depth of impact craters. */
@@ -224,6 +226,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   kind: terrainKind,
   look: terrainLook,
   snowLine: terrainSnowLine,
+  alpineIceLine,
   dry: terrainDry,
   craters: terrainCraters,
   landShare: terrainLandShare,
@@ -272,6 +275,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     kind: terrainKind.def.default,
     look: terrainLook.def.default,
     snowLine: terrainSnowLine.def.default,
+    alpineIceLine: alpineIceLine.def.default,
     dry: terrainDry.def.default,
     craters: terrainCraters.def.default,
     landShare: terrainLandShare.def.default,
@@ -305,6 +309,7 @@ export function currentTerrainSettings(): TerrainSettings {
     kind: terrainKind.value,
     look: terrainLook.value,
     snowLine: terrainSnowLine.value,
+    alpineIceLine: alpineIceLine.value,
     dry: terrainDry.value,
     craters: terrainCraters.value,
     landShare: terrainLandShare.value,
