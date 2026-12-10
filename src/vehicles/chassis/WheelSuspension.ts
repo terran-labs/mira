@@ -88,6 +88,19 @@ export function suspensionLoad(squeeze: number, travel: number, vN: number, rate
   return Number.isFinite(load) ? load : 0
 }
 
+/** A compression spring with a progressive stop and separate rebound damping, as used by Buggy. */
+export function progressiveSuspensionLoad(
+  spring: number, damper: number, rebound: number, bumpCompression: number, bumpSpring: number, bumpDamping: number,
+): number {
+  if (damper < 0) damper *= rebound
+  if (bumpCompression > 0) {
+    const x = bumpCompression
+    spring += bumpSpring * (x < 1 ? x * x : 2 * x - 1)
+    damper *= 1 + bumpDamping * Math.min(1, x)
+  }
+  return Math.max(0, damper + spring)
+}
+
 /**
  * Below full droop a wheel may hang a little further on a light spring (`extra` metres), so it
  * reaches the ground over a crest instead of hanging in the air: what a real suspension's last

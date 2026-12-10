@@ -35,6 +35,9 @@ import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from './Vehicle'
 import { RayCaster } from './rayCast'
 import { zorbMorph } from './zorb'
+import { brushForce } from './chassis/BrushDrivetrain'
+import { castWheelGround } from './chassis/WheelContact'
+import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
 
@@ -266,6 +269,7 @@ function chassisParts(chassis: ChassisSpec): ChassisParts {
 const TYRE_DAMP = 0.5
 const TYRE_OMEGA = 15
 const TYRE_K = TYRE_OMEGA * TYRE_OMEGA
+const TYRE_BRUSH = { k: TYRE_K, damp: TYRE_DAMP }
 const INV_DEG = 1 / DEG
 const INV_90 = 1 / 90
 /** Slip speeds (m/s) over which friction falls from its peak to SLIDE_RATIO of it. */
@@ -796,6 +800,7 @@ export class MiraBuggy extends Vehicle {
   private readonly rays = new RayCaster(4)
   /** A hit stays valid until the next cast into the same `slot`. */
   private raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, slot = 0): RAPIER.RayColliderIntersection | null {
+    if (this.chassis === BUGGY_CHASSIS) return castWheelGround(this.rays, this.game.world, origin, dir, maxDist, this.body, slot)
     return this.rays.cast(this.game.world, origin, dir, maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, this.body, slot)
   }
 
@@ -1534,15 +1539,17 @@ export class MiraBuggy extends Vehicle {
     if (!wings) {
       // Rebound: the wheel is extending. Damping it harder keeps a compressed spring from
       // flinging the body up and pitching it as it leaves a crest.
-      if (damper < 0) damper *= rebound * (this.chassis.reboundScale ?? 1)
+      const reboundScale = rebound * (this.chassis.reboundScale ?? 1)
       const effBump = bump * (this.chassis.bumpScale ?? 1)
-      if (effBump > 0) {
-        const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
-        const x = Math.max(0, (bumpStart - (this.hitDistance[i] - this.tyreExtra)) * INV_BUMP_SPAN)
-        if (x > 0) {
-          spring += effBump * springBase * (x < 1 ? x * x : 2 * x - 1)
-          damper *= 1 + BUMP_DAMP * Math.min(1, x)
-        }
+      const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
+      const x = effBump > 0 ? Math.max(0, (bumpStart - (this.hitDistance[i] - this.tyreExtra)) * INV_BUMP_SPAN) : 0
+      if (this.chassis === BUGGY_CHASSIS) {
+        return progressiveSuspensionLoad(spring, damper, reboundScale, x, effBump * springBase, BUMP_DAMP)
+      }
+      if (damper < 0) damper *= reboundScale
+      if (x > 0) {
+        spring += effBump * springBase * (x < 1 ? x * x : 2 * x - 1)
+        damper *= 1 + BUMP_DAMP * Math.min(1, x)
       }
     }
     return Math.max(0, damper + spring)
@@ -1608,10 +1615,16 @@ export class MiraBuggy extends Vehicle {
     // Each wheel drives its share of the motor; all of them see the same motor speed this step.
     const locked = rearLoose || this.brakes || this.creep || this.drive === 'regen' || this.drive === 'hold'
     const longMass = locked ? this.tyreMass : freeLongMass
-    this.windX[i] += slipX * dt
-    this.windZ[i] += slipZ * dt
-    let fx = -this.tyreMass * (slipX * damp + this.windX[i] * TYRE_K)
-    let fz = -longMass * (slipZ * damp + this.windZ[i] * TYRE_K)
+    let fx: number, fz: number
+    if (this.chassis === BUGGY_CHASSIS) {
+      fx = brushForce(this.windX, i, slipX, dt, this.tyreMass, TYRE_BRUSH)
+      fz = brushForce(this.windZ, i, slipZ, dt, longMass, TYRE_BRUSH)
+    } else {
+      this.windX[i] += slipX * dt
+      this.windZ[i] += slipZ * dt
+      fx = -this.tyreMass * (slipX * damp + this.windX[i] * TYRE_K)
+      fz = -longMass * (slipZ * damp + this.windZ[i] * TYRE_K)
+    }
     // Friction falls to SLIDE_RATIO of its peak as the contact patch slips faster (a Stribeck curve),
     // so a tyre that has let go keeps most of its bite while it is only just sliding. ABS
     // keeps braking at the peak.
