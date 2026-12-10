@@ -268,13 +268,13 @@ export class CyberSkin implements BuggySkin {
 
   /** Photovoltaic cells: deep blue-black, glossy under their glass, and the bright aluminium frame between them. */
   private readonly solarCell = setRole(new T.MeshStandardMaterial({ color: 0x070d1c, roughness: 0.22, metalness: 0.3, name: 'cyber-solar-cell' }), 'trim')
-  /** Coilover springs: the accent colour, as the calipers. */
-  private readonly springMat = this.accent
+  /** Coilover springs: the accent colour as painted metal trim, sharing the instanced linkage shader. */
+  private readonly springMat = setRole(new T.MeshStandardMaterial({ color: 0xb81a18, roughness: 0.34, metalness: 0.38, name: 'cyber-spring' }), 'trim')
 
   readonly headGlow = this.head.emissive
   readonly tailGlow = this.tail.emissive
   readonly sources: readonly T.MeshStandardMaterial[] = [
-    this.steel, this.frame, this.liner, this.darkAlloy, this.rotor, this.paint, this.accent,
+    this.steel, this.frame, this.liner, this.darkAlloy, this.rotor, this.paint, this.accent, this.springMat,
     this.canopy, this.trim, this.trimLight, this.seat, this.driverSeat, this.screen, this.head, this.tail, this.amber, this.tyre, this.track, this.solarCell,
   ]
   readonly coveredExtraMeshes: T.Mesh[] = []
@@ -748,6 +748,7 @@ export class CyberSkin implements BuggySkin {
     this.hasBodyColor = true
     this.applyStainlessWrap()
     this.accent.color.set(accent)
+    this.springMat.color.set(accent)
   }
 
   setLights(braking: boolean, headlights = false, night = 1): void {
