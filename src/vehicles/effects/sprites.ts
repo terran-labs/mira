@@ -86,10 +86,14 @@ export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
  * white hot in the core. The two images were one picture with red and green swapped, so one
  * ramp serves both. `red` picks which channel carries the colour.
  */
-export function plasmaSprite(red: boolean): Sprite {
-  // Which channel carries the colour, as a value and not a literal, so the red and the green
-  // batches build one shader. A select, not a mix: it returns either side bit for bit.
-  const redness = uniform(red ? 1 : 0)
+/** Optional pooling descriptor on parameterized Sprite factories so batches share one material via per-object uniforms. */
+export interface PooledSpriteMeta {
+  readonly key: string
+  readonly makeBase: (paramNode: N) => Sprite
+  readonly param: number
+}
+
+function buildPlasmaSprite(redness: N): Sprite {
   const tint = (main: N, white: N): N => redness.greaterThan(.5).select(vec3(main, white, white.mul(.92)), vec3(white.mul(.95), main, white))
   return (p, seed, age, octaves, _life, pLen) => {
     if (pLen) {
@@ -127,6 +131,14 @@ export function plasmaSprite(red: boolean): Sprite {
     })()
     return { rgb, alpha: float(1) }
   }
+}
+
+export function plasmaSprite(red: boolean): Sprite {
+  // Which channel carries the colour, as a value and not a literal, so the red and the green
+  // batches share one material and shader. A select, not a mix: it returns either side bit for bit.
+  const sprite = buildPlasmaSprite(uniform(red ? 1 : 0)) as Sprite & { pooledSprite?: PooledSpriteMeta }
+  sprite.pooledSprite = { key: 'plasma', makeBase: buildPlasmaSprite, param: red ? 1 : 0 }
+  return sprite
 }
 
 /**

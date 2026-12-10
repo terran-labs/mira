@@ -65,8 +65,9 @@ describe('bounded vehicle effects',()=>{
    qualityLevel.value = 2
    weapon = createWeaponEffects(game)
    const batches = meshes(), materials = batches.map(mesh => mesh.material)
-   // Dust, exhaust, two plasmas, and the three lava fire batches (flames, embers, crust sparks).
-   expect(new Set(materials).size).toBe(7)
+   const uniqueMaterials = new Set(materials)
+   // Dust, exhaust, shared green/red plasma, and the three lava fire batches (flames, embers, crust sparks).
+   expect(uniqueMaterials.size).toBe(6)
    // Idle parents and water-disabled children can both be hidden when preparation starts.
    for (const fixtures of [effects!.precompileMeshes!(), effects!.precompileQualityMeshes!()]) {
     const prepared = new Set(fixtures)
@@ -79,7 +80,9 @@ describe('bounded vehicle effects',()=>{
    let releasedGeometry = 0, releasedMaterials = 0
    for (const mesh of batches) {
     mesh.geometry.addEventListener('dispose', () => releasedGeometry++)
-    mesh.material.addEventListener('dispose', () => releasedMaterials++)
+   }
+   for (const material of uniqueMaterials) {
+    material.addEventListener('dispose', () => releasedMaterials++)
    }
    effects!.update!(.05, 1)
    weapon.muzzle(position, direction, true)
@@ -109,7 +112,7 @@ describe('bounded vehicle effects',()=>{
    expect(batches.map(mesh => mesh.geometry.instanceCount)).toEqual(medium)
    for (let i = 0; i < batches.length; i++) expect(batches[i].material).toBe(materials[i])
    weapon.dispose()
-   expect(releasedMaterials).toBe(7)
+   expect(releasedMaterials).toBe(6)
    expect(meshes()).toHaveLength(0)
   } finally {
    weapon?.dispose()
