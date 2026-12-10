@@ -30,7 +30,7 @@
 import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
-  int, inverseSqrt, max, min, mix, renderGroup, rtt,
+  int, interleavedGradientNoise, inverseSqrt, max, min, mix, renderGroup, rtt,
   screenCoordinate, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { shellDetail, thinShellIntersection } from './cloudHighLayers'
@@ -1040,17 +1040,11 @@ export function cloudVolumeStrata(
   const cirrusLayer = shellLayer(cirrusField, cirrusShell, cirrusAmount, cirrusDir, cirrusSun, 1.7)
 
   /**
-   * Where in its first step a pixel's march starts: one of nine evenly spaced offsets, laid out
-   * so that every 3x3 block of pixels holds each of the nine once. filterCloudVolume averages
-   * exactly such a block, so every pixel ends up with the same nine offsets and none of the
-   * pattern is left, which a random or interleaved-gradient offset cannot promise.
+   * High-frequency isotropic spatial offset for non-temporal cloud marching (#556).
+   * Replacing the repeating 3x3 lattice with interleaved gradient noise breaks up both
+   * concentric step-slicing rings near/inside the deck and periodic 3x3 stipple dots.
    */
-  const marchOffset = (): N => {
-    const cell = floor(screenCoordinate.xy).toVar()
-    const third = (v: N): N => { const u = v.toVar(); return u.sub(floor(u.mul(1 / 3)).mul(3)) }
-    const x = third(cell.x).toVar(), y = third(cell.y).toVar()
-    return third(x.add(y)).mul(3).add(third(x.add(y.mul(2)))).add(0.5).mul(1 / 9)
-  }
+  const marchOffset = (): N => interleavedGradientNoise(screenCoordinate.xy)
 
   // Shadow taps toward the light: where along the way, and how much of it each stands for.
   // Three taps gather toward the cloud: the near ones resolve the edge the eye sees, the far one the body
@@ -1172,7 +1166,10 @@ export function cloudVolumeStrata(
       // camera.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
       const direction = camera.camWorld.mul(vec4(view.mul(invViewLen), 0)).xyz.toVar()
       const stop0 = min(viewLen, 10000).toVar()
-      const stop = stop0.toVar()
+      // Separate planet-body horizon stop (`skyStop`, continuous in ray direction) from scene-depth
+      // `stop` so cloud march intervals, step sizes, and terminator lighting never jump across
+      // mountain silhouettes protruding past the sea-level planet limb (#556).
+      const skyStop = float(10000).toVar()
       const relSq = float(1).toVar(), b = float(0).toVar()
       If(invR.greaterThan(0), () => {
         const relY = origin.y.add(radius).toVar()
@@ -1182,9 +1179,10 @@ export function cloudVolumeStrata(
         // Compute planet body occlusion once (only downward rays can hit the planet) and reuse across shells.
         If(direction.y.lessThan(0), () => {
           const planet = sphereHitsFrom(bVal, rSq, radius).toVar()
-          If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { stop.assign(min(stop0, planet.x)) })
+          If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { skyStop.assign(min(skyStop, planet.x)) })
         })
       })
+      const stop = min(stop0, skyStop).toVar()
       const start = float(0).toVar(), end = float(0).toVar()
       // Exact triangle-inequality altitude upper bound: along any flat or curved-planet ray of
       // length `stop`, altitude <= origin.y + stop. Foreground terrain/vehicle/ocean pixels (~65-70%
@@ -1196,7 +1194,7 @@ export function cloudVolumeStrata(
         If(invR.greaterThan(0), () => {
           const outer = sphereHitsFrom(b, relSq, radius.add(deckLow).add(deckSpan)).toVar()
           const s0 = max(0, outer.x).toVar()
-          const e0 = min(stop, outer.y).toVar()
+          const e0 = min(skyStop, outer.y).toVar()
           start.assign(s0); end.assign(e0)
           // Starting below the layer: skip the empty distance to its inner boundary.
           If(origin.y.lessThan(deckLow), () => {
@@ -1217,9 +1215,9 @@ export function cloudVolumeStrata(
             const invDirY = float(1).div(direction.y).toVar()
             const a = deckLow.sub(origin.y).mul(invDirY).toVar()
             const bHit = deckLow.add(deckSpan).sub(origin.y).mul(invDirY).toVar()
-            start.assign(max(0, min(a, bHit))); end.assign(min(stop, max(a, bHit)))
+            start.assign(max(0, min(a, bHit))); end.assign(min(skyStop, max(a, bHit)))
           }).Else(() => {
-            If(origin.y.greaterThanEqual(deckLow).and(origin.y.lessThanEqual(deckLow.add(deckSpan))), () => { end.assign(stop) })
+            If(origin.y.greaterThanEqual(deckLow).and(origin.y.lessThanEqual(deckLow.add(deckSpan))), () => { end.assign(skyStop) })
           })
         })
       })
@@ -1245,7 +1243,7 @@ export function cloudVolumeStrata(
           cirrusSeen.assign(hermite(tCirrus, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
         })
       }
-      const deckHits = inlineDeck ? inlineDeck.a.greaterThan(0) : end.greaterThan(start).toVar()
+      const deckHits = inlineDeck ? inlineDeck.a.greaterThan(0) : end.greaterThan(start).and(stop.greaterThan(start)).toVar()
       const midHits = omitHighLayers ? null : tMid.greaterThan(0).and(tMid.lessThan(stop)).toVar()
       const cirrusHits = omitHighLayers ? null : tCirrus.greaterThan(0).and(tCirrus.lessThan(stop)).toVar()
 
@@ -1282,8 +1280,13 @@ export function cloudVolumeStrata(
           const sunDeck = float(0).toVar()
           // At the middle of the sight line's stretch through the deck, not where it enters: from the night
           // side looking at the lit limb the entry is tens of degrees back toward the camera's own night, and
-          // the cloud over the glowing horizon was lit as night (issue 434). Lifted as the low deck's light is.
-          If(terminatorOn, () => { sunDeck.assign(drawnSunHeight(origin.add(direction.mul(start.add(end).mul(0.5))).sub(centre).normalize()).add(SUN_LIFT.low)) })
+          // the cloud over the glowing horizon was lit as night (issue 434). When a curved-limb ray crosses a
+          // near slab and a far slab (`gap > 0`), sample the near slab's midpoint instead of the empty gap
+          // between slabs so near clouds keep local lighting and stay continuous across the limb (#556).
+          If(terminatorOn, () => {
+            const sunMid = select(gap.greaterThan(0), start.add(gapStart).mul(0.5), start.add(end).mul(0.5))
+            sunDeck.assign(drawnSunHeight(origin.add(direction.mul(sunMid)).sub(centre).normalize()).add(SUN_LIFT.low))
+          })
           const deck = placeLight(sunDeck, lowSun, lowDir, fullNightMoon)
           // Look 2 strengthens sunlight for its multiple scattering octaves. Moonlight
           // already has its cloud scattering share and needs no daytime boost.
@@ -1337,10 +1340,10 @@ export function cloudVolumeStrata(
           const hasDeckHaze = (air ? deckHazeWeight.greaterThan(0.001).and(air.strength.greaterThan(0)) : deckHazeWeight.greaterThan(0.001)).toVar()
           const hasLowSun = max(deckSun.r, max(deckSun.g, deckSun.b)).greaterThan(0.001).toVar()
           // Steps gather toward the camera when the deck starts close to it (inside a cloud, or about to be):
-          // the first are a third as long, so the cloud round the lens is a volume and not a few coarse slabs
-          // (issue 433). The same count of steps: t(u) = start + len ((1 - k) u + k u^2), k up to 0.55.
+          // the first are finer, so the cloud round the lens is a volume and not coarse concentric shells
+          // (issue 433, #556). The same count of steps: t(u) = start + len ((1 - k) u + k u^2), k up to 0.68.
           const marchLen = end.sub(start).sub(gap).toVar()
-          const gather = hermite(start, 0, 1 / 150).oneMinus().mul(0.55).toVar()
+          const gather = hermite(start, 0, 1 / 180).oneMinus().mul(0.68).toVar()
           const stepIndex = float(0).toVar()
           const along = start.toVar()
           Loop(marchStepsU, () => {
@@ -1351,9 +1354,14 @@ export function cloudVolumeStrata(
             const stepHere = marchLen.mul(float(1).sub(gather).add(gather.mul(u).mul(2))).mul(invMarchStepsU).toVar()
             stepIndex.addAssign(1)
             const distance = along.add(select(along.greaterThan(gapStart), gap, float(0))).toVar()
+            // Clip against terrain depth per step rather than shrinking the whole march interval so
+            // cloud samples in front of a peak match adjacent open-sky pixels bit-for-bit (#556).
+            const stepStart = max(start, distance.sub(stepHere.mul(0.5))).toVar()
+            If(stepStart.greaterThanEqual(stop), () => { Break() })
+            const effStep = clamp(stop.sub(stepStart), float(0), stepHere).toVar()
             const point = origin.add(direction.mul(distance)).toVar()
             const sample = sampleDensityFull(point, stepBlur).toVar()
-            const rho = sample.x
+            const rho = sample.x.mul(smoothstep(float(0), float(24), distance)).toVar()
             If(rho.greaterThan(0.001), () => {
               const h = sample.y
               // Tops open to the zenith, bases to the horizon's glow and the ground.
@@ -1427,7 +1435,7 @@ export function cloudVolumeStrata(
                 }
               })
               const illumination = ambient.add(directLight).mul(albedo).toVar()
-              const alpha = float(1).sub(exp(rho.mul(stepHere).mul(-EXTINCTION))).toVar()
+              const alpha = float(1).sub(exp(rho.mul(effStep).mul(-EXTINCTION))).toVar()
               const shaded = illumination.toVar()
               if (air) {
                 If(hasDeckHaze, () => {

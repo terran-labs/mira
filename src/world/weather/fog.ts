@@ -23,7 +23,7 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
-import { aerialHorizon, fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
+import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM } from './fogMap'
 import { atmosphereValue, storminess } from './params'
@@ -396,25 +396,6 @@ const callHazeTransmittance = (L: N, y: N, sea: N, density: N, invHeight: N, uni
 })()
 
 /**
- * Foreground-preserving whole-shell horizon aerial veil (#556).
- * Strictly 1.0 (no attenuation) inside 0..350 m, on airless worlds, and above atmosphere top in orbit;
- * smoothly blends distant mountains (350..1600 m+) into each world's own directional horizon sky colour
- * from sea level up through 300 m+ jet flight altitude without extra texture fetches.
- */
-const horizonVeilTransmittanceFn = Fn(([L, camY, y, sea, hv]: [N, N, N, N, N]) => {
-  const out = float(1).toVar() as N
-  If(hv.x.greaterThan(0.001).and(L.greaterThan(400.0)), () => {
-    const farRamp = smoothstep(400.0, 1650.0, L).toVar() as N
-    const avgAbove = max(camY.add(y).mul(0.5).sub(sea), 0.0)
-    const topFade = smoothstep(hv.y.mul(1.05), hv.y.mul(0.72), max(camY, y))
-    const shellEnv = exp(avgAbove.mul(hv.z).negate()).mul(topFade)
-    const veil = clamp(farRamp.mul(shellEnv).mul(hv.x).mul(0.46), 0.0, 0.65)
-    out.assign(float(1).sub(veil))
-  })
-  return out
-}, { L: 'float', camY: 'float', y: 'float', sea: 'float', hv: 'vec4', return: 'float' })
-
-/**
  * The scene fog node for a colour and a per channel factor. three's own `fog()` takes one
  * factor for all channels; the aerial layer needs three.
  */
@@ -588,14 +569,6 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const ah = live(1 / AERIAL_HEIGHT, () => 1 / aerialHeightNow())
   const aerialDensity = live(0, () => aerialDensityNow())
   const planetary = live(0, () => atmoLive.on)
-  // Whole-shell horizon veil inputs: (strength * planetAir, shellTop, 1 / (shellTop * 0.55), 0).
-  const horizonVeilVal = new THREE.Vector4(0, 720, 1 / 396, 0)
-  const horizonVeilU = live(horizonVeilVal, () => {
-    const air = atmoLive.on ? atmoLive.planetAir : (atmosphereValue() > 0 ? Math.min(1, atmosphereValue()) : 0)
-    const top = Math.max(atmoLive.height || 720, 400)
-    const strength = Math.max(0, aerialHorizon.value) * air
-    return horizonVeilVal.set(strength, top, 1 / Math.max(top * 0.55, 180), 0)
-  })
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)
   let evalBankDepth: ((len: N) => N) | null = null
@@ -711,8 +684,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // what both let through, 1 - tHaze * tBank. Computed in one typed WGSL helper so the aerial
   // and non-aerial branches never duplicate hazeTau/aerialMean in every fogged fragment shader.
   const hazeRes = callHazeTransmittance(L, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
-  const tHorizon = horizonVeilTransmittanceFn(L, cam.y, y, sea, horizonVeilU).toVar() as N
-  const tHaze = hazeRes.xyz.mul(tHorizon) as N
+  const tHaze = hazeRes.xyz as N
   const aerialShare = hazeRes.w as N
   const tBank = Fn(() => {
     const out = float(1).toVar() as N
@@ -833,8 +805,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const distL = lenSq.mul(invL).toVar() as N
     const litOnceFn = sun?.litAtDistFn ? () => sun.litAtDistFn!(distL) : sun?.litFn
     const hRes = callHazeTransmittance(distL, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
-    const tHorizonOnce = horizonVeilTransmittanceFn(distL, cam.y, y, sea, horizonVeilU).toVar() as N
-    const tG = hRes.xyz.mul(tHorizonOnce).toVar() as N
+    const tG = hRes.xyz as N
     const aShare = hRes.w as N
     const hasH = tG.x.add(tG.y).add(tG.z).lessThan(2.9999).toVar() as N
     const dir = vec3(0, 1, 0).toVar() as N

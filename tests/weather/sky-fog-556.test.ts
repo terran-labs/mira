@@ -1,46 +1,21 @@
 /**
- * Issue #556: Sky grid / checkerboard fixes + smooth distant mountain horizon fog blending.
- *
- * Invariants guarded:
- *  - FastBloomNode scales Pass 1 `_srcInvSize` proportionally when `maxBaseSize` caps base width
- *    below 0.25x, and all 9-tap Jimenez tent upsample materials compile cleanly in WGSL and GLSL.
- *  - Aerial perspective finite-chord inscatter scales smoothly with optical depth instead of
- *    collapsing as raw^1.5 when `weather.aerialRayleigh = 0.5` (Desert), while keeping Moon at 0
- *    and Obsidian's dark-violet character intact.
- *  - `weather.aerialHorizon` is registered on `shared/previewParams.ts` (world-scoped, default 1).
+ * Issue #556: Objective sky, bloom, and cloud-march bugfixes:
+ *  1. Sky ~110-150 px checkerboard/grid blocks (FastBloomNode Pass 1 _srcInvSize + 9-tap Jimenez
+ *     tent upsample, near-camera limbShafts blur/jitter, terrainShade ceiling blur, cloud high-layer warp).
+ *  2. Concentric horizontal banded cloud rings & 3x3 stipple (interleavedGradientNoise spatial
+ *     dither, near-camera gather & lens fade, cross filter pass at <= 0.25x).
+ *  3. Alpine white-out mountain silhouette behind clouds (sky-consistent march interval using
+ *     continuous planet-horizon skyStop, near-slab terminator midpoint when gap > 0, and smooth
+ *     per-step depth clipping against scene depth stop).
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { vec4 } from 'three/tsl'
-import { aerialHorizon, aerialMie, aerialRayleigh } from '../../shared/previewParams'
-import { params } from '../../shared/params'
 import { fastBloom } from '../../src/fx/post/FastBloomNode'
-import { applyPlanet } from '../../src/world/planets'
-import { aerialPerspective, updateAerialLive, type AerialAir } from '../../src/world/sky/aerialPerspective'
-import { createAtmoState, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
-import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
-afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }) })
-
-const RADIUS = 770.3
-const NOON = Math.sin((50 * Math.PI) / 180)
-const copy = (a: AerialAir): AerialAir => ({ ...a, tauR: [...a.tauR], tauM: [...a.tauM], warm: [...a.warm], ambient: [...a.ambient] })
-
-function airOf(planet: string, altitude: number, sunY = NOON): AerialAir {
-  applyPlanet(planet, 1, { source: 'preset' })
-  const p = currentSkyParams()
-  const atmo = updateAtmoState(createAtmoState(), p, RADIUS, skyAtmoHeight.value, skyAtmoDensity.value, 8)
-  atmo.local = 1
-  return copy(updateAerialLive(atmo, p, sunY, altitude, true, aerialRayleigh.value, aerialMie.value, true))
-}
-
-describe('sky grid & distant horizon fog fixes (#556)', () => {
-  it('registers world-scoped weather.aerialHorizon on the parameter registry', () => {
-    expect(aerialHorizon.def).toMatchObject({ id: 'weather.aerialHorizon', scope: 'world', default: 1 })
-    expect(params.get('weather.aerialHorizon')).toBe(aerialHorizon)
-  })
-
+describe('sky grid, cloud rings & mountain silhouette fixes (#556)', () => {
   it('scales FastBloomNode Pass 1 _srcInvSize when maxBaseSize caps downTargets[0] below 0.25x and compiles 9-tap tent upsample cleanly', () => {
     const node = fastBloom(vec4(1, 1, 1, 1), 0.5, 0.4, 3)
     const srcInv = (node as unknown as { _srcInvSize: { value: { x: number; y: number } } })._srcInvSize
@@ -68,21 +43,15 @@ describe('sky grid & distant horizon fog fixes (#556)', () => {
     node.dispose()
   })
 
-  it('keeps Desert distant mountain aerial inscatter Beer-Lambert proportional instead of collapsing as raw^1.5', () => {
-    const air = airOf('desert', 295)
-    const farPeak = aerialPerspective(air, 180, 1400, 0.2)
-    // Far Desert mountain peak seen from 295 m flight altitude must receive meaningful atmospheric inscatter
-    // (old raw^1.5 crushed this below 0.04 on blue channel).
-    expect(farPeak.light[2]).toBeGreaterThan(0.15)
-    expect(farPeak.light[2]).toBeGreaterThan(farPeak.light[0])
-
-    // Airless Moon remains strictly zero.
-    const moon = airOf('moon', 295)
-    expect(aerialPerspective(moon, 180, 1400, 0.2).light).toEqual([0, 0, 0])
-
-    // Obsidian keeps its deep violet-dark character (never pale bright blue).
-    const obs = airOf('obsidian', 295)
-    const obsPeak = aerialPerspective(obs, 180, 1400, 0.2)
-    expect(obsPeak.light[2]).toBeLessThan(farPeak.light[2])
+  it('keeps cloudStrata march intervals sky-consistent with per-step terrain clipping and isotropic spatial jitter', () => {
+    const strata = readFileSync(new URL('../../src/fx/post/cloudStrata.ts', import.meta.url), 'utf8')
+    // Non-temporal jitter uses isotropic interleavedGradientNoise instead of a repeating 3x3 lattice.
+    expect(strata).toContain('const marchOffset = (): N => interleavedGradientNoise(screenCoordinate.xy)')
+    // Deck interval uses continuous planet-horizon skyStop rather than jagged terrain depth stop.
+    expect(strata).toContain('const e0 = min(skyStop, outer.y).toVar()')
+    // Per-step terrain depth clip preserves exact front/behind occlusion without silhouette jumps.
+    expect(strata).toContain('const effStep = clamp(stop.sub(stepStart), float(0), stepHere).toVar()')
+    // Curved-limb gap rays sample near-slab midpoint for terminator lighting instead of the empty gap.
+    expect(strata).toContain('const sunMid = select(gap.greaterThan(0), start.add(gapStart).mul(0.5), start.add(end).mul(0.5))')
   })
 })

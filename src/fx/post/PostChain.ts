@@ -1945,15 +1945,11 @@ export class PostChain {
         disposables.push(marched, cloudHistory)
       } else if (cloudLook) {
         const averaged: N = filterCloudVolume(marched, depth, u.projInv, cloudScale)
-        if (cloudScale <= 0.25) {
-          volume = averaged
-          disposables.push(marched)
-          cloudPasses.push(volume)
-        } else {
-          volume = filterCloudVolume(averaged, depth, u.projInv, cloudScale, 'cross')
-          disposables.push(marched, averaged)
-          cloudPasses.push(averaged, volume)
-        }
+        // Keep the lightweight cross pass on <= 0.25x non-temporal volumes too (1/16 screen pixels,
+        // <0.08 ms) so spatial dither on Mire/Alpine clouds settles smoothly without stipple (#556).
+        volume = filterCloudVolume(averaged, depth, u.projInv, cloudScale, 'cross')
+        disposables.push(marched, averaged)
+        cloudPasses.push(averaged, volume)
       }
       cloudCover = volume
       // Always fold cloud compositing into the final pass to eliminate a full-res rgba16float target.

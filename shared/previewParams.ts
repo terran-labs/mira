@@ -839,11 +839,6 @@ export const aerialMie = defineParam<number>({
   id: 'weather.aerialMie', label: 'Aerial perspective: sunward haze', group: 'Weather', scope: 'world',
   default: 0.9, min: 0, max: 3, step: 0.05,
 })
-/** Whole-shell distant horizon atmospheric veil (0..2, #556). Strictly zero inside 350 m so foreground stays crisp. */
-export const aerialHorizon = defineParam<number>({
-  id: 'weather.aerialHorizon', label: 'Aerial perspective: horizon blend', group: 'Weather', scope: 'world',
-  default: 1, min: 0, max: 2, step: 0.05,
-})
 
 /**
  * Baked cavity light on the land (issue 428, src/world/terrain/cavity.ts). 1 darkens hollows,
