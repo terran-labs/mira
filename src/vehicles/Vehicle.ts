@@ -923,6 +923,18 @@ export abstract class Vehicle implements System {
     return out.lerpVectors(p, c, alpha)
   }
 
+  /**
+   * The vehicle's orientation as `update` draws it at blend `alpha`, written into `out`: between its
+   * last two physics steps, as drawnCentre is for its position. For a camera that frames the
+   * vehicle (CameraPath, `frame: "vehicle"` or `"heading"`) and must turn with the drawn body, not
+   * step with the physics when several frames fall between steps (slow motion, issue 535).
+   */
+  drawnQuaternion(alpha: number, out: THREE.Quaternion): THREE.Quaternion {
+    const pq = this.prevQuat, cq = this.currQuat
+    if (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) return out.copy(cq)
+    return out.slerpQuaternions(pq, cq, alpha)
+  }
+
   /** The cockpit's middle as `update` draws it at blend `alpha`: where the tag beam's tail sits. */
   drawnCockpit(alpha: number, out: THREE.Vector3): THREE.Vector3 {
     const local = muzzleLocal(this.body.handle, this.cockpitScratch)
