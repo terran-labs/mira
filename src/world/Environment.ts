@@ -9,7 +9,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, sqrt, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
@@ -210,38 +210,76 @@ const QUALITY: Record<number, [number, number]> = { 1: [2, 1024], 2: [3, 2048], 
 const MOBILE_QUALITY: Record<number, [number, number]> = { 1: [2, 512], 2: [2, 1024], 3: [3, 1024] }
 /**
  * Loop-rolled 5-tap Vogel disk PCF filter, bit-identical to Three.js r187's PCFShadowFilter.
- * Emitting one Loop(5) per cascade with incremental golden-angle rotation computes cos/sin once
- * per pixel instead of 5 times (eliminating 4 sin + 4 cos per lit pixel and removing the
- * vogelDiskSample helper from all 27+ lit PBR shaders).
+ * Uses a compile-time VOGEL_RADII table (eliminating 5x sqrt() per pixel per cascade) and
+ * precomputed radius/mapSize on CPU (eliminating per-pixel vec2 division across all 60+ lit
+ * shaders). On Android WebGPU where Three.js disables hardware textureCompare and emulates it
+ * with textureLoad, computes integer texel coordinates directly in texel space once per pixel,
+ * removing 5x textureDimensions(), 5x tsl_coord_clampS_clampT_2d(), and 5x UV-to-texel multiplies
+ * from every shadowed pixel and stripping the wrap helper from all 60+ lit shaders.
  */
 const VOGEL_COS_STEP = Math.cos(2.399963229728653)
 const VOGEL_SIN_STEP = Math.sin(2.399963229728653)
-const shadowFilterUniforms = new WeakMap<THREE.LightShadow, { mapSize: N; radius: N }>()
-const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: { depthTexture: THREE.DepthTexture; shadowCoord: N; shadow: THREE.LightShadow; depthLayer: N }) => {
+const VOGEL_RADII = array([
+  float(Math.sqrt(0.1)), float(Math.sqrt(0.3)), float(Math.sqrt(0.5)),
+  float(Math.sqrt(0.7)), float(Math.sqrt(0.9)),
+]).toConst() as N
+const shadowFilterUniforms = new WeakMap<THREE.LightShadow, {
+  mapSize: N
+  radius: N
+  radiusScaled: N
+  radiusScaledVec: THREE.Vector2
+}>()
+const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: { depthTexture: THREE.DepthTexture; shadowCoord: N; shadow: THREE.LightShadow; depthLayer: N }, builder: N) => {
   let u = shadowFilterUniforms.get(shadow)
   if (!u) {
+    const radiusScaledVec = new THREE.Vector2()
     u = {
       mapSize: reference('mapSize', 'vec2', shadow).setGroup(renderGroup),
       radius: reference('radius', 'float', shadow).setGroup(renderGroup),
+      radiusScaledVec,
+      radiusScaled: uniform(radiusScaledVec).setGroup(renderGroup).onRenderUpdate(() => {
+        const mx = Math.max(1, shadow.mapSize.width)
+        const my = Math.max(1, shadow.mapSize.height)
+        return radiusScaledVec.set(shadow.radius / mx, shadow.radius / my)
+      }),
     }
     shadowFilterUniforms.set(shadow, u)
   }
-  const radiusScaled = u.radius.mul(vec2(1).div(u.mapSize)).toVar()
   const phi = interleavedGradientNoise(screenCoordinate.xy).mul(6.28318530718).toVar()
-  const dir = vec2(cos(phi), sin(phi)).toVar()
   const sum = float(0).toVar()
-  Loop(5, ({ i }) => {
-    const r = sqrt(i.toFloat().add(0.5).mul(0.2))
-    const sampleUv = shadowCoord.xy.add(dir.mul(r).mul(radiusScaled))
-    let depthSample: N = texture(depthTexture, sampleUv)
-    if ((depthTexture as unknown as { isArrayTexture?: boolean }).isArrayTexture) {
-      depthSample = depthSample.depth(depthLayer)
-    }
-    sum.addAssign(depthSample.compare(shadowCoord.z))
-    const nx = dir.x.mul(VOGEL_COS_STEP).sub(dir.y.mul(VOGEL_SIN_STEP))
-    const ny = dir.x.mul(VOGEL_SIN_STEP).add(dir.y.mul(VOGEL_COS_STEP))
-    dir.assign(vec2(nx, ny))
-  })
+  const isArray = Boolean((depthTexture as unknown as { isArrayTexture?: boolean }).isArrayTexture)
+  const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
+  const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend)
+  if (isWebGPU && !hasCompare && !isArray) {
+    const mapSize = u.mapSize.toVar()
+    const maxTexel = mapSize.sub(1).toVar()
+    const baseTexel = shadowCoord.xy.mul(mapSize).toVar()
+    const dir = vec2(cos(phi), sin(phi)).mul(u.radius).toVar()
+    const cmpFn = depthTexture.compareFunction
+    const greater = cmpFn === THREE.GreaterCompare || cmpFn === THREE.GreaterEqualCompare
+    Loop(5, ({ i }) => {
+      const r = VOGEL_RADII.element(i)
+      const texel = clamp(floor(baseTexel.add(dir.mul(r))), vec2(0), maxTexel)
+      const sampled = textureLoad(depthTexture, ivec2(texel)).r
+      sum.addAssign(greater ? step(sampled, shadowCoord.z) : step(shadowCoord.z, sampled))
+      const nx = dir.x.mul(VOGEL_COS_STEP).sub(dir.y.mul(VOGEL_SIN_STEP))
+      const ny = dir.x.mul(VOGEL_SIN_STEP).add(dir.y.mul(VOGEL_COS_STEP))
+      dir.assign(vec2(nx, ny))
+    })
+  } else {
+    const dir = vec2(cos(phi), sin(phi)).toVar()
+    const radiusScaled = u.radiusScaled.toVar()
+    Loop(5, ({ i }) => {
+      const r = VOGEL_RADII.element(i)
+      const sampleUv = shadowCoord.xy.add(dir.mul(r).mul(radiusScaled))
+      let depthSample: N = texture(depthTexture, sampleUv)
+      if (isArray) depthSample = depthSample.depth(depthLayer)
+      sum.addAssign(depthSample.compare(shadowCoord.z))
+      const nx = dir.x.mul(VOGEL_COS_STEP).sub(dir.y.mul(VOGEL_SIN_STEP))
+      const ny = dir.x.mul(VOGEL_SIN_STEP).add(dir.y.mul(VOGEL_COS_STEP))
+      dir.assign(vec2(nx, ny))
+    })
+  }
   return sum.mul(1 / 5)
 })
 
