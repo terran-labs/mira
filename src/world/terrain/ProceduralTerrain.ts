@@ -34,6 +34,7 @@ import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
+import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { nearCavern } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import { cavernRoofAt } from './caves/cavernVolume'
@@ -179,6 +180,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly arches: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
   readonly caverns: Caverns
+  private readonly cascadeFerns: ArchipelagoFerns
   /** The rock every cave of the world wears: one material for caverns and welded spring hoods. */
   private readonly caveRock: CaveRock
   /** Mushroom grottos on land (#37). Off unless world.grottos is set: it builds nothing at 0. */
@@ -287,6 +289,7 @@ export class ProceduralTerrain implements Terrain {
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock), 'Caverns')
+    this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera), 'Cascade ferns')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Grottos')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera), 'Mars basalt rocks')
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
@@ -771,6 +774,7 @@ export class ProceduralTerrain implements Terrain {
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
+      this.cascadeFerns.rebuild()
       this.grottos.rebuild()
       this.marsRocks.rebuild()
       this.marsPebbles.rebuild()

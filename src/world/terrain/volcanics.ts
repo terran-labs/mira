@@ -43,7 +43,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, fallsFromRivers } from '../water/mist'
-import { clipRiverAboveLevel, confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { blendCascadeShelves, clipRiverAboveLevel, confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 
@@ -632,12 +632,13 @@ export class Volcanics implements System {
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
-        const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri])
+        const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], r.cascade)
         if (pieces.points.length < 2) continue
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
         // Seated: the mouth runs on over the water it reaches and thins away there, and the
         // lake is still water for an overflow river's head (it is only draped past it).
-        const rawLine = seated ? confluenceLine(pieces.points, blendAt, bodyAt) : pieces.points
+        const confluence = seated || r.cascade ? confluenceLine(pieces.points, blendAt, bodyAt) : undefined
+        const rawLine = confluence && r.cascade ? blendCascadeShelves(confluence, lava) : confluence ?? pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
         const ribbon = buildRiverSurface(

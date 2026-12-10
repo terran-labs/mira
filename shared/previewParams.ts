@@ -315,6 +315,10 @@ export const riverSeating = defineParam<number>({
   id: 'terrain.riverSeating', label: 'Rivers seated in their channels and blended into pools',
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
+export const archipelagoCascades = defineParam<number>({
+  id: 'terrain.archipelagoCascades', label: 'Archipelago cascade shelves and fern groves',
+  group: 'World', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
 
 /**
  * Issue 288. The cave foundation: spring cave hoods and natural arch feet are welded into the

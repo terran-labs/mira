@@ -91,8 +91,9 @@ export function drapeRiver(
 const DRAPE_STEP = 1.25
 
 /** The water a river's mouth runs into: the lake, a pool or the sea, -Infinity where there is none. */
-export function receivingWater(lava: LavaFeatures, sea: number, includeSources = false): (x: number, z: number) => number {
-  const pools = includeSources ? [...lava.pools, ...lava.rivers.flatMap(r => r.source ? [r.source] : [])] : lava.pools
+export function receivingWater(lava: LavaFeatures, sea: number, includeSources = false, includeShelves = true): (x: number, z: number) => number {
+  const receivers = includeShelves ? lava.pools : lava.pools.filter(p => !p.cascadeShelf)
+  const pools = includeSources ? [...receivers, ...lava.rivers.flatMap(r => r.source ? [r.source] : [])] : receivers
   const count = (lava.lake ? 1 : 0) + pools.length
   const bx = new Float64Array(count)
   const bz = new Float64Array(count)
@@ -133,8 +134,8 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
   if (!kept) draped.set(lava, (kept = []))
   const known = kept.find((k) => k.sea === sea && k.ground === ground && k.seated === seated)
   if (known) return known.rivers
-  const waterAt = receivingWater(lava, sea)
-  const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea)
+  const waterAt = receivingWater(lava, sea, false, false)
+  const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea, false, false)
   const standAt = seated ? receivingWater(lava, sea, true) : waterAt
   const rivers = lava.rivers.map((r) => {
     if (r.points.length < 2) return []
@@ -264,6 +265,22 @@ export function confluenceLine(points: readonly Point[], stillAt: (x: number, z:
 
 const REACH_STEP = 1.5
 
+/** Blend each Archipelago ribbon into the catch pools without shortening its physical line. */
+export function blendCascadeShelves(points: ConfluencePoint[], lava: LavaFeatures): ConfluencePoint[] {
+  const shelves = lava.pools.filter(p => p.cascadeShelf)
+  for (const point of points) {
+    for (const p of shelves) {
+      if (Math.abs(point.y - p.surface) > 0.3) continue
+      const d = Math.hypot(point.x - p.x, point.z - p.z) / p.radius
+      const t = Math.min(1, Math.max(0, (d - 0.55) / 0.45))
+      const fade = t * t * (3 - 2 * t)
+      point.blend = Math.max(point.blend, 1 - fade)
+      point.fade *= fade
+    }
+  }
+  return points
+}
+
 /**
  * Clip a river polyline at `minY` (ocean `seaLevel`) so delta mouths never render a second
  * water surface submerged beneath the ocean (#518). Segments crossing `minY` terminate at the
@@ -324,11 +341,17 @@ export function riverPieces(
   gravity: number, maxSpeed: number,
   /** The drape already made (drapedRivers), so drawing uses exactly what physics floats on. */
   ready?: readonly Point[],
+  cascade = false,
 ): RiverPieces {
   const draped = ready ? [...ready] : drapeRiver(ground, points, waterAt)
   const drops = findDrops(draped)
   const sheets: THREE.BufferGeometry[] = []
   const covered: number[] = []
+  const sheetAt = (lip: Point, foot: Point) => {
+    const broad = buildFallSheet(ground, lip, foot, width, gravity, maxSpeed)
+    // Keep broad sheets where the bank is clear and taper confined sections without piercing rock.
+    return broad ?? (cascade ? buildFallSheet(ground, lip, foot, width * 0.8, gravity, maxSpeed) : null)
+  }
   // Sheer edges: one step falls further than a drop does over its whole run. The water
   // leaves the lip at the speed of the stretch above it and lands that far out.
   for (let i = 1; i + 1 < draped.length; i++) {
@@ -345,7 +368,7 @@ export function riverPieces(
     const fx = lip.x + adx * invAlong, fz = lip.z + adz * invAlong
     // It lands on the receiving water where there is some, else at the level below the edge.
     const foot = { x: fx, y: Math.min(lip.y, Math.max(below.y, waterAt(fx, fz))), z: fz }
-    const sheet = buildFallSheet(ground, lip, foot, width, gravity, maxSpeed)
+    const sheet = sheetAt(lip, foot)
     if (sheet) { sheets.push(sheet); covered.push(i) }
   }
   // Steep runs: the full arc first, then its individual ledges, tallest first.
@@ -355,7 +378,7 @@ export function riverPieces(
     const ledges = Array.from({ length: s.end - s.start }, (_, i) => [s.start + i, s.start + i + 1] as const)
       .sort(([a, b], [c, d]) => (draped[c].y - draped[d].y) - (draped[a].y - draped[b].y))
     for (const [a, b] of [[s.start, s.end], ...ledges]) {
-      const sheet = buildFallSheet(ground, draped[a], draped[b], width, gravity, maxSpeed)
+      const sheet = sheetAt(draped[a], draped[b])
       if (sheet) { sheets.push(sheet); break }
     }
   }

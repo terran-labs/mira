@@ -50,6 +50,8 @@ export interface LavaLake {
 }
 
 export interface LavaPool {
+  /** A landing basin that a continuous cascade passes through on its way downhill. */
+  cascadeShelf?: true
   hotSpring?: boolean
   x: number
   z: number
@@ -105,6 +107,8 @@ export function findDrops(points: readonly LavaRiverPoint[]): RiverDrop[] {
 }
 
 export interface LavaRiver {
+  /** The Archipelago channel shaped into stepped falls. */
+  cascade?: true
   points: LavaRiverPoint[]
   width: number
   /** Headwater basin for a spring-fed river. An overflow draws from the summit lake. */
