@@ -18,6 +18,8 @@ import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
+import { planAlpineOutlet, routeAlpineOutlet } from './caves/alpineOutletPilot'
+import { carveCavern } from './caves/cavernLayout'
 
 export const worldSpringCaves = defineParam({
   id: 'world.springCaves',
@@ -308,7 +310,7 @@ export const springCavesPass: TerrainPass = {
 
       const frontSurfaceY = sampleSurfaceAlongRiver(r.points, depthFront)
       const clearRadius = Math.max(chamberRadius + wallThick + 4, Math.max(depthBack, depthFront) + 4)
-      caves.push({
+      const spring: SpringCavePlacement = {
         x: p0.x,
         y: floorY,
         z: p0.z,
@@ -331,8 +333,16 @@ export const springCavesPass: TerrainPass = {
         clearRadius,
         hot,
         seed: caveSeed,
-      })
-      cavesByRiver.set(r, caves[caves.length - 1])
+      }
+      const pilot = data.caverns?.length ? undefined : planAlpineOutlet(data, spring)
+      if (pilot) {
+        carveCavern(data, pilot)
+        routeAlpineOutlet(r, pilot, spring.poolRadius)
+        data.caverns = [pilot]
+        continue
+      }
+      caves.push(spring)
+      cavesByRiver.set(r, spring)
     }
 
     // Carve the continuous recessed tunnel floor and circular secret chamber floor into data.heights.
@@ -404,7 +414,7 @@ export const springCavesPass: TerrainPass = {
     }
 
     for (const river of data.lava.rivers) {
-      if (!river.overflow && river.points.length > 1) connectSpring(data, river, carved, cavesByRiver.get(river))
+      if (!river.source && !river.overflow && river.points.length > 1) connectSpring(data, river, carved, cavesByRiver.get(river))
     }
     data.caves = caves
   },

@@ -266,6 +266,7 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
 export const cavernPass: TerrainPass = {
   name: 'caverns',
   run(data: TerrainData): void {
+    if (data.caverns?.some(c => c.outletPilot)) return
     data.caverns = []
     if (!data.settings.caves || !CAVERN_LOOKS.includes(data.settings.look)) return
     const site = findCavernSite(data)

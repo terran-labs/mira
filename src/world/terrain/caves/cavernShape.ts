@@ -52,6 +52,8 @@ export interface CavernPlacement {
   centreZ: number
   clearRadius: number
   seed: number
+  /** Inward grade for the one spring-outlet prototype, rising toward its headwater. */
+  outletPilot?: true
   /** The ground as it was before the carve, under and around the cavern. */
   ground: GroundPatch
 }
@@ -114,7 +116,7 @@ export function floorAt(c: CavernPlacement, s: number): number {
     return (distance + halfBlend) ** 2 / (4 * halfBlend)
   }
   const along = roundedRise(s) - roundedRise(s - c.length)
-  return c.y - 0.02 * along
+  return c.y + (c.outletPilot ? 0.025 : -0.02) * along
 }
 
 /** Tunnel half-width at `s`: flared a quarter wider at the mouth. */
@@ -232,7 +234,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   }
 
   // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow.
-  const band = 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
+  const band = c.outletPilot ? -4 : 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
   const shell = 2.1 - Math.abs(tube)
   let collar = shell < band ? shell : band
   if (y < floor - 0.5) collar = -4
@@ -277,7 +279,7 @@ export function rockFieldColumn(
   const pr2 = ps * ps + pt * pt
   const nearPillar = pr2 < 81
   const pr = nearPillar ? Math.sqrt(pr2) : 0
-  const band = 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
+  const band = c.outletPilot ? -4 : 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
   const floorLow = floor - 0.5
   const s085 = s * 0.085, t085 = t * 0.085
   const s31 = s * 0.31, t31 = t * 0.31
