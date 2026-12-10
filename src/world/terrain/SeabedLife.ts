@@ -14,7 +14,8 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
 import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
-import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterShaftContact } from '../../../shared/previewParams'
+import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterRootedContact, waterShaftContact } from '../../../shared/previewParams'
+import { KELP_FOOT_BOTTOM, KELP_FOOT_INDICES, KELP_FOOT_ROWS, KELP_FOOT_SIDES, KELP_FOOT_SPAN, KELP_FOOT_TOP, kelpFootRadius, kelpFootVertices } from './kelpFoot'
 import { SHAFT_TIP_KEEPS, SHAFT_TOUCH_LEAST, SeaShafts, hullOf } from './seaShaft'
 import { seaWake, wakeNode, type WakeMover } from './seaWake'
 import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
@@ -1115,16 +1116,17 @@ function buildKelpBase(detail: boolean): KelpBuild {
 
   // A rounded common foot flares into six low roots. Only the solid foot resists
   // a vehicle. All its vertices have zero sway weight, including the buried skirt.
-  const sides = 16
+  const sides = KELP_FOOT_SIDES
   const footVertex = (t: number, side: number) => {
     const angle = side * Math.PI * 2 / sides
     const root = (1 - t) ** 3
     const lobe = 0.5 + 0.5 * Math.cos(angle * 6)
-    const radius = 0.06 + 0.28 * (1 - t * t) + (0.2 + 0.38 * lobe) * root
+    const radius = kelpFootRadius(t, lobe)
+    const y = KELP_FOOT_BOTTOM + KELP_FOOT_SPAN * t
     const dx = Math.cos(angle), dz = Math.sin(angle)
-    pos.push(radius * dx, -0.05 + 0.26 * t, radius * dz)
+    pos.push(radius * dx, y, radius * dz)
     // The foot is the same in both forms.
-    if (detail) onPlain.push(radius * dx, -0.05 + 0.26 * t, radius * dz)
+    if (detail) onPlain.push(radius * dx, y, radius * dz)
     const dr = -0.56 * t - 3 * (0.2 + 0.38 * lobe) * (1 - t) ** 2
     const da = -1.14 * Math.sin(6 * angle) * root / radius
     const nx = dx + da * dz, ny = -dr / 2.6, nz = dz - da * dx
@@ -1133,8 +1135,8 @@ function buildKelpBase(detail: boolean): KelpBuild {
     col.push(0.19 + 0.25 * t, 0.18 + 0.38 * t, 0.14 + 0.32 * t)
     surf.push(0, 0, 0, 0)
   }
-  for (let row = 0; row < 5; row++) {
-    const lo = row / 5, hi = (row + 1) / 5
+  for (let row = 0; row < KELP_FOOT_ROWS; row++) {
+    const lo = row / KELP_FOOT_ROWS, hi = (row + 1) / KELP_FOOT_ROWS
     for (let side = 0; side < sides; side++) {
       footVertex(lo, side); footVertex(hi, side); footVertex(hi, side + 1)
       footVertex(lo, side); footVertex(hi, side + 1); footVertex(lo, side + 1)
@@ -1781,6 +1783,7 @@ export class SeabedLife implements System {
   private readonly visibleFrom = new Map<SeabedKelpItem, number>()
   private lastDensity = -1
   private lastFlexible = false
+  private lastRooted = false
   private anchorX = Infinity
   private anchorZ = Infinity
   private readonly colPos = { x: 0, y: 0, z: 0 }
@@ -1874,12 +1877,13 @@ export class SeabedLife implements System {
     this.addMover(body)
     // Flexible shafts (issue 417, seaShaft.ts): kelp, seaweed and plumes at any height. With the
     // setting at 0 the sea is as shipped: kelp's own resistance below.
+    const rooted = waterRootedContact.value > 0
     const flexible = waterShaftContact.value
     if (flexible > 0 && this.shafts) {
-      if (body.translation().y <= this.builtSea + 1.5) this.shafts.step(body, dt, flexible, Math.max(0, Math.min(1, waterSeabedLife.value)))
+      if (body.translation().y <= this.builtSea + 1.5) this.shafts.step(body, dt, flexible, Math.max(0, Math.min(1, waterSeabedLife.value)), rooted, this.pressShaft)
       return
     }
-    if (this.holdfasts.size === 0) return
+    if (rooted || this.holdfasts.size === 0) return
     const p = body.translation()
     // Kelp grows strictly below builtSea: skip linvel and holdfast scans on dry land or above surface.
     if (p.y > this.builtSea + 1.5) return
@@ -1901,14 +1905,23 @@ export class SeabedLife implements System {
     }
   }
 
+  private readonly pressShaft = (x: number, y: number, z: number, dx: number, dz: number, load: number, keel: number): void => {
+    seaWake.contact(x, y, z, dx, dz, load, keel)
+  }
+
   syncColliders(px: number, pz: number): void {
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
     const dpx = px - this.anchorX, dpz = pz - this.anchorZ
-    // With flexible shafts (water.shaftContact, issue 417) a kelp is soft from root to tip: no rigid
-    // post stands inside it for a low hull to strike (issue 465). The posts are for the setting at 0.
     const flexible = waterShaftContact.value > 0
+    const rooted = waterRootedContact.value > 0
+    if (rooted !== this.lastRooted) {
+      this.lastRooted = rooted
+      this.lastDensity = -1
+      if (this.world) for (const collider of this.holdfasts.values()) this.world.removeCollider(collider, true)
+      this.holdfasts.clear()
+    }
     if (flexible !== this.lastFlexible) { this.lastFlexible = flexible; this.lastDensity = -1 }
-    if (flexible) {
+    if (flexible && !rooted) {
       if (this.world) for (const collider of this.holdfasts.values()) this.world.removeCollider(collider, true)
       this.holdfasts.clear()
       return
@@ -1957,7 +1970,7 @@ export class SeabedLife implements System {
           const existing = this.holdfasts.get(plant)
           const radius = 0.25 * plant.girth
           const halfH = Math.max(0, 0.08 * plant.height - radius / 2)
-          const y = plant.y + halfH
+          const y = rooted ? plant.y : plant.y + halfH
           if (existing) {
             const old = existing.translation()
             if (Math.abs(old.x - x) > 0.01 || Math.abs(old.z - z) > 0.01) {
@@ -1965,7 +1978,10 @@ export class SeabedLife implements System {
               existing.setTranslation(colPos)
             }
           } else {
-            const desc = RAPIER.ColliderDesc.capsule(halfH, radius).setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+            const desc = rooted
+              ? RAPIER.ColliderDesc.trimesh(kelpFootVertices(plant.height, plant.girth, plant.yaw), KELP_FOOT_INDICES, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+              : RAPIER.ColliderDesc.capsule(halfH, radius)
+            desc.setTranslation(x, y, z).setFriction(0.2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             this.holdfasts.set(plant, this.world.createCollider(desc))
           }
         }
@@ -2102,6 +2118,7 @@ export class SeabedLife implements System {
     const shaftBendU = uniform(0).setGroup(shaftBendGroup).onRenderUpdate(() => (waterShaftContact.value > 0 ? 1 : 0))
     /** 1 with the wake preview on (water.plantWake, issue 465): the arc a pushed shaft comes down on. Behind a uniform: no shader is built when it changes. */
     const plantWakeU = uniform(0).setGroup(shaftBendGroup).onRenderUpdate(() => (waterPlantWake.value > 0 ? 1 : 0))
+    const rootedU = uniform(0).setGroup(shaftBendGroup).onRenderUpdate(() => (waterRootedContact.value > 0 ? KELP_FOOT_TOP : 0))
     /**
      * How the wake leans a plant rooted at `foot` (world) and `height` metres tall (issue 465,
      * seaWake.ts): a level vector, out from the side of whatever hull is beside it and forward
@@ -2111,21 +2128,24 @@ export class SeabedLife implements System {
      * have gone the plant swings back past upright and settles. One for kelp, seaweed, plumes
      * and seagrass; the caller scales it by how far up the plant the vertex is.
      */
-    const leanAway = (foot: N, height: N, mask?: N): N => Fn(() => {
+    const leanAway = (foot: N, height: N, mask: N, rooted: N): N => Fn(() => {
       // x, y: the lean. z: the world height the plant was pushed at, for the shaft's curve.
       // w: half the pusher's height, for the keel a tall plant bows under (keelBend.ts).
       const out = vec4(0, 0, foot.y, 0).toVar()
       const read = () => {
-        const wake: N = wakeNode(vec2(foot.x, foot.z)).toVar()
+        const wake: N = wakeNode(vec2(foot.x, foot.z), true).toVar()
         If(wake.xy.dot(wake.xy).greaterThan(1e-6), () => {
           // A push well above or below the plant does not reach it: a hull's own height counts.
           const dy = wake.z.sub(foot.y.add(height.mul(0.5))).abs().toVar()
-          const maxVert = height.mul(0.65).add(4.0).add(wake.w).toVar()
+          const span = wake.w.abs().toVar()
+          const maxVert = height.mul(0.65).add(4.0).add(span).toVar()
           const vT = clamp(maxVert.sub(dy).div(height.mul(0.33).add(4.0)), 0, 1).toVar()
-          out.assign(vec4(wake.xy.mul(vT.mul(vT).mul(float(3).sub(vT.mul(2)))), wake.z, wake.w))
+          // Passing water still stirs a kelp, but a full bend comes from a real shaft load.
+          const load = rooted.and(wake.w.greaterThanEqual(0)).select(0.28, 1)
+          out.assign(vec4(wake.xy.mul(vT.mul(vT).mul(float(3).sub(vT.mul(2)))).mul(load), wake.z, span))
         })
       }
-      if (mask) If(mask.greaterThan(0.001), read); else read()
+      If(mask.greaterThan(0.001), read)
       return out
     })()
 
@@ -2256,7 +2276,8 @@ export class SeabedLife implements System {
       const rxF = sx.mul(cyF).sub(sz.mul(syF))
       const rzF = sx.mul(syF).add(sz.mul(cyF))
 
-      const u = fSurf.x.clamp(0.0, 1.0).toVar()
+      const fixedShare = speciesGlowU.w.mul(rootedU).toVar()
+      const u = fSurf.x.sub(fixedShare).div(float(1).sub(fixedShare)).clamp(0.0, 1.0).toVar()
       // Use algebraic mix on binary speciesGlowU.z (0 or 1) instead of `select(isGrass, ...)` so
       // Three.js r187 does not emit 6 duplicate if/else copies of `phase` across floraSway and vFloraBio.
       const grassF = speciesGlowU.z
@@ -2287,7 +2308,7 @@ export class SeabedLife implements System {
       // A vehicle close by parts the plant or lays seagrass over away from itself.
       // Evaluate leanAway and floraSway once at top-level before branching on isGrass so
       // Three.js r187 does not duplicate the vehicle-lean and sway blocks in both arms.
-      const floraLean = leanAway(vec3(fOrig.x, fOrig.y, fOrig.z), fOrig.w.mul(mix(float(1), float(1.1), grassF)), u).toVar()
+      const floraLean = leanAway(vec3(fOrig.x, fOrig.y, fOrig.z), fOrig.w.mul(mix(float(1), float(1.1), grassF)), u, fixedShare.greaterThan(0)).toVar()
       const disp = Fn(() => {
         const out = vec3(0).toVar()
         const sway = floraSway.toVar()
@@ -2300,20 +2321,22 @@ export class SeabedLife implements System {
           If(sq.greaterThan(1e-6), () => { gDrop.assign(sq.sqrt().mul(0.42)) })
           out.assign(vec3(sway.x.add(gLean.x), gDrop, sway.y.add(gLean.y)))
         }).Else(() => {
-          const shape = u.mul(fOrig.w.mul(0.16).add(1.4)).toVar()
+          const flexibleHeight = fOrig.w.mul(float(1).sub(fixedShare)).toVar()
+          const flexRoot = fOrig.y.add(fOrig.w.mul(fixedShare)).toVar()
+          const shape = u.mul(flexibleHeight.mul(0.16).add(1.4)).toVar()
           If(shaftBendU.greaterThan(0.5), () => {
-            const touch = clamp(pushed.z.sub(fOrig.y).div(max(fOrig.w, 0.01)), SHAFT_TOUCH_LEAST, 1).toVar()
+            const touch = clamp(pushed.z.sub(flexRoot).div(max(flexibleHeight, 0.01)), SHAFT_TOUCH_LEAST, 1).toVar()
             const below = clamp(u.div(touch), 0, 1).toVar()
             const above = clamp(u.sub(touch).div(max(float(1).sub(touch), 1e-4)), 0, 1).toVar()
             const curve = below.mul(below).mul(float(3).sub(below.mul(2))).mul(float(1).sub(above.mul(above).mul(float(3).sub(above.mul(2))).mul(1 - SHAFT_TIP_KEEPS)))
-            shape.assign(curve.mul(fOrig.w.mul(0.16).add(1.4)).mul(touch.mul(0.45).add(0.55)))
+            shape.assign(curve.mul(flexibleHeight.mul(0.16).add(1.4)).mul(touch.mul(0.45).add(0.55)))
           })
           const lean = pushed.xy.mul(shape).toVar()
           // A point of a shaft swings about the plant's root: it keeps its distance from the root, so
           // what it moves aside it comes down, on a circle (issue 465). Held to a bow of about 45 degrees.
           const rawX = sway.x.add(lean.x).toVar()
           const rawZ = sway.y.add(lean.y).toVar()
-          const arm = max(u.mul(fOrig.w), 0.05).toVar()
+          const arm = max(u.mul(flexibleHeight), 0.05).toVar()
           const most = arm.mul(0.72).toVar()
           const asideSq = rawX.mul(rawX).add(rawZ.mul(rawZ)).toVar()
           const asideRaw = float(0).toVar()
@@ -2326,10 +2349,11 @@ export class SeabedLife implements System {
           const dropY = mix(dropShipped, arm.sub(max(arm.mul(arm).sub(aside.mul(aside)), 0).sqrt()), plantWakeU)
           out.assign(vec3(totX, dropY, totZ))
           // Under a hull a tall plant bows to its keel instead of standing through it (issue 533, keelBend.ts).
-          If(keelUniform.x.greaterThan(0.001).and(pushed.xy.dot(pushed.xy).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
+          const keelAboveBase = fixedShare.lessThan(0.001).or(pushed.z.sub(pushed.w).greaterThan(flexRoot))
+          If(keelAboveBase.and(keelUniform.x.greaterThan(0.001)).and(pushed.xy.dot(pushed.xy).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
             const asideNow = vec2(totX, totZ).length().toVar()
             const standing = arm.sub(dropY).toVar()
-            const bow = keelBowNode(pushed, fOrig.y, arm, asideNow, standing).toVar()
+            const bow = keelBowNode(pushed, flexRoot, arm, asideNow, standing).toVar()
             If(bow.y.lessThan(standing.sub(1e-4)), () => {
               const dir: N = vec2(pushed.xy.normalize()).toVar()
               If(asideNow.greaterThan(1e-4), () => { dir.assign(vec2(totX, totZ).div(asideNow)) })

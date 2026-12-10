@@ -418,6 +418,11 @@ export const waterShaftContact = defineParam<number>({
   id: 'water.shaftContact', label: 'Sea plants: flexible shafts (preview)', group: 'Water', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
 })
+/** Solid kelp holdfasts with flexible growth above them (#566). */
+export const waterRootedContact = defineParam<number>({
+  id: 'water.rootedContact', label: 'Sea kelp: solid cone bases (preview)', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
 /**
  * Sea plants that remember (issue 465, owner 8 December 2026: "I just want to be able to make the vegetation
  * dance more"): kelp, seaweed, plumes and seagrass part round whole hulls and sway back from a wake with
