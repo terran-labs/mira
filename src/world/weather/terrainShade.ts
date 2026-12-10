@@ -526,8 +526,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const data32 = new Uint32Array(data.buffer)
   const staged32 = new Uint32Array(staged.buffer)
   const dirtyTiles = new Uint8Array(SHADE_TILES * SHADE_TILES)
-  // Scratch buffer sized for one full tile-row (256 x 32 rgba16float = 64 KB) so adjacent dirty tiles pack into one writeTexture.
-  const tileScratch = new Uint32Array(cells * SHADE_TILE * 2)
+  // Scratch buffer sized for 2D coalesced dirty tile rects so vertical + horizontal runs pack into one writeTexture.
+  const tileScratch = new Uint32Array(count * 2)
   let dirtyCount = 0
   let partialActive = false
   let uploadedGpuTex: GPUTexture | null = null
@@ -573,6 +573,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       dirtyCount = 0
       writeDest.origin.x = 0
       writeDest.origin.y = 0
+      writeLayout.offset = 0
       writeLayout.bytesPerRow = cells * 8
       writeLayout.rowsPerImage = cells
       writeSize.width = cells
@@ -580,8 +581,6 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       queue.writeTexture(writeDest, data, writeLayout, writeSize)
       return true
     }
-    writeLayout.rowsPerImage = SHADE_TILE
-    writeSize.height = SHADE_TILE
     const rowWords = cells * 2
     for (let ty = 0; ty < SHADE_TILES; ty++) {
       const rowBase = ty * SHADE_TILES
@@ -589,24 +588,46 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       while (tx < SHADE_TILES) {
         if (!dirtyTiles[rowBase + tx]) { tx++; continue }
         const startTx = tx
-        while (tx < SHADE_TILES && dirtyTiles[rowBase + tx]) {
-          dirtyTiles[rowBase + tx] = 0
-          tx++
+        while (tx < SHADE_TILES && dirtyTiles[rowBase + tx]) tx++
+        let endTy = ty + 1
+        while (endTy < SHADE_TILES) {
+          const nextBase = endTy * SHADE_TILES
+          let allDirty = true
+          for (let x = startTx; x < tx; x++) {
+            if (!dirtyTiles[nextBase + x]) { allDirty = false; break }
+          }
+          if (!allDirty) break
+          endTy++
+        }
+        for (let y = ty; y < endTy; y++) {
+          const b = y * SHADE_TILES
+          for (let x = startTx; x < tx; x++) dirtyTiles[b + x] = 0
         }
         const spanTiles = tx - startTx
+        const spanRows = endTy - ty
         const spanTexels = spanTiles * SHADE_TILE
-        const spanWords = spanTexels * 2
+        const spanHeight = spanRows * SHADE_TILE
         const y0 = ty * SHADE_TILE
-        const xWord0 = startTx * SHADE_TILE * 2
-        for (let r = 0; r < SHADE_TILE; r++) {
-          const srcOff = (y0 + r) * rowWords + xWord0
-          tileScratch.set(data32.subarray(srcOff, srcOff + spanWords), r * spanWords)
-        }
         writeDest.origin.x = startTx * SHADE_TILE
         writeDest.origin.y = y0
-        writeLayout.bytesPerRow = spanTexels * 8
+        writeLayout.rowsPerImage = spanHeight
         writeSize.width = spanTexels
-        queue.writeTexture(writeDest, tileScratch.subarray(0, spanWords * SHADE_TILE), writeLayout, writeSize)
+        writeSize.height = spanHeight
+        if (spanTiles === SHADE_TILES) {
+          writeLayout.offset = y0 * cells * 8
+          writeLayout.bytesPerRow = cells * 8
+          queue.writeTexture(writeDest, data, writeLayout, writeSize)
+        } else {
+          const spanWords = spanTexels * 2
+          const xWord0 = startTx * SHADE_TILE * 2
+          for (let r = 0; r < spanHeight; r++) {
+            const srcOff = (y0 + r) * rowWords + xWord0
+            tileScratch.set(data32.subarray(srcOff, srcOff + spanWords), r * spanWords)
+          }
+          writeLayout.offset = 0
+          writeLayout.bytesPerRow = spanTexels * 8
+          queue.writeTexture(writeDest, tileScratch.subarray(0, spanWords * spanHeight), writeLayout, writeSize)
+        }
       }
     }
     dirtyCount = 0
