@@ -1,8 +1,26 @@
-import { Fn, If, Loop, abs, clamp, dot, float, length, max, mix, screenSize, smoothstep, step, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, Loop, abs, clamp, dot, float, length, max, mix, screenSize, smoothstep, step, uv, vec2, vec3, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../core/shaderF16'
 import type { GlassSurfaces } from './compose'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+const flatGlassBlendF16 = wgslFn(`
+fn flatGlassBlendF16(resIn: vec3<f32>, bgIn: vec3<f32>, bodyIn: vec4<f32>, satIn: f32, ringOnIn: f32, distIn: f32, aaPtIn: f32, covOpIn: f32) -> vec3<f32> {
+  let bg = vec3<f16>(bgIn);
+  let lum = dot(bg, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
+  let satBg = clamp(mix(vec3<f16>(lum), bg, f16(satIn)), vec3<f16>(0.0h), vec3<f16>(1.0h));
+  let body = vec4<f16>(bodyIn);
+  var face = mix(satBg, body.rgb, body.a);
+  let aa = f16(aaPtIn);
+  let d = f16(distIn);
+  if (ringOnIn > 0.5 && d > -1.5h - aa) {
+    let ringCov = smoothstep(-1.5h - aa, -1.5h + aa, d) * 0.9h;
+    face = mix(face, vec3<f16>(1.0h), ringCov);
+  }
+  return vec3<f32>(mix(vec3<f16>(resIn), face, f16(covOpIn)));
+}
+`)
 
 /**
  * Lightweight Flat frost compositor for Android WebGPU: renders CSS Flat's blurred, saturated
@@ -10,7 +28,9 @@ type N = any
  * its cross-API WebGPU -> Skia backdrop-filter texture copy (~2 to 3 ms per frame).
  */
 export function composeFlatGlass(original: N, glass: GlassSurfaces, blurred?: (uv: N) => N): N {
-  return Fn(() => {
+  return Fn((_: unknown[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     const result = original.toVar()
     const size = glass.viewport.xy.max(vec2(1)).toVar()
     const invSize = vec2(1).div(size).toVar()
@@ -50,17 +70,24 @@ export function composeFlatGlass(original: N, glass: GlassSurfaces, blurred?: (u
               If(coverage.greaterThan(0.001), () => {
                 const bg = (blurred ? blurred(uvCur) : result.rgb).toVar()
                 const sat = glass.filters.element(i).y
-                const lum = dot(bg, vec3(0.2126, 0.7152, 0.0722))
-                const satBg = clamp(mix(vec3(lum), bg, sat), 0, 1)
                 const body = glass.bodies.element(i)
-                const face = mix(satBg, body.rgb, body.a).toVar()
-                // Crisp 1.5 pt inset white ring matching CSS --button-on-ring on latched buttons.
                 const ringOn = presentation?.z ?? float(0)
-                If(ringOn.greaterThan(0.5).and(distance.greaterThan(float(-1.5).sub(aaPt))), () => {
-                  const ringCov = smoothstep(float(-1.5).sub(aaPt), float(-1.5).add(aaPt), distance).mul(0.9)
-                  face.assign(mix(face, vec3(1), ringCov))
-                })
-                result.rgb.assign(mix(result.rgb, face, coverage.mul(opacity)))
+                if (useF16) {
+                  result.rgb.assign(flatGlassBlendF16({
+                    resIn: result.rgb, bgIn: bg, bodyIn: body, satIn: sat,
+                    ringOnIn: ringOn, distIn: distance, aaPtIn: aaPt, covOpIn: coverage.mul(opacity),
+                  }))
+                } else {
+                  const lum = dot(bg, vec3(0.2126, 0.7152, 0.0722))
+                  const satBg = clamp(mix(vec3(lum), bg, sat), 0, 1)
+                  const face = mix(satBg, body.rgb, body.a).toVar()
+                  // Crisp 1.5 pt inset white ring matching CSS --button-on-ring on latched buttons.
+                  If(ringOn.greaterThan(0.5).and(distance.greaterThan(float(-1.5).sub(aaPt))), () => {
+                    const ringCov = smoothstep(float(-1.5).sub(aaPt), float(-1.5).add(aaPt), distance).mul(0.9)
+                    face.assign(mix(face, vec3(1), ringCov))
+                  })
+                  result.rgb.assign(mix(result.rgb, face, coverage.mul(opacity)))
+                }
               })
             })
           })
