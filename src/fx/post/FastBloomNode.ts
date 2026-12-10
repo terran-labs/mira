@@ -72,12 +72,12 @@ const bloomUpFinalF16 = wgslFn(`
 fn bloomUpFinalF16(
   b0In: vec3<f32>, b1In: vec3<f32>, b2In: vec3<f32>, b3In: vec3<f32>,
   s0In: vec3<f32>, s1In: vec3<f32>, s2In: vec3<f32>, s3In: vec3<f32>, wIn: vec2<f32>
-) -> vec4<f32> {
+) -> vec3<f32> {
   let wx = f16(wIn.x);
   let wy = f16(wIn.y);
   let baseSum = vec3<f16>(b0In) * wx + vec3<f16>(b1In) * wx + vec3<f16>(b2In) * wx + vec3<f16>(b3In) * wx;
   let lowSum = vec3<f16>(s0In) * wy + vec3<f16>(s1In) * wy + vec3<f16>(s2In) * wy + vec3<f16>(s3In) * wy;
-  return vec4<f32>(vec3<f32>(baseSum + lowSum), 1.0);
+  return vec3<f32>(baseSum + lowSum);
 }
 `)
 
@@ -568,7 +568,7 @@ export class FastBloomNode extends Node {
           let out: N
           if (useShaderF16(b)) {
             enableF16(b)
-            out = bloomUpFinalF16({ b0In: b0, b1In: b1, b2In: b2, b3In: b3, s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: finalWeights }).rgb.toVar()
+            out = (bloomUpFinalF16({ b0In: b0, b1In: b1, b2In: b2, b3In: b3, s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: finalWeights }) as N).toVar()
           } else {
             const lowerSum = s0.add(s1).add(s2).add(s3)
             const baseSum = b0.add(b1).add(b2).add(b3)
