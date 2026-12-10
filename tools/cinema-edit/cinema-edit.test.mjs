@@ -1,5 +1,8 @@
 // Invariants of the weekly edit that would ship a broken video or a bad request if they failed.
-// Pure: no ffmpeg, no network, no npm dependencies (runs in the root `npm run test:tools`).
+// Pure: no ffmpeg, no network, no npm dependencies, no Python. This file matches the root
+// `npm run test:tools` glob, which tools/release.sh runs, so a release must pass it on a checkout where
+// the video tooling was never installed. Import only modules built on Node's own APIs (plan, elevenlabs,
+// paths); a test that needs resvg, ffmpeg, the venv or media belongs in another file outside that glob.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { normaliseEdit, planCut } from './lib/plan.mjs'

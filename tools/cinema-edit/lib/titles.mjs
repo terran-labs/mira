@@ -58,11 +58,15 @@ export function cardSvg(card, W, H, copy, scale = 1) {
     }
     body += '</g>'
   } else if (card.kind === 'chapter') {
-    const size = portrait ? 70 * u : 0.052 * H
-    const x = sa.x0, y = portrait ? sa.y1 - 150 * u : H * 0.83
+    // 16:9: large enough to read on a phone-sized player (about 33 px capitals at 960x540), on the
+    // left title-safe edge with its baseline at 76% of the height, clear of a player's control bar,
+    // over a faint soft scrim. 9:16: inside the vertical safe area.
+    const size = portrait ? 70 * u : 0.088 * H
+    const x = sa.x0, y = portrait ? sa.y1 - 150 * u : H * 0.76
     anchor = [x, y]
-    body += `<g filter="url(#sh)"><rect x="${x}" y="${y - size * 1.25}" width="${size * 4}" height="${Math.max(1.5, 2 * u)}" fill="url(#rule)"/>`
-    body += `<text x="${x - size * 0.04}" y="${y}" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${size.toFixed(1)}" letter-spacing="${(size * 0.16).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text.toUpperCase())}</text></g>`
+    if (!portrait) body += `<ellipse cx="${x + W * 0.16}" cy="${y - size * 0.45}" rx="${W * 0.3}" ry="${size * 1.7}" fill="url(#scrim)" opacity="0.7"/>`
+    body += `<g filter="url(#sh)"><rect x="${x}" y="${y - size * 1.2}" width="${size * 3.2}" height="${Math.max(2, 2 * u)}" fill="url(#rule)"/>`
+    body += `<text x="${x - size * 0.04}" y="${y}" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${size.toFixed(1)}" letter-spacing="${(size * (portrait ? 0.16 : 0.12)).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text.toUpperCase())}</text></g>`
   } else if (card.kind === 'lower') {
     const size = portrait ? 44 * u : 0.03 * H
     const x = sa.x0, y = portrait ? sa.y1 - 60 * u - (card.sub ? size * 1.3 : 0) : H * 0.86 - (card.sub ? size * 1.3 : 0)
