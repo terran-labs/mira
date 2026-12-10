@@ -302,14 +302,18 @@ class GeyserPlume {
   }
 }
 
-function clearCascadeBed(ribbon: THREE.BufferGeometry): void {
+function clearCascadeBed(ribbon: THREE.BufferGeometry, trimBank = false): void {
   const positions = ribbon.getAttribute("position")
   const bed = ribbon.getAttribute("groundHeight")
   const slope = ribbon.getAttribute("slope")
   const edge = ribbon.getAttribute("edge")
   for (let i = 0; i < positions.count; i++) {
     if (slope.getX(i) > 0.3 && edge.getX(i) > 0) {
-      positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
+      const y = positions.getY(i), rock = bed.getX(i)
+      // Let high banks clip the edge of the broad Archipelago sheet. Lifting
+      // those outer vertices makes isolated triangles appear on the hillside.
+      if (trimBank && edge.getX(i) < 2 && rock > y + 0.8) continue
+      positions.setY(i, Math.max(y, rock + 0.45))
     }
   }
 }
@@ -572,6 +576,7 @@ export class Volcanics implements System {
     // Seated, a lake's or pool's rim lies on the ground where its lip is low, but for a river's way in or out.
     const crossing = riverCrossing(lava)
     const lip = seated ? (x: number, z: number) => !crossing(x, z) : undefined
+    const crossingShelf = lava.pools.some(p => p.cascadeShelf) ? riverCrossing(lava, 0) : undefined
     // Mesh spacing for lakes, pools and rivers: fine enough near the player's level of detail to
     // carry their waves (see surface.ts WaveSource). Quality 0 Minimal .. 5 Ultra.
     const level = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
@@ -608,7 +613,8 @@ export class Volcanics implements System {
       if (lava.lake && aboveSea(lava.lake.surface)) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
       for (const p of lava.pools) {
         if (!aboveSea(p.surface)) continue
-        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
+        const poolLip = p.cascadeShelf && crossingShelf ? (x: number, z: number) => !crossingShelf(x, z) : lip
+        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, poolLip), still, true)
         this.hasStillMesh = true
       }
       for (const { source: p } of lava.rivers) {
@@ -646,7 +652,7 @@ export class Volcanics implements System {
           (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
           seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
         )
-        clearCascadeBed(ribbon)
+        clearCascadeBed(ribbon, r.cascade)
         // Seated, a river is drawn after the still water it runs onto, every frame from every
         // side (they were sorted by distance, and whichever came second covered the other where
         // the water composites what is behind it). Still below everything drawn over the water.
