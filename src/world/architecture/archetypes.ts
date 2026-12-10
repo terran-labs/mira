@@ -17,10 +17,13 @@
 import {
   ARCH_PALETTES,
   BASE_ARCHETYPE_IDS,
+  DESERT_SANCTUARY_IDS,
   type ArchPalette,
   type ArchPrimitive,
   type BaseArchetypeId,
   type BiosphereSpec,
+  type DesertSanctuaryId,
+  type SpaceBaseArchetypeId,
   type SpaceBasePlan,
   archRng,
   buildArcRampPoints,
@@ -29,6 +32,7 @@ import {
   range,
   rangeInt,
 } from './grammar'
+import { generateDesertSanctuary } from './desertSanctuary'
 
 function makeBiosphere(next: () => number, seed: number, radius: number, mistColor: string): BiosphereSpec {
   const scale = Math.max(0.65, radius / 9.5)
@@ -761,11 +765,34 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
 }
 
 /**
- * Biome-aware deterministic archetype selection. Guarantees slot 0 matches the planet's vibe
- * while still varying with world seed, and slot 1 picks a distinct second archetype.
+ * Biome-aware deterministic archetype selection.
+ *
+ * On Desert worlds (`look === 1`, #546), selects from all three approved Arabian Nights geometric
+ * onion-dome sanctuaries (`star-pavilion-biosphere`, `celestial-onion-citadel`,
+ * `oasis-colonnade-bridge`), featuring the owner's favorite `star-pavilion-biosphere` prominently
+ * (guaranteed primary station on default Desert seed 1 and canonical Desert worlds, and paired
+ * with a distinct companion sanctuary on every 2-station Desert world).
  */
-export function selectSpaceBaseArchetype(look: number, slotIndex: number, seed: number): BaseArchetypeId {
+export function selectSpaceBaseArchetype(
+  look: number,
+  slotIndex: number,
+  seed: number,
+  worldSeedValue?: number,
+): SpaceBaseArchetypeId {
   const next = archRng((seed | 0) ^ ((look + 1) * 0x45d9f3b) ^ 0x9e3779b9)
+  if (Math.round(look) === 1) {
+    const others: readonly DesertSanctuaryId[] = ['celestial-onion-citadel', 'oasis-colonnade-bridge']
+    const forceStar = worldSeedValue === 1 || seed === 1
+    const r0 = next()
+    const pick0: DesertSanctuaryId = forceStar || r0 < 0.60
+      ? 'star-pavilion-biosphere'
+      : r0 < 0.80
+        ? 'celestial-onion-citadel'
+        : 'oasis-colonnade-bridge'
+    if (slotIndex === 0) return pick0
+    if (pick0 !== 'star-pavilion-biosphere') return 'star-pavilion-biosphere'
+    return others[Math.floor(next() * others.length) % others.length]
+  }
   let preferred: readonly BaseArchetypeId[]
   switch (Math.round(look)) {
     case 8: // Mire
@@ -778,7 +805,6 @@ export function selectSpaceBaseArchetype(look: number, slotIndex: number, seed: 
     case 3: // Archipelago
       preferred = ['geodesic-overpass', 'spiral-skydeck', 'mire-spire-atrium', 'pavilion-hangar']
       break
-    case 1: // Desert
     case 6: // Badlands
     case 9: // Ares IV
       preferred = ['pavilion-hangar', 'geodesic-overpass', 'spiral-skydeck', 'mire-spire-atrium']
@@ -813,11 +839,18 @@ export function generateBaseArchetype(
   }
 }
 
+function isDesertSanctuary(id: SpaceBaseArchetypeId): id is DesertSanctuaryId {
+  return (DESERT_SANCTUARY_IDS as readonly string[]).includes(id)
+}
+
 /** Generate a biome-harmonized deterministic `SpaceBasePlan` for a live world placement. */
 export function generateWorldSpaceBase(
-  archetype: BaseArchetypeId,
+  archetype: SpaceBaseArchetypeId,
   look: number,
   seed: number,
 ): SpaceBasePlan {
+  if (isDesertSanctuary(archetype)) {
+    return generateDesertSanctuary(archetype, seed)
+  }
   return generateBaseArchetype(archetype, seed, paletteForLook(look))
 }

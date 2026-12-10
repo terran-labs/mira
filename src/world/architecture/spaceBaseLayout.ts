@@ -14,14 +14,14 @@ import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
 import { HeightSampler } from '../terrain/sampler'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from './archetypes'
-import type { BaseArchetypeId } from './grammar'
+import type { SpaceBaseArchetypeId } from './grammar'
 
 export interface SpaceBasePlacement {
   readonly x: number
   readonly y: number
   readonly z: number
   readonly yaw: number
-  readonly archetype: BaseArchetypeId
+  readonly archetype: SpaceBaseArchetypeId
   readonly look: number
   readonly seed: number
   readonly footprintRadius: number
@@ -202,7 +202,7 @@ export const spaceBasesPass: TerrainPass = {
 
     for (let slot = 0; slot < targetCount; slot++) {
       const stationSeed = (subSeed(data.seed, 317 + slot * 43) ^ ((look + 1) * 0x27d4eb2d)) >>> 0
-      const archetype = selectSpaceBaseArchetype(look, slot, baseSeed)
+      const archetype = selectSpaceBaseArchetype(look, slot, baseSeed, data.seed)
       const plan = generateWorldSpaceBase(archetype, look, stationSeed)
       const footprintRadius = plan.footprintRadius
       const plinthRadius = Math.min(36, Math.max(24, footprintRadius * 0.52))

@@ -1,5 +1,6 @@
 export * from './grammar'
 export * from './archetypes'
+export * from './desertSanctuary'
 export * from './meshBuilder'
 export * from './biosphereFx'
 export * from './spaceBaseLayout'

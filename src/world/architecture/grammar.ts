@@ -38,11 +38,24 @@ export type BaseArchetypeId =
   | 'spiral-skydeck'
   | 'pavilion-hangar'
 
+export type DesertSanctuaryId =
+  | 'celestial-onion-citadel'
+  | 'oasis-colonnade-bridge'
+  | 'star-pavilion-biosphere'
+
+export type SpaceBaseArchetypeId = BaseArchetypeId | DesertSanctuaryId
+
 export const BASE_ARCHETYPE_IDS: readonly BaseArchetypeId[] = [
   'mire-spire-atrium',
   'geodesic-overpass',
   'spiral-skydeck',
   'pavilion-hangar',
+] as const
+
+export const DESERT_SANCTUARY_IDS: readonly DesertSanctuaryId[] = [
+  'celestial-onion-citadel',
+  'oasis-colonnade-bridge',
+  'star-pavilion-biosphere',
 ] as const
 
 export interface ArchPalette {
@@ -347,6 +360,95 @@ export interface SweepingArchSpec {
   readonly glowSpine?: boolean
 }
 
+/** Ribbed / faceted Arabian Nights bulbous onion dome with fenestrated drum & lotus finial (#546). */
+export interface OnionDomeSpec {
+  readonly kind: 'onion-dome'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  /** Base drum radius (m); the bulbous belly swells cleanly beyond this before sweeping to a pointed apex. */
+  readonly radius: number
+  /** Height of the bulbous onion dome above its drum (m). */
+  readonly domeHeight: number
+  /** Height of the cylindrical/octagonal drum supporting the dome (m). */
+  readonly drumHeight: number
+  /** Number of sculpted vertical ceramic/gold ribs around the dome circumference. */
+  readonly ribs: number
+  /** Bulbous belly swell factor relative to base radius (e.g. 1.14..1.24). */
+  readonly swell?: number
+  /** Height of the slender golden/luminous alam finial spire crowning the lotus apex (m). */
+  readonly finialHeight?: number
+  /** Material role of the dome body panels (`'shell'` alabaster, `'trim'` turquoise/lapis, or `'accent'` gold). */
+  readonly domeRole?: 'shell' | 'trim' | 'accent'
+  /** Material role of the raised vertical ribs. */
+  readonly ribRole?: 'accent' | 'trim' | 'glow'
+  /** Optional ground-level pointed ogee drive-through portals (must satisfy Omega Leviathan clearance). */
+  readonly portalHalfWidth?: number
+  readonly portalHeight?: number
+  readonly portalAxes?: 2 | 4
+  readonly glowClerestory?: boolean
+}
+
+/** Monumental pointed ogee / horseshoe drive-through arch with pishtaq frame, girih spandrels & lantern (#546). */
+export interface OgeeArchSpec {
+  readonly kind: 'ogee-arch'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  readonly yaw: number
+  /** Clear interior half-span (m), >= LEVIATHAN_MIN_HALF_WIDTH. */
+  readonly halfSpan: number
+  /** Clear pointed crown height (m), >= LEVIATHAN_MIN_CEILING. */
+  readonly height: number
+  readonly depth: number
+  readonly frameWidth: number
+  /** Include monumental rectangular pishtaq frame with inlaid girih star rosettes. */
+  readonly pishtaq?: boolean
+  /** Hang a glowing twilight geometric lantern inside the pointed crown. */
+  readonly lantern?: boolean
+  /** Optional slight horseshoe pinch near the springline. */
+  readonly horseshoe?: boolean
+}
+
+/** Tall, slender fluted Arabian Nights minaret sky-spire with cantilevered lantern balconies & onion cupola (#546). */
+export interface MinaretSpireSpec {
+  readonly kind: 'minaret'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  readonly baseRadius: number
+  readonly height: number
+  readonly flutes: number
+  readonly balconies: number
+  readonly haloRings: number
+  readonly finialHeight?: number
+}
+
+/** Procedural 8-fold or 12-fold Islamic girih geometric star filigree rosette (zero bitmaps, #546). */
+export interface GirihRosetteSpec {
+  readonly kind: 'girih-rosette'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  readonly radius: number
+  readonly points: 8 | 12
+  /** Orientation: `'horizontal'` for courtyard inlay / skylight, `'vertical'` for wall / portal relief. */
+  readonly orientation: 'horizontal' | 'vertical'
+  readonly yaw?: number
+  readonly glowCenter?: boolean
+}
+
+/** Reflective geometric octagonal / 8-pointed star desert oasis court basin (#546). */
+export interface OasisPoolSpec {
+  readonly kind: 'oasis-pool'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  readonly radius: number
+  readonly sides: 8 | 12
+  readonly fountain?: boolean
+}
+
 export type ArchPrimitive =
   | PlinthSkirtSpec
   | DeckSpec
@@ -357,9 +459,14 @@ export type ArchPrimitive =
   | DomeSpec
   | SpireSpec
   | SweepingArchSpec
+  | OnionDomeSpec
+  | OgeeArchSpec
+  | MinaretSpireSpec
+  | GirihRosetteSpec
+  | OasisPoolSpec
 
 export interface SpaceBasePlan {
-  readonly archetype: BaseArchetypeId
+  readonly archetype: SpaceBaseArchetypeId
   readonly title: string
   readonly subtitle: string
   readonly seed: number
@@ -440,6 +547,20 @@ export function auditStructureClearance(plan: SpaceBasePlan): ClearanceIssue[] {
       }
       if (prim.height < LEVIATHAN_MIN_CEILING) {
         issues.push({ primitiveIndex: idx, kind: 'arch', message: `arch height ${prim.height.toFixed(2)} < ${LEVIATHAN_MIN_CEILING}` })
+      }
+    } else if (prim.kind === 'ogee-arch') {
+      if (prim.halfSpan < LEVIATHAN_MIN_HALF_WIDTH) {
+        issues.push({ primitiveIndex: idx, kind: 'ogee-arch', message: `ogee-arch halfSpan ${prim.halfSpan.toFixed(2)} < ${LEVIATHAN_MIN_HALF_WIDTH}` })
+      }
+      if (prim.height < LEVIATHAN_MIN_CEILING) {
+        issues.push({ primitiveIndex: idx, kind: 'ogee-arch', message: `ogee-arch height ${prim.height.toFixed(2)} < ${LEVIATHAN_MIN_CEILING}` })
+      }
+    } else if (prim.kind === 'onion-dome' && prim.portalHalfWidth !== undefined && prim.portalHeight !== undefined) {
+      if (prim.portalHalfWidth < LEVIATHAN_MIN_HALF_WIDTH) {
+        issues.push({ primitiveIndex: idx, kind: 'onion-dome', message: `onion-dome portalHalfWidth ${prim.portalHalfWidth.toFixed(2)} < ${LEVIATHAN_MIN_HALF_WIDTH}` })
+      }
+      if (prim.portalHeight < LEVIATHAN_MIN_CEILING) {
+        issues.push({ primitiveIndex: idx, kind: 'onion-dome', message: `onion-dome portalHeight ${prim.portalHeight.toFixed(2)} < ${LEVIATHAN_MIN_CEILING}` })
       }
     } else if (prim.kind === 'dome') {
       if (prim.biosphere && (prim.portalHalfWidth || prim.portalHeight)) {
