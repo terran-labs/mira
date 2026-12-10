@@ -19,8 +19,8 @@
  * It is a look. Nothing here moves the ground, a collider or where lava burns.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
-import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { Fn, If, Loop, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { glowIntensity } from '../../fx/params'
 import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
 
@@ -547,16 +547,55 @@ const INV_NEAR_SPAN = 1 / (FIELD_N * BANK_NEAR_CELL), INV_FAR_SPAN = 1 / (FIELD_
 const crackle = Fn(([at]: [N]) => {
   const cell = floor(at).toVar(), f = fract(at).toVar()
   const nearest = float(8).toVar(), second = float(8).toVar()
-  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-    const o = vec2(i, j)
-    const id = cell.add(o)
-    const site = fract(sin(vec2(id.dot(vec2(127.1, 311.7)), id.dot(vec2(269.5, 183.3)))).mul(43758.5453))
-    const d = o.add(site).sub(f).toVar()
-    const d2 = d.dot(d).toVar()
-    If(d2.lessThan(nearest), () => { second.assign(nearest); nearest.assign(d2) }).ElseIf(d2.lessThan(second), () => { second.assign(d2) })
-  }
+  Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }: { i: N }) => {
+    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }: { i: N }) => {
+      const o = vec2(float(i), float(j))
+      const id = cell.add(o)
+      const site = fract(sin(vec2(id.dot(vec2(127.1, 311.7)), id.dot(vec2(269.5, 183.3)))).mul(43758.5453))
+      const d = o.add(site).sub(f).toVar()
+      const d2 = d.dot(d).toVar()
+      If(d2.lessThan(nearest), () => { second.assign(nearest); nearest.assign(d2) }).ElseIf(d2.lessThan(second), () => { second.assign(d2) })
+    })
+  })
   return min(second.sqrt().sub(nearest.sqrt()), 1)
 }) as unknown as (at: N) => N
+
+const bankScorchF16 = wgslFn(`
+fn bankScorchF16(colour : vec3<f32>, roughness : f32, shares : vec4<f32>) -> vec4<f32> {
+  if (shares.x + shares.y <= 0.001) {
+    return vec4<f32>(colour, roughness);
+  }
+  let sx = f16(shares.x);
+  let sy = f16(shares.y);
+  let sz = f16(shares.z);
+  let sw = f16(shares.w);
+  let basalt = vec3<f16>(0.021h, 0.017h, 0.016h) * (sw * 0.7h + 0.3h);
+  let ashen = mix(basalt, vec3<f16>(0.05h, 0.044h, 0.041h), sz);
+  let crust = vec3<f16>(${BANK_CRUST_RGB[0].toFixed(4)}h, ${BANK_CRUST_RGB[1].toFixed(4)}h, ${BANK_CRUST_RGB[2].toFixed(4)}h) * (sw * 0.5h + 0.55h);
+  let outCol = mix(mix(vec3<f16>(colour), ashen, sx), crust, sy);
+  let outRough = mix(mix(f16(roughness), 0.82h, sx), 0.55h, sy);
+  return vec4<f32>(vec3<f32>(outCol), f32(outRough));
+}
+`)
+
+const bankSlopeGlowF16 = wgslFn(`
+fn bankSlopeGlowF16(
+  scorched : vec3<f32>, normal : vec3<f32>, bankHit : vec4<f32>,
+  tIn : f32, strength : f32, fade : f32
+) -> vec3<f32> {
+  let ty = max(-0.35h - f16(min(bankHit.w, 100.0)) * 0.08h, -0.9h);
+  let toward = normalize(vec3<f16>(f16(bankHit.y), ty, f16(bankHit.z)));
+  let facing = max(dot(vec3<f16>(normal), toward), 0.0h) * 0.75h + 0.25h;
+  let t = f16(tIn);
+  var glow = 1.0h / (t * t * 4.0h + 1.0h);
+  if (t > 1.2h) {
+    let u = clamp((t - 1.2h) * 1.25h, 0.0h, 1.0h);
+    glow = glow * (1.0h - u * u * (3.0h - u * 2.0h));
+  }
+  let gain = glow * facing * f16(strength) * f16(fade) * 0.7h;
+  return vec3<f32>(vec3<f16>(1.0h, 0.27h, 0.035h) * (vec3<f16>(scorched) + vec3<f16>(0.045h)) * gain);
+}
+`)
 
 /** The glow of molten rock on what is beside it. */
 const BANK_GLOW: N = vec3(1.0, 0.27, 0.035)
@@ -647,7 +686,11 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     return out
   })().toVar()
   // Skip scorch/crust colour and roughness blending across the ~98% of terrain pixels with no lava bank effect.
-  const scorchSurface = Fn(() => {
+  const scorchSurface = (Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return bankScorchF16({ colour: vec3(colour), roughness: float(roughness), shares })
+    }
     const out = vec4(vec3(colour), float(roughness)).toVar()
     If(shares.x.add(shares.y).greaterThan(0.001), () => {
       const basalt = vec3(0.021, 0.017, 0.016).mul(shares.w.mul(0.7).add(0.3))
@@ -657,9 +700,11 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       out.w.assign(mix(mix(float(roughness), float(0.82), shares.x), float(0.55), shares.y))
     })
     return out
-  })().toVar()
+  })() as N).toVar()
   const scorched: N = scorchSurface.xyz
-  const light = Fn(() => {
+  const light = Fn((_: unknown[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     const out = vec3(0).toVar()
     If(bankHit.x.greaterThanEqual(0), () => {
       const away = bankHit.x
@@ -668,12 +713,16 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
       const t: N = away.mul(groundLookB.y).toVar()
       If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
-        const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
-        const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
-        const glow = float(1).div(t.mul(t).mul(4).add(1)).toVar()
-        If(t.greaterThan(1.2), () => { glow.mulAssign(invHermite(t, 1.2, 1.25)) })
-        // Even black crust returns some of so strong a light, so the contact glows too.
-        out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
+        if (useF16) {
+          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit, tIn: t, strength: groundLookB.x, fade }))
+        } else {
+          const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
+          const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
+          const glow = float(1).div(t.mul(t).mul(4).add(1)).toVar()
+          If(t.greaterThan(1.2), () => { glow.mulAssign(invHermite(t, 1.2, 1.25)) })
+          // Even black crust returns some of so strong a light, so the contact glows too.
+          out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
+        }
       })
       // Hairline cooling fissures in the sintered contact, pulsing slowly: only close, where a pixel can hold one.
       If(shares.y.greaterThan(0.02).and(cameraDistance.lessThan(38)).and(groundLookB.z.greaterThan(0.001)), () => {
