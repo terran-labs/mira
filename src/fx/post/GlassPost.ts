@@ -1,6 +1,7 @@
 import { currentTint, glassShaderSelected, onPaintedTint, presentLiquid, respectReducedTransparency } from '../../ui/glassMaterial'
 import * as THREE from 'three/webgpu'
-import { float, max, renderOutput, rtt, uniform, uv, vec3, vec4 } from 'three/tsl'
+import { Fn, float, max, renderOutput, rtt, toneMappingExposure, uniform, uv, vec3, vec4, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { registerCoveredComposite } from '../../core/coveredPipelines'
 import { composeGlass } from '../../liquid-glass/compose'
@@ -17,6 +18,28 @@ import './shader-surface.css'
 
 type N = any // The post graph carries colour, texture and velocity nodes.
 const EMPTY_PASSES: never[] = []
+
+// Hardware f16 ACESFilmic + sRGB OETF for GlassPost's 13-tap horizontal blur (exact match to Three.js r187).
+const acesToSrgbF16 = wgslFn(`
+fn acesToSrgbF16(rawIn : vec3<f32>, exposure : f32) -> vec3<f32> {
+  let c = vec3<f16>(clamp(rawIn * (exposure * (1.0 / 0.6)), vec3<f32>(0.0), vec3<f32>(200.0)));
+  let m = vec3<f16>(
+    dot(c, vec3<f16>(0.59719h, 0.35458h, 0.04823h)),
+    dot(c, vec3<f16>(0.07600h, 0.90834h, 0.01566h)),
+    dot(c, vec3<f16>(0.02840h, 0.13383h, 0.83777h))
+  );
+  let a = m * (m + 0.0245786h) - 0.000090537h;
+  let b = m * (m * 0.983729h + 0.4329510h) + 0.238081h;
+  let r = a / b;
+  let lin = clamp(vec3<f16>(
+    dot(r, vec3<f16>(1.60475h, -0.53108h, -0.07367h)),
+    dot(r, vec3<f16>(-0.10208h, 1.10813h, -0.00605h)),
+    dot(r, vec3<f16>(-0.00327h, -0.07276h, 1.07602h))
+  ), vec3<f16>(0.0h), vec3<f16>(1.0h));
+  let srgb = select(pow(lin, vec3<f16>(0.41666h)) * 1.055h - 0.055h, lin * 12.92h, lin <= vec3<f16>(0.0031308h));
+  return vec3<f32>(srgb);
+}
+`)
 const c = 'client'
 const glassThickness = defineParam({ id: 'glass.thickness', label: 'Glass thickness / radius', group: 'Clear lens', scope: c, default: 1.12, min: 0.05, max: 2, step: 0.01 })
 const glassBevel = defineParam({ id: 'glass.bevel', label: 'Bevel width / radius', group: 'Clear lens', scope: c, default: 0.53, min: 0.05, max: 1, step: 0.01 })
@@ -201,7 +224,14 @@ export class GlassPost {
     const finished: N = this.mode === 'target' ? rtt(out, null, null, { type: THREE.HalfFloatType, depthBuffer: false }) : null
     if (finished) disposables.push(finished)
     const original = finished ? finished.sample(uv()) : out
-    const toneMapRgb = (raw: N) => renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
+    const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && renderer.outputColorSpace === THREE.SRGBColorSpace
+    const toneMapRgb = (raw: N) => Fn((_: unknown[], builder: N) => {
+      if (useF16Aces && useShaderF16(builder)) {
+        enableF16(builder)
+        return acesToSrgbF16({ rawIn: raw, exposure: toneMappingExposure }) as N
+      }
+      return renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
+    })()
     // Reuse `color.rgb` (already sampled at uv() by PostChain's HDR stage) instead of issuing
     // a second full-res HDR textureSample at uv().
     const baseSceneRgb = color.rgb
