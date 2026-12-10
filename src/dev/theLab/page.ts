@@ -66,6 +66,13 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   }
 
   async function show() {
+    if (item.value === 'water-splashes') {
+      const next = new URL(location.href)
+      next.searchParams.set('section', 'effects')
+      next.searchParams.set('item', 'water-splashes')
+      location.assign(next.href)
+      return
+    }
     const exhibit = exhibits.find((e) => e.id === item.value)!
     const look = Number(biome.value)
     const version = ++request

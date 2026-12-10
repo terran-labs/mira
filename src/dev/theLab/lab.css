@@ -176,7 +176,7 @@ figure canvas,.landscape canvas { width:100%;height:100%;display:block;touch-act
 figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.8rem }
 #grid.single { grid-template-columns:1fr }
 #grid.single figure { height:67svh;aspect-ratio:auto }
-#planet-panel { display:grid;grid-template-columns:minmax(0,1fr) clamp(255px,22vw,340px);gap:14px;align-items:start }
+#planet-panel,#splash-panel { display:grid;grid-template-columns:minmax(0,1fr) clamp(255px,22vw,340px);gap:14px;align-items:start }
 .landscape { position:sticky;top:0;overflow:hidden;border-radius:16px;background:#ebe2cc;height:calc(100svh - 100px);min-height:380px }
 .scene-title { position:absolute;left:24px;top:20px;color:white;text-shadow:0 1px 8px #28251d;pointer-events:none }
 .scene-title h2 { margin:5px 0;font:400 clamp(22px,2.5vw,42px)/1.07 Georgia,serif;letter-spacing:-.045em;max-width:18em }
@@ -195,6 +195,12 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
 .bench fieldset { padding:12px 0 0;margin:0;border:0;border-top:1px solid #847864;display:grid;gap:9px }.bench fieldset:disabled { opacity:.55 }
 .bench legend { font-size:.8rem;padding-right:8px }.bench .check { min-height:23px }
 .view-bar { position:absolute;bottom:15px;left:15px;display:flex;gap:10px;padding:9px 12px }
+.view-bar button { min-height:34px;border:1px solid #85776388;color:inherit;background:#ffffff18;border-radius:7px;padding:5px 11px;font:inherit;font-size:.78rem;cursor:pointer }
+.view-bar button[aria-pressed=true],.splash-looks button[aria-pressed=true],.splash-triggers button[aria-pressed=true] { background:#f1dfbd;color:#241f19;border-color:#f1dfbd;font-weight:600 }
+.splash-looks,.splash-triggers { display:grid;gap:6px }
+.splash-looks button,.splash-triggers button { text-align:left;cursor:pointer;padding:8px 11px }
+.splash-desc { margin:4px 0 0;font-size:.82rem;color:#f5ebda;max-width:34ch }
+.splash-all-effects { color:#e2cda9;font-size:.78rem;text-decoration:underline;text-underline-offset:3px;padding-top:4px }
 #showroom iframe { display:block;width:100%;height:calc(100svh - 96px);border:0;border-radius:16px;background:#f3e8d8 }
 @media(max-width:1000px) {
   .mast { gap:12px }.mast nav { gap:1px }.mast nav a { padding:7px;font-size:.83rem }
@@ -222,7 +228,7 @@ figcaption { position:absolute;left:12px;bottom:9px;padding:4px 10px;font-size:.
   .review-copy { padding:8px 12px }
   #grid { grid-template-columns:repeat(2,minmax(0,1fr)) }figure { aspect-ratio:1.3 }
   .toolbar { gap:8px }.toolbar select { max-width:42vw }
-  #planet-panel { display:flex;flex-direction:column }.landscape,.bench { width:100% }
+  #planet-panel,#splash-panel { display:flex;flex-direction:column }.landscape,.bench { width:100% }
   .landscape { position:relative;height:52svh;min-height:260px }.scene-title { left:13px;top:13px }
   .bench { grid-template-columns:repeat(2,minmax(0,1fr)) }.bench .planet-select { display:grid!important }
   .planet-picker { display:none }.bench h2,.bench fieldset,.dayparts { grid-column:1/-1 }
