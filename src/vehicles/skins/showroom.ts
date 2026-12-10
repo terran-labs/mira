@@ -33,7 +33,6 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
 import { hotExposureNode } from './hotExposure'
-import { useAdaptiveRoughEnvironment } from '../../world/terrain/vegBlend'
 import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
@@ -1150,7 +1149,6 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   })
   const physical = tier >= 2 && hasCoat
   const material = physical ? new T.MeshPhysicalNodeMaterial() : new T.MeshStandardNodeMaterial()
-  if (!physical) useAdaptiveRoughEnvironment(material, 0.84)
   const first = sources[0]
   material.name = `${first.name || meshName} showroom ${tier}`
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity

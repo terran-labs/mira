@@ -8,7 +8,6 @@ import { addNightReadability } from './nightReadability'
 import { applyShowroom, roleOf, twinSources, type Decorate } from './showroom'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
-import { useAdaptiveRoughEnvironment } from '../../world/terrain/vegBlend'
 
 type Standard = T.MeshStandardMaterial
 type StandardNode = T.MeshStandardNodeMaterial
@@ -152,7 +151,6 @@ export function sharedPaletteMaterial(side: T.Side): StandardNode {
   if (!material) {
     const graph = packedPaletteGraph()
     material = new T.MeshStandardNodeMaterial()
-    useAdaptiveRoughEnvironment(material, 0.84)
     material.side = side
     material.name = side === T.FrontSide ? 'shared-plain-palette' : `shared-plain-palette-${side}`
     material.colorNode = graph.colorNode
@@ -169,7 +167,6 @@ export function sharedPaletteMaterial(side: T.Side): StandardNode {
 /** A material the palette draws with `paint` as its one surface (used by silhouettes that expose `.color`). */
 function paletteMaterial(paint: Standard): StandardNode {
   const graph = packedPaletteGraph(), material = new T.MeshStandardNodeMaterial()
-  useAdaptiveRoughEnvironment(material, 0.84)
   material.colorNode = graph.colorNode
   material.roughnessNode = graph.roughnessNode
   material.metalnessNode = graph.metalnessNode
