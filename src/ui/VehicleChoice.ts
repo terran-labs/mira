@@ -28,13 +28,15 @@ export const VEHICLE_GLYPHS: readonly { id: VehicleKind; label: string; glyph: s
   { id: 'cyber', label: 'Cyber', glyph: 'M1.6 9.4 2.4 6.8 10.2 2.6 21.6 5.4 22.4 9.4h-1.9a2.9 2.9 0 0 0-5.6 0H9.3a2.9 2.9 0 0 0-5.6 0ZM6.5 7.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Zm11.2 0a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z' },
   // Squared upright off-road EV truck with flat bonnet, tall roof and rear spare.
   { id: 'omega', label: 'Omega', glyph: 'M2 9.4V5.6h5.4l1.5-3.2h8.6l1.3 3.2h2.2l.8 1.2v2.6h-1.6a2.9 2.9 0 0 0-5.6 0H9.4a2.9 2.9 0 0 0-5.6 0ZM6.6 7.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Zm10.8 0a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z' },
+  // Rey: standing Space Gecko silhouette poised on an energy hoverboard (#459, admin-only).
+  { id: 'rey', label: 'Rey', glyph: 'M12 1.6a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm-2.4 4.6h4.8l1.6 2.8-1.4.8-.9-1.6-.6 2.6h-2.2l-.6-2.6-.9 1.6-1.4-.8Zm-4.8 5.2h14.4c.9 0 1.4.6 1.2 1.2-.2.5-.8.8-1.6.8H5.2c-.8 0-1.4-.3-1.6-.8-.2-.6.3-1.2 1.2-1.2Z' },
 ]
 /**
  * The vehicles a player can choose, in play only: the lobby offers planets, not vehicles
  * (owner's ruling, 15 November 2026). A new player lands in the Buggy; a returning player
  * lands in the one they last chose. The glyph table, less any vehicle hidden in this build.
  */
-export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && vehicle.id !== 'omega' && isVehicleAvailable(vehicle.id))
+export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && vehicle.id !== 'omega' && vehicle.id !== 'rey' && isVehicleAvailable(vehicle.id))
 /** Two overlapping colour chips: the Saved Color Palette trigger beside Body/Accent/Randomize. */
 export const PALETTE_GLYPH = '<svg class="wi-palette-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9.5" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="15" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
 

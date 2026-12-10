@@ -35,7 +35,7 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     // Public rooms are one place in an address (no ?room=): a saved planet's public room matches.
     if (typeof s.room !== 'string' || canonicalRoom(s.room) !== s.room || (room !== undefined && canonicalRoom(room) !== s.room && !(isDefaultRoom(room) && isDefaultRoom(s.room)))) return null
     if (!Number.isInteger(s.seed) || s.seed < 1 || s.seed > 999999 || (seed !== undefined && s.seed !== seed)) return null
-    if (!['buggy', 'buggy-syn3h', 'buggy-classic', 'jet', 'hovercraft', 'tank', 'cyber', 'omega'].includes(s.kind)) return null
+    if (!['buggy', 'buggy-syn3h', 'buggy-classic', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'].includes(s.kind)) return null
     if (!s.colors || !color(s.colors.body) || !color(s.colors.accent)) return null
     // The trim (issue 529) is optional: a snapshot from before it, or a malformed one, keeps gloss black.
     if (s.colors.trim !== undefined && !color(s.colors.trim)) delete s.colors.trim

@@ -82,6 +82,12 @@ async function mount() {
     }, { signal })
     signal.addEventListener('abort', () => waitForLabRelease(signal, disposeLabFrame(frame)), { once: true })
     panel.append(frame)
+  } else if (section === 'Effects' && query.get('item') === 'water-splashes') {
+    const panel = document.querySelector<HTMLElement>('#splash-panel')!
+    panel.hidden = false
+    const { mountWaterSplashes } = await import('./waterSplashesWorkbench')
+    if (signal.aborted) return
+    await mountWaterSplashes(panel, query, signal)
   } else {
     document.getElementById('collection')!.hidden = false
     const { mountCollection } = await import('./page')

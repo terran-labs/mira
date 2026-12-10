@@ -548,7 +548,7 @@ describe('Room mixed bot fleets', () => {
     const joined = guest.peer.all('join').map((m) => [m.player.id, m.player.kind])
     expect(joined).toEqual([[BOT_ID_BASE, 'buggy'], [BOT_ID_BASE + 1, 'hovercraft']])
     // A late joiner gets the same from the player list.
-    const late = join('Late')
+    const late = join('Late', {}, { largeWelcome: true })
     expect(late.peer.last('welcome')!.players.filter((p) => p.bot).map((p) => p.kind)).toEqual(['buggy', 'hovercraft'])
     // The slot changes vehicle: everyone is told once.
     send(host.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'jet' })
@@ -566,7 +566,7 @@ describe('Room mixed bot fleets', () => {
     send(host.peer, { type: 'bot', id: BOT_ID_BASE + 5000, kind: 'tank' })
     send(host.peer, { type: 'bot', id: 'x', kind: 'tank' })
     expect(guest.peer.all('profile')).toEqual([])
-    expect(join('Late').peer.last('welcome')!.players.find((p) => p.bot)!.kind).toBe('buggy')
+    expect(join('Late', {}, { largeWelcome: true }).peer.last('welcome')!.players.find((p) => p.bot)!.kind).toBe('buggy')
   })
 })
 

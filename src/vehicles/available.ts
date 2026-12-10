@@ -42,18 +42,18 @@ export function hasCreatorTruckAccess(): boolean {
  * shared room). Read live from vehicles.newTrucks: on in beta, off in production.
  */
 export function isVehicleAvailable(kind: string): boolean {
-  if (kind === 'cyber' || kind === 'omega') return newTrucks.value > 0
+  if (kind === 'cyber' || kind === 'omega' || kind === 'rey') return newTrucks.value > 0
   return kind !== 'tank' || TANK_AVAILABLE
 }
 
 /**
  * Whether the local player may pick this vehicle from the Vehicle Switcher or Game card.
  * Omega (#451, #482) is open to all players whenever vehicles.newTrucks is enabled (on in beta,
- * off in production); Cyber (#450) remains restricted to authenticated admins while regular
- * players still render an admin's remote Cyber in shared rooms.
+ * off in production); Cyber (#450) and Rey (#459) remain restricted to authenticated admins while
+ * regular players still render an admin's remote craft in shared rooms.
  */
 export function isVehicleSelectable(kind: string): boolean {
-  if (kind === 'cyber') return isVehicleAvailable(kind) && hasCreatorTruckAccess()
+  if (kind === 'cyber' || kind === 'rey') return isVehicleAvailable(kind) && hasCreatorTruckAccess()
   return isVehicleAvailable(kind)
 }
 

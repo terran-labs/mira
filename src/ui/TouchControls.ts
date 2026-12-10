@@ -570,10 +570,11 @@ export class TouchControls {
       // The Liquid Glass press gathers a button's text into one label (src/fx/post/GlassPress.ts): write into it when it is there.
       const subMode = this.hoverSubActive || this.hoverCanDive
       const label = special.querySelector('.glass-press-label') ?? special
-      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : 'WINGS'
+      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : kind === 'rey' ? 'BOARD' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
       else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas thrusters')
+      else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
       else special.removeAttribute('aria-label')
       // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
       special.hidden = kind === 'tank' || (kind === 'cyber' && this.config !== 0)

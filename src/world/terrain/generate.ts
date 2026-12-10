@@ -28,6 +28,7 @@ import { forestPass } from './forest'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
+import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import type { CavernPlacement } from './caves/cavernShape'
 import { cavernPass } from './caves/cavernLayout'
@@ -305,6 +306,8 @@ export interface TerrainData {
   arches?: ArchPlacement[]
   /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
   architectures?: ArchitecturePlacement[]
+  /** Seed-driven procedural sci-fi space bases & biosphere domes (#542). See architecture/spaceBaseLayout.ts. */
+  spaceBases?: SpaceBasePlacement[]
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }
@@ -988,7 +991,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, cavernPass, forestPass]
+  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, forestPass]
 }
 
 /** Only for profiling: never feeds into heights. */
@@ -1016,6 +1019,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     caverns: [],
     arches: [],
     architectures: [],
+    spaceBases: [],
     layout, timings,
   }
   for (const pass of options.passes ?? defaultPasses()) {

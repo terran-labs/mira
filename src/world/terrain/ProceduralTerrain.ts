@@ -22,6 +22,7 @@ import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
+import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -169,6 +170,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly volcanics: Volcanics
   private readonly trees: Trees
   private readonly monument: Monument
+  private readonly spaceBases: SpaceBaseSystem
   private readonly spawnPad: MaterializationPad
   private readonly benthic: BenthicReef
   private readonly seabed: SeabedLife
@@ -275,6 +277,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
+    this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera), 'Space bases')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look), 'Seabed life')
@@ -427,6 +430,7 @@ export class ProceduralTerrain implements Terrain {
     this.seabed.syncColliders(px, pz)
     this.trees.syncColliders(px, pz)
     this.monument.syncColliders(px, pz)
+    this.spaceBases.syncColliders(px, pz)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz)
@@ -758,6 +762,7 @@ export class ProceduralTerrain implements Terrain {
     try {
       this.trees.rebuild()
       this.monument.rebuild()
+      this.spaceBases.rebuild()
       this.spawnPad.rebuild()
       this.benthic.rebuild()
       this.seabed.rebuild()
@@ -1236,8 +1241,9 @@ export class ProceduralTerrain implements Terrain {
 
   landmarks(): readonly { x: number; z: number; color?: string }[] {
     const m = this.data.monument
-    // The monument in the map's default gold, then the sunken structures in sea cyan.
-    return [...(m ? [{ x: m.x, z: m.z }] : []), ...this.sunken.sites()]
+    const bases = (this.data.spaceBases ?? []).map(sb => ({ x: sb.x, z: sb.z, color: '#5ef2ff' }))
+    // The monument in the map's default gold, space bases in utopian cyan, then sunken structures.
+    return [...(m ? [{ x: m.x, z: m.z }] : []), ...bases, ...this.sunken.sites()]
   }
 
   staticObstacles(): readonly TerrainStaticObstacle[] {
@@ -1297,6 +1303,11 @@ export class ProceduralTerrain implements Terrain {
         }
       }
     }
+    if (this.data.spaceBases && this.data.spaceBases.length) {
+      for (const sb of this.data.spaceBases) {
+        obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius * 0.78, topY: sb.y + 42 })
+      }
+    }
     if (marsRocksOn) {
       const rocks = this.marsRocks.obstacles()
       for (let i = 0; i < rocks.length; i++) obs.push(rocks[i])
@@ -1324,6 +1335,7 @@ export class ProceduralTerrain implements Terrain {
     // Forest out to the level's draw distance: 700 m on the weakest phones.
     this.trees.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.monument.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.spaceBases.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.spawnPad.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.benthic.setDrawDistance(quality.drawDistance)
     this.seabed.setDrawDistance(quality.drawDistance)
@@ -1426,6 +1438,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.volcanics)
     this.game.remove(this.trees)
     this.game.remove(this.monument)
+    this.game.remove(this.spaceBases)
     this.game.remove(this.spawnPad)
     this.game.remove(this.benthic)
     this.game.remove(this.seabed)

@@ -1411,7 +1411,7 @@ export class Shell implements System {
    * otherwise saves the choice and reloads straight back into the same room.
    */
   private switchVehicle(kind: VehicleKind, requestedConfig?: number): void {
-    const family = (name: string): string => name === 'jet' || name === 'hovercraft' || ((name === 'tank' || name === 'cyber' || name === 'omega') && isVehicleAvailable(name)) ? name : 'buggy'
+    const family = (name: string): string => name === 'jet' || name === 'hovercraft' || ((name === 'tank' || name === 'cyber' || name === 'omega' || name === 'rey') && isVehicleAvailable(name)) ? name : 'buggy'
     const canonical = family(kind) as VehicleKind
     const sameKind = kind === this.activeVehicleKind || (kind === 'buggy-syn3h' && this.activeVehicleKind === 'buggy')
     const savedTarget = vehicleConfigFor(this.choice, kind)

@@ -158,6 +158,11 @@ export function voiceProfile(m: MotionAudio, out: VoiceProfileOut = { pitch: 0, 
       out.pitch = 72 + load * 95 + speed * 165; out.tone = .82; out.roar = .16 + speed * .14
       out.cutoff = 520 + speed * 1400; out.pulse = 11; out.depth = .08
       return out
+    case 'rey':
+      // Gentle airy maglev hum only when gliding at speed; zero combustion roar on foot.
+      out.pitch = 140 + speed * 90; out.tone = .38; out.roar = .04 + speed * .08
+      out.cutoff = 420 + speed * 900; out.pulse = 6; out.depth = .03
+      return out
     default:
       out.pitch = 95 + load * 110 + speed * 210; out.tone = .75; out.roar = .14 + speed * .15
       out.cutoff = 600 + speed * 1700; out.pulse = 9; out.depth = .06
@@ -170,7 +175,7 @@ export function voiceProfile(m: MotionAudio, out: VoiceProfileOut = { pitch: 0, 
  * fields. The jet's engines are what keep it up, so its wings change nothing here.
  */
 export function motorLevel(m: MotionAudio): number {
-  return (m.wings && m.kind?.startsWith('buggy')) || m.kind === 'omega' ? 0 : 1
+  return (m.wings && m.kind?.startsWith('buggy')) || m.kind === 'omega' || m.kind === 'rey' ? 0 : 1
 }
 /**
  * A sub-voice that is unplugged at its source while its gain is silent. Web Audio computes only
