@@ -144,6 +144,7 @@ import { BanishedList, type Banish } from './players/BanishedList'
 import './players/shareLocation'
 import { shareLocation } from './players/shareLocation'
 import { DRIVE_KEYS, copyShotPromiseToClipboard, deliverShot, encodeShot, pausedKeyAction, shareShot, shotFileName, shouldTriggerBugshotKey, shouldTriggerPauseKey } from './screenshot'
+import { drawShotWatermark } from './shotWatermark'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
@@ -2558,7 +2559,7 @@ export class Shell implements System {
     return frame ? encodeShot(composeBugshot(frame, sections)) : null
   }
   /** The pause screen's picture, encoded: Screenshot's and Report a bug's one capture. */
-  private async captureShot(ultra = false): Promise<Blob | null> { const frame = ultra ? await this.game.ultrashot() : this.game.snapshot({ full: true }); return frame ? encodeShot(frame) : null }
+  private async captureShot(ultra = false): Promise<Blob | null> { const frame = ultra ? await this.game.ultrashot() : this.game.snapshot({ full: true }); return frame ? encodeShot(frame, drawShotWatermark) : null }
   /** A picture made but refused by the share sheet for want of a fresh tap: the next tap shares it. Dropped on resume. */
   private shotReadyKind: ShotKind = "shot"
   private shotReady: File | null = null

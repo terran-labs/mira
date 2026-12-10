@@ -6,17 +6,23 @@ import '../../src/fx/post/params'
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('keeps the full scene intact and paints diagnostics only in the appended column', () => {
+it('marks the lower-left of the full-size scene and paints diagnostics in the appended column', () => {
   const ctx = { drawImage: vi.fn(), translate: vi.fn(), scale: vi.fn(), fillRect: vi.fn(),
-    measureText: () => ({ width: 24 }), fillText: vi.fn() }
+    save: vi.fn(), restore: vi.fn(), getImageData: () => ({ data: new Uint8ClampedArray([8, 10, 12, 255]) }),
+    measureText: () => ({ width: 24 }), fillText: vi.fn(), strokeText: vi.fn(), stroke: vi.fn(), fill: vi.fn() }
   const canvas = { getContext: () => ctx, width: 0, height: 0 }
+  vi.stubGlobal('Path2D', class {})
   vi.stubGlobal('document', { createElement: () => canvas })
   const frame = { width: 1440, height: 900 } as HTMLCanvasElement
   composeBugshot(frame, [['Build', 'Version: v26.12.123']])
   expect([canvas.width, canvas.height]).toEqual([1810, 900])
   expect(ctx.drawImage.mock.calls).toEqual([[frame, 0, 0]])
-  expect(ctx.translate).toHaveBeenCalledWith(1440, 0)
-  expect(ctx.fillText.mock.calls.map(row => row[0])).toEqual(['Build', 'Version: v26.12.123'])
+  const [[markX, markY], [diagnosticsX, diagnosticsY]] = ctx.translate.mock.calls
+  expect(markX).toBeGreaterThan(0)
+  expect(markX).toBeLessThan(frame.width / 2)
+  expect(markY).toBeGreaterThan(frame.height / 2)
+  expect([diagnosticsX, diagnosticsY]).toEqual([frame.width, 0])
+  expect(ctx.fillText.mock.calls.map(row => row[0])).toEqual(['.cc', 'Build', 'Version: v26.12.123'])
 })
 
 it('keeps world and build details when performance sampling is unavailable', () => {

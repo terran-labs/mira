@@ -110,10 +110,7 @@ export function shotFileName(world: string, planet: string, at: Date): string {
   return `${prefix}-${stamp}.png`
 }
 
-/**
- * Something drawn onto the picture before it is encoded, such as a wordmark and the world's
- * name in a corner. None ships until the owner chooses one; the hook is here so it can.
- */
+/** Optional scene treatment before encoding. Composited Bugshots already carry their mark. */
 export type ShotMark = (context: CanvasRenderingContext2D, width: number, height: number) => void
 
 /** Encode the copied frame as a PNG, with a mark drawn on first if there is one. toBlob encodes off the main thread. */

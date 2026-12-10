@@ -5,6 +5,7 @@ import { lateShaderWorkCount } from "../core/diagnosticShaders"
 import { fieldSwitchLine } from '../core/fieldSwitches'
 import type { PerformanceSnapshot } from '../core/performance'
 import type { PostTier } from '../core/quality'
+import { drawShotWatermark } from './shotWatermark'
 
 const COMMIT_HASH_RE = /[0-9a-f]{40,64}$/i
 const WORD_SPLIT_RE = /(?<=\s)/
@@ -56,7 +57,7 @@ export function bugshotSections(snapshot: PerformanceSnapshot | null, world: str
   ]
 }
 
-/** Append a column so every pixel of the original scene survives capture. */
+/** Stamp a copy of the scene and append its diagnostics at the original scale. */
 export function composeBugshot(frame: HTMLCanvasElement, sections: string[][]): HTMLCanvasElement {
   const output = document.createElement('canvas')
   const unit = frame.height / 900
@@ -66,6 +67,7 @@ export function composeBugshot(frame: HTMLCanvasElement, sections: string[][]): 
   const ctx = output.getContext('2d')
   if (!ctx) throw new Error('Canvas unavailable')
   ctx.drawImage(frame, 0, 0)
+  drawShotWatermark(ctx, frame.width, frame.height, 'left')
   ctx.translate(frame.width, 0)
   ctx.scale(unit, unit)
   ctx.fillStyle = '#152029'
