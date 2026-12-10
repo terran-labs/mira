@@ -36,6 +36,23 @@ export const EVENTS: Pools = {
     intern: ['Is that {feature}? It is enormous! What does it do?'],
   },
 
+  'sight.real.cavern': {
+    any: [
+      'Found {feature}. Meet me inside if you want to hear an echo.',
+      'There is a whole hollow under this ridge. Rolling into {feature} now.',
+      'Psst. {feature} is open. Room for the whole crew around the pillar.',
+      'Found our secret spot again. Heading inside {feature}.',
+    ],
+    inspector: ['{feature} detected. Roof clearance acceptable. Echo is {@hazard}.'],
+    clerk: ['{feature} logged. Hidden under the ridge. Filing under secret spots.'],
+    pilot: ['Found {feature}. Huge ceiling inside. Tempting to fly through it.'],
+    probe: ['{feature}! Cool shade and a big stone column in the middle.'],
+    marshal: ['{feature}. Marking the mouth. Keep right in the tunnel.'],
+    moon: ['{feature}. Inside the planet, away from the moon. Smart.'],
+    auditor: ['{feature}! Carved straight out of {@rock}. Come see the central pillar.'],
+    intern: ['Wait, there is a secret cave here?! Can we all hang out in {feature}?'],
+  },
+
   'sight.real.shore': {
     any: [
       '{feature}, everyone. The {sea} starts here. We stop here.',

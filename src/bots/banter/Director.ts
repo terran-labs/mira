@@ -1126,7 +1126,7 @@ export class BanterDirector {
   get rescueOn(): boolean { return Boolean(botRescue.value) }
 }
 
-const SIGHT_KEYS: Record<string, string> = { vent: 'vent', peak: 'peak', summit: 'summit', shore: 'shore', 'road-end': 'road', 'road-mid': 'road', spawn: 'road' }
+const SIGHT_KEYS: Record<string, string> = { vent: 'vent', peak: 'peak', summit: 'summit', shore: 'shore', 'road-end': 'road', 'road-mid': 'road', spawn: 'road', cavern: 'cavern' }
 
 function shuffled<T>(items: readonly T[], r: Rand): T[] {
   const out = [...items]
