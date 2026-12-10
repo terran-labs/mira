@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
+import { ZorbShield } from '../../src/vehicles/zorb'
 import {
   createZorbMaglevState,
   stepZorbMaglev,
@@ -116,4 +118,22 @@ describe('Zorb + Energy Winch outer shell attach & maglev leveling (#515)', () =
     expect(groundMag).toBeGreaterThan(0)
     expect(groundMag / airMag).toBeCloseTo(TUNING.groundScale, 2)
   })
+
+  for (const [lang, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) {
+    it(`compiles ZorbShield tether contact field ring cleanly in ${lang} (near and beyond)`, () => {
+      const scene = new THREE.Scene()
+      const shield = new ZorbShield(scene)
+      shield.alpha = 0.65
+      shield.tether = 1.1
+      shield.tetherDir.set(0, 0.6, -0.8)
+      try {
+        for (const mesh of [shield.mesh, shield.beyond]) {
+          const { vertex, fragment } = buildStages(mesh, Builder)
+          expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
+        }
+      } finally {
+        shield.dispose()
+      }
+    })
+  }
 })
