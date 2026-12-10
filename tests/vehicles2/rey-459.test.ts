@@ -293,6 +293,7 @@ describe('Rey (#459) TSL shaders & WATER_RENDER_ORDER compliance', () => {
     const { rey, done } = spawnRey(2)
     try {
       const tracked = trackedAcrossWater()
+      expect(rey.object.userData.ownLamps).toBe(true)
       expect(tracked.has(rey.shieldVisual.mesh)).toBe(true)
       expect(tracked.has(rey.hoverboard.deckMesh)).toBe(true)
       expect(tracked.has(rey.hoverboard.waveMesh)).toBe(true)

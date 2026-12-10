@@ -194,6 +194,9 @@ export class Rey extends Vehicle {
     this.ridePosition.position.set(0, 0.74, -0.14)
     this.object.add(this.ridePosition)
     this.rig.head.userData.hideInRide = true
+    // Rey is a humanoid Space Gecko with his own glowing chest core, collar, and boot lights:
+    // skip generic car headlight/taillight discs in VehicleEffects.writeLamps().
+    this.object.userData.ownLamps = true
 
     // Apply current shared vehicle colours immediately.
     this.applyColors()
