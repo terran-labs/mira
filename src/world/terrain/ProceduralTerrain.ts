@@ -18,6 +18,7 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { FloraPick, SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { createTerrainCollider } from './collider'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
+import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
@@ -275,6 +276,7 @@ export class ProceduralTerrain implements Terrain {
       dayExposure,
       game.camera,
       () => (game as { coveredIdle?: boolean }).coveredIdle === true,
+      game.world,
     ), 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
@@ -508,8 +510,7 @@ export class ProceduralTerrain implements Terrain {
 
   /** Height where snow starts, or a huge number on a world with none. */
   private snowHeight(): number {
-    const line = this.data.settings.snowLine
-    return line >= 2 ? 1e6 : this.data.layout.summitHeight * line
+    return terrainSnowHeight(this.data)
   }
 
   /** Index of this world's look into the ground palettes (palettes.ts). */
@@ -525,7 +526,7 @@ export class ProceduralTerrain implements Terrain {
     // One combined height + normal lookup instead of separate heightAt/normalAt calls.
     const height = this.sampler.heightAndNormalAt(x, z, this.surfaceNormal)
     // A frozen sea is ice underfoot: the tyre marks, sound and grip all read it as ice.
-    if (this.iceTop > -Infinity && height < this.iceTop) return 'ice'
+    if (height < this.iceTop || height < this.inlandIceHeightAt(x, z)) return 'ice'
     const data = this.data
     const size = data.size
     const look = data.settings.look
@@ -827,7 +828,11 @@ export class ProceduralTerrain implements Terrain {
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const h = this.sampleHeightWrapped(wx, wz)
-    return this.iceTop > -Infinity && this.iceTop > h ? this.iceTop : h
+    return Math.max(h, this.iceTop, this.inlandIceHeightAt(wx, wz))
+  }
+
+  private inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
+    return this.volcanics?.inlandIceHeightAt(x, z, normal) ?? -Infinity
   }
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
@@ -851,7 +856,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   renderHeightAt(x: number, z: number): number {
-    return this.meshes.heightAt(x, z)
+    return Math.max(this.meshes.heightAt(x, z), this.inlandIceHeightAt(x, z))
   }
 
   get renderCellSize(): number { return this.data.cell }
@@ -859,6 +864,8 @@ export class ProceduralTerrain implements Terrain {
   get iceSurfaceLevel(): number { return this.iceTop }
 
   normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+    const inland = this.inlandIceHeightAt(x, z, out)
+    if (inland > this.iceTop && inland > this.sampler.heightAt(x, z)) return out
     if (this.iceTop > -Infinity) {
       const size = this.data.size, half = size * 0.5
       const wx = x >= -half && x < half ? x : wrapCoord(x, size)
@@ -878,7 +885,8 @@ export class ProceduralTerrain implements Terrain {
     if (!body) return this.restSurface
     if (body.frozen) return -Infinity
     const rest = this.restSurface
-    return rest + liquidWaveOffset(body, x, z, rest - this.restGround)
+    const scale = body.kind === 'inland' ? alpineIceWaveScale(alpineIceLine(this.data), rest) : 1
+    return rest + scale * liquidWaveOffset(body, x, z, rest - this.restGround)
   }
 
   /** Vertical speed of the liquid surface at (x, z), m/s: the waves' rise and fall. */
@@ -886,7 +894,8 @@ export class ProceduralTerrain implements Terrain {
     const body = this.liquidBodyAt(x, z)
     if (!body || body.frozen) return 0
     // The sea also rises or falls as a whole while it glides to a new level.
-    return liquidWaveSpeed(body, x, z, this.restSurface - this.restGround) + (body.kind === 'sea' ? seaLevelSpeed() : 0)
+    const scale = body.kind === 'inland' ? alpineIceWaveScale(alpineIceLine(this.data), this.restSurface) : 1
+    return scale * liquidWaveSpeed(body, x, z, this.restSurface - this.restGround) + (body.kind === 'sea' ? seaLevelSpeed() : 0)
   }
 
   private restSurface = 0
@@ -993,6 +1002,15 @@ export class ProceduralTerrain implements Terrain {
     this.ensureInlandBounds()
   }
 
+  private liquidBodyFor(code: number, x: number, z: number): LiquidBody | null {
+    if (code === 0) return null
+    if (this.inlandIceHeightAt(x, z) > this.restGround) {
+      this.restSurface = -Infinity
+      return null
+    }
+    return code === 1 ? this.bodies.sea : this.bodies.inland
+  }
+
   /**
    * The liquid body at (x, z), or null where the ground is dry. Leaves the rest surface and the
    * ground height there in `restSurface` and `restGround` for the caller. The returned object
@@ -1011,7 +1029,7 @@ export class ProceduralTerrain implements Terrain {
         this.restSurface = this.liquidCacheSurf[i]
         this.restGround = this.liquidCacheGround[i]
         const code = this.liquidCacheCode[i]
-        return code === 0 ? null : code === 1 ? this.bodies.sea : this.bodies.inland
+        return this.liquidBodyFor(code, x, z)
       }
     }
     const size = this.data.size, half = size * 0.5
@@ -1035,11 +1053,13 @@ export class ProceduralTerrain implements Terrain {
     this.liquidCacheCode[slot] = code
     this.liquidCacheHead = (slot + 1) & 7
     if (count < 8) this.liquidCacheCount = count + 1
-    return code === 0 ? null : code === 1 ? this.bodies.sea : this.bodies.inland
+    return this.liquidBodyFor(code, wx, wz)
   }
 
   /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
   liquidLevelAt(x: number, z: number): number {
+    const ice = this.inlandIceHeightAt(x, z)
+    if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
     const sea = seaLevel()
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value
