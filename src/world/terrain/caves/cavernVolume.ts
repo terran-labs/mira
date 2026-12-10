@@ -131,6 +131,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const pv = new Float32Array(patchCount) // plan distance at each patch vertex
   const ps = new Float32Array(patchCount) // cavern-local s at each patch vertex
   const pt = new Float32Array(patchCount) // cavern-local t at each patch vertex
+  const sample: RockSample = { value: 0, skin: 0 }
   for (let iz = 0; iz < gNz; iz++) {
     const wz = -half + (g.iz0 + iz) * cell
     const rowOff = iz * gNx
@@ -171,7 +172,6 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
 
   // --- Sample the rock field and mesh it -----------------------------------------------------
   const field = new Float32Array(nx * ny * nz)
-  const sample: RockSample = { value: 0, skin: 0 }
   const sliceStride = ny * nx
   for (let k = 0; k < nz; k++) {
     const t = t0 + k * voxel
@@ -200,7 +200,8 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     const s = s0 + gx * voxel, t = t0 + gz * voxel
     let y = y0 + gy * voxel
     toWorld(c, s, t, world)
-    const ground = fieldGround(s, t, heightBefore(world.x, world.z))
+    const original = heightBefore(world.x, world.z)
+    const ground = fieldGround(s, t, original)
     const hillSkin = rockField(c, s, t, y, ground, sample).skin
     let skin = hillSkin
     let onFloor = false, underFloor = false
@@ -223,9 +224,17 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     fieldGradient(field, nx, ny, nz, gx, gy, gz, grad)
     // Out of the rock, turned from the cavern's frame into the world's.
     let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
-    if (hillSkin > 0) {
+    if (hillSkin > 0 || (c.outletPilot && !onFloor && !underFloor && y > original - 1.8)) {
       normalBefore(world.x, world.z, nb)
-      nX += (nb.x - nX) * hillSkin; nY += (nb.y - nY) * hillSkin; nZ += (nb.z - nZ) * hillSkin
+      const aligned = nX * nb.x + nY * nb.y + nZ * nb.z
+      const surfaceFade = c.outletPilot && !onFloor && !underFloor
+        ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
+        : 0
+      // At the opening's exterior, rock keeps the cliff's band and snow colour even where
+      // the lip bends sharply enough for its own normal to be visible.
+      skin = Math.max(skin, surfaceFade)
+      const normalBlend = Math.max(hillSkin, surfaceFade * smoothstep(-0.05, 0.7, aligned))
+      nX += (nb.x - nX) * normalBlend; nY += (nb.y - nY) * normalBlend; nZ += (nb.z - nZ) * normalBlend
       const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
       nX *= invL; nY *= invL; nZ *= invL
     }
@@ -275,6 +284,13 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   for (let iz = 0; iz < cellsZ; iz++) {
     for (let ix = 0; ix < cellsX; ix++) {
       if (!covered[iz * cellsX + ix]) continue
+      if (c.outletPilot) {
+        const i = iz * gNx + ix, whole = (iz + g.iz0) * data.resolution + ix + g.ix0
+        const nextRow = whole + data.resolution
+        const changed = Math.max(g.heights[i] - data.heights[whole], g.heights[i + 1] - data.heights[whole + 1],
+          g.heights[i + gNx] - data.heights[nextRow], g.heights[i + gNx + 1] - data.heights[nextRow + 1])
+        if (changed < UNDERLAP) continue
+      }
       const a = gridVertex(ix, iz), b = gridVertex(ix + 1, iz), d = gridVertex(ix, iz + 1), e = gridVertex(ix + 1, iz + 1)
       // The terrain's and the collider's own split of a cell (mesh.ts, sampler.ts).
       gIdx.push(a, d, b, b, d, e)

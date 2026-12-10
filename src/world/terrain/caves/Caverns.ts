@@ -146,7 +146,8 @@ export class Caverns implements System {
         // When terrain.clipmap is active, the clipmap owns its own TerrainMaterial instance;
         // reusing caveRock.material with skin=1 matches the terrain lip via look.groundColour
         // and avoids compiling a second 144 KB non-clipmap fragment_terrain shader on cold entry.
-        const useCaveRock = terrainClipmap.value > 0
+        // The carved Alpine pilot needs the same cliff bands and snow response as the exterior.
+        const useCaveRock = terrainClipmap.value > 0 && !c.outletPilot
         const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock), useCaveRock ? this.caveRock.material : this.look.material)
         const rock = new THREE.Mesh(rockGeometry(volume), this.caveRock.material)
         for (const mesh of [ground, rock]) {
