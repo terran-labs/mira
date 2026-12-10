@@ -15,7 +15,7 @@ clear with `"query": { "weather": "0" }` where it matters.
 | File | World | Shot |
 |---|---|---|
 | 01-cold-open.json | archipelago 7 | A jet climbs through the dawn cloud deck into sunlight. |
-| 02-kelp.json | archipelago 7 | The hovercraft submarine glides through kelp on the north shelf. |
+| 02-kelp.json | alpine 7 | The hovercraft submarine glides through kelp on the north shelf. |
 | 03-surface.json | archipelago 7 | Crane up from the kelp bed through the surface to the island. |
 | 04-night.json | alpine 7 | Night push-in over wildflowers to a buggy, aurora over the monolith. |
 | 05-cave.json | volcanic 7 | A buggy drives out of the world's cavern into daylight. |
@@ -26,26 +26,21 @@ clear with `"query": { "weather": "0" }` where it matters.
 | 10b-jets.json | archipelago 7 | A jet vee skims the sea toward a low camera. |
 | 11-rim-run.json | archipelago 7 | Four buggies crest the crater road toward a low camera. |
 | 12-showpiece.json | archipelago 7 | 35 s: seabed, surface, hills, a hillside cave and the crater lake in one move; ends rising over the crater. |
-| 13-recurring.json | archipelago 7 | The recurring shot (below). |
+| 13-recurring.json | archipelago 7 | First recurring shot, rejected; replaced once a vantage is chosen (below). |
+| 14-mushrooms.json | alpine 7 | A buggy drives through a stand of giant mushrooms. |
+| 15-thermal.json | alpine 7 | Crane up a thermal column at low sun. Did not read on camera. |
+| 16-breach.json | alpine 7 | Hovercraft dive and breach. The dive did not happen. |
+| *-vertical.json | as their 16:9 shot | Native 1080x1920 framings of 01, 04, 05, 06, 08, 11 and 14 for the teaser. |
 
-Jets cannot pass low over the crater (12): the jet pilot holds at least 14 m over the highest ground it scans 270 m ahead and 45 degrees to each side, so near the crater's cones a vee flies up into the cloud deck. A timeline altitude that overrides that floor would be an engine change.
+Jet height is now set by cue (`clearance`, `floor`, `fixedAltitude`; ../README.md, Jet height): 10b flies at 8 m over the sea. The showpiece (12) ends on the crater lake and has no jets yet.
 
 Not filmed: The Forge (07). It opens inside the lobby's Sun from `?forge`, while a capture always
 autoplays into a world, so no scene setting reaches it; it needs a capture or engine change.
 
-## The recurring shot (13-recurring.json)
+## The recurring shot
 
-Filmed every week of the year, unchanged, to show the game changing. Do not edit the file; copy
-it into each week's folder as it is.
-
-- World: `planet` archipelago, `seed` 7, the player's `vehicle` buggy, `bots.count` 0, weather
-  query `weather=0`.
-- Clock: `timeOfDay` 16.35 (local 16:00 at x = -30), `dayLength` 0, `epoch`
-  2026-12-09T00:00:00Z, `random` w50-recurring, preroll 1 s, 12 s at 30 fps.
-- Vehicle: the player placed by the timeline at (-30, surface + 0.8, 6) on the north beach,
-  heading 90 degrees (nose to -x), with no speed.
-- Camera: an orbit about the fixed point (-30, surface, 6): radius 16 m, 4 m up, bearing -35 to
-  25 degrees (heading convention, 0 faces -Z) eased in and out over 12 s, aimed 1.4 m above the
-  point, field of view 40.
-- In frame: the buggy side-on, the beach and grass, the sea behind it, the island's hills to one
-  side and the sky.
+Not settled. 13-recurring.json (a parked buggy on the archipelago beach) was rejected as unable
+to show a year of change. Three candidate vantages on alpine seed 7's ring-gate monument at
+(-509, -603), each with terrain, water, sky, grass and the landmark in frame, are stills in the
+drafts folder (recurring-candidate-A/B/C). Once one is chosen it becomes a fixed crane with a
+vehicle driving the paved road through the ring, documented here to be reproduced exactly.
