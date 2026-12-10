@@ -1,11 +1,15 @@
 /**
- * Guards per-pixel SpotLight PBR BRDF evaluation in Three.js PhysicalLightingModel behind a
- * non-zero lightColor check. Headlights add two SpotLights to the scene whose intensity is 0
- * throughout the day (and whose cone misses ~95% of pixels at night). Without this guard every
- * opaque PBR material evaluates both full GGX + Fresnel + diffuse BRDFs on every pixel every frame.
+ * Guards expensive per-pixel PBR terms in Three.js PhysicalLightingModel that evaluate to a no-op
+ * on most pixels:
+ *  - direct(): guards DirectionalLight and SpotLight BRDFs behind a non-zero lightColor check
+ *    (headlight SpotLights have 0 intensity by day and miss ~95% of pixels at night).
+ *  - ambientOcclusion(): guards Lagarde's specular AO exp2() + pow() behind ambientOcclusion < 0.9995.
+ *    For any ao >= 1.0 (including TerminatorSkyLightNode ambientScaleAt > 1.0), dotNV >= 0 and
+ *    aoExp > 0 imply pow(dotNV + ao, aoExp) >= 1.0, so clamp(ao - (1 - pow(...)), 0, 1) === 1.0.
+ *    Diffuse, clearcoat, and sheen indirect terms still multiply by ao unconditionally.
  */
 import * as THREE from 'three/webgpu'
-import { If, vec3 } from 'three/tsl'
+import { If, normalView, positionViewDirection, roughness, vec3 } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DirectInput = any
@@ -17,6 +21,7 @@ export function installLightingSkip(): void {
   installed = true
   const proto = THREE.PhysicalLightingModel.prototype as unknown as {
     direct(input: DirectInput, builder: THREE.NodeBuilder): void
+    ambientOcclusion(builder: THREE.NodeBuilder): void
   }
   const origDirect = proto.direct
   proto.direct = function patchedDirect(this: DirectInput, input: DirectInput, builder: THREE.NodeBuilder): void {
@@ -39,5 +44,27 @@ export function installLightingSkip(): void {
       return
     }
     origDirect.call(this, input, builder)
+  }
+
+  proto.ambientOcclusion = function patchedAmbientOcclusion(this: DirectInput, builder: THREE.NodeBuilder): void {
+    const { ambientOcclusion, reflectedLight } = builder.context as DirectInput
+
+    if (this.clearcoat === true) {
+      this.clearcoatSpecularIndirect.mulAssign(ambientOcclusion)
+    }
+
+    if (this.sheen === true) {
+      this.sheenSpecularIndirect.mulAssign(ambientOcclusion)
+    }
+
+    reflectedLight.indirectDiffuse.mulAssign(ambientOcclusion)
+
+    If(ambientOcclusion.lessThan(0.9995), () => {
+      const dotNV = normalView.dot(positionViewDirection).clamp()
+      const aoNV = dotNV.add(ambientOcclusion)
+      const aoExp = roughness.mul(-16).oneMinus().negate().exp2()
+      const aoNode = ambientOcclusion.sub(aoNV.pow(aoExp).oneMinus()).clamp()
+      reflectedLight.indirectSpecular.mulAssign(aoNode)
+    })
   }
 }
