@@ -22,7 +22,10 @@ import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
 import { OmegaRoof, type RoofOpening } from './omegaRoof'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
-import { STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlbNodes, omegaGlbRoofPose, type OmegaGlbMaterial } from './omegaGlb'
+import {
+  ROOF_BOW_Z, STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlassPose, omegaGlbNodes, omegaRoofPanelPose, pivotAt, splitByTriangle,
+  type GlassPose, type OmegaGlbMaterial, type RoofPanelPose,
+} from './omegaGlb'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
 
 /** Neptune Blue, the Omega's own paint until a player chooses theirs; and the trim. */
@@ -35,11 +38,14 @@ export const OMEGA = { length: 5, width: 2.2, height: 2, stretch: 1.3, groundY: 
 export const OMEGA_SEAT: readonly [number, number, number] = [-0.45, -0.12, 0.22]
 export const OMEGA_WHEEL: readonly [number, number, number] = [-0.45, 0.36, -0.16]
 /**
- * The first-person eye: at the driver's own head, as a person's is in the truck. From here the dash's top, the
- * cluster, the middle screen and the wheel's rim sit under the view out over the bonnet. It was 0.78 m further
- * forward, over the dash, where the view was mostly bonnet. The ride camera hides the driver (hideInRide).
+ * The first-person eye: at the driver's own head, as a person's is in the truck. From here the dash's top and the
+ * screens sit under a clear view out over the bonnet. The ride camera hides the driver (hideInRide).
+ * 9 December 2026: 10 cm forward and 3.5 cm up from where it was, clear of the roof's bow (0.26 m from the nearest
+ * surface), so the screen frames the road and the bonnet instead of the roof's header and the dash (compared in
+ * Blender renders of the ride camera's own view). It was 0.78 m further forward still once, over the dash, where
+ * the view was mostly bonnet.
  */
-export const OMEGA_EYE: readonly [number, number, number] = [-0.45, 0.72, 0.16]
+export const OMEGA_EYE: readonly [number, number, number] = [-0.45, 0.755, 0.06]
 
 /** The lightbar's letters, as rows of lit cells, top row first. */
 export const OMEGA_LETTERS: Readonly<Record<string, readonly string[]>> = {
@@ -64,6 +70,19 @@ const HEAD_DRL = 13.5, HEAD_GLOW = 16.5, TAIL_IDLE = 0.7, TAIL_BRAKE = 2.6
 /** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6 (synced to omega-*.glb v4). */
 export function omegaAxles(is6x6 = false): number[] {
   return is6x6 ? [-1.6, 1.694, 2.784] : [-1.6, 1.694]
+}
+
+/** The sculpted meshes' moving parts (attachGlb). */
+export interface OmegaSculptedParts {
+  /** The Sky Panels' group, and each panel (front left, front right, rear left, rear right) with its closed place. */
+  roof: T.Group
+  panels: T.Group[]
+  panelHomes: T.Vector3[]
+  /** The drop glass: the group that drops, and each pane's pivot at its foot. */
+  drop: T.Group
+  glass: { left: T.Group; right: T.Group; back: T.Group }
+  glassBackHome: T.Vector3
+  steer: T.Group
 }
 
 export class OmegaBody {
@@ -91,10 +110,11 @@ export class OmegaBody {
   private readonly glass: T.MeshStandardMaterial
   private readonly tyre: T.MeshStandardMaterial
   /** The sculpted meshes' moving parts once mounted, and the materials only they use. */
-  private glb: { roof: T.Group; roofHome: T.Vector3; drop: T.Group; steer: T.Group } | null = null
+  private glb: OmegaSculptedParts | null = null
   private palette: Record<OmegaGlbMaterial, T.MeshStandardMaterial> | null = null
   private trackBeltMat: T.MeshStandardMaterial | null = null
-  private readonly roofPose = { lift: 0, scale: 1, drop: 0, shown: true }
+  private readonly panelPose: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }
+  private readonly glassPose: GlassPose = { drop: 0, side: 0, back: 0, step: 0 }
   private readonly farRoof = new T.Group()
   private current: 0 | 1 | 2 = 0
 
@@ -387,7 +407,7 @@ export class OmegaBody {
   /** Whether the sculpted meshes are showing in place of the box build. */
   get sculpted(): boolean { return this.glb !== null }
   /** The sculpted roof, door glass and steering wheel, for tests. */
-  get sculptedParts(): { roof: T.Group; drop: T.Group; steer: T.Group } | null { return this.glb }
+  get sculptedParts(): OmegaSculptedParts | null { return this.glb }
 
   /**
    * Draw the sculpted meshes of a parsed omega-*.glb (omegaGlb.ts) in place of the box build:
@@ -409,14 +429,34 @@ export class OmegaBody {
     shade(body, true)
     mergeStatic(body, true)
 
-    const drop = bakeGlbNode(nodes.dropGlass, map, 'omega-drop-glass')
-    // The roof turns about its own middle as it tucks away, so it hangs from a pivot there.
-    const roofParts = bakeGlbNode(nodes.roof, map, 'omega-roof-parts')
-    shade(roofParts, true)
-    mergeStatic(roofParts, true)
-    const roofHome = new T.Box3().setFromObject(roofParts).getCenter(new T.Vector3())
-    roofParts.position.copy(roofHome).negate()
-    const roof = new T.Group(); roof.name = 'omega-roof'; roof.position.copy(roofHome); roof.add(roofParts)
+    // The door and tailgate glass: one pane group a side and the tailgate's, each hung from its foot so it
+    // can swing upright as it drops (omegaGlb.ts omegaGlassPose), all in one group that drops.
+    const dropBaked = bakeGlbNode(nodes.dropGlass, map, 'omega-drop-glass-parts')
+    const backFrom = this.rear - 0.7
+    const [left, right, back] = splitByTriangle(dropBaked, 3, (x, _y, z) => z > backFrom ? 2 : x < 0 ? 0 : 1)
+    const footOf = (g: T.Group, which: 'left' | 'right' | 'back') => {
+      const box = new T.Box3().setFromObject(g), c = box.getCenter(new T.Vector3())
+      if (box.isEmpty()) return new T.Vector3()
+      return which === 'back' ? new T.Vector3(c.x, box.min.y, box.max.z) : new T.Vector3(which === 'left' ? box.min.x : box.max.x, box.min.y, c.z)
+    }
+    const glass = { left: pivotAt(left, footOf(left, 'left'), 'omega-glass-left'), right: pivotAt(right, footOf(right, 'right'), 'omega-glass-right'), back: pivotAt(back, footOf(back, 'back'), 'omega-glass-back') }
+    const glassBackHome = glass.back.position.clone()
+    const drop = new T.Group(); drop.name = 'omega-drop-glass'
+    drop.add(glass.left, glass.right, glass.back)
+    // The four Sky Panels, each its own piece that slides back under the rear roof (omegaGlb.ts
+    // omegaRoofPanelPose): split from the file's one roof mesh by side and by the bow, the front
+    // spine going with the front pair, each hung from its own middle so it can tilt to the roof's curve.
+    const roofBaked = bakeGlbNode(nodes.roof, map, 'omega-roof-parts')
+    const panelParts = splitByTriangle(roofBaked, 4, (x, _y, z) => (z > ROOF_BOW_Z ? 2 : 0) + (x > 0 ? 1 : 0))
+    const panels = panelParts.map((part, index) => {
+      shade(part, true)
+      mergeStatic(part, true)
+      const home = new T.Box3().setFromObject(part).getCenter(new T.Vector3())
+      return pivotAt(part, home, `omega-roof-panel-${index}`)
+    })
+    const panelHomes = panels.map(panel => panel.position.clone())
+    const roof = new T.Group(); roof.name = 'omega-roof'
+    roof.add(...panels)
     // The steering wheel turns about its column: a pivot at the wheel's centre, the parts offset back.
     const steerParts = bakeGlbNode(nodes.steering, map, 'omega-steering-parts')
     shade(steerParts, true)
@@ -455,20 +495,27 @@ export class OmegaBody {
     this.object.add(close, lod1, lod2)
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
-    this.glb = { roof, roofHome, drop, steer }
+    this.glb = { roof, panels, panelHomes, drop, glass, glassBackHome, steer }
     this.setLevel(this.current)
     this.setRoofOpen(this.roof.open)
   }
 
-  /** The sculpted roof and door glass for an opening amount (omegaGlb.ts omegaGlbRoofPose). */
+  /** The sculpted Sky Panels and door glass for an opening amount (omegaGlb.ts omegaRoofPanelPose, omegaGlassPose). */
   private poseGlbRoof(open: number): void {
     const glb = this.glb
     if (!glb) return
-    const pose = omegaGlbRoofPose(open, this.roofPose)
-    glb.roof.position.set(glb.roofHome.x, glb.roofHome.y + pose.lift, glb.roofHome.z)
-    glb.roof.scale.setScalar(Math.max(pose.scale, 1e-3))
-    glb.roof.visible = pose.shown
-    glb.drop.position.y = 0 - pose.drop
+    for (let i = 0; i < glb.panels.length; i++) {
+      const pose = omegaRoofPanelPose(i, open, this.is6x6, this.panelPose), home = glb.panelHomes[i], panel = glb.panels[i]
+      panel.position.set(home.x, home.y + pose.dy, home.z + pose.dz)
+      panel.rotation.set(pose.tilt, 0, 0)
+    }
+    const glass = omegaGlassPose(open, this.glassPose)
+    glb.drop.position.y = 0 - glass.drop
+    // Upright is outward at the top: the left pane turns about +Z, the right the other way; the tailgate's back about +X.
+    glb.glass.left.rotation.z = glass.side
+    glb.glass.right.rotation.z = -glass.side
+    glb.glass.back.rotation.x = glass.back
+    glb.glass.back.position.z = glb.glassBackHome.z + glass.step
   }
 
   /** The player's paint on the body, and their accent on the recovery hooks (on the sculpted meshes, the cladding). */
