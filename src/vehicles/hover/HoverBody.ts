@@ -366,7 +366,8 @@ export class HoverBody {
       const sub = stage(this.fold, .55, 1)
       this.head.emissive.set(0xe8f4ff).lerp(this.aqua, sub).multiplyScalar(fade === undefined ? Math.max(headStrength, 12 * sub) : headStrength)
     }
-    this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 1.5 : (on ? .6 : .08) * night)
+    const dark = Math.max(night, level)
+    this.tail.emissive.set(0xff1605).multiplyScalar(braking ? 14.5 : on ? 6.0 * (0.25 + 0.75 * dark) : 0.2)
   }
   triangles(): number {
     let n = 0

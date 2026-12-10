@@ -53,8 +53,8 @@ export const v = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
 export const UP = v(0, 1, 0), DOWN = v(0, -1, 0), FORE = v(0, 0, -1), AFT = v(0, 0, 1)
 export const side = (s: number) => v(s, 0, 0)
 
-/** Tail lamp emission: running, and under braking. */
-const TAIL = { idle: .6, brake: 2.2 }
+/** Tail lamp emission: running, and under braking (#537). */
+const TAIL = { idle: 6.5, brake: 15.5 }
 
 // ---------------------------------------------------------------------------------------------
 // Geometry collector. Writes straight into flat arrays: a tank is several thousand faces, and
@@ -853,7 +853,8 @@ export class ExpeditionTank {
   }
   /** Tail lamps brighten under braking; `headlights` false turns headlamps off. */
   setLights(braking: boolean, headlights = true, night = 1, headLevel = night) {
-    this.mats.by.tail.emissive.setRGB(braking ? TAIL.brake : TAIL.idle * night, 0, 0)
+    const dark = Math.max(night, headLevel)
+    this.mats.by.tail.emissive.setRGB(braking ? TAIL.brake : headlights ? TAIL.idle * (0.2 + 0.8 * dark) : 0, 0, 0)
     const k = headlights ? headLevel : 0; this.mats.by.head.emissive.setRGB(2.447059 * k, 2.858824 * k, 3 * k)
   }
   setShadows(cast: boolean) {

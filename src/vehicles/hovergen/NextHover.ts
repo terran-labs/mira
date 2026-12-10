@@ -6,7 +6,7 @@ import type { HoverDesign } from './designs'
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 
 /** Lamp emissive strengths, matching the vehicle lab's (and the buggy skin's) under ACES. */
-const LAMP = { headOn: 3, headOff: 0, tailOn: .6, brake: 1.5, tailOff: .04 }
+const LAMP = { headOn: 3, headOff: 0, tailOn: 6.0, brake: 14.5, tailOff: .2 }
 
 /**
  * One generated hovercraft: a merged mesh per material (paint, chrome, glass, dark, glow,

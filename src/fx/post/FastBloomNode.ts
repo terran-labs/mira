@@ -1,15 +1,19 @@
 /**
- * FastBloomNode: 7-pass Dual-Kawase bloom for WebGPU / TSL.
+ * FastBloomNode: 5-mip Dual-Kawase bloom with Jimenez (2014) 13-tap Karis prefilter,
+ * chroma-aware soft-knee threshold, and optional Cinematic/Ultra horizontal anamorphic
+ * optical streaks for WebGPU / TSL (#537).
  *
- * Replaces Three's 12-pass separable UnrealBloomPass (BloomNode) with a 4-level
- * Dual-Kawase pyramid:
- *   - 1 bright-pass downsample (0.25x on Medium/High, 0.35x on native Cinematic/Ultra)
- *   - 3 5-tap Kawase downsamples (0.125x, 0.0625x, 0.03125x)
- *   - 3 4-tap Kawase tent upsamples accumulating back to the base bloom tier
- *   - Sampled directly by PostChain (no extra composite pass)
- *
- * Cuts 5 full WebGPU render passes and 4 RenderTargets per frame (-42% bloom passes,
- * -25% total render passes on High) while eliminating firefly shimmer on lava and lights.
+ * Pipeline:
+ *   - Pass 1 (Bloom.bright): 13-tap Jimenez downsample + 5-group Karis inverse-luminance
+ *     average (`1 / (1 + peak)`) + chroma-aware soft-knee extraction (`mix(luma, max3, chroma)`),
+ *     eliminating subpixel firefly flicker while letting saturated red/amber/cyan lamps bloom
+ *     without blowing out to white.
+ *   - Passes 2..5 (Bloom.down1..4): 5-tap Dual-Kawase downsamples (0.125x .. 0.015625x).
+ *   - Passes 6..9 (Bloom.up3..0): 4-tap energy-conserving Kawase tent upsamples accumulating
+ *     back to base bloom resolution, plus optional 7-tap horizontal anamorphic optical streaks
+ *     from mip d2 on ultra-hot emitters when `anamorphic > 0` (Cinematic / Ultra).
+ *   - On mobile phones (`scale <= 0.25 && base <= 440 px`), automatically drops to a lean
+ *     3-mip pyramid (skipping d3/d4/u2/u3) to preserve frame budget.
  */
 import {
   ClampToEdgeWrapping,
@@ -31,6 +35,8 @@ import {
   float,
   luminance,
   max,
+  min,
+  mix,
   nodeObject,
   passTexture,
   texture,
@@ -42,17 +48,6 @@ import {
   wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-
-const bloomBrightF16 = wgslFn(`
-fn bloomBrightF16(cIn: vec3<f32>, threshIn: f32, threshHighIn: f32, invSmoothIn: f32) -> vec4<f32> {
-  let c = vec3<f16>(min(max(cIn, vec3<f32>(0.0)), vec3<f32>(65000.0)));
-  let v = f32(dot(c, vec3<f16>(0.2126h, 0.7152h, 0.0722h)));
-  if (v <= threshIn) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
-  if (v >= threshHighIn) { return vec4<f32>(vec3<f32>(c), 1.0); }
-  let t = f16((v - threshIn) * invSmoothIn);
-  return vec4<f32>(vec3<f32>(c * (t * t * (3.0h - t * 2.0h))), 1.0);
-}
-`)
 
 // Multiply each tap by its small weight before summing so even 65000-nit HDR pixels never overflow f16.
 const bloomDownF16 = wgslFn(`
@@ -93,9 +88,99 @@ const _quadMesh = new QuadMesh(new NodeMaterial())
 const _size = new Vector2()
 let _rendererState: unknown
 
-const MIPS = 4
-const DOWN_NAMES = ['Bloom.down1', 'Bloom.down2', 'Bloom.down3'] as const
-const UP_NAMES = ['Bloom.up0', 'Bloom.up1', 'Bloom.up2'] as const
+export const BLOOM_MIPS = 5
+const DOWN_NAMES = ['Bloom.down1', 'Bloom.down2', 'Bloom.down3', 'Bloom.down4'] as const
+const UP_NAMES = ['Bloom.up0', 'Bloom.up1', 'Bloom.up2', 'Bloom.up3'] as const
+
+/** High-energy floor in prefiltered mip d2 above which horizontal anamorphic streaks engage. */
+export const ANAMORPHIC_HOT_FLOOR = 0.85
+
+export interface FastBloomOptions {
+  /**
+   * Optional UV-parameterized source sampler for the Pass 1 Jimenez 13-tap Karis prefilter.
+   * When omitted, Pass 1 falls back to sampling `inputNode` once with the same chroma-aware
+   * soft-knee threshold.
+   */
+  sampleAt?: (uvNode: N) => N
+  chromaWeight?: N
+  knee?: N
+  anamorphic?: N
+}
+
+/** Pure CPU reference for the chroma-aware brightness metric (`mix(luma, max3, chromaWeight)`). */
+export function bloomChromaMetric(r: number, g: number, b: number, chromaWeight: number): number {
+  const cr = r > 0 ? r : 0
+  const cg = g > 0 ? g : 0
+  const cb = b > 0 ? b : 0
+  const luma = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb
+  const peak = Math.max(cr, cg, cb)
+  const w = Math.max(0, Math.min(1, chromaWeight))
+  return luma + (peak - luma) * w
+}
+
+/** Pure CPU reference for the C1-continuous chroma-aware soft-knee threshold extraction. */
+export function evalBloomSoftKnee(
+  r: number,
+  g: number,
+  b: number,
+  threshold: number,
+  knee: number,
+  chromaWeight: number,
+): [number, number, number] {
+  const cr = r > 0 ? r : 0
+  const cg = g > 0 ? g : 0
+  const cb = b > 0 ? b : 0
+  const v = bloomChromaMetric(cr, cg, cb, chromaWeight)
+  const k = Math.max(1e-4, knee)
+  const rq = Math.max(0, Math.min(2 * k, v - threshold + k))
+  const soft = (rq * rq) / (4 * k)
+  const excess = Math.max(soft, v - threshold)
+  if (excess <= 0 || v <= 1e-5) return [0, 0, 0]
+  const scale = Math.min(1, (excess * 1.5) / v)
+  return [cr * scale, cg * scale, cb * scale]
+}
+
+/**
+ * Pure CPU reference for the Jimenez (2014) 5-group Karis average on 13 taps
+ * `[a,b,c, d,e, f,g,h, i,j, k,l,m]`, verifying firefly suppression and uniform energy preservation.
+ */
+export function evalKaris13Tap(
+  taps: readonly (readonly [number, number, number])[],
+  threshold: number,
+  knee: number,
+  chromaWeight: number,
+): [number, number, number] {
+  const [a, b, c, d, e, f, g, h, i, j, k, l, m] = taps
+  const avg4 = (
+    p0: readonly [number, number, number],
+    p1: readonly [number, number, number],
+    p2: readonly [number, number, number],
+    p3: readonly [number, number, number],
+  ): [number, number, number] => [
+    (p0[0] + p1[0] + p2[0] + p3[0]) * 0.25,
+    (p0[1] + p1[1] + p2[1] + p3[1]) * 0.25,
+    (p0[2] + p1[2] + p2[2] + p3[2]) * 0.25,
+  ]
+  const groups: readonly [readonly [number, number, number], number][] = [
+    [avg4(d, e, i, j), 0.5],
+    [avg4(a, b, f, g), 0.125],
+    [avg4(b, c, g, h), 0.125],
+    [avg4(f, g, k, l), 0.125],
+    [avg4(g, h, l, m), 0.125],
+  ]
+  let sr = 0, sg = 0, sb = 0, wSum = 0
+  for (const [grp, weight] of groups) {
+    const t = evalBloomSoftKnee(grp[0], grp[1], grp[2], threshold, knee, chromaWeight)
+    const peak = bloomChromaMetric(t[0], t[1], t[2], chromaWeight)
+    const kw = weight / (1 + peak)
+    sr += t[0] * kw
+    sg += t[1] * kw
+    sb += t[2] * kw
+    wSum += kw
+  }
+  const inv = 1 / Math.max(wSum, 1e-5)
+  return [sr * inv, sg * inv, sb * inv]
+}
 
 export class FastBloomNode extends Node {
   static get type(): string { return 'FastBloomNode' }
@@ -104,12 +189,15 @@ export class FastBloomNode extends Node {
   readonly strength: N
   readonly radius: N
   readonly threshold: N
-  readonly smoothWidth = uniform(0.01)
+  readonly smoothWidth: N
+  readonly chromaWeight: N
+  readonly anamorphic: N
   readonly updateBeforeType = NodeUpdateType.FRAME
 
+  private readonly _sampleAt?: (uvNode: N) => N
   private _resolutionScale = 0.25
   private _maxBaseSize = 0
-  private _activeMips = MIPS
+  private _activeMips = BLOOM_MIPS
   private _lastW = -1
   private _lastH = -1
   private _lastScale = -1
@@ -122,25 +210,37 @@ export class FastBloomNode extends Node {
   _highPassFilterMaterial: NodeMaterial | null = null
   _separableBlurMaterials: NodeMaterial[] = []
 
+  private readonly _srcInvSize: { value: Vector2 } = uniform(new Vector2(1 / 1920, 1 / 1080))
   private readonly _baseHalfInvSize: { value: Vector2 } = uniform(new Vector2(0.5, 0.5))
+  private readonly _streakStep: { value: Vector2 } = uniform(new Vector2(2.2 / 120, 0))
   private readonly _downInvSizes: Array<{ value: Vector2 }> = []
   private readonly _upInvSizes: Array<{ value: Vector2 }> = []
   private readonly _upWeights = uniform(new Vector2(0.325, 0.675 * 0.25))
   private readonly _finalWeights = uniform(new Vector2(0.325 * 0.25, 0.675 * 0.25))
-  private readonly _invSmooth = uniform(100)
-  private readonly _threshHigh = uniform(0.81)
+  private readonly _inv4Knee = uniform(1 / (4 * 0.01))
+  private readonly _anamorphicGain = uniform(0)
   private _lastRad = Number.NaN
   private _lastStr = Number.NaN
   private _lastSmooth = Number.NaN
-  private _lastThresh = Number.NaN
+  private _lastAna = Number.NaN
   private readonly _textureOutput: N
 
-  constructor(inputNode: N, strength: N = 1, radius: N = 0.5, threshold: N = 0.8) {
+  constructor(
+    inputNode: N,
+    strength: N = 1,
+    radius: N = 0.5,
+    threshold: N = 0.8,
+    options: FastBloomOptions = {},
+  ) {
     super('vec4')
     this.inputNode = inputNode
     this.strength = strength?.isNode ? strength : uniform(strength)
     this.radius = radius?.isNode ? radius : uniform(radius)
     this.threshold = threshold?.isNode ? threshold : uniform(threshold)
+    this.smoothWidth = options.knee?.isNode ? options.knee : uniform(options.knee ?? 0.01)
+    this.chromaWeight = options.chromaWeight?.isNode ? options.chromaWeight : uniform(options.chromaWeight ?? 0)
+    this.anamorphic = options.anamorphic?.isNode ? options.anamorphic : uniform(options.anamorphic ?? 0)
+    this._sampleAt = options.sampleAt
 
     const opts = {
       depthBuffer: false,
@@ -151,14 +251,14 @@ export class FastBloomNode extends Node {
       wrapT: ClampToEdgeWrapping,
       generateMipmaps: false,
     }
-    for (let i = 0; i < MIPS; i++) {
+    for (let i = 0; i < BLOOM_MIPS; i++) {
       const rt = new RenderTarget(1, 1, opts)
       rt.texture.name = i === 0 ? 'FastBloom.bright' : `FastBloom.d${i}`
       rt.texture.generateMipmaps = false
       this._downTargets.push(rt)
       if (i > 0) this._downInvSizes.push(uniform(new Vector2(1, 1)))
     }
-    for (let i = 0; i < MIPS - 1; i++) {
+    for (let i = 0; i < BLOOM_MIPS - 1; i++) {
       const rt = new RenderTarget(1, 1, opts)
       rt.texture.name = `FastBloom.u${i}`
       rt.texture.generateMipmaps = false
@@ -169,6 +269,8 @@ export class FastBloomNode extends Node {
   }
 
   getTextureNode(): N { return this._textureOutput }
+
+  get activeMips(): number { return this._activeMips }
 
   setResolutionScale(scale: number): this {
     this._resolutionScale = scale
@@ -189,6 +291,9 @@ export class FastBloomNode extends Node {
     this._lastH = height
     this._lastScale = this._resolutionScale
     this._lastMaxBase = this._maxBaseSize
+    const safeSrcW = Math.max(1, width)
+    const safeSrcH = Math.max(1, height)
+    this._srcInvSize.value.set(1 / safeSrcW, 1 / safeSrcH)
     let w = Math.max(1, Math.floor(width * this._resolutionScale))
     let h = Math.max(1, Math.floor(height * this._resolutionScale))
     if (this._maxBaseSize > 0) {
@@ -199,24 +304,27 @@ export class FastBloomNode extends Node {
         h = Math.max(1, Math.floor(h * k))
       }
     }
-    // On mobile phones (0.25x scale -> base <= 440 px, e.g. 346x156 on Pixel 11 Pro), a 3-level
-    // Dual-Kawase pyramid skips the tiny 43x19 d3/u2 passes (-2 WebGPU render passes/frame) while
-    // widening the top tent radius slightly to preserve the same soft halo.
-    const activeMips = this._resolutionScale <= 0.25 && w <= 440 && h <= 440 ? 3 : MIPS
+    // On mobile phones (0.25x scale -> base <= 440 px, e.g. 346x156), keep a lean 3-level
+    // Dual-Kawase pyramid (skipping tiny d3/d4/u2/u3 passes) while widening the top tent radius.
+    const activeMips = this._resolutionScale <= 0.25 && w <= 440 && h <= 440 ? 3 : BLOOM_MIPS
     this._activeMips = activeMips
     this._baseHalfInvSize.value.set(0.5 / w, 0.5 / h)
-    for (let i = 0; i < MIPS; i++) {
+    for (let i = 0; i < BLOOM_MIPS; i++) {
       if (this._downTargets[i].width !== w || this._downTargets[i].height !== h) {
         this._downTargets[i].setSize(w, h)
       }
-      if (i < MIPS - 1) {
+      if (i < BLOOM_MIPS - 1) {
         if (this._upTargets[i].width !== w || this._upTargets[i].height !== h) {
           this._upTargets[i].setSize(w, h)
         }
       }
+      if (i === 2) {
+        // Horizontal streak tap spacing on mip d2 (~1/16 res -> ~10% screen span across 7 taps).
+        this._streakStep.value.set(2.2 / Math.max(1, w), 0)
+      }
       if (i > 0) this._downInvSizes[i - 1].value.set(1 / Math.max(1, w * 2), 1 / Math.max(1, h * 2))
       if (i > 0) {
-        const tent = activeMips === 3 && i === 2 ? 1.15 : 0.75
+        const tent = activeMips === 3 && i === 2 ? 1.15 : 0.78
         this._upInvSizes[i - 1].value.set(tent / w, tent / h)
       }
       w = Math.max(1, Math.floor(w / 2))
@@ -236,7 +344,7 @@ export class FastBloomNode extends Node {
     this.setSize(size.width, size.height)
 
     if (!active) {
-      // Clear final bloom target once when transitioning off so downstream reads black, then skip all 7 passes.
+      // Clear final bloom target once when transitioning off so downstream reads black, then skip all passes.
       this._wasActive = false
       renderer.setRenderTarget(this._upTargets[0])
       renderer.clearColor()
@@ -246,31 +354,32 @@ export class FastBloomNode extends Node {
     }
     this._wasActive = true
     const rad = Number(this.radius?.value ?? 0.5)
-    if (rad !== this._lastRad || str !== this._lastStr) {
+    const ana = Number(this.anamorphic?.value ?? 0)
+    if (rad !== this._lastRad || str !== this._lastStr || ana !== this._lastAna) {
       this._lastRad = rad
       this._lastStr = str
-      const w = Math.min(0.85, Math.max(0.35, rad * 0.45 + 0.45))
+      this._lastAna = ana
+      // Energy-conserving pyramid blend weights across the 5-mip Dual-Kawase tent upsample chain.
+      const w = Math.min(0.86, Math.max(0.35, rad * 0.45 + 0.48))
       this._upWeights.value.set(1 - w, w * 0.25)
       this._finalWeights.value.set((1 - w) * str * 0.25, w * str * 0.25)
+      this._anamorphicGain.value = this._activeMips >= BLOOM_MIPS && ana > 1e-4 ? ana * str * 0.42 : 0
     }
-    const smooth = Number(this.smoothWidth.value ?? 0.01)
-    const thresh = Number(this.threshold.value ?? 0.8)
-    if (smooth !== this._lastSmooth || thresh !== this._lastThresh) {
+    const smooth = Math.max(1e-4, Number(this.smoothWidth.value ?? 0.01))
+    if (smooth !== this._lastSmooth) {
       this._lastSmooth = smooth
-      this._lastThresh = thresh
-      this._invSmooth.value = 1 / Math.max(1e-5, smooth)
-      this._threshHigh.value = thresh + smooth
+      this._inv4Knee.value = 1 / (4 * smooth)
     }
 
-    // 1. Bright-pass extraction at base bloom resolution.
+    // 1. Bright-pass extraction (Jimenez 13-tap Karis prefilter + chroma-aware soft knee).
     renderer.setRenderTarget(this._downTargets[0])
     _quadMesh.material = this._highPassFilterMaterial
     _quadMesh.name = 'Bloom.bright'
     _quadMesh.render(renderer)
 
     // 2. Dual-Kawase downsamples. In 3-mip mobile mode, write down2 directly into _upTargets[2]
-    // (same dimensions as _downTargets[2]) so up1 reads it cleanly without running down3 or up2.
-    const downCount = MIPS - 1
+    // (same dimensions as _downTargets[2]) so up1 reads it cleanly without running down3/4 or up3/2.
+    const downCount = BLOOM_MIPS - 1
     if (this._activeMips === 3) {
       renderer.setRenderTarget(this._downTargets[1])
       _quadMesh.material = this._separableBlurMaterials[0]
@@ -297,7 +406,7 @@ export class FastBloomNode extends Node {
         _quadMesh.render(renderer)
       }
 
-      // 3. 3x 4-tap Dual-Kawase tent upsamples (d3 -> u2 -> u1 -> u0).
+      // 3. 4x 4-tap Dual-Kawase tent upsamples (d4 -> u3 -> u2 -> u1 -> u0).
       for (let i = downCount - 1; i >= 0; i--) {
         renderer.setRenderTarget(this._upTargets[i])
         _quadMesh.material = this._separableBlurMaterials[downCount + i]
@@ -313,25 +422,66 @@ export class FastBloomNode extends Node {
   setup(builder: N): N {
     const sharedContext = builder?.getSharedContext ? context(builder.getSharedContext()) : null
 
-    // Pass 1: Luminance high-pass matching BloomNode's soft-knee threshold.
-    // Clamp negative HDR noise once here so all 6 downstream convex Dual-Kawase passes stay non-negative without per-pass max().
-    // Skip Hermite and vec3 scaling on dark pixels (v <= threshold) and bright pixels (v >= threshold + smoothWidth).
-    const brightFn = Fn((_: unknown[], b: N) => {
-      if (useShaderF16(b)) {
-        enableF16(b)
-        return bloomBrightF16({ cIn: this.inputNode.rgb, threshIn: this.threshold, threshHighIn: this._threshHigh, invSmoothIn: this._invSmooth })
+    const bloomMetric = (rgb: N): N => {
+      const luma = luminance(rgb)
+      const peak = max(rgb.r, max(rgb.g, rgb.b))
+      return mix(luma, peak, this.chromaWeight)
+    }
+
+    const softThreshold = (rgb: N): N => {
+      const c = max(rgb, vec3(0)).toVar()
+      const v = bloomMetric(c).toVar()
+      const k = this.smoothWidth
+      const rq = v.sub(this.threshold).add(k).clamp(float(0), k.mul(2)).toVar()
+      const soft = rq.mul(rq).mul(this._inv4Knee)
+      const excess = max(soft, v.sub(this.threshold)).max(float(0))
+      const gain = min(float(1), excess.mul(1.5).div(max(v, float(1e-5))))
+      return c.mul(gain)
+    }
+
+    // Pass 1: Jimenez (2014) 13-tap downsample + 5-group Karis inverse-luminance average
+    // + chroma-aware soft-knee threshold extraction.
+    const brightFn = Fn(() => {
+      if (!this._sampleAt) {
+        return vec4(softThreshold(this.inputNode.rgb), 1)
       }
-      const out = vec3(0).toVar()
-      const c = max(this.inputNode.rgb, vec3(0)).toVar()
-      const v = luminance(c).toVar()
-      If(v.greaterThan(this.threshold), () => {
-        If(v.lessThan(this._threshHigh), () => {
-          const t = v.sub(this.threshold).mul(this._invSmooth).toVar()
-          out.assign(c.mul(t.mul(t).mul(float(3).sub(t.mul(2)))))
-        }).Else(() => {
-          out.assign(c)
-        })
-      })
+      const p = uv().toVar()
+      const srcInv = this._srcInvSize as N
+      const dx = srcInv.x
+      const dy = srcInv.y
+      const sample = this._sampleAt
+      const a = sample(p.add(vec2(dx.mul(-2), dy.mul(2)))).toVar()
+      const b = sample(p.add(vec2(float(0), dy.mul(2)))).toVar()
+      const c = sample(p.add(vec2(dx.mul(2), dy.mul(2)))).toVar()
+      const d = sample(p.add(vec2(dx.negate(), dy))).toVar()
+      const e = sample(p.add(vec2(dx, dy))).toVar()
+      const f = sample(p.add(vec2(dx.mul(-2), float(0)))).toVar()
+      const g = sample(p).toVar()
+      const h = sample(p.add(vec2(dx.mul(2), float(0)))).toVar()
+      const i = sample(p.add(vec2(dx.negate(), dy.negate()))).toVar()
+      const j = sample(p.add(vec2(dx, dy.negate()))).toVar()
+      const k = sample(p.add(vec2(dx.mul(-2), dy.mul(-2)))).toVar()
+      const l = sample(p.add(vec2(float(0), dy.mul(-2)))).toVar()
+      const m = sample(p.add(vec2(dx.mul(2), dy.mul(-2)))).toVar()
+
+      const g0 = softThreshold(d.add(e).add(i).add(j).mul(0.25)).toVar()
+      const g1 = softThreshold(a.add(b).add(f).add(g).mul(0.25)).toVar()
+      const g2 = softThreshold(b.add(c).add(g).add(h).mul(0.25)).toVar()
+      const g3 = softThreshold(f.add(g).add(k).add(l).mul(0.25)).toVar()
+      const g4 = softThreshold(g.add(h).add(l).add(m).mul(0.25)).toVar()
+
+      const kw0 = float(0.5).div(float(1).add(bloomMetric(g0))).toVar()
+      const kw1 = float(0.125).div(float(1).add(bloomMetric(g1))).toVar()
+      const kw2 = float(0.125).div(float(1).add(bloomMetric(g2))).toVar()
+      const kw3 = float(0.125).div(float(1).add(bloomMetric(g3))).toVar()
+      const kw4 = float(0.125).div(float(1).add(bloomMetric(g4))).toVar()
+      const wSum = kw0.add(kw1).add(kw2).add(kw3).add(kw4).max(1e-5)
+      const out = g0.mul(kw0)
+        .add(g1.mul(kw1))
+        .add(g2.mul(kw2))
+        .add(g3.mul(kw3))
+        .add(g4.mul(kw4))
+        .div(wSum)
       return vec4(out, 1)
     })
     const brightMat = new NodeMaterial()
@@ -341,11 +491,11 @@ export class FastBloomNode extends Node {
     brightMat.needsUpdate = true
     this._highPassFilterMaterial = brightMat
 
-    const downCount = MIPS - 1
+    const downCount = BLOOM_MIPS - 1
     const mats: NodeMaterial[] = []
 
-    // Passes 2..4: 5-tap Dual-Kawase downsample (center 0.5 + 4 diagonal half-texels 0.125).
-    // Hoist the linear UV offsets to vertex varyings so fragments skip 4 scalar add/sub ops per pixel.
+    // Passes 2..5: 5-tap Dual-Kawase downsample (center 0.5 + 4 diagonal half-texels 0.125).
+    // Hoist linear UV offsets to vertex varyings so fragments skip 4 scalar add/sub ops per pixel.
     for (let i = 0; i < downCount; i++) {
       const src = texture(this._downTargets[i].texture)
       const inv = this._downInvSizes[i] as N
@@ -368,21 +518,31 @@ export class FastBloomNode extends Node {
       })
       const mat = new NodeMaterial()
       if (sharedContext) mat.contextNode = sharedContext
-      mat.name = `Bloom.down${i + 1}`
+      mat.name = DOWN_NAMES[i]
       mat.fragmentNode = downFn()
       mat.needsUpdate = true
       mats.push(mat)
     }
 
-    // Passes 5..7: 4-tap Kawase tent upsample + energy-conserving blend with matching mip.
-    // On the final mip (i === 0), baseTex is the raw bright-pass (d0), so we sample it with
-    // a 4-tap half-texel tent to soften single-pixel specular highlights cleanly.
+    // Passes 6..9: 4-tap Kawase tent upsample + energy-conserving blend with matching mip.
+    // On the final mip (i === 0), baseTex is the raw bright-pass (d0) sampled with a 4-tap
+    // half-texel tent, plus optional Cinematic/Ultra horizontal anamorphic streaks from d2.
     const upWeights = this._upWeights as N
     const finalWeights = this._finalWeights as N
     const baseHalfInv = this._baseHalfInvSize as N
+    const streakTex = texture(this._downTargets[2].texture)
+    const streakStep = this._streakStep as N
+    const anamorphicGain = this._anamorphicGain as N
+
+    const hotOnly = (rgb: N): N => {
+      const p = bloomMetric(rgb).toVar()
+      const excess = p.sub(ANAMORPHIC_HOT_FLOOR).max(float(0))
+      return rgb.mul(excess.div(max(p, float(1e-5))))
+    }
+
     for (let i = 0; i < downCount; i++) {
       const baseTex = texture(this._downTargets[i].texture)
-      const lowerTex = texture(i === downCount - 1 ? this._downTargets[MIPS - 1].texture : this._upTargets[i + 1].texture)
+      const lowerTex = texture(i === downCount - 1 ? this._downTargets[BLOOM_MIPS - 1].texture : this._upTargets[i + 1].texture)
       const o = this._upInvSizes[i] as N
       const isFinal = i === 0
       const p0: N = uv()
@@ -394,6 +554,7 @@ export class FastBloomNode extends Node {
       const vBase: N = isFinal
         ? vec4(bLo.x, bLo.y, bHi.x, bHi.y).toVarying('vBloomUB0')
         : p0.toVarying('vBloomUB')
+      const vCenter: N = isFinal ? p0.toVarying('vBloomAna') : null
       const upFn = Fn((_: unknown[], b: N) => {
         const s0 = lowerTex.sample(vLower.xy).level(float(0)).rgb
         const s1 = lowerTex.sample(vec2(vLower.z, vLower.y)).level(float(0)).rgb
@@ -404,13 +565,33 @@ export class FastBloomNode extends Node {
           const b1 = baseTex.sample(vec2(vBase.z, vBase.y)).level(float(0)).rgb
           const b2 = baseTex.sample(vec2(vBase.x, vBase.w)).level(float(0)).rgb
           const b3 = baseTex.sample(vBase.zw).level(float(0)).rgb
+          let out: N
           if (useShaderF16(b)) {
             enableF16(b)
-            return bloomUpFinalF16({ b0In: b0, b1In: b1, b2In: b2, b3In: b3, s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: finalWeights })
+            out = bloomUpFinalF16({ b0In: b0, b1In: b1, b2In: b2, b3In: b3, s0In: s0, s1In: s1, s2In: s2, s3In: s3, wIn: finalWeights }).rgb.toVar()
+          } else {
+            const lowerSum = s0.add(s1).add(s2).add(s3)
+            const baseSum = b0.add(b1).add(b2).add(b3)
+            out = baseSum.mul(finalWeights.x).add(lowerSum.mul(finalWeights.y)).toVar()
           }
-          const lowerSum = s0.add(s1).add(s2).add(s3)
-          const baseSum = b0.add(b1).add(b2).add(b3)
-          return vec4(baseSum.mul(finalWeights.x).add(lowerSum.mul(finalWeights.y)), 1)
+          // Uniform branch: 0 extra texture fetches on Medium/High/mobile or when post.bloomAnamorphic == 0.
+          If(anamorphicGain.greaterThan(0.001), () => {
+            const st1 = streakStep
+            const st2 = streakStep.mul(2)
+            const st3 = streakStep.mul(3)
+            const c0 = hotOnly(streakTex.sample(vCenter).level(float(0)).rgb).mul(0.20)
+            const c1 = hotOnly(streakTex.sample(vCenter.sub(st1)).level(float(0)).rgb)
+              .add(hotOnly(streakTex.sample(vCenter.add(st1)).level(float(0)).rgb)).mul(0.21)
+            const c2 = hotOnly(streakTex.sample(vCenter.sub(st2)).level(float(0)).rgb)
+              .add(hotOnly(streakTex.sample(vCenter.add(st2)).level(float(0)).rgb)).mul(0.13)
+            const c3 = hotOnly(streakTex.sample(vCenter.sub(st3)).level(float(0)).rgb)
+              .add(hotOnly(streakTex.sample(vCenter.add(st3)).level(float(0)).rgb)).mul(0.06)
+            const rawStreak = c0.add(c1).add(c2).add(c3).toVar()
+            // Subtle optical lens coating tint toward cool anamorphic blue-white while keeping emitter hue.
+            const streak = mix(rawStreak, rawStreak.mul(vec3(0.84, 0.94, 1.16)), 0.35)
+            out.addAssign(streak.mul(anamorphicGain))
+          })
+          return vec4(out, 1)
         }
         const baseSample = baseTex.sample(vBase).level(float(0)).rgb
         if (useShaderF16(b)) {
@@ -422,7 +603,7 @@ export class FastBloomNode extends Node {
       })
       const mat = new NodeMaterial()
       if (sharedContext) mat.contextNode = sharedContext
-      mat.name = `Bloom.up${i}`
+      mat.name = UP_NAMES[i]
       mat.fragmentNode = upFn()
       mat.needsUpdate = true
       mats.push(mat)
@@ -440,6 +621,12 @@ export class FastBloomNode extends Node {
   }
 }
 
-export function fastBloom(inputNode: N, strength: N = 1, radius: N = 0.5, threshold: N = 0.8): FastBloomNode {
-  return new FastBloomNode(nodeObject(inputNode), strength, radius, threshold)
+export function fastBloom(
+  inputNode: N,
+  strength: N = 1,
+  radius: N = 0.5,
+  threshold: N = 0.8,
+  options: FastBloomOptions = {},
+): FastBloomNode {
+  return new FastBloomNode(nodeObject(inputNode), strength, radius, threshold, options)
 }

@@ -442,6 +442,9 @@ export class PostChain {
     bloom: uniform(0.5),
     bloomThreshold: uniform(3),
     bloomRadius: uniform(0.4),
+    bloomChroma: uniform(0),
+    bloomKnee: uniform(0.01),
+    bloomAnamorphic: uniform(0),
     shafts: uniform(0.7),
     shaftLength: uniform(0.75),
     shaftHaze: uniform(0.35),
@@ -759,6 +762,9 @@ export class PostChain {
     u.bloom.value = P.postBloom.value * fade
     u.bloomThreshold.value = P.postBloomThreshold.value
     u.bloomRadius.value = P.postBloomRadius.value
+    u.bloomChroma.value = P.postBloomChroma.value
+    u.bloomKnee.value = P.postBloomKnee.value
+    u.bloomAnamorphic.value = tier === 'full' ? P.postBloomAnamorphic.value : 0
     u.sharpen.value = spec.sharpenOn ? P.postSharpen.value : 0
     // The burst needs the sun on screen (its openness march aims at it); past 1 it deepens.
     // Reworked shafts are light through air: with none in view (an airless world, space), or none the
@@ -2287,16 +2293,19 @@ export class PostChain {
       // Geometry only: open sky (depth at the far plane) never feeds the glow. Facing a low
       // sun, the sky round it is past any useful threshold and bloomed into a white-out over
       // the whole frame; the sun's own light is the shafts' and the flare's job.
-      // Check depth first so sky pixels (~45% of Bloom.bright) skip the full-res HDR color fetch.
-      const exposed = Fn(() => {
-        const out = vec3(0).toVar()
-        const p = uv().toVar()
-        If(depth.sample(p).level(float(0)).r.lessThan(0.99995), () => {
-          out.assign(min(color.sample(p).level(float(0)).rgb.mul(u.exposure), vec3(hot)))
-        })
-        return out
-      })()
-      const glow: N = fastBloom(vec4(exposed, 1), u.bloom, u.bloomRadius, u.bloomThreshold)
+      // Pass a UV-parameterized depth-masked sampler so FastBloomNode's Pass 1 runs the full
+      // Jimenez (2014) 13-tap Karis prefilter at quarter resolution without subpixel flicker (#537).
+      const sampleExposed = (p: N) => {
+        const clampedUv = p.clamp(vec2(0, 0), vec2(1, 1))
+        const mask = step(depth.sample(clampedUv).level(float(0)).r, float(0.99995))
+        return min(color.sample(clampedUv).level(float(0)).rgb.mul(u.exposure), vec3(hot)).mul(mask)
+      }
+      const glow: N = fastBloom(vec4(0, 0, 0, 1), u.bloom, u.bloomRadius, u.bloomThreshold, {
+        sampleAt: sampleExposed,
+        chromaWeight: u.bloomChroma,
+        knee: u.bloomKnee,
+        anamorphic: u.bloomAnamorphic,
+      })
       // Quarter-res Dual-Kawase bloom on lite/base tiers and 0.35x on full Cinematic/Ultra
       // cuts 5 full render passes per frame (12 -> 7) without depending on live taauScale.
       // Cap the base long edge so high-DPR Retina phones and 4K displays do not scale soft bloom

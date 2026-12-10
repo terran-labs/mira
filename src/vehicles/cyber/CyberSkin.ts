@@ -263,7 +263,7 @@ export class CyberSkin implements BuggySkin {
   private readonly screen = setRole(new T.MeshStandardMaterial({ color: 0x07090c, emissive: 0x3a6c9a, emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.1, name: 'cyber-screen' }), 'trim')
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xf4f8ff, emissive: 0xeef6ff, emissiveIntensity: 1, roughness: 0.16, name: 'cyber-headlight' }), 'lamp')
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x3e0505, emissive: 0xff1608, emissiveIntensity: 1, roughness: 0.22, name: 'cyber-taillight' }), 'lamp')
-  private readonly amber = setRole(new T.MeshStandardMaterial({ color: 0x562204, emissive: 0xff7808, emissiveIntensity: 0.85, roughness: 0.22, name: 'cyber-amber' }), 'lamp')
+  private readonly amber = setRole(new T.MeshStandardMaterial({ color: 0x562204, emissive: 0xff7808, emissiveIntensity: 5.5, roughness: 0.22, name: 'cyber-amber' }), 'lamp')
   private readonly tyre = setRole(new T.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.93, metalness: 0.0, name: 'cyber-tyre' }), 'tyre')
   private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x17191d, roughness: 0.90, metalness: 0.02, name: 'cyber-track' }), 'track')
 
@@ -311,7 +311,7 @@ export class CyberSkin implements BuggySkin {
     if (id === cyberWrapTint.def.id && this.hasBodyColor) this.applyStainlessWrap()
     if (id === cyberSolarArray.def.id) this.setSolarEnabled(this.config === CYBER_CONFIG.leviathan && cyberSolarArray.value >= 1)
     if (id === headlightDrl.def.id && this.lastHead !== null) {
-      this.setLights(this.lastTail === 2, this.lastHead, Number.isFinite(this.lastHeadNight) ? this.lastHeadNight : 1)
+      this.setLights(Math.floor(this.lastTail / 1000) === 2, this.lastHead, Number.isFinite(this.lastHeadNight) ? this.lastHeadNight : 1)
     }
   })
   private disposed = false
@@ -766,20 +766,24 @@ export class CyberSkin implements BuggySkin {
     [this.trim, this.trim.color.clone()], [this.seat, this.seat.color.clone()], [this.trimLight, this.trimLight.color.clone()],
   ])
 
-  setLights(braking: boolean, headlights = false, night = 1): void {
+  setLights(braking: boolean, headlights = false, night = 1, fade?: number): void {
     const drlParam = Math.max(0, headlightDrl.value)
-    if (headlights !== this.lastHead || night !== this.lastHeadNight || drlParam !== this.lastHeadDrl) {
+    const dark = Math.max(night, fade ?? night)
+    if (headlights !== this.lastHead || dark !== this.lastHeadNight || drlParam !== this.lastHeadDrl) {
       this.lastHead = headlights
-      this.lastHeadNight = night
+      this.lastHeadNight = dark
       this.lastHeadDrl = drlParam
       const drl = 13.5 * drlParam
-      const strength = headlights ? drl + (16.5 - drl) * night : 0.35
+      const strength = headlights ? drl + (16.5 - drl) * dark : 0.35
       this.head.emissive.set(0xeef6ff).multiplyScalar(strength)
     }
     const mode = braking ? 2 : headlights ? 1 : 0
-    if (mode !== this.lastTail) {
-      this.lastTail = mode
-      this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 2.6 : headlights ? 0.85 : 0.16)
+    const tailDark = Math.round(Math.max(0, Math.min(1, dark)) * 100)
+    const tailKey = mode * 1000 + tailDark
+    if (tailKey !== this.lastTail) {
+      this.lastTail = tailKey
+      this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 16.0 : headlights ? 6.8 * (0.3 + 0.7 * dark) : 0.4)
+      this.amber.emissive.set(0xff7808).multiplyScalar(headlights ? 1.0 * (0.35 + 0.65 * dark) : 0)
     }
   }
 
