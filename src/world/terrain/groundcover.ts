@@ -176,6 +176,8 @@ export const CLUMP = 3.2
  * repeat wrapping. Every world's shading layer must use this grid.
  */
 const SHADE_N = 176
+const COVER_TILE = 16
+const COVER_TILES = SHADE_N / COVER_TILE
 const SHADE_SPACING = 0.8
 const SHADE_REACH = SHADE_N * SHADE_SPACING * 0.5
 
@@ -911,6 +913,8 @@ class Layer {
     /** Roads on this planet are worn tracks, so growth comes up to them. */
     private readonly tracks = false,
     private readonly mushrooms?: SceneryOccupancy,
+    /** Dirty 16x16 tile flags for `cover` (11x11 tiles), set only when a cover byte changes. */
+    private readonly coverDirtyTiles: Uint8Array | null = null,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const count = spec.n * spec.n
@@ -1566,6 +1570,18 @@ class Layer {
     return t * t
   }
 
+  private writeCover(s: number, value: number): void {
+    const cover = this.cover
+    if (!cover || cover[s] === value) return
+    cover[s] = value
+    const tiles = this.coverDirtyTiles
+    if (tiles) {
+      const y = (s / SHADE_N) | 0
+      const x = s - y * SHADE_N
+      tiles[(y >> 4) * COVER_TILES + (x >> 4)] = 1
+    }
+  }
+
   private plantCell(
     s: number,
     cx: number,
@@ -1577,7 +1593,7 @@ class Layer {
   ): void {
     if (!this.tryPlantCell(s, cx, cz, amount, treeLine, sea, rivers)) {
       this.setActive(s, false)
-      if (this.cover) this.cover[s] = 0
+      this.writeCover(s, 0)
     }
   }
 
@@ -1739,7 +1755,7 @@ class Layer {
     T[s * 3] = p.r; T[s * 3 + 1] = p.g; T[s * 3 + 2] = p.b
     const G = this.slotGround
     G[s * 4] = UP.x; G[s * 4 + 1] = UP.y; G[s * 4 + 2] = UP.z; G[s * 4 + 3] = g.rock
-    if (this.cover) this.cover[s] = Math.min(255, Math.round(180 * Math.min(1.4, p.scale)))
+    this.writeCover(s, Math.min(255, Math.round(180 * Math.min(1.4, p.scale))))
     return true
   }
 
@@ -2211,7 +2227,26 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
 
 /** The ground's tint under dense growth, and how strongly it is applied. */
 const shadeTint = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
-const shadeStrength = uniform(1).setGroup(renderGroup)
+interface CoverTexBackend {
+  isWebGPUBackend?: boolean
+  device?: {
+    queue: {
+      writeTexture(
+        dest: { texture: unknown; mipLevel: number; origin: { x: number; y: number; z: number } },
+        data: ArrayBufferView,
+        layout: { offset: number; bytesPerRow: number; rowsPerImage: number },
+        size: { width: number; height: number; depthOrArrayLayers: number },
+      ): void
+    }
+  }
+  has?(tex: unknown): boolean
+  get?(tex: unknown): { texture?: unknown } | undefined
+}
+
+let activeCoverUpload: ((renderer: { backend?: unknown }) => void) | null = null
+const shadeStrength = uniform(1).setGroup(renderGroup).onRenderUpdate(({ renderer }) => {
+  if (renderer && activeCoverUpload) activeCoverUpload(renderer)
+})
 
 // ---------------------------------------------------------------------------------------
 
@@ -2279,6 +2314,17 @@ export class GroundCover implements System {
   })()
   private plantedMushrooms?: SceneryOccupancy
   private readonly coverTex = new THREE.DataTexture(this.cover, SHADE_N, SHADE_N, THREE.RedFormat, THREE.UnsignedByteType)
+  private readonly coverDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
+  private readonly coverGpuDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
+  private coverGpuDirtyCount = 0
+  private coverGpuFull = true
+  private coverSubWrites = false
+  private coverLastGpuTex: unknown = null
+  private readonly coverStripScratch = new Uint8Array(SHADE_N * COVER_TILE)
+  private readonly coverDest = { texture: null as unknown, mipLevel: 0, origin: { x: 0, y: 0, z: 0 } }
+  private readonly coverLayout = { offset: 0, bytesPerRow: SHADE_N, rowsPerImage: SHADE_N }
+  private readonly coverSize = { width: SHADE_N, height: SHADE_N, depthOrArrayLayers: 1 }
+  private readonly boundCoverUpload = (renderer: { backend?: unknown }) => this.uploadCover(renderer)
   private readonly unregisterPrePassSkip: () => void
 
   /**
@@ -2305,6 +2351,7 @@ export class GroundCover implements System {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     t.mipmaps = this.coverMips as any
     t.needsUpdate = true
+    activeCoverUpload = this.boundCoverUpload
     look?.setCoverShade((at: GroundNode, col: GroundNode) => {
       // One hardware trilinear mip read over the CPU-mipmapped 176x176 coverage texture
       // (matching coverMaterial's level(1.5) root lookup): eliminates 4 extra texture fetches
@@ -2445,8 +2492,38 @@ export class GroundCover implements System {
   }
 
   private updateCoverMipmaps(): void {
+    const dirty = this.coverDirtyTiles
+    let anyDirty = false
+    for (let i = 0; i < dirty.length; i++) {
+      if (dirty[i]) { anyDirty = true; break }
+    }
+    if (!anyDirty) return
     const mips = this.coverMips
-    for (let level = 1; level < mips.length; level++) {
+    // Mips 1..4 (88, 44, 22, 11) align exactly on the 11x11 tile grid (176 = 11 * 16): update only dirty tiles.
+    for (let level = 1; level <= 4 && level < mips.length; level++) {
+      const prev = mips[level - 1], cur = mips[level]
+      const src = prev.data, dst = cur.data
+      const sw = prev.width, dw = cur.width
+      const tw = COVER_TILE >> level
+      for (let ty = 0; ty < COVER_TILES; ty++) {
+        const tileRow = ty * COVER_TILES
+        const y0 = ty * tw
+        for (let tx = 0; tx < COVER_TILES; tx++) {
+          if (!dirty[tileRow + tx]) continue
+          const x0 = tx * tw
+          for (let dy = 0; dy < tw; dy++) {
+            const y = y0 + dy
+            const r0 = (y << 1) * sw, r1 = r0 + sw, dr = y * dw
+            for (let dx = 0; dx < tw; dx++) {
+              const x = x0 + dx, sx = x << 1
+              dst[dr + x] = (src[r0 + sx] + src[r0 + sx + 1] + src[r1 + sx] + src[r1 + sx + 1] + 2) >> 2
+            }
+          }
+        }
+      }
+    }
+    // Mips 5..7 (5x5, 2x2, 1x1 = 30 bytes total): recompute whole so odd dimensions stay bit-identical.
+    for (let level = 5; level < mips.length; level++) {
       const prev = mips[level - 1], cur = mips[level]
       const src = prev.data, dst = cur.data
       const sw = prev.width, sh = prev.height, dw = cur.width, dh = cur.height
@@ -2461,12 +2538,132 @@ export class GroundCover implements System {
         }
       }
     }
-    this.coverTex.needsUpdate = true
+    if (this.coverSubWrites) {
+      const gpuDirty = this.coverGpuDirtyTiles
+      for (let i = 0; i < dirty.length; i++) {
+        if (dirty[i]) {
+          dirty[i] = 0
+          if (!gpuDirty[i]) { gpuDirty[i] = 1; this.coverGpuDirtyCount++ }
+        }
+      }
+    } else {
+      dirty.fill(0)
+      this.coverTex.needsUpdate = true
+    }
+  }
+
+  /**
+   * Flush only the changed 16x16 tiles (and their aligned mips) straight into the WebGPU
+   * coverage texture instead of re-uploading all 8 full mip levels on every scroll step.
+   */
+  uploadCover(renderer: { backend?: unknown }): void {
+    const backend = renderer.backend as CoverTexBackend | undefined
+    const queue = backend?.isWebGPUBackend ? backend.device?.queue : undefined
+    if (!queue || !backend?.has?.(this.coverTex)) return
+    const gpuTex = backend.get?.(this.coverTex)?.texture
+    if (!gpuTex) return
+    if (!this.coverSubWrites) {
+      this.coverLastGpuTex = gpuTex
+      this.coverSubWrites = true
+      this.coverGpuFull = false
+      this.coverGpuDirtyTiles.fill(0)
+      this.coverGpuDirtyCount = 0
+      return
+    }
+    if (this.coverLastGpuTex !== gpuTex) {
+      this.coverLastGpuTex = gpuTex
+      this.coverGpuFull = true
+      this.coverGpuDirtyTiles.fill(0)
+      this.coverGpuDirtyCount = 0
+    }
+    if (!this.coverGpuFull && this.coverGpuDirtyCount === 0) return
+    const mips = this.coverMips
+    const dest = this.coverDest, layout = this.coverLayout, size = this.coverSize
+    dest.texture = gpuTex
+    size.depthOrArrayLayers = 1
+    if (this.coverGpuFull || this.coverGpuDirtyCount >= COVER_TILES * COVER_TILES) {
+      dest.origin.x = 0
+      dest.origin.y = 0
+      layout.offset = 0
+      for (let level = 0; level < mips.length; level++) {
+        const mip = mips[level]
+        dest.mipLevel = level
+        layout.bytesPerRow = mip.width
+        layout.rowsPerImage = mip.height
+        size.width = mip.width
+        size.height = mip.height
+        queue.writeTexture(dest, mip.data, layout, size)
+      }
+      this.coverGpuFull = false
+      this.coverGpuDirtyTiles.fill(0)
+      this.coverGpuDirtyCount = 0
+      return
+    }
+    const gpuDirty = this.coverGpuDirtyTiles
+    const scratch = this.coverStripScratch
+    for (let level = 0; level <= 3 && level < mips.length; level++) {
+      const mip = mips[level]
+      const data = mip.data, mw = mip.width
+      const tw = COVER_TILE >> level
+      dest.mipLevel = level
+      layout.rowsPerImage = tw
+      size.height = tw
+      for (let ty = 0; ty < COVER_TILES; ty++) {
+        const rowBase = ty * COVER_TILES
+        const y0 = ty * tw
+        let tx = 0
+        while (tx < COVER_TILES) {
+          if (!gpuDirty[rowBase + tx]) { tx++; continue }
+          const startTx = tx
+          while (tx < COVER_TILES && gpuDirty[rowBase + tx]) tx++
+          const spanTiles = tx - startTx
+          const spanW = spanTiles * tw
+          dest.origin.x = startTx * tw
+          dest.origin.y = y0
+          size.width = spanW
+          if (spanTiles === COVER_TILES) {
+            layout.offset = y0 * mw
+            layout.bytesPerRow = mw
+            queue.writeTexture(dest, data, layout, size)
+          } else {
+            const x0 = startTx * tw
+            for (let r = 0; r < tw; r++) {
+              const srcOff = (y0 + r) * mw + x0
+              scratch.set(data.subarray(srcOff, srcOff + spanW), r * spanW)
+            }
+            layout.offset = 0
+            layout.bytesPerRow = spanW
+            queue.writeTexture(dest, scratch.subarray(0, spanW * tw), layout, size)
+          }
+        }
+      }
+    }
+    dest.origin.x = 0
+    dest.origin.y = 0
+    layout.offset = 0
+    for (let level = 4; level < mips.length; level++) {
+      const mip = mips[level]
+      dest.mipLevel = level
+      layout.bytesPerRow = mip.width
+      layout.rowsPerImage = mip.height
+      size.width = mip.width
+      size.height = mip.height
+      queue.writeTexture(dest, mip.data, layout, size)
+    }
+    gpuDirty.fill(0)
+    this.coverGpuDirtyCount = 0
   }
 
   private clearCover(): void {
     for (let i = 0; i < this.coverMips.length; i++) this.coverMips[i].data.fill(0)
-    this.coverTex.needsUpdate = true
+    this.coverDirtyTiles.fill(0)
+    if (this.coverSubWrites) {
+      this.coverGpuFull = true
+      this.coverGpuDirtyTiles.fill(0)
+      this.coverGpuDirtyCount = 0
+    } else {
+      this.coverTex.needsUpdate = true
+    }
   }
 
   /** The terrain changed: replant for the new world. */
@@ -2497,7 +2694,7 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n !== SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const layer = new Layer(spec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms)
+      const layer = new Layer(spec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
@@ -2900,6 +3097,7 @@ export class GroundCover implements System {
     this.flyLook = null
     this.look?.setCoverShade(null)
     puddles.setDepth(0)
+    if (activeCoverUpload === this.boundCoverUpload) activeCoverUpload = null
     this.coverTex.dispose()
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
