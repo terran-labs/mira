@@ -17,12 +17,50 @@ before anything moves. `world.params` are parameter registry values to set befor
 | File | World | Shot |
 |---|---|---|
 | `rim-run.json` | volcanic, seed 7 | Four buggies climb the last of the summit road and crest the caldera rim toward a low camera on the rim road. |
-| `formation-pass.json` | badlands, seed 7 | Three jets in a vee cross at mesa-top height while the camera cranes up from a mesa beside their line. |
+| `formation-pass.json` | archipelago, seed 7 | Three jets in a vee run along the main island's north coast at about 36 m, past a camera 120 m out to sea, with the shore hills behind them. |
 
-Both were checked in headed Chrome on 9 December 2026 against `cinema/camera-choreo`. Badlands
-has no open corridor below about 170 m (every 640 by 400 m strip holds a mesa that high), so its
-jets fly at 200 m: the jet pilot holds 20 m over the highest ground it sees ahead and to either
-side, and lower lines there make it climb.
+Both were checked in headed Chrome on 9 December 2026 against `cinema/camera-choreo`.
+
+How low a jet can fly is the jet pilot's choice, not the timeline's: it holds at least 14 m
+(or half its `altitude`) over the highest ground or water it scans up to about 270 m ahead
+and 45 degrees to either side, and climbs over anything higher. A low pass therefore needs an
+open line: over open sea it is the water's surface, so jets hold about 22 m (measured on
+archipelago 7); 150 m off a coast whose land reaches 18 m they hold about 36 m. On badlands
+seed 7 every 640 by 400 m strip holds a mesa of at least 166 m, so its jets fly at about 200 m.
+
+## Sun and sky
+
+A scene sets the sun through `world.params`. Three settings decide what the camera sees:
+
+- `sun.dayLength`: `0` stops the clock. Anything else moves the hour with the room's clock, which
+  is wall time, so a capture would drift. Always set `0` for a shot.
+- `sun.timeOfDay`: the hour at x = 0. The hour on screen is local: it is
+  `sun.timeOfDay + 24 * x / size * sun.spatialScale`, wrapped to 0 to 24, at the camera's x
+  (`size` is the world's tile, 2048 m on these worlds; `sun.spatialScale` is 1 by default). A
+  camera at x = 465 sees the sun 5.4 hours later than one at x = 0. To film at local hour H,
+  set `sun.timeOfDay` to `H - 24 * x / size` for the camera's x. Setting it moves
+  `sun.dayEpoch` with it; never set the epoch by hand.
+- Latitude comes from z (`-sun.tilt * sin(2 pi z / size)`), so the sun is lower toward the
+  world's north and south edges.
+
+What the sky looks like at a given sun height is the world's own. Measured on 9 December 2026
+at the scenes' cameras (the sun's height is the sky's `sunDirection.y`, 1 overhead, 0 on the
+horizon):
+
+| World | Local hour | Sun height | Sky |
+|---|---|---|---|
+| volcanic 7, rim camera | about 12 | 0.996 | brown, stars visible |
+| volcanic 7, rim camera | about 15 | 0.70 | brown, stars visible, ground lit, cast shadows |
+| volcanic 7, rim camera | about 18.3 | -0.24 | night |
+| archipelago 7, sea camera | about 14.5 | 0.78 to 0.83 | blue, clouds |
+
+So stars on volcanic are its sky, not night: check the sun's height, not the stars. Sunset
+there comes before local 18.3. The first renders of both scenes set `sun.timeOfDay` 15.5
+without accounting for the camera's x: the rim camera stood at local about 16.6, and the
+badlands camera at x 196 to 262, local 18.4 to 18.9. Badlands' own sunset hour was not measured.
+
+The two scenes set `sun.dayLength` 0 and: rim run `sun.timeOfDay` 13.95 (about 15:00 local at
+its camera, x about 90), formation pass 15.7 (about 14:30 local at its camera, x about -100).
 
 ## Places
 
@@ -105,9 +143,12 @@ Shots cut in hard at `at` seconds. Key times `t` are seconds from the start of t
 
 - `bots`: capture mode. Exactly this many bots, whatever the graphics level or measured frame
   cost, simulated on this client even when networking says another client hosts them, and all
-  present at once with no arrival cloud, so every bot is in the first frame. It stays on after
-  the timeline ends; `bots.choreo.release()` gives the fleet back to the room.
-- `kinds`: the vehicle each bot index is built as.
+  present at once with no arrival cloud, so every bot is in the first frame. It writes no shared
+  or saved setting. `play` refuses it with an error unless this client is offline or alone in
+  its room, and it ends by itself if anyone joins. It stays on after the timeline ends;
+  `bots.choreo.release()` gives the fleet back to the room, with the line-up it had before.
+- `kinds`: the vehicle each bot index is built as. With `bots` they are undone on release;
+  without it they are ordinary bot kind overrides and stay.
 - A cue fires in the first physics step at or after its `t`. `bot` is an index, a list, `"all"`,
   or `"player"`, which may only be placed and only when the timeline says `"player": true`.
 - `kind` swaps that bot's vehicle. `place` puts it at `at`, facing `heading` (degrees) or `face`
@@ -128,6 +169,15 @@ When the timeline ends, every bot it directed goes back to its own mind. A direc
 hopped back to a pad for being slow or far from home; a broken state (below the world, a
 non-finite pose) is still recovered. `play` returns `{ end, cues, bots }`; `stop()` ends the
 timeline early; `choreo.active` and `choreo.time` report on it.
+
+Every place in a timeline, landmarks included, is resolved when `play` is called: a world
+without the named road or summit fails there, and the timeline already playing carries on.
+
+## Known limits
+
+- On a round world, `follow` and `orbit` offsets are not bent round the planet's curve; only the
+  look target is, as with the existing cinematic pose. Flat worlds are unaffected.
+- The jet pilot's terrain floor (above) sets how low a jet can fly.
 
 Formation spacing, catch-up and waypoint reach are on the parameter registry
 (`bots.choreo.spacing`, `bots.choreo.catchUp`, `bots.choreo.reach`).

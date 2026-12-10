@@ -1,6 +1,6 @@
 {
   "name": "formation pass",
-  "about": "Three jets in a vee skim the sea at about 22 m past a camera riding just above the water, which cranes up as they pass, with the main island and its volcano behind them.",
+  "about": "Three jets in a vee run along the main island's north coast at about 36 m, past a camera 120 m out to sea and a little above them, with the shore hills behind the formation.",
   "world": {
     "planet": "archipelago",
     "seed": 7,
@@ -17,38 +17,30 @@
       {
         "t": 0,
         "position": {
-          "x": -90,
-          "z": 312,
-          "up": 3
+          "x": -140,
+          "z": 270,
+          "up": 48
         },
         "aim": [
           0,
           0,
           0
         ],
-        "fov": 42
-      },
-      {
-        "t": 5,
-        "position": {
-          "x": -70,
-          "z": 306,
-          "up": 6
-        }
+        "fov": 28
       },
       {
         "t": 9,
         "position": {
-          "x": -50,
-          "z": 300,
-          "up": 16
+          "x": -70,
+          "z": 266,
+          "up": 54
         },
         "aim": [
           0,
           0,
           0
         ],
-        "fov": 34
+        "fov": 24
       }
     ]
   },
@@ -72,8 +64,8 @@
           {
             "at": [
               -330,
-              22,
-              256
+              36,
+              150
             ],
             "heading": -90,
             "speed": 45
@@ -81,8 +73,8 @@
           {
             "at": [
               -344,
-              22,
-              270
+              36,
+              164
             ],
             "heading": -90,
             "speed": 45
@@ -90,8 +82,8 @@
           {
             "at": [
               -344,
-              22,
-              242
+              36,
+              136
             ],
             "heading": -90,
             "speed": 45
@@ -103,22 +95,22 @@
         "bot": 0,
         "do": "waypoints",
         "speed": 45,
-        "altitude": 30,
+        "altitude": 40,
         "points": [
           [
             -100,
-            22,
-            256
+            36,
+            150
           ],
           [
             100,
-            22,
-            256
+            36,
+            150
           ],
           [
             300,
-            26,
-            256
+            36,
+            150
           ]
         ]
       },

@@ -6,7 +6,7 @@
     "seed": 7,
     "params": {
       "sun.dayLength": 0,
-      "sun.timeOfDay": 11
+      "sun.timeOfDay": 13.95
     }
   },
   "duration": 10,

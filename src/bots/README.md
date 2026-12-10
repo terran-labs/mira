@@ -39,7 +39,10 @@ simulation state only, so the same timeline in the same world plays the same way
 
 A timeline's `bots` turns on capture mode (`BotManager.setCapture`): exactly that many bots
 whatever the graphics level, simulated on this client even with no room host, all present at
-once with no arrival cloud. `bots.choreo.release()` turns it off. Ordinary play never sets it.
+once with no arrival cloud. It writes no shared or saved setting (the governor reads a
+capture hold on the pacer), is refused unless the client is offline or alone in its room, and
+ends if anyone joins. `bots.choreo.release()` turns it off and restores the bot line-up it
+changed. Ordinary play never sets it.
 
 The JSON shape, the landmarks a place can name and the camera paths that go with it are in
 `tools/scenes/cinema/README.md`. Tests: `tests/bots/choreo.test.ts`.
