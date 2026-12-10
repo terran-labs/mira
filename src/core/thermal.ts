@@ -13,9 +13,20 @@
  * the level while the phone is warm and step down before the clocks collapse (core/quality.ts,
  * QualityGovernor.noteThermal).
  */
-interface NativeBridge { thermalStatus?: () => number; thermalHeadroom?: (seconds: number) => number }
+interface NativeBridge { gameMode?: () => number; thermalStatus?: () => number; thermalHeadroom?: (seconds: number) => number }
 const bridge = (): NativeBridge | undefined => (typeof window === 'undefined' ? undefined : (window as Window & { MiraNative?: NativeBridge }).MiraNative)
 
+export type AndroidGameMode = 'standard' | 'battery' | 'performance'
+
+/** Unknown, custom, and browser modes use the standard governor policy. */
+export function androidGameMode(): AndroidGameMode {
+  try {
+    const mode = bridge()?.gameMode?.()
+    if (mode === 2) return 'performance'
+    if (mode === 3) return 'battery'
+  } catch { /* The native service is optional. */ }
+  return 'standard'
+}
 /** The host's thermal status on Android's 0 to 6 scale, or null when no host reports one. */
 export function thermalStatus(): number | null {
   const native = bridge()

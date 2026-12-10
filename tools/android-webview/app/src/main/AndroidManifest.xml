@@ -4,6 +4,9 @@
     <!-- The icon is the adaptive vector icon make-icon.ts generates from the web's brand mark. -->
     <application android:label="${label}" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:appCategory="game"
         android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
+        <!-- Android 12 reads manifest flags. Android 13 and later read the XML configuration. -->
+        <meta-data android:name="com.android.app.gamemode.performance.enabled" android:value="true" />
+        <meta-data android:name="com.android.app.gamemode.battery.enabled" android:value="true" />
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
         <activity android:name="cc.mira.app.MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode"

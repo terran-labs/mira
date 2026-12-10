@@ -3,7 +3,7 @@
 //
 //   npx tsx tools/android-webview/make-icon.ts
 //
-// Writes an adaptive icon (Android 8 and later; the app's minSdk is 33): a gradient background
+// Writes an adaptive icon (Android 8 and later; the app's minSdk is 31): a gradient background
 // layer, a vector foreground with the star, the two swept orbits and the three worlds, and the
 // same vector as the monochrome layer for themed icons. The art is scaled so its farthest point
 // (102 units from the centre of the 200-unit icon space) sits inside the adaptive icon's safe
