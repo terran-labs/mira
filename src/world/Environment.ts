@@ -9,7 +9,8 @@ import { daylightToHeadlights } from './headlightDaylight'
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, Loop, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, sqrt, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
@@ -140,6 +141,39 @@ export interface Environment extends System {
   /** How high the land's shadow stands over the world (src/world/weather/terrainShade.ts), for lit air. */
   readonly terrainShade: TerrainShade
 }
+
+const fogBaseColF16 = wgslFn(`
+fn fogBaseColF16(
+  viewDir : vec3<f32>, distVal : f32,
+  midCol : vec3<f32>, sideCol : vec3<f32>,
+  sunXZ : vec2<f32>, lobe : f32,
+  towardDelta : vec3<f32>, awayDelta : vec3<f32>,
+  sunUpVal : f32, nWorld : vec3<f32>, sDir : vec3<f32>
+) -> vec3<f32> {
+  if (viewDir.y >= 0.35) { return midCol; }
+  var out = vec3<f16>(sideCol);
+  let c = dot(viewDir.xz, sunXZ);
+  if (c > 0.05) {
+    var lobeW : f32;
+    if (lobe <= 4.001) {
+      let c2 = c * c;
+      lobeW = c2 * c2;
+    } else {
+      lobeW = pow(c, lobe);
+    }
+    let shade = smoothstep(-0.1, 0.25, dot(nWorld, sDir));
+    let airLit = mix(mix(1.0, shade, sunUpVal), 1.0, smoothstep(400.0, 1800.0, distVal));
+    out = out + vec3<f16>(towardDelta) * f16(lobeW * airLit);
+  } else if (c < 0.0) {
+    out = out + vec3<f16>(awayDelta) * f16(-c);
+  }
+  let horiz = max(out, vec3<f16>(0.0h));
+  if (viewDir.y > 0.03) {
+    return vec3<f32>(mix(horiz, vec3<f16>(midCol), f16(smoothstep(0.03, 0.35, viewDir.y))));
+  }
+  return vec3<f32>(horiz);
+}
+`)
 
 type N = any // TSL node
 
@@ -552,7 +586,17 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     })
     return out
   })() as N
-  const evalFogBaseCol = (viewDir: N, dist: N) => Fn(() => {
+  const evalFogBaseCol = (viewDir: N, dist: N) => Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return fogBaseColF16({
+        viewDir, distVal: dist,
+        midCol: sky.haze.mid, sideCol: side,
+        sunXZ: fogSunXZ, lobe: fogLobe,
+        towardDelta: fogTowardDelta, awayDelta: fogAwayDelta,
+        sunUpVal: sunUp, nWorld: normalWorld, sDir: fogSunDir,
+      })
+    }
     const out = vec3(0.0).toVar() as N
     If(viewDir.y.greaterThanEqual(0.35), () => {
       out.assign(sky.haze.mid)
