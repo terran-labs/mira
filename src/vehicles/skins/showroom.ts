@@ -756,8 +756,9 @@ const evalTyreHeight = (p: N, nGeomX: N, fpSq: N): N => Fn((_: unknown[], builde
 })()
 
 /**
- * Tyre relief in the wheel's own frame (axle along x): chevron lugs across the tread, a centre
- * groove, and fine radial ribs on the sidewall. Returns metres.
+ * Unified Option A Hybrid tyre relief in the wheel's own frame (axle along x): dual
+ * circumferential channels, staggered all-terrain blocks with sipes on the crown, and a smooth
+ * vulcanized sidewall with subtle bead ring and upper-shoulder buttresses. Returns metres.
  */
 function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
