@@ -9,7 +9,9 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { initPhysics, RAPIER, GROUP_ALL, GROUP_TERRAIN, groups } from '../../src/core/physics'
+import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
+import { hoverStrafeThrust } from '../../shared/previewParams'
 import { Hovercraft, hoverBrakeTurnBoost, hoverPadRange, hoverReverseSpeed, hoverTopSpeedParam, hoverTurnRate } from '../../src/vehicles/Hovercraft'
 import { harness } from './harness'
 import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
@@ -22,6 +24,43 @@ const upOf = (v: Hovercraft) => new T.Vector3(0, 1, 0).applyQuaternion(new T.Qua
 const pitchDeg = (v: Hovercraft) => Math.asin(T.MathUtils.clamp(new T.Vector3(0, 0, -1).applyQuaternion(new T.Quaternion().copy(v.body.rotation())).y, -1, 1)) * T.MathUtils.RAD2DEG
 const rollDeg = (v: Hovercraft) => Math.asin(T.MathUtils.clamp(new T.Vector3(1, 0, 0).applyQuaternion(new T.Quaternion().copy(v.body.rotation())).y, -1, 1)) * T.MathUtils.RAD2DEG
 const finite = (v: Hovercraft) => { const p = v.body.translation(), w = v.body.angvel(); return [p.x, p.y, p.z, w.x, w.y, w.z].every(Number.isFinite) }
+
+describe('hovercraft lateral thrust', () => {
+  it.each([
+    ['left from rest', ['KeyQ'], -1, 0],
+    ['right from rest', ['KeyE'], 1, 0],
+    ['forward-left', ['KeyW', 'KeyQ'], -1, 1],
+    ['reverse-right', ['KeyS', 'KeyE'], 1, -1],
+    ['opposed keys', ['KeyQ', 'KeyE'], 0, 0],
+  ] as const)('%s keeps a separate, hold-to-move lateral axis', (_, keys, side, drive) => {
+    const h = harness()
+    const target = new EventTarget()
+    const input = new Input(target as Window)
+    Object.assign(h.game, { input })
+    const vehicle = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 2, 0))
+    const step = (frames: number) => {
+      for (let i = 0; i < frames; i++) { input.poll(); h.step(vehicle) }
+    }
+    const key = (code: string, pressed: boolean) => target.dispatchEvent(Object.assign(new Event(pressed ? 'keydown' : 'keyup'), { code }))
+    try {
+      hoverStrafeThrust.value = hoverStrafeThrust.def.betaDefault!
+      input.hoverStrafeEnabled = true
+      step(60)
+      for (const code of keys) key(code, true)
+      step(60)
+      const velocity = vehicle.body.linvel()
+      if (side) expect(velocity.x * side).toBeGreaterThan(0)
+      else expect(velocity.x).toBeCloseTo(0)
+      if (drive) expect(-velocity.z * drive).toBeGreaterThan(0)
+      else expect(velocity.z).toBeCloseTo(0)
+      for (const code of keys) key(code, false)
+      step(60)
+      if (side) expect(Math.abs(vehicle.body.linvel().x)).toBeLessThan(Math.abs(velocity.x))
+      expect(input.hoverStrafeAxis).toBe(0)
+      expect(vehicle.throttleLatchState).toBeNull()
+    } finally { vehicle.dispose(); h.world.free() }
+  })
+})
 
 describe('hovercraft repulsor pads', () => {
   it.each([['launch-ramp',70],['spine-ramp',40],['split-kickers',100]] as const)('clears a generated %s at %i m/s', (kind,speed) => {

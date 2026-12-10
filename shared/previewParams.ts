@@ -698,6 +698,11 @@ export const skyPlanetTooltips = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+export const hoverStrafeThrust = defineParam<number>({
+  id: 'hover.strafeThrust', label: 'Side thrust (N)', group: 'Hovercraft', scope: 'world',
+  default: 0, betaDefault: 90, min: 0, max: 300, step: 1,
+})
+
 export const hoverSubMode = defineParam<number>({
   id: 'hover.subMode', label: 'Submarine mode', group: 'Hovercraft',
   scope: 'world', default: 1, min: 0, max: 1, step: 1,

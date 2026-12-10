@@ -5,7 +5,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../core/physics'
-import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverBrakeTurnBank, hoverTurnBank } from '../../shared/previewParams'
+import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
 import { hoverLowGravityDrive } from '../../shared/hoverSubParams'
 import { defaultPreset, definePresets } from '../../shared/presets'
@@ -725,6 +725,14 @@ export class Hovercraft extends Vehicle {
     // pads push. It acts at the centre of mass: shared out by load it put most of it on the
     // front pads (thrust lowers the nose), and at 87 m/s that turned the craft into a spin.
     const slip=v.dot(right)
+    // Side thrust acts through the centre of mass alongside the duct and steering.
+    // Power fades as the craft approaches normal reverse speed sideways.
+    const strafe = this.isLocal && !this.object.userData.autopilot ? this.game.input.hoverStrafeAxis : 0
+    if (strafe) {
+      const authority = THREE.MathUtils.clamp(1 - slip * strafe / hoverReverseSpeed.value, 0, 1)
+      const force = strafe * hoverStrafeThrust.value * driveScale * authority
+      sumFx += right.x * force; sumFy += right.y * force; sumFz += right.z * force
+    }
     if(total>0&&hoverGrip.value>0){
       const gripCap=hoverGripLimit.value*total*(1+driveExtra)
       const grip=THREE.MathUtils.clamp(-slip*mass*hoverGrip.value,-gripCap,gripCap)

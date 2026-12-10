@@ -119,7 +119,7 @@ import { planetCardById } from '../world/planetFacts'
 import { SkyPlanetTooltip, type SkyPlanetTooltipFrame } from './SkyPlanetTooltip'
 import type { Environment } from '../world/Environment'
 import { nameplateMode } from './nameplates/preferences'
-import { lobbyPlanetCards, skyPlanetTooltips } from '../../shared/previewParams'
+import { hoverStrafeThrust, lobbyPlanetCards, skyPlanetTooltips } from '../../shared/previewParams'
 import { isVehicleAvailable } from '../vehicles/available'
 import { zorbSpeed } from '../vehicles/zorb'
 import { arrivalLeadDue, materializeArrivalLead } from '../vehicles/effects/materializeParams'
@@ -3994,7 +3994,9 @@ export class Shell implements System {
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.pilotingHints.reset()
     this.helpStateCache.init = false
+    if (kind !== this.activeVehicleKind) this.game.input.hoverSubTrim = false
     this.activeVehicleKind = kind
+    this.game.input.hoverStrafeEnabled = kind === 'hovercraft' && hoverStrafeThrust.value > 0
     this.activeVehicleConfig = resolveVehicleConfig(kind, config)
     this.touch.setVehicleKind(kind, this.activeVehicleConfig)
     if (this.started) this.showHelp(false)
@@ -4135,6 +4137,8 @@ export class Shell implements System {
       if (!this.laserAllowedParam) this.laserAllowedParam = params.get('laser.allowed')
       const a = this.tipArgsScratch
       a.kind = input.kind; a.x = input.x; a.y = input.y; a.z = input.z
+      const controls = this.game.input
+      a.strafe = controls.hoverStrafeEnabled && !controls.hoverSubTrim ? controls.hoverStrafeAxis : undefined
       a.brakes = input.brakes; a.special = input.special; a.fire = input.fire; a.zorbed = input.zorbed
       a.touch = touch; a.leftHanded = leftHanded; a.tagAllowed = Boolean(this.laserAllowedParam?.value ?? true)
       lines = this.tips.update(dt, a)
@@ -4550,6 +4554,7 @@ export class Shell implements System {
     const canDive = subEnabled && !subActive && !hover.zorbed && 'canEnterSub' in hover && Boolean(hover.canEnterSub)
     this.hoverSubMode = subActive ? 'sub' : canDive ? 'dive' : null
     this.game.input.hoverSubTrim = subActive
+    this.game.input.hoverStrafeEnabled = this.activeVehicleKind === 'hovercraft' && hoverStrafeThrust.value > 0
     this.touch.setHoverSub(subEnabled, subActive, canDive)
     this.touch.update()
     this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)

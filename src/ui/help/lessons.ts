@@ -21,6 +21,8 @@ export interface TipInput {
   touch: boolean
   /** -1 to 1: steer, drive or pitch, throttle (the jet's E and Q). */
   x: number; y: number; z: number
+  /** Present while keyboard strafe is available in surface hover mode. */
+  strafe?: number
   brakes: boolean
   /** Buggy wings open; the jet in flight (false is its starting hover). */
   special: boolean
@@ -69,6 +71,7 @@ export const LESSONS: Readonly<Record<string, readonly LessonSpec[]>> = {
   ],
   hovercraft: [
     { id: 'thrust', keys: [k('forward'), k('back'), t('thrust and reverse ·'), k('left'), k('right'), t('turn')], touch: 'Left thumb: thrust, reverse and turn', hold: 0.3, used: moved },
+    { id: 'strafe', keys: [k('hoverStrafeLeft'), k('hoverStrafeRight'), t('strafe left and right')], touch: '', hold: 0.3, used: s => Boolean(s.strafe), when: s => !s.touch && s.strafe !== undefined },
     { id: 'brake', keys: [k('brake'), t('brake')], touch: 'BRAKE: slow down', used: s => s.brakes },
   ],
 }
