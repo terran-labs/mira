@@ -35,8 +35,9 @@ import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, renderGroup, sin, storage, texture, time, uint,
-  uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex,
+  uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { markRange } from '../../fx/updateRanges'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
@@ -67,8 +68,8 @@ import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
 import { fireflyGlades, hoverJumpGrassRadius, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
-  PUDDLE_DEPTH, PUDDLE_REACH, type PuddleField, blendU, clumpShadeNode, puddleShadeNode, puddles, rootMixNode, seatDropNode,
-  syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
+  CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
+  puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
 } from './vegBlend'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -2187,31 +2188,27 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   })())
   // The pixel. With the preview off every weight is 0: skip rootMixNode pow(), clumpShade, and
   // both mixes via a uniform branch so default grass pixels output vSoil directly.
-  const showMine = Fn(() => {
-    const out = float(0).toVar()
+  // On shader-f16 WebGPU, fuse rootMix, soil tinting, clumpShade, and roughness into one native f16 call.
+  const coverSurface = (Fn((_: unknown[], builder: GroundNode) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return coverSurfaceF16({ vSoil, vMine: vMine.xyz, vPack, shadeTint, shadeStrength, blendU })
+    }
+    const sm = float(0).toVar()
     If(blendU.x.greaterThan(0.5).and(vPack.z.greaterThan(0.001)).and(vPack.x.greaterThan(0.001)), () => {
-      out.assign(rootMixNode(vPack.x).mul(vPack.z))
+      sm.assign(rootMixNode(vPack.x).mul(vPack.z))
     })
-    return out
-  })().toVar()
-  material.colorNode = Fn(() => {
-    // Anchor showMine once at top-level so colorNode and roughnessNode share one evaluation
-    // instead of duplicating rootMixNode pow() in both material properties.
-    const sm = showMine.toVar()
-    const out = vSoil.xyz.toVar()
+    const outCol = vSoil.xyz.toVar()
+    const outRough = float(1).toVar()
     If(blendU.x.greaterThan(0.5), () => {
       const soilShaded = vSoil.xyz.mul(mix(vec3(1), shadeTint, vPack.w.mul(shadeStrength).mul(0.75)))
-      out.assign(mix(soilShaded, vMine.xyz, sm).mul(clumpShadeNode(vPack.y, vPack.w)))
+      outCol.assign(mix(soilShaded, vMine.xyz, sm).mul(clumpShadeNode(vPack.y, vPack.w)))
+      outRough.assign(mix(vSoil.w, float(1), sm))
     })
-    return out
-  })()
-  material.roughnessNode = Fn(() => {
-    const out = float(1).toVar()
-    If(blendU.x.greaterThan(0.5), () => {
-      out.assign(mix(vSoil.w, float(1), showMine))
-    })
-    return out
-  })()
+    return vec4(outCol, outRough)
+  })() as GroundNode).toVar()
+  material.colorNode = coverSurface.xyz
+  material.roughnessNode = coverSurface.w
   if (deviceClassSync() !== 'desktop') useMattePlantLighting(material, vMine.w)
   else useRoughPlantLighting(material, vMine.w)
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
@@ -2241,6 +2238,61 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   material.emissiveNode = vertEmissive
   return material
 }
+
+const coverSurfaceF16 = wgslFn(`
+fn coverSurfaceF16(
+  vSoil : vec4<f32>, vMine : vec3<f32>, vPack : vec4<f32>,
+  shadeTint : vec3<f32>, shadeStrength : f32, blendU : vec4<f32>
+) -> vec4<f32> {
+  if (blendU.x <= 0.5) {
+    return vec4<f32>(vSoil.xyz, 1.0);
+  }
+  var sm : f16 = 0.0h;
+  if (vPack.z > 0.001 && vPack.x > 0.001) {
+    let u = 1.0h - clamp(f16(vPack.x), 0.0h, 1.0h);
+    var rm : f16 = 1.0h;
+    if (u > 0.001h) {
+      let p = f16(blendU.y);
+      if (abs(p - ${ROOT_SHARPNESS.toFixed(1)}h) < 0.001h) {
+        rm = 1.0h - u * u * u;
+      } else {
+        rm = 1.0h - pow(u, p);
+      }
+    }
+    sm = rm * f16(vPack.z);
+  }
+  let tintW = f16(vPack.w) * f16(shadeStrength) * 0.75h;
+  let soilShaded = vec3<f16>(vSoil.xyz) * mix(vec3<f16>(1.0h), vec3<f16>(shadeTint), tintW);
+  var col = mix(soilShaded, vec3<f16>(vMine), sm);
+  let h = vPack.y;
+  if (h > 0.0001 && h < ${CLUMP_SHADE_TOP.toFixed(4)} && vPack.w > 0.001 && blendU.z > 0.001) {
+    let hf = f16(h);
+    var bump : f16 = 0.0h;
+    if (hf < ${CLUMP_SHADE_AT.toFixed(4)}h) {
+      let t = clamp(hf * ${(1 / CLUMP_SHADE_AT).toFixed(4)}h, 0.0h, 1.0h);
+      bump = t * t * (3.0h - t * 2.0h);
+    } else {
+      let t = clamp((${CLUMP_SHADE_TOP.toFixed(4)}h - hf) * ${(1 / (CLUMP_SHADE_TOP - CLUMP_SHADE_AT)).toFixed(4)}h, 0.0h, 1.0h);
+      bump = t * t * (3.0h - t * 2.0h);
+    }
+    col = col * (1.0h - min(f16(vPack.w) * f16(blendU.z) * ${CLUMP_SHADE.toFixed(4)}h, 0.9h) * bump);
+  }
+  let rough = mix(f16(vSoil.w), 1.0h, sm);
+  return vec4<f32>(vec3<f32>(col), f32(rough));
+}
+`)
+
+const coverTerrainShadeF16 = wgslFn(`
+fn coverTerrainShadeF16(baseCol : vec3<f32>, dIn : f32, nearIn : f32, shadeTint : vec3<f32>, shadeStrength : f32) -> vec3<f32> {
+  var shadeW : f16 = 1.0h;
+  if (dIn < 0.8) {
+    let t = clamp((f16(dIn) - 0.1h) * ${(1 / 0.7).toFixed(4)}h, 0.0h, 1.0h);
+    shadeW = t * t * (3.0h - t * 2.0h);
+  }
+  let w = shadeW * f16(nearIn) * f16(shadeStrength) * 0.75h;
+  return vec3<f32>(vec3<f16>(baseCol) * mix(vec3<f16>(1.0h), vec3<f16>(shadeTint), w));
+}
+`)
 
 /** The ground's tint under dense growth, and how strongly it is applied. */
 const shadeTint = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
@@ -2377,7 +2429,9 @@ export class GroundCover implements System {
       // One hardware trilinear mip read over the CPU-mipmapped 176x176 coverage texture
       // (matching coverMaterial's level(1.5) root lookup): eliminates 4 extra texture fetches
       // per foreground terrain pixel while keeping the same ~3-cell soft meadow floor shade.
-      return Fn(() => {
+      return Fn((_: unknown[], builder: GroundNode) => {
+        const useF16 = useShaderF16(builder)
+        if (useF16) enableF16(builder)
         const baseCol = vec3(col).toVar()
         const out = vec3(baseCol).toVar()
         // Uniform guard skips distance checks on worlds/levels with cover shade off;
@@ -2409,11 +2463,15 @@ export class GroundCover implements System {
             const d = texture(t, uv).level(mip).r.toVar()
             // Bare ground/roads/rocks (d <= 0.1) have zero cover shade: skip Hermite, mix, and vec3 multiply.
             If(d.greaterThan(0.1), () => {
-              const shadeW = float(1).toVar()
-              If(d.lessThan(0.8), () => {
-                shadeW.assign(hermite(d, 0.1, 1 / 0.7))
-              })
-              out.assign(baseCol.mul(mix(vec3(1), shadeTint, shadeW.mul(near).mul(shadeStrength).mul(0.75))))
+              if (useF16) {
+                out.assign(coverTerrainShadeF16({ baseCol, dIn: d, nearIn: near, shadeTint, shadeStrength }) as GroundNode)
+              } else {
+                const shadeW = float(1).toVar()
+                If(d.lessThan(0.8), () => {
+                  shadeW.assign(hermite(d, 0.1, 1 / 0.7))
+                })
+                out.assign(baseCol.mul(mix(vec3(1), shadeTint, shadeW.mul(near).mul(shadeStrength).mul(0.75))))
+              }
             })
           })
         })
