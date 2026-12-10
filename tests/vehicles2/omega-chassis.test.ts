@@ -178,6 +178,60 @@ describe('steering at a stop on the brake', () => {
   })
 })
 
+describe('the Omega on its side', () => {
+  /** A truck lying on its left side on flat ground, settled, with the game's timed uprighting off so only contact acts. */
+  const onSide = (config: number, setup?: (h: ReturnType<typeof harness>) => void) => {
+    const t = truck(config, { y: 1.5, setup })
+    ;(t.v as unknown as { uprightRescue: () => boolean }).uprightRescue = () => false
+    t.v.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2), true)
+    t.h.step(t.v, 150)
+    return t
+  }
+  const pose = (v: Omega) => { const p = v.body.translation(), q = v.body.rotation(); return { x: p.x, z: p.z, q: new THREE.Quaternion(q.x, q.y, q.z, q.w) } }
+
+  it.each(ROAD)('%s steered into the dirt with throttle: its tyres\' shoulders bite and shove or pivot it; with no input nothing moves', (_name, config) => {
+    // Bug caught (the owner's playtest, 9 December 2026): lying on its side, steering into the dirt and giving it throttle did nothing.
+    const still = onSide(config), a = pose(still.v)
+    still.h.step(still.v, 180)
+    const b = pose(still.v)
+    expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeLessThan(0.05)
+    expect(still.v.shoulderBite).toBe(0)
+    still.v.dispose()
+
+    const { h, v, input, up } = onSide(config), before = pose(v)
+    expect(up()).toBeLessThan(0.3)
+    Object.assign(input.state, { y: 1, x: -1 })
+    let bite = 0
+    for (let k = 0; k < 180; k++) { h.step(v, 1); bite = Math.max(bite, v.shoulderBite) }
+    const after = pose(v)
+    expect(bite).toBeGreaterThan(0)
+    expect(Math.hypot(after.x - before.x, after.z - before.z) + after.q.angleTo(before.q)).toBeGreaterThan(0.3)
+    expect([after.x, after.z, after.q.x, after.q.y, after.q.z, after.q.w].every(Number.isFinite)).toBe(true)
+    v.dispose()
+  })
+
+  it('in water the shoulders leave the truck to the water', () => {
+    // Bug caught: a contact force acting on a truck the liquid should be moving (AGENTS.md: nothing but the liquid's physics).
+    const flooded = { liquidHeightAt: () => 3, liquidKindAt: () => 'water' as const }
+    const { h, v, input } = onSide(0, h => Object.assign(h.terrain, flooded))
+    Object.assign(input.state, { y: 1, x: -1 })
+    let bite = 0
+    for (let k = 0; k < 60; k++) { h.step(v, 1); bite = Math.max(bite, v.shoulderBite) }
+    expect(bite).toBe(0)
+    v.dispose()
+  })
+
+  it('upright and driving, the shoulders never act', () => {
+    const { h, v, input } = truck(0)
+    h.step(v, 150)
+    Object.assign(input.state, { y: 1, x: -1 })
+    let bite = 0
+    for (let k = 0; k < 120; k++) { h.step(v, 1); bite = Math.max(bite, v.shoulderBite) }
+    expect(bite).toBe(0)
+    v.dispose()
+  })
+})
+
 describe('the Omega in the air (#513)', () => {
   it('throttle lifts the nose and the brake drops it, with the gyro on; the shipped truck does neither', () => {
     const rate = (beta: boolean, controls: Partial<{ y: number; brakes: boolean }>) => {

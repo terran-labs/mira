@@ -50,7 +50,10 @@ import {
   omegaGravityPreload, omegaSealLookahead,
 } from '../../../shared/omegaParams'
 import { DEFAULT_SUSPENSION, droopLoad, springRates, suspensionLoad, tyreProbe, effectiveBumpY, type SpringRates, type TyreSample } from '../chassis/WheelSuspension'
-import { DEFAULT_BRUSH, DEFAULT_MOTOR, airborneGyro, brushForce, frictionCircle, motorForce, type AirGyroInput, type AirGyroOut } from '../chassis/BrushDrivetrain'
+import {
+  DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_SHOULDER, airborneGyro, brushForce, frictionCircle, motorForce, shoulderCatch,
+  type AirGyroInput, type AirGyroOut, type ShoulderContact, type ShoulderOut,
+} from '../chassis/BrushDrivetrain'
 import { steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
 import { finStability, reliefArm, type FinOut, type FinState, type FinTune } from '../chassis/ChassisStability'
 import { secondsToSubmerge, shouldSealAhead, type SealPath } from './omegaSeal'
@@ -110,6 +113,12 @@ const ROLL_RELIEF = 0.78
 /** How fast input eases (1/s), and how fast the tyre size and lift settings take effect (per second). */
 const INPUT_SMOOTHING = 8
 const STANCE_RATE = 0.6
+/** The shoulder catch acts with the body's up axis this little upright (cos 63 degrees) or less, down to a little past
+ * lying on its side, and only with this much steering held. Samples round the shoulder ring, and the least upward
+ * share of a ground normal it bites on. */
+const SHOULDER_TILT = 0.45, SHOULDER_STEER = 0.2, SHOULDER_SAMPLES = 16, SHOULDER_GROUND = 0.3
+/** How far in from the hub along the axle the shoulder's ray starts (inside the body), and how long the bite takes to come in, s. */
+const SHOULDER_INSET = 0.45, SHOULDER_EASE = 0.25
 /** A wheel's last droop past its travel, as a share of the travel, on a light spring (chassis droopLoad). */
 const DROOP_EXTRA = 0.5
 /** Clearance kept between a tyre's top and the arch over it, metres (the audit's figures are already to contact). */
@@ -138,6 +147,8 @@ const RATES: SpringRates = { spring: 0, damper: 0 }
 const ARM = { x: 0, y: 0, z: 0 }
 const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0 }
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
+const SHOULDER_IN: ShoulderContact = { depth: 0, vN: 0, throttle: 0, share: 0, g: 9.81, grip: 1 }
+const SHOULDER_OUT: ShoulderOut = { normal: 0, drive: 0 }
 const LINK: LinkWheel = { x: 0, y: 0, z: 0, restY: 0 }
 const SEAL: SealPath = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, gravity: 9.81, restHeight: 0, sillY: 0 }
 
@@ -215,6 +226,9 @@ export class Omega extends Vehicle {
   private get yawInertia(): number { return this.inertia.y }
   /** 0 on the ground, rising to omega.airSteerReach in the air: how far the wheels reach for full lock (#513). */
   airReach = 0
+  /** The shoulders' drive this step, force units: how hard the tyres bite while the truck is on its side. */
+  shoulderBite = 0
+  private shoulderEase = 0
   /** True while the truck is about to go under and is closing up ahead of it (omega.sealLookahead). */
   sealAhead = false
   private steerInput = 0
@@ -796,6 +810,68 @@ export class Omega extends Vehicle {
         tx += (hry * wz - hrz * wy) * 0.45
         ty += (hrz * wx - hrx * wz) * 0.45
         tz += (hrx * wy - hry * wx) * 0.45
+      }
+    }
+    // On its side (the owner's playtest, 9 December 2026): the wheel rays point along the body's down axis and find
+    // nothing, so a tyre's outer shoulder is the only part of it that can reach the ground. Steered into the dirt
+    // with throttle, each shoulder that touches bites (chassis shoulderCatch): it pushes back along the ground's
+    // normal and its spinning tread drives along itself. Nothing else: physics decides whether the truck pivots,
+    // shoves along or levers itself back onto its wheels. Only on a player's own throttle and steering, only
+    // heavily tilted, and never in water or lava (those are the liquids' to move: AGENTS.md).
+    const tilted = r11 < SHOULDER_TILT && r11 > -SHOULDER_TILT * 0.7
+    const asking = human && Math.abs(rawThrottle) > DEADZONE && Math.abs(this.steerInput) > SHOULDER_STEER
+    const inLiquid = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y + OMEGA.groundY
+    this.shoulderBite = 0
+    // The bite comes in over a quarter of a second, so a tyre already sunk in the dirt digs in rather than springing out.
+    this.shoulderEase = tilted && asking && !inLiquid ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
+    if (this.shoulderEase > 0 && !pods && grounded < n) {
+      const hw = OMEGA.wheelWidth * build.width / 2
+      for (let i = 0; i < n; i++) {
+        if (this.wheelEffects[i].grounded) continue
+        const wheel = this.wheels[i], yaw = this.steer[i], cy = Math.cos(yaw), sy = Math.sin(yaw)
+        const lx = wheel.side * hubX, ly = this.bumpYFor(wheel) - this.drop[i], lz = wheelZ(wheel)
+        // The wheel's own axes in the body's frame: forward, outward along the axle, up.
+        const fX = -sy, fZ = -cy, oX = wheel.side * cy, oZ = -wheel.side * sy
+        // The lowest point of the outer shoulder ring, in the world.
+        let best = Infinity, bx = 0, by = 0, bz = 0
+        for (let k = 0; k < SHOULDER_SAMPLES; k++) {
+          const th = k / SHOULDER_SAMPLES * Math.PI * 2, c0 = Math.cos(th) * radius, s0 = Math.sin(th) * radius
+          const qx = lx + oX * hw + fX * c0, qy = ly + s0, qz = lz + oZ * hw + fZ * c0
+          const wy = p.y + r10 * qx + r11 * qy + r12 * qz
+          if (wy < best) { best = wy; bx = qx; by = qy; bz = qz }
+        }
+        // From inside the body, in along the axle from the hub, out to it: does the ground come first? (A big tyre's hub
+        // stands outside the body's box, and lying on its side it can be in the ground itself.)
+        const ix = lx - oX * SHOULDER_INSET, iz = lz - oZ * SHOULDER_INSET
+        const hx = p.x + r00 * ix + r01 * ly + r02 * iz, hy = p.y + r10 * ix + r11 * ly + r12 * iz, hz = p.z + r20 * ix + r21 * ly + r22 * iz
+        const tx0 = p.x + r00 * bx + r01 * by + r02 * bz - hx, ty0 = best - hy, tz0 = p.z + r20 * bx + r21 * by + r22 * bz - hz
+        const reachLen = Math.hypot(tx0, ty0, tz0)
+        if (reachLen < 1e-6) continue
+        ORIGIN.set(hx, hy, hz)
+        const hit = this.rays.cast(this.game.world, ORIGIN, FWD.set(tx0 / reachLen, ty0 / reachLen, tz0 / reachLen), reachLen, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, 0)
+        if (!hit || hit.normal.y < SHOULDER_GROUND) continue
+        NORMAL.set(hit.normal.x, hit.normal.y, hit.normal.z)
+        POINT.set(hx, hy, hz).addScaledVector(FWD, hit.timeOfImpact)
+        const rx = POINT.x - comX, ry = POINT.y - comY, rz = POINT.z - comZ
+        const cvx = vx + avy * rz - avz * ry, cvy = vy + avz * rx - avx * rz, cvz = vz + avx * ry - avy * rx
+        // The tread's motion there when it spins forward: about the axle, -outward for a left wheel and a right
+        // wheel alike in the body's terms (-X turned by the steering), crossed with the contact's offset.
+        const ax = -(r00 * cy + r02 * -sy), ay = -(r10 * cy + r12 * -sy), az = -(r20 * cy + r22 * -sy)
+        const ox = POINT.x - hx, oy = POINT.y - hy, oz = POINT.z - hz
+        SIDE.set(ay * oz - az * oy, az * ox - ax * oz, ax * oy - ay * ox)
+        // The ground pushes the other way, laid on the ground, in the throttle's direction.
+        SIDE.multiplyScalar(-Math.sign(rawThrottle)).addScaledVector(NORMAL, -SIDE.dot(NORMAL))
+        if (SIDE.lengthSq() < 1e-10) continue
+        SIDE.normalize()
+        SHOULDER_IN.depth = reachLen - hit.timeOfImpact
+        SHOULDER_IN.vN = cvx * NORMAL.x + cvy * NORMAL.y + cvz * NORMAL.z
+        SHOULDER_IN.throttle = rawThrottle * this.shoulderEase; SHOULDER_IN.share = share * this.shoulderEase; SHOULDER_IN.g = G0
+        SHOULDER_IN.grip = grip * gripAt(this.terrain, POINT.x, POINT.z)
+        const bite = shoulderCatch(SHOULDER_IN, DEFAULT_SHOULDER, MOTOR, SHOULDER_OUT)
+        const gx = NORMAL.x * bite.normal + SIDE.x * bite.drive, gy = NORMAL.y * bite.normal + SIDE.y * bite.drive, gz = NORMAL.z * bite.normal + SIDE.z * bite.drive
+        fx += gx; fy += gy; fz += gz
+        tx += ry * gz - rz * gy; ty += rz * gx - rx * gz; tz += rx * gy - ry * gx
+        this.shoulderBite += bite.drive
       }
     }
     // High-speed drift stability (issue 473, chassis finStability): tail-fin restoring force and a

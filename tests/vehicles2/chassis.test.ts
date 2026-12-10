@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_SUSPENSION, effectiveBumpY, equivalentDistance, fenderHubCap, nearestContact, springRates, suspensionLoad, tyreProbe,
 } from '../../src/vehicles/chassis/WheelSuspension'
-import { airborneGyro, brushForce, frictionCircle, motorForce, torqueSplit } from '../../src/vehicles/chassis/BrushDrivetrain'
+import { DEFAULT_SHOULDER, airborneGyro, brushForce, frictionCircle, motorForce, shoulderCatch, torqueSplit } from '../../src/vehicles/chassis/BrushDrivetrain'
 import { LEGACY_TURN_SHARE, gripAuthorityAt, steerRig, wheelYaw, type SteerLimits } from '../../src/vehicles/chassis/SteeringRig'
 import { DEFAULT_THRUSTERS, ThrusterPack } from '../../src/vehicles/chassis/ThrusterPack'
 import { finStability, finYawDecay, reliefArm } from '../../src/vehicles/chassis/ChassisStability'
@@ -113,6 +113,24 @@ describe('BrushDrivetrain', () => {
     expect(airborneGyro({ throttle: 1, brakes: false, steerRate: 1, wheelSpin: 1 }, 0)).toEqual({ pitch: 0, yaw: 0, roll: 0 })
     const bad = airborneGyro({ throttle: NaN, brakes: false, steerRate: NaN, wheelSpin: Infinity }, 1.5)
     expect([bad.pitch, bad.roll, bad.yaw].every(Number.isFinite)).toBe(true)
+  })
+})
+
+describe('the shoulder catch', () => {
+  const at = (depth: number, vN = 0, throttle = 1, grip = 1.5) => shoulderCatch({ depth, vN, throttle, share: 30, g: 9.81, grip })
+  it('touches nothing it has not sunk into, pushes back no harder than its cap, and drives no harder than the ground holds', () => {
+    // Bugs caught: a shoulder that pulls the truck down, launches it, or drives with no grip under it.
+    expect(at(0)).toEqual({ normal: 0, drive: 0 })
+    expect(at(-0.1)).toEqual({ normal: 0, drive: 0 })
+    for (const depth of [0.01, 0.05, 0.3, 2]) for (const vN of [-10, 0, 10]) {
+      const o = at(depth, vN)
+      expect(o.normal).toBeGreaterThanOrEqual(0)
+      expect(o.normal).toBeLessThanOrEqual(30 * 9.81 * DEFAULT_SHOULDER.loadMax + 1e-9)
+      expect(o.drive).toBeLessThanOrEqual(1.5 * o.normal + 1e-9)
+    }
+    expect(at(0.05, 0, 0).drive).toBe(0)
+    expect(at(0.05, 0, 1, 0).drive).toBe(0)
+    expect(Object.values(at(NaN, NaN, NaN)).every(Number.isFinite)).toBe(true)
   })
 })
 

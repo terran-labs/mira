@@ -126,3 +126,54 @@ export function airborneGyro(input: AirGyroInput, strength: number, out: AirGyro
   out.roll = 0.5 * strength * Math.tanh(rate * Math.tanh(spin / 20) / 2)
   return out
 }
+
+export interface ShoulderTune {
+  /** How far a shoulder sinks into the ground to carry its wheel's share of the weight, metres. */
+  compression: number
+  /** Most a shoulder carries, as a multiple of its wheel's share of the weight. */
+  loadMax: number
+  /** Damping as a share of critical. */
+  damping: number
+}
+export const DEFAULT_SHOULDER: Readonly<ShoulderTune> = { compression: 0.05, loadMax: 2, damping: 0.6 }
+
+export interface ShoulderContact {
+  /** How far the tyre's shoulder has sunk into the ground, metres (0 or less: no contact). */
+  depth: number
+  /** The contact's speed along the ground's normal, m/s (negative closing). */
+  vN: number
+  /** Throttle, -1 to 1. */
+  throttle: number
+  /** The wheel's share of the mass, the reference gravity and the ground's grip there. */
+  share: number
+  g: number
+  grip: number
+}
+export interface ShoulderOut {
+  /** Push along the ground's normal, and drive along the tread's thrust direction, force units. */
+  normal: number
+  drive: number
+}
+
+/**
+ * A tyre's shoulder biting the ground when the truck lies on its side (the owner's playtest, 9 December
+ * 2026). The rays under a tyre point along the body's down axis, so a truck on its side has no wheel
+ * contact at all, and steering into the dirt and giving it throttle did nothing. Here the shoulder is a
+ * stiff contact: it pushes back along the ground's normal for as far as it has sunk (damped, capped at
+ * `loadMax` times its wheel's share of the weight), and the spinning tread pushes along itself with the
+ * motor's pull, never more than grip times that push. The caller finds the contact (the lowest point of
+ * the tyre's outer shoulder ring, steered) and the thrust direction (against the tread's motion there,
+ * laid on the ground), and applies both at the contact: physics alone then decides whether the truck
+ * pivots, shoves along, or levers itself back onto its wheels.
+ */
+export function shoulderCatch(c: ShoulderContact, tune: ShoulderTune = DEFAULT_SHOULDER, motor: MotorTune = DEFAULT_MOTOR, out: ShoulderOut = { normal: 0, drive: 0 }): ShoulderOut {
+  out.normal = 0; out.drive = 0
+  if (!(c.depth > 0) || !(c.share > 0)) return out
+  const k = c.share * c.g / tune.compression
+  const damper = 2 * tune.damping * Math.sqrt(k * c.share)
+  const vN = Number.isFinite(c.vN) ? c.vN : 0
+  out.normal = Math.max(0, Math.min(k * c.depth - damper * vN, c.share * c.g * tune.loadMax))
+  const t = Math.max(-1, Math.min(1, Number.isFinite(c.throttle) ? c.throttle : 0))
+  out.drive = Math.min(Math.abs(t) * motor.pull * c.share * c.g, Math.max(0, c.grip) * out.normal)
+  return out
+}
