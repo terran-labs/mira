@@ -6,6 +6,10 @@ import {defineParam} from '../../../shared/params'
 
 /** Source materials packed into one merged draw, in `surfaceId` order. Read by the showroom shading. */
 export const mergedSurfaces=new WeakMap<T.Material,T.MeshStandardMaterial[]>()
+/** Module-cached geometries that outlive individual vehicles and must not be disposed by mergeStatic. */
+const sharedGeometries=new WeakSet<T.BufferGeometry>()
+export function markSharedGeometry<G extends T.BufferGeometry>(geometry:G):G { sharedGeometries.add(geometry); return geometry }
+export function isSharedGeometry(geometry:T.BufferGeometry):boolean { return sharedGeometries.has(geometry) }
 /**
  * Emission nodes that are only the packed surfaces' own emissive colours (each surface's
  * emissive times its intensity, by surfaceId), as mergeStatic and its copies build them. The
@@ -62,7 +66,7 @@ export function mergeStatic(root:T.Object3D,flatten=false):void {
   }
   const geometries=new Set<T.BufferGeometry>(),materials=new Set<T.Material>()
   root.traverse(o=>{if(o instanceof T.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material])materials.add(m)}})
-  for(const o of leaves)if(!o.parent){if(!geometries.has(o.geometry))o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])if(!materials.has(m))m.dispose()}
+  for(const o of leaves)if(!o.parent){if(!geometries.has(o.geometry)&&!sharedGeometries.has(o.geometry))o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])if(!materials.has(m))m.dispose()}
 }
 
 export type VehicleDetail=(distance:number,remote:boolean,level:number)=>void

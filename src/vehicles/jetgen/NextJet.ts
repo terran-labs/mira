@@ -5,7 +5,7 @@ import type { JetDesign } from './shipped'
 import { setRole } from '../skins/showroom'
 import { pickEnergyTint } from '../effects/energyTint'
 
-import { mergeStatic } from '../skins/mergeStatic'
+import { isSharedGeometry, markSharedGeometry, mergeStatic, mergedMaterial, mergedSurfaces } from '../skins/mergeStatic'
 
 import { MovingBatch } from './MovingBatch'
 import { holdTail, TailFold, withoutTail } from './TailFold'
@@ -17,6 +17,83 @@ const ease = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t) }
 const INV_GEAR_OPEN = 1 / .3
 const INV_GEAR_SWING = 1 / .6
 const INV_GEAR_EXTEND = 1 / .4
+
+interface CachedOptimizedMesh {
+  geometry: THREE.BufferGeometry
+  name: string
+  castShadow: boolean
+  receiveShadow: boolean
+  surfaceMats?: Mat[]
+  mat?: Mat
+}
+
+interface CachedJetTemplate {
+  nozzles: Builder['nozzles']
+  hover: Builder['hover']
+  eye?: [number, number, number]
+  clearance: number
+  gimbal?: Builder['gimbal']
+  legs: Leg[]
+  held?: ReturnType<typeof holdTail>
+  staticMeshes: { mat: Mat; geometry: THREE.BufferGeometry }[]
+  flaps: { geometry: THREE.BufferGeometry; a: [number, number, number]; b: [number, number, number]; mat: Mat }[]
+  optimizedBody?: CachedOptimizedMesh[]
+}
+
+const jetTemplateCache = new WeakMap<JetDesign, Map<string, CachedJetTemplate>>()
+const MAT_KEYS: Mat[] = ['paint', 'panel', 'accent', 'chrome', 'glass', 'dark', 'glow', 'trim']
+
+function mergePieceGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const mixed = parts.some(g => !g.index) && parts.some(g => g.index)
+  const list = mixed ? parts.map(g => g.index ? g.toNonIndexed() : g) : parts
+  const merged = mergeGeometries(list)
+  new Set([...parts, ...list]).forEach(g => g.dispose())
+  return markSharedGeometry(merged)
+}
+
+function getJetTemplate(
+  design: JetDesign,
+  detail: number,
+  flaps: boolean,
+  glow: boolean,
+  tail: boolean,
+): CachedJetTemplate {
+  let byKey = jetTemplateCache.get(design)
+  if (!byKey) { byKey = new Map(); jetTemplateCache.set(design, byKey) }
+  const key = `${detail}:${flaps ? 1 : 0}:${glow ? 1 : 0}:${tail ? 1 : 0}`
+  const existing = byKey.get(key)
+  if (existing) return existing
+
+  const b = new Builder(detail, design.hard ?? false, design.smooth ?? false, flaps)
+  const held = tail ? holdTail() : undefined
+  design.build(held ? withoutTail(b, held) : b)
+  const pieces = b.pieces
+  const clearance = b.eye ? b.cockpitClearance() : Infinity
+  const staticMeshes: { mat: Mat; geometry: THREE.BufferGeometry }[] = []
+  for (const mat of MAT_KEYS) {
+    const parts = pieces.filter(p => p.mat === mat).map(p => p.geometry)
+    if (!parts.length) continue
+    if (mat === 'glow' && !glow) { parts.forEach(g => g.dispose()); continue }
+    staticMeshes.push({ mat, geometry: mergePieceGeometries(parts) })
+  }
+  const cachedFlaps = b.flaps.map(f => {
+    f.geometry.translate(-f.a[0], -f.a[1], -f.a[2])
+    return { geometry: markSharedGeometry(f.geometry), a: f.a, b: f.b, mat: f.mat }
+  })
+  const template: CachedJetTemplate = {
+    nozzles: b.nozzles,
+    hover: b.hover,
+    eye: b.eye,
+    clearance,
+    gimbal: b.gimbal,
+    legs: b.legs,
+    held,
+    staticMeshes,
+    flaps: cachedFlaps,
+  }
+  byKey.set(key, template)
+  return template
+}
 
 interface BuiltLeg { spec: Leg; pivot: THREE.Group; piston: THREE.Group; foot: THREE.Group; doors: { group: THREE.Group; axis: 'x' | 'z'; sign: number }[]; upper: number; travel: number; axis: 'x' | 'z'; stowed: number }
 
@@ -72,6 +149,7 @@ export class NextJet {
   private readonly pods: { group: THREE.Group; side: number }[] = []
   private vectorSet = false
   private readonly podVector = new THREE.Vector2()
+  private readonly template: CachedJetTemplate
 
   /**
    * @param detail 1 is full detail, lower values cut the triangle count (see Builder).
@@ -109,24 +187,19 @@ export class NextJet {
       // 4 December 2026, #213), its own numbers as the trim role allows.
       trim: setRole(new THREE.MeshStandardMaterial({ color: 0x1b1e24, metalness: 0, roughness: 1 }), 'trim'),
     }
-    const b = new Builder(detail, design.hard ?? false, design.smooth ?? false, o.flaps ?? false)
-    const held = o.tail ? holdTail() : undefined
-    design.build(held ? withoutTail(b, held) : b)
-    const pieces = b.pieces
-    this.nozzles = b.nozzles; this.hover = b.hover
-    if (b.eye) { this.ridePosition = new THREE.Object3D(); this.ridePosition.position.set(...b.eye); this.object.add(this.ridePosition); this.clearance = b.cockpitClearance(); this.cockpit = true }
-    for (const mat of Object.keys(this.materials) as Mat[]) {
-      const parts = pieces.filter(p => p.mat === mat).map(p => p.geometry); if (!parts.length) continue
-      if (mat === 'glow' && o.glow === false) { parts.forEach(g => g.dispose()); continue }
-      const merged = this.merge(parts)
-      const mesh = new THREE.Mesh(merged, this.materials[mat]); mesh.name = `jet-${mat}`; mesh.castShadow = mat !== 'glow' && mat !== 'glass'; mesh.receiveShadow = mat !== 'glow' && mat !== 'glass'
+    const template = this.template = getJetTemplate(design, detail, o.flaps ?? false, o.glow !== false, Boolean(o.tail))
+    this.nozzles = template.nozzles; this.hover = template.hover
+    if (template.eye) { this.ridePosition = new THREE.Object3D(); this.ridePosition.position.set(...template.eye); this.object.add(this.ridePosition); this.clearance = template.clearance; this.cockpit = true }
+    for (const entry of template.staticMeshes) {
+      const mat = entry.mat
+      const mesh = new THREE.Mesh(entry.geometry, this.materials[mat]); mesh.name = `jet-${mat}`; mesh.castShadow = mat !== 'glow' && mat !== 'glass'; mesh.receiveShadow = mat !== 'glow' && mat !== 'glass'
       this.object.add(mesh)
       if (mat === 'glow') { this.glowMesh = mesh; mesh.userData.glow = .8 }
     }
-    if (b.gimbal) {
+    if (template.gimbal) {
       // Thrust vectoring: the barrel is fixed. Four curved petals continue its lip and narrow
       // toward the exit; the top and bottom pair hinge for pitch, the side pair for yaw.
-      const { y, z, halfWidth, halfHeight } = b.gimbal, length = PETAL.length, arc = 82 * Math.PI / 180
+      const { y, z, halfWidth, halfHeight } = template.gimbal, length = PETAL.length, arc = 82 * Math.PI / 180
       this.thruster.position.set(0, y, z); this.object.add(this.thruster)
       this.petal = (this.materials.chrome as THREE.MeshStandardMaterial).clone(); this.petal.side = THREE.DoubleSide
       const petal = (centre: number, px: number, py: number, axis: 'x' | 'y') => {
@@ -151,37 +224,28 @@ export class NextJet {
       }
       this.setVector(0, 0)
     }
-    for (const f of b.flaps) {
+    for (const f of template.flaps) {
       const a = new THREE.Vector3(...f.a), axis = new THREE.Vector3(...f.b).sub(a).normalize()
       const group = new THREE.Group(); group.position.copy(a); this.object.add(group)
-      f.geometry.translate(-a.x, -a.y, -a.z)
-      const mesh = new THREE.Mesh(this.own(f.geometry), this.materials[f.mat]); mesh.castShadow = false; mesh.receiveShadow = f.mat !== 'glow' && f.mat !== 'glass'; group.add(mesh)
+      const mesh = new THREE.Mesh(f.geometry, this.materials[f.mat]); mesh.castShadow = false; mesh.receiveShadow = f.mat !== 'glow' && f.mat !== 'glass'; group.add(mesh)
       // The trailing edge lies toward +Z of the hinge, so turning about the hinge moves it along this.
       this.flaps.push({ group, axis, normal: new THREE.Vector3().crossVectors(axis, new THREE.Vector3(0, 0, 1)).normalize(), side: Math.sign((f.a[0] + f.b[0]) / 2) })
     }
-    if (held) {
+    if (template.held) {
       // The ring's panels wear the jet's own materials, and its two moving longerons the petals'
       // chrome, so in the game each joins a draw that is already there (optimize).
-      this.tail = new TailFold(held, this.materials, this.petal ?? this.materials.chrome, detail, { hard: design.hard ?? false, smooth: design.smooth ?? false, flaps: o.flaps ?? false })
+      this.tail = new TailFold(template.held, this.materials, this.petal ?? this.materials.chrome, detail, { hard: design.hard ?? false, smooth: design.smooth ?? false, flaps: o.flaps ?? false })
       this.object.add(this.tail.object)
       for (const part of [...this.tail.panels, ...this.tail.nodes]) this.own(part.geometry)
       for (const f of this.tail.flaps) { this.own((f.group.children[0] as THREE.Mesh).geometry); this.flaps.push(f) }
     }
     if (this.cockpit) this.object.userData.cockpit = true
     this.object.add(this.gear)
-    b.legs.forEach(l => this.legs.push(this.buildLeg(l)))
+    template.legs.forEach(l => this.legs.push(this.buildLeg(l)))
     this.setGear(0)
   }
 
   private own<T extends THREE.BufferGeometry>(g: T): T { this.geometries.push(g); return g }
-
-  /** One geometry per material. Faceted parts are unindexed, so a mixed set is unindexed whole. */
-  private merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-    const mixed = parts.some(g => !g.index) && parts.some(g => g.index)
-    const list = mixed ? parts.map(g => g.index ? g.toNonIndexed() : g) : parts
-    const merged = mergeGeometries(list); new Set([...parts, ...list]).forEach(g => g.dispose())
-    return this.own(merged)
-  }
 
   /**
    * Merge the fixed body and draw every moving assembly in batches: the gear in one per material,
@@ -207,9 +271,38 @@ export class NextJet {
     const body = new THREE.Group()
     for (const o of [...this.object.children]) if (o instanceof THREE.Mesh && !moving.has(o)) body.add(o)
     const gearParent = o.staticGear ? this.gear.parent : null
+    if (!gearParent && this.template.optimizedBody) {
+      for (const entry of this.template.optimizedBody) {
+        const mat = entry.surfaceMats
+          ? mergedMaterial(entry.surfaceMats.map(k => this.materials[k] as THREE.MeshStandardMaterial))
+          : this.materials[entry.mat!]
+        const mesh = new THREE.Mesh(entry.geometry, mat)
+        mesh.name = entry.name
+        mesh.castShadow = entry.castShadow
+        mesh.receiveShadow = entry.receiveShadow
+        if (entry.mat === 'glow') { this.glowMesh = mesh; mesh.userData.glow = .8 }
+        this.object.add(mesh)
+      }
+      return
+    }
     if (gearParent) body.add(this.gear)
     mergeStatic(body, Boolean(gearParent))
     if (gearParent) gearParent.add(this.gear)
+    if (!gearParent) {
+      const matToKey = new Map<THREE.Material, Mat>()
+      for (const k of MAT_KEYS) if (!matToKey.has(this.materials[k])) matToKey.set(this.materials[k], k)
+      const cached: CachedOptimizedMesh[] = []
+      for (const o of body.children) {
+        if (!(o instanceof THREE.Mesh)) continue
+        markSharedGeometry(o.geometry)
+        const m = o.material as THREE.Material
+        const sources = mergedSurfaces.get(m)
+        cached.push(sources
+          ? { geometry: o.geometry, name: o.name, castShadow: o.castShadow, receiveShadow: o.receiveShadow, surfaceMats: sources.map(s => matToKey.get(s)!) }
+          : { geometry: o.geometry, name: o.name, castShadow: o.castShadow, receiveShadow: o.receiveShadow, mat: matToKey.get(m)! })
+      }
+      this.template.optimizedBody = cached
+    }
     for (const o of [...body.children]) this.object.add(o)
   }
   private optimized = false
@@ -411,8 +504,8 @@ export class NextJet {
 
   dispose(): void {
     this.detachShowroom?.()
-    this.object.traverse(o => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose() } })
-    this.geometries.forEach(g => g.dispose())
+    this.object.traverse(o => { if (o instanceof THREE.Mesh) { if (!isSharedGeometry(o.geometry)) o.geometry.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose() } })
+    this.geometries.forEach(g => { if (!isSharedGeometry(g)) g.dispose() })
     new Set(Object.values(this.materials)).forEach(m => m.dispose()); this.petal?.dispose()
   }
 }
