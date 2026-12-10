@@ -6,8 +6,8 @@
  * The files are baked in the game's frame (+X right, +Y up, -Z forward, origin 0.95 m above
  * the ground, OMEGA.groundY) with every node at the top level, unrotated:
  *   omega-body        the close build, one mesh a material
- *   omega-drop-glass  door and tailgate windows, lowered DROP_GLASS m when the roof is off
- *   omega-roof        the four roof panels and the front spine, which come off
+ *   omega-drop-glass  door and tailgate windows, swung upright and lowered DROP_GLASS m when the roof is off
+ *   omega-roof        the four Sky Panels and the front spine, which slide back under the rear roof
  *   omega-steering    wheel and column, turning about STEERING_PIVOT along STEERING_AXIS
  *   omega-wheel       one wheel, axle along X, its hub face toward -X (a left-hand wheel)
  *   omega-pod         tracks only: one pod (not drawn yet; omegaWheels.ts keeps its belt)
@@ -34,8 +34,6 @@ export const OMEGA_GLB_MATERIALS = [
 ] as const
 export type OmegaGlbMaterial = typeof OMEGA_GLB_MATERIALS[number]
 
-/** How far the door and tailgate glass drops into the doors with the roof off, metres. */
-export const DROP_GLASS = 0.5
 /** The steering wheel's centre, and its column's axis (rising toward the driver). */
 export const STEERING_PIVOT: readonly [number, number, number] = [-0.45, 0.36, -0.16]
 export const STEERING_AXIS = new T.Vector3(0, Math.sin(0.42), Math.cos(0.42)).normalize()
@@ -93,18 +91,143 @@ export function bakeGlbNode(node: T.Object3D, map: (name: string) => T.Material,
 }
 
 const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * (3 - 2 * u) }
+const clamp01 = (t: number) => Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0))
+
+// ---- the Sky Panels (the owner, 9 December 2026: they slide back under the rear roof, front pair first) ----
+// The bays as blender/omega_build.py lays them (BAYS, BOW), in the game's frame: the front pair's middle,
+// the rear pair's, and the bow between them, z along the body (+Z back).
+/** Middle of the front and the rear bay along the body, metres. */
+export const ROOF_BAY_Z: readonly [number, number] = [-0.2015, 0.7355]
+/** One bay to the next: the panels' length and the bow's. */
+export const ROOF_BAY_PITCH = 0.937
+/** The bow's middle: a roof triangle in front of it is a front panel's, behind it a rear one's. */
+export const ROOF_BOW_Z = 0.267
+/** How far each pair drops below the roof's skin to slide under it: the rears clear the shell, the fronts the rears. */
+export const ROOF_DROP_REAR = 0.035, ROOF_DROP_FRONT = 0.062
+/** The roof's front edge, and its rear lip on the 4x4 and the 6x6, along the body (blender ROOF_Y0, Y_SPOIL). */
+const ROOF_FRONT_Z = -0.72, ROOF_LIP_Z = 2.15, ROOF_STRETCH = 1.3, ROOF_STOCK_SPAN = 2.87
+/** The roof's measured top line as a share of its length (blender CROWN). */
+const CROWN: readonly (readonly [number, number])[] = [[0, 0.945], [0.094, 0.96], [0.164, 0.97], [0.251, 0.982], [0.425, 0.993], [0.53, 0.995], [0.634, 0.99], [0.739, 0.982], [0.843, 0.972], [0.948, 0.958], [1, 0.948]]
+
+/** The roof's top at `z` along the body, metres up from the origin (blender crown(), piecewise linear). */
+export function omegaRoofCrown(z: number, is6x6 = false): number {
+  const d = z - ROOF_FRONT_Z, span = ROOF_LIP_Z + (is6x6 ? ROOF_STRETCH : 0) - ROOF_FRONT_Z, peak = 0.53 * ROOF_STOCK_SPAN
+  const u = clamp01(d <= peak ? d / ROOF_STOCK_SPAN : 0.53 + 0.47 * (d - peak) / (span - peak))
+  for (let i = 1; i < CROWN.length; i++) {
+    const [u1, y1] = CROWN[i]
+    if (u <= u1) { const [u0, y0] = CROWN[i - 1]; return y0 + (y1 - y0) * (u - u0) / (u1 - u0) }
+  }
+  return CROWN[CROWN.length - 1][1]
+}
+const crownSlope = (z: number, is6x6: boolean) => (omegaRoofCrown(z + 0.05, is6x6) - omegaRoofCrown(z - 0.05, is6x6)) / 0.1
+
+export interface RoofPanelPose {
+  /** Offset from closed, metres: up and back along the body. */
+  dy: number; dz: number
+  /** Turn about +X, radians, so the panel lies along the roof where it has slid to. */
+  tilt: number
+}
+
 /**
- * The sculpted roof and drop glass for an opening amount (0 closed, 1 off): the roof lifts off
- * its rails, then tucks away to nothing over its own middle; the door glass sinks into the doors.
- * Transforms only: the roof shares the body's glass, whose look is built once.
+ * Where Sky Panel `index` (0 front left, 1 front right, 2 rear left, 3 rear right) is for an opening
+ * amount `open` (0 closed, 1 off). The front pair drops a little and slides back under the rear pair
+ * over the first half; then the rear pair drops and slides back under the solid rear roof, carrying
+ * the front pair stacked under it. The right panel of each pair follows its left a moment later.
+ * Each panel follows the roof's curve as it goes, so it never shows through the skin above it.
  */
-export function omegaGlbRoofPose(open: number, out = { lift: 0, scale: 1, drop: 0, shown: true }): typeof out {
-  const t = Math.max(0, Math.min(1, Number.isFinite(open) ? open : 0))
-  out.lift = 0.32 * smooth(t / 0.45)
-  out.scale = 1 - smooth((t - 0.45) / 0.55)
-  out.drop = DROP_GLASS * smooth(t)
-  out.shown = t < 1
+export function omegaRoofPanelPose(index: number, open: number, is6x6 = false, out: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }): RoofPanelPose {
+  const t = clamp01(open), front = index < 2, lag = index % 2 === 1 ? 0.05 : 0
+  const a = clamp01((t - lag) / 0.45), b = clamp01((t - 0.5 - lag) / 0.45)
+  const slideA = ROOF_BAY_PITCH * smooth((a - 0.15) / 0.85), slideB = ROOF_BAY_PITCH * smooth((b - 0.15) / 0.85)
+  const z0 = ROOF_BAY_Z[front ? 0 : 1]
+  const dz = front ? slideA + slideB : slideB
+  const drop = front ? ROOF_DROP_FRONT * smooth(a / 0.2) : ROOF_DROP_REAR * smooth(b / 0.2)
+  out.dz = dz + 0
+  out.dy = omegaRoofCrown(z0 + dz, is6x6) - omegaRoofCrown(z0, is6x6) - drop + 0
+  out.tilt = Math.atan(crownSlope(z0, is6x6)) - Math.atan(crownSlope(z0 + dz, is6x6)) + 0
   return out
+}
+
+// ---- the drop glass ----
+// The side glass leans in toward the roof, and at the belt the door leaves it a slot between the
+// door card's sill and the skin. Dropped straight, its top passed through the door card. So each pane
+// first swings upright about its foot (over the first GLASS_SWING metres of its drop) and then goes
+// straight down: every part of it passes the belt in the slot. The tailgate's glass does the same,
+// swinging back to upright and stepping back off the tailgate's inner wall. Measured against the
+// meshes in Blender (9 December 2026): no door card or tailgate wall is crossed at any depth.
+/** How far the door and tailgate glass drops into the doors with the roof off, metres. */
+export const DROP_GLASS = 0.46
+/** The drop over which a pane swings upright. */
+export const GLASS_SWING = 0.08
+/** The side glass's lean (out per metre down) and the tailgate glass's (back per metre down). */
+export const SIDE_GLASS_LEAN = 0.244, BACK_GLASS_LEAN = 0.49
+/** How far the tailgate's glass steps back as it swings, metres. */
+export const BACK_GLASS_STEP = 0.05
+
+export interface GlassPose {
+  /** How far every pane has dropped, metres. */
+  drop: number
+  /** The side panes' swing to upright and the tailgate pane's, radians (unsigned). */
+  side: number
+  back: number
+  /** The tailgate pane's step back, metres. */
+  step: number
+}
+/** The drop glass for an opening amount (0 up, 1 down in the doors). */
+export function omegaGlassPose(open: number, out: GlassPose = { drop: 0, side: 0, back: 0, step: 0 }): GlassPose {
+  const drop = DROP_GLASS * smooth(clamp01(open))
+  const s = smooth(drop / GLASS_SWING)
+  out.drop = drop
+  out.side = Math.atan(SIDE_GLASS_LEAN) * s
+  out.back = Math.atan(BACK_GLASS_LEAN) * s
+  out.step = BACK_GLASS_STEP * s
+  return out
+}
+
+/**
+ * Split every mesh under `group` by triangle into `count` new groups, each triangle to the group
+ * `classify` gives its centroid (x, y, z in `group`'s frame). The new meshes share their source's
+ * material; each source geometry is disposed. Empty groups are returned empty.
+ */
+export function splitByTriangle(group: T.Object3D, count: number, classify: (x: number, y: number, z: number) => number): T.Group[] {
+  const out = Array.from({ length: count }, () => new T.Group())
+  const meshes: T.Mesh[] = []
+  group.traverse(o => { if (o instanceof T.Mesh) meshes.push(o) })
+  for (const mesh of meshes) {
+    const g = mesh.geometry, pos = g.attributes.position, index = g.index
+    const tris = index ? index.count / 3 : pos.count / 3
+    const buckets: number[][] = out.map(() => [])
+    for (let t = 0; t < tris; t++) {
+      const a = index ? index.getX(t * 3) : t * 3, b = index ? index.getX(t * 3 + 1) : t * 3 + 1, c = index ? index.getX(t * 3 + 2) : t * 3 + 2
+      const k = classify((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3, (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3, (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3)
+      buckets[Math.max(0, Math.min(count - 1, k))].push(a, b, c)
+    }
+    for (let k = 0; k < count; k++) {
+      if (buckets[k].length === 0) continue
+      const part = g.clone()
+      part.setIndex(buckets[k])
+      const m = new T.Mesh(part, mesh.material)
+      m.name = `${mesh.name}#${k}`
+      m.castShadow = mesh.castShadow; m.receiveShadow = mesh.receiveShadow
+      m.userData = { ...mesh.userData }
+      out[k].add(m)
+    }
+    g.dispose()
+  }
+  return out
+}
+
+/**
+ * Hang `part` from a pivot at `at` in its parent's frame: the returned group stands at `at`, and
+ * the part inside it is moved back by as much, so turning the pivot turns the part about `at`.
+ */
+export function pivotAt(part: T.Object3D, at: T.Vector3, name: string): T.Group {
+  const pivot = new T.Group()
+  pivot.name = name
+  pivot.position.copy(at)
+  part.position.sub(at)
+  pivot.add(part)
+  return pivot
 }
 
 /** The largest distance of any vertex from the X axis: a wheel's outer radius, tread included. */

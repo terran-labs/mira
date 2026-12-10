@@ -30,7 +30,7 @@ export interface AccessoryVehicle {
   readonly roofOpen?: number
   /** Omega smoothed crab-steer level, -1 to 1. */
   readonly crabLevel?: number
-  /** Cyber Tracks Space crab-walk toggle capability and active state. */
+  /** Cyber Tracks crab walk (Q or E held on the ground): capability and active state. */
   readonly hasCrabToggle?: boolean
   readonly crabWalk?: boolean
 }
@@ -43,6 +43,11 @@ export interface AccessoryState {
   value: string
   /** 0 to 1 while changing between states (wings unfolding), else -1. */
   moving: number
+  /**
+   * A tank or charge level 0..1 drawn as a ring round the row's node (Cyber's cold-gas tank
+   * refilling), or -1 for none. Optional: rows without a gauge never set it.
+   */
+  level?: number
   /** Why it cannot be switched right now, in a word or two, shown dimmed; empty when it can. The
    * accessory's `reasons` gives the full sentence for the tooltip. */
   unavailable: string
@@ -130,18 +135,21 @@ export const FLIP: Accessory = {
  * and WASD steers the thrust vector.
  */
 export const COLD_GAS: Accessory = {
-  id: 'thrusters', name: 'Thrusters', cap: 'E', code: 'KeyE',
-  title: 'Cold-gas thrusters: hold E to launch, Q to trim or boost, WASD steers in flight.',
+  id: 'thrusters', name: 'Thrusters', cap: 'Space', code: 'Space',
+  title: 'Cold-gas thrusters: hold Space to pop up, W + Space to boost. In the air Space lifts, W / S pitch, Q / E roll, A / D yaw. The ring is the tank, refilling when nothing fires.',
   read(vehicle, input, out) {
     const active = (vehicle.thrusterActive ?? 0) > 0 && !input.zorb
-    const fuel = Math.round(Math.max(0, Math.min(1, vehicle.thrusterFuel ?? 1)) * 100)
+    const tank = Math.max(0, Math.min(1, vehicle.thrusterFuel ?? 1))
+    const fuel = Math.round(tank * 100)
     out.on = active
-    out.value = active ? 'Firing' : `${fuel}%`
-    out.moving = active ? (vehicle.thrusterFuel ?? 1) : -1
+    out.value = active ? 'Firing' : fuel >= 100 ? 'Ready' : `${fuel}%`
+    out.moving = -1
+    // A coarse step keeps the ring's writes to a few a second while it refills.
+    out.level = Math.round(tank * 50) / 50
     out.unavailable = input.zorb ? 'In Zorb' : ''
     return out
   },
-  toggle() { /* Hold E or Q directly; row acts as a live status & key hint. */ },
+  toggle() { /* Hold Space; the row is a live gauge and key hint. */ },
   shown: vehicle => Boolean(vehicle.hasThrusters),
 }
 
@@ -176,19 +184,19 @@ export const OMEGA_CRAB: Accessory = {
   toggle() { /* Hold Q or E directly; row acts as a live status & key hint. */ },
 }
 
-/** Cyber Tracks 4-track diagonal crab walk toggle (Space). */
+/** Cyber Tracks 4-track diagonal crab walk: hold Q or E on the ground (Space is the thrusters). */
 export const CYBER_CRAB: Accessory = {
-  id: 'crab', name: 'Crab', cap: 'Space', code: 'Space',
-  title: '4-track crab walk: Space switches all four tracks to steer together diagonally while Q and E stay on thrusters.',
+  id: 'crab', name: 'Crab', cap: 'E', code: 'KeyE',
+  title: '4-track crab walk: hold Q or E on the ground and steer with A / D; all four tracks turn together and the truck drives diagonally.',
   read(vehicle, input, out) {
-    const on = Boolean(vehicle.crabWalk ?? (input.special && !input.zorb))
+    const on = Boolean(vehicle.crabWalk) && !input.zorb
     out.on = on
     out.value = on ? 'On' : 'Off'
     out.moving = -1
     out.unavailable = input.zorb ? 'In Zorb' : ''
     return out
   },
-  toggle: flipSpecial,
+  toggle() { /* Hold Q or E directly; the row is a live status and key hint. */ },
   shown: vehicle => Boolean(vehicle.hasCrabToggle),
 }
 
@@ -217,4 +225,4 @@ export function accessoriesOf(kind: string): readonly Accessory[] {
   return (ACCESSORIES as Record<string, readonly Accessory[]>)[kind] ?? DEFAULT_ACCESSORIES
 }
 
-export const newAccessoryState = (): AccessoryState => ({ on: false, value: '', moving: -1, unavailable: '' })
+export const newAccessoryState = (): AccessoryState => ({ on: false, value: '', moving: -1, level: -1, unavailable: '' })

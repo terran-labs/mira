@@ -35,8 +35,9 @@ import {
 } from 'three/webgpu'
 import {
   Break, Fn, If, Loop, acos, clamp, dot, exp, float, floor, fract, getViewPosition, globalId, int, inverseSqrt, ivec2, log, max, min, mix, texture,
-  textureStore, smoothstep, uniform, uniformArray, uvec2, uv, vec2, vec3, vec4,
+  textureStore, smoothstep, uniform, uniformArray, uvec2, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { curveFactor } from '../../world/curve'
 import { hazeNow } from '../../world/weather/fog'
 import { atmosphereValue } from '../../world/weather/params'
@@ -57,6 +58,22 @@ const JITTER = [0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875, 0.0625]
 
 const _quad = /*@__PURE__*/ new QuadMesh(new NodeMaterial())
 let _rendererState: unknown
+
+const froxelLampAddF16 = wgslFn(`
+fn froxelLampAddF16(
+  acrossIn: f32, underCeilIn: f32, alongIn: f32, reachIn: f32, invR2In: f32,
+  relIn: vec3<f32>, relSqIn: f32, toEyeIn: vec3<f32>, forwardIn: f32, lampColIn: vec3<f32>
+) -> vec3<f32> {
+  let across = f16(acrossIn);
+  let underCeil = f16(underCeilIn);
+  let t = 1.0h - f16(alongIn / max(reachIn, 1e-4));
+  let spread = min(f16(invR2In * ${(LAMP_ROOT * LAMP_ROOT * LAMP_SPREAD_KEEP).toFixed(6)}) + f16(${(1 - LAMP_SPREAD_KEEP).toFixed(6)}), 1.0h);
+  let cosine = f16(dot(relIn, toEyeIn) * inverseSqrt(max(relSqIn, 1e-6)));
+  let phase = max(1.0h + f16(forwardIn) * cosine, 0.05h);
+  let weight = across * across * t * t * spread * phase * underCeil;
+  return vec3<f32>(vec3<f16>(min(lampColIn, vec3<f32>(60000.0))) * weight);
+}
+`)
 
 export class FroxelFogNode extends Node {
   static get type(): string { return 'FroxelFogNode' }
@@ -170,13 +187,21 @@ export class FroxelFogNode extends Node {
         const distance = centre.mul(u.jitterMul).toVar()
         // Its place in the flat world the lamps, the fog map and the heights are in: off the drawn
         // sphere under the camera (curve.ts), as the march does (volumetricFog.ts).
+        // Hoist horizontal ray invariants once per froxel so both unbendAt(distance) and unbendAt(centre)
+        // share one dot + inverseSqrt.
         const origin = u.camPos
+        const dirHorizLen = float(0).toVar()
+        const dirHorizUnit = vec2(0, 0).toVar()
+        If(u.curve.x.greaterThan(0), () => {
+          const horizSq = dot(direction.xz, direction.xz).max(1e-10).toVar()
+          const invHoriz = inverseSqrt(horizSq).toVar()
+          dirHorizLen.assign(horizSq.mul(invHoriz))
+          dirHorizUnit.assign(direction.xz.mul(invHoriz))
+        })
         const unbendAt = (dist: N) => {
           const outPos = vec3(origin.add(direction.mul(dist))).toVar()
           If(u.curve.x.greaterThan(0), () => {
-            const horizSq = dot(direction.xz, direction.xz).max(1e-10).toVar()
-            const invHoriz = inverseSqrt(horizSq).toVar()
-            const across = horizSq.mul(invHoriz).mul(dist).toVar()
+            const across = dirHorizLen.mul(dist).toVar()
             const radialY = origin.y.add(u.curve.y).add(direction.y.mul(dist)).toVar()
             const lenSq = across.mul(across).add(radialY.mul(radialY)).max(1e-8).toVar()
             const invLen = inverseSqrt(lenSq).toVar()
@@ -190,7 +215,7 @@ export class FroxelFogNode extends Node {
             }).Else(() => {
               arc.assign(acos(radialY.mul(invLen).clamp(-1, 1)).mul(u.curve.y))
             })
-            outPos.assign((vec3 as N)(origin.x.add(direction.x.mul(invHoriz).mul(arc)), lenSq.mul(invLen).sub(u.curve.y), origin.z.add(direction.z.mul(invHoriz).mul(arc))))
+            outPos.assign((vec3 as N)(origin.x.add(dirHorizUnit.x.mul(arc)), lenSq.mul(invLen).sub(u.curve.y), origin.z.add(dirHorizUnit.y.mul(arc))))
           })
           return outPos
         }
@@ -227,13 +252,15 @@ export class FroxelFogNode extends Node {
         const light = vec3(0).toVar()
         If(u.lampCount.greaterThan(0.5).and(centre.lessThan(u.curve.z)).and(lampDensity.greaterThan(1e-7)), () => {
           const lampWorld = unbendAt(centre).toVar()
+          const toEye = direction.negate().toVar()
           Loop(FROXEL_LAMPS, ({ i }: { i: N }) => {
             If(float(i).greaterThanEqual(u.lampCount), () => { Break() })
             const place = this.lampPlaceU.element(i), aim = this.lampAimU.element(i), lampCol = this.lampLightU.element(i)
             const rel = lampWorld.sub(place.xyz).toVar()
             const along = dot(rel, aim.xyz).toVar()
             If(along.greaterThan(0).and(along.lessThan(place.w)), () => {
-              const offSq = max(dot(rel, rel).sub(along.mul(along)), 0).toVar()
+              const relSq = dot(rel, rel).toVar()
+              const offSq = max(relSq.sub(along.mul(along)), 0).toVar()
               const radius = along.mul(aim.w).add(LAMP_ROOT).toVar()
               const invR2 = float(1).div(radius.mul(radius)).toVar()
               const across = float(1).sub(min(offSq.mul(invR2), 1)).toVar()
@@ -241,13 +268,21 @@ export class FroxelFogNode extends Node {
                 // Clip submerged lamps cleanly at their water ceiling (lampCol.w = 1e6 for dry-air lamps, #508).
                 const underCeil = smoothstep(float(0), float(0.35), lampCol.w.sub(lampWorld.y)).toVar()
                 If(underCeil.greaterThan(0.001), () => {
-                  const t = float(1).sub(along.div(place.w)).toVar()
-                  const spread = min(invR2.mul(LAMP_ROOT * LAMP_ROOT * LAMP_SPREAD_KEEP).add(1 - LAMP_SPREAD_KEEP), 1)
-                  // Forward scattering: brightest looking back along the beam toward the lamp.
-                  const toEye = direction.negate()
-                  const cosine = dot(rel.mul(inverseSqrt(max(dot(rel, rel), 1e-6))), toEye)
-                  const phase = float(1).add(u.forward.mul(cosine)).max(0.05)
-                  light.addAssign(lampCol.xyz.mul(across.mul(across).mul(t).mul(t).mul(spread).mul(phase).mul(underCeil)))
+                  light.addAssign(Fn((_: unknown[], builder: N) => {
+                    if (useShaderF16(builder)) {
+                      enableF16(builder)
+                      return froxelLampAddF16({
+                        acrossIn: across, underCeilIn: underCeil, alongIn: along, reachIn: place.w, invR2In: invR2,
+                        relIn: rel, relSqIn: relSq, toEyeIn: toEye, forwardIn: u.forward, lampColIn: lampCol.xyz,
+                      })
+                    }
+                    const t = float(1).sub(along.div(place.w)).toVar()
+                    const spread = min(invR2.mul(LAMP_ROOT * LAMP_ROOT * LAMP_SPREAD_KEEP).add(1 - LAMP_SPREAD_KEEP), 1)
+                    // Forward scattering: brightest looking back along the beam toward the lamp.
+                    const cosine = dot(rel, toEye).mul(inverseSqrt(max(relSq, 1e-6)))
+                    const phase = float(1).add(u.forward.mul(cosine)).max(0.05)
+                    return lampCol.xyz.mul(across.mul(across).mul(t).mul(t).mul(spread).mul(phase).mul(underCeil))
+                  })())
                 })
               })
             })

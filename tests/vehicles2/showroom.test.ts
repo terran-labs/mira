@@ -17,6 +17,10 @@ const std=(name:string,color=0x336699)=>{const m=new T.MeshStandardMaterial({col
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const drawnFor=(node:any,object:T.Object3D):unknown[]=>{const out:unknown[]=[];node?.traverse((n:any)=>{if(n.updateType==='object'&&typeof n.update==='function')n.update({object});if('value' in n)out.push(n.value)});return out}
+/** True when the drawn colour graph carries `color` directly or in slot 0 of the merged palette. */
+const hasDrawnColor=(values:unknown[],color:T.Color)=>values.some(v=>
+ v===color||(v instanceof T.Matrix4&&Math.abs(v.elements[0]-color.r)<1e-6&&Math.abs(v.elements[1]-color.g)<1e-6&&Math.abs(v.elements[2]-color.b)<1e-6)
+)
 afterEach(()=>{params.set(vehicleShading.def.id,3);params.set(paintCanopy.def.id,paintCanopy.def.default)})
 
 describe('showroom vehicle shading',()=>{
@@ -76,7 +80,9 @@ describe('showroom vehicle shading',()=>{
   const built=body.material as unknown as T.MeshPhysicalNodeMaterial
   expect(built).not.toBe(paint)
   // The shader reads the source's Color object as the mesh draws, so setColors on the source repaints every tier.
-  expect(drawnFor(built.colorNode,body)).toContain(paint.color)
+  expect(hasDrawnColor(drawnFor(built.colorNode,body),paint.color)).toBe(true)
+  paint.color.set(0x00ff44)
+  expect(hasDrawnColor(drawnFor(built.colorNode,body),paint.color)).toBe(true)
   dispose()
  })
  it('keeps a reduced detail model plain until its first distance, so a late gear pose builds no close tier in play',()=>{
@@ -312,7 +318,7 @@ describe('showroom vehicle shading',()=>{
     expect(body.material).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
     clearcoat = body.material as unknown as T.MeshPhysicalNodeMaterial
     expect(clearcoat.envMap).toBe(sky)
-    expect(drawnFor(clearcoat.colorNode, body)).toContain(paint.color)
+    expect(hasDrawnColor(drawnFor(clearcoat.colorNode, body), paint.color)).toBe(true)
     expect(body.castShadow && body.receiveShadow).toBe(true)
     expect(vehicleShading.value).toBe(1)
     throw failure
@@ -373,19 +379,19 @@ describe('showroom vehicle shading',()=>{
   try {
    const one=single.material as unknown as T.MeshPhysicalNodeMaterial,merged=(body.children[0] as T.Mesh).material as unknown as T.MeshPhysicalNodeMaterial
    const of=<V,>(node:unknown,object:T.Object3D,type:new(...a:never[])=>V)=>drawnFor(node,object).filter((v):v is V=>v instanceof type)
-   // Single: (cell, 1 / cell, relief, 0) for the etch and (roughness, metalness, coat, coat roughness).
-   const etch=of(one.normalNode,single,T.Vector4).find(v=>v.x>0&&Math.abs(v.x*v.y-1)<1e-9)!
-   const look=of(one.clearcoatRoughnessNode,single,T.Vector4)[0]
-   expect(etch.x).toBeGreaterThan(0)
-   // Merged: slot 0 of the palette matrices holds the paint surface.
    const slot0=(m:T.Matrix4)=>m.elements.slice(0,4)
    const close=(a:number[],b:number[])=>a.every((x,i)=>Math.abs(x-b[i])<1e-6)
    const mergedNode=body.children[0] as T.Mesh
-   // The colour graph fills every palette matrix for the mesh being drawn, as a real draw does.
+   // Both single and merged opaque paint parts share the merged palette shader; slot 0 must match.
+   drawnFor(one.colorNode,single)
+   const oneEtch=of(one.normalNode,single,T.Matrix4).map(slot0).find(v=>v[0]>0&&Math.abs(v[0]*v[1]-1)<1e-6)!
+   const oneRough=of(one.roughnessNode,single,T.Matrix4)[0].elements[3]
+   const oneCoat=of(one.clearcoatRoughnessNode,single,T.Matrix4)[0].elements.slice(0,2)
+   expect(oneEtch[0]).toBeGreaterThan(0)
    drawnFor(merged.colorNode,mergedNode)
-   expect(of(merged.normalNode,mergedNode,T.Matrix4).some(m=>close(slot0(m).slice(0,3),[etch.x,etch.y,etch.z]))).toBe(true)
-   expect(of(merged.roughnessNode,mergedNode,T.Matrix4).some(m=>Math.abs(slot0(m)[3]-look.x)<1e-6)).toBe(true)
-   expect(of(merged.clearcoatRoughnessNode,mergedNode,T.Matrix4).some(m=>close([slot0(m)[0],slot0(m)[1]],[look.z,look.w]))).toBe(true)
+   expect(of(merged.normalNode,mergedNode,T.Matrix4).some(m=>close(slot0(m).slice(0,3),oneEtch.slice(0,3)))).toBe(true)
+   expect(of(merged.roughnessNode,mergedNode,T.Matrix4).some(m=>Math.abs(slot0(m)[3]-oneRough)<1e-6)).toBe(true)
+   expect(of(merged.clearcoatRoughnessNode,mergedNode,T.Matrix4).some(m=>close([slot0(m)[0],slot0(m)[1]],oneCoat))).toBe(true)
   } finally { offAlone();offBody() }
  })
  it('gives every vehicle the same canopy, glow and frame from a role tag alone',()=>{
@@ -523,10 +529,10 @@ describe('showroom vehicle shading',()=>{
   expect(b.body.material).toBe(a.body.material);expect(b.canopy.material).toBe(a.canopy.material)
   expect(showroomShare.reused).toBeGreaterThan(reused)
   const colour=(mesh:T.Mesh)=>drawnFor((mesh.material as T.MeshStandardNodeMaterial).colorNode,mesh)
-  expect(colour(a.body)).toContain(a.paint.color);expect(colour(b.body)).toContain(b.paint.color);expect(colour(b.body)).not.toContain(a.paint.color)
+  expect(hasDrawnColor(colour(a.body),a.paint.color)).toBe(true);expect(hasDrawnColor(colour(b.body),b.paint.color)).toBe(true);expect(hasDrawnColor(colour(b.body),a.paint.color)).toBe(false)
   expect(colour(a.canopy)).toContain(a.accent);expect(colour(b.canopy)).toContain(b.accent)
   // setColors writes the source in place: the next draw shows it.
-  b.paint.color.set(0x123456);expect((colour(b.body).find(v=>v===b.paint.color) as T.Color).getHex()).toBe(0x123456)
+  b.paint.color.set(0x123456);expect(hasDrawnColor(colour(b.body),b.paint.color)).toBe(true)
   a.dispose();b.dispose()
  })
  it('keeps the warmed canopy version when a detached model borrows it and enters the same scene',()=>{
@@ -581,7 +587,7 @@ describe('showroom vehicle shading',()=>{
   params.set(vehicleShading.def.id,2)
   const a=vehicle(0xff0000,0x00ff00),b=vehicle(0x0000ff,0xffff00),copy=b.root.clone(true),body=copy.children[0] as T.Mesh
   expect(body.material).toBe(a.body.material)
-  expect(drawnFor((body.material as T.MeshStandardNodeMaterial).colorNode,body)).toContain(b.paint.color)
+  expect(hasDrawnColor(drawnFor((body.material as T.MeshStandardNodeMaterial).colorNode,body),b.paint.color)).toBe(true)
   a.dispose();b.dispose()
  })
  it('glows in lava only on the vehicle that is in it, though the material is shared',()=>{

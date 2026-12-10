@@ -20,9 +20,9 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, normalView, normalWorld, normalWorldGeometry, positionGeometry,
-  positionLocal, positionPrevious, positionView, positionViewDirection, positionWorld, sin, smoothstep, time, uniform, vec2, vec3, vec4,
+  positionLocal, positionPrevious, positionView, positionViewDirection, positionWorld, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -209,6 +209,48 @@ export interface StoneLook {
  * band is faded by how much of it one pixel covers, so far stone is calm, not noisy.
  * Shared by the reef's rock, the seabed cobbles and the natural arches.
  */
+const stoneBodyRoughF16 = wgslFn(`
+fn stoneBodyRoughF16(
+  hasBed: f32, toneIn: f32, castIn: f32, partIn: f32, bedSeenIn: f32, edgeIn: f32, lamIn: f32,
+  lumpIn: f32, gritIn: f32, sandIn: f32, pitIn: f32, upIn: f32, patinaIn: f32, siltIn: f32
+) -> vec4<f32> {
+  let bedSeen = f16(bedSeenIn);
+  let lump = f16(lumpIn);
+  let grit = f16(gritIn);
+  let sand = f16(sandIn);
+  let pit = f16(pitIn);
+  let pat = f16(patinaIn);
+  let slt = f16(siltIn);
+  let upAO = smoothstep(-1.0h, 0.1h, f16(upIn)) * 0.24h + 0.76h;
+  var shade = 1.0h + lump * 0.12h + grit * 0.08h + sand * 0.05h;
+  var hue = mix(vec3<f16>(1.0h), vec3<f16>(1.1h, 0.98h, 0.8h), pat * 0.5h);
+  let part = f16(partIn);
+  if (hasBed > 0.5) {
+    let castSeen = f16(castIn) * bedSeen;
+    let bedFootAO = mix(1.0h, smoothstep(0.0h, 0.3h, f16(edgeIn)) * 0.24h + 0.76h, bedSeen);
+    shade = (shade + (f16(toneIn) - 0.5h) * 0.42h * bedSeen + f16(lamIn) * 0.04h) * (1.0h - part * 0.6h) * bedFootAO;
+    hue = hue * vec3<f16>(1.0h + castSeen * 0.07h, 1.0h, 1.0h - castSeen * 0.09h);
+  }
+  shade = shade * (1.0h - pit * 0.17h) * upAO;
+  let rough = clamp(0.9h - pat * 0.2h + slt * 0.1h + grit * 0.05h + part * 0.08h, 0.5h, 1.0h);
+  return vec4<f32>(vec3<f32>(hue * shade), f32(rough));
+}
+`)
+
+const stonePaintSiltF16 = wgslFn(`
+fn stonePaintSiltF16(baseIn: vec3<f32>, bodyIn: vec3<f32>, siltIn: f32, gritIn: f32) -> vec3<f32> {
+  let bCol = vec3<f16>(baseIn);
+  var out = bCol * vec3<f16>(bodyIn);
+  let s = f16(siltIn);
+  if (s > 0.001h) {
+    let lum = dot(bCol, vec3<f16>(0.3h, 0.55h, 0.15h));
+    let pale = vec3<f16>(1.5h, 1.46h, 1.3h);
+    out = mix(out, mix(bCol, vec3<f16>(lum), 0.6h) * pale * (f16(gritIn) * 0.1h + 1.0h), s);
+  }
+  return vec3<f32>(out);
+}
+`)
+
 export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const scale = opt.scale ?? 1, relief = opt.relief ?? 1, bedding = opt.bedding ?? 1, siltShare = opt.silt ?? 1
   const q: N = at.mul(scale).toVar()
@@ -329,28 +371,43 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     ? smoothstep(0.5, 0.95, up.add(lump.mul(0.22)).add(grit.mul(0.08))).mul(float(1).sub(pit.mul(0.5))).mul(float(0.5).mul(siltShare)).toVar()
     : float(0)
 
-  const castSeen: N = hasBedding ? cast.mul(bedSeen).toVar() : float(0)
-  const bedFootAO: N = hasBedding ? mix(float(1), smoothstep(0, 0.3, edge).mul(0.24).add(0.76), bedSeen) : float(1)
-  const upAO: N = smoothstep(-1.0, 0.1, up).mul(0.24).add(0.76)
-  const shade: N = float(1)
-    .add(hasBedding ? tone.sub(0.5).mul(0.42).mul(bedSeen) : float(0))
-    .add(hasBedding ? laminae.mul(0.04) : float(0))
-    .add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
-    // Partings and pits hold no light; nor does the foot of a bed, or an overhang.
-    .mul(hasBedding ? float(1).sub(parting.mul(0.6)) : float(1)).mul(float(1).sub(pit.mul(0.17)))
-    .mul(bedFootAO)
-    .mul(upAO)
-  // Each bed has its own cast, warm to cool; patina warms and darkens what it stains.
-  const hue: N = hasBedding
-    ? mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
-      .mul(vec3(float(1).add(castSeen.mul(0.07)), 1, float(1).sub(castSeen.mul(0.09))))
-    : mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
-  const body: N = hue.mul(shade).toVar()
+  const bodyRough: N = (Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return stoneBodyRoughF16({
+        hasBed: float(hasBedding ? 1 : 0), toneIn: tone, castIn: cast, partIn: parting, bedSeenIn: bedSeen, edgeIn: edge, lamIn: laminae,
+        lumpIn: lump, gritIn: grit, sandIn: sand, pitIn: pit, upIn: up, patinaIn: patina, siltIn: silt,
+      })
+    }
+    const castSeen: N = hasBedding ? cast.mul(bedSeen).toVar() : float(0)
+    const bedFootAO: N = hasBedding ? mix(float(1), smoothstep(0, 0.3, edge).mul(0.24).add(0.76), bedSeen) : float(1)
+    const upAO: N = smoothstep(-1.0, 0.1, up).mul(0.24).add(0.76)
+    const shade: N = float(1)
+      .add(hasBedding ? tone.sub(0.5).mul(0.42).mul(bedSeen) : float(0))
+      .add(hasBedding ? laminae.mul(0.04) : float(0))
+      .add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
+      // Partings and pits hold no light; nor does the foot of a bed, or an overhang.
+      .mul(hasBedding ? float(1).sub(parting.mul(0.6)) : float(1)).mul(float(1).sub(pit.mul(0.17)))
+      .mul(bedFootAO)
+      .mul(upAO)
+    // Each bed has its own cast, warm to cool; patina warms and darkens what it stains.
+    const hue: N = hasBedding
+      ? mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
+        .mul(vec3(float(1).add(castSeen.mul(0.07)), 1, float(1).sub(castSeen.mul(0.09))))
+      : mix(vec3(1), vec3(1.1, 0.98, 0.8), patina.mul(0.5))
+    const rVal: N = float(0.9).sub(patina.mul(0.2)).add(silt.mul(0.1)).add(grit.mul(0.05)).add(parting.mul(0.08)).clamp(0.5, 1)
+    return vec4(hue.mul(shade), rVal)
+  })() as N).toVar()
+  const body: N = bodyRough.xyz
   const pale = vec3(1.5, 1.46, 1.3)
   const paleGain = vec3(1.5 * 0.9, 1.46 * 0.9, 1.3 * 0.9)
   const paint = (base: N): N => {
     if (!hasSilt) return base.mul(body)
-    return Fn(() => {
+    return Fn((_: unknown[], builder: N) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return stonePaintSiltF16({ baseIn: base, bodyIn: body, siltIn: silt, gritIn: grit })
+      }
       const bCol = base.toVar()
       const out = bCol.mul(body).toVar()
       const s = silt.toVar()
@@ -364,7 +421,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     })()
   }
   const gain: N = hasSilt ? mix(body, paleGain, silt) : body
-  const roughness: N = float(0.9).sub(patina.mul(0.2)).add(silt.mul(0.1)).add(grit.mul(0.05)).add(parting.mul(0.08)).clamp(0.5, 1)
+  const roughness: N = bodyRough.w
 
   // Metres of relief: proud beds, lumps and grain, pressed-in pits, and silt filling the
   // finest grain.

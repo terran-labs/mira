@@ -71,6 +71,7 @@ export class WaterEffects implements System {
   private size=-1
   /** Each vehicle's shown wake, 0 to 1 (wakePresence, eased). */
   private readonly wake=new WeakMap<Vehicle,number>()
+  private readonly entryCrossings=new Map<Vehicle,number>()
   private ids=new WeakMap<Vehicle,string>()
   private serial=0
   private point=new Vector3()
@@ -144,6 +145,7 @@ export class WaterEffects implements System {
     if(cachedSurf.size>0)cachedSurf.clear()
     const camPos=game.camera.position,halfSize=size*0.5,invSize=size>0?1/size:0
     let vehicles:readonly Vehicle[]|null=null
+    this.entryCrossings.clear()
     if(sprayOrRipples){
       vehicles=this.collectVehicles(activeVehicles)
       const player=this.player
@@ -175,6 +177,7 @@ export class WaterEffects implements System {
         const lowest=this.vehicleFx.lowestPoint(v,p,wheelCount)
         velocity=v.body.linvel();if(isPlayer)playerVel=velocity
         const crossing=this.vehicleFx.entryCrossing(v,lowest,surface,velocity)
+        if(crossing&&kind==='water')this.entryCrossings.set(v,Math.max(1,Math.max(0,-velocity.y)+Math.hypot(velocity.x,velocity.z)*.5))
         if(kind==='lava'){
           const minSubmerge=air==='cushion'?0:-0.35
           if(surface-p.y>minSubmerge){
@@ -330,7 +333,7 @@ export class WaterEffects implements System {
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
     this.motes.updatePlankton(game, camWaterSurface > camPos.y)
-    this.trailBubbles(dt,splitView,camWaterSurface,playerWaterSurface,playerPos,playerVel)
+    this.trailBubbles(dt,splitView,camWaterSurface,vehicles ?? activeVehicles,playerPos,playerVel)
     this.thrusterBubbles(dt,splitView,camWaterSurface)
     if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
     else this.sinkInLava(dt,activeVehicles)
@@ -543,21 +546,37 @@ export class WaterEffects implements System {
     }
     this.flushLavaContacts(hitCount)
   }
-  /** A moving submerged player vehicle trails bubbles. */
-  private trailBubbles(dt:number,split=false,camSurface?:number,knownPlayerSurface?:number,knownPos?:{x:number;y:number;z:number}|null,knownVel?:{x:number;y:number;z:number}|null){
+  private readonly emitVehicleBubbles=(x:number,y:number,z:number,count:number,spread:number,radiusScale:number)=>{
+    this.bubbles.vehicleBurst(x,y,z,count,spread,radiusScale)
+  }
+  /** Every nearby submerged vehicle trails lively bubbles from its wheels and hull (#522). */
+  private trailBubbles(dt:number,split=false,camSurface?:number,knownVehicles?:Iterable<Vehicle>,knownPlayerPos?:{x:number;y:number;z:number}|null,knownPlayerVel?:{x:number;y:number;z:number}|null){
     if(!waterUnderwater.value)return
     const eye=this.game.camera.position,surface=camSurface!==undefined?camSurface:this.waterAt(eye.x,eye.z)
     if(!split&&!(eye.y<surface))return
-    const {terrain}=this,body=this.player.body
-    if(!knownPos&&!this.game.world.getRigidBody(body.handle))return
-    const p=knownPos??body.translation()
-    const pSurf=knownPlayerSurface!==undefined?knownPlayerSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
-    if(!(pSurf>p.y+.4))return
-    const v=knownVel??body.linvel()
-    const speed=Math.sqrt(v.x*v.x+v.y*v.y+v.z*v.z)
-    // A vehicle's trail is air: clear bubbles with a rim and a highlight, at any depth and hour
-    // (issue 390: deep or by night two thirds of them had been swapped for glowing neon orbs).
-    this.bubbles.trail(p.x-v.x*.08,p.y,p.z-v.z*.08,speed,dt)
+    const {game,terrain}=this,size=terrain.wrapSize??terrain.size,halfSize=size*0.5,invSize=size>0?1/size:0
+    const seen=this.collectVehicles(knownVehicles??(net?net.audibleVehicles():this.bots.vehicles))
+    for(let i=0;i<seen.length;i++){
+      const v=seen[i]
+      if(v.detached||!game.world.getRigidBody(v.body.handle))continue
+      const isPlayer=v===this.player
+      const rawP=isPlayer&&knownPlayerPos?knownPlayerPos:v.body.translation()
+      const rawDx=rawP.x-eye.x,rawDz=rawP.z-eye.z
+      const ox=rawDx<=halfSize&&rawDx>=-halfSize||!(invSize>0)?0:-Math.round(rawDx*invSize)*size
+      const oz=rawDz<=halfSize&&rawDz>=-halfSize||!(invSize>0)?0:-Math.round(rawDz*invSize)*size
+      const x=rawP.x+ox,z=rawP.z+oz
+      const dx=x-eye.x,dy=rawP.y-eye.y,dz=z-eye.z
+      if(dx*dx+dy*dy+dz*dz>784)continue
+      if(terrain.liquidKindAt?.(x,z)!=='water')continue
+      const vSurf=terrain.liquidHeightAt?.(x,z)??-Infinity
+      if(!Number.isFinite(vSurf))continue
+      const wheelCount=this.vehicleFx.place(v,rawP,ox,oz)
+      const lowest=this.vehicleFx.lowestPoint(v,rawP,wheelCount)
+      if(vSurf<lowest)continue
+      const vel=isPlayer&&knownPlayerVel?knownPlayerVel:v.body.linvel()
+      this.point.set(x,rawP.y,z)
+      this.vehicleFx.vehicleBubbles(v,dt,wheelCount,vSurf,this.point,vel,this.entryCrossings.get(v)??0,this.emitVehicleBubbles)
+    }
   }
   private thrusterDt=0
   private readonly emitThrusterOutlet=(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number)=>{

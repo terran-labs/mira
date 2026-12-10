@@ -2,7 +2,7 @@
  * The gecko driver (issue 451): a small golden-orange alien gecko in a cream and gold spacesuit,
  * seated with its hands on a steering wheel. From the owner's reference art: a rounded snout
  * and brow ridges, large cobalt eyes with dark pupils and white catchlights, a smile, a glowing
- * hexagonal amber chest core, a ring of cyan light round the base of the neck, and a cream
+ * hexagonal amber chest core, a band of cyan light round the top of its collar, and a cream
  * cape pinned at the shoulders.
  *
  * Built from plain shapes at run time: no model, no texture, no shader of its own. Every
@@ -107,9 +107,10 @@ export class GeckoDriver {
     // The chest core: a glowing amber hexagon in a gold bezel.
     body.add(seam, new T.CylinderGeometry(0.058, 0.058, 0.014, 6), [0, 0.355, -0.158], [Math.PI / 2 - 0.12, 0, 0])
     body.add(core, new T.CylinderGeometry(0.044, 0.044, 0.018, 6), [0, 0.355, -0.162], [Math.PI / 2 - 0.12, 0, 0])
-    // The collar: a cream ring the neck rises through, and the halo of cyan light floating over it.
+    // The collar: a cream ring the neck rises through, its upper band lit cyan, so the glow comes from the
+    // collar itself (the owner, 9 December 2026: it was a ring hovering over the suit).
     body.add(suit, new T.CylinderGeometry(0.105, 0.125, 0.06, 20, 1, true), [0, GECKO.collar - 0.02, 0.01])
-    body.add(halo, new T.TorusGeometry(0.118, 0.009, 5, 20), [0, GECKO.collar + 0.03, 0.01], [Math.PI / 2, 0, 0])
+    body.add(halo, new T.CylinderGeometry(0.1065, 0.1105, 0.018, 20, 1, true), [0, GECKO.collar - 0.001, 0.01])
     // Upper arms, from the shoulders down and forward toward the wheel.
     for (const side of [-1, 1]) body.add(suit, new T.CylinderGeometry(0.05, 0.045, 0.24, 10), [side * 0.215, 0.31, -0.07], [0.75, 0, side * 0.12])
     body.build(this.object, 'gecko')
@@ -130,8 +131,10 @@ export class GeckoDriver {
       // Nostrils.
       head.add(dark, new T.SphereGeometry(0.006, 6, 4), [side * 0.02, GECKO.head - 0.005, -0.182])
     }
-    // The smile: an arc across the front of the snout, turned up at its ends.
-    head.add(dark, new T.TorusGeometry(0.085, 0.0045, 5, 14, Math.PI * 0.72), [0, GECKO.head + 0.012, -0.1], [Math.PI / 2 + 0.34, 0, Math.PI + (Math.PI - Math.PI * 0.72) / 2])
+    // The smile: an arc round the front of the snout below the nostrils, laid on the snout's own surface (its
+    // section there, 0.015 under the snout's middle) and turned up a little at its ends. It stood above the
+    // nostrils and 1.5 cm proud of the snout, a mouth floating over the nose (the owner, 9 December 2026).
+    head.add(dark, new T.TorusGeometry(0.09, 0.0045, 5, 14, Math.PI * 0.66), [0, GECKO.head - 0.04, -0.095], [Math.PI / 2 + 0.2, 0, Math.PI + (Math.PI - Math.PI * 0.66) / 2], [1.12, 0.985, 1])
     this.head.name = 'gecko-head'
     head.build(this.head, 'gecko-head')
     this.object.add(this.head)

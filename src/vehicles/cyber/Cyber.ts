@@ -19,11 +19,14 @@ import { MiraBuggy, axlePair, type ChassisSpec, type SkinFactory, type WheelSpec
 import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
 import {
   CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT,
-  cyberPower, cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBurn, cyberThrusterRecharge, cyberThrusterSteer, cyberTireScale, cyberTopSpeed,
+  cyberLandingRebound, cyberPower, cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBoost, cyberThrusterBurn, cyberThrusterRecharge,
+  cyberThrusterSteer, cyberTireScale, cyberTopSpeed,
   type CyberConfigId,
 } from './params'
-import { CYBER_SHAPE, LEVIATHAN_SHAPE, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape } from './shape'
+import { BAJA_WHEEL_OUTSET, CYBER_SHAPE, LEVIATHAN_SHAPE, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape } from './shape'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG } from '../trackPod'
+import { RAPIER } from '../../core/physics'
+import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
 import type { CyberSkin } from './CyberSkin'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 
@@ -126,26 +129,38 @@ function buildChassis(
 const CYBER_MASS = 62
 const LEVIATHAN_MASS = 105
 
-// Lowering the wheel mount ray origin from +0.10 to -0.06/-0.10 gives true lifted off-road
-// wheel-well clearance while keeping spring rates taut; Baja gets race-tuned trophy-truck
-// damping and extra clearance, Tracks gets dual-ray pod bridging + zero-clip outset + wall
-// climbing, and Leviathan centers CoM over its 6-wheel axle centroid (+0.72) so all 6 wheels
-// share weight evenly instead of skipping.
+// Every stance stands on its drawing (issue 450, 9 December 2026): the body origin rests at the
+// height the GLB's own ground sits below it (CYBER_DRAWING_GROUND on the 4x4, the Baja's lifted
+// drawing hub, LEVIATHAN_DRAWING_GROUND on the 6x6), so the tyres fill the arches as drawn. The
+// truck once rode 13 to 30 cm above its drawing, tall, top heavy and with daylight under every
+// fender. The mount ray's height (wheelMountY) sets the stance; the springs are unchanged.
 export const CYBER_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS, 0.34, 0.54, -0.08, 1.12, 0.24,
   { x: 2.26, y: 0.8, z: 5.64 }, 1, 1, 1.0, 1.0, CYBER_REST_HEIGHT,
-  { wheelMountY: -0.06, liftOffset: 0, speedRideHeight: 0.32, comY: -0.18, rollRelief: 0.72, shockScale: 1.1, reboundScale: 1.1 },
+  { wheelMountY: 0.10, liftOffset: 0, speedRideHeight: 0.32, comY: -0.20, rollRelief: 0.74, shockScale: 1.15, reboundScale: 1.25 },
 )
 
+/**
+ * The Baja's rest height before its bigger tyres' extra radius (MiraBuggy.restHeight adds it): its
+ * drawing's hub stands 0.31 m over the standard ground with 0.527 m tyres, 0.862 m in all.
+ */
+const CYBER_BAJA_REST_HEIGHT = CYBER_REST_HEIGHT + 0.14
+
+/**
+ * Baja: wider, meatier knobbies (CYBER_BAJA_TYRE_HALF_WIDTH) on long-travel race suspension. The
+ * hubs sit inboard by the tyre's extra width so the outer track is unchanged. The bump stop and
+ * rebound damper are set so a hard landing is soaked up rather than handed back (see
+ * Cyber.limitLandingRebound for the hard cap).
+ */
 export const CYBER_KNOBBY_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS, 0.34, 0.54, -0.06, 1.14, 0.24,
-  { x: 2.38, y: 0.85, z: 5.95 }, 1.17, 1.18, 1.06, 0.92, CYBER_REST_HEIGHT,
-  { wheelMountY: -0.10, wheelOutset: 0.14, liftOffset: 0.22, speedRideHeight: 0.44, comY: -0.20, rollRelief: 0.74, springScale: 0.88, shockScale: 1.45, reboundScale: 1.35, bumpScale: 1.6 },
+  { x: 2.38, y: 0.85, z: 5.95 }, 1.17, 1.18, 1.06, 0.92, CYBER_BAJA_REST_HEIGHT,
+  { wheelMountY: -0.054, wheelOutset: BAJA_WHEEL_OUTSET, liftOffset: 0, speedRideHeight: 0.40, comY: -0.22, rollRelief: 0.76, springScale: 0.88, shockScale: 1.45, reboundScale: 1.7, bumpScale: 1.1 },
 )
 
 export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
   CYBER_SHAPE, CYBER_MASS + 4, 0.34, 0.54, 0.0, 1.14, 0.24,
-  { x: 2.30, y: 0.85, z: 5.70 }, 1.0, 1.35, 1.1, 0.78, CYBER_REST_HEIGHT,
+  { x: 2.30, y: 0.85, z: 5.70 }, 1.0, 1.35, 1.1, 0.78, CYBER_REST_HEIGHT + 0.125,
   {
     wheelMountY: -0.09,
     wheelOutset: 0.05,
@@ -165,8 +180,19 @@ export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
 export const LEVIATHAN_CHASSIS: ChassisSpec = buildChassis(
   LEVIATHAN_SHAPE, LEVIATHAN_MASS, 0.42, 0.68, 0.72, 1.28, 0.30,
   { x: 2.68, y: 0.95, z: 7.20 }, 1, 1.25, 1.12, 0.86, LEVIATHAN_REST_HEIGHT,
-  { wheelMountY: -0.07, wheelOutset: 0.04, liftOffset: 0.04, speedRideHeight: 0.28, comY: -0.24, rollRelief: 0.76, springScale: 0.95, shockScale: 1.25, reboundScale: 1.20 },
+  { wheelMountY: 0.057, wheelOutset: 0.04, liftOffset: 0, speedRideHeight: 0.28, comY: -0.24, rollRelief: 0.76, springScale: 0.95, shockScale: 1.25, reboundScale: 1.35 },
 )
+
+/**
+ * The cold-gas thruster layout, in the body frame (+X right, +Y up, -Z forward), for the shared
+ * chassis engine (src/vehicles/chassis/) to take over: four rear diffuser bells push forward,
+ * four belly nozzles push up along the body's own up axis. Synced to cyber-*.glb's bells and
+ * lift nozzles (cyber_build.py ANCHOR lines) and to CyberSkin's plume fittings.
+ */
+export const CYBER_THRUSTER_SPEC = {
+  rear: [-0.60, -0.20, 0.20, 0.60].map(x => ({ x, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, dir: [0, 0, -1] as const })),
+  lift: [[-0.60, -0.997], [0.60, -0.997], [-0.60, 0.889], [0.60, 0.889]].map(([x, z]) => ({ x, y: 0.40 - CYBER_SHAPE.ground, z, dir: [0, 1, 0] as const })),
+} as const
 
 export interface CyberConfigBuild {
   readonly config: CyberConfigId
@@ -191,32 +217,67 @@ export function cyberBuildFor(rawConfig: number): CyberConfigBuild {
   }
 }
 
+/** What the cold-gas thrusters are doing: rear boost, belly lift, attitude puffs only, or nothing. */
+export type CyberThrusterMode = 'off' | 'boost' | 'lift' | 'attitude'
+
+/** Seconds after the last wheel left the ground that the truck still counts as near the ground. */
+const NEAR_GROUND_S = 0.3
+/** Downward speed (m/s) that counts as a hard landing for the rebound limiter. */
+const HARD_LANDING = 7
+/** How long after a hard landing the rebound limiter stays armed (seconds). */
+const LANDING_WINDOW = 0.8
+/** Floor of the rebound cap, so a hard landing still bounces a little (m/s). */
+const MIN_REBOUND = 1.5
+/** Attitude: target body rates (rad/s) at full input and authority 1. */
+const PITCH_RATE = 2.4, ROLL_RATE = 4.6, YAW_RATE = 2.2, YAW_BANK = 1.1
+/** Attitude: rate gain (1/s) and the most angular acceleration the puffs give (rad/s^2). */
+const RATE_GAIN = 7, MAX_ALPHA = 16
+/** Share of a full burn the attitude puffs use. */
+const ATTITUDE_BURN = 0.25
+
+/**
+ * Controls (issue 450, 9 December 2026), every Cyber but the Leviathan:
+ *   on or near the ground   Space + W: the rear bells push forward (boost)
+ *                           Space alone: the belly nozzles pop the truck straight up its own up axis
+ *   in the air              Space: lift along the truck's current up
+ *                           W / S: pitch nose down / nose up;  Q / E: barrel roll;  A / D: yaw with a bank
+ * Space is held, not toggled, for the thrusters (see fixedUpdate). One tank feeds all of it and
+ * refills when nothing fires.
+ */
 export class Cyber extends MiraBuggy {
   static override readonly WHEELS: readonly WheelSpec[] = CYBER_WHEELS
   static override readonly CHASSIS: ChassisSpec = CYBER_CHASSIS
 
-  /** Standard, Baja Knobby and Tracks carry cold-gas thrusters; Leviathan 6x6 does not. */
+  /** Standard, Baja and Tracks carry cold-gas thrusters; Leviathan 6x6 does not. */
   readonly hasThrusters: boolean
-  /** Cold-gas tank level, 0..1. Recharges automatically when not firing. */
+  /** Cold-gas tank level, 0..1. Recharges when nothing fires. */
   thrusterFuel = 1
   /** Current cold-gas output 0..1, for plumes, audio and HUD. */
   thrusterActive = 0
-  /** Current thruster firing mode ('launch' on E, 'trim' on Q, 'off' idle). */
-  thrusterMode: 'off' | 'launch' | 'trim' = 'off'
+  /** What the thrusters are doing this step. */
+  thrusterMode: CyberThrusterMode = 'off'
+  /** Seconds since a wheel last touched (0 while grounded). */
+  private airTime = 0
+  /** Fastest downward speed of the hard landing being absorbed, and how long ago it ended. */
+  private impactSpeed = 0
+  private sinceImpact = Infinity
+  private spaceWasHeld = false
   private readonly thrustForce = new THREE.Vector3()
   private readonly thrustWorld = new THREE.Vector3()
 
   protected override get ownsQE(): boolean { return this.hasThrusters }
-  /** True on Cyber Tracks: Space toggles 4-track diagonal crab walk while Q/E remain Cold-Gas Thrusters. */
+  /** True on Cyber Tracks: Q or E held on the ground turns all four tracks together (crab walk). */
   get hasCrabToggle(): boolean { return this.config === CYBER_CONFIG.tracks }
   /** Active 4-track diagonal crab walk state on Cyber Tracks. */
   get crabWalk(): boolean { return this.crabWalkActive }
   protected override get crabWalkActive(): boolean {
-    return this.config === CYBER_CONFIG.tracks && this.input.special && !this.zorbed
+    return this.config === CYBER_CONFIG.tracks && Math.abs(this.input.w) > 0.15 && !this.zorbed && this.airTime < NEAR_GROUND_S
   }
   protected override get freeRoll(): boolean {
-    return this.hasThrusters && !this.zorbed && this.input.w < -0.15 && this.thrusterFuel > 0
+    return this.thrusterMode === 'boost'
   }
+  /** Space is the thruster trigger on every Cyber that has them. */
+  get thrustersOnSpace(): boolean { return this.hasThrusters }
 
   /** Sealed stainless cabin water cutout (issue 424), stretched when Leviathan 6x6 is active. */
   cockpitCutout(): CockpitVolume {
@@ -244,123 +305,118 @@ export class Cyber extends MiraBuggy {
     const build = cyberBuildFor(config)
     super(game, terrain, position, heading, 'cyber', skinFactory, { wheels: build.wheels, chassis: build.chassis })
     this.config = build.config
-    // The ride camera sits at the driver's eye: in the left front seat, ahead of the pillar between the doors,
-    // looking over the dash and the yoke. The buggy's default is the middle of the body at ride height, which
-    // in this cabin is between the front seat backs, with the pillars' trim either side like a tunnel (seen in
-    // a browser, 8 December 2026). Heights are over the ground, less the body's own; the Leviathan's cabin is
-    // the same one made wider, taller and a little further forward (blender/cyber_build.py, `wide`, `tall`, `ys`).
-    // Not a whole cockpit: from the seat the glass is left out (CyberSkin tags its panes) and everything else stays.
+    // The ride camera sits at the driver's eye in the left front seat. Raised 12 cm on 9 December
+    // 2026 so the driver sees over the dash and the frunk's crease, not into the dash top (the
+    // owner: the eye sat too low). Heights are over the drawing's ground, less the body's own
+    // (blender/cyber_build.py ANCHOR driver_eye); the Leviathan's cabin is the same one made wider,
+    // taller and a little further forward. From the seat the glass and the driver's own seat back
+    // and headrest are left out (CyberSkin tags them hideInRide); everything else stays.
     this.object.userData.cockpit = false
     const six = build.config === CYBER_CONFIG.leviathan
-    this.ridePosition.position.set(six ? -0.517 : -0.42, (six ? 1.466 : 1.28) - build.shape.ground, six ? 0.017 : -0.36)
+    this.ridePosition.position.set(six ? -0.517 : -0.42, (six ? CYBER_EYE_Y * 1.145 : CYBER_EYE_Y) - build.shape.ground, six ? 0.017 : -0.36)
     this.hasThrusters = build.hasThrusters
   }
 
+  override fixedUpdate(dt: number): void {
+    // Space is a toggle in Input (wings, flight mode). For the thrusters it is held: the press
+    // turns `special` on as ever, and letting go of the key turns it off. A tap on a pad or the
+    // touch button still toggles; the touch THRUST button clears it on release (TouchControls).
+    if (this.isLocal && this.hasThrusters) {
+      const controls = this.game.input as { held?: (code: string) => boolean; state: { special: boolean } } | undefined
+      const held = controls?.held?.('Space') ?? false
+      if (this.spaceWasHeld && !held && controls) controls.state.special = false
+      this.spaceWasHeld = held
+    }
+    super.fixedUpdate(dt)
+  }
+
   protected override applyExtraForces(dt: number, kinematic: boolean): void {
+    if (!kinematic) this.limitLandingRebound(dt)
+    this.airTime = this.wheelsGrounded > 0 || this.nearSurface() ? 0 : this.airTime + dt
     if (!this.hasThrusters || this.zorbed) {
-      this.thrusterActive = 0
-      this.thrusterMode = 'off'
-      this.object.userData.thrusterLoad = 0
+      this.setThrust('off', 0)
       return
     }
-    const wCmd = this.input.w
-    const launch = wCmd > 0.15
-    const trim = wCmd < -0.15
+    const space = this.input.special
+    const forward = this.input.y > 0.15
+    const near = this.airTime < NEAR_GROUND_S
+    const steerX = THREE.MathUtils.clamp(this.input.x, -1, 1)
+    const steerY = THREE.MathUtils.clamp(this.input.y, -1, 1)
+    const roll = THREE.MathUtils.clamp(this.input.w, -1, 1)
+    const attitude = !near && (Math.abs(steerX) > 0.1 || Math.abs(steerY) > 0.1 || Math.abs(roll) > 0.1)
+    const main: CyberThrusterMode = space ? (near && forward ? 'boost' : 'lift') : attitude ? 'attitude' : 'off'
     if (kinematic) {
-      this.thrusterMode = launch ? 'launch' : trim ? 'trim' : 'off'
-      this.thrusterActive = launch ? 1 : trim ? 0.6 : 0
-      this.object.userData.thrusterLoad = this.thrusterActive
+      // A remote copy draws what its owner's input says; its motion comes from the snapshots.
+      this.setThrust(main, main === 'off' ? 0 : main === 'attitude' ? 0.35 : 1)
+      return
+    }
+    if (main === 'off' || this.thrusterFuel <= 0) {
+      // Spent while Space stays held: shut off cleanly instead of pulse-recharging in the air.
+      if (main === 'off') {
+        const recharge = Math.max(0.2, cyberThrusterRecharge.value)
+        this.thrusterFuel = Math.min(1, this.thrusterFuel + dt * (this.wheelsGrounded > 0 ? 1 : 0.45) / recharge)
+      }
+      this.setThrust('off', 0)
       return
     }
     const burn = Math.max(0.2, cyberThrusterBurn.value)
+    const need = (dt / burn) * (main === 'attitude' ? ATTITUDE_BURN : 1 + (attitude ? ATTITUDE_BURN : 0))
+    const frac = Math.min(1, this.thrusterFuel / need)
+    this.thrusterFuel = Math.max(0, this.thrusterFuel - need)
     const ub = this.ub
     const mass = ub.mass
-    const g = -ub.world.gravity.y
-    const steerAuth = Math.max(0, cyberThrusterSteer.value)
-    const steerX = THREE.MathUtils.clamp(this.input.x, -1, 1)
-    const steerY = THREE.MathUtils.clamp(this.input.y, -1, 1)
-
-    // Horizontal forward (-Z) and right (+X) in world space from the body's orientation.
-    let fx = -ub.r02, fz = -ub.r22
-    const fLen = Math.hypot(fx, fz)
-    if (fLen > 1e-4) { fx /= fLen; fz /= fLen } else { fx = 0; fz = -1 }
-    const rx = -fz, rz = fx
-
-    if (launch) {
-      if (this.thrusterFuel > 0) {
-        const need = dt / burn
-        const frac = Math.min(1, this.thrusterFuel / need)
-        this.thrusterFuel = Math.max(0, this.thrusterFuel - need)
-        this.thrusterMode = 'launch'
-        this.thrusterActive = frac
-        const tilt = 0.42 * steerAuth
-        let tx = ub.r01 * 0.5 + (fx * steerY + rx * steerX * 0.7) * tilt
-        let ty = Math.max(0.65, ub.r11 * 0.5 + 0.5)
-        let tz = ub.r21 * 0.5 + (fz * steerY + rz * steerX * 0.7) * tilt
-        const len = Math.hypot(tx, ty, tz)
-        const fMag = (mass * cyberThrusterAccel.value * frac) / (len > 1e-4 ? len : 1)
-        ub.addForce(this.thrustForce.set(tx * fMag, ty * fMag, tz * fMag))
-        this.applyThrusterAttitude(dt, steerX, steerY, steerAuth, frac)
-      } else {
-        // Tank spent while E stays held: shut off cleanly instead of pulse-recharging in midair.
-        this.thrusterMode = 'off'
-        this.thrusterActive = 0
-      }
-    } else if (trim) {
-      if (this.thrusterFuel > 0) {
-        const need = (0.45 * dt) / burn
-        const frac = Math.min(1, this.thrusterFuel / need)
-        this.thrusterFuel = Math.max(0, this.thrusterFuel - need)
-        this.thrusterMode = 'trim'
-        this.thrusterActive = 0.6 * frac
-        if (this.wheelsGrounded === 0) {
-          // Airborne precision cushion / hover trim: damp sink rate and steer gently with WASD.
-          const vy = ub.linvel.y
-          const lift = g * 1.15 + THREE.MathUtils.clamp(-vy * 1.5, -4, 12)
-          const horizY = steerY * 9 * steerAuth
-          const horizX = steerX * 7 * steerAuth
-          ub.addForce(this.thrustForce.set(
-            mass * (fx * horizY + rx * horizX) * frac,
-            mass * lift * frac,
-            mass * (fz * horizY + rz * horizX) * frac,
-          ))
-          this.applyThrusterAttitude(dt, steerX, steerY, steerAuth, 0.7 * frac)
-        } else {
-          // Grounded cold-gas surge boost along the nose with gentle downforce.
-          ub.addForce(this.thrustForce.set(mass * fx * 15 * frac, -mass * g * 0.25 * frac, mass * fz * 15 * frac))
-        }
-      } else {
-        this.thrusterMode = 'off'
-        this.thrusterActive = 0
-      }
-    } else {
-      const recharge = Math.max(0.2, cyberThrusterRecharge.value)
-      const rate = (this.wheelsGrounded > 0 ? 1 : 0.45) / recharge
-      this.thrusterFuel = Math.min(1, this.thrusterFuel + dt * rate)
-      this.thrusterMode = 'off'
-      this.thrusterActive = 0
+    if (main === 'boost') {
+      // Rear bells: along the nose (the body's -Z), whatever the slope.
+      const a = mass * cyberThrusterBoost.value * frac
+      ub.addForce(this.thrustForce.set(-ub.r02 * a, -ub.r12 * a, -ub.r22 * a))
+    } else if (main === 'lift') {
+      // Belly nozzles: along the body's own up, so a tilted truck is pushed the way it leans.
+      const a = mass * cyberThrusterAccel.value * frac
+      ub.addForce(this.thrustForce.set(ub.r01 * a, ub.r11 * a, ub.r21 * a))
     }
-    this.object.userData.thrusterLoad = this.thrusterActive
+    if (!near && (attitude || main === 'lift')) this.applyAttitude(dt, steerX, steerY, roll, frac)
+    this.setThrust(main, main === 'attitude' ? 0.35 * frac : frac)
   }
 
-  /** Keep the truck upright and smoothly responsive to WASD pitch/roll/yaw while thrusting. */
-  private applyThrusterAttitude(dt: number, steerX: number, steerY: number, steerAuth: number, gain: number): void {
+  /**
+   * Within a metre of standing height over the ground or a liquid's surface under it: afloat in
+   * water or lava, or just off a bump, counts as on the ground. W there drives or paddles and
+   * never pitches the nose under; attitude puffs are for real flight only.
+   */
+  private nearSurface(): boolean {
+    const p = this.ub.pos
+    const liquid = this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
+    const under = Math.max(this.terrain.heightAt(p.x, p.z), Number.isFinite(liquid) ? liquid : -Infinity)
+    return p.y - under < this.restHeight() + 1
+  }
+
+  private setThrust(mode: CyberThrusterMode, level: number): void {
+    this.thrusterMode = level > 0 ? mode : 'off'
+    this.thrusterActive = level
+    this.object.userData.thrusterLoad = level
+  }
+
+  /**
+   * Rate-command attitude puffs: W/S pitch (W nose down), Q/E roll (E rolls right), A/D yaw with a
+   * little bank into the turn. An axis with no input is damped toward still, so the truck holds
+   * the attitude it was flown to.
+   */
+  private applyAttitude(dt: number, steerX: number, steerY: number, roll: number, gain: number): void {
     const ub = this.ub
-    // World up (0,1,0) expressed in body-local right-handed frame = row 1: (r10, r11, r12).
-    // Positive curPitch means nose-down (tail up -> r12 > 0); positive curRoll means roll-left (right up -> r10 > 0).
-    const curPitch = Math.atan2(ub.r12, Math.max(0.15, ub.r11))
-    const curRoll = Math.atan2(ub.r10, Math.max(0.15, ub.r11))
-    const targetPitch = steerY * 0.34 * steerAuth
-    const targetRoll = -steerX * 0.28 * steerAuth
+    const auth = Math.max(0, cyberThrusterSteer.value)
     const av = ub.angvel
-    // Body-local angular velocity in our native right-handed frame (+X right, +Y up, +Z rear).
+    // Body-local angular velocity (+X right, +Y up, +Z rear).
     const wx = av.x * ub.r00 + av.y * ub.r10 + av.z * ub.r20
     const wy = av.x * ub.r01 + av.y * ub.r11 + av.z * ub.r21
     const wz = av.x * ub.r02 + av.y * ub.r12 + av.z * ub.r22
-    // Nose-down is negative rotation around +X; yaw-right is negative around +Y; roll-left is positive around +Z.
-    const ax = (-(targetPitch - curPitch) * 14 - wx * 4.5) * gain
-    const ay = (-steerX * 3.2 * steerAuth - wy * 2.4) * gain
-    const az = ((targetRoll - curRoll) * 14 - wz * 4.5) * gain
+    // Nose down is negative about +X; yaw right negative about +Y; roll right negative about +Z.
+    const tx = -steerY * PITCH_RATE * auth
+    const ty = -steerX * YAW_RATE * auth
+    const tz = (-roll * ROLL_RATE - steerX * YAW_BANK) * auth
+    const clampA = (v: number) => Math.max(-MAX_ALPHA, Math.min(MAX_ALPHA, v))
+    const ax = clampA((tx - wx) * RATE_GAIN) * gain
+    const ay = clampA((ty - wy) * RATE_GAIN) * gain
+    const az = clampA((tz - wz) * RATE_GAIN) * gain
     this.thrustWorld.set(
       ub.r00 * ax + ub.r01 * ay + ub.r02 * az,
       ub.r10 * ax + ub.r11 * ay + ub.r12 * az,
@@ -369,29 +425,116 @@ export class Cyber extends MiraBuggy {
     ub.addTorqueAcceleration(this.thrustWorld, dt)
   }
 
+  /**
+   * A heavy landing is soaked up, not handed back (issue 450: a Baja dropped onto Mars bounced
+   * tens of metres into the air). After the body has come down faster than HARD_LANDING, its
+   * upward speed for LANDING_WINDOW seconds is held to cyber.landingRebound of the impact speed by
+   * a damping force, as a shock's hydraulic stop would. Ramps launch as before: they come with
+   * no hard landing before them. Thrusters firing lift past it.
+   */
+  private limitLandingRebound(dt: number): void {
+    const vy = this.ub.linvel.y
+    if (vy < -HARD_LANDING) {
+      this.impactSpeed = Math.max(this.impactSpeed, -vy)
+      this.sinceImpact = 0
+      return
+    }
+    this.sinceImpact += dt
+    if (this.sinceImpact > LANDING_WINDOW) { this.impactSpeed = 0; return }
+    if (this.thrusterMode === 'lift' || this.input.special && this.hasThrusters) return
+    const cap = Math.max(MIN_REBOUND, this.impactSpeed * Math.max(0, cyberLandingRebound.value))
+    if (vy > cap) {
+      const mass = this.ub.mass
+      this.ub.addForce(this.thrustForce.set(0, -mass * (vy - cap) / dt, 0))
+    }
+  }
+
   override teleport(position: THREE.Vector3, heading = 0): void {
     super.teleport(position, heading)
     this.thrusterFuel = 1
-    this.thrusterActive = 0
-    this.thrusterMode = 'off'
-    this.object.userData.thrusterLoad = 0
+    this.airTime = 0
+    this.impactSpeed = 0
+    this.sinceImpact = Infinity
+    this.setThrust('off', 0)
   }
 
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
-    if (this.zorbed || !this.hasThrusters) {
-      this.thrusterActive = 0
-      this.thrusterMode = 'off'
-      this.object.userData.thrusterLoad = 0
-    }
+    if (this.zorbed || !this.hasThrusters) this.setThrust('off', 0)
     const skin = this.currentSkin as CyberSkin | null
     skin?.setThrusters?.(this.thrusterActive, this.thrusterMode, this.input.x, this.input.y, dt, this.terrain)
+    skin?.setSolar?.(this.solarDeploy(dt), dt)
+  }
+
+  /** Seconds the truck has stood still on its wheels (0 while moving), and where it was last frame. */
+  parkedTime = 0
+  private readonly lastPos = new THREE.Vector3(NaN, 0, 0)
+  private sideCheckIn = 0
+  private sidesClear = false
+  private readonly sideRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 })
+  private readonly sideTmp = new THREE.Vector3()
+  private readonly sideDir = new THREE.Vector3()
+
+  /**
+   * Whether the Leviathan's solar array should be out: the truck has stood still on its wheels for
+   * cyber.solarDelay seconds, with no throttle, and both sides and the ground behind it are clear
+   * for the array's reach.
+   * Speed is read from the drawn object's motion, so a remote truck folds the same way.
+   */
+  solarDeploy(dt: number): boolean {
+    const on = this.config === CYBER_CONFIG.leviathan && cyberSolarArray.value >= 1
+    const p = this.object.position
+    const moved = Number.isNaN(this.lastPos.x) ? 0 : this.lastPos.distanceTo(p)
+    this.lastPos.copy(p)
+    const still = dt > 0 && moved / dt < 0.3 && this.wheelsGrounded > 0 && Math.abs(this.input.y) < 0.05 && !this.zorbed && !this.inLiquid && this.thrusterActive === 0
+    this.parkedTime = still ? this.parkedTime + dt : 0
+    if (!on || this.parkedTime < cyberSolarDelay.value) { this.sideCheckIn = 0; return false }
+    this.sideCheckIn -= dt
+    if (this.sideCheckIn <= 0) {
+      this.sideCheckIn = 0.25
+      this.sidesClear = this.checkSides()
+    }
+    return this.sidesClear
+  }
+
+  /**
+   * Room for the array: rays straight out to each side at the deck's height from three points
+   * along the cover, and straight back from three points across the tailgate, each past the
+   * array's reach plus 0.3 m, find nothing (another vehicle, a rock, a wall), and the ground under
+   * each tip is below it. The fore pages ride over the cab, so need nothing ahead.
+   */
+  private checkSides(): boolean {
+    const cover = coverFrame(this.config === CYBER_CONFIG.leviathan)
+    const span = solarReach(cover)
+    const ground = this.config === CYBER_CONFIG.leviathan ? LEVIATHAN_SHAPE.ground : CYBER_SHAPE.ground
+    const q = this.object.quaternion
+    // One probe: a ray from a point on the body (its own frame) along a direction in that frame.
+    const clear = (x: number, y: number, z: number, dx: number, dz: number, reach: number): boolean => {
+      const o = this.sideTmp.set(x, y, z).applyQuaternion(q).add(this.object.position)
+      this.sideRay.origin = { x: o.x, y: o.y, z: o.z }
+      const d = this.sideDir.set(dx, 0, dz).applyQuaternion(q)
+      this.sideRay.dir = { x: d.x, y: d.y, z: d.z }
+      if (this.game.world?.castRay?.(this.sideRay, reach, true, undefined, undefined, undefined, this.body)) return false
+      return this.terrain.heightAt(o.x + d.x * reach, o.z + d.z * reach) <= o.y - 0.1
+    }
+    for (const f of [0.15, 0.5, 0.85]) {
+      const z = cover.z0 + (cover.z1 - cover.z0) * f
+      const y = cover.y0 + (cover.y1 - cover.y0) * f - ground + 0.05
+      const half = cover.half0 + (cover.half1 - cover.half0) * f
+      for (const side of [-1, 1]) if (!clear(side * half, y, z, side, 0, span.side + 0.3)) return false
+      // Behind the tailgate, across its width.
+      if (!clear((2 * f - 1) * cover.half1 * 0.8, cover.y1 - ground + 0.05, cover.z1, 0, 1, span.aft + 0.3)) return false
+    }
+    return true
   }
 }
+
+/** The driver's eye over the drawing's ground on the 4x4 (cyber_build.py ANCHOR driver_eye). */
+export const CYBER_EYE_Y = 1.40
 
 registerVehicleConfigs('cyber', [
   { id: CYBER_CONFIG.standard, name: 'Standard', about: 'Oversized all-terrain tyres, four-wheel drive, four-wheel steering and cold-gas thrusters.' },
   { id: CYBER_CONFIG.knobby, name: 'Baja', about: 'Deeply-lugged off-road tyres on extra-clearance race-tuned Baja suspension, with cold-gas thrusters.' },
-  { id: CYBER_CONFIG.tracks, name: 'Tracks', labOnly: true, about: 'Articulated industrial rubber-track pods with 4-track steering, Space crab walk, steep climbing and cold-gas thrusters.' },
+  { id: CYBER_CONFIG.tracks, name: 'Tracks', labOnly: true, about: 'Articulated industrial rubber-track pods with 4-track steering, Q or E crab walk, steep climbing and cold-gas thrusters.' },
   { id: CYBER_CONFIG.leviathan, name: 'Leviathan', about: 'Stretched six-wheel mega-chassis with tandem rear steering and heavy torque. Thrusters disabled.' },
 ])

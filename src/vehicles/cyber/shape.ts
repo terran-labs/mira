@@ -86,6 +86,74 @@ export const LEVIATHAN_SHAPE: CyberShape = {
   ground: LEVIATHAN_DRAWING_GROUND,
 }
 
+/**
+ * The Baja's knobby tyre half-width at tyre size 1 (issue 450, 9 December 2026: it was drawn 13%
+ * narrower than its GLB, a pizza cutter under a trophy truck). The hubs move in by the extra
+ * width (BAJA_WHEEL_OUTSET, against the old 0.14 m outset of a 0.152 m tyre at the Baja's 1.17
+ * tyre size, whose width grows by half its size step) so the outer track is unchanged.
+ */
+export const CYBER_BAJA_TYRE_HALF_WIDTH = 0.21
+export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - CYBER_SHAPE.tyreHalfWidth) * (1 + (1.17 - 1) * 0.5)
+
+/**
+ * The wheel arches in the side view, from cyber_build.py (ARCHES, BUILDS): each is (z, y) points in
+ * the drawing's frame (game z, nose at -Z; y over the drawing's ground), from the arch's rear foot
+ * over its top to its front foot. A wheel drawn under an arch never rises into it
+ * (cyberMaxHubY); the 6x6's two rear axles share one well.
+ */
+export interface ArchOutline { readonly axleZ: readonly number[]; readonly points: readonly (readonly [z: number, y: number])[] }
+const ARCH_FRONT = [[-0.627, 0.414], [-0.627, 0.587], [-0.321, 1.053], [0.376, 0.991], [0.518, 0.701], [0.518, 0.647]] as const
+const ARCH_REAR = [[-0.520, 0.705], [-0.287, 1.021], [0.320, 0.997], [0.587, 0.616], [0.587, 0.532], [0.587, 0.456]] as const
+const LEVIATHAN_SHARED = [[-3.46, 0.45], [-3.46, 0.80], [-3.18, 1.27], [-1.29, 1.27], [-0.99, 0.75], [-0.99, 0.45]] as const
+/** Blender (y ahead, z up) about an axle at Blender y `axle`, stretched `ky` and `tall` -> game (z, y). */
+const arch = (axle: number, pts: readonly (readonly [number, number])[], ky: number, tall: number): ArchOutline =>
+  ({ axleZ: [-axle], points: pts.map(([dy, z]) => [-(axle + dy * ky), z * tall] as const) })
+
+export function cyberArches(config: number): readonly ArchOutline[] {
+  if (config === CYBER_CONFIG.leviathan) {
+    return [
+      arch(2.061, ARCH_FRONT, 1.20, 1.145),
+      { axleZ: [1.6325, 2.8325], points: LEVIATHAN_SHARED.map(([y, z]) => [-y, z] as const) },
+    ]
+  }
+  const ky = config === CYBER_CONFIG.standard ? 1.0 : 1.06
+  return [arch(1.924, ARCH_FRONT, ky, 1), arch(-1.776, ARCH_REAR, ky, 1)]
+}
+
+/** Clearance the drawn tyre keeps from its arch's edge at full compression (metres). */
+export const FENDER_MARGIN = 0.02
+
+function segDist(pz: number, py: number, a: readonly [number, number], b: readonly [number, number]): number {
+  const abz = b[0] - a[0], aby = b[1] - a[1]
+  const t = Math.max(0, Math.min(1, ((pz - a[0]) * abz + (py - a[1]) * aby) / (abz * abz + aby * aby || 1)))
+  return Math.hypot(pz - (a[0] + abz * t), py - (a[1] + aby * t))
+}
+
+/**
+ * Highest a wheel's hub may be drawn, in the body frame (the drawing's height less `ground`), so a
+ * tyre of `radius` at body z `z` stays FENDER_MARGIN clear of the arch over it. Infinity when no
+ * arch is over that z (a wheel outside every well, as in a test layout).
+ */
+export function cyberMaxHubY(arches: readonly ArchOutline[], ground: number, z: number, radius: number): number {
+  const outline = arches.find(a => {
+    const zs = a.points.map(p => p[0])
+    return z > Math.min(...zs) && z < Math.max(...zs)
+  })
+  if (!outline) return Infinity
+  const need = radius + FENDER_MARGIN
+  const clear = (y: number) => {
+    for (let i = 0; i + 1 < outline.points.length; i++) if (segDist(z, y, outline.points[i], outline.points[i + 1]) < need) return false
+    return true
+  }
+  // Up from the arch's foot in 5 mm steps to the first height that touches, then halve the step.
+  let lo = Math.min(...outline.points.map(p => p[1])) - radius
+  if (!clear(lo)) return lo - ground
+  let step = 0.005
+  while (clear(lo + step) && lo < 4) lo += step
+  for (let k = 0; k < 8; k++) { step /= 2; if (clear(lo + step)) lo += step }
+  return lo - ground
+}
+
 export function cyberShapeFor(config: number): CyberShape {
   return config === CYBER_CONFIG.leviathan ? LEVIATHAN_SHAPE : CYBER_SHAPE
 }

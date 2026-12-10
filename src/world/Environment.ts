@@ -794,10 +794,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (celestial) {
       const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun)
       celestialBodies.length = bodies.length
+      const atlasBudget = { remaining: 1 }
       for (let i = 0; i < sky.bodies.length; i++) {
         const slot = sky.bodies[i]
         const body = bodies[i]
-        if (!body) { slot.disk.value.w = 0; slot.color.value.setScalar(0); continue }
+        if (!body) { slot.disk.value.w = 0; slot.color.value.setScalar(0); slot.meta.value.set(0, -1, 0, 0); continue }
         const bd = body.direction, bl = body.light
         const disc = discPool[i]
         disc.id = body.id
@@ -809,6 +810,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         slot.light.value.set(bl[0], bl[1], bl[2])
         slot.phase.value = body.phase
         slot.color.value.set((body.color >> 16 & 255) * INV_255, (body.color >> 8 & 255) * INV_255, (body.color & 255) * INV_255, body.kind === 'neighbour' ? 2 : Number(body.parent))
+        sky.syncCelestialMeta(i, body.id, body.spin ?? 0, atlasBudget)
         const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
         if (strength > brightest) { brightest = strength; moonDirection = bd }
       }

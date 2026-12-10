@@ -50,7 +50,9 @@ import {
   vec3,
   vec4,
   velocity,
+  wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -81,6 +83,68 @@ const yCoCgToRgb = Fn(([ycc]: [N]) => {
   const r = b.add(ycc.y)
   return max(vec3(r, g, b), vec3(0))
 })
+
+const taauRgbToYCoCgF16 = wgslFn(`
+fn taauRgbToYCoCgF16(cIn: vec3<f32>) -> vec3<f32> {
+  let c = vec3<f16>(min(max(cIn, vec3<f32>(0.0)), vec3<f32>(65000.0)));
+  let co = c.r - c.b;
+  let t = c.b + co * 0.5h;
+  let cg = c.g - t;
+  let y = t + cg * 0.5h;
+  return vec3<f32>(f32(y), f32(co), f32(cg));
+}
+`)
+
+// Catmull-Rom 5-tap weights (f in [0, 1]) + weighted RGB blend in hardware f16.
+// History targets are HalfFloatType (<= 65504) and weights sum to ~1.0, so f16 never overflows.
+const taauCatmullBlendF16 = wgslFn(`
+fn taauCatmullBlendF16(
+  s0In: vec3<f32>, s1In: vec3<f32>, s2In: vec3<f32>, s3In: vec3<f32>, s4In: vec3<f32>,
+  w0In: vec2<f32>, w12In: vec2<f32>, w3In: vec2<f32>
+) -> vec3<f32> {
+  let w0 = vec2<f16>(w0In);
+  let w12 = vec2<f16>(w12In);
+  let w3 = vec2<f16>(w3In);
+  let cw0 = w12.x * w0.y;
+  let cw1 = w0.x * w12.y;
+  let cw2 = w12.x * w12.y;
+  let cw3 = w3.x * w12.y;
+  let cw4 = w12.x * w3.y;
+  let invSumW = 1.0h / (w12.x + w12.y - cw2);
+  let s0 = vec3<f16>(min(s0In, vec3<f32>(65000.0)));
+  let s1 = vec3<f16>(min(s1In, vec3<f32>(65000.0)));
+  let s2 = vec3<f16>(min(s2In, vec3<f32>(65000.0)));
+  let s3 = vec3<f16>(min(s3In, vec3<f32>(65000.0)));
+  let s4 = vec3<f16>(min(s4In, vec3<f32>(65000.0)));
+  let sum = s0 * (cw0 * invSumW) + s1 * (cw1 * invSumW) + s2 * (cw2 * invSumW) + s3 * (cw3 * invSumW) + s4 * (cw4 * invSumW);
+  return vec3<f32>(max(sum, vec3<f16>(0.0h)));
+}
+`)
+
+const taauClampBlendF16 = wgslFn(`
+fn taauClampBlendF16(
+  curRgbIn: vec3<f32>, histRgbIn: vec3<f32>, curYccX: f32,
+  minYccIn: vec3<f32>, maxYccIn: vec3<f32>, motionIn: f32
+) -> vec3<f32> {
+  let h = vec3<f16>(min(max(histRgbIn, vec3<f32>(0.0)), vec3<f32>(65000.0)));
+  let co = h.r - h.b;
+  let th = h.b + co * 0.5h;
+  let cg = h.g - th;
+  let yh = th + cg * 0.5h;
+  let hy = clamp(vec3<f16>(yh, co, cg), vec3<f16>(minYccIn), vec3<f16>(maxYccIn));
+  let ty = hy.x - hy.z * 0.5h;
+  let g = hy.z + ty;
+  let b = ty - hy.y * 0.5h;
+  let r = b + hy.y;
+  let clampedHist = max(vec3<f16>(r, g, b), vec3<f16>(0.0h));
+  let alpha = mix(0.08, 0.28, motionIn);
+  let numCur = alpha * (max(f32(hy.x), 0.0) + 1.0);
+  let numHist = (1.0 - alpha) * (curYccX + 1.0);
+  let blendCur = f16(numCur / max(numCur + numHist, 1e-5));
+  let cur = vec3<f16>(min(curRgbIn, vec3<f32>(65000.0)));
+  return vec3<f32>(mix(clampedHist, cur, blendCur));
+}
+`)
 
 export class TAAUNode extends Node {
   static get type(): string { return 'TAAUNode' }
@@ -325,7 +389,7 @@ export class TAAUNode extends Node {
     this._velocityCtx = this.velocityNode ? (builder.context.velocity !== undefined ? builder.context.velocity : velocity) : null
 
     // 5-tap Catmull-Rom filter (Jimenez / Filmic SMAA) to avoid history blurring during upscaling.
-    const sampleHistoryCatmullRom = Fn(([sampleUv]: [N]) => {
+    const sampleHistoryCatmullRom = Fn(([sampleUv]: [N], b: N) => {
       const texPos = sampleUv.mul(this._outputSize).toVar()
       const tc1 = texPos.sub(0.5).floor().add(0.5).toVar()
       const f = texPos.sub(tc1).toVar()
@@ -349,6 +413,10 @@ export class TAAUNode extends Node {
       const s2 = this._historyTexNode.sample(tc12).level(float(0)).rgb
       const s3 = this._historyTexNode.sample(vec2(tc3.x, tc12.y)).level(float(0)).rgb
       const s4 = this._historyTexNode.sample(vec2(tc12.x, tc3.y)).level(float(0)).rgb
+      if (useShaderF16(b)) {
+        enableF16(b)
+        return taauCatmullBlendF16({ s0In: s0, s1In: s1, s2In: s2, s3In: s3, s4In: s4, w0In: w0, w12In: w12, w3In: w3 })
+      }
       const cw0 = w12.x.mul(w0.y)
       const cw1 = w0.x.mul(w12.y)
       const cw2 = w12.x.mul(w12.y).toVar()
@@ -360,7 +428,10 @@ export class TAAUNode extends Node {
     })
 
     const useZeroToOneDepth = builder.renderer.coordinateSystem === WebGPUCoordinateSystem || builder.renderer.reversedDepthBuffer === true
-    const resolve = Fn(() => {
+    const resolve = Fn((_: unknown[], b: N) => {
+      const useF16 = useShaderF16(b)
+      if (useF16) enableF16(b)
+      const toYcc = (c: N): N => useF16 ? taauRgbToYCoCgF16({ cIn: c }) : rgbToYCoCg(c)
       const uvNode = uv().toVar()
       const makeLowCoord = () => {
         const lowSize: N = vec2(this.beautyNode.size()).toVar()
@@ -449,13 +520,13 @@ export class TAAUNode extends Node {
             y0 = by.sub(int(1)).max(int(0)).toVar(); y1 = by.add(int(1)).min(lowMaxI.y).toVar()
           }
           // Current sample + 5-tap cross (+) YCoCg variance neighborhood in low-res texels (half the bandwidth of 3x3).
-          const curYcc = rgbToYCoCg(currentRgb).toVar()
+          const curYcc = toYcc(currentRgb).toVar()
           const m1 = vec3(curYcc).toVar()
           const m2 = curYcc.mul(curYcc).toVar()
           // The least and the most of the same five samples: the history is held inside them too (below).
           const nbMin = vec3(curYcc).toVar(), nbMax = vec3(curYcc).toVar()
           for (const t of [ivec2(x0, by), ivec2(x1, by), ivec2(bx, y0), ivec2(bx, y1)] as N[]) {
-            const nYcc = rgbToYCoCg(max(this.beautyNode.load(t).rgb, vec3(0))).toVar()
+            const nYcc = toYcc(max(this.beautyNode.load(t).rgb, vec3(0))).toVar()
             m1.addAssign(nYcc)
             m2.addAssign(nYcc.mul(nYcc))
             nbMin.assign(min(nbMin, nYcc)); nbMax.assign(max(nbMax, nYcc))
@@ -494,17 +565,23 @@ export class TAAUNode extends Node {
             hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
           })
           const histRgb: N = hOut
-          const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc).toVar()
-          const clampedHistRgb = yCoCgToRgb(histYcc)
+          if (useF16) {
+            blended.assign(taauClampBlendF16({
+              curRgbIn: currentRgb, histRgbIn: histRgb, curYccX: curYcc.x, minYccIn: minYcc, maxYccIn: maxYcc, motionIn: motion,
+            }))
+          } else {
+            const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc).toVar()
+            const clampedHistRgb = yCoCgToRgb(histYcc)
 
-          // Luminance-weighted anti-flicker blend using already-computed YCoCg luma.
-          // Algebraically equivalent to wCur = alpha/(1+lCur), wHist = (1-alpha)/(1+lHist),
-          // cutting 3 per-pixel divisions down to 1.
-          const alpha = mix(float(0.08), float(0.28), motion).toVar()
-          const numCur = alpha.mul(max(histYcc.x, float(0)).add(1.0)).toVar()
-          const numHist = float(1.0).sub(alpha).mul(curYcc.x.add(1.0))
-          const blendCur = numCur.div(max(numCur.add(numHist), float(1e-5)))
-          blended.assign(mix(clampedHistRgb, currentRgb, blendCur))
+            // Luminance-weighted anti-flicker blend using already-computed YCoCg luma.
+            // Algebraically equivalent to wCur = alpha/(1+lCur), wHist = (1-alpha)/(1+lHist),
+            // cutting 3 per-pixel divisions down to 1.
+            const alpha = mix(float(0.08), float(0.28), motion).toVar()
+            const numCur = alpha.mul(max(histYcc.x, float(0)).add(1.0)).toVar()
+            const numHist = float(1.0).sub(alpha).mul(curYcc.x.add(1.0))
+            const blendCur = numCur.div(max(numCur.add(numHist), float(1e-5)))
+            blended.assign(mix(clampedHistRgb, currentRgb, blendCur))
+          }
         })
       })
 

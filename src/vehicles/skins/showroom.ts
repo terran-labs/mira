@@ -27,8 +27,9 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
-  select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4,
+  select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
 import { hotExposureNode } from './hotExposure'
@@ -520,13 +521,82 @@ const scaleEtchFn = Fn(([posLocal, nLocal, on, fade, fpSq, invSpan, seamWidth]: 
  * and crawling under temporal antialiasing. Below about three pixels a cell, the whole pattern
  * fades to its mean (about 1 minus the seam width) and leaves `UNRESOLVED_ROUGHNESS` behind.
  */
-function scaleField(cell: N, invCell: N, relief: N, posFwSq: N, activeMask: N | null): ScaleField {
+const scaleEtchF16 = wgslFn(`
+fn scaleEtchF16(
+  posLocal : vec3<f32>, nLocal : vec3<f32>, on : f32, fade : f32,
+  fpSq : f32, invSpan : f32, seamWidth : f32
+) -> vec2<f32> {
+  if (on <= 0.5 || fade <= 0.001) { return vec2<f32>(0.0); }
+  let sw = f16(seamWidth);
+  let w = min(max(sw, f16(sqrt(fpSq) * 2.0)), 0.5h);
+  let amp = sw / w;
+  let invW = 1.0h / w;
+  let n = abs(vec3<f16>(nLocal));
+  let n2 = n * n;
+  let w4 = n2 * n2;
+  let nw = w4 / max(w4.x + w4.y + w4.z, 1e-4h);
+  let p = posLocal * invSpan;
+  let r = vec2<f16>(1.0h, 1.7320508h);
+  let invR = vec2<f32>(1.0, 0.57735027);
+  var lip : f16 = 0.0h;
+  if (nw.x > 0.001h) {
+    let sc = p.zy * invR;
+    let a = (vec2<f16>(fract(sc)) - vec2<f16>(0.5h)) * r;
+    let b = (vec2<f16>(fract(sc + vec2<f32>(0.5))) - vec2<f16>(0.5h)) * r;
+    let g = select(b, a, dot(a, a) < dot(b, b));
+    let q = abs(g);
+    let edge = 0.5h - max(q.x, q.x * 0.5h + q.y * 0.8660254h);
+    let t = edge * invW;
+    var s : f16 = 1.0h;
+    if (t < 1.0h) { let tc = max(t, 0.0h); s = tc * tc * (3.0h - tc * 2.0h); }
+    lip += s * nw.x;
+  }
+  if (nw.y > 0.001h) {
+    let sc = p.xz * invR;
+    let a = (vec2<f16>(fract(sc)) - vec2<f16>(0.5h)) * r;
+    let b = (vec2<f16>(fract(sc + vec2<f32>(0.5))) - vec2<f16>(0.5h)) * r;
+    let g = select(b, a, dot(a, a) < dot(b, b));
+    let q = abs(g);
+    let edge = 0.5h - max(q.x, q.x * 0.5h + q.y * 0.8660254h);
+    let t = edge * invW;
+    var s : f16 = 1.0h;
+    if (t < 1.0h) { let tc = max(t, 0.0h); s = tc * tc * (3.0h - tc * 2.0h); }
+    lip += s * nw.y;
+  }
+  if (nw.z > 0.001h) {
+    let sc = p.xy * invR;
+    let a = (vec2<f16>(fract(sc)) - vec2<f16>(0.5h)) * r;
+    let b = (vec2<f16>(fract(sc + vec2<f32>(0.5))) - vec2<f16>(0.5h)) * r;
+    let g = select(b, a, dot(a, a) < dot(b, b));
+    let q = abs(g);
+    let edge = 0.5h - max(q.x, q.x * 0.5h + q.y * 0.8660254h);
+    let t = edge * invW;
+    var s : f16 = 1.0h;
+    if (t < 1.0h) { let tc = max(t, 0.0h); s = tc * tc * (3.0h - tc * 2.0h); }
+    lip += s * nw.z;
+  }
+  var lh : f16 = 1.0h;
+  if (lip < 0.45h) {
+    let u = clamp(lip * 2.2222222h, 0.0h, 1.0h);
+    lh = u * u * (3.0h - u * 2.0h);
+  }
+  return vec2<f32>(f32(lip * amp), f32((1.0h - lh) * amp));
+}
+`)
+
+const scaleField = (cell: N, invCell: N, relief: N, posFwSq: N, activeMask: N | null): ScaleField => {
   const { size, invSize, depth, seamWidth } = paintControls(), span: N = size.mul(cell), invSpan: N = invSize.mul(invCell)
   // Squared footprint over the cell spacing: sqrt() runs only where the pattern is drawn.
   const fpSq = posFwSq.mul(invSpan.mul(invSpan)).toVar()
   const fade = scaleFadeFn(fpSq).toVar()
   const on: N = (activeMask ? invCell.greaterThan(.001).and(activeMask.greaterThan(.5)) : invCell.greaterThan(.001)).select(1, 0).toVar()
-  const etch: N = scaleEtchFn(positionLocal, normalLocal, on, fade, fpSq, invSpan, seamWidth).toVar()
+  const etch: N = (Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return scaleEtchF16({ posLocal: positionLocal, nLocal: normalLocal, on, fade, fpSq, invSpan, seamWidth })
+    }
+    return scaleEtchFn(positionLocal, normalLocal, on, fade, fpSq, invSpan, seamWidth)
+  })() as N).toVar()
   // Off a cell surface lit is 1; on one it settles on the pattern's mean as the etch fades.
   const lit: N = mix(1, mix(float(1).sub(seamWidth), float(1).sub(etch.y), fade), on)
   return { height: etch.x.mul(span).mul(relief).mul(depth).mul(fade), lit, fade, rough: on.mul(float(1).sub(fade)).mul(UNRESOLVED_ROUGHNESS) }
@@ -572,6 +642,66 @@ const tyreHeightFn = Fn(([p, nGeomX, fpSq]: [N, N, N]) => {
   return out
 }, { p: 'vec3', nGeomX: 'float', fpSq: 'float', return: 'float' })
 
+const tyreHeightF16 = wgslFn(`
+fn tyreHeightF16(p : vec3<f32>, nGeomX : f32, fpSq : f32) -> f32 {
+  if (fpSq >= 0.36) { return 0.0; }
+  var fade : f16 = 1.0h;
+  if (fpSq > 0.0225) {
+    let t = clamp(f16((sqrt(fpSq) - 0.15) * (1.0 / 0.45)), 0.0h, 1.0h);
+    fade = 1.0h - t * t * (3.0h - t * 2.0h);
+  }
+  if (fade <= 0.001h) { return 0.0; }
+  let r2 = p.y * p.y + p.z * p.z;
+  let invRSafe = inverseSqrt(max(r2, 0.0025));
+  let radius = f16(r2 * invRSafe);
+  let angle = atan2(p.y, p.z);
+  let anx = abs(f16(nGeomX));
+  var sidewall : f16 = 0.0h;
+  if (anx > 0.5h) {
+    if (anx < 0.85h) {
+      let s = clamp((anx - 0.5h) * 2.8571429h, 0.0h, 1.0h);
+      sidewall = s * s * (3.0h - s * 2.0h);
+    } else {
+      sidewall = 1.0h;
+    }
+  }
+  var tread : f16 = 0.0h;
+  var ribs : f16 = 0.0h;
+  if (sidewall < 0.999h) {
+    let axF = abs(p.x) * invRSafe;
+    if (axF > 0.02) {
+      let lug = abs(f16(fract(angle * 4.1380285 + axF * 1.6)) - 0.5h);
+      if (lug > 0.1h) {
+        var lugH : f16 = 1.0h;
+        if (lug < 0.2h) {
+          let u = clamp((lug - 0.1h) * 10.0h, 0.0h, 1.0h);
+          lugH = u * u * (3.0h - u * 2.0h);
+        }
+        var axH : f16 = 1.0h;
+        let ax = f16(axF);
+        if (ax < 0.07h) {
+          let u = clamp((ax - 0.02h) * 20.0h, 0.0h, 1.0h);
+          axH = u * u * (3.0h - u * 2.0h);
+        }
+        tread = lugH * axH;
+      }
+    }
+  }
+  if (sidewall > 0.001h) {
+    ribs = (f16(sin(angle * 96.0)) * 0.5h + 0.5h) * 0.25h;
+  }
+  return f32(mix(tread, ribs, sidewall) * radius * 0.035h * fade);
+}
+`)
+
+const evalTyreHeight = (p: N, nGeomX: N, fpSq: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return tyreHeightF16({ p, nGeomX, fpSq })
+  }
+  return tyreHeightFn(p, nGeomX, fpSq)
+})()
+
 /**
  * Tyre relief in the wheel's own frame (axle along x): chevron lugs across the tread, a centre
  * groove, and fine radial ribs on the sidewall. Returns metres.
@@ -582,11 +712,11 @@ function tyreHeight(activeMask: N | null): N {
   const p = positionGeometry, r2 = p.y.mul(p.y).add(p.z.mul(p.z)), invRSafe = inverseSqrt(r2.max(0.0025))
   const fw = fwidth(positionGeometry)
   const fpSq = dot(fw, fw).mul(invRSafe.mul(invRSafe)).mul(1 / .0144).toVar()
-  if (!activeMask) return tyreHeightFn(p, normalGeometry.x, fpSq).toVar()
+  if (!activeMask) return evalTyreHeight(p, normalGeometry.x, fpSq).toVar()
   return Fn(() => {
     const out = float(0).toVar()
     If(activeMask.greaterThan(0.5), () => {
-      out.assign(tyreHeightFn(p, normalGeometry.x, fpSq))
+      out.assign(evalTyreHeight(p, normalGeometry.x, fpSq))
     })
     return out
   })().toVar()
@@ -702,6 +832,124 @@ const trackLugFn = Fn(([across, phase, along, nGeomX, fwPhase]: [N, N, N, N, N])
   return vec4(relief, crown, sidewall, kevlar)
 }, { across: 'float', phase: 'float', along: 'float', nGeomX: 'float', fwPhase: 'float', return: 'vec4' })
 
+const trackLugF16 = wgslFn(`
+fn trackLugF16(across : f32, phase : f32, along : f32, nGeomX : f32, fwPhase : f32) -> vec4<f32> {
+  let half : f16 = ${(TRACK_LUGS.fill * 0.5).toFixed(4)}h;
+  var fade : f16 = 0.0h;
+  if (fwPhase < 0.38) {
+    if (fwPhase > 0.14) {
+      let t = clamp(f16((fwPhase - 0.14) * (1.0 / 0.24)), 0.0h, 1.0h);
+      fade = 1.0h - t * t * (3.0h - t * 2.0h);
+    } else {
+      fade = 1.0h;
+    }
+  }
+  let anx = abs(f16(nGeomX));
+  var sidewall : f16 = 0.0h;
+  if (anx > 0.48h) {
+    if (anx < 0.80h) {
+      let t = clamp((anx - 0.48h) * 3.125h, 0.0h, 1.0h);
+      sidewall = t * t * (3.0h - t * 2.0h);
+    } else {
+      sidewall = 1.0h;
+    }
+  }
+  var relief : f16 = 0.0h;
+  var crown : f16 = 0.0h;
+  var kevlar : f16 = 0.0h;
+  if (fade > 0.001h) {
+    let ac = f16(across);
+    if (sidewall < 0.999h) {
+      let cx = abs(ac - 0.5h) * 2.0h;
+      var centerCut : f16 = 1.0h;
+      if (cx < 0.13h) {
+        if (cx > 0.045h) {
+          let t = clamp((cx - 0.045h) * 11.764706h, 0.0h, 1.0h);
+          centerCut = t * t * (3.0h - t * 2.0h);
+        } else { centerCut = 0.0h; }
+      }
+      let midDist = abs(cx - 0.56h);
+      var midCut : f16 = 1.0h;
+      if (midDist < 0.065h) {
+        if (midDist > 0.022h) {
+          let t = clamp((midDist - 0.022h) * 23.255814h, 0.0h, 1.0h);
+          midCut = t * t * (3.0h - t * 2.0h);
+        } else { midCut = 0.0h; }
+      }
+      let edgeA = min(ac, 1.0h - ac);
+      var edgeW : f16 = 1.0h;
+      if (edgeA < 0.05h) {
+        let t = clamp(edgeA * 20.0h, 0.0h, 1.0h);
+        edgeW = t * t * (3.0h - t * 2.0h);
+      }
+      let blockMask = centerCut * midCut * edgeW;
+      let phOff = abs(f16(fract(phase)) - 0.5h);
+      var mainH : f16 = 0.0h;
+      if (phOff < half + 0.06h) {
+        var baseW : f16 = 1.0h;
+        if (phOff > half - 0.05h) {
+          let t = clamp((phOff - (half - 0.05h)) * 9.090909h, 0.0h, 1.0h);
+          baseW = 1.0h - t * t * (3.0h - t * 2.0h);
+        }
+        var crownW : f16 = 1.0h;
+        if (phOff > half - 0.11h) {
+          if (phOff < half - 0.03h) {
+            let t = clamp((phOff - (half - 0.11h)) * 12.5h, 0.0h, 1.0h);
+            crownW = 1.0h - t * t * (3.0h - t * 2.0h);
+          } else { crownW = 0.0h; }
+        }
+        var sipe : f16 = 1.0h;
+        if (phOff < 0.045h) {
+          var s : f16 = 0.0h;
+          if (phOff > 0.015h) {
+            let t = clamp((phOff - 0.015h) * 33.333332h, 0.0h, 1.0h);
+            s = t * t * (3.0h - t * 2.0h);
+          }
+          sipe = 0.84h + s * 0.16h;
+        }
+        mainH = (baseW * 0.44h + crownW * 0.56h) * sipe * blockMask;
+      }
+      var shH : f16 = 0.0h;
+      if (cx > 0.74h) {
+        var shBand : f16 = 1.0h;
+        if (cx < 0.84h) {
+          let t = clamp((cx - 0.74h) * 10.0h, 0.0h, 1.0h);
+          shBand = t * t * (3.0h - t * 2.0h);
+        }
+        let shOff = abs(f16(fract(phase + 0.5)) - 0.5h);
+        if (shOff < 0.22h) {
+          var shW : f16 = 1.0h;
+          if (shOff > 0.11h) {
+            let t = clamp((shOff - 0.11h) * 9.090909h, 0.0h, 1.0h);
+            shW = 1.0h - t * t * (3.0h - t * 2.0h);
+          }
+          shH = shW * shBand * edgeW * 0.78h;
+        }
+      }
+      let lugH = max(mainH, shH);
+      let valleyWeave = (f16(sin(along * 92.0) * sin(across * 44.0)) * 0.5h + 0.5h) * 0.07h;
+      relief = lugH + (1.0h - lugH) * valleyWeave;
+      crown = lugH;
+    }
+    if (sidewall > 0.001h) {
+      let weave = f16(sin(along * 84.0 + across * 42.0) * sin(along * 84.0 - across * 42.0)) * 0.5h + 0.5h;
+      let ribOff = abs(f16(fract(along * ${(1 / TRACK_LUGS.pitch).toFixed(6)})) - 0.5h);
+      var rib : f16 = 0.0h;
+      if (ribOff < 0.18h) {
+        if (ribOff > 0.07h) {
+          let t = clamp((ribOff - 0.07h) * 9.090909h, 0.0h, 1.0h);
+          rib = 1.0h - t * t * (3.0h - t * 2.0h);
+        } else { rib = 1.0h; }
+      }
+      let sideRelief = weave * 0.18h + rib * 0.34h;
+      relief = mix(relief, sideRelief, sidewall);
+      kevlar = weave * 0.65h + rib * 0.35h;
+    }
+  }
+  return vec4<f32>(f32(relief), f32(crown), f32(sidewall), f32(kevlar));
+}
+`)
+
 const trackFadeFn = Fn(([fwPhase]: [N]) => {
   const fade = float(0).toVar()
   If(fwPhase.lessThan(.38), () => {
@@ -726,7 +974,13 @@ function trackHeight(scroll: N, width: number): { height: N; raised: N; sidewall
   // The relief lives in the beveled lug walls, so it fades smoothly before aliasing.
   const fwPhase = fwidth(phase).toVar()
   const fade = trackFadeFn(fwPhase).toVar()
-  const res = trackLugFn(across, phase, along, normalGeometry.x, fwPhase).toVar()
+  const res = (Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return trackLugF16({ across, phase, along, nGeomX: normalGeometry.x, fwPhase })
+    }
+    return trackLugFn(across, phase, along, normalGeometry.x, fwPhase)
+  })() as N).toVar()
   const relief = res.x, raised = res.y, sidewall = res.z, kevlar = res.w
   return { height: relief.mul(depth).mul(fade), raised, sidewall, kevlar, fade }
 }
@@ -787,6 +1041,27 @@ function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMet
   surfaceMetaCache.set(list, meta)
   return meta
 }
+let sharedZeroSurfaceIds = new Float32Array(4096)
+/** Attach a shared zero `surfaceId` attribute so single-surface showroom meshes draw with slot 0 of the merged palette. */
+function ensureZeroSurfaceId(geometry: T.BufferGeometry): void {
+  if (geometry.hasAttribute('surfaceId')) return
+  const pos = geometry.getAttribute('position')
+  if (!pos || pos.count <= 0) return
+  if (pos.count > sharedZeroSurfaceIds.length) sharedZeroSurfaceIds = new Float32Array(pos.count)
+  geometry.setAttribute('surfaceId', new T.BufferAttribute(sharedZeroSurfaceIds.subarray(0, pos.count), 1))
+}
+
+function canUseSinglePalette(
+  source: Standard, role: SurfaceRole, mesh: T.Mesh, own: N | null, accent: T.Color | null, instanced: boolean,
+): boolean {
+  if (instanced || mesh instanceof T.InstancedMesh) return false
+  if (own && !standardEmission.has(own)) return false
+  if (source.transparent || source.flatShading) return false
+  if (role === 'canopy' || role === 'glass' || role === 'glow' || role === 'tyre' || role === 'track') return false
+  if (role === 'paint' && source.userData.accentMask === true && accent) return false
+  return Boolean(mesh.geometry?.getAttribute('position'))
+}
+
 function canUseMergedPalette(sources: readonly Standard[], roles: readonly SurfaceRole[], accent: T.Color | null): boolean {
   if (sources.length > MERGED_PALETTE_SLOTS) return false
   for (let i = 0; i < sources.length; i++) {
@@ -858,8 +1133,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   let roughness: N
   if (merged && canUseMergedPalette(sources, roles, accent)) {
-    // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh shares one shader
-    // and one WebGPU pipeline per (tier, physical, hasScale) instead of one per surface layout.
+    // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh (and eligible single-surface
+    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasScale).
+    material.userData.mergedPalette = true
     const MATS = MERGED_PALETTE_SLOTS / 4
     const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
     const emMats = Array.from({ length: MATS }, () => new T.Matrix4())
@@ -1173,6 +1449,66 @@ const CANOPY_GAIN = 5
 /** How much of the scene behind it the brightest parts of the canopy hold back. */
 const CANOPY_COVER = .55
 
+const canopyStrengthF16 = wgslFn(`
+fn canopyStrengthF16(
+  posLocal : vec3<f32>, nLocal : vec3<f32>, nView : vec3<f32>, viewDir : vec3<f32>,
+  fpSq : f32, t : f32
+) -> f32 {
+  let facing = clamp(abs(dot(vec3<f16>(nView), vec3<f16>(viewDir))), 0.0h, 1.0h);
+  let rBase = 1.0h - facing;
+  let rim = rBase * rBase * sqrt(rBase);
+  var latticeBand : f16 = 0.0h;
+  if (fpSq < 0.49) {
+    var latticeFade : f16 = 1.0h;
+    if (fpSq > 0.09) {
+      let u = clamp(f16((sqrt(fpSq) - 0.3) * 2.5), 0.0h, 1.0h);
+      latticeFade = 1.0h - u * u * (3.0h - u * 2.0h);
+    }
+    let n = abs(vec3<f16>(nLocal));
+    let n2 = n * n;
+    let w4 = n2 * n2;
+    let w = w4 / max(w4.x + w4.y + w4.z, 1e-4h);
+    let p = posLocal * ${(1 / 0.11).toFixed(6)};
+    let r = vec2<f16>(1.0h, 1.7320508h);
+    let invR = vec2<f32>(1.0, 0.57735027);
+    var edge : f16 = 0.0h;
+    if (w.x > 0.001h) {
+      let sc = p.zy * invR;
+      let a = (vec2<f16>(fract(sc)) - vec2<f16>(0.5h)) * r;
+      let b = (vec2<f16>(fract(sc + vec2<f32>(0.5))) - vec2<f16>(0.5h)) * r;
+      let g = select(b, a, dot(a, a) < dot(b, b));
+      let q = abs(g);
+      edge += (0.5h - max(q.x, q.x * 0.5h + q.y * 0.8660254h)) * w.x;
+    }
+    if (w.y > 0.001h) {
+      let sc = p.xz * invR;
+      let a = (vec2<f16>(fract(sc)) - vec2<f16>(0.5h)) * r;
+      let b = (vec2<f16>(fract(sc + vec2<f32>(0.5))) - vec2<f16>(0.5h)) * r;
+      let g = select(b, a, dot(a, a) < dot(b, b));
+      let q = abs(g);
+      edge += (0.5h - max(q.x, q.x * 0.5h + q.y * 0.8660254h)) * w.y;
+    }
+    if (w.z > 0.001h) {
+      let sc = p.xy * invR;
+      let a = (vec2<f16>(fract(sc)) - vec2<f16>(0.5h)) * r;
+      let b = (vec2<f16>(fract(sc + vec2<f32>(0.5))) - vec2<f16>(0.5h)) * r;
+      let g = select(b, a, dot(a, a) < dot(b, b));
+      let q = abs(g);
+      edge += (0.5h - max(q.x, q.x * 0.5h + q.y * 0.8660254h)) * w.z;
+    }
+    if (edge < 0.07h) {
+      let u = clamp(edge * 14.285714h, 0.0h, 1.0h);
+      let lattice = (1.0h - u * u * (3.0h - u * 2.0h)) * latticeFade;
+      let b1 = f16(sin(posLocal.z * 2.4 + t * 2.1)) * 0.5h + 0.5h;
+      let b2 = b1 * b1;
+      let band = b2 * b2 * b2;
+      latticeBand = lattice * (band * 0.9h + 0.22h);
+    }
+  }
+  return f32(rim * 1.1h + latticeBand + 0.06h);
+}
+`)
+
 /**
  * The cockpit canopy every vehicle shares: a force field, in the vehicle's accent colour.
  *
@@ -1218,36 +1554,44 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
     const canopyFw = fwidth(positionLocal)
     // From inside it is clear: no lattice and no band, so nothing is drawn across the tub or
     // the view (the owner, 4 December 2026, #213: no hexagon shapes inside a cockpit).
-    strength = Fn(() => {
+    strength = (Fn((_: unknown[], builder: N) => {
       const out = float(0).toVar()
       If(isOutside, () => {
-        const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
-        const rBase = float(1).sub(facing).toVar()
-        const rim = rBase.mul(rBase).mul(rBase.sqrt())
-        const latticeBand = float(0).toVar()
         const fpSq = dot(canopyFw, canopyFw).mul(invCanopyCellSq).toVar()
-        If(fpSq.lessThan(.49), () => {
-          const latticeFade = float(1).toVar()
-          If(fpSq.greaterThan(.09), () => { latticeFade.assign(invHermite(fpSq.sqrt(), .3, 2.5)) })
-          const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
-          const p = positionLocal.mul(invCanopyCell).toVar()
-          const edge = float(0).toVar()
-          If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
-          If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
-          If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
-          // Only evaluate Hermite and the travelling sine band on hex lattice edges (~14% of canopy pixels).
-          If(edge.lessThan(.07), () => {
-            const lattice = invHermite(edge, 0, 1 / .07).mul(latticeFade).toVar()
-            const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).toVar()
-            const b2 = b1.mul(b1).toVar()
-            const band = b2.mul(b2).mul(b2)
-            latticeBand.assign(lattice.mul(band.mul(.9).add(.22)))
+        if (useShaderF16(builder)) {
+          enableF16(builder)
+          out.assign(canopyStrengthF16({
+            posLocal: positionLocal, nLocal: normalLocal, nView: normalView, viewDir: positionViewDirection,
+            fpSq, t: time,
+          }))
+        } else {
+          const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
+          const rBase = float(1).sub(facing).toVar()
+          const rim = rBase.mul(rBase).mul(rBase.sqrt())
+          const latticeBand = float(0).toVar()
+          If(fpSq.lessThan(.49), () => {
+            const latticeFade = float(1).toVar()
+            If(fpSq.greaterThan(.09), () => { latticeFade.assign(invHermite(fpSq.sqrt(), .3, 2.5)) })
+            const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+            const p = positionLocal.mul(invCanopyCell).toVar()
+            const edge = float(0).toVar()
+            If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
+            If(w.y.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xz).x.mul(w.y)) })
+            If(w.z.greaterThan(0.001), () => { edge.addAssign(hexCell(p.xy).x.mul(w.z)) })
+            // Only evaluate Hermite and the travelling sine band on hex lattice edges (~14% of canopy pixels).
+            If(edge.lessThan(.07), () => {
+              const lattice = invHermite(edge, 0, 1 / .07).mul(latticeFade).toVar()
+              const b1 = sin(positionLocal.z.mul(2.4).add(time.mul(2.1))).mul(.5).add(.5).toVar()
+              const b2 = b1.mul(b1).toVar()
+              const band = b2.mul(b2).mul(b2)
+              latticeBand.assign(lattice.mul(band.mul(.9).add(.22)))
+            })
           })
-        })
-        out.assign(rim.mul(1.1).add(latticeBand).add(.06))
+          out.assign(rim.mul(1.1).add(latticeBand).add(.06))
+        }
       })
       return out
-    })().toVar()
+    })() as N).toVar()
   }
   material.blending = T.CustomBlending
   material.blendSrc = T.OneFactor; material.blendDst = T.OneMinusSrcAlphaFactor
@@ -1518,14 +1862,15 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     let set = tiers[tier]
     if (set) for (const e of entries) e.mesh.material = set.get(e.mesh)!
     else {
-      // Keyed by source, and apart for meshes that scroll a track per instance (see `scrolls`).
-      const cache = new Map<T.Material, T.Material>(), instancedCache = new Map<T.Material, T.Material>()
+      // Keyed by source, and apart for meshes that scroll a track per instance (see `scrolls`)
+      // or single-surface opaque meshes pooled into the merged 16-slot showroom palette.
+      const cache = new Map<T.Material, T.Material>(), instancedCache = new Map<T.Material, T.Material>(), paletteCache = new Map<T.Material, T.Material>()
       // A set holds each shared material once, however many of its meshes wear it (see drop).
       const taken = new Set<T.Material>()
       const sky = tier > 0 ? sceneOf()?.environment ?? null : null
       try {
       for (const e of entries) {
-        const instanced = scrolls(e.mesh, e.source), shared = instanced ? instancedCache : cache
+        const instanced = scrolls(e.mesh, e.source)
         const own = authored.get(e.source) ?? null
         const tagged = statorEmissions.get(e.source)
         const stator = tagged?.authored === own ? tagged : undefined
@@ -1535,19 +1880,23 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         // across both merged bodies (<= PALETTE_SLOTS) and unmerged plain parts so they share one
         // NodeBuilder build across the entire fleet.
         const packedSource = mergedSurfaces.get(e.source)
+        const singlePalette = !packedSource && tier > 0 && !stator && canUseSinglePalette(e.source, roleOf(e.source, e.mesh.name), e.mesh, own, accent, instanced)
+        if (singlePalette) ensureZeroSurfaceId(e.mesh.geometry)
+        const shared = instanced ? instancedCache : singlePalette ? paletteCache : cache
         const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
         const poolPlain = stator || (sharePlainPacked && !delegatedToSharedPalette && Boolean(packedSource) && standardEmission.has(own))
         let variant = tier === 0 && !poolPlain ? e.source : shared.get(e.source)
         if (!variant) {
           const packed = mergedSurfaces.get(e.source), sources = packed ?? [e.source]
+          const useMerged = Boolean(packed) || singlePalette
           const program = tier === 0 ? 0 : programTier(tier as 1 | 2 | 3)
-          const key = signature(sources, Boolean(packed), program, e.mesh.name, own, accent, instanced, decorate, heated, stator)
+          const key = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator)
           const found = key === null ? undefined : pool.get(key)
           if (found) { variant = found.material; if (!taken.has(variant)) { taken.add(variant); found.users++; showroomShare.users++; showroomShare.reused++ } }
           else {
             variant = tier === 0
               ? plainPacked(e.source, sources, stator)
-              : build(sources, Boolean(packed), program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator)
+              : build(sources, useMerged, program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator)
             // Split at the waterline per pixel (issue 507): before it is first drawn or warmed.
             if (splitParts.has(e.mesh)) weighWaterHalf(variant)
             // Only initialize new showroom materials. Parked users must preserve a live sky binding.
@@ -1563,7 +1912,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       if (owner) for (const { mesh, source } of entries) {
         const surfaces = mergedSurfaces.get(source) ?? [source]
         const drawn = mesh.material as T.Material
-        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true, mesh)
+        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true || drawn.userData.mergedPalette === true, mesh)
       }
       // Last, over the decorated and wet graphs: each new showroom material, once (leanInNormalsPrePass).
       if (tier > 0) for (const { mesh } of entries) leanInNormalsPrePass(mesh.material as T.Material)

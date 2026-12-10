@@ -20,6 +20,8 @@ interface Row {
   shown: string
   unavailable: string
   moving: number
+  /** The gauge ring's level, or -1 with none. */
+  level: number
   ariaLabel: string
   /** Whether the row shows: an accessory with `shown` appears only while it can act (Flip). */
   visible: boolean
@@ -61,7 +63,7 @@ export class AccessoryControls {
       button.type = 'button'; button.className = 'acc-row'; button.dataset.id = accessory.id
       button.setAttribute('aria-pressed', 'false'); button.setAttribute('aria-disabled', 'false')
       button.innerHTML = `${keycapHtml(accessory.code === 'Space' ? 'SP' : accessory.cap)}<span class="acc-name" aria-hidden="true">${accessory.name}</span><i class="acc-pip" aria-hidden="true"></i>`
-      const row: Row = { accessory, button, on: false, shown: '', unavailable: '', moving: -2, ariaLabel: '', visible: true }
+      const row: Row = { accessory, button, on: false, shown: '', unavailable: '', moving: -2, level: -2, ariaLabel: '', visible: true }
       button.addEventListener('click', () => {
         this.wake()
         if (!row.unavailable) { accessory.toggle(this.input); this.onToggle?.() }
@@ -102,7 +104,15 @@ export class AccessoryControls {
         else if (this.tipRow === row) this.hideTip()
       }
       if (!visible) continue
+      this.state.level = -1
       const s = row.accessory.read(vehicle, this.input.state, this.state)
+      const level = s.level ?? -1
+      if (level !== row.level) {
+        // The gauge ring (hud-column.css .has-gauge): shown only for a row that reports a level.
+        if ((level >= 0) !== (row.level >= 0)) row.button.classList.toggle('has-gauge', level >= 0)
+        if (level >= 0) row.button.style.setProperty('--acc-level', String(level))
+        row.level = level
+      }
       // Wings move for about a second: a coarse step keeps the writes to a few.
       const moving = s.moving < 0 ? -1 : Math.round(s.moving * 10) / 10
       if (s.on === row.on && s.value === row.shown && s.unavailable === row.unavailable && moving === row.moving) continue

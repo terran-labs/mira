@@ -52,9 +52,9 @@ function countTriangles(root: THREE.Object3D): number {
 
 const KNOWN_MATS = new Set([
   'CyberSteel', 'CyberGlass', 'CyberCladding', 'CyberLiner', 'CyberTonneau',
-  'CyberAlloy', 'CyberRotor', 'CyberMirror', 'CyberTyre', 'CyberTrack',
+  'CyberAlloy', 'CyberRotor', 'CyberTyre', 'CyberTrack',
   'CyberHeadLamp', 'CyberTailLamp', 'CyberAmberLamp', 'CyberAccent', 'CyberInterior',
-  'CyberSeat', 'CyberScreen', 'CyberInteriorLight',
+  'CyberSeat', 'CyberDriverSeat', 'CyberScreen', 'CyberInteriorLight',
 ])
 
 /**
@@ -166,7 +166,8 @@ describe('Cyber texture-free GLBs on disk', () => {
 
     // Wheels/tracks animate and warm cleanly behind cover.
     const wheelsGroup = skin.object.getObjectByName('cyber-wheels')!
-    expect(wheelsGroup.children).toHaveLength(layout.length)
+    // One corner per wheel, plus the running gear (cyber-linkages) on wheeled builds.
+    expect(wheelsGroup.children.filter(c => c.name.startsWith('cyber-wheel-'))).toHaveLength(layout.length)
     skin.setWheel(0, new THREE.Vector3(-1, 0, -2), 0.25, 1.4)
     expect(wheelsGroup.children[0].position.z).toBe(-2)
     expect(wheelsGroup.children[0].rotation.y).toBeCloseTo(0.25, 5)

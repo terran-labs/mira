@@ -255,6 +255,8 @@ export class HoverBody {
       for (const x of [-.08, .08]) {
         const vane = new T.Mesh(new T.BoxGeometry(.018, Math.min(.25, b.gimbal.halfHeight * 1.7), .09), table.chrome)
         // Inside the lip, so they read as part of the nozzle and not as blocks behind it.
+        // Receive shadows like the rest of the hull so the vanes share the merged showroom shader.
+        vane.receiveShadow = true
         vane.position.set(x, 0, -.045); this.thruster.add(vane)
       }
       this.object.add(this.thruster)

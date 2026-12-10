@@ -131,36 +131,63 @@ const box = new Vector4(0, 0, 0, 0)
 const offset = new Vector4(0, 0, 0, 0)
 let refreshed = -1
 
-/** Once a frame, whichever uniform is asked first. Exported for tests. */
-export function refreshCutout(frameId: number): { inverse: Matrix4; box: Vector4; offset: Vector4 } {
-  if (frameId === refreshed) return state
-  refreshed = frameId
+/**
+ * Immediately refresh the cutout state for CPU-side particle/bubble exclusion (#534) using the
+ * current subject's live world matrix. Returns true while a cockpit cutout is active.
+ */
+export function syncCutout(): boolean {
   const vehicle = waterVehicleCutout.value > 0 ? subject?.() : null
   const volume = vehicle
     ? (typeof vehicle.cockpitCutout === 'function' ? vehicle.cockpitCutout() : cockpitVolumeOf(vehicle.kind))
     : null
   if (!vehicle || !volume) {
     box.w = 0
-    return state
+    return false
   }
   if (liquidCheck) {
     const m = vehicle.object.matrixWorld.elements
     if (!liquidCheck(m[12], m[13], m[14])) {
       box.w = 0
-      return state
+      return false
     }
   }
   inverse.copy(vehicle.object.matrixWorld).invert()
-  // A vehicle whose matrix is not finite or cannot be inverted (invert() then gives zeros) has no cockpit to find.
   const e = inverse.elements
   let sum = 0
   for (let i = 0; i < 16; i++) sum += Math.abs(e[i])
   if (!Number.isFinite(sum) || sum === 0) {
     box.w = 0
-    return state
+    return false
   }
   box.set(volume.half[0], volume.half[1], volume.half[2], 1)
   offset.set(volume.centre[0], volume.centre[1], volume.centre[2], volume.radius)
+  return true
+}
+
+/**
+ * Whether a world point (expanded by `margin`, e.g. a bubble or mote radius) lies inside the
+ * currently active cockpit cutout (#534). Uses the latest state from `refreshCutout`/`syncCutout`.
+ */
+export function isInsideActiveCockpit(wx: number, wy: number, wz: number, margin = 0): boolean {
+  if (box.w <= 0.5) return false
+  const e = inverse.elements
+  const x = e[0] * wx + e[4] * wy + e[8] * wz + e[12]
+  const y = e[1] * wx + e[5] * wy + e[9] * wz + e[13]
+  const z = e[2] * wx + e[6] * wy + e[10] * wz + e[14]
+  const r = offset.w
+  const qx = Math.abs(x - offset.x) - (box.x - r)
+  const qy = Math.abs(y - offset.y) - (box.y - r)
+  const qz = Math.abs(z - offset.z) - (box.z - r)
+  const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0))
+  const d = outside + Math.min(Math.max(qx, qy, qz), 0) - r
+  return Number.isFinite(d) && d < margin
+}
+
+/** Once a frame, whichever uniform is asked first. Exported for tests. */
+export function refreshCutout(frameId: number): { inverse: Matrix4; box: Vector4; offset: Vector4 } {
+  if (frameId === refreshed) return state
+  refreshed = frameId
+  syncCutout()
   return state
 }
 const state = { inverse, box, offset }
@@ -172,6 +199,22 @@ const cutoutInvMatrix = uniform(inverse).setGroup(renderGroup).onRenderUpdate((f
 const cutoutBox = uniform(box).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refreshCutout(frame.frameId) })
 /** The box's middle in the vehicle's frame, and its corner radius in w. */
 const cutoutOffset = uniform(offset).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refreshCutout(frame.frameId) })
+
+/**
+ * Returns 0 when `worldPosition` lies inside (or within `margin` metres of) the active
+ * vehicle cockpit volume, and 1 otherwise. Safe in both vertex and fragment stages (#534).
+ */
+export const outsideCockpit = Fn(([worldPosition, margin]: [N, N]) => {
+  const keep = float(1).toVar()
+  If((cutoutBox as N).w.greaterThan(0.5), () => {
+    const local = (cutoutInvMatrix as N).mul(vec4(worldPosition, 1)).xyz
+    const radius = (cutoutOffset as N).w
+    const q: N = abs(local.sub((cutoutOffset as N).xyz)).sub((cutoutBox as N).xyz.sub(radius)).toVar()
+    const distance = length(max(q, vec3(0))).add(max(q.x, max(q.y, q.z)).min(float(0))).sub(radius)
+    If(distance.lessThan(margin), () => { keep.assign(0) })
+  })
+  return keep
+})
 
 /**
  * Passes `colour` through, discarding the fragment where `worldPosition` (the flat world, as the

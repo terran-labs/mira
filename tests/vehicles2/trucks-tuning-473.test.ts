@@ -277,27 +277,28 @@ describe('always-on HDR emissive bloom headlights and DRLs (#450, #451)', () => 
   })
 })
 
-describe('Cyber lifted off-road suspension stance (#450)', () => {
-  it('stands visibly lifted above its unlifted drawing baseline at rest and stays lifted at 30 m/s', async () => {
+describe('Cyber suspension stance (#450)', () => {
+  it('stands on its drawing\'s ground at rest (the owner lowered it, 9 December 2026) and keeps its belly off the road at 30 m/s', async () => {
     const bed = await makeBed()
     const std = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 0))
     std.isLocal = false
     bed.run(2.0)
     const restY = std.body.translation().y
-    expect(restY).toBeGreaterThan(CYBER_DRAWING_GROUND + 0.11)
+    // Tyres fill the arches as drawn: neither floating over them nor sunk into the ground.
+    expect(Math.abs(restY - CYBER_DRAWING_GROUND)).toBeLessThan(0.04)
 
-    // Accelerate to 30+ m/s and verify the suspension stays lifted instead of slamming 30 cm down.
+    // At speed the suspension does not slam the sills (0.34 m over the drawing's ground) onto the road.
     std.input.y = 1
     bed.run(3.0)
     const fastY = std.body.translation().y
     expect(Math.hypot(std.body.linvel().x, std.body.linvel().z)).toBeGreaterThan(25)
-    expect(fastY).toBeGreaterThan(CYBER_DRAWING_GROUND + 0.06)
+    expect(fastY - CYBER_DRAWING_GROUND + 0.34).toBeGreaterThan(0.15)
 
     const leviBed = await makeBed()
     const levi = leviBed.add(new Cyber(leviBed.game, leviBed.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 3))
     levi.isLocal = false
     leviBed.run(2.0)
-    expect(levi.body.translation().y).toBeGreaterThan(LEVIATHAN_DRAWING_GROUND + 0.11)
+    expect(Math.abs(levi.body.translation().y - LEVIATHAN_DRAWING_GROUND)).toBeLessThan(0.04)
   })
 
   it('gives Cyber Baja extra clearance and race-tuned trophy-truck damping over drops without pogoing', async () => {

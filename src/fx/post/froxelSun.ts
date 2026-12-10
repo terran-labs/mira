@@ -1,5 +1,6 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, Vector4, type DirectionalLight } from 'three/webgpu'
-import { If, dot, float, inverseSqrt, smoothstep, texture, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, If, dot, float, inverseSqrt, smoothstep, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { lightHandover } from '../../world/sky/skyMath'
 import { fogDensity } from '../../world/sky/skyParams'
 import { aerialHeightNow, fogLighting } from '../../world/weather/fog'
@@ -11,6 +12,20 @@ import { FROXEL_FAR } from './froxelGrid'
 import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, usableCascades } from './volumetricFog'
 
 type N = any // TSL node
+
+const froxelSunDirectF16 = wgslFn(`
+fn froxelSunDirectF16(
+  hgIn: vec4<f32>, cosIn: f32, phaseCapIn: f32, visIn: f32, shadeDepthIn: f32,
+  sunlightIn: vec3<f32>, extraIn: f32, shaftsIn: f32, carrierIn: f32
+) -> vec3<f32> {
+  let base = max(f16(hgIn.x) - f16(hgIn.y) * f16(clamp(cosIn, -1.0, 1.0)), 0.0001h);
+  let inv = inverseSqrt(base);
+  let phase = min(f16(hgIn.z) * inv * inv * inv, f16(phaseCapIn));
+  let direct = clamp(1.0h - (1.0h - f16(visIn)) * f16(shadeDepthIn), 0.0h, 1.0h);
+  let scatter = f16(extraIn * shaftsIn + carrierIn * ${FOG_HAZE_GLOW});
+  return vec3<f32>(vec3<f16>(min(sunlightIn, vec3<f32>(60000.0))) * (phase * direct * scatter));
+}
+`)
 
 export interface FroxelSunInputs {
   source: SunSource
@@ -129,11 +144,21 @@ export class FroxelSun {
         })
         if (this.inputs.cloudVisibility) visibility.mulAssign(this.inputs.cloudVisibility(world))
       })
-      const base = this.hgParams.x.sub(this.hgParams.y.mul(dot(ray, this.direction).clamp(-1, 1))).max(1e-4)
-      const inv = inverseSqrt(base).toVar()
-      const phase = this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap)
-      const direct = visibility.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
-      radiance.addAssign(this.sunlight.mul(phase).mul(direct).mul(extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW))))
+      const cosVal = dot(ray, this.direction)
+      radiance.addAssign(Fn((_: unknown[], builder: N) => {
+        if (useShaderF16(builder)) {
+          enableF16(builder)
+          return froxelSunDirectF16({
+            hgIn: this.hgParams, cosIn: cosVal, phaseCapIn: this.phaseCap, visIn: visibility, shadeDepthIn: this.shadeDepth,
+            sunlightIn: this.sunlight, extraIn: extra, shaftsIn: this.shafts, carrierIn: carrier,
+          })
+        }
+        const base = this.hgParams.x.sub(this.hgParams.y.mul(cosVal.clamp(-1, 1))).max(1e-4)
+        const inv = inverseSqrt(base).toVar()
+        const phase = this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap)
+        const direct = visibility.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
+        return this.sunlight.mul(phase).mul(direct).mul(extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW)))
+      })() as N)
     })
     return radiance
   }

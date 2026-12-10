@@ -24,7 +24,10 @@ import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type Plum
 import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
-import { CYBER_SHAPE, type CyberShape, type Station } from './shape'
+import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
+import type { CyberThrusterMode } from './Cyber'
+import { CyberLinkages } from './cyberLinkages'
+import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
   SHARED_TRACK_POD_GLB, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
@@ -47,7 +50,7 @@ export const CYBER_WHEEL_GLBS: Readonly<Record<'aero' | 'baja' | 'track', string
 
 /** Reference dimensions baked into the canonical road/off-road wheel GLBs. */
 const WHEEL_GLB_BASE_RADIUS = 0.45
-const WHEEL_GLB_BASE_HALF_W: Record<'aero' | 'baja' | 'track', number> = {
+export const WHEEL_GLB_BASE_HALF_W: Record<'aero' | 'baja' | 'track', number> = {
   aero: 0.152,
   baja: 0.175,
   track: TRACK_POD_HALF_WIDTH,
@@ -251,6 +254,8 @@ export class CyberSkin implements BuggySkin {
   private readonly trim = setRole(new T.MeshStandardMaterial({ color: 0x1d2127, roughness: 0.86, metalness: 0.06, name: 'cyber-interior' }), 'trim')
   /** Matte charcoal seats; 'trim' keeps the vehicle's own colour and roughness. */
   private readonly seat = setRole(new T.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.9, metalness: 0, name: 'cyber-seat' }), 'trim')
+  /** The driver's own seat back and headrest: the seat's look, its own material so the ride camera can leave it out. */
+  private readonly driverSeat = (() => { const m = setRole(new T.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.9, metalness: 0, name: 'cyber-driver-seat' }), 'trim'); return m })()
   /** The cabin's light parts (the dash's top, the pillar and door-top trim), so the view from the seat is not a dark box. */
   private readonly trimLight = setRole(new T.MeshStandardMaterial({ color: 0xb4b7bb, roughness: 0.82, metalness: 0, name: 'cyber-interior-light' }), 'trim')
   /** Dark centre screen with a faint cool glow (trim keeps its emission at every tier). */
@@ -261,11 +266,16 @@ export class CyberSkin implements BuggySkin {
   private readonly tyre = setRole(new T.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.93, metalness: 0.0, name: 'cyber-tyre' }), 'tyre')
   private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x17191d, roughness: 0.90, metalness: 0.02, name: 'cyber-track' }), 'track')
 
+  /** Photovoltaic cells: deep blue-black, glossy under their glass, and the bright aluminium frame between them. */
+  private readonly solarCell = setRole(new T.MeshStandardMaterial({ color: 0x070d1c, roughness: 0.22, metalness: 0.3, name: 'cyber-solar-cell' }), 'trim')
+  /** Coilover springs: the accent colour as painted metal trim, sharing the instanced linkage shader. */
+  private readonly springMat = setRole(new T.MeshStandardMaterial({ color: 0xb81a18, roughness: 0.34, metalness: 0.38, name: 'cyber-spring' }), 'trim')
+
   readonly headGlow = this.head.emissive
   readonly tailGlow = this.tail.emissive
   readonly sources: readonly T.MeshStandardMaterial[] = [
-    this.steel, this.frame, this.liner, this.darkAlloy, this.rotor, this.paint, this.accent,
-    this.canopy, this.trim, this.trimLight, this.seat, this.screen, this.head, this.tail, this.amber, this.tyre, this.track,
+    this.steel, this.frame, this.liner, this.darkAlloy, this.rotor, this.paint, this.accent, this.springMat,
+    this.canopy, this.trim, this.trimLight, this.seat, this.driverSeat, this.screen, this.head, this.tail, this.amber, this.tyre, this.track, this.solarCell,
   ]
   readonly coveredExtraMeshes: T.Mesh[] = []
 
@@ -280,8 +290,12 @@ export class CyberSkin implements BuggySkin {
   private readonly shape: CyberShape
   private readonly wheelRadius: number
   private plume: JetPlume | null = null
+  /** Wishbones, coilovers and half shafts (not on the track pods). */
+  private linkages: CyberLinkages | null = null
+  /** The Leviathan's 3 x 3 book-fold photovoltaic tonneau (cyber.solarArray); unbuilt on the other configs. */
+  readonly solar: SolarTonneau
   private lastThrustLevel = 0
-  private lastThrustMode: 'off' | 'launch' | 'trim' = 'off'
+  private lastThrustMode: CyberThrusterMode = 'off'
   private lastTyreScale: [number, number] = [1, 1]
   private detach?: () => void
   private detachDetail: () => void = () => {}
@@ -294,6 +308,7 @@ export class CyberSkin implements BuggySkin {
   private hasBodyColor = false
   private readonly unlistenWrap = params.onChange(id => {
     if (id === cyberWrapTint.def.id && this.hasBodyColor) this.applyStainlessWrap()
+    if (id === cyberSolarArray.def.id) this.setSolarEnabled(this.config === CYBER_CONFIG.leviathan && cyberSolarArray.value >= 1)
     if (id === headlightDrl.def.id && this.lastHead !== null) {
       this.setLights(this.lastTail === 2, this.lastHead, Number.isFinite(this.lastHeadNight) ? this.lastHeadNight : 1)
     }
@@ -303,6 +318,7 @@ export class CyberSkin implements BuggySkin {
   constructor(private readonly layout: readonly WheelSpec[], shape: CyberShape = CYBER_SHAPE, config = 0) {
     this.config = config
     this.shape = shape
+    this.arches = cyberArches(config)
     this.wheelRadius = shape.wheelRadius
     // Cyber renders as clean brushed stainless steel and satin cladding with zero buggy hex scales.
     for (const m of this.sources) m.userData.noScales = true
@@ -315,6 +331,13 @@ export class CyberSkin implements BuggySkin {
     this.lod1.visible = false
     this.lod2.visible = false
     this.object.add(this.body, this.lod1, this.lod2, this.wheelsGroup)
+    const six = config === CYBER_CONFIG.leviathan
+    this.solar = new SolarTonneau(coverFrame(six), shape.ground, { frame: this.rotor, cell: this.solarCell, tonneau: this.paint, liner: this.liner, strut: this.rotor })
+    this.setSolarEnabled(six && cyberSolarArray.value >= 1)
+    // Keep the procedural solar tonneau hidden until attachGlbAssets() applies showroom materials,
+    // so swapping to Leviathan never renders unconverted raw MeshStandardMaterial frames (#408).
+    if (typeof window !== 'undefined') this.solar.object.visible = false
+    this.object.add(this.solar.object)
 
     // Cold-gas thruster plumes (configs 0..2; omitted on 6x6 Leviathan).
     if (config !== CYBER_CONFIG.leviathan) {
@@ -353,7 +376,6 @@ export class CyberSkin implements BuggySkin {
       case 'CyberAlloy': return this.darkAlloy
       case 'CyberRotor': return this.rotor
       // The mirrors' glass (cyber_build.py): bright polished metal, the nearest showroom surface to a mirror.
-      case 'CyberMirror': return this.rotor
       case 'CyberTyre': return this.tyre
       case 'CyberTrack': return this.track
       case 'CyberHeadLamp': return this.head
@@ -362,6 +384,7 @@ export class CyberSkin implements BuggySkin {
       case 'CyberAccent': return this.accent
       case 'CyberInterior': return this.trim
       case 'CyberSeat': return this.seat
+      case 'CyberDriverSeat': return this.driverSeat
       case 'CyberInteriorLight': return this.trimLight
       case 'CyberScreen': return this.screen
       default: {
@@ -386,6 +409,10 @@ export class CyberSkin implements BuggySkin {
     this.lod2.clear()
     this.wheelsGroup.clear()
     this.wheelHandles.length = 0
+    this.glbTonneau.length = 0
+    this.linkages?.dispose()
+    this.linkages = null
+    this.hubCap.length = 0
     for (const g of this.owned) g.dispose()
     this.owned.length = 0
   }
@@ -427,11 +454,13 @@ export class CyberSkin implements BuggySkin {
         target.add(mesh)
       })
       mergeStatic(target, true)
+      if (!far) target.traverse(o => { if (o instanceof T.Mesh && o.material === this.paint) { this.glbTonneau.push(o); o.visible = !this.solar?.isEnabled } })
       // From the seat the glass is left out, so the view through the screen is clear and not seen through two
       // dark panes (seen in a browser, 8 December 2026). The ride camera hides what is tagged and keeps the
       // rest only on a vehicle not flagged as a whole cockpit; Cyber.ts lowers that flag.
       let panes = 0
-      target.traverse(o => { if (o instanceof T.Mesh && o.material === this.canopy) { o.userData.hideInRide = true; panes++ } })
+      // The driver's own seat back and headrest stand right behind the eye: left out from the seat too.
+      target.traverse(o => { if (o instanceof T.Mesh && (o.material === this.canopy || o.material === this.driverSeat)) { o.userData.hideInRide = true; panes++ } })
       void panes
       target.position.set(0, groundY, 0)
       if (reduced) markReducedShowroomDetail(target)
@@ -447,9 +476,11 @@ export class CyberSkin implements BuggySkin {
     // Mount 4 or 6 canonical wheel / track-pod corners from wheelScene.
     const wKind = cyberWheelKind(this.config)
     const baseRadiusScale = this.shape.wheelRadius / WHEEL_GLB_BASE_RADIUS
+    // Each tyre at its own width: the Baja's knobbies at CYBER_BAJA_TYRE_HALF_WIDTH (they were
+    // squeezed to the road tyre's 0.152 m, 13% under their own drawing).
     const baseWidthScale = wKind === 'track'
       ? 1
-      : this.shape.tyreHalfWidth / WHEEL_GLB_BASE_HALF_W[wKind]
+      : (wKind === 'baja' ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth) / WHEEL_GLB_BASE_HALF_W[wKind]
     // The tread's chevrons are laid out across the belt's real width.
     if (wKind === 'track') this.track.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
     const wheelRootSrc = wheelScene.getObjectByName('WheelRoot') ?? wheelScene
@@ -514,8 +545,10 @@ export class CyberSkin implements BuggySkin {
       }
     }
 
+    this.mountLinkages()
     this.applyTyreScales()
     this.applyShowroomSafe()
+    this.solar.object.visible = this.detail < 2
     this.registerDetail()
   }
 
@@ -555,9 +588,43 @@ export class CyberSkin implements BuggySkin {
         fallbackTrack: built.trackAnim,
       })
     }
+    this.mountLinkages()
     this.applyTyreScales()
     this.registerDetail()
   }
+
+  /** The drawn hub's rest height over the drawing's ground (cyber_build.py BUILDS `hub`). */
+  restHubY(): number {
+    return this.config === CYBER_CONFIG.leviathan ? 0.54 : this.config === CYBER_CONFIG.knobby ? 0.31 : this.config === CYBER_CONFIG.tracks ? 0.27 : 0.45
+  }
+
+  /** The running gear for wheeled builds, in the wheels' group so it shares their level of detail. */
+  private mountLinkages(): void {
+    if (this.config === CYBER_CONFIG.tracks) return
+    const six = this.config === CYBER_CONFIG.leviathan
+    this.linkages = new CyberLinkages(this.layout, { wall: 0.54 * (six ? 1.23 : 1), restHubY: this.restHubY(), ground: this.shape.ground, joint: six ? 0.12 : 0.10 }, {
+      arm: this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
+    })
+    this.wheelsGroup.add(this.linkages.object)
+  }
+
+  /**
+   * The GLB's own vault cover on the near levels of detail: hidden while the solar array is built,
+   * whose ribbed roll-up cover takes its place (the far level keeps it; the array is not drawn there).
+   */
+  private readonly glbTonneau: T.Mesh[] = []
+  private setSolarEnabled(on: boolean): void {
+    const was = this.solar.isEnabled
+    this.solar.setEnabled(on)
+    for (const m of this.glbTonneau) m.visible = !on
+    if (on && !was && this.detach) {
+      this.detach()
+      this.applyShowroomSafe()
+    }
+  }
+
+  /** Fold the solar array out (true) or back (false), eased (SolarTonneau.update). */
+  setSolar(deploy: boolean, dt: number): void { this.solar.update(deploy, dt) }
 
   /** Apply showroom PBR without touching JetPlume's custom TSL plume material. */
   private applyShowroomSafe(): void {
@@ -581,6 +648,7 @@ export class CyberSkin implements BuggySkin {
       this.lod1.visible = next === 1
       this.lod2.visible = next === 2
       this.wheelsGroup.visible = next < 2
+      this.solar.object.visible = next < 2
     })
   }
 
@@ -606,10 +674,34 @@ export class CyberSkin implements BuggySkin {
     return n
   }
 
+  /**
+   * The highest each wheel's hub may be drawn (body frame) so its tyre never touches or passes
+   * through its arch at full compression (issue 450). Worked out per wheel from the arch outline
+   * over it and the tyre's drawn radius; cached until the tyre size or the hub's z changes.
+   * Track pods ride open chamfered wells solved on their own (track_stance.py): not clamped.
+   */
+  private readonly arches: readonly ArchOutline[]
+  private readonly hubCap: { z: number; r: number; y: number }[] = []
+  maxHubY(index: number, z: number): number {
+    if (this.config === CYBER_CONFIG.tracks) return Infinity
+    const r = this.shape.wheelRadius * this.lastTyreScale[0]
+    let c = this.hubCap[index]
+    if (!c || Math.abs(c.z - z) > 1e-3 || c.r !== r) {
+      // Never below the drawing's own rest hub: a tyre tuned bigger than its arch (cyber.tireScale)
+      // then overlaps the fender rather than being pushed into the ground.
+      c = { z, r, y: Math.max(cyberMaxHubY(this.arches, this.shape.ground, z, r), this.restHubY() - this.shape.ground) }
+      this.hubCap[index] = c
+    }
+    return c.y
+  }
+
   setWheel(index: number, position: T.Vector3, steerAngle: number, spinAngle: number): void {
     const h = this.wheelHandles[index]
     if (!h) return
     h.root.position.copy(position)
+    const cap = this.maxHubY(index, position.z)
+    if (h.root.position.y > cap) h.root.position.y = cap
+    this.linkages?.setWheel(index, h.root.position, steerAngle)
     h.root.rotation.y = steerAngle
     if (h.fallbackTrack) {
       const anim = h.fallbackTrack
@@ -656,6 +748,7 @@ export class CyberSkin implements BuggySkin {
     this.hasBodyColor = true
     this.applyStainlessWrap()
     this.accent.color.set(accent)
+    this.springMat.color.set(accent)
   }
 
   setLights(braking: boolean, headlights = false, night = 1): void {
@@ -675,22 +768,29 @@ export class CyberSkin implements BuggySkin {
     }
   }
 
-  setThrusters(level: number, mode: 'off' | 'launch' | 'trim', steerX: number, steerY: number, dt: number, water?: PlumeWater): void {
+  setThrusters(level: number, mode: CyberThrusterMode, steerX: number, steerY: number, dt: number, water?: PlumeWater): void {
     const plume = this.plume
     if (!plume) return
     const eased = this.lastThrustLevel + (level - this.lastThrustLevel) * Math.min(1, dt * (level > this.lastThrustLevel ? 22 : 12))
     this.lastThrustLevel = eased < 1e-3 && level === 0 ? 0 : eased
-    this.lastThrustMode = this.lastThrustLevel > 0 ? mode : 'off'
+    if (level > 0) this.lastThrustMode = mode
+    else if (this.lastThrustLevel === 0) this.lastThrustMode = 'off'
     const active = this.lastThrustLevel
     if (active <= 0) {
       plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
       plume.setVector(0, 0, 0)
-    } else if (this.lastThrustMode === 'trim') {
-      plume.setLevels(active * 1.1, active * 1.35, active * 0.55, active * 0.8, 0.85, 0.75)
-      plume.setVector(-steerY * 0.25, -steerX * 0.25, 0)
+    } else if (this.lastThrustMode === 'boost') {
+      // The rear bells alone push forward.
+      plume.setLevels(active * 1.1, active * 1.45, 0, 0, 0.9, 0.5)
+      plume.setVector(0, 0, 0)
+    } else if (this.lastThrustMode === 'attitude') {
+      // Short puffs from the belly nozzles.
+      plume.setLevels(0, 0, active * 0.55, active * 0.75, 0.5, 0.55)
+      plume.setVector(-steerY * 0.2, -steerX * 0.2, 0)
     } else {
-      plume.setLevels(active * 0.55, active * 0.85, active * 1.25, active * 1.5, 0.75, 0.95)
-      plume.setVector(-steerY * 0.35, -steerX * 0.3, 0)
+      // The belly nozzles lift.
+      plume.setLevels(0, 0, active * 1.25, active * 1.5, 0.6, 0.95)
+      plume.setVector(-steerY * 0.25, -steerX * 0.25, 0)
     }
     if (water && (active > 0 || dt > 0)) plume.setWater(water, dt)
   }
@@ -702,9 +802,20 @@ export class CyberSkin implements BuggySkin {
     const prevLevel = this.lastThrustLevel
     const prevMode = this.lastThrustMode
     if (plume) plume.setLevels(1, 1.2, 1.2, 1.4, 0.9, 0.95)
+    // Config 0 is the only Cyber variant warmed during covered boot, so temporarily mount the
+    // procedural solar tonneau here too when enabled on this channel: swapping to Leviathan and
+    // unfolding the 3x3 canopy then compiles zero pipelines mid-play (#408).
+    const tempSolar = !this.solar.isEnabled && cyberSolarArray.value >= 1
+    let detachSolar: (() => void) | undefined
+    if (tempSolar) {
+      this.solar.setEnabled(true)
+      if (typeof window !== 'undefined') detachSolar = applySharedPlainShowroom(this.solar.object)
+    }
     try {
-      draw()
+      this.solar.drawCoveredParts(draw)
     } finally {
+      detachSolar?.()
+      if (tempSolar) this.solar.setEnabled(false)
       if (plume) {
         if (prevLevel <= 0) plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
         else this.setThrusters(prevLevel, prevMode, 0, 0, 0)
@@ -719,6 +830,7 @@ export class CyberSkin implements BuggySkin {
     this.clearGeometry()
     this.plume?.dispose()
     this.plume = null
+    this.solar.dispose()
     this.object.removeFromParent()
     for (const m of this.sources) m.dispose()
   }

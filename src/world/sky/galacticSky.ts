@@ -1,7 +1,7 @@
 import type { Node } from 'three/webgpu'
-import { Fn, If, abs, clamp, dot, exp, float, floor, fract, max, min, mix, sin, smoothstep, time, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, clamp, dot, exp, float, floor, fract, max, min, mix, sin, smoothstep, time, uniform, vec3, vec4, wgslFn } from 'three/tsl'
 import { params } from '../../../shared/params'
-import { fastGalacticNoise3 } from '../../core/shaderF16'
+import { enableF16, fastGalacticNoise3, useShaderF16 } from '../../core/shaderF16'
 import { milkyWayDust, milkyWayGlow, milkyWayLook, milkyWayTint, milkyWayWander, milkyWayWidth } from './milkyWayParams'
 
 /** Direction and pixel footprint in the rotating celestial frame. Gain includes sky visibility. */
@@ -182,7 +182,85 @@ export function sampleHero(direction: RGB, radius: number, pixelAngle: number, s
   return gain * peak * heroProfile(distance, radius, pixelAngle, size, peak * gain, clarity, h[1]) / Math.max(.001, exposure)
 }
 
-// Single-level WGSL function shared across all three star tiers (0, 1, 2).
+// Standalone WGSL f16 star layer (keeps cell hash and time phase in f32, runs disc/color/profile math in f16).
+const galacticStarLayerF16 = wgslFn(`
+fn galacticStarLayerF16(
+  pTier: f32, pCells: f32, pRadScale: f32,
+  pSkyDir: vec3<f32>, pPixelAng: f32, pStarSz: f32,
+  pRadius: f32, pTwinkle: f32, pGain: f32,
+  pMilky: f32, pBoost: f32, pMask: f32,
+  pClarity: f32, pTime: f32
+) -> vec3<f32> {
+  let sp = pSkyDir * pCells;
+  let hp = fract(floor(sp) * vec3<f32>(0.1031, 0.1030, 0.0973));
+  let hq = hp + dot(hp, hp.yxz + 33.33);
+  let hIn = fract((hq.xxy + hq.yxx) * hq.zyx);
+  var chance: f32 = 0.0;
+  if (pTier < 0.5) {
+    chance = 0.04;
+  } else if (pTier < 1.5) {
+    chance = pMask * 0.15 + 0.07;
+  } else {
+    chance = pMask * 0.29;
+  }
+  if (hIn.x <= 1.0 - chance) {
+    return vec3<f32>(0.0);
+  }
+  let offset = fract(sp) - 0.5 - (hIn - 0.5) * 0.16;
+  let dist2 = dot(offset, offset);
+  let baseRadius = pRadius * pRadScale;
+  var intrinsic = baseRadius;
+  if (pTier < 0.5) {
+    intrinsic = baseRadius * (1.0 + (1.0 - pClarity) * 0.55 * smoothstep(0.90, 0.98, hIn.y));
+  }
+  let wanted = max(intrinsic, pPixelAng * (pCells * 0.5) * pStarSz);
+  let widthIn = min(wanted, ${MAX_RADIUS});
+  var outerIn = widthIn;
+  if (pTier < 0.5) {
+    outerIn = min(${MAX_RADIUS}, widthIn * 1.55);
+  }
+  if (dist2 >= outerIn * outerIn) {
+    return vec3<f32>(0.0);
+  }
+  let d = f16(sqrt(dist2));
+  let width = f16(widthIn);
+  let outer = f16(outerIn);
+  let h = vec3<f16>(hIn);
+  let clarity = f16(pClarity);
+  let core = 1.0h - smoothstep(0.0h, width, d);
+  let mag = h.y;
+  let mag3 = mag * mag * mag;
+  var peak: f16 = 0.0h;
+  var profile: f16 = core;
+  if (pTier < 0.5) {
+    let lowP = mag3 * 0.54h + 0.10h + smoothstep(0.9h, 0.98h, mag) * 1.90h;
+    let hiP = (mag3 * 1.3h + 0.12h + smoothstep(0.9h, 0.98h, mag) * 2.9h) * f16(pBoost * (1.0 / 2.2));
+    peak = mix(lowP, hiP, clarity);
+    let halo = 1.0h - smoothstep(0.0h, outer, d);
+    let expPeak = f32(peak) * pGain;
+    profile = profile + halo * halo * (1.0h - core) * 0.045h * smoothstep(0.65h, 1.0h, clarity) * f16(smoothstep(${HERO_CUTOFF}.0, 4.2, expPeak));
+  } else if (pTier < 1.5) {
+    peak = mix(0.32h, 1.2h, clarity) * (mag3 * 0.8h + 0.2h);
+  } else {
+    peak = 0.46h * f16(pMask);
+  }
+  let warm = mix(vec3<f16>(${AMBER[0]}h, ${AMBER[1]}h, ${AMBER[2]}h), vec3<f16>(${GOLD[0]}h, ${GOLD[1]}h, ${GOLD[2]}h), smoothstep(0.0h, 0.36h, h.z));
+  let pale = mix(warm, vec3<f16>(${WHITE[0]}h, ${WHITE[1]}h, ${WHITE[2]}h), smoothstep(0.36h, 0.72h, h.z));
+  let colour = mix(pale, vec3<f16>(${BLUE[0]}h, ${BLUE[1]}h, ${BLUE[2]}h), smoothstep(0.72h, 1.0h, h.z));
+  let lum = dot(colour, vec3<f16>(${LUMA[0]}h, ${LUMA[1]}h, ${LUMA[2]}h));
+  let spectral = mix(vec3<f16>(1.0h), colour / max(lum, 0.0001h), mix(0.40h, 1.0h, clarity));
+  let twSin = f16(sin(pTime * (hIn.z * 1.4 + 0.6) + hIn.y * 6.2832) * 0.5 + 0.5);
+  let twinkle = 1.0h - f16(pTwinkle) * twSin;
+  let spread = f16(intrinsic / max(wanted, 1e-6));
+  var population: f16 = 1.0h;
+  if (pTier > 0.5 && pTier < 1.5) {
+    population = select(f16(min(pMilky, 1.0)), 1.0h, hIn.x > 0.93);
+  }
+  return vec3<f32>(spectral * (population * peak * profile * spread * spread * twinkle));
+}
+`)
+
+// Single-level WGSL/GLSL fp32 fallback function shared across all three star tiers (0, 1, 2).
 const galacticStarLayerFn: any = Fn(([tierF, cells, radScale, skyDir, pixelAngle, starSize, radiusU, twinkleU, gainU, milkyWayU, boostU, mask, clarity, tNow]: [N, N, N, V, N, N, N, N, N, N, N, N, N, N]) => {
   const sp = skyDir.mul(cells).toVar()
   const hp = fract(floor(sp).mul(vec3(.1031, .1030, .0973))).toVar()
@@ -246,10 +324,22 @@ const galacticStarLayerFn: any = Fn(([tierF, cells, radScale, skyDir, pixelAngle
 })
 
 function layer(tier: Tier, i: GalacticSkyInputs, mask: N, clarity: N): V {
-  return galacticStarLayerFn(
-    float(tier), float(CELLS[tier]), float(RADIUS[tier]),
-    i.skyDir, i.pixelAngle, i.starSize, i.radius, i.twinkle, i.gain, i.milkyWay, i.boost, mask, clarity, time,
-  )
+  return Fn((_: unknown[], builder: any) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return galacticStarLayerF16({
+        pTier: float(tier), pCells: float(CELLS[tier]), pRadScale: float(RADIUS[tier]),
+        pSkyDir: i.skyDir, pPixelAng: i.pixelAngle, pStarSz: i.starSize,
+        pRadius: i.radius, pTwinkle: i.twinkle, pGain: i.gain,
+        pMilky: i.milkyWay, pBoost: i.boost, pMask: mask,
+        pClarity: clarity, pTime: time,
+      })
+    }
+    return galacticStarLayerFn(
+      float(tier), float(CELLS[tier]), float(RADIUS[tier]),
+      i.skyDir, i.pixelAngle, i.starSize, i.radius, i.twinkle, i.gain, i.milkyWay, i.boost, mask, clarity, time,
+    )
+  })() as unknown as V
 }
 
 const live = (param: { value: number; def: { id: string } }) => {
@@ -281,10 +371,17 @@ function organicBand(d: V, clarity: N): Node<'vec4'> {
       const sigma = u.width.mul(.15).mul(w2.mul(.55).add(.75)).toVar()
       const edge = float(1).sub(smoothstep(.4, ORGANIC_LIMIT, abs(lat0)))
       const core = exp(lat.mul(lat).div(sigma.mul(sigma).mul(-2))).mul(edge).toVar()
-      const mottle = smoothstep(.28, .8, fbm3(4.5, 17)).toVar()
+      // Skip 3-octave mottle and dust lane FBM evaluations when core is zero on the outer band wings.
+      const mottle = float(0).toVar()
+      const lanes = float(0).toVar()
+      If(core.greaterThan(0.001), () => {
+        mottle.assign(smoothstep(.28, .8, fbm3(4.5, 17)))
+        If(u.dust.greaterThan(0.001), () => {
+          lanes.assign(smoothstep(.56, .8, fbm3(9, 41)))
+        })
+      })
       const riftWidth = r2.mul(.035).add(.02)
       const rift = float(1).sub(smoothstep(0, riftWidth, abs(lat.sub(r1.sub(.5).mul(.1))))).mul(smoothstep(.46, .66, r2))
-      const lanes = smoothstep(.56, .8, fbm3(9, 41))
       const dust = min(min(rift.mul(.85).add(lanes.mul(.5).mul(core)), .85).mul(u.dust), .95).toVar()
       const wide = sigma.mul(1.4)
       const bulge = smoothstep(.3, 1, d.x).mul(exp(lat.mul(lat).div(wide.mul(wide).mul(-2)))).toVar()

@@ -525,6 +525,7 @@ export function buildTrackPod(radius: number, halfWidth: number, side: number, m
   }
 
   mergeStatic(carrier, true)
+  carrier.traverse(o => { if (o instanceof T.Mesh) o.receiveShadow = true })
   rock.add(carrier)
 
   // 3. Rotating toothed top drive sprocket (spins smoothly with wheel speed).
@@ -550,6 +551,7 @@ export function buildTrackPod(radius: number, halfWidth: number, side: number, m
     sprocket.add(new T.Mesh(tooth, mats.steel))
   }
   mergeStatic(sprocket, true)
+  sprocket.traverse(o => { if (o instanceof T.Mesh) o.receiveShadow = true })
   rock.add(sprocket)
 
   // 4. 14 low-profile molded outer rubber grouser cleats in one InstancedMesh (cuts 52 draws).
@@ -557,7 +559,7 @@ export function buildTrackPod(radius: number, halfWidth: number, side: number, m
   const cleatGeo = new T.BoxGeometry(w * 1.94, r * 0.042, r * 0.09)
   owned.push(cleatGeo)
   const cleats = new T.InstancedMesh(cleatGeo, mats.tyre, cleatCount)
-  cleats.castShadow = true
+  cleats.castShadow = cleats.receiveShadow = true
   const dummy = new T.Object3D()
   for (let i = 0; i < cleatCount; i++) {
     const sample = sampleTrackLoop(loop, segLengths, perimeter, (i / cleatCount) * perimeter)

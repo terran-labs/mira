@@ -44,6 +44,8 @@ export interface SurfaceInput {
   madeRoad: boolean
   /** Metres to the nearest materialization/spawn pad centre, if known. */
   padDist?: number
+  /** Depth of liquid water above the ground at this point, metres (0 or absent on dry land or lava). */
+  waterDepth?: number
 }
 
 // Looks, by index into palettes.ts LOOK_NAMES.
@@ -64,6 +66,15 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   } else if (i.roadDist < 2.4) {
     // The worn band is the two ruts at 1.3 m and the strip between and beside them.
     return 'track'
+  }
+  // Submerged water beds (inland mountaintop lakes, pools, rivers and ocean beds alike):
+  // treat as soft bed sediment instead of snow or bare rock so submerged tyres leave clear
+  // tracks and raise rich silt plumes everywhere underwater (#517).
+  if ((i.waterDepth ?? 0) > 0.05 && !i.lavaSea) {
+    if (i.slope > 0.55) return 'rock'
+    if (i.look === SWAMP) return 'mud'
+    if (i.look === 0 || i.look === OBSIDIAN || i.look === 6 || i.look === MOON) return 'dust'
+    return 'sand'
   }
   // Snow lies above the line and thins on steep faces (material.ts: 45 m ramp, slope 0.22 to 0.5).
   if (i.height > i.snowHeight + 22 && i.slope < 0.36) return 'snow'
