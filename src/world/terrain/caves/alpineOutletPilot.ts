@@ -1,0 +1,82 @@
+import type { TerrainData } from '../generate'
+import { findDrops, RIVER_LAVA_DEPTH, type LavaRiver } from '../lava'
+import { subSeed } from '../noise'
+import { HeightSampler } from '../sampler'
+import { KIND_ALPINE, LOOK_ALPINE } from '../settings'
+import type { SpringCavePlacement } from '../springCaveLayout'
+import { centreline, floorAt, toWorld, type CavernPlacement } from './cavernShape'
+
+const REPORTED = { x: 205.5, z: -203.6 }
+const PILOT_SEED = 373048
+
+/** One surveyed Alpine spring. The selected rock face is upstream of its old freestanding arch. */
+export function planAlpineOutlet(data: TerrainData, spring: SpringCavePlacement): CavernPlacement | undefined {
+  if (data.seed !== PILOT_SEED || data.settings.kind !== KIND_ALPINE || data.settings.look !== LOOK_ALPINE || !data.settings.caves) return undefined
+  if (Math.hypot(spring.x - REPORTED.x, spring.z - REPORTED.z) > 45) return undefined
+  const terrain = new HeightSampler(data)
+  const seed = subSeed(spring.seed, 291)
+  const sign = seed & 1 ? 1 : -1
+  const w = { x: 0, z: 0 }
+  const ground = { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), volcanic: new Float32Array(0) }
+  let best: CavernPlacement | undefined
+  let bestScore = Infinity
+  for (let offset = 4; offset <= 22; offset += 0.5) {
+    const x = spring.x - spring.dirX * offset, z = spring.z - spring.dirZ * offset
+    for (const turn of [0, sign * 0.24, -sign * 0.24, sign * 0.45, -sign * 0.45]) {
+      const cos = Math.cos(turn), sin = Math.sin(turn)
+      const dirX = -spring.dirX * cos + spring.dirZ * sin
+      const dirZ = -spring.dirX * sin - spring.dirZ * cos
+      const floor = spring.y + 0.16
+      const face = terrain.heightAt(x, z)
+      if (face < floor - 3 || face > floor + 3) continue
+      if (terrain.heightAt(x - dirX * 7, z - dirZ * 7) > floor - 4) continue
+      for (const length of [24, 21, 18]) {
+        const bend = sign * (1.9 + ((seed >>> 9) & 31) * 0.025)
+        const c: CavernPlacement = {
+          x, z, y: floor, dirX, dirZ, length, bend, portal: 3, apron: 5,
+          tunnelHalf: spring.halfWidth, tunnelHeight: spring.archHeight,
+          chamberLong: 8.5, chamberWide: 9.5, chamberHeight: spring.chamberHeight,
+          centreX: 0, centreZ: 0, clearRadius: length / 2 + 19, seed, ground, outletPilot: true,
+        }
+        let covered = true
+        for (const s of [9, 14, length, length + 5]) {
+          const crown = s >= length ? c.chamberHeight : c.tunnelHeight
+          for (const side of [-4.5, 0, 4.5]) {
+            toWorld(c, s, centreline(c, s) + side, w)
+            if (terrain.heightAt(w.x, w.z) - floorAt(c, s) < crown + 2.5) covered = false
+          }
+        }
+        if (!covered) continue
+        // Prefer the original fall's direction, then the shorter covered route.
+        const score = Math.abs(face - floor) * 2 + Math.abs(turn) * 8 + length * 0.1
+        if (score >= bestScore) continue
+        toWorld(c, length / 2, bend * 0.5, w)
+        c.centreX = w.x
+        c.centreZ = w.z
+        best = c
+        bestScore = score
+      }
+    }
+  }
+  return best
+}
+
+/** Give the same curved tunnel and source to the liquid mesh and the gameplay query. */
+export function routeAlpineOutlet(river: LavaRiver, cave: CavernPlacement, radius: number): void {
+  const tunnel = []
+  const sections = Math.ceil(cave.length / 2)
+  for (let i = 0; i <= sections; i++) {
+    const s = cave.length * (1 - i / sections)
+    tunnel.push({ ...toWorld(cave, s, centreline(cave, s), { x: 0, z: 0 }), y: floorAt(cave, s) + RIVER_LAVA_DEPTH })
+  }
+  const head = tunnel[0]
+  river.source = { x: head.x, z: head.z, radius, surface: head.y }
+  river.points.unshift(...tunnel)
+  for (const p of tunnel) {
+    river.bounds.minX = Math.min(river.bounds.minX, p.x)
+    river.bounds.maxX = Math.max(river.bounds.maxX, p.x)
+    river.bounds.minZ = Math.min(river.bounds.minZ, p.z)
+    river.bounds.maxZ = Math.max(river.bounds.maxZ, p.z)
+  }
+  river.drops = findDrops(river.points)
+}
