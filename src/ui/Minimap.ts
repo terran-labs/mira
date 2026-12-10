@@ -413,7 +413,7 @@ export class Minimap {
   private readonly poleLabel = document.createElement('span')
   private pole: { x: number; z: number } | null = null
   private readonly polePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 1 }
-  /** The labels' shared resting centre and the rim radius, measured in CSS pixels. */
+  /** The compass label's resting centre and rim radius, measured in CSS pixels. */
   private labelRadius = 0
   private labelX = 0
   private labelY = 0
@@ -431,6 +431,7 @@ export class Minimap {
     north.textContent = pole.textContent = 'N'
     north.setAttribute('aria-hidden', 'true'); pole.setAttribute('aria-hidden', 'true')
     pole.style.opacity = '0'
+    pole.style.top = pole.style.left = '50%'
     // The vehicle dart stays above the geographic label when both are centred.
     this.element.append(this.canvas, pole, this.marks, north, this.ring); parent.append(this.element)
     // Layout is read only here: on resize, and when the screen's pixel ratio changes (a window
@@ -630,9 +631,12 @@ export class Minimap {
     if (pole.blend < 1) {
       turnOffset(pole.x, pole.y, turn, north)
       const k = this.width / UNITS
-      this.poleLabel.style.translate = `${(north.x * k - this.labelX).toFixed(2)}px ${(north.y * k - this.labelY).toFixed(2)}px`
+      this.poleLabel.style.translate = `${(north.x * k).toFixed(2)}px ${(north.y * k).toFixed(2)}px`
       // Leave enough of the N visible around the dart on arrival, including on small maps.
-      if (redraw) this.poleLabel.style.scale = (1 + Math.max(0, 1 - Math.hypot(pole.x, pole.y) / (2 * ARROW.self * this.markScale))).toFixed(3)
+      if (redraw) {
+        const scale = 1 + Math.max(0, 1 - Math.hypot(pole.x, pole.y) / (2 * ARROW.self * this.markScale))
+        this.poleLabel.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`
+      }
     }
   }
   private drawMarks(cx: number, cz: number, size: number, now: number): void {
