@@ -12,7 +12,7 @@ import { LEVELS, presetFor, type QualityLevel } from '../../src/core/quality'
 import { orbitalPaths } from '../../src/ui/galaxy/Galaxy'
 import { ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 import {
-  SHAFT_CLOUD_MOST, SHAFT_SOFT, atmoShade, setAtmoShadeMaps, shaftCloud, shaftLand, shaftSun, shaftTile, spaceSunCrisp,
+  SHAFT_CLOUD_MOST, SHAFT_SKY_FLOOR, SHAFT_SOFT, atmoShade, setAtmoShadeMaps, shaftCloud, shaftLand, shaftSun, shaftTile, spaceSunCrisp,
 } from '../../src/world/sky/atmoNodes'
 import { dayFloor } from '../../src/world/sky/dayParams'
 import { effectiveDayLength, planetDayLength } from '../../src/world/sky/dayCycle'
@@ -182,9 +182,9 @@ describe('shafts in the planet\'s air', () => {
       expect(out).toBeLessThanOrEqual(stepSun + 1e-12)
       if (!(strength > 0)) expect(out).toBe(stepSun)
     }
-    // Full sun where nothing shades, none deep in a land shadow at full strength.
+    // Full sun where nothing shades; deep in a land shadow at full strength retains multiple-scattered skylight floor (#556).
     expect(shaftSun(1, 1, 1, 1)).toBe(1)
-    expect(shaftSun(1, 0, 1, 1)).toBe(0)
+    expect(shaftSun(1, 0, 1, 1)).toBeCloseTo(SHAFT_SKY_FLOOR, 9)
   })
 
   it('shades a step under the land\'s shadow and clears one above it, softly', () => {
