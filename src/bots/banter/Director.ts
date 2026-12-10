@@ -327,6 +327,21 @@ export class BanterDirector {
     return text ? this.announce(bot, text, exempt) : false
   }
 
+  /** Expand a single template string for `bot` and announce it, respecting chatter and budget. */
+  sayTemplate(bot: number, template: string, ctx: Context = {}, exempt = false): boolean {
+    const s = this.bots.get(bot)
+    if (!s) return false
+    const full: Context = {
+      me: s.short,
+      role: s.name.split(' ').slice(1).join(' ') || 'bot',
+      planet: this.world.planet(),
+      sea: this.world.sea(),
+      ...ctx,
+    }
+    const text = expand(template, full, this.r)
+    return text ? this.announce(bot, text, exempt) : false
+  }
+
   private readonly budget = new ChatterBudget()
   private allowed(key: string): boolean {
     if (exempt(key) || !this.chatterOn) return true

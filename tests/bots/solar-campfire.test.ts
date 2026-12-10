@@ -21,6 +21,11 @@ import { expand, type Context } from '../../src/bots/banter/grammar'
 import { seededRandom } from '../../src/bots/random'
 import { Picker } from '../../src/bots/banter/grammar'
 import {
+  CAMPFIRE_GHOST_STORIES,
+  isCampfireNight,
+  isGhostStoryRequest,
+} from '../../src/bots/play/campfireStories'
+import {
   CAMPFIRE_KEEP_OUT,
   CAMPFIRE_RADIUS,
   SolarCampfireDirector,
@@ -117,11 +122,30 @@ describe('Solar campfire banter templates', () => {
   const RETIRED = /Mira Buggy|\bClassic\b|\btag beams?\b|\bBig Red\b|\bPesters?\b|\bBungee\b/i
   const DASHES = /[\u2014\u2013]|--/
 
-  it('expands every template across every voice cleanly with no banned words or dashes', () => {
+  it('expands every campfire template and 3-beat ghost story across every voice cleanly with no banned words or dashes', () => {
     const r = seededRandom(42)
-    const keys = ['solar.campfire.join', 'solar.campfire.hook', 'solar.campfire.chat', 'solar.campfire.leave'] as const
-    const ctx: Context = { me: 'Temolin', role: 'Dust Clerk', player: 'Sam', planet: 'volcanic', sea: 'lava' }
+    const keys = [
+      'solar.campfire.join',
+      'solar.campfire.hook',
+      'solar.campfire.chat',
+      'solar.campfire.leave',
+      'solar.campfire.ghost.react',
+      'solar.campfire.ghost.solo',
+    ] as const
+    const ctx: Context = { me: 'Temolin', role: 'Dust Clerk', player: 'Sam', other: 'Mibiwise', planet: 'volcanic', sea: 'lava' }
     let checked = 0
+
+    const assertCleanLine = (label: string, tpl: string) => {
+      const line = expand(tpl, ctx, r)
+      checked++
+      expect(line.length, `${label}: ${line}`).toBeLessThanOrEqual(MAX_CHAT_LENGTH)
+      expect(filterChat(line), `${label}: ${line}`).toBe(line)
+      expect(line).not.toMatch(/[{}[\]]/)
+      expect(line).not.toMatch(BANNED_WORD)
+      expect(line).not.toMatch(BANNED_STEM)
+      expect(line).not.toMatch(RETIRED)
+      expect(line).not.toMatch(DASHES)
+    }
 
     for (const key of keys) {
       const pool = EVENTS[key]
@@ -130,21 +154,29 @@ describe('Solar campfire banter templates', () => {
         const templates = pool[voice] ?? []
         expect(templates.length, `${key}/${voice}`).toBeGreaterThan(0)
         for (const tpl of templates) {
-          for (let i = 0; i < 4; i++) {
-            const line = expand(tpl, ctx, r)
-            checked++
-            expect(line.length, `${key}/${voice}: ${line}`).toBeLessThanOrEqual(MAX_CHAT_LENGTH)
-            expect(filterChat(line), `${key}/${voice}: ${line}`).toBe(line)
-            expect(line).not.toMatch(/[{}[\]]/)
-            expect(line).not.toMatch(BANNED_WORD)
-            expect(line).not.toMatch(BANNED_STEM)
-            expect(line).not.toMatch(RETIRED)
-            expect(line).not.toMatch(DASHES)
-          }
+          for (let i = 0; i < 4; i++) assertCleanLine(`${key}/${voice}`, tpl)
         }
       }
     }
-    expect(checked).toBeGreaterThan(150)
+
+    expect(CAMPFIRE_GHOST_STORIES.length).toBeGreaterThanOrEqual(8)
+    for (const story of CAMPFIRE_GHOST_STORIES) {
+      expect(story.beats).toHaveLength(3)
+      for (let b = 0; b < story.beats.length; b++) {
+        for (let i = 0; i < 6; i++) assertCleanLine(`${story.id}#${b}`, story.beats[b])
+      }
+    }
+    expect(checked).toBeGreaterThan(300)
+
+    expect(isCampfireNight(21.5)).toBe(true)
+    expect(isCampfireNight(2.0)).toBe(true)
+    expect(isCampfireNight(12.0)).toBe(false)
+    expect(isCampfireNight(Number.NaN)).toBe(false)
+
+    expect(isGhostStoryRequest('tell us a ghost story!')).toBe(true)
+    expect(isGhostStoryRequest('Got any spooky stories for tonight?')).toBe(true)
+    expect(isGhostStoryRequest('another story please')).toBe(true)
+    expect(isGhostStoryRequest('follow me')).toBe(false)
   })
 })
 
@@ -371,4 +403,175 @@ describe('SolarCampfireDirector integration', () => {
       w.free()
     }
   }, 30_000)
+
+  it('tells multi-beat space ghost stories with listener reactions, handles chat requests, and aborts cleanly if storyteller unhooks', () => {
+    params.set(cyberSolarArray.def.id, 1)
+    params.set(cyberSolarDelay.def.id, 0.2)
+    params.set(botsSolarCampfire.def.id, true)
+
+    const w = testWorld(() => 0, 800, 4)
+    ;(w.game as unknown as { input: Input }).input = new Input(new EventTarget() as unknown as Window)
+    const levi = createVehicle(w.game, w.terrain, 'cyber', new THREE.Vector3(0, 1.8, 0), 0, CYBER_CONFIG.leviathan) as Cyber
+    levi.id = 'human-1'
+    levi.isLocal = true
+
+    const botSpawns = [
+      new THREE.Vector3(16, 1.2, -10),
+      new THREE.Vector3(-15, 1.2, -11),
+      new THREE.Vector3(-12, 1.2, 16),
+    ]
+    const botNames = ['Temolin', 'Mibiwise', 'Welowick']
+    const bots = botSpawns.map((pos, idx) => {
+      const id = BOT_ID_BASE + idx
+      const vehicle = new MiraBuggy(w.game, w.terrain, pos, idx * 1.4)
+      vehicle.id = `bot-${id}`
+      const brain = new BotBrain(w.game, w.terrain, vehicle, levi, idx)
+      brain.mind = new Mind(vehicle, w.terrain, createPilot(vehicle, w.terrain)!, { seed: `ghost-bot-${idx}` })
+      return { id, vehicle, brain }
+    })
+
+    const attachedBots = new Set<number>()
+    const spoken: { botId: number; key: string; text: string }[] = []
+    const r = seededRandom(77)
+    const picker = new Picker(r)
+
+    let now = 0
+    const stepFrame = () => {
+      now += FIXED_DT
+      levi.fixedUpdate(FIXED_DT)
+      for (const b of bots) {
+        b.brain.fixedUpdate(FIXED_DT)
+        b.vehicle.fixedUpdate(FIXED_DT)
+      }
+      w.world.step()
+      levi.postPhysics(FIXED_DT)
+      levi.update(FIXED_DT, 1)
+      for (const b of bots) b.vehicle.postPhysics(FIXED_DT)
+    }
+
+    const director = new SolarCampfireDirector(
+      {
+        now: () => now,
+        explore: () => true,
+        hosts: () => [{ id: 1, name: 'Sam', vehicle: levi }],
+        bots: () => bots.map((b) => ({ id: b.id, brain: b.brain, vehicle: b.vehicle })),
+        terrain: w.terrain,
+        gear: (botId): TowGear => ({
+          fire: () => { attachedBots.add(botId) },
+          reel: () => {},
+          hold: () => {},
+          slack: () => {},
+          release: () => { attachedBots.delete(botId) },
+          attachedTo: (target) => target === levi && attachedBots.has(botId),
+          flying: () => false,
+        }),
+        rescuing: () => false,
+        distance: (a, b) => {
+          const pa = a.body.translation()
+          const pb = b.body.translation()
+          return Math.hypot(pa.x - pb.x, pa.z - pb.z)
+        },
+        hour: () => 21.5,
+        botName: (botId) => botNames[botId - BOT_ID_BASE] ?? `Bot${botId}`,
+        sayEvent: (botId, key, ctx) => {
+          const voice = VOICE_IDS[(botId - BOT_ID_BASE) % VOICE_IDS.length]
+          const pool = EVENTS[key]
+          const list = pool?.[voice] ?? pool?.any ?? []
+          const fullCtx: Context = {
+            ...ctx,
+            me: botNames[botId - BOT_ID_BASE] ?? `Bot${botId}`,
+            role: VOICES[voice].job,
+            planet: 'volcanic',
+            sea: 'lava',
+          }
+          const text = picker.line(`${key}:${botId}`, list, fullCtx, true)
+          if (!text) return false
+          spoken.push({ botId, key, text })
+          return true
+        },
+        sayTemplate: (botId, template, ctx) => {
+          const voice = VOICE_IDS[(botId - BOT_ID_BASE) % VOICE_IDS.length]
+          const fullCtx: Context = {
+            ...ctx,
+            me: botNames[botId - BOT_ID_BASE] ?? `Bot${botId}`,
+            role: VOICES[voice].job,
+            planet: 'volcanic',
+            sea: 'lava',
+          }
+          const text = expand(template, fullCtx, r)
+          if (!text) return false
+          spoken.push({ botId, key: 'solar.campfire.ghost.beat', text })
+          return true
+        },
+      },
+      { seed: 'campfire-ghost-test' },
+    )
+
+    try {
+      for (let i = 0; i < 60; i++) stepFrame()
+      expect(levi.solarActive).toBe(true)
+
+      // Advance up to 60 s until Story #1 completes (3 beats + listener reaction).
+      const maxSteps1 = Math.round(60 / FIXED_DT)
+      let activeStoryId: string | null = null
+      let activeTellerId: number | null = null
+      for (let i = 0; i < maxSteps1; i++) {
+        stepFrame()
+        if (i % 30 === 0) director.update()
+        if (!activeStoryId && director.current?.story) {
+          activeStoryId = director.current.story.id
+          activeTellerId = director.current.story.tellerId
+        }
+        if ((director.current?.storiesTold ?? 0) >= 1) break
+      }
+
+      expect(activeStoryId).not.toBeNull()
+      expect(activeTellerId).not.toBeNull()
+      expect(director.current?.storiesTold).toBe(1)
+      expect(director.current?.story).toBeNull()
+
+      const storyBeats = spoken.filter((s) => s.key === 'solar.campfire.ghost.beat')
+      expect(storyBeats).toHaveLength(3)
+      expect(storyBeats.every((s) => s.botId === activeTellerId)).toBe(true)
+
+      const react = spoken.find((s) => s.key === 'solar.campfire.ghost.react')
+      expect(react).toBeDefined()
+      expect(react!.botId).not.toBe(activeTellerId)
+      expect(react!.text).toContain(botNames[activeTellerId! - BOT_ID_BASE])
+
+      // Player asks in chat for another ghost story; director selects a different one promptly.
+      expect(director.hear(1, 'Tell us a spooky story!')).toBe(true)
+      let secondStoryId: string | null = null
+      let secondTellerId: number | null = null
+      for (let i = 0; i < Math.round(15 / FIXED_DT); i++) {
+        stepFrame()
+        if (i % 30 === 0) director.update()
+        if (director.current?.story) {
+          secondStoryId = director.current.story.id
+          secondTellerId = director.current.story.tellerId
+          break
+        }
+      }
+      expect(secondStoryId).not.toBeNull()
+      expect(secondStoryId).not.toBe(activeStoryId)
+
+      // Unhooking the active storyteller mid-story cleanly aborts without trailing beats from that bot.
+      const beforeUnhookCount = spoken.length
+      director.unhooked(1, secondTellerId!)
+      for (let i = 0; i < Math.round(6 / FIXED_DT); i++) {
+        stepFrame()
+        if (i % 30 === 0) director.update()
+      }
+      expect(director.current?.story).toBeNull()
+      expect(spoken.slice(beforeUnhookCount).some((s) => s.botId === secondTellerId)).toBe(false)
+    } finally {
+      director.dispose()
+      levi.dispose()
+      for (const b of bots) {
+        b.brain.dispose()
+        b.vehicle.dispose()
+      }
+      w.free()
+    }
+  }, 45_000)
 })

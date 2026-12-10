@@ -17,6 +17,12 @@ import { createPilot } from '../pilot'
 import type { DriveGoal, Pilot } from '../pilot/types'
 import { hashString, seededRandom } from '../random'
 import type { TowGear } from '../rescue/TowRescue'
+import {
+  CAMPFIRE_GHOST_STORIES,
+  isCampfireNight,
+  isGhostStoryRequest,
+  type CampfireGhostStory,
+} from './campfireStories'
 
 /** Nominal campfire circle radius around the Leviathan centre, metres (clears deployed 3x3 wings + bot half-length). */
 export const CAMPFIRE_RADIUS = 12.5
@@ -29,6 +35,12 @@ export const CAMPFIRE_MAX_BOTS = 5
 /** Seconds between unprompted campfire chat lines. */
 export const CAMPFIRE_CHAT_MIN_S = 10
 export const CAMPFIRE_CHAT_MAX_S = 15
+/** Seconds between multi-beat space ghost story lines and listener reactions. */
+export const CAMPFIRE_STORY_BEAT_MIN_S = 4.8
+export const CAMPFIRE_STORY_BEAT_MAX_S = 6.5
+/** Maximum spontaneous space ghost stories per campfire session (and cap when requested via chat). */
+export const CAMPFIRE_MAX_STORIES = 2
+export const CAMPFIRE_MAX_REQUESTED_STORIES = 5
 /** Minimum gap between any two campfire banter lines, seconds. */
 export const CAMPFIRE_MIN_LINE_GAP_S = 4.5
 /** Cap on ongoing campfire chat lines per deployment session. */
@@ -75,6 +87,9 @@ export interface SolarCampfireHooks {
   rescuing(botId: number): boolean
   distance(a: Vehicle, b: Vehicle): number
   sayEvent(botId: number, key: string, ctx: Record<string, string>, exempt?: boolean): boolean
+  hour?(): number
+  botName?(botId: number): string
+  sayTemplate?(botId: number, template: string, ctx: Record<string, string>, exempt?: boolean): boolean
 }
 
 export interface SolarCampfireOptions {
@@ -100,6 +115,13 @@ interface CampfireMember {
   fireAt: number
 }
 
+interface ActiveCampfireStory {
+  readonly story: CampfireGhostStory
+  readonly tellerId: number
+  beatIndex: number
+  nextBeatAt: number
+}
+
 interface CampfireSession {
   readonly hostId: number
   readonly hostName: string
@@ -119,6 +141,11 @@ interface CampfireSession {
   lastSpeakerId: number | null
   hadHooked: boolean
   pendingHookAnnouncement: number | null
+  readonly hookAnnounced: Set<number>
+  story: ActiveCampfireStory | null
+  storiesTold: number
+  storyCap: number
+  storyRequested: boolean
 }
 
 /** True when `v` is an upright, dry, non-Zorbed Cyber Leviathan with its solar canopy deployed. */
@@ -286,6 +313,8 @@ export class SolarCampfireDirector {
   private nextCheckAt = -Infinity
   private readonly random: () => number
   private readonly suppressedHosts = new Set<Vehicle>()
+  private storyOrder: number[] = []
+  private lastStoryId: string | null = null
 
   constructor(private readonly hooks: SolarCampfireHooks, options: SolarCampfireOptions = {}) {
     this.random = seededRandom(hashString(`solar-campfire:${options.seed ?? 'room'}`))
@@ -296,6 +325,8 @@ export class SolarCampfireDirector {
     hostId: number
     hostName: string
     members: readonly { botId: number; phase: MemberPhase; hooked: boolean }[]
+    story: { id: string; tellerId: number; beatIndex: number } | null
+    storiesTold: number
   } | null {
     const s = this.session
     if (!s) return null
@@ -303,7 +334,22 @@ export class SolarCampfireDirector {
       hostId: s.hostId,
       hostName: s.hostName,
       members: s.members.map((m) => ({ botId: m.botId, phase: m.phase, hooked: m.hooked })),
+      story: s.story ? { id: s.story.story.id, tellerId: s.story.tellerId, beatIndex: s.story.beatIndex } : null,
+      storiesTold: s.storiesTold,
     }
+  }
+
+  /** Handle a player chat request asking the campfire circle for a space ghost story. */
+  hear(_from: number, text: string): boolean {
+    const s = this.session
+    if (!s || !this.hooks.sayTemplate || !isGhostStoryRequest(text)) return false
+    const hasHooked = s.members.some((m) => m.hooked)
+    if (!hasHooked) return false
+    if (s.story) return true
+    s.storyRequested = true
+    s.storyCap = Math.min(CAMPFIRE_MAX_REQUESTED_STORIES, Math.max(s.storyCap, s.storiesTold + 1))
+    s.nextChatAt = Math.min(s.nextChatAt, this.hooks.now() + 1)
+    return true
   }
 
   /** True while `botId` is taking part in an active solar campfire. */
@@ -392,6 +438,7 @@ export class SolarCampfireDirector {
       this.random,
     )
 
+    const isNight = isCampfireNight(this.hooks.hour?.() ?? 12)
     const session: CampfireSession = {
       hostId: host.id,
       hostName: host.name,
@@ -407,10 +454,15 @@ export class SolarCampfireDirector {
       joinSpoken: false,
       hookSpokenCount: 0,
       chatCount: 0,
-      nextChatAt: now + this.nextChatDelay(),
+      nextChatAt: now + this.nextChatDelay(isNight, false),
       lastSpeakerId: null,
       hadHooked: false,
       pendingHookAnnouncement: null,
+      hookAnnounced: new Set<number>(),
+      story: null,
+      storiesTold: 0,
+      storyCap: CAMPFIRE_MAX_STORIES,
+      storyRequested: false,
     }
 
     const toRecruit = eligible.slice(0, CAMPFIRE_MAX_BOTS)
@@ -583,7 +635,9 @@ export class SolarCampfireDirector {
             member.hooked = true
             member.phase = 'charge'
             session.hadHooked = true
-            if (session.pendingHookAnnouncement === null) session.pendingHookAnnouncement = member.botId
+            if (session.pendingHookAnnouncement === null && !session.hookAnnounced.has(member.botId)) {
+              session.pendingHookAnnouncement = member.botId
+            }
             return true
           }
           if (!member.fired) {
@@ -714,39 +768,180 @@ export class SolarCampfireDirector {
       return
     }
 
-    // Announce newly hooked bots in staggered turns, followed by periodic solar-virtue chat.
+    // Announce newly hooked bots in staggered turns, followed by periodic solar chat and space ghost stories.
     const hookedMembers = s.members.filter((m) => m.hooked)
+    const isNight = isCampfireNight(this.hooks.hour?.() ?? 12)
     if (s.pendingHookAnnouncement !== null && s.hookSpokenCount < 3) {
       const speakerId = s.pendingHookAnnouncement
-      if (this.speak(s, now, speakerId, 'solar.campfire.hook')) {
+      if (s.hookAnnounced.has(speakerId)) {
+        s.pendingHookAnnouncement = null
+      } else if (this.speak(s, now, speakerId, 'solar.campfire.hook')) {
+        s.hookAnnounced.add(speakerId)
         s.hookSpokenCount++
         s.pendingHookAnnouncement = null
-      }
-    } else if (hookedMembers.length > 0 && s.hookSpokenCount < Math.min(3, hookedMembers.length)) {
-      const candidate = hookedMembers.find((m) => m.botId !== s.lastSpeakerId) ?? hookedMembers[0]
-      if (candidate && this.speak(s, now, candidate.botId, 'solar.campfire.hook')) {
-        s.hookSpokenCount++
-      }
-    } else if (hookedMembers.length > 0 && s.chatCount < CAMPFIRE_MAX_CHAT_LINES && now >= s.nextChatAt) {
-      const choices = hookedMembers.filter((m) => m.botId !== s.lastSpeakerId)
-      const list = choices.length > 0 ? choices : hookedMembers
-      const speaker = list[Math.floor(this.random() * list.length)]
-      if (speaker && this.speak(s, now, speaker.botId, 'solar.campfire.chat')) {
-        s.chatCount++
-        s.nextChatAt = now + this.nextChatDelay()
+        return
       } else if (now - s.lastLineAt >= CAMPFIRE_MIN_LINE_GAP_S) {
-        s.nextChatAt = now + 3
+        s.hookAnnounced.add(speakerId)
+        s.pendingHookAnnouncement = null
+      } else {
+        return
+      }
+    }
+    if (hookedMembers.length > 0 && s.hookSpokenCount < Math.min(3, hookedMembers.length)) {
+      const unannounced = hookedMembers.filter((m) => !s.hookAnnounced.has(m.botId))
+      const candidate = unannounced.find((m) => m.botId !== s.lastSpeakerId) ?? unannounced[0]
+      if (candidate) {
+        if (this.speak(s, now, candidate.botId, 'solar.campfire.hook')) {
+          s.hookAnnounced.add(candidate.botId)
+          s.hookSpokenCount++
+          return
+        }
+        if (now - s.lastLineAt >= CAMPFIRE_MIN_LINE_GAP_S) {
+          s.hookAnnounced.add(candidate.botId)
+        } else {
+          return
+        }
+      }
+    }
+
+    if (s.story) {
+      const active = s.story
+      const tellerHooked = hookedMembers.some((m) => m.botId === active.tellerId)
+      if (active.beatIndex < active.story.beats.length && !tellerHooked) {
+        s.story = null
+        s.nextChatAt = now + this.nextChatDelay(isNight, s.storiesTold === 0 && s.chatCount >= 1)
+        return
+      }
+      if (now < active.nextBeatAt) return
+      if (active.beatIndex < active.story.beats.length) {
+        if (this.speakTemplate(s, now, active.tellerId, active.story.beats[active.beatIndex])) {
+          active.beatIndex++
+          active.nextBeatAt = now + this.nextStoryBeatDelay()
+        } else if (now - s.lastLineAt >= CAMPFIRE_MIN_LINE_GAP_S) {
+          active.nextBeatAt = now + 2
+        }
+        return
+      }
+      // Reaction beat from another hooked bot in the circle, or solo kicker if alone.
+      const listeners = hookedMembers.filter((m) => m.botId !== active.tellerId)
+      if (listeners.length > 0) {
+        const listener = listeners[Math.floor(this.random() * listeners.length)]
+        const otherName = this.hooks.botName?.(active.tellerId) ?? 'friend'
+        if (this.speak(s, now, listener.botId, 'solar.campfire.ghost.react', false, { other: otherName })) {
+          s.storiesTold++
+          s.story = null
+          s.nextChatAt = now + this.nextChatDelay(isNight, false)
+        } else if (now - s.lastLineAt >= CAMPFIRE_MIN_LINE_GAP_S) {
+          active.nextBeatAt = now + 2
+        }
+      } else if (tellerHooked) {
+        if (this.speak(s, now, active.tellerId, 'solar.campfire.ghost.solo')) {
+          s.storiesTold++
+          s.story = null
+          s.nextChatAt = now + this.nextChatDelay(isNight, false)
+        } else if (now - s.lastLineAt >= CAMPFIRE_MIN_LINE_GAP_S) {
+          active.nextBeatAt = now + 2
+        }
+      } else {
+        s.story = null
+        s.nextChatAt = now + this.nextChatDelay(isNight, false)
+      }
+      return
+    }
+
+    if (hookedMembers.length > 0 && now >= s.nextChatAt) {
+      const canStory = Boolean(this.hooks.sayTemplate)
+      const storyDue = s.storyRequested || (s.storiesTold < s.storyCap && s.chatCount >= (s.storiesTold === 0 ? 1 : 3))
+      if (canStory && storyDue) {
+        if (now - s.lastLineAt < CAMPFIRE_MIN_LINE_GAP_S) {
+          s.nextChatAt = Math.max(now + 0.5, s.lastLineAt + CAMPFIRE_MIN_LINE_GAP_S)
+          return
+        }
+        const choices = hookedMembers.filter((m) => m.botId !== s.lastSpeakerId)
+        const list = choices.length > 0 ? choices : hookedMembers
+        const teller = list[Math.floor(this.random() * list.length)]
+        const story = this.nextStory()
+        s.storyRequested = false
+        if (teller && this.speakTemplate(s, now, teller.botId, story.beats[0])) {
+          s.story = { story, tellerId: teller.botId, beatIndex: 1, nextBeatAt: now + this.nextStoryBeatDelay() }
+        } else {
+          s.nextChatAt = now + 3
+        }
+        return
+      }
+      if (s.chatCount < CAMPFIRE_MAX_CHAT_LINES) {
+        const choices = hookedMembers.filter((m) => m.botId !== s.lastSpeakerId)
+        const list = choices.length > 0 ? choices : hookedMembers
+        const speaker = list[Math.floor(this.random() * list.length)]
+        if (speaker && this.speak(s, now, speaker.botId, 'solar.campfire.chat')) {
+          s.chatCount++
+          s.nextChatAt = now + this.nextChatDelay(isNight, s.storiesTold === 0 && s.chatCount >= 1)
+        } else if (now - s.lastLineAt >= CAMPFIRE_MIN_LINE_GAP_S) {
+          s.nextChatAt = now + 3
+        }
       }
     }
   }
 
-  private nextChatDelay(): number {
+  private nextStory(): CampfireGhostStory {
+    if (this.storyOrder.length === 0) {
+      this.storyOrder = Array.from({ length: CAMPFIRE_GHOST_STORIES.length }, (_, i) => i)
+      for (let i = this.storyOrder.length - 1; i > 0; i--) {
+        const j = Math.floor(this.random() * (i + 1))
+        const tmp = this.storyOrder[i]
+        this.storyOrder[i] = this.storyOrder[j]
+        this.storyOrder[j] = tmp
+      }
+      const len = this.storyOrder.length
+      if (len > 1 && CAMPFIRE_GHOST_STORIES[this.storyOrder[len - 1]].id === this.lastStoryId) {
+        const tmp = this.storyOrder[0]
+        this.storyOrder[0] = this.storyOrder[len - 1]
+        this.storyOrder[len - 1] = tmp
+      }
+    }
+    const idx = this.storyOrder.pop() ?? 0
+    const picked = CAMPFIRE_GHOST_STORIES[idx]
+    this.lastStoryId = picked.id
+    return picked
+  }
+
+  private nextStoryBeatDelay(): number {
+    return CAMPFIRE_STORY_BEAT_MIN_S + this.random() * (CAMPFIRE_STORY_BEAT_MAX_S - CAMPFIRE_STORY_BEAT_MIN_S)
+  }
+
+  private nextChatDelay(isNight: boolean, preFirstStory: boolean): number {
+    if (isNight && preFirstStory) return 7 + this.random() * 3
     return CAMPFIRE_CHAT_MIN_S + this.random() * (CAMPFIRE_CHAT_MAX_S - CAMPFIRE_CHAT_MIN_S)
   }
 
-  private speak(session: CampfireSession, now: number, botId: number, key: string, force = false): boolean {
+  private speak(
+    session: CampfireSession,
+    now: number,
+    botId: number,
+    key: string,
+    force = false,
+    extraCtx?: Record<string, string>,
+  ): boolean {
     if (!force && now - session.lastLineAt < CAMPFIRE_MIN_LINE_GAP_S) return false
-    const said = this.hooks.sayEvent(botId, key, { player: session.hostName }, true)
+    const said = this.hooks.sayEvent(botId, key, { player: session.hostName, ...extraCtx }, true)
+    if (said) {
+      session.lastLineAt = now
+      session.lastSpeakerId = botId
+    }
+    return said
+  }
+
+  private speakTemplate(
+    session: CampfireSession,
+    now: number,
+    botId: number,
+    template: string,
+    extraCtx?: Record<string, string>,
+    force = false,
+  ): boolean {
+    if (!this.hooks.sayTemplate) return false
+    if (!force && now - session.lastLineAt < CAMPFIRE_MIN_LINE_GAP_S) return false
+    const said = this.hooks.sayTemplate(botId, template, { player: session.hostName, ...extraCtx }, true)
     if (said) {
       session.lastLineAt = now
       session.lastSpeakerId = botId
