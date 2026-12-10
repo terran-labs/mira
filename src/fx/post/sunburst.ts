@@ -19,7 +19,8 @@
  * `sunburstPatternCpu` is the same maths in plain numbers, for the mean and for tests.
  */
 import { Vector3 } from 'three/webgpu'
-import { Fn, If, acos, clamp, dot, exp, float, floor, fract, inverseSqrt, max, mix, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, acos, clamp, dot, exp, float, floor, fract, inverseSqrt, max, mix, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 type N = any // TSL node
 
@@ -82,7 +83,29 @@ export function silkPatternCpu(x: number, y: number, time: number, phase: number
 }
 
 // ---- GPU ------------------------------------------------------------------------------
-const noise = (x: N): N => {
+const sunburstNoiseF16 = wgslFn(`
+fn sunburstNoiseF16(x: vec3<f32>) -> f32 {
+  let i = floor(x);
+  let f0 = vec3<f16>(fract(x));
+  let f = f0 * f0 * (vec3<f16>(3.0h) - f0 * 2.0h);
+  let iScaled = i * 0.3183099 + 0.1;
+  let q0 = fract(iScaled) * 17.0;
+  let q1 = fract(iScaled + 0.3183099) * 17.0;
+  let qx = vec4<f32>(q0.x, q1.x, q0.x, q1.x);
+  let qy = vec4<f32>(q0.y, q0.y, q1.y, q1.y);
+  let pXY = qx * qy;
+  let sXY = qx + qy;
+  let z0 = q0.z;
+  let z1 = q1.z;
+  let h0 = vec4<f16>(fract(pXY * z0 * (sXY + z0)));
+  let h1 = vec4<f16>(fract(pXY * z1 * (sXY + z1)));
+  let hZ = mix(h0, h1, f.z);
+  let hY = mix(hZ.xy, hZ.zw, f.y);
+  return f32(mix(hY.x, hY.y, f.x));
+}
+`)
+
+const sunburstNoiseFp32: N = Fn(([x]: [N]) => {
   const i = floor(x).toVar() as N
   const f0 = fract(x).toVar() as N
   const f = f0.mul(f0).mul(float(3.0).sub(f0.mul(2.0))).toVar() as N
@@ -100,7 +123,19 @@ const noise = (x: N): N => {
   const hZ = mix(h0, h1, f.z).toVar() as N
   const hY = mix(hZ.xy, hZ.zw, f.y).toVar() as N
   return mix(hY.x, hY.y, f.x)
-}
+}).setLayout({
+  name: 'sunburstNoise',
+  type: 'float',
+  inputs: [{ name: 'p', type: 'vec3' }],
+})
+
+const noise = (x: N): N => Fn((_: unknown[], builder: N) => {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return sunburstNoiseF16({ x })
+  }
+  return sunburstNoiseFp32(x)
+})()
 /**
  * The burst toward `around` (unit 2D, round the sun), mean 1. `octaves` 3 is the full burst,
  * 2 drops the fine streaks for cheaper tiers.

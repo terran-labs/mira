@@ -35,7 +35,8 @@
  * look. Everything here that is not a node is plain maths, for the tests.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Fn, If, Loop, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, smoothstep, sqrt, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, dot, exp, float, fract, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, smoothstep, sqrt, uniform, uv, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { PostTier } from './gate'
 import { lowSunAmount } from './gate'
 
@@ -384,9 +385,52 @@ export function writeGodRayFrame(u: GodRayUniforms, frame: GodRayFrame, taps: nu
   ;(u.norm.value as Vector4).set(_cascadeFineInv, _cascadeCoarseInv, 0.2126 * t0 + 0.7152 * t1 + 0.0722 * t2, 1 / frame.cap)
 }
 
+const godRayCloudOpenF16 = wgslFn(`
+fn godRayCloudOpenF16(op: f32, power: f32) -> f32 {
+  let o = f16(op);
+  if (o <= 0.0005h) { return 1.0; }
+  if (o >= 0.9995h) { return 0.0; }
+  return f32(pow(1.0h - o, f16(power)));
+}
+`)
+
+const godRayEmitterF16 = wgslFn(`
+fn godRayEmitterF16(cosVal: f32, mie: vec4<f32>, corona: vec4<f32>) -> f32 {
+  let c = f16(cosVal);
+  let angle = sqrt(max(1.0h - c, 0.0h) * 2.0h);
+  let invSqrtDen = inverseSqrt(max(f16(mie.z) - f16(mie.y) * c, 1e-4h));
+  var out = f16(mie.x) * invSqrtDen * invSqrtDen * invSqrtDen;
+  let coreArg = angle * f16(corona.y);
+  if (coreArg > -12.0h) { out += f16(corona.x) * exp(coreArg); }
+  let wideArg = angle * f16(corona.w);
+  if (wideArg > -12.0h) { out += f16(corona.z) * exp(wideArg); }
+  return f32(out);
+}
+`)
+
+const godRayShadeF16 = wgslFn(`
+fn godRayShadeF16(col: vec3<f32>, blurred: vec4<f32>, share: f32, cosVal: f32, light: vec4<f32>) -> vec3<f32> {
+  let b = f16(blurred.b);
+  let missing = b - f16(blurred.r);
+  let sh = f16(share);
+  let cv = f16(cosVal);
+  if (missing > 0.0001h && sh > 0.0005h && cv > ${SHADE_GONE_COS.toFixed(5)}h && cv < ${SHADE_CORE_COS.toFixed(5)}h) {
+    let near = smoothstep(${SHADE_GONE_COS.toFixed(5)}h, ${SHADE_OUT_COS.toFixed(5)}h, cv) * (1.0h - smoothstep(${SHADE_IN_COS.toFixed(5)}h, ${SHADE_CORE_COS.toFixed(5)}h, cv));
+    let taken = min(missing / max(b, 0.0001h), 1.0h);
+    let depth = f16(light.y) * min(f16(light.x), 1.0h);
+    return col * f32(1.0h - depth * taken * near * sh);
+  }
+  return col;
+}
+`)
+
 /** How open a pixel is past a cloud of this opacity (a node of `cloudTransmittance`). */
 export function godRayCloudOpen(opacity: N, g: GodRayUniforms): N {
-  return Fn(() => {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return godRayCloudOpenF16({ op: opacity, power: g.shape.y })
+    }
     const op = float(opacity).toVar()
     const out = float(1).toVar()
     // Clear sky (op <= 0) returns 1 and solid clouds (op >= 1) return 0 without calling pow().
@@ -403,7 +447,11 @@ export function godRayCloudOpen(opacity: N, g: GodRayUniforms): N {
 
 /** The emitter toward a direction whose cosine with the sun is `cosAngle`, before openness. */
 export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
-  return Fn(() => {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return godRayEmitterF16({ cosVal: cosAngle, mie: g.mie, corona: g.corona })
+    }
     // Small angles: the chord is the angle, without acos.
     const cosVal = float(cosAngle).toVar()
     const angle = sqrt(max(float(1).sub(cosVal), 0).mul(2)).toVar()
@@ -478,7 +526,11 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeigh
  * An unblocked ray has r equal to b and is left exactly as drawn. No pattern multiplies it (issue 470).
  */
 export function godRayShade(colour: N, blurred: N, share: N, cosAngle: N, g: GodRayUniforms): N {
-  return Fn(() => {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return godRayShadeF16({ col: colour, blurred, share, cosVal: cosAngle, light: g.light })
+    }
     const cosVal = cosAngle.toVar()
     const out = vec3(colour).toVar()
     const missing = blurred.b.sub(blurred.r).toVar()
