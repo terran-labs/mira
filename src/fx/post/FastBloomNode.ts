@@ -50,6 +50,59 @@ import {
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // Multiply each tap by its small weight before summing so even 65000-nit HDR pixels never overflow f16.
+const bloomKaris5F16 = wgslFn(`
+fn bloomKaris5F16(
+  b0In: vec3<f32>, b1In: vec3<f32>, b2In: vec3<f32>, b3In: vec3<f32>, b4In: vec3<f32>,
+  threshIn: f32, kneeIn: f32, inv4KneeIn: f32, chromaIn: f32
+) -> vec4<f32> {
+  let th = f16(threshIn);
+  let k = f16(max(kneeIn, 1e-4));
+  let k2 = k * 2.0h;
+  let inv4k = f16(min(inv4KneeIn, 60000.0));
+  let cw = f16(clamp(chromaIn, 0.0, 1.0));
+  let lumW = vec3<f16>(0.2126h, 0.7152h, 0.0722h);
+
+  let c0 = vec3<f16>(clamp(b0In, vec3<f32>(0.0), vec3<f32>(60000.0)));
+  let v0 = mix(dot(c0, lumW), max(c0.x, max(c0.y, c0.z)), cw);
+  let rq0 = clamp(v0 - th + k, 0.0h, k2);
+  let ex0 = max(max(rq0 * rq0 * inv4k, v0 - th), 0.0h);
+  let g0 = c0 * min(1.0h, (ex0 * 1.5h) / max(v0, 1e-4h));
+  let kw0 = 0.5h / (1.0h + mix(dot(g0, lumW), max(g0.x, max(g0.y, g0.z)), cw));
+
+  let c1 = vec3<f16>(clamp(b1In, vec3<f32>(0.0), vec3<f32>(60000.0)));
+  let v1 = mix(dot(c1, lumW), max(c1.x, max(c1.y, c1.z)), cw);
+  let rq1 = clamp(v1 - th + k, 0.0h, k2);
+  let ex1 = max(max(rq1 * rq1 * inv4k, v1 - th), 0.0h);
+  let g1 = c1 * min(1.0h, (ex1 * 1.5h) / max(v1, 1e-4h));
+  let kw1 = 0.125h / (1.0h + mix(dot(g1, lumW), max(g1.x, max(g1.y, g1.z)), cw));
+
+  let c2 = vec3<f16>(clamp(b2In, vec3<f32>(0.0), vec3<f32>(60000.0)));
+  let v2 = mix(dot(c2, lumW), max(c2.x, max(c2.y, c2.z)), cw);
+  let rq2 = clamp(v2 - th + k, 0.0h, k2);
+  let ex2 = max(max(rq2 * rq2 * inv4k, v2 - th), 0.0h);
+  let g2 = c2 * min(1.0h, (ex2 * 1.5h) / max(v2, 1e-4h));
+  let kw2 = 0.125h / (1.0h + mix(dot(g2, lumW), max(g2.x, max(g2.y, g2.z)), cw));
+
+  let c3 = vec3<f16>(clamp(b3In, vec3<f32>(0.0), vec3<f32>(60000.0)));
+  let v3 = mix(dot(c3, lumW), max(c3.x, max(c3.y, c3.z)), cw);
+  let rq3 = clamp(v3 - th + k, 0.0h, k2);
+  let ex3 = max(max(rq3 * rq3 * inv4k, v3 - th), 0.0h);
+  let g3 = c3 * min(1.0h, (ex3 * 1.5h) / max(v3, 1e-4h));
+  let kw3 = 0.125h / (1.0h + mix(dot(g3, lumW), max(g3.x, max(g3.y, g3.z)), cw));
+
+  let c4 = vec3<f16>(clamp(b4In, vec3<f32>(0.0), vec3<f32>(60000.0)));
+  let v4 = mix(dot(c4, lumW), max(c4.x, max(c4.y, c4.z)), cw);
+  let rq4 = clamp(v4 - th + k, 0.0h, k2);
+  let ex4 = max(max(rq4 * rq4 * inv4k, v4 - th), 0.0h);
+  let g4 = c4 * min(1.0h, (ex4 * 1.5h) / max(v4, 1e-4h));
+  let kw4 = 0.125h / (1.0h + mix(dot(g4, lumW), max(g4.x, max(g4.y, g4.z)), cw));
+
+  let wSum = max(kw0 + kw1 + kw2 + kw3 + kw4, 1e-4h);
+  let out = (g0 * kw0 + g1 * kw1 + g2 * kw2 + g3 * kw3 + g4 * kw4) / wSum;
+  return vec4<f32>(vec3<f32>(out), 1.0);
+}
+`)
+
 const bloomDownF16 = wgslFn(`
 fn bloomDownF16(cIn: vec3<f32>, d0In: vec3<f32>, d1In: vec3<f32>, d2In: vec3<f32>, d3In: vec3<f32>) -> vec4<f32> {
   let sum = vec3<f16>(cIn) * 0.5h + vec3<f16>(d0In) * 0.125h + vec3<f16>(d1In) * 0.125h + vec3<f16>(d2In) * 0.125h + vec3<f16>(d3In) * 0.125h;
@@ -440,8 +493,8 @@ export class FastBloomNode extends Node {
     }
 
     // Pass 1: Jimenez (2014) 13-tap downsample + 5-group Karis inverse-luminance average
-    // + chroma-aware soft-knee threshold extraction.
-    const brightFn = Fn(() => {
+    // + chroma-aware soft-knee threshold extraction (hardware f16 on shader-f16 WebGPU devices).
+    const brightFn = Fn((_: unknown[], bNode: N) => {
       if (!this._sampleAt) {
         return vec4(softThreshold(this.inputNode.rgb), 1)
       }
@@ -464,11 +517,25 @@ export class FastBloomNode extends Node {
       const l = sample(p.add(vec2(float(0), dy.mul(-2)))).toVar()
       const m = sample(p.add(vec2(dx.mul(2), dy.mul(-2)))).toVar()
 
-      const g0 = softThreshold(d.add(e).add(i).add(j).mul(0.25)).toVar()
-      const g1 = softThreshold(a.add(b).add(f).add(g).mul(0.25)).toVar()
-      const g2 = softThreshold(b.add(c).add(g).add(h).mul(0.25)).toVar()
-      const g3 = softThreshold(f.add(g).add(k).add(l).mul(0.25)).toVar()
-      const g4 = softThreshold(g.add(h).add(l).add(m).mul(0.25)).toVar()
+      const b0 = d.add(e).add(i).add(j).mul(0.25)
+      const b1 = a.add(b).add(f).add(g).mul(0.25)
+      const b2 = b.add(c).add(g).add(h).mul(0.25)
+      const b3 = f.add(g).add(k).add(l).mul(0.25)
+      const b4 = g.add(h).add(l).add(m).mul(0.25)
+
+      if (useShaderF16(bNode)) {
+        enableF16(bNode)
+        return bloomKaris5F16({
+          b0In: b0, b1In: b1, b2In: b2, b3In: b3, b4In: b4,
+          threshIn: this.threshold, kneeIn: this.smoothWidth, inv4KneeIn: this._inv4Knee, chromaIn: this.chromaWeight,
+        })
+      }
+
+      const g0 = softThreshold(b0).toVar()
+      const g1 = softThreshold(b1).toVar()
+      const g2 = softThreshold(b2).toVar()
+      const g3 = softThreshold(b3).toVar()
+      const g4 = softThreshold(b4).toVar()
 
       const kw0 = float(0.5).div(float(1).add(bloomMetric(g0))).toVar()
       const kw1 = float(0.125).div(float(1).add(bloomMetric(g1))).toVar()
