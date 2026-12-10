@@ -458,12 +458,13 @@ describe('Room bots', () => {
     room.receive(b.peer, botState(0, [1, 0, 0]))
     expect(host.peer.bin.length).toBe(0)
     room.receive(host.peer, botState(0, [1, 0, 0]))
-    expect(b.peer.last('join')!.player).toMatchObject({ id: BOT_ID_BASE, bot: true })
+    const announced = b.peer.last('join')!.player
+    expect(announced).toMatchObject({ id: BOT_ID_BASE, bot: true })
     const got = decodeState(b.peer.bin.at(-1)!)!
     expect(got).toMatchObject({ id: BOT_ID_BASE, bot: true })
     const late = join('Late', {}, { largeWelcome: inline, sparseWorld: inline }).peer
     expect(late.last('welcome')!.players.some(player => player.id === BOT_ID_BASE)).toBe(inline)
-    expect(arrivalRoster(late).filter(player => player.bot)).toEqual([b.peer.last('join')!.player])
+    expect(arrivalRoster(late).filter(player => player.bot)).toEqual([announced])
     expect(late.bin.map(packet => decodeState(packet)).filter(state => state?.id === BOT_ID_BASE)).toEqual([got])
   })
 
