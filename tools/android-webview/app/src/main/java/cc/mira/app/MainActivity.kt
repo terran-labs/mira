@@ -1,5 +1,6 @@
 package cc.mira.app
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.GameManager
 import android.content.ActivityNotFoundException
@@ -397,6 +398,8 @@ class MainActivity : Activity() {
         if (web.canGoBack()) web.goBack() else finish()
     }
 
+    // API 31–32 dispatch Back here. Newer devices use the registered predictive Back callback.
+    @SuppressLint("GestureBackNavigation")
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() = navigateBack()
 
