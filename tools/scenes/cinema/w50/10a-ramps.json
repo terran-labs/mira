@@ -5,7 +5,7 @@
   "quality": 5,
   "motionBlur": false,
   "name": "w50-10a-ramps",
-  "about": "Monolith ramps (2 December) and bots that take them in pairs (3 December): two buggies side by side launch off the ramp pair and over its spire, seen from the side in low sun. 9:16 crop centre: on the lead buggy, which the camera holds at centre.",
+  "about": "Monolith ramps (2 December) and bots that jump them in pairs (3 December): two buggies launch side by side and fly toward a camera beside the landing ramp, lit by a low sun behind it. 9:16 crop centre: on the lead buggy, held at centre.",
   "world": {
     "planet": "archipelago",
     "seed": 7,
@@ -16,7 +16,7 @@
       "bots.tagBeams": false
     }
   },
-  "timeOfDay": 18.31,
+  "timeOfDay": 19.45,
   "duration": 8,
   "camera": {
     "type": "track",
@@ -25,30 +25,30 @@
       {
         "t": 0,
         "position": [
-          -92,
-          24,
-          -672
+          -182,
+          15,
+          -706
         ],
         "aim": [
           0,
           1,
-          -1
+          -2
         ],
-        "fov": 38
+        "fov": 30
       },
       {
         "t": 8,
         "position": [
-          -142,
-          26,
-          -670
+          -184,
+          15.5,
+          -707
         ],
         "aim": [
           0,
           1,
-          0
+          -2
         ],
-        "fov": 42
+        "fov": 28
       }
     ]
   },

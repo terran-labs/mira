@@ -5,7 +5,7 @@
   "quality": 5,
   "motionBlur": false,
   "name": "w50-12-showpiece",
-  "about": "Showpiece, one unbroken 35 s move: from the kelp bed (2 December) up through the surface, over the island's green hills and past a hillside cave (5 December) to the crater lake between its peaks, then up and back into the sky over it. The jets were cut: the jet pilot holds 14 m over the highest ground it scans, so near the crater's cones they fly up into the cloud deck. 9:16 crop centre: frame centre throughout.",
+  "about": "Showpiece, one unbroken 35 s move: from the kelp bed (2 December) up through the surface, over the island's green hills and past a hillside cave (5 December) to the crater lake between its peaks,; it ends on the crater lake reveal. 9:16 crop centre: frame centre throughout.",
   "world": {
     "planet": "archipelago",
     "seed": 7,
@@ -17,7 +17,7 @@
     }
   },
   "timeOfDay": 17.3,
-  "duration": 35,
+  "duration": 27,
   "camera": {
     "type": "free",
     "safety": {
@@ -103,34 +103,22 @@
           10,
           84,
           -450
-        ]
-      },
-      {
-        "t": 30,
-        "position": [
-          -32,
-          138,
-          -280
         ],
-        "target": [
-          8,
-          92,
-          -450
-        ]
+        "ease": "out"
       },
       {
-        "t": 35,
+        "t": 27,
         "position": [
-          -44,
-          162,
-          -258
+          -22,
+          114,
+          -304
         ],
         "target": [
           10,
-          98,
-          -455
+          84,
+          -452
         ],
-        "fov": 46
+        "fov": 44
       }
     ]
   }

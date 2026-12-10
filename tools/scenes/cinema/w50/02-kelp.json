@@ -5,9 +5,9 @@
   "quality": 5,
   "motionBlur": false,
   "name": "w50-02-kelp",
-  "about": "The hovercraft as a submarine (5 December) dives into the kelp forest (2 December), which parts round its hull and sways back in its wake (8 December). 9:16 crop centre: frame centre (the hovercraft, followed from behind).",
+  "about": "The hovercraft as a submarine (5 December) dives onto Alpine's shelf among kelp (2 December), crystals and coral, which part round its hull and sway back in its wake (8 December). 9:16 crop centre: frame centre (the hovercraft, followed from behind).",
   "world": {
-    "planet": "archipelago",
+    "planet": "alpine",
     "seed": 7,
     "vehicle": "hovercraft",
     "query": {
@@ -18,8 +18,8 @@
       "hover.subMode": true
     }
   },
-  "timeOfDay": 17.99,
-  "duration": 6.5,
+  "timeOfDay": 20.97,
+  "duration": 7,
   "input": [
     {
       "at": 0.1,
@@ -72,7 +72,7 @@
         "fov": 46
       },
       {
-        "t": 6.5,
+        "t": 7,
         "offset": [
           3,
           0.6,
@@ -97,9 +97,9 @@
         "bot": "player",
         "place": {
           "at": [
-            -170,
-            0.4,
-            118
+            -424,
+            0.6,
+            -818
           ],
           "heading": 0,
           "speed": 5

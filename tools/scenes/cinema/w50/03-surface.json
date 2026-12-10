@@ -5,7 +5,7 @@
   "quality": 5,
   "motionBlur": false,
   "name": "w50-03-surface",
-  "about": "Through the surface: a crane up from the kelp bed (2 December) through the water's surface (half-submerged views split cleanly at the waterline, 9 December) to open sky over the island. Liquid safety off. 9:16 crop centre: frame centre.",
+  "about": "Through the surface: from among the kelp (2 December) the camera rises and breaks the surface beside a buggy waiting on the beach, holds the waterline split (half-submerged views split cleanly, 9 December), then lifts clear. Liquid safety off. 9:16 crop centre: about 55% across, on the buggy.",
   "world": {
     "planet": "archipelago",
     "seed": 7,
@@ -13,7 +13,7 @@
       "weather": "0"
     },
     "params": {
-      "bots.count": 0
+      "bots.tagBeams": false
     }
   },
   "timeOfDay": 18.38,
@@ -45,41 +45,85 @@
         "position": [
           -168,
           -2.5,
-          72
+          70
         ],
         "target": [
-          -160,
-          1,
-          25
+          -162,
+          0.5,
+          30
         ],
         "ease": "inOut"
       },
       {
-        "t": 5,
+        "t": 4.5,
         "position": [
-          -165,
-          1.6,
-          76
+          -166,
+          0.05,
+          66
         ],
         "target": [
-          -150,
-          4,
-          10
-        ]
+          -160,
+          1.5,
+          32
+        ],
+        "ease": "inOut"
+      },
+      {
+        "t": 6.5,
+        "position": [
+          -166,
+          0.12,
+          64
+        ],
+        "target": [
+          -160,
+          1.6,
+          32
+        ],
+        "ease": "inOut"
       },
       {
         "t": 10,
         "position": [
-          -160,
-          20,
-          96
+          -168,
+          9,
+          70
         ],
         "target": [
-          -70,
-          50,
-          -400
+          -158,
+          2,
+          30
         ],
-        "fov": 44
+        "fov": 42
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 10,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -160,
+            30
+          ],
+          "face": [
+            -166,
+            70
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
       }
     ]
   }

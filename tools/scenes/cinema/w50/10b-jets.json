@@ -5,7 +5,7 @@
   "quality": 5,
   "motionBlur": false,
   "name": "w50-10b-jets",
-  "about": "A vee of three jets skims the sea at 22 m straight at a low camera and banks past it, backlit by a low sun; jets hover on small flames and turn sharper since 6 December. 9:16 crop centre: frame centre (the leader).",
+  "about": "A vee of three jets skims the sea at 22 m and passes 34 m from a camera at its height that pans with it, backlit by a low sun; jets hover on small flames and turn sharper since 6 December. 9:16 crop centre: frame centre (the leader).",
   "world": {
     "planet": "archipelago",
     "seed": 7,
@@ -17,7 +17,7 @@
     }
   },
   "timeOfDay": 16.43,
-  "duration": 7,
+  "duration": 5.5,
   "camera": {
     "type": "track",
     "subject": 0,
@@ -31,29 +31,29 @@
         "t": 0,
         "position": [
           110,
-          20,
-          282
+          22,
+          290
         ],
         "aim": [
           0,
           0,
           0
         ],
-        "fov": 28
+        "fov": 30
       },
       {
-        "t": 7,
+        "t": 5.5,
         "position": [
-          118,
-          21,
-          284
+          112,
+          22.5,
+          290
         ],
         "aim": [
           0,
           0,
           0
         ],
-        "fov": 40
+        "fov": 26
       }
     ]
   },
@@ -64,7 +64,7 @@
       "jet",
       "jet"
     ],
-    "end": 7,
+    "end": 5.5,
     "cues": [
       {
         "t": 0,
@@ -76,7 +76,7 @@
         "place": [
           {
             "at": [
-              -120,
+              0,
               22,
               256
             ],
@@ -85,7 +85,7 @@
           },
           {
             "at": [
-              -134,
+              -14,
               22,
               270
             ],
@@ -94,7 +94,7 @@
           },
           {
             "at": [
-              -134,
+              -14,
               22,
               242
             ],

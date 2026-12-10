@@ -5,7 +5,7 @@
   "quality": 5,
   "motionBlur": false,
   "name": "w50-06-mars",
-  "about": "Mars (renamed from Ares IV, 9 December): a lone buggy crosses rippled dunes below a low, blue-edged sun, kicking up iron-oxide dust; seen from a dune top 70 m away. 9:16 crop centre: frame centre (the buggy is held there).",
+  "about": "Mars (renamed from Ares IV, 9 December): at sunset a buggy crosses 12 m in front of a low camera, its iron-oxide dust lit from behind by the small Martian sun going blue at the edges, a dust devil roaming the flats beyond (9 December). 9:16 crop centre: frame centre (the buggy, held there).",
   "world": {
     "planet": "ares",
     "seed": 7,
@@ -13,8 +13,8 @@
       "bots.tagBeams": false
     }
   },
-  "timeOfDay": 15.68,
-  "duration": 11,
+  "timeOfDay": 15.88,
+  "duration": 6,
   "camera": {
     "type": "track",
     "subject": 0,
@@ -22,27 +22,27 @@
       {
         "t": 0,
         "position": {
-          "x": 132,
-          "z": 122,
-          "up": 14
+          "x": 130,
+          "z": 128,
+          "up": 1.8
         },
         "aim": [
           0,
-          1,
+          0.9,
           0
         ],
-        "fov": 32
+        "fov": 30
       },
       {
-        "t": 11,
+        "t": 6,
         "position": {
-          "x": 128,
-          "z": 114,
-          "up": 15
+          "x": 130,
+          "z": 127,
+          "up": 1.9
         },
         "aim": [
           0,
-          1,
+          0.9,
           0
         ],
         "fov": 30
@@ -54,20 +54,17 @@
     "kinds": [
       "buggy"
     ],
-    "end": 11,
+    "end": 6,
     "cues": [
       {
         "t": 0,
         "bot": 0,
         "place": {
           "at": [
-            66,
-            190
+            117,
+            162
           ],
-          "face": [
-            66,
-            40
-          ],
+          "heading": 0,
           "speed": 12
         }
       },
@@ -75,27 +72,23 @@
         "t": 0,
         "bot": 0,
         "do": "waypoints",
-        "speed": 14,
+        "speed": 13,
         "points": [
           [
-            66,
-            150
+            117,
+            140
           ],
           [
-            64,
-            110
+            117,
+            118
           ],
           [
-            62,
-            70
+            117,
+            96
           ],
           [
-            60,
-            20
-          ],
-          [
-            58,
-            -30
+            117,
+            60
           ]
         ]
       }

@@ -17,7 +17,7 @@
     }
   },
   "timeOfDay": 16.01,
-  "duration": 9,
+  "duration": 5.5,
   "camera": {
     "type": "track",
     "subject": 0,
@@ -35,22 +35,22 @@
           0.8,
           0
         ],
-        "fov": 32
+        "fov": 30
       },
       {
-        "t": 9,
+        "t": 5.5,
         "position": {
           "landmark": "road",
-          "along": -50,
-          "right": 6.5,
-          "up": 1.1
+          "along": -48,
+          "right": 6,
+          "up": 0.9
         },
         "aim": [
           0,
-          0.6,
+          0.7,
           0
         ],
-        "fov": 42
+        "fov": 38
       }
     ]
   },
@@ -62,7 +62,7 @@
       "buggy",
       "buggy"
     ],
-    "end": 9,
+    "end": 5.5,
     "cues": [
       {
         "t": 0,
@@ -76,62 +76,57 @@
           {
             "at": {
               "landmark": "road",
-              "road": "rim",
-              "along": 8,
+              "along": -4,
               "right": -2
             },
             "face": {
               "landmark": "road",
-              "road": "rim",
-              "along": 0,
+              "along": -20,
               "right": -2
             },
-            "speed": 10
+            "speed": 12
+          },
+          {
+            "at": {
+              "landmark": "road",
+              "along": 1,
+              "right": 2
+            },
+            "face": {
+              "landmark": "road",
+              "along": -14,
+              "right": 2
+            },
+            "speed": 12
           },
           {
             "at": {
               "landmark": "road",
               "road": "rim",
-              "along": 14,
-              "right": 2
+              "along": 5,
+              "right": -2
             },
             "face": {
               "landmark": "road",
-              "road": "rim",
-              "along": 2,
-              "right": 2
+              "along": -6,
+              "right": -2
             },
-            "speed": 10
+            "speed": 11
           },
           {
             "at": {
               "landmark": "road",
               "road": "rim",
-              "along": 20,
-              "right": -2
-            },
-            "face": {
-              "landmark": "road",
-              "road": "rim",
-              "along": 8,
-              "right": -2
-            },
-            "speed": 10
-          },
-          {
-            "at": {
-              "landmark": "road",
-              "road": "rim",
-              "along": 26,
+              "along": 10,
               "right": 2
             },
             "face": {
               "landmark": "road",
               "road": "rim",
-              "along": 14,
+              "along": -1,
               "right": 2
             },
-            "speed": 10
+            "speed": 11
           }
         ]
       },
@@ -141,11 +136,6 @@
         "do": "waypoints",
         "speed": 13,
         "points": [
-          {
-            "landmark": "road",
-            "along": -6,
-            "right": -2
-          },
           {
             "landmark": "road",
             "along": -24,
@@ -174,11 +164,6 @@
         "do": "waypoints",
         "speed": 13,
         "points": [
-          {
-            "landmark": "road",
-            "along": -4,
-            "right": 2
-          },
           {
             "landmark": "road",
             "along": -22,
