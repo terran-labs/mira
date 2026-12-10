@@ -3,6 +3,8 @@ import * as hover from '../../../shared/hoverSubParams'
 import * as jet from '../../../shared/jetSubParams'
 import type { RAPIER } from '../../core/physics'
 import type { InputState } from '../../core/Input'
+import { hoverHull } from './kit'
+import { LOWWING } from './lowwing'
 import type { Terrain } from '../../world/Terrain'
 
 const DEG2RAD = MathUtils.DEG2RAD
@@ -15,35 +17,6 @@ export interface SubConfig {
   attitudeD: number
   yawP: number
   verticalDamping: number
-  /** The breach arc (issue 455): how firmly the hull follows its flight path out of the water, and the steepest it holds. Absent: none. */
-  arc?: { gain: { value: number }; maxPitch: { value: number } }
-}
-const hoverConfig: SubConfig = { controls: hover, waterline: .65, attitudeP: 12, attitudeD: 5, yawP: 5, verticalDamping: .6, arc: { gain: hover.breachArc, maxPitch: hover.breachPitch } }
-
-/**
- * Where a breaching hull's nose should point, and how firmly (issue 455).
- *
- * In the air the hull has nothing to steer by, and it used to keep whatever attitude it left the
- * water with: nose up, all the way down. A dolphin's body follows its path instead. `forwardY` is
- * the height of the nose's direction to hold (the sine of the pitch): the flight path's own, so up
- * on the way out, level over the top and down on the way in, within `maxPitchDeg` either way. The
- * player's dive planes take over in proportion to how far the stick is held.
- *
- * `authority` is 0 to 1: nothing in the water (`air` 0), nothing at a standstill (under 2 m/s
- * across the ground there is no path to follow, and a hull at rest must not be turned), nothing for
- * a hull on its side or back, which is left to tumble.
- */
-export function breachArc(vx: number, vy: number, vz: number, upY: number, air: number, trim: number, maxPitchDeg: number, manualPitchDeg: number, out = { authority: 0, forwardY: 0 }): { authority: number; forwardY: number } {
-  const across = Math.hypot(vx, vz)
-  const moving = MathUtils.smoothstep(across, 2, 6), upright = MathUtils.smoothstep(upY, .2, .5)
-  out.authority = MathUtils.clamp(air, 0, 1) * moving * upright
-  const most = MathUtils.clamp(maxPitchDeg, 0, 89) * DEG2RAD
-  const path = Math.sin(MathUtils.clamp(Math.atan2(vy, Math.max(across, .5)), -most, most))
-  const held = MathUtils.clamp(trim, -1, 1)
-  const manual = Math.sin(held * manualPitchDeg * DEG2RAD)
-  out.forwardY = path + (manual - path) * Math.abs(held)
-  if (!Number.isFinite(out.forwardY) || !Number.isFinite(out.authority)) { out.authority = 0; out.forwardY = 0 }
-  return out
 }
 export const jetSubConfig: SubConfig = { controls: jet, waterline: JET_WATERLINE, attitudeP: 9, attitudeD: 4.5, yawP: 3.5, verticalDamping: .8 }
 
@@ -77,10 +50,9 @@ export function headsIntoWater(terrain: Terrain, position: RAPIER.Vector, veloci
 export class SubPhysics {
   private readonly force = new Vector3()
   private readonly torque = new Vector3()
-  private readonly arc = { authority: 0, forwardY: 0 }
   private readonly invWaterlineSpan: number
 
-  constructor(private readonly config = hoverConfig) {
+  constructor(private readonly config: SubConfig) {
     this.invWaterlineSpan = 1 / (2 * config.waterline)
   }
 
@@ -88,7 +60,7 @@ export class SubPhysics {
     inertia: Vector3, forward: Vector3, right: Vector3, up: Vector3, velocity: RAPIER.Vector, spin: RAPIER.Vector): void {
     // Smoothly release hydrodynamic forces as the hull clears the water. Rapier carries
     // the remaining momentum through the breach and back into the water.
-    const { controls, waterline, attitudeP, attitudeD, yawP, verticalDamping, arc } = this.config
+    const { controls, waterline, attitudeP, attitudeD, yawP, verticalDamping } = this.config
     let wet: number
     if (depth >= waterline) {
       wet = 1
@@ -97,23 +69,6 @@ export class SubPhysics {
     } else {
       const tw = (depth + waterline) * this.invWaterlineSpan
       wet = tw * tw * (3 - 2 * tw)
-    }
-    // Out of the water the hull follows its arc (breachArc above). Only attitude: no force, so the
-    // flight itself is untouched and the momentum that carries it is Rapier's alone.
-    if (arc && wet < 1 && arc.gain.value > 0) {
-      const aim = breachArc(velocity.x, velocity.y, velocity.z, up.y, 1 - wet, input.z, arc.maxPitch.value, controls.pitch.value, this.arc)
-      const hold = aim.authority * Math.min(2, arc.gain.value)
-      if (hold > 0) {
-        const sx = spin.x, sy = spin.y, sz = spin.z
-        const pitchK = ((aim.forwardY - forward.y) * attitudeP - (sx * right.x + sy * right.y + sz * right.z) * attitudeD) * inertia.x * hold
-        // Level across: a hull that left the water banked comes back in flat.
-        const rollK = (right.y * attitudeP - (sx * forward.x + sy * forward.y + sz * forward.z) * attitudeD) * inertia.z * hold
-        const torque = this.torque
-        torque.x = right.x * pitchK + forward.x * rollK
-        torque.y = right.y * pitchK + forward.y * rollK
-        torque.z = right.z * pitchK + forward.z * rollK
-        body.addTorque(torque, true)
-      }
     }
     if (wet <= 0) return
 
@@ -155,6 +110,99 @@ export class SubPhysics {
     torque.x = rx * pitchK + ux * yawK + fx * rollK
     torque.y = ry * pitchK + uy * yawK + fy * rollK
     torque.z = rz * pitchK + uz * yawK + fz * rollK
+    body.addTorque(torque, true)
+  }
+}
+
+// Integrate the Lowwing's displacement in paired port/starboard cells. The body profile
+// is the sealed hull. Wings, the canopy and the open duct are outside this approximation.
+const profile = hoverHull(LOWWING)
+const hullCells = profile.slice(1).flatMap((end, i) => {
+  const start = profile[i]
+  const [z, width, top, bottom, center, exponent] = start.map((value, axis) => (value + end[axis]) * .5)
+  const halfLength = (end[0] - start[0]) * .5
+  const halfHeight = (top + bottom) * .5
+  const y = center + (top - bottom) * .5
+  const halfWidth = width * .5
+  // Cross-section area of the superellipse by midpoint integration, as a fraction of its box.
+  let fill = 0
+  for (let j = 0; j < 8; j++) fill += (1 - ((j + .5) / 8) ** exponent) ** (1 / exponent) / 8
+  const volume = 8 * halfWidth * halfHeight * halfLength * fill
+  return [-halfWidth, halfWidth].map(x => ({ x, y, z, halfWidth, halfHeight, halfLength, volume }))
+})
+const hullVolume = hullCells.reduce((sum, cell) => sum + cell.volume, 0)
+
+export class HoverSubPhysics {
+  private readonly point = new Vector3()
+  private readonly arm = new Vector3()
+  private readonly flow = new Vector3()
+  private readonly force = new Vector3()
+  private readonly torque = new Vector3()
+  private readonly moment = new Vector3()
+  private readonly total = new Vector3()
+
+  apply(body: RAPIER.RigidBody, input: InputState, terrain: Terrain, position: RAPIER.Vector, gravity: number,
+    mass: number, inertia: Vector3, forward: Vector3, right: Vector3, up: Vector3,
+    velocity: Vector3, spin: Vector3, duct: Vector3): void {
+    const { point, arm, flow, force, torque, moment, total } = this
+    const com = body.worldCom()
+    const trim = MathUtils.clamp(input.z, -1, 1)
+    const steer = MathUtils.clamp(input.x, -1, 1)
+    const bank = MathUtils.clamp(-steer * .65 + input.w, -1, 1)
+    const bankShift = bank * hover.bank.value * DEG2RAD
+    const grip = hover.grip.value
+    const axial = hover.thrust.value / hover.topSpeed.value ** 2
+    torque.set(0, 0, 0)
+    total.set(0, 0, 0)
+    let wet = 0
+
+    for (const cell of hullCells) {
+      point.copy(position).addScaledVector(right, cell.x).addScaledVector(up, cell.y).addScaledVector(forward, -cell.z)
+      const depth = waterSurface(terrain, point.x, point.z) - point.y
+      const span = Math.abs(right.y) * cell.halfWidth + Math.abs(up.y) * cell.halfHeight + Math.abs(forward.y) * cell.halfLength
+      const immersed = MathUtils.clamp(.5 + depth / (2 * span), 0, 1)
+      if (immersed === 0) continue
+      // Centre of the immersed portion in the vertical projection of this cell.
+      point.y -= span * (1 - immersed)
+      arm.copy(point).sub(com)
+      flow.crossVectors(spin, arm).add(velocity)
+      flow.y -= terrain.liquidVerticalSpeedAt?.(point.x, point.z) ?? 0
+      const along = flow.dot(forward)
+      const share = immersed * cell.volume / hullVolume
+      wet += share
+      const wetMass = mass * share
+      force.copy(forward).multiplyScalar(-axial * along * Math.abs(along) - (input.brakes ? grip * along : 0))
+      force.addScaledVector(right, -grip * flow.dot(right))
+      force.addScaledVector(up, -grip * flow.dot(up))
+      // Full displacement balances the craft's weight. Pilot ballast changes net lift
+      // and redistributes lift fore and aft for pitch, and across the hull for bank.
+      const ballast = trim * (hover.ballast.value - hover.pitch.value * DEG2RAD * cell.z) + bankShift * cell.x
+      force.y += gravity * (1 + ballast) - hover.heaveDrag.value * flow.y
+      force.multiplyScalar(wetMass)
+      total.add(force)
+      torque.add(moment.crossVectors(arm, force))
+    }
+
+    const throttle = input.brakes ? 0 : MathUtils.clamp(input.y, -.4, 1)
+    if (throttle !== 0) {
+      point.copy(position).addScaledVector(up, duct.y).addScaledVector(forward, -duct.z)
+      const depth = waterSurface(terrain, point.x, point.z) - point.y
+      // The oval rear duct is 24 cm tall. Uncovering its opening unloads water thrust.
+      const driveWet = MathUtils.smoothstep(depth, -.12, .12)
+      force.copy(forward).multiplyScalar(throttle * hover.thrust.value * mass * driveWet)
+      total.add(force)
+      torque.add(moment.crossVectors(arm.copy(point).sub(com), force))
+    }
+
+    // Steering authority comes from immersed hull area. Suppress bank correction as
+    // individual corners enter or leave so the first contact determines the roll.
+    const steering = wet * wet
+    // Fins and the upper body add rotational drag while flooded.
+    const pitchDamping = -spin.dot(right) * 5 * inertia.x * steering
+    const yaw = (-steer * hover.yaw.value * DEG2RAD - spin.dot(up)) * 5 * inertia.y * steering
+    const roll = -spin.dot(forward) * 5 * inertia.z * steering
+    torque.addScaledVector(right, pitchDamping).addScaledVector(up, yaw).addScaledVector(forward, roll)
+    body.addForce(total, true)
     body.addTorque(torque, true)
   }
 }

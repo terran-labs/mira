@@ -12,7 +12,7 @@ import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle } from './Vehicle'
 import { GameHover } from './hover/GameHover'
 import { LOWWING_SPEC } from './hover/lowwing'
-import { headsIntoWater, SubPhysics, waterSurface } from './hover/subPhysics'
+import { headsIntoWater, HoverSubPhysics, waterSurface } from './hover/subPhysics'
 import { RayCaster } from './rayCast'
 import { BodyWriter } from './bodyWrite'
 
@@ -248,7 +248,7 @@ export class Hovercraft extends Vehicle {
   private lastGravity = NaN
   private cachedRootScale = 1
   private lastBounce = NaN
-  private readonly subPhysics = new SubPhysics()
+  private readonly subPhysics = new HoverSubPhysics()
   private remoteWasSub = false
   private lastRenderedSub = false
   private specialSynced = false
@@ -567,7 +567,9 @@ export class Hovercraft extends Vehicle {
       if (this.wingsOpen) {
         this.creep = false
         const water = wasSub ? surface : waterSurface(this.terrain, pos.x, pos.z)
-        this.subPhysics.apply(b, this.input, water - pos.y, g, mass, this.inertia, forward, right, up, v, w)
+        if (Number.isFinite(water)) {
+          this.subPhysics.apply(b, this.input, this.terrain, pos, g, mass, this.inertia, forward, right, up, v, w, this.duct)
+        }
         forces.fill(0)
         this.wheelsGrounded = 0
         this.cliffFlight = false
