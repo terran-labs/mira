@@ -22,6 +22,9 @@
  *     "epoch": "2026-12-09T00:00:00Z",     // the capture's Date.now at its first frame
  *     "random": "ridge-run",               // Math.random seed during the capture
  *     "motionBlur": { "subframes": 16, "shutter": 180 },   // or false for one draw a frame
+ *     "timeScale": 0.25,                   // slow motion: simulated seconds per recorded second,
+ *              // or keys [{ "at": 0, "scale": 1 }, { "at": 2, "scale": 0.25 }, { "at": 4, "scale": 1 }]
+ *              // with `at` in recorded seconds, eased linearly between keys (timeScaleAt)
  *     "start": { "x": 0, "z": 0, "heading": 0, "clearance": 1.2 },   // optional player placement
  *     "input": [{ "at": 0, "code": "KeyW", "down": true }],   // optional keys, in shot seconds
  *     "params": { "bots.count": 0 },       // optional registry values, set before the capture
@@ -85,6 +88,7 @@ export function readScene(raw) {
     need(shutter > 0 && shutter <= 360, 'motionBlur.shutter: degrees, more than 0 and at most 360')
     blur = { subframes, shutter }
   }
+  const timeScale = readTimeScale(raw.timeScale, need)
   const input = raw.input ?? []
   need(Array.isArray(input) && input.every((e) => isObject(e) && Number(e.at) >= 0 && typeof e.code === 'string' && typeof e.down === 'boolean'), 'input: [{ at, code, down }]')
   need(raw.start === undefined || (isObject(raw.start) && Number.isFinite(raw.start.x) && Number.isFinite(raw.start.z)), 'start: { x, z, heading?, clearance? }')
@@ -105,8 +109,32 @@ export function readScene(raw) {
     random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at),
     params: { ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
     camera: raw.camera ?? null, bots: raw.bots ?? null,
-    frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps),
+    frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), timeScale,
   }
+}
+
+/** Slowest and fastest time scale a scene may ask for: a tenth of real time to four times it. */
+export const TIME_SCALE_RANGE = [0.05, 4]
+
+/** `timeScale` as keys [{ at, scale }] in recorded seconds, sorted; [{ at: 0, scale: 1 }] when absent. */
+function readTimeScale(raw, need) {
+  const ok = (n) => Number.isFinite(n) && n >= TIME_SCALE_RANGE[0] && n <= TIME_SCALE_RANGE[1]
+  if (raw === undefined) return [{ at: 0, scale: 1 }]
+  if (typeof raw === 'number') { need(ok(raw), `timeScale: ${TIME_SCALE_RANGE[0]} to ${TIME_SCALE_RANGE[1]}`); return [{ at: 0, scale: raw }] }
+  const keys = Array.isArray(raw) ? raw.map((k) => ({ at: Number(k?.at), scale: Number(k?.scale) })) : []
+  need(keys.length > 0 && keys.every((k) => Number.isFinite(k.at) && k.at >= 0 && ok(k.scale)),
+    `timeScale: a number, or keys [{ at, scale }] with at in recorded seconds and scale ${TIME_SCALE_RANGE[0]} to ${TIME_SCALE_RANGE[1]}`)
+  return keys.sort((a, b) => a.at - b.at)
+}
+
+/** Simulated seconds per recorded second at recorded time `t`: linear between keys, held past the ends. */
+export function timeScaleAt(keys, t) {
+  if (t <= keys[0].at) return keys[0].scale
+  for (let i = 1; i < keys.length; i++) {
+    const a = keys[i - 1], b = keys[i]
+    if (t <= b.at) return b.at > a.at ? a.scale + (b.scale - a.scale) * (t - a.at) / (b.at - a.at) : b.scale
+  }
+  return keys[keys.length - 1].scale
 }
 
 /**

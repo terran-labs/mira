@@ -69,6 +69,20 @@ export interface ChoreoCue {
   loop?: boolean
   /** waypoints: metres above the surface a jet holds where a point gives no height. Default 40. */
   altitude?: number
+  /**
+   * waypoints and formation, jets only: metres above the ground (or water) to fly, in place of the
+   * jet pilot's own margin of 14 m or more over the highest ground it scans ahead. At least
+   * MIN_JET_CLEARANCE. With `floor` "ahead" (the default) the pilot still scans ahead and to each
+   * side; with "below" only the surface directly beneath counts, so a jet can skim a ridge line.
+   */
+  clearance?: number
+  floor?: 'ahead' | 'below'
+  /**
+   * waypoints, jets only: the world height to fly at, in metres, where a point gives no height.
+   * Flown with the surface beneath as the only floor (FIXED_ALTITUDE_MARGIN above it). Refused
+   * before anything moves if the route between the points dips under the ground or water.
+   */
+  fixedAltitude?: number
   /** formation. */
   leader?: ChoreoTarget
   shape?: FormationShape
@@ -156,6 +170,7 @@ export class BotChoreographer {
     if (options.at !== undefined && !finite(options.at)) fail('play options.at', 'a finite simulation time')
     // Every place, landmarks included, is resolved now: a world without one fails here, before anything moves.
     const resolved = resolveAll(cues, this.host.terrain)
+    checkFlightLines(cues, resolved, this.host.terrain)
     if (this.timeline) this.finish()
     this.resolved = resolved
     if (timeline.bots !== undefined) {
@@ -299,18 +314,30 @@ export class BotChoreographer {
         const leader = this.vehicleOf(cue.leader!)
         if (!pilot || !leader || leader === vehicle) return
         const offset = cue.offset ?? formationSlot(cue.shape ?? 'vee', cue.slot ?? order + 1, cue.spacing ?? choreoSpacing.value, cue.side ?? 1)
-        this.own(index, brain, { kind: 'control', step: formationStep(vehicle, leader, pilot, offset, () => this.host.vehicles, until, () => this.now()) })
+        this.own(index, brain, { kind: 'control', step: formationStep(vehicle, leader, pilot, offset, () => this.host.vehicles, until, () => this.now(), heightRuleOf(cue)) })
         return
       }
     }
   }
 }
 
+/** The least height above the surface a cue's `clearance` may ask of a jet, metres. */
+export const MIN_JET_CLEARANCE = 2
+/** The floor under a `fixedAltitude`: metres above the surface beneath, should the ground rise. */
+export const FIXED_ALTITUDE_MARGIN = 3
+
+/** A cue's height rule for a jet's pilot (DriveGoal.heightRule), or none: the pilot's own margins. */
+function heightRuleOf(cue: ChoreoCue): DriveGoal['heightRule'] {
+  if (cue.fixedAltitude !== undefined) return { floor: 'below', clearance: FIXED_ALTITUDE_MARGIN }
+  if (cue.clearance !== undefined) return { floor: cue.floor ?? 'ahead', clearance: cue.clearance }
+  return undefined
+}
+
 function blankGoal(): DriveGoal { return { x: 0, z: 0, speed: 0 } }
 function clearGoal(goal: DriveGoal): void {
   goal.altitude = undefined; goal.stopWithin = undefined; goal.noReverse = undefined; goal.special = undefined
   goal.keepWings = undefined; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
-  goal.subMode = undefined; goal.subDepth = undefined; goal.pose = undefined
+  goal.subMode = undefined; goal.subDepth = undefined; goal.pose = undefined; goal.heightRule = undefined
 }
 
 /** Drive through a list of places at a speed; after the last, stop there (or go round again with `loop`). */
@@ -323,6 +350,7 @@ function waypointStep(vehicle: Vehicle, pilot: Pilot, cue: ChoreoCue, point: (sp
   const speed = cue.speed ?? 12, loop = Boolean(cue.loop)
   const flies = pilot.profile.flies
   const altitude = cue.altitude ?? 40
+  const rule = heightRuleOf(cue)
   const goal = blankGoal()
   let index = 0
   return (dt, input) => {
@@ -348,6 +376,8 @@ function waypointStep(vehicle: Vehicle, pilot: Pilot, cue: ChoreoCue, point: (sp
       goal.special = true; goal.keepWings = !last
       goal.altitude = altitude
       if (p.hasY) goal.targetAltitudeY = p.y
+      else if (cue.fixedAltitude !== undefined) goal.targetAltitudeY = cue.fixedAltitude
+      goal.heightRule = rule
       goal.matchSpeed = speed
     }
     pilot.drive(goal, input, dt)
@@ -356,7 +386,7 @@ function waypointStep(vehicle: Vehicle, pilot: Pilot, cue: ChoreoCue, point: (sp
 }
 
 /** Hold a slot behind a leader: closes on it along the leader's path, steers onto it across. */
-function formationStep(vehicle: Vehicle, leader: Vehicle, pilot: Pilot, offset: Vec3, peers: () => readonly Vehicle[], until: number, now: () => number): (dt: number, input: InputState) => boolean {
+function formationStep(vehicle: Vehicle, leader: Vehicle, pilot: Pilot, offset: Vec3, peers: () => readonly Vehicle[], until: number, now: () => number, rule?: DriveGoal['heightRule']): (dt: number, input: InputState) => boolean {
   const goal = blankGoal()
   const flies = pilot.profile.flies
   const avoid: { x: number; y: number; z: number }[] = []
@@ -377,6 +407,7 @@ function formationStep(vehicle: Vehicle, leader: Vehicle, pilot: Pilot, offset: 
       goal.targetAltitudeY = l.y + offset[1]
       goal.matchSpeed = Math.max(24, Math.min(95, lSpeed + along * 0.45))
       goal.special = true; goal.keepWings = true
+      goal.heightRule = rule
       avoid.length = 0
       avoid.push({ x: l.x, y: l.y, z: l.z })
       for (const peer of peers()) {
@@ -413,6 +444,41 @@ function resolveAll(cues: readonly ChoreoCue[], terrain: LandmarkTerrain): Map<P
   return out
 }
 
+/** Whether a place gives its own height (`[x, y, z]`, or `y` or `up`), as waypointStep reads it. */
+const givesHeight = (spec: PointSpec) => (Array.isArray(spec) && spec.length === 3) ||
+  (!Array.isArray(spec) && typeof spec === 'object' && spec !== null && (finite((spec as { y?: unknown }).y) || finite((spec as { up?: unknown }).up)))
+
+/**
+ * A waypoint route flown at set heights (`fixedAltitude`, or points with their own height under a
+ * `clearance`) is walked before anything moves, every few metres between its points: if the
+ * height it would fly at is not MIN_JET_CLEARANCE above the ground or water beneath, the timeline
+ * is refused, naming the cue and the place. A route flown relative to the ground needs no check.
+ */
+function checkFlightLines(cues: readonly ChoreoCue[], resolved: Map<PointSpec, Vec3>, terrain: LandmarkTerrain): void {
+  const surface = (x: number, z: number) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
+  cues.forEach((c, i) => {
+    if (c.do !== 'waypoints' || !c.points || (c.fixedAltitude === undefined && c.clearance === undefined)) return
+    const line = c.points.map((spec) => {
+      const p = resolved.get(spec)!
+      return { x: p[0], z: p[2], y: givesHeight(spec) ? p[1] : c.fixedAltitude }
+    })
+    const where = `timeline cue at t=${c.t} (${i} in firing order)`
+    for (let k = 0; k < line.length; k++) {
+      const a = line[k], b = line[k + 1] ?? a
+      if (a.y === undefined || b.y === undefined) continue
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 8))
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps, x = a.x + (b.x - a.x) * u, z = a.z + (b.z - a.z) * u, y = a.y + (b.y - a.y) * u
+        const under = surface(x, z)
+        if (y < under + MIN_JET_CLEARANCE) {
+          fail(`${where} points[${k}]${line[k + 1] ? ` to points[${k + 1}]` : ''}`,
+            `flies at ${y.toFixed(1)} m over ground or water at ${under.toFixed(1)} m near (${x.toFixed(0)}, ${z.toFixed(0)}); a jet needs ${MIN_JET_CLEARANCE} m`)
+        }
+      }
+    }
+  })
+}
+
 /** Check a whole timeline before anything moves. Returns its cues in firing order. */
 function validate(timeline: ChoreoTimeline): ChoreoCue[] {
   if (!timeline || typeof timeline !== 'object') fail('timeline', 'expected an object')
@@ -440,6 +506,14 @@ function validate(timeline: ChoreoTimeline): ChoreoCue[] {
       if (c.leader !== 'player' && !Number.isInteger(c.leader)) fail(`${where}.leader`, '"player" or a bot index')
       if (c.shape !== undefined && !SHAPES.includes(c.shape)) fail(`${where}.shape`, SHAPES.join(', '))
       if (c.offset !== undefined && !(Array.isArray(c.offset) && c.offset.length === 3 && c.offset.every(finite))) fail(`${where}.offset`, '[right, up, back] metres')
+    }
+    if (c.clearance !== undefined && (!finite(c.clearance) || c.clearance < MIN_JET_CLEARANCE)) fail(`${where}.clearance`, `metres above the surface, ${MIN_JET_CLEARANCE} or more`)
+    if (c.floor !== undefined && c.floor !== 'ahead' && c.floor !== 'below') fail(`${where}.floor`, '"ahead" or "below"')
+    if (c.floor !== undefined && c.clearance === undefined) fail(`${where}.floor`, 'goes with a clearance')
+    if (c.fixedAltitude !== undefined && !finite(c.fixedAltitude)) fail(`${where}.fixedAltitude`, 'a world height in metres')
+    if (c.fixedAltitude !== undefined && c.clearance !== undefined) fail(`${where}.fixedAltitude`, 'give either fixedAltitude or clearance, not both')
+    if ((c.clearance !== undefined || c.fixedAltitude !== undefined) && c.do !== 'waypoints' && !(c.do === 'formation' && c.fixedAltitude === undefined)) {
+      fail(`${where}`, c.do === 'formation' ? 'a formation flies at its leader\'s height: give the leader fixedAltitude, or this cue a clearance' : 'clearance and fixedAltitude go with "waypoints" or "formation"')
     }
     for (const n of ['speed', 'radius', 'spacing', 'altitude', 'slot'] as const) if (c[n] !== undefined && (!finite(c[n]) || c[n]! < 0)) fail(`${where}.${n}`, 'a number, 0 or more')
     const places = c.place === undefined ? [] : Array.isArray(c.place) ? c.place : [c.place]

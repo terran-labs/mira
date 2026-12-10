@@ -123,6 +123,26 @@ describe('bot choreography', () => {
     expect(await run()).toEqual(await run())
   }, 120_000)
 
+  // Bugs caught: a jet route that would fly into the ground or the sea accepted and flown; a height
+  // field that is meaningless or malformed accepted and silently ignored.
+  it('refuses a jet route under the ground or water, and malformed height fields, before anything moves', async () => {
+    const { game, manager, pad } = scene()
+    try {
+      const at = (dx: number) => [pad.position.x + dx, pad.position.z] as [number, number]
+      const cue = (extra: object) => ({ bots: 1, kinds: ['jet'], cues: [{ t: 0, bot: 0, do: 'waypoints' as const, points: [at(0), at(200)], ...extra }] })
+      await expect(manager.choreo.play(cue({ fixedAltitude: -500 }))).rejects.toThrow(/a jet needs/)
+      await expect(manager.choreo.play(cue({ clearance: 1 }))).rejects.toThrow(/clearance/)
+      await expect(manager.choreo.play(cue({ floor: 'below' }))).rejects.toThrow(/goes with a clearance/)
+      await expect(manager.choreo.play(cue({ fixedAltitude: 300, clearance: 5 }))).rejects.toThrow(/not both/)
+      expect(manager.choreo.active, 'nothing started').toBe(false)
+      expect(manager.capturing, 'no capture began').toBe(false)
+      // A route well above everything is accepted.
+      await manager.choreo.play(cue({ fixedAltitude: 2000 }))
+      expect(manager.choreo.active).toBe(true)
+      manager.choreo.release()
+    } finally { game.remove(manager) }
+  }, 60_000)
+
   it('refuses a shared room, ends when someone joins, and gives back the line-up it changed', async () => {
     const { game, manager, pad } = scene()
     try {

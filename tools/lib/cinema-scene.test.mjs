@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ENCODERS, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter } from './cinema-scene.mjs'
+import { ENCODERS, TIME_SCALE_RANGE, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
 
 // Bugs caught: sub-frames that do not add up to one frame, so a shot drifts off its timeline and
 // out of step with sound; a master without its BT.709 limited-range tags, which an editor reads
@@ -59,4 +59,23 @@ test('a software adapter is refused', () => {
   assert.ok(softwareAdapter({ vendor: 'google', description: 'SwiftShader Device' }))
   assert.ok(softwareAdapter({ isFallbackAdapter: true }))
   assert.ok(softwareAdapter(null))
+})
+
+// Bugs caught: a slow-motion ramp that jumps between keys (a visible lurch), runs past its ends, or
+// stops simulated time altogether; a scale outside the range accepted.
+test('slow motion ramps between its keys and never stops time', () => {
+  const keys = readScene({ timeScale: [{ at: 4, scale: 1 }, { at: 0, scale: 1 }, { at: 2, scale: 0.25 }] }).timeScale
+  assert.deepEqual(keys.map((k) => k.at), [0, 2, 4])
+  let before = timeScaleAt(keys, 0)
+  for (let t = 0; t <= 6; t += 1 / 60) {
+    const s = timeScaleAt(keys, t)
+    assert.ok(s >= TIME_SCALE_RANGE[0] && s <= 1)
+    assert.ok(Math.abs(s - before) < 0.02, `no jump at ${t.toFixed(3)} s`)
+    before = s
+  }
+  assert.equal(timeScaleAt(keys, 2), 0.25)
+  assert.equal(timeScaleAt(keys, 9), 1)
+  assert.deepEqual(readScene({}).timeScale, [{ at: 0, scale: 1 }])
+  assert.throws(() => readScene({ timeScale: 0 }), /timeScale/)
+  assert.throws(() => readScene({ timeScale: [{ at: -1, scale: 1 }] }), /timeScale/)
 })

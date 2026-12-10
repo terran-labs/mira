@@ -23,7 +23,8 @@
  *   --subframes N   sub-frames a frame for motion blur (overrides the scene)
  *   --frames N  record only the first N frames
  *   --compare   a previous run's .json: report whether this run's hashed frames match it
- *   --trace N   log every bot's drawn and physics position at each sub-frame of recorded frame N
+ *   --trace N   log the player's and every bot's drawn and physics position at each sub-frame of
+ *               recorded frame N; N-M logs the first sub-frame of each frame from N to M
  *
  * How a frame is made. Chrome runs headed on the real GPU (a software adapter is refused). The
  * game opens with ?capture=1, enters its world and settles on the browser's own clock: shaders
@@ -108,6 +109,13 @@ const steps = frameSteps(scene.fps, scene.blur)
 const hashAt = new Set(hashedFrames(scene.frames))
 const t0 = Date.now()
 const PHASES = ['total', 'draw', 'gpu', 'map', 'copy', 'readOther', 'send', 'sendWait']
+/** --trace N or N-M as [first, last] recorded frame; [-1, -1] for none. */
+function traceRange(text) {
+  if (text === undefined) return [-1, -1]
+  const m = /^(\d+)(?:-(\d+))?$/.exec(String(text))
+  if (!m) throw new Error('--trace takes a frame N or a range N-M')
+  return [Number(m[1]), Number(m[2] ?? m[1])]
+}
 /** Mean milliseconds a frame in each page phase, as one line. */
 const breakdown = (p, n) => PHASES.map((k) => `${k} ${(p[k + 'Ms'] / n).toFixed(1)}`).join(', ')
 const load = () => loadavg().map((l) => l.toFixed(1)).join(' ')
@@ -254,7 +262,18 @@ async function beginShot({ scene, steps }) {
  * in flight). Progress goes out as console lines the tool reads; the tool can stop it with
  * __cinema.abort.
  */
-async function recordShot({ frames, steps, sink, every, trace }) {
+async function recordShot({ frames, steps, sink, every, trace, timeScale, fps }) {
+  // Slow motion (scene timeScale): a recorded frame's steps are scaled by the time scale at that
+  // point in the film, so it advances simulation time by scale / fps; the shutter, a share of the
+  // frame, covers that share of the scaled time. The same linear keys as cinema-scene.mjs timeScaleAt.
+  const scaleAt = (t) => {
+    if (t <= timeScale[0].at) return timeScale[0].scale
+    for (let i = 1; i < timeScale.length; i++) {
+      const a = timeScale[i - 1], b = timeScale[i]
+      if (t <= b.at) return b.at > a.at ? a.scale + (b.scale - a.scale) * (t - a.at) / (b.at - a.at) : b.scale
+    }
+    return timeScale[timeScale.length - 1].scale
+  }
   const s = window.mira, c = s.capture, cin = window.__cinema
   // The page's own clock is the capture's; the wall clock was kept for timing before the game ran.
   const wall = window.__cinemaWall
@@ -279,18 +298,21 @@ async function recordShot({ frames, steps, sink, every, trace }) {
     for (let index = 0; index < frames; index++) {
       if (cin.abort) throw new Error(cin.abort)
       const a = wall()
+      const scale = scaleAt(index / fps)
       for (let k = 0; k < steps.length; k++) {
-        const st = steps[k]
+        const st = steps[k], dtMs = st.dtMs * scale
         while (cin.inputs.length && cin.inputs[0].at * 1000 <= cin.shotMs) {
           const e = cin.inputs.shift()
           window.dispatchEvent(new KeyboardEvent(e.down ? 'keydown' : 'keyup', { code: e.code, bubbles: true }))
         }
-        if (!c.step(st.dtMs, { grab: true, jitter: st.jitter, frameStart: k === 0 })) throw new Error(`frame ${index}: the world was not drawn`)
-        if (index === trace) {
+        if (!c.step(dtMs, { grab: true, jitter: st.jitter, frameStart: k === 0 })) throw new Error(`frame ${index}: the world was not drawn`)
+        // --trace N: every sub-frame of frame N. --trace N-M: the first sub-frame of each frame N to M.
+        if (index >= trace[0] && index <= trace[1] && (trace[0] === trace[1] || k === 0)) {
           const r = (v) => [v.x, v.y, v.z].map((n) => n.toFixed(3)).join(' ')
-          console.log(`cinema:trace frame ${index} sub ${k} tick ${s.game.tick} ` + s.bots.vehicles.map((b, i) => `bot${i} drawn ${r(b.object.position)} body ${r(b.body.translation())}`).join(' | '))
+          const all = [['player', s.player], ...s.bots.vehicles.map((b, i) => [`bot${i}`, b])]
+          console.log(`cinema:trace frame ${index} sub ${k} tick ${s.game.tick} scale ${scale.toFixed(3)} ` + all.map(([n, b]) => `${n} drawn ${r(b.object.position)} body ${r(b.body.translation())}`).join(' | '))
         }
-        cin.shotMs += st.dtMs
+        cin.shotMs += dtMs
       }
       const b = wall()
       if (device) await device.queue.onSubmittedWorkDone()
@@ -336,7 +358,7 @@ try {
   }
   const address = sceneAddress(base(), scene, runTag)
   record.address = address
-  log(`${scene.name}: ${scene.width} x ${scene.height}, ${scene.fps} fps, ${scene.frames} frames, ${scene.blur ? `${scene.blur.subframes} sub-frames over ${scene.blur.shutter} degrees` : 'one draw a frame'}, ${encoder} -> ${output}; load average ${load()}`)
+  log(`${scene.name}: ${scene.width} x ${scene.height}, ${scene.fps} fps, ${scene.frames} frames, ${scene.blur ? `${scene.blur.subframes} sub-frames over ${scene.blur.shutter} degrees` : 'one draw a frame'}${scene.timeScale.length > 1 || scene.timeScale[0].scale !== 1 ? `, time scale ${scene.timeScale.map((k) => `${k.scale}@${k.at}s`).join(' ')}` : ''}, ${encoder} -> ${output}; load average ${load()}`)
 
   browser = await chromium.launch({ channel: 'chrome', headless: false, args: GPU_ARGS })
   const context = await browser.newContext({ viewport: { width: scene.width / 2, height: scene.height / 2 }, deviceScaleFactor: 2 })
@@ -404,7 +426,7 @@ try {
   const watch = setInterval(() => { if (errors.gpu.length) page.evaluate((m) => { window.__cinema.abort = m }, `WebGPU error while recording: ${errors.gpu[0]}`).catch(() => {}) }, 1000)
   let shotResult
   // Generous: a minute for each sub-frame of each frame, and ten more, on the most loaded machine.
-  try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: options.trace === undefined ? -1 : Number(options.trace) }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
+  try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), timeScale: scene.timeScale, fps: scene.fps }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
   finally { clearInterval(watch) }
   if (errors.gpu.length) throw new Error(`${errors.gpu.length} WebGPU errors while recording, first: ${errors.gpu[0]}`)
   if (received !== scene.frames) throw new Error(`the sink received ${received} of ${scene.frames} frames`)
