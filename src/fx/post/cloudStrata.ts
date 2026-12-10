@@ -1220,22 +1220,26 @@ export function cloudVolumeStrata(
       // cut out whole as the camera climbed toward it and brought back whole once above, so climbing through
       // the mid layer or the cirrus the layer vanished from the entire sky and popped back (issue 433's
       // follow-up, with issue 438). Now only the part of the sheet within reach of the lens thins away.
-      const midSeen = float(0).toVar(), cirrusSeen = float(0).toVar()
-      const tMid = float(-1).toVar()
-      If(midAmount.greaterThan(0.001).and(maxReachY.greaterThan(midAltitude)), () => {
-        tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
-        midSeen.assign(hermite(tMid, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
-      })
-      const tCirrus = float(-1).toVar()
-      If(cirrusAmount.greaterThan(0.001).and(maxReachY.greaterThan(cirrusAltitude)), () => {
-        tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
-        cirrusSeen.assign(hermite(tCirrus, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
-      })
+      const omitHighLayers = Boolean(options.skipHighLayers) && !inlineDeck
+      const midSeen = omitHighLayers ? float(0) : float(0).toVar()
+      const cirrusSeen = omitHighLayers ? float(0) : float(0).toVar()
+      const tMid = omitHighLayers ? float(-1) : float(-1).toVar()
+      const tCirrus = omitHighLayers ? float(-1) : float(-1).toVar()
+      if (!omitHighLayers) {
+        If(midAmount.greaterThan(0.001).and(maxReachY.greaterThan(midAltitude)), () => {
+          tMid.assign(shellHitFrom(direction, midAltitude, relSq, b))
+          midSeen.assign(hermite(tMid, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
+        })
+        If(cirrusAmount.greaterThan(0.001).and(maxReachY.greaterThan(cirrusAltitude)), () => {
+          tCirrus.assign(shellHitFrom(direction, cirrusAltitude, relSq, b))
+          cirrusSeen.assign(hermite(tCirrus, HIGH_LAYER_NEAR, 1 / HIGH_LAYER_FADE))
+        })
+      }
       const deckHits = inlineDeck ? inlineDeck.a.greaterThan(0) : end.greaterThan(start).toVar()
-      const midHits = tMid.greaterThan(0).and(tMid.lessThan(stop)).toVar()
-      const cirrusHits = tCirrus.greaterThan(0).and(tCirrus.lessThan(stop)).toVar()
+      const midHits = omitHighLayers ? null : tMid.greaterThan(0).and(tMid.lessThan(stop)).toVar()
+      const cirrusHits = omitHighLayers ? null : tCirrus.greaterThan(0).and(tCirrus.lessThan(stop)).toVar()
 
-      If(deckHits.or(midHits).or(cirrusHits), () => {
+      If(omitHighLayers ? deckHits : deckHits.or(midHits!).or(cirrusHits!), () => {
         // The horizon's haze, which every layer fades into as the sky does.
         const air = source.clouds.haze
         const band = invHermite(direction.y, SKY_HAZE_TOP * 0.35, 1 / (SKY_HAZE_TOP * 0.65)).toVar()
@@ -1428,29 +1432,35 @@ export function cloudVolumeStrata(
         })
         }
 
-        // Stage 0: shells in front of the deck (cirrus then mid when camera is above).
-        // Stage 1: volumetric low deck march (emitted once in WGSL).
-        // Stage 2: shells behind the deck (mid then cirrus when camera is below, if transmission > 0.02).
-        const hasShells = midHits.or(cirrusHits).toVar()
-        Loop(3, ({ i: stage }) => {
-          If(stage.equal(1), () => {
-            runDeck()
-          }).Else(() => {
-            const isFront = stage.equal(0).toVar()
-            If(hasShells.and(isFront.or(transmission.greaterThan(0.02))), () => {
-              Loop(2, ({ i: si }) => {
-                const wantMid = isFront.and(si.equal(1)).or(isFront.not().and(si.equal(0)))
-                If(wantMid, () => {
-                  const side = isFront.and(origin.y.greaterThan(midAltitude)).or(isFront.not().and(origin.y.lessThanEqual(midAltitude)))
-                  If(midHits.and(side), () => { behind(midLayer(direction, tMid, midSeen, relSq, b, hazeColour, farHaze)) })
-                }).Else(() => {
-                  const side = isFront.and(origin.y.greaterThan(cirrusAltitude)).or(isFront.not().and(origin.y.lessThanEqual(cirrusAltitude)))
-                  If(cirrusHits.and(side), () => { behind(cirrusLayer(direction, tCirrus, cirrusSeen, relSq, b, hazeColour, farHaze)) })
+        if (omitHighLayers) {
+          // High layers are composited at full resolution in PostChain (cloudHighRes): skip emitting
+          // midLayer, cirrusLayer, and the 3-stage shell loop (~20 KB dead WGSL + 2x placeLight).
+          runDeck()
+        } else {
+          // Stage 0: shells in front of the deck (cirrus then mid when camera is above).
+          // Stage 1: volumetric low deck march (emitted once in WGSL).
+          // Stage 2: shells behind the deck (mid then cirrus when camera is below, if transmission > 0.02).
+          const hasShells = midHits!.or(cirrusHits!).toVar()
+          Loop(3, ({ i: stage }) => {
+            If(stage.equal(1), () => {
+              runDeck()
+            }).Else(() => {
+              const isFront = stage.equal(0).toVar()
+              If(hasShells.and(isFront.or(transmission.greaterThan(0.02))), () => {
+                Loop(2, ({ i: si }) => {
+                  const wantMid = isFront.and(si.equal(1)).or(isFront.not().and(si.equal(0)))
+                  If(wantMid, () => {
+                    const side = isFront.and(origin.y.greaterThan(midAltitude)).or(isFront.not().and(origin.y.lessThanEqual(midAltitude)))
+                    If(midHits!.and(side), () => { behind(midLayer(direction, tMid, midSeen, relSq, b, hazeColour, farHaze)) })
+                  }).Else(() => {
+                    const side = isFront.and(origin.y.greaterThan(cirrusAltitude)).or(isFront.not().and(origin.y.lessThanEqual(cirrusAltitude)))
+                    If(cirrusHits!.and(side), () => { behind(cirrusLayer(direction, tCirrus, cirrusSeen, relSq, b, hazeColour, farHaze)) })
+                  })
                 })
               })
             })
           })
-        })
+        }
         // The deck and both shells now form one column. Scale their premultiplied
         // light and opacity together so thin clouds still transmit the aurora.
         out.assign(vec4(radiance, float(1).sub(transmission)))

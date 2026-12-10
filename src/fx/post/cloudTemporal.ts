@@ -176,12 +176,13 @@ export class CloudTemporal extends Node {
       const dp = this.depthProj
       return clamp(dp.x.mul(cz).add(dp.z).negate().div(dp.y.mul(cz).add(dp.w)), 0, depthRange)
     }
-    const p = uv().toVar()
     const sampleDepthFn = (at: N) => this.depth.sample(at).level(0).r
-    const centerRawD = sampleDepthFn(p).toVar()
-    const centerLin = linearDepth(centerRawD).toVar()
-    this.material.depthNode = centerLin.mul(invDepthRange)
+    // Keep depthNode and fragmentNode self-contained (never call .toVar() in outer Node.setup()):
+    // outer .toVar() statements attach to the caller's RenderPipeline flow and leak dead full-res
+    // depth textureLoad + linearDepth work onto every screen pixel of the composite pass.
+    this.material.depthNode = linearDepth(sampleDepthFn(uv())).mul(invDepthRange)
     this.material.fragmentNode = Fn(() => {
+      const p = uv().toVar()
       const now = this.current.sample(p).level(0).toVar()
       const result = now.toVar()
       If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)), () => {
@@ -197,6 +198,7 @@ export class CloudTemporal extends Node {
         const q11 = this.current.sample(p.add(vec2(half.x, half.y))).level(0)
         const qPeak: N = max(max(q00, q10), max(q01, q11)).toVar()
         If(max(qPeak.a, max(qPeak.r, max(qPeak.g, qPeak.b))).greaterThan(0.00001), () => {
+          const centerRawD = sampleDepthFn(p).toVar()
           const viewPos = getViewPosition(p, centerRawD, this.camera.projInv).toVar()
           const viewSq = dot(viewPos, viewPos).toVar()
           const invSceneDist = inverseSqrt(max(viewSq, 1e-12)).toVar()
@@ -226,6 +228,7 @@ export class CloudTemporal extends Node {
             })
             const previous = this.historyDepth.sample(prevUv).level(0).r.mul(depthRange)
             If(compatibleCloudDepth(previous, expected), () => {
+              const centerLin = linearDepth(centerRawD).toVar()
               const centerSky = centerRawD.greaterThanEqual(0.99995).toVar()
               const slopeTol = max(4, centerLin.mul(0.15)).toVar()
               const uLo = p.x.sub(step.x).toVar(), uHi = p.x.add(step.x).toVar()
