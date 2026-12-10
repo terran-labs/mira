@@ -9,7 +9,7 @@ function length(x: number, z: number): number {
 
 /** Coordinates follow the seeded ascent flank. Distances scale with the footprint so
  * a small tile keeps both the ridgeline and the pass between its peaks. */
-export function massifRelief(layout: TerrainLayout, x: number, dz: number, roughness: number, granite = false): number {
+export function massifRelief(layout: TerrainLayout, x: number, dz: number, roughness: number, granite = false, baseY = 0): number {
   const v = layout.volcano
   const u = (x * v.gentleX + dz * v.gentleZ) / v.radius
   const w = (dz * v.gentleX - x * v.gentleZ) / v.radius
@@ -57,7 +57,7 @@ export function massifRelief(layout: TerrainLayout, x: number, dz: number, rough
     const basin = smoothstep(rim * 1.1, rim * 1.7, edge)
     const drainage = 1 - smoothstep(-0.13, -0.48, u) * smoothstep(0.16, 0.045, Math.abs(w))
     const exposure = 0.88 * basin * drainage * smoothstep(0.95, 0.72, edge)
-    flank = graniteBench(flank, noise + 0.45 * w, 1 - c1, exposure)
+    flank = graniteBench(flank, noise + 0.45 * w, exposure, x, baseY + flank * v.height, dz + v.z)
   }
   // The arrival flank is a sloping fan. Skip fan/shoulder math outside the fan envelope.
   if (u <= 0.02 || Math.abs(w) >= 0.82) return v.height * flank

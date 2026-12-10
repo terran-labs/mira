@@ -24,6 +24,7 @@ import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
 import type { Road } from './roads'
 import { LOOK_ALPINE, terrainRoadStyle } from './settings'
+import { GRANITE_FRACTURE } from './alpineGranite'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism } from '../../../shared/previewParams'
 import {
@@ -1836,12 +1837,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    */
   const hardOf = (id: GroundNode): GroundNode => sin(id.mul(BED_HARD.k).add(BED_HARD.p)).mul(0.5).add(0.5)
   const castOf = (id: GroundNode): GroundNode => sin(id.mul(BED_CAST.k).add(BED_CAST.p))
-  const graniteJoint = (): GroundNode => {
-    const grain = big.mul(0.62).add(mid.mul(0.38))
-    const slab = p.x.mul(0.032).add(p.z.mul(0.021)).add(p.y.mul(0.014)).add(grain.mul(0.33))
-    return invHermite(slab.fract().sub(0.5).abs(), 0.02, 1 / 0.045)
-      .mul(smoothstep(-0.4, 0.28, mid)).mul(invHermite(camDist, 980, 1 / 540))
-  }
+  // x: sheet coverage, y: main fracture, z: offset from the next group of sheets.
+  const graniteStructure = Fn(() => {
+    const f = GRANITE_FRACTURE
+    const strike = p.x.mul(f.strikeX).add(p.y.mul(f.strikeY)).add(p.z.mul(f.strikeZ))
+      .add(sin(p.x.mul(f.bendX).add(p.z.mul(f.bendZ))).mul(f.bend)).toVar()
+    const into = strike.fract().toVar()
+    const variation = sin(strike.floor().mul(f.panelPhase)).toVar()
+    const end = float(f.closeOfGroup).add(variation.mul(f.groupVariation)).toVar()
+    const sheets = smoothstep(f.jointCore, f.fullSheet, into)
+      .mul(float(1).sub(smoothstep(end, end.add(f.feather), into)))
+    const joint = invHermite(min(into, float(1).sub(into)), f.jointCore, 1 / (f.jointEdge - f.jointCore))
+    return vec3(sheets, joint, variation)
+  })
   const makeGeologyNodes = (curSnow: GroundNode | null, withAlpine = false) => {
     const bedWidth = withAlpine ? geologyRock.x.mul(mix(1, 1.55, granite)) : geologyRock.x
     const bedPixelOf = () => worldFoot.div(bedWidth).mul(1.3)
@@ -1855,17 +1863,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(max(cliff, ribBand).greaterThan(0.01), () => {
           const seen = invHermite(bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE))).toVar()
           If(seen.greaterThan(0.001), () => {
-            let height = p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid))
+            const height = p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).toVar()
+            const weight = float(seen).toVar()
             // Exfoliation sheets are thicker and curve around the face. Give them more
-            // relief at the same frequencies that already describe the mountain's rock.
-            if (withAlpine) height = height.add(big.mul(4.2).add(mid.mul(0.9)).mul(granite))
+            // relief within a group, and offset the next group across the healed joint.
+            if (withAlpine) If(granite.greaterThan(0.5), () => {
+              const structure = graniteStructure().toVar()
+              height.addAssign(big.mul(4.2).add(mid.mul(0.9)).add(structure.z.mul(3.2)))
+              weight.mulAssign(structure.x)
+            })
             const b0 = height.div(bedWidth).toVar()
             const b = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
             const hard = hardOf(b.floor()).toVar()
             // Hard beds stand out of a gentler slope as ribs; the cliff itself is rock already. Roads and snow stay as they are.
             let rock: GroundNode = max(cliff, ribBand.mul(hermite(hard, 0.45, 1 / 0.25))).mul(float(1).sub(paved))
             if (curSnow) rock = rock.mul(float(1).sub(curSnow))
-            out.assign(vec4(b, seen, rock, hard))
+            out.assign(vec4(b, weight, rock, hard))
           })
         })
       })
@@ -1893,8 +1906,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const band = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
           If(band.greaterThan(0.001), () => {
             const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
-            const continuous = withAlpine ? float(1).sub(graniteJoint().mul(granite).mul(0.8)) : float(1)
-            parting.assign(band.mul(open).mul(continuous).mul(hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
+            parting.assign(band.mul(open).mul(hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
           })
           // Pale dust lies on the top of a bed, least on a hard one and none in a parting.
           dust.assign(hermite(through, 0.74, 1 / 0.2).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(geologyDust.x).mul(0.5))
@@ -2010,9 +2022,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // noise at both scales and leave the snow on the benches and the road surface alone.
           const grain = big.mul(0.62).add(mid.mul(0.38)).toVar()
           const rock = mix(color(0x817b82), color(0xc6baaa), smoothstep(-0.65, 0.65, grain))
-          const recess = graniteJoint()
-          const face = cliff.mul(float(1).sub(curSnow)).mul(0.83)
-          c.assign(mix(baseC, rock.mul(float(1).sub(recess.mul(0.40))), face))
+          const structure = graniteStructure().toVar()
+          const fracture = structure.y.mul(smoothstep(-0.44, 0.30, mid)).mul(invHermite(camDist, 980, 1 / 540))
+          const face = cliff.mul(float(1).sub(curSnow)).mul(float(1).sub(paved)).mul(0.83)
+          c.assign(mix(baseC, rock.mul(float(1).sub(fracture.mul(0.51))), face))
           If(valleyPilot.greaterThan(0.5), () => {
             const foothill = invHermite(p.xz.sub(vec2(177, 58)).length(), 90, 1 / 140)
               .mul(invHermite(p.y, 35, 1 / 65))
@@ -2556,7 +2569,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const cliffFade = invHermite(dist, 60, 1 / 320)
         const bandRate = biomeAlpine ? mix(0.95, 0.61, granite) : float(0.95)
         const beds = sin(p.y.mul(bandRate).add(bigN.mul(5.5)).add(midN.mul(2.2))).mul(0.28).mul(rStrat)
-        const cliffH = (biomeAlpine ? beds.mul(mix(1, 0.63, granite)) : beds).toVar()
+        const cliffH = beds.toVar()
+        if (biomeAlpine) If(granite.greaterThan(0.5), () => { cliffH.mulAssign(graniteStructure().x.mul(0.76)) })
         const rCrag = resolved(0.68).toVar()
         If(rCrag.greaterThan(0.001), () => {
           cliffH.addAssign(mx_noise_float(vec3(p.x.mul(0.32), p.y.mul(0.68), p.z.mul(0.32)).add(19)).mul(0.32).mul(rCrag))
@@ -2577,7 +2591,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const bandRate = biomeAlpine ? mix(STRATA_RATE, STRATA_RATE * 0.67, granite) : float(STRATA_RATE)
       const strata = sin(p.y.mul(bandRate).add(bigN.mul(STRATA_BIG)).add(midN.mul(STRATA_MID))).abs().mul(STRATA_HEIGHT).mul(resolved(STRATA_FREQUENCY))
       const crags = midN.mul(CRAG_HEIGHT).add(bigN.mul(BUTTRESS_HEIGHT)).mul(resolved(CRAG_FREQUENCY))
-      const layers = biomeAlpine ? strata.mul(mix(1, 0.8, granite)) : strata
+      const layers = strata.toVar()
+      if (biomeAlpine) If(granite.greaterThan(0.5), () => { layers.mulAssign(graniteStructure().x.mul(0.90)) })
       height.addAssign(layers.add(crags).mul(cliffAmount).mul(float(1).sub(paved)).mul(share).mul(MACRO_GAIN))
     })
     if (withMars) {
