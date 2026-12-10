@@ -25,7 +25,8 @@
  * draw the volumetric clouds.
  */
 import { Vector2, Vector3 } from 'three/webgpu'
-import { Fn, If, clamp, float, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec3 } from 'three/tsl'
+import { Fn, If, clamp, float, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec3, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
 import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
 import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
@@ -149,33 +150,62 @@ let shadeFn: N = null
  * places, each inside its own branch (its colour and its sun glint); one shared node built in
  * the first branch would leave the second reading a variable declared out of its reach.
  */
+const cloudShadeEvalF16 = wgslFn(`
+fn cloudShadeEvalF16(
+  noiseIn : f32, weatherR : f32, weatherA : f32,
+  shadeParams : vec3<f32>, strengthIn : f32, riseIn : f32
+) -> f32 {
+  let shaped = f16(shadeParams.x) + f16(weatherR) * f16(shadeParams.y) + f16(weatherA) * f16(shadeParams.z);
+  let local = clamp(shaped, 0.0h, ${COVER_MOST.toFixed(4)}h);
+  let need = 1.0h - local * ${COVER_FILL.toFixed(4)}h;
+  let tCloud = (f16(noiseIn) - need) * ${INV_SHADOW_SPAN.toFixed(4)}h + 0.5h;
+  if (tCloud <= 0.0h) {
+    return 1.0;
+  }
+  let tc = min(tCloud, 1.0h);
+  let c = tc * tc * (3.0h - tc * 2.0h);
+  let nr = clamp(f16(min(riseIn, ${SHADOW_NEAR_DECK.toFixed(1)})) * ${(1 / SHADOW_NEAR_DECK).toFixed(5)}h, 0.0h, 1.0h);
+  let fade = nr * nr * (3.0h - nr * 2.0h);
+  return f32(1.0h - c * f16(strengthIn) * fade);
+}
+`)
+
 export function cloudShade(world: N = positionWorld): N {
   if (shadeFn) return shadeFn(world)
   weatherNode = texture(neutralWeatherTexture())
   // The baked atlas takes this stand-in's place when a look 2 cloud graph has made it.
   shapeNode = texture3D(blankCloudVolume())
-  shadeFn = Fn(([placeInWorld]: N[]) => {
+  shadeFn = Fn(([placeInWorld]: N[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     const light = float(1).toVar()
     If(u.strength.greaterThan(0.001), () => {
       const rise: N = u.deckHeight.sub(placeInWorld.y).toVar()
       If(rise.greaterThan(0), () => {
         const place: N = placeInWorld.xz.add(u.reach.mul(rise)).toVar()
         const weather: N = weatherNode.sample(place.mul(u.invSize).add(0.5)).level(float(0)).toVar()
-        // The deck's own cover here (cloudLook.ts localCover), and the threshold it sets.
-        const shaped: N = uShade.x.add(weather.r.mul(uShade.y)).add(weather.a.mul(uShade.z))
-        const local: N = clamp(shaped, float(0), float(COVER_MOST))
-        const need = float(1).sub(local.mul(COVER_FILL))
         const uvNoise = place.mul(u.tileScale).add(u.drift)
         const noise = shapeNode.sample(vec3(
           uvNoise.x,
           u.slice.add((time as N).mul(uSpeedRate)),
           uvNoise.y,
         )).level(float(0)).r
-        const tCloud = noise.sub(need).mul(INV_SHADOW_SPAN).add(0.5).toVar()
-        // Skip cloud smoothstep and deck-rise fade on open sunlit gaps between clouds (~70-85% of lit pixels).
-        If(tCloud.greaterThan(0), () => {
-          light.assign(float(1).sub(smoothstep(0, 1, tCloud).mul(u.strength).mul(smoothstep(0, SHADOW_NEAR_DECK, rise))))
-        })
+        if (useF16) {
+          light.assign(cloudShadeEvalF16({
+            noiseIn: noise, weatherR: weather.r, weatherA: weather.a,
+            shadeParams: uShade, strengthIn: u.strength, riseIn: rise,
+          }))
+        } else {
+          // The deck's own cover here (cloudLook.ts localCover), and the threshold it sets.
+          const shaped: N = uShade.x.add(weather.r.mul(uShade.y)).add(weather.a.mul(uShade.z))
+          const local: N = clamp(shaped, float(0), float(COVER_MOST))
+          const need = float(1).sub(local.mul(COVER_FILL))
+          const tCloud = noise.sub(need).mul(INV_SHADOW_SPAN).add(0.5).toVar()
+          // Skip cloud smoothstep and deck-rise fade on open sunlit gaps between clouds (~70-85% of lit pixels).
+          If(tCloud.greaterThan(0), () => {
+            light.assign(float(1).sub(smoothstep(0, 1, tCloud).mul(u.strength).mul(smoothstep(0, SHADOW_NEAR_DECK, rise))))
+          })
+        }
       })
     })
     return light
