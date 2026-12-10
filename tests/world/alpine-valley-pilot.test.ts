@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planets'
+import {
+  ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineValleyActive, alpineValleyRoute,
+} from '../../src/world/terrain/alpineValley'
+import { generateTerrain } from '../../src/world/terrain/generate'
+
+describe('Alpine valley pilot', () => {
+  const alpine = PLANETS.find(({ id }) => id === 'alpine')!
+  const settings = { ...settingsForRecipe(alpine), alpineGranite: 1, alpineValleyPilot: 1, treeCover: 1 }
+
+  it('stays confined to the opted-in valley', () => {
+    expect(alpineValleyActive({ seed: ALPINE_VALLEY_SEED + 1, settings })).toBe(false)
+    expect(alpineValleyActive({ seed: ALPINE_VALLEY_SEED, settings: { ...settings, alpineValleyPilot: 0 } })).toBe(false)
+  })
+
+  it('keeps a continuous treeless route from the reported position to the rim', () => {
+    const data = generateTerrain(ALPINE_VALLEY_SEED, settings)
+    const route = alpineValleyRoute(data)
+    const rim = data.roads.find(road => road.kind === 'rim')!
+    expect(data.trees).toHaveLength(0)
+    expect(route[0]).toMatchObject(ALPINE_VALLEY_START)
+    expect(route.at(-1)).toEqual(rim.points.at(-1))
+    const corridorWidth = Math.min(...data.roads.filter(({ kind }) => kind !== 'rim').map(({ width }) => width))
+    for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1], b = route[i]
+      expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeLessThanOrEqual(corridorWidth)
+      expect(Number.isFinite(b.y)).toBe(true)
+    }
+  })
+})

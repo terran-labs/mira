@@ -51,6 +51,7 @@ import { KIND_VOLCANIC } from './settings'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin } from './noise'
+import { alpineValleyActive, alpineValleyCover } from './alpineValley'
 import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
@@ -2823,6 +2824,7 @@ export class GroundCover implements System {
     this.plantedMushrooms = this.mushroomFootprints?.()
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
+    const valley = alpineValleyActive(data)
     this.layers = specs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
       const reach = spec.n * spec.spacing * 0.5
@@ -2835,7 +2837,15 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n !== SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const layer = new Layer(spec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null)
+      const plantedSpec: LayerSpec = !valley || spec.motes ? spec : {
+        ...spec,
+        grow(ground, hash, plant) {
+          if (unit(hash, 11) <= alpineValleyCover(ground.x, ground.y, ground.z, !shading)) {
+            spec.grow(ground, hash, plant)
+          }
+        },
+      }
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
