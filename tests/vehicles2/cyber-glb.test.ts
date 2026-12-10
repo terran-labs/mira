@@ -15,7 +15,9 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
-import { CYBER_BODY_GLBS, CYBER_WHEEL_GLBS, CyberSkin, cyberBodyGlbUrl, cyberWheelGlbUrl } from '../../src/vehicles/cyber/CyberSkin'
+import {
+  CYBER_BASE_GLB, CYBER_BODY_GLBS, CYBER_WHEEL_GLBS, CyberSkin, cyberDeltaGlbUrl, cyberWheelGlbUrl,
+} from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { roleOf } from '../../src/vehicles/skins/showroom'
@@ -83,7 +85,7 @@ function mountedZRange(root: THREE.Object3D, material: THREE.Material): { min: n
 }
 
 describe('Cyber texture-free GLBs on disk', () => {
-  const allUrls = [...Object.values(CYBER_BODY_GLBS), ...Object.values(CYBER_WHEEL_GLBS)]
+  const allUrls = [...new Set([...Object.values(CYBER_BODY_GLBS), ...Object.values(CYBER_WHEEL_GLBS)])]
 
   it.each(allUrls)('%s has zero embedded images/textures and zero Draco WASM requirement', url => {
     const filePath = path.join(PUBLIC_ROOT, url.replace(/^\//, ''))
@@ -97,28 +99,34 @@ describe('Cyber texture-free GLBs on disk', () => {
 
   it.each([
     ['Standard', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE, 35000],
-    ['Baja', CYBER_CONFIG.knobby, CYBER_WHEELS, CYBER_SHAPE, 35000],
+    ['Behemoth', CYBER_CONFIG.knobby, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Tracks', CYBER_CONFIG.tracks, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Leviathan 6x6', CYBER_CONFIG.leviathan, LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, 40000],
-  ])('mounts %s GLB with Mira orientation, procedural showroom PBR, dark automotive glass, and LOD budgets', async (_label, cfg, layout, shape, maxLod0Tris) => {
-    const [bodyGltf, wheelGltf] = await Promise.all([
-      parseGlb(cyberBodyGlbUrl(cfg)),
-      parseGlb(cyberWheelGlbUrl(cfg)),
+  ])('mounts %s modular GLB with Mira orientation, procedural showroom PBR, dark automotive glass, and LOD budgets', async (_label, cfg, layout, shape, maxLod0Tris) => {
+    const deltaUrl = cyberDeltaGlbUrl(cfg)
+    const wheelUrl = cyberWheelGlbUrl(cfg)
+    const [baseGltf, deltaGltf, wheelGltf] = await Promise.all([
+      parseGlb(CYBER_BASE_GLB),
+      deltaUrl ? parseGlb(deltaUrl) : Promise.resolve(null),
+      wheelUrl === CYBER_BASE_GLB || wheelUrl === deltaUrl ? Promise.resolve(null) : parseGlb(wheelUrl),
     ])
+    const bodyGltf = deltaGltf ?? baseGltf
+    const resolvedWheelGltf = wheelUrl === CYBER_BASE_GLB ? baseGltf : wheelUrl === deltaUrl && deltaGltf ? deltaGltf : wheelGltf!
+    baseGltf.scene.updateMatrixWorld(true)
     bodyGltf.scene.updateMatrixWorld(true)
 
-    // Verify orientation: front light at -Z, rear light at +Z, discrete LOD0/LOD1/LOD2 present.
-    const lod0 = bodyGltf.scene.getObjectByName('LOD0')
+    // Verify canonical modular nodes and discrete LOD1/LOD2 budgets.
+    expect(bodyGltf.scene.getObjectByName('LOD0_Steel')).toBeDefined()
+    expect(bodyGltf.scene.getObjectByName('LOD0_Cladding')).toBeDefined()
     const lod1 = bodyGltf.scene.getObjectByName('LOD1')
     const lod2 = bodyGltf.scene.getObjectByName('LOD2')
-    expect(lod0).toBeDefined()
     expect(lod1).toBeDefined()
     expect(lod2).toBeDefined()
     expect(countTriangles(lod1!)).toBeLessThanOrEqual(3000)
     expect(countTriangles(lod2!)).toBeLessThanOrEqual(750)
 
-    const frontLight = lod0!.getObjectByName('Body_FrontLight_0')
-    const rearLight = lod0!.getObjectByName('Body_RearLight_0')
+    const frontLight = baseGltf.scene.getObjectByName('Shared_FrontLight')
+    const rearLight = baseGltf.scene.getObjectByName('Shared_RearLight')
     expect(frontLight).toBeDefined()
     expect(rearLight).toBeDefined()
     const frontCenter = new THREE.Box3().setFromObject(frontLight!).getCenter(new THREE.Vector3())
@@ -126,8 +134,8 @@ describe('Cyber texture-free GLBs on disk', () => {
     expect(frontCenter.z).toBeLessThan(-2)
     expect(rearCenter.z).toBeGreaterThan(2)
 
-    // Every source material name in both GLBs must be mapped explicitly.
-    for (const root of [bodyGltf.scene, wheelGltf.scene]) {
+    // Every source material name in every GLB must be mapped explicitly.
+    for (const root of [baseGltf.scene, bodyGltf.scene, resolvedWheelGltf.scene]) {
       root.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return
         const pos = o.geometry.attributes.position.array
@@ -139,7 +147,7 @@ describe('Cyber texture-free GLBs on disk', () => {
 
     // Mount into CyberSkin and verify procedural PBR, dark automotive glass (no force-field hex), and animations.
     const skin = new CyberSkin(layout, shape, cfg)
-    skin.attachGlbAssets(bodyGltf.scene, wheelGltf.scene)
+    skin.attachGlbAssets(baseGltf.scene, resolvedWheelGltf.scene, deltaGltf?.scene)
 
     const glassMat = skin.mapGlbMaterial('CyberGlass')
     expect(glassMat).toBeInstanceOf(THREE.MeshPhysicalMaterial)
@@ -147,19 +155,32 @@ describe('Cyber texture-free GLBs on disk', () => {
     expect(glassMat.userData.glass).toBe(true)
     expect(glassMat.roughness).toBeLessThanOrEqual(0.1)
 
-    // Facing as mounted (the raw-scene check above missed a mount that cancelled the LOD node's
-    // turn): the head lamps reach the nose at -Z and never the tail; the tail lamps the reverse.
+    // Verify ride-view exclusions: both CyberGlass and CyberDriverSeat are marked hideInRide.
+    let hiddenGlass = 0, hiddenDriverSeat = 0
+    skin.object.getObjectByName('cyber-lod0')!.traverse(o => {
+      if (!(o instanceof THREE.Mesh) || o.userData.hideInRide !== true) return
+      if (o.material === glassMat) hiddenGlass++
+      if (o.material === skin.mapGlbMaterial('CyberDriverSeat')) hiddenDriverSeat++
+    })
+    expect(hiddenGlass).toBeGreaterThan(0)
+    expect(hiddenDriverSeat).toBeGreaterThan(0)
+
+    // Facing as mounted: headlamps reach the nose at -Z, tail lamps reach the tail at +Z (Leviathan stretched past +3.5).
     for (const lodName of ['cyber-lod0', 'cyber-lod1', 'cyber-lod2']) {
       const lod = skin.object.getObjectByName(lodName)!
       const head = mountedZRange(lod, skin.mapGlbMaterial('CyberHeadLamp'))
       const tail = mountedZRange(lod, skin.mapGlbMaterial('CyberTailLamp'))
       expect(head.min, `${lodName} front lamp`).toBeLessThan(-2)
       expect(head.max, `${lodName} front lamp`).toBeLessThan(0)
-      expect(tail.max, `${lodName} rear lamp`).toBeGreaterThan(2)
+      expect(tail.max, `${lodName} rear lamp`).toBeGreaterThan(cfg === CYBER_CONFIG.leviathan ? 3.5 : 2)
       expect(tail.min, `${lodName} rear lamp`).toBeGreaterThan(0)
     }
 
-    expect(skin.triangles()).toBeGreaterThan(10000)
+    // #529 Trim channel sets cladding color directly.
+    skin.setColors(0xc8cfd6, 0x22ccff, 0x1a2b3c)
+    expect(skin.mapGlbMaterial('CyberCladding').color.getHex()).toBe(0x1a2b3c)
+
+    expect(skin.triangles()).toBeGreaterThan(6000)
     expect(skin.triangles()).toBeLessThanOrEqual(maxLod0Tris)
     expect(skin.object.getObjectByName('cyber-lod1')?.visible).toBe(false)
     expect(skin.object.getObjectByName('cyber-lod2')?.visible).toBe(false)
