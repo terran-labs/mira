@@ -112,8 +112,8 @@ const INPUT_SMOOTHING = 8
 const STANCE_RATE = 0.6
 /** A wheel's last droop past its travel, as a share of the travel, on a light spring (chassis droopLoad). */
 const DROOP_EXTRA = 0.5
-/** Clearance kept between a tyre's top and the arch over it, metres. */
-const ARCH_MARGIN = 0.01
+/** Clearance kept between a tyre's top and the arch over it, metres (the audit's figures are already to contact). */
+const ARCH_MARGIN = 0.002
 /** Seconds the roof takes to come off or go back. */
 const ROOF_TIME = 1.4
 /** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */

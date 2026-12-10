@@ -65,10 +65,15 @@ const FOUR: readonly WheelSpec[] = [...axlePair(axle(FRONT_Z), true), ...axlePai
 /** The tandem: the leading rear axle turns less than the trailing one, so both follow one circle. */
 const SIX: readonly WheelSpec[] = [...axlePair(axle(FRONT_Z), true), ...axlePair(axle(REAR_Z), false, 0.55), ...axlePair(axle(THIRD_Z), false)]
 
-/** Arch undersides over each axle (see OmegaBuild.archTop), from the clearance audit of the builds' meshes. */
-const ARCH_STOCK_F = 0.08, ARCH_STOCK_R = 0.12
-const ARCH_BEHEMOTH_F = 0.15, ARCH_BEHEMOTH_R = 0.15
-const ARCH_LEVIATHAN_F = 0.08, ARCH_LEVIATHAN_R = 0.12
+/**
+ * Arch undersides over each axle (see OmegaBuild.archTop): the highest a tyre's top may reach before it touches the
+ * body, from blender/omega_build.py's clearance audit of the shipped omega-*.glb (9 December 2026): the mesh's own
+ * rest hub, plus the upward travel the audit reports before its tyre touches, plus that tyre's radius. At the game's
+ * stance and tyre sizes these leave every build its full bump; they bite only for a larger tyre setting.
+ */
+const ARCH_STOCK_F = -0.48 + 0.072 + 0.47, ARCH_STOCK_R = -0.48 + 0.114 + 0.47
+const ARCH_BEHEMOTH_F = -0.66 + 0.099 + 0.6815, ARCH_BEHEMOTH_R = -0.66 + 0.106 + 0.6815
+const ARCH_LEVIATHAN_F = -0.52 + 0.074 + 0.5076, ARCH_LEVIATHAN_R = -0.52 + 0.081 + 0.5076
 
 export const OMEGA_BUILDS: readonly OmegaBuild[] = [
   { id: 0, name: 'Stock', about: 'The standard truck: four driven, four steered wheels on road tyres.',

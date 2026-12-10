@@ -38,11 +38,14 @@ export const OMEGA = { length: 5, width: 2.2, height: 2, stretch: 1.3, groundY: 
 export const OMEGA_SEAT: readonly [number, number, number] = [-0.45, -0.12, 0.22]
 export const OMEGA_WHEEL: readonly [number, number, number] = [-0.45, 0.36, -0.16]
 /**
- * The first-person eye: at the driver's own head, as a person's is in the truck. From here the dash's top, the
- * cluster, the middle screen and the wheel's rim sit under the view out over the bonnet. It was 0.78 m further
- * forward, over the dash, where the view was mostly bonnet. The ride camera hides the driver (hideInRide).
+ * The first-person eye: at the driver's own head, as a person's is in the truck. From here the dash's top and the
+ * screens sit under a clear view out over the bonnet. The ride camera hides the driver (hideInRide).
+ * 9 December 2026: 10 cm forward and 3.5 cm up from where it was, clear of the roof's bow (0.26 m from the nearest
+ * surface), so the screen frames the road and the bonnet instead of the roof's header and the dash (compared in
+ * Blender renders of the ride camera's own view). It was 0.78 m further forward still once, over the dash, where
+ * the view was mostly bonnet.
  */
-export const OMEGA_EYE: readonly [number, number, number] = [-0.45, 0.72, 0.16]
+export const OMEGA_EYE: readonly [number, number, number] = [-0.45, 0.755, 0.06]
 
 /** The lightbar's letters, as rows of lit cells, top row first. */
 export const OMEGA_LETTERS: Readonly<Record<string, readonly string[]>> = {
