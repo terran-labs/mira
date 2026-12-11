@@ -32,22 +32,22 @@
       "y": 0.55
     },
     {
-      "at": 6.4,
+      "at": 4.4,
       "y": 0.55
     },
     {
-      "at": 7.0,
+      "at": 4.9,
       "y": 0.0
     }
   ],
   "input": [
     {
-      "at": 7.0,
+      "at": 4.9,
       "code": "ShiftLeft",
       "down": true
     },
     {
-      "at": 9.4,
+      "at": 9.6,
       "code": "ShiftLeft",
       "down": false
     },
