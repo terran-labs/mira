@@ -1,0 +1,29 @@
+{
+ "planet": "alpine",
+ "seed": 7,
+ "timeOfDay": 9.5,
+ "roll": 13.16,
+ "dive": 18.38,
+ "end": 21.58,
+ "start": [
+  591,
+  560,
+  824
+ ],
+ "heading": 0,
+ "speed": 70,
+ "target": [
+  614,
+  30,
+  -219
+ ],
+ "trace": "/tmp/mira-535-driver/cold4b.log",
+ "landmark": "a space base",
+ "out": "/private/tmp/mira-535-scenes/tools/scenes/cinema/w50/18-cold-open-flight-vertical.json",
+ "traceShift": [
+  -23,
+  0,
+  -76
+ ],
+ "vertical": true
+}

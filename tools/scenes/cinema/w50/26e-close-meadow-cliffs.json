@@ -1,0 +1,109 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 2,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-26e-close-meadow-cliffs",
+  "about": "Closing shot (owner, cut 12): the 04-night composition on alpine 7 with the aurora band echoing the cliff line; buggy idling with lamps on at its old spot; camera about 4 m higher than 04-night so ground shows under the wheels; a super slow orbit, 10 degrees over 24 s; aurora nearly still (sky.auroraSpeed 0.05). Heading to be checked by still so the geodesic base and the sun-through-hill fault stay out of frame.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05,
+      "bots.count": 1,
+      "sky.auroraSpeed": 0.05
+    }
+  },
+  "timeOfDay": 2.22,
+  "duration": 24.0,
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -442.0,
+          23.5,
+          -517.0
+        ],
+        "target": [
+          -398,
+          33,
+          -592
+        ],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 12,
+        "position": [
+          -438.8,
+          23.8,
+          -514.7
+        ],
+        "target": [
+          -399,
+          32.5,
+          -591
+        ],
+        "fov": 43
+      },
+      {
+        "t": 24,
+        "position": [
+          -435.3,
+          24.0,
+          -512.7
+        ],
+        "target": [
+          -400,
+          32,
+          -590
+        ],
+        "fov": 42
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 24,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -414,
+            -553
+          ],
+          "face": [
+            -380,
+            -545
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
+      }
+    ]
+  },
+  "channel": "beta"
+}

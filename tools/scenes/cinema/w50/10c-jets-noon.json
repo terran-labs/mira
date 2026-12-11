@@ -1,0 +1,214 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-10c-jets-noon",
+  "about": "Vehicles couplet 'Drive them like you borrowed them, / return them when you please': a vee of three jets skims sunlit blue sea at 8 m near noon on archipelago 7, sweeps past a camera at their height about 20 m off the near wing, then the wingmen peel away left and right and climb while the leader runs on. Fix build, beta.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 11.0,
+  "duration": 7.0,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "safety": {
+      "liquid": true,
+      "ground": true,
+      "clearance": 1.5
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          110,
+          8,
+          300
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 20,
+        "ease": "inOut"
+      },
+      {
+        "t": 2.6,
+        "position": [
+          111,
+          8.5,
+          299
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 30
+      },
+      {
+        "t": 4.5,
+        "position": [
+          113,
+          9.5,
+          298
+        ],
+        "aim": [
+          0,
+          2,
+          0
+        ],
+        "fov": 30
+      },
+      {
+        "t": 7.0,
+        "position": [
+          115,
+          11,
+          297
+        ],
+        "aim": [
+          0,
+          3,
+          0
+        ],
+        "fov": 24
+      }
+    ]
+  },
+  "bots": {
+    "bots": 3,
+    "kinds": [
+      "jet",
+      "jet",
+      "jet"
+    ],
+    "end": 7.0,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2
+        ],
+        "place": [
+          {
+            "at": [
+              -20,
+              8,
+              256
+            ],
+            "heading": -90,
+            "speed": 44
+          },
+          {
+            "at": [
+              -34,
+              8,
+              270
+            ],
+            "heading": -90,
+            "speed": 44
+          },
+          {
+            "at": [
+              -34,
+              8,
+              242
+            ],
+            "heading": -90,
+            "speed": 44
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 44,
+        "altitude": 30,
+        "points": [
+          [
+            100,
+            8,
+            256
+          ],
+          [
+            330,
+            8,
+            256
+          ]
+        ],
+        "clearance": 8,
+        "floor": "below"
+      },
+      {
+        "t": 0,
+        "bot": [
+          1,
+          2
+        ],
+        "do": "formation",
+        "leader": 0,
+        "shape": "vee",
+        "spacing": 14,
+        "clearance": 8,
+        "floor": "below"
+      },
+      {
+        "t": 4.0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 44,
+        "altitude": 60,
+        "points": [
+          [
+            200,
+            40,
+            360
+          ],
+          [
+            240,
+            80,
+            470
+          ]
+        ],
+        "clearance": 8,
+        "floor": "below"
+      },
+      {
+        "t": 4.0,
+        "bot": 2,
+        "do": "waypoints",
+        "speed": 44,
+        "altitude": 60,
+        "points": [
+          [
+            200,
+            40,
+            150
+          ],
+          [
+            240,
+            80,
+            40
+          ]
+        ],
+        "clearance": 8,
+        "floor": "below"
+      }
+    ]
+  },
+  "channel": "beta"
+}

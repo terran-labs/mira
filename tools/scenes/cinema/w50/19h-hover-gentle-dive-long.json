@@ -1,0 +1,327 @@
+{
+  "name": "w50-19h-hover-gentle-dive-long",
+  "about": "Hover couplet, long version for the owner (about 14 s): the same run, wake and gradual sink, then a slow full orbit round the craft underwater.",
+  "channel": "beta",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "hovercraft",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0,
+      "water.abyssalFauna": 2
+    }
+  },
+  "timeOfDay": 12,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 14.0,
+  "preroll": 3,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.0,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 4.6,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 4.7,
+      "code": "Space",
+      "down": false
+    },
+    {
+      "at": 7.5,
+      "code": "KeyW",
+      "down": false
+    }
+  ],
+  "axes": [
+    {
+      "at": 0.0,
+      "z": 0.0
+    },
+    {
+      "at": 4.9,
+      "z": 0.0,
+      "ease": "inOut"
+    },
+    {
+      "at": 6.9,
+      "z": -0.45
+    },
+    {
+      "at": 7.6,
+      "z": -0.15,
+      "ease": "inOut"
+    },
+    {
+      "at": 8.4,
+      "z": 0.05
+    },
+    {
+      "at": 16.0,
+      "z": 0.05
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -100,
+            402
+          ],
+          "heading": -90,
+          "speed": 14
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "heading",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          4.0,
+          7.0,
+          10.0
+        ],
+        "aim": [
+          0,
+          0,
+          -6
+        ],
+        "fov": 50,
+        "ease": "inOut"
+      },
+      {
+        "t": 5.0,
+        "offset": [
+          3.0,
+          8.0,
+          8.0
+        ],
+        "aim": [
+          0,
+          -0.5,
+          -4
+        ],
+        "fov": 50
+      },
+      {
+        "t": 6.4,
+        "offset": [
+          4.0,
+          3.0,
+          6.0
+        ],
+        "aim": [
+          0,
+          -1,
+          -2
+        ],
+        "fov": 52
+      },
+      {
+        "t": 7.4,
+        "offset": [
+          6.0,
+          -1.2,
+          3.0
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 56
+      },
+      {
+        "t": 8.12,
+        "offset": [
+          6.99,
+          -1.2,
+          -0.42
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 8.83,
+        "offset": [
+          5.84,
+          -1.2,
+          -3.86
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 9.55,
+        "offset": [
+          3.13,
+          -1.2,
+          -6.26
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 10.27,
+        "offset": [
+          -0.42,
+          -1.2,
+          -6.99
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 10.98,
+        "offset": [
+          -3.86,
+          -1.2,
+          -5.84
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 11.7,
+        "offset": [
+          -6.26,
+          -1.2,
+          -3.13
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 12.42,
+        "offset": [
+          -6.99,
+          -1.2,
+          0.42
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 13.13,
+        "offset": [
+          -5.84,
+          -1.2,
+          3.86
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 13.85,
+        "offset": [
+          -3.13,
+          -1.2,
+          6.26
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 14.57,
+        "offset": [
+          0.42,
+          -1.2,
+          6.99
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 15.28,
+        "offset": [
+          3.86,
+          -1.2,
+          5.84
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 16.0,
+        "offset": [
+          6.26,
+          -1.2,
+          3.13
+        ],
+        "aim": [
+          0,
+          0.3,
+          0
+        ],
+        "fov": 58
+      }
+    ]
+  },
+  "lead": 2.0
+}

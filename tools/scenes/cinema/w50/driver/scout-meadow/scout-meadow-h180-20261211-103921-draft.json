@@ -1,0 +1,250 @@
+{
+  "scene": {
+    "name": "scout-meadow-h180",
+    "width": 1920,
+    "height": 1440,
+    "openGate": 1.7777777777777777,
+    "crops": {
+      "16x9": [
+        0,
+        180,
+        1920,
+        1080
+      ],
+      "4x5": [
+        384,
+        0,
+        1152,
+        1440
+      ],
+      "9x16": [
+        555,
+        0,
+        810,
+        1440
+      ],
+      "composed": [
+        0,
+        180,
+        1920,
+        1080
+      ]
+    },
+    "fps": 30,
+    "duration": 1,
+    "preroll": 25,
+    "quality": 5,
+    "timeOfDay": 1,
+    "dayLength": 0,
+    "weather": null,
+    "epochMs": 1796774400000,
+    "blur": null,
+    "world": null,
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": null,
+    "random": "scout-meadow-h180",
+    "start": null,
+    "input": [],
+    "axes": [],
+    "channel": "beta",
+    "playerChoice": null,
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 0.00004,
+      "bots.count": 1
+    },
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "camera": {
+      "type": "free",
+      "safety": false,
+      "keys": [
+        {
+          "t": 0,
+          "position": {
+            "x": 70,
+            "z": 196,
+            "up": 0.5
+          },
+          "target": [
+            70,
+            55,
+            256
+          ],
+          "fov": 50
+        },
+        {
+          "t": 1,
+          "position": {
+            "x": 70,
+            "z": 196,
+            "up": 0.5
+          },
+          "target": [
+            70,
+            55,
+            256
+          ],
+          "fov": 50
+        }
+      ]
+    },
+    "bots": {
+      "bots": 1,
+      "kinds": [
+        "buggy"
+      ],
+      "end": 22,
+      "cues": [
+        {
+          "t": 0,
+          "bot": 0,
+          "place": {
+            "at": [
+              68,
+              207
+            ],
+            "face": [
+              58,
+              207
+            ],
+            "speed": 0
+          }
+        },
+        {
+          "t": 0,
+          "bot": 0,
+          "do": "stay"
+        }
+      ]
+    },
+    "frames": 30,
+    "prerollFrames": 750,
+    "timeScale": [
+      {
+        "at": 0,
+        "scale": 1
+      }
+    ],
+    "file": "/tmp/mira-535-driver/scout-meadow/h180.json"
+  },
+  "draft": true,
+  "encoder": {
+    "name": "hevc_videotoolbox",
+    "msPerFrame": 10.8,
+    "fps": 23.5
+  },
+  "output": "/tmp/mira-535-driver/scout-meadow/scout-meadow-h180-20261211-103921-draft.mp4",
+  "master": {
+    "width": 1920,
+    "height": 1440,
+    "openGate": 1.7777777777777777,
+    "crops": {
+      "16x9": [
+        0,
+        180,
+        1920,
+        1080
+      ],
+      "4x5": [
+        384,
+        0,
+        1152,
+        1440
+      ],
+      "9x16": [
+        555,
+        0,
+        810,
+        1440
+      ],
+      "composed": [
+        0,
+        180,
+        1920,
+        1080
+      ]
+    }
+  },
+  "steps": 1,
+  "started": "2026-12-11T10:39:21.095Z",
+  "loadAtStart": "4.0 3.5 2.9",
+  "build": {
+    "version": "v26.12.1013",
+    "versionCommit": "2d20bb077e41c27834a51ed424f7e57f37a74011",
+    "commit": "a690823ace2658023036d57a2d205fefb2d19e29",
+    "builtFrom": "7af9abbb3518872a7cebdb73c3a78fc2ef1d7f65",
+    "overlay": true,
+    "ledger": "origin/main:release-notes/betas.tsv",
+    "channel": "beta",
+    "spaceBases": 1
+  },
+  "address": "http://beta.localhost:5391/?aurora=1&comet=1&weather=0&planet=alpine&seed=7&room=cinema-mxiut0xz-scout-meadow-h18&capture=1&freeze=1&gfx=5&autoplay=1&name=Cinema",
+  "adapter": {
+    "vendor": "apple",
+    "architecture": "metal-3",
+    "device": "",
+    "description": "",
+    "isFallbackAdapter": false,
+    "limits": {
+      "adapterMaxStorageBufferBindingSize": 4294967292,
+      "adapterMaxBufferSize": 4294967292,
+      "maxTextureDimension2D": 16384,
+      "deviceMaxStorageBufferBindingSize": null
+    }
+  },
+  "params": {
+    "gfx.auto": false,
+    "gfx.quality": 5,
+    "daydream.seconds": 0,
+    "sun.dayLength": 0,
+    "hud.mode": 2,
+    "sun.timeOfDay": 1,
+    "sky.auroraActivity": 1,
+    "weather.auroraFrequency": 1,
+    "weather.cometFrequency": 1,
+    "bots.tagBeams": false,
+    "post.volumetricFogDensity": 0,
+    "weather.fogDensity": 0.00004,
+    "bots.count": 1
+  },
+  "quality": "Ultra",
+  "loadSeconds": 13.7,
+  "hooks": [
+    "camera.playPath",
+    "bots.choreo.play"
+  ],
+  "prerollPipelines": 0,
+  "recordSeconds": 3.7,
+  "msPerFrame": 123,
+  "phaseMsPerFrame": {
+    "totalMs": 104.5,
+    "drawMs": 6.2,
+    "gpuMs": 79.1,
+    "mapMs": 2.1,
+    "copyMs": 0.9,
+    "readOtherMs": 0.2,
+    "sendMs": 44.2,
+    "sendWaitMs": 5.2
+  },
+  "loadAtEnd": "3.5 3.5 2.9",
+  "captureEnded": "ended",
+  "bytes": 838317,
+  "hashes": {
+    "0": "4fcb6388959c732e097c62c883d6009b8dc6e70291597aef912cdd6f51b53fd5",
+    "7": "53c4fd772828e0a1a3c12023db98dcfd29898569bf421d107b0ba8cfc9c7428a",
+    "15": "9d1c530fd13908e1c0b0bf25e76ebe23c5db4478d53de1ef30850653656a62b8",
+    "22": "c79b386752ad6f9d60655cfffe3edef607a6e1a25385feb27e20ef65e33f4c14",
+    "29": "54ec93ca05657fc37a028ba7af2c4f5da713516cb9a32b9080569406830428de"
+  },
+  "pageErrors": [],
+  "totalSeconds": 31.3
+}

@@ -1,0 +1,6 @@
+import json
+probe = """(() => { const names = {}, pts = {}; const want = /mush|crystal|thermal|spring|firefl|kelp|grove|lantern|plume|hood|monolith|monument|ramp|pylon|dial/i; window.mira.game.scene.traverse((o) => { if (!o.isMesh) return; const n = o.name || o.parent?.name || 'unnamed'; const c = o.isInstancedMesh ? o.count : 1; names[n] = (names[n] ?? 0) + c; if (want.test(n)) { const list = pts[n] ?? (pts[n] = []); if (o.isInstancedMesh) { const e = o.instanceMatrix.array, step = Math.max(1, Math.floor(o.count / 60)); for (let i = 0; i < o.count; i += step) list.push([Math.round(e[i*16+12]), Math.round(e[i*16+13]), Math.round(e[i*16+14])]) } else { const p = o.getWorldPosition(o.position.clone()); list.push([Math.round(p.x), Math.round(p.y), Math.round(p.z)]) } } }); const top = Object.entries(names).sort((a, b) => b[1] - a[1]).slice(0, 60); return { top, pts } })()"""
+worlds=['alpine','swamp','ice','obsidian','desert','badlands','moon']
+plan=[{"world":{"planet":w,"seed":7},"grid":True,"probe":probe,"timeOfDay":13.0,
+       "poses":[{"name":"dusk-overview","position":{"landmark":"spawn","up":60},"target":{"landmark":"summit","up":0},"fov":55,"steps":40}]} for w in worlds]
+json.dump(plan,open('/tmp/mira-535-driver/plan6.json','w'))
