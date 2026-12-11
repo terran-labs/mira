@@ -24,8 +24,8 @@ export const IMAGE = /\.(png|jpe?g|webp|gif|bmp|ico|avif|tga|tiff?|ktx2?|hdr|exr
 // Legacy unprefixed/mira-/mira2- sets and static mira3-share.png were purged in #476
 // (archived releases serve their own copies from R2; the share card is generated at build time).
 export const REQUIRED_BITMAPS = [
-  'brand/mira3-apple-touch-icon.png', 'brand/mira3-icon-192.png',
-  'brand/mira3-icon-512.png', 'brand/mira3-icon-maskable-512.png',
+  'brand/mira3-install1-apple-touch-icon.png', 'brand/mira3-install1-icon-192.png',
+  'brand/mira3-install1-icon-512.png', 'brand/mira3-install1-icon-maskable-512.png',
 ]
 /**
  * The owner's one content exception (AGENTS.md): curated About pictures, the Welcome guide's

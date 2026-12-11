@@ -84,6 +84,20 @@ describe('frozen versions', () => {
     expect(FROZEN.keys).toEqual([])
   })
 
+  it('serves bookmarked install icons from the original release without needing a referring page', async () => {
+    for (const suffix of ['apple-touch-icon', 'icon-192', 'icon-512', 'icon-maskable-512']) {
+      const path = '/brand/mira3-' + suffix + '.png'
+      const key = 'v/26.12.923' + path
+      const archive = bucket({ [key]: { body: 'original icon', type: 'image/png' } })
+      for (const headers of [{}, from('26.11.1503'), { Referer: 'https://mira.cc/brand/mira3-manifest.webmanifest' }]) {
+        const response = await call({ ASSETS, FROZEN: archive }, path, { headers })
+        expect(response.headers.get('content-type')).toBe('image/png')
+        expect(await response.text()).toBe('original icon')
+      }
+      expect(archive.keys).toEqual([key, key, key])
+    }
+  })
+
   it('serves every other version from R2, with type, ETag and caching by kind', async () => {
     for (const address of ['/?v=26.11.1503', '/?v=v26.11.1503', '/index.html?v=26.11.1503&room=abc']) {
       const page = await call(env, address)

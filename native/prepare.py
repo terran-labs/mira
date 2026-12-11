@@ -18,7 +18,7 @@ def prepare(platform, channel, tag):
         raise ValueError("Unknown platform")
 
     from PIL import Image, ImageDraw
-    icon = Image.open(ROOT.parent / "public/brand/mira3-icon-512.png").convert("RGBA")
+    icon = Image.open(ROOT.parent / "tools/brand/originals/mira3-icon-512.png").convert("RGBA")
     if channel == "beta":
         ImageDraw.Draw(icon).ellipse((365, 365, 475, 475), fill="#ffaf35", outline="#05070c", width=12)
     def write(name, data):

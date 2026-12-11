@@ -1,5 +1,5 @@
-/** Explicit brand export. Ordinary builds use the committed platform fallbacks.
- * Run: npx tsx tools/brand/generate.ts [output-directory]
+/** Explicit brand export. Ordinary builds encode the archived install artwork.
+ * Run: npx tsx tools/brand/generate.ts <output-directory>
  * Requires installed Chrome, or MIRA_CHROME pointing to a Chromium executable.
  * No bitmap inputs, network requests or game server required.
  */
@@ -9,7 +9,8 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { BRAND_SET, ICON_COLOURS, logoSvg, LOGO_STILLS } from '../../src/ui/brand/LogoMark'
 
-const directory = resolve(process.argv[2] ?? 'public/brand')
+if (!process.argv[2]) throw new Error('Specify a directory for the authoring export')
+const directory = resolve(process.argv[2])
 const font = (await readFile(new URL('../../public/fonts/barlow-condensed-600-latin.woff2', import.meta.url))).toString('base64')
 const browser = await chromium.launch({
   ...(process.env.MIRA_CHROME ? { executablePath: process.env.MIRA_CHROME } : { channel: 'chrome' }),

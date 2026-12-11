@@ -21,7 +21,7 @@ function build(root, name, mark, version) {
   writeFileSync(join(copy, 'dist', 'build.json'), JSON.stringify({ mark, version: `v${version}` }))
   writeFileSync(join(copy, 'dist', 'assets', `app-${mark}.js`), mark)
   writeFileSync(join(copy, 'dist', 'assets', `app-${mark}.js.map`), 'map')
-  writeFileSync(join(copy, 'dist', 'brand', 'mira3-icon-192.png'), 'png')
+  writeFileSync(join(copy, 'dist', 'brand', 'mira3-install1-icon-192.png'), 'png')
   writeFileSync(join(copy, 'dist', '.assetsignore'), '*.map\n')
   writeFileSync(join(copy, 'dist', 'releases.json'), JSON.stringify({ releases: [{ version: mark }] }))
   writeFileSync(join(copy, 'dist', 'releases-older.json'), JSON.stringify({ releases: [{ version: mark }] }))
@@ -78,12 +78,12 @@ test('prepare refuses a build that changes a root file a frozen version also ser
   try {
     const { store } = released(root)
     const next = build(root, 'next', 'three', '26.11.1800')
-    // Same mira3-icon-192.png bytes as before, and its own build.json and script: fine.
+    // Same mira3-install1-icon-192.png bytes as before, and its own build.json and script: fine.
     assert.deepEqual(changedInPlace(join(next, 'dist'), archivedVersions(store), store), [])
     // A redrawn icon at the same address would reach every frozen page.
-    writeFileSync(join(next, 'dist', 'brand', 'mira3-icon-192.png'), 'new png')
-    assert.deepEqual(changedInPlace(join(next, 'dist'), archivedVersions(store), store), ['brand/mira3-icon-192.png (differs from 2 archived versions, newest 26.11.1600)'])
-    assert.throws(() => prepare(next, 'v26.11.1800', store), /rename them instead:\n  brand\/mira3-icon-192\.png/)
+    writeFileSync(join(next, 'dist', 'brand', 'mira3-install1-icon-192.png'), 'new png')
+    assert.deepEqual(changedInPlace(join(next, 'dist'), archivedVersions(store), store), ['brand/mira3-install1-icon-192.png (differs from 2 archived versions, newest 26.11.1600)'])
+    assert.throws(() => prepare(next, 'v26.11.1800', store), /rename them instead:\n  brand\/mira3-install1-icon-192\.png/)
     assert.ok(!existsSync(join(next, 'dist', 'v')), 'a refused build gets no list')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
@@ -294,8 +294,8 @@ test('R2 upload refuses to overwrite other bytes, catches a bad read-back, and r
     assert.deepEqual(report.refused, ['v/26.11.1503/build.json'])
     assert.equal(objects.get('v/26.11.1503/build.json').bytes.toString(), '{"mark":"xxx"}', 'never overwritten')
     assert.ok(!store.puts.includes('v/26.11.1503/build.json'))
-    const bad = await r2Upload(['26.11.1600'], { store: memoryStore(new Map(), { corrupt: 'v/26.11.1600/brand/mira3-icon-192.png' }), archive: dir })
-    assert.deepEqual(bad.mismatched, ['v/26.11.1600/brand/mira3-icon-192.png'])
+    const bad = await r2Upload(['26.11.1600'], { store: memoryStore(new Map(), { corrupt: 'v/26.11.1600/brand/mira3-install1-icon-192.png' }), archive: dir })
+    assert.deepEqual(bad.mismatched, ['v/26.11.1600/brand/mira3-install1-icon-192.png'])
     assert.deepEqual([...verifiedVersions(dir)], [], 'a version with a refused or mismatched object is not recorded')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
