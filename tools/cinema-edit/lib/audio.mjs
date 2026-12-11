@@ -3,7 +3,7 @@
 //
 // Pass 1 measures with loudnorm; pass 2 applies loudnorm in linear mode with those measurements (one
 // gain for the whole piece, so the music's dynamics survive), then a 4x oversampled limiter at
-// -1.8 dBFS as a true-peak guard. The result is measured again with ebur128 for qc.json.
+// -2.5 dBFS as a true-peak guard (AAC at review bitrates adds about a decibel of overshoot). The result is measured again with ebur128 for qc.json.
 import { ffmpeg, sec } from './ff.mjs'
 
 export const TARGET = { I: -14, TP: -1.5, LRA: 11 }
@@ -59,7 +59,7 @@ export async function mix(plan, music, picture, out, { gameAudio = null } = {}) 
   }
   const measured = `measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}`
   const p2 = await ffmpeg([...inputs, '-filter_complex',
-    `${graph};[mx]${pre}loudnorm=${target}:${measured}:linear=true:print_format=json,aresample=192000,alimiter=limit=${Math.pow(10, -1.8 / 20).toFixed(4)}:attack=1:release=60:level=false,aresample=48000[o]`,
+    `${graph};[mx]${pre}loudnorm=${target}:${measured}:linear=true:print_format=json,aresample=192000,alimiter=limit=${Math.pow(10, -2.5 / 20).toFixed(4)}:attack=1:release=60:level=false,aresample=48000[o]`,
     '-map', '[o]', '-c:a', 'pcm_s24le', '-ar', '48000', '-t', sec(D), out], { label: `loudness pass 2 ${plan.cut}` })
   const applied = parseLoudnorm(p2)
   const result = await measure(out)

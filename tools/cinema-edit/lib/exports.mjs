@@ -84,7 +84,8 @@ async function blackAndSilence(file, plan, spec, hasAudio) {
   // Planned black: the fade in, the end card and any black card (title or chapter hold) with its dips.
   const cards = plan.segments.filter(s => s.card)
   const allowedBlack = ([a, b]) => b <= plan.fadeIn + 0.3 || a >= plan.cardStart - 0.6 || cards.some(s => a >= s.start - s.headPad - 0.1 && b <= s.end + s.tailPad + 0.1)
-  const allowedSilence = ([a, b]) => b <= 0.5 || a >= plan.duration - 2
+  // A song may open from near silence (the slow-burn intro); up to 6 s of it at the start is planned.
+  const allowedSilence = ([a, b]) => (a <= 0.1 && b <= 6) || b <= 0.5 || a >= plan.duration - 2
   return {
     black: blacks, unexpectedBlack: blacks.filter(x => !allowedBlack(x)),
     silence: silences, unexpectedSilence: silences.filter(x => !allowedSilence(x)),

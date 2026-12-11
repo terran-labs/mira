@@ -58,14 +58,15 @@ segs.forEach((s, k) => {
   }
   speed = Math.round(speed * 1000) / 1000
   notes.push(`${s.shot}: ${r2(s.start)} to ${r2(to)} s, source from ${r2(inPt)} s at ${speed}x`)
-  timeline.push({ shot: s.shot, in: r2(inPt), speed, at: r2(s.start), ...(k === 0 ? {} : { transition: 'cut' }) })
+  timeline.push({ shot: s.shot, in: r2(inPt), speed, at: r2(s.start), ...(s.zoom ? { zoom: s.zoom } : {}), ...(k === 0 ? {} : { transition: 'cut' }) })
 })
 
 // Captions: each sung line from its first word to just before the next line (at most 0.4 s after its
 // last word); the play-link line becomes the closing line instead.
 const captions = []
 let closing = null
-lines.forEach((l, i) => {
+// --no-captions: the picture only, for the series title renderer (tools/cinema-titles) to letter.
+if (!argv.includes('--no-captions')) lines.forEach((l, i) => {
   const next = lines[i + 1]
   if (isLink(l)) { closing = { text: 'mira.cc', start: r2(l.start) }; return }
   captions.push({ text: l.text, start: r2(l.start), end: r2(Math.min(l.end + 0.4, next ? next.start - 0.05 : end)) })

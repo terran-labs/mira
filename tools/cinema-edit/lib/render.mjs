@@ -16,11 +16,19 @@ export const BT709 = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colo
 const execFileP = promisify(execFile)
 const AUDIO_OUT = ['-c:a', 'pcm_s24le', '-ar', '48000', '-ac', '2']
 
-/** Filter text that reframes [in] (iw x ih) to W x H, given the shot's crop centre (from, to) over L seconds. */
-function reframe(src, W, H, crop, L) {
+/**
+ * Filter text that reframes [in] (iw x ih) to W x H, given the shot's crop centre (from, to) over L seconds.
+ * `zoom` ({ scale, x, y }, same-aspect shots only) punches in by `scale` and keeps the point at (x, y), as
+ * shares of the frame, fixed: { scale: 1.15, y: 0 } keeps the top edge and moves the subject down, to keep
+ * it clear of a centred card.
+ */
+function reframe(src, W, H, crop, L, zoom) {
   const srcPortrait = src.height > src.width, outPortrait = H > W
   if (srcPortrait === outPortrait || (!outPortrait && Math.abs(src.width / src.height - W / H) < 0.01)) {
-    return `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}`
+    const z = zoom?.scale > 1 ? zoom : null
+    if (!z) return `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}`
+    const zw = Math.round(W * z.scale / 2) * 2, zh = Math.round(H * z.scale / 2) * 2
+    return `scale=${zw}:${zh}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}:${Math.round((zw - W) * (z.x ?? 0.5))}:${Math.round((zh - H) * (z.y ?? 0.5))}`
   }
   if (outPortrait) {
     // 16:9 master to 9:16: a full-height crop whose centre may move linearly across the shot.
@@ -72,7 +80,7 @@ export async function renderSegment(seg, plan, clip, look, lut, file, { gameAudi
     args.push('-ss', sec(seg.srcStart), '-t', sec(need), '-i', clip.path)
     const interp = seg.shot.interpolate === 'blend' && seg.speed < 1 ? `framerate=fps=${fps}` : `fps=${fps}`
     graph = [
-      `[0:v]setpts=(PTS-STARTPTS)/${seg.speed},${interp},${reframe(clip, W, H, seg.shot.crop, L)},setsar=1,format=gbrp16le${trimFilter(seg.shot.trim)}[r]`,
+      `[0:v]setpts=(PTS-STARTPTS)/${seg.speed},${interp},${reframe(clip, W, H, seg.shot.crop, L, seg.shot.zoom)},setsar=1,format=gbrp16le${trimFilter(seg.shot.trim)}[r]`,
       gradeGraph('r', 'gr', look, lut, W, H),
       `[gr]tpad=stop_mode=clone:stop_duration=1${seg.start === 0 && plan.fadeIn > 0 ? `,fade=t=in:d=${sec(plan.fadeIn)}` : ''},scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le[v]`,
     ].join(';')
