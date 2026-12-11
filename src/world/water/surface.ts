@@ -42,6 +42,7 @@ import {
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius, horizonMeltWidth } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
+import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
@@ -82,6 +83,7 @@ export interface WaterSurface {
   update(level: number): void
   /** The bed under the water, from `buildBedTexture`: depth per pixel, not per sea vertex. */
   setBed(bed: WaterBed): void
+  setIceLine(line: number): void
   /** The sky reflection capture. Mirrored at full strength, not at the scene's subdued fill. */
   setEnvironment(texture: THREE.Texture | null): void
   /** Direction toward the active directional light (sun/moon) and its linear radiance. */
@@ -946,6 +948,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   const sunPathParams = uniform(computeSunPathParams(sunDir.value.y, sunLightCol.value, new THREE.Vector4())).setGroup(renderGroup)
   const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
+  const inlandIce = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup)
   // Vertex: unified swell and detail displacement for Ocean ('sea') and Inland water ('river').
   // Uniform-branching clipmap vs mesh geometry inside one vertex shader lets Ocean and Inland water
   // share ONE compiled 166 KB GPURenderPipeline instead of compiling two separate PowerVR pipelines.
@@ -1027,6 +1030,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           })
         })
         lift.assign(baseLift.add(surfLift))
+      })
+      If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
+        lift.mulAssign(smoothstep(0, ICE_WAVE_BLEND, inlandIce.y.sub(baseY)))
       })
       return basePos.add(vec3(0, lift, 0))
     })()
@@ -1906,6 +1912,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },
+    setIceLine(line: number) { inlandIce.value.set(Number.isFinite(line) ? 1 : 0, Number.isFinite(line) ? line : 0) },
     setEnvironment(texture: THREE.Texture | null) {
       material.envMapIntensity = waterReflection.value
       if (material.envMap === texture) return
