@@ -61,7 +61,7 @@ import { tsImport } from 'tsx/esm/api'
 import { WebSocketServer } from 'ws'
 import { parseArgs } from './lib/showcase-scenes.mjs'
 import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
-import { ACCUMULATION_PARAMS, ENCODERS, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
+import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
 
 const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
@@ -136,7 +136,7 @@ if (draft) scene = draftOf(scene)
 if (options['no-blur']) scene.blur = null
 if (options.subframes !== undefined) {
   const n = Number(options.subframes)
-  if (!Number.isInteger(n) || n < 1 || n > 64) throw new Error('--subframes takes 1 to 64')
+  if (!Number.isInteger(n) || n < 1 || n > MAX_SUBFRAMES) throw new Error(`--subframes takes 1 to ${MAX_SUBFRAMES}`) // issue 619: cap
   scene.blur = n === 1 ? null : { subframes: n, shutter: scene.blur?.shutter ?? 180 }
 }
 if (options.frames !== undefined) {

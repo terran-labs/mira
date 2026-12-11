@@ -18,7 +18,7 @@
  */
 
 import * as THREE from 'three/webgpu'
-import { floor, mod, uniform, vec4 } from 'three/tsl'
+import { float, floor, mod, uniform, vec4 } from 'three/tsl'
 
 export type MatteKind = 'vehicle' | 'creature'
 
@@ -35,6 +35,20 @@ export interface MatteSubject { object: THREE.Object3D; id: string; kind: MatteK
 export interface MatteBox { id: string; kind: MatteKind; box: [number, number, number, number]; pixels: number }
 
 export interface MatteFrame { width: number; height: number; /** One byte a pixel, top row first. */ pixels: Uint8Array; boxes: MatteBox[] }
+
+/**
+ * A creature is in the matte where its own material's opacity is above this: the fade and the
+ * visibility its shader gives it in the picture (AbyssalFauna's seen times fade), so a creature
+ * the beauty frame has faded out is not in the matte (11 December 2026, jellies near a hovercraft).
+ */
+export const MATTE_OPACITY_MIN = 0.1
+
+/**
+ * Instanced creature batches whose animals get boxes of their own: per instance, `faunaAt` holds
+ * the position and scale and `faunaTint`'s fourth value its fade (src/world/water/AbyssalFauna.ts).
+ * Below this fade an animal is not boxed.
+ */
+export const INSTANCE_FADE_MIN = 0.01
 
 /** Subjects a matte numbers, at most (the subject number is one byte; 0 is no subject). */
 export const MAX_SUBJECTS = 254
@@ -84,7 +98,8 @@ export class SubjectMatte {
   private readonly material: THREE.MeshBasicNodeMaterial
   /** Each drawn mesh of a subject: its level and subject number, for the draw in progress. */
   private readonly lookup = new Map<THREE.Object3D, [number, number]>()
-  private pending: { width: number; height: number; subjects: Array<{ id: string; kind: MatteKind }> } | null = null
+  private pending: { width: number; height: number; subjects: Array<{ id: string; kind: MatteKind }>; instances: Array<{ id: string; subject: number; rect: [number, number, number, number] }> } | null = null
+  private readonly alphaTest = float(MATTE_OPACITY_MIN)
   private readonly initBoxes = new Uint32Array(BOX_WORDS)
 
   constructor(private readonly renderer: THREE.WebGPURenderer) {
@@ -150,6 +165,10 @@ export class SubjectMatte {
       if (material.allowOverride === false) return
       if (!own && (material.transparent || effect)) return
       if (own && own[0] === MATTE_LEVELS.vehicle && (effect || (material.transparent && !material.depthWrite))) return
+      // A creature keeps its own opacity, and is cut where its shader fades it out of the picture.
+      const fade = own && own[0] === MATTE_LEVELS.creature ? (material as THREE.NodeMaterial).opacityNode ?? null : null
+      this.material.opacityNode = fade
+      this.material.alphaTestNode = fade ? this.alphaTest : null
       r.renderObject(object, sc, cam, geometry, material, group, lights, clipping, passId)
     }
     const saved = {
@@ -169,6 +188,7 @@ export class SubjectMatte {
       r.render(scene, camera)
     } finally {
       scene.overrideMaterial = saved.override
+      this.material.opacityNode = null; this.material.alphaTestNode = null
       scene.background = saved.background; (scene as { backgroundNode?: unknown }).backgroundNode = saved.backgroundNode
       scene.environment = saved.environment; scene.fog = saved.fog
       r.setClearColor(saved.clearColor, saved.clearAlpha)
@@ -192,7 +212,8 @@ export class SubjectMatte {
     encoder.copyBufferToBuffer(this.bytes!, 0, this.readable!, 0, width * height)
     encoder.copyBufferToBuffer(this.boxes!, 0, this.readable!, width * height, BOX_WORDS * 4)
     d.queue.submit([encoder.finish()])
-    this.pending = { width, height, subjects: all.map((s) => ({ id: s.id, kind: s.kind })) }
+    const instances = all.flatMap((s, i) => s.kind === 'creature' ? instanceRects(s.object, camera, width, height).map((x) => ({ id: `${s.id}#${x.index}`, subject: i + 1, rect: x.rect })) : [])
+    this.pending = { width, height, subjects: all.map((s) => ({ id: s.id, kind: s.kind })), instances }
   }
 
   /** The last matte drawn: its bytes and every subject seen in it (creatures merged by name). */
@@ -216,7 +237,24 @@ export class SubjectMatte {
         had.x1 = Math.max(had.x1, x1); had.y1 = Math.max(had.y1, y1); had.pixels += count
       })
       const boxes = [...byId.values()].map(({ x1, y1, ...b }) => ({ ...b, box: [b.box[0], b.box[1], x1 - b.box[0] + 1, y1 - b.box[1] + 1] as [number, number, number, number] }))
-      return { width: p.width, height: p.height, pixels, boxes }
+      // A batch with instance data is boxed animal by animal: each one's projected bounds, cut to its
+      // batch's box and tightened to the creature pixels inside. Ids are batch#instance, numbered
+      // anew each frame (the batch repacks its animals), so they are not a track across frames.
+      const split = new Set<string>(), each: MatteBox[] = []
+      for (const inst of p.instances) {
+        const s = p.subjects[inst.subject - 1], b = inst.subject * 5
+        if (!words[b + 4]) continue
+        split.add(s.id)
+        const x0 = Math.max(inst.rect[0], words[b]), y0 = Math.max(inst.rect[1], words[b + 1])
+        const x1 = Math.min(inst.rect[2], words[b + 2]), y1 = Math.min(inst.rect[3], words[b + 3])
+        let mx = Infinity, my = Infinity, Mx = -1, My = -1, count = 0
+        for (let y = y0; y <= y1; y++) for (let x = x0, o = y * p.width + x0; x <= x1; x++, o++) {
+          if (pixels[o] !== MATTE_LEVELS.creature) continue
+          count++; if (x < mx) mx = x; if (x > Mx) Mx = x; if (y < my) my = y; if (y > My) My = y
+        }
+        if (count) each.push({ id: inst.id, kind: 'creature', box: [mx, my, Mx - mx + 1, My - my + 1], pixels: count })
+      }
+      return { width: p.width, height: p.height, pixels, boxes: [...boxes.filter((b) => !split.has(b.id)), ...each] }
     } finally { this.readable!.unmap() }
   }
 
@@ -226,4 +264,39 @@ export class SubjectMatte {
   }
 
   dispose(): void { this.disposeTargets(); this.material.dispose(); this.pending = null }
+}
+
+const _sphere = new THREE.Sphere(), _p = new THREE.Vector3(), _n = new THREE.Vector3()
+
+/**
+ * Each visible animal of an instanced creature batch (faunaAt and faunaTint, see INSTANCE_FADE_MIN)
+ * as a pixel rectangle [x0, y0, x1, y1], inclusive and inside the frame: its shape's bounding
+ * sphere, scaled and padded for the shader's swim, projected through `camera`. [] for any other mesh.
+ */
+export function instanceRects(object: THREE.Object3D, camera: THREE.Camera, width: number, height: number): Array<{ index: number; rect: [number, number, number, number] }> {
+  const geometry = (object as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined
+  const at = geometry?.getAttribute?.('faunaAt') as THREE.BufferAttribute | undefined
+  const tint = geometry?.getAttribute?.('faunaTint') as THREE.BufferAttribute | undefined
+  if (!geometry || !at || !tint) return []
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere()
+  const shape = _sphere.copy(geometry.boundingSphere!)
+  camera.updateMatrixWorld()
+  const view = camera.matrixWorldInverse, proj = camera.projectionMatrix
+  const out: Array<{ index: number; rect: [number, number, number, number] }> = []
+  const count = Math.min(geometry.instanceCount ?? 0, at.count)
+  for (let i = 0; i < count; i++) {
+    if (!(tint.getW(i) > INSTANCE_FADE_MIN)) continue
+    const scale = at.getW(i), radius = shape.radius * scale * 1.3
+    _p.set(at.getX(i) + shape.center.x * scale, at.getY(i) + shape.center.y * scale, at.getZ(i) + shape.center.z * scale).applyMatrix4(view)
+    const depth = -_p.z
+    if (depth <= radius * 0.5) continue
+    // Pixels per metre at this depth along each axis, from the projection's own scale.
+    const sx = proj.elements[0] * width / 2 / depth, sy = proj.elements[5] * height / 2 / depth
+    _n.copy(_p).applyMatrix4(proj)
+    const cx = (_n.x + 1) / 2 * width, cy = (1 - _n.y) / 2 * height
+    const x0 = Math.max(0, Math.floor(cx - radius * sx)), x1 = Math.min(width - 1, Math.ceil(cx + radius * sx))
+    const y0 = Math.max(0, Math.floor(cy - radius * sy)), y1 = Math.min(height - 1, Math.ceil(cy + radius * sy))
+    if (x1 >= x0 && y1 >= y0) out.push({ index: i, rect: [x0, y0, x1, y1] })
+  }
+  return out
 }
