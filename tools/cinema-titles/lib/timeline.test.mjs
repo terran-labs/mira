@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { beatGrid, episodeItems, parseLyrics, readWordTimings, sungLines, timeOf } from './timeline.mjs'
+import { beatGrid, episodeItems, parseLyrics, readWordTimings, splitLine, sungLines, timeOf } from './timeline.mjs'
 
 // Bugs caught: titles off the music (beats not shifted to the cut, a bar reference that lands
 // wrong); a sung line shown before or after it is sung, or over the closing card; a missing timing
@@ -73,4 +73,28 @@ test('a section picked on its own finds its words in the whole song\'s timings',
   const lines = sungLines(parseLyrics(LYRICS).filter((s) => s.name === 'drift'), timings, g)
   assert.ok(lines.every((l) => l.timed))
   assert.equal(lines[0].words[0].at, 4.1)
+})
+
+// Bug caught: a closing card that can only sit centred, landing its small line on a subject in the
+// middle or lower middle of the closing clip.
+test('the closing card is centred by default and takes an anchor and a rectangle to avoid', () => {
+  const g = beatGrid({ bpm: 120 }, null, 20)
+  const copy = { opening: 'Hi', marker: 'Episode 1', features: {}, close: 'That is the week.', small: 'mira.cc · Free' }
+  const plain = episodeItems({ duration: 20, opening: false, end: { in: 10 } }, copy, g, { name: '16x9' })
+  assert.equal(plain[0].anchor, 'center'); assert.equal(plain[0].avoid, null)
+  const moved = episodeItems({ duration: 20, opening: false, end: { in: 10, anchor: { '9x16': 'top' }, avoid: { '9x16': [0.1, 0.5, 0.8, 0.4] } } }, copy, g, { name: '9x16' })
+  assert.equal(moved[0].anchor, 'top'); assert.deepEqual(moved[0].avoid, [0.1, 0.5, 0.8, 0.4])
+})
+
+// Bug caught: a long sung line set small in the narrow 9:16 frame; or its halves on screen together.
+test('a long sung line is split in two for 9:16, one half after the other', () => {
+  const words = 'Bring your headlights, it is too dark in there for hide and seek'.split(' ').map((text, i) => ({ text, at: 10 + i * 0.25 }))
+  const parts = splitLine(words, 7, 9.9, 14)
+  assert.equal(parts.length, 2)
+  assert.equal(parts[0].words.at(-1).text, 'dark', 'split at the middle when no comma is near it')
+  const comma = 'One two three four five, six seven eight nine ten'.split(' ').map((text, i) => ({ text, at: i }))
+  assert.equal(splitLine(comma, 7, 0, 12)[0].words.at(-1).text, 'five,', 'after a comma near the middle')
+  assert.ok(parts[0].out <= parts[1].in, 'never both halves at once')
+  assert.equal(parts[1].out, 14)
+  assert.equal(splitLine(words.slice(0, 6), 7, 9.9, 14).length, 1)
 })

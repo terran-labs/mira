@@ -158,6 +158,19 @@ export function sungLines(sections, timings, grid, offset = 0) {
   })
 }
 
+/** A sung line in one or two parts: split near its middle (after a comma if one is close) when it has more than `over` words. */
+export function splitLine(words, over, inT, outT) {
+  if (words.length <= over) return [{ in: inT, out: outT, words }]
+  const mid = words.length / 2
+  let cut = Math.round(mid)
+  for (let i = Math.max(2, Math.floor(mid) - 2); i <= Math.min(words.length - 2, Math.ceil(mid) + 2); i++) {
+    if (/[,;:]$/.test(words[i - 1].text) && Math.abs(i - mid) < Math.abs(cut - mid) + 1.5) { cut = i; break }
+  }
+  const a = words.slice(0, cut), b = words.slice(cut)
+  const bIn = Math.max(inT, b[0].at - 0.1)
+  return [{ in: inT, out: bIn, words: a }, { in: bIn, out: outT, words: b }]
+}
+
 /** The placement request for one format: an anchor name, and a rectangle to keep clear of (0 to 1 of the frame). */
 function placementFor(spec, format) {
   const pick = (v) => (v && !Array.isArray(v) && typeof v === 'object') ? v[format.name] : v
@@ -182,15 +195,24 @@ export function episodeItems(ep, copy, grid, format, lyrics = null) {
     }
   } else {
     const place = ep.lyrics?.place ?? {}
-    for (const line of lyrics ?? []) {
+    // In 9:16 a long sung line is shown in two halves, one after the other, so each half sets
+    // larger in the narrow frame (still one line on screen at a time). 16:9 keeps whole lines.
+    const splitOver = format.name === '9x16' ? (ep.lyrics?.splitOver ?? 7) : Infinity
+    for (const [li, line] of (lyrics ?? []).entries()) {
       const req = placementFor(place[line.section] ?? place.default ?? {}, format)
-      items.push({ kind: 'lyric', in: line.in, out: line.out, words: line.words.map(({ text, at, emph }) => ({ text, at, emph })), timed: line.timed, section: line.section, ...req })
+      const words = line.words.map(({ text, at, emph }) => ({ text, at, emph }))
+      for (const part of splitLine(words, splitOver, line.in, line.out)) {
+        items.push({ kind: 'lyric', in: part.in, out: part.out, words: part.words, timed: line.timed, section: line.section, group: `${line.section}:${li}`, ...req })
+      }
     }
   }
   const e = ep.end ?? {}
   if (e !== false) {
     const small = e.small ?? copy.small, [url, ...rest] = small.split(' · ')
-    items.push({ kind: 'end', in: timeOf(e.in, grid), out: timeOf(e.out ?? ep.duration, grid), words: wordsOf(e.close ?? copy.close), url, small: rest.join(' · ') })
+    // Centred unless the episode asks otherwise; `avoid` keeps it off a subject in the middle, as for lines.
+    const req = placementFor(e, format)
+    items.push({ kind: 'end', in: timeOf(e.in, grid), out: timeOf(e.out ?? ep.duration, grid), words: wordsOf(e.close ?? copy.close), url, small: rest.join(' · '),
+      anchor: req.anchor ?? 'center', avoid: req.avoid })
   }
   return items
 }

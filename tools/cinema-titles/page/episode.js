@@ -62,7 +62,7 @@ function overlap(a, b) {
 function blockRect(it) { return it.block.getBoundingClientRect() }
 /** Put the item at its anchor, or at the first anchor in ORDER whose block keeps clear of `avoid`. */
 function place(it) {
-  const want = it.item.anchor ?? 'bottom-left'
+  const want = it.item.anchor ?? (it.item.kind === 'end' ? 'center' : 'bottom-left')
   setAnchor(it.box, want)
   const a = it.item.avoid
   if (!a) return
@@ -70,7 +70,9 @@ function place(it) {
   const avoid = { left: a[0] * W, top: a[1] * H, right: (a[0] + a[2]) * W, bottom: (a[1] + a[3]) * H }
   let best = want, bestCover = overlap(blockRect(it), avoid)
   if (bestCover === 0) return
-  for (const anchor of [want, ...ORDER.filter((x) => x !== want)]) {
+  // The closing card is a centred letter: it tries above and below the subject before any corner.
+  const order = it.item.kind === 'end' ? ['top', 'bottom', ...ORDER] : ORDER
+  for (const anchor of [want, ...order.filter((x) => x !== want)]) {
     setAnchor(it.box, anchor)
     const cover = overlap(blockRect(it), avoid)
     if (cover < bestCover) { best = anchor; bestCover = cover }
@@ -78,17 +80,27 @@ function place(it) {
   }
   setAnchor(it.box, best)
 }
-/** Shrink a line until it sits on at most `rows` rows (never more than two lines on screen). */
-function fitRows(it, rows) {
+/**
+ * Size a line to the largest that keeps it on at most `rows` rows (never more than two sung or
+ * feature lines on screen): a short line sets larger and fills more of the frame, up to a cap (1.6
+ * times its base size in 9:16, where the frame is narrow and tall, 1.2 times in 16:9); a long one
+ * sets smaller, down to three quarters of its base. Measured once, before anything shows.
+ */
+function fitSize(it, rows) {
   const line = it.line
-  let size = parseFloat(getComputedStyle(line).fontSize)
-  const min = size * 0.75
-  for (let i = 0; i < 24; i++) {
-    const lh = parseFloat(getComputedStyle(line).lineHeight) || size * 1.0
-    if (line.getBoundingClientRect().height <= lh * rows + 1 || size <= min) break
-    size *= 0.95
+  const base = parseFloat(getComputedStyle(line).fontSize)
+  const portrait = document.body.classList.contains('portrait')
+  const cap = it.item.kind === 'opening' ? 1 : portrait ? 1.6 : 1.2
+  const fits = (size) => {
     line.style.fontSize = `${size}px`
+    const lh = parseFloat(getComputedStyle(line).lineHeight) || size
+    return line.getBoundingClientRect().height <= lh * rows + 1
   }
+  let lo = base * 0.75, hi = base * cap
+  if (fits(hi)) return
+  if (!fits(lo)) return
+  for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid }
+  fits(lo)
 }
 
 // --- building -------------------------------------------------------------------------------
@@ -110,7 +122,6 @@ function buildEpisode(model) {
       const url = el('div', 'url', item.url); it.url = url
       const small = el('div', 'small', item.small); it.small = small
       block.append(wm.svg, close, url, small)
-      setAnchor(box, 'center')
     } else {
       // C: opening, feature line or sung line.
       if (item.kind === 'opening') { const wm = wordmarkSvg('wm'); it.wm = wm; block.append(wm.svg) }
@@ -123,10 +134,18 @@ function buildEpisode(model) {
     ITEMS.push(it)
   }
   // Layout once, every word visible to measure: size to two rows, then place clear of the subject.
+  // The halves of one sung line share one size (the smaller of the two), so a line never changes
+  // size partway through; each line still sets as large as it can.
+  for (const it of ITEMS) if (it.line) { it.box.style.visibility = 'visible'; fitSize(it, it.item.kind === 'opening' ? 3 : 2); it.box.style.visibility = 'hidden' }
+  const shared = new Map()
+  for (const it of ITEMS) if (it.item.kind === 'lyric') {
+    const size = parseFloat(it.line.style.fontSize), key = it.item.group ?? it.item.section ?? ''
+    shared.set(key, Math.min(shared.get(key) ?? Infinity, size))
+  }
+  for (const it of ITEMS) if (it.item.kind === 'lyric') it.line.style.fontSize = `${shared.get(it.item.group ?? it.item.section ?? '')}px`
   for (const it of ITEMS) {
     it.box.style.visibility = 'visible'
-    if (it.line) fitRows(it, it.item.kind === 'opening' ? 3 : 2)
-    if (it.item.kind !== 'end') place(it)
+    place(it)
     it.box.style.visibility = 'hidden'
     if (it.wm) { it.wm.len = it.wm.path.getTotalLength(); it.wm.path.style.strokeDasharray = String(it.wm.len) }
   }

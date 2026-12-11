@@ -23,10 +23,13 @@ body.portrait .block { max-width: 100%; }
 .end .close .w { transform-origin: 50% 62%; }
 .wm { display: block; }
 .wm path { fill: var(--ink); stroke: var(--ink); stroke-width: 6; fill-opacity: 0; }
-.line, .close, .marker, .url, .small { text-shadow: 0 0 .55em rgb(0 0 0 / .55), 0 .05em .18em rgb(0 0 0 / .5); }
+/* A tight dark halo hugs every letter, so a line holds its contrast over the brightest sky, with the soft shade behind. */
+.line, .close, .marker, .url, .small { text-shadow: 0 0 .1em rgb(0 0 0 / .55), 0 0 .55em rgb(0 0 0 / .55), 0 .05em .18em rgb(0 0 0 / .5); }
 
 /* --- C: opening, feature lines, sung lines --- */
-.line .w { filter: brightness(calc(1 + var(--flash, 0) * 1.4)); text-shadow: 0 0 calc(var(--flash, 0) * .6em) rgb(255 255 255 / .8), 0 0 .5em rgb(0 0 0 / .5), 0 .05em .18em rgb(0 0 0 / .5); }
+.line .w { filter: brightness(calc(1 + var(--flash, 0) * 1.4)); text-shadow: 0 0 calc(var(--flash, 0) * .6em) rgb(255 255 255 / .8), 0 0 .1em rgb(0 0 0 / .6), 0 0 .5em rgb(0 0 0 / .55), 0 .05em .18em rgb(0 0 0 / .5); }
+/* Feature and sung lines often sit over open sky: a stronger shade behind them. */
+.label .block::before, .lyric .block::before { background: radial-gradient(closest-side, rgb(0 0 0 / .6), rgb(0 0 0 / .32) 55%, transparent); }
 .line { font-family: 'Barlow Condensed'; font-weight: 600; text-transform: uppercase; letter-spacing: .005em; text-wrap: balance; }
 .opening .wm { width: calc(var(--u) * 10); margin-bottom: calc(var(--u) * 2); }
 .opening .line { font-size: calc(var(--u) * 6.6); line-height: .98; }
@@ -40,7 +43,8 @@ body.portrait .block { max-width: 100%; }
 body.portrait .marker { font-size: calc(var(--u) * 2.2); }
 
 /* --- A: the closing card --- */
-.end .block { align-items: center; text-align: center; max-width: 84%; }
+/* The closing card is centred unless the episode anchors it elsewhere (end.anchor); its text follows the anchor. */
+.end .block { max-width: 84%; }
 .end .wm { width: calc(var(--u) * 14); margin-bottom: calc(var(--u) * 2.6); }
 .end .close { font-weight: 500; font-size: calc(var(--u) * 3.8); line-height: 1.18; text-wrap: balance; }
 .end .small { text-wrap: balance; }

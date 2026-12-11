@@ -73,7 +73,13 @@ same downbeats as the cuts.
   hovercraft, new-vehicles, mars, high-orbit, auroras-wildflowers) or by `text`. A line promises
   only what its clip shows: check every week.
 - **end**: the closing card: the wordmark, "That is the week. Thanks for playing.", mira.cc and
-  "Free in your browser · No install · Captured in-engine". It lasts to the end of the cut.
+  "Free in your browser · No install · Captured in-engine". It lasts to the end of the cut. It is
+  centred unless `anchor` says otherwise, and takes `avoid` like a line: on a closing clip whose
+  subject sits in the middle or lower middle, give its rectangle and the card moves clear, trying
+  above and below the subject before any corner (placed once, so nothing moves on screen).
+- **Size**: each feature or sung line sets at the largest size that keeps it on two rows, so a short
+  line fills more of the frame, up to 1.6 times its base size in 9:16 and 1.2 times in 16:9; a long
+  line sets smaller, down to three quarters.
 - **Placement**: `anchor` is one of top-left, top, top-right, left, center, right, bottom-left,
   bottom, bottom-right, inside the safe area (6% at 16:9; at 9:16 clear of the top 210 px, bottom
   320 px and right 120 px of 1080x1920, as the edit's own titles). `avoid` is a rectangle
@@ -106,6 +112,9 @@ the lyrics file with `*asterisks*`.
   falls back to line-level timing: the section's lines share its length from its start, words on
   the half beat. The command prints how many lines had timings.
 - `lyrics.place`: per section name (or `default`), an `anchor` and `avoid` as above.
+- In 9:16 a sung line of more than `lyrics.splitOver` words (default 7) is shown in two halves, one
+  after the other, split after a comma within two words of its middle or else at the middle, so each
+  half sets larger in the narrow frame. 16:9 keeps whole lines.
 
 The opening and the closing card are the same in both modes.
 
