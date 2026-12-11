@@ -30,9 +30,9 @@ the Beat This! checkpoint (about 78 MB) into `.cache/torch`.
    - `mira`: the game's own score, rendered offline from `src/audio/score` (the placeholder and the
      raw sawtooth option).
    - `elevenlabs`: an instrumental from Eleven Music, generated from `music/brief.json`
-     (`{ "template": "upbeat-edm.v1", ...overrides }`). Templates per lane are in `briefs/`: upbeat
-     EDM (default), melodic euphoric trance, ethereal Japanese-style lo-fi, raw Soviet-era sawtooth
-     synth. Describe styles by their traits; never name an artist, song or label (the service's music
+     (`{ "template": "upbeat-edm.v1", ...overrides }`). Templates per lane are in `briefs/`, and the
+     owner's verdicts on every lane tried so far are in `briefs/LANES.md`: start there (the home sound
+     is dreamy indie-electronic and moody alternative electronic; synth-pop is out for good). Describe styles by their traits; never name an artist, song or label (the service's music
      terms forbid it). The key is read at run time from the macOS Keychain
      (`security add-generic-password -s mira-elevenlabs -a mira -w`) or `ELEVENLABS_API_KEY`, and is
      never printed or stored. `--music-dry-run` writes the exact request to `music/` without sending it.
