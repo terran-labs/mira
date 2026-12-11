@@ -430,7 +430,11 @@ export class CameraPathPlayer {
   private shiftZ = 0
   /** A rig shot's smoothing state, one player per rig shot, made when it first plays. */
   private readonly rigs = new Map<ParsedShot, RigPlayer>()
-  constructor(readonly path: ParsedCameraPath, readonly start: number) {}
+  /**
+   * @param clock the path's own seconds while it returns a finite number (a filmed shot's camera
+   * clock, issue 619); otherwise the caller's simulation time from `start`.
+   */
+  constructor(readonly path: ParsedCameraPath, readonly start: number, readonly clock: (() => number) | null = null) {}
 
   shift(dx: number, dz: number): void { this.shiftX += dx; this.shiftZ += dz }
 
