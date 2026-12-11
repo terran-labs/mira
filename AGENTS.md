@@ -193,6 +193,39 @@ factory picking this project up starts from the same rules.
 An issue names its branch, what is left and what done means. When the owner gives feedback
 on shipped work, record it on the matching issue, or open one, before building anything.
 
+**The issue is the record.** Set by the owner on 10 December 2026 and restated on
+11 December, after he opened `#612` to find a fix three hours old with no comments, no
+screenshots and none of the frames he had sent with his feedback: "Agents are supposed to
+post all their progress to issues."
+
+Someone who reads only the issue must be able to see what was reported, what was found, what
+changed and how it looks now. A folder on the build machine, a chat thread or a journal entry
+is not the record.
+
+- **Owner feedback goes on the issue first, with his media.** Quote his words exactly, name
+  the take, build and scene, and attach every screenshot or clip he sent, in the same comment,
+  before any building starts. A description of his image is not a substitute for the image.
+- **Post at each milestone, when it happens.** One comment each for: the fault reproduced, the
+  cause found, the fix committed, each matched before and after frame set, each suite or
+  browser result, the acceptance, and the beta that carries it. Never one summary at the end.
+- **Show it.** Any change a player can see carries matched before and after frames from the
+  same pose, scene, time and quality, at desktop and phone size where both apply, each with a
+  one-line caption saying what to look at. Include a short clip when the fault is in motion.
+- **Attach media to the comment.** Use GitHub's comment attachments. Never commit evidence
+  images to the repository (that needs the owner's say-so each time) and never link a path on
+  the build machine as if a reader could open it.
+- **Say exactly what is true.** Each comment names the commit (read back from git), the
+  branch, and whether the thing is proposed, built, tested, accepted, on beta or live. Quote
+  result lines. State what was not checked, such as a scene or device the fix has not been
+  seen on.
+- **Read it back.** After posting, open the comment and confirm the text and every image
+  render.
+- **Acceptance checks the issue.** Whoever accepts a branch opens the issue and confirms the
+  owner's media, the matched frames and the result lines are there. A branch whose issue lacks
+  them is not accepted, whatever the tests say.
+- **Workers are told this in their first prompt.** A coordinator handing out work restates
+  this standard in the assignment and names the issue number.
+
 **Closing issues and queueing Factory work.**
 - Every PR body or merge commit onto `main` that resolves issues must list `Closes #<n>` for
   each resolved issue (repeat `Closes` per issue, for example `Closes #190, Closes #209`; bare
