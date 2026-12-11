@@ -202,6 +202,29 @@ low and close, with a dolly for the last metres and a lens pull:
 }
 ```
 
+## Two clocks (`clocks`): bullet time and speed ramps
+
+A shot runs on two clocks (issue 619), each a rate per second of film: a number, or keys
+`[[t, rate], ...]` in recorded seconds, eased between keys like the rig's curves.
+
+```json
+"clocks": {
+  "world":  [[0, 1], [1.2, 0.05], [2.4, 0], [3.4, 0], [4.2, 1]],
+  "camera": 1
+}
+```
+
+- `world`: physics, vehicles, bot cues, input, effects. 1 is real time, 0.1 a tenth, 0 frozen,
+  up to 8 faster. Sub-frames of motion blur cover the world's time, so a frozen world has no
+  object blur.
+- `camera`: the camera path's own clock (default 1 when `clocks` is given). It keeps its pace
+  whatever the world does, so a rig can orbit a frozen moment; ramp it too for a camera that
+  slows with the action.
+- Key times are recorded seconds from the first frame; before it (the preroll and any `lead`)
+  both run at real time.
+- The older `timeScale` keys still work, linear as before, with the camera on world time. Give one
+  or the other, not both.
+
 ## Bot timeline (`bots`)
 
 ```json

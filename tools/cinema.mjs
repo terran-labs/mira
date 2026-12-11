@@ -71,7 +71,7 @@ import { parseArgs } from './lib/showcase-scenes.mjs'
 import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 // Takes (issue 619): record every capture's vehicles, replay one with another camera.
 import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-take.mjs'
-import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
+import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, clockRateAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
 import { DEFAULT_SEGMENT_FRAMES, findUnchanged, joinParts, openParts, partWriter, shotIdentity } from './lib/cinema-parts.mjs' // issue 619 item 9
 
@@ -352,7 +352,10 @@ async function beginShot({ scene, steps, take }) {
   // stay timeline times and the film shows the timeline from `lead` on.
   const leadFrames = scene.leadFrames ?? 0
   const hooks = [], at = s.game.time + (scene.prerollFrames - leadFrames) * frameMs / 1000
-  if (scene.camera && typeof s.camera?.playPath === 'function') { await s.camera.playPath(scene.camera, { at }); hooks.push('camera.playPath') }
+  // With scene clocks (issue 619), the path runs on its own camera clock, set by recordShot for each
+  // sub-frame; until the first recorded frame (the preroll) it runs on world time as before.
+  const clock = scene.clocks?.camera ? () => window.__cinema?.camClock ?? Number.NaN : undefined
+  if (scene.camera && typeof s.camera?.playPath === 'function') { await s.camera.playPath(scene.camera, { at, clock }); hooks.push('camera.playPath') }
   // The timeline one physics step earlier: a cue fires in the first step at or after its time, so its
   // t 0 places are in the world when frame 0 is drawn (without this the camera of frame 0 aimed at
   // bots not yet placed). Every cue is 20 ms early, which no shot can show.
@@ -391,19 +394,18 @@ async function beginShot({ scene, steps, take }) {
  * in flight). Progress goes out as console lines the tool reads; the tool can stop it with
  * __cinema.abort.
  */
-async function recordShot({ frames, steps, sink, every, trace, timeScale, fps, lens, lensSamples, matte, startFrame = 0 }) {
-  // Slow motion (scene timeScale): a recorded frame's steps are scaled by the time scale at that
-  // point in the film, so it advances simulation time by scale / fps; the shutter, a share of the
-  // frame, covers that share of the scaled time. The same linear keys as cinema-scene.mjs timeScaleAt.
-  const scaleAt = (t) => {
-    if (t <= timeScale[0].at) return timeScale[0].scale
-    for (let i = 1; i < timeScale.length; i++) {
-      const a = timeScale[i - 1], b = timeScale[i]
-      if (t <= b.at) return b.at > a.at ? a.scale + (b.scale - a.scale) * (t - a.at) / (b.at - a.at) : b.scale
-    }
-    return timeScale[timeScale.length - 1].scale
-  }
+async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps, lens, lensSamples, matte, startFrame = 0 }) {
+  // Two clocks (issue 619). Each sub-frame's share of film time is scaled by the world clock's rate
+  // at its middle, so the world advances by rate x film time: frozen at 0, slowed below 1. The
+  // shutter, a share of the frame, covers that share of the world's time, so a frozen world has no
+  // object blur. The camera path, given scene clocks, advances by the camera clock's rate x film
+  // time instead, whatever the world does, and still moves across the sub-frames of a frozen
+  // moment. The rates come from cinema-scene.mjs clockRateAt, installed by its source.
+  const rateAt = window.__cinemaClockRateAt
   const s = window.mira, c = s.capture, cin = window.__cinema
+  // Film seconds before this sub-frame; camera seconds into the path (the lead is where it stands on frame 0).
+  let filmMs = 0
+  cin.camS = lead
   // The page's own clock is the capture's; the wall clock was kept for timing before the game ran.
   const wall = window.__cinemaWall
   // Wall milliseconds a frame spends in each phase, summed (the tool divides): the CPU's draw calls,
@@ -455,12 +457,13 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps, l
     for (let index = 0; index < frames; index++) {
       if (cin.abort) throw new Error(cin.abort)
       const a = wall()
-      const scale = scaleAt(index / fps)
       // Issue 619 item 9: a resumed take steps through the frames its parts already hold exactly as
       // before, without grabbing, reading back or sending them.
       const skipping = index < startFrame
       for (let k = 0; k < steps.length; k++) {
-        const st = steps[k], dtMs = st.dtMs * scale
+        const st = steps[k], mid = (filmMs + st.dtMs / 2) / 1000, scale = rateAt(clocks.world, mid), dtMs = st.dtMs * scale
+        filmMs += st.dtMs
+        if (clocks.camera) { cin.camS += st.dtMs / 1000 * rateAt(clocks.camera, mid); cin.camClock = cin.camS }
         while (cin.inputs.length && cin.inputs[0].at * 1000 <= cin.shotMs) {
           const e = cin.inputs.shift()
           window.dispatchEvent(new KeyboardEvent(e.down ? 'keydown' : 'keyup', { code: e.code, bubbles: true }))
@@ -628,7 +631,7 @@ try {
 
   // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
   // Installed before the shot begins: a scene lead applies them inside the preroll.
-  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}`), 30000, 'Installing the analogue controls and the lens')
+  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}`), 30000, 'Installing the analogue controls, the lens and the clocks')
   const prerollStart = Date.now()
   // Take (issue 619): what a recorded take keeps to be replayed later, or the take to replay.
   const take = replayTake ? { replay: replayTake, meta: null }
@@ -665,7 +668,7 @@ try {
   const watch = setInterval(() => { if (errors.gpu.length) page.evaluate((m) => { window.__cinema.abort = m }, `WebGPU error while recording: ${errors.gpu[0]}`).catch(() => {}) }, 1000)
   let shotResult
   // Generous: a minute for each sub-frame of each frame, and ten more, on the most loaded machine.
-  try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), timeScale: scene.timeScale, fps: scene.fps,
+  try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), clocks: scene.clocks, lead: scene.lead, fps: scene.fps,
     lens: scene.lens, lensSamples: scene.lens ? apertureSamples(steps.length, scene.lens.bokeh, scene.random) : null, matte: scene.matte, startFrame: parts?.start ?? 0 }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
   finally { clearInterval(watch) }
   if (errors.gpu.length) throw new Error(`${errors.gpu.length} WebGPU errors while recording, first: ${errors.gpu[0]}`)

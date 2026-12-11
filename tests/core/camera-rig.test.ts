@@ -216,6 +216,20 @@ describe('past the last key and relative to heading', () => {
   })
 })
 
+describe('the camera clock', () => {
+  it('runs a path on its own clock when given one, whatever world time does', () => {
+    // Bug caught: an orbit round a frozen moment that froze with the world.
+    let own = 0
+    const parsed = parseCameraPath({ type: 'rig', orbit: { center: [0, 0, 0], radius: 10, angle: [[0, 0], [4, 90]] } }, flat)
+    const player = new CameraPathPlayer(parsed, 0, () => own)
+    expect(player.clock?.()).toBe(0)
+    const p = pose()
+    own = 4
+    player.sample(player.clock!(), { terrain: flat, player: null, alpha: 1 }, p)
+    expect(p.position.x).toBeCloseTo(-10, 6)
+  })
+})
+
 describe('scene files', () => {
   it('refuse a rig with no base, two bases or nothing to look at', () => {
     expect(() => parseCameraPath({ type: 'rig', duration: 4, look: { at: [0, 0, 0] } } as CameraPathSpec, flat)).toThrow(/exactly one of/)

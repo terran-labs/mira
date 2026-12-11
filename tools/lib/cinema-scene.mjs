@@ -30,6 +30,11 @@
  *     "epoch": "2026-12-09T00:00:00Z",     // the capture's Date.now at its first frame
  *     "random": "ridge-run",               // Math.random seed during the capture
  *     "motionBlur": { "subframes": 16, "shutter": 180 },   // or false for one draw a frame; 2 to MAX_SUBFRAMES
+ *     "clocks": { "world": [[0, 1], [2, 0.05], [3.5, 0.05], [4.5, 1]], "camera": 1 },
+ *              // optional (issue 619): two clocks, each a rate per recorded second, a number or
+ *              // keys [[t, rate], ...] eased between keys (clockRateAt). The world (physics,
+ *              // vehicles, cues, effects) runs at `world`, 0 frozen to 8; the camera path runs on
+ *              // its own clock at `camera` (default 1), so it can orbit a frozen or slowed moment
  *     "timeScale": 0.25,                   // slow motion: simulated seconds per recorded second,
  *              // or keys [{ "at": 0, "scale": 1 }, { "at": 2, "scale": 0.25 }, { "at": 4, "scale": 1 }]
  *              // with `at` in recorded seconds, eased linearly between keys (timeScaleAt)
@@ -144,6 +149,7 @@ export function readScene(raw) {
     blur = { subframes, shutter }
   }
   const timeScale = readTimeScale(raw.timeScale, need)
+  const clocks = readClocks(raw.clocks, timeScale, need)
   const input = raw.input ?? []
   need(Array.isArray(input) && input.every((e) => isObject(e) && Number(e.at) >= 0 && typeof e.code === 'string' && typeof e.down === 'boolean'), 'input: [{ at, code, down }]')
   const axes = readAxes(raw.axes, need)
@@ -174,7 +180,7 @@ export function readScene(raw) {
     params: { ...(raw.film === true ? FILM_PARAMS : {}), ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
     camera: raw.camera ?? null, bots: raw.bots ?? null,
     lens, matte, // issue 619
-    frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), lead, leadFrames: Math.round(lead * fps), timeScale,
+    frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), lead, leadFrames: Math.round(lead * fps), timeScale, clocks,
   }
 }
 
@@ -190,6 +196,72 @@ function readTimeScale(raw, need) {
   need(keys.length > 0 && keys.every((k) => Number.isFinite(k.at) && k.at >= 0 && ok(k.scale)),
     `timeScale: a number, or keys [{ at, scale }] with at in recorded seconds and scale ${TIME_SCALE_RANGE[0]} to ${TIME_SCALE_RANGE[1]}`)
   return keys.sort((a, b) => a.at - b.at)
+}
+
+/** The rates a clock may run at, per recorded second: frozen to eight times real time. */
+export const CLOCK_RANGE = [0, 8]
+
+/**
+ * A clock as the page samples it: key times and rates, with the slopes of a monotone cubic
+ * (Fritsch and Carlson: continuous in rate and its change, never overshooting a key, easing out of
+ * the first key and into the last), or `linear` for the older `timeScale` keys.
+ */
+function clockOf(keys, linear) {
+  const t = keys.map((k) => k[0]), v = keys.map((k) => k[1]), n = t.length, m = new Array(n).fill(0)
+  if (!linear && n > 1) {
+    const h = [], d = []
+    for (let k = 0; k < n - 1; k++) { h.push(t[k + 1] - t[k]); d.push((v[k + 1] - v[k]) / h[k]) }
+    for (let k = 1; k < n - 1; k++) {
+      if (d[k - 1] * d[k] <= 0) continue
+      const w1 = 2 * h[k] + h[k - 1], w2 = h[k] + 2 * h[k - 1]
+      m[k] = (w1 + w2) / (w1 / d[k - 1] + w2 / d[k])
+    }
+  }
+  return { linear: Boolean(linear), t, v, m }
+}
+
+/**
+ * `clocks` as { world, camera }: the world clock from `clocks.world`, or else the older
+ * `timeScale` keys (linear, as before); the camera clock from `clocks.camera` (rate 1 when `clocks`
+ * is given without it), or null when the scene gives no `clocks`: the camera then runs on world
+ * time as it always has.
+ */
+function readClocks(raw, timeScale, need) {
+  const legacy = clockOf(timeScale.map((k) => [k.at, k.scale]), true)
+  if (raw === undefined) return { world: legacy, camera: null }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { need(false, 'clocks: { world?, camera? }'); return { world: legacy, camera: null } }
+  const read = (spec, name) => {
+    const ok = (r) => Number.isFinite(r) && r >= CLOCK_RANGE[0] && r <= CLOCK_RANGE[1]
+    if (spec === undefined) return null
+    if (typeof spec === 'number') { need(ok(spec), `clocks.${name}: a rate ${CLOCK_RANGE[0]} to ${CLOCK_RANGE[1]}`); return clockOf([[0, spec]]) }
+    const keys = Array.isArray(spec) ? spec : []
+    const valid = keys.length > 0 && keys.every((k) => Array.isArray(k) && k.length === 2 && Number.isFinite(k[0]) && k[0] >= 0 && ok(k[1]))
+    need(valid, `clocks.${name}: a rate, or keys [[t, rate], ...] with t in recorded seconds and rate ${CLOCK_RANGE[0]} to ${CLOCK_RANGE[1]}`)
+    if (!valid) return null
+    const sorted = [...keys].sort((a, b) => a[0] - b[0])
+    need(sorted.every((k, i) => i === 0 || k[0] > sorted[i - 1][0]), `clocks.${name}: two keys at the same time`)
+    return clockOf(sorted)
+  }
+  need(raw.world === undefined || raw.world !== null, 'clocks.world')
+  if (raw.world !== undefined && timeScale.length > 1) need(false, 'give clocks.world or timeScale, not both')
+  return { world: read(raw.world, 'world') ?? legacy, camera: read(raw.camera, 'camera') ?? clockOf([[0, 1]]) }
+}
+
+/**
+ * A clock's rate at recorded time `t` (seconds): held before the first key and after the last.
+ * Self-contained (no outside names): tools/cinema.mjs installs this same function in the page.
+ */
+export function clockRateAt(clock, t) {
+  const { t: ts, v, m } = clock, n = ts.length
+  if (n === 1 || t <= ts[0]) return v[0]
+  if (t >= ts[n - 1]) return v[n - 1]
+  let i = 0
+  while (i < n - 2 && t >= ts[i + 1]) i++
+  const h = ts[i + 1] - ts[i], s = (t - ts[i]) / h
+  if (clock.linear) return v[i] + (v[i + 1] - v[i]) * s
+  const s2 = s * s, s3 = s2 * s
+  const r = (2 * s3 - 3 * s2 + 1) * v[i] + (s3 - 2 * s2 + s) * h * m[i] + (-2 * s3 + 3 * s2) * v[i + 1] + (s3 - s2) * h * m[i + 1]
+  return Math.max(0, r)
 }
 
 /** The analogue controls a scene may drive: the same four as a gamepad or the touch sticks (src/core/Input.ts). */

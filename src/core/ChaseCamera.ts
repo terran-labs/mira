@@ -833,9 +833,11 @@ export class ChaseCamera implements System {
    * render alpha), so a capture rendered slower than real time lands every frame where the
    * path says. Throws a TypeError naming the field when the path is malformed.
    * `at` is the simulation time of the path's start: by default the time now, the same start
-   * `bots.choreo.play` takes when both are called together.
+   * `bots.choreo.play` takes when both are called together. `clock`, for filming (issue 619),
+   * gives the path's own seconds instead: while it returns a finite number the path runs on it,
+   * whatever simulation time does, so a camera can move round a frozen or slowed world.
    */
-  async playPath(spec: CameraPathSpec, options: { at?: number } = {}): Promise<{ duration: number; shots: number }> {
+  async playPath(spec: CameraPathSpec, options: { at?: number; clock?: () => number } = {}): Promise<{ duration: number; shots: number }> {
     // The parser and player load with the first path (CameraPath.ts), not with every page.
     const { CameraPathPlayer, parseCameraPath } = await import('./CameraPath')
     const parsed = parseCameraPath(spec, this.terrain)
@@ -844,7 +846,7 @@ export class ChaseCamera implements System {
     if (this.directed) this.yieldDirector(false)
     this.directed = false
     this.cinematic = null; this.blend = null
-    this.path = new CameraPathPlayer(parsed, at)
+    this.path = new CameraPathPlayer(parsed, at, options.clock ?? null)
     return { duration: parsed.duration, shots: parsed.shots.length }
   }
   /** Stop a scripted path and go back to following the vehicle, easing over `blendSeconds` (0 cuts). */
@@ -865,7 +867,8 @@ export class ChaseCamera implements System {
     // The vehicles are drawn between their last two physics states at `alpha`: the time on
     // screen is one step behind Game.time, plus the blend. Sample the path at that time.
     const blend = Number.isFinite(alpha) ? clamp(alpha, 0, 1) : 1
-    const time = Math.max(0, (this.game.time ?? 0) - (1 - blend) * FIXED_DT - path.start)
+    const own = path.clock?.()
+    const time = Math.max(0, own !== undefined && Number.isFinite(own) ? own : (this.game.time ?? 0) - (1 - blend) * FIXED_DT - path.start)
     if (time > path.path.duration && path.path.end === 'release') { this.stopPath(0); this.pathTime = Number.NaN; return false }
     this.pathTime = time
     const pose = this.pathPose

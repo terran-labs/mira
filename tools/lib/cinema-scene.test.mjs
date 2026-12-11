@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ENCODERS, FILM_PARAMS, TIME_SCALE_RANGE, applyAxes, axesAt, crops, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
+import { CLOCK_RANGE, ENCODERS, FILM_PARAMS, TIME_SCALE_RANGE, clockRateAt, applyAxes, axesAt, crops, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
 
 // Bugs caught: sub-frames that do not add up to one frame, so a shot drifts off its timeline and
 // out of step with sound; a master without its BT.709 limited-range tags, which an editor reads
@@ -159,4 +159,36 @@ test('a scene lead starts the timeline inside the preroll, never before it', () 
   assert.equal(scene.prerollFrames, 120)
   assert.equal(readScene({ name: 'none' }).leadFrames, 0)
   assert.throws(() => readScene({ preroll: 1, lead: 2 }), /lead/)
+})
+
+// Bugs caught (issue 619): a world clock that runs backwards or jumps (a visible lurch in a ramp),
+// a rate past its keys (a ramp that overshoots into reverse or a burst), an old timeScale scene
+// whose speed changed, and a camera clock missing when a scene asks for two clocks.
+test('the world and camera clocks ease between keys, never run backwards, and keep old scenes as they were', () => {
+  const scene = readScene({ clocks: { world: [[0, 1], [2, 0.02], [3.5, 0], [4.5, 0], [6, 1.5]], camera: [[0, 1], [6, 0.5]] } })
+  for (const clock of [scene.clocks.world, scene.clocks.camera]) {
+    let before = clockRateAt(clock, 0), elapsed = 0
+    for (let t = 0; t <= 8; t += 1 / 240) {
+      const r = clockRateAt(clock, t)
+      assert.ok(r >= 0 && r <= CLOCK_RANGE[1], `rate ${r} at ${t.toFixed(3)}`)
+      assert.ok(Math.abs(r - before) < 0.02, `no jump at ${t.toFixed(3)}`)
+      elapsed += r / 240
+      before = r
+    }
+    assert.ok(elapsed > 0)
+  }
+  // Keys are met exactly, a frozen stretch is frozen, and the ends hold.
+  assert.equal(clockRateAt(scene.clocks.world, 2), 0.02)
+  assert.equal(clockRateAt(scene.clocks.world, 4), 0)
+  assert.equal(clockRateAt(scene.clocks.world, 9), 1.5)
+  // Between keys a ramp stays between them (no overshoot below a key or above the next).
+  for (let t = 0; t <= 2; t += 0.01) { const r = clockRateAt(scene.clocks.world, t); assert.ok(r <= 1 + 1e-9 && r >= 0.02 - 1e-9) }
+  // The older timeScale keys: linear, the same rates as before, and the camera on world time.
+  const old = readScene({ timeScale: [{ at: 0, scale: 1 }, { at: 2, scale: 0.25 }, { at: 4, scale: 1 }] })
+  for (let t = 0; t <= 5; t += 0.1) assert.ok(Math.abs(clockRateAt(old.clocks.world, t) - timeScaleAt(old.timeScale, t)) < 1e-12)
+  assert.equal(old.clocks.camera, null)
+  assert.deepEqual(readScene({ clocks: { world: 0.1 } }).clocks.camera.v, [1])
+  assert.throws(() => readScene({ clocks: { world: [[0, -1]] } }), /clocks.world/)
+  assert.throws(() => readScene({ clocks: { world: [[0, 9]] } }), /clocks.world/)
+  assert.throws(() => readScene({ clocks: { world: 0.5 }, timeScale: [{ at: 0, scale: 1 }, { at: 1, scale: 0.5 }] }), /not both/)
 })
