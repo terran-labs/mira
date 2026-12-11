@@ -1,4 +1,5 @@
 {
+  "channel": "beta",
   "name": "w50-18-cold-open-flight",
   "about": "Cold open: the player's jet glides at dawn, eases its throttle up, rolls inverted on the song's word 'roll' and pulls through a split-S into a dive at a space base on 'dive'. Flown with eased analogue controls (scene axes), real physics.",
   "world": {
@@ -9,7 +10,7 @@
       "bots.count": 0
     }
   },
-  "timeOfDay": 9.97,
+  "timeOfDay": 21.7,
   "resolution": "3840x2160",
   "fps": 30,
   "duration": 21.58,
@@ -62,16 +63,17 @@
       "y": -0.3
     },
     {
-      "at": 18.18,
-      "y": -1.0
+      "at": 17.98,
+      "y": -1.0,
+      "ease": "out"
     },
     {
-      "at": 19.58,
-      "y": -1.0
+      "at": 18.73,
+      "y": 0.0
     },
     {
-      "at": 21.18,
-      "y": -0.3
+      "at": 21.58,
+      "y": 0.0
     }
   ],
   "bots": {
@@ -205,6 +207,5 @@
         "fov": 42
       }
     ]
-  },
-  "channel": "beta"
+  }
 }
