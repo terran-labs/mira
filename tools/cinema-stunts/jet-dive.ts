@@ -19,7 +19,7 @@ import { makeStage, type AxisKey, type RunSpec, type Sample } from './sim'
 const D2R = Math.PI / 180
 const smooth = (u: number) => { const c = Math.min(1, Math.max(0, u)); return c * c * (3 - 2 * c) }
 
-export interface Cues { throttleAt: number; throttleRamp: number; rollAt: number; rollTime: number; pullTime: number; rollBackTime: number; diveAt: number; cut: number }
+export interface Cues { pullAt?: number; throttleAt: number; throttleRamp: number; rollAt: number; rollTime: number; pullTime: number; rollBackTime: number; diveAt: number; cut: number }
 export interface JetPlan { rudder?: number; finalYawGain?: number; finalBank?: number; aimEarly?: boolean; wind?: { epochMs: number }; heading: number; alongZ: boolean; lead: number; fps: number; glideThrottle: number; diveDeg: number; diveThrottle?: number; target: [number, number, number]; x0: number; cues: Cues }
 
 /** Fly the shot closed-loop from `place`; returns samples and the per-frame commands. */
@@ -50,7 +50,7 @@ function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, p: JetPlan,
       // eased to `diveDeg` nose-down, then aimed at the target.
       const toT = new THREE.Vector3(p.target[0] - pos.x, p.target[1] - pos.y, p.target[2] - pos.z).normalize()
       let pitchT = Math.atan2(F.y, Math.hypot(F.x, F.z)) * 0 // level by default
-      const pullStart = c.rollAt + c.rollTime
+      const pullStart = c.pullAt ?? c.rollAt + c.rollTime
       if (f >= pullStart) pitchT = -p.diveDeg * D2R * smooth((f - pullStart) / c.pullTime)
       // The course: along the heading, with a small correction back to x0 (courses run along z).
       // The course: the line along the heading through the target (or x = x0 for courses along z),
@@ -148,7 +148,8 @@ async function main() {
     finalYawGain: opt.yawGain !== undefined ? Number(opt.yawGain) : undefined, finalBank: opt.finalBank !== undefined ? Number(opt.finalBank) : undefined, aimEarly: Boolean(opt.aimEarly),
     wind: opt.wind ? { epochMs: Number(opt.epoch ?? Date.UTC(2026, 11, 9)) } : undefined,
     heading: Number(opt.heading ?? 0), alongZ: !opt.line, lead: Number(opt.lead ?? 2), fps: Number(opt.fps ?? 30), glideThrottle: Number(opt.glide ?? 0.3), diveThrottle: opt.diveThrottle !== undefined ? Number(opt.diveThrottle) : undefined, diveDeg: Number(opt.diveDeg ?? 40), target, x0: Number(opt.x ?? 640),
-    cues: { throttleAt: 10.76, throttleRamp: 1.5, rollAt: 19.29, rollTime: Number(opt.rollTime ?? 1.75), pullTime: Number(opt.pullTime ?? 1.6), rollBackTime: Number(opt.rollBackTime ?? 1.6), diveAt: 24.65, cut: 28.19 },
+    cues: { throttleAt: Number(opt.throttleAt ?? 10.76), throttleRamp: Number(opt.throttleRamp ?? 1.5), rollAt: Number(opt.rollAt ?? 19.29), rollTime: Number(opt.rollTime ?? 1.75),
+      pullAt: opt.pullAt !== undefined ? Number(opt.pullAt) : undefined, pullTime: Number(opt.pullTime ?? 1.6), rollBackTime: Number(opt.rollBackTime ?? 1.6), diveAt: Number(opt.diveAt ?? 24.65), cut: Number(opt.cut ?? 28.19) },
   }
   let y0 = Number(opt.y ?? 520)
   const speed0 = Number(opt.speed0 ?? 65)
