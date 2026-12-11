@@ -1,0 +1,201 @@
+{
+  "name": "w50-22b-omega-skydeck",
+  "channel": "beta",
+  "about": "Set 1 vehicles couplet: 'Experimental vehicles, and everyone gets keys / Drive them like you borrowed them, return them when you please'. The public Omega builds on alpine 7 charging uphill away from the spiral skydeck toward a low camera: the player's six-wheel Leviathan (selected the way a player selects it, by the saved choice) leading two Stock Omegas driven by bots. Beta v26.12.1012.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "omega",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 2,
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "playerChoice": {
+    "vehicleKind": "omega",
+    "bodyColor": "#c0392b",
+    "accentColor": "#1b1b1b",
+    "vehicleConfigs": {
+      "omega": 3
+    }
+  },
+  "timeOfDay": 7.5,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 10.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.0,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 4.0,
+      "code": "KeyW",
+      "down": false
+    },
+    {
+      "at": 5.6,
+      "code": "ShiftLeft",
+      "down": true
+    },
+    {
+      "at": 8.0,
+      "code": "ShiftLeft",
+      "down": false
+    }
+  ],
+  "bots": {
+    "bots": 2,
+    "player": true,
+    "kinds": [
+      "omega",
+      "omega"
+    ],
+    "end": 10,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            538,
+            -235
+          ],
+          "face": [
+            440,
+            -235
+          ],
+          "speed": 12
+        }
+      },
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1
+        ],
+        "place": [
+          {
+            "at": [
+              546,
+              -228
+            ],
+            "face": [
+              440,
+              -228
+            ],
+            "speed": 12
+          },
+          {
+            "at": [
+              548,
+              -243
+            ],
+            "face": [
+              440,
+              -243
+            ],
+            "speed": 12
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 16,
+        "points": [
+          [
+            500,
+            -228
+          ],
+          [
+            470,
+            -227
+          ],
+          [
+            455,
+            -226
+          ]
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 15,
+        "points": [
+          [
+            500,
+            -243
+          ],
+          [
+            472,
+            -244
+          ],
+          [
+            458,
+            -245
+          ]
+        ]
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 492,
+          "z": -252,
+          "up": 1.0
+        },
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 5,
+        "position": {
+          "x": 482,
+          "z": -252,
+          "up": 1.0
+        },
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 40
+      },
+      {
+        "t": 10,
+        "position": {
+          "x": 478,
+          "z": -252,
+          "up": 1.1
+        },
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  }
+}
