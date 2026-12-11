@@ -65,3 +65,21 @@ describe('capture lens', () => {
     view.restore()
   })
 })
+
+describe('capture matte creature boxes', () => {
+  // Bug caught: two animals in one batch given one box (a caption between them), or one animal
+  // split into several (its tentacles boxed apart from its bell).
+  it('boxes each separate creature, merging the near pieces of one', async () => {
+    const { creatureBlobs } = await import('../../src/core/captureMatte')
+    const w = 40, h = 20, px = new Uint8Array(w * h)
+    const fill = (x0: number, y0: number, x1: number, y1: number) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) px[y * w + x] = 128 }
+    fill(2, 2, 6, 6)      // one jelly's bell
+    fill(4, 9, 4, 12)     // its tentacle, 2 px below: the same animal
+    fill(25, 3, 33, 8)    // a second animal, far off
+    px[18 * w + 38] = 128 // a lone pixel far from both: noise
+    px[10 * w + 30] = 255 // a vehicle pixel: not a creature
+    const blobs = creatureBlobs(px, w, [0, 0, w, h], 128)
+    expect(blobs.map((b) => b.box)).toEqual([[2, 2, 5, 11], [25, 3, 9, 6]])
+    expect(blobs[0].pixels).toBe(25 + 4)
+  })
+})

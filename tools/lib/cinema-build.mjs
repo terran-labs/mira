@@ -34,7 +34,8 @@ export function shippedVersion(ledgers, isAncestor) {
 }
 
 /** What the game is built from: a change anywhere else (scenes, notes, tools) does not change the film. */
-const GAME_SOURCE = ['src', 'shared', 'server', 'index.html', 'vite.config.ts', 'public', 'package.json', 'package-lock.json']
+export const GAME_SOURCE = [ // exported for issue 619 (cinema-parts.mjs)
+  'src', 'shared', 'server', 'index.html', 'vite.config.ts', 'public', 'package.json', 'package-lock.json']
 
 const git = (dir, args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 

@@ -348,13 +348,27 @@ draft drops them, so give a draft `--subframes 16` or more. Full syntax in
 
 `focus` is metres along the view, `{ "subject": n }` (a bot) or `"player"`, or `[x, y, z]`. Keys
 are timeline seconds; focus eases in dioptres and the f-number in stops. The blur is a real
-lens's: the focal length comes from the shot's field of view on the sensor, so a wide shot
-needs a close focus or a low f-number to show much. Each take prints how wide a point at
-infinity blurs and how many sub-frames would melt its copies into one blur. At f/1.4 focused at
-1.6 m (a 23.5 px blur at 1080p) 16 sub-frames left fine repeated lines in a blurred cliff and 64
-looked clean. A 4K master doubles the blur in pixels, so 64, the most a scene can ask for,
-leaves the copies as far apart as 16 does at 1080p: at 4K use a smaller aperture (f/2.8 halves
-the blur) or keep the background nearer the focus.
+lens's: the focal length comes from the shot's field of view on the sensor, so a wide shot shows
+little of it. Each take prints how wide a point at infinity blurs and how many sub-frames melt its
+copies into one blur (copies 3 px apart or closer; measured on 11 December 2026, where 16
+sub-frames left fine repeated lines in a 23.5 px blur and 64 looked clean). A scene may ask for up
+to 256 sub-frames (`MAX_SUBFRAMES`); draw time grows with the count.
+
+Which apertures are sensible: background blur at infinity, and the sub-frames it needs (at least
+16 for the jitter and motion blur), on Super 35 with a 16:9 frame:
+
+| Shot | Focus | 1080p f/1.4 | 1080p f/2.8 | 4K f/1.4 | 4K f/2.8 | 4K f/5.6 |
+|---|---|---|---|---|---|---|
+| 30 degrees vertical (26 mm) | 2 m | 19 px, 31 | 9 px, 16 | 38 px, 124 | 19 px, 31 | 9 px, 16 |
+| 30 degrees | 5 m | 8 px, 16 | 4 px, 16 | 15 px, 20 | 8 px, 16 | 4 px, 16 |
+| 30 degrees | 15 m | 3 px, 16 | 1 px, 16 | 5 px, 16 | 3 px, 16 | 1 px, 16 |
+| 50 degrees vertical (15 mm) | 2 m | 6 px, 16 | 3 px, 16 | 12 px, 16 | 6 px, 16 | 3 px, 16 |
+
+So at 1080p any f-number is clean at 16 to 32 sub-frames unless the focus is under 2 m. At 4K,
+f/2.8 and slower stay within 32; f/1.4 focused close needs 64 to 128, and a focus under about 1.4 m at
+f/1.4 runs past the cap: stop down. A wide lens focused past 5 m shows almost no blur at any
+f-number, as a real one would; for a soft background use a longer lens (smaller `fov`) and a
+nearer focus.
 
 `"matte": true` (or `--matte`) writes `<name>-matte.<ext>` beside the take, vehicles white and
 creatures mid grey on black, drawn from the shutter's middle sub-frame without the lens, and
@@ -388,3 +402,25 @@ npx tsx tools/cinema-stunts/solve.ts cap   --world alpine --seed 27 --kind buggy
 On 11 December 2026 the solved Omega slide was replayed in the game. Its path stayed within
 0.54 m of the solver's prediction, and it stopped 0.33 m from the predicted spot
 (`tools/cinema-stunts/compare.ts` against a `--trace 0-N` log).
+
+## Filming many shots, skipping and resuming (issue 619)
+
+`tools/cinema-batch.mjs` films a list of scenes, a film file (`{ "shots": ["a.json", ...] }`,
+paths from the file) or a folder, up to `--jobs` at once (default 1). Each shot is its own
+`tools/heavy.sh` job, so it waits for a free slot like any other lane's work; run the batch tool
+itself directly, not through `heavy.sh`. Other options go to every shot.
+
+```
+node tools/cinema-batch.mjs --jobs 2 --draft --out ~/Movies/MiraWeekly/w50 tools/scenes/cinema/w50
+```
+
+A shot whose scene (as filmed, options applied), encoder, channel, game source and filming tool
+are all unchanged since a clip in `--out` is skipped: the clip record's `contentHash` says so.
+`--force` films it again. Tracing and comparing runs are never skipped. A replay counts its take's
+contents too, so a take recorded again under the same file name is filmed again.
+
+A take is written in parts of `--segment` frames (default 60) in `.parts-<name>-<hash>` beside
+the film. Stop it, or lose the machine, and the finished parts stay: the next run of the same shot
+steps the capture through those frames without reading them back and records from the first
+missing one, then joins the parts by stream copy. A run of the same shot that changed anything
+starts afresh and clears the old parts.

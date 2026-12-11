@@ -29,7 +29,7 @@
  *              // vehicles are already moving on frame 0; times stay timeline times
  *     "epoch": "2026-12-09T00:00:00Z",     // the capture's Date.now at its first frame
  *     "random": "ridge-run",               // Math.random seed during the capture
- *     "motionBlur": { "subframes": 16, "shutter": 180 },   // or false for one draw a frame
+ *     "motionBlur": { "subframes": 16, "shutter": 180 },   // or false for one draw a frame; 2 to MAX_SUBFRAMES
  *     "timeScale": 0.25,                   // slow motion: simulated seconds per recorded second,
  *              // or keys [{ "at": 0, "scale": 1 }, { "at": 2, "scale": 0.25 }, { "at": 4, "scale": 1 }]
  *              // with `at` in recorded seconds, eased linearly between keys (timeScaleAt)
@@ -81,6 +81,10 @@ export const FILM_PARAMS = { 'cover.detail': 60, 'vehicle.detailNear': 250, 'veh
 /** A draft's long side: 1920 x 1080 or 1080 x 1920, whatever the scene's own size. */
 export const DRAFT_LONG_SIDE = 1920
 
+// --- issue 619: sub-frames a frame may average. 256 lets a wide aperture at 4K melt its blur
+// (f/1.4 focused at 2 m on a 30 degree Super 35 shot at 4K needs about 124; tools/lib/cinema-lens.mjs).
+export const MAX_SUBFRAMES = 256
+// --- end issue 619 ---
 export const FRAME_RATES = [60, 30, 24]
 /** 9 December 2026, 00:00 UTC: the epoch when a scene names none (Game.ts CAPTURE_EPOCH_MS). */
 export const DEFAULT_EPOCH_MS = Date.UTC(2026, 11, 9)
@@ -135,7 +139,7 @@ export function readScene(raw) {
     const mb = raw.motionBlur === true ? {} : raw.motionBlur
     need(isObject(mb), 'motionBlur: false, true or { subframes, shutter }')
     const subframes = Number(mb?.subframes ?? 16), shutter = Number(mb?.shutter ?? 180)
-    need(Number.isInteger(subframes) && subframes >= 2 && subframes <= 64, 'motionBlur.subframes: 2 to 64')
+    need(Number.isInteger(subframes) && subframes >= 2 && subframes <= MAX_SUBFRAMES, `motionBlur.subframes: 2 to ${MAX_SUBFRAMES}`) // issue 619: cap
     need(shutter > 0 && shutter <= 360, 'motionBlur.shutter: degrees, more than 0 and at most 360')
     blur = { subframes, shutter }
   }
