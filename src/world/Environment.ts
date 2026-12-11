@@ -37,13 +37,13 @@ import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAu
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, upperDaylightLift, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
-import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
+import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
@@ -961,6 +961,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.radius = atmo.shape.radius
       atmoLive.height = atmo.shape.height
       atmoLive.altitude = altitude
+      // The upper air's daylight hold (issue 556): the same lift for the shader's sky as for this copy.
+      const daylight = atmo.daylight ??= { strength: 0, from: 0.4, to: 0.8 }
+      daylight.strength = skyUpperDaylight.value; daylight.from = skyUpperDaylightFrom.value; daylight.to = skyUpperDaylightTo.value
+      atmoLive.daylightLift = upperDaylightLift(altitude, atmo.shape.height, daylight.strength, daylight.from, daylight.to)
       // The air is measured from height 0 as always; only the solid ground it ends on drops with the camera.
       // A dry world's ground is its lowest land from every height, a sea world's the lower of 0 and the sea
       // (skyFloorHeight). The land is drawn half the tile round the camera: past that the sky's sphere shows.
@@ -1660,6 +1664,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sky.orbitMap.dispose()
       atmoLive.on = 0
       atmoLive.local = 0
+      atmoLive.daylightLift = 0
       aerialLive.on = 0
       terminatorLive.on = 0
       delete scene.userData.headlightLevel

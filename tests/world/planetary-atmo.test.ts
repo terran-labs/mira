@@ -5,7 +5,7 @@ import { curveOffset, curveParam, curveRadius, updateCurve } from '../../src/wor
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
   ATMO_COLUMN_MAX, ATMO_LUT_SIZE, atmoLive, atmoMarch, atmoSunlight, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
-  orbitFar, planetarySkyRadiance, sampleAtmoLut, updateAtmoState, FLAT_WORLD_RADIUS,
+  orbitFar, planetarySkyRadiance, sampleAtmoLut, updateAtmoState, upperDaylightGain, upperDaylightLift, FLAT_WORLD_RADIUS,
 } from '../../src/world/sky/planetaryAtmo'
 import { horizonColors, luminance, skyRadiance, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
@@ -125,6 +125,49 @@ describe('the sky from the ground up', () => {
         for (const v of c) { expect(Number.isFinite(v), `${planet.id} ${altitude} ${sunY} ${y}`).toBe(true); expect(v).toBeGreaterThanOrEqual(0) }
       }
     }
+  })
+})
+
+describe('the upper air\'s daylight hold (issue 556)', () => {
+  // A morning sun 12 degrees up, the sight line level and 40 degrees round from it: the weekly video's sunrise climb.
+  const sun: Vec3 = [Math.cos(0.21), Math.sin(0.21), 0]
+  const level: Vec3 = [Math.cos(0.7), 0, Math.sin(0.7)]
+  const held = (strength: number) => {
+    const p = atmoFor('alpine')
+    p.atmo.daylight = { strength, from: 0.4, to: 0.8 }
+    return p
+  }
+
+  it('changes nothing off, near the ground, or above the air', () => {
+    const on = held(1), off = held(0), H = on.atmo.shape.height
+    for (const altitude of [2, 0.39 * H, H, 1.5 * H]) {
+      for (const dir of [level, [0, 1, 0] as Vec3, [0.6, -0.8, 0] as Vec3]) expect(lum(on, dir, altitude, sun)).toBeCloseTo(lum(off, dir, altitude, sun), 10)
+    }
+    expect(upperDaylightLift(0.6 * H, H, 0, 0.4, 0.8)).toBe(0)
+    expect(upperDaylightGain(1.2, 3)).toBe(1)
+  })
+
+  it('keeps the day sky from darkening through the hold, and lets it go to space without a step', () => {
+    const p = held(1), H = p.atmo.shape.height
+    const atFrom = lum(p, level, 0.4 * H, sun)
+    for (const share of [0.5, 0.6, 0.7]) expect(lum(p, level, share * H, sun)).toBeGreaterThan(atFrom * 0.9)
+    // From the ground to past the top, 2 m at a time: the sky never jumps between neighbours and ends black.
+    let last = lum(p, level, 2, sun)
+    for (let altitude = 4; altitude <= 1.2 * H; altitude += 2) {
+      const now = lum(p, level, altitude, sun)
+      expect(Number.isFinite(now)).toBe(true)
+      expect(Math.abs(now - last)).toBeLessThan(0.02 + 0.06 * Math.max(now, last))
+      last = now
+    }
+    expect(lum(p, level, 0.99 * H, sun)).toBeLessThan(atFrom * 0.01)
+  })
+
+  it('leaves the limb the brightest air in view', () => {
+    const p = held(1), off = held(0), H = p.atmo.shape.height
+    const altitude = 0.6 * H, limb = Math.acos(p.atmo.shape.radius / (p.atmo.shape.radius + altitude))
+    const toLimb: Vec3 = [Math.cos(limb - 0.02), -Math.sin(limb - 0.02), 0]
+    expect(lum(p, toLimb, altitude, sun)).toBeCloseTo(lum(off, toLimb, altitude, sun), 6)
+    expect(lum(p, toLimb, altitude, sun)).toBeGreaterThan(lum(p, level, altitude, sun))
   })
 })
 
