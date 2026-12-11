@@ -46,7 +46,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { WebSocketServer } from 'ws'
 import { parseArgs } from './lib/showcase-scenes.mjs'
-import { ACCUMULATION_PARAMS, ENCODERS, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
+import { ACCUMULATION_PARAMS, ENCODERS, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 
 const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
 // The same Chrome as tools/showcase.mjs: WebGPU on Metal, never throttled in the background.
@@ -252,7 +252,7 @@ async function beginShot({ scene, steps }) {
     while (busy() && wall() - start < 10000) await new Promise((ok) => setTimeout(ok, 20))
     waitedMs += wall() - start
   }
-  window.__cinema = { inputs: scene.input.slice(), shotMs: 0 }
+  window.__cinema = { inputs: scene.input.slice(), axes: scene.axes, shotMs: 0 }
   return { drawn, fresh, waitedMs: Math.round(waitedMs), hooks, canvas: [s.game.canvas.width, s.game.canvas.height] }
 }
 
@@ -305,6 +305,8 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps })
           const e = cin.inputs.shift()
           window.dispatchEvent(new KeyboardEvent(e.down ? 'keydown' : 'keyup', { code: e.code, bubbles: true }))
         }
+        // Analogue controls (scene axes): into the player's Input.external, the path the touch sticks use.
+        if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, window.__cinemaAxesAt(cin.axes, cin.shotMs / 1000))
         if (!c.step(dtMs, { grab: true, jitter: st.jitter, frameStart: k === 0 })) throw new Error(`frame ${index}: the world was not drawn`)
         // --trace N: every sub-frame of frame N. --trace N-M: the first sub-frame of each frame N to M.
         if (index >= trace[0] && index <= trace[1] && (trace[0] === trace[1] || k === 0)) {
@@ -330,7 +332,11 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps })
       if ((index + 1) % every === 0 || index + 1 === frames) console.log('cinema:progress ' + JSON.stringify({ done: index + 1, ...phases }))
     }
     await sending
-  } finally { socket.close() }
+  } finally {
+    // The shot is over: every axis goes back to the player.
+    if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, {})
+    socket.close()
+  }
   return { width: s.game.canvas.width, height: s.game.canvas.height, phases }
 }
 /* eslint-enable no-undef */
@@ -427,6 +433,8 @@ try {
   const watch = setInterval(() => { if (errors.gpu.length) page.evaluate((m) => { window.__cinema.abort = m }, `WebGPU error while recording: ${errors.gpu[0]}`).catch(() => {}) }, 1000)
   let shotResult
   // Generous: a minute for each sub-frame of each frame, and ten more, on the most loaded machine.
+  // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
+  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}`), 30000, 'Installing the analogue controls')
   try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), timeScale: scene.timeScale, fps: scene.fps }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
   finally { clearInterval(watch) }
   if (errors.gpu.length) throw new Error(`${errors.gpu.length} WebGPU errors while recording, first: ${errors.gpu[0]}`)

@@ -27,6 +27,9 @@
  *              // with `at` in recorded seconds, eased linearly between keys (timeScaleAt)
  *     "start": { "x": 0, "z": 0, "heading": 0, "clearance": 1.2 },   // optional player placement
  *     "input": [{ "at": 0, "code": "KeyW", "down": true }],   // optional keys, in shot seconds
+ *     "axes": [{ "at": 0, "z": 0.5 }, { "at": 3, "z": 1, "x": 0.4 }],   // optional analogue controls
+ *              // for the player, in shot seconds: x roll or steer, y pitch or drive, z throttle,
+ *              // w yaw, each -1 to 1, eased between keys (axesAt) and released when the shot ends
  *     "params": { "bots.count": 0 },       // optional registry values, set before the capture
  *     "query": { "weather": "0.4" },       // optional extra address parameters
  *     "camera": { ... },                   // opaque: window.mira.camera.playPath(camera), if present
@@ -91,6 +94,7 @@ export function readScene(raw) {
   const timeScale = readTimeScale(raw.timeScale, need)
   const input = raw.input ?? []
   need(Array.isArray(input) && input.every((e) => isObject(e) && Number(e.at) >= 0 && typeof e.code === 'string' && typeof e.down === 'boolean'), 'input: [{ at, code, down }]')
+  const axes = readAxes(raw.axes, need)
   need(raw.start === undefined || (isObject(raw.start) && Number.isFinite(raw.start.x) && Number.isFinite(raw.start.z)), 'start: { x, z, heading?, clearance? }')
   need(raw.params === undefined || isObject(raw.params), 'params: an object of registry ids and values')
   need(raw.query === undefined || isObject(raw.query), 'query: an object of address parameters')
@@ -106,7 +110,7 @@ export function readScene(raw) {
     name, width, height, fps, duration, preroll, quality, timeOfDay, dayLength, weather, epochMs, blur,
     world: typeof world === 'string' ? world : null,
     planet: raw.planet ?? worldObject.planet ?? null, seed: raw.seed ?? worldObject.seed ?? null, vehicle: raw.vehicle ?? worldObject.vehicle ?? null,
-    random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at),
+    random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at), axes,
     params: { ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
     camera: raw.camera ?? null, bots: raw.bots ?? null,
     frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), timeScale,
@@ -125,6 +129,62 @@ function readTimeScale(raw, need) {
   need(keys.length > 0 && keys.every((k) => Number.isFinite(k.at) && k.at >= 0 && ok(k.scale)),
     `timeScale: a number, or keys [{ at, scale }] with at in recorded seconds and scale ${TIME_SCALE_RANGE[0]} to ${TIME_SCALE_RANGE[1]}`)
   return keys.sort((a, b) => a.at - b.at)
+}
+
+/** The analogue controls a scene may drive: the same four as a gamepad or the touch sticks (src/core/Input.ts). */
+export const AXES = ['x', 'y', 'z', 'w']
+/** How a key eases into the next: in, out, inOut (smoothstep, the default: a pilot's hands) or linear. */
+export const AXIS_EASES = ['linear', 'in', 'out', 'inOut']
+
+/**
+ * `axes` as keys [{ at, x?, y?, z?, w?, ease? }] in shot seconds (the clock `input` keys use),
+ * sorted; [] when absent. Each key names the axes it sets; an axis runs between the keys that
+ * name it, shaped by the earlier key's `ease`.
+ */
+function readAxes(raw, need) {
+  if (raw === undefined) return []
+  const ok = Array.isArray(raw) && raw.every((k) => isObject(k) && Number.isFinite(k.at) && k.at >= 0 &&
+    AXES.some((a) => k[a] !== undefined) && AXES.every((a) => k[a] === undefined || (Number.isFinite(k[a]) && k[a] >= -1 && k[a] <= 1)) &&
+    (k.ease === undefined || AXIS_EASES.includes(k.ease)))
+  need(ok, `axes: keys [{ at, x?, y?, z?, w?, ease? }], at in shot seconds, each axis -1 to 1, ease one of ${AXIS_EASES.join(', ')}`)
+  if (!ok) return []
+  return raw.map((k) => { const o = { at: k.at, ease: k.ease ?? 'inOut' }; for (const a of AXES) if (k[a] !== undefined) o[a] = k[a]; return o }).sort((a, b) => a.at - b.at)
+}
+
+/**
+ * The analogue controls at shot time `t` (seconds), for Input.external: each axis eased between
+ * the keys that name it, held after its last, absent before its first. Self-contained (no outside
+ * names): tools/cinema.mjs installs this same function in the page by its source.
+ */
+export function axesAt(keys, t) {
+  const out = {}
+  for (const axis of ['x', 'y', 'z', 'w']) {
+    let a = null, b = null
+    for (const k of keys) {
+      if (k[axis] === undefined) continue
+      if (k.at <= t) a = k
+      else { b = k; break }
+    }
+    if (!a) continue
+    if (!b || b.at <= a.at) { out[axis] = a[axis]; continue }
+    const u = Math.min(1, Math.max(0, (t - a.at) / (b.at - a.at)))
+    const e = a.ease === 'linear' ? u : a.ease === 'in' ? u * u : a.ease === 'out' ? u * (2 - u) : u * u * (3 - 2 * u)
+    out[axis] = a[axis] + (b[axis] - a[axis]) * e
+  }
+  return out
+}
+
+/**
+ * Write `values` (from axesAt) into an Input's `external` controls: the axes named are set, the
+ * others let go, and nothing else (fire, brakes) is touched. `applyAxes(external, {})` hands every
+ * axis back to the player; the capture does that when the shot ends. Self-contained, like axesAt.
+ */
+export function applyAxes(external, values) {
+  for (const axis of ['x', 'y', 'z', 'w']) {
+    const v = values[axis]
+    if (Number.isFinite(v)) external[axis] = Math.max(-1, Math.min(1, v))
+    else delete external[axis]
+  }
 }
 
 /** Simulated seconds per recorded second at recorded time `t`: linear between keys, held past the ends. */

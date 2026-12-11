@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ENCODERS, TIME_SCALE_RANGE, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
+import { ENCODERS, TIME_SCALE_RANGE, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
 
 // Bugs caught: sub-frames that do not add up to one frame, so a shot drifts off its timeline and
 // out of step with sound; a master without its BT.709 limited-range tags, which an editor reads
@@ -78,4 +78,32 @@ test('slow motion ramps between its keys and never stops time', () => {
   assert.deepEqual(readScene({}).timeScale, [{ at: 0, scale: 1 }])
   assert.throws(() => readScene({ timeScale: 0 }), /timeScale/)
   assert.throws(() => readScene({ timeScale: [{ at: -1, scale: 1 }] }), /timeScale/)
+})
+
+// Bugs caught: an eased control that jumps (the jet's roll snapping in, as keys do), a value out of
+// range or not finite reaching the flight model, and a shot that ends with the player's stick still held.
+test('analogue controls ease between keys, stay finite and are handed back when the shot ends', () => {
+  const axes = readScene({ axes: [{ at: 6, x: 0.6, z: 1, ease: 'in' }, { at: 0, z: 0.5 }, { at: 9, x: 0, y: -1, ease: 'linear' }, { at: 12, y: 0 }] }).axes
+  assert.deepEqual(axes.map((k) => k.at), [0, 6, 9, 12])
+  assert.deepEqual(axesAt(axes, -1), {})
+  const external = { fire: true }
+  let before = axesAt(axes, 0)
+  for (let t = 0; t <= 14; t += 1 / 240) {
+    const v = axesAt(axes, t)
+    for (const [k, n] of Object.entries(v)) {
+      assert.ok(Number.isFinite(n) && n >= -1 && n <= 1, `${k} at ${t.toFixed(3)} s`)
+      if (k in before) assert.ok(Math.abs(n - before[k]) < 0.02, `${k} does not jump at ${t.toFixed(3)} s`)
+    }
+    applyAxes(external, v)
+    before = v
+  }
+  assert.equal(axesAt(axes, 3).z, 0.75)
+  assert.equal(axesAt(axes, 20).z, 1)
+  assert.ok(!('x' in axesAt(axes, 3)), 'an axis is not driven before its first key')
+  applyAxes(external, {})
+  assert.deepEqual(external, { fire: true })
+  assert.deepEqual(readScene({}).axes, [])
+  assert.throws(() => readScene({ axes: [{ at: 0, x: 2 }] }), /axes/)
+  assert.throws(() => readScene({ axes: [{ at: 0 }] }), /axes/)
+  assert.throws(() => readScene({ axes: [{ at: 0, x: 0.5, ease: 'bounce' }] }), /axes/)
 })
