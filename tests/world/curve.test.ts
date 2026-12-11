@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { Matrix4, Vector3 } from 'three/webgpu'
+import { BufferGeometry, type InstancedBufferAttribute, Matrix4, Vector3 } from 'three/webgpu'
 import { placeCurvedCamera } from '../../src/core/ChaseCamera'
-import { curveOffsetAt, rigidCurveMatrix } from '../../src/world/curve'
+import { addCurvePivots, writeCurvePivot, curveOffsetAt, rigidCurveMatrix } from '../../src/world/curve'
 import { rigidCurve } from '../../shared/previewParams'
 import { curveDrop, curveFactor, curveOffset, curveParam, curveRadius, planetRadius, updateCurve } from '../../src/world/curve'
 
@@ -56,6 +56,25 @@ describe('rigid bodies on the round planet', () => {
       const wheel = new Vector3(x, 0, z), ground = new Vector3()
       curveOffsetAt(bend, x, 0, z, ground)
       expect(wheel.clone().applyMatrix4(matrix).distanceTo(ground.add(wheel))).toBeLessThan(0.01)
+    }
+  })
+  it('keeps all pending vehicle centers when a hidden lamp batch draws again', () => {
+    const geometry = new BufferGeometry()
+    addCurvePivots(geometry, 12)
+    const pivots = geometry.getAttribute('curvePivot') as InstancedBufferAttribute
+    const gpu = new Float32Array(36)
+    const owner = new Matrix4()
+    for (const slot of [7, 2, 10, 2]) {
+      writeCurvePivot(geometry, slot, owner.makeTranslation(slot + 0.1, 4, -2))
+    }
+    // Both backends upload the full array when no range is specified.
+    if (!pivots.updateRanges.length) gpu.set(pivots.array)
+    for (const { start, count } of pivots.updateRanges) {
+      gpu.set(pivots.array.subarray(start, start + count), start)
+    }
+    expect(gpu).toEqual(pivots.array)
+    for (const slot of [2, 7, 10]) {
+      expect(Array.from(gpu.subarray(slot * 3, slot * 3 + 3))).toEqual([Math.fround(slot + 0.1), 4, -2])
     }
   })
   it('enables rigid drawing by default', () => {
