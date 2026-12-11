@@ -22,8 +22,13 @@ const AUDIO_OUT = ['-c:a', 'pcm_s24le', '-ar', '48000', '-ac', '2']
  * shares of the frame, fixed: { scale: 1.15, y: 0 } keeps the top edge and moves the subject down, to keep
  * it clear of a centred card.
  */
-function reframe(src, W, H, crop, L, zoom) {
+function reframe(src, W, H, crop, L, zoom, wideRect = null) {
   const srcPortrait = src.height > src.width, outPortrait = H > W
+  // A 4:3 master in a 16:9 cut: the 16:9 rectangle its manifest records (else the centre, below).
+  if (!outPortrait && !srcPortrait && wideRect && !(zoom?.scale > 1) && Math.abs(src.width / src.height - W / H) > 0.01) {
+    const r = wideRect
+    return `crop=${Math.round(src.width * r.w / 2) * 2}:${Math.round(src.height * r.h / 2) * 2}:${Math.round(src.width * r.x)}:${Math.round(src.height * r.y)},scale=${W}:${H}:flags=lanczos`
+  }
   if (srcPortrait === outPortrait || (!outPortrait && Math.abs(src.width / src.height - W / H) < 0.01)) {
     const z = zoom?.scale > 1 ? zoom : null
     if (!z) return `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}`
@@ -80,7 +85,7 @@ export async function renderSegment(seg, plan, clip, look, lut, file, { gameAudi
     args.push('-ss', sec(seg.srcStart), '-t', sec(need), '-i', clip.path)
     const interp = seg.shot.interpolate === 'blend' && seg.speed < 1 ? `framerate=fps=${fps}` : `fps=${fps}`
     graph = [
-      `[0:v]setpts=(PTS-STARTPTS)/${seg.speed},${interp},${reframe(clip, W, H, seg.shot.crop, L, seg.shot.zoom)},setsar=1,format=gbrp16le${trimFilter(seg.shot.trim)}[r]`,
+      `[0:v]setpts=(PTS-STARTPTS)/${seg.speed},${interp},${reframe(clip, W, H, seg.shot.crop, L, seg.shot.zoom, W / H > 1.5 ? seg.shot.wideRect : null)},setsar=1,format=gbrp16le${trimFilter(seg.shot.trim)}[r]`,
       gradeGraph('r', 'gr', look, lut, W, H),
       `[gr]tpad=stop_mode=clone:stop_duration=1${seg.start === 0 && plan.fadeIn > 0 ? `,fade=t=in:d=${sec(plan.fadeIn)}` : ''},scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le[v]`,
     ].join(';')

@@ -25,11 +25,43 @@ export const FORMATS = {
 }
 
 /**
+ * A crop rectangle a clip's manifest records for one shape (e.g. its master.crops), as shares of the
+ * frame { x, y, w, h }: any object under a key matching `keyRe` with x, y and w, h (or width, height),
+ * in pixels (with the frame size beside them or at the top) or already as shares. Null when absent.
+ */
+export function manifestRect(clipPath, keyRe) {
+  const f = clipPath.replace(/\.[^.]+$/, '.json')
+  if (!existsSync(f)) return null
+  let j
+  try { j = JSON.parse(readFileSync(f, 'utf8')) } catch { return null }
+  const fw = j.width ?? j.output?.width ?? j.frame?.width ?? j.master?.width, fh = j.height ?? j.output?.height ?? j.frame?.height ?? j.master?.height
+  const seen = new Set()
+  const walk = (o, hit, W, H) => {
+    if (!o || typeof o !== 'object' || seen.has(o)) return null
+    seen.add(o)
+    W = o.width && !('x' in o) ? o.width : W; H = o.height && !('y' in o) ? o.height : H
+    if (hit && typeof o.x === 'number' && typeof o.y === 'number') {
+      const w = o.w ?? o.width, h = o.h ?? o.height
+      if (typeof w === 'number' && typeof h === 'number') {
+        if (w <= 1 && h <= 1) return { x: o.x, y: o.y, w, h }
+        if (W && H) return { x: o.x / W, y: o.y / H, w: w / W, h: h / H }
+      }
+    }
+    for (const [k, v] of Object.entries(o)) { const r = walk(v, keyRe.test(k), W, H); if (r) return r }
+    return null
+  }
+  const r = walk(j, false, fw, fh)
+  return r && r.w > 0 && r.h > 0 && r.x >= 0 && r.y >= 0 && r.x + r.w <= 1.0001 && r.y + r.h <= 1.0001 ? r : null
+}
+
+/**
  * The 9:16 crop centre a clip's manifest records (the capture tool writes <clip>.json beside it).
  * Accepts any object under a key naming 9:16 ("9x16", "9:16", "vertical") with x and w (and the frame
  * width when they are pixels), or a centre cx. Returns a share of the frame width, or null.
  */
 export function manifestCropCentre(clipPath) {
+  const rect = manifestRect(clipPath, /9\s*[x:]\s*16|vertical/i)
+  if (rect) return rect.x + rect.w / 2
   const f = clipPath.replace(/\.[^.]+$/, '.json')
   if (!existsSync(f)) return null
   let j
@@ -72,6 +104,8 @@ export function normaliseEdit(edit, weekRoot) {
     const shot = { speed: 1, transition: 'cut', ...s }
     // Without a crop in the edit, use the 9:16 crop centre the clip's manifest records, else the middle.
     if (shot.crop == null) shot.crop = (s?.clip && manifestCropCentre(resolveMedia(s.clip, weekRoot))) ?? 0.5
+    // The 16:9 rectangle a 4:3 master records (master.crops); the wide cut crops it instead of the centre.
+    if (s?.clip && shot.wideRect == null) shot.wideRect = manifestRect(resolveMedia(s.clip, weekRoot), /^(16\s*[x:]\s*9|wide)$/i)
     if (!(shot.speed > 0)) errors.push(`${where}: speed must be above 0`)
     if (!TRANSITIONS.includes(shot.transition)) errors.push(`${where}: transition "${shot.transition}" must be one of ${TRANSITIONS.join(', ')}`)
     if (shot.in != null && shot.out != null && !(shot.out > shot.in)) errors.push(`${where}: out must be after in`)

@@ -5,7 +5,7 @@
 // paths); a test that needs resvg, ffmpeg, the venv or media belongs in another file outside that glob.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { normaliseEdit, planCut, planManual, manifestCropCentre, FORMATS } from './lib/plan.mjs'
+import { normaliseEdit, planCut, planManual, manifestCropCentre, manifestRect, FORMATS } from './lib/plan.mjs'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join as pjoin } from 'node:path'
@@ -159,4 +159,16 @@ test('the full vertical and the 4:3 archive are cut shapes with their own delive
   const presets = JSON.parse(readFileSync(new URL('./presets/export.json', import.meta.url), 'utf8'))
   assert.deepEqual(presets.vertical.filter(p => p.kind !== 'poster').map(p => `${p.width}x${p.height}`), ['1080x1920', '2160x3840', '540x960'])
   assert.deepEqual(presets.archive43, [])
+})
+
+test('the recorded 16:9 rectangle of a 4:3 master is read as shares, from pixels or shares', () => {
+  const d = mkdtempSync(pjoin(tmpdir(), 'cinema-edit-'))
+  try {
+    writeFileSync(pjoin(d, 'm.json'), JSON.stringify({ master: { width: 3840, height: 2880, crops: { '16x9': { x: 0, y: 360, w: 3840, h: 2160 }, '9x16': { x: 1110, y: 0, w: 1620, h: 2880 } } } }))
+    assert.deepEqual(manifestRect(pjoin(d, 'm.mov'), /^16x9$/), { x: 0, y: 0.125, w: 1, h: 0.75 })
+    assert.ok(Math.abs(manifestCropCentre(pjoin(d, 'm.mov')) - 0.5) < 1e-9)
+    writeFileSync(pjoin(d, 'n.json'), JSON.stringify({ crops: { wide: { x: 0, y: 0.1, w: 1, h: 0.75 } } }))
+    assert.deepEqual(manifestRect(pjoin(d, 'n.mov'), /^wide$/), { x: 0, y: 0.1, w: 1, h: 0.75 })
+    assert.equal(manifestRect(pjoin(d, 'missing.mov'), /^wide$/), null)
+  } finally { rmSync(d, { recursive: true, force: true }) }
 })
