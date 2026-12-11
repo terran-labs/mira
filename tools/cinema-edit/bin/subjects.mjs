@@ -54,10 +54,16 @@ async function planned(root, file) {
     const p = await probe(shot.clipPath)
     info.set(shot.clipPath, { path: shot.clipPath, width: p.video.width, height: p.video.height, duration: p.duration })
   }
-  const plan = planManual(cut, new Map([...info].map(([k, v]) => [k, v.duration])))
+  // A clip that has gone from disk (a pruned draft) cannot be checked; plan around it and say so.
+  const missing = [...new Set([...edit.shots.values()].map((sh) => sh.clipPath).filter((p) => p && !existsSync(p)))]
+  for (const p of missing) console.log(`missing clip, not checked: ${relative(root, p)}`)
+  const durations = new Map([...info].map(([k, v]) => [k, v.duration]))
+  for (const p of missing) durations.set(p, Infinity)
+  const plan = planManual(cut, durations)
   const out = { width: plan.format.width, height: plan.format.height }
   const segs = plan.segments.filter((s) => s.shot && s.shot.clipPath).map((s) => {
-    const clip = info.get(s.shot.clipPath)
+    const clip = info.get(s.shot.clipPath) ?? null
+    if (!clip) return { ...s, clip: null, boxes: null, geom: s.shot }
     const boxesPath = s.shot.boxesPath ?? boxesPathFor(s.shot.clipPath)
     const crop = cropFor(s.shot, clip, out, s)
     return { ...s, clip, boxes: boxesFor(boxesPath), geom: { ...s.shot, crop } }
