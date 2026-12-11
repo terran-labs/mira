@@ -1,7 +1,7 @@
 {
   "name": "w50-22h-omega-hot-slide",
   "channel": "beta",
-  "about": "Vehicles couplet, Omega hot arrival (owner, cut 12): the Stock Omega comes in hot over the 3.6 m rise at (336, -24) on alpine 7, gets airborne for 0.4 s, lands upright and handbrakes into a broadside slide to a stop near (333, -88); a smooth time ramp to 0.3x through the landing; the camera arcs continuously in and settles as it stops; the Sky Panels start back as it settles. Inputs solved by the #619 stunt solver (20/20 trials) on the scout's corrected rise; 08:24 local, bases off.",
+  "about": "Vehicles couplet, Omega hot arrival (owner, cut 12): the Stock Omega comes in hot over the 3.6 m rise at (336, -24) on alpine 7, gets airborne for 0.4 s, lands upright and handbrakes into a broadside slide to a stop near (333, -88); a smooth time ramp to 0.3x through the landing; the camera is one continuous rig orbit, wide ahead-left on the approach, tightening round to its side through the slide and settling close as it stops; the Sky Panels start back as it settles. Inputs solved by the #619 stunt solver (20/20 trials) on the scout's corrected rise; 08:24 local, bases off.",
   "world": {
     "planet": "alpine",
     "seed": 7,
@@ -26,7 +26,7 @@
   "motionBlur": false,
   "preroll": 3.6,
   "lead": 2.6,
-  "duration": 7.6,
+  "duration": 6.2,
   "start": {
     "x": 336,
     "z": 28,
@@ -76,12 +76,12 @@
       "down": true
     },
     {
-      "at": 8.9,
+      "at": 6.9,
       "code": "Space",
       "down": true
     },
     {
-      "at": 9.0,
+      "at": 7.0,
       "code": "Space",
       "down": false
     }
@@ -119,58 +119,73 @@
     }
   ],
   "camera": {
-    "type": "track",
+    "type": "rig",
     "subject": "player",
-    "safety": {
-      "ground": true,
-      "liquid": true,
-      "clearance": 0.8
+    "orbit": {
+      "frame": "world",
+      "radius": [
+        [
+          0,
+          30
+        ],
+        [
+          4.0,
+          19
+        ],
+        [
+          6.8,
+          11
+        ],
+        [
+          7.6,
+          10
+        ]
+      ],
+      "height": [
+        [
+          0,
+          7
+        ],
+        [
+          4.0,
+          4
+        ],
+        [
+          7.6,
+          2.4
+        ]
+      ],
+      "angle": [
+        [
+          0,
+          30
+        ],
+        [
+          4.0,
+          52
+        ],
+        [
+          7.6,
+          82
+        ]
+      ]
     },
-    "keys": [
-      {
-        "t": 0,
-        "position": {
-          "x": 372,
-          "z": -36,
-          "up": 4.5
-        },
-        "aim": [
-          0,
-          1.0,
-          0
-        ],
-        "fov": 50,
-        "ease": "inOut"
-      },
-      {
-        "t": 5.5,
-        "position": {
-          "x": 364,
-          "z": -62,
-          "up": 3.6
-        },
-        "aim": [
-          0,
-          1.0,
-          0
-        ],
-        "fov": 44,
-        "ease": "inOut"
-      },
-      {
-        "t": 10.2,
-        "position": {
-          "x": 352,
-          "z": -94,
-          "up": 2.4
-        },
-        "aim": [
-          0,
-          1.2,
-          0
-        ],
-        "fov": 30
-      }
+    "look": {
+      "smooth": 0.35
+    },
+    "focal": [
+      [
+        0,
+        26
+      ],
+      [
+        4.0,
+        30
+      ],
+      [
+        7.6,
+        40
+      ]
     ]
   }
 }
