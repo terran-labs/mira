@@ -1,7 +1,7 @@
 {
   "name": "w50-22c-omega-stock-teaser",
   "channel": "beta",
-  "about": "Set 1 vehicles couplet, as a teaser (the owner, 11 December 2026: only the standard Omega, one clip; no surf, no space base): the Stock Omega comes over a rise on alpine 7's western plateau toward a low camera, suspension working, then a brief slow orbit toward its front three-quarter with open landscape behind, ending before it has shown everything. Beta v26.12.1012.",
+  "about": "Set 1 vehicles couplet, as a teaser (the owner, 11 December 2026: only the standard Omega, one clip; no surf, no space base): the Stock Omega comes over a meadow crest on alpine 7 near (40, 195) toward a low camera, suspension working, then a brief slow orbit toward its front three-quarter with open landscape behind, ending before it has shown everything. Beta v26.12.1012.",
   "world": {
     "planet": "alpine",
     "seed": 7,
@@ -18,7 +18,7 @@
     "bodyColor": "#2e86de",
     "accentColor": "#1b1b1b"
   },
-  "timeOfDay": 8.8,
+  "timeOfDay": 11.5,
   "resolution": "3840x2160",
   "fps": 30,
   "duration": 9.0,
@@ -27,7 +27,7 @@
   "motionBlur": false,
   "input": [
     {
-      "at": 5.4,
+      "at": 5.2,
       "code": "ShiftLeft",
       "down": true
     },
@@ -43,11 +43,11 @@
       "y": 0.7
     },
     {
-      "at": 4.8,
+      "at": 4.6,
       "y": 0.7
     },
     {
-      "at": 5.4,
+      "at": 5.2,
       "y": 0.0
     }
   ],
@@ -61,14 +61,14 @@
         "bot": "player",
         "place": {
           "at": [
-            392,
-            -322
+            22,
+            195
           ],
           "face": [
-            520,
-            -315
+            150,
+            193
           ],
-          "speed": 11
+          "speed": 9
         }
       }
     ]
@@ -80,9 +80,9 @@
       {
         "t": 0,
         "position": {
-          "x": 476,
-          "z": -310,
-          "up": 0.7
+          "x": 86,
+          "z": 190.5,
+          "up": 0.6
         },
         "aim": [
           0,
@@ -95,9 +95,9 @@
       {
         "t": 5,
         "position": {
-          "x": 478,
-          "z": -309,
-          "up": 0.7
+          "x": 88,
+          "z": 190,
+          "up": 0.6
         },
         "aim": [
           0,
