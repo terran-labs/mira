@@ -16,15 +16,35 @@ it.each([-1, 1])('uses the Buggy pedal to arrest pitch in either direction (%s)'
     v.body.setAngvel({ x: direction * 0.9, y: 0, z: 0 }, true)
     const goal = { x: 0, z: -30, speed: 10, stopWithin: 40 }
     let airborne = true
+    let opposedPitch = false
     for (let i = 0; i < 120 && airborne; i++) {
       const status = w.step(v, pilot, goal)
-      if (i === 0) expect(v.input.y * direction).toBeLessThan(0)
+      opposedPitch ||= status.airborne && v.input.y !== 0.3 && v.input.y * direction < 0
       expect(status.flipped).toBe(false)
       airborne = v.wheelsGrounded === 0
     }
+    expect(opposedPitch).toBe(true)
     expect(airborne).toBe(false)
     const q = v.body.rotation()
     expect(1 - 2 * (q.x * q.x + q.z * q.z)).toBeGreaterThan(0.8)
+  } finally { w.free() }
+})
+
+it('keeps the normal driver inputs while a newly placed buggy settles onto its wheels', () => {
+  const w = testWorld(() => 0, 80)
+  try {
+    const v = new MiraBuggy(w.game, w.terrain, new THREE.Vector3(0, 1.5, 0))
+    v.botDriven = true; v.isLocal = false
+    const pilot = createPilot(v, w.terrain)!
+    const goal = { x: 0, z: -30, speed: 10 }
+    let touched = false
+    for (let i = 0; i < 60 && !touched; i++) {
+      w.step(v, pilot, goal)
+      expect(v.input.y).toBe(0.3)
+      expect(v.input.x).toBe(0)
+      touched = v.wheelsGrounded > 0
+    }
+    expect(touched).toBe(true)
   } finally { w.free() }
 })
 

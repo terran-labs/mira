@@ -62,12 +62,13 @@ function rotationTime(angle: number, rate: number, drive: number, brake: number)
 export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
   let groundedFor = 0, age = 0, pitch = 0, headingX = 0, headingZ = -1
   let nextEstimate = 0, contactAt = 0, grade = 0, reachable = false, chosen = false, groundedLaunch = false
+  let seenGround = false
   let stunt = 0, target = 0
   let crossing = 0
 
   return {
-    reset() { groundedFor = age = 0; crossing = 0 },
-    ground(dt: number) { age = 0; groundedFor += dt },
+    reset() { groundedFor = age = 0; crossing = 0; seenGround = false },
+    ground(dt: number) { age = 0; groundedFor += dt; seenGround = true },
     drive(p: Point, v: Point, r: Rotation, input: InputState, dt: number, allowStunt: boolean) {
       const liquid = vehicle.liquidState
       const gain = buggyAirGyroPitch.value
@@ -83,6 +84,9 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
       const angle = Math.atan2(forwardY, upY)
       const clearance = vehicle.restHeight()
       const height = p.y - surface(terrain, p.x, p.z)
+      // Placement leaves a new bot a short distance above its wheels. Let it settle with its
+      // existing takeoff controls before acquiring an airborne attitude.
+      if (!seenGround && height < clearance + 1.2) { age = 0; return false }
       // A car resting on its roof or door can have zero wheel rays. Give it back to the normal
       // recovery path as soon as it is down, including when a jump ended body-first.
       if (upY < 0.2 && height < clearance + 0.2 && v.y < 0.5) {
@@ -107,6 +111,9 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
       pitch += rate * dt
       if (Math.abs(rightY) < 0.75) pitch += wrapAngle(angle - pitch)
       age += dt
+      // Wheel rays can briefly all unload on a sharp seam. Keep the normal driver's controls
+      // through that transition, especially before handing steering to the wheel gyro.
+      if (age < 0.1) return false
 
       if (age >= nextEstimate) {
         const t = touchdown(terrain, p, v, -vehicle.worldGravityY, clearance)
@@ -151,7 +158,7 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
       // Use the bank error with that sign and damp local roll even while the nose points up or down.
       const rollGain = buggyAirGyroRoll.value
       const rollRate = angular.x * 2 * (x * z + w * y) - angular.y * forwardY + angular.z * (1 - 2 * (x * x + y * y))
-      input.x = rollGain > 0 ? clamp((rightY * upY * 5 + rollRate * 2.5) / rollGain, 0.5) : 0
+      input.x = rollGain > 0 && timeLeft > 0.12 ? clamp((rightY * upY * 5 + rollRate * 2.5) / rollGain, 0.5) : 0
 
       if (stunt) {
         const remaining = (target - pitch) * stunt
