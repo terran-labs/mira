@@ -50,12 +50,17 @@
  *     "query": { "weather": "0.4" },       // optional extra address parameters
  *     "camera": { ... },                   // opaque: window.mira.camera.playPath(camera), if present
  *     "bots": { ... }                      // opaque: window.mira.bots.choreo.play(bots), if present
+ *     "lens": { "fStop": 1.4, "focus": { "subject": 0 } },   // optional depth of field (issue 619,
+ *              // tools/lib/cinema-lens.mjs); needs motion blur's sub-frames, 16 or more
+ *     "matte": true                        // optional subject matte clip and boxes (issue 619)
  *   }
  *
  * Unknown fields (such as "about") are ignored. The scene files of tools/scenes/cinema (their
  * README) are read as written: `world.params` join `params`, and a scene there sets
  * `sun.dayLength` 0 itself.
  */
+
+import { readLens, readMatte } from './cinema-lens.mjs' // issue 619
 
 /**
  * The master shape an open gate films (owner, 10 December 2026): 4:3 holds every delivery as a
@@ -151,6 +156,10 @@ export function readScene(raw) {
     need(world.query === undefined || isObject(world.query), 'world.query: an object of address parameters')
   }
   const worldObject = isObject(world) ? world : {}
+  // --- issue 619: lens (depth of field) and subject mattes, tools/lib/cinema-lens.mjs ---
+  const lens = readLens(raw.lens, need)
+  const matte = readMatte(raw.matte, need)
+  // --- end issue 619 ---
   if (problems.length) throw new Error(`Scene problems:\n  ${problems.join('\n  ')}`)
   return {
     name, width, height, openGate, crops: res ? crops(width, height, openGate) : null, fps, duration, preroll, quality, timeOfDay, dayLength, weather, epochMs, blur,
@@ -160,6 +169,7 @@ export function readScene(raw) {
     film: raw.film === true,
     params: { ...(raw.film === true ? FILM_PARAMS : {}), ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
     camera: raw.camera ?? null, bots: raw.bots ?? null,
+    lens, matte, // issue 619
     frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), lead, leadFrames: Math.round(lead * fps), timeScale,
   }
 }

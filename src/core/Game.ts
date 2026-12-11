@@ -48,7 +48,7 @@ import { PipelineCounter } from './performanceHistory'
 import { thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 import { advanceCaptureClock, beginCaptureClock, capturing, endCaptureClock, enterCaptureStep, leaveCaptureStep } from './clock'
-import type { CapturedFrame, FrameGrabber } from './captureFrame'
+import type { CapturedFrame, CaptureLens, FrameGrabber, LensView, MatteFrame, MatteSubject, SubjectMatte } from './captureFrame'
 
 /**
  * Phase-locked frame-rate pacer for `gfx.frameCap`.
@@ -686,6 +686,11 @@ export class Game {
     /** Open gate: the width over height the shot was composed for, or null (Game.beginCapture). */
     openGate: number | null
     unlisten: () => void
+    // Issue 619 (lens and mattes): this draw's lens, the subjects to matte after it, the matte drawer.
+    lens: CaptureLens | null
+    matte: (() => MatteSubject[]) | null
+    matter: SubjectMatte | null
+    lensView: LensView | null
   } | null = null
   /** Why the last capture ended, for the tool: 'ended' when endCapture was asked for. */
   captureEnded: string | null = null
@@ -745,7 +750,7 @@ export class Game {
     addEventListener('pagehide', onLeave)
     const loop = this.captureLoop = {
       queued: null as FrameRequestCallback | null, grabber: null, grab: false, jitter: null, drawn: false, dtMs: 0, frameStart: true,
-      guard: options.guard ?? null, openGate: gate,
+      guard: options.guard ?? null, openGate: gate, lens: null, matte: null, matter: null, lensView: null,
       unlisten: () => { document.removeEventListener('visibilitychange', onHidden); removeEventListener('pagehide', onLeave) },
     }
     this.captureEnded = null
@@ -791,12 +796,13 @@ export class Game {
    * Returns whether the world was drawn (false behind the lobby or with a lost device). If the
    * frame throws or the guard refuses, the capture ends before the error reaches the caller.
    */
-  stepFrame(dtMs: number, options: { grab?: boolean; jitter?: readonly [number, number]; frameStart?: boolean } = {}): boolean {
+  stepFrame(dtMs: number, options: { grab?: boolean; jitter?: readonly [number, number]; frameStart?: boolean; lens?: CaptureLens; matte?: () => MatteSubject[] } = {}): boolean {
     const loop = this.captureLoop
     if (!loop) throw new Error(`No capture is running${this.captureEnded ? ` (it ended: ${this.captureEnded})` : ' (game.beginCapture)'}`)
     const refused = loop.guard?.()
     if (refused) { this.endCapture(refused); throw new Error(`Capture ended: ${refused}`) }
     loop.grab = options.grab === true; loop.jitter = options.jitter ?? null; loop.drawn = false
+    loop.lens = options.lens ?? null; loop.matte = options.matte ?? null
     loop.frameStart = options.frameStart !== false
     loop.dtMs = dtMs
     enterCaptureStep()
@@ -812,7 +818,7 @@ export class Game {
       throw error
     } finally {
       leaveCaptureStep()
-      loop.grab = false; loop.jitter = null
+      loop.grab = false; loop.jitter = null; loop.lens = null; loop.matte = null
     }
     return loop.drawn
   }
@@ -836,7 +842,11 @@ export class Game {
     const zoom = loop.openGate ? Math.min(1, camera.aspect / loop.openGate) : 1
     const zoomBefore = camera.zoom
     if (zoom !== zoomBefore) { camera.zoom = zoom; camera.updateProjectionMatrix() }
-    const jitter = loop.jitter && !camera.view?.enabled ? loop.jitter : null
+    // Issue 619: a lens moves the camera across its aperture and shears the view to hold the focus
+    // plane (captureLens.ts); its shift adds to the jitter. Not with a view offset someone else set.
+    const lens = loop.lens && !camera.view?.enabled ? this.grabberModule!.applyLens(camera, loop.lens, this.canvas.width, this.canvas.height) : null
+    loop.lensView = lens
+    const jitter = (loop.jitter || lens) && !camera.view?.enabled ? [(loop.jitter?.[0] ?? 0) + (lens?.offsetX ?? 0), (loop.jitter?.[1] ?? 0) + (lens?.offsetY ?? 0)] : null
     if (jitter) { const { width, height } = this.canvas; camera.setViewOffset(width, height, jitter[0], jitter[1], width, height) }
     const draw = () => drawFrame(this.renderer, this.scene, camera, this.postChain, frameMs)
     try {
@@ -844,7 +854,14 @@ export class Game {
       else draw()
       loop.drawn = true
       if (loop.grab) (loop.grabber ??= this.grabberModule!.frameGrabber(this.canvas, (this.renderer.backend as { device?: GPUDevice }).device)).add()
+      // Issue 619: the subject matte, from the lens's centre without jitter, markers still hidden.
+      if (loop.matte) {
+        if (jitter) camera.clearViewOffset()
+        lens?.restore()
+        ;(loop.matter ??= new this.grabberModule!.SubjectMatte(this.renderer)).render(this.scene, camera, loop.matte())
+      }
     } finally {
+      lens?.restore()
       if (jitter) camera.clearViewOffset()
       if (zoom !== zoomBefore) { camera.zoom = zoomBefore; camera.updateProjectionMatrix() }
       for (let i = 0; i < hidden.length; i++) hidden[i].visible = true
@@ -881,6 +898,22 @@ export class Game {
   }
 
   /**
+   * Issue 619: the subject matte drawn by the last stepFrame given `matte`: one byte a pixel and
+   * each subject's box (captureMatte.ts). Waits for the GPU.
+   */
+  async captureMatte(): Promise<MatteFrame> {
+    const matter = this.captureLoop?.matter
+    if (!matter) throw new Error('No matte has been drawn (stepFrame with matte)')
+    return matter.read()
+  }
+
+  /** Issue 619: what the lens did in the capture's last draw (focal length, pupil, focus, blur), or null. */
+  get captureLensView(): Omit<LensView, 'restore'> | null {
+    const v = this.captureLoop?.lensView
+    return v ? { offsetX: v.offsetX, offsetY: v.offsetY, focalMm: v.focalMm, pupilM: v.pupilM, focusM: v.focusM, infinityBlurPx: v.infinityBlurPx } : null
+  }
+
+  /**
    * Give the loop back to the browser's frames and the page its own clocks. Safe to call twice,
    * and called by the capture itself on every way out (see beginCapture). `reason` is kept in
    * captureEnded for whoever asks next.
@@ -892,7 +925,7 @@ export class Game {
     this.captureEnded = reason
     loop.unlisten()
     endCaptureClock()
-    try { loop.grabber?.dispose() } catch { /* The clocks are back; nothing else to restore. */ }
+    try { loop.grabber?.dispose(); loop.matter?.dispose() } catch { /* The clocks are back; nothing else to restore. */ }
     const animation = this.animation()
     animation.stop()
     animation.setContext(self)

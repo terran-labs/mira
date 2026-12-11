@@ -301,3 +301,9 @@ export interface FrameGrabber {
 export function frameGrabber(canvas: HTMLCanvasElement, device: GPUDevice | undefined): FrameGrabber {
   return device ? new GpuGrabber(device, canvas) : new CanvasGrabber(canvas)
 }
+
+// Issue 619: the lens (depth of field) and subject mattes load with this chunk, never in play.
+export { applyLens, depthOf, SENSORS_MM } from './captureLens'
+export type { CaptureLens, LensView } from './captureLens'
+export { SubjectMatte, CREATURE_NAMES, MATTE_LEVELS } from './captureMatte'
+export type { MatteSubject, MatteFrame, MatteBox } from './captureMatte'
