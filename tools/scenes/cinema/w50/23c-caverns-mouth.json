@@ -12,7 +12,7 @@
   "resolution": "3840x2160",
   "fps": 30,
   "duration": 8.5,
-  "preroll": 8,
+  "preroll": 11.2,
   "quality": 5,
   "motionBlur": false,
   "camera": {
@@ -28,14 +28,14 @@
         ],
         "target": [
           322,
-          65,
+          69,
           -872.5
         ],
         "fov": 56,
         "ease": "inOut"
       },
       {
-        "t": 15.7,
+        "t": 18.7,
         "position": [
           279.6,
           78.3,
@@ -43,7 +43,7 @@
         ],
         "target": [
           322,
-          64.5,
+          68.5,
           -872.5
         ],
         "fov": 55
@@ -55,7 +55,7 @@
     "kinds": [
       "buggy"
     ],
-    "end": 15.7,
+    "end": 18.7,
     "cues": [
       {
         "t": 0,
@@ -69,14 +69,14 @@
             269.89,
             -889.17
           ],
-          "speed": 4.5
+          "speed": 3.2
         }
       },
       {
         "t": 0,
         "bot": 0,
         "do": "waypoints",
-        "speed": 4.5,
+        "speed": 3.2,
         "points": [
           [
             263.59,
@@ -107,5 +107,5 @@
     ]
   },
   "channel": "beta",
-  "lead": 7.2
+  "lead": 10.2
 }
