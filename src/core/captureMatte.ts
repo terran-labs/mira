@@ -47,8 +47,13 @@ export interface MatteFrame { width: number; height: number; /** One byte a pixe
  */
 export const MATTE_SEEN_MIN = 0.1
 
-/** Subjects a matte numbers, at most (the subject number is one byte; 0 is no subject). */
-export const MAX_SUBJECTS = 254
+/**
+ * Subjects a matte numbers, at most. The draw's colour is not written exactly (measured 11
+ * December 2026: 1.0 came back 253 to 254 and 0.5 came back 121, a tone curve somewhere in the
+ * renderer's output), so the kind is read by threshold from red and the subject number from green
+ * and blue in eight wide steps each, 0 being no subject.
+ */
+export const MAX_SUBJECTS = 63
 
 const BOX_WGSL = /* wgsl */`
 @group(0) @binding(0) var ids: texture_2d<f32>;
@@ -65,9 +70,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = g * 4u + k;
     let x = p % size.x;
     let y = p / size.x;
-    let t = textureLoad(ids, vec2<i32>(i32(x), i32(y)), 0);
-    let level = u32(round(clamp(t.r, 0.0, 1.0) * 255.0));
-    let subject = u32(round(clamp(t.g, 0.0, 1.0) * 255.0));
+    let t = clamp(textureLoad(ids, vec2<i32>(i32(x), i32(y)), 0), vec4<f32>(0.0), vec4<f32>(1.0));
+    // Read by threshold and in wide steps: the colour drawn does not come back exactly (MAX_SUBJECTS).
+    let level = select(select(0u, 128u, t.r > 0.25), 255u, t.r > 0.75);
+    let subject = select(0u, min(u32(t.g * 8.0), 7u) * 8u + min(u32(t.b * 8.0), 7u), level > 0u);
     word = word | (level << (k * 8u));
     if (subject > 0u) {
       let b = subject * 5u;
@@ -106,10 +112,11 @@ export class SubjectMatte {
     for (let i = 0; i < BOX_WORDS; i += 5) this.initBoxes.set([0xffffffff, 0xffffffff, 0, 0, 0], i)
     const lookup = this.lookup
     // Read for each object drawn (an object-scope uniform), so one material serves the whole scene.
-    // One uniform carries both, level * 256 + subject, so the two can never come from different objects.
-    const id = uniform(0).onObjectUpdate(({ object }) => { const v = object && lookup.get(object); return v ? v[0] * 256 + v[1] : 0 })
+    // One uniform carries both, kind * 64 + subject (kind 2 a vehicle, 1 a creature), so the two
+    // can never come from different objects. Red is the kind, green and blue the subject in eighths.
+    const id = uniform(0).onObjectUpdate(({ object }) => { const v = object && lookup.get(object); return v ? (v[0] === MATTE_LEVELS.vehicle ? 2 : 1) * 64 + v[1] : 0 })
     const m = new THREE.MeshBasicNodeMaterial()
-    m.colorNode = vec4(floor(id.div(256)).div(255), mod(id, 256).div(255), 0, 1)
+    m.colorNode = vec4(floor(id.div(64)).div(2), floor(mod(id, 64).div(8)).add(0.5).div(8), mod(id, 8).add(0.5).div(8), 1)
     m.fog = false
     m.toneMapped = false
     m.side = THREE.DoubleSide
