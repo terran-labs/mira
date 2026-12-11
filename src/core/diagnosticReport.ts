@@ -1,4 +1,4 @@
-import { systemReportLines } from './diagnosticSystem'
+import { systemReportLines, type DiagnosticRenderSize } from './diagnosticSystem'
 import { shaderReportLines } from './diagnosticShaders'
 import { startupReportLines } from './diagnostics'
 import { longFrames } from './longFrames'
@@ -9,7 +9,7 @@ const KNOWN_BOT_KINDS = new Set(['buggy', 'buggy-classic', 'buggy-syn3h', 'jet',
 
 /** Read existing session state synchronously so copying also works offline. */
 export function diagnosticReport(snapshot: PerformanceSnapshot, vehicle: VehicleKind, bots: readonly string[], world: string, biome: string,
-  network: string | undefined, transitions: readonly { from: number; to: number; by: string }[], music?: string): string {
+  network: string | undefined, transitions: readonly { from: number; to: number; by: string }[], music?: string, renderSize?: DiagnosticRenderSize): string {
   const levels = transitions.filter(change => change.by === 'governor')
     .map(change => `${change.from}>${change.to}`).join(', ')
   const counts = new Map<string, number>()
@@ -23,7 +23,7 @@ export function diagnosticReport(snapshot: PerformanceSnapshot, vehicle: Vehicle
   return [
     'Mira diagnostics v2',
     `Reported ${local(Date.now())}; session started ${local(performance.timeOrigin)}`,
-    ...systemReportLines(snapshot),
+    ...systemReportLines(snapshot, renderSize),
     'Automatic transitions in recent level history: ' + (levels || 'none'),
     '', ...startupReportLines(), '', ...shaderReportLines(),
     '', `World: ${world}, biome ${biome}`, `Play: ${vehicle}, ${bots.length} bots${fleet.length ? ' (' + fleet.join(', ') + ')' : ''}`, ...longFrames.playReportLines(),
