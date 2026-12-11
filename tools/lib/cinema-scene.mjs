@@ -30,6 +30,8 @@
  *     "axes": [{ "at": 0, "z": 0.5 }, { "at": 3, "z": 1, "x": 0.4 }],   // optional analogue controls
  *              // for the player, in shot seconds: x roll or steer, y pitch or drive, z throttle,
  *              // w yaw, each -1 to 1, eased between keys (axesAt) and released when the shot ends
+ *     "channel": "beta",                   // optional: production (default) or beta, whose defaults
+ *              // the game runs with (tools/cinema.mjs --channel overrides it)
  *     "params": { "bots.count": 0 },       // optional registry values, set before the capture
  *     "query": { "weather": "0.4" },       // optional extra address parameters
  *     "camera": { ... },                   // opaque: window.mira.camera.playPath(camera), if present
@@ -95,6 +97,7 @@ export function readScene(raw) {
   const input = raw.input ?? []
   need(Array.isArray(input) && input.every((e) => isObject(e) && Number(e.at) >= 0 && typeof e.code === 'string' && typeof e.down === 'boolean'), 'input: [{ at, code, down }]')
   const axes = readAxes(raw.axes, need)
+  need(raw.channel === undefined || raw.channel === 'production' || raw.channel === 'beta', 'channel: production or beta')
   need(raw.start === undefined || (isObject(raw.start) && Number.isFinite(raw.start.x) && Number.isFinite(raw.start.z)), 'start: { x, z, heading?, clearance? }')
   need(raw.params === undefined || isObject(raw.params), 'params: an object of registry ids and values')
   need(raw.query === undefined || isObject(raw.query), 'query: an object of address parameters')
@@ -110,7 +113,7 @@ export function readScene(raw) {
     name, width, height, fps, duration, preroll, quality, timeOfDay, dayLength, weather, epochMs, blur,
     world: typeof world === 'string' ? world : null,
     planet: raw.planet ?? worldObject.planet ?? null, seed: raw.seed ?? worldObject.seed ?? null, vehicle: raw.vehicle ?? worldObject.vehicle ?? null,
-    random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at), axes,
+    random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at), axes, channel: raw.channel ?? null,
     params: { ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
     camera: raw.camera ?? null, bots: raw.bots ?? null,
     frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), timeScale,

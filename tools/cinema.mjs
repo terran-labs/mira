@@ -17,6 +17,9 @@
  *               built client with tools/serve-stable.mjs
  *   --dir       the checkout whose dist/ to serve (default: this one; run npm run build first)
  *   --port      port for that server (default 5349)
+ *   --channel   production or beta: the release channel whose defaults the game runs with (overrides
+ *               the scene's `channel`; default production). Beta serves the page at beta.localhost,
+ *               which the game takes for the beta channel by its own hostname rule (shared/channel.ts)
  *   --out       where the film goes (default $MIRA_CINEMA_DIR, else ~/Movies/MiraWeekly); never
  *               inside the repository
  *   --no-blur   one draw a frame, whatever the scene says about motion blur
@@ -44,8 +47,10 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { tsImport } from 'tsx/esm/api'
 import { WebSocketServer } from 'ws'
 import { parseArgs } from './lib/showcase-scenes.mjs'
+import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 
 const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
@@ -55,6 +60,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const root = resolve(here, '..')
 
 // --- cleanup on every way out, set before anything is started ------------------------------
+let stampLabel = null
 let server = null, ffmpeg = null, browser = null, sink = null, served = null
 /** The game's address: --url, or the server this tool started. */
 const base = () => typeof options.url === 'string' ? options.url : served
@@ -76,7 +82,7 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
@@ -96,6 +102,8 @@ if (options.frames !== undefined) {
   if (!Number.isInteger(n) || n < 1) throw new Error('--frames takes a whole number')
   scene.frames = Math.min(scene.frames, n)
 }
+const channel = typeof options.channel === 'string' ? options.channel : scene.channel ?? 'production'
+if (channel !== 'production' && channel !== 'beta') throw new Error('--channel takes production or beta')
 const encoder = typeof options.encoder === 'string' ? options.encoder : draft ? 'hevc_videotoolbox' : 'prores_ks'
 if (!ENCODERS[encoder]) throw new Error(`--encoder takes ${Object.keys(ENCODERS).join(', ')}`)
 const outDir = resolve(typeof options.out === 'string' ? options.out : process.env.MIRA_CINEMA_DIR ?? join(homedir(), 'Movies', 'MiraWeekly'))
@@ -149,6 +157,8 @@ function onFrame(socket, frame) {
     hashes[index] = createHash('sha256').update(frame).digest('hex')
   }
   received++
+  // A draft wears its build in a corner (after hashing, so --compare is about the picture).
+  if (stampLabel) stampFrame(frame, scene.width, scene.height, stampLabel)
   // Handed to ffmpeg at once; answered at once while at most QUEUE_FRAMES wait for the encoder,
   // otherwise when one has gone. The page draws the next frame while ffmpeg encodes this one, and
   // memory stays flat however long the shot.
@@ -350,8 +360,12 @@ try {
   await new Promise((ok, fail) => { sink.once('listening', ok); sink.once('error', fail) })
   sink.on('connection', (socket) => socket.on('message', (data, binary) => { if (binary) onFrame(socket, data) }))
   const sinkUrl = `ws://127.0.0.1:${sink.address().port}`
+  // What is filmed, stated before anything renders (the owner, 10 December 2026): a served dist/
+  // must be built from a committed checkout whose shipped version the ledgers name; a running game
+  // (--url) must say its version and commit in build.json.
   if (!base()) {
     const dir = resolve(typeof options.dir === 'string' ? options.dir : root)
+    record.build = await servedBuild(dir)
     const port = Number(options.port ?? 5349)
     if (!(port > 1024 && port < 65536)) throw new Error('Bad --port')
     server = spawn(process.execPath, [join(here, 'serve-stable.mjs'), '--dir', dir, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] })
@@ -361,7 +375,7 @@ try {
       server.stdout.on('data', (d) => { if (String(d).includes('listening')) { clearTimeout(timer); ok() } })
       server.once('exit', (code) => { clearTimeout(timer); fail(new Error(`serve-stable exited with ${code}`)) })
     })
-    served = `http://127.0.0.1:${port}/`
+    served = `http://${channel === 'beta' ? 'beta.localhost' : '127.0.0.1'}:${port}/`
   }
   const address = sceneAddress(base(), scene, runTag)
   record.address = address
@@ -382,7 +396,18 @@ try {
   record.adapter = adapter
   log(`adapter: ${[adapter.vendor, adapter.architecture, adapter.description].filter(Boolean).join(' ')}`)
   await page.waitForFunction(() => window.mira?.game?.tick > 30, null, { timeout: 180000 })
-  record.build = await within(page.evaluate(() => fetch('build.json').then((r) => r.ok ? r.json() : null).catch(() => null)), 30000, 'Reading build.json')
+  if (typeof options.url === 'string') {
+    const live = await within(page.evaluate(() => fetch('build.json').then((r) => r.ok ? r.json() : null).catch(() => null)), 30000, 'Reading build.json')
+    if (!live?.version || !live?.commit) throw new Error(`Refusing to film: ${options.url} does not state its version and commit in build.json`)
+    record.build = { version: live.version, versionCommit: live.commit, commit: live.commit, overlay: false, ledger: 'build.json' }
+  }
+  // The channel the page is in, by the game's own rule on the page's own hostname.
+  const { channelOf } = await tsImport(new URL('../shared/channel.ts', import.meta.url).href, import.meta.url)
+  record.build.channel = channelOf(await page.evaluate(() => location.hostname))
+  if (record.build.channel !== channel) throw new Error(`Asked for the ${channel} channel, but the page is on ${record.build.channel}`)
+  record.build.spaceBases = await page.evaluate(() => window.mira.params.get('world.spaceBases')?.value ?? null)
+  log(`filming ${record.build.version}${record.build.overlay ? ` (${record.build.versionCommit.slice(0, 9)}) with capture changes at ${record.build.commit.slice(0, 9)}` : ` at ${record.build.commit.slice(0, 9)}`}, ${record.build.channel} channel; world.spaceBases ${record.build.spaceBases}`)
+  stampLabel = draft ? stampText(record.build) : null
   const backend = await page.evaluate(() => window.mira.game.backend)
   if (backend !== 'webgpu') throw new Error(`The game started on ${backend}, not WebGPU`)
 
