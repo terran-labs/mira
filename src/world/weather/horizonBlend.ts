@@ -10,10 +10,12 @@
  *   and drops on taller peaks behind them, inverting near/far mountain depth). Instead it uses a
  *   strictly distance-monotonic Beer-Lambert optical depth with a tall 1200 m scale height and
  *   0.72 skyline cap so near < mid < far fogging holds across height differences.
+ *   The artificial veil fades outside the atmospheric shell, including on inland water.
  */
 import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import { weatherHorizonBlend } from '../../../shared/previewParams'
+import { skyAtmoHeight } from '../sky/skyParams'
 
 /** Shipped production baseline for `WATER_HAZE.near` in `src/world/water/surface.ts`. */
 export const WATER_HAZE_NEAR_SHIPPED = 0.15
@@ -50,18 +52,25 @@ export function horizonBlendWeight(): number {
   return v >= 1 ? 1 : v
 }
 
-/** Resolve exact water and terrain parameters for blend weight `t` in [0, 1]. */
-export function horizonBlendState(t = horizonBlendWeight()): HorizonBlendState {
+// Keep the surface look through the shell, then fade to the physical air along the sightline.
+function terrainVeilWeight(eyeAltitude: number): number {
+  const top = skyAtmoHeight.value
+  return 1 - THREE.MathUtils.smoothstep(eyeAltitude, top, 2 * top)
+}
+
+/** Resolve water and terrain parameters for blend weight `t` in [0, 1]. */
+export function horizonBlendState(t = horizonBlendWeight(), eyeAltitude = 0): HorizonBlendState {
   const k = Math.max(0, Math.min(1, t))
+  const veil = k * terrainVeilWeight(eyeAltitude)
   return {
     waterNearHaze: WATER_HAZE_NEAR_SHIPPED + (HORIZON_BALANCED_A.waterNearHaze - WATER_HAZE_NEAR_SHIPPED) * k,
     waterNearBankKeep: HORIZON_BALANCED_A.waterNearBankKeep * k,
     waterHorizonSkyBlend: HORIZON_BALANCED_A.waterHorizonSkyBlend * k,
     waterMeltWidthScale: 1 + (HORIZON_BALANCED_A.waterMeltWidthScale - 1) * k,
     terrainAerialStart: HORIZON_BALANCED_A.terrainAerialStart,
-    terrainAerialDensity: HORIZON_BALANCED_A.terrainAerialDensity * k,
+    terrainAerialDensity: HORIZON_BALANCED_A.terrainAerialDensity * veil,
     terrainAerialInvH: HORIZON_BALANCED_A.terrainAerialInvH,
-    terrainAerialCap: HORIZON_BALANCED_A.terrainAerialCap * k,
+    terrainAerialCap: HORIZON_BALANCED_A.terrainAerialCap * veil,
     terrainLowHazeDamp: HORIZON_BALANCED_A.terrainLowHazeDamp * k,
   }
 }
@@ -93,12 +102,13 @@ export const horizonWaterUniform = uniform(waterVec).setGroup(renderGroup).onRen
  * - `z`: skyline preservation cap (0 shipped, 0.72 Balanced A)
  * - `w`: shallow low-altitude haze damping share (0 shipped, 0.35 Balanced A)
  */
-export const horizonTerrainUniform = uniform(terrainVec).setGroup(renderGroup).onRenderUpdate(() => {
+export const horizonTerrainUniform = uniform(terrainVec).setGroup(renderGroup).onRenderUpdate(({ camera }) => {
   const k = horizonBlendWeight()
+  const veil = k * terrainVeilWeight(camera?.position.y ?? 0)
   return terrainVec.set(
     HORIZON_BALANCED_A.terrainAerialStart,
-    HORIZON_BALANCED_A.terrainAerialDensity * k,
-    HORIZON_BALANCED_A.terrainAerialCap * k,
+    HORIZON_BALANCED_A.terrainAerialDensity * veil,
+    HORIZON_BALANCED_A.terrainAerialCap * veil,
     HORIZON_BALANCED_A.terrainLowHazeDamp * k,
   )
 })
@@ -113,8 +123,9 @@ export function evalHorizonAerialVeil(
   y: number,
   sea: number,
   blend = horizonBlendWeight(),
+  eyeAltitude = 0,
 ): { veil: number; transmittance: number; tau: number } {
-  const s = horizonBlendState(blend)
+  const s = horizonBlendState(blend, eyeAltitude)
   if (!(s.terrainAerialDensity > 0) || !(s.terrainAerialCap > 0)) {
     return { veil: 0, transmittance: 1, tau: 0 }
   }
